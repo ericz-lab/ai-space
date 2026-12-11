@@ -8,7 +8,7 @@
  */
 import { translate } from "../../../../../src/web/messages.ts";
 import { bubbleUntilChange, bubbleVisible, CLAUDE, opensRight, type PetMood, PetMotion, spotFraction, spotX } from "../../core/pet.ts";
-import type { OverlayBridge, Rect } from "../../shared/overlay.ts";
+import { type OverlayBridge, PET, type Rect } from "../../shared/overlay.ts";
 import "../../../../../src/web/styles.css";
 import "./overlay.css";
 import "./pet.css";
@@ -88,7 +88,7 @@ function shape(): void {
   const key = rects.map((r) => `${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)},${Math.round(r.height)}`).join(";");
   if (key === lastShape) return;
   lastShape = key;
-  bridge.send("pet.shape", rects.map((r) => ({ x: r.x, y: r.y, width: r.width, height: r.height })));
+  bridge.send(PET.shape, rects.map((r) => ({ x: r.x, y: r.y, width: r.width, height: r.height })));
 }
 
 function tick(): void {
@@ -144,7 +144,7 @@ async function apply(next: View): Promise<void> {
   }
 }
 
-bridge.on("pet.state", (p) => void apply(p as View));
+bridge.on(PET.state, (p) => void apply(p as View));
 addEventListener("resize", () => {
   motion?.resize(innerWidth, now());
   draw();
@@ -154,7 +154,7 @@ addEventListener("resize", () => {
 const pass = (t: boolean) => {
   if (!forward || through === t) return;
   through = t;
-  bridge.send("pet.pass", t);
+  bridge.send(PET.pass, t);
 };
 const onSprite = (e: MouseEvent) => {
   const r = box.getBoundingClientRect();
@@ -197,17 +197,17 @@ box.addEventListener("pointerup", async () => {
   if (!p || !motion || !v) return;
   if (p.moved) {
     motion.drop(motion.x, now());
-    bridge.send("pet.moved", spotFraction(motion.x, innerWidth, v.px));
+    bridge.send(PET.moved, spotFraction(motion.x, innerWidth, v.px));
   } else {
-    const r = (await bridge.invoke("pet.open")) as { opened?: boolean } | undefined;
+    const r = (await bridge.invoke(PET.open)) as { opened?: boolean } | undefined;
     if (!r?.opened) motion.click(now());
   }
   tick();
 });
 box.addEventListener("contextmenu", (e) => {
   e.preventDefault();
-  void bridge.invoke("pet.menu");
+  void bridge.invoke(PET.menu);
 });
 
 pass(true);
-void bridge.invoke("pet.ready");
+void bridge.invoke(PET.ready);

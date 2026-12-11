@@ -3,8 +3,7 @@
  * screenshot and opens the order box, with what happened to it (another app holds it; a Wayland
  * desktop gives none), in the panel's Settings rows, as Quick Chat's section.
  */
-import { ORDER_SHORTCUTS, type OrderShortcutId, orderShortcutText, parseQuickOrderSettings } from "../../shared/quick-order.ts";
-import type { QuickOrderState } from "../../main/features/quick-order.ts";
+import { ORDER_SHORTCUTS, type OrderShortcutId, orderShortcutText, parseQuickOrderSettings, type QuickOrderState } from "../../shared/quick-order.ts";
 import { space, useShell } from "./bridge.ts";
 
 export const QuickOrderIcon = () => (

@@ -6,7 +6,7 @@
  * system's panes, the key hook's state, and Try it. Drawn with the panel's settings cards, as the
  * rest of Settings.
  */
-import type { VoiceView } from "../../main/features/voice.ts";
+import type { VoiceView } from "../../shared/voice.ts";
 import type { VoicePatch } from "../../shared/dictation.ts";
 import { space, useAlone, useShell } from "./bridge.ts";
 import "./voice.css";

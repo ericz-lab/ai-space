@@ -1,6 +1,6 @@
 /**
  * `bun dev/bar-tint.ts [--theme=light|dark] [--packaged=<exe>]` (`bun run bar-tint`): the `bar-tint`
- * flow (src/main/bar-tint.ts) against the fake Space: an app's own light/dark switch (at once and
+ * flow (src/main/drive/bar-tint.ts) against the fake Space: an app's own light/dark switch (at once and
  * with a fade) and the client's theme, each recorded frame by frame as the system draws the window,
  * with how long the page and the bar took and how far the bar was behind. Exits 1 when the bar lags.
  *

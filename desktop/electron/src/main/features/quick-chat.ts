@@ -34,25 +34,14 @@ import {
   type QuickChatInfo,
   type QuickChatOpen,
   type QuickChatSettings,
+  type QuickChatState,
   type QuickImage,
   type Rect,
   SHORTCUTS,
-  type ShortcutId,
   shortcutAccelerator,
 } from "../../shared/quick-chat.ts";
 import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../../shared/scheme.ts";
 import type { Ctx, Feature } from "../ctx.ts";
-
-declare module "../../shared/ipc.ts" {
-  interface Invokes {
-    /** Settings › Quick Chat: the global shortcut. */
-    "quickChat.setShortcut": (id: ShortcutId) => Result<true>;
-    "quickChat.open": () => void;
-  }
-}
-
-/** What Settings and the tray read of Quick Chat (`state.features["quick-chat"]`). */
-export type QuickChatState = { shortcut: ShortcutId; accelerator: string | null; registered: boolean; taken: boolean; wayland: boolean };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

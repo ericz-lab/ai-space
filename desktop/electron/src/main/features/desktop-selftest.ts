@@ -25,7 +25,7 @@
 import { app, BrowserWindow, screen } from "electron";
 import { HOOK_CODE, type HoldKeyId } from "../../shared/hold-key.ts";
 import type { Feature } from "../ctx.ts";
-import { desktopSelftest, selftestHooks } from "../selftest-hooks.ts";
+import { desktopSelftest, selftestHooks } from "../drive/selftest-hooks.ts";
 import { holdPlace } from "../overlay-window.ts";
 import { isWaylandSession } from "../../shared/linux-session.ts";
 

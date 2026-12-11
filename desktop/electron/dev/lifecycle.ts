@@ -1,6 +1,6 @@
 /**
  * `bun desktop/electron/dev/lifecycle.ts [--packaged=<path to the app's executable>]`: a visible run of
- * the client against the fake Space with `--selftest` (src/main/selftest.ts): the window's life, the
+ * the client against the fake Space with `--selftest` (src/main/drive/selftest.ts): the window's life, the
  * tray, the menus, open at login (dry), links at launch and to the running app, and two second
  * launches made here on its cue, each of which must hand over and exit. A window shows for about
  * twenty seconds. Its files are in a throwaway `--user-data` folder; only the processes started here

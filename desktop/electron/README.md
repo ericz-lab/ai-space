@@ -43,6 +43,8 @@ src/core/                    rules with no Electron and no DOM: connections, URL
 src/shared/                  pure rules (no Electron): settings, menu, scheme, open, live, i18n, …
 src/main/                    the main process: index.ts wires it; spaces, proxy, monitor, views, …
 src/main/features/           the features, one file each, listed in features/index.ts
+src/main/drive/              what only test runs use: the driven flows (--drive=<flow>, flows.ts), the screenshot,
+                             the recorders (flicker, bar tint, the ball's), --selftest, the desktop self-test's hooks
 src/main/{mac,win,linux}/    per-system pieces with injected dependencies: macOS's key-release probe, Windows'
                              elevated-window watch, Linux's XWayland relaunch, D-Bus and GlobalShortcuts portal
 src/preload/index.ts         window.space: invoke(<feature>.<call>, …) and on("state")
@@ -113,9 +115,14 @@ export const notesFeature: Feature = {
 
 The rest of a feature lives beside it under the same name:
 
-- **Bridge types**: declare its channels in its file by merging into `Invokes` (and `Events`):
-  `declare module "../../shared/ipc.ts" { interface Invokes { "notes.list": () => Result<Note[]> } }`.
-  The preload passes any `<feature>.<call>` name; the handler checks its arguments.
+- **Bridge types**: declare its channels by merging into `Invokes` (and `Events`), in its file:
+  `declare module "../../shared/ipc.ts" { interface Invokes { "notes.list": () => Result<Note[]> } }`,
+  or, when a page reads its view (`state.features.<name>`), with that view's type in
+  `src/shared/<name>.ts` (`declare module "./ipc.ts"`): the renderer never imports `src/main/`.
+  The preload passes any `<feature>.<call>` name; the handler checks its arguments. A push (`Events`)
+  is also named in `EVENTS_LISTED` (`src/shared/ipc.ts`), the preload's list, and sent with `push`
+  (`src/main/ipc.ts`). A window of its own with its own preload names its channels once in
+  `src/shared/<name>.ts` (`BALL`, `PET` in `overlay.ts`, `VO` in `voice-overlay.ts`, `QC`, `QO`, `SE`).
 - **A page**: one entry in `ROUTES` (`src/renderer/routes.tsx`), drawn over the panel
   (`over: true`) or instead of it; go there with `ctx.nav.go("/notes")`.
 - **Words**: `src/shared/strings/<name>.ts` exporting `en` and `zh` (same keys, the type checks),

@@ -39,7 +39,7 @@ import {
   ticksAway,
 } from "./floating-ball.ts";
 import { t } from "./i18n.ts";
-import { circleStrips, isOverlayChannel, overlaySupport, overlayUsable, overlayWindowKind, parseOrnamentShot, passThroughBy } from "./overlay.ts";
+import { BALL, circleStrips, isOverlayChannel, overlaySupport, overlayUsable, overlayWindowKind, parseOrnamentShot, passThroughBy, PET } from "./overlay.ts";
 import { parseOpen } from "./quick-chat.ts";
 
 const MAC = { workArea: { x: 0, y: 25, width: 1440, height: 850 } };
@@ -87,6 +87,10 @@ describe("what each system gives the ornaments", () => {
     expect(isOverlayChannel("ball.press")).toBe(true);
     expect(isOverlayChannel("pet.open")).toBe(true);
     for (const bad of ["settings.set", "ball.", "ball.x.y", "connections.remove", "", 3]) expect(isOverlayChannel(bad)).toBe(false);
+    // Every channel the ball's and the pet's pages use passes the overlay preload, under its own name.
+    for (const [name, channel] of Object.entries(BALL)) expect(channel as string).toBe(`ball.${name}`);
+    for (const [name, channel] of Object.entries(PET)) expect(channel as string).toBe(`pet.${name}`);
+    for (const channel of [...Object.values(BALL), ...Object.values(PET)]) expect(isOverlayChannel(channel)).toBe(true);
     expect(parseOrnamentShot(["--ornament-shot=ball:dial", "--ornament-out=/tmp/a.png", "--screenshot=/tmp/m.png"])).toEqual({ kind: "ball", state: "dial", out: "/tmp/a.png" });
     expect(parseOrnamentShot(["--ornament-shot=ball:dial", "--ornament-out=/tmp/a.png"])).toBeUndefined();
     expect(parseOrnamentShot(["--ornament-shot=quick:dial", "--ornament-out=/x", "--screenshot=/y"])).toBeUndefined();

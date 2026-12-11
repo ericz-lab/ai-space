@@ -5,10 +5,7 @@
  * page. Runs sandboxed; bundled to dist/preload.cjs.
  */
 import { contextBridge, ipcRenderer } from "electron";
-import { type Bridge, isChannelName } from "../shared/ipc.ts";
-
-/** `preview`: the Develop Preview's views (src/main/features/preview.ts), handed on to a panel frame by the window's page. */
-const EVENTS = new Set(["state", "preview"]);
+import { type Bridge, EVENTS, isChannelName } from "../shared/ipc.ts";
 
 const bridge: Bridge = {
   invoke: ((channel: string, ...args: unknown[]) => {

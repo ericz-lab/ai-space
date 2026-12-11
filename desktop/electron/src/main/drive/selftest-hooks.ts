@@ -1,10 +1,10 @@
 /**
  * What the desktop self-test (src/main/features/desktop-selftest.ts) reaches inside the features: each
- * feature puts its part here only in that run (`AI_SPACE_DEV_DRIVE=1` and `--desktop-selftest`), so
+ * feature puts its part here only in that run (`devDrive()` and `--desktop-selftest`), so
  * nothing of it exists in a person's client.
  */
 import type { BrowserWindow } from "electron";
-import type { Rect } from "../shared/overlay.ts";
+import type { Rect } from "../../shared/overlay.ts";
 
 export type BallProbe = {
   win(): BrowserWindow | null;
@@ -26,4 +26,11 @@ export type VoiceProbe = {
 
 export const selftestHooks: { ball?: BallProbe; voice?: VoiceProbe } = {};
 
-export const desktopSelftest = () => process.env.AI_SPACE_DEV_DRIVE === "1" && process.argv.includes("--desktop-selftest");
+/**
+ * The developer drive: a run in which a feature may be driven from inside (`AI_SPACE_DEV_DRIVE=1`, set
+ * only by the dev/ harnesses: dev/voice-drive.ts, dev/desktop-selftest.ts). The window's driven flows
+ * (`--drive=<flow>`, src/main/drive/flows.ts) are not gated by it: only by `--screenshot`.
+ */
+export const devDrive = () => process.env.AI_SPACE_DEV_DRIVE === "1";
+
+export const desktopSelftest = () => devDrive() && process.argv.includes("--desktop-selftest");

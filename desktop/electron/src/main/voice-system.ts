@@ -6,6 +6,7 @@
 import { BrowserWindow, clipboard, type ClipboardBookmark, ClipboardItem, desktopCapturer, type NativeImage, nativeImage, screen, shell, systemPreferences, webContents, type WebContents } from "electron";
 import { type Delivery, delivery, firstFitting, RESTORE_MS, restores, shotSize } from "../shared/dictation.ts";
 import type { Platform } from "../shared/platform.ts";
+import type { Grant, PermissionKind, Permissions } from "../shared/voice.ts";
 
 // ---------------------------------------------------------------- the paste
 
@@ -144,9 +145,6 @@ export function fakeScreen(): Uint8Array | null {
 
 // ---------------------------------------------------------------- permissions
 
-export type Grant = "granted" | "denied" | "not-determined" | "restricted" | "unknown";
-export type Permissions = { accessibility?: Grant; microphone?: Grant; screen?: Grant };
-
 /** What Settings shows: macOS all three, Windows the microphone's switch, Linux none. */
 export function permissions(platform: Platform): Permissions {
   const media = (k: "microphone" | "screen"): Grant => {
@@ -160,8 +158,6 @@ export function permissions(platform: Platform): Permissions {
   if (platform === "win32") return { microphone: media("microphone") };
   return {};
 }
-
-export type PermissionKind = "accessibility" | "microphone" | "screen";
 
 const PANES: Record<Platform, Partial<Record<PermissionKind, string>>> = {
   darwin: {
