@@ -595,9 +595,8 @@ A hostname for every app without a per-app registration (docs/router.md):
 - `router.ts` (coalesced sync after every registry change, last result)
 - `api.ts` (`GET /api/router`, `POST /api/router/sync`)
 - `direct.ts` (`GET /_space/direct`, docs/router.md#the-direct-origin: the probe a panel page on another Space makes to learn whether an app's direct name reaches this Space from its browser; CORS for allowed origins only)
-- `index.ts` (what the rest of ai-space imports).
-
-The manifest's path form of `url` resolves in `src/space/defaults.ts`.
+- `index.ts` (what the rest of ai-space imports)
+- `app-url.ts` (a manifest's `url` on this machine: the `SPACE_APP_URL_<NAME>` override, a path `url` resolved against `SPACE_DOMAIN` or the service's loopback port, and its loopback form for a viewer here; applied in `src/index.ts` before the panel's registry gets the manifest).
 
 ### src/space/runtimes/
 
@@ -795,7 +794,7 @@ The workspace `.env` and the environment read into one `Config` (`loadConfig`), 
 
 ### src/space/defaults.ts
 
-The apps a space comes with (`SPACE_DEFAULT_APPS`: cloned by `init`, their installers run by `install-defaults` once ai-space is up), what `init` writes into a new workspace's `.env` (`newWorkspaceEnv`: no default apps, the package gateway's port; docs/install.md#a-new-workspace) and the per-machine `SPACE_APP_URL_<NAME>` override of a manifest's `url`.
+The apps a space comes with (`SPACE_DEFAULT_APPS`: cloned by `init`, their installers run by `install-defaults` once ai-space is up) and what `init` writes into a new workspace's `.env` (`newWorkspaceEnv`: no default apps, the package gateway's port; docs/install.md#a-new-workspace). The per-machine `SPACE_APP_URL_<NAME>` override of a manifest's `url` is `router/app-url.ts`.
 
 ### src/space/env-file.ts
 

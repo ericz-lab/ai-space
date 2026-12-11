@@ -33,7 +33,6 @@ import { createStorageRoutes, parseStorageSpec } from "./space/storage/index.ts"
 import { BACKUP_TASK, backupTask, createBackupRoutes, parseBackupSpec, spaceManifest } from "./space/storage/backup/index.ts";
 import { type Workspace, discoverApps } from "./space/workspace.ts";
 import { describeSkillLinks, linkSkills } from "./space/skills.ts";
-import { applyEnvOverrides, loopbackUrl } from "./space/defaults.ts";
 import { localMachine, syncGuide } from "./space/guide.ts";
 import { TerminalService, TerminalStore, createTerminalRoutes, terminalWebSocket } from "./space/terminal/index.ts";
 import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/desktop/index.ts";
@@ -51,7 +50,7 @@ import { manifestFor } from "./space/panel/registry.ts";
 import { createDevelopRewindRoutes } from "./space/develop/rewind-api.ts";
 import { RewindService, RewindStore } from "./space/develop/rewind-service.ts";
 import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
-import { Router, createDirectProbeRoutes, createRouterRoutes, directOriginRule, panelOrigin } from "./space/router/index.ts";
+import { Router, applyEnvOverrides, createDirectProbeRoutes, createRouterRoutes, directOriginRule, loopbackUrl, panelOrigin } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
 import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRoutes } from "./space/usage/index.ts";
 import { FeedbackService, FeedbackStore, PeerFeedbackSync, createFeedbackPeerServeRoutes, createFeedbackRoutes, deployFromOrigin, fixOrders, fixerModels, fixerPort, localFixer, peerFixer, todoSinkFor } from "./space/feedback/index.ts";

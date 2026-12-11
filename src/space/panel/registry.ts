@@ -18,7 +18,7 @@ export type RegisteredApp = {
   manifestOnly: boolean;
   registeredAt: number;
   /**
-   * The loopback form of a public `url` (defaults.ts `loopbackUrl`), for a viewer at this machine
+   * The loopback form of a public `url` (router/app-url.ts `loopbackUrl`), for a viewer at this machine
    * (docs/router.md#a-viewer-on-this-machine). `manifest.url` stays the public one: whatever is stored,
    * sent to another machine or routed uses that.
    */

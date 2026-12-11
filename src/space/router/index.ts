@@ -1,4 +1,5 @@
 export { createRouterRoutes } from "./api.ts";
+export { applyEnvOverrides, loopbackUrl } from "./app-url.ts";
 export { renderCaddyfile } from "./caddyfile.ts";
 export { loadRouterConfig, panelOrigin } from "./config.ts";
 export { createDirectProbeRoutes, directOriginRule } from "./direct.ts";

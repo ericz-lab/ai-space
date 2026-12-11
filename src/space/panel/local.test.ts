@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyEnvOverrides, loopbackUrl } from "../defaults.ts";
+import { applyEnvOverrides, loopbackUrl } from "../router/app-url.ts";
 import { personsClient } from "../auth/caller.ts";
 import { type AuthMode, SESSION_COOKIE, composeRoutes, gateRoutes } from "../auth/gate.ts";
 import { AuthService } from "../auth/service.ts";
