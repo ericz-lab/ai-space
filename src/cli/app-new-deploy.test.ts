@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WINDOWS } from "../space/testing.ts";
-import { TEMPLATE_DIR } from "./newapp.ts";
+import { TEMPLATE_DIR } from "./app-new.ts";
 
 // deploy.sh targets a Linux host over SSH, and the stubs below are shell scripts found on PATH:
 // Windows starts neither, so the file runs on POSIX only.

@@ -96,7 +96,7 @@ Rules:
 | `space app hide APP` / `unhide` | the panel's hidden flag | `PATCH /api/apps/:app` |
 | `space app uninstall APP [--yes] [--force]` | stop, remove, forget; asks unless `--yes`; refuses while a task of the app runs unless `--force` | `DELETE /api/apps/:app` |
 | `space app env APP` | `export` lines of the provisioned variables | disk (`storage.envFor`) |
-| `space app new NAME [--dir D] [--title T] [--port N] [--no-github]` | the `new-app` command of [app-spec.md](app-spec.md): the `space-app` template filled in, `git init`, first commit, a private repository under `SPACE_GITHUB_OWNER` when set and `gh` is on PATH (otherwise a warning, and the app stays local) | disk (`newapp.ts`) |
+| `space app new NAME [--dir D] [--title T] [--port N] [--no-github]` | the `new-app` command of [app-spec.md](app-spec.md): the `space-app` template filled in, `git init`, first commit, a private repository under `SPACE_GITHUB_OWNER` when set and `gh` is on PATH (otherwise a warning, and the app stays local) | disk (`app-new.ts`) |
 | `space task ls [--app APP] [--failing] [--all]` | task, schedule, enabled, last run, next run (`--all`: orphaned tasks too) | `GET /api/tasks` |
 | `space task show TASK` | effective view, state, last runs | `GET /api/tasks/:id`, `/runs?limit=5` |
 | `space task run TASK [--wait] [--timeout D]` | force a run; `--wait` polls the run history to its end, prints the output and exits with its status | `POST /api/tasks/:id/run`, then `GET .../runs` |
@@ -182,9 +182,9 @@ src/cli/client.ts         url + token resolution (flags, then env, then <workspa
                           JSON and SSE readers, `ApiError` for exit 1 and `Unreachable` for exit 3
 src/cli/output.ts         tables (widths from the rows, right-aligned numbers), relative times, sizes, tokens, money
 src/cli/common.ts         task lookup (<app>/<name>, bare name, id), schedule text, JSON bodies, confirmations
-src/cli/app.ts            `space app`; verbs in files of their own: deploy.ts (deploy), newapp.ts (new),
-                          studio.ts (create, build), catalog.ts (catalog, install, upgrade),
-                          package.ts (pack, inspect-package, release, keygen, packages, open, rollback, remove-package)
+src/cli/app.ts            `space app`; verbs in files of their own: app-deploy.ts (deploy), app-new.ts (new),
+                          app-studio.ts (create, build), app-catalog.ts (catalog, install, upgrade),
+                          app-package.ts (pack, inspect-package, release, keygen, packages, open, rollback, remove-package)
 src/cli/orders.ts         `space orders`; orders-goal.ts (give, goal), orders-issues.ts (from-issue, issues)
 src/cli/worktree.ts       `space worktree`; worktree-pr.ts (pr), worktree-diff.ts (diff)
 src/cli/service.ts        `space service`, `upgrade`, `uninstall`, `open`

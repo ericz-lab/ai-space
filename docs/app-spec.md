@@ -879,7 +879,7 @@ notify:
 | Panel (web UI, layout, manifest-only apps) | Implemented ([panel.md](panel.md)) |
 | `skills`, shared skills under `skills/` | Linked into `<workspace>/.claude/skills/` for sessions started by hand (`src/space/skills.ts`); an agent's own, shared and other apps' skills indexed in its chat prompt; scheduled agent tasks not yet |
 | JSON Schema (`schema/space.schema.json`), `validate`, `/api/spec` | Planned |
-| `space app new`, its templates, GitHub repository creation | Implemented (`src/cli/newapp.ts`, `skills/space-app/templates/`) |
+| `space app new`, its templates, GitHub repository creation | Implemented (`src/cli/app-new.ts`, `skills/space-app/templates/`) |
 
 ### Per-task model choice
 

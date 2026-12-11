@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { need, noMore, parseArgs } from "./args.ts";
-import { installPackageVerb } from "./package.ts";
+import { installPackageVerb } from "./app-package.ts";
 import { progress } from "./common.ts";
 import { ApiError, type Ctx, UsageError } from "./types.ts";
 

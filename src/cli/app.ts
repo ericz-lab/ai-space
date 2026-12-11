@@ -1,11 +1,11 @@
 import { openStorage } from "../space/config.ts";
 import { parseArgs, need, noMore } from "./args.ts";
 import { type TaskView, confirm, listTasks, progress, scheduleText, taskRef } from "./common.ts";
-import { deployVerb } from "./deploy.ts";
-import { newApp } from "./newapp.ts";
-import { buildVerb, createVerb } from "./studio.ts";
-import { catalogVerb, installOrCatalog } from "./catalog.ts";
-import { inspectPackageVerb, packVerb, packagesVerb, openPackageVerb, packageChangeVerb, releaseVerb, keygenVerb } from "./package.ts";
+import { deployVerb } from "./app-deploy.ts";
+import { newApp } from "./app-new.ts";
+import { buildVerb, createVerb } from "./app-studio.ts";
+import { catalogVerb, installOrCatalog } from "./app-catalog.ts";
+import { inspectPackageVerb, packVerb, packagesVerb, openPackageVerb, packageChangeVerb, releaseVerb, keygenVerb } from "./app-package.ts";
 import { ago, bytes, until } from "./output.ts";
 import { ApiError, type Ctx, type Noun, UsageError } from "./types.ts";
 
