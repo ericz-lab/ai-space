@@ -1,7 +1,7 @@
 import { appendFile, cp, mkdir, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { isOperator } from "../auth/caller.ts";
-import { SPACE_ROOT } from "../config.ts";
+import { SPACE_ROOT } from "../paths.ts";
 import { whichUsable } from "../host-tools.ts";
 import type { PackageInstaller } from "./install.ts";
 import type { PackageLifecycle } from "./lifecycle.ts";

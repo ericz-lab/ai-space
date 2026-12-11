@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { SPACE_ROOT } from "./paths.ts";
 
 /**
  * The built-in apps' stylesheet (docs/ui-kit.md): `src/web/ui-kit/kit.css`, served as
@@ -8,7 +9,7 @@ import { join } from "node:path";
  */
 
 export const UI_KIT_PATH = "/_space/ui.css";
-const FILE = join(import.meta.dir, "..", "web", "ui-kit", "kit.css");
+const FILE = join(SPACE_ROOT, "src", "web", "ui-kit", "kit.css");
 
 export type UiKit = { css: string; etag: string };
 type Routes = Record<string, Record<string, (req: Request) => Response | Promise<Response>>>;

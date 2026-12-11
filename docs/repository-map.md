@@ -791,7 +791,7 @@ Inventory in `docs/cloudflare.md`.
 
 ### src/space/config.ts
 
-The workspace `.env` and the environment read into one `Config` (`loadConfig`), plus the openers the entry point and the CLI share (`openStorage`, `openBackups`, `backupTaskDefaults`) and the checkout paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`).
+The workspace `.env` and the environment read into one `Config` (`loadConfig`), plus the openers the entry point and the CLI share (`openStorage`, `openBackups`, `backupTaskDefaults`). The checkout paths are `paths.ts`.
 
 ### src/space/defaults.ts
 
@@ -822,6 +822,10 @@ Programs found deliberately on the host: a macOS Command Line Tools stub (`/usr/
 ### src/space/instance.ts
 
 One service per workspace: `start` holds an exclusive lock on `<workspace>/run/service.lock` (through `bun:ffi`: `flock`, or on Windows a handle opened with no sharing) for its life, and a second one exits saying who holds it (`run/service.json`).
+
+### src/space/paths.ts
+
+The checkout's paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`), from this file's place in the tree. It imports only `node:path`, so `version.ts` (and through it the release builds), the command line and the services that need a path in the checkout read them without loading what `config.ts` opens.
 
 ### src/space/port.ts
 

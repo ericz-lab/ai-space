@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { SHARED_SKILLS } from "../space/config.ts";
+import { SHARED_SKILLS } from "../space/paths.ts";
 import { cloneDefaultApps, describeInstalls, installDefaultApps, newPackagePort, newWorkspaceEnv, parseDefaultApps } from "../space/defaults.ts";
 import { freePort, portFree } from "../space/free-port.ts";
 import { portOf } from "../space/port.ts";

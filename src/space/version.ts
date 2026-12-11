@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { SPACE_ROOT } from "./config.ts";
+import { SPACE_ROOT } from "./paths.ts";
 
 /**
  * The one version of ai-space (docs/editions.md): `package.json` holds it, and every edition is

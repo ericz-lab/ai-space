@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SPACE_ROOT } from "../config.ts";
+import { SPACE_ROOT } from "../paths.ts";
 import {
   LOCAL_MANAGED_BY,
   OWNERSHIP_FILE,

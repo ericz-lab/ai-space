@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { lstat, mkdir, readdir, readlink, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, normalize, resolve, sep } from "node:path";
-import { SPACE_ROOT } from "../config.ts";
+import { SPACE_ROOT } from "../paths.ts";
 import { ENV_FILE, parseEnvText } from "../env-file.ts";
 import { expandHome } from "../host-fs.ts";
 import { userToolDirs } from "../host-tools.ts";

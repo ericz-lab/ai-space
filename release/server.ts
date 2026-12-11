@@ -24,7 +24,7 @@
 import { chmod, cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { SPACE_ROOT } from "../src/space/config.ts";
+import { SPACE_ROOT } from "../src/space/paths.ts";
 import { releaseOs, serverArchiveStem } from "../src/space/release-names.ts";
 import { readVersion } from "../src/space/version.ts";
 
