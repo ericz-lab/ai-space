@@ -29,9 +29,9 @@ import { app, clipboard, powerMonitor } from "electron";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { voiceCode } from "../../core/voice.ts";
-import { applyVoicePatch, type CaptureTarget, captureTarget, keysClash, type OverlayState, overlayView, type OverlayWords, parseVoiceSettings, pasteKeys, takesShot, targetTitle, textTargets, type VoicePatch, type VoiceSettings } from "../../shared/dictation.ts";
+import { applyVoicePatch, type CaptureTarget, captureTarget, keysClash, type OverlayState, overlayView, type OverlayWords, parseVoiceSettings, pasteKeys, takesShot, targetTitle, textTargets, type VoiceSettings } from "../../shared/dictation.ts";
 import { HOOK_CODE, holdKeyLabel, holdKeys, type HoldKeyId, toggleAction } from "../../shared/hold-key.ts";
-import { type KeyMechanism, keyMechanism, type KeySession, keySession } from "../../shared/key-modes.ts";
+import { keyMechanism, type KeySession, keySession } from "../../shared/key-modes.ts";
 import { BRAND } from "../../brand.ts";
 import { DBusConnection } from "../linux/dbus.ts";
 import type { PortalState } from "../linux/global-shortcuts.ts";
@@ -39,53 +39,18 @@ import { PortalKeys } from "../linux/portal-keys.ts";
 import { macFlagsProbe } from "../mac/flags-probe.ts";
 import { ForegroundWatch } from "../win/foreground.ts";
 import { devDrive, selftestHooks } from "../drive/selftest-hooks.ts";
-import type { Result } from "../../shared/ipc.ts";
+import type { VoiceView } from "../../shared/voice.ts";
 import { wavTo16k } from "../../shared/audio.ts";
 import type { Ctx, Feature } from "../ctx.ts";
 import { type FlowDeps, type MicEvents, type VoiceKey, VoiceFlow } from "../voice-flow.ts";
-import { type HoldBinding, isWayland, KeyHook, type HookStatus } from "../voice-keys.ts";
+import { type HoldBinding, isWayland, KeyHook } from "../voice-keys.ts";
 import { VoiceOverlay } from "../voice-overlay.ts";
 import { sessionCookies } from "../protocol.ts";
 import { spaceSocketHeaders, spaceSocketUrl } from "../space-socket.ts";
 import { deferredSocket, headerSocket, postForm } from "../voice-space.ts";
-import { ask, fakeScreen, openPane, type PermissionKind, type Permissions, permissions, putText, screenShot } from "../voice-system.ts";
+import { ask, fakeScreen, openPane, permissions, putText, screenShot } from "../voice-system.ts";
 
-/** What Settings › Voice draws (`features.voice` of the window's state). */
-export type VoiceView = {
-  settings: VoiceSettings;
-  keys: { dictation: { id: HoldKeyId; label: string }[]; notes: { id: HoldKeyId; label: string }[] };
-  clash: boolean;
-  hook: HookStatus;
-  wayland: boolean;
-  /** How the keys reach the client on this desktop, and why (src/shared/key-modes.ts). */
-  session: KeySession;
-  mode: KeyMechanism;
-  /** The commands to bind where a key cannot be held (Wayland without the portal's shortcuts, or any desktop shortcut). */
-  dictateCommand: string;
-  noteCommand: string;
-  /** When each key was last seen pressed (Settings' first-use check), ms since the epoch. */
-  seen: { dictation?: number; notes?: number };
-  /** Windows: this layout's Right Alt is AltGr (Left Ctrl + Right Alt). */
-  altGr: boolean;
-  /** Windows: an app running as administrator is in front: no key reaches the hook. */
-  elevated?: string;
-  permissions: Permissions;
-  space?: string;
-  targets: { state: "idle" | "loading" | "ok" | "failed"; list: { id: string; title: string; image: boolean }[]; error?: string; chosen?: string };
-  trial: { phase: "idle" | "listening" | "working" | "done"; text?: string; error?: string };
-};
 
-declare module "../../shared/ipc.ts" {
-  interface Invokes {
-    "voice.set": (patch: VoicePatch) => Result<VoiceSettings>;
-    /** Opens the system's settings pane for a permission (`open`), or shows the system's prompt (`ask`). */
-    "voice.permission": (kind: PermissionKind, action: "open" | "ask") => Result<true>;
-    "voice.try": (action: "start" | "stop") => Result<true>;
-    "voice.targets": () => Result<true>;
-    /** Wayland: ask the portal again (`retry`), or open the system's page of this app's shortcuts (`configure`). */
-    "voice.portal": (action: "retry" | "configure") => Result<true>;
-  }
-}
 
 const NAME = "voice";
 const drive = devDrive();

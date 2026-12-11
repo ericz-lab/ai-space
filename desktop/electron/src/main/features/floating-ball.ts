@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { type Catalogue, decodeCatalogue } from "../../core/catalogue.ts";
 import { agentFor, dialCenter, resolveDial, setting } from "../../core/floating-ball.ts";
 import {
+  type BallPrefsView,
   type BallSettings,
   ballCenter,
   ballRect,
@@ -52,21 +53,6 @@ import type { Ctx, Feature } from "../ctx.ts";
 import { createOverlay, onCall, onMessage, passThrough, setInputShape, showOverlay } from "../overlay-window.ts";
 import { desktopSelftest, selftestHooks } from "../drive/selftest-hooks.ts";
 import { driveBallFlicker } from "../drive/ball-flicker.ts";
-
-declare module "../../shared/ipc.ts" {
-  interface Invokes {
-    /** Settings › Floating Ball: show or hide it, or set one section of a Space (`value`: "" default, "-" none, an entry key). */
-    "floatingBall.set": (patch: { enabled: boolean } | { space: string; section: string; value: string }) => Result<true>;
-  }
-}
-
-/** What Settings › Floating Ball draws (`state.features.floatingBall`). */
-export type BallPrefsView = {
-  support: ReturnType<typeof overlaySupport>;
-  enabled: boolean;
-  space?: { id: string; name: string };
-  sections: { section: Section; value: string; choices: { value: string; label: string }[] }[];
-};
 
 const NAME = "floatingBall";
 const CATALOGUE_AGE_MS = 60_000;

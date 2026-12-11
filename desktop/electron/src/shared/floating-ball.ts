@@ -26,6 +26,8 @@ import {
   withLead,
 } from "../core/floating-ball.ts";
 import type { QuickChatOpen, QuickImage } from "./quick-chat.ts";
+import type { Result } from "./ipc.ts";
+import type { overlaySupport } from "./overlay.ts";
 
 export { DIAL_DIAMETER, DIAL_WINDOW, DIAMETER, HUB_DIAMETER, SECTIONS, type Point, type Rect, type Section };
 
@@ -234,3 +236,18 @@ export function checkPicture(files: { type: string; size: number }[], isPicture:
 }
 
 export { EMPTY_SLOT };
+
+/** What Settings › Floating Ball draws (`state.features.floatingBall`). */
+export type BallPrefsView = {
+  support: ReturnType<typeof overlaySupport>;
+  enabled: boolean;
+  space?: { id: string; name: string };
+  sections: { section: Section; value: string; choices: { value: string; label: string }[] }[];
+};
+
+declare module "./ipc.ts" {
+  interface Invokes {
+    /** Settings › Floating Ball: show or hide it, or set one section of a Space (`value`: "" default, "-" none, an entry key). */
+    "floatingBall.set": (patch: { enabled: boolean } | { space: string; section: string; value: string }) => Result<true>;
+  }
+}

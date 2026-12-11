@@ -13,20 +13,10 @@ import { app, type BrowserWindow, Menu, nativeTheme, powerMonitor, screen } from
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeMood, type PetMood, sayText, shownMood } from "../../core/pet.ts";
-import { panelPetHidden, parsePetSettings, PET_PLACES, PET_SIZES, petClick, type PetPlace, petPixels, petRuns, petShown, type PetSettings, type PetSize, petWindow, spotChanged } from "../../shared/desk-pet.ts";
+import { panelPetHidden, parsePetSettings, PET_PLACES, PET_SIZES, petClick, petPixels, type PetPrefsView, petRuns, petShown, type PetSettings, petWindow, spotChanged } from "../../shared/desk-pet.ts";
 import { type OrnamentShot, overlaySupport, overlayUsable, parseOrnamentShot, PET, type Rect } from "../../shared/overlay.ts";
 import type { Ctx, Feature } from "../ctx.ts";
 import { createOverlay, onCall, onMessage, passThrough, setInputShape, showOverlay } from "../overlay-window.ts";
-
-declare module "../../shared/ipc.ts" {
-  interface Invokes {
-    /** Settings › Desk Pet: where it is, and its size on the desktop. */
-    "deskPet.set": (patch: { place?: PetPlace; size?: PetSize }) => Result<true>;
-  }
-}
-
-/** What Settings › Desk Pet and the panel's frame read (`state.features.deskPet`). */
-export type PetPrefsView = { support: ReturnType<typeof overlaySupport>; place: PetPlace; size: PetSize; panelPetHidden: boolean };
 
 const NAME = "deskPet";
 const MOOD_EVERY_MS = 30_000;
