@@ -710,7 +710,7 @@ The apps a space comes with (`SPACE_DEFAULT_APPS`: cloned by `init`, their insta
 
 ### src/space/host-fs.ts
 
-File operations whose guarantees differ by host: moving a staged directory to a destination that must be absent (`renameToAbsent`), making a directory's entries durable (`syncDirectory`), replacing a file by rename (`replaceFileSync`; Windows refuses while another handle is open, so it is tried again for up to two seconds), whether a file's mode can agree with a recorded executable flag (`executableAgrees`; Windows keeps no such bit), and a leading `~` made the home directory (`expandHome`: `~`, `~/` and the Windows `~\`, never `~name`), the one expansion `SPACE_HOME`, `SPACE_APPS`, a `file://` backup target, the Develop page and the `space` command's path arguments use.
+File operations whose guarantees differ by host: moving a staged directory to a destination that must be absent (`renameToAbsent`), making a directory's entries durable (`syncDirectory`), replacing a file by rename (`replaceFileSync`; Windows refuses while another handle is open, so it is tried again for up to two seconds), writing a file whole through a temporary file beside it on top of that rename, with an exact mode when one is given (`writeFileAtomic`, `writeFileAtomicSync`: runtimes.yaml, gateway.yaml, the workspace `.env`, price caches, agents' memory, W-Pages' objects), whether a file's mode can agree with a recorded executable flag (`executableAgrees`; Windows keeps no such bit), and a leading `~` made the home directory (`expandHome`: `~`, `~/` and the Windows `~\`, never `~name`), the one expansion `SPACE_HOME`, `SPACE_APPS`, a `file://` backup target, the Develop page and the `space` command's path arguments use.
 
 ### src/space/host-tools.ts
 

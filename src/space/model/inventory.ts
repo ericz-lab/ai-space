@@ -1,6 +1,6 @@
-import { chmod, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { isOperator } from "../auth.ts";
+import { writeFileAtomic } from "../host-fs.ts";
 import { isHarnessAppCli } from "../runtimes/discover.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml, runtimesFromEnv } from "../runtimes/config.ts";
 import { MAGPIE_CALLER_KEY, MAGPIE_MODEL_PATTERN, type MagpieInfo, findMagpie, suggestMagpieTiers } from "../runtimes/magpie.ts";
@@ -439,9 +439,7 @@ export function createInventoryRoutes(opts: InventoryOptions) {
         } catch (e) {
           return json({ ok: false, error: (e as Error).message }, 409);
         }
-        const tmp = `${file}.${process.pid}.tmp`;
-        await Bun.write(tmp, next.text);
-        await rename(tmp, file);
+        await writeFileAtomic(file, next.text);
         return json({ ok: true, runtime: next.name, restart: true });
       },
     },
@@ -488,7 +486,7 @@ export function createInventoryRoutes(opts: InventoryOptions) {
     } catch (e) {
       return json({ ok: false, error: (e as Error).message }, 409);
     }
-    await writeAtomic(runtimesFile, next);
+    await writeFileAtomic(runtimesFile, next);
     // Running already: its tiers and the next process it starts use the new pins; else a restart loads it.
     const applied = Boolean(opts.runtimes.spec(runtime) && usesGateway(opts.runtimes.spec(runtime)!, info.url)) && opts.runtimes.setTierPins(runtime, models);
     return json({ ok: true, runtime, models, applied, ...(applied ? {} : { restart: true }) });
@@ -520,16 +518,9 @@ export function createInventoryRoutes(opts: InventoryOptions) {
       const { updateEnvText } = await import("../setup.ts");
       const envFile = join(opts.home, ".env");
       const ef = Bun.file(envFile);
-      await writeAtomic(envFile, updateEnvText((await ef.exists()) ? await ef.text() : "", next.envUpdates), 0o600);
+      await writeFileAtomic(envFile, updateEnvText((await ef.exists()) ? await ef.text() : "", next.envUpdates), { mode: 0o600 });
     }
-    await writeAtomic(file, next.text);
+    await writeFileAtomic(file, next.text);
     return json({ ok: true, runtime: next.name, kind: view.adds, restart: true });
   }
-}
-
-export async function writeAtomic(file: string, text: string, mode?: number): Promise<void> {
-  const tmp = `${file}.${process.pid}.tmp`;
-  await Bun.write(tmp, text);
-  if (mode !== undefined) await chmod(tmp, mode);
-  await rename(tmp, file);
 }

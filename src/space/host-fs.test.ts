@@ -1,8 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { executableAgrees, expandHome, renameToAbsent, replaceFileSync, settleWorkingDirectory, syncDirectory } from "./host-fs.ts";
+import { executableAgrees, expandHome, renameToAbsent, replaceFileSync, settleWorkingDirectory, syncDirectory, writeFileAtomic, writeFileAtomicSync } from "./host-fs.ts";
+import { WINDOWS } from "./testing.ts";
 
 const dirs: string[] = [];
 const tmp = async () => {
@@ -106,4 +107,53 @@ test("expandHome: ~, ~/ and ~\\ are the home directory; nothing else is", () => 
   expect(expandHome("rel", "/home/u")).toBe("rel");
   // The command's copies left the path alone without a HOME; the Server's always had one.
   expect(expandHome("~/apps", "")).toBe("~/apps");
+});
+
+test("writeFileAtomic replaces a file whole, text or bytes, and leaves no temporary file", async () => {
+  const dir = await tmp();
+  const file = join(dir, "runtimes.yaml");
+  await writeFileAtomic(file, "one");
+  await writeFileAtomic(file, "two");
+  expect(await Bun.file(file).text()).toBe("two");
+  await writeFileAtomic(join(dir, "obj"), new Uint8Array([0, 255, 1]));
+  expect([...new Uint8Array(await Bun.file(join(dir, "obj")).arrayBuffer())]).toEqual([0, 255, 1]);
+  writeFileAtomicSync(file, "three");
+  expect(await Bun.file(file).text()).toBe("three");
+  expect((await readdir(dir)).sort()).toEqual(["obj", "runtimes.yaml"]);
+});
+
+// The copies named their temporary file `<file>.<pid>.tmp`, or `<file>.tmp`: two writes of one
+// file in one process could write into the same one, and the second rename found it gone.
+test("writeFileAtomic: writes of one file at once in one process do not share a temporary file", async () => {
+  const dir = await tmp();
+  const file = join(dir, "memory.md");
+  await Promise.all(Array.from({ length: 20 }, (_, i) => writeFileAtomic(file, `v${i}`)));
+  expect(await Bun.file(file).text()).toMatch(/^v\d+$/);
+  expect(await readdir(dir)).toEqual(["memory.md"]);
+});
+
+test.skipIf(WINDOWS)("writeFileAtomic gives the mode exactly, whatever the replaced file had", async () => {
+  const dir = await tmp();
+  const env = join(dir, ".env");
+  await writeFile(env, "OLD=1\n", { mode: 0o644 });
+  await writeFileAtomic(env, "SECRET=1\n", { mode: 0o600 });
+  expect((await stat(env)).mode & 0o777).toBe(0o600);
+  const old = process.umask(0o077);
+  try {
+    // The umask makes 0o640 into 0o600 on creation; the file gets the mode asked for.
+    writeFileAtomicSync(env, "SECRET=2\n", { mode: 0o640 });
+  } finally {
+    process.umask(old);
+  }
+  expect((await stat(env)).mode & 0o777).toBe(0o640);
+  expect(await Bun.file(env).text()).toBe("SECRET=2\n");
+});
+
+test("writeFileAtomic removes its temporary file when the rename fails", async () => {
+  const dir = await tmp();
+  await mkdir(join(dir, "taken"), { recursive: true });
+  await Bun.write(join(dir, "taken", "x"), "x");
+  await expect(writeFileAtomic(join(dir, "taken"), "data")).rejects.toThrow();
+  expect(() => writeFileAtomicSync(join(dir, "taken"), "data")).toThrow();
+  expect(await readdir(dir)).toEqual(["taken"]);
 });
