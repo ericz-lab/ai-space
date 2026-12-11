@@ -60,18 +60,19 @@ describe("agy-cli helpers", () => {
   });
 
   test("translateAgyEvent maps init, text delta, tool call/result and result into Claude stream-json", () => {
-    const state: { sid?: string; failed?: string; seenTools: Set<string> } = { seenTools: new Set() };
+    const state: Parameters<typeof translateAgyEvent>[1] = { seenTools: new Set() };
     const init = translateAgyEvent(JSON.stringify({ event: "init", conversation_id: "c1", init: { cwd: "/w", model: "gemini-4-neon-high" } }), state);
     expect(JSON.parse(init[0]!)).toEqual({ type: "system", subtype: "init", session_id: "c1", cwd: "/w", model: "gemini-4-neon-high" });
 
     const delta = translateAgyEvent(JSON.stringify({ event: "step_update", step_update: { step_type: "agent_response", text_delta: "hello" } }), state);
-    expect(JSON.parse(delta[0]!)).toEqual({ type: "assistant", message: { content: [{ type: "text", text: "hello" }] } });
+    expect(delta.map((l) => JSON.parse(l))).toEqual([{ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "hello" } } }]);
 
     const toolDone = translateAgyEvent(
       JSON.stringify({ event: "step_update", step_update: { step_index: 3, state: "DONE", step_type: "tool", tool_name: "run_command", tool_info: { name: "run_command", parameters: { CommandLine: "ls" }, output: "a.ts" } } }),
       state,
     );
     expect(toolDone.map((l) => JSON.parse(l))).toEqual([
+      { type: "assistant", message: { content: [{ type: "text", text: "hello" }] } },
       { type: "assistant", message: { content: [{ type: "tool_use", id: "agy-step-3", name: "run_command", input: { CommandLine: "ls" } }] } },
       { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "agy-step-3", is_error: false, content: "a.ts" }] } },
     ]);
@@ -79,6 +80,17 @@ describe("agy-cli helpers", () => {
     const res = translateAgyEvent(JSON.stringify({ event: "result", result: { conversation_id: "c1", status: "ERROR", error: "bad model" } }), state);
     expect(JSON.parse(res[0]!)).toEqual({ type: "result", session_id: "c1", is_error: true, result: "bad model" });
     expect(state.failed).toBe("bad model");
+  });
+
+  test("translateAgyEvent joins text deltas cut mid-line into one message, not one paragraph each", () => {
+    const state: Parameters<typeof translateAgyEvent>[1] = { seenTools: new Set() };
+    // Pieces as Gemini streams a quoted reply: cut inside a line, a word and a bold label.
+    const pieces = ["> Claude Code提高了效率\n>\n> 这", "件事特别值得程序员思考。\n> AI让我们更容易完成", "一个项目。\n\n- **链接**", ": https://x.com/a/status/2130503", "744572051942"];
+    const lines = pieces.flatMap((text) => translateAgyEvent(JSON.stringify({ event: "step_update", step_update: { step_type: "agent_response", state: "ACTIVE", text_delta: text } }), state));
+    expect(lines.map((l) => JSON.parse(l).type)).toEqual(pieces.map(() => "stream_event"));
+    const end = translateAgyEvent(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: pieces.join("") } }), state).map((l) => JSON.parse(l));
+    expect(end[0]).toEqual({ type: "assistant", message: { content: [{ type: "text", text: pieces.join("") }] } });
+    expect(end[1]).toMatchObject({ type: "result", is_error: false });
   });
 });
 
