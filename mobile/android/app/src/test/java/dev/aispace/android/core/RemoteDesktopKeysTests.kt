@@ -99,4 +99,47 @@ class RemoteDesktopKeysTests {
         c.reset()
         assertNull(c.finish())
     }
+
+    @Test fun aWordTakenBackIntoCompositionReplacesItselfOnTheHost() {
+        val c = DeskComposer()
+        // "hello " went out as keys; Backspace took the space away on the host.
+        assertEquals(DeskComposer.Out.Typed("hello "), c.commit("hello "))
+        c.deleted(1)
+        // The keyboard resumes the word it remembers, then Backspace edits it there.
+        assertNull(c.region(5))
+        assertNull(c.compose("hell"))
+        assertEquals(5, c.onHost)
+        // The result replaces the five letters the host has: never "hellohell ".
+        assertEquals(DeskComposer.Out.Composed("hell ", erase = 5), c.commit("hell "))
+        assertEquals(0, c.onHost)
+
+        // Finished as it stands after an edit: the same replacement.
+        c.region(3)
+        c.compose("the")
+        assertEquals(DeskComposer.Out.Composed("the", erase = 3), c.finish())
+
+        // Taken back and left as it was: the host already shows it.
+        c.region(4)
+        assertNull(c.finish())
+        assertNull(c.commit(""))
+
+        // Taken back and emptied: the word goes from the host at once.
+        c.region(2)
+        c.compose("o")
+        assertEquals(DeskComposer.Out.Composed("", erase = 2), c.compose(""))
+        assertNull(c.finish())
+
+        // Backspaces on the host while only a region is held shorten it.
+        c.region(4)
+        c.deleted(1)
+        assertEquals(DeskComposer.Out.Composed("ok", erase = 3), c.commit("ok"))
+
+        // A region over a word still being composed: that word goes first, as it stood.
+        c.compose("nihao")
+        assertEquals(DeskComposer.Out.Composed("nihao"), c.region(3))
+        assertEquals(3, c.onHost)
+        c.reset()
+        assertEquals(0, c.onHost)
+        assertEquals(DeskComposer.Out.Typed("a"), c.commit("a"))
+    }
 }
