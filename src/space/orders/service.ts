@@ -5,13 +5,11 @@ import { startTurn } from "../agents/turn.ts";
 import { finalText } from "../feedback/prompt.ts";
 import { type PendingRequest, pendingOf } from "../notify/reply.ts";
 import { CHAT_EFFORTS, type ApprovalDecision, type ChatFeatures, type QuestionAnswers } from "../runtimes/types.ts";
-import { nextRunAt } from "../scheduler/schedule.ts";
-import { isTimezone } from "../shortcuts/time.ts";
 import { DIRECTOR_ROLE, PERMISSION_MODE, type TeamMember, type TeamStore } from "../team/store.ts";
 import { type Evaluate, GoalLoop, parseGoalInput } from "./goals.ts";
 import { transcriptPrompt } from "./import.ts";
 import { plainTurnMessage, turnMessage } from "./prompt.ts";
-import { MAX_SCHEDULES, PROPOSE_SYSTEM, PROPOSE_TIMEOUT_MS, SCHEDULE_INTO, SCHEDULE_TICK_MS, type OrderSchedule, type Proposal, type ScheduleInto, checkScheduleText, parseOrderSchedule, parseProposal, proposePrompt, scheduleClientId, scheduleTopicTitle } from "./schedules.ts";
+import { ScheduledOrders } from "./scheduled-orders.ts";
 import { type Candidate, SORT_SYSTEM, fallbackTitle, parseDecision, sortPrompt } from "./sort.ts";
 import { endsWithQuestion, lastWords, parseStatus, stripStatus } from "./status.ts";
 import type { NewOrder, OrdersStore } from "./store.ts";
@@ -35,6 +33,7 @@ import {
   type TopicMode,
   type TopicState,
   orderUrl,
+  runtimeOf,
   sniffImage,
 } from "./types.ts";
 import type { Handler as ChatHandler } from "../http.ts";
@@ -53,7 +52,7 @@ import type { Handler as ChatHandler } from "../http.ts";
  * The command desk (docs/orders.md#the-command-desk-as-built): a topic may be led by another member
  * of the team instead of the Director (its turns go to that member's agent, with its team model and
  * permission), may run in plan mode and with an effort, an order may be queued for the next turn
- * instead of steered into the running one, and orders may be given on a schedule (a ticker here).
+ * instead of steered into the running one, and orders may be given on a schedule (`scheduled-orders.ts`).
  */
 
 
@@ -155,9 +154,6 @@ export type Lead = { agent: string; member: TeamMember | undefined; director: bo
 /** What `TopicView.lead` carries: who leads the topic, as the team names it. */
 export type LeadView = { agent: string; role: string; title: string; i18n?: { zh?: { title?: string } }; permission: "ask" | "edit" | "full" };
 
-/** The runtime of a `runtime/tier` value: what the chat route compares with a session's runtime. */
-const runtimeOf = (model: string) => model.slice(0, Math.max(0, model.indexOf("/")));
-
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 /** The chat route's longest message (agents/api.ts MAX_MESSAGE). */
@@ -174,10 +170,10 @@ export class OrdersService {
   private readonly followed = new Map<string, { topicId: number; asking: Map<string, string> }>();
   private unwatch: (() => void) | null = null;
   private readonly offs: (() => void)[] = [];
-  private ticker: ReturnType<typeof setInterval> | null = null;
-  private ticking: Promise<void> | null = null;
   /** Topics' goals: checked when a turn ends done, one more round when not met (orders/goals.ts). */
   readonly goals: GoalLoop;
+  /** Scheduled orders: their routes, the ticker and the proposal call (orders/scheduled-orders.ts). */
+  readonly scheduled: ScheduledOrders;
 
   constructor(private readonly opts: OrdersServiceOptions) {
     this.store = opts.store;
@@ -202,6 +198,21 @@ export class OrdersService {
           this.setState(topicId, "needs-you", undefined, words);
         },
       },
+    });
+    this.scheduled = new ScheduledOrders({
+      store: opts.store,
+      team: opts.team,
+      host: {
+        submit: (input) => this.submit(input),
+        sessionRuntime: (topic) => this.sessionRuntime(topic),
+        leadFor: (to, filed) => this.leadFor(to, filed),
+        checkModel: (model, topic) => this.checkModel(model, topic),
+      },
+      propose: opts.propose,
+      proposeTimeoutMs: opts.proposeTimeoutMs,
+      scheduleTicker: opts.scheduleTicker,
+      log: this.log,
+      now: this.now,
     });
   }
 
@@ -252,20 +263,14 @@ export class OrdersService {
     this.goals.start();
     this.kickSort();
     for (const id of this.store.topicsWaiting()) void this.dispatch(id);
-    // Scheduled orders: once now (a run missed while the service was down runs once), then every 30 s.
-    if (this.opts.scheduleTicker !== false) {
-      void this.tickSchedules();
-      this.ticker = setInterval(() => void this.tickSchedules(), SCHEDULE_TICK_MS);
-      (this.ticker as { unref?: () => void }).unref?.();
-    }
+    this.scheduled.start();
   }
 
   stop(): void {
     this.unwatch?.();
     this.unwatch = null;
     for (const off of this.offs.splice(0)) off();
-    if (this.ticker) clearInterval(this.ticker);
-    this.ticker = null;
+    this.scheduled.stop();
   }
 
   // ---------------------------------------------------------------- the lead
@@ -1000,169 +1005,6 @@ export class OrdersService {
   full(topic: Topic): boolean {
     return (topic.mode !== "plan" && this.lead(topic).member?.permission === "full") || this.delegationActivity(topic).full;
   }
-
-  // ---------------------------------------------------------------- scheduled orders (orders/schedules.ts)
-
-  schedules(): OrderSchedule[] {
-    return this.store.schedules.list();
-  }
-
-  /** A new scheduled order: `{ title, text, to?, model?, schedule, into?, enabled? }`, checked as a typed order is. */
-  async createSchedule(raw: unknown): Promise<OrderSchedule> {
-    const b = scheduleBody(raw, ["title", "text", "schedule"]);
-    if (this.store.schedules.list().length >= MAX_SCHEDULES) throw new OrdersError(409, `at most ${MAX_SCHEDULES} scheduled orders`);
-    const { title, text } = checked(() => checkScheduleText(b.title, b.text));
-    const schedule = this.anchored(checked(() => parseOrderSchedule(b.schedule)));
-    const to = await this.scheduleTo(b.to);
-    const model = this.scheduleModel(b.model);
-    const into = scheduleInto(b.into);
-    if (b.enabled !== undefined && typeof b.enabled !== "boolean") throw new OrdersError(400, "enabled must be true or false");
-    const enabled = b.enabled !== false;
-    const nextAt = nextRunAt(schedule, this.now());
-    if (nextAt === undefined) throw new OrdersError(400, "the schedule has no run left: its time is past");
-    return this.store.schedules.add({ title, text, to, model, schedule, into, enabled, nextAt: enabled ? nextAt : null });
-  }
-
-  /** Change a scheduled order; a new schedule, or one enabled again, counts its next run from now. */
-  async patchSchedule(id: number, raw: unknown): Promise<OrderSchedule> {
-    const cur = this.store.schedules.get(id);
-    if (!cur) throw new OrdersError(404, `unknown schedule ${id}`);
-    const b = scheduleBody(raw, []);
-    const patch: Parameters<OrdersStore["schedules"]["patch"]>[1] = {};
-    if (b.title !== undefined || b.text !== undefined) {
-      const t = checked(() => checkScheduleText(b.title ?? cur.title, b.text ?? cur.text));
-      patch.title = t.title;
-      patch.text = t.text;
-    }
-    if (b.schedule !== undefined) patch.schedule = this.anchored(checked(() => parseOrderSchedule(b.schedule)));
-    if (b.to !== undefined) {
-      patch.to = await this.scheduleTo(b.to);
-      // Another lead: the topic it kept adding to is not that lead's.
-      if (patch.to !== cur.to) patch.topicId = null;
-    }
-    if (b.model !== undefined) patch.model = this.scheduleModel(b.model);
-    if (b.into !== undefined) patch.into = scheduleInto(b.into);
-    if (b.enabled !== undefined) {
-      if (typeof b.enabled !== "boolean") throw new OrdersError(400, "enabled must be true or false");
-      patch.enabled = b.enabled;
-    }
-    const enabled = patch.enabled ?? cur.enabled;
-    if (patch.schedule !== undefined || patch.enabled !== undefined) {
-      const next = enabled ? nextRunAt(patch.schedule ?? cur.schedule, this.now()) : undefined;
-      if (enabled && next === undefined) throw new OrdersError(400, "the schedule has no run left: its time is past");
-      patch.nextAt = next ?? null;
-    }
-    return this.store.schedules.patch(id, patch)!;
-  }
-
-  removeSchedule(id: number): void {
-    if (!this.store.schedules.remove(id)) throw new OrdersError(404, `unknown schedule ${id}`);
-  }
-
-  /** Run a scheduled order now, whatever its time; its next run stays where it was. */
-  async runSchedule(id: number): Promise<Order> {
-    const s = this.store.schedules.get(id);
-    if (!s) throw new OrdersError(404, `unknown schedule ${id}`);
-    const order = await this.runScheduled(s, crypto.randomUUID(), this.now());
-    this.store.schedules.patch(id, { lastAt: this.now() });
-    return order;
-  }
-
-  /**
-   * One look at the schedules: each enabled one that is due gives its order once, whatever the number
-   * of slots it missed, and its next run is counted from now; an `at` disables itself after it ran.
-   * The order's client id comes from the schedule and the due time, so a restart cannot give it twice.
-   */
-  tickSchedules(): Promise<void> {
-    if (this.ticking) return this.ticking;
-    this.ticking = (async () => {
-      const now = this.now();
-      for (const s of this.store.schedules.due(now)) {
-        try {
-          await this.runScheduled(s, scheduleClientId(s.id, s.nextAt!), now);
-        } catch (e) {
-          this.log(`schedule ${s.id} (${s.title}): the order was not given: ${(e as Error).message}`);
-        }
-        const next = s.schedule.kind === "at" ? undefined : nextRunAt(s.schedule, now);
-        this.store.schedules.patch(s.id, { lastAt: now, nextAt: next ?? null, ...(next === undefined ? { enabled: false } : {}) });
-      }
-    })()
-      .catch((e) => this.log(`schedules: ${(e as Error).message}`))
-      .finally(() => {
-        this.ticking = null;
-      });
-    return this.ticking;
-  }
-
-  /** Give a schedule's order: into its topic (`same`, while it is there, open and led by the same lead), else a new topic of its own. */
-  private async runScheduled(s: OrderSchedule, clientId: string, at: number): Promise<Order> {
-    const leadAgent = s.to ? (this.opts.team.get(s.to)?.agent ?? null) : null;
-    const lead = leadAgent === DIRECTOR_AGENT ? null : leadAgent;
-    const kept = s.into === "same" && s.topicId !== null ? this.store.topic(s.topicId) : undefined;
-    const topic = kept && !kept.archived && (kept.agent ?? null) === lead ? kept : undefined;
-    // A model of another runtime than the kept topic's conversation is left out: the session cannot switch.
-    const runtime = this.sessionRuntime(topic);
-    const model = s.model && !(runtime && runtimeOf(s.model) !== runtime) ? s.model : undefined;
-    const { order } = await this.submit({
-      clientId,
-      text: s.text,
-      via: "schedule",
-      ...(s.to ? { to: s.to } : {}),
-      ...(model ? { model } : {}),
-      ...(topic ? { topicId: topic.id } : { newTopic: { title: scheduleTopicTitle(s, at), by: "schedule" } }),
-    });
-    const filed = this.store.get(order.id) ?? order;
-    this.store.schedules.patch(s.id, { lastOrderId: filed.id, ...(s.into === "same" && filed.topicId !== null ? { topicId: filed.topicId } : {}) });
-    return filed;
-  }
-
-  /**
-   * Read a schedule out of the person's words (`POST /api/orders/schedules/propose`): one model call
-   * (`orders.schedule`) given the words, the current instant and the person's zone; its answer is
-   * checked like a schedule the person typed. 422 when no time was understood or the call failed.
-   */
-  async propose(text: unknown, timezone: unknown): Promise<Proposal> {
-    if (typeof text !== "string" || !text.trim()) throw new OrdersError(400, "text must be the words of the order");
-    if (text.length > 4000) throw new OrdersError(400, "text is longer than 4000 characters");
-    if (!isTimezone(timezone)) throw new OrdersError(400, "timezone must be an IANA zone, such as Asia/Seoul (the browser's)");
-    if (!this.opts.propose) throw new OrdersError(503, "no model for proposals on this Space");
-    const now = this.now();
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.opts.proposeTimeoutMs ?? PROPOSE_TIMEOUT_MS);
-    let answer: string | undefined;
-    try {
-      answer = await Promise.race([
-        this.opts.propose(proposePrompt(text, timezone, now), PROPOSE_SYSTEM, ctrl.signal),
-        new Promise<undefined>((resolve) => ctrl.signal.addEventListener("abort", () => resolve(undefined))),
-      ]);
-    } catch (e) {
-      this.log(`schedule proposal failed: ${(e as Error).message}`);
-    } finally {
-      clearTimeout(timer);
-    }
-    if (answer === undefined) throw new OrdersError(422, "the model did not answer; try again, or set the time by hand");
-    const p = parseProposal(answer, now);
-    if ("error" in p) throw new OrdersError(422, p.error);
-    return p;
-  }
-
-  /** An `every` without an anchor counts from now, so its runs do not drift with the ticker. */
-  private anchored(s: ReturnType<typeof parseOrderSchedule>): ReturnType<typeof parseOrderSchedule> {
-    return s.kind === "every" && s.anchorMs === undefined ? { ...s, anchorMs: this.now() } : s;
-  }
-
-  private async scheduleTo(raw: unknown): Promise<string | null> {
-    if (raw === undefined || raw === null) return null;
-    const agent = await this.leadFor(raw, undefined);
-    return agent === null ? null : (raw as string).trim();
-  }
-
-  private scheduleModel(raw: unknown): string | null {
-    if (raw === undefined || raw === null) return null;
-    if (typeof raw !== "string") throw new OrdersError(400, "model must be one of this Space's chat models");
-    this.checkModel(raw, undefined);
-    return raw;
-  }
 }
 
 const orderLabelOf = (id: number) => `Order #${id}`;
@@ -1177,30 +1019,4 @@ function checkEffort(raw: unknown): string | null {
   if (raw === null) return null;
   if (typeof raw !== "string" || !(CHAT_EFFORTS as readonly string[]).includes(raw)) throw new OrdersError(400, `effort must be one of ${CHAT_EFFORTS.join(", ")}, or null`);
   return raw;
-}
-
-const SCHEDULE_FIELDS = ["title", "text", "to", "model", "schedule", "into", "enabled"];
-
-function scheduleBody(raw: unknown, required: string[]): Record<string, unknown> {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new OrdersError(400, "the body must be JSON { title, text, to?, model?, schedule, into?, enabled? }");
-  const b = raw as Record<string, unknown>;
-  const extra = Object.keys(b).filter((k) => !SCHEDULE_FIELDS.includes(k));
-  if (extra.length) throw new OrdersError(400, `unknown field ${extra.join(", ")}`);
-  const missing = required.filter((k) => b[k] === undefined);
-  if (missing.length) throw new OrdersError(400, `${missing.join(", ")} ${missing.length > 1 ? "are" : "is"} required`);
-  return b;
-}
-
-function scheduleInto(raw: unknown): ScheduleInto {
-  if (raw === undefined) return "new";
-  if (!(SCHEDULE_INTO as readonly unknown[]).includes(raw)) throw new OrdersError(400, "into must be new or same");
-  return raw as ScheduleInto;
-}
-
-function checked<T>(fn: () => T): T {
-  try {
-    return fn();
-  } catch (e) {
-    throw new OrdersError(400, (e as Error).message);
-  }
 }

@@ -158,3 +158,6 @@ export class OrdersError extends Error {
     super(message);
   }
 }
+
+/** The runtime of a `runtime/tier` value: what the chat route compares with a session's runtime. */
+export const runtimeOf = (model: string) => model.slice(0, Math.max(0, model.indexOf("/")));

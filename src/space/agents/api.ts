@@ -36,7 +36,7 @@ import { fixerSystemPrompt } from "../feedback/prompt.ts";
 import { type RosterMember, directorSystemPrompt, engineerSystemPrompt } from "../orders/prompt.ts";
 import { PAGE_EDITOR_TOOLS, pageEditorSystemPrompt } from "../pages/prompt.ts";
 import { developerSystemPrompt } from "../develop/prompt.ts";
-import type { RunTokens } from "./delegations.ts";
+import type { RunTokens } from "./run-tokens.ts";
 import { turnOptions } from "./turn.ts";
 import { bodyFields } from "../decode.ts";
 import { SPACE_APP } from "../space-app.ts";

@@ -288,7 +288,7 @@ When a delegated run ends (`done`, `error`, `stopped`, `timeout`, `interrupted`)
 
 ### Record
 
-Two tables in `space.db` (`src/space/agents/delegations.ts`):
+Two tables in `space.db` (`src/space/agents/delegation-store.ts`):
 
 | table | holds |
 | --- | --- |
@@ -383,7 +383,7 @@ Code: `src/space/orders/` (store, sorting, prompt, service, routes, status line)
 
 ## Phase 2 as built
 
-Code: `src/space/team/` (the full table and its routes), `src/space/agents/delegations.ts` (the record, the run tokens, the service: start, say, stop, follow, result delivery, restart), `src/space/agents/delegations-api.ts` (`/api/delegations*`), `src/space/agents/delegation-view.ts` (the shapes and labels the web shares), `src/space/orders/prompt.ts` (the Director's and the Engineer's prompts, the roster), `src/cli/delegate.ts` (`space delegate`), `src/web/ChatWork.tsx` and `src/web/run-follow.ts` (the chat's approval and question steps, the delegation step, a run follower, shared by the chat and the Orders page). Where it differs from the sections above, this is what runs:
+Code: `src/space/team/` (the full table and its routes), `src/space/agents/delegations.ts` (the service: start, say, stop, follow, result delivery, restart), `delegation-store.ts` (the record), `run-tokens.ts` (the run tokens), `src/space/agents/delegations-api.ts` (`/api/delegations*`), `src/space/agents/delegation-view.ts` (the shapes and labels the web shares), `src/space/orders/prompt.ts` (the Director's and the Engineer's prompts, the roster), `src/cli/delegate.ts` (`space delegate`), `src/web/ChatWork.tsx` and `src/web/run-follow.ts` (the chat's approval and question steps, the delegation step, a run follower, shared by the chat and the Orders page). Where it differs from the sections above, this is what runs:
 
 - **The run token is per turn, not per session.** `RunTokens.mint` makes an `srt_…` secret for a turn of an agent in `DELEGATORS` (today only `space/director`), bound to that run: it names the agent and, through the run, its session, and it dies when the run ends. It is kept in memory only, so a restart ends every token (the turns end too). A turn a delegation starts on this machine gets one bound to that delegation, which only the worktree routes take ([worktrees.md](worktrees.md#who-may-call)). Every other turn has `SPACE_RUN_TOKEN` removed from its environment, also when the service's own environment had one. The chat route also sets `SPACE_API_URL` (`http://<host>:<port>`, `0.0.0.0` read as `127.0.0.1`).
 - **The routes' gate.** `/api/delegations*` are under the gate's `self` policy and check the caller themselves: a live run token, or the owner (the panel, the operator token, under `SPACE_AUTH=builtin` the owner's session); an app's token is 403, an `srt_` token whose turn ended is 401. `POST /api/delegations` and `…/steer` take only a run token (the owner adds a message through the delegate's own chat, as the section above says); `GET` and `…/stop` take both. A token reaches only the delegations its own session started; `GET /api/delegations` without `session` gives a token its session's and the owner the recent ones. `GET /api/delegations/:id` also answers `tail`, the delegate's last steps as one line each, which `show` prints.
@@ -450,7 +450,7 @@ Only real machines can confirm: a delegate run on another machine under the real
 
 ## The command desk as built
 
-Code: `src/space/orders/service.ts` (leads, mode and effort at a turn's start, queue, the schedules' ticker and proposal), `store.ts` (the columns), `schedules.ts` (`order_schedules`, the schedule's checks, the topic title, the proposal's prompt and answer), `api.ts` (the routes), `prompt.ts` (`plainTurnMessage`, the Director's checkpoint rule), `status.ts` (`endsWithQuestion`), `src/space/runtimes/types.ts` (`chatFeatures`), `src/cli/orders.ts` (`space orders schedule`). Tests: `src/space/orders/desk.test.ts` (scripted turns), `director.test.ts` (a topic led by the Engineer on the real chat route with the live stand-in), `src/cli/orders.test.ts`. The page that uses it: [The command desk page as built](#the-command-desk-page-as-built). This is what runs.
+Code: `src/space/orders/service.ts` (leads, mode and effort at a turn's start, queue), `scheduled-orders.ts` (the schedules' ticker and proposal), `store.ts` (the columns), `schedules.ts` (`order_schedules`, the schedule's checks, the topic title, the proposal's prompt and answer), `api.ts` (the routes), `prompt.ts` (`plainTurnMessage`, the Director's checkpoint rule), `status.ts` (`endsWithQuestion`), `src/space/runtimes/types.ts` (`chatFeatures`), `src/cli/orders.ts` (`space orders schedule`). Tests: `src/space/orders/desk.test.ts` (scripted turns), `director.test.ts` (a topic led by the Engineer on the real chat route with the live stand-in), `src/cli/orders.test.ts`. The page that uses it: [The command desk page as built](#the-command-desk-page-as-built). This is what runs.
 
 ### A topic's lead
 

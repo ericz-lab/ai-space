@@ -446,12 +446,12 @@ describe("scheduled orders", () => {
     expect(r.status).toBe(201);
     // 2026-12-07T00:00Z is 09:00 in Seoul: the next run is tomorrow's.
     expect(r.body.schedule).toEqual({ id: 1, title: "Morning brief", text: "Summarise my inbox", to: null, model: null, schedule: cron, into: "new", topicId: null, enabled: true, createdAt: "2026-12-07T00:00:00.000Z", lastAt: null, nextAt: "2026-12-08T00:00:00.000Z", lastOrderId: null });
-    await h.service.tickSchedules();
+    await h.service.scheduled.tickSchedules();
     expect(h.store.unsorted()).toEqual([]);
     expect(h.store.topics()).toEqual([]);
     // Three days later (two slots missed): one order, then the next slot from now.
     h.clock.now = Date.parse("2026-12-10T03:00:00Z");
-    await h.service.tickSchedules();
+    await h.service.scheduled.tickSchedules();
     await h.service.idle();
     expect(h.prompts).toEqual([]);
     const topic = h.store.topics()[0]!;
@@ -462,7 +462,7 @@ describe("scheduled orders", () => {
     expect(after).toMatchObject({ lastAt: h.clock.now, nextAt: Date.parse("2026-12-11T00:00:00Z"), lastOrderId: 1, topicId: null });
     // A restart between the order and the bookkeeping: the same due time answers the first order.
     h.store.schedules.patch(1, { nextAt: Date.parse("2026-12-08T00:00:00Z") });
-    await h.service.tickSchedules();
+    await h.service.scheduled.tickSchedules();
     await h.service.idle();
     expect(h.store.topics()).toHaveLength(1);
     expect(scheduleClientId(1, 5)).toBe(scheduleClientId(1, 5));
@@ -477,7 +477,7 @@ describe("scheduled orders", () => {
     expect(s.schedule).toEqual({ kind: "every", everyMs: 3_600_000, anchorMs: h.clock.now });
     expect(s.to).toBe("engineer");
     h.clock.now += 3_600_000;
-    await h.service.tickSchedules();
+    await h.service.scheduled.tickSchedules();
     await h.service.idle();
     const first = h.store.schedules.get(1)!.topicId!;
     expect(h.store.topic(first)).toMatchObject({ agent: engineer, title: "Check builds · 2026-12-07 UTC" });
@@ -485,7 +485,7 @@ describe("scheduled orders", () => {
     h.turns[0]!.end("green", "sid-b");
     await h.service.idle();
     h.clock.now += 3_600_000;
-    await h.service.tickSchedules();
+    await h.service.scheduled.tickSchedules();
     await h.service.idle();
     expect(h.store.ofTopic(first)).toHaveLength(2);
     expect(h.bodies[1]).toMatchObject({ sessionId: "sid-b" });
@@ -494,7 +494,7 @@ describe("scheduled orders", () => {
     // Archived: a new topic, which becomes the one it keeps.
     h.service.renameTopic(first, { archived: true });
     h.clock.now += 3_600_000;
-    await h.service.tickSchedules();
+    await h.service.scheduled.tickSchedules();
     await h.service.idle();
     const second = h.store.schedules.get(1)!.topicId!;
     expect(second).not.toBe(first);
@@ -507,11 +507,11 @@ describe("scheduled orders", () => {
     const h = harness();
     await h.call("/api/orders/schedules", "POST", { title: "Call", text: "Remind me to call", schedule: { kind: "at", at: "2026-12-07T18:00:00+09:00" } });
     h.clock.now = Date.parse("2026-12-07T09:00:00Z");
-    await h.service.tickSchedules();
+    await h.service.scheduled.tickSchedules();
     await h.service.idle();
     expect(h.store.topics()[0]!.title).toBe("Call · 2026-12-07");
     expect(h.store.schedules.get(1)).toMatchObject({ enabled: false, nextAt: null });
-    await h.service.tickSchedules();
+    await h.service.scheduled.tickSchedules();
     expect(h.store.topics()).toHaveLength(1);
     // A cron, run by hand: an order now, its next run unchanged.
     await h.call("/api/orders/schedules", "POST", { title: "Brief", text: "Brief me", schedule: cron, enabled: false });
