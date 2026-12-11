@@ -40,11 +40,11 @@ export function createDelegationRoutes(opts: DelegationApiOptions): Record<strin
   /** The caller: a run (its token), the owner (null), or a refusal. */
   const who = async (req: Request, runOnly: boolean): Promise<RunCaller | null | Response> => {
     const t = bearer(req);
-    const run = t ? opts.tokens.resolve(t) : undefined;
+    const run = t ? opts.tokens.callerOf(t) : undefined;
+    if (run === "stale") return error(401, "this run token is not valid any more: it works only while its turn runs");
     // A delegate's token is for the worktree routes; a delegate cannot delegate further.
     if (run?.delegation !== undefined) return error(403, "this run token belongs to a delegate's turn: it reaches only `space worktree`, not the delegations");
     if (run) return run;
-    if (t && t.startsWith("srt_")) return error(401, "this run token is not valid any more: it works only while its turn runs");
     if (runOnly) return error(403, "only a delegating agent's turn may do this, with its SPACE_RUN_TOKEN; the person adds to a delegate in the delegate's own chat");
     return (await opts.owner(req)) ?? null;
   };
