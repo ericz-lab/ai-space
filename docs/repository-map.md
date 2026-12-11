@@ -193,11 +193,22 @@ Tests sit next to the code they test and are named `*.test.ts`.
 - `args.ts` (hand-written flag parser)
 - `client.ts` (URL and token resolution, fetch, JSON and SSE readers)
 - `output.ts` (tables, relative times, formatters)
-- `common.ts` (task lookup, schedule text, JSON bodies, confirmations), one file per noun (`status.ts`, `app.ts` with `newapp.ts`, `deploy.ts`, `studio.ts` (`space app create`/`build`, docs/app-studio.md) and `package.ts` (`space app pack`, `inspect-package`, `packages`, `open`, `rollback`, `remove-package`, `release`, `keygen`, and a package file's install: offline application packages), `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `auth.ts` (`space auth`: the owner's password and sessions on `space.db` directly, docs/auth.md), `memory.ts` (`space memory`: the agents' memory files), `mesh.ts` (`space mesh status`, docs/mesh.md), `usage.ts` (`space usage`, docs/usage.md), `develop.ts` (`space develop`: the Develop page's projects and sessions, docs/develop.md#the-command), `delegate.ts` (`space delegate`, from a Director turn), `worktree.ts` (`space worktree`, docs/worktrees.md) with `worktree-diff.ts` (`space worktree diff`: the changes as a patch, `--stat`) and `worktree-pr.ts` (`space worktree pr`: the pull request, `--send checks|comments`), `orders.ts` (`space orders import`, `space orders schedule`) with `orders-issues.ts` (`space orders from-issue`, `space orders issues`) and `orders-goal.ts` (`space orders give`, `space orders goal`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults`, `service.ts` for `service` (ai-space's own background service), `upgrade`, `uninstall` and `open`, `completion.ts`)
+- `common.ts` (task lookup, schedule text, JSON bodies, confirmations), one file per noun (`status.ts`, `app.ts` with `newapp.ts`, `deploy.ts`, `studio.ts` (`space app create`/`build`, docs/app-studio.md) and `package.ts` (`space app pack`, `inspect-package`, `packages`, `open`, `rollback`, `remove-package`, `release`, `keygen`, and a package file's install: offline application packages), `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `auth.ts` (`space auth`: the owner's password and sessions on `space.db` directly, docs/auth.md), `memory.ts` (`space memory`: the agents' memory files), `mesh.ts` (`space mesh status`, docs/mesh.md), `usage.ts` (`space usage`, docs/usage.md), `develop.ts` (`space develop`: the Develop page's projects and sessions, docs/develop.md#the-command), `delegate.ts` (`space delegate`, from a Director turn), `worktree.ts` (`space worktree`, docs/worktrees.md) with `worktree-diff.ts` (`space worktree diff`: the changes as a patch, `--stat`) and `worktree-pr.ts` (`space worktree pr`: the pull request, `--send checks|comments`), `orders.ts` (`space orders import`, `space orders schedule`) with `orders-issues.ts` (`space orders from-issue`, `space orders issues`) and `orders-goal.ts` (`space orders give`, `space orders goal`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults` (the walk-through of `setup` is in `setup/`), `service.ts` for `service` (ai-space's own background service), `upgrade`, `uninstall` and `open`, `completion.ts`)
 - `testing.ts` (the scripted-fetch runner the tests use); `testing-golden.ts` (golden transcripts: a verb's whole body run against a scripted Server, compared with `__golden__/<noun>.txt`, docs/testing.md#golden-files).
 - `__golden__/` holds those transcripts, one file per noun's test (`router.txt`, `catalog.txt`, `backup.txt`, `model.txt`, `task.txt`, `app.txt`, `develop.txt`), and the files `app new` writes (`newapp-space.yaml`, `newapp-files.txt`).
 
 Every verb calls a route of the running ai-space; only the ones that must work with it down touch the disk.
+
+### src/cli/setup/
+
+The interactive `space setup` command:
+
+- `setup.ts` (the walk-through: the basic install (bun, one logged-in runtime, the user service manager; git optional; magpie offered as a runtime when its gateway answers; core values; who runs the services), then the optional extensions `github`, `ingress`, `backup`, `notifications`, `peers`, each also `setup <extension>`; verification (test message, S3 list, peer snapshot), in-place `.env` update, and a closing report of the basic install and each extension's state)
+- `tools.ts` (the basic install's host tools checked)
+- `extensions.ts` (the extensions, when each is on, and its tools: `gh`, the tunnel's `cloudflared` unit, the optional `cf` login, `caddy`, `tar`/`zstd`, checked only when it is on)
+- `cloudflare.ts` (the Cloudflare objects a space needs (tunnel, ingress, DNS, Access, R2 bucket, peer service token) and the `cf` CLI commands that create them, in order; `setup` prints them; inventory in `docs/cloudflare.md`).
+
+Procedure in `docs/install.md`.
 
 ### src/space/
 
@@ -439,6 +450,7 @@ Chat notifications:
 - `index.ts` (what the rest of ai-space imports)
 - `types.ts` (data model)
 - `channels.ts` (`SPACE_NOTIFY_*` URLs and per-kind limits)
+- `forms.ts` (what `space setup` asks for each kind and the channel URL it builds from the answers)
 - `render.ts` (text composition, escaping, splitting)
 - `transports.ts` (one sender per chat app)
 - `spec.ts` (`notify:` manifest section and request validation)
@@ -774,12 +786,6 @@ Who may call the Space API: bearer parsing, constant-time token comparison, `isO
 
 Every API module checks tokens through it.
 
-### src/space/cloudflare.ts
-
-The Cloudflare objects a space needs (tunnel, ingress, DNS, Access, R2 bucket, peer service token) and the `cf` CLI commands that create them, in order; `setup` prints them.
-
-Inventory in `docs/cloudflare.md`.
-
 ### src/space/config.ts
 
 The workspace `.env` and the environment read into one `Config` (`loadConfig`), plus the openers the entry point and the CLI share (`openStorage`, `openBackups`, `backupTaskDefaults`) and the checkout paths (`SPACE_ROOT`, `SHARED_SKILLS`, `ENTRY`).
@@ -833,12 +839,6 @@ Where releases are published (`RELEASE_REPO`, `MIRROR_HOST`, `RELEASE_MIRROR`) a
 Ai-space's own background service on this machine, the one place that knows the service manager (docs/release.md#the-background-service): the systemd user unit rendered from `deploy/ai-space.service`, the LaunchAgent `ai.space.server` and on Windows the Task Scheduler task `ai-space`, `serviceInstall`/`Start`/`Stop`/`Restart`/`Remove`/`Status` over `services/systemd.ts` and `services/launchd.ts`, the workspace of the installed unit, `serviceInfo` (`space service info --json`: the unit, whether it runs, its root and `source` release/checkout/unknown, read only; AI Space Desktop decides by it what it may manage), and the plan and run of `space uninstall`.
 
 `deploy/install.sh` calls it; `install`, `remove` and `uninstall` refuse a workspace the retired Local edition's app marked as its own (`installation.json` with `"managedBy": "ai-space-local"`).
-
-### src/space/setup.ts
-
-The interactive `setup` command: the basic install (bun, one logged-in runtime, the user service manager; git optional; magpie offered as a runtime when its gateway answers; core values; who runs the services), then the optional extensions `github`, `ingress`, `backup`, `notifications`, `peers`, each also `setup <extension>` and its tools (`gh`, the tunnel's `cloudflared` unit, the optional `cf` login, `caddy`, `tar`/`zstd`) checked only when it is on; verification (test message, S3 list, peer snapshot), in-place `.env` update, and a closing report of the basic install and each extension's state.
-
-Procedure in `docs/install.md`.
 
 ### src/space/space-app.ts
 

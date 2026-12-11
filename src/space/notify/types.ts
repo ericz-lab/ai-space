@@ -8,7 +8,8 @@
  */
 import type { NotifyAction, ReplyTarget } from "./reply.ts";
 
-export const CHANNEL_KINDS = ["telegram", "discord", "slack", "feishu", "dingtalk", "wecom", "bark", "ntfy", "webhook", "stdout"] as const;
+/** Every kind, in the order `space setup` offers them (notify/forms.ts). */
+export const CHANNEL_KINDS = ["telegram", "feishu", "discord", "slack", "dingtalk", "wecom", "bark", "ntfy", "webhook", "stdout"] as const;
 export type ChannelKind = (typeof CHANNEL_KINDS)[number];
 
 export const LEVELS = ["info", "success", "warn", "alert", "report"] as const;

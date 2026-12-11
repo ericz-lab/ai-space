@@ -189,6 +189,7 @@ src/cli/orders.ts         `space orders`; orders-goal.ts (give, goal), orders-is
 src/cli/worktree.ts       `space worktree`; worktree-pr.ts (pr), worktree-diff.ts (diff)
 src/cli/service.ts        `space service`, `upgrade`, `uninstall`, `open`
 src/cli/lifecycle.ts      init, install-defaults, setup, codex-upgrade, start
+src/cli/setup/            setup's walk-through (setup.ts), its tool and extension checks, the Cloudflare plan
 src/cli/status.ts, auth.ts, task.ts, logs.ts, model.ts, usage.ts, notify.ts, backup.ts, chat.ts, delegate.ts,
         develop.ts, pages.ts, event.ts, consumer.ts, peer.ts, connection.ts, mesh.ts, memory.ts, router.ts,
         api.ts, completion.ts: one noun each
