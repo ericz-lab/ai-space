@@ -49,6 +49,7 @@ export default function Omnibox({ entries, onOpen, onAsk, focusSignal, onOpenSho
   const [q, setQ] = useState(draftText);
   useEffect(() => { draftText = q; }, [q]);
   const [focused, setFocused] = useState(false);
+  const blurTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [sel, setSel] = useState(0);
   const field = useRef<HTMLTextAreaElement>(null);
   const [resolution, setResolution] = useState<{ query: string; intents: Intent[]; agentIntents: AgentIntentView[]; ambiguous: boolean } | null>(null);
@@ -281,11 +282,15 @@ export default function Omnibox({ entries, onOpen, onAsk, focusSignal, onOpenSho
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={onKey}
           onFocus={() => {
+            clearTimeout(blurTimer.current);
             setFocused(true);
             refresh();
           }}
-          // A click on a row lands before the blur hides the list.
-          onBlur={() => setTimeout(() => setFocused(false), 150)}
+          // A click on a row lands before the blur hides the list. Focus that comes straight back (copying
+          // over plain http selects a hidden textarea for a moment) keeps it open.
+          onBlur={() => {
+            blurTimer.current = setTimeout(() => setFocused(false), 150);
+          }}
         />
         {resolving && showList && (
           <span className="omni-resolving" role="status">
