@@ -17,6 +17,7 @@ import {
   parseServiceInfo,
   payloadIsNewer,
   outputTail,
+  parseEnvText,
   portFromEnv,
   type Probe,
   waitForLocalSpace,
@@ -56,6 +57,11 @@ describe("looking for a Space on this computer", () => {
     expect(workspaceEnvFile("/home/ada")).toBe("/home/ada/.ai-space/.env");
     expect(workspaceEnvFile("/home/ada/", "")).toBe("/home/ada/.ai-space/.env");
     expect(workspaceEnvFile("/home/ada", "/srv/space/")).toBe("/srv/space/.env");
+  });
+
+  test("the .env is read as the service reads it", () => {
+    const text = ["# workspace", "SPACE_PORT=8700", "# SPACE_HUB_TOKEN=x", 'export SPACE_NAME="old name"', "", "OTHER='x y'", "=nokey", "noequals", ""].join("\n");
+    expect(parseEnvText(text)).toEqual({ SPACE_PORT: "8700", SPACE_NAME: "old name", OTHER: "x y" });
   });
 
   test("SPACE_PORT is read from the .env text", () => {

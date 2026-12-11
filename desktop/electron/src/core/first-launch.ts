@@ -1,5 +1,3 @@
-import { parseEnvText } from "./peer.ts";
-
 /**
  * The rules of AI Space Desktop's Space on this computer: two entries at the first launch, the AI
  * Space on this computer or one on another machine. The first connects straight to the one found
@@ -20,6 +18,22 @@ export const START_EVERY_MS = 1_000;
 export function workspaceEnvFile(home: string, spaceHome?: string | null): string {
   const dir = (spaceHome?.trim() || `${home.replace(/\/+$/, "")}/.ai-space`).replace(/\/+$/, "");
   return `${dir}/.env`;
+}
+
+/** The workspace `.env` as a map, read as the service reads it (src/space/workspace.ts `readWorkspaceEnv`). */
+export function parseEnvText(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim().replace(/^export\s+/, "");
+    let value = line.slice(eq + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+    out[key] = value;
+  }
+  return out;
 }
 
 /** `SPACE_PORT` of a workspace `.env`, when it names a port. */
