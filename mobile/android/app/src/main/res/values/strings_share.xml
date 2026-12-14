@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A picture shared to the app, and Pending Shares (iOS SharedCaptureView, Localizable.strings). -->
+<resources>
+    <string name="share_loading_picture">Loading picture…</string>
+    <string name="share_saved">Saved</string>
+    <string name="share_picture">Shared picture</string>
+    <string name="share_space">Space</string>
+    <string name="share_save_to">Save to</string>
+    <string name="share_no_destination">No destination</string>
+    <string name="share_note">Add a note (optional)</string>
+    <string name="share_frozen">Retries keep the same picture and destination to avoid duplicate saves.</string>
+    <string name="share_save">Save</string>
+    <string name="share_retry">Retry Save</string>
+    <string name="share_footer">Unsaved pictures stay on this device in ai-space → Settings → Pending Shares.</string>
+    <string name="share_loading_targets">Loading destinations…</string>
+    <string name="share_reload">Reload Destinations</string>
+    <string name="share_pending">Pending Shares</string>
+    <string name="share_none">No pending shares.</string>
+    <string name="share_delete_question">Delete this pending picture?</string>
+    <string name="share_delete">Delete</string>
+    <string name="share_done">Done</string>
+    <string name="share_cancel">Cancel</string>
+    <string name="share_too_many">Save or delete a pending picture before sharing another one.</string>
+    <string name="share_unreadable">That picture could not be read. Pick another one.</string>
+    <string name="share_no_space">Open ai-space and add a Space first. Your picture stays in Pending Shares.</string>
+    <string name="share_no_targets">This Space has no apps that accept pictures.</string>
+    <string name="share_target_gone">The original destination is unavailable. Retry when it is available again.</string>
+    <string name="share_sign_in">Open ai-space and sign in again, then retry from Pending Shares. Your picture is kept on this device.</string>
+    <string name="share_unreadable_answer">The Space returned an unreadable response. Your picture is still pending.</string>
+    <string name="share_conflict">This picture was changed in another window. Reopen it from Pending Shares.</string>
+</resources>

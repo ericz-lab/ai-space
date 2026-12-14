@@ -70,7 +70,7 @@ export type CompleteInput = {
   timeoutMs: number;
   /** Output cap where the runtime has one (the API); a CLI has none. */
   maxTokens: number;
-  /** Cap on thinking tokens; 0 turns thinking off; absent = the runtime's default. */
+  /** Cap on thinking tokens, where the runtime and model take one (current Claude models do not; the API runtime ignores it); absent = the runtime's default. */
   thinking?: number;
   /** Explicit per-request speed tier; currently supported by local Codex streaming only. */
   serviceTier?: "priority" | "default";
@@ -116,10 +116,10 @@ export type OnDelta = (text: string) => void;
 /**
  * `model`: the concrete model, when another space resolved the tier (a peer runtime). `served`: what
  * an upstream gateway said answered the call (magpie's `X-Magpie-Model`, `provider/model`), recorded
- * in the call's trace.
+ * in the call's trace. `truncated`: the answer stopped at the output cap, so the text is cut short.
  */
 export type CompleteOutcome =
-  | { ok: true; text: string; usage?: Usage; costUsd?: number; priceBasis?: PriceBasis; backend: Backend; model?: string; served?: string }
+  | { ok: true; text: string; truncated?: boolean; usage?: Usage; costUsd?: number; priceBasis?: PriceBasis; backend: Backend; model?: string; served?: string }
   | { ok: false; error: string; usage?: Usage; costUsd?: number; priceBasis?: PriceBasis; backend: Backend; model?: string; served?: string };
 
 /** Write authorisation tiers a chat turn or an agent task may ask for; absent means read-only (the headless default). */
@@ -131,27 +131,29 @@ export type ChatEffort = (typeof CHAT_EFFORTS)[number];
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
 
 /**
- * What an interactive chat turn of a runtime does with three of the chat route's settings
+ * What an interactive chat turn of a runtime does with four of the chat route's settings
  * (docs/runtimes.md#live-chat): `plan`, the `plan` permission mode taken as a mode of its own (Claude
  * Code's `--permission-mode plan`, Antigravity's ACP mode `plan`, Codex's read-only sandbox with no
  * approvals); `effort`, the `effort` field (Claude Code's `--effort`, Antigravity's `thought_level`);
- * `steer`, a message added to a running turn. DeepSeek Harness reads `plan` as its read-only default
- * and has neither of the others; a runtime without chat has none.
+ * `steer`, a message added to a running turn; `fork`, a turn on a copy of a session (`fork` in the
+ * chat route, docs/sessions.md: Claude Code's `--fork-session`, Codex's `thread/fork` and `exec fork`).
+ * DeepSeek Harness reads `plan` as its read-only default and has none of the others; a runtime
+ * without chat has none.
  */
-export type ChatFeatures = { plan: boolean; effort: boolean; steer: boolean };
+export type ChatFeatures = { plan: boolean; effort: boolean; steer: boolean; fork: boolean };
 
 const CHAT_FEATURES: Record<RuntimeKind, ChatFeatures> = {
-  "claude-code": { plan: true, effort: true, steer: true },
-  "codex-cli": { plan: true, effort: false, steer: true },
-  "deepseek-harness": { plan: false, effort: false, steer: false },
-  "agy-cli": { plan: true, effort: true, steer: false },
-  "anthropic-api": { plan: false, effort: false, steer: false },
+  "claude-code": { plan: true, effort: true, steer: true, fork: true },
+  "codex-cli": { plan: true, effort: false, steer: true, fork: true },
+  "deepseek-harness": { plan: false, effort: false, steer: false, fork: false },
+  "agy-cli": { plan: true, effort: true, steer: false, fork: false },
+  "anthropic-api": { plan: false, effort: false, steer: false, fork: false },
 };
 
 /** A runtime's chat features, from its kind; all false for a runtime that does not chat. */
 export function chatFeatures(r: { kind: string; capabilities: { chat: boolean } }): ChatFeatures {
   const known = CHAT_FEATURES[r.kind as RuntimeKind];
-  return r.capabilities.chat && known ? { ...known } : { plan: false, effort: false, steer: false };
+  return r.capabilities.chat && known ? { ...known } : { plan: false, effort: false, steer: false, fork: false };
 }
 
 /** An agent task: the prompt on stdin, the runtime's own tools, inside the app directory. */
@@ -197,6 +199,12 @@ export type ChatTurn = {
   systemPrompt?: string;
   allowedTools?: string[];
   cwd: string;
+  /**
+   * Directories outside `cwd` the agent may read and write in every write tier (its memory,
+   * docs/app-spec.md#memory). Claude Code gets `--add-dir` and an `Edit` allow rule for each; Codex
+   * makes them writable where its sandbox writes at all (edit files); other runtimes ignore them.
+   */
+  addDirs?: string[];
   env?: Record<string, string | undefined>;
   /**
    * The client answers approvals and may add messages while the turn runs: the turn goes to a
@@ -204,6 +212,18 @@ export type ChatTurn = {
    * without live chat ignores it and runs the turn as usual.
    */
   interactive?: boolean;
+  /**
+   * Fork the conversation `sessionId` names instead of resuming it: the turn runs on a copy of its
+   * history up to now under a new session id, and the original is left as it was (docs/sessions.md).
+   * Only a runtime whose chat features say `fork`; the chat route refuses it for the others.
+   */
+  fork?: boolean;
+  /**
+   * With `fork`: the copy ends at this point of the conversation instead of its latest: Claude Code's
+   * `--resume-session-at <assistant message id>`, Codex's `thread/fork` with `lastTurnId <turn id>`
+   * (docs/develop.md#checkpoints-and-rewind). The chat route refuses it for the other runtimes.
+   */
+  resumeAt?: string;
 };
 
 /** A message the person adds to a running turn. */
@@ -212,6 +232,14 @@ export type SteerInput = { message: string; images?: ChatImage[] };
 /** The person's answer to an approval request: run the action once, or refuse it. */
 export const APPROVAL_DECISIONS = ["allow", "deny"] as const;
 export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number];
+/**
+ * How far an `allow` reaches when the request offers more than once (its `scopes` in the
+ * `approval_request` event): `session` allows the same kind of action for the rest of the
+ * conversation's process (Claude Code's `permission_suggestions` applied to the session, Codex's
+ * `acceptForSession`).
+ */
+export const APPROVAL_SCOPES = ["session"] as const;
+export type ApprovalScope = (typeof APPROVAL_SCOPES)[number];
 
 /**
  * A question the agent asks the person while its turn runs (an `approval_request` whose `tool` is
@@ -234,7 +262,7 @@ export type ChatHandle = {
    * Answer an approval request (`approval_request` event); false for an unknown or settled one.
    * A question is answered with `allow` and its `answers`; `deny`, or `allow` without answers, skips it.
    */
-  respond?: (id: string, decision: ApprovalDecision, answers?: QuestionAnswers) => boolean;
+  respond?: (id: string, decision: ApprovalDecision, answers?: QuestionAnswers, scope?: ApprovalScope) => boolean;
 };
 
 export type ChatCallbacks = {
@@ -310,7 +338,7 @@ export type ImageOutcome =
  * tools it called. `steps` holds the assistant's text and tool calls in the order they happened,
  * with each call's input and output, where the runtime's records have them.
  */
-export type TranscriptMessage = { role: "user"; text: string } | { role: "ai"; text: string; tools: { name: string; hint: string }[]; steps?: TranscriptStep[] };
+export type TranscriptMessage = { role: "user"; text: string; /** Codex: the turn the message belongs to (its rollout's `turn_id`). */ turnId?: string } | { role: "ai"; text: string; tools: { name: string; hint: string }[]; steps?: TranscriptStep[] };
 
 export type TranscriptStep =
   | { kind: "text"; text: string }
@@ -335,12 +363,52 @@ export type RuntimeAdapter = {
    * interactive turn on a runtime with live chat, to steer it and answer its approvals.
    */
   chat(turn: ChatTurn, cb: ChatCallbacks): ChatHandle;
-  /** Close the processes live chat keeps between turns (service shutdown). */
-  closeLive?(): void;
+  /** Close the processes live chat keeps between turns (service shutdown); settles when they have exited. */
+  closeLive?(): Promise<void>;
   /** Pictures from a prompt and optional input images; only a runtime whose capabilities say `image`. */
   image?(input: ImageInput, signal?: AbortSignal): Promise<ImageOutcome>;
   /** A past chat session from the runtime's own records; null when it has none. */
   transcript?(cwd: string, sessionId: string): Promise<TranscriptMessage[] | null>;
+  // Develop: chat or CLI (docs/develop.md#chat-or-cli)
+  /**
+   * The runtime's own interactive CLI on a conversation, in a terminal: the command and the
+   * environment the adapter would give its chat process. Absent: the CLI has no interactive resume.
+   */
+  interactiveCli?(input: CliStart): CliLaunch | { error: string };
+  /**
+   * End the live process kept for conversation `sid`, before another process writes it: `busy`
+   * when a turn runs in it (nothing is closed), `closed` once it exited, `none` when there was none.
+   */
+  closeLiveSession?(sid: string): Promise<"closed" | "none" | "busy">;
+};
+
+// Develop: chat or CLI (docs/develop.md#chat-or-cli)
+/** What the interactive CLI is started on: the conversation (or none yet), directory and settings. */
+export type CliStart = {
+  cwd: string;
+  /** The conversation to resume; absent: a fresh one. */
+  sessionId?: string;
+  /** For a fresh conversation, the id to give it when the CLI takes one (Claude Code's `--session-id`). */
+  newSessionId?: string;
+  model?: string;
+  /** The chat route's permission mode (`acceptEdits`, `plan`, `bypassPermissions`), absent for ask. */
+  permissionMode?: string;
+  effort?: string;
+  systemPrompt?: string;
+  /** The environment the chat route gives a turn; the adapter adds its own (a gateway's). */
+  env: Record<string, string | undefined>;
+};
+
+export type CliLaunch = {
+  /** The whole command line, binary first. May hold a secret (a gateway's `--settings`): never shown. */
+  argv: string[];
+  env: Record<string, string | undefined>;
+  /**
+   * After the CLI exited: the conversation it wrote since `since` (ms), read from the runtime's own
+   * records; null when it wrote none. A resumed conversation that kept its id answers that id;
+   * `exclude` names conversations of the same directory that are someone else's.
+   */
+  conversation(since: number, exclude?: string[]): Promise<string | null>;
 };
 
 // ---------------------------------------------------------------- specs

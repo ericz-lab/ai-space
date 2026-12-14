@@ -80,6 +80,9 @@ git tag v0.2.0
 git push origin main v0.2.0        # origin is GitHub; the deploy remotes are separate
 ```
 
+The machines that run from source take the commit with `bun run deploy` (one canary first, then
+the rest, each checked and rolled back on failure: [install.md](install.md#git-push-deploys)).
+
 The tag must equal `package.json`'s version, or the run stops at its first job. The run
 (`.github/workflows/release.yml`):
 
@@ -166,8 +169,8 @@ release: `mirror.ts` purges when `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID`
 repository has neither yet, so the owner's Mac release job purges after the mirror run ends.
 
 Every step is a script in the repository, so the same commands run locally:
-`bun release/server.ts --out <dir> --os <os> --arch <arch>`, `bun run release:smoke <archive>`,
-`bun run release:electron`.
+`bun release/server.ts --out <dir> --os <os> --arch <arch>`, `bun release/smoke.ts <archive>`,
+`bun release/electron.ts`.
 
 ## Signing secrets
 
@@ -349,7 +352,7 @@ Afterwards, on the machine:
 ## The background service
 
 One installer serves both systems; what differs is the service manager that keeps ai-space
-running, and that difference lives in one place: `space service` (`src/space/service.ts`), which
+running, and that difference lives in one place: `space service` (`src/space/services/server.ts`), which
 `deploy/install.sh` calls instead of writing a unit itself.
 
 | | Linux | Mac |

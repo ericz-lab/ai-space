@@ -5,7 +5,8 @@ import { listSnapshots, readSidecar } from "./catalog.ts";
 import type { BackupDeps } from "./run.ts";
 import { stagingRoot } from "./run.ts";
 import { MANIFEST_NAME, STAGE_BLOBS, STAGE_DATABASES, STAGE_FILES } from "./snapshot.ts";
-import { SPACE_APP, type SnapshotManifest, stamp } from "./types.ts";
+import { SPACE_APP } from "../../space-app.ts";
+import { type SnapshotManifest, stamp } from "./types.ts";
 
 /**
  * Restore: fetch a snapshot, check it, unpack it into the data-dir layout.

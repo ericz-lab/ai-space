@@ -4,11 +4,9 @@
  * and menus, the words from core's table where it has them (`floatingBall`, `ballTop`, `deskPet`,
  * `deskPetWhere`, …). What each system cannot do (native Wayland) is said here, not attempted.
  */
-import type { BallPrefsView } from "../../main/features/floating-ball.ts";
-import type { PetPrefsView } from "../../main/features/desk-pet.ts";
+import type { PetPlace, PetPrefsView, PetSize } from "../../shared/desk-pet.ts";
+import type { BallPrefsView, Section } from "../../shared/floating-ball.ts";
 import type { Key } from "../../shared/i18n.ts";
-import type { PetPlace, PetSize } from "../../shared/desk-pet.ts";
-import type { Section } from "../../shared/floating-ball.ts";
 import { space, useShell } from "./bridge.ts";
 import "./ornaments.css";
 

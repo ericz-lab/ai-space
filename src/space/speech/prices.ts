@@ -26,9 +26,6 @@ export function priceFor(opts: { url: string; asrModel: string; ttsModel: string
   return { ...(transcribe !== undefined ? { transcribePerMinute: transcribe } : {}), ...(speak !== undefined ? { speakPerMillionChars: speak } : {}) };
 }
 
-/** MiniMax's list prices on the host they are listed for (its international site); the same lookup. */
-export const minimaxPriceFor = priceFor;
-
 /** USD for one call's figures, rounded to a millionth; undefined without the price or the figure. */
 export function costOf(price: Price | undefined, capability: string, figures: { audioSeconds?: number; chars?: number }): number | undefined {
   if (!price) return undefined;

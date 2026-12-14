@@ -56,6 +56,7 @@ describe("space mood", () => {
     const mood = spaceMood({ ...quiet, running: [asking, run("a/b", "running", 1_000)], waiting: [asking], ended: [run("c/d", "error", 60_000, 30_000)], unread: 3, title: titles }, NOW);
     expect(mood).toMatchObject({ state: "waiting", reason: "approval", move: "stay", say: { en: "Planner is waiting for you", zh: "规划师 在等你" }, open: { kind: "chat", agent: "ai-todo/planner" } });
     expect(mood.counts).toEqual({ running: 2, waiting: 1, failed: 1, unread: 3, alerts: 0, feedback: 0 });
+    expect(mood.agents).toEqual({ "ai-todo/planner": "waiting", "a/b": "working" });
   });
 
   test("a failure shows for ten minutes, until the agent runs again", () => {
@@ -102,9 +103,9 @@ describe("SpaceMood", () => {
     let now = NOW;
     let reads = 0;
     const mood = new SpaceMood({
-      running: () => (reads++, []),
+      running: () => [],
       waiting: () => [],
-      recent: () => [run("a/b", "done", 30_000, 20_000), run("a/c", "running", 5_000)],
+      recent: () => (reads++, [run("a/b", "done", 30_000, 20_000), run("a/c", "running", 5_000)]),
       unread: () => {
         throw new Error("db locked");
       },
@@ -117,6 +118,21 @@ describe("SpaceMood", () => {
     now += 2;
     mood.read();
     expect(reads).toBe(2);
+  });
+
+  test("serves each agent's state fresh while the rest of the mood is cached", () => {
+    let running: RunInfo[] = [];
+    let waiting: RunInfo[] = [];
+    const mood = new SpaceMood({ running: () => running, waiting: () => waiting, recent: () => [], now: () => NOW });
+    expect(mood.read()).toMatchObject({ state: "sleep", agents: {} });
+    const asking = run("space/engineer", "running", 2_000);
+    running = [run("space/director", "running", 1_000), asking];
+    waiting = [asking];
+    // Within the cache: the state is the cached one, the agents are not.
+    expect(mood.read()).toMatchObject({ state: "sleep", agents: { "space/director": "working", "space/engineer": "waiting" } });
+    running = [];
+    waiting = [];
+    expect(mood.read().agents).toEqual({});
   });
 
   test("asks the inbox for the alerts of the last ALERT_MS", () => {
@@ -189,6 +205,7 @@ describe("GET /api/pets/mood", () => {
   test("serves the mood, and an idle one without a source", async () => {
     const mood = new SpaceMood({ running: () => [run("a/b", "running", 1_000)], waiting: () => [], recent: () => [], now: () => NOW });
     expect(await (await routes(mood)(new Request("http://x/api/pets/mood"))).json()).toMatchObject({ ok: true, state: "working", move: "roam", open: { kind: "chat", agent: "a/b" } });
-    expect(await (await routes()(new Request("http://x/api/pets/mood"))).json()).toMatchObject({ ok: true, state: "idle", move: "roam", counts: { running: 0 } });
+    expect(await (await routes(mood)(new Request("http://x/api/pets/mood"))).json()).toMatchObject({ agents: { "a/b": "working" } });
+    expect(await (await routes()(new Request("http://x/api/pets/mood"))).json()).toMatchObject({ ok: true, state: "idle", move: "roam", counts: { running: 0 }, agents: {} });
   });
 });

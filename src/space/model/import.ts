@@ -18,6 +18,7 @@ import type { ModelStore } from "./store.ts";
  * are what the CLI's fixed prefix produces.
  */
 
+/** @public The line format apps write (docs/model.md); the parser below reads it field by field. */
 export type ImportLine = {
   ts: string;
   tag?: string;

@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { alternate, buildPrompt, replayable } from "./prompt.ts";
-import type { Attachment, Message } from "./types.ts";
+import { HISTORY_WINDOW, type Attachment, type Message } from "./types.ts";
 
 const msg = (id: number, role: Message["role"], content: string, error?: string): Message => ({ id, threadId: 1, role, content, createdAt: id, ...(error ? { error } : {}) });
 const att = (id: number, messageId: number, name = `p${id}.png`): Attachment => ({ id, app: "a", threadId: 1, messageId, name, type: "image/png", size: 10, path: `/x/${id}`, createdAt: id });
 const fileName = (a: Attachment) => `a${a.id}.png`;
+const EARLIER = "(Earlier messages of this conversation are not shown.)";
 
 describe("replayable", () => {
   test("skips a failed answer and the message that caused it", () => {
@@ -45,7 +46,22 @@ describe("buildPrompt", () => {
     const p = buildPrompt({ history, attachments: new Map(), shipped: new Set(), fileName, message: "last", messageAttachments: [], limit: 800 });
     expect(p.length).toBeLessThanOrEqual(800);
     expect(p.endsWith("[user]\nlast")).toBe(true);
-    expect(p.startsWith("[user]\n")).toBe(true);
+    expect(p.startsWith(`${EARLIER}\n\n[user]\n`)).toBe(true);
     expect(p).toContain("m60 ");
+  });
+
+  test("turns the window leaves out are announced after the context", () => {
+    const history: Message[] = [];
+    for (let i = 1; i <= HISTORY_WINDOW + 2; i++) history.push(msg(i, i % 2 ? "user" : "assistant", `m${i}`));
+    const p = buildPrompt({ context: { text: "ctx", ack: "ok" }, history, attachments: new Map(), shipped: new Set(), fileName, message: "last", messageAttachments: [] });
+    expect(p.startsWith(`ctx\n\n---\n\n[assistant]\nok\n\n${EARLIER}\n\n[user]\nm3\n\n`)).toBe(true);
+    expect(p).not.toContain("m2\n");
+  });
+
+  test("no note when every turn is shown", () => {
+    const history = [msg(1, "user", "q1"), msg(2, "assistant", "a1"), msg(3, "user", "q2"), msg(4, "assistant", "a2")];
+    const p = buildPrompt({ context: { text: "ctx" }, history, attachments: new Map(), shipped: new Set(), fileName, message: "last", messageAttachments: [], limit: 10_000 });
+    expect(p).not.toContain(EARLIER);
+    expect(p).toBe("ctx\n\n---\n\n[user]\nq1\n\n[assistant]\na1\n\n[user]\nq2\n\n[assistant]\na2\n\n[user]\nlast");
   });
 });

@@ -8,7 +8,7 @@ export function activityRange(rows: UsageRow[], window: UsageWindow, now: number
   const today = Math.floor(now / DAY) * DAY;
   let first: string | null = null;
   for (const row of rows) for (const d of row.daily) if (first === null || d.day < first) first = d.day;
-  const start = window === "all" ? (first ? Date.parse(first + "T00:00:00Z") : today) : Math.floor((now - Number.parseInt(window) * DAY) / DAY) * DAY;
+  const start = window === "all" ? (first ? Date.parse(first + "T00:00:00Z") : today) : Math.floor((now - Number.parseInt(window, 10) * DAY) / DAY) * DAY;
   const days = Math.max(1, Math.round((today - start) / DAY) + 1);
   // Bound SVG work for long-lived spaces, retaining every day in equal-sized buckets.
   const bucketDays = Math.ceil(days / 90);

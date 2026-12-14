@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { AppRegistry } from "../panel/registry.ts";
 import { LayoutStore } from "../panel/layout.ts";
 import { claudeOnly } from "../runtimes/registry.ts";
-import { loadManifest } from "../scheduler/manifest.ts";
+import { loadManifest } from "../manifest/manifest.ts";
 import type { Action } from "../shortcuts/types.ts";
 import { ShortcutStore } from "../shortcuts/store.ts";
 import { workspacePaths } from "../workspace.ts";

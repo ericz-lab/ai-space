@@ -174,6 +174,8 @@ struct ChatRun: Decodable, Identifiable, Hashable {
     var sessionId: String? = nil
     /// The session the runtime named for the turn, once it has.
     var sid: String? = nil
+    /// Who started it: `user`, `background` (the agent itself, on a job's report) or `delegation`.
+    var trigger: String? = nil
 }
 
 struct RunsResponse: Decodable {

@@ -28,8 +28,8 @@ object Screens {
     /** As many as the panel allows (MAX_SCREENS in layout.ts). */
     const val limit = 20
 
-    /** The panel's own tiles, in the order a seeded home screen has them. */
-    val builtins = listOf("inbox", "terminal", "settings")
+    /** The panel's own tiles, in the order a seeded home screen has them ([Builtins.all]). */
+    val builtins = Builtins.all
 
     /** How many entries of each kind a first home screen takes (SEED in screens.ts). */
     const val seedApps = 8

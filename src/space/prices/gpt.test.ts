@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { PriceBook } from "./book.ts";
-import { pricingFrom, rateFromModelsDev } from "./gpt.ts";
+import { pricingFrom, rateFromPrice } from "./gpt.ts";
 import type { PriceCatalog } from "./price.ts";
 
 /** The document a Space serves with this models.dev catalogue and nothing in the owner's file. */
@@ -18,19 +18,19 @@ const dev = (openai: PriceCatalog["providers"][string]["models"], anthropic: Pri
 
 test("models.dev's long-context tier becomes the table's multipliers", () => {
   // gpt-6.2-astra as models.dev listed it on 2026-11-17, a week before it was added by hand.
-  expect(rateFromModelsDev({ input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10, tiers: [{ over: 272000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 }] }))
+  expect(rateFromPrice({ input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10, tiers: [{ over: 272000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 }] }))
     .toEqual({ input: 8, cacheWrite: 10, cacheRead: 0.4, output: 40, longContext: { threshold: 272000, inputMultiplier: 2, outputMultiplier: 1.5 } });
   expect(GPT_FILE.models["gpt-6.2-astra"]).toMatchObject({ input: 8, cacheWrite: 10, cacheRead: 0.4, output: 40, longContext: { threshold: 272000, inputMultiplier: 2, outputMultiplier: 1.5 } });
 });
 
 test("a price that does not fit the table is left out rather than guessed", () => {
   // Cache reads move by another multiplier than input: one input multiplier cannot say it.
-  expect(rateFromModelsDev({ input: 1, output: 4, cacheRead: 0.1, tiers: [{ over: 200000, input: 2, output: 6, cacheRead: 0.5 }] })).toBeUndefined();
-  expect(rateFromModelsDev({ input: 1, output: 4, tiers: [{ over: 1, input: 2, output: 6 }, { over: 2, input: 3, output: 8 }] })).toBeUndefined();
-  expect(rateFromModelsDev({ perImage: 0.04 })).toBeUndefined();
-  expect(rateFromModelsDev({ input: 0, output: 0 })).toBeUndefined();
+  expect(rateFromPrice({ input: 1, output: 4, cacheRead: 0.1, tiers: [{ over: 200000, input: 2, output: 6, cacheRead: 0.5 }] })).toBeUndefined();
+  expect(rateFromPrice({ input: 1, output: 4, tiers: [{ over: 1, input: 2, output: 6 }, { over: 2, input: 3, output: 8 }] })).toBeUndefined();
+  expect(rateFromPrice({ perImage: 0.04 })).toBeUndefined();
+  expect(rateFromPrice({ input: 0, output: 0 })).toBeUndefined();
   // No cache write price: null, so a call that wrote to the cache stays unpriced.
-  expect(rateFromModelsDev({ input: 1, output: 4 })).toEqual({ input: 1, cacheWrite: null, cacheRead: 1, output: 4, longContext: null });
+  expect(rateFromPrice({ input: 1, output: 4 })).toEqual({ input: 1, cacheWrite: null, cacheRead: 1, output: 4, longContext: null });
 });
 
 test("gpt-prices.json wins; only GPT ids it lacks are filled, without a Fast price", () => {

@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises";
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 import { CaddyBackend } from "./caddy.ts";
 import { renderCaddyfile } from "./caddyfile.ts";
 import { routeTable } from "./table.ts";

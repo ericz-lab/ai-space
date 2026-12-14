@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { terminalWebSocket } from "../terminal/api.ts";
 import { Connections, type Connection } from "./connections.ts";
 import { PackageGateway, originLabel } from "./gateway.ts";
+import { spaceId } from "./contract.ts";
 import { PackageLinks, createConnectionRoutes, type SharedApp } from "./links.ts";
 import { parsePackageManifest } from "./manifest.ts";
 import { PackageRuntime } from "./runtime.ts";
@@ -83,7 +84,7 @@ async function browser(gateway: PackageGateway, target: Parameters<PackageGatewa
 }
 
 test("an origin's label names the app and stays one DNS label, distinct per installation", () => {
-  const a = "11111111-1111-4111-8111-111111111111", b = "22222222-2222-4222-8222-222222222222";
+  const a = spaceId("11111111-1111-4111-8111-111111111111", "a"), b = spaceId("22222222-2222-4222-8222-222222222222", "b");
   expect(originLabel(a, "ai-todo")).toMatch(/^ai-todo-[0-9a-f]{16}$/);
   expect(originLabel(a, "ai-todo")).toBe(originLabel(a, "ai-todo"));
   expect(originLabel(a, "ai-todo")).not.toBe(originLabel(b, "ai-todo"));

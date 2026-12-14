@@ -1,0 +1,62 @@
+// The slides kind's words: its viewer, its public page, its comment tip and its error codes.
+export const STRINGS: { en: Record<string, string>; zh: Record<string, string> } = {
+  en: {
+    "slides.name": "slide deck",
+    "slides.tag": "Slides",
+    "slides.tip": "Click an element in the slide to comment, or the slide's empty area for the whole slide. ← → change slides. Esc stops.",
+    "slides.prev": "Previous (←)",
+    "slides.next": "Next (→)",
+    "slides.overview": "All slides (G)",
+    "slides.notes": "Speaker notes (N)",
+    "slides.noNotes": "No speaker notes for this slide.",
+    "slides.present": "Present",
+    "slides.print": "Print or save as PDF",
+    "slides.alone": "Open this slide alone",
+    "slides.link": "Copy a link to this slide",
+    "slides.copied": "Link copied",
+    "slides.exit": "Stop presenting (Esc)",
+    "slides.strip": "Slides",
+    "slides.comments": "{n} comments",
+    "slides.preparing": "Preparing the pages…",
+    "slides.comment": "Comment on this slide",
+    "slides.part": "Slide: {title}",
+    "err.slides_invalid": "deck.json is not valid.",
+    "err.slides_file_missing": "A slide in deck.json names a file the upload does not have.",
+    "err.slides_duplicate_id": "Two slides in deck.json have the same id.",
+    "err.slides_bad_size": "The deck's size must be \"16:9\" or \"4:3\".",
+  },
+  zh: {
+    "slides.name": "幻灯片",
+    "slides.tag": "幻灯片",
+    "slides.tip": "点击幻灯片里的元素来评论，点空白处评论整页；← → 翻页。按 Esc 结束。",
+    "slides.prev": "上一页 (←)",
+    "slides.next": "下一页 (→)",
+    "slides.overview": "全部幻灯片 (G)",
+    "slides.notes": "演讲者备注 (N)",
+    "slides.noNotes": "这一页没有演讲者备注。",
+    "slides.present": "放映",
+    "slides.print": "打印或存为 PDF",
+    "slides.alone": "单独打开这一页",
+    "slides.link": "复制这一页的链接",
+    "slides.copied": "链接已复制",
+    "slides.exit": "结束放映 (Esc)",
+    "slides.strip": "幻灯片",
+    "slides.comments": "{n} 条评论",
+    "slides.preparing": "正在准备打印页面…",
+    "slides.comment": "评论这一页",
+    "slides.part": "幻灯片：{title}",
+    "err.slides_invalid": "deck.json 格式不对。",
+    "err.slides_file_missing": "deck.json 里有幻灯片指向上传里没有的文件。",
+    "err.slides_duplicate_id": "deck.json 里有两页幻灯片 id 相同。",
+    "err.slides_bad_size": "幻灯片尺寸只能是 \"16:9\" 或 \"4:3\"。",
+  },
+};
+
+/** The viewer's words in one language (deck.ts DeckText). */
+export function deckText(t: (key: string) => string) {
+  return {
+    prev: t("slides.prev"), next: t("slides.next"), overview: t("slides.overview"), notes: t("slides.notes"), noNotes: t("slides.noNotes"),
+    present: t("slides.present"), print: t("slides.print"), alone: t("slides.alone"), link: t("slides.link"), copied: t("slides.copied"),
+    exit: t("slides.exit"), strip: t("slides.strip"), comments: t("slides.comments"), preparing: t("slides.preparing"),
+  };
+}

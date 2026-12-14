@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written by ai-space. Do not edit: it is regenerated on every app sync. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>space.demo</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>[ -r "$1" ] || exit 78; . "$1"; trap 'trap "" TERM; kill -TERM 0 2&gt;/dev/null; wait; exit 143' TERM INT HUP; /bin/sh -c "$2" &amp; wait $!</string>
+    <string>space-demo</string>
+    <string>/ws/run/env/demo.env</string>
+    <string>bun a.ts &amp;&amp; echo &lt;done&gt; 'x'</string>
+  </array>
+  <key>WorkingDirectory</key><string>/ws/apps/demo</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>5</integer>
+  <key>ExitTimeOut</key><integer>30</integer>
+  <key>ProcessType</key><string>Standard</string>
+  <key>StandardOutPath</key><string>/ws/logs/demo/service.log</string>
+  <key>StandardErrorPath</key><string>/ws/logs/demo/service.log</string>
+</dict>
+</plist>

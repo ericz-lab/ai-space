@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>App bar</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  body { padding: 0; }
+  .bar { display: flex; align-items: center; gap: var(--space-4); height: 60px; padding: 0 var(--space-5); background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
+  .brand { display: flex; align-items: center; gap: var(--space-2); font: 600 17px/1 var(--font-sans); letter-spacing: -0.01em; color: var(--color-text); }
+  .brand svg { width: 26px; height: 26px; }
+  .search { flex: 1; max-width: 420px; display: flex; align-items: center; gap: var(--space-2); height: 36px; padding: 0 var(--space-3);
+    border-radius: var(--radius-md); background: var(--color-surface-sunken); color: var(--color-text-muted); font: var(--text-small); }
+  .search kbd { margin-left: auto; font: var(--text-code); font-size: 12px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-border); }
+  .grow { flex: 1; }
+  .icon-btn { display: none; place-items: center; width: 36px; height: 36px; border-radius: var(--radius-md); color: var(--color-text); }
+  .new { display: inline-flex; align-items: center; gap: var(--space-2); height: 36px; padding: 0 var(--space-4); border-radius: var(--radius-md);
+    background: var(--color-accent); color: var(--color-on-accent); font: 500 14px/1 var(--font-sans); }
+  .me { width: 30px; height: 30px; border-radius: var(--radius-pill); background: var(--color-coral-100); color: var(--color-coral-700); display: grid; place-items: center; font: 600 12px/1 var(--font-sans); }
+  .page { padding: var(--space-6) var(--space-5); }
+  .page h1 { margin: 0 0 var(--space-2); font: var(--text-title); letter-spacing: var(--text-title-tracking); }
+  .page p { margin: 0; color: var(--color-text-muted); }
+  @media (max-width: 600px) {
+    .bar { padding: 0 var(--space-4); gap: var(--space-2); }
+    .search { display: none; }
+    .icon-btn { display: grid; }
+    .new span { display: none; }
+    .new { padding: 0 var(--space-2); }
+    .page { padding: var(--space-5) var(--space-4); }
+  }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="var(--color-accent)"/><path d="M7 18c3-4 6-4 9 0s6 4 9 0" fill="none" stroke="var(--color-on-accent)" stroke-width="2.4" stroke-linecap="round"/><path d="M7 12.5c3-3 6-3 9 0s6 3 9 0" fill="none" stroke="var(--color-on-accent)" stroke-width="2.4" stroke-linecap="round" opacity=".55"/></svg>
+    Tidewell
+  </div>
+  <div class="search"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>Search notes<kbd>⌘K</kbd></div>
+  <div class="grow"></div>
+  <span class="icon-btn"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg></span>
+  <span class="new"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New note</span></span>
+  <span class="me">MW</span>
+</header>
+<div class="page">
+  <h1>Design reviews</h1>
+  <p>14 notes · 5 people</p>
+</div>
+</body>
+</html>

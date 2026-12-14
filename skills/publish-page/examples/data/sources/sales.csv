@@ -1,0 +1,469 @@
+week,channel,product,bags,revenue,orders
+2026-04-06,Cafés,Ethiopia Guji,29,638.00,25
+2026-04-06,Cafés,Colombia Huila,41,738.00,34
+2026-04-06,Cafés,House Espresso,63,1008.00,48
+2026-04-06,Cafés,Kenya Nyeri,18,432.00,15
+2026-04-06,Cafés,Decaf Swiss Water,11,209.00,9
+2026-04-06,Cafés,Cold Brew Concentrate,16,224.00,12
+2026-04-06,Online shop,Ethiopia Guji,24,528.00,12
+2026-04-06,Online shop,Colombia Huila,36,648.00,18
+2026-04-06,Online shop,House Espresso,46,736.00,25
+2026-04-06,Online shop,Kenya Nyeri,13,312.00,7
+2026-04-06,Online shop,Decaf Swiss Water,9,171.00,5
+2026-04-06,Online shop,Cold Brew Concentrate,11,154.00,6
+2026-04-06,Wholesale,Ethiopia Guji,43,643.28,3
+2026-04-06,Wholesale,Colombia Huila,67,820.08,4
+2026-04-06,Wholesale,House Espresso,88,957.44,6
+2026-04-06,Wholesale,Kenya Nyeri,26,424.32,2
+2026-04-06,Wholesale,Decaf Swiss Water,21,271.32,1
+2026-04-06,Wholesale,Cold Brew Concentrate,25,238.00,2
+2026-04-13,Cafés,Ethiopia Guji,28,616.00,21
+2026-04-13,Cafés,Colombia Huila,44,792.00,36
+2026-04-13,Cafés,House Espresso,66,1056.00,57
+2026-04-13,Cafés,Kenya Nyeri,16,384.00,13
+2026-04-13,Cafés,Decaf Swiss Water,11,209.00,9
+2026-04-13,Cafés,Cold Brew Concentrate,14,196.00,11
+2026-04-13,Online shop,Ethiopia Guji,20,440.00,11
+2026-04-13,Online shop,Colombia Huila,31,558.00,17
+2026-04-13,Online shop,House Espresso,50,800.00,27
+2026-04-13,Online shop,Kenya Nyeri,14,336.00,8
+2026-04-13,Online shop,Decaf Swiss Water,8,152.00,5
+2026-04-13,Online shop,Cold Brew Concentrate,11,154.00,6
+2026-04-13,Wholesale,Ethiopia Guji,52,777.92,4
+2026-04-13,Wholesale,Colombia Huila,71,869.04,5
+2026-04-13,Wholesale,House Espresso,91,990.08,7
+2026-04-13,Wholesale,Kenya Nyeri,27,440.64,2
+2026-04-13,Wholesale,Decaf Swiss Water,21,271.32,1
+2026-04-13,Wholesale,Cold Brew Concentrate,23,218.96,2
+2026-04-20,Cafés,Ethiopia Guji,31,682.00,24
+2026-04-20,Cafés,Colombia Huila,42,756.00,34
+2026-04-20,Cafés,House Espresso,58,928.00,46
+2026-04-20,Cafés,Kenya Nyeri,17,408.00,14
+2026-04-20,Cafés,Decaf Swiss Water,13,247.00,10
+2026-04-20,Cafés,Cold Brew Concentrate,17,238.00,13
+2026-04-20,Online shop,Ethiopia Guji,23,506.00,11
+2026-04-20,Online shop,Colombia Huila,30,540.00,16
+2026-04-20,Online shop,House Espresso,46,736.00,25
+2026-04-20,Online shop,Kenya Nyeri,15,360.00,8
+2026-04-20,Online shop,Decaf Swiss Water,9,171.00,5
+2026-04-20,Online shop,Cold Brew Concentrate,14,196.00,8
+2026-04-20,Wholesale,Ethiopia Guji,44,658.24,3
+2026-04-20,Wholesale,Colombia Huila,63,771.12,4
+2026-04-20,Wholesale,House Espresso,93,1011.84,7
+2026-04-20,Wholesale,Kenya Nyeri,32,522.24,2
+2026-04-20,Wholesale,Decaf Swiss Water,20,258.40,2
+2026-04-20,Wholesale,Cold Brew Concentrate,27,257.04,2
+2026-04-27,Cafés,Ethiopia Guji,31,682.00,26
+2026-04-27,Cafés,Colombia Huila,48,864.00,39
+2026-04-27,Cafés,House Espresso,60,960.00,45
+2026-04-27,Cafés,Kenya Nyeri,19,456.00,16
+2026-04-27,Cafés,Decaf Swiss Water,12,228.00,10
+2026-04-27,Cafés,Cold Brew Concentrate,18,252.00,14
+2026-04-27,Online shop,Ethiopia Guji,24,528.00,13
+2026-04-27,Online shop,Colombia Huila,37,666.00,19
+2026-04-27,Online shop,House Espresso,47,752.00,25
+2026-04-27,Online shop,Kenya Nyeri,14,336.00,7
+2026-04-27,Online shop,Decaf Swiss Water,9,171.00,5
+2026-04-27,Online shop,Cold Brew Concentrate,12,168.00,6
+2026-04-27,Wholesale,Ethiopia Guji,45,673.20,3
+2026-04-27,Wholesale,Colombia Huila,66,807.84,5
+2026-04-27,Wholesale,House Espresso,104,1131.52,8
+2026-04-27,Wholesale,Kenya Nyeri,30,489.60,2
+2026-04-27,Wholesale,Decaf Swiss Water,21,271.32,1
+2026-04-27,Wholesale,Cold Brew Concentrate,28,266.56,2
+2026-05-04,Cafés,Ethiopia Guji,29,638.00,22
+2026-05-04,Cafés,Colombia Huila,45,810.00,34
+2026-05-04,Cafés,House Espresso,69,1104.00,54
+2026-05-04,Cafés,Kenya Nyeri,16,384.00,13
+2026-05-04,Cafés,Decaf Swiss Water,11,209.00,8
+2026-05-04,Cafés,Cold Brew Concentrate,18,252.00,14
+2026-05-04,Online shop,Ethiopia Guji,21,462.00,11
+2026-05-04,Online shop,Colombia Huila,35,630.00,18
+2026-05-04,Online shop,House Espresso,47,752.00,24
+2026-05-04,Online shop,Kenya Nyeri,14,336.00,7
+2026-05-04,Online shop,Decaf Swiss Water,10,190.00,5
+2026-05-04,Online shop,Cold Brew Concentrate,12,168.00,6
+2026-05-04,Wholesale,Ethiopia Guji,46,688.16,4
+2026-05-04,Wholesale,Colombia Huila,71,869.04,5
+2026-05-04,Wholesale,House Espresso,112,1218.56,8
+2026-05-04,Wholesale,Kenya Nyeri,28,456.96,2
+2026-05-04,Wholesale,Decaf Swiss Water,20,258.40,1
+2026-05-04,Wholesale,Cold Brew Concentrate,27,257.04,2
+2026-05-11,Cafés,Ethiopia Guji,32,704.00,27
+2026-05-11,Cafés,Colombia Huila,47,846.00,35
+2026-05-11,Cafés,House Espresso,60,960.00,50
+2026-05-11,Cafés,Kenya Nyeri,18,432.00,15
+2026-05-11,Cafés,Decaf Swiss Water,12,228.00,10
+2026-05-11,Cafés,Cold Brew Concentrate,18,252.00,14
+2026-05-11,Online shop,Ethiopia Guji,24,528.00,13
+2026-05-11,Online shop,Colombia Huila,31,558.00,16
+2026-05-11,Online shop,House Espresso,48,768.00,25
+2026-05-11,Online shop,Kenya Nyeri,13,312.00,6
+2026-05-11,Online shop,Decaf Swiss Water,9,171.00,4
+2026-05-11,Online shop,Cold Brew Concentrate,12,168.00,6
+2026-05-11,Wholesale,Ethiopia Guji,52,777.92,4
+2026-05-11,Wholesale,Colombia Huila,70,856.80,5
+2026-05-11,Wholesale,House Espresso,110,1196.80,8
+2026-05-11,Wholesale,Kenya Nyeri,30,489.60,2
+2026-05-11,Wholesale,Decaf Swiss Water,20,258.40,1
+2026-05-11,Wholesale,Cold Brew Concentrate,29,276.08,2
+2026-05-18,Cafés,Ethiopia Guji,30,660.00,24
+2026-05-18,Cafés,Colombia Huila,42,756.00,32
+2026-05-18,Cafés,House Espresso,69,1104.00,54
+2026-05-18,Cafés,Kenya Nyeri,19,456.00,14
+2026-05-18,Cafés,Decaf Swiss Water,12,228.00,10
+2026-05-18,Cafés,Cold Brew Concentrate,18,252.00,15
+2026-05-18,Online shop,Ethiopia Guji,23,506.00,12
+2026-05-18,Online shop,Colombia Huila,35,630.00,18
+2026-05-18,Online shop,House Espresso,53,848.00,28
+2026-05-18,Online shop,Kenya Nyeri,15,360.00,7
+2026-05-18,Online shop,Decaf Swiss Water,9,171.00,5
+2026-05-18,Online shop,Cold Brew Concentrate,13,182.00,7
+2026-05-18,Wholesale,Ethiopia Guji,54,807.84,4
+2026-05-18,Wholesale,Colombia Huila,81,991.44,6
+2026-05-18,Wholesale,House Espresso,100,1088.00,7
+2026-05-18,Wholesale,Kenya Nyeri,27,440.64,2
+2026-05-18,Wholesale,Decaf Swiss Water,22,284.24,2
+2026-05-18,Wholesale,Cold Brew Concentrate,28,266.56,2
+2026-05-25,Cafés,Ethiopia Guji,32,704.00,24
+2026-05-25,Cafés,Colombia Huila,47,846.00,37
+2026-05-25,Cafés,House Espresso,66,1056.00,56
+2026-05-25,Cafés,Kenya Nyeri,16,384.00,13
+2026-05-25,Cafés,Decaf Swiss Water,11,209.00,8
+2026-05-25,Cafés,Cold Brew Concentrate,22,308.00,16
+2026-05-25,Online shop,Ethiopia Guji,24,528.00,12
+2026-05-25,Online shop,Colombia Huila,38,684.00,19
+2026-05-25,Online shop,House Espresso,45,720.00,22
+2026-05-25,Online shop,Kenya Nyeri,14,336.00,7
+2026-05-25,Online shop,Decaf Swiss Water,10,190.00,5
+2026-05-25,Online shop,Cold Brew Concentrate,14,196.00,7
+2026-05-25,Wholesale,Ethiopia Guji,47,703.12,3
+2026-05-25,Wholesale,Colombia Huila,70,856.80,5
+2026-05-25,Wholesale,House Espresso,98,1066.24,7
+2026-05-25,Wholesale,Kenya Nyeri,28,456.96,2
+2026-05-25,Wholesale,Decaf Swiss Water,20,258.40,1
+2026-05-25,Wholesale,Cold Brew Concentrate,30,285.60,2
+2026-06-01,Cafés,Ethiopia Guji,28,616.00,22
+2026-06-01,Cafés,Colombia Huila,43,774.00,33
+2026-06-01,Cafés,House Espresso,60,960.00,46
+2026-06-01,Cafés,Kenya Nyeri,17,408.00,14
+2026-06-01,Cafés,Decaf Swiss Water,12,228.00,9
+2026-06-01,Cafés,Cold Brew Concentrate,20,280.00,16
+2026-06-01,Online shop,Ethiopia Guji,23,506.00,11
+2026-06-01,Online shop,Colombia Huila,39,702.00,20
+2026-06-01,Online shop,House Espresso,45,720.00,23
+2026-06-01,Online shop,Kenya Nyeri,13,312.00,7
+2026-06-01,Online shop,Decaf Swiss Water,10,190.00,5
+2026-06-01,Online shop,Cold Brew Concentrate,19,266.00,9
+2026-06-01,Wholesale,Ethiopia Guji,46,688.16,3
+2026-06-01,Wholesale,Colombia Huila,70,856.80,5
+2026-06-01,Wholesale,House Espresso,93,1011.84,7
+2026-06-01,Wholesale,Kenya Nyeri,31,505.92,2
+2026-06-01,Wholesale,Decaf Swiss Water,19,245.48,1
+2026-06-01,Wholesale,Cold Brew Concentrate,32,304.64,2
+2026-06-08,Cafés,Ethiopia Guji,27,594.00,21
+2026-06-08,Cafés,Colombia Huila,44,792.00,37
+2026-06-08,Cafés,House Espresso,54,864.00,41
+2026-06-08,Cafés,Kenya Nyeri,18,432.00,14
+2026-06-08,Cafés,Decaf Swiss Water,11,209.00,8
+2026-06-08,Cafés,Cold Brew Concentrate,24,336.00,20
+2026-06-08,Online shop,Ethiopia Guji,23,506.00,11
+2026-06-08,Online shop,Colombia Huila,34,612.00,19
+2026-06-08,Online shop,House Espresso,49,784.00,26
+2026-06-08,Online shop,Kenya Nyeri,16,384.00,9
+2026-06-08,Online shop,Decaf Swiss Water,10,190.00,5
+2026-06-08,Online shop,Cold Brew Concentrate,21,294.00,12
+2026-06-08,Wholesale,Ethiopia Guji,46,688.16,3
+2026-06-08,Wholesale,Colombia Huila,64,783.36,5
+2026-06-08,Wholesale,House Espresso,92,1000.96,7
+2026-06-08,Wholesale,Kenya Nyeri,31,505.92,2
+2026-06-08,Wholesale,Decaf Swiss Water,21,271.32,2
+2026-06-08,Wholesale,Cold Brew Concentrate,37,352.24,3
+2026-06-15,Cafés,Ethiopia Guji,27,594.00,20
+2026-06-15,Cafés,Colombia Huila,47,846.00,37
+2026-06-15,Cafés,House Espresso,67,1072.00,53
+2026-06-15,Cafés,Kenya Nyeri,17,408.00,13
+2026-06-15,Cafés,Decaf Swiss Water,13,247.00,10
+2026-06-15,Cafés,Cold Brew Concentrate,30,420.00,24
+2026-06-15,Online shop,Ethiopia Guji,25,550.00,14
+2026-06-15,Online shop,Colombia Huila,31,558.00,15
+2026-06-15,Online shop,House Espresso,49,784.00,27
+2026-06-15,Online shop,Kenya Nyeri,15,360.00,7
+2026-06-15,Online shop,Decaf Swiss Water,10,190.00,5
+2026-06-15,Online shop,Cold Brew Concentrate,23,322.00,12
+2026-06-15,Wholesale,Ethiopia Guji,47,703.12,4
+2026-06-15,Wholesale,Colombia Huila,70,856.80,5
+2026-06-15,Wholesale,House Espresso,111,1207.68,8
+2026-06-15,Wholesale,Kenya Nyeri,28,456.96,2
+2026-06-15,Wholesale,Decaf Swiss Water,20,258.40,1
+2026-06-15,Wholesale,Cold Brew Concentrate,45,428.40,3
+2026-06-22,Cafés,Ethiopia Guji,27,594.00,20
+2026-06-22,Cafés,Colombia Huila,41,738.00,30
+2026-06-22,Cafés,House Espresso,63,1008.00,54
+2026-06-22,Cafés,Kenya Nyeri,18,432.00,14
+2026-06-22,Cafés,Decaf Swiss Water,12,228.00,9
+2026-06-22,Cafés,Cold Brew Concentrate,32,448.00,27
+2026-06-22,Online shop,Ethiopia Guji,22,484.00,11
+2026-06-22,Online shop,Colombia Huila,37,666.00,19
+2026-06-22,Online shop,House Espresso,53,848.00,28
+2026-06-22,Online shop,Kenya Nyeri,16,384.00,8
+2026-06-22,Online shop,Decaf Swiss Water,10,190.00,6
+2026-06-22,Online shop,Cold Brew Concentrate,23,322.00,12
+2026-06-22,Wholesale,Ethiopia Guji,50,748.00,3
+2026-06-22,Wholesale,Colombia Huila,63,771.12,4
+2026-06-22,Wholesale,House Espresso,90,979.20,6
+2026-06-22,Wholesale,Kenya Nyeri,31,505.92,2
+2026-06-22,Wholesale,Decaf Swiss Water,20,258.40,2
+2026-06-22,Wholesale,Cold Brew Concentrate,49,466.48,4
+2026-06-29,Cafés,Ethiopia Guji,29,638.00,24
+2026-06-29,Cafés,Colombia Huila,45,810.00,37
+2026-06-29,Cafés,House Espresso,54,864.00,42
+2026-06-29,Cafés,Kenya Nyeri,18,432.00,15
+2026-06-29,Cafés,Decaf Swiss Water,13,247.00,11
+2026-06-29,Cafés,Cold Brew Concentrate,34,476.00,29
+2026-06-29,Online shop,Ethiopia Guji,27,594.00,15
+2026-06-29,Online shop,Colombia Huila,34,612.00,18
+2026-06-29,Online shop,House Espresso,50,800.00,28
+2026-06-29,Online shop,Kenya Nyeri,15,360.00,8
+2026-06-29,Online shop,Decaf Swiss Water,9,171.00,4
+2026-06-29,Online shop,Cold Brew Concentrate,27,378.00,13
+2026-06-29,Wholesale,Ethiopia Guji,52,777.92,4
+2026-06-29,Wholesale,Colombia Huila,79,966.96,6
+2026-06-29,Wholesale,House Espresso,96,1044.48,7
+2026-06-29,Wholesale,Kenya Nyeri,29,473.28,2
+2026-06-29,Wholesale,Decaf Swiss Water,19,245.48,1
+2026-06-29,Wholesale,Cold Brew Concentrate,57,542.64,4
+2026-07-06,Cafés,Ethiopia Guji,28,616.00,21
+2026-07-06,Cafés,Colombia Huila,40,720.00,34
+2026-07-06,Cafés,House Espresso,61,976.00,50
+2026-07-06,Cafés,Kenya Nyeri,17,408.00,14
+2026-07-06,Cafés,Decaf Swiss Water,11,209.00,9
+2026-07-06,Cafés,Cold Brew Concentrate,40,560.00,33
+2026-07-06,Online shop,Ethiopia Guji,26,572.00,13
+2026-07-06,Online shop,Colombia Huila,37,666.00,19
+2026-07-06,Online shop,House Espresso,43,688.00,21
+2026-07-06,Online shop,Kenya Nyeri,15,360.00,8
+2026-07-06,Online shop,Decaf Swiss Water,11,209.00,5
+2026-07-06,Online shop,Cold Brew Concentrate,27,378.00,15
+2026-07-06,Wholesale,Ethiopia Guji,55,822.80,4
+2026-07-06,Wholesale,Colombia Huila,64,783.36,5
+2026-07-06,Wholesale,House Espresso,90,979.20,6
+2026-07-06,Wholesale,Kenya Nyeri,29,473.28,2
+2026-07-06,Wholesale,Decaf Swiss Water,18,232.56,1
+2026-07-06,Wholesale,Cold Brew Concentrate,60,571.20,4
+2026-07-13,Cafés,Ethiopia Guji,28,616.00,22
+2026-07-13,Cafés,Colombia Huila,43,774.00,35
+2026-07-13,Cafés,House Espresso,54,864.00,41
+2026-07-13,Cafés,Kenya Nyeri,18,432.00,15
+2026-07-13,Cafés,Decaf Swiss Water,10,190.00,8
+2026-07-13,Cafés,Cold Brew Concentrate,38,532.00,32
+2026-07-13,Online shop,Ethiopia Guji,22,484.00,12
+2026-07-13,Online shop,Colombia Huila,32,576.00,17
+2026-07-13,Online shop,House Espresso,44,704.00,25
+2026-07-13,Online shop,Kenya Nyeri,14,336.00,7
+2026-07-13,Online shop,Decaf Swiss Water,10,190.00,5
+2026-07-13,Online shop,Cold Brew Concentrate,29,406.00,15
+2026-07-13,Wholesale,Ethiopia Guji,53,792.88,4
+2026-07-13,Wholesale,Colombia Huila,77,942.48,6
+2026-07-13,Wholesale,House Espresso,100,1088.00,7
+2026-07-13,Wholesale,Kenya Nyeri,28,456.96,2
+2026-07-13,Wholesale,Decaf Swiss Water,19,245.48,1
+2026-07-13,Wholesale,Cold Brew Concentrate,58,552.16,4
+2026-07-20,Cafés,Ethiopia Guji,32,704.00,27
+2026-07-20,Cafés,Colombia Huila,42,756.00,31
+2026-07-20,Cafés,House Espresso,53,848.00,41
+2026-07-20,Cafés,Kenya Nyeri,20,480.00,15
+2026-07-20,Cafés,Decaf Swiss Water,12,228.00,9
+2026-07-20,Cafés,Cold Brew Concentrate,34,476.00,29
+2026-07-20,Online shop,Ethiopia Guji,26,572.00,14
+2026-07-20,Online shop,Colombia Huila,40,720.00,22
+2026-07-20,Online shop,House Espresso,51,816.00,27
+2026-07-20,Online shop,Kenya Nyeri,15,360.00,8
+2026-07-20,Online shop,Decaf Swiss Water,10,190.00,5
+2026-07-20,Online shop,Cold Brew Concentrate,29,406.00,15
+2026-07-20,Wholesale,Ethiopia Guji,50,748.00,4
+2026-07-20,Wholesale,Colombia Huila,69,844.56,5
+2026-07-20,Wholesale,House Espresso,96,1044.48,6
+2026-07-20,Wholesale,Kenya Nyeri,28,456.96,2
+2026-07-20,Wholesale,Decaf Swiss Water,21,271.32,2
+2026-07-20,Wholesale,Cold Brew Concentrate,67,637.84,4
+2026-07-27,Cafés,Ethiopia Guji,32,704.00,27
+2026-07-27,Cafés,Colombia Huila,37,666.00,32
+2026-07-27,Cafés,House Espresso,54,864.00,44
+2026-07-27,Cafés,Kenya Nyeri,17,408.00,13
+2026-07-27,Cafés,Decaf Swiss Water,13,247.00,11
+2026-07-27,Cafés,Cold Brew Concentrate,33,462.00,27
+2026-07-27,Online shop,Ethiopia Guji,28,616.00,14
+2026-07-27,Online shop,Colombia Huila,33,594.00,16
+2026-07-27,Online shop,House Espresso,50,800.00,25
+2026-07-27,Online shop,Kenya Nyeri,15,360.00,8
+2026-07-27,Online shop,Decaf Swiss Water,11,209.00,6
+2026-07-27,Online shop,Cold Brew Concentrate,30,420.00,17
+2026-07-27,Wholesale,Ethiopia Guji,45,673.20,3
+2026-07-27,Wholesale,Colombia Huila,69,844.56,5
+2026-07-27,Wholesale,House Espresso,87,946.56,6
+2026-07-27,Wholesale,Kenya Nyeri,32,522.24,2
+2026-07-27,Wholesale,Decaf Swiss Water,19,245.48,1
+2026-07-27,Wholesale,Cold Brew Concentrate,68,647.36,5
+2026-08-03,Cafés,Ethiopia Guji,29,638.00,22
+2026-08-03,Cafés,Colombia Huila,40,720.00,31
+2026-08-03,Cafés,House Espresso,64,1024.00,48
+2026-08-03,Cafés,Kenya Nyeri,19,456.00,15
+2026-08-03,Cafés,Decaf Swiss Water,10,190.00,8
+2026-08-03,Cafés,Cold Brew Concentrate,33,462.00,24
+2026-08-03,Online shop,Ethiopia Guji,26,572.00,13
+2026-08-03,Online shop,Colombia Huila,37,666.00,20
+2026-08-03,Online shop,House Espresso,54,864.00,29
+2026-08-03,Online shop,Kenya Nyeri,15,360.00,8
+2026-08-03,Online shop,Decaf Swiss Water,10,190.00,5
+2026-08-03,Online shop,Cold Brew Concentrate,31,434.00,17
+2026-08-03,Wholesale,Ethiopia Guji,53,792.88,3
+2026-08-03,Wholesale,Colombia Huila,75,918.00,5
+2026-08-03,Wholesale,House Espresso,100,1088.00,7
+2026-08-03,Wholesale,Kenya Nyeri,34,554.88,2
+2026-08-03,Wholesale,Decaf Swiss Water,21,271.32,2
+2026-08-03,Wholesale,Cold Brew Concentrate,67,637.84,5
+2026-08-10,Cafés,Ethiopia Guji,32,704.00,24
+2026-08-10,Cafés,Colombia Huila,45,810.00,37
+2026-08-10,Cafés,House Espresso,54,864.00,42
+2026-08-10,Cafés,Kenya Nyeri,18,432.00,14
+2026-08-10,Cafés,Decaf Swiss Water,12,228.00,10
+2026-08-10,Cafés,Cold Brew Concentrate,33,462.00,25
+2026-08-10,Online shop,Ethiopia Guji,26,572.00,15
+2026-08-10,Online shop,Colombia Huila,42,756.00,23
+2026-08-10,Online shop,House Espresso,48,768.00,27
+2026-08-10,Online shop,Kenya Nyeri,16,384.00,9
+2026-08-10,Online shop,Decaf Swiss Water,11,209.00,5
+2026-08-10,Online shop,Cold Brew Concentrate,29,406.00,16
+2026-08-10,Wholesale,Ethiopia Guji,45,673.20,3
+2026-08-10,Wholesale,Colombia Huila,76,930.24,5
+2026-08-10,Wholesale,House Espresso,96,1044.48,7
+2026-08-10,Wholesale,Kenya Nyeri,32,522.24,2
+2026-08-10,Wholesale,Decaf Swiss Water,21,271.32,1
+2026-08-10,Wholesale,Cold Brew Concentrate,62,590.24,4
+2026-08-17,Cafés,Ethiopia Guji,28,616.00,21
+2026-08-17,Cafés,Colombia Huila,39,702.00,33
+2026-08-17,Cafés,House Espresso,56,896.00,44
+2026-08-17,Cafés,Kenya Nyeri,19,456.00,15
+2026-08-17,Cafés,Decaf Swiss Water,12,228.00,10
+2026-08-17,Cafés,Cold Brew Concentrate,31,434.00,23
+2026-08-17,Online shop,Ethiopia Guji,30,660.00,16
+2026-08-17,Online shop,Colombia Huila,40,720.00,20
+2026-08-17,Online shop,House Espresso,50,800.00,26
+2026-08-17,Online shop,Kenya Nyeri,18,432.00,10
+2026-08-17,Online shop,Decaf Swiss Water,11,209.00,5
+2026-08-17,Online shop,Cold Brew Concentrate,25,350.00,12
+2026-08-17,Wholesale,Ethiopia Guji,55,822.80,4
+2026-08-17,Wholesale,Colombia Huila,81,991.44,6
+2026-08-17,Wholesale,House Espresso,115,1251.20,8
+2026-08-17,Wholesale,Kenya Nyeri,28,456.96,2
+2026-08-17,Wholesale,Decaf Swiss Water,20,258.40,1
+2026-08-17,Wholesale,Cold Brew Concentrate,54,514.08,4
+2026-08-24,Cafés,Ethiopia Guji,28,616.00,22
+2026-08-24,Cafés,Colombia Huila,43,774.00,34
+2026-08-24,Cafés,House Espresso,58,928.00,49
+2026-08-24,Cafés,Kenya Nyeri,17,408.00,14
+2026-08-24,Cafés,Decaf Swiss Water,11,209.00,9
+2026-08-24,Cafés,Cold Brew Concentrate,26,364.00,22
+2026-08-24,Online shop,Ethiopia Guji,36,712.80,19
+2026-08-24,Online shop,Colombia Huila,60,972.00,32
+2026-08-24,Online shop,House Espresso,83,1195.20,44
+2026-08-24,Online shop,Kenya Nyeri,22,475.20,11
+2026-08-24,Online shop,Decaf Swiss Water,16,273.60,8
+2026-08-24,Online shop,Cold Brew Concentrate,33,415.80,18
+2026-08-24,Wholesale,Ethiopia Guji,55,822.80,4
+2026-08-24,Wholesale,Colombia Huila,80,979.20,6
+2026-08-24,Wholesale,House Espresso,93,1011.84,6
+2026-08-24,Wholesale,Kenya Nyeri,34,554.88,2
+2026-08-24,Wholesale,Decaf Swiss Water,23,297.16,2
+2026-08-24,Wholesale,Cold Brew Concentrate,45,428.40,3
+2026-08-31,Cafés,Ethiopia Guji,31,682.00,27
+2026-08-31,Cafés,Colombia Huila,40,720.00,32
+2026-08-31,Cafés,House Espresso,59,944.00,47
+2026-08-31,Cafés,Kenya Nyeri,20,480.00,16
+2026-08-31,Cafés,Decaf Swiss Water,11,209.00,9
+2026-08-31,Cafés,Cold Brew Concentrate,26,364.00,22
+2026-08-31,Online shop,Ethiopia Guji,30,660.00,15
+2026-08-31,Online shop,Colombia Huila,45,810.00,24
+2026-08-31,Online shop,House Espresso,58,928.00,33
+2026-08-31,Online shop,Kenya Nyeri,18,432.00,9
+2026-08-31,Online shop,Decaf Swiss Water,11,209.00,5
+2026-08-31,Online shop,Cold Brew Concentrate,20,280.00,11
+2026-08-31,Wholesale,Ethiopia Guji,55,822.80,4
+2026-08-31,Wholesale,Colombia Huila,79,966.96,6
+2026-08-31,Wholesale,House Espresso,114,1240.32,8
+2026-08-31,Wholesale,Kenya Nyeri,34,554.88,3
+2026-08-31,Wholesale,Decaf Swiss Water,19,245.48,1
+2026-08-31,Wholesale,Cold Brew Concentrate,40,380.80,3
+2026-09-07,Cafés,Ethiopia Guji,31,682.00,25
+2026-09-07,Cafés,Colombia Huila,43,774.00,35
+2026-09-07,Cafés,House Espresso,59,944.00,49
+2026-09-07,Cafés,Kenya Nyeri,18,432.00,13
+2026-09-07,Cafés,Decaf Swiss Water,12,228.00,10
+2026-09-07,Cafés,Cold Brew Concentrate,23,322.00,17
+2026-09-07,Online shop,Ethiopia Guji,30,660.00,15
+2026-09-07,Online shop,Colombia Huila,41,738.00,23
+2026-09-07,Online shop,House Espresso,59,944.00,33
+2026-09-07,Online shop,Kenya Nyeri,17,408.00,8
+2026-09-07,Online shop,Decaf Swiss Water,12,228.00,7
+2026-09-07,Online shop,Cold Brew Concentrate,19,266.00,10
+2026-09-07,Wholesale,Ethiopia Guji,50,748.00,3
+2026-09-07,Wholesale,Colombia Huila,72,881.28,5
+2026-09-07,Wholesale,House Espresso,122,1327.36,9
+2026-09-07,Wholesale,Kenya Nyeri,35,571.20,3
+2026-09-07,Wholesale,Decaf Swiss Water,21,271.32,1
+2026-09-07,Wholesale,Cold Brew Concentrate,37,352.24,3
+2026-09-14,Cafés,Ethiopia Guji,30,660.00,26
+2026-09-14,Cafés,Colombia Huila,47,846.00,36
+2026-09-14,Cafés,House Espresso,66,1056.00,55
+2026-09-14,Cafés,Kenya Nyeri,17,408.00,14
+2026-09-14,Cafés,Decaf Swiss Water,11,209.00,9
+2026-09-14,Cafés,Cold Brew Concentrate,22,308.00,17
+2026-09-14,Online shop,Ethiopia Guji,29,638.00,16
+2026-09-14,Online shop,Colombia Huila,39,702.00,21
+2026-09-14,Online shop,House Espresso,59,944.00,31
+2026-09-14,Online shop,Kenya Nyeri,17,408.00,9
+2026-09-14,Online shop,Decaf Swiss Water,10,190.00,6
+2026-09-14,Online shop,Cold Brew Concentrate,17,238.00,9
+2026-09-14,Wholesale,Ethiopia Guji,52,777.92,4
+2026-09-14,Wholesale,Colombia Huila,81,991.44,6
+2026-09-14,Wholesale,House Espresso,115,1251.20,8
+2026-09-14,Wholesale,Kenya Nyeri,36,587.52,2
+2026-09-14,Wholesale,Decaf Swiss Water,21,271.32,1
+2026-09-14,Wholesale,Cold Brew Concentrate,35,333.20,3
+2026-09-21,Cafés,Ethiopia Guji,33,726.00,26
+2026-09-21,Cafés,Colombia Huila,47,846.00,35
+2026-09-21,Cafés,House Espresso,68,1088.00,55
+2026-09-21,Cafés,Kenya Nyeri,18,432.00,15
+2026-09-21,Cafés,Decaf Swiss Water,13,247.00,10
+2026-09-21,Cafés,Cold Brew Concentrate,21,294.00,16
+2026-09-21,Online shop,Ethiopia Guji,29,638.00,15
+2026-09-21,Online shop,Colombia Huila,43,774.00,22
+2026-09-21,Online shop,House Espresso,66,1056.00,37
+2026-09-21,Online shop,Kenya Nyeri,17,408.00,9
+2026-09-21,Online shop,Decaf Swiss Water,11,209.00,6
+2026-09-21,Online shop,Cold Brew Concentrate,19,266.00,11
+2026-09-21,Wholesale,Ethiopia Guji,56,837.76,4
+2026-09-21,Wholesale,Colombia Huila,84,1028.16,6
+2026-09-21,Wholesale,House Espresso,123,1338.24,9
+2026-09-21,Wholesale,Kenya Nyeri,34,554.88,3
+2026-09-21,Wholesale,Decaf Swiss Water,21,271.32,1
+2026-09-21,Wholesale,Cold Brew Concentrate,33,314.16,2
+2026-09-28,Cafés,Ethiopia Guji,29,638.00,25
+2026-09-28,Cafés,Colombia Huila,44,792.00,33
+2026-09-28,Cafés,House Espresso,62,992.00,52
+2026-09-28,Cafés,Kenya Nyeri,18,432.00,14
+2026-09-28,Cafés,Decaf Swiss Water,13,247.00,10
+2026-09-28,Cafés,Cold Brew Concentrate,17,238.00,14
+2026-09-28,Online shop,Ethiopia Guji,28,616.00,14
+2026-09-28,Online shop,Colombia Huila,39,702.00,22
+2026-09-28,Online shop,House Espresso,59,944.00,30
+2026-09-28,Online shop,Kenya Nyeri,18,432.00,10
+2026-09-28,Online shop,Decaf Swiss Water,12,228.00,6
+2026-09-28,Online shop,Cold Brew Concentrate,18,252.00,9
+2026-09-28,Wholesale,Ethiopia Guji,49,733.04,3
+2026-09-28,Wholesale,Colombia Huila,79,966.96,6
+2026-09-28,Wholesale,House Espresso,125,1360.00,9
+2026-09-28,Wholesale,Kenya Nyeri,30,489.60,2
+2026-09-28,Wholesale,Decaf Swiss Water,22,284.24,2
+2026-09-28,Wholesale,Cold Brew Concentrate,31,295.12,2

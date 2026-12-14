@@ -1,4 +1,4 @@
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 import type { ManifestPet, PetAnimation } from "./pet-spec.ts";
 import { type AppRegistry, manifestFor } from "./registry.ts";
 import { resolveLink } from "./view.ts";

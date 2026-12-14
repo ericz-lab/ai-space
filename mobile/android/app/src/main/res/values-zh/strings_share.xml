@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_loading_picture">正在读取图片…</string>
+    <string name="share_saved">已保存</string>
+    <string name="share_picture">分享的图片</string>
+    <string name="share_space">Space</string>
+    <string name="share_save_to">保存到</string>
+    <string name="share_no_destination">暂无保存目标</string>
+    <string name="share_note">补充说明（可选）</string>
+    <string name="share_frozen">重试将使用相同的图片和保存目标，避免重复保存。</string>
+    <string name="share_save">保存</string>
+    <string name="share_retry">重试保存</string>
+    <string name="share_footer">未保存的图片保留在本机，可在 ai-space → 设置 → 待保存分享中继续。</string>
+    <string name="share_loading_targets">正在加载保存目标…</string>
+    <string name="share_reload">重新加载保存目标</string>
+    <string name="share_pending">待保存分享</string>
+    <string name="share_none">没有待保存的分享。</string>
+    <string name="share_delete_question">删除这张待保存的图片？</string>
+    <string name="share_delete">删除</string>
+    <string name="share_done">已完成</string>
+    <string name="share_cancel">取消</string>
+    <string name="share_too_many">请先保存或删除一张待保存的图片，再分享新图片。</string>
+    <string name="share_unreadable">这张图读不出来，请换一张。</string>
+    <string name="share_no_space">请先打开 ai-space 添加空间，图片会保留在“待保存分享”中。</string>
+    <string name="share_no_targets">此空间没有可接收图片的应用。</string>
+    <string name="share_target_gone">原保存目标暂不可用，请恢复后重试。</string>
+    <string name="share_sign_in">请打开 ai-space 重新登录，再从“待保存分享”重试。图片已保留在本机。</string>
+    <string name="share_unreadable_answer">无法读取空间的响应，图片仍在待保存列表中。</string>
+    <string name="share_conflict">此图片已在另一个窗口中更改，请从“待保存分享”重新打开。</string>
+</resources>

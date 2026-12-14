@@ -1,10 +1,14 @@
 import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { type BlockAction, type CardAction, isImgIcon, relTime, type WidgetBlock, type WidgetInfo } from "./api.ts";
+import { type BlockAction, type CardAction, isImgIcon, peerApi, type WidgetBlock, type WidgetInfo } from "./api.ts";
+import { relTime } from "./format.ts";
 import { appHref, useDirectHref } from "./direct.ts";
-import { type Key, localized, useLang } from "./i18n.ts";
+import { type Key, localized, useLang, type Vars } from "./i18n.ts";
 import { useAccentParam } from "./theme.ts";
-import { type BlockCtx, Blocks, type Flash, isOutdated, txt } from "./WidgetBlocks.tsx";
-import { blockChanges, loadView, postWidget, saveView } from "./widget-interact.ts";
+import { type BlockCtx, Blocks, type Flash, isOutdated, txt } from "./widgets/WidgetBlocks.tsx";
+import { onTabKeys } from "./Controls.tsx";
+import { loadView, postWidget, saveView } from "./widgets/widget-interact.ts";
+import { blockChanges } from "./widgets/widget-rules.ts";
+import { Spinner } from "./States.tsx";
 
 // The panel's building blocks: app and agent tiles with their hover pop-over, and widget cards.
 
@@ -13,8 +17,10 @@ export const HEALTH: Record<string, Key | undefined> = { ok: "status.up", down: 
 
 export type DragProps = Partial<Record<"draggable" | "onDragStart" | "onDragOver" | "onDragEnd" | "data-drop", unknown>> | undefined;
 
+/** An icon: a picture (its fallback when it fails to load, tried again when the icon changes), else the emoji or text itself, else the fallback. */
 export function Icon({ icon, fallback }: { icon: string; fallback: string }) {
   const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [icon]);
   if (isImgIcon(icon) && !broken) return <img src={icon} alt="" loading="lazy" onError={() => setBroken(true)} />;
   return <>{isImgIcon(icon) ? fallback : icon || fallback}</>;
 }
@@ -34,6 +40,7 @@ export function Tile({
   stale,
   corner,
   badge,
+  ring,
   className,
   entry,
   children,
@@ -56,6 +63,8 @@ export function Tile({
   corner?: string;
   /** A count over the icon's top-right corner (the inbox's unread threads); hidden when empty. */
   badge?: { n: number; title: string };
+  /** An agent's state drawn as a ring around its avatar (docs/panel.md#agent-state), and said in its accessible name. */
+  ring?: { state: "working" | "waiting"; label: string };
   className?: string;
   /** The entry's key (`builtin:settings`, `app:notes`), on the tile as `data-entry` for whatever finds tiles without reading their words. */
   entry?: string;
@@ -103,7 +112,7 @@ export function Tile({
     if (!editing && onOpen) onOpen();
   };
   const common = {
-    className: `tile${stale ? " stale" : ""}${className ? ` ${className}` : ""}`,
+    className: `tile${stale ? " stale" : ""}${className ? ` ${className}` : ""}${ring ? ` ${ring.state}` : ""}`,
     ...(entry ? { "data-entry": entry } : {}),
     ...(dragProps as object),
     onMouseLeave: () => setPopHidden(false),
@@ -125,7 +134,7 @@ export function Tile({
       {...(asButton && {
         role: "button",
         tabIndex: 0,
-        "aria-label": badge && badge.n > 0 ? `${name}, ${badge.title}` : name,
+        "aria-label": [ring ? ring.label : name, ...(badge && badge.n > 0 ? [badge.title] : [])].join(", "),
         onKeyDown: (e: React.KeyboardEvent) => {
           if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
           e.preventDefault();
@@ -135,6 +144,30 @@ export function Tile({
     >
       {inner}
     </div>
+  );
+}
+
+/**
+ * A card whose source failed: the error, and a Reload button that reads that one widget again
+ * (POST /refresh) without reloading the panel. No `onReload` (edit mode, the library, a peer's card): no button.
+ */
+export function WidgetError({ t, error, reloading, onReload }: { t: (key: Key, vars?: Vars) => string; error: string; reloading?: boolean; onReload?: () => void }) {
+  return (
+    <p className="widget-err" role="alert">
+      <span>{t("common.loadFailed", { error })}</span>
+      {onReload && (
+        <button type="button" className="linkbtn widget-reload" disabled={reloading} aria-busy={reloading || undefined} onClick={onReload}>
+          {reloading ? (
+            <>
+              <Spinner size="sm" />
+              {t("widget.reloading")}
+            </>
+          ) : (
+            t("widget.reload")
+          )}
+        </button>
+      )}
+    </p>
   );
 }
 
@@ -185,7 +218,7 @@ export function Widget({
   const accent = useAccentParam();
   const direct = useDirectHref();
   const title = localized(lang, w).title;
-  const embed = `${w.peer ? `/api/peers/${encodeURIComponent(w.peer)}` : "/api"}/widgets/${encodeURIComponent(w.app)}/${encodeURIComponent(w.name)}/embed?theme=${theme}&lang=${lang}`;
+  const embed = peerApi(w.peer, `/widgets/${encodeURIComponent(w.app)}/${encodeURIComponent(w.name)}/embed?theme=${theme}&lang=${lang}`);
   const link = w.link ? appHref(w.link, { lang, accent, direct }) : "";
   const size = frame?.sizeClass ?? w.size;
   const tall = size.endsWith("x2");
@@ -352,14 +385,7 @@ export function Widget({
           className="widget-views"
           role="tablist"
           aria-label={t("widget.views")}
-          onKeyDown={(e) => {
-            if (!live || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
-            e.preventDefault();
-            const i = views.findIndex((v) => v.id === view.id);
-            const next = views[(i + (e.key === "ArrowRight" ? 1 : views.length - 1)) % views.length]!;
-            choose(next.id);
-            (e.currentTarget.querySelector(`[data-view="${next.id}"]`) as HTMLElement | null)?.focus();
-          }}
+          onKeyDown={(e) => live && onTabKeys(e, (i) => choose(views[i]!.id))}
         >
           {views.map((v) => (
             <button key={v.id} type="button" role="tab" data-view={v.id} aria-selected={v.id === view.id} tabIndex={v.id === view.id ? 0 : -1} disabled={!live} onClick={() => choose(v.id)}>
@@ -380,10 +406,10 @@ export function Widget({
               {it.time && <span className="wi-time">{relTime(it.time, lang)}</span>}
             </a>
           ))}
-          {!w.items.length && <p className="widget-err">{t("widget.empty")}</p>}
+          {!w.items.length && <p className="widget-empty">{t("widget.empty")}</p>}
         </div>
       ) : (
-        <p className="widget-err">{t("common.unavailable", { error: w.error })}</p>
+        <WidgetError t={t} error={w.error} reloading={refreshing} onReload={actLive ? () => void refresh() : undefined} />
       )}
       {link && !hasBlocks && (
         <a className="widget-more" href={link} target="_blank" rel="noopener noreferrer">
@@ -408,7 +434,7 @@ export function Widget({
               <button type="button" className="wa-btn" onClick={() => answer(false)}>
                 {t("common.cancel")}
               </button>
-              <button type="button" className="wa-btn primary" autoFocus onClick={() => answer(true)}>
+              <button type="button" className="wa-btn danger" autoFocus onClick={() => answer(true)}>
                 {asking.label}
               </button>
             </div>

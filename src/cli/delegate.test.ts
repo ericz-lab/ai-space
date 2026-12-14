@@ -39,4 +39,43 @@ describe("space delegate", () => {
     expect(show.out[0]).toStartWith("Delegation #3 → Engineer (space/engineer): running · session s-1");
     expect(show.out.slice(1)).toEqual(["  1. brief: Goal: x", "  2. say (taken, not read yet): also y", "  last steps:", "    Bash: bun test"]);
   });
+
+  const race = {
+    id: 2, label: "Race #2", to: { agent: "space/engineer", role: "engineer", title: "Engineer" }, models: ["claude/advanced", "codex/advanced"], state: "ended", createdAt: new Date().toISOString(), stoppedBy: null, delivered: "turn", picked: null,
+    racers: [
+      { lane: 1, model: "claude/advanced", delegation: { id: 5, label: "Delegation #5", state: "done", session: "s-5", asking: [] }, report: "saved with a temp file", worktreeName: "race-2-1", worktrees: [{ id: 7, repoName: "notes", path: "/ws/app-src/notes-race-2-1", branch: "race-2-1", baseRef: "origin/main", removed: false, stat: { files: 2, additions: 12, deletions: 3, paths: [] } }] },
+      { lane: 2, model: "codex/advanced", delegation: { id: 6, label: "Delegation #6", state: "error", session: null, asking: [] }, report: "", worktreeName: "race-2-2", worktrees: [] },
+    ],
+  };
+
+  test("race sends the models and the brief with the run token; two or three models", async () => {
+    const r = await runCli(["delegate", "race", "engineer", "--models", "claude/advanced, codex/advanced", "--brief-file", "-"], (t) => t.scripted.reply({ status: 201, body: { ok: true, race: { ...race, state: "running", racers: [{ ...race.racers[0], delegation: { ...race.racers[0]!.delegation, state: "running" } }, race.racers[1]] } } }), { env, stdin: async () => "Goal: x\n" });
+    expect(r.code).toBe(EXIT.ok);
+    expect(r.calls[0]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8711/api/delegations/races", headers: { authorization: "Bearer srt_turn" }, body: { to: "engineer", models: ["claude/advanced", "codex/advanced"], brief: "Goal: x\n" } });
+    expect(r.out[0]).toStartWith("Race #2 started: Engineer (space/engineer) on claude/advanced, codex/advanced: Delegation #5 claude/advanced, Delegation #6 codex/advanced (error).");
+    expect((await runCli(["delegate", "race", "engineer", "--models", "claude/advanced", "--brief", "x"], () => {}, { env })).code).toBe(EXIT.usage);
+    expect((await runCli(["delegate", "race", "engineer", "--brief", "x"], () => {}, { env })).code).toBe(EXIT.usage);
+    expect((await runCli(["delegate", "race", "engineer", "--models", "a/b,c/d", "--brief", "x"], () => {}, { env: { SPACE_HOME: env.SPACE_HOME } })).code).toBe(EXIT.usage);
+  });
+
+  test("race show, stop and pick", async () => {
+    const show = await runCli(["delegate", "race", "show", "#2"], (t) => t.scripted.reply({ status: 200, body: { ok: true, race } }), { env });
+    expect(show.calls[0]).toMatchObject({ method: "GET", url: "http://127.0.0.1:8711/api/delegations/races/2" });
+    expect(show.out.slice(1)).toEqual([
+      "  1. Delegation #5 · claude/advanced · done",
+      "     worktree #7 race-2-1 at /ws/app-src/notes-race-2-1: 2 files +12 −3",
+      "     report: saved with a temp file",
+      "  2. Delegation #6 · codex/advanced · error",
+      "     no worktree yet (to be race-2-2)",
+    ]);
+    const stop = await runCli(["delegate", "race", "stop", "2"], (t) => t.scripted.reply({ status: 200, body: { ok: true, stopped: true, racers: [{ id: 5, stopped: true, last: "half" }] } }), { env });
+    expect(stop.out).toEqual(["Race #2 stopped. Files the racers changed stay changed; their worktrees stay.", "  Delegation #5 stopped: half"]);
+    const pick = await runCli(["delegate", "race", "pick", "2", "5"], (t) => t.scripted.reply({ status: 200, body: { ok: true, race, winner: race.racers[0], losers: [race.racers[1]] } }), { env });
+    expect(pick.calls[0]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8711/api/delegations/races/2/pick", body: { delegation: 5 } });
+    expect(pick.out).toEqual([
+      "Race #2: Delegation #5 (claude/advanced) is the winner. Continue it with: space delegate start engineer --continue 5 --brief-file - (open the pull request from #7 /ws/app-src/notes-race-2-1).",
+      "The other racers' worktrees, for the person to remove (never removed by themselves):",
+      "  Delegation #6 (codex/advanced): no worktree",
+    ]);
+  });
 });

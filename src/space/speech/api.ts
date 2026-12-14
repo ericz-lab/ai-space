@@ -1,9 +1,12 @@
-import { OPERATOR, bearer, identify, isOwner, sameOrigin } from "../auth.ts";
+import { OPERATOR, bearer, identify, isOwner, sameOrigin } from "../auth/caller.ts";
+import { SPACE_APP } from "../space-app.ts";
 import { wantsWebSocket } from "../terminal/api.ts";
 import { type Connect, liveAttachment } from "./live.ts";
 import { MAX_SPEAK_CHARS, type SpeechService } from "./service.ts";
 import { SPEECH_WINDOWS, type SpeechWindow } from "./store.ts";
 import { languageHint, MAX_CONTEXT_CHARS, PROVIDER_NAME_PATTERN, SpeechError, speechContext, TAG_PATTERN, VOICE_PATTERN, type SpeechCaller } from "./types.ts";
+import { bodyFields } from "../decode.ts";
+import { error as fail, json } from "../http.ts";
 
 /**
  * HTTP surface of the speech layer (docs/speech.md#contract):
@@ -49,9 +52,9 @@ export function createSpeechRoutes(opts: SpeechApiOptions): Routes {
 
   /** The calling app, `space` for the operator and the panel; undefined for a token that names nobody. */
   const callerOf = async (req: Request): Promise<string | undefined> => {
-    if (isOwner(req) || !bearer(req)) return "space";
+    if (isOwner(req) || !bearer(req)) return SPACE_APP;
     const who = await identify(req, { token, ...(opts.appForToken ? { appForToken: opts.appForToken } : {}) });
-    return who === undefined ? undefined : who === OPERATOR ? "space" : who.app;
+    return who === undefined ? undefined : who === OPERATOR ? SPACE_APP : who.app;
   };
 
   /**
@@ -119,7 +122,7 @@ export function createSpeechRoutes(opts: SpeechApiOptions): Routes {
       POST: async (req) => {
         const app = await callerOf(req);
         if (!app) return fail(401, "unauthorized");
-        const body = (await req.json().catch(() => null)) as { text?: unknown; voice?: unknown; voices?: unknown; tag?: unknown; provider?: unknown } | null;
+        const body = await bodyFields(req);
         if (!body || typeof body !== "object") return fail(400, "send JSON with text");
         if (typeof body.text !== "string" || !body.text.trim()) return fail(400, "text is required");
         if ([...body.text].length > MAX_SPEAK_CHARS) return fail(413, `text is at most ${MAX_SPEAK_CHARS} characters`);
@@ -176,12 +179,4 @@ export function createSpeechRoutes(opts: SpeechApiOptions): Routes {
 function speechFailure(e: unknown): Response {
   if (e instanceof SpeechError) return json({ ok: false, error: e.message, ...(e.call ? { call: e.call } : {}) }, e.status);
   return fail(500, (e as Error).message ?? String(e));
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function fail(status: number, error: string): Response {
-  return json({ ok: false, error }, status);
 }

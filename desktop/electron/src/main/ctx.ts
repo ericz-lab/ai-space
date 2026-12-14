@@ -27,13 +27,10 @@ export type Feature = { name: string; register(ctx: Ctx): void | Promise<void> }
 export type Command = (arg?: unknown) => void | Promise<void>;
 
 /**
- * A command for the panel (src/main/panel-commands.ts): a window by its fragment, a key, or a page:
- * the library, home (the first screen), the screen shown last (`screens`), the previous or next
- * screen, a new one, or the n-th (`{screen: n}`, 1 is home).
- */
-/**
- * A command in a Space's panel frame (src/main/panel-commands.ts). A window's fragment with `front`
- * leaves the library for the screens first, so the window opens over the Panel.
+ * A command in a Space's panel frame (src/main/panel-commands.ts): a window by its fragment (with
+ * `front` it leaves the library for the screens first, so the window opens over the Panel), a key,
+ * or a page: the library, home (the first screen), the screen shown last (`screens`), the previous
+ * or next screen, a new one, or the n-th (`{screen: n}`, 1 is home).
  */
 export type PanelCommand = { hash: string; front?: boolean } | { key: string; mod?: boolean } | { page: "library" | "home" | "screens" | "previous" | "next" | "new-screen" } | { screen: number };
 

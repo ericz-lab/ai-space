@@ -9,7 +9,7 @@ import { createBusRoutes } from "./api.ts";
 import { Bus } from "./bus.ts";
 import { ConsumerError, Consumers, hashToken, parseConsumerInput } from "./consumers.ts";
 import { BusStore } from "./store.ts";
-import { ACK_TIMEOUT_MS, type DeliveryPayload, MAX_STREAM_BACKLOG } from "./types.ts";
+import { ACK_TIMEOUT_MS, type DeliveryPayload } from "./types.ts";
 
 /**
  * External consumers: the operator-made credential, its subscriptions and
@@ -18,11 +18,11 @@ import { ACK_TIMEOUT_MS, type DeliveryPayload, MAX_STREAM_BACKLOG } from "./type
 
 const GROUP_CHANGED = { name: "hub-sync", subscriptions: [{ event: "asset-center/group.changed", filter: { groupId: ["g1", "g2"] } }], calls: [{ capability: "asset-center/group-members", filter: { groupId: ["g1", "g2"] } }] };
 
-function harness(dbPath = ":memory:", eventsPath = ":memory:") {
+function harness(dbPath = ":memory:", eventsPath = ":memory:", maxStreamBacklog?: number) {
   let t = Date.parse("2026-10-01T00:00:00Z");
   const events = new Store(eventsPath);
   const store = new BusStore(dbPath);
-  const bus = new Bus({ store, events, servicePort: () => undefined, now: () => t, log: () => {} });
+  const bus = new Bus({ store, events, servicePort: () => undefined, now: () => t, log: () => {}, ...(maxStreamBacklog !== undefined ? { maxStreamBacklog } : {}) });
   const consumers = new Consumers({ store, bus, now: () => t, log: () => {} });
   return {
     bus,
@@ -154,15 +154,16 @@ describe("consumers on the bus", () => {
   });
 
   test("an abandoned consumer's backlog is capped", () => {
-    const h = harness();
+    // A small cap: the trimming is the same at MAX_STREAM_BACKLOG, which only costs thousands of inserts.
+    const cap = 40;
+    const h = harness(":memory:", ":memory:", cap);
     h.consumers.create(parseConsumerInput({ name: "idle", subscriptions: ["asset-center/*"] }));
-    for (let i = 0; i < MAX_STREAM_BACKLOG + 3; i++) h.publish("asset-center", "tick", { i });
+    for (let i = 0; i < cap + 3; i++) h.publish("asset-center", "tick", { i });
     const counts = h.store.countDeliveries("consumer:idle");
-    expect(counts.pending).toBe(MAX_STREAM_BACKLOG);
+    expect(counts.pending).toBe(cap);
     expect(counts.skipped).toBe(3);
     h.close();
-    // Thousands of deliveries: about 2 s on a laptop, 6 s on a CI runner.
-  }, 30_000);
+  });
 
   test("calls: only listed capabilities, only bodies the filter accepts", () => {
     const h = harness();

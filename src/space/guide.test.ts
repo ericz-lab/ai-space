@@ -3,7 +3,7 @@ import { lstat, mkdtemp, readlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GUIDE_HEAD, GUIDE_TEMPLATE, LOCAL_TEMPLATE, localMachine, type Machine, machineSection, renderGuide, syncGuide } from "./guide.ts";
-import { type Linking, hostLinking } from "./links.ts";
+import { type Linking, hostLinking } from "./host-fs.ts";
 
 async function home(): Promise<string> {
   return mkdtemp(join(tmpdir(), "space-guide-"));

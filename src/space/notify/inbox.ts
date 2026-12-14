@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { type NotifyAction, type ReplyTarget, readActions, readTarget } from "./reply.ts";
 import { type Level, isLevel } from "./types.ts";
 
 /**
@@ -11,10 +12,15 @@ import { type Level, isLevel } from "./types.ts";
  * makes it unread and open again: "done" means done up to that point.
  *
  * `alert` and `warn` are the levels that ask for something to be done; the rest are results.
+ *
+ * An app set quiet ("alerts only", `inbox_quiet`) keeps only its threads at an action level in the
+ * inbox: the others are left out of the list, the summary and the mood, but stay stored and are
+ * listed when the list is asked for that app. The latest notification of a thread decides, so a
+ * quiet app's thread that turns `alert` comes back.
  */
 
 export const ACTION_LEVELS: readonly Level[] = ["alert", "warn"];
-export const INBOX_FILTERS = ["all", "unread", "open", "done"] as const;
+export const INBOX_FILTERS = ["all", "unread", "open", "done", "focus"] as const;
 export type InboxFilter = (typeof INBOX_FILTERS)[number];
 
 export type InboxItem = {
@@ -35,7 +41,32 @@ export type InboxItem = {
   done: boolean;
   readAt?: number;
   doneAt?: number;
+  /** The latest notification's reply target and actions (docs/notify.md#replying-from-the-inbox). */
+  reply?: ReplyTarget;
+  actions?: NotifyAction[];
 };
+
+/** What the person did from a thread, and how it went: kept so the thread shows the result. */
+export type InboxReply = {
+  id: number;
+  thread: string;
+  notificationId: string;
+  /** `text`: typed; `action`: a declared action; `answer`: an approval or a question answered. */
+  kind: "text" | "action" | "answer";
+  /** The words sent, the action's id, or the decision (`allow`, `deny`, the answers joined). */
+  text: string;
+  ok: boolean;
+  /** What it became (`order #12`), or the error. */
+  result: string;
+  /** How it went on, for the panel's words: an order, added to a running turn, a new turn, an event for the sender. */
+  how?: ReplyHow;
+  order?: number;
+  url?: string;
+  at: number;
+};
+
+export const REPLY_HOWS = ["order", "steer", "turn", "event", "answer"] as const;
+export type ReplyHow = (typeof REPLY_HOWS)[number];
 
 export type InboxSummary = { unread: number; open: number };
 
@@ -45,7 +76,28 @@ CREATE TABLE IF NOT EXISTS inbox_state (
   read_at     INTEGER,
   done_at     INTEGER
 );
+CREATE TABLE IF NOT EXISTS inbox_replies (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  thread           TEXT NOT NULL,
+  notification_id  TEXT NOT NULL,
+  kind             TEXT NOT NULL,
+  text             TEXT NOT NULL,
+  ok               INTEGER NOT NULL,
+  result           TEXT NOT NULL,
+  how              TEXT,
+  order_id         INTEGER,
+  url              TEXT,
+  created_at       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS inbox_replies_thread ON inbox_replies(thread, id);
+CREATE TABLE IF NOT EXISTS inbox_quiet (
+  app         TEXT PRIMARY KEY,
+  set_at      INTEGER NOT NULL
+);
 `;
+
+/** Replies kept per thread: the latest ones are what the thread shows. */
+const MAX_REPLIES_PER_THREAD = 50;
 
 /**
  * The thread of a notification row, in SQL: `k:<app>:<key>`, or the notification's own id
@@ -62,6 +114,8 @@ type ItemRow = {
   text: string;
   url: string | null;
   key: string | null;
+  reply_to: string | null;
+  actions: string | null;
   cnt: number;
   first_at: number;
   last_at: number;
@@ -85,15 +139,54 @@ export class Inbox {
     return rows.map(rowToItem);
   }
 
-  /** Unread threads and threads still asking for something to be done. */
+  /** One thread as the list shows it, or undefined when it has no notification left. */
+  item(thread: string): InboxItem | undefined {
+    return this.list({ thread, limit: 1 })[0];
+  }
+
+  /** Record what the person did from a thread; the oldest beyond the cap are dropped. */
+  addReply(r: Omit<InboxReply, "id">): InboxReply {
+    const res = this.db
+      .query("INSERT INTO inbox_replies (thread, notification_id, kind, text, ok, result, how, order_id, url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(r.thread, r.notificationId, r.kind, r.text, r.ok ? 1 : 0, r.result, r.how ?? null, r.order ?? null, r.url ?? null, r.at);
+    this.db
+      .query("DELETE FROM inbox_replies WHERE thread = ? AND id NOT IN (SELECT id FROM inbox_replies WHERE thread = ? ORDER BY id DESC LIMIT ?)")
+      .run(r.thread, r.thread, MAX_REPLIES_PER_THREAD);
+    return { ...r, id: Number(res.lastInsertRowid) };
+  }
+
+  /** What the person did from a thread, oldest first. */
+  replies(thread: string): InboxReply[] {
+    return this.db
+      .query<ReplyRow, [string]>("SELECT * FROM inbox_replies WHERE thread = ? ORDER BY id")
+      .all(thread)
+      .map((r) => ({
+        id: r.id,
+        thread: r.thread,
+        notificationId: r.notification_id,
+        kind: r.kind === "action" || r.kind === "answer" ? r.kind : "text",
+        text: r.text,
+        ok: r.ok === 1,
+        result: r.result,
+        ...((REPLY_HOWS as readonly (string | null)[]).includes(r.how) ? { how: r.how as ReplyHow } : {}),
+        ...(r.order_id !== null ? { order: r.order_id } : {}),
+        ...(r.url !== null ? { url: r.url } : {}),
+        at: r.created_at,
+      }));
+  }
+
+  /** Unread threads and threads still asking for something to be done, without the threads quiet apps hide. */
   summary(): InboxSummary {
     const row = this.db
-      .query<{ unread: number | null; open: number | null }, string[]>(`SELECT ${SUMMARY_SQL} FROM (${THREADS}) WHERE rn = 1`)
+      .query<{ unread: number | null; open: number | null }, string[]>(`SELECT ${SUMMARY_SQL} FROM (${THREADS}) WHERE rn = 1 AND ${VISIBLE_SQL}`)
       .get(...ACTION_LEVELS);
     return { unread: row?.unread ?? 0, open: row?.open ?? 0 };
   }
 
-  /** Unread threads at an action level (`ACTION_LEVELS`), not done, whose latest notification came at or after `since`. */
+  /**
+   * Unread threads at an action level (`ACTION_LEVELS`), not done, whose latest notification came at or after `since`.
+   * A quiet app hides none of these: it hides only threads below an action level.
+   */
   alerts(since: number): number {
     const row = this.db
       .query<{ n: number }, (string | number)[]>(
@@ -112,7 +205,7 @@ export class Inbox {
     const rows = this.db
       .query<ItemRow & { s_unread: number | null; s_open: number | null }, (string | number)[]>(
         `WITH th AS MATERIALIZED (SELECT * FROM (${THREADS}) WHERE rn = 1),
-              s AS (SELECT ${SUMMARY_SQL} FROM th)
+              s AS (SELECT ${SUMMARY_SQL} FROM th WHERE ${VISIBLE_SQL})
          SELECT f.*, s.unread AS s_unread, s.open AS s_open FROM s
          LEFT JOIN (SELECT * FROM th WHERE ${where} ORDER BY last_at DESC, thread LIMIT ?) f ON 1
          ORDER BY f.last_at DESC, f.thread`,
@@ -157,10 +250,26 @@ export class Inbox {
     })();
   }
 
+  /** The apps set to alerts only, sorted. */
+  quiet(): string[] {
+    return this.db
+      .query<{ app: string }, []>("SELECT app FROM inbox_quiet ORDER BY app")
+      .all()
+      .map((r) => r.app);
+  }
+
+  /** Set an app to alerts only (`true`) or back to everything (`false`). Returns the quiet apps. */
+  setQuiet(app: string, on: boolean, now: number): string[] {
+    if (on) this.db.query("INSERT INTO inbox_quiet (app, set_at) VALUES (?, ?) ON CONFLICT(app) DO NOTHING").run(app, now);
+    else this.db.query("DELETE FROM inbox_quiet WHERE app = ?").run(app);
+    return this.quiet();
+  }
+
   /** Mark every thread read, optionally of one app. Returns how many changed. */
   readAll(now: number, app?: string): number {
     let total = 0;
-    // A page at a time until none is left unread; a page that changes nothing ends it.
+    // A page at a time until none is left unread; a page that changes nothing ends it. Without an
+    // app the list leaves out what quiet apps hide, so those threads stay as they are.
     for (;;) {
       const threads = this.list({ app, filter: "unread", limit: 500 }).map((i) => i.thread);
       let changed = 0;
@@ -172,20 +281,28 @@ export class Inbox {
 
   /** Drop state rows whose thread has no notification left (pruned by the per-app cap). */
   prune(): number {
+    this.db.query(`DELETE FROM inbox_replies WHERE thread NOT IN (SELECT DISTINCT ${THREAD_SQL} FROM notifications)`).run();
     return this.db.query(`DELETE FROM inbox_state WHERE thread NOT IN (SELECT DISTINCT ${THREAD_SQL} FROM notifications)`).run().changes;
   }
 }
 
-type InboxQuery = { app?: string; filter?: InboxFilter; action?: boolean; limit?: number };
+type ReplyRow = { id: number; thread: string; notification_id: string; kind: string; text: string; ok: number; result: string; how: string | null; order_id: number | null; url: string | null; created_at: number };
+
+type InboxQuery = { app?: string; thread?: string; filter?: InboxFilter; action?: boolean; limit?: number };
 
 /** The conditions of a list over the latest row of each thread (`rn = 1`), and the clamped limit. */
 function listWhere(opts: InboxQuery): { where: string; args: (string | number)[]; limit: number } {
   const limit = Math.max(1, Math.min(opts.limit ?? 100, 500));
   const where: string[] = ["rn = 1"];
   const args: (string | number)[] = [];
+  // Asked for one app, the list shows all of it, also what being quiet hides elsewhere.
   if (opts.app) {
     where.push("app = ?");
     args.push(opts.app);
+  } else if (!opts.thread) where.push(VISIBLE_SQL); // a thread asked for by name is shown whatever its app hides
+  if (opts.thread) {
+    where.push("thread = ?");
+    args.push(opts.thread);
   }
   if (opts.action) {
     where.push(`level IN (${ACTION_LEVELS.map(() => "?").join(", ")})`);
@@ -194,8 +311,15 @@ function listWhere(opts: InboxQuery): { where: string; args: (string | number)[]
   if (opts.filter === "unread") where.push("(read_at IS NULL OR read_at < last_at)");
   else if (opts.filter === "open") where.push("(done_at IS NULL OR done_at < last_at)");
   else if (opts.filter === "done") where.push("done_at >= last_at");
+  else if (opts.filter === "focus") where.push(`(read_at IS NULL OR read_at < last_at OR (level IN (${ACTION_IN}) AND (done_at IS NULL OR done_at < last_at)))`);
   return { where: where.join(" AND "), args, limit };
 }
+
+/** `ACTION_LEVELS` as SQL literals (constants, so no arguments to thread through a query). */
+const ACTION_IN = ACTION_LEVELS.map((l) => `'${l}'`).join(", ");
+
+/** A latest row the inbox shows outside its app's own list: not a quiet app's, or at an action level. */
+const VISIBLE_SQL = `(app NOT IN (SELECT app FROM inbox_quiet) OR level IN (${ACTION_IN}))`;
 
 /** Unread threads and open action threads over the latest rows; takes `ACTION_LEVELS` as arguments. */
 const SUMMARY_SQL = `SUM(read_at IS NULL OR read_at < last_at) AS unread,
@@ -204,7 +328,7 @@ const SUMMARY_SQL = `SUM(read_at IS NULL OR read_at < last_at) AS unread,
 /** One row per notification with its thread's count, first time and state; `rn = 1` is the latest of the thread. */
 const THREADS = `
   SELECT t.*, s.read_at, s.done_at FROM (
-    SELECT ${THREAD_SQL} AS thread, id, app, level, title, text, url, key,
+    SELECT ${THREAD_SQL} AS thread, id, app, level, title, text, url, key, reply_to, actions,
            ROW_NUMBER() OVER w AS rn,
            COUNT(*) OVER (PARTITION BY ${THREAD_SQL}) AS cnt,
            MIN(created_at) OVER (PARTITION BY ${THREAD_SQL}) AS first_at,
@@ -215,6 +339,8 @@ const THREADS = `
 
 function rowToItem(r: ItemRow): InboxItem {
   const level = isLevel(r.level) ? r.level : "info";
+  const reply = readTarget(r.reply_to);
+  const actions = readActions(r.actions);
   return {
     thread: r.thread,
     app: r.app,
@@ -232,6 +358,8 @@ function rowToItem(r: ItemRow): InboxItem {
     done: r.done_at !== null && r.done_at >= r.last_at,
     readAt: r.read_at ?? undefined,
     doneAt: r.done_at ?? undefined,
+    ...(reply ? { reply } : {}),
+    ...(actions ? { actions } : {}),
   };
 }
 

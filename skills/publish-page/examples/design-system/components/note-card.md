@@ -1,0 +1,4 @@
+- The title is the note's first line; the excerpt is the next two, cut with an ellipsis.
+- The coral dot marks a note changed since you last opened it. Only one card in view may also carry a mention.
+- Tags: at most three, then "+2".
+- On hover the card rises to `--shadow-md` over `--duration-quick`.

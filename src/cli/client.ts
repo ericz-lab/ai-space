@@ -1,3 +1,4 @@
+import { DEFAULT_PORT, portOf } from "../space/port.ts";
 import { ApiError, Unreachable } from "./types.ts";
 
 /**
@@ -9,7 +10,7 @@ import { ApiError, Unreachable } from "./types.ts";
 
 export type Target = { url: string; token: string; appToken: string; app?: string };
 
-export const DEFAULT_URL = "http://127.0.0.1:8700";
+export const DEFAULT_URL = `http://127.0.0.1:${DEFAULT_PORT}`;
 
 /**
  * URL: `--url`, `SPACE_API_URL` (a task's command, an app's `space.env`), `SPACE_HOST`/`SPACE_PORT`
@@ -34,7 +35,7 @@ export async function resolveTarget(
   if (!own) {
     const host = await pick("SPACE_HOST");
     const port = await pick("SPACE_PORT");
-    own = host || port ? `http://${host || "127.0.0.1"}:${port || 8700}` : DEFAULT_URL;
+    own = host || port ? `http://${host || "127.0.0.1"}:${portOf({ SPACE_PORT: port })}` : DEFAULT_URL;
   }
   const url = flags.url?.trim() || own;
   const foreign = !isLoopback(url) && originOf(url) !== originOf(own);

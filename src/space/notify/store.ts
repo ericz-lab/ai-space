@@ -1,5 +1,7 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
+import { readActions, readTarget } from "./reply.ts";
 import { type Delivery, type DeliveryStatus, type Level, type Notification } from "./types.ts";
+import { addMissingColumns, openSpaceDb } from "../sqlite.ts";
 
 /**
  * SQLite persistence for notifications and their deliveries, in ai-space's own
@@ -38,7 +40,11 @@ CREATE INDEX IF NOT EXISTS deliveries_notification ON deliveries(notification_id
 CREATE INDEX IF NOT EXISTS deliveries_channel_status ON deliveries(channel, status, id);
 `;
 
-const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [];
+const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [
+  // A way back from the inbox (reply.ts): JSON, null for a notification without.
+  { table: "notifications", column: "reply_to", ddl: "TEXT" },
+  { table: "notifications", column: "actions", ddl: "TEXT" },
+];
 
 export const MAX_NOTIFICATIONS_PER_APP = 2000;
 
@@ -53,6 +59,8 @@ type NotificationRow = {
   image_url: string | null;
   image_path: string | null;
   image_type: string | null;
+  reply_to: string | null;
+  actions: string | null;
   created_at: number;
 };
 
@@ -70,17 +78,28 @@ type DeliveryRow = {
 
 export class NotifyStore {
   readonly db: Database;
+  private readonly watchers = new Set<() => void>();
+
+  /** Told after every notification stored (a deduped one too: it is in its thread) and every change of the inbox's state. */
+  watch(listener: () => void): () => void {
+    this.watchers.add(listener);
+    return () => void this.watchers.delete(listener);
+  }
+
+  /** The inbox changed: a watcher that throws does not stop the others, nor the write that was made. */
+  changed(): void {
+    for (const w of [...this.watchers]) {
+      try {
+        w();
+      } catch {}
+    }
+  }
 
   constructor(path: string) {
-    this.db = new Database(path, { create: true });
-    this.db.exec("PRAGMA journal_mode = WAL");
-    // Several stores share space.db: wait for another connection's write instead of failing at once.
-    this.db.exec("PRAGMA busy_timeout = 5000");
+    // Several stores share space.db: WAL, and a 5 s busy timeout to wait for another connection's write.
+    this.db = openSpaceDb(path);
     this.db.exec(SCHEMA);
-    for (const { table, column, ddl } of ADDED_COLUMNS) {
-      const cols = this.db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
-      if (!cols.some((c) => c.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
-    }
+    for (const { table, column, ddl } of ADDED_COLUMNS) addMissingColumns(this.db, table, { [column]: ddl });
   }
 
   close(): void {
@@ -93,10 +112,10 @@ export class NotifyStore {
     const insert = this.db.transaction(() => {
       this.db
         .query(
-          `INSERT INTO notifications (id, app, level, title, text, url, key, image_url, image_path, image_type, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO notifications (id, app, level, title, text, url, key, image_url, image_path, image_type, reply_to, actions, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(n.id, n.app, n.level, n.title ?? null, n.text, n.url ?? null, n.key ?? null, n.imageUrl ?? null, n.imagePath ?? null, n.imageType ?? null, n.createdAt);
+        .run(n.id, n.app, n.level, n.title ?? null, n.text, n.url ?? null, n.key ?? null, n.imageUrl ?? null, n.imagePath ?? null, n.imageType ?? null, n.reply ? JSON.stringify(n.reply) : null, n.actions?.length ? JSON.stringify(n.actions) : null, n.createdAt);
       const deliveries: Delivery[] = [];
       for (const c of channels) {
         const r = this.db
@@ -119,7 +138,9 @@ export class NotifyStore {
         .run(n.app, n.app, MAX_NOTIFICATIONS_PER_APP);
       return deliveries;
     });
-    return insert();
+    const made = insert();
+    this.changed();
+    return made;
   }
 
   getNotification(id: string): Notification | undefined {
@@ -222,6 +243,8 @@ export class NotifyStore {
 }
 
 function rowToNotification(r: NotificationRow): Notification {
+  const reply = readTarget(r.reply_to);
+  const actions = readActions(r.actions);
   return {
     id: r.id,
     app: r.app,
@@ -233,6 +256,8 @@ function rowToNotification(r: NotificationRow): Notification {
     imageUrl: r.image_url ?? undefined,
     imagePath: r.image_path ?? undefined,
     imageType: r.image_type ?? undefined,
+    ...(reply ? { reply } : {}),
+    ...(actions ? { actions } : {}),
     createdAt: r.created_at,
   };
 }

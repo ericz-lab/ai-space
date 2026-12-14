@@ -1,5 +1,5 @@
 import type { Connection } from "../packages/connections.ts";
-import { mapping } from "../packages/contract.ts";
+import { mapping } from "../decode.ts";
 import type { LinkHandler } from "../packages/links.ts";
 import { attachmentResponse } from "../packages/socket.ts";
 import type { WsAttachment } from "../terminal/service.ts";

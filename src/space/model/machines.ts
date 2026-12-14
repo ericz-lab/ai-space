@@ -1,4 +1,5 @@
 import { splitMachine, type RuntimeRegistry } from "../runtimes/registry.ts";
+import { KIND_TRAITS } from "../runtimes/kinds.ts";
 import type { RuntimeSpec } from "../runtimes/types.ts";
 import type { MachineCell } from "./api.ts";
 import { problemOf, type HealthCell, type ProbeTarget, type RuntimeHealth } from "./health.ts";
@@ -28,7 +29,7 @@ export function probeTargets(runtimes: RuntimeRegistry): ProbeTarget[] {
   for (const m of runtimes.machineList()) {
     for (const { name } of runtimes.list()) {
       const spec = runtimes.spec(name);
-      if (spec && spec.kind !== "anthropic-api" && spec.kind !== "agy-cli") out.push({ machine: m.name, spec: withoutSsh(spec), ssh: m.ssh });
+      if (spec && KIND_TRAITS[spec.kind].overSsh) out.push({ machine: m.name, spec: withoutSsh(spec), ssh: m.ssh });
     }
   }
   return out;
@@ -84,7 +85,7 @@ function strip(c: HealthCell): Partial<HealthCell> {
   return rest;
 }
 
-/** The peer's report, with this side's newer success and longer rest (and that rest's cause). */
+/** The peer's report, with this side's newer success, longer rest (and that rest's cause) and later limit. */
 function merge(peer: HealthCell, seen?: HealthCell): HealthCell {
   if (!seen) return peer;
   const later = (a?: string, b?: string) => (!a ? b : !b ? a : Date.parse(a) >= Date.parse(b) ? a : b);
@@ -92,8 +93,10 @@ function merge(peer: HealthCell, seen?: HealthCell): HealthCell {
   const limitedUntil = later(peer.limitedUntil, seen.limitedUntil);
   const rest = !limitedUntil ? {} : limitedUntil === peer.limitedUntil ? pick(peer) : pick(seen);
   const { restKind: _k, restSaid: _s, ...base } = peer;
+  // The later limit of the two: the peer's own calls, or the ones this side forwarded there.
+  const lastLimit = !seen.lastLimit ? peer.lastLimit : !peer.lastLimit || Date.parse(seen.lastLimit.at) > Date.parse(peer.lastLimit.at) ? seen.lastLimit : peer.lastLimit;
   return {
-    ...base, ...(lastOkAt ? { lastOkAt } : {}), ...(limitedUntil ? { limitedUntil, ...rest } : {}),
+    ...base, ...(lastOkAt ? { lastOkAt } : {}), ...(limitedUntil ? { limitedUntil, ...rest } : {}), ...(lastLimit ? { lastLimit } : {}),
     ...(seen.lastError ? { lastError: seen.lastError, ...(seen.lastErrorKind ? { lastErrorKind: seen.lastErrorKind } : {}) } : {}),
   };
 }

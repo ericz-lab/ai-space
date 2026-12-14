@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseManifest } from "../scheduler/manifest.ts";
+import { parseManifest } from "../manifest/manifest.ts";
 import { parseNotificationInput, parseNotifySpec } from "./spec.ts";
 
 describe("parseNotifySpec", () => {

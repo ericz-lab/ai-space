@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Shortcuts page and the command box's action forms and results (docs/shortcuts.md), in the web panel's words (sc.*, omni.*). -->
+<resources>
+    <string name="sc_title">Shortcuts</string>
+    <string name="sc_blurb">Actions the command box runs: calculate, convert, query apps, create, run tasks.</string>
+    <string name="sc_search">Find an action</string>
+    <string name="sc_builtin">Built in</string>
+    <string name="sc_effect_write">creates</string>
+    <string name="sc_effect_run">runs a task</string>
+    <string name="sc_recent">Recent runs</string>
+    <string name="sc_no_runs">Nothing run yet.</string>
+    <string name="sc_no_match">No action matches.</string>
+    <string name="sc_none">No actions here yet. Apps add theirs when they are installed.</string>
+    <string name="sc_actions">Actions</string>
+    <string name="sc_show">Show</string>
+    <string name="sc_again">New</string>
+    <string name="sc_retry">Retry</string>
+    <string name="sc_copy">Copy</string>
+    <string name="sc_copied">Copied</string>
+    <string name="sc_created">Created</string>
+    <string name="sc_no_items">Nothing found.</string>
+    <string name="sc_unavailable">Not available: %1$s</string>
+    <string name="sc_destination">Goes to %1$s</string>
+    <string name="sc_timezone">Time zone %1$s</string>
+    <string name="sc_date_hint">today, tomorrow or YYYY-MM-DD</string>
+    <string name="sc_source">Source: %1$s</string>
+    <string name="sc_as_of">as of %1$s</string>
+    <string name="sc_stale">cached quote, the provider could not refresh it</string>
+    <string name="sc_task_run">run #%1$s</string>
+    <string name="sc_open_tasks">Open Tasks</string>
+    <string name="sc_unknown">The answer was lost, so %1$s may have created it.</string>
+    <string name="sc_unknown_safe">It recognises a repeated request, so retrying will not create a second one.</string>
+    <string name="sc_status_running">Running</string>
+    <string name="sc_status_ok">Done</string>
+    <string name="sc_status_error">Failed</string>
+    <string name="sc_status_unknown">Unknown</string>
+    <string name="sc_period_today">Today</string>
+    <string name="sc_period_tomorrow">Tomorrow</string>
+    <string name="sc_period_this_week">This week</string>
+    <string name="sc_period_next_week">Next week</string>
+    <string name="sc_period_this_month">This month</string>
+    <string name="sc_period_last_7_days">Last 7 days</string>
+    <string name="sc_attempts">%1$d attempts</string>
+    <string name="omni_guessing">Reading the sentence with a model…</string>
+    <string name="omni_guess_action">Model suggestion · fills the form</string>
+    <string name="omni_guess_agent">Model suggestion · ask agent</string>
+</resources>

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// A section of Settings, as the panel's section nav and the Mac's have them.
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
-    case general, appearance, models, automation, feedback, usage, status, packages, account
+    case general, appearance, models, gateway, automation, feedback, usage, status, packages, account
 
     var id: String { rawValue }
 
@@ -11,6 +11,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .general: return "General"
         case .appearance: return "Appearance"
         case .models: return "Models"
+        case .gateway: return "Gateway"
         case .automation: return "Automation"
         case .feedback: return "Feedback"
         case .usage: return "Usage"
@@ -25,6 +26,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .general: return "gearshape"
         case .appearance: return "circle.lefthalf.filled"
         case .models: return "cylinder.split.1x2"
+        case .gateway: return "arrow.triangle.merge"
         case .automation: return "clock"
         case .feedback: return "exclamationmark.bubble"
         case .usage: return "chart.bar"
@@ -36,7 +38,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
 }
 
 /// Settings as the panel's (src/web/App.tsx, SettingsNav.tsx), opened from its tile
-/// over the pages: the sections in their order, General, Appearance, Models, Automation, Feedback,
+/// over the pages: the sections in their order, General, Appearance, Models, Gateway, Automation, Feedback,
 /// Usage, Status, Packages and Account, each an icon and a title in one glass card, drawn as the panel
 /// draws its cards over the Space's backdrop. A section opens as a page of its own with its rows
 /// in such cards, and a row there that leads to a page of the Space opens it further in, as the
@@ -117,8 +119,6 @@ struct SettingsSectionPage: View {
     @ObservedObject var settings: SettingsLoader
     let icons: IconStore
     let section: SettingsSection
-    /// The status rows, shown first as on the panel, where the section has a page of its own.
-    @State private var statusOpen = true
     /// The saved Space whose row is swiped open, so only one is open at a time.
     @State private var swipedSpace: UUID?
 
@@ -128,12 +128,13 @@ struct SettingsSectionPage: View {
                 SettingsHeading(section.title)
                 switch section {
                 case .general: general
-                case .appearance: appearance
+                case .appearance: AppearanceCards(model: model)
                 case .models: models
+                case .gateway: GatewayCards(api: loader.api)
                 case .automation: automation
                 case .feedback: FeedbackCards(api: loader.api)
                 case .usage: usage
-                case .status: status
+                case .status: StatusCards(loader: loader, settings: settings, icons: icons)
                 case .packages: packages
                 case .account: account
                 }
@@ -203,6 +204,17 @@ struct SettingsSectionPage: View {
                     .settingsRow(vertical: 6)
                 }
             }
+            if let hidden = loader.catalogue?.hiddenWidgets, !hidden.isEmpty {
+                SettingsCard {
+                    HStack {
+                        Text("Removed widgets: \(hidden.count)")
+                        Spacer()
+                        Button("Show again") { Task { try? await loader.showHiddenWidgets() } }
+                            .buttonStyle(.bordered).controlSize(.small)
+                    }
+                    .settingsRow(vertical: 8)
+                }
+            }
             SettingsNote("Claude walks along the bottom of the pages and shows what the Space is doing: it looks on while agents work, hops in the corner while one waits for you, spins when a turn is done and sleeps when all is quiet. Tap it to open that chat or the inbox.")
             SettingsCard {
                 pageRow("Inbox", "tray", .inbox)
@@ -210,34 +222,10 @@ struct SettingsSectionPage: View {
                 pageRow("Chat", "bubble.left.and.text.bubble.right", .chat(agent: nil))
                 CardDivider()
                 pageRow("Terminal", "terminal", .terminal)
+                CardDivider()
+                pageRow("Remote Desktop", "display", .desktop)
             }
             SettingsNote("These belong to this iPhone, as the same choices on the panel belong to each browser. The language follows the app's language in iOS Settings. Voice input is transcribed in that language too, unless Voice Language names another.")
-        }
-    }
-
-    // MARK: Appearance
-
-    private var appearance: some View {
-        SectionCards {
-            SettingsCard {
-                LabeledContent("Appearance") {
-                    Picker("Appearance", selection: $model.appearance) {
-                        Text("System").tag(Appearance.system)
-                        Text("Light").tag(Appearance.light)
-                        Text("Dark").tag(Appearance.dark)
-                    }
-                    .labelsHidden()
-                }
-                .settingsRow(vertical: 6)
-                CardDivider()
-                LabeledContent("Theme") {
-                    Picker("Theme", selection: $model.themeID) {
-                        ForEach(ThemePreset.all) { Text(verbatim: $0.name).tag($0.id) }
-                    }
-                    .labelsHidden()
-                }
-                .settingsRow(vertical: 6)
-            }
         }
     }
 
@@ -337,92 +325,6 @@ struct SettingsSectionPage: View {
         }
     }
 
-    // MARK: Status
-
-    /// The panel's Status: the peers, services and backups folded into one summary line with a
-    /// tally of what is wrong (a service or peer down, a backup gone stale), their rows under it.
-    @ViewBuilder private var status: some View {
-        let peers = loader.catalogue?.peers ?? []
-        SectionCards {
-            SettingsCard {
-                Button { withAnimation(.easeOut(duration: 0.15)) { statusOpen.toggle() } } label: {
-                    HStack(spacing: 8) {
-                        Text(verbatim: summary(peers: peers)).lineLimit(2)
-                        Spacer(minLength: 8)
-                        if let s = settings.settings, loader.status == .ok {
-                            let problems = s.services.filter { $0.state == .down }.count + peers.filter(\.isOffline).count
-                                + s.backups.filter { $0.state == .stale }.count
-                            HStack(spacing: 6) {
-                                Dot(color: problems == 0 ? Theme.success : Theme.danger, size: 8)
-                                Text(problems == 0 ? String(localized: "all ok") : String(localized: "\(problems) issues"))
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        } else if settings.isLoading {
-                            ProgressView().controlSize(.small)
-                        }
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                            .rotationEffect(.degrees(statusOpen ? 90 : 0))
-                    }
-                }
-                .buttonStyle(SettingsRowStyle())
-                .accessibilityValue(Text(statusOpen ? "Shown" : "Hidden"))
-                if statusOpen { statusRows(peers: peers) }
-            }
-        }
-    }
-
-    @ViewBuilder private func statusRows(peers: [PeerStatus]) -> some View {
-        if !peers.isEmpty {
-            CardHead("Peers")
-            ForEach(peers) { peer in
-                row(dot: peer.isOffline ? Color.secondary : Theme.success, title: peer.name, detail: peerDetail(peer),
-                    value: peer.isOffline ? String(localized: "offline") : String(localized: "online"))
-                    .settingsRow(vertical: 8)
-            }
-        }
-        if let s = settings.settings {
-            CardHead("Services")
-            if s.services.isEmpty {
-                SettingsNote("No services").padding(.horizontal, 12).padding(.bottom, 10)
-            }
-            ForEach(s.services) { service in
-                HStack(spacing: 12) {
-                    EntryIcon(icon: service.icon, fallback: "app", icons: icons, size: 28)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(verbatim: service.displayTitle).foregroundStyle(Theme.text)
-                        Text(verbatim: [service.peer, service.port.map { ":\($0)" }].compactMap { $0 }.joined(separator: " "))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    stateLabel(service.state)
-                }
-                .accessibilityElement(children: .combine)
-                .settingsRow(vertical: 8)
-            }
-            if !s.backups.isEmpty {
-                CardHead("Backups")
-                ForEach(s.backups) { backup in
-                    row(dot: backupColor(backup.state), title: backup.app, detail: backupDetail(backup), value: backupText(backup.state))
-                        .settingsRow(vertical: 8)
-                }
-                if let target = s.backupTarget {
-                    Text(verbatim: target).font(.caption).foregroundStyle(.secondary)
-                        .padding(.horizontal, 14).padding(.bottom, 12)
-                }
-            }
-        }
-    }
-
-    /// What the summary line says: the counts once read, else where the connection stands.
-    private func summary(peers: [PeerStatus]) -> String {
-        guard loader.status == .ok else { return statusText }
-        guard let s = settings.settings else { return String(localized: "Loading…") }
-        var parts = [String(localized: "\(s.services.count) services")]
-        if !s.backups.isEmpty { parts.append(String(localized: "\(s.backups.count) backups")) }
-        if !peers.isEmpty { parts.append(String(localized: "\(peers.count) peers")) }
-        return parts.joined(separator: " · ")
-    }
-
     // MARK: Account
 
     /// The Spaces saved on this phone and the sign-in of the one on show: on the panel, Account
@@ -452,6 +354,7 @@ struct SettingsSectionPage: View {
                     .buttonStyle(SettingsRowStyle())
             }
             SettingsNote("Swipe a Space to the left to remove it. Removing a Space here forgets its address, sign-in and screens on this iPhone. Nothing changes on the server.")
+            AccountCards(api: loader.api)
             SettingsCard {
                 Button(role: .destructive) { model.confirmingSignOut = true } label: { Text("Sign Out").foregroundStyle(Theme.danger) }
                     .buttonStyle(SettingsRowStyle())
@@ -471,83 +374,6 @@ struct SettingsSectionPage: View {
         guard swipedSpace != nil else { return false }
         withAnimation(.snappy) { swipedSpace = nil }
         return true
-    }
-
-    private func row(dot: Color, title: String, detail: String?, value: String) -> some View {
-        HStack(spacing: 10) {
-            Circle().fill(dot).frame(width: 9, height: 9)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: title).foregroundStyle(Theme.text)
-                if let detail, !detail.isEmpty {
-                    Text(verbatim: detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                }
-            }
-            Spacer(minLength: 8)
-            Text(verbatim: value).font(.subheadline).foregroundStyle(.secondary)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func stateLabel(_ state: SpaceService.State) -> some View {
-        let (color, text): (Color, String) = {
-            switch state {
-            case .running: return (Theme.success, String(localized: "running"))
-            case .down: return (Theme.danger, String(localized: "not answering"))
-            case .paused: return (Color.secondary, String(localized: "paused"))
-            case .unknown: return (Color.secondary, String(localized: "unknown"))
-            }
-        }()
-        return HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 9, height: 9)
-            Text(verbatim: text).font(.subheadline).foregroundStyle(.secondary)
-        }
-    }
-
-    private func peerDetail(_ peer: PeerStatus) -> String {
-        var parts: [String] = []
-        if let apps = peer.apps { parts.append(String(localized: "\(apps) apps")) }
-        if let agents = peer.agents { parts.append(String(localized: "\(agents) agents")) }
-        if let widgets = peer.widgets { parts.append(String(localized: "\(widgets) widgets")) }
-        if peer.isOffline, let date = peer.asOf.flatMap(Times.parse) { parts.append(Times.ago(date)) }
-        return parts.joined(separator: " · ")
-    }
-
-    private func backupColor(_ state: SpaceBackup.State) -> Color {
-        switch state {
-        case .ok: return Theme.success
-        case .stale: return Theme.warning
-        case .failed: return Theme.danger
-        case .retired, .none: return .secondary
-        }
-    }
-
-    private func backupText(_ state: SpaceBackup.State) -> String {
-        switch state {
-        case .ok: return String(localized: "ok")
-        case .stale: return String(localized: "out of date")
-        case .failed: return String(localized: "failed")
-        case .retired: return String(localized: "retired")
-        case .none: return String(localized: "none yet")
-        }
-    }
-
-    private func backupDetail(_ backup: SpaceBackup) -> String {
-        var parts: [String] = []
-        if let count = backup.count { parts.append(String(localized: "\(count) snapshots")) }
-        if let date = backup.lastOk { parts.append(Times.ago(date)) }
-        if let bytes = backup.lastOkBytes { parts.append(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) }
-        if backup.state == .failed, let error = backup.lastError { parts.append(error) }
-        return parts.joined(separator: " · ")
-    }
-
-    private var statusText: String {
-        switch loader.status {
-        case .ok: return String(localized: "Connected")
-        case .loading: return String(localized: "Connecting…")
-        case .signInNeeded: return String(localized: "Signed out")
-        case .unreachable: return String(localized: "Cannot reach this Space")
-        case .incompatible: return String(localized: "Not an ai-space panel")
-        }
     }
 }
 
@@ -809,6 +635,25 @@ private struct MachineClisCard: View {
                         .disabled(store.isSaving)
                 }
                 .settingsRow(vertical: 8)
+                if store.loaded {
+                    CardDivider()
+                    // Where the runtimes through a model gateway get their tiers: Settings → Gateway (MachineClis.tsx `GatewayLink`).
+                    NavigationLink(value: SettingsSection.gateway) {
+                        HStack(alignment: .firstTextBaseline) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Model gateways").font(.subheadline.weight(.semibold))
+                                Text(verbatim: store.gateways.through.isEmpty
+                                     ? String(localized: "The built-in model gateway and magpie are set up in Settings → Gateway.")
+                                     : String(localized: "\(store.gateways.through.joined(separator: ", ")) take their tiers from a model gateway, set in Settings → Gateway."))
+                                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 8)
+                            Text("Open Gateway").font(.caption).foregroundStyle(Theme.accent)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                    }
+                    .buttonStyle(SettingsRowStyle())
+                }
                 if let added = store.added {
                     Text("Added as runtime \(added). Restart ai-space to offer it.").font(.footnote).foregroundStyle(.secondary).settingsRow(vertical: 8)
                 }
@@ -861,7 +706,7 @@ private struct MachineClisCard: View {
 // MARK: The panel's surfaces
 
 /// A section's cards and notes; the page's heading names it.
-private struct SectionCards<Content: View>: View {
+struct SectionCards<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -870,7 +715,7 @@ private struct SectionCards<Content: View>: View {
 }
 
 /// A page's title, set as the library's section titles (Apps, Agents, Widgets on Home).
-private struct SettingsHeading: View {
+struct SettingsHeading: View {
     let title: LocalizedStringKey
 
     init(_ title: LocalizedStringKey) { self.title = title }
@@ -882,7 +727,7 @@ private struct SettingsHeading: View {
 }
 
 /// Rows on the glass of the panel's widget cards: no border, the theme's radius, the soft shadow.
-private struct SettingsCard<Content: View>: View {
+struct SettingsCard<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -895,31 +740,33 @@ private struct SettingsCard<Content: View>: View {
 }
 
 /// The faint line between two rows of a card, in from its edges as the rows' text.
-private struct CardDivider: View {
+struct CardDivider: View {
     var body: some View { Theme.hairline.frame(height: 1).padding(.horizontal, 14).accessibilityHidden(true) }
 }
 
 /// A heading inside a card over a group of its rows, set as a widget card's title.
-private struct CardHead: View {
-    let title: LocalizedStringKey
+struct CardHead: View {
+    let title: Text
 
-    init(_ title: LocalizedStringKey) { self.title = title }
+    init(_ title: LocalizedStringKey) { self.title = Text(title) }
+    init(verbatim title: String) { self.title = Text(verbatim: title) }
 
     var body: some View {
-        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+        title.font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
             .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 2)
             .accessibilityAddTraits(.isHeader)
     }
 }
 
 /// A line of explanation under a card.
-private struct SettingsNote: View {
-    let text: LocalizedStringKey
+struct SettingsNote: View {
+    let text: Text
 
-    init(_ text: LocalizedStringKey) { self.text = text }
+    init(_ text: LocalizedStringKey) { self.text = Text(text) }
+    init(verbatim text: String) { self.text = Text(verbatim: text) }
 
     var body: some View {
-        Text(text).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
+        text.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -1000,7 +847,7 @@ private struct SwipeToRemove<Content: View>: View {
 }
 
 /// A row that is a button: the card's padding, and a faint fill while pressed.
-private struct SettingsRowStyle: ButtonStyle {
+struct SettingsRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(Theme.text)
@@ -1010,7 +857,7 @@ private struct SettingsRowStyle: ButtonStyle {
     }
 }
 
-private extension View {
+extension View {
     /// A card's row: 14 points in from its edges as a widget card's, at least 44 tall.
     func settingsRow(vertical: CGFloat = 12) -> some View {
         padding(.horizontal, 14).padding(.vertical, vertical)

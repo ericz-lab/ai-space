@@ -1,0 +1,25 @@
+/* A document on the pages port (public.ts): the reader is the whole page, and it prints as a document. */
+#head { display: none !important; }
+
+@media print {
+  @page { margin: 18mm 16mm; }
+  :root { color-scheme: light; --sv-bg: #fff; --sv-ui: #fff; --sv-ink: #111; --sv-muted: #555; --sv-line: rgba(0,0,0,.16); --sv-hover: transparent; --sv-sel: transparent; }
+  html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
+  #app { position: static !important; }
+  #toast { display: none; }
+  .dk { position: static; display: block; background: #fff; }
+  .dc-side, .dc-bar, .dc-scrim, .dc-hlink, .dc-copy { display: none !important; }
+  .dc-main { overflow: visible; background: #fff; }
+  .dc-paper { max-width: none; margin: 0; padding: 0; border-radius: 0; box-shadow: none; font-size: 11.5pt; line-height: 1.65; }
+  .dc-head { margin-bottom: 24px; }
+  /* Every tab prints, each from a new page under its title. */
+  .dc-tab[hidden] { display: block !important; }
+  .dc-multi .dc-print-tab { display: block; margin: 0 0 18px; padding-bottom: 8px; border-bottom: 1px solid var(--sv-line); color: #111; font-size: 20pt; font-weight: 600; break-before: page; }
+  .dc-multi .dc-head + .dc-tab .dc-print-tab { break-before: auto; }
+  .dc-body :is(h1, h2, h3, h4) { break-after: avoid; }
+  .dc-body :is(.dc-code, .dc-fig, blockquote, .dc-alert, tr) { break-inside: avoid; }
+  .dc-body pre { overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .dc-table { overflow: visible; }
+  .dc-table th, .dc-table td { max-width: none; padding: 5px 8px; white-space: normal; }
+  .dc-table table { width: 100%; min-width: 0; font-size: 9.5pt; }
+}

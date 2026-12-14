@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathOf, whichUsable, withUserToolDirs } from "../host-tools.ts";
-import { MODEL_TIERS, type ModelTier, type TierModels } from "./types.ts";
+import { MODEL_TIERS, type ModelTier, type RuntimeSpec, type TierModels } from "./types.ts";
 
 /**
  * magpie (https://github.com/yetone/magpie), an external model gateway on this machine in front of
@@ -92,11 +92,6 @@ export function magpieAddress(deps: MagpieDeps = {}): { url: string; from: Magpi
   return { url: loopbackUrl(MAGPIE_DEFAULT_ADDR)!, from: "default" };
 }
 
-/** The ids of an OpenAI-style model list (`{ object: "list", data: [{ id }] }`), as magpie's `/v1/models` answers. */
-export function readModelList(body: unknown): string[] | undefined {
-  return readCatalog(body)?.models;
-}
-
 /**
  * magpie's model list, with its routing groups told apart: an id under `group/` (or `auto/`, a group
  * magpie made itself), or an entry magpie labels as one (`magpie_by` or `magpie_label` saying
@@ -120,6 +115,13 @@ export function readCatalog(body: unknown): { models: string[]; groups: string[]
 
 /** A model id ai-space passes on to magpie: its `provider/model` ids and group names. */
 export const MAGPIE_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
+
+/** A runtime that answers through the gateway at `url`: Claude Code with `magpie:` there, or an API runtime at its `/v1/messages`. */
+export function usesGateway(spec: RuntimeSpec, url: string): boolean {
+  if (spec.kind === "claude-code") return spec.magpie === url;
+  if (spec.kind === "anthropic-api") return spec.apiUrl.replace(/\/v1\/messages\/?$/, "") === url;
+  return false;
+}
 
 /** Is magpie here, does its gateway answer, and with which models. Costs no tokens: one GET of its model list. */
 export async function findMagpie(deps: MagpieDeps = {}): Promise<MagpieInfo> {

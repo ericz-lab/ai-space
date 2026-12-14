@@ -1,0 +1,355 @@
+# The panel's base-feature regression suite: `bun run e2e` (run.ts beside this file) runs every
+# case against a throwaway Server whose only model runtime is the stand-in Claude
+# (src/space/runtimes/testing-live.ts: it answers `echo: <text>`, costs nothing, needs no network).
+# docs/testing.md#panel-regression-suite has the step vocabulary and how to add a case.
+#
+# Each case runs in a fresh browser context (empty storage, English, light, 1440x900) and fails on
+# a step that does not pass within its timeout, and on any console error, uncaught exception or
+# failed request (status >= 400) that `allow` (the case's or the suite's) does not match.
+
+# Errors every case may see.
+allow: []
+
+cases:
+  # --- Panel and launcher -------------------------------------------------------------------
+  - id: panel-loads
+    title: The panel loads, the Server answers its health and identity routes
+    tags: [panel, smoke]
+    steps:
+      - goto: /
+      - see: role=heading[name="Home"]
+      - api: { path: /healthz }
+      - api: { path: /api/space, has: '"name":"verify-e2e"' }
+      - js: document.title.length > 0
+
+  - id: launcher-builtins
+    title: The home screen shows every built-in tile and the built-in agents
+    tags: [panel, launcher]
+    steps:
+      - goto: /
+      - see: role=link[name="App Store"]
+      - see: role=link[name="Orders"]
+      - see: role=link[name="Develop"]
+      - see: role=link[name="Inbox"]
+      - see: role=link[name="Shortcuts"]
+      - see: role=link[name="Settings"]
+      - see: role=button[name="Space Assistant"]
+      - see: role=button[name="Director"]
+      - see: role=button[name="Engineer"]
+      - see: role=navigation[name="Screens"]
+
+  - id: launcher-first-apps-card
+    title: An empty Space offers its first apps, and "Not now" puts the card away
+    tags: [panel, launcher]
+    steps:
+      - goto: /
+      - see: role=region[name="Add your first apps"]
+      - click: role=button[name="Not now"]
+      - gone: role=region[name="Add your first apps"]
+
+  - id: launcher-library
+    title: The Library button opens the library of everything
+    tags: [panel, launcher]
+    steps:
+      - goto: /
+      - click: role=button[name="Library"]
+      - see: role=heading[name="Library"]
+      - see: role=searchbox[name="Search apps, agents and widgets"]
+      - click: role=button[name^="Agents"]
+      - text: Click to chat
+      - gone: role=link[name^="App Store"]
+
+  - id: launcher-phone
+    title: The home screen fits a phone, without a sideways scroll
+    tags: [panel, launcher, phone]
+    steps:
+      - viewport: 375
+      - goto: /
+      - see: role=heading[name="Home"]
+      - see: role=button[name="Space Assistant"]
+      - js: document.documentElement.scrollWidth <= window.innerWidth
+
+  - id: omnibox-calculator
+    title: The command box answers a sum with the built-in calculator
+    tags: [panel, omnibox]
+    steps:
+      - goto: /
+      - type: { into: 'role=combobox[name="Search or ask Space Assistant"]', text: "12*12" }
+      - text: "144"
+
+  # --- Chat with the stand-in model ---------------------------------------------------------
+  - id: chat-agent-tile
+    title: An agent's tile opens its chat window
+    tags: [chat]
+    steps:
+      - goto: /
+      - click: role=button[name="Space Assistant"]
+      - see: role=dialog[name="Space Assistant"]
+      - see: role=textbox[name="Message"]
+
+  - id: chat-send-receive
+    title: A message to Space Assistant gets the stand-in model's answer
+    tags: [chat, smoke]
+    timeout: 20000
+    steps:
+      - goto: "#chat=space/assistant"
+      - see: role=dialog[name="Space Assistant"]
+      - type: { into: 'role=textbox[name="Message"]', text: "hello from e2e" }
+      - click: role=button[name="Send"]
+      - text: "echo: hello from e2e"
+      - api: { path: /api/agents/space/assistant/sessions, has: "hello from e2e" }
+
+  - id: chat-models-signed-in
+    title: The model menu offers the stand-in runtime's tiers as signed in
+    tags: [chat, models]
+    steps:
+      - goto: "#chat=space/assistant"
+      - see: role=combobox[name="Runtime and model tier (full context)"]
+      - js: "[...document.querySelectorAll('aside.chat select option')].some((o) => o.textContent.includes('Basic') && !o.disabled)"
+      - noText: not signed in
+
+  - id: chat-switch-model
+    title: A turn on another model tier still answers, and the menu keeps the choice
+    tags: [chat, models]
+    timeout: 20000
+    steps:
+      # Each chat case that sends talks to an agent of its own: cases run at once, and an agent's
+      # open conversation is the Server's, shared by every tab.
+      - goto: "#chat=space/engineer"
+      - see: role=dialog[name="Engineer"]
+      - select: { in: 'role=combobox[name="Runtime and model tier (full context)"]', option: "claude · Basic · haiku" }
+      - type: { into: 'role=textbox[name="Message"]', text: "basic tier check" }
+      - press: Enter
+      - text: "echo: basic tier check"
+      - js: "[...document.querySelectorAll('aside.chat select')].some((s) => s.selectedOptions[0]?.textContent.includes('Basic'))"
+
+  - id: chat-new-session
+    title: New conversation clears the thread; the earlier one is listed under Recent sessions
+    tags: [chat, sessions]
+    timeout: 20000
+    steps:
+      - goto: "#chat=space/page-editor"
+      - see: role=dialog[name="Page Editor"]
+      - type: { into: 'role=textbox[name="Message"]', text: "first conversation e2e" }
+      - press: Enter
+      - text: "echo: first conversation e2e"
+      - click: role=button[name="New conversation"]
+      - noText: "echo: first conversation e2e"
+      - js: "[...document.querySelectorAll('nav[aria-label=\"Recent sessions\"]')].some((n) => n.checkVisibility() && n.textContent.includes('first conversation e2e'))"
+
+  - id: chat-page
+    title: The chat as a page of its own (open in a new tab)
+    tags: [chat]
+    steps:
+      - goto: /?page=chat&agent=space/assistant
+      - see: role=textbox[name="Message"]
+      - see: role=navigation[name="Recent sessions"]
+
+  # --- Built-in windows ---------------------------------------------------------------------
+  - id: inbox-window
+    title: The Inbox opens with its filters; the To handle filter answers
+    tags: [inbox]
+    steps:
+      # Not "All caught up": inbox-notification, running at the same time, adds one.
+      - goto: "#inbox"
+      - see: role=dialog[name="Inbox"]
+      - see: role=group[name="Show"]
+      - click: role=button[name="To handle"]
+      - js: "[...document.querySelectorAll('button[aria-pressed=\"true\"]')].some((b) => b.textContent.trim() === 'To handle')"
+      - api: { path: /api/inbox }
+
+  - id: inbox-notification
+    title: A notification an app sends shows up in the Inbox and can be marked read
+    tags: [inbox]
+    steps:
+      - goto: /
+      - api: { path: /api/notify, method: POST, body: { app: e2e-probe, title: "E2E inbox check", text: "sent by the regression suite" }, status: 202 }
+      - goto: "#inbox"
+      - see: role=dialog[name="Inbox"]
+      - click: role=button[name="All"]
+      - text: E2E inbox check
+      - click: role=button[name="Mark all read"]
+      - text: 0 unread
+
+  - id: orders-window
+    title: The Orders window opens with the new-order composer
+    tags: [orders]
+    steps:
+      - goto: "#orders"
+      - see: role=dialog[name="Orders"]
+      - see: role=heading[name="What should get done?"]
+      - see: role=textbox[name="New order"]
+
+  - id: develop-page
+    title: The Develop page opens with its sessions list and panels
+    tags: [develop]
+    steps:
+      - goto: /?page=develop
+      - see: role=navigation[name="Sessions"]
+      - see: role=tab[name="Changes"]
+      - click: role=tab[name="Files"]
+      - text: Work on code here
+
+  - id: shortcuts-window
+    title: The Shortcuts window lists the built-in calculator
+    tags: [shortcuts]
+    steps:
+      - goto: "#shortcuts"
+      - see: role=dialog[name="Shortcuts"]
+      - see: role=searchbox[name="Find an action"]
+      - text: Calculator
+
+  - id: store-window
+    title: The App Store opens on Discover with its tabs
+    tags: [store]
+    steps:
+      - goto: "#store"
+      - see: role=dialog[name="App Store"]
+      - see: role=tab[name="Discover"]
+      - click: role=tab[name="Installed"]
+      - see: role=searchbox[name="Search apps"]
+
+  - id: terminal-window
+    title: The Terminal window opens (the shell itself is off unless SPACE_TERMINAL_ENABLED=1)
+    tags: [terminal]
+    steps:
+      - goto: "#terminal"
+      - see: role=dialog[name="Terminal"]
+
+  - id: desktop-window
+    title: The Remote Desktop window opens (off unless SPACE_DESKTOP_ENABLED=1)
+    tags: [desktop]
+    steps:
+      - goto: "#desktop"
+      - see: role=dialog[name="Remote Desktop"]
+
+  - id: pages-page
+    title: W-Pages opens as a page of its own
+    tags: [pages]
+    steps:
+      - goto: /?page=pages
+      - text: W-Pages
+
+  - id: keyboard-search-and-escape
+    title: Ctrl+K focuses the command box; Escape closes an open window
+    tags: [panel, keyboard]
+    steps:
+      - goto: "#shortcuts"
+      - see: role=dialog[name="Shortcuts"]
+      - press: Escape
+      - gone: role=dialog[name="Shortcuts"]
+      - press: Control+KeyK
+      - js: document.activeElement?.getAttribute('role') === 'combobox' || document.activeElement?.closest('[role=combobox]') !== null
+
+  # --- Settings -----------------------------------------------------------------------------
+  - id: settings-sections
+    title: Every Settings section opens on its own heading
+    tags: [settings]
+    steps:
+      - goto: "#settings"
+      - see: role=dialog[name="Settings"]
+      - click: role=button[name="General"]
+      - see: role=heading[name="General"]
+      - click: role=button[name="Appearance"]
+      - see: role=heading[name="Appearance"]
+      - click: role=button[name="Models"]
+      - see: role=heading[name="Models"]
+      - click: role=button[name="Gateway"]
+      - see: role=heading[name="Gateway"]
+      - click: role=button[name="Automation"]
+      - see: role=heading[name="Automation"]
+      - click: role=button[name="Usage"]
+      - see: role=heading[name="Usage"]
+      - click: role=button[name="Packages"]
+      - see: role=heading[name="Packages"]
+
+  - id: settings-memory
+    title: Settings › Memory shows the workspace's memory and saves a new file into it
+    tags: [settings, memory]
+    steps:
+      - goto: "#settings=memory"
+      - see: role=heading[name="Memory"]
+      - see: role=combobox[name="Memory of"]
+      - click: role=button[name="New file"]
+      - type: { into: 'role=textbox[name="File name"]', text: "e2e-note.md" }
+      - type: { into: 'role=textbox[name="Text"]', text: "The regression suite was here." }
+      - click: role=button[name="Save"]
+      - text: e2e-note.md
+      - api: { path: /api/memory/shared, has: e2e-note.md }
+
+  - id: settings-status-peers
+    title: Settings › Status lists runtimes by machine (the stand-in signed in), peers and services
+    tags: [settings, peers]
+    steps:
+      - goto: "#settings=status"
+      - see: role=heading[name="Status"]
+      - text: RUNTIMES BY MACHINE
+      - noText: not signed in
+      - api: { path: /api/services, has: '"peers"' }
+      - api: { path: /api/model/status }
+
+  - id: settings-feedback
+    title: Settings › Fix this shows the button's switch; the button's script is served
+    tags: [settings, feedback]
+    steps:
+      - goto: "#settings=feedback"
+      - see: role=heading[name="Fix this"]
+      - see: role=switch[name="Fix this button on app pages"]
+      - api: { path: /_space/feedback.js, has: "feedback" }
+      - api: { path: /api/panel/feedback/settings }
+
+  - id: lang-zh
+    title: Switching the language to 中文 redraws the panel in Chinese and survives a reload
+    tags: [settings, i18n]
+    steps:
+      - goto: "#settings"
+      - select: { in: 'role=combobox[name="Language"]', option: "中文" }
+      - see: role=dialog[name="设置"]
+      - reload: true
+      - see: role=heading[name="主屏幕"]
+      - js: document.documentElement.lang.startsWith('zh')
+
+  - id: theme-dark
+    title: Settings › Appearance › Dark turns the panel dark and survives a reload
+    tags: [settings, theme]
+    steps:
+      - goto: "#settings=appearance"
+      - select: { in: 'role=combobox[name="Appearance"]', option: "Dark" }
+      - js: document.documentElement.dataset.theme === 'dark'
+      - reload: true
+      - js: document.documentElement.dataset.theme === 'dark'
+
+  - id: phone-zh-dark
+    title: Chinese and dark together at phone width; a chat still opens and answers
+    tags: [settings, i18n, theme, phone, chat]
+    timeout: 20000
+    steps:
+      - viewport: 375
+      - goto: "#settings"
+      - select: { in: 'role=combobox[name="Language"]', option: "中文" }
+      - see: role=dialog[name="设置"]
+      - goto: "#settings=appearance"
+      - select: { in: 'role=combobox[name="外观"]', option: "深色" }
+      - js: document.documentElement.dataset.theme === 'dark'
+      - goto: "#chat=space/ui-fixer"
+      - type: { into: 'role=textbox[name="消息"]', text: "你好 e2e" }
+      - press: Enter
+      - text: "echo: 你好 e2e"
+      - js: document.documentElement.scrollWidth <= window.innerWidth
+
+  - id: settings-models
+    title: Settings › Models lists the stand-in Claude runtime on this machine
+    tags: [settings, models]
+    steps:
+      - goto: "#settings=models"
+      - see: role=heading[name="Models"]
+      - text: claude
+      - api: { path: /api/model/status, has: '"claude"' }
+
+  - id: settings-gateway
+    title: Settings › Gateway opens with its providers
+    tags: [settings, gateway]
+    steps:
+      - goto: "#settings=gateway"
+      - see: role=heading[name="Gateway"]
+      - see: role=button[name^="Add provider"]

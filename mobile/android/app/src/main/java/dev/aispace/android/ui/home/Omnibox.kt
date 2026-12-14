@@ -106,6 +106,8 @@ import dev.aispace.android.core.OmniboxRules
 import dev.aispace.android.core.Reach
 import dev.aispace.android.core.ShortcutAction
 import dev.aispace.android.core.ShortcutAgentIntent
+import dev.aispace.android.core.ShortcutGuess
+import dev.aispace.android.core.ShortcutRules
 import dev.aispace.android.core.ShortcutIntent
 import dev.aispace.android.core.ShortcutResult
 import dev.aispace.android.core.SpaceApi
@@ -268,7 +270,14 @@ private val builtinPages: List<Triple<String, Pair<String, String>, HubPage>> = 
     Triple("events", "Events" to "事件", HubPage.Events),
     Triple("packages", "Packages" to "应用包", HubPage.Packages),
     Triple("terminal", "Terminal" to "终端", HubPage.Terminal),
+    Triple("desktop", "Remote Desktop" to "远程桌面", HubPage.Desktop),
+    Triple("store", "App Store" to "应用商店", HubPage.Store()),
+    Triple("shortcuts", "Shortcuts" to "快捷指令", HubPage.Shortcuts),
+    Triple("orders", "Orders" to "口谕", HubPage.Orders()),
 )
+
+/** An action opened from the list: what fills its form, and whether a complete read runs at once. */
+private data class Picked(val action: ShortcutAction, val args: Map<String, JSONValue>, val autoRun: Boolean)
 
 private val builtinEntries: List<CatalogueEntry> = builtinPages.map { (id, titles, _) ->
     CatalogueEntry(EntryKind.app, "builtin/$id", titles.first, i18n = mapOf("zh" to LocalizedText(title = titles.second)), reach = Reach.link)
@@ -293,7 +302,7 @@ internal fun OmniboxResults(
 ) {
     val t = AiTheme.tokens
     val clipboard = LocalClipboardManager.current
-    var selection by remember { mutableStateOf<ShortcutIntent?>(null) }
+    var selection by remember { mutableStateOf<Picked?>(null) }
     var pendingLink by remember { mutableStateOf<String?>(null) }
     var chatError by remember { mutableStateOf<String?>(null) }
     // Set for a moment after a result was copied, so its row can say so.
@@ -315,6 +324,16 @@ internal fun OmniboxResults(
     LaunchedEffect(query) {
         chatError = null
         store.resolve(query)
+    }
+    // In parallel with the resolver: a longer sentence is also read by the basic-tier model. Typing
+    // on cancels the request, which cancels the model call on the Space.
+    LaunchedEffect(query) { store.interpret(query) }
+    val guess = if (store.guessText == query) store.guess else null
+    // The model's row goes last, unless an agent row above already names the same intent.
+    val guessRow = guess?.takeIf { g -> !(g is ShortcutGuess.Agent && resolution?.agentIntents?.any { it.id == g.intent.id } == true) }
+    fun choose(intent: ShortcutIntent) {
+        val action = intent.action ?: return
+        selection = Picked(action, intent.args ?: emptyMap(), autoRun = true)
     }
 
     fun openEntry(entry: CatalogueEntry) {
@@ -372,7 +391,7 @@ internal fun OmniboxResults(
         when {
             intent != null -> {
                 if (intent.action?.available == false) return
-                if (intent.kind == "calc") copy(store.preview?.text) else selection = intent
+                if (intent.kind == "calc") copy(store.preview?.text) else choose(intent)
             }
             OmniboxRules.opensByDefault(query, entries.firstOrNull()) -> openEntry(entries.first())
             else -> ask(null)
@@ -399,7 +418,7 @@ internal fun OmniboxResults(
         for (intent in resolution?.agentIntents ?: emptyList()) {
             ResultRow(intent.title, intent.reason, Icons.Outlined.AutoAwesome, enabled = enabled && intent.available) { ask(intent) }
         }
-        for (intent in strong) ActionRow(intent, store, enabled, copied, ::copy, { selection = it }, ::open)
+        for (intent in strong) ActionRow(intent, store, enabled, copied, ::copy, ::choose, ::open)
         if (resolution?.agentIntents.isNullOrEmpty()) {
             for (entry in entries) {
                 ResultRow(
@@ -409,18 +428,41 @@ internal fun OmniboxResults(
                 ) { openEntry(entry) }
             }
         }
-        for (intent in loose) ActionRow(intent, store, enabled, copied, ::copy, { selection = it }, ::open)
+        for (intent in loose) ActionRow(intent, store, enabled, copied, ::copy, ::choose, ::open)
+        when (guessRow) {
+            is ShortcutGuess.Action -> {
+                val filled = ShortcutRules.filled(guessRow).joinToString(" · ") { "${it.first}: ${it.second}" }
+                ResultRow(
+                    guessRow.action.displayTitle() + if (filled.isNotEmpty()) " · $filled" else "",
+                    stringResource(R.string.omni_guess_action), Icons.Outlined.AutoAwesome, enabled = enabled && guessRow.action.available,
+                ) {
+                    // A model's suggestion only fills the form: even a complete read waits for its button.
+                    selection = Picked(guessRow.action, guessRow.args, autoRun = false)
+                }
+            }
+            is ShortcutGuess.Agent -> ResultRow(
+                guessRow.intent.title + (guessRow.intent.reason?.takeIf { !guessRow.intent.available }?.let { " · $it" } ?: ""),
+                stringResource(R.string.omni_guess_agent), Icons.Outlined.AutoAwesome, enabled = enabled && guessRow.intent.available,
+            ) { ask(guessRow.intent) }
+            null -> if (store.guessing && store.guessText != query) GuessingRow()
+        }
         ResultRow(stringResource(R.string.omnibox_ask_assistant), null, Icons.Outlined.AutoAwesome, enabled = enabled) { ask(null) }
         store.error?.let { Text(it, style = HomeType.footnote, color = ThemeTokens.danger, modifier = Modifier.padding(horizontal = 12.dp)) }
         chatError?.let { Text(it, style = HomeType.footnote, color = ThemeTokens.danger, modifier = Modifier.padding(horizontal = 12.dp)) }
     }
 
-    selection?.let { intent ->
-        val action = intent.action ?: return@let
+    selection?.let { picked ->
         val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(onDismissRequest = { selection = null }, sheetState = sheet) {
             // The run belongs to the app's scope: closing the sheet does not abandon an accepted write.
-            ShortcutActionSheet(store.api, action, intent.args ?: emptyMap(), model.scope, ::open) { selection = null }
+            ShortcutActionSheet(
+                store.api, picked.action, picked.args, model.scope, picked.autoRun, ::open,
+                onOpenTasks = {
+                    selection = null
+                    model.hubPage = HubPage.Tasks
+                    onQuery("")
+                },
+            ) { selection = null }
         }
     }
     LaunchedEffect(selection, pendingLink) {
@@ -429,6 +471,21 @@ internal fun OmniboxResults(
             pendingLink = null
             open(link)
         }
+    }
+}
+
+/** "Reading the sentence with a model…" while the model reads it, above the question for the assistant. */
+@Composable
+private fun GuessingRow() {
+    val t = AiTheme.tokens
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = t.secondaryText, modifier = Modifier.size(22.dp))
+        Text(stringResource(R.string.omni_guessing), style = HomeType.subheadline, color = t.secondaryText, modifier = Modifier.weight(1f, fill = false))
+        ResolvingDots(t.secondaryText)
     }
 }
 
@@ -476,7 +533,7 @@ private fun ActionRow(
                 .padding(12.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.weight(1f)) { ShortcutResultView(preview, open) }
+                Box(Modifier.weight(1f)) { ShortcutResultView(preview, null, open) }
                 if (intent.kind == "calc" && copied) {
                     Text(
                         stringResource(R.string.omnibox_copied), style = HomeType.caption, fontWeight = FontWeight.SemiBold, color = t.accent,
@@ -495,185 +552,3 @@ private fun ActionRow(
     }
 }
 
-/** An action's form, its run and the run's result (the iPhone's ShortcutActionSheet). */
-@Composable
-private fun ShortcutActionSheet(
-    api: SpaceApi,
-    action: ShortcutAction,
-    args: Map<String, JSONValue>,
-    scope: kotlinx.coroutines.CoroutineScope,
-    open: (String) -> Unit,
-    done: () -> Unit,
-) {
-    val t = AiTheme.tokens
-    val execution = remember(action) { ShortcutExecution(api, action, args, scope) }
-    LaunchedEffect(execution) { if (action.effect == "read" && execution.canSubmit) execution.submit() }
-    Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(action.displayTitle(), style = HomeType.headline, color = t.text, modifier = Modifier.weight(1f))
-            TextButton(onClick = done) { Text(stringResource(R.string.omnibox_done)) }
-        }
-        if (!action.available) Text(action.reason ?: "", style = HomeType.subheadline, color = t.secondaryText)
-        val locked = execution.busy || execution.hasSubmitted
-        for (input in action.inputs) InputField(execution, action, input, enabled = !locked)
-        if (action.inputs.any { it.type in setOf("date", "time", "period") }) {
-            Text(execution.timezone, style = HomeType.caption, color = t.secondaryText)
-        }
-        if (execution.run == null) {
-            val label = when {
-                execution.hasSubmitted -> R.string.omnibox_retry
-                action.effect == "write" -> R.string.omnibox_create
-                action.effect == "run" -> R.string.omnibox_run
-                else -> R.string.omnibox_show_result
-            }
-            Button(onClick = { execution.submit() }, enabled = execution.canSubmit) { Text(stringResource(label)) }
-        }
-        ExecutionView(execution, open)
-    }
-}
-
-@Composable
-private fun InputField(execution: ShortcutExecution, action: ShortcutAction, input: ShortcutAction.Input, enabled: Boolean) {
-    val t = AiTheme.tokens
-    val context = LocalContext.current
-    val label = action.label(input)
-    val value = execution.values[input.name] ?: ""
-    fun set(v: String) {
-        execution.values = execution.values + (input.name to v)
-    }
-    when (input.type) {
-        "choice", "task" -> {
-            var expanded by remember { mutableStateOf(false) }
-            val options = input.options ?: emptyList()
-            val shown = options.firstOrNull { it.value == value }?.let { action.optionLabel(it) } ?: ""
-            ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { if (enabled) expanded = it }) {
-                OutlinedTextField(
-                    value = shown,
-                    onValueChange = {},
-                    readOnly = true,
-                    enabled = enabled,
-                    label = { Text(label) },
-                    placeholder = { Text(stringResource(R.string.omnibox_choose)) },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-                    modifier = Modifier.fillMaxWidth().menuAnchor(),
-                )
-                ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.omnibox_choose)) }, onClick = { set(""); expanded = false })
-                    for (option in options) {
-                        DropdownMenuItem(text = { Text(action.optionLabel(option)) }, onClick = { set(option.value); expanded = false })
-                    }
-                }
-            }
-        }
-        "date", "time" -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedTextField(value = value, onValueChange = ::set, enabled = enabled, singleLine = true, label = { Text(label) }, modifier = Modifier.fillMaxWidth())
-            OutlinedButton(
-                enabled = enabled,
-                onClick = {
-                    val zone = TimeZone.getTimeZone(execution.timezone)
-                    val calendar = Calendar.getInstance(zone).apply { time = calendarValue(input.type, value, zone) }
-                    if (input.type == "date") {
-                        DatePickerDialog(context, { _, y, m, d ->
-                            set(String.format(Locale.ROOT, "%04d-%02d-%02d", y, m + 1, d))
-                        }, calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH), calendar.get(Calendar.DAY_OF_MONTH)).show()
-                    } else {
-                        TimePickerDialog(context, { _, h, min ->
-                            set(String.format(Locale.ROOT, "%02d:%02d", h, min))
-                        }, calendar.get(Calendar.HOUR_OF_DAY), calendar.get(Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(context)).show()
-                    }
-                },
-            ) { Text(stringResource(if (input.type == "date") R.string.omnibox_choose_date else R.string.omnibox_choose_time)) }
-        }
-        else -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedTextField(
-                value = value,
-                onValueChange = ::set,
-                enabled = enabled,
-                singleLine = input.type != "text",
-                label = { Text(label) },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = if (input.type == "number") KeyboardType.Decimal else KeyboardType.Text,
-                    autoCorrectEnabled = input.type == "text",
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (input.type == "period") Text(stringResource(R.string.omnibox_period_hint), style = HomeType.caption, color = t.secondaryText)
-        }
-    }
-}
-
-/** A date or time field's value as a moment for its picker, in the run's zone; now when it is not one. */
-private fun calendarValue(type: String, value: String, zone: TimeZone): Date {
-    if (type == "date" && value in setOf("today", "tomorrow", "yesterday")) {
-        val calendar = Calendar.getInstance(zone)
-        calendar.add(Calendar.DAY_OF_MONTH, if (value == "tomorrow") 1 else if (value == "yesterday") -1 else 0)
-        return calendar.time
-    }
-    val format = SimpleDateFormat(if (type == "date") "yyyy-MM-dd" else "HH:mm", Locale.ROOT).apply {
-        timeZone = zone
-        isLenient = false
-    }
-    return try {
-        format.parse(value) ?: Date()
-    } catch (e: Exception) {
-        Date()
-    }
-}
-
-@Composable
-private fun ExecutionView(execution: ShortcutExecution, open: (String) -> Unit) {
-    val t = AiTheme.tokens
-    val run = execution.run
-    if (execution.busy || run?.status == "running") CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = t.secondaryText)
-    if (run != null) {
-        val status = when (run.status) {
-            "ok" -> R.string.omnibox_completed
-            "running" -> R.string.omnibox_running
-            "unknown" -> R.string.omnibox_unknown
-            else -> R.string.omnibox_failed
-        }
-        Text(stringResource(status), style = HomeType.subheadline, color = t.text)
-        run.result?.let { ShortcutResultView(it, open) }
-        run.error?.let { Text(it, style = HomeType.subheadline, color = ThemeTokens.danger) }
-        if (execution.canRetry) OutlinedButton(onClick = { execution.retry() }) { Text(stringResource(R.string.omnibox_retry)) }
-    }
-    execution.error?.let { Text(it, style = HomeType.subheadline, color = ThemeTokens.danger) }
-}
-
-/** A run's or a preview's result: a value, a list of items, a task, its output and where it came from. */
-@Composable
-private fun ShortcutResultView(result: ShortcutResult, open: (String) -> Unit) {
-    val t = AiTheme.tokens
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (result.kind == "value") {
-            SelectionContainer { Text(result.text ?: result.value?.compact ?: "", style = HomeType.title3, color = t.text) }
-        }
-        for (item in result.items ?: emptyList()) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                val url = item.url
-                if (url != null) {
-                    Text(
-                        item.title, style = HomeType.body.copy(textDecoration = TextDecoration.Underline), color = ThemeTokens.link,
-                        modifier = Modifier.clickable { open(url) },
-                    )
-                } else {
-                    Text(item.title, style = HomeType.body, color = t.text)
-                }
-                item.detail?.let { Text(it, style = HomeType.subheadline, color = t.text) }
-                val at = item.at?.let { Times.parse(it) }?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date.from(it)) }
-                val metadata = listOfNotNull(item.source, item.date, item.time, item.timezone, at).joinToString(" · ")
-                if (metadata.isNotEmpty()) Text(metadata, style = HomeType.caption, color = t.secondaryText)
-            }
-        }
-        result.task?.let { Text(it, style = HomeType.headline, color = t.text) }
-        result.output?.let { SelectionContainer { Text(it, style = HomeType.caption.copy(fontFamily = FontFamily.Monospace), color = t.text) } }
-        result.error?.let { Text(it, style = HomeType.subheadline, color = ThemeTokens.danger) }
-        result.detail?.let { Text(it, style = HomeType.subheadline, color = t.text) }
-        result.source?.let { Text(it, style = HomeType.caption, color = t.secondaryText) }
-        result.asOf?.let { Times.parse(it) }?.let { Text(HubFormat.relative(it), style = HomeType.caption, color = t.secondaryText) }
-        if (result.stale == true) Text(stringResource(R.string.omnibox_cached), style = HomeType.caption, color = t.secondaryText)
-    }
-}

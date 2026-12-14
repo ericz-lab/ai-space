@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Window Light</title>
+<!-- A panel backdrop (docs/panel.md#appearance): static artwork the panel frames behind the page.
+     data-theme on <html> picks the light or dark version; the framing page sets it.
+     Window Light: sunlight through a window falling on a wall, a leaf's shadow across it. Drawn on
+     a 1440 x 900 field and scaled as a cover to any viewport. -->
+<script>
+(function () {
+  var e = document.documentElement, t;
+  try { t = parent.document.documentElement.dataset.theme; } catch (_) {}
+  if (t !== "dark" && t !== "light") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  e.dataset.theme = t;
+})();
+</script>
+<style>
+:root { --bg: #141822; --bg2: #0c0f15; --ray: #7f9fe6; --ray-top: .30; --ray-end: .05; --leaf: rgba(0, 0, 0, .22); }
+:root[data-theme="light"] { --bg: #ece6d9; --bg2: #e3dccd; --ray: #fffaf0; --ray-top: .96; --ray-end: .30; --leaf: rgba(96, 80, 48, .10); }
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body { background: linear-gradient(180deg, var(--bg), var(--bg2)); }
+svg { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+.r0 { stop-color: var(--ray); stop-opacity: var(--ray-top); }
+.r1 { stop-color: var(--ray); stop-opacity: var(--ray-end); }
+.leaf { fill: var(--leaf); }
+</style>
+</head>
+<body>
+<svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <defs>
+    <linearGradient id="ray" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="760"><stop class="r0" offset="0"/><stop class="r1" offset="1"/></linearGradient>
+    <filter id="soft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="9"/></filter>
+    <filter id="softer" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="22"/></filter>
+  </defs>
+  <!-- the main window, upper right: 3 x 3 panes, one light fading down the whole window -->
+  <g fill="url(#ray)" filter="url(#soft)" transform="translate(1010 -70) skewX(-27)">
+    <rect x="0" y="0" width="168" height="236"/><rect x="0" y="252" width="168" height="236"/><rect x="0" y="504" width="168" height="236"/>
+    <rect x="184" y="0" width="168" height="236"/><rect x="184" y="252" width="168" height="236"/><rect x="184" y="504" width="168" height="236"/>
+    <rect x="368" y="0" width="168" height="236"/><rect x="368" y="252" width="168" height="236"/><rect x="368" y="504" width="168" height="236"/>
+  </g>
+  <!-- a fainter second window, lower left: 2 x 3 panes -->
+  <g fill="url(#ray)" filter="url(#softer)" opacity=".55" transform="translate(300 330) skewX(-27)">
+    <rect x="0" y="0" width="150" height="210"/><rect x="0" y="224" width="150" height="210"/><rect x="0" y="448" width="150" height="210"/>
+    <rect x="164" y="0" width="150" height="210"/><rect x="164" y="224" width="150" height="210"/><rect x="164" y="448" width="150" height="210"/>
+  </g>
+  <!-- leaves -->
+  <g filter="url(#softer)">
+    <ellipse class="leaf" cx="1010" cy="250" rx="120" ry="34" transform="rotate(-38 1010 250)"/>
+    <ellipse class="leaf" cx="1100" cy="330" rx="150" ry="38" transform="rotate(-24 1100 330)"/>
+    <ellipse class="leaf" cx="960" cy="400" rx="110" ry="30" transform="rotate(-52 960 400)"/>
+  </g>
+</svg>
+</body>
+</html>

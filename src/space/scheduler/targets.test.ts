@@ -26,7 +26,7 @@ beforeAll(async () => {
       if (url.pathname === "/fail") return new Response("nope", { status: 500 });
       if (url.pathname === "/verdict") return Response.json({ status: "skipped", error: "already running" });
       if (url.pathname === "/slow") {
-        await Bun.sleep(2000);
+        await Bun.sleep(Number(url.searchParams.get("ms") ?? 2000));
         return new Response("late");
       }
       return new Response("404", { status: 404 });
@@ -120,7 +120,7 @@ describe("http target", () => {
       return nativeFetch(url, options);
     }) as typeof fetch);
     try {
-      const r = await runTarget({ kind: "http", method: "GET", url: `${base}/slow` }, ctx(4000));
+      const r = await runTarget({ kind: "http", method: "GET", url: `${base}/slow?ms=300` }, ctx(4000));
       expect(r).toEqual({ status: "ok", output: "late" });
       const expired = await runTarget({ kind: "http", method: "GET", url: `${base}/slow` }, ctx(50));
       expect(expired).toEqual({ status: "error", error: "timed out" });
@@ -155,23 +155,23 @@ describe("http target", () => {
     const probe = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
     const port = probe.port;
     probe.stop(true);
-    // The app's service comes up 600 ms after the run starts, as when a new app's sync starts both at once.
+    // The app's service comes up 300 ms after the run starts, as when a new app's sync starts both at once.
     let late: ReturnType<typeof Bun.serve> | undefined;
-    const starting = Bun.sleep(600).then(() => { late = Bun.serve({ port, hostname: "127.0.0.1", fetch: async (req) => Response.json({ got: await req.text() }) }); });
+    const starting = Bun.sleep(300).then(() => { late = Bun.serve({ port, hostname: "127.0.0.1", fetch: async (req) => Response.json({ got: await req.text() }) }); });
     try {
-      const r = await runTarget({ kind: "http", method: "POST", url: `http://127.0.0.1:${port}/jobs/refresh`, body: { n: 1 } }, { ...ctx(5000), startGraceMs: 3000 });
+      const r = await runTarget({ kind: "http", method: "POST", url: `http://127.0.0.1:${port}/jobs/refresh`, body: { n: 1 } }, { ...ctx(5000), startGraceMs: 3000, startPollMs: 50 });
       expect(r).toEqual({ status: "ok", output: '{"got":"{\\"n\\":1}"}' });
     } finally {
       await starting;
       late?.stop(true);
     }
     const t0 = Date.now();
-    const down = await runTarget({ kind: "http", method: "POST", url: `http://127.0.0.1:${port}/jobs/refresh` }, { ...ctx(5000), startGraceMs: 400 });
+    const down = await runTarget({ kind: "http", method: "POST", url: `http://127.0.0.1:${port}/jobs/refresh` }, { ...ctx(5000), startGraceMs: 200, startPollMs: 50 });
     expect(down.status).toBe("error");
     expect(down.error).toContain(`nothing listening at 127.0.0.1:${port}`);
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(400);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(200);
     // The task's deadline still wins over the grace.
-    const cut = await runTarget({ kind: "http", method: "GET", url: `http://127.0.0.1:${port}/x` }, { ...ctx(300), startGraceMs: 10_000 });
+    const cut = await runTarget({ kind: "http", method: "GET", url: `http://127.0.0.1:${port}/x` }, { ...ctx(150), startGraceMs: 10_000, startPollMs: 50 });
     expect(cut).toEqual({ status: "error", error: "timed out" });
   });
 });
@@ -334,9 +334,9 @@ describe("extra env from the scheduler", () => {
 });
 
 test("model selection reaches HTTP and command tasks without leaking between runs", async () => {
-  const receiver = Bun.serve({ port: 0, fetch: (req) => Response.json({ model: req.headers.get("x-space-model") }) });
+  const receiver = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => Response.json({ model: req.headers.get("x-space-model") }) });
   try {
-    const request = { kind: "http" as const, method: "POST" as const, url: `http://localhost:${receiver.port}`, model: "codex/junior", headers: { "X-Space-Model": "claude/basic" } };
+    const request = { kind: "http" as const, method: "POST" as const, url: `http://127.0.0.1:${receiver.port}`, model: "codex/junior", headers: { "X-Space-Model": "claude/basic" } };
     const result = await runTarget(request, ctx());
     expect(JSON.parse(result.output!).model).toBe("codex/junior");
     const plain = await runTarget({ ...request, model: undefined, headers: {} }, ctx());

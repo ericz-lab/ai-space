@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { WIDGET_SIZES, type WidgetSize } from "../scheduler/manifest.ts";
+import { WIDGET_SIZES, type WidgetSize } from "../manifest/manifest.ts";
 
 /**
  * A screen of the panel: a named page of entries pinned to it, in order. Entries are keys of the

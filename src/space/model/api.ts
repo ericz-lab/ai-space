@@ -8,7 +8,11 @@ import { mergeReports, peerReport, type UsageReport, usageReport } from "./repor
 import { APP_PATTERN, type ModelCall, type Origin, TAG_PATTERN, type Window } from "./types.ts";
 import { splitMachine } from "../runtimes/registry.ts";
 import type { HealthCell } from "./health.ts";
-import { OPERATOR, Unauthorized, identify } from "../auth.ts";
+import { OPERATOR, Unauthorized, identify } from "../auth/caller.ts";
+import { bodyFields } from "../decode.ts";
+import type { BudgetRefusal } from "./budgets.ts";
+import { budgetView } from "./budgets-api.ts";
+import { error as routeError, json as routeJson, type Handler } from "../http.ts";
 
 /**
  * HTTP surface for the model service, shaped as a Bun.serve `routes` table
@@ -77,7 +81,6 @@ const answered = (ls: PeerLedger<unknown>[]) => ls.filter((l) => l.data !== unde
 /** A status-table cell as the API shows it. */
 export type MachineCell = HealthCell & { used: boolean; problem?: string };
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST", Handler>>>;
 
 export function createModelRoutes(opts: ModelApiOptions): Routes {
@@ -107,7 +110,7 @@ export function createModelRoutes(opts: ModelApiOptions): Routes {
         let fallback: string | undefined;
         let source: CallChoice | undefined;
         try {
-          const parsed = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          const parsed = await bodyFields(req);
           if (!parsed || typeof parsed !== "object") return error(400, "body must be a JSON object");
           body = parsed;
           if (body.stream !== undefined && typeof body.stream !== "boolean") return error(400, "stream must be a boolean");
@@ -127,6 +130,9 @@ export function createModelRoutes(opts: ModelApiOptions): Routes {
           if (e instanceof Unauthorized) return error(401, "unauthorized");
           return error(400, (e as Error).message ?? String(e));
         }
+        // A daily budget used up: refused here, before a runtime or a stream starts (docs/model.md#budgets).
+        const refused = service.overBudget(app);
+        if (refused) return refuse(service, app, { tag: input.tag, model: input.model, mode: input.mode ?? (input.tools.length || images.length ? undefined : "slim"), promptChars: input.prompt.length }, refused, { source });
         const { files, cleanup } = await spoolImages(images);
         if (files.length) input = { ...input, files };
         if (body.stream === true) return streamRun(service, app, input, req.signal, source, cleanup);
@@ -147,7 +153,7 @@ export function createModelRoutes(opts: ModelApiOptions): Routes {
         let images: RunImage[];
         let source: ResolvedModel["source"] | undefined;
         try {
-          const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          const body = await bodyFields(req);
           if (!body || typeof body !== "object") return error(400, "body must be a JSON object");
           app = await resolveApp(req, body);
           let fallback: string | undefined;
@@ -165,6 +171,8 @@ export function createModelRoutes(opts: ModelApiOptions): Routes {
           if (e instanceof Unauthorized) return error(401, "unauthorized");
           return error(400, (e as Error).message ?? String(e));
         }
+        const refused = service.overBudget(app);
+        if (refused) return refuse(service, app, { tag: input.tag, model: input.model, promptChars: input.prompt.length }, refused, { source });
         const { files, cleanup } = await spoolImages(images);
         try {
           const { outcome, call } = await service.image(app, { ...input, files }, req.signal, source);
@@ -305,7 +313,7 @@ export function createPeerModelRoutes(opts: { service: ModelService; allow: stri
         let images: RunImage[];
         let body: Record<string, unknown> | null;
         try {
-          body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          body = await bodyFields(req);
           ({ caller } = prepare(req, body));
           if (body!.stream !== undefined && typeof body!.stream !== "boolean") throw new Error("stream must be a boolean");
           if (body!.ref !== undefined && (typeof body!.ref !== "string" || !REF_PATTERN.test(body!.ref))) throw new Error("ref must be 8 to 80 letters, digits, - or _");
@@ -319,6 +327,9 @@ export function createPeerModelRoutes(opts: { service: ModelService; allow: stri
         } catch (e) {
           return error(400, (e as Error).message ?? String(e));
         }
+        // This Space's own budget covers the calls it answers for others too; the caller reads the refusal as a quota.
+        const refused = service.overBudget(caller);
+        if (refused) return refuse(service, caller, { tag: input.tag, model: input.model, mode: input.mode ?? (input.tools.length || images.length ? undefined : "slim"), promptChars: input.prompt.length }, refused, { origin: "peer" });
         if (typeof body!.ref === "string") {
           const ready = input;
           const { run, fresh } = runs.open(caller, body!.ref, async (signal, onDelta) => {
@@ -358,7 +369,7 @@ export function createPeerModelRoutes(opts: { service: ModelService; allow: stri
         let input: ReturnType<typeof parseImageInput>;
         let images: RunImage[];
         try {
-          const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          const body = await bodyFields(req);
           ({ caller } = prepare(req, body));
           input = parseImageInput(body!);
           images = parseImages(body!.images, { named: true });
@@ -367,6 +378,8 @@ export function createPeerModelRoutes(opts: { service: ModelService; allow: stri
         } catch (e) {
           return error(400, (e as Error).message ?? String(e));
         }
+        const refused = service.overBudget(caller);
+        if (refused) return refuse(service, caller, { tag: input.tag, model: input.model, promptChars: input.prompt.length }, refused, { origin: "peer" });
         const { files, cleanup } = await spoolImages(images);
         try {
           const { outcome, call } = await service.image(caller, { ...input, files }, req.signal, undefined, "peer");
@@ -472,6 +485,20 @@ function streamRun(service: ModelService, app: string, input: ReturnType<typeof 
   return new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive" } });
 }
 
+/**
+ * A call a daily budget refused (docs/model.md#budgets): its ledger row, then `429` with the budget's
+ * figures and `Retry-After`, the seconds until the budget's day ends. Never an event stream: the call
+ * is refused before one starts.
+ */
+function refuse(service: ModelService, app: string, call: Parameters<ModelService["recordRefused"]>[1], refusal: BudgetRefusal, opts: { origin?: Origin; source?: CallChoice } = {}): Response {
+  const row = service.recordRefused(app, call, refusal, opts);
+  const retry = Math.max(1, Math.ceil((refusal.budget.resetsAt - Date.now()) / 1000));
+  return new Response(JSON.stringify({ ok: false, error: refusal.message, budget: budgetView(refusal.budget), call: view(row) }, null, 2), {
+    status: 429,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "retry-after": String(retry) },
+  });
+}
+
 export function view(c: ModelCall) {
   return {
     id: c.id,
@@ -498,13 +525,6 @@ export function view(c: ModelCall) {
   };
 }
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body, null, 2), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
-  });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
-}
+// These routes answer pretty-printed JSON, as they always have: people read them with curl.
+const json = (body: unknown, status = 200) => routeJson(body, { status, pretty: true });
+const error = (status: number, message: string) => routeError(status, message, { pretty: true });

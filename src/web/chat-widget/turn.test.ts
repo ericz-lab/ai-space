@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { followTurn, newRequestId, readTurn, turnBody } from "./turn.ts";
+import { requestId } from "../request-id.ts";
+import { followTurn, readTurn, turnBody } from "./turn.ts";
 
 const sse = (...events: [string, unknown][]) => events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join("");
 const stream = (text: string, status = 200) => new Response(text, { status, headers: { "content-type": "text/event-stream" } });
@@ -31,10 +32,11 @@ describe("turnBody", () => {
     expect(turnBody("hi", [], "req-12345678", {}, {})).toEqual({ message: "hi", attachments: [], requestId: "req-12345678", context: {} });
   });
 
-  test("request ids are unique and fit the service's pattern", () => {
-    const a = newRequestId();
-    expect(a).not.toBe(newRequestId());
+  test("request ids are unique and fit the service's pattern, also without randomUUID (plain http)", () => {
+    const a = requestId();
+    expect(a).not.toBe(requestId());
     expect(a).toMatch(/^[A-Za-z0-9][A-Za-z0-9._:-]{7,79}$/);
+    expect(requestId({ getRandomValues: crypto.getRandomValues.bind(crypto) })).toMatch(/^[A-Za-z0-9][A-Za-z0-9._:-]{7,79}$/);
   });
 });
 

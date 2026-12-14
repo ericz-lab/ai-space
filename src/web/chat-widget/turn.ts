@@ -45,15 +45,6 @@ export function turnBody(message: string, attachments: number[], requestId: stri
   };
 }
 
-/** A key that names one turn, so posting it again after a cut connection is the same turn and not a second one. */
-export function newRequestId(): string {
-  const c = globalThis.crypto;
-  if (typeof c?.randomUUID === "function") return c.randomUUID();
-  const bytes = new Uint8Array(16);
-  c.getRandomValues(bytes);
-  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 /** How the service says a turn ended. Without `user` and `assistant` nothing could be stored. */
 export type Final = { ok: boolean; error?: string; user?: Message; assistant?: Message; thread?: Thread };
 

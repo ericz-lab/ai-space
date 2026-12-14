@@ -1,0 +1,165 @@
+## show: routes and the last sync written
+$ space router show
+> GET /api/router
+stdout:
+  router     caddy
+  domain     ai-space.example
+  port       443
+  file       /srv/space/router/Caddyfile
+  last sync  3m ago written
+
+  APP    HOST                    TARGET          STATUS
+  notes  notes.ai-space.example  127.0.0.1:4101  ok
+  board  board.ai-space.example  127.0.0.1:4102  down
+exit 0
+
+## show: the last sync unchanged
+$ space router show
+> GET /api/router
+stdout:
+  router     caddy
+  domain     ai-space.example
+  port       443
+  file       /srv/space/router/Caddyfile
+  last sync  2m ago unchanged
+
+  APP    HOST                    TARGET          STATUS
+  notes  notes.ai-space.example  127.0.0.1:4101  ok
+  board  board.ai-space.example  127.0.0.1:4102  down
+exit 0
+
+## show: the last sync failed, no routes
+$ space router show
+> GET /api/router
+stdout:
+  router     caddy
+  domain     ai-space.example
+  port       443
+  file       /srv/space/router/Caddyfile
+  last sync  2h ago FAILED caddy reload: exit 1
+exit 0
+
+## show: the last sync failed without a reason
+$ space router show
+> GET /api/router
+stdout:
+  router     caddy
+  domain     ai-space.example
+  port       443
+  file       /srv/space/router/Caddyfile
+  last sync  1m ago FAILED
+exit 0
+
+## show: never synced
+$ space router show
+> GET /api/router
+stdout:
+  router  caddy
+  domain  ai-space.example
+  port    443
+  file    /srv/space/router/Caddyfile
+exit 0
+
+## show --json passes the body through
+$ space router show --json
+> GET /api/router
+stdout:
+  {
+    "router": "caddy",
+    "domain": "ai-space.example",
+    "port": 443,
+    "file": "/srv/space/router/Caddyfile",
+    "routes": [],
+    "lastSync": {
+      "at": "2026-03-01T11:57:00.000Z",
+      "ok": true,
+      "changed": true
+    }
+  }
+exit 0
+
+## show takes no argument
+$ space router show extra
+stderr:
+  space: unexpected argument: extra
+  usage: space router show
+exit 2
+
+## sync: written and reloaded
+$ space router sync
+> POST /api/router/sync {}
+stdout:
+  written and reloaded
+exit 0
+
+## sync: unchanged
+$ space router sync
+> POST /api/router/sync {}
+stdout:
+  unchanged
+exit 0
+
+## sync: failed exits 1
+$ space router sync
+> POST /api/router/sync {}
+stdout:
+  failed: port 443 in use
+exit 1
+
+## sync: failed without a reason
+$ space router sync
+> POST /api/router/sync {}
+stdout:
+  failed:
+exit 1
+
+## sync --json: failed exits 1
+$ space router sync --json
+> POST /api/router/sync {}
+stdout:
+  {
+    "sync": {
+      "at": "2026-03-01T12:00:00.000Z",
+      "ok": false,
+      "changed": false
+    }
+  }
+exit 1
+
+## sync --json: ok exits 0
+$ space router sync --json
+> POST /api/router/sync {}
+stdout:
+  {
+    "sync": {
+      "at": "2026-03-01T12:00:00.000Z",
+      "ok": true,
+      "changed": true
+    }
+  }
+exit 0
+
+## sync takes no argument
+$ space router sync now
+stderr:
+  space: unexpected argument: now
+  usage: space router sync
+exit 2
+
+## help: the verbs
+$ space router help
+stdout:
+  usage: space router <verb> [args]
+
+    the hostnames routed on this machine
+
+    show  backend, domain, every route with its status, the last sync
+    sync  write the configuration and reload now
+exit 0
+
+## the Server refuses
+$ space router sync
+> POST /api/router/sync {}
+stderr:
+  space: router sync: 500: router not configured
+exit 1

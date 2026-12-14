@@ -8,21 +8,42 @@ import type { DesktopPath, Quality } from "./protocol.ts";
  * show of the path. Both parts are pure; the service wires them to the helper.
  */
 
-export const QUALITIES: Quality[] = ["auto", "sharp", "balanced", "smooth"];
+export const QUALITIES: Quality[] = ["auto", "full", "sharp", "balanced", "smooth"];
 
 export function qualityOf(raw: unknown): Quality {
   return QUALITIES.includes(raw as Quality) ? (raw as Quality) : "auto";
 }
 
+/**
+ * The widest picture `full` sends, whatever the screen: H.264's largest frame at the levels browsers
+ * decode (5.1 and 5.2: 36,864 macroblocks) holds 3840 x 2400, and a wider screen (a 5K display) is
+ * scaled down to it.
+ */
+export const FULL_MAX_WIDTH = 3840;
+/**
+ * The widest picture in pictures mode, whatever the preset: a JPEG of the screen's own pixels can pass
+ * a megabyte, the most one message carries across a channel; pictures are for slow paths anyway.
+ */
+export const PICTURES_MAX_WIDTH = 1920;
+/** Frames per second while the viewer's page is hidden (a tab in the background, a minimised window). */
+export const HIDDEN_FPS = 2;
+
 export type RatePlan = { maxWidth: number; fps: number; capKbps: number; startKbps: number };
+
+type Limits = Pick<DesktopConfig, "maxWidth" | "fps" | "bitrateKbps"> & Partial<Pick<DesktopConfig, "widthCap">>;
 
 /**
  * The session's starting point. A channel path starts lower than its ceiling: it may be a LAN or an
  * ocean, and a keyframe at the full rate costs seconds on a slow one; the adaptation finds the rest.
  */
-export function plan(quality: Quality, path: DesktopPath, c: Pick<DesktopConfig, "maxWidth" | "fps" | "bitrateKbps">): RatePlan {
+export function plan(quality: Quality, path: DesktopPath, c: Limits): RatePlan {
   const local = path === "local";
   switch (quality) {
+    case "full": {
+      // The screen's own pixels: capped only by a SPACE_DESKTOP_MAX_WIDTH the operator set, and by H.264.
+      const cap = c.bitrateKbps;
+      return { maxWidth: Math.min(c.widthCap ?? FULL_MAX_WIDTH, FULL_MAX_WIDTH), fps: c.fps, capKbps: cap, startKbps: local ? cap : Math.min(cap, 3000) };
+    }
     case "sharp": {
       const cap = c.bitrateKbps;
       return { maxWidth: c.maxWidth, fps: c.fps, capKbps: cap, startKbps: local ? cap : Math.min(cap, 3000) };
@@ -40,6 +61,17 @@ export function plan(quality: Quality, path: DesktopPath, c: Pick<DesktopConfig,
       return { maxWidth: Math.min(c.maxWidth, 1920), fps: c.fps, capKbps: cap, startKbps: local ? cap : Math.min(cap, 1500) };
     }
   }
+}
+
+/**
+ * The presets a host offers for a screen `screenWidth` pixels wide (undefined: not known yet). `full`
+ * only when it would send more than `sharp`: a screen wider than `sharp`'s width, and a cap that lets
+ * more through.
+ */
+export function qualitiesFor(screenWidth: number | undefined, c: Limits): Quality[] {
+  const sharp = plan("sharp", "local", c).maxWidth;
+  const full = Math.min(plan("full", "local", c).maxWidth, screenWidth ?? 0);
+  return QUALITIES.filter((q) => q !== "full" || full > sharp);
 }
 
 /** The adaptation's memory between stats ticks. */

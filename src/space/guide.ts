@@ -1,7 +1,7 @@
 import { lstat, unlink } from "node:fs/promises";
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
-import { type Linking, hostLinking } from "./links.ts";
+import { type Linking, hostLinking } from "./host-fs.ts";
 
 /**
  * The workspace guide for a coding agent someone starts by hand in the
@@ -17,7 +17,7 @@ import { type Linking, hostLinking } from "./links.ts";
  *                     AGENTS.local.md; rewritten on boot, `init` and every apps
  *                     sync whenever the rendering differs from the file
  *   CLAUDE.md         a symlink to AGENTS.md, made when missing; where Windows
- *                     refuses the link (`links.ts`), a copy rewritten with the
+ *                     refuses the link (`host-fs.ts`), a copy rewritten with the
  *                     guide for as long as nobody else has changed it
  *
  * One generated file means every tool sees the template and the operator's

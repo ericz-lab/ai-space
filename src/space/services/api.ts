@@ -1,6 +1,8 @@
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 import type { Supervisor } from "./supervisor.ts";
 import { SupervisorError } from "./supervisor.ts";
+import { bodyFields } from "../decode.ts";
+import { json, type Handler } from "../http.ts";
 
 /**
  * The supervisor's HTTP surface, shaped as a Bun.serve `routes` table.
@@ -15,8 +17,6 @@ import { SupervisorError } from "./supervisor.ts";
  * Panel routes: no bearer token, like uninstall; they are reached through the
  * operator's access layer or loopback (docs/panel.md).
  */
-
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
 const ACTIONS = ["start", "stop", "restart"] as const;
 
@@ -42,7 +42,7 @@ export function createServiceRoutes(opts: { supervisor: Supervisor; hasService: 
       GET: wrap(async (req) => json({ ok: true, service: await supervisor.status(known(req.params.app)) })),
       POST: wrap(async (req) => {
         const app = known(req.params.app);
-        const body = (await req.json().catch(() => ({}))) as { action?: unknown; to?: unknown };
+        const body = (await bodyFields(req)) ?? {};
         if (body.action === "supervise") {
           const to = body.to ?? "space";
           if (to !== "space" && to !== "operator") return json({ ok: false, error: "to must be space or operator" }, 400);
@@ -58,8 +58,4 @@ export function createServiceRoutes(opts: { supervisor: Supervisor; hasService: 
       }),
     },
   };
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 }

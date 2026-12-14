@@ -2,25 +2,38 @@
 // capture, the encoders and input injection. The counterpart of linux_helper.py, with the same record
 // stream and stdin lines.
 //
-// Capture: ScreenCaptureKit (`SCStream` of the main display, cursor drawn into the picture, BGRA,
-// scaled to at most --max-width). SCK delivers a frame only when the screen changes, so a still screen
-// sends nothing. Video: VideoToolbox H.264 (constrained baseline, no frame reordering, real time, one
-// keyframe at the start and then only on request), its AVCC samples rewritten as Annex B access units
-// with SPS and PPS in front of every keyframe. Pictures: JPEG through ImageIO at most 5 per second.
-// Input: CGEvent posted at the HID tap.
+// Capture: ScreenCaptureKit (`SCStream` of a display, the main one unless asked otherwise, or of one
+// window; the cursor drawn into the picture unless the viewer draws it itself, BGRA, scaled to at most --max-width pixels). SCK delivers a
+// frame only when the screen changes, so a still screen sends nothing. Video: VideoToolbox H.264 (no
+// frame reordering, real time, one keyframe at the start and then only on request), its AVCC samples
+// rewritten as Annex B access units with SPS and PPS in front of every keyframe. Pictures: JPEG through
+// ImageIO at most 5 per second. Input: CGEvent posted at the HID tap.
+//
+// Its own TCC identity: macos.ts builds this file into "AI Space Screen.app" (bundle id
+// dev.ai-space.screen). On start the helper re-executes itself in place (posix_spawn with
+// POSIX_SPAWN_SETEXEC, so the pid, the pipes and the process group stay) with the responsibility
+// disclaimed, so macOS asks for and checks Screen Recording and Accessibility against the helper, not
+// against the `bun` that started it. `identity` in the probe and in `ready` says which one it is.
 //
 // stdout: records of 1 byte kind, 4 bytes big-endian length, payload.
 //   kind 1, frame: 1 byte branch (1 video, 2 pictures), 1 byte flags (bit 0 keyframe), 8 bytes capture
 //           time in milliseconds (float64, big-endian), the encoded data
-//   kind 2, event: JSON ({"type":"ready",...}, {"type":"mode",...}, {"type":"error","error":...},
-//           {"type":"closed","reason":...})
+//   kind 2, event: JSON ({"type":"ready",...}, {"type":"mode",...}, {"type":"source",...},
+//           {"type":"sources",...}, {"type":"cursor",...}, {"type":"cursorAt",...},
+//           {"type":"error","error":...}, {"type":"closed","reason":...})
 // stdin: JSON lines: pointer {x,y,buttons}, wheel {dx,dy}, key {code,key,down}, text {text},
-//   mode {mode}, bitrate {kbps}, hold, go, keyframe, quit.
+//   mode {mode}, bitrate {kbps}, fps {fps}, source {display} or {window}, sources, cursor {local}, hold,
+//   go, keyframe, quit. Anything else is ignored.
 //
 // Flags: --token-file (accepted, unused), --mode video|pictures, --encoder (ignored), --max-width N,
-// --fps N, --bitrate KBPS, --view-only; --test-pattern (synthetic frames instead of the screen, no
-// permission needed, no input injected); --probe (one JSON line with the permission answers, no
-// prompts); --request-permissions (ask macOS for what is missing, then exit).
+// --fps N, --bitrate KBPS, --view-only, --pictures-max-width N (pictures only: the JPEG is scaled to
+// at most this width), --display ID, --window ID; --test-pattern (synthetic frames
+// instead of the screen, no permission needed, no input injected; a drawn cursor stands in for the
+// system's), --test-input (with --test-pattern: say input is on and move that cursor by the pointer
+// messages, injecting nothing), --fake-sources (with
+// --test-pattern: two displays and two windows to switch between); --probe (one JSON line with the
+// permission answers and the main display, no prompts); --list-sources (one JSON line: the displays
+// and windows, no prompts); --request-permissions (ask macOS for what is missing, then exit).
 //
 // Built by macos.ts with `swiftc -O -swift-version 5` on first use; nothing but records goes to stdout.
 
@@ -102,17 +115,72 @@ func finish(_ code: Int32, error: String? = nil) -> Never {
   exit(code)
 }
 
+// MARK: - the responsible process
+
+/// Set in the environment of the re-executed helper; when present the helper does not re-execute.
+let disclaimEnv = "SPACE_HELPER_DISCLAIMED"
+
+typealias SetDisclaimFn = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
+typealias ResponsibleForFn = @convention(c) (pid_t) -> pid_t
+
+/// A libsystem symbol that is not in the SDK's headers (RTLD_DEFAULT is -2 on Darwin).
+func systemSymbol<T>(_ name: String, _ type: T.Type) -> T? {
+  guard let p = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name) else { return nil }
+  return unsafeBitCast(p, to: type)
+}
+
+/// Makes this process its own responsible process for TCC: re-executes the same program in place with
+/// `responsibility_spawnattrs_setdisclaim` (private but stable: Chromium, LLDB, Qt Creator and iTerm2
+/// use it). POSIX_SPAWN_SETEXEC keeps the pid, the open pipes and the process group, so ai-space
+/// still talks to and kills the same process. Returns only when that is not possible.
+func disclaimResponsibility() {
+  guard getenv(disclaimEnv) == nil else { return }
+  guard let setDisclaim = systemSymbol("responsibility_spawnattrs_setdisclaim", SetDisclaimFn.self) else {
+    diag("responsibility_spawnattrs_setdisclaim is missing: permissions stay with the parent")
+    return
+  }
+  var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) + 1)
+  var size = UInt32(path.count)
+  guard _NSGetExecutablePath(&path, &size) == 0 else { return }
+  var attr: posix_spawnattr_t?
+  guard posix_spawnattr_init(&attr) == 0 else { return }
+  defer { posix_spawnattr_destroy(&attr) }
+  guard setDisclaim(&attr, 1) == 0, posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETEXEC)) == 0 else {
+    diag("cannot disclaim the responsibility: permissions stay with the parent")
+    return
+  }
+  setenv(disclaimEnv, "1", 1)
+  var pid: pid_t = 0
+  let rc = posix_spawn(&pid, path, nil, &attr, CommandLine.unsafeArgv, environ)
+  // Only a failure comes back here.
+  unsetenv(disclaimEnv)
+  diag("re-executing with the responsibility disclaimed failed (\(rc)): permissions stay with the parent")
+}
+
+/// "helper" when macOS holds this process responsible for itself (its own grants), else "parent".
+func responsibleIdentity() -> String {
+  if let responsibleFor = systemSymbol("responsibility_get_pid_responsible_for_pid", ResponsibleForFn.self) {
+    return responsibleFor(getpid()) == getpid() ? "helper" : "parent"
+  }
+  return getenv(disclaimEnv).map { String(cString: $0) } == "1" ? "helper" : "parent"
+}
+
 // MARK: - arguments
 
 struct Options {
   var mode = "video"
   var maxWidth = 1920
+  var picturesMaxWidth: Int?
   var fps = 30
   var bitrateKbps = 8000
   var viewOnly = false
   var testPattern = false
+  var fakeSources = false
+  var testInput = false
   var probe = false
+  var listSources = false
   var requestPermissions = false
+  var target: Target?
 }
 
 func parseArgs() -> Options {
@@ -136,11 +204,17 @@ func parseArgs() -> Options {
       guard m == "video" || m == "pictures" else { finish(2, error: "bad --mode: \(m)") }
       o.mode = m
     case "--max-width": o.maxWidth = int(a, 64, 16384)
+    case "--pictures-max-width": o.picturesMaxWidth = int(a, 64, 16384)
     case "--fps": o.fps = int(a, 1, 120)
     case "--bitrate": o.bitrateKbps = int(a, 50, 200_000)
     case "--view-only": o.viewOnly = true
+    case "--display": o.target = .display(UInt32(int(a, 0, Int(UInt32.max))))
+    case "--window": o.target = .window(UInt32(int(a, 0, Int(UInt32.max))))
     case "--test-pattern": o.testPattern = true
+    case "--fake-sources": o.fakeSources = true
+    case "--test-input": o.testInput = true
     case "--probe": o.probe = true
+    case "--list-sources": o.listSources = true
     case "--request-permissions": o.requestPermissions = true
     default: diag("unknown argument \(a) ignored")
     }
@@ -150,22 +224,200 @@ func parseArgs() -> Options {
 
 /// The picture's size: at most `maxWidth` wide, the aspect kept, both even.
 func scaled(_ w: Int, _ h: Int, _ maxWidth: Int) -> (Int, Int) {
-  if w <= maxWidth { return (w - w % 2, h - h % 2) }
+  if w <= maxWidth { return (max(2, w - w % 2), max(2, h - h % 2)) }
   let nh = Int((Double(h) * Double(maxWidth) / Double(w)).rounded())
   return (maxWidth - maxWidth % 2, max(2, nh - nh % 2))
 }
 
-func mainDisplayPixels() -> (Int, Int) {
-  let id = CGMainDisplayID()
-  if let m = CGDisplayCopyDisplayMode(id) { return (m.pixelWidth, m.pixelHeight) }
+/// The widest picture VideoToolbox's H.264 encodes: at most 4096 pixels wide and 36864 macroblocks
+/// (level 5.1/5.2, e.g. 4096x2304). A 5K display's session is created but every frame fails (-12915),
+/// so a wider screen is scaled down to this, whatever --max-width allows.
+func h264MaxWidth(_ w: Int, _ h: Int) -> Int {
+  var mw = min(w, 4096)
+  while mw > 64 {
+    let mh = Int((Double(h) * Double(mw) / Double(max(w, 1))).rounded())
+    if ((mw + 15) / 16) * ((mh + 15) / 16) <= 36864 { break }
+    mw -= 16
+  }
+  return mw
+}
+
+/// The picture's size for a source of `w` by `h` pixels: --max-width and H.264's limit.
+func pictureSize(_ w: Int, _ h: Int, _ maxWidth: Int) -> (Int, Int) { scaled(w, h, min(maxWidth, h264MaxWidth(w, h))) }
+
+/// A display's size in pixels (its mode's, which on a Retina screen is twice its points), not points.
+func displayPixels(_ id: CGDirectDisplayID) -> (Int, Int) {
+  if let m = CGDisplayCopyDisplayMode(id), m.pixelWidth > 0 { return (m.pixelWidth, m.pixelHeight) }
   return (CGDisplayPixelsWide(id), CGDisplayPixelsHigh(id))
 }
 
+func mainDisplayPixels() -> (Int, Int) { displayPixels(CGMainDisplayID()) }
+
 func inputAllowed() -> Bool { CGPreflightPostEventAccess() || AXIsProcessTrusted() }
+
+// MARK: - sources: what can be captured
+
+/// What a session captures: a display (CGDirectDisplayID, which is SCDisplay.displayID) or a window
+/// (CGWindowID, which is SCWindow.windowID).
+enum Target: Equatable {
+  case display(UInt32)
+  case window(UInt32)
+
+  var json: [String: Any] {
+    switch self {
+    case .display(let id): return ["display": Int(id)]
+    case .window(let id): return ["window": Int(id)]
+    }
+  }
+
+  var name: String {
+    switch self {
+    case .display(let id): return "display \(id)"
+    case .window(let id): return "window \(id)"
+    }
+  }
+
+  /// `{"display": id}` or `{"window": id}` from a stdin command.
+  static func from(_ m: [String: Any]) -> Target? {
+    if let d = (m["display"] as? NSNumber)?.int64Value, d >= 0, d <= Int64(UInt32.max) { return .display(UInt32(d)) }
+    if let w = (m["window"] as? NSNumber)?.int64Value, w >= 0, w <= Int64(UInt32.max) { return .window(UInt32(w)) }
+    return nil
+  }
+}
+
+struct DisplayInfo {
+  let id: UInt32
+  let name: String
+  /// Points.
+  let width: Int
+  let height: Int
+  let pixelWidth: Int
+  let pixelHeight: Int
+  let main: Bool
+
+  var json: [String: Any] {
+    ["id": Int(id), "name": name, "width": width, "height": height, "pixelWidth": pixelWidth, "pixelHeight": pixelHeight, "main": main]
+  }
+}
+
+struct WindowInfo {
+  let id: UInt32
+  let app: String
+  let title: String
+  /// Points.
+  let width: Int
+  let height: Int
+  let onScreen: Bool
+
+  var json: [String: Any] {
+    ["id": Int(id), "app": app, "title": title, "width": width, "height": height, "onScreen": onScreen]
+  }
+}
+
+/// The displays from CoreGraphics: no permission needed, no prompt.
+func systemDisplays() -> [DisplayInfo] {
+  var count: UInt32 = 0
+  CGGetActiveDisplayList(0, nil, &count)
+  var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+  CGGetActiveDisplayList(count, &ids, &count)
+  var names: [UInt32: String] = [:]
+  for s in NSScreen.screens {
+    if let n = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+      names[n.uint32Value] = s.localizedName
+    }
+  }
+  let main = CGMainDisplayID()
+  return ids.prefix(Int(count)).map { id in
+    let b = CGDisplayBounds(id)
+    let (pw, ph) = displayPixels(id)
+    return DisplayInfo(
+      id: id, name: names[id] ?? "Display \(id)", width: Int(b.width), height: Int(b.height), pixelWidth: pw,
+      pixelHeight: ph, main: id == main)
+  }
+}
+
+/// Apps whose windows are the system's own chrome, not something to show a viewer.
+let chromeApps: Set<String> = [
+  "com.apple.dock", "com.apple.WindowManager", "com.apple.controlcenter", "com.apple.systemuiserver",
+  "com.apple.notificationcenterui", "com.apple.Spotlight", "com.apple.wallpaper.agent", "com.apple.loginwindow",
+  "com.apple.screencaptureui", "com.apple.TextInputMenuAgent", "com.apple.TextInputSwitcher",
+]
+
+/// Normal windows worth capturing: layer 0, at least 100 by 60 points, not this helper's, not the
+/// system's chrome, on screen or with a title (an untitled off-screen window is a helper's surface).
+func normalWindows(_ content: SCShareableContent) -> [SCWindow] {
+  let me = getpid()
+  return content.windows.filter { w in
+    guard w.windowLayer == 0, w.frame.width >= 100, w.frame.height >= 60, let app = w.owningApplication else { return false }
+    if app.processID == me || chromeApps.contains(app.bundleIdentifier) || app.applicationName.isEmpty { return false }
+    return w.isOnScreen || !(w.title ?? "").isEmpty
+  }
+}
+
+func windowInfo(_ w: SCWindow) -> WindowInfo {
+  WindowInfo(
+    id: w.windowID, app: w.owningApplication?.applicationName ?? "", title: w.title ?? "", width: Int(w.frame.width),
+    height: Int(w.frame.height), onScreen: w.isOnScreen)
+}
+
+/// A window's frame in global display coordinates (top-left origin, points) and its owner, from the
+/// window server; nil once the window is gone.
+func liveWindow(_ id: UInt32) -> (frame: CGRect, pid: pid_t)? {
+  guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(id)) as? [[CFString: Any]],
+    let info = list.first, let bounds = info[kCGWindowBounds] as? NSDictionary,
+    let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary)
+  else { return nil }
+  return (frame, (info[kCGWindowOwnerPID] as? NSNumber)?.int32Value ?? 0)
+}
+
+/// The `sources` answer. Windows need Screen Recording (their list comes from ScreenCaptureKit); without
+/// it the list is empty and `windowsNeed` says why, and nothing is asked of macOS.
+func sourcesAnswer(_ done: @escaping ([String: Any]) -> Void) {
+  var out: [String: Any] = ["type": "sources", "displays": systemDisplays().map(\.json)]
+  guard CGPreflightScreenCaptureAccess() else {
+    out["windows"] = [Any]()
+    out["windowsNeed"] = "screen"
+    done(out)
+    return
+  }
+  SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { content, error in
+    if let content {
+      out["windows"] = normalWindows(content).map { windowInfo($0).json }
+    } else {
+      out["windows"] = [Any]()
+      out["windowsError"] = error?.localizedDescription ?? "unknown"
+    }
+    done(out)
+  }
+}
+
+/// The current target, shared with the input thread.
+let targetLock = NSLock()
+var currentTarget = Target.display(CGMainDisplayID())
+var targetGeneration = 0
+
+func setTarget(_ t: Target) {
+  targetLock.lock()
+  currentTarget = t
+  targetGeneration += 1
+  targetLock.unlock()
+}
+
+func readTarget() -> (Target, Int) {
+  targetLock.lock()
+  defer { targetLock.unlock() }
+  return (currentTarget, targetGeneration)
+}
 
 // MARK: - encoders
 
 let startCode: [UInt8] = [0, 0, 0, 1]
+/// ai-space refuses a record over 16 MB and the panel's socket a frame over 4 MB; an access unit stays
+/// well under the latter.
+let maxFrameBytes = 3_500_000
+/// What the rate control lets out in any quarter second: under a channel message's 1 MiB, so a keyframe
+/// fits one even at a high bitrate.
+let quarterSecondBytes = 900_000
 
 /// One AVCC sample from VideoToolbox as an Annex B access unit; SPS and PPS in front of a keyframe.
 func annexB(_ sb: CMSampleBuffer) -> (Data, Bool)? {
@@ -218,6 +470,8 @@ final class VideoEncoder {
   private var session: VTCompressionSession?
   let width: Int
   let height: Int
+  /// "constrained-baseline" or "constrained-high".
+  private(set) var profile = "constrained-baseline"
 
   init?(width: Int, height: Int, fps: Int, bitrateKbps: Int) {
     self.width = width
@@ -245,27 +499,51 @@ final class VideoEncoder {
     func set(_ key: CFString, _ value: CFTypeRef) -> OSStatus { VTSessionSetProperty(s, key: key, value: value) }
     _ = set(kVTCompressionPropertyKey_RealTime, kCFBooleanTrue)
     _ = set(kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse)
-    if set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel) != noErr {
-      _ = set(kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Baseline_AutoLevel)
+    // Up to 1080p (8160 macroblocks) constrained baseline, which every decoder takes. Above it,
+    // constrained high: the high profile without B-frames (CABAC and 8x8 transforms, a third smaller at
+    // the same quality, which a 2880-wide picture needs under the same bitrate), still no reordering.
+    // Both at the automatic level: VideoToolbox picks 5.1 or 5.2 for a Retina-sized picture.
+    let macroblocks = ((width + 15) / 16) * ((height + 15) / 16)
+    var levels: [(CFString, String)] = [
+      (kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel, "constrained-baseline"),
+      (kVTProfileLevel_H264_Baseline_AutoLevel, "constrained-baseline"),
+    ]
+    if macroblocks > 8160 {
+      levels.insert((kVTProfileLevel_H264_High_AutoLevel, "constrained-high"), at: 0)
+      levels.insert((kVTProfileLevel_H264_ConstrainedHigh_AutoLevel, "constrained-high"), at: 0)
+    }
+    for (level, name) in levels where set(kVTCompressionPropertyKey_ProfileLevel, level) == noErr {
+      profile = name
+      break
     }
     _ = set(kVTCompressionPropertyKey_MaxKeyFrameInterval, NSNumber(value: Int32.max))
     _ = set(kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, NSNumber(value: 1_000_000.0))
-    _ = set(kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: fps))
+    setFps(fps)
     setBitrate(bitrateKbps)
     VTCompressionSessionPrepareToEncodeFrames(s)
+  }
+
+  func setFps(_ fps: Int) {
+    guard let s = session else { return }
+    VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
   }
 
   func setBitrate(_ kbps: Int) {
     guard let s = session else { return }
     let bps = kbps * 1000
     VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bps))
-    // At most twice the average in any one second: room for a keyframe, no long bursts.
-    let limits = [NSNumber(value: bps / 8 * 2), NSNumber(value: 1.0)] as CFArray
+    // At most twice the average in any one second (room for a keyframe, no long bursts), and never
+    // more than a channel message holds in a quarter second.
+    let perSecond = min(bps / 8 * 2, quarterSecondBytes * 4)
+    let limits = [NSNumber(value: perSecond), NSNumber(value: 1.0), NSNumber(value: quarterSecondBytes), NSNumber(value: 0.25)] as CFArray
     VTSessionSetProperty(s, key: kVTCompressionPropertyKey_DataRateLimits, value: limits)
   }
 
   /// Encodes one picture; the access unit comes back on VideoToolbox's thread through `done`.
-  func encode(_ pb: CVPixelBuffer, timeUs: Int64, forceKey: Bool, done: @escaping (Data, Bool, Double) -> Void) {
+  func encode(
+    _ pb: CVPixelBuffer, timeUs: Int64, forceKey: Bool, failed: @escaping (OSStatus) -> Void = { _ in },
+    done: @escaping (Data, Bool, Double) -> Void
+  ) {
     guard let s = session else { return }
     let pts = CMTime(value: timeUs, timescale: 1_000_000)
     let props: CFDictionary? = forceKey ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
@@ -274,6 +552,7 @@ final class VideoEncoder {
     ) { status, flags, sb in
       if status != noErr {
         diag("encode failed (\(status))")
+        failed(status)
         return
       }
       if flags.contains(.frameDropped) { return }
@@ -281,18 +560,25 @@ final class VideoEncoder {
       let t = CMSampleBufferGetPresentationTimeStamp(sb)
       done(data, key, t.isValid ? Double(t.value) / 1000.0 : Date().timeIntervalSince1970 * 1000)
     }
-    if st != noErr { diag("VTCompressionSessionEncodeFrame: \(st)") }
+    if st != noErr {
+      diag("VTCompressionSessionEncodeFrame: \(st)")
+      failed(st)
+    }
   }
 
   func invalidate() {
-    if let s = session { VTCompressionSessionInvalidate(s) }
+    if let s = session {
+      VTCompressionSessionCompleteFrames(s, untilPresentationTimeStamp: .invalid)
+      VTCompressionSessionInvalidate(s)
+    }
     session = nil
   }
 }
 
 let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
-func jpeg(_ pb: CVPixelBuffer, quality: Double = 0.7) -> Data? {
+/// A picture as JPEG, scaled down to at most `maxWidth` pixels wide when given.
+func jpeg(_ pb: CVPixelBuffer, quality: Double = 0.7, maxWidth: Int? = nil) -> Data? {
   CVPixelBufferLockBaseAddress(pb, .readOnly)
   defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
   guard let base = CVPixelBufferGetBaseAddress(pb) else { return nil }
@@ -301,8 +587,17 @@ func jpeg(_ pb: CVPixelBuffer, quality: Double = 0.7) -> Data? {
     let ctx = CGContext(
       data: base, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), bitsPerComponent: 8,
       bytesPerRow: CVPixelBufferGetBytesPerRow(pb), space: srgb, bitmapInfo: info),
-    let image = ctx.makeImage()
+    var image = ctx.makeImage()
   else { return nil }
+  if let mw = maxWidth, image.width > mw {
+    let (w, h) = scaled(image.width, image.height, mw)
+    guard let small = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: srgb, bitmapInfo: info)
+    else { return nil }
+    small.interpolationQuality = .medium
+    small.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    guard let scaledImage = small.makeImage() else { return nil }
+    image = scaledImage
+  }
   let out = NSMutableData()
   guard let dest = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil) else { return nil }
   CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
@@ -312,15 +607,36 @@ func jpeg(_ pb: CVPixelBuffer, quality: Double = 0.7) -> Data? {
 
 // MARK: - the session: frames in, records out
 
+/// What a source (the screen or the test pattern) does for the commands that change the capture.
+protocol CaptureSource: AnyObject {
+  /// Deliver at most this many pictures a second from now on.
+  func setFps(_ fps: Int)
+  /// Capture this target instead; the source calls `Pipeline.switched` when the new pictures come.
+  func switchTo(_ target: Target, reason: String?)
+  /// The displays and windows, as the `sources` event.
+  func listSources(_ done: @escaping ([String: Any]) -> Void)
+  /// Draw the cursor into the picture, or leave it out because the viewer draws it.
+  func setCursorShown(_ shown: Bool)
+}
+
 /// Everything here runs on `work`, one serial queue: captured frames, the test pattern's timer and
 /// every control message, so the state needs no lock.
 final class Pipeline {
   let work = DispatchQueue(label: "space.desktop.work")
-  let width: Int
-  let height: Int
-  let fps: Int
+  private(set) var width: Int
+  private(set) var height: Int
+  let maxWidth: Int
+  /// Pictures (JPEG) are scaled to at most this width; video keeps `width`.
+  let picturesMaxWidth: Int?
+  /// The captured source's own size in pixels, before scaling.
+  private(set) var sourceWidth: Int
+  private(set) var sourceHeight: Int
+  var fps: Int
+  var bitrateKbps: Int
   var encoder: VideoEncoder?
   var mode: String
+  var target: Target
+  weak var source: CaptureSource?
   var held = false
   var forceKey = false
   var latest: CVPixelBuffer?
@@ -329,21 +645,34 @@ final class Pipeline {
   var lastEmit = 0.0
   var scheduled = false
   var lastPts: Int64 = 0
+  var oversized = 0
+  /// The current encoder produced at least one access unit.
+  var encodedAny = false
   /// Frames wait for the `ready` event.
   var started = false
 
-  init(width: Int, height: Int, fps: Int, bitrateKbps: Int, mode: String) {
-    self.width = width
-    self.height = height
+  init(
+    sourceWidth: Int, sourceHeight: Int, maxWidth: Int, picturesMaxWidth: Int?, fps: Int, bitrateKbps: Int, mode: String,
+    target: Target
+  ) {
+    (self.width, self.height) = pictureSize(sourceWidth, sourceHeight, maxWidth)
+    self.sourceWidth = sourceWidth
+    self.sourceHeight = sourceHeight
+    self.maxWidth = maxWidth
+    self.picturesMaxWidth = picturesMaxWidth
     self.fps = fps
-    self.encoder = VideoEncoder(width: width, height: height, fps: fps, bitrateKbps: bitrateKbps)
+    self.bitrateKbps = bitrateKbps
+    self.target = target
+    self.encoder = VideoEncoder(width: self.width, height: self.height, fps: fps, bitrateKbps: bitrateKbps)
     self.mode = (mode == "video" && encoder != nil) ? "video" : "pictures"
   }
 
   var modes: [String] { encoder != nil ? ["video", "pictures"] : ["pictures"] }
 
-  /// A new picture of the screen. While held it is kept (the newest only) but not encoded.
+  /// A new picture of the screen. While held it is kept (the newest only) but not encoded. A picture of
+  /// the size before a switch is dropped.
   func submit(_ pb: CVPixelBuffer) {
+    guard CVPixelBufferGetWidth(pb) == width, CVPixelBufferGetHeight(pb) == height else { return }
     latest = pb
     latestSeq += 1
     tryEmit()
@@ -376,12 +705,71 @@ final class Pipeline {
       lastPts = us
       let key = forceKey
       forceKey = false
-      enc.encode(pb, timeUs: us, forceKey: key) { data, isKey, ms in
+      enc.encode(
+        pb, timeUs: us, forceKey: key,
+        failed: { [self] _ in
+          // An encoder that never produced a frame will not: pictures instead.
+          work.async { [self] in
+            guard !encodedAny, encoder === enc else { return }
+            encoder?.invalidate()
+            encoder = nil
+            mode = "pictures"
+            emittedSeq = -1
+            event(["type": "mode", "mode": mode])
+          }
+        }
+      ) { [self] data, isKey, ms in
+        work.async { [self] in if encoder === enc { encodedAny = true } }
+        // Over what the socket carries: never sent; the next picture is a keyframe instead.
+        if data.count > maxFrameBytes {
+          diag("an access unit of \(data.count) bytes dropped")
+          work.async { [self] in
+            oversized += 1
+            forceKey = true
+          }
+          return
+        }
         frameRecord(branch: 1, key: isKey, timeMs: ms, data: data)
       }
-    } else if let data = jpeg(pb) {
+    } else if let data = jpeg(pb, quality: width * height > 2_500_000 ? 0.6 : 0.7, maxWidth: picturesMaxWidth) {
       frameRecord(branch: 2, key: true, timeMs: Date().timeIntervalSince1970 * 1000, data: data)
     }
+  }
+
+  /// The source now delivers `target` at `w` by `h` pixels (before scaling): a new encoder for the new
+  /// size, the `source` event, and a keyframe with the first new picture.
+  func switched(to target: Target, sourceWidth w: Int, sourceHeight h: Int, reason: String?) {
+    resize(to: target, sourceWidth: w, sourceHeight: h)
+    var e: [String: Any] = [
+      "type": "source", "width": width, "height": height, "sourceWidth": sourceWidth, "sourceHeight": sourceHeight,
+    ]
+    e.merge(target.json) { a, _ in a }
+    if let reason { e["reason"] = reason }
+    event(e)
+  }
+
+  /// The target and its size without an event (the first source, before `ready`).
+  func resize(to target: Target, sourceWidth w: Int, sourceHeight h: Int) {
+    let (nw, nh) = pictureSize(w, h, maxWidth)
+    sourceWidth = w
+    sourceHeight = h
+    self.target = target
+    setTarget(target)
+    if nw != width || nh != height {
+      encoder?.invalidate()
+      width = nw
+      height = nh
+      encoder = VideoEncoder(width: nw, height: nh, fps: fps, bitrateKbps: bitrateKbps)
+      encodedAny = false
+      if encoder == nil && mode == "video" {
+        mode = "pictures"
+        event(["type": "mode", "mode": mode])
+      }
+    }
+    latest = nil
+    emittedSeq = latestSeq
+    lastEmit = 0
+    forceKey = true
   }
 
   func control(_ m: [String: Any]) {
@@ -404,12 +792,224 @@ final class Pipeline {
       event(["type": "mode", "mode": mode])
       tryEmit()
     case "bitrate":
-      if let k = (m["kbps"] as? NSNumber)?.intValue, k >= 50, k <= 200_000 { encoder?.setBitrate(k) }
+      if let k = (m["kbps"] as? NSNumber)?.intValue, k >= 50, k <= 200_000 {
+        bitrateKbps = k
+        encoder?.setBitrate(k)
+      }
+    case "fps":
+      if let f = (m["fps"] as? NSNumber)?.intValue, f >= 1, f <= 120, f != fps {
+        fps = f
+        encoder?.setFps(f)
+        source?.setFps(f)
+      }
+    case "source":
+      if let t = Target.from(m) { source?.switchTo(t, reason: nil) }
+    case "sources":
+      source?.listSources { answer in event(answer) }
+    case "cursor":
+      guard let local = m["local"] as? Bool, local != cursorLocal else { break }
+      cursorLocal = local
+      source?.setCursorShown(!local)
+      DispatchQueue.main.async { cursorWatch.set(local: local) }
     default:
       break
     }
   }
 }
+
+// MARK: - the cursor, for a viewer that draws it itself
+
+/// The viewer draws the pointer itself (docs/desktop.md#the-cursor): the capture leaves it out and the
+/// helper sends its shape and position as events. Set by `cursor` on stdin; read by the stream's settings.
+var cursorLocal = false
+
+/// The area the picture shows, in global display points: the display's bounds, or the window's frame as
+/// it is now (it may have moved).
+func captureRegion(_ t: Target) -> CGRect {
+  switch t {
+  case .display(let id):
+    let b = CGDisplayBounds(id)
+    return b.isEmpty ? CGDisplayBounds(CGMainDisplayID()) : b
+  case .window(let id):
+    return liveWindow(id)?.frame ?? CGDisplayBounds(CGMainDisplayID())
+  }
+}
+
+let injectedLock = NSLock()
+/// The last pointer position the viewer sent, as fractions of the picture, and when (system uptime):
+/// the cursor got there because the viewer put it there, so its position is not echoed back.
+var injectedAt: (x: Double, y: Double, at: Double) = (-1, -1, 0)
+
+func noteInjected(_ m: [String: Any]) {
+  let x = min(max((m["x"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+  let y = min(max((m["y"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+  injectedLock.lock()
+  injectedAt = (x, y, ProcessInfo.processInfo.systemUptime)
+  injectedLock.unlock()
+}
+
+func readInjected() -> (x: Double, y: Double, at: Double) {
+  injectedLock.lock()
+  defer { injectedLock.unlock() }
+  return injectedAt
+}
+
+/// A cursor image drawn at `scale` pixels per point: its pixels, its size and hot spot in points.
+struct CursorShape {
+  let image: CGImage
+  /// A hash of the pixels and the hot spot: the same cursor gets the same id.
+  let id: String
+  let pointSize: CGSize
+  let hotSpot: CGPoint
+}
+
+func drawShape(pointSize: CGSize, hotSpot: CGPoint, scale: Double, _ draw: (CGContext) -> Void) -> CursorShape? {
+  let pw = Int((pointSize.width * scale).rounded(.up))
+  let ph = Int((pointSize.height * scale).rounded(.up))
+  guard pw > 0, ph > 0, pw <= 256, ph <= 256,
+    let ctx = CGContext(
+      data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: pw * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+  else { return nil }
+  ctx.interpolationQuality = .high
+  ctx.scaleBy(x: scale, y: scale)
+  draw(ctx)
+  guard let data = ctx.data, let image = ctx.makeImage() else { return nil }
+  var h = Hasher()
+  h.combine(bytes: UnsafeRawBufferPointer(start: data, count: pw * ph * 4))
+  h.combine(Int(hotSpot.x * 8))
+  h.combine(Int(hotSpot.y * 8))
+  h.combine(Int(pointSize.width * 8))
+  let id = String(UInt64(bitPattern: Int64(h.finalize())), radix: 16)
+  return CursorShape(image: image, id: id, pointSize: pointSize, hotSpot: hotSpot)
+}
+
+/// The cursor macOS shows now (whichever app set it), drawn at `scale` pixels per point.
+func systemShape(scale: Double) -> CursorShape? {
+  guard let c = NSCursor.currentSystem else { return nil }
+  let img = c.image
+  let size = img.size
+  return drawShape(pointSize: size, hotSpot: c.hotSpot, scale: scale) { ctx in
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+    img.draw(in: NSRect(origin: .zero, size: size))
+    NSGraphicsContext.restoreGraphicsState()
+  }
+}
+
+/// The test pattern's stand-in: an arrow over the left half of the picture, an I-beam over the right.
+func testShape(ibeam: Bool, scale: Double) -> CursorShape? {
+  if ibeam {
+    return drawShape(pointSize: CGSize(width: 9, height: 18), hotSpot: CGPoint(x: 4.5, y: 9), scale: scale) { ctx in
+      ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+      ctx.fill(CGRect(x: 4, y: 1, width: 1, height: 16))
+      ctx.fill(CGRect(x: 1, y: 0, width: 7, height: 1.5))
+      ctx.fill(CGRect(x: 1, y: 16.5, width: 7, height: 1.5))
+    }
+  }
+  return drawShape(pointSize: CGSize(width: 14, height: 22), hotSpot: CGPoint(x: 1, y: 1), scale: scale) { ctx in
+    // CoreGraphics' origin is the bottom left: the tip at the top left.
+    let path = CGMutablePath()
+    path.addLines(between: [
+      CGPoint(x: 1, y: 21), CGPoint(x: 1, y: 4), CGPoint(x: 5, y: 8), CGPoint(x: 8, y: 1), CGPoint(x: 10.5, y: 2),
+      CGPoint(x: 7.5, y: 9), CGPoint(x: 13, y: 9),
+    ])
+    path.closeSubpath()
+    ctx.addPath(path)
+    ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+    ctx.setStrokeColor(CGColor(gray: 1, alpha: 1))
+    ctx.setLineWidth(1.2)
+    ctx.drawPath(using: .fillStroke)
+  }
+}
+
+func pngData(_ image: CGImage) -> Data? {
+  let out = NSMutableData()
+  guard let dest = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil) else { return nil }
+  CGImageDestinationAddImage(dest, image, nil)
+  return CGImageDestinationFinalize(dest) ? out as Data : nil
+}
+
+/// While the viewer draws the cursor: 30 times a second, on the main queue, the cursor's shape (sent
+/// when it changes, its image only the first time) and its position (sent when it moves, unless the
+/// viewer's own pointer message put it there).
+final class CursorWatch {
+  var timer: DispatchSourceTimer?
+  /// The shape and size the viewer was last told, and the ids whose image it already has.
+  var told = ""
+  var sentImages = Set<String>()
+  var lastAt: (x: Double, y: Double)?
+  var phase = 0.0
+
+  func set(local: Bool) {
+    timer?.cancel()
+    timer = nil
+    told = ""
+    lastAt = nil
+    guard local else { return }
+    let t = DispatchSource.makeTimerSource(queue: .main)
+    t.schedule(deadline: .now(), repeating: 1.0 / 30)
+    t.setEventHandler { [weak self] in self?.tick() }
+    t.resume()
+    timer = t
+  }
+
+  func tick() {
+    let pictureWidth = Double(pipeline.width)
+    let sourceWidth = Double(pipeline.sourceWidth)
+    var fx: Double
+    var fy: Double
+    /// Points across the picture, and the shape drawn at the source's own pixels per point.
+    var pointsWide: Double
+    var shape: CursorShape?
+    if opts.testPattern {
+      let inj = readInjected()
+      if inj.at > 0 {
+        (fx, fy) = (inj.x, inj.y)
+      } else {
+        phase += 1.0 / 30
+        (fx, fy) = (0.5 + 0.3 * cos(phase), 0.5 + 0.3 * sin(phase))
+      }
+      pointsWide = sourceWidth
+      shape = testShape(ibeam: fx > 0.5, scale: 1)
+    } else {
+      let region = captureRegion(readTarget().0)
+      guard region.width > 0, region.height > 0, let loc = CGEvent(source: nil)?.location else { return }
+      fx = (loc.x - region.minX) / region.width
+      fy = (loc.y - region.minY) / region.height
+      pointsWide = region.width
+      shape = systemShape(scale: max(1, sourceWidth / region.width))
+    }
+    guard pointsWide > 0, pictureWidth > 0 else { return }
+    let perPoint = pictureWidth / pointsWide
+    if let shape {
+      let key = "\(shape.id)@\(Int(perPoint * 1000))"
+      if key != told, let png = sentImages.contains(shape.id) ? Data() : pngData(shape.image) {
+        told = key
+        let r = { (v: Double) in (v * 10).rounded() / 10 }
+        var e: [String: Any] = [
+          "type": "cursor", "id": shape.id, "width": r(shape.pointSize.width * perPoint), "height": r(shape.pointSize.height * perPoint),
+          "hotX": r(shape.hotSpot.x * perPoint), "hotY": r(shape.hotSpot.y * perPoint),
+        ]
+        if !png.isEmpty {
+          e["image"] = png.base64EncodedString()
+          e["imageWidth"] = shape.image.width
+          e["imageHeight"] = shape.image.height
+          sentImages.insert(shape.id)
+        }
+        event(e)
+      }
+    }
+    if let last = lastAt, abs(last.x - fx) < 0.0002, abs(last.y - fy) < 0.0002 { return }
+    lastAt = (fx, fy)
+    let inj = readInjected()
+    if ProcessInfo.processInfo.systemUptime - inj.at < 2, abs(inj.x - fx) < 0.003, abs(inj.y - fy) < 0.003 { return }
+    let r4 = { (v: Double) in (v * 10000).rounded() / 10000 }
+    event(["type": "cursorAt", "x": r4(fx), "y": r4(fy)])
+  }
+}
+
+let cursorWatch = CursorWatch()
 
 // MARK: - input
 
@@ -450,6 +1050,33 @@ let fnKeys: Set<String> = [
 ]
 let arrowKeys: Set<String> = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]
 
+/// Brings a window's app to the front and raises that window (Accessibility, which input has anyway).
+func raiseWindow(_ id: UInt32) {
+  guard let (frame, pid) = liveWindow(id), pid > 0 else { return }
+  let app = AXUIElementCreateApplication(pid)
+  AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+  var value: CFTypeRef?
+  if AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success, let windows = value as? [AXUIElement] {
+    for w in windows {
+      var pos: CFTypeRef?
+      var size: CFTypeRef?
+      var p = CGPoint.zero
+      var s = CGSize.zero
+      guard AXUIElementCopyAttributeValue(w, kAXPositionAttribute as CFString, &pos) == .success,
+        AXUIElementCopyAttributeValue(w, kAXSizeAttribute as CFString, &size) == .success,
+        let pos, let size, AXValueGetValue(pos as! AXValue, .cgPoint, &p), AXValueGetValue(size as! AXValue, .cgSize, &s)
+      else { continue }
+      if abs(p.x - frame.minX) <= 2 && abs(p.y - frame.minY) <= 2 && abs(s.width - frame.width) <= 2 && abs(s.height - frame.height) <= 2 {
+        AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+        break
+      }
+    }
+  }
+  NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+  // Let the window server put it in front before the event that asked for it.
+  usleep(60_000)
+}
+
 final class Input {
   let queue = DispatchQueue(label: "space.desktop.input")
   let source = CGEventSource(stateID: .hidSystemState)
@@ -458,6 +1085,8 @@ final class Input {
   var capsLock = false
   var lastPoint = CGPoint.zero
   var clicks: [Int: (time: TimeInterval, point: CGPoint, count: Int)] = [:]
+  /// The target generation whose window was last brought to the front.
+  var raised = -1
 
   var flags: CGEventFlags {
     var f = CGEventFlags(rawValue: 0x100)  // NX_NONCOALSESCEDMASK, as the hardware sends
@@ -471,13 +1100,23 @@ final class Input {
     case "pointer": pointer(m)
     case "wheel": wheel(m)
     case "key": key(m)
-    case "text": text(m["text"] as? String ?? "")
+    case "text":
+      front()
+      text(m["text"] as? String ?? "")
     default: break
     }
   }
 
+  /// A window target: its app comes to the front on the first click or key after the switch, so keys go to it.
+  func front() {
+    let (t, gen) = readTarget()
+    guard case .window(let id) = t, raised != gen else { return }
+    raised = gen
+    raiseWindow(id)
+  }
+
   func point(_ m: [String: Any]) -> CGPoint {
-    let b = CGDisplayBounds(CGMainDisplayID())
+    let b = captureRegion(readTarget().0)
     let fx = min(max((m["x"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
     let fy = min(max((m["y"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
     return CGPoint(x: b.minX + min(fx * b.width, b.width - 1), y: b.minY + min(fy * b.height, b.height - 1))
@@ -501,8 +1140,9 @@ final class Input {
   }
 
   func pointer(_ m: [String: Any]) {
-    let p = point(m)
     let next = ((m["buttons"] as? NSNumber)?.intValue ?? 0) & 7
+    if next & ~buttons != 0 { front() }
+    let p = point(m)
     if p != lastPoint || next == buttons {
       // A drag carries the button that is down (the first of left, right, middle).
       if let (_, b, _, _, drag) = Input.buttonBits.first(where: { buttons & $0.0 != 0 }) {
@@ -512,6 +1152,7 @@ final class Input {
       }
     }
     lastPoint = p
+    noteInjected(m)
     for (bit, b, down, up, _) in Input.buttonBits where (next ^ buttons) & bit != 0 {
       if next & bit != 0 {
         let now = ProcessInfo.processInfo.systemUptime
@@ -541,6 +1182,7 @@ final class Input {
   func key(_ m: [String: Any]) {
     let code = m["code"] as? String ?? ""
     let down = m["down"] as? Bool ?? false
+    if down { front() }
     if let mod = modifierKeys[code], let kc = keycodes[code] {
       if down { held[code] = mod } else { held[code] = nil }
       let e = CGEvent(keyboardEventSource: source, virtualKey: kc, keyDown: down)
@@ -623,28 +1265,72 @@ final class Input {
 
 // MARK: - sources
 
-final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate {
+/// The real screen through ScreenCaptureKit: a display or a window. A switch stops the stream and starts
+/// one with the new filter and size; a window that closes, or a display that goes away, falls back to
+/// the main display with a reason instead of ending the session.
+final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, CaptureSource {
   let pipeline: Pipeline
   var stream: SCStream?
+  var fps: Int
+  /// A window target's size in points, to notice a resize.
+  var windowSize = CGSize.zero
+  var watch: DispatchSourceTimer?
 
-  init(pipeline: Pipeline) { self.pipeline = pipeline }
+  init(pipeline: Pipeline, fps: Int) {
+    self.pipeline = pipeline
+    self.fps = fps
+  }
 
-  func start(fps: Int, ready: @escaping () -> Void) {
-    SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, error in
-      if let error { finish(2, error: "cannot list the screens: \(error.localizedDescription)") }
-      let main = CGMainDisplayID()
-      guard let displays = content?.displays, let display = displays.first(where: { $0.displayID == main }) ?? displays.first else {
-        finish(2, error: "no display to capture")
+  /// What `target` resolves to now: its filter and its size in pixels; the main display (and why) when it
+  /// is not there.
+  func resolve(_ target: Target, _ content: SCShareableContent) -> (Target, SCContentFilter, Int, Int, String?)? {
+    let main = CGMainDisplayID()
+    func mainDisplay(_ why: String?) -> (Target, SCContentFilter, Int, Int, String?)? {
+      guard let d = content.displays.first(where: { $0.displayID == main }) ?? content.displays.first else { return nil }
+      let (w, h) = displayPixels(d.displayID)
+      return (.display(d.displayID), SCContentFilter(display: d, excludingWindows: []), w, h, why)
+    }
+    switch target {
+    case .display(let id):
+      guard let d = content.displays.first(where: { $0.displayID == id }) else { return mainDisplay("no display \(id)") }
+      let (w, h) = displayPixels(id)
+      return (target, SCContentFilter(display: d, excludingWindows: []), w, h, nil)
+    case .window(let id):
+      guard let w = content.windows.first(where: { $0.windowID == id }) else { return mainDisplay("no window \(id)") }
+      let filter = SCContentFilter(desktopIndependentWindow: w)
+      var scale = 1.0
+      if #available(macOS 14.0, *) {
+        scale = Double(filter.pointPixelScale)
+      } else {
+        let (pw, _) = mainDisplayPixels()
+        scale = Double(pw) / max(1, Double(CGDisplayBounds(main).width))
       }
-      let filter = SCContentFilter(display: display, excludingWindows: [])
-      let cfg = SCStreamConfiguration()
-      cfg.width = self.pipeline.width
-      cfg.height = self.pipeline.height
-      cfg.pixelFormat = kCVPixelFormatType_32BGRA
-      cfg.colorSpaceName = CGColorSpace.sRGB
-      cfg.showsCursor = true
-      cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
-      cfg.queueDepth = 4
+      windowSize = w.frame.size
+      return (target, filter, Int(w.frame.width * scale), Int(w.frame.height * scale), nil)
+    }
+  }
+
+  func start(_ want: Target, ready: @escaping (String?) -> Void) {
+    open(want, reason: nil, first: true, ready: ready)
+  }
+
+  func switchTo(_ target: Target, reason: String?) {
+    open(target, reason: reason, first: false, ready: { _ in })
+  }
+
+  private func open(_ want: Target, reason: String?, first: Bool, ready: @escaping (String?) -> Void) {
+    SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: false) { content, error in
+      guard let content, let (target, filter, w, h, why) = self.resolve(want, content) else {
+        let msg = error?.localizedDescription ?? "no display to capture"
+        if first { finish(2, error: "cannot list the screens: \(msg)") }
+        diag("cannot switch to \(want.name): \(msg)")
+        return
+      }
+      let (sw, sh) = pictureSize(w, h, self.pipeline.maxWidth)
+      let cfg = self.configuration(width: sw, height: sh)
+      let old = self.stream
+      self.stream = nil
+      old?.stopCapture { _ in }
       let stream = SCStream(filter: filter, configuration: cfg, delegate: self)
       do {
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.pipeline.work)
@@ -652,15 +1338,91 @@ final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate {
         finish(2, error: "cannot read the screen: \(error.localizedDescription)")
       }
       self.stream = stream
-      stream.startCapture { error in
-        if let error { finish(2, error: "cannot start the screen capture: \(error.localizedDescription)") }
-        ready()
+      self.pipeline.work.async {
+        // The new size before the first picture of it arrives.
+        if first {
+          self.pipeline.resize(to: target, sourceWidth: w, sourceHeight: h)
+        } else {
+          self.pipeline.switched(to: target, sourceWidth: w, sourceHeight: h, reason: why ?? reason)
+        }
       }
+      stream.startCapture { error in
+        if let error {
+          if first || target == .display(CGMainDisplayID()) {
+            finish(2, error: "cannot start the screen capture: \(error.localizedDescription)")
+          }
+          self.fallBack("the capture of \(target.name) did not start: \(error.localizedDescription)")
+          return
+        }
+        if first { ready(why) }
+      }
+      self.watchWindow(target)
     }
   }
 
+  /// A window target is checked once a second: closed falls back to the main display, resized
+  /// restarts the capture at the new size.
+  func watchWindow(_ target: Target) {
+    watch?.cancel()
+    watch = nil
+    guard case .window(let id) = target else { return }
+    let t = DispatchSource.makeTimerSource(queue: pipeline.work)
+    t.schedule(deadline: .now() + 1, repeating: 1)
+    t.setEventHandler { [weak self] in
+      guard let self, self.pipeline.target == target else { return }
+      guard let (frame, _) = liveWindow(id) else {
+        self.watch?.cancel()
+        self.watch = nil
+        self.fallBack("window closed")
+        return
+      }
+      if abs(frame.width - self.windowSize.width) > 1 || abs(frame.height - self.windowSize.height) > 1 {
+        self.windowSize = frame.size
+        self.switchTo(target, reason: "resized")
+      }
+    }
+    t.resume()
+    watch = t
+  }
+
+  func fallBack(_ reason: String) {
+    switchTo(.display(CGMainDisplayID()), reason: reason)
+  }
+
+  /// The stream's settings: the picture's size, the frame rate, and the cursor drawn in unless the
+  /// viewer draws it (`cursor` with `local`).
+  func configuration(width: Int, height: Int) -> SCStreamConfiguration {
+    let cfg = SCStreamConfiguration()
+    cfg.width = width
+    cfg.height = height
+    cfg.pixelFormat = kCVPixelFormatType_32BGRA
+    cfg.colorSpaceName = CGColorSpace.sRGB
+    cfg.showsCursor = !cursorLocal
+    cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+    cfg.queueDepth = 4
+    return cfg
+  }
+
+  func setFps(_ fps: Int) {
+    self.fps = fps
+    guard let stream else { return }
+    // The pipeline drops by time as well, so a refusal here only costs some wasted captures.
+    stream.updateConfiguration(configuration(width: pipeline.width, height: pipeline.height)) { error in
+      if let error { diag("the frame rate was not changed on the stream: \(error.localizedDescription)") }
+    }
+  }
+
+  func setCursorShown(_ shown: Bool) {
+    guard let stream else { return }
+    stream.updateConfiguration(configuration(width: pipeline.width, height: pipeline.height)) { error in
+      if let error { diag("the cursor was not \(shown ? "shown" : "hidden") on the stream: \(error.localizedDescription)") }
+    }
+  }
+
+  func listSources(_ done: @escaping ([String: Any]) -> Void) { sourcesAnswer(done) }
+
   func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
-    guard type == .screen, sb.isValid else { return }
+    guard type == .screen, sb.isValid, stream === self.stream else { return }
     // Only complete frames carry a new picture; idle, blank, suspended and started ones do not.
     guard let atts = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
       let info = atts.first, let raw = info[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
@@ -670,32 +1432,74 @@ final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 
   func stream(_ stream: SCStream, didStopWithError error: Error) {
+    guard stream === self.stream else { return }
     let ns = error as NSError
-    finish(2, error: "the screen capture stopped: \(ns.localizedDescription) (\(ns.domain) \(ns.code))")
+    let why = "the capture stopped: \(ns.localizedDescription) (\(ns.domain) \(ns.code))"
+    pipeline.work.async {
+      // Another source than the main display: back to the main display. The main display: the end.
+      if case .window = self.pipeline.target {
+        self.fallBack("window closed")
+      } else if self.pipeline.target != .display(CGMainDisplayID()) {
+        self.fallBack(why)
+      } else {
+        finish(2, error: "the screen capture stopped: \(ns.localizedDescription) (\(ns.domain) \(ns.code))")
+      }
+    }
   }
 }
 
 /// Synthetic frames for tests: busy blocks (so the encoder meets its bitrate), a moving bar and the
-/// frame counter in binary, at --fps. Needs no permission.
-final class TestPattern {
+/// frame counter in binary, at --fps. Needs no permission. With --fake-sources it stands in for two
+/// displays and two windows; window 102 closes a second and a half after it is chosen.
+final class TestPattern: CaptureSource {
+  static let displays = [
+    DisplayInfo(id: 1, name: "Test Display", width: 1920, height: 1080, pixelWidth: 1920, pixelHeight: 1080, main: true),
+    DisplayInfo(id: 2, name: "Test Retina", width: 1440, height: 900, pixelWidth: 2880, pixelHeight: 1800, main: false),
+  ]
+  static let windows = [
+    WindowInfo(id: 101, app: "Test App", title: "Notes", width: 800, height: 600, onScreen: true),
+    WindowInfo(id: 102, app: "Test App", title: "Closes soon", width: 640, height: 480, onScreen: true),
+  ]
+
   let pipeline: Pipeline
+  let fake: Bool
   var pool: CVPixelBufferPool?
   var timer: DispatchSourceTimer?
+  var closer: DispatchWorkItem?
   var n: UInt32 = 0
   var seed: UInt32 = 0x1234_5678
 
-  init(pipeline: Pipeline) {
+  init(pipeline: Pipeline, fake: Bool) {
     self.pipeline = pipeline
+    self.fake = fake
+    makePool()
+  }
+
+  /// The size of a target in pixels; nil when this pattern has no such source.
+  static func size(_ t: Target, fake: Bool) -> (Int, Int)? {
+    switch t {
+    case .display(let id):
+      guard let d = displays.first(where: { $0.id == id }), fake || d.main else { return nil }
+      return (d.pixelWidth, d.pixelHeight)
+    case .window(let id):
+      guard fake, let w = windows.first(where: { $0.id == id }) else { return nil }
+      return (w.width, w.height)
+    }
+  }
+
+  func makePool() {
     let attrs: [CFString: Any] = [
       kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
       kCVPixelBufferWidthKey: pipeline.width,
       kCVPixelBufferHeightKey: pipeline.height,
       kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
     ]
+    pool = nil
     CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &pool)
   }
 
   func start(fps: Int) {
+    timer?.cancel()
     let t = DispatchSource.makeTimerSource(queue: pipeline.work)
     t.schedule(deadline: .now(), repeating: 1.0 / Double(fps))
     t.setEventHandler { [self] in
@@ -703,6 +1507,41 @@ final class TestPattern {
     }
     t.resume()
     timer = t
+  }
+
+  func setFps(_ fps: Int) { start(fps: fps) }
+
+  /// The pattern draws no cursor of its own: nothing to hide.
+  func setCursorShown(_ shown: Bool) {}
+
+  func switchTo(_ target: Target, reason: String?) {
+    closer?.cancel()
+    closer = nil
+    var t = target
+    var why = reason
+    if TestPattern.size(target, fake: fake) == nil {
+      why = "no \(target.name)"
+      t = .display(1)
+    }
+    let (w, h) = TestPattern.size(t, fake: fake)!
+    pipeline.switched(to: t, sourceWidth: w, sourceHeight: h, reason: why)
+    makePool()
+    if t == .window(102) {
+      let item = DispatchWorkItem { [weak self] in self?.switchTo(.display(1), reason: "window closed") }
+      closer = item
+      pipeline.work.asyncAfter(deadline: .now() + 1.5, execute: item)
+    }
+  }
+
+  func listSources(_ done: @escaping ([String: Any]) -> Void) {
+    done(TestPattern.answer(fake: fake))
+  }
+
+  static func answer(fake: Bool) -> [String: Any] {
+    [
+      "type": "sources", "displays": displays.filter { fake || $0.main }.map(\.json),
+      "windows": fake ? windows.map(\.json) : [Any](),
+    ]
   }
 
   func rand() -> UInt32 {
@@ -737,7 +1576,7 @@ final class TestPattern {
     let barX = Int(n * 8) % max(w - 24, 1)
     for y in 0..<h {
       let line = px + y * row
-      for x in barX..<(barX + 24) { line[x] = 0xFFFF_FFFF }
+      for x in barX..<min(barX + 24, w) { line[x] = 0xFFFF_FFFF }
     }
     // The counter: 16 squares, white for a 1 bit.
     for bit in 0..<16 {
@@ -754,6 +1593,8 @@ final class TestPattern {
 // MARK: - main
 
 signal(SIGPIPE, SIG_IGN)
+disclaimResponsibility()
+let identity = responsibleIdentity()
 let opts = parseArgs()
 
 func printLine(_ obj: [String: Any]) {
@@ -767,16 +1608,34 @@ if opts.probe {
   var count: UInt32 = 0
   CGGetActiveDisplayList(0, nil, &count)
   let (w, h) = mainDisplayPixels()
-  printLine(["screen": CGPreflightScreenCaptureAccess(), "input": inputAllowed(), "displays": Int(count), "width": w, "height": h])
+  let points = CGDisplayBounds(CGMainDisplayID())
+  printLine([
+    "screen": CGPreflightScreenCaptureAccess(), "input": inputAllowed(), "displays": Int(count), "width": w, "height": h,
+    "pixelWidth": w, "pixelHeight": h, "screenWidth": w, "screenHeight": h, "pointWidth": Int(points.width), "pointHeight": Int(points.height),
+    "identity": identity, "bundle": Bundle.main.bundleIdentifier ?? NSNull(), "pid": Int(getpid()),
+  ])
   exit(0)
 }
 
+if opts.listSources {
+  if opts.testPattern {
+    printLine(TestPattern.answer(fake: opts.fakeSources))
+    exit(0)
+  }
+  sourcesAnswer { answer in
+    printLine(answer)
+    exit(0)
+  }
+  dispatchMain()
+}
+
 if opts.requestPermissions {
-  // Each request lists this program's responsible process (ai-space's `bun`) in System Settings and,
-  // the first time, shows macOS's prompt. Only what is not granted yet is asked for.
+  // Each request lists this program's responsible process (the helper, "AI Space Screen", when it
+  // disclaimed; else ai-space's `bun`) in System Settings and, the first time, shows macOS's prompt.
+  // Only what is not granted yet is asked for.
   let screen = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
   let input = inputAllowed() || CGRequestPostEventAccess()
-  printLine(["screen": screen, "input": input])
+  printLine(["screen": screen, "input": input, "identity": identity])
   exit(0)
 }
 
@@ -787,12 +1646,13 @@ let parentWatch = DispatchSource.makeProcessSource(identifier: parent, eventMask
 parentWatch.setEventHandler { finish(0) }
 parentWatch.resume()
 
+let grantee = identity == "helper" ? "AI Space Screen (the desktop helper)" : "ai-space (bun)"
 if !opts.testPattern && !CGPreflightScreenCaptureAccess() {
   _ = CGRequestScreenCaptureAccess()
   finish(
     3,
     error:
-      "permission: screen recording is not granted to ai-space (bun); allow it in System Settings → Privacy & Security → Screen & System Audio Recording, then restart ai-space."
+      "permission: screen recording is not granted to \(grantee); allow it in System Settings → Privacy & Security → Screen & System Audio Recording, then restart ai-space."
   )
 }
 
@@ -804,22 +1664,46 @@ if !opts.viewOnly && !opts.testPattern {
   } else {
     _ = CGRequestPostEventAccess()
     inputNeeds = "accessibility"
-    diag("no Accessibility permission: view only")
+    diag("no Accessibility permission for \(grantee): view only")
   }
 }
 if let inp = input { releaseInput = { inp.queue.sync { inp.releaseAll() } } }
 
-let (srcW, srcH) = opts.testPattern ? (1920, 1080) : mainDisplayPixels()
-let (width, height) = scaled(srcW, srcH, opts.maxWidth)
-let pipeline = Pipeline(width: width, height: height, fps: opts.fps, bitrateKbps: opts.bitrateKbps, mode: opts.mode)
+// The first source: the one asked for when the test pattern has it, else the main display. The real
+// screen's size is settled by ScreenSource once it has looked the target up.
+var first = opts.target ?? .display(opts.testPattern ? 1 : CGMainDisplayID())
+var firstReason: String?
+var srcW = 0
+var srcH = 0
+if opts.testPattern {
+  if TestPattern.size(first, fake: opts.fakeSources) == nil {
+    firstReason = "no \(first.name)"
+    first = .display(1)
+  }
+  (srcW, srcH) = TestPattern.size(first, fake: opts.fakeSources)!
+} else {
+  switch first {
+  case .display(let id) where CGDisplayBounds(id).width > 0: (srcW, srcH) = displayPixels(id)
+  default: (srcW, srcH) = mainDisplayPixels()
+  }
+}
+let pipeline = Pipeline(
+  sourceWidth: srcW, sourceHeight: srcH, maxWidth: opts.maxWidth, picturesMaxWidth: opts.picturesMaxWidth, fps: opts.fps,
+  bitrateKbps: opts.bitrateKbps, mode: opts.mode, target: first)
 if pipeline.encoder == nil { diag("no H.264 encoder: pictures only") }
 
-func announce() {
+func announce(_ reason: String?) {
   var ready: [String: Any] = [
-    "type": "ready", "mode": pipeline.mode, "width": width, "height": height,
-    "encoder": pipeline.encoder != nil ? "videotoolbox" : NSNull(), "modes": pipeline.modes, "input": input != nil,
-    "source": opts.testPattern ? "test-pattern" : "screencapturekit",
+    "type": "ready", "mode": pipeline.mode, "width": pipeline.width, "height": pipeline.height,
+    "sourceWidth": pipeline.sourceWidth, "sourceHeight": pipeline.sourceHeight,
+    "encoder": pipeline.encoder != nil ? "videotoolbox" : NSNull(), "modes": pipeline.modes, "input": input != nil || (opts.testPattern && opts.testInput),
+    "source": opts.testPattern ? "test-pattern" : "screencapturekit", "identity": identity,
+    "profile": pipeline.encoder?.profile ?? NSNull(),
+    // The cursor's shape and position as events, for a viewer that draws it itself (`cursor`).
+    "cursor": true,
   ]
+  ready.merge(pipeline.target.json) { a, _ in a }
+  if let reason { ready["sourceReason"] = reason }
   if let inputNeeds { ready["inputNeeds"] = inputNeeds }
   event(ready)
   pipeline.started = true
@@ -838,7 +1722,11 @@ func startStdin() {
       case "quit":
         finish(0)
       case "pointer", "wheel", "key", "text":
-        if let inp = input { inp.queue.async { inp.handle(m) } }
+        if let inp = input {
+          inp.queue.async { inp.handle(m) }
+        } else if opts.testPattern && opts.testInput && type == "pointer" {
+          noteInjected(m)
+        }
       default:
         pipeline.work.async { pipeline.control(m) }
       }
@@ -850,16 +1738,19 @@ func startStdin() {
 
 var keep: AnyObject?
 if opts.testPattern {
-  let tp = TestPattern(pipeline: pipeline)
+  let tp = TestPattern(pipeline: pipeline, fake: opts.fakeSources)
   keep = tp
+  pipeline.source = tp
+  setTarget(first)
   pipeline.work.async {
-    announce()
+    announce(firstReason)
     tp.start(fps: opts.fps)
   }
 } else {
-  let screen = ScreenSource(pipeline: pipeline)
+  let screen = ScreenSource(pipeline: pipeline, fps: opts.fps)
   keep = screen
-  screen.start(fps: opts.fps) { pipeline.work.async { announce() } }
+  pipeline.source = screen
+  screen.start(first) { reason in pipeline.work.async { announce(reason) } }
 }
 
 dispatchMain()

@@ -125,7 +125,7 @@ The target is called as `space` (so `callers`, when set, must include it) with a
 
 `targets` holds only the targets that accept `image`, as clients older than `text` read it; `textTargets` the ones that take `text`. A target that takes both is in both lists, and `kinds` on each says what it takes. `POST /api/capture/image?to=<id>` and `POST /api/capture/text?to=<id>` forward the client's request as the operator to that one, here or through its peer; each refuses an id that is not a declared target or one that does not take its kind (404), and the text route refuses an empty or too long note, a `via` it does not know and an `id` that is not a UUID (400, 413) before anything is sent. All three are panel routes: no token, writes held to the panel's origin.
 
-Every Space also offers its own target, `space/order` (`kinds: [text, image]`, title Orders / 口谕): an order for its built-in Director ([orders.md](orders.md#the-capture-target)). It is a capability of ai-space's own bus entry (below), answered in process, so it is listed, called and offered to a hub (`<peer>/space/order`) like an app's. It takes calls from `space` and `<hub>/space` only; a picture without words is refused (400). It answers `{ ok, url: "/#order=<id>", label: "Order #<id>" }`.
+Every Space also offers its own target, `space/order` (`kinds: [text, image]`, title Orders / 口谕): an order for its built-in Director ([orders.md](orders.md#the-capture-target)). It is a capability of ai-space's own bus entry (below), answered in process, so it is listed, called and offered to a hub (`<peer>/space/order`) like an app's. It takes calls from `space` and `<hub>/space` only; a picture without words is refused (400). It answers `{ ok, url: "/#order=<id>", label: "Order #<id>" }`. The desktop client's Quick Order (docs/electron-desktop.md#quick-order) posts here: a screenshot with typed words as one `image` call with `via: screenshot`, or the words alone as `text` with `via: type`.
 
 ## Catalogue
 
@@ -190,6 +190,22 @@ Delegation ([orders.md](orders.md#delegation)). None carries the brief, an added
 | `space/delegation.ended` | the delegate's turn ended | `{ id, state: done \| error \| stopped \| timeout \| interrupted, summary }` (`summary`: at most 600 characters of the result) |
 
 A delegation interrupted by a restart publishes its `delegation.ended` at the next start.
+
+### inbox.action
+
+`space/inbox.action` `{ app, action, thread, notification, key? }`: the person pressed, in the panel's inbox, a button an app declared on its notification without reply text ([notify.md](notify.md#replying-from-the-inbox)). `app` is the app that sent the notification, `action` the button's `id`, `key` the notification's key when it had one. The app consumes it with a filter on itself: `consumes: [{ event: space/inbox.action, filter: { app: my-app }, http: { method: POST, path: /api/inbox-action } }]`. A press is published once; pressing again publishes again.
+
+### worktree.created, worktree.removed, worktree.pr
+
+Worktrees ([worktrees.md](worktrees.md#events)): the git worktree of a piece of work, made by `space worktree add` (an agent's turn or the person) and removed by `space worktree rm` or the panel.
+
+| event | when | data |
+| --- | --- | --- |
+| `space/worktree.created` | a worktree was made | `{ id, repo, path, branch, base, baseSha, topic?, delegation?, agent? }` |
+| `space/worktree.removed` | a worktree was removed; its branch stays | `{ id, repo, path, branch, topic?, delegation?, forced }` |
+| `space/worktree.pr` | its pull request was found, changed state, or its checks changed state | `{ id, repo, branch, topic?, number, url, title, state, checks, passing, failing, pending, was }` |
+
+`space/worktree.pr` is published by the timer that follows a live worktree's pull request, and by a refresh ([worktrees.md](worktrees.md#pull-requests)): `state` is `open`, `draft`, `merged` or `closed`; `checks` is the head commit's checks in one word (`failing` when any fails, else `pending`, `passing` or `none`) and `passing`, `failing`, `pending` their counts; `was` is `{ state, checks }` before, `null` the first time. A count that moves without the word changing publishes nothing. A task can run on it with a filter: `triggers: [{ event: space/worktree.pr, filter: { checks: failing } }]`, or `filter: { state: merged }`.
 
 ### peer.renamed
 

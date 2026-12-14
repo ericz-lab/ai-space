@@ -1,6 +1,6 @@
 # Package release validation
 
-This records the first package implementation's acceptance lanes. It is evidence for the implementation, not a claim that existing production apps or ingress have been migrated. Run `bun install`, `bun run typecheck` and `bun test` before pushing; `bun run check` combines the latter two.
+This records the first package implementation's acceptance lanes. It is evidence for the implementation, not a claim that existing production apps or ingress have been migrated. The checks to run before pushing are in [AGENTS.md](../AGENTS.md#validation) (`bun run check`).
 
 Final full local validation, including the explicit Caddy lane: 863 tests passed across 103 files, with type checking and frozen dependency installation passing.
 
@@ -19,7 +19,7 @@ On 2026-10-12 the package suite passed on macOS arm64/Bun 1.3.0 and in a tempora
 
 ## Real application and offline lane
 
-`bun run package-pilot /path/to/keep/source` creates a fresh temporary workspace and writes an `evidence.json` file. Against keep revision `86ae79e6b3c7e5a597d8dc45c34a1c47c6ae7b67`, the pilot preserved a legacy API-created note through installation, background upgrade, rollback and a prebuilt Bun bundle; a note added after upgrade also survived rollback. The original source checkout remained unchanged. Worker, cloud model and remote archive behavior were not represented as offline features.
+`bun run package-pilot /path/to/keep/source` (`scripts/package-pilot.ts`) creates a fresh temporary workspace and writes an `evidence.json` file. Against keep revision `86ae79e6b3c7e5a597d8dc45c34a1c47c6ae7b67`, the pilot preserved a legacy API-created note through installation, background upgrade, rollback and a prebuilt Bun bundle; a note added after upgrade also survived rollback. The original source checkout remained unchanged. Worker, cloud model and remote archive behavior were not represented as offline features.
 
 On macOS, restrict only the test process and its children, leaving the host network untouched:
 
@@ -42,7 +42,7 @@ Provision a reviewed Caddy executable outside the repository, then run:
 SPACE_TEST_CADDY=/absolute/path/to/caddy bun run package-check-edge
 ```
 
-This explicit lane creates a temporary self-signed certificate and a loopback HTTPS Caddy instance. It disables Caddy's admin and automatic HTTPS services, uses a temporary home/config directory, and never adds a certificate to the system trust store. Certificate verification is disabled only on fixture requests. The fixture checks Host preservation, Secure app-session cookies, deep-link entry, HTTP and WebSocket forwarding, then terminates Caddy.
+This explicit lane creates a temporary self-signed certificate and a loopback HTTPS Caddy instance. It disables Caddy's admin and automatic HTTPS services, uses a temporary home/config directory, and never adds a certificate to the system trust store. Certificate verification is disabled only on fixture requests. The fixture checks Host preservation, Secure app-session cookies, deep-link entry, HTTP and WebSocket forwarding, then terminates Caddy. The same run loads the router's rendered direct sites into a real Caddy with a self-signed certificate made by `openssl` and fetched with `curl` (`src/space/router/router.test.ts`).
 
 The lane passed with Caddy 2.11.7 on macOS; the downloaded official artifact's SHA-512 matched its published checksum. It does not validate production wildcard DNS, CA issuance, Cloudflare configuration or an operator's existing Caddyfile. Those remain deployment checks for the selected host. Local and peer-forwarded paths pass without Caddy.
 

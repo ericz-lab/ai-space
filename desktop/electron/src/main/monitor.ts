@@ -1,6 +1,6 @@
 /**
  * What the main process knows of one saved Space, kept current every 30 seconds while the client
- * runs (the Mac's `SpaceLive` and `CatalogueLoader.status`): where it stands (core's
+ * runs: where it stands (core's
  * `classifyIdentity` and `classifyLayout`: ready, sign in, unreachable, incompatible), its apps (so a
  * link or an `aispace://open` finds its tab, and the tray lists them), and its live counts (unread
  * and open inbox threads, agents running) for the badge and the tray. The panel itself reads

@@ -8,12 +8,18 @@
   background: var(--panel); border: 1px solid var(--hairline);
   box-shadow: 0 4px 12px rgba(15, 18, 30, 0.2), 0 1px 2px rgba(15, 18, 30, 0.14);
 }
+/* The ball comes back after the dial has shrunk away and the window has become the ball's. */
+.fb-ball i { animation: fb-appear 0.14s ease-out both; }
+@keyframes fb-appear { from { transform: scale(0.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 .fb-ball img { width: 26px; height: 26px; display: block; }
 .fb-ball.fb-hover { transform: scale(1.08); }
 .fb-ball.fb-hover i { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
 
 .fb-dial { position: absolute; animation: fb-open 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.15) both; }
 @keyframes fb-open { from { transform: scale(0.35); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+/* Closing, the way it opened backwards (ball.tsx CLOSE_MS), before the window becomes the ball's. */
+.fb-dial.fb-closing { animation: fb-close 0.12s ease-in both; }
+@keyframes fb-close { from { transform: scale(1); opacity: 1; } to { transform: scale(0.35); opacity: 0; } }
 .fb-disc { position: absolute; inset: 0; overflow: visible; filter: drop-shadow(0 12px 16px rgba(15, 18, 30, 0.18)) drop-shadow(0 1px 2px rgba(15, 18, 30, 0.1)); }
 .fb-rim { fill: color-mix(in srgb, var(--panel) 96%, transparent); stroke: var(--hairline); stroke-width: 1; }
 .fb-wedge { fill: transparent; transition: fill 0.12s ease; }
@@ -39,7 +45,7 @@
 }
 :root[data-theme="dark"] .fb-hub { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 3px rgba(0, 0, 0, 0.3); }
 .fb-hub img { width: 20px; height: 20px; opacity: 0.9; }
-/* The Mac's 11 pt, two lines, shrunk to fit (its minimumScaleFactor) for a longer name. */
+/* 11 px, two lines, shrunk to fit for a longer name. */
 .fb-hub span {
   font-size: 11px; line-height: 1.15; font-weight: 600; letter-spacing: -0.01em; color: var(--text); text-align: center; padding: 0 4px;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;

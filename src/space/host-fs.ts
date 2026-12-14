@@ -1,9 +1,10 @@
-import { realpathSync } from "node:fs";
-import { mkdir, open, rename, rmdir } from "node:fs/promises";
+import { chmodSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmod, mkdir, open, rename, rm, rmdir, symlink } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 
 /**
- * File operations whose guarantees differ by host, next to `links.ts`. Callers state what they
- * need; this file knows how each system gives it.
+ * File operations whose guarantees differ by host, links in the workspace among them. Callers
+ * state what they need; this file knows how each system gives it.
  */
 
 const WINDOWS = process.platform === "win32";
@@ -23,6 +24,34 @@ export async function renameToAbsent(from: string, to: string, mode = 0o700): Pr
   } catch (e) {
     await rmdir(to).catch(() => {}); // only ever the empty reservation
     throw e;
+  }
+}
+
+/** How long a replace waits on Windows for another handle on either file to close. */
+const REPLACE_WAIT_MS = 2000;
+
+/**
+ * Renames the file `from` over the file `to`, replacing it. POSIX does this whatever else has the
+ * files open. Windows refuses (EPERM, EACCES or EBUSY) while another handle is open on either one
+ * without delete sharing: a reader of `to`, or a scanner looking at the just-written `from`. Such
+ * a handle closes within milliseconds, so there the rename is tried again for a short time.
+ */
+export function replaceFileSync(
+  from: string,
+  to: string,
+  o: { waitMs?: number; platform?: string; rename?: (from: string, to: string) => void } = {},
+): void {
+  const rename = o.rename ?? renameSync;
+  if ((o.platform ?? process.platform) !== "win32") return rename(from, to);
+  const until = Date.now() + (o.waitMs ?? REPLACE_WAIT_MS);
+  for (let pause = 5; ; pause = Math.min(pause * 2, 100)) {
+    try {
+      return rename(from, to);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if ((code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") || Date.now() >= until) throw e;
+      Bun.sleepSync(pause);
+    }
   }
 }
 
@@ -66,4 +95,87 @@ export function settleWorkingDirectory(platform: string = process.platform, cwd:
   } catch {
     /* a directory that cannot be resolved is left as it is */
   }
+}
+
+/**
+ * A path with a leading `~` made the home directory: `~` alone, `~/…`, and `~\…` as a Windows user
+ * types it (on every system, so a path typed on one machine reads the same on another). `~name` is
+ * not this user's home and stays as written, as does every path when `home` is empty.
+ */
+export function expandHome(path: string, home: string): string {
+  if (!home || !path.startsWith("~")) return path;
+  if (path === "~") return home;
+  return path[1] === "/" || path[1] === "\\" ? home + path.slice(1) : path;
+}
+
+let atomicSeq = 0;
+/** The temporary file a write goes through: hidden, beside the target so the rename stays on one filesystem, unique per write. */
+const atomicTemp = (path: string) => join(dirname(path), `.${basename(path)}.${process.pid}.${++atomicSeq}.tmp`);
+
+/**
+ * Writes a file whole, so a reader sees the old content or the new and never half of it: the data
+ * goes to a temporary file beside it, which `replaceFileSync` renames over the target (retried on
+ * Windows while another handle is open). `mode` is the file's permission bits, exactly (0o600
+ * for a file holding secrets); without it the file is made as any new file is, whatever mode the
+ * one it replaces had. No fsync: a crash may lose the write, never half-write the file.
+ */
+export async function writeFileAtomic(path: string, data: string | Uint8Array, o: { mode?: number } = {}): Promise<void> {
+  const tmp = atomicTemp(path);
+  try {
+    await Bun.write(tmp, data, o.mode === undefined ? {} : { mode: o.mode });
+    if (o.mode !== undefined) await chmod(tmp, o.mode); // the umask may have taken bits away
+    replaceFileSync(tmp, path);
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw e;
+  }
+}
+
+/** `writeFileAtomic` for synchronous callers. */
+export function writeFileAtomicSync(path: string, data: string | Uint8Array, o: { mode?: number } = {}): void {
+  const tmp = atomicTemp(path);
+  try {
+    writeFileSync(tmp, data, o.mode === undefined ? {} : { mode: o.mode });
+    if (o.mode !== undefined) chmodSync(tmp, o.mode);
+    replaceFileSync(tmp, path);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+
+// ---------------------------------------------------------------- links
+
+/**
+ * Links in the workspace, on a host that may not allow them. Linux and macOS make symbolic links
+ * for anyone. Windows makes one only for an administrator or in Developer Mode, and answers EPERM
+ * otherwise; it does let any user make a junction, which links a directory by its absolute path and
+ * which `lstat`, `readlink` and `unlink` treat as a symbolic link. So a directory link is a
+ * junction there, and a file link that is refused is left to the caller, who keeps a copy instead.
+ * This is the one place that knows the difference.
+ */
+
+export type Linking = {
+  /** Links `path` to the file `target`. False when the host refuses and the caller is to keep a copy. */
+  file(target: string, path: string): Promise<boolean>;
+  /** Whether file links may be copies on this host, so a copy made earlier is still kept current. */
+  copies: boolean;
+};
+
+export const hostLinking: Linking = {
+  async file(target, path) {
+    try {
+      await symlink(target, path);
+      return true;
+    } catch (e) {
+      if (WINDOWS && (e as NodeJS.ErrnoException).code === "EPERM") return false;
+      throw e;
+    }
+  },
+  copies: WINDOWS,
+};
+
+/** Links `path` to the directory `target`, an absolute path. */
+export async function linkDirectory(target: string, path: string): Promise<void> {
+  await symlink(target, path, WINDOWS ? "junction" : undefined);
 }

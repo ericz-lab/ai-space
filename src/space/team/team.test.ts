@@ -28,12 +28,13 @@ function setup() {
 }
 
 describe("the team", () => {
-  test("is seeded with the Director and the Engineer, and a seed never overwrites the person's settings", () => {
+  test("is seeded with the Director, the Engineer and the Fix Engineer, and a seed never overwrites the person's settings", () => {
     const db = new Database(":memory:");
     const team = new TeamStore(db);
     expect(team.list().map((m) => [m.role, m.agent, m.permission, m.builtin])).toEqual([
       ["director", "space/director", "ask", true],
       ["engineer", "space/engineer", "edit", true],
+      ["fixer", "space/ui-fixer", "full", true],
     ]);
     team.update("engineer", { permission: "full", summary: "mine" });
     expect(new TeamStore(db).get("engineer")).toMatchObject({ permission: "full", summary: "mine" });
@@ -54,7 +55,7 @@ describe("GET/PUT /api/team", () => {
   test("lists the members, the models, this Space's agents and the peers' (not a peer's Director)", async () => {
     const { req } = setup();
     const r = await req("GET");
-    expect(r.body.members.map((m) => m.role)).toEqual(["director", "engineer"]);
+    expect(r.body.members.map((m) => m.role)).toEqual(["director", "engineer", "fixer"]);
     expect(r.body.agents.map((a) => a.id)).toEqual(["space/director", "space/engineer", "ai-design/designer", "david/ai-todo/planner", "eric/notes/writer", "box/notes/writer"]);
   });
 

@@ -11,13 +11,15 @@ bun run electron:check       # typecheck + tests
 bun run electron:shots       # PNGs of every page into dist/shots, and the driven flows
 bun run ornament-shots       # (here) PNGs of the floating ball and the desk pet into dist/shots/ornaments
 bun run electron:package     # installers into release/ (--dir for an unpacked app), each with the Server inside
-bun run release:electron     # (from the root) a release's files for this system into dist/ (docs/release.md#ai-space-desktop)
+bun release/electron.ts      # (from the root) a release's files for this system into dist/ (docs/release.md#ai-space-desktop)
 bun release/electron.ts --dir                       # (from the root) the unpacked app; builds and checks its Server payload
 bun release/electron.ts --check-payload desktop/electron/release   # only the check of the Server inside a package
 bun dev/fake-space.ts --mode=access   # (here) a stand-in Space on :8790 (modes: ready, access, builtin, not-a-space; --local, --app-origin, --files)
 bun dev/lifecycle.ts         # (here) a visible self-test: window, tray, menus, links, second launch, quit
 bun run desktop-selftest     # (here) the floating ball and the note's key with real input (--wayland on Linux)
 bun run flicker              # (here, a desktop) every change of page recorded frame by frame; fails on a flash
+bun run bar-tint             # (here, a desktop) the bar and the page recorded while an app turns its theme; fails when the bar lags
+bun run ball-flicker         # (here, a desktop) the floating ball's dial opened and closed, recorded on the screen; fails on a stray ball
 bun run portal-check         # (here, Linux) the Wayland GlobalShortcuts module against the real xdg-desktop-portal
                              # (the self-tests take --packaged=<the app's executable> to run a package.ts --dir build)
 ```
@@ -41,6 +43,8 @@ src/core/                    rules with no Electron and no DOM: connections, URL
 src/shared/                  pure rules (no Electron): settings, menu, scheme, open, live, i18n, …
 src/main/                    the main process: index.ts wires it; spaces, proxy, monitor, views, …
 src/main/features/           the features, one file each, listed in features/index.ts
+src/main/drive/              what only test runs use: the driven flows (--drive=<flow>, flows.ts), the screenshot,
+                             the recorders (flicker, bar tint, the ball's), --selftest, the desktop self-test's hooks
 src/main/{mac,win,linux}/    per-system pieces with injected dependencies: macOS's key-release probe, Windows'
                              elevated-window watch, Linux's XWayland relaunch, D-Bus and GlobalShortcuts portal
 src/preload/index.ts         window.space: invoke(<feature>.<call>, …) and on("state")
@@ -57,9 +61,15 @@ src/renderer/panel/          the web panel's page as the client serves it (src/w
 src/renderer/overlay/        the desktop ornaments' pages (the floating ball, the desk pet)
 src/renderer/quick-chat/     Quick Chat's page: the panel's Chat.tsx on the Space's origin (preload/quick-chat.ts)
 src/renderer/voice/          the voice overlay (features/voice.ts with src/main/voice-*.ts)
+src/renderer/quick-order/    Quick Order's box: a screenshot and an order's words (features/quick-order.ts,
+                             preload/quick-order.ts, the rules shared/quick-order.ts)
+src/renderer/shot-editor/    Quick Order's screenshot editor: marks on the picture before the box (main/shot-editor.ts,
+                             preload/shot-editor.ts, the rules shared/shot-editor.ts; paint.ts draws view and output)
+src/renderer/preview-pick/   the Develop preview's picker, run in an isolated world of the previewed page (bundled to
+                             dist/preview-pick.js; main/preview-views.ts, the rules shared/preview.ts)
 native/<os>/                 helpers run beside the client, copied by build.ts to dist/native and unpacked
                              from the asar (now only win32/foreground.ps1, a script: nothing prebuilt)
-dev/                         the fake Space (with fake-files.ts, each way to download a file), the screenshots, the voice drive (`bun run voice`), the desktop
+dev/                         the fake Space (with fake-files.ts, each way to download a file), the screenshots, the voice drive (`bun run voice`, Quick Order's with `--only=order`), the desktop
                              self-test and its input on each system (dev/input/), the stand-in portal,
                              a stub Server payload
 ```
@@ -107,9 +117,14 @@ export const notesFeature: Feature = {
 
 The rest of a feature lives beside it under the same name:
 
-- **Bridge types**: declare its channels in its file by merging into `Invokes` (and `Events`):
-  `declare module "../../shared/ipc.ts" { interface Invokes { "notes.list": () => Result<Note[]> } }`.
-  The preload passes any `<feature>.<call>` name; the handler checks its arguments.
+- **Bridge types**: declare its channels by merging into `Invokes` (and `Events`), in its file:
+  `declare module "../../shared/ipc.ts" { interface Invokes { "notes.list": () => Result<Note[]> } }`,
+  or, when a page reads its view (`state.features.<name>`), with that view's type in
+  `src/shared/<name>.ts` (`declare module "./ipc.ts"`): the renderer never imports `src/main/`.
+  The preload passes any `<feature>.<call>` name; the handler checks its arguments. A push (`Events`)
+  is also named in `EVENTS_LISTED` (`src/shared/ipc.ts`), the preload's list, and sent with `push`
+  (`src/main/ipc.ts`). A window of its own with its own preload names its channels once in
+  `src/shared/<name>.ts` (`BALL`, `PET` in `overlay.ts`, `VO` in `voice-overlay.ts`, `QC`, `QO`, `SE`).
 - **A page**: one entry in `ROUTES` (`src/renderer/routes.tsx`), drawn over the panel
   (`over: true`) or instead of it; go there with `ctx.nav.go("/notes")`.
 - **Words**: `src/shared/strings/<name>.ts` exporting `en` and `zh` (same keys, the type checks),

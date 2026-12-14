@@ -1,7 +1,7 @@
 import { costOf as gatewayCost, pricedAnswer } from "../prices/price.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import type { FailureKind } from "../model/failure.ts";
-import { costOf, minimaxPriceFor } from "./prices.ts";
+import { costOf, priceFor } from "./prices.ts";
 import { ProviderError, type GatewayPriced, type MinimaxSpec, type ProviderState, type SpeakInput, type SpeakResult, type SpeechAdapter, type SpeechCapability, type TranscribeInput, type TranscribeResult } from "./types.ts";
 import { pcm16Wav, splitWav, wavLayout } from "./wav.ts";
 
@@ -116,7 +116,7 @@ export class MinimaxAdapter implements SpeechAdapter {
    * gateway provider the answer is kept (`basis`) unless the list price priced it, so a price set later applies.
    */
   private priced(root: string, capability: "transcribe" | "speak", model: string, figures: { audioSeconds?: number; chars?: number }): GatewayPriced | undefined {
-    const listed = costOf(minimaxPriceFor({ url: root, asrModel: this.spec.asrModel, ttsModel: this.spec.ttsModel, ...(this.spec.price ? { price: this.spec.price } : {}) }), capability, figures);
+    const listed = costOf(priceFor({ url: root, asrModel: this.spec.asrModel, ttsModel: this.spec.ttsModel, ...(this.spec.price ? { price: this.spec.price } : {}) }), capability, figures);
     const via = this.spec.gateway;
     if (!via || !this.deps.gateway || this.spec.price) return listed !== undefined ? { costUsd: listed } : undefined;
     const answer = pricedAnswer(`${via.provider}/${model}`, undefined, figures);
@@ -217,7 +217,7 @@ export class MinimaxAdapter implements SpeechAdapter {
 
   cost(capability: SpeechCapability, figures: { audioSeconds?: number; chars?: number }): number | undefined {
     const root = this.where().root ?? "";
-    return costOf(minimaxPriceFor({ url: root, asrModel: this.spec.asrModel, ttsModel: this.spec.ttsModel, ...(this.spec.price ? { price: this.spec.price } : {}) }), capability, figures);
+    return costOf(priceFor({ url: root, asrModel: this.spec.asrModel, ttsModel: this.spec.ttsModel, ...(this.spec.price ? { price: this.spec.price } : {}) }), capability, figures);
   }
 
   private async post(at: Root, path: string, body: FormData | string, timeoutMs: number, signal: AbortSignal | undefined, headers: Record<string, string>): Promise<Response> {

@@ -83,6 +83,9 @@ struct DesktopRulesTests {
 
     @Test func deepLinksNeverSend() {
         #expect(DeepLink(URL(string: "aispace://chat?agent=ai-todo/planner&text=hi")!) == .chat(agent: "ai-todo/planner", text: "hi"))
+        // A link's text joins an unsent draft rather than replacing it (src/web/panel-link.ts `withDraft`).
+        #expect(DeepLink.draft("", adding: "hi") == "hi" && DeepLink.draft("  ", adding: "hi") == "hi")
+        #expect(DeepLink.draft("half a thought", adding: "hi") == "half a thought\n\nhi")
         #expect(DeepLink(URL(string: "aispace://chat")!) == .chat(agent: nil, text: nil))
         #expect(DeepLink(URL(string: "aispace://open?app=ai-todo")!) == .open(app: "ai-todo"))
         #expect(DeepLink(URL(string: "aispace://open")!) == nil)

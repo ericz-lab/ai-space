@@ -69,17 +69,22 @@ const DURATION_UNITS: Record<string, number> = {
   d: 86_400_000,
 };
 
-/** Parse "30m", "6h", "90s", "1d", "250ms" or a bare number of milliseconds. */
+/**
+ * The one duration grammar, for a manifest's `every:`, `timeout:` and the like and for the `space`
+ * command's `--every` and `--timeout` (src/cli/args.ts): "30m", "6h", "90s", "1d", "250ms" (any
+ * case, decimals allowed) or a bare number of milliseconds, rounded down to whole milliseconds,
+ * which must be at least 1.
+ */
 export function parseDuration(input: string | number): number {
   if (typeof input === "number") {
-    if (!Number.isFinite(input) || input <= 0) throw new Error(`invalid duration: ${input}`);
+    if (!Number.isFinite(input) || Math.floor(input) < 1) throw new Error(`invalid duration: ${input}`);
     return Math.floor(input);
   }
   const m = /^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)?\s*$/i.exec(input);
   if (!m) throw new Error(`invalid duration: "${input}"`);
   const value = Number(m[1]);
   const unit = (m[2] ?? "ms").toLowerCase();
-  const ms = value * (DURATION_UNITS[unit] ?? 1);
-  if (ms <= 0) throw new Error(`invalid duration: "${input}"`);
-  return Math.floor(ms);
+  const ms = Math.floor(value * (DURATION_UNITS[unit] ?? 1));
+  if (ms < 1) throw new Error(`invalid duration: "${input}"`);
+  return ms;
 }

@@ -1,4 +1,4 @@
-import { requestId } from "./shortcuts.ts";
+import { requestId } from "./request-id.ts";
 
 /** Browser identity is scoped to this Space's origin, shared by opens and foreground beats. */
 export function deviceIdentity(win: Window = window): string | null {

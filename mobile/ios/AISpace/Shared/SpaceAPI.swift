@@ -41,7 +41,7 @@ final class SpaceAPI {
         if let header = Cookies.header(for: target, from: await cookies()) { r.setValue(header, forHTTPHeaderField: "Cookie") }
         if let json {
             // A write names the origin it comes from, as the panel's page does: the routes that
-            // change the Space (src/space/auth.ts `sameOrigin`) take a write from the Space's own origin only.
+            // change the Space (src/space/auth/caller.ts `sameOrigin`) take a write from the Space's own origin only.
             if let origin = ConnectionRules.origin(of: target)?.absoluteString {
                 r.setValue(origin.hasSuffix("/") ? String(origin.dropLast()) : origin, forHTTPHeaderField: "Origin")
             }
@@ -62,8 +62,10 @@ final class SpaceAPI {
     }
 
     @discardableResult
-    func send(_ method: String, _ path: String, json: [String: Any]) async throws -> Data {
-        let (data, response) = try await session.data(for: await request(method, path, json: json))
+    func send(_ method: String, _ path: String, json: [String: Any], timeout: TimeInterval? = nil) async throws -> Data {
+        var r = await request(method, path, json: json)
+        if let timeout { r.timeoutInterval = timeout }
+        let (data, response) = try await session.data(for: r)
         try Self.check(response, data: data, expected: base)
         return data
     }
@@ -92,10 +94,27 @@ final class SpaceAPI {
 
     /// A write's bare answer, for a route whose 401 is its own and not the access layer's (the
     /// terminal's passphrase). A redirect off the Space is still a sign-in.
-    func answer(_ method: String, _ path: String, json: [String: Any], headers: [String: String] = [:]) async throws -> (status: Int, data: Data) {
+    func answer(_ method: String, _ path: String, json: [String: Any], headers: [String: String] = [:], timeout: TimeInterval? = nil) async throws -> (status: Int, data: Data) {
         var r = await request(method, path, json: json)
+        // An install answers when everything is done, which can take minutes of silence.
+        if let timeout { r.timeoutInterval = timeout }
         for (name, value) in headers { r.setValue(value, forHTTPHeaderField: name) }
         let (data, response) = try await session.data(for: r)
+        guard let http = response as? HTTPURLResponse else { throw SpaceAPIError.invalidResponse }
+        if let final = http.url, !ConnectionRules.sameOrigin(final, base) { throw SpaceAPIError.authenticationRequired }
+        return (http.statusCode, data)
+    }
+
+    /// A body of raw bytes (a package file, `POST /api/panel/packages`) from the Space's own origin, and
+    /// the bare answer: an install answers when it is done, after minutes perhaps.
+    func sendBytes(_ method: String, _ path: String, body: Data, headers: [String: String], timeout: TimeInterval = 600) async throws -> (status: Int, data: Data) {
+        var r = await request(method, path)
+        r.timeoutInterval = timeout
+        if let origin = ConnectionRules.origin(of: url(path))?.absoluteString {
+            r.setValue(origin.hasSuffix("/") ? String(origin.dropLast()) : origin, forHTTPHeaderField: "Origin")
+        }
+        for (name, value) in headers { r.setValue(value, forHTTPHeaderField: name) }
+        let (data, response) = try await session.upload(for: r, from: body)
         guard let http = response as? HTTPURLResponse else { throw SpaceAPIError.invalidResponse }
         if let final = http.url, !ConnectionRules.sameOrigin(final, base) { throw SpaceAPIError.authenticationRequired }
         return (http.statusCode, data)

@@ -6,17 +6,17 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { workspacePaths } from "../workspace.ts";
-import { AppCatalog, CatalogError, createAppCatalogRoutes, newerVersion, parseCatalog } from "./app-catalog.ts";
+import { AppCatalog, CatalogError, createAppCatalogRoutes } from "./app-catalog.ts";
 import { catalogSources, DEFAULT_CATALOG_URL } from "./catalog-sources.ts";
 import { PackageInstaller } from "./install.ts";
 import { PackageLifecycle } from "./lifecycle.ts";
 import { keyIdOf } from "./publishers.ts";
 import { buildRelease } from "./release.ts";
 import { readSourceRecord, sourceCondition } from "./source-copy.ts";
-import { buildSource } from "../studio.ts";
+import { buildSource } from "./studio.ts";
 import { PackageRuntime } from "./runtime.ts";
 import { PackageStore } from "./store.ts";
-import { WINDOWS, removeTemp } from "../testing.ts";
+import { WINDOWS, removeTemp, spawnSyncSteady } from "../testing.ts";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); });
@@ -28,7 +28,7 @@ function keypair() {
 }
 
 const git = (cwd: string, ...args: string[]) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  const r = spawnSyncSteady(["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "init.defaultBranch=main", ...args], { cwd });
   if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
   return r.stdout.toString().trim();
 };
@@ -300,7 +300,7 @@ describe("app catalog", () => {
   });
 });
 
-describe("catalog sources and format", () => {
+describe("catalog sources and the cache", () => {
   test("SPACE_APP_CATALOG", () => {
     expect(DEFAULT_CATALOG_URL).toBe("https://ai-space.me/store/index.json");
     expect(catalogSources(undefined, "/ws")).toEqual([DEFAULT_CATALOG_URL]);
@@ -314,28 +314,6 @@ describe("catalog sources and format", () => {
     expect(catalogSources("http://127.0.0.1:9000/c.json", "/ws")).toEqual(["http://127.0.0.1:9000/c.json"]);
     expect(() => catalogSources("http://example.com/c.json", "/ws")).toThrow();
     expect(() => catalogSources("ftp://example.com/c.json", "/ws")).toThrow();
-  });
-
-  test("a catalog is checked strictly where it matters and read leniently where it grows", () => {
-    const k = keypair();
-    const base = () => ({ catalog: 1, publishers: [{ id: "p", name: "P", keyId: k.keyId, publicKey: k.public }], apps: [{ name: "a", publisher: "p", title: "A", description: "a", repo: "https://example.com/a", license: "MIT", future: { anything: true } }] });
-    expect(parseCatalog(base()).apps[0]).toMatchObject({ name: "a", title: { en: "A" }, recommended: false, needs: [], online: [] });
-    const bad: ((c: ReturnType<typeof base>) => void)[] = [
-      (c) => { (c as Record<string, unknown>).catalog = 2; },
-      (c) => { c.publishers[0]!.keyId = "0".repeat(64); },
-      (c) => { c.apps[0]!.publisher = "nobody"; },
-      (c) => { c.apps.push({ ...c.apps[0]! }); },
-      (c) => { c.apps[0]!.name = "Bad Name"; },
-      (c) => { c.apps[0]!.repo = "http://example.com/a"; },
-      (c) => { (c.apps[0] as Record<string, unknown>).latest = { version: "1.0", tag: "v1", package: { url: "a.spaceapp", sha256: "0".repeat(64) }, requires: { spaceApi: 1 } }; },
-      (c) => { (c.apps[0] as Record<string, unknown>).latest = { version: "1.0.0", tag: "v1", package: { url: "a.spaceapp", sha256: "XYZ" }, requires: { spaceApi: 1 } }; },
-      (c) => { (c.apps[0] as Record<string, unknown>).needs = ["Model!"]; },
-    ];
-    for (const change of bad) {
-      const c = base();
-      change(c);
-      expect(() => parseCatalog(c)).toThrow();
-    }
   });
 
   test("a fetched catalog is cached for hours and kept when the network fails", async () => {
@@ -395,7 +373,9 @@ describe("catalog sources and format", () => {
     const c = new AppCatalog({ db, sources: ["https://example.com/catalog.json"], studio: { ws, store: installed, installer: new PackageInstaller(ws, store), lifecycle: undefined as never, activate: async () => {} }, trustedKeys: [], fetch, now: () => now, git: null });
     // No copy yet: nothing to count, and one read starts behind the answer.
     expect(await c.updates()).toEqual({ count: 0, apps: [] });
-    await Bun.sleep(10);
+    // That read must be done (copy kept and written) before the copy can grow old below: while it
+    // runs, another background read of the same catalog is not started.
+    await c.refreshed();
     expect(calls).toBe(1);
     expect((await c.updates()).count).toBe(0);
     expect(calls).toBe(1);
@@ -408,14 +388,97 @@ describe("catalog sources and format", () => {
     expect((await c.updates()).count).toBe(0);
     expect(Date.now() - before).toBeLessThan(1000);
     gate!();
-    await Bun.sleep(10);
+    await c.refreshed();
     expect(calls).toBe(2);
     expect(await c.updates()).toMatchObject({ count: 1, apps: [{ name: "a", installed: "1.0.0", latest: "1.1.0" }] });
   });
 });
 
-test("versions compare by number", () => {
-  expect(newerVersion("1.10.0", "1.9.9")).toBe(true);
-  expect(newerVersion("1.0.0", "1.0.0")).toBe(false);
-  expect(newerVersion("0.9.0", "1.0.0")).toBe(false);
+describe("download counts", () => {
+  async function setup(fetchCounts: () => Response | Promise<Response>, sources = [DEFAULT_CATALOG_URL]) {
+    const root = await mkdtemp(join(tmpdir(), "space-app-catalog-counts-"));
+    cleanup.push(() => removeTemp(root));
+    const ws = workspacePaths(join(root, "ws"));
+    for (const d of [ws.home, ws.run]) await mkdir(d, { recursive: true });
+    const db = new Database(":memory:");
+    cleanup.push(() => db.close());
+    const k = keypair();
+    const app = (name: string) => ({ name, publisher: "p", title: name, description: name, repo: `https://example.com/${name}`, license: "MIT" });
+    const body = { catalog: 1, publishers: [{ id: "p", name: "P", keyId: k.keyId, publicKey: k.public }], apps: [app("a"), app("b"), app("c")] };
+    const calls: string[] = [];
+    const state = { now: 1_000_000 };
+    const fetch = async (url: string) => {
+      calls.push(url);
+      if (url.endsWith("/downloads.json")) return fetchCounts();
+      return new Response(JSON.stringify(body));
+    };
+    const store = new PackageStore(db);
+    const make = () => new AppCatalog({ db, sources, studio: { ws, store, installer: new PackageInstaller(ws, store), lifecycle: undefined as never, activate: async () => {} }, trustedKeys: [], fetch, now: () => state.now, git: null });
+    return { make, calls, state };
+  }
+  const counts = (apps: Record<string, number>) => new Response(JSON.stringify({ since: "2026-12-08", updatedAt: "2026-12-08T09:00:00Z", apps }));
+  const shown = (v: { apps: { name: string; downloads?: number }[] }) => Object.fromEntries(v.apps.map((a) => [a.name, a.downloads]));
+
+  test("each app of the default catalog carries its count; 0 or missing carries none; cached like the catalog", async () => {
+    let apps: Record<string, number> = { a: 12, b: 0 };
+    const s = await setup(() => counts(apps));
+    const c = s.make();
+    const v = await c.view();
+    expect(shown(v)).toEqual({ a: 12, b: undefined, c: undefined });
+    expect(v.apps.find((x) => x.name === "b")).not.toHaveProperty("downloads");
+    expect(s.calls).toEqual([DEFAULT_CATALOG_URL, "https://ai-space.me/store/downloads.json"]);
+    // Within six hours neither is read again, also by a new process (the copy in the run directory).
+    apps = { a: 13, b: 1 };
+    expect(shown(await c.view())).toMatchObject({ a: 12 });
+    expect(shown(await s.make().view())).toMatchObject({ a: 12 });
+    expect(s.calls).toHaveLength(2);
+    // Refresh reads both again.
+    expect(shown(await c.view(true))).toEqual({ a: 13, b: 1, c: undefined });
+    expect(s.calls).toHaveLength(4);
+  });
+
+  test("counts that cannot be read keep the last copy, or show none, and never fail the catalog", async () => {
+    let mode: "ok" | "down" | "junk" = "ok";
+    const s = await setup(() => (mode === "ok" ? counts({ a: 5 }) : mode === "down" ? new Response("no", { status: 503 }) : new Response("{\"apps\": 3}")));
+    const c = s.make();
+    expect(shown(await c.view())).toMatchObject({ a: 5 });
+    s.state.now += 7 * 3600_000;
+    mode = "down";
+    const stale = await c.view();
+    expect(stale.sources[0]).toMatchObject({ ok: true });
+    expect(shown(stale)).toMatchObject({ a: 5 });
+    mode = "junk";
+    expect(shown(await c.view(true))).toMatchObject({ a: 5 });
+
+    const none = await setup(() => new Response("no", { status: 404 }));
+    const c2 = none.make();
+    const v = await c2.view();
+    expect(v.apps).toHaveLength(3);
+    expect(shown(v)).toEqual({ a: undefined, b: undefined, c: undefined });
+    // A failed read is not tried again by every view (each would wait for it), only after a while or on refresh.
+    const reads = () => none.calls.filter((u) => u.endsWith("/downloads.json")).length;
+    await c2.view();
+    expect(reads()).toBe(1);
+    none.state.now += 16 * 60_000;
+    await c2.view();
+    expect(reads()).toBe(2);
+    await c2.view(true);
+    expect(reads()).toBe(3);
+  });
+
+  test("another catalog has no counts and nothing beside it is fetched", async () => {
+    const s = await setup(() => counts({ a: 5 }), ["https://example.com/store/index.json"]);
+    const v = await s.make().view();
+    expect(shown(v)).toEqual({ a: undefined, b: undefined, c: undefined });
+    expect(s.calls).toEqual(["https://example.com/store/index.json"]);
+  });
+
+  test("GET /api/app-catalog answers with the counts", async () => {
+    const s = await setup(() => counts({ c: 40 }));
+    const routes = createAppCatalogRoutes(s.make(), "secret");
+    const get = routes["/api/app-catalog"].GET;
+    const res = await get(new Request("http://x/api/app-catalog", { headers: { authorization: "Bearer secret" } }));
+    const body = (await res.json()) as { apps: { name: string; downloads?: number }[] };
+    expect(shown(body)).toEqual({ a: undefined, b: undefined, c: 40 });
+  });
 });

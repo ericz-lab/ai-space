@@ -4,7 +4,7 @@ import { startDeviceUsage } from "./device-usage.ts";
 import App from "./App.tsx";
 import { type AuthState, SIGNED_OUT, SignIn, loadAuth, safeNext, watchSignOut } from "./Auth.tsx";
 import { LOCALE, LangContext, STORAGE_KEY as LANG_KEY, loadLang } from "./i18n.ts";
-import { markRelColorMath } from "./mono-accent.ts";
+import { markRelColorMath } from "./widgets/mono-accent.ts";
 import { initAppearance } from "./theme.ts";
 
 // The saved appearance is applied before the first render; index.html's inline script has

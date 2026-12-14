@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import dev.aispace.android.core.Nums
 import dev.aispace.android.core.ModelChoice
 import dev.aispace.android.core.AppModelRows
 import androidx.compose.foundation.lazy.LazyListScope
@@ -82,7 +83,7 @@ internal fun ModelUsagePage(api: SpaceApi) {
                     val errors = t.errors ?: 0.0
                     StatCards(
                         listOf(
-                            HubFormat.count(t.calls) + (if (errors > 0) " · ${errors.toInt()}⚠︎" else "") to stringResource(R.string.hub_stat_calls),
+                            HubFormat.count(t.calls) + (if (errors > 0) " · ${Nums.int(errors, 0)}⚠︎" else "") to stringResource(R.string.hub_stat_calls),
                             HubFormat.tokens(t.tokens) to stringResource(R.string.hub_stat_tokens),
                             HubFormat.cost(t.costUsd) to stringResource(R.string.hub_stat_cost),
                             HubFormat.duration(t.durationMs) to stringResource(R.string.hub_stat_time),
@@ -187,13 +188,13 @@ private fun originLabel(origin: String?): String? = when (origin) {
 @Composable
 private fun UsageRow(title: String, detail: String?, t: ModelTotals, dim: Boolean = false) {
     val tokens = AiTheme.tokens
-    val errors = (t.errors ?: 0.0).toInt()
+    val errors = Nums.int(t.errors, 0)
     Row(Modifier.fillMaxWidth().alpha(if (dim) 0.7f else 1f).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, color = tokens.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val line = listOfNotNull(
                 detail,
-                stringResource(R.string.hub_n_calls, (t.calls ?: 0.0).toInt()),
+                stringResource(R.string.hub_n_calls, Nums.int(t.calls, 0)),
                 if (errors > 0) stringResource(R.string.hub_n_errors, errors) else null,
             ).joinToString(" · ")
             Text(line, style = MaterialTheme.typography.bodySmall, color = if (errors > 0) ThemeTokens.danger else tokens.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -248,6 +249,7 @@ internal fun AppUsagePage(api: SpaceApi, catalogue: Catalogue?) {
                     if (rows.isEmpty()) NoteCell(stringResource(R.string.hub_nothing_opened))
                 }
             }
+            deviceUsage(store, catalogue)
             groupItems(rows, key = { "usage:${it.id}" }) { row ->
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),

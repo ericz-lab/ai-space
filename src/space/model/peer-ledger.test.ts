@@ -74,6 +74,7 @@ beforeEach(async () => {
   });
   hubServer = Bun.serve({
     port: 0,
+    hostname: "127.0.0.1",
     routes: createModelRoutes({ service: service(hubStore), peerLedgers: new PeerLedgers(hub, "main", { timeoutMs: 2_000 }) }),
     fetch: () => new Response("nf", { status: 404 }),
   });

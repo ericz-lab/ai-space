@@ -126,7 +126,7 @@ export type UpgradeOptions = {
   skipUpdate?: boolean;
   /** Restart ai-space so it reads the new catalogue (it does at boot). */
   restart?: boolean;
-  /** How ai-space is restarted; default: its background service on this machine (src/space/service.ts). */
+  /** How ai-space is restarted; default: its background service on this machine (src/space/services/server.ts). */
   restartService?: () => Promise<void>;
   log: (line: string) => void;
   run?: Run;
@@ -213,7 +213,7 @@ export async function codexUpgrade(opts: UpgradeOptions): Promise<UpgradeResult>
       const r = await run(["systemctl", "--user", "restart", "ai-space"], { timeoutMs: 60_000 });
       if (r.code !== 0) throw new Error(r.stderr.trim() || `exit ${r.code}`);
     } : async () => {
-      const { realServiceDeps, serviceRestart } = await import("../service.ts");
+      const { realServiceDeps, serviceRestart } = await import("../services/server.ts");
       await serviceRestart({ ...realServiceDeps(), env: { ...process.env, SPACE_HOME: opts.home } });
     });
     const failed = await restart().then(() => undefined, (e: Error) => e.message);

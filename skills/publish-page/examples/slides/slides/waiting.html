@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Most of the time was waiting</title><link rel="stylesheet" href="../deck.css">
+<style>
+  .bars { margin-top: 72px; display: grid; grid-template-columns: 380px 1fr 120px; gap: 26px 32px; align-items: center; font-size: 32px; }
+  .bar { height: 56px; border-radius: 12px; background: var(--line); }
+  .bar.work { background: var(--teal); }
+  .days { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .key { margin-top: 56px; font-size: 28px; color: var(--muted); }
+  .key b { color: var(--teal); }
+</style></head>
+<body class="slide">
+  <p class="eyebrow">Where we started</p>
+  <h2>Most of the time was waiting.</h2>
+  <div class="bars">
+    <span>Writing the change</span><div class="bar work" style="width:15%"></div><span class="days">2 d</span>
+    <span>Waiting for the train</span><div class="bar" style="width:40%"></div><span class="days">5 d</span>
+    <span>QA sign-off</span><div class="bar" style="width:32%"></div><span class="days">4 d</span>
+    <span>Release window</span><div class="bar" style="width:24%"></div><span class="days">3 d</span>
+  </div>
+  <p class="key"><b>■</b> work &nbsp;&nbsp; ■ waiting · median of 120 changes, January to June</p>
+  <div class="foot"><span>Shipping small</span><span>3</span></div>
+</body></html>

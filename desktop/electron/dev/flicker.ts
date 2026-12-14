@@ -1,6 +1,6 @@
 /**
  * `bun dev/flicker.ts [--only=<regex>] [--latency=<ms>] [--packaged=<exe>]` (`bun run flicker`): the
- * `flicker` flow (src/main/flicker.ts) against the fake Space, in light and in dark (a theme with a
+ * `flicker` flow (src/main/drive/flicker.ts) against the fake Space, in light and in dark (a theme with a
  * wallpaper, as the owner's), and again with every answer of the fake Space delayed (`--latency`,
  * 300 ms by default), as a Space farther away than loopback. It prints each change of page with
  * its frames (`prev×9 final×40`, a flash as `flat×3` or `foreign×2`) and exits 1 when any run has a

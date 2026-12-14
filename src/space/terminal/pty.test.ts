@@ -29,7 +29,7 @@ afterAll(async () => {
   if (dir) await rm(dir, { recursive: true, force: true });
 });
 
-function run(cmd: string[], input?: (h: ReturnType<typeof spawnPty>) => void): Promise<{ out: string; code: number | null }> {
+function run(cmd: string[], input?: (h: ReturnType<typeof spawnPty>, out: () => string) => void): Promise<{ out: string; code: number | null }> {
   return new Promise((done) => {
     let out = "";
     const dec = new TextDecoder();
@@ -42,7 +42,7 @@ function run(cmd: string[], input?: (h: ReturnType<typeof spawnPty>) => void): P
       onData: (d) => (out += dec.decode(d, { stream: true })),
       onExit: (code) => done({ out, code }),
     });
-    input?.(h);
+    input?.(h, () => out);
   });
 }
 
@@ -68,10 +68,17 @@ describe.skipIf(!cc)("space-pty", () => {
     process.env.SPACE_PTY_HELPER = helper;
     try {
       const enc = new TextEncoder();
-      const r = await run(["/bin/sh"], (h) => {
+      const r = await run(["/bin/sh"], (h, out) => {
+        // Input and resizes share the helper's one ordered channel, so the keystrokes see the new size.
         h.resize(120, 40);
-        setTimeout(() => h.write(enc.encode("stty size; tty >/dev/null && echo has-tty; ps -o stat= -p $$\n")), 200);
-        setTimeout(() => h.kill(), 1200);
+        h.write(enc.encode("stty size; tty >/dev/null && echo has-tty; ps -o stat= -p $$; echo end-$((40+2))\n"));
+        // Hang up once the shell has run the line: "end-42" is in its output, never in the echoed input.
+        const poll = setInterval(() => {
+          if (out().includes("end-42")) {
+            clearInterval(poll);
+            h.kill();
+          }
+        }, 20);
       });
       expect(r.out).toContain("40 120");
       expect(r.out).toContain("has-tty");

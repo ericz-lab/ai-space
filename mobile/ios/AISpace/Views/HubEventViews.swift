@@ -163,97 +163,6 @@ struct CapabilitiesPage: View {
     }
 }
 
-/// The packages of this Space and of the Spaces it is connected to, and the connections
-/// (src/web/Packages.tsx). Sharing can be switched here; installing a package, removing one and
-/// making a connection stay in the web panel.
-struct PackagesPage: View {
-    @ObservedObject var model: AppModel
-    let connection: Connection
-    @StateObject private var store: PackagesStore
-
-    init(model: AppModel, connection: Connection, api: SpaceAPI) {
-        self.model = model
-        self.connection = connection
-        _store = StateObject(wrappedValue: PackagesStore(api: api))
-    }
-
-    var body: some View {
-        let local = store.catalogue?.apps?.elements ?? []
-        List {
-            Group {
-                Section {
-                    HubNotice(store: store)
-                    if store.loaded {
-                        if local.isEmpty { Text("No package is installed on this Space.").foregroundStyle(.secondary) }
-                        ForEach(local) { app in packageRow(app, opens: false) }
-                    }
-                } header: {
-                    Text("Installed here")
-                }
-                ForEach(store.catalogue?.remotes?.elements ?? []) { remote in
-                    Section {
-                        if (remote.apps?.elements ?? []).isEmpty { Text("Nothing is shared over this connection.").foregroundStyle(.secondary) }
-                        ForEach(remote.apps?.elements ?? []) { app in packageRow(app, opens: remote.available != false) }
-                    } header: {
-                        Text("Shared by \(SpaceLink.name(of: remote, in: store.links))")
-                    } footer: {
-                        if remote.available == false { Text("That Space is not answering.") }
-                    }
-                }
-                ForEach(store.links) { link in
-                    Section {
-                        LabeledContent("Status") {
-                            HStack(spacing: 6) {
-                                Dot(color: link.connected == true ? Theme.success : Color.secondary)
-                                Text(verbatim: link.connected == true ? String(localized: "connected") : String(localized: "not connected"))
-                            }
-                        }
-                        if let direction = link.direction {
-                            LabeledContent("Direction") { Text(verbatim: direction == "outgoing" ? String(localized: "this Space connects out") : String(localized: "that Space connects in")) }
-                        }
-                        if let url = link.url { LabeledContent("Address") { Text(verbatim: url).lineLimit(1) } }
-                        Toggle("Connection on", isOn: Binding(get: { link.enabled != false }, set: { on in Task { await store.setEnabled(link, on) } }))
-                            .disabled(store.isSaving)
-                        ForEach(local) { app in
-                            Toggle(isOn: Binding(get: { (link.apps ?? []).contains(app.app) }, set: { on in Task { await store.setShared(link, app: app.app, on) } })) {
-                                Text("Share \(app.title ?? app.app)")
-                            }
-                            .disabled(store.isSaving)
-                        }
-                    } header: {
-                        Text("Connection to \(link.name)")
-                    } footer: {
-                        Text("Select which local apps this connection may access. Nothing is shared by default. Turning sharing off closes active remote requests.")
-                    }
-                }
-                Section {
-                    Button { model.webPanelFromHub() } label: { Label("Install, remove or connect in the web panel", systemImage: "safari") }
-                } footer: {
-                    Text("Installing a package file, rolling one back, removing one and making a new connection are done in the Space's web panel, under Settings.")
-                }
-            }
-            .hubRows()
-        }
-        .hubPage("Apps and connections", store)
-    }
-
-    @ViewBuilder private func packageRow(_ app: PackageApp, opens: Bool) -> some View {
-        let label = HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: app.title ?? app.app).foregroundStyle(Theme.text)
-                Text(verbatim: [app.version, app.state].compactMap { $0 }.joined(separator: " · ")).font(.caption).foregroundStyle(Color.secondary)
-            }
-            Spacer(minLength: 8)
-            if opens, app.page != false, app.url != nil { Image(systemName: "arrow.up.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary) }
-        }
-        if opens, app.page != false, let url = app.url.flatMap({ URL(string: $0, relativeTo: connection.url)?.absoluteURL }) {
-            Button { model.openFromHub(url, title: app.title ?? app.app, in: connection) } label: { label }
-        } else {
-            label
-        }
-    }
-}
-
 /// Every app's notifications in one list (src/web/Inbox.tsx). Opening a row marks it read;
 /// "done" closes a thread until a newer notification arrives in it.
 struct InboxPage: View {
@@ -270,6 +179,7 @@ struct InboxPage: View {
             Group {
                 Section {
                     Picker("Filter", selection: $store.filter) {
+                        if store.offersFocus { Text("New (inbox filter)").tag(InboxFilter.focus) }
                         Text("All").tag(InboxFilter.all)
                         Text("Unread").tag(InboxFilter.unread)
                         Text("To handle").tag(InboxFilter.handle)
@@ -278,7 +188,15 @@ struct InboxPage: View {
                     .pickerStyle(.segmented)
                     HubNotice(store: store)
                     if store.loaded && store.items.isEmpty {
-                        Text(verbatim: store.filter == .all ? String(localized: "Nothing has arrived yet.") : String(localized: "Nothing matches this filter.")).foregroundStyle(.secondary)
+                        if store.filter == .focus {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("All caught up").foregroundStyle(Theme.text)
+                                Text("Everything else is under All.").font(.footnote).foregroundStyle(.secondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                        } else {
+                            Text(verbatim: store.filter == .all ? String(localized: "Nothing has arrived yet.") : String(localized: "Nothing matches this filter.")).foregroundStyle(.secondary)
+                        }
                     }
                 } footer: {
                     if let s = store.summary { Text("\(s.unread) unread · \(s.open) open") }
@@ -301,6 +219,23 @@ struct InboxPage: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("Read All") { Task { await store.readAll() } }.disabled((store.summary?.unread ?? 0) == 0 || store.isSaving)
+            }
+            // The way back for an app sending alerts only, whose other threads the list leaves out.
+            if let quiet = store.quiet, !quiet.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Section("Apps sending alerts only") {
+                            ForEach(quiet, id: \.self) { app in
+                                Button { Task { await store.setQuiet(app, false) } } label: {
+                                    Label(String(localized: "Show everything from \(app)"), systemImage: "bell")
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("Apps sending alerts only", systemImage: "bell.slash")
+                    }
+                    .disabled(store.isSaving)
+                }
             }
         }
         .refreshable { await store.refresh() }
@@ -360,13 +295,24 @@ struct InboxDetail: View {
                     if now.done != true {
                         Button { Task { await store.mark(now.thread, read: false) } } label: { Label("Mark Unread", systemImage: "circle.fill") }
                     }
+                    if let quiet = store.quiet {
+                        let on = quiet.contains(now.app)
+                        Button { Task { await store.setQuiet(now.app, !on) } } label: {
+                            Label(on ? String(localized: "Show everything from this app") : String(localized: "Alerts only from this app"),
+                                  systemImage: on ? "bell" : "bell.slash")
+                        }
+                    }
                     if let reason = store.saveError { Text("The change was not saved: \(reason)").font(.footnote).foregroundStyle(Theme.danger) }
                 }
             }
             .hubRows()
         }
         .navigationTitle(Text(verbatim: now.app))
-        .task { if item.unread == true { await store.mark(item.thread, read: true) } }
+        .task {
+            store.reading = item.thread
+            if item.unread == true { await store.mark(item.thread, read: true) }
+        }
+        .onDisappear { if store.reading == item.thread { store.reading = nil } }
     }
 
     static func color(_ level: String?) -> Color {

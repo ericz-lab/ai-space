@@ -1,7 +1,9 @@
 import { parseBackend, parseName } from "./spec.ts";
 import type { StorageService } from "./storage.ts";
 import { databaseEnvName } from "./types.ts";
-import { isOperator } from "../auth.ts";
+import { isOperator } from "../auth/caller.ts";
+import { bodyFields } from "../decode.ts";
+import type { Handler } from "../http.ts";
 
 /**
  * HTTP surface for storage, shaped as a Bun.serve `routes` table and merged
@@ -18,7 +20,6 @@ export type StorageApiOptions = {
   token?: string;
 };
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST", Handler>>>;
 
 export function createStorageRoutes(opts: StorageApiOptions): Routes {
@@ -48,7 +49,7 @@ export function createStorageRoutes(opts: StorageApiOptions): Routes {
     },
     "/api/apps/:app/databases": {
       POST: guard(async (req) => {
-        const body = (await req.json().catch(() => ({}))) as { name?: unknown; backend?: unknown };
+        const body = (await bodyFields(req)) ?? {};
         const name = parseName(body.name, "name");
         const backend = body.backend === undefined ? "sqlite" : parseBackend(body.backend, "backend");
         const d = await storage.addDatabase(parseName(req.params.app, "app"), name, backend);
@@ -58,6 +59,7 @@ export function createStorageRoutes(opts: StorageApiOptions): Routes {
   };
 }
 
+// Not http.ts: application/json without a charset or no-store, as these answers have always been; moving would change their headers.
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }

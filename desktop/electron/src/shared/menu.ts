@@ -1,7 +1,7 @@
 /**
- * The application menu as data (src/main/menu.ts turns it into Electron's): the retired native Mac
- * client's Space menu with the items that exist in this client so far, the same shortcuts written with `Mod` (Cmd on macOS, Ctrl elsewhere; `accelerator` in
- * platform.ts). A command is named by id; src/main/commands.ts runs it. A feature adds its own
+ * The application menu as data (src/main/index.ts turns it into Electron's): the Space menu with
+ * its shortcuts written with `Mod` (Cmd on macOS, Ctrl elsewhere; `accelerator` in platform.ts). A
+ * command is named by id; the commands registered in src/main/index.ts run it. A feature adds its own
  * items with `ctx.menu.add(menu, item)`, which land in `extra`. Pure.
  */
 import { type Key, type Lang, t } from "./i18n.ts";
@@ -27,7 +27,7 @@ export type MenuState = {
   extra?: Record<string, { id: string; label: string; shortcut?: string; enabled?: boolean }[]>;
 };
 
-/** The Space menu's commands, in the Mac's order and with its shortcuts. */
+/** The Space menu's commands, in order and with their shortcuts. */
 export const SPACE_COMMANDS: { id: string; label: Key; shortcut?: string; needsSpace?: boolean; separatorBefore?: boolean }[] = [
   { id: "back-to-space", label: "backToSpace", shortcut: "Mod+Shift+H" },
   { id: "home", label: "library", shortcut: "Mod+Shift+L", needsSpace: true },

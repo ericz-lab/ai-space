@@ -1,0 +1,71 @@
+{
+  "title": "Q4 2026 marketing budget",
+  "currency": "$",
+  "sheets": [
+    {
+      "id": "summary",
+      "title": "Summary",
+      "file": "summary.csv",
+      "header": 4,
+      "footer": 1,
+      "freeze": { "rows": 4, "cols": 1 },
+      "widths": { "A": 190, "B": 120, "K": 110 },
+      "formats": {
+        "B2": "currency:0", "D2": "currency:0", "F2": "currency:0",
+        "C5:F11": "currency:0", "G5:G11": "percent", "H5:H11": "integer", "I5:J11": "currency:0"
+      },
+      "align": { "K": "center" },
+      "styles": [
+        { "range": "A1", "bold": true },
+        { "range": "A2", "color": "gray" },
+        { "range": "C2", "color": "gray" },
+        { "range": "E2", "color": "gray" },
+        { "range": "B2", "bold": true },
+        { "range": "D2", "bold": true },
+        { "range": "F2", "bold": true }
+      ],
+      "rules": [
+        { "range": "K5:K10", "if": "Over plan", "fill": "red", "color": "red" },
+        { "range": "K5:K10", "if": "CPL high", "fill": "yellow", "color": "orange" },
+        { "range": "K5:K10", "if": "On track", "fill": "green", "color": "green" },
+        { "range": "F5:F11", "if": "<0", "color": "red", "bold": true },
+        { "range": "G5:G10", "scale": "blue" }
+      ]
+    },
+    {
+      "id": "campaigns",
+      "title": "Campaigns",
+      "file": "campaigns.csv",
+      "freeze": { "rows": 1, "cols": 1 },
+      "widths": { "A": 230, "B": 110, "M": 320 },
+      "formats": { "D:E": "date", "G:H": "currency:0", "I": "integer", "J": "currency:0", "K": "percent", "L": "integer" },
+      "align": { "F": "center" },
+      "rules": [
+        { "range": "A2:M200", "column": "F", "if": "Done", "color": "gray" },
+        { "range": "F2:F200", "if": "Live", "fill": "green", "color": "green" },
+        { "range": "F2:F200", "if": "Planned", "fill": "blue", "color": "blue" },
+        { "range": "K2:K200", "if": ">0.15", "color": "red", "bold": true },
+        { "range": "K2:K200", "if": "<0", "color": "green" },
+        { "range": "I2:I200", "scale": "teal" }
+      ]
+    },
+    {
+      "id": "monthly",
+      "title": "By month",
+      "file": "monthly.csv",
+      "footer": 1,
+      "freeze": { "rows": 1, "cols": 1 },
+      "widths": { "A": 150 },
+      "formats": { "B:E": "currency:0" },
+      "styles": [{ "range": "E2:E7", "bold": true }],
+      "rules": [{ "range": "B2:D7", "scale": "purple" }]
+    },
+    {
+      "id": "channels",
+      "title": "Channels",
+      "file": "channels.csv",
+      "widths": { "A": 150, "B": 130 },
+      "formats": { "C": "currency:0", "D": "currency:0" }
+    }
+  ]
+}

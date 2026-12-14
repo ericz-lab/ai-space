@@ -1,12 +1,14 @@
 import { type Bus, CallError } from "../bus/bus.ts";
+import { fieldsOrNull } from "../decode.ts";
 import { MAX_CALL_BODY_BYTES } from "../bus/types.ts";
 import { eventPayload } from "../scheduler/events.ts";
 import type { Store } from "../scheduler/store.ts";
-import { bearer, tokenEquals } from "../auth.ts";
+import { bearer, tokenEquals } from "../auth/caller.ts";
 import { bridge, wantsWebSocket } from "../terminal/api.ts";
 import { DESKTOP_PATH_HEADER } from "../desktop/api.ts";
 import type { MachineInventory } from "../model/inventory.ts";
 import type { PeerModelInfo } from "./client.ts";
+import { json } from "../http.ts";
 
 /**
  * The peer side: `/api/peer/*`. Over HTTPS (`createPeerServeRoutes`) the routes are present only when
@@ -351,7 +353,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
         const text = await req.text();
         let agent: unknown;
         try {
-          agent = (JSON.parse(text) as { agent?: unknown }).agent;
+          agent = fieldsOrNull(JSON.parse(text))?.agent;
         } catch {
           /* the route answers a bad body */
         }
@@ -418,8 +420,4 @@ async function gzipped(req: Request, res: Response): Promise<Response> {
   headers.set("content-encoding", "gzip");
   headers.set("vary", "accept-encoding");
   return new Response(Bun.gzipSync(new Uint8Array(await res.arrayBuffer())), { status: res.status, headers });
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 }

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A screenshot or a shared picture kept in one of the Space's apps (docs/events.md#capture), in the iPhone client's words. -->
+<resources>
+    <string name="capture_keep_question">Keep this screenshot?</string>
+    <string name="capture_spark">Spark</string>
+    <string name="capture_save_to_spark">Save to Spark</string>
+    <string name="capture_save_to">Save to %1$s</string>
+    <string name="capture_keep_title">Keep Screenshot</string>
+    <string name="capture_reading">Reading the screenshot…</string>
+    <string name="capture_pick">Pick the Screenshot</string>
+    <string name="capture_add_line">Add a line (optional)</string>
+    <string name="capture_access_off">Photos access is off, so pick the screenshot.</string>
+    <string name="capture_access_limited">Photos access is limited to some pictures, so pick the screenshot.</string>
+    <string name="capture_not_yet">The screenshot is not in Photos yet, so pick it.</string>
+    <string name="capture_unreadable">That picture could not be read. Pick another one.</string>
+    <string name="capture_not_saved_status">Not saved (%1$d): %2$s</string>
+    <string name="capture_sign_in_again">Sign in to the Space again, then retry.</string>
+    <string name="capture_not_saved">Not saved: %1$s</string>
+    <string name="capture_dismiss">Dismiss</string>
+    <string name="capture_saved_to">Saved to %1$s</string>
+    <string name="capture_open">Open</string>
+    <string name="capture_cancel">Cancel</string>
+    <string name="capture_retry">Retry</string>
+</resources>

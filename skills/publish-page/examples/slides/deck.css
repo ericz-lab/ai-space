@@ -1,0 +1,24 @@
+/* Shared by every slide: the 1920×1080 canvas, the palette and the type scale. */
+:root {
+  --ink: #15171f; --paper: #f5f2ec; --muted: #6d6a64; --line: #ddd7cc;
+  --accent: #e4572e; --teal: #23706a; --sun: #f2b134;
+  --serif: "Iowan Old Style", "Palatino Linotype", Georgia, "Songti SC", serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", "PingFang SC", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; }
+body { font-family: var(--sans); color: var(--ink); background: var(--paper); -webkit-font-smoothing: antialiased; }
+.slide { position: relative; background: var(--paper); width: 1920px; height: 1080px; padding: 128px; display: flex; flex-direction: column; }
+.dark { background: var(--ink); color: var(--paper); }
+.eyebrow { margin: 0 0 28px; font-size: 26px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
+h1, h2 { margin: 0; font-family: var(--serif); font-weight: 600; letter-spacing: -.01em; }
+h1 { font-size: 132px; line-height: 1.02; }
+h2 { font-size: 76px; line-height: 1.08; max-width: 1400px; }
+p { margin: 0; }
+.lead { font-size: 36px; line-height: 1.45; color: var(--muted); max-width: 1000px; }
+.dark .lead { color: #b9b5ad; }
+.foot { position: absolute; left: 128px; right: 128px; bottom: 64px; display: flex; justify-content: space-between; font-size: 24px; color: var(--muted); }
+.card { background: #fff; border-radius: 28px; padding: 48px; box-shadow: 0 1px 0 var(--line), 0 18px 40px rgba(21,23,31,.06); }
+.card h3 { margin: 0 0 18px; font-size: 44px; line-height: 1.15; }
+.card p { font-size: 30px; line-height: 1.45; color: var(--muted); }
+.num { font-family: var(--serif); font-weight: 600; font-variant-numeric: lining-nums; }

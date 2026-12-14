@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import { writeAtomic } from "../model/inventory.ts";
+import { writeFileAtomic } from "../host-fs.ts";
 import { gatewayImage } from "../runtimes/anthropic-api.ts";
 import { MINIMAX_DEFAULT_MODELS, PROVIDERS_FILE, builtinSpeech } from "../speech/config.ts";
 import { MinimaxAdapter } from "../speech/minimax.ts";
@@ -13,6 +13,7 @@ import type { ModelGateway } from "./service.ts";
 import { MANAGED_PREFIX, chainOf, isManaged, setSpeechText, speechEditProblem, visibleSpeech, type BuiltinPresence, type ChainItem, type SpeechOrder } from "./speech-edit.ts";
 import { GATEWAY_MODEL_PATTERN, GATEWAY_NAME_PATTERN, type GatewayConfig, type GatewayKind, type GatewayProvider } from "./types.ts";
 import { VENDORS, redact } from "./vendors.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * Settings → Gateway's Speech and Image groups (docs/model-gateway.md#speech-group): every speech
@@ -54,6 +55,7 @@ export type MediaOptions = {
   log?: (line: string) => void;
 };
 
+// Response.json, not http.ts: its content-type is application/json;charset=utf-8, so moving would change these answers' headers.
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const ROLES = ["asr", "tts"] as const;
 const TEST_TEXT = "Hello from ai-space.";
@@ -205,7 +207,7 @@ export function createGatewayMediaRoutes(o: MediaOptions, guarded: (h: (req: Req
   }
 
   async function saveSpeech(req: Request): Promise<Response> {
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = await bodyFields(req);
     if (!body) return json({ ok: false, error: "the body must be JSON" }, 400);
     const order = await orderFrom(body);
     if (order instanceof Response) return order;
@@ -227,7 +229,7 @@ export function createGatewayMediaRoutes(o: MediaOptions, guarded: (h: (req: Req
     try {
       mode = (await stat(file)).mode & 0o777;
     } catch { /* a new file */ }
-    await writeAtomic(file, next.text, mode);
+    await writeFileAtomic(file, next.text, { mode });
     let applied = false;
     if (o.reloadSpeech) {
       await o.reloadSpeech();
@@ -265,7 +267,7 @@ export function createGatewayMediaRoutes(o: MediaOptions, guarded: (h: (req: Req
   }
 
   async function testSpeech(req: Request): Promise<Response> {
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = await bodyFields(req);
     const role = body?.role;
     if (role !== "asr" && role !== "tts") return json({ ok: false, error: "role must be asr or tts" }, 400);
     if (typeof body!.speech === "string") return testOwn(role, body!.speech, body!);
@@ -317,7 +319,7 @@ export function createGatewayMediaRoutes(o: MediaOptions, guarded: (h: (req: Req
   }
 
   async function testImage(req: Request): Promise<Response> {
-    const body = (await req.json().catch(() => ({}))) as { model?: unknown };
+    const body = (await bodyFields(req)) ?? {};
     const g = await gatewayConfig();
     // The test names the picture model it draws with: the gateway has no picture tier.
     const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;

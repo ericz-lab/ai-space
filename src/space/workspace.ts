@@ -2,7 +2,10 @@ import { chmod, mkdir, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { localMachine, syncGuide } from "./guide.ts";
-import { MANIFEST_FILE } from "./scheduler/manifest.ts";
+import { ENV_FILE, parseEnvText } from "./env-file.ts";
+import { expandHome } from "./host-fs.ts";
+import { DEFAULT_PORT } from "./port.ts";
+import { MANIFEST_FILE } from "./manifest/manifest.ts";
 
 /**
  * The ai-space workspace: one directory, default `~/.ai-space`, that holds
@@ -40,7 +43,7 @@ export const DEFAULT_HOME = join(homedir(), ".ai-space");
 export function resolveHome(env: Record<string, string | undefined> = process.env): string {
   const raw = env.SPACE_HOME?.trim();
   if (!raw) return DEFAULT_HOME;
-  return resolve(raw.replace(/^~(?=$|\/)/, homedir()));
+  return resolve(expandHome(raw, homedir()));
 }
 
 export function workspacePaths(home: string): Workspace {
@@ -50,7 +53,7 @@ export function workspacePaths(home: string): Workspace {
     data: join(home, "data"),
     logs: join(home, "logs"),
     run: join(home, "run"),
-    envFile: join(home, ".env"),
+    envFile: join(home, ENV_FILE),
   };
 }
 
@@ -59,7 +62,7 @@ const ENV_TEMPLATE = `# ai-space workspace configuration. Loaded on boot; values
 # their space.yaml, so app secrets the scheduler must present go here too.
 
 SPACE_HOST=127.0.0.1
-SPACE_PORT=8700
+SPACE_PORT=${DEFAULT_PORT}
 # Bearer token for mutating API routes. Empty = no check (127.0.0.1 only).
 SPACE_API_TOKEN=
 SPACE_MAX_CONCURRENCY=2
@@ -113,28 +116,10 @@ export async function discoverApps(ws: Workspace): Promise<string[]> {
   return dirs;
 }
 
-/**
- * The workspace `.env` as a map, without touching process.env: `KEY=value`
- * lines, `export` prefix and surrounding quotes stripped, comments and blank
- * lines skipped. Empty when the file is missing.
- */
-export async function readWorkspaceEnv(ws: Workspace): Promise<Record<string, string>> {
+/** The workspace `.env` as a map (env-file.ts `parseEnvText`), without touching process.env. Empty when the file is missing. */
+export async function readWorkspaceEnv(ws: Pick<Workspace, "envFile">): Promise<Record<string, string>> {
   const file = Bun.file(ws.envFile);
-  const out: Record<string, string> = {};
-  if (!(await file.exists())) return out;
-  for (const raw of (await file.text()).split("\n")) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    const eq = line.indexOf("=");
-    if (eq <= 0) continue;
-    const key = line.slice(0, eq).trim().replace(/^export\s+/, "");
-    let value = line.slice(eq + 1).trim();
-    // `setup` escapes `"` and `\` inside double quotes (quoteEnvValue); single quotes are literal.
-    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1).replace(/\\(["\\])/g, "$1");
-    else if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) value = value.slice(1, -1);
-    out[key] = value;
-  }
-  return out;
+  return (await file.exists()) ? parseEnvText(await file.text()) : {};
 }
 
 /**

@@ -67,6 +67,8 @@ export type BusOptions = {
   log?: (message: string) => void;
   /** Called once per delivery the bus gives up on. */
   onDead?: (delivery: Delivery, event: SpaceEvent | undefined) => void;
+  /** Pending stream deliveries kept per app or consumer that is not connected; default MAX_STREAM_BACKLOG. */
+  maxStreamBacklog?: number;
 };
 
 export type AppBusSpec = { events?: EventsSpec; provides?: Capability[] };
@@ -106,6 +108,7 @@ export class Bus {
   private readonly now: () => number;
   private readonly log: (message: string) => void;
   private readonly onDead?: BusOptions["onDead"];
+  private readonly maxStreamBacklog: number;
   private readonly specs = new Map<string, { events: EventsSpec; provides: Capability[] }>();
   /** Capabilities answered in process, by `<app>/<name>`: ai-space's own (docs/events.md#events-of-ai-space-itself). */
   private readonly inProcess = new Map<string, InProcessHandler>();
@@ -127,6 +130,7 @@ export class Bus {
     this.now = opts.now ?? Date.now;
     this.log = opts.log ?? ((m) => console.log(`[bus] ${m}`));
     this.onDead = opts.onDead;
+    this.maxStreamBacklog = opts.maxStreamBacklog ?? MAX_STREAM_BACKLOG;
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -321,8 +325,8 @@ export class Bus {
   }
 
   private trimStream(app: string, now: number): void {
-    const dropped = this.store.trimBacklog(app, MAX_STREAM_BACKLOG, now);
-    if (dropped) this.log(`${app}: stream backlog over ${MAX_STREAM_BACKLOG}, ${dropped} oldest skipped`);
+    const dropped = this.store.trimBacklog(app, this.maxStreamBacklog, now);
+    if (dropped) this.log(`${app}: stream backlog over ${this.maxStreamBacklog}, ${dropped} oldest skipped`);
   }
 
   private push(d: Delivery, event?: SpaceEvent): boolean {

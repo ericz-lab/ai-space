@@ -35,13 +35,11 @@ test("need and noMore", () => {
   expect(() => noMore(["a", "b"], 1)).toThrow(/unexpected argument: b/);
 });
 
-test("parseDuration reads the units the manifest uses", () => {
+// The grammar itself is tested beside it, in src/space/scheduler/schedule.test.ts.
+test("parseDuration is the manifest's grammar, its refusal a usage error naming the flag", () => {
   expect(parseDuration("30m")).toBe(1_800_000);
-  expect(parseDuration("2h")).toBe(7_200_000);
-  expect(parseDuration("90s")).toBe(90_000);
-  expect(parseDuration("1d")).toBe(86_400_000);
-  expect(parseDuration("500")).toBe(500);
-  expect(() => parseDuration("soon")).toThrow(UsageError);
+  expect(() => parseDuration("soon", "--every")).toThrow(new UsageError("--every must look like 30m, 2h, 90s or 1d"));
+  expect(() => parseDuration("0", "--timeout")).toThrow(UsageError);
 });
 
 test("parseCount wants a positive whole number", () => {

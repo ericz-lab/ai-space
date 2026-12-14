@@ -1,8 +1,18 @@
+import type { SessionHit } from "../space/agents/search.ts";
+import type { GatewaySite } from "../space/gateway/config.ts";
+import type { GatewayKind } from "../space/gateway/types.ts";
+import type { InboxSummary } from "../space/notify/inbox.ts";
+import type { EventTrigger, RunStatus, Schedule } from "../space/scheduler/types.ts";
+import type { Kind as UsageKind, UsageRow } from "../space/usage/types.ts";
 import { recordDeviceAppOpen } from "./device-usage.ts";
 import type { I18n } from "./i18n.ts";
-import { LOCALE, type Lang, translate } from "./messages.ts";
 
-/** Types of the panel API as the browser sees them, plus tiny fetch helpers. */
+/**
+ * Types of the panel API as the browser sees them, plus tiny fetch helpers. A type the Server already
+ * defines with the shape the route sends comes from it as a type-only import: erased from the bundle.
+ */
+
+export type { GatewayKind, GatewaySite, InboxSummary, SessionHit, UsageKind, UsageRow };
 
 export type AgentInfo = {
   id: string;
@@ -31,7 +41,7 @@ export type ModelChoice = { value: string; runtime: string; tier: "basic" | "jun
 export type GatewayModelChoice = { value: string; gateway: "text" | "image"; model: string };
 
 /** One agent CLI on one machine (`GET /api/model/inventory`). */
-export type CliInfo = { cli: string; kind: string; installed?: boolean; signedIn?: boolean; version?: string; path?: string; detail?: string; checkedAt?: string; configured: boolean; runtimes: string[] };
+export type CliInfo = { cli: string; kind: string; installed?: boolean; signedIn?: boolean; version?: string; path?: string; detail?: string; checkedAt?: string; configured: boolean; runtimes: string[]; pending?: string[] };
 export type MachineInventory = { machine: string; via: "local" | "ssh" | "peer"; reachable?: boolean; stale?: boolean; old?: boolean; clis: CliInfo[] };
 /** magpie on this machine (docs/model-gateway.md#magpie): where it listens, its models, which runtimes use it, what adding it makes. */
 export type MagpieTiers = Partial<Record<"basic" | "junior" | "intermediate" | "advanced", string>>;
@@ -77,7 +87,6 @@ export type GatewayWatchStatus = {
   needsRate: boolean;
   sources: { id: string; name: string; site: string; label?: string; checkedAt?: string; currency: string; skipped: Record<string, number> }[];
 };
-export type GatewaySite = "intl" | "cn";
 /** `sites`: a vendor with a China and an international site, the bases of each (one account works on one only). */
 export type GatewayPreset = { name: string; label: string; messages?: string; openai?: string; auth: "x-api-key" | "bearer"; hasList: boolean; defaults: string[]; sites?: Record<GatewaySite, { messages?: string; openai?: string }>; openaiOffer?: { intl?: string; cn?: string; note: string; source: string } };
 /** The built-in model gateway's section (docs/model-gateway.md#settings). */
@@ -107,8 +116,6 @@ export type GatewayInfo = {
 };
 export type GatewayTest = { base: "messages" | "openai"; ok: boolean; ms: number; status?: number; error?: string; detail?: string };
 export type GatewayModelList = { source: "vendor" | "defaults"; models: string[]; defaults: string[]; kinds?: Record<string, GatewayKind>; error?: string; note?: string };
-/** What a gateway model is for (docs/model-gateway.md#kinds). */
-export type GatewayKind = "text" | "asr" | "tts" | "image";
 export type SpeechChains = { asr: string[]; tts: string[]; live: string[] };
 /** One place in an ASR or TTS order: a provider of the speech configuration by name, or a gateway provider with its model. */
 export type SpeechChainItem = { provider: string } | { gateway: string; model: string; voice?: string };
@@ -130,10 +137,6 @@ export type GatewaySpeechInfo = {
   providers: GatewayMediaProvider[];
   restart?: boolean;
 };
-
-/** Icons of the panel's own tiles; `/api/apps` returns the active icon pack's over these. */
-export const BUILTIN_ICONS = { store: "/store.svg", orders: "/orders.svg", inbox: "/inbox.svg", shortcuts: "/shortcuts.svg", terminal: "/terminal.svg", desktop: "/desktop.svg", settings: "/settings.svg" };
-export type BuiltinIcons = typeof BUILTIN_ICONS;
 
 export type AppInfo = {
   /** The layout key: the name, or `<peer>/<name>` for an app on a peer. */
@@ -180,6 +183,7 @@ export type ServiceInfo = {
 
 export type { BlockAction, CardAction, WidgetBlock, WidgetViewDef } from "../space/panel/blocks.ts";
 import type { CardAction, WidgetBlock, WidgetViewDef } from "../space/panel/blocks.ts";
+import type { NotifyAction, ReplyTarget, TargetView } from "../space/notify/reply.ts";
 export type WidgetItem = { text: string; url: string; time: string };
 export type WidgetInfo = {
   id: string;
@@ -193,7 +197,7 @@ export type WidgetInfo = {
   link: string;
   kind: "items" | "embed";
   size: string;
-  /** The stepless layout's frame the operator gave the card (src/web/widget-layout.ts); absent = drawn from `size`. */
+  /** The stepless layout's frame the operator gave the card (src/web/widgets/widget-layout.ts); absent = drawn from `size`. */
   frame?: { w: number; h: number };
 } & ({ ok: true; items: WidgetItem[]; blocks?: WidgetBlock[]; views?: WidgetViewDef[]; actions?: CardAction[]; asOf?: string; staleAfterMs?: number } | { ok: false; error: string });
 
@@ -218,6 +222,8 @@ export type MachineCell = {
   lastError?: string;
   lastErrorKind?: "credit" | "quota" | "rate" | "auth" | "transport" | "other";
   lastOkAt?: string;
+  /** The last credit, quota or rate limit met here, kept after the next success; `until` is the end of the rest it caused. */
+  lastLimit?: { kind: "credit" | "quota" | "rate"; at: string; until: string; said?: boolean };
   used: boolean;
   problem?: "unreachable" | "not installed" | "not signed in" | "limited";
 };
@@ -277,7 +283,11 @@ export type PeerInfo = {
   services: number;
 };
 
-export type ChatSession = { sid: string; title: string; ts: number; runtime?: string | null; model?: string | null };
+/**
+ * A recorded chat session (GET /api/agents/:app/:agent/sessions): `parent`, the session it was forked
+ * from; `forkable`, whether its runtime can fork it (docs/sessions.md#fork).
+ */
+export type ChatSession = { sid: string; title: string; ts: number; runtime?: string | null; model?: string | null; parent?: string | null; forkable?: boolean };
 /** A chat turn running, or run, in the background on the server (src/space/agents/runs.ts). */
 export type ChatRun = {
   id: string;
@@ -303,6 +313,40 @@ export async function getJson<T>(path: string): Promise<T> {
   return j;
 }
 
+/**
+ * A panel route on this Space, or the same route forwarded to the peer `peer` names (docs/peers.md):
+ * `peerApi(undefined, "/tasks")` is `/api/tasks`, `peerApi("hub", "/tasks")` `/api/peers/hub/tasks`.
+ */
+export const peerApi = (peer: string | null | undefined, path = "") => `${peer ? `/api/peers/${encodeURIComponent(peer)}` : "/api"}${path}`;
+
+/** One peer's answer to a route: what `pick` took from it, why it failed, or `old` when its core has no such route. */
+export type PeerAnswer<T> = ({ peer: string } & T) | { peer: string; old: true } | { peer: string; error: string };
+
+/**
+ * A route read on one peer through the hub (`peerApi(peer, path)`), its body handed to `pick` as
+ * sent (unchecked: `pick` reads it). A peer whose core does not know the route is `old` rather
+ * than failed: a 404 that is not the hub's own "unknown peer", or, from an older core, its page
+ * where JSON was asked for.
+ */
+export async function loadPeer<T extends object>(peer: string, path: string, pick: (body: Record<string, unknown>) => T): Promise<PeerAnswer<T>> {
+  try {
+    const r = await fetch(peerApi(peer, path));
+    if (r.status === 404) {
+      const body: unknown = await r.clone().json().catch(() => ({}));
+      const error = body && typeof body === "object" && "error" in body && typeof body.error === "string" ? body.error : "";
+      if (!/^unknown peer/.test(error)) return { peer, old: true };
+    }
+    // An older core answers a path it does not know with its page, not JSON.
+    if (r.ok && !r.headers.get("content-type")?.includes("json")) return { peer, old: true };
+    const d: unknown = await r.json();
+    const body: Record<string, unknown> = d && typeof d === "object" ? { ...d } : {};
+    if (!body.ok) return { peer, error: (typeof body.error === "string" && body.error) || `HTTP ${r.status}` };
+    return { peer, ...pick(body) };
+  } catch (e) {
+    return { peer, error: String((e as Error).message || e) };
+  }
+}
+
 export async function sendJson<T>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const j = (await r.json()) as T & { ok: boolean; error?: string };
@@ -311,10 +355,6 @@ export async function sendJson<T>(method: string, path: string, body?: unknown):
 }
 
 // ---------------------------------------------------------------- usage (docs/usage.md)
-
-export type UsageKind = "app" | "agent" | "builtin";
-/** One entry's use over a window, as `GET /api/usage` returns it; `activeMs` null = not measured. */
-export type UsageRow = { kind: UsageKind; key: string; opens: number; activeMs: number | null; sessions: number; lastAt: string | null; daily: { day: string; opens: number; activeMs: number }[] };
 
 /**
  * Records that a tile or a library card was opened. A beacon: it never holds up or delays the
@@ -338,33 +378,7 @@ export const repoUrl = (r: string) => {
   return m ? `https://${m[1]}/${m[2]}` : r;
 };
 
-/** The route base of an agent's chat: local, or forwarded to the peer that owns it. */
-export const agentBase = (a: { peer?: string; app: string; name: string }) =>
-  `${a.peer ? `/api/peers/${encodeURIComponent(a.peer)}` : "/api"}/agents/${encodeURIComponent(a.app)}/${encodeURIComponent(a.name)}`;
-
-// The time helpers take the panel language (i18n.ts); English is the default so scripts and tests
-// need not pass one.
-
-export const relTime = (iso: string | number, lang: Lang = "en") => {
-  const ms = typeof iso === "number" ? iso : new Date(iso).getTime();
-  const m = Math.round((Date.now() - ms) / 60000);
-  if (Number.isNaN(m)) return "";
-  if (m < 1) return translate(lang, "time.justNow");
-  if (m < 60) return translate(lang, "time.minAgo", { n: m });
-  const h = Math.round(m / 60);
-  return h < 24 ? translate(lang, "time.hAgo", { n: h }) : translate(lang, "time.dAgo", { n: Math.round(h / 24) });
-};
-
-/** A date and time in the language's locale. */
-export const dateTime = (iso: string | number, lang: Lang = "en") => new Date(iso).toLocaleString(LOCALE[lang]);
-
 // ---------------------------------------------------------------- scheduler
-
-export type Schedule = { kind: "manual" } | { kind: "at"; at: string } | { kind: "every"; everyMs: number } | { kind: "cron"; expr: string; tz?: string };
-export type RunStatus = "ok" | "error" | "skipped";
-export type RunTrigger = "schedule" | "manual" | "event";
-/** An event trigger as the manifest declares it: `<app>/<event>` or `<app>/*`, optional data filter and quiet period. */
-export type TriggerInfo = { event: string; filter?: Record<string, string | string[]>; debounceMs?: number };
 
 /** One task as `GET /api/tasks` shows it: effective values plus state, timestamps as ISO strings. */
 export type TaskInfo = {
@@ -378,7 +392,7 @@ export type TaskInfo = {
   schedule: Schedule;
   target: { kind: "http" | "command" | "agent" };
   timeoutMs: number;
-  triggers: TriggerInfo[];
+  triggers: EventTrigger[];
   overrides: { enabled?: boolean; schedule?: Schedule; model?: string };
   model?: string;
   modelSelectable?: boolean;
@@ -396,40 +410,6 @@ export type TaskInfo = {
   };
 };
 
-/** One run as `GET /api/tasks/:id/runs` shows it (epoch milliseconds). */
-export type RunInfo = { id: number; taskId: string; startedAt: number; endedAt: number; status: RunStatus; error?: string; output?: string; trigger: RunTrigger; eventIds?: number[] };
-
-export const fmtDuration = (ms: number, lang: Lang = "en") => {
-  const t = (key: Parameters<typeof translate>[1], vars: Record<string, number>) => translate(lang, key, vars);
-  if (ms < 1000) return t("time.ms", { n: Math.max(0, Math.round(ms)) });
-  const s = Math.round(ms / 1000);
-  if (s < 60) return t("time.s", { s });
-  const m = Math.floor(s / 60);
-  if (m < 60) return s % 60 ? t("time.ms_", { m, s: s % 60 }) : t("time.m", { m });
-  const h = Math.floor(m / 60);
-  if (h < 24) return m % 60 ? t("time.hm", { h, m: m % 60 }) : t("time.h", { h });
-  const d = Math.floor(h / 24);
-  return h % 24 ? t("time.dh", { d, h: h % 24 }) : t("time.d", { d });
-};
-
-export const scheduleText = (s: Schedule, lang: Lang = "en") => {
-  if (s.kind === "manual") return translate(lang, "time.manual");
-  if (s.kind === "every") return translate(lang, "time.every", { duration: fmtDuration(s.everyMs, lang) });
-  if (s.kind === "cron") return s.tz ? `${s.expr} (${s.tz})` : s.expr;
-  return translate(lang, "time.onceAt", { date: dateTime(s.at, lang) });
-};
-
-/** Forward-looking counterpart of relTime. */
-export const untilTime = (iso: string, lang: Lang = "en") => {
-  const ms = new Date(iso).getTime() - Date.now();
-  if (Number.isNaN(ms)) return "";
-  if (ms < 30_000) return translate(lang, "time.now");
-  const m = Math.round(ms / 60000);
-  if (m < 1) return translate(lang, "time.inLessMin");
-  if (m < 60) return translate(lang, "time.inMin", { n: m });
-  const h = Math.round(m / 60);
-  return h < 24 ? translate(lang, "time.inH", { n: h }) : translate(lang, "time.inD", { n: Math.round(h / 24) });
-};
 
 export type DeliveryInfo = {
   id: number;
@@ -461,8 +441,19 @@ export type InboxItem = {
   action: boolean;
   unread: boolean;
   done: boolean;
+  /** Where a reply from the thread goes, and the sender's buttons (docs/notify.md#replying-from-the-inbox). */
+  reply?: ReplyTarget;
+  actions?: NotifyAction[];
 };
-export type InboxSummary = { unread: number; open: number };
+/** A thread opened: its target now (null when none or gone), whether it takes a reply, and what was done from it. */
+export type InboxThreadView = {
+  item: InboxItem;
+  target: TargetView | null;
+  targetError?: string;
+  canReply: boolean;
+  replies: InboxReplyView[];
+};
+export type InboxReplyView = { id: number; kind: "text" | "action" | "answer"; text: string; ok: boolean; result: string; how?: "order" | "steer" | "turn" | "event" | "answer"; order?: number; url?: string; at: string };
 export type EventInfo = { id: number; name: string; app: string; at: string; data: Record<string, unknown>; peer?: string };
 export type CapabilityApp = {
   app: string;

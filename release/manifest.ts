@@ -17,6 +17,7 @@
  */
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { SERVER_ARCHIVE } from "../src/space/release-names.ts";
 
 /** What AI Space Desktop's files start with (release/electron.ts names them). */
 export const DESKTOP_PREFIX = "ai-space-desktop";
@@ -43,8 +44,6 @@ export async function artifacts(dir: string): Promise<Artifact[]> {
  * The group is what the name is after the version.
  */
 const DESKTOP = /^ai-space-desktop-\d.*?-(macos-(?:x64|arm64)(?:-unsigned)?\.dmg|windows-x64(?:-unsigned)?\.exe|linux-(?:x64|arm64)\.(?:AppImage|tar\.gz))$/;
-/** A Server archive (release/server.ts archiveName): `ai-space-<version>-<os>-<arch>.tar.gz`. */
-export const SERVER = /^ai-space-(\d[^-]*(?:-[0-9A-Za-z.]+)?)-(macos|windows|linux)-(x64|arm64)\.tar\.gz$/;
 /**
  * The name an AI Space Desktop file or a Server archive has on the mirror's `releases/latest/`, the
  * same in every release (without the version and `-unsigned`); undefined for any other file.
@@ -52,7 +51,7 @@ export const SERVER = /^ai-space-(\d[^-]*(?:-[0-9A-Za-z.]+)?)-(macos|windows|lin
 export function stableName(name: string): string | undefined {
   const m = DESKTOP.exec(name);
   if (m) return `ai-space-desktop-${m[1]!.replace("-unsigned", "")}`;
-  const s = SERVER.exec(name);
+  const s = SERVER_ARCHIVE.exec(name);
   return s ? `ai-space-server-${s[2]}-${s[3]}.tar.gz` : undefined;
 }
 
@@ -74,7 +73,7 @@ function desktopWhat(name: string): string | undefined {
 
 /** What a Server archive is, by its system; undefined for any other file. */
 function serverWhat(name: string): string | undefined {
-  const m = SERVER.exec(name);
+  const m = SERVER_ARCHIVE.exec(name);
   if (!m) return undefined;
   const one = "the one-command installer fetches it; `space upgrade` installs a newer one";
   if (m[2] === "windows") return `AI Space Server for Windows 10 and 11 (x64, also on Arm), for a computer without the desktop app: ${one}. By hand: unpack with Windows' tar.exe, then \`powershell -ExecutionPolicy Bypass -File <dir>\\install.ps1\` (a Task Scheduler task)`;
@@ -91,7 +90,7 @@ export const INSTALLERS = ["install.sh", "install.ps1"];
  * mistake of the release job.
  */
 export function unexpected(list: Artifact[]): string[] {
-  return list.map((a) => a.name).filter((n) => !INSTALLERS.includes(n) && !desktopWhat(n) && !(SERVER.test(n) && !n.endsWith("-windows-arm64.tar.gz")));
+  return list.map((a) => a.name).filter((n) => !INSTALLERS.includes(n) && !desktopWhat(n) && !(SERVER_ARCHIVE.test(n) && !n.endsWith("-windows-arm64.tar.gz")));
 }
 
 /**

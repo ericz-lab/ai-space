@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
-import { installationKey } from "./contract.ts";
+import { type SpaceId, spaceId } from "./contract.ts";
 import { RUNTIME_MODES, type RuntimeSetting } from "./runtime.ts";
+import { addMissingColumns } from "../sqlite.ts";
 
 export type InstallOperation = {
   id: string;
@@ -22,7 +23,7 @@ type Row = Omit<InstallOperation, "createdAt" | "updatedAt"> & { created_at: num
 export const KEEP_FINISHED_OPERATIONS = 200;
 
 export class PackageStore {
-  readonly spaceId: string;
+  readonly spaceId: SpaceId;
   constructor(readonly db: Database) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS space_identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL);
@@ -51,10 +52,9 @@ export class PackageStore {
       state TEXT NOT NULL, error TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
     ); CREATE UNIQUE INDEX IF NOT EXISTS package_pending_change ON package_changes(app) WHERE state='pending';`);
     db.exec("CREATE TABLE IF NOT EXISTS package_runtime (app TEXT PRIMARY KEY, mode TEXT, stopped INTEGER NOT NULL DEFAULT 0, port INTEGER, updated_at INTEGER NOT NULL)");
-    if (!(db.query("SELECT 1 FROM pragma_table_info('package_runtime') WHERE name='port'").get())) db.exec("ALTER TABLE package_runtime ADD COLUMN port INTEGER");
+    addMissingColumns(db, "package_runtime", { port: "INTEGER" });
     db.query("INSERT OR IGNORE INTO space_identity(singleton,id) VALUES(1,?)").run(crypto.randomUUID());
-    this.spaceId = (db.query("SELECT id FROM space_identity WHERE singleton=1").get() as { id: string }).id;
-    installationKey(this.spaceId, "validation");
+    this.spaceId = spaceId((db.query("SELECT id FROM space_identity WHERE singleton=1").get() as { id: string }).id, "space_identity.id");
     this.prune();
   }
 

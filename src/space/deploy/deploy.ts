@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
-import { loadManifest, type Manifest } from "../scheduler/manifest.ts";
+import { loadManifest, type Manifest } from "../manifest/manifest.ts";
 import { installCommands } from "./spec.ts";
 import { hostShell } from "../host-tools.ts";
 

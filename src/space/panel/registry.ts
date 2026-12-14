@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 
 /**
  * The apps ai-space currently knows: every manifest that passed validation on
@@ -18,7 +18,7 @@ export type RegisteredApp = {
   manifestOnly: boolean;
   registeredAt: number;
   /**
-   * The loopback form of a public `url` (defaults.ts `loopbackUrl`), for a viewer at this machine
+   * The loopback form of a public `url` (router/app-url.ts `loopbackUrl`), for a viewer at this machine
    * (docs/router.md#a-viewer-on-this-machine). `manifest.url` stays the public one: whatever is stored,
    * sent to another machine or routed uses that.
    */

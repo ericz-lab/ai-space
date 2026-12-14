@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
-import { type ServiceDeps, serviceInstall, serviceRemove, serviceRestart, serviceStatus, serviceStop, serviceWorkspace } from "../service.ts";
+import { type ServiceDeps, serviceInstall, serviceRemove, serviceRestart, serviceStatus, serviceStop, serviceWorkspace } from "./server.ts";
 import type { RunResult } from "./manager.ts";
 import { LAUNCHER_HEAD, TASK_NAME, TaskScheduler, renderLauncher, renderTask, taskFileBytes, workspaceOfLauncher } from "./schtasks.ts";
 

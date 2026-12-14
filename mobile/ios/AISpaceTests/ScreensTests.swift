@@ -60,7 +60,23 @@ struct ScreensTests {
         let apps = (1...10).map { "a\($0)" }
         let s = Screens.seed(apps: apps, agents: ["x/one"], widgets: ["x/w"])
         #expect(s.count == 1 && s[0].id == "home")
-        #expect(s[0].items == (1...8).map { "app:a\($0)" } + ["builtin:inbox", "builtin:terminal", "builtin:settings", "agent:x/one", "widget:x/w"])
+        #expect(s[0].items == (1...8).map { "app:a\($0)" } + ["store", "orders", "inbox", "shortcuts", "terminal", "desktop", "settings"].map { "builtin:\($0)" } + ["agent:x/one", "widget:x/w"])
+    }
+
+    @Test func theBuiltInsThePhoneDraws() {
+        #expect(Screens.drawnBuiltins == ["store", "orders", "inbox", "shortcuts", "terminal", "desktop", "settings"])
+        #expect(Screens.drawnBuiltins == Screens.builtins)
+        #expect(Screens.drawnBuiltin("builtin:desktop") == "desktop" && Screens.drawnBuiltin("builtin:orders") == "orders")
+        #expect(Screens.drawnBuiltin("builtin:nope") == nil && Screens.drawnBuiltin("app:desktop") == nil)
+        // aispace://open?app= names a built-in plainly or by its key, as the desktop client reads it.
+        #expect(Screens.linkedBuiltin("orders") == "orders" && Screens.linkedBuiltin("builtin:orders") == "orders")
+        #expect(Screens.linkedBuiltin("notes") == nil)
+        let c = Catalogue()
+        #expect(c.builtinTiles.map(\.pinKey) == ["builtin:store", "builtin:orders", "builtin:inbox", "builtin:shortcuts", "builtin:terminal", "builtin:desktop", "builtin:settings"])
+        #expect(c.tile("builtin:shortcuts")?.displayTitle(lang: "zh") == "快捷指令" && c.tile("builtin:store")?.displayTitle() == "App Store")
+        #expect(c.tile("builtin:desktop")?.displayTitle(lang: "zh") == "远程桌面")
+        #expect(c.tile("builtin:orders")?.displayTitle(lang: "zh") == "口谕")
+        #expect(c.settingsTile.isSettingsTile && c.tile("builtin:inbox")?.builtinID == "inbox")
     }
 
     @Test func decodesAScreenWithoutANameOrItems() throws {
@@ -76,18 +92,18 @@ struct ScreenStoreTests {
     let b = UUID()
     let panel = [
         PanelScreen(id: "home", items: ["app:todo", "builtin:inbox", "agent:space/assistant", "app:todo", "widget:todo/today", "app:gone"]),
-        PanelScreen(id: "s2", items: ["app:docs", "builtin:terminal", "builtin:settings"]),
+        PanelScreen(id: "s2", items: ["app:docs", "builtin:terminal", "builtin:settings", "builtin:orders", "builtin:nope", "thing:x"]),
     ]
 
     @Test func copiesThePanelOnceAndKeepsItsOwnFromThenOn() {
         let store = ScreenStore(fileURL: file)
         #expect(store.screens(a) == [PanelScreen(id: "home")])
         store.seed(a, from: panel)
-        // Built-in tiles are the panel's own windows, but for Settings, which the phone draws too;
-        // a pin whose entry is gone is kept for when it returns.
+        // Built-in tiles are kept, those the phone has no page for too, as is a pin whose entry
+        // is gone, for when it returns; a key of a kind nobody knows is not.
         #expect(store.screens(a) == [
-            PanelScreen(id: "home", items: ["app:todo", "agent:space/assistant", "widget:todo/today", "app:gone"]),
-            PanelScreen(id: "s2", items: ["app:docs", "builtin:settings"]),
+            PanelScreen(id: "home", items: ["app:todo", "builtin:inbox", "agent:space/assistant", "widget:todo/today", "app:gone"]),
+            PanelScreen(id: "s2", items: ["app:docs", "builtin:terminal", "builtin:settings", "builtin:orders"]),
         ])
         // The panel changes later; the phone does not follow.
         store.seed(a, from: [PanelScreen(id: "home", items: ["app:reader"])])

@@ -53,7 +53,7 @@ export function inboxClick(item: InboxItem, unfolded: string | undefined): { ope
 /**
  * Which inbox threads deserve a desktop notification: unread ones that are new or changed since
  * the last look. The first look at a connection only records what is there, so connecting never
- * floods the screen with old messages (the Mac's `InboxSeen`).
+ * floods the screen with old messages.
  */
 export class InboxSeen {
   lastAt: Record<string, string> = {};
@@ -106,7 +106,7 @@ export function parseDeepLink(link: string): DeepLink | undefined {
   }
 }
 
-/** Which app, if any, a link belongs to: such links open in that app's tab (the Mac's `AppRoutes`). */
+/** Which app, if any, a link belongs to: such links open in that app's tab. */
 export function appForUrl(url: string, apps: Entry[], space: string, lang: string): Entry | undefined {
   const u = parseUrl(url);
   if (!u || (u.scheme !== "http" && u.scheme !== "https")) return undefined;
@@ -126,7 +126,7 @@ export function appForUrl(url: string, apps: Entry[], space: string, lang: strin
   return best?.app;
 }
 
-/** Up to five tab shortcuts, keeping the active one visible (the Mac's `OpenTabLayout`). */
+/** Up to five tab shortcuts, keeping the active one visible. */
 export function visibleTabs(ids: string[], selected?: string): string[] {
   const out = ids.slice(0, 5);
   if (selected && ids.includes(selected) && !out.includes(selected)) out[out.length - 1] = selected;

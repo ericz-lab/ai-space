@@ -1,20 +1,22 @@
-import { rename, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import { bearer, isOperator, tokenEquals } from "../auth.ts";
-import { addGatewayRuntimeText, writeAtomic } from "../model/inventory.ts";
-import { editEnvFile } from "../peers/rename.ts";
+import { bearer, isOperator, tokenEquals } from "../auth/caller.ts";
+import { writeFileAtomic } from "../host-fs.ts";
+import { addGatewayRuntimeText } from "../runtimes/edit.ts";
+import { editEnvFile, removeEnvText, setEnvText } from "../env-file.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml } from "../runtimes/config.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
 import type { RuntimeSpec } from "../runtimes/types.ts";
 import { readWorkspaceEnv } from "../workspace.ts";
 import { GATEWAY_FILE, GATEWAY_PRESETS, parseGatewayYaml, runtimeClash, setGatewayTiersText, splitModelId, tierProblem } from "./config.ts";
-import { GatewayEditError, PAGE_KEY_PREFIX, type ProviderEntry, editProblem, pageKeyVar, removeEnvKeysText, setEnvKeyText, setGroupsText, setProviderText } from "./edit.ts";
+import { GatewayEditError, PAGE_KEY_BLOCK, PAGE_KEY_PREFIX, type ProviderEntry, editProblem, pageKeyVar, setGroupsText, setProviderText } from "./edit.ts";
 import type { ModelGateway } from "./service.ts";
 import { GATEWAY_AUTH, GATEWAY_KINDS, type GatewayKind, GATEWAY_MODEL_PATTERN, GATEWAY_NAME_PATTERN, GATEWAY_TIERS, type GatewayAuth, type GatewayConfig, type GatewayProvider, type GatewayTier, type GatewayTiers } from "./types.ts";
 import { PRICES_FILE } from "../prices/price.ts";
 import { createGatewayMediaRoutes, type MediaOptions } from "./settings-media.ts";
 import { documentedIds, documentedKind, kindOf, servesOf } from "./kinds.ts";
 import { VENDORS, customList, fetchModelList, presetList, redact, testProvider } from "./vendors.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * Settings → Gateway (docs/model-gateway.md#settings): the built-in model gateway configured from
@@ -68,6 +70,7 @@ export type GatewaySettingsOptions = {
 /** A provider's key as the page sees it: never the value. */
 export type KeyState = { state: "workspace" | "environment" | "none"; last4?: string; page: boolean; variable?: string };
 
+// Response.json, not http.ts: its content-type is application/json;charset=utf-8, so moving would change these answers' headers.
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 type Req = Request & { params?: Record<string, string> };
 
@@ -93,7 +96,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     return (await f.exists()) ? await f.text() : undefined;
   };
 
-  const workspaceEnv = () => readWorkspaceEnv({ envFile: o.envFile } as Parameters<typeof readWorkspaceEnv>[0]);
+  const workspaceEnv = () => readWorkspaceEnv({ envFile: o.envFile });
 
   async function keyState(variable: string | undefined): Promise<KeyState> {
     if (!variable) return { state: "none", page: false };
@@ -112,7 +115,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     try {
       mode = (await stat(file)).mode & 0o777;
     } catch { /* a new file */ }
-    await writeAtomic(file, text, mode);
+    await writeFileAtomic(file, text, { mode });
     reload(text);
     // Speech through the gateway checks its providers at load (one removed or turned off is off there too).
     await o.reloadSpeech?.().catch((e) => log(`speech did not reload: ${(e as Error).message}`));
@@ -129,12 +132,12 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
   }
 
   function setKey(variable: string, value: string): void {
-    editEnvFile(o.envFile, (text) => setEnvKeyText(text, variable, value), { create: true });
+    editEnvFile(o.envFile, (text) => setEnvText(text, { [variable]: value }, PAGE_KEY_BLOCK), { create: true });
     o.env[variable] = value;
   }
   function deleteKey(variable: string): void {
     try {
-      editEnvFile(o.envFile, (text) => removeEnvKeysText(text, [variable]));
+      editEnvFile(o.envFile, (text) => removeEnvText(text, [variable], PAGE_KEY_BLOCK));
     } catch { /* no .env */ }
     delete o.env[variable];
   }
@@ -281,7 +284,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
   };
 
   async function addProvider(req: Request): Promise<Response> {
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = await bodyFields(req);
     const key = str(body?.key);
     if (!body) return json({ ok: false, error: "the body must be JSON" }, 400);
     const name = str(body.name) ?? "";
@@ -330,7 +333,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
 
   async function editProvider(req: Req): Promise<Response> {
     const name = req.params?.name ?? "";
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = await bodyFields(req);
     if (!body) return json({ ok: false, error: "the body must be JSON" }, 400);
     const f = await editable();
     if (f instanceof Response) return f;
@@ -378,7 +381,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
 
   async function replaceKey(req: Req): Promise<Response> {
     const name = req.params?.name ?? "";
-    const body = (await req.json().catch(() => null)) as { key?: unknown } | null;
+    const body = await bodyFields(req);
     const key = str(body?.key);
     if (!key) return json({ ok: false, error: "paste the new key" }, 400);
     const f = await editable();
@@ -434,7 +437,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
   }
 
   async function listModels(req: Request): Promise<Response> {
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const body = await bodyFields(req);
     if (!body) return json({ ok: false, error: "the body must be JSON" }, 400);
     let key = str(body.key) || undefined;
     let preset = str(body.preset) || undefined;
@@ -470,7 +473,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
 
   async function test(req: Req): Promise<Response> {
     const name = req.params?.name ?? "";
-    const body = (await req.json().catch(() => ({}))) as { model?: unknown };
+    const body = (await bodyFields(req)) ?? {};
     const text = await read();
     const p = text === undefined ? undefined : parseGatewayYaml(text, o.env).config.providers.find((x) => x.name === name);
     if (!p) return json({ ok: false, error: `no provider ${name}` }, 404);
@@ -481,7 +484,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
   }
 
   async function saveGroups(req: Request): Promise<Response> {
-    const body = (await req.json().catch(() => null)) as { groups?: unknown } | null;
+    const body = await bodyFields(req);
     const g = body?.groups;
     if (!g || typeof g !== "object" || Array.isArray(g)) return json({ ok: false, error: "groups must map a name to a list of provider/model" }, 400);
     const f = await editable();
@@ -508,7 +511,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
   }
 
   async function saveTiers(req: Request): Promise<Response> {
-    const body = (await req.json().catch(() => null)) as { tiers?: unknown } | null;
+    const body = await bodyFields(req);
     if (!body?.tiers || typeof body.tiers !== "object" || Array.isArray(body.tiers)) return json({ ok: false, error: "tiers must map basic, junior, intermediate and advanced to a model or a group" }, 400);
     const f = await editable();
     if (f instanceof Response) return f;
@@ -539,7 +542,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
   }
 
   async function addRuntime(req: Request): Promise<Response> {
-    const body = (await req.json().catch(() => null)) as { kind?: unknown } | null;
+    const body = await bodyFields(req);
     const kind = body?.kind;
     // An app calls the gateway's models directly now: the Messages API runtime is no longer offered (docs/runtimes.md#anthropic-api).
     if (kind === "anthropic-api") return json({ ok: false, error: "the Messages API runtime is no longer added here: an app names a gateway model (provider/model) and the call goes to the gateway directly" }, 400);
@@ -560,9 +563,7 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
       return json({ ok: false, error: (e as Error).message }, 409);
     }
     const spec = parseRuntimesYaml(next.text, o.env).config.runtimes.find((r) => r.name === next.name)!;
-    const tmp = `${runtimesFile}.${process.pid}.tmp`;
-    await Bun.write(tmp, next.text);
-    await rename(tmp, runtimesFile);
+    await writeFileAtomic(runtimesFile, next.text);
     let applied = false;
     try {
       applied = o.runtimes.add(spec);

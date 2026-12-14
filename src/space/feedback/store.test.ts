@@ -18,6 +18,9 @@ function row(over: Partial<FeedbackRow> = {}): FeedbackRow {
     todoId: 312,
     todoPeer: "",
     todoUrl: "https://todo.example.com/?todo=312",
+    orderId: null,
+    topicId: null,
+    images: [],
     fixMachine: null,
     fixModel: null,
     runId: null,
@@ -71,7 +74,7 @@ describe("rows", () => {
     now += 31_000;
     expect(store.duplicate("theme-watch", "two", row().context.path)).toBeNull();
     expect(store.interrupted().map((r) => r.id)).toEqual([a.id]);
-    expect(recentView(store.get(a.id)!)).toEqual({ id: a.id, text: "one", status: "fixing", todoId: 5, todoUrl: "u", createdAt: 1_000_000 });
+    expect(recentView(store.get(a.id)!)).toEqual({ id: a.id, text: "one", status: "fixing", todoId: 5, todoUrl: "u", orderId: null, orderUrl: null, createdAt: 1_000_000 });
   });
 });
 

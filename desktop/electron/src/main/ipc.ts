@@ -5,8 +5,8 @@
  * src/renderer/shell/frame-bridge.ts). Then its handler checks its arguments, since the page is treated as untrusted input. A handler
  * that throws answers `{ ok: false, error }`.
  */
-import { ipcMain, type IpcMainInvokeEvent } from "electron";
-import type { Channel, Invokes } from "../shared/ipc.ts";
+import { type BrowserWindow, ipcMain, type IpcMainInvokeEvent } from "electron";
+import type { Channel, Events, Invokes } from "../shared/ipc.ts";
 import { isShellUrl } from "../shared/scheme.ts";
 
 export type Handler<C extends Channel> = (e: IpcMainInvokeEvent, ...args: Parameters<Invokes[C]>) => ReturnType<Invokes[C]> | Promise<Awaited<ReturnType<Invokes[C]>>>;
@@ -39,3 +39,8 @@ export class Ipc {
 }
 
 export { isString } from "../shared/ipc.ts";
+
+/** A push to the window's page (`Events`, passed on by the preload): its name and payload checked against the bridge's types. */
+export function push<E extends keyof Events>(win: BrowserWindow | null, event: E, payload: Events[E]): void {
+  if (win && !win.isDestroyed()) win.webContents.send(event, payload);
+}

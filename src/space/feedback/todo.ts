@@ -1,4 +1,5 @@
 import type { FeedbackImage } from "./types.ts";
+import { SPACE_APP } from "../space-app.ts";
 
 /**
  * Where feedback becomes a task: ai-todo's capabilities (its `space.yaml` `provides`), called
@@ -131,7 +132,7 @@ export function todoSinkFor(opts: {
   if (here?.provides) {
     return new TodoSink(async (capability, body) => {
       const { contentType, bytes } = await encode(body);
-      const r = await opts.bus.call("space", TODO_APP, capability, { body: bytes, contentType, accept: "application/json" });
+      const r = await opts.bus.call(SPACE_APP, TODO_APP, capability, { body: bytes, contentType, accept: "application/json" });
       return { status: r.status, text: new TextDecoder().decode(r.body) };
     }, "", here.url);
   }

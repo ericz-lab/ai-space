@@ -3,6 +3,8 @@ import { APP_PATTERN } from "../usage/types.ts";
 import { PeerError, type PeerFeedbackSync } from "./peers.ts";
 import { FeedbackError, type FeedbackService } from "./service.ts";
 import { LIMITS } from "./types.ts";
+import { bodyFields } from "../decode.ts";
+import { error, json } from "../http.ts";
 
 /**
  * HTTP surface of feedback (docs/feedback.md), a Bun.serve `routes` table.
@@ -125,7 +127,7 @@ export function createFeedbackRoutes(opts: FeedbackApiOptions): Routes {
     },
     "/api/panel/feedback/fix": {
       POST: guarded(async (req) => {
-        const b = ((await req.json().catch(() => null)) ?? {}) as { peer?: unknown; app?: unknown; ids?: unknown };
+        const b = (await bodyFields(req)) ?? {};
         const what = fixBody(b);
         if (typeof b.peer === "string" && b.peer) {
           if (!opts.peers) return error(404, `unknown peer: ${b.peer}`);
@@ -162,7 +164,7 @@ export function createFeedbackPeerServeRoutes(opts: Omit<FeedbackApiOptions, "pe
       }),
     },
     "/api/peer/feedback/fix": {
-      POST: guarded(async (req) => json({ ok: true, ...service.fix(fixBody(((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>)) })),
+      POST: guarded(async (req) => json({ ok: true, ...service.fix(fixBody((await bodyFields(req)) ?? {})) })),
     },
   };
 }
@@ -193,6 +195,9 @@ function rowView(r: ReturnType<FeedbackService["list"]>[number]) {
     todoId: r.todoId,
     todoPeer: r.todoPeer,
     todoUrl: r.todoUrl,
+    // A fix that went through Orders: its order, opened in this Space's panel.
+    orderId: r.orderId,
+    orderUrl: r.orderId !== null ? `/#order=${r.orderId}` : null,
     runId: r.runId,
     runMachine: r.runMachine,
     note: r.note,
@@ -221,12 +226,4 @@ function guarded(h: (req: Request) => Response | Promise<Response>): Handler {
       return error(500, (e as Error).message);
     }
   };
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

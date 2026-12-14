@@ -1,5 +1,5 @@
 /**
- * Pages of a Space shown inside the window (the Mac's app tabs, `PanelSession` with a home): one
+ * Pages of a Space shown inside the window (its app tabs and the panel): one
  * `WebContentsView` per tab, laid over the rectangle the window's page reports under its bar, and
  * the Space's own sign-in page the same way. Each view runs in its Space's session
  * (src/main/spaces.ts), sandboxed, with context isolation, no Node and no preload, so a page has no
@@ -11,23 +11,30 @@
  * takes the view in front away, as the Panel does; the main process tells the panel which page to
  * show, and the panel tells which ones are open (`setPages`).
  *
- * Where a link goes is core's `decideNavigation` (src/core/navigation.ts, the Mac's
- * NavigationPolicy) over the tab's own origins (app-view.ts `tabOrigins`: the origin it was opened
+ * Where a link goes is core's `decideNavigation` (src/core/navigation.ts) over the tab's own origins (app-view.ts `tabOrigins`: the origin it was opened
  * at and the app's own origin the Space's package gateway redirected it to): the page stays in its
  * tab, a link the person clicks to another origin leaves it, to that app's tab when it is one of
  * the Space's apps (`openLink`) or else to the system browser; a redirect or script navigation stays, so an access layer's sign-in can complete. A page
  * whose process ends is loaded again after a wait (core's `crashReload`). Certificate errors are
  * never bypassed.
  */
-import { type BrowserWindow, type HandlerDetails, nativeImage, type NativeImage, type WebContents, WebContentsView, type WindowOpenHandlerResponse } from "electron";
+import { type BrowserWindow, type HandlerDetails, type NativeImage, type WebContents, WebContentsView, type WindowOpenHandlerResponse } from "electron";
 import { crashReload } from "../core/navigation.ts";
 import { origin, sameOrigin } from "../core/url.ts";
 import { carrierAction } from "../shared/downloads.ts";
+import { parseTint, readTintProbe, TINT_PROBE_SCRIPT, TINT_WATCH_SCRIPT, type TintFade } from "../shared/tint.ts";
 import { blankProblem, browserUrl, decidePopup, failProblem, GESTURE_MS, type LoadProblem, type PageProbe, popupLogLine, popupSize, PROBE_SCRIPT, type Rect, redirectOrigin, responseProblem, tabNavigation, tabOrigins, viewKey, viewRect } from "../shared/app-view.ts";
 
 /** How long after a load, and between, the tab looks at a page that may show nothing; how long a look waits for the page. */
 const BLANK_LOOK_MS = 4000;
 const BLANK_ANSWER_MS = 3000;
+/**
+ * How long a look at a page's colour waits for its answer; how long after an in-page navigation or a
+ * change of theme it looks (the page restyles first). A change the page makes by itself is answered
+ * at once by its watch (`watchTint`); these later looks only make sure of it.
+ */
+const TINT_ANSWER_MS = 1500;
+const TINT_SETTLE_MS = 300;
 import type { TabCommand } from "../shared/ipc.ts";
 import type { Platform } from "../shared/platform.ts";
 import type { TabView } from "../shared/state.ts";
@@ -58,6 +65,21 @@ type Tab = {
   committed?: boolean;
   /** The page is in HTML fullscreen: its view covers the whole window, bar included. */
   fullscreen?: boolean;
+  /**
+   * Its page's colours for the bar (src/shared/tint.ts): the `theme-color` meta (Electron's event, or
+   * the look), the page's own background (the look), and the one the bar takes (`meta`, else `page`).
+   * `docs` counts the documents shown, so a look answered for one gone is dropped; `looks` orders them.
+   * `watching` is the document whose watch for a change of colours (`watchTint`) is armed or answering;
+   * `fade` how the page is fading to `page` (the bar fades with it); `settle` the later looks after a change.
+   */
+  meta?: string | null;
+  page?: string | null;
+  tint?: string;
+  fade?: TintFade;
+  settle?: ReturnType<typeof setTimeout>[];
+  docs?: number;
+  looks?: number;
+  watching?: number;
 };
 
 /** A built-in's page as a tab: drawn by the panel's own document, so no view; `url` is its address on the Space (Open in Browser). */
@@ -150,7 +172,7 @@ export class Views {
   private viewOf(t: Tab): TabView {
     const h = this.alive(t) ? t.view.webContents.navigationHistory : undefined;
     const at = this.alive(t) ? t.view.webContents.getURL() || t.home : t.home;
-    return { id: t.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), url: at, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem };
+    return { id: t.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), url: at, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem, ...(t.tint ? { tint: t.tint } : {}), ...(t.tint && t.fade ? { tintFade: t.fade } : {}) };
   }
 
   /** A Space's page tab by id. */
@@ -287,6 +309,13 @@ export class Views {
     this.o.onChange();
   }
 
+  /** The tab whose view is on screen, in front or leaving (state.ts `onScreen`). */
+  get onScreen(): string | null {
+    if (!this.attached) return null;
+    for (const list of this.tabs.values()) for (const t of list) if (t.view === this.attached) return t.id;
+    return null;
+  }
+
   /** A tab's view is in front, over the window's page (the panel under it may be hidden then). */
   get covering(): boolean {
     return !!this.attached && !this.leaving;
@@ -297,6 +326,7 @@ export class Views {
     this.activePage = null;
     this.layout();
     this.o.onChange();
+    if (tab) void this.lookTint(tab);
   }
 
   setBounds(rect: Rect | null): void {
@@ -372,7 +402,84 @@ export class Views {
   }
 
   retheme(): void {
-    for (const list of this.tabs.values()) for (const t of list) if (this.alive(t)) t.view.setBackgroundColor(this.o.background());
+    for (const list of this.tabs.values())
+      for (const t of list) {
+        if (!this.alive(t)) continue;
+        t.view.setBackgroundColor(this.o.background());
+        // A page that follows prefers-color-scheme changes colour now: looked at once it has restyled, and again in case it fades.
+        setTimeout(() => void this.lookTint(t), TINT_SETTLE_MS);
+        setTimeout(() => void this.lookTint(t), TINT_SETTLE_MS * 4);
+      }
+  }
+
+  /**
+   * The colour the bar takes for a tab (src/shared/tint.ts, docs/electron-desktop.md#the-bar-follows-the-app):
+   * its page's `theme-color`, else its background, with the page's fade when the background is fading
+   * to it; the window is told only when either changes. Answers whether the colour changed.
+   */
+  private setTint(tab: Tab, part: { meta?: string | null; page?: string | null; fade?: TintFade | null }): boolean {
+    if ("meta" in part) tab.meta = part.meta;
+    if ("page" in part) tab.page = part.page;
+    const next = tab.meta ?? tab.page ?? undefined;
+    const fade = next && !tab.meta && part.fade ? part.fade : undefined;
+    const moved = next !== tab.tint;
+    if (!moved && fade?.ms === tab.fade?.ms && fade?.ease === tab.fade?.ease) return false;
+    tab.tint = next;
+    tab.fade = fade;
+    this.o.onChange();
+    return moved;
+  }
+
+  /** A look at a tab's page for its colours (`TINT_PROBE_SCRIPT`): cheap, never throws, an answer for a document gone or an older look dropped. */
+  private async lookTint(tab: Tab): Promise<void> {
+    if (tab.id === SIGNIN_TAB || !this.alive(tab)) return;
+    const doc = tab.docs ?? 0;
+    const seq = (tab.looks = (tab.looks ?? 0) + 1);
+    let answer: unknown = null;
+    try {
+      answer = await Promise.race([tab.view.webContents.executeJavaScript(TINT_PROBE_SCRIPT).catch(() => null), new Promise((r) => setTimeout(() => r(null), TINT_ANSWER_MS))]);
+    } catch {
+      return;
+    }
+    if (!Array.isArray(answer) || !this.alive(tab) || (tab.docs ?? 0) !== doc || tab.looks !== seq) return;
+    this.setTint(tab, readTintProbe(answer));
+  }
+
+  /**
+   * Waits for the tab's page to change its colours by itself, with no navigation (`TINT_WATCH_SCRIPT`:
+   * an app's own light/dark switch). The watch answers with a look the page took in the frame that
+   * shows the change, and the bar takes it at once, so it turns with the page; two later looks
+   * (`TINT_SETTLE_MS` and four times that) make sure of the colour in case the page goes on
+   * restyling. Then it waits again: at once when the colour changed (a second click on the page's
+   * switch is followed as fast), else `TINT_SETTLE_MS` later, so a page that mutates its root without
+   * pause, its colour the same, costs one look in that time, never a hot loop. One watch per tab and
+   * document; an answer for a document gone is dropped (the next document's `dom-ready` arms its
+   * own), and a watch that fails is not retried until then.
+   */
+  private watchTint(tab: Tab): void {
+    if (tab.id === SIGNIN_TAB || !this.alive(tab)) return;
+    const doc = tab.docs ?? 0;
+    if (tab.watching === doc) return;
+    tab.watching = doc;
+    const here = () => this.alive(tab) && (tab.docs ?? 0) === doc;
+    const same = () => here() && tab.watching === doc;
+    tab.view.webContents.executeJavaScript(TINT_WATCH_SCRIPT).then(
+      (answer) => {
+        if (!same()) return;
+        tab.watching = undefined;
+        if (!Array.isArray(answer)) return;
+        // Newer than any look still on its way: that one is dropped.
+        tab.looks = (tab.looks ?? 0) + 1;
+        const moved = this.setTint(tab, readTintProbe(answer));
+        for (const t of tab.settle ?? []) clearTimeout(t);
+        tab.settle = [TINT_SETTLE_MS, TINT_SETTLE_MS * 4].map((ms) => setTimeout(() => void (here() && this.lookTint(tab)), ms));
+        if (moved) this.watchTint(tab);
+        else setTimeout(() => void (here() && this.watchTint(tab)), TINT_SETTLE_MS);
+      },
+      () => {
+        if (same()) tab.watching = undefined;
+      },
+    );
   }
 
   /**
@@ -538,6 +645,7 @@ export class Views {
     const wc = view.webContents;
     const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
     this.appRules(space, tab, wc, t, leave);
+    this.tintOf(tab, wc);
     this.common(space, tab, wc, t);
     void wc.loadURL(t.url).catch(() => {});
     return tab;
@@ -573,6 +681,29 @@ export class Views {
     // A new window the page asks for: a window of the client on the app's own origins, the browser
     // for anything else, nothing without the person's gesture (app-view.ts `decidePopup`).
     this.windowsOf(space, tab, wc);
+  }
+
+  /**
+   * The bar's colour for an app's tab: the page's `theme-color` as Electron reports it, and a look at
+   * the page (its meta and background) once its document is ready, after each load and in-page
+   * navigation, and whenever the page changes its colours by itself (`watchTint`, armed once its
+   * document is ready); a new document starts with none until its page reports.
+   */
+  private tintOf(tab: Tab, wc: WebContents): void {
+    if (tab.id === SIGNIN_TAB) return;
+    wc.on("did-change-theme-color", (_e, color) => this.setTint(tab, { meta: parseTint(color) }));
+    wc.on("did-navigate", () => {
+      tab.docs = (tab.docs ?? 0) + 1;
+      this.setTint(tab, { meta: null, page: null });
+    });
+    wc.on("dom-ready", () => {
+      void this.lookTint(tab);
+      this.watchTint(tab);
+    });
+    wc.on("did-stop-loading", () => void this.lookTint(tab));
+    wc.on("did-navigate-in-page", (_e, _url, isMainFrame) => {
+      if (isMainFrame) setTimeout(() => void this.lookTint(tab), TINT_SETTLE_MS);
+    });
   }
 
   private common(space: Space, tab: Tab, wc: WebContents, t: { id: string }): void {
@@ -778,19 +909,4 @@ export class Views {
       this.o.onChange();
     });
   }
-}
-
-/** The window's picture with the view's drawn over it where it sits (both BGRA bitmaps at the window's scale). */
-export function composeShot(base: NativeImage, overlay: NativeImage, rect: Rect, scale: number): NativeImage {
-  const bs = base.getSize(scale);
-  const os = overlay.getSize(scale);
-  const out = Buffer.from(base.toBitmap({ scaleFactor: scale }));
-  const src = overlay.toBitmap({ scaleFactor: scale });
-  if (out.length !== bs.width * bs.height * 4 || src.length !== os.width * os.height * 4) return base;
-  const x0 = Math.round(rect.x * scale);
-  const y0 = Math.round(rect.y * scale);
-  const rows = Math.min(os.height, bs.height - y0);
-  const cols = Math.min(os.width, bs.width - x0);
-  for (let y = 0; y < rows; y++) src.copy(out, ((y0 + y) * bs.width + x0) * 4, y * os.width * 4, (y * os.width + cols) * 4);
-  return nativeImage.createFromBitmap(out, { width: bs.width, height: bs.height, scaleFactor: scale });
 }

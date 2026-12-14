@@ -8,22 +8,17 @@ import { type TerminalConfig, loadTerminalConfig } from "./terminal/index.ts";
 import { type DesktopConfig, loadDesktopConfig } from "./desktop/config.ts";
 import { type RouterConfig, loadRouterConfig } from "./router/index.ts";
 import { catalogSources } from "./packages/catalog-sources.ts";
+import { expandHome } from "./host-fs.ts";
+import { listenPortOf } from "./port.ts";
+import { ENTRY, SPACE_ROOT } from "./paths.ts";
 
 /**
  * ai-space configuration: the workspace `.env` (and the process environment)
- * read into one `Config`, plus the openers the entry point and the CLI share.
+ * read into one `Config`, plus the openers the entry point and the CLI share. The checkout's paths are
+ * `paths.ts`.
  * `src/index.ts` boots the services from it; `src/cli/` reads it for the
  * commands that work on the workspace without a running ai-space.
  */
-
-/** The shared skills apps reference as `space:<name>`: the checkout's `skills/` directory. */
-export const SHARED_SKILLS = resolve(import.meta.dir, "..", "..", "skills");
-
-/** The checkout root (where `bin/`, `skills/` and `src/` are). */
-export const SPACE_ROOT = resolve(import.meta.dir, "..", "..");
-
-/** The entry point the scheduler's tasks spawn (`bun src/index.ts backup <app>`). */
-export const ENTRY = resolve(import.meta.dir, "..", "index.ts");
 
 /** journalctl, the way apps run today (user units named after the app). */
 export const DEFAULT_SERVICE_LOGS = "journalctl --user -u {app} -n {lines} --no-pager {follow}";
@@ -94,7 +89,7 @@ export type Config = {
   hubToken: string;
   /** Runtimes other spaces may use through `/api/peer/model/*` (SPACE_PEER_MODEL, comma-separated, docs/model-machines.md); empty = none. */
   peerModel: string[];
-  /** More names this space answers besides IPs, localhost, the panel host and the router's domain (SPACE_ALLOWED_HOSTS, src/space/hosts.ts). */
+  /** More names this space answers besides IPs, localhost, the panel host and the router's domain (SPACE_ALLOWED_HOSTS, src/space/auth/hosts.ts). */
   allowedHosts: string;
   /** The web terminal (docs/terminal.md): off unless SPACE_TERMINAL_ENABLED is set. */
   terminal: TerminalConfig;
@@ -140,6 +135,8 @@ export function loadConfig(ws: Workspace, env: Record<string, string | undefined
   const router = loadRouterConfig(env);
   for (const w of router.warnings) console.warn(`[router] ${w}`);
   const supervisor = loadSupervisor(env);
+  const port = listenPortOf(env);
+  if (port === undefined) throw new Error("SPACE_PORT must be an integer from 0 to 65535");
   const packagePort = env.SPACE_PACKAGE_PORT?.trim() ? Number(env.SPACE_PACKAGE_PORT) : undefined;
   if (packagePort !== undefined && (!Number.isInteger(packagePort) || packagePort < 1 || packagePort > 65535)) throw new Error("SPACE_PACKAGE_PORT must be an integer from 1 to 65535");
   return {
@@ -150,14 +147,14 @@ export function loadConfig(ws: Workspace, env: Record<string, string | undefined
     backupMaxAgeMs: Math.max(1, Number(env.SPACE_BACKUP_MAX_AGE_HOURS ?? 48) || 48) * 3600_000,
     backupTimeoutMs: Math.max(1, Number(env.SPACE_BACKUP_TIMEOUT_MIN ?? 30) || 30) * 60_000,
     host: env.SPACE_HOST?.trim() || "127.0.0.1",
-    port: Number(env.SPACE_PORT ?? 8700),
+    port,
     dbPath: resolve(env.SPACE_DB?.trim() || join(ws.data, "space.db")),
     auth: parseAuthMode(env.SPACE_AUTH),
     extraAppDirs: (env.SPACE_APPS ?? "")
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean)
-      .map((p) => resolve(p.replace(/^~(?=$|\/)/, process.env.HOME ?? homedir()))),
+      .map((p) => resolve(expandHome(p, process.env.HOME ?? homedir()))),
     apiToken: env.SPACE_API_TOKEN?.trim() ?? "",
     packageTrustKeys: (env.SPACE_PACKAGE_TRUST_KEYS ?? "").split(",").map((s) => s.trim()).filter(Boolean).map((p) => resolve(ws.home, p)),
     appCatalogs: catalogSources(env.SPACE_APP_CATALOG, ws.home),

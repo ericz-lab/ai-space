@@ -1,0 +1,108 @@
+import type { RuntimeFeatures } from "../../space/develop/api.ts";
+import type { CliUnavailable, CliView } from "../../space/develop/cli.ts";
+import type { FileHit, FileSearch } from "../../space/develop/files-search.ts";
+import type { ProjectSkill } from "../../space/develop/commands.ts";
+import type { DirListing } from "../../space/develop/paths.ts";
+import type { ProjectView, SessionState, SessionView } from "../../space/develop/service.ts";
+import type { LimitView, StatusSummary } from "../../space/develop/status.ts";
+import type { NotifySetting, Permission } from "../../space/develop/store.ts";
+import type { ChatImage } from "../chat-images.ts";
+import { getJson, sendJson } from "../api.ts";
+import { agentPath } from "../run-follow.ts";
+
+/**
+ * The Develop page's reads and writes (docs/develop.md#routes): its own routes under
+ * `/api/develop/*`, and the Developer's chat routes, where a turn names its Develop session
+ * (`develop`) and the Space takes the directory from it. The views' types come from the server
+ * (src/space/develop/) as type-only imports, so the page's bundle carries none of its code.
+ */
+
+export type { CliUnavailable, CliView, DirListing, FileHit, LimitView, NotifySetting, Permission, ProjectView, RuntimeFeatures, SessionState, SessionView, StatusSummary };
+export const PERMISSIONS: Permission[] = ["ask", "edit", "plan", "full"];
+
+// Chat or CLI (docs/develop.md#chat-or-cli)
+/** Back to chat: the CLI ends and the chat catches up before this answers. */
+export const closeCli = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/cli/close`);
+
+// Usage and status (docs/develop.md#usage-and-status)
+
+/** A search hit: a session by its title (`seq` null), or a message of its transcript. */
+export type SearchHit = { session: number; title: string; seq: number | null; role: "user" | "ai" | null; snippet: string | null; archived?: boolean };
+
+export const loadSummary = () => getJson<{ summary: StatusSummary }>("/api/develop/summary");
+export const loadSettings = () => getJson<{ notify: NotifySetting }>("/api/develop/settings");
+export const saveSettings = (notify: NotifySetting) => sendJson<{ notify: NotifySetting }>("PATCH", "/api/develop/settings", { notify });
+/** Archived sessions only with `archived` (the sidebar's Show archived). */
+export const searchSessions = (q: string, archived = false) => getJson<{ hits: SearchHit[] }>(`/api/develop/search?q=${encodeURIComponent(q)}${archived ? "&archived=1" : ""}`);
+export const recreateWorktree = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/worktree`);
+/** The page's watch stream; `open` is the session the page shows while it is visible. */
+export const watchUrl = (open: number | null) => `/api/develop/watch${open ? `?open=${open}` : ""}`;
+
+/** A transcript message as `GET …/sessions/:sid` answers it. */
+export type HistoryMessage = { role: "user"; text: string; /** Codex: the turn it belongs to. */ turnId?: string } | { role: "ai"; text: string; steps?: import("../chat-steps.ts").HistoryStep[] };
+
+/** A run as `GET …/runs/:id` answers it. */
+export type RunView = { id: string; status: "running" | "done" | "error" | "stopped" | "timeout" | "interrupted"; message: string; error: string | null; startedAt: number; finishedAt: number | null };
+
+/** The Developer's routes on this Space. */
+export const DEVELOPER = "space/developer";
+export const developerBase = agentPath(DEVELOPER);
+
+/** With `archived`, the archived sessions come with the others (`?archived=all`); `runtimes` is what each runtime's chat can do. */
+export const loadDevelop = (archived = false) => getJson<{ projects: ProjectView[]; sessions: SessionView[]; limits?: LimitView[]; summary?: StatusSummary; runtimes?: Record<string, RuntimeFeatures> }>(`/api/develop${archived ? "?archived=all" : ""}`);
+export const addProject = (path: string, name?: string) => sendJson<{ project: ProjectView }>("POST", "/api/develop/projects", { path, ...(name ? { name } : {}) });
+export const patchProject = (id: number, patch: { name?: string; pinned?: boolean }) => sendJson<{ project: ProjectView }>("PATCH", `/api/develop/projects/${id}`, patch);
+export const removeProject = (id: number) => sendJson<{ sessions: number }>("DELETE", `/api/develop/projects/${id}`);
+export const listDirs = (path?: string | null) => getJson<DirListing>(`/api/develop/dirs${path ? `?path=${encodeURIComponent(path)}` : ""}`);
+export const createSession = (body: { project: number; mode: "checkout" | "worktree"; branch?: string; model?: string | null; permission?: Permission; effort?: string | null }) => sendJson<{ session: SessionView }>("POST", "/api/develop/sessions", body);
+/** One session, for an open one the list leaves out (archived). */
+export const loadSession = (id: number) => getJson<{ session: SessionView }>(`/api/develop/sessions/${id}`);
+export const patchSession = (id: number, patch: { title?: string; pinned?: boolean; archived?: boolean; read?: boolean; model?: string | null; permission?: Permission; effort?: string | null }) => sendJson<{ session: SessionView }>("PATCH", `/api/develop/sessions/${id}`, patch);
+export const loadTranscript = (sid: string) => getJson<{ messages: HistoryMessage[] }>(`${developerBase}/sessions/${encodeURIComponent(sid)}`);
+// ---------------------------------------------------------------- the transcript (docs/develop.md#transcript)
+/** The session's Claude Code transcript lines; `events: null` when it keeps none (read the agent's route then). */
+// Transcript figures: `marks` (a Codex turn's snapshot and figures by its id) and `cutAfter` when `events` is null
+export const loadDevelopTranscript = (id: number) => getJson<{ events: unknown[] | null; marks?: Record<string, unknown>; cutAfter?: string }>(`/api/develop/sessions/${id}/transcript`);
+/** Fork from here: a new session on a copy of this one's conversation. */
+export const forkSession = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/fork`);
+
+export const loadRun = (runId: string) => getJson<{ run: RunView }>(`${developerBase}/runs/${encodeURIComponent(runId)}`);
+
+/** The chat route's permission mode for the page's permission (docs/develop.md#the-agent). */
+export const permissionMode = (p: Permission): string | undefined => (p === "edit" ? "acceptEdits" : p === "plan" ? "plan" : p === "full" ? "bypassPermissions" : undefined);
+
+/** What a turn carries besides the session: the words, pictures, and the session's model, permission and effort. */
+export type Turn = { message: string; images: ChatImage[] };
+
+/**
+ * Start a turn on a Develop session: the run's id. The run belongs to the Space (docs/panel.md#background-runs),
+ * so the response's own stream is let go at once and the page follows the run by its id.
+ */
+export async function startTurn(s: Pick<SessionView, "id" | "model" | "permission" | "effort">, turn: Turn): Promise<string> {
+  const mode = permissionMode(s.permission);
+  const r = await fetch(`${developerBase}/chat`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ develop: s.id, message: turn.message, interactive: true, ...(turn.images.length ? { images: turn.images } : {}), ...(s.model ? { model: s.model } : {}), ...(mode ? { permissionMode: mode } : {}), ...(s.effort ? { effort: s.effort } : {}) }),
+  });
+  const runId = r.headers.get("x-run-id");
+  if (!r.ok || !runId) {
+    const j: unknown = await r.json().catch(() => null);
+    const error = j && typeof j === "object" && "error" in j && typeof j.error === "string" ? j.error : "";
+    throw new Error(error || `HTTP ${r.status}`);
+  }
+  void r.body?.cancel().catch(() => {});
+  return runId;
+}
+
+/** Add words to a running turn; rejects (409) when it cannot take them now, so the caller queues them. */
+export async function steerTurn(runId: string, turn: Turn): Promise<void> {
+  await sendJson("POST", `${developerBase}/runs/${encodeURIComponent(runId)}/steer`, { message: turn.message, ...(turn.images.length ? { images: turn.images } : {}) });
+}
+
+// Composer: `@` files and `/` commands (docs/develop.md#composer)
+
+export type CommandsView = { skills: ProjectSkill[]; runtimes: Record<string, RuntimeFeatures> };
+
+export const searchFiles = (session: number, q: string) => getJson<FileSearch>(`/api/develop/sessions/${session}/files?q=${encodeURIComponent(q)}`);
+export const loadCommands = (session: number) => getJson<CommandsView>(`/api/develop/sessions/${session}/commands`);

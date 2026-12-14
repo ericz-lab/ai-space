@@ -1,10 +1,15 @@
+import type { Run } from "../space/scheduler/types.ts";
 import type { ModelChoice } from "./api.ts";
 import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type AppInfo, type RunInfo, type TaskInfo, dateTime, fmtDuration, getJson, isImgIcon, relTime, scheduleText, sendJson, untilTime } from "./api.ts";
+import { type AppInfo, type TaskInfo, getJson, loadPeer, peerApi, sendJson } from "./api.ts";
+import { type AppLabel, AppGroupList, type AppSummary, type T } from "./AppGroupList.tsx";
+import { Icon } from "./Tiles.tsx";
+import { dateTime, fmtDuration, relTime, scheduleText, untilTime } from "./format.ts";
 import { type Key, type Lang, localized, useLang } from "./i18n.ts";
-import { PAGE } from "./panel-link.ts";
 import { pollWhileVisible } from "./poll.ts";
+import { EmptyState, Loading, Notice } from "./States.tsx";
+import { Window } from "./Window.tsx";
 
 // Tasks window: scheduler state and per-task model selection, by machine and app.
 // - Reads `GET /api/tasks` when opened and every 30 s while open; the list is small (tens of tasks).
@@ -19,15 +24,13 @@ import { pollWhileVisible } from "./poll.ts";
 //   own back button returns to the list); the standalone window holds it here.
 // Model changes use a narrow same-origin panel route; the browser never holds the operator token.
 
-type AppLabel = { title: string; i18n?: AppInfo["i18n"]; icon: string };
-type T = (key: Key, vars?: Record<string, string | number>) => string;
 /** One app's tasks on one machine. */
 export type TaskGroup = { key: string; app: string; peer?: string; title: string; icon: string; list: TaskInfo[] };
 /** One peer's part of the page: its tasks, or why there are none. */
 export type PeerTasks = { peer: string; tasks?: TaskInfo[]; error?: string; old?: boolean };
 
 /** The task routes of this machine, or of a peer through the hub. */
-const tasksBase = (peer?: string) => (peer ? `/api/peers/${encodeURIComponent(peer)}/tasks` : "/api/tasks");
+const tasksBase = (peer?: string) => peerApi(peer, "/tasks");
 export const runsPath = (id: string, peer?: string) => `${tasksBase(peer)}/${encodeURIComponent(id)}/runs?limit=20`;
 export const modelsPath = (peer?: string) => `${tasksBase(peer)}/models`;
 export const modelPath = (id: string, peer?: string) => (peer ? `${tasksBase(peer)}/${encodeURIComponent(id)}/model` : `/api/panel/tasks/${encodeURIComponent(id)}/model`);
@@ -39,25 +42,7 @@ export function counts(list: TaskInfo[]): { total: number; active: number; faili
 }
 
 /** A peer's tasks; a peer whose core has no such route (404) is marked old rather than failed. */
-export async function loadPeerTasks(peer: string): Promise<PeerTasks> {
-  try {
-    const r = await fetch(tasksBase(peer));
-    if (r.status === 404 && !/^unknown peer/.test(((await r.clone().json().catch(() => ({}))) as { error?: string }).error ?? "")) return { peer, old: true };
-    // An older core answers a path it does not know with its page, not JSON.
-    if (r.ok && !r.headers.get("content-type")?.includes("json")) return { peer, old: true };
-    const d = (await r.json()) as { ok: boolean; error?: string; tasks?: TaskInfo[] };
-    if (!d.ok) return { peer, error: d.error || `HTTP ${r.status}` };
-    return { peer, tasks: d.tasks ?? [] };
-  } catch (e) {
-    return { peer, error: String((e as Error).message || e) };
-  }
-}
-
-function Ico({ icon }: { icon: string }) {
-  const [broken, setBroken] = useState(false);
-  if (isImgIcon(icon) && !broken) return <img src={icon} alt="" loading="lazy" onError={() => setBroken(true)} />;
-  return <>{isImgIcon(icon) ? "📦" : icon || "📦"}</>;
-}
+export const loadPeerTasks = (peer: string): Promise<PeerTasks> => loadPeer(peer, "/tasks", (d) => ({ tasks: (d.tasks ?? []) as TaskInfo[] }));
 
 /** Status class of a row: the dot colour follows the last outcome; off and orphaned rows are muted. */
 function rowStatus(t: TaskInfo): { cls: string; key: Key; n?: number } {
@@ -76,21 +61,23 @@ function rowStatus(t: TaskInfo): { cls: string; key: Key; n?: number } {
   }
 }
 
-const RUN_STATUS: Record<RunInfo["status"], Key> = { ok: "status.ok", error: "tasks.error", skipped: "tasks.skipped" };
+const RUN_STATUS: Record<Run["status"], Key> = { ok: "status.ok", error: "tasks.error", skipped: "tasks.skipped" };
 
 function Runs({ taskId, peer }: { taskId: string; peer?: string }) {
   const { lang, t } = useLang();
-  const [runs, setRuns] = useState<RunInfo[] | null>(null);
+  const [runs, setRuns] = useState<Run[] | null>(null);
   const [err, setErr] = useState("");
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     setRuns(null);
-    getJson<{ runs: RunInfo[] }>(runsPath(taskId, peer))
+    setErr("");
+    getJson<{ runs: Run[] }>(runsPath(taskId, peer))
       .then((d) => setRuns(d.runs || []))
       .catch((e) => setErr(String((e as Error).message || e)));
-  }, [taskId, peer]);
-  if (err) return <p className="task-note">{t("common.unavailable", { error: err })}</p>;
-  if (runs === null) return <p className="task-note">{t("common.loading")}</p>;
-  if (!runs.length) return <p className="task-note">{t("tasks.noRuns")}</p>;
+  }, [taskId, peer, tries]);
+  if (err) return <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err })}</Notice>;
+  if (runs === null) return <Loading small />;
+  if (!runs.length) return <EmptyState small title={t("tasks.noRuns")} />;
   return (
     <div className="runs">
       {runs.map((r) => (
@@ -150,7 +137,7 @@ function ModelPicker({ task, peer, onSaved }: { task: TaskInfo; peer?: string; o
   return <div className="task-model">
     <label htmlFor={selectId}>{t("tasks.model")}</label>
     <div className="task-model-controls">
-      <select id={selectId} value={value} disabled={busy || !loaded || task.orphaned} onChange={(e) => void save(e.target.value)}>
+      <select className="setselect" id={selectId} value={value} disabled={busy || !loaded || task.orphaned} onChange={(e) => void save(e.target.value)}>
         <option value="">{t("tasks.modelDefault", { model: task.base?.model ?? t("chat.modelDefault") })}</option>
         {value && !eligible.some((o) => o.value === value) && <SavedChoice value={value} t={t} />}
         {[...new Set(eligible.map((o) => o.runtime))].map((runtime) => <optgroup key={runtime} label={runtime}>
@@ -215,42 +202,18 @@ function TaskRow({ t, peer, open, onToggle, onSaved }: { t: TaskInfo; peer?: str
   );
 }
 
-/** One machine's apps, one line each, for reading; a click opens the app's tasks. */
-export function TaskAppList({ groups, onOpen, t, heading, note }: { groups: TaskGroup[]; onOpen: (key: string) => void; t: T; heading?: string; note?: string }) {
-  if (groups.length === 0 && !note) return null;
-  return (
-    <section className="task-group app-model-list">
-      {heading && (
-        <div className="task-app">
-          <span className="svc-name">{heading}</span>
-        </div>
-      )}
-      {note && <p className="task-note">{note}</p>}
-      {groups.map((g) => {
-        const c = counts(g.list);
-        return (
-          <div key={g.key} className="taskrow">
-            <button className="task-main app-model-row" data-app={g.key} onClick={() => onOpen(g.key)}>
-              <span className="svc-ico">
-                <Ico icon={g.icon} />
-              </span>
-              <span className="task-text">
-                <span className="task-line">
-                  <span className="task-name">{g.title}</span>
-                </span>
-                <span className="task-meta">
-                  <span>{t("tasks.summary", c)}</span>
-                  {c.failing > 0 && <span className="task-badge task-failing">{t("tasks.failingN", { n: c.failing })}</span>}
-                </span>
-              </span>
-              <span className="app-model-chev" aria-hidden="true">›</span>
-            </button>
-          </div>
-        );
-      })}
-    </section>
-  );
-}
+/** An app's line in the list (AppGroupList.tsx): how many of its tasks are on, and how many of those fail. */
+export const taskSummary = (t: T) => (g: TaskGroup): AppSummary => {
+  const c = counts(g.list);
+  return {
+    meta: (
+      <>
+        <span>{t("tasks.summary", c)}</span>
+        {c.failing > 0 && <span className="task-badge task-failing">{t("tasks.failingN", { n: c.failing })}</span>}
+      </>
+    ),
+  };
+};
 
 export default function Tasks({ open, onClose, onBack, embedded = false, selected: selectedProp, onSelect }: {
   open: boolean;
@@ -266,6 +229,7 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
   const [peers, setPeers] = useState<PeerTasks[]>([]);
   const [labels, setLabels] = useState<Record<string, AppLabel>>({});
   const [err, setErr] = useState("");
+  const [tries, setTries] = useState(0);
   const [openId, setOpenId] = useState<string | null>(null);
   const [selectedHere, setSelectedHere] = useState<string | null>(null);
   const selected = selectedProp === undefined ? selectedHere : selectedProp;
@@ -305,18 +269,11 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
       live = false;
       stop();
     };
-  }, [open]);
+  }, [open, tries]);
 
   useEffect(() => {
     if (!open) setSelectedHere(null);
   }, [open]);
-
-  useEffect(() => {
-    if (!open || embedded || PAGE) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose, embedded]);
 
   // An app's page starts at the top with every task closed; back on the list, the app just left keeps the focus and stays in view.
   useEffect(() => {
@@ -340,7 +297,7 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
     for (const task of list) byApp.set(task.app, [...(byApp.get(task.app) || []), task]);
     const title = (app: string) => (labels[keyOf(app)] ? localized(lang, labels[keyOf(app)]!).title : app);
     // A peer app the hub's list leaves out (one with the same link as a local app) still has its icon on the peer.
-    const iconOf = (app: string) => labels[keyOf(app)]?.icon || (peer ? `/api/peers/${encodeURIComponent(peer)}/apps/${encodeURIComponent(app)}/icon` : "📦");
+    const iconOf = (app: string) => labels[keyOf(app)]?.icon || (peer ? peerApi(peer, `/apps/${encodeURIComponent(app)}/icon`) : "📦");
     return [...byApp.entries()]
       .map(([app, of]) => ({ key: keyOf(app), app, ...(peer ? { peer } : {}), title: title(app), icon: iconOf(app), list: of.sort((a, b) => a.name.localeCompare(b.name)) }))
       .sort((a, b) => a.title.localeCompare(b.title, lang as Lang));
@@ -359,41 +316,29 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
   const shown = counts(group ? group.list : [...(tasks ?? []), ...peers.flatMap((p) => p.tasks ?? [])]);
   const summary = tasks === null || (selected && !group) ? "" : `${t("tasks.summary", shown)}${shown.failing ? t("tasks.failing", { n: shown.failing }) : ""}`;
 
-  return (
-    <div ref={root} className={embedded ? "settings-detail" : `overlay${open ? "" : " off"}`} onClick={(e) => !embedded && e.target === e.currentTarget && onClose()}>
-      <div className="tasks" role={embedded ? "region" : "dialog"} aria-label={selected ? (group?.title ?? selected) : t("tasks.title")}>
-      <div className="task-head">
-        {!embedded && (selected || onBack) && (
-          <button className="chat-hbtn back" title={t("common.back")} onClick={() => (selected ? select(null) : onBack?.())}>
-            ‹
-          </button>
-        )}
-        {selected && group && (
-          <span className="svc-ico">
-            <Ico icon={group.icon} />
-          </span>
-        )}
-        <b>{selected ? (group?.title ?? selected) : t("tasks.title")}</b>
-        <span className="chat-sub">{[group?.peer ? t("appModels.onPeer", { peer: group.peer }) : "", summary].filter(Boolean).join(" · ")}</span>
-        {!embedded && (<button className="chat-hbtn" title={t("common.close")} onClick={onClose}>
-          ✕
-        </button>)}
-      </div>
+  const title = selected ? (group?.title ?? selected) : t("tasks.title");
+  const icon = selected && group && (
+    <span className="svc-ico">
+      <Icon icon={group.icon} fallback="📦" />
+    </span>
+  );
+  const sub = [group?.peer ? t("appModels.onPeer", { peer: group.peer }) : "", summary].filter(Boolean).join(" · ");
+  const body = (
       <div className="task-body">
-        {err && <p className="task-note">{t("common.unavailable", { error: err })}</p>}
-        {tasks === null && !err && <p className="task-note">{t("common.loading")}</p>}
-        {tasks !== null && !selected && all.length === 0 && peers.length === 0 && <p className="task-note">{t("tasks.empty")}</p>}
-        {tasks !== null && selected && !group && !peerGroups.some(loading) && <p className="task-note">{t("tasks.appGone")}</p>}
+        {err && <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err })}</Notice>}
+        {tasks === null && !err && <Loading />}
+        {tasks !== null && !selected && all.length === 0 && peers.length === 0 && <EmptyState title={t("tasks.empty")} hint={t("tasks.emptyHint")} />}
+        {tasks !== null && selected && !group && !peerGroups.some(loading) && <EmptyState title={t("tasks.appGone")} />}
         {!selected && tasks !== null && (
-          <TaskAppList groups={groups} onOpen={select} t={t} {...(peers.length ? { heading: t("appModels.here"), ...(groups.length === 0 ? { note: t("tasks.noneHere") } : {}) } : {})} />
+          <AppGroupList groups={groups} onOpen={select} summary={taskSummary(t)} {...(peers.length ? { heading: t("appModels.here"), ...(groups.length === 0 ? { note: t("tasks.noneHere") } : {}) } : {})} />
         )}
         {!selected &&
           peerGroups.map((p) => (
-            <TaskAppList
+            <AppGroupList
               key={p.peer}
               groups={p.groups}
               onOpen={select}
-              t={t}
+              summary={taskSummary(t)}
               heading={t("appModels.onPeer", { peer: p.peer })}
               {...(loading(p) ? { note: t("common.loading") } : p.old ? { note: t("tasks.peerOld", { peer: p.peer }) } : p.error ? { note: t("appModels.peerDown", { peer: p.peer, error: p.error }) } : p.groups.length === 0 ? { note: t("tasks.noneHere") } : {})}
             />
@@ -406,7 +351,37 @@ export default function Tasks({ open, onClose, onBack, embedded = false, selecte
           </section>
         )}
       </div>
+  );
+  // Inside Settings the page is a region of its body, with no shell of its own.
+  if (embedded)
+    return (
+      <div ref={root} className="settings-detail">
+        <div className="tasks" role="region" aria-label={title}>
+          <div className="task-head">
+            {icon}
+            <b>{title}</b>
+            <span className="chat-sub">{sub}</span>
+          </div>
+          {body}
+        </div>
       </div>
-    </div>
+    );
+  return (
+    <Window
+      open={open}
+      onClose={onClose}
+      keepMounted
+      size="s"
+      className="tasks"
+      surfaceRef={root}
+      title={title}
+      icon={icon}
+      subtitle={sub}
+      // Back from an app's page to the list, and from the list to Settings when it was opened there.
+      onBack={selected ? () => select(null) : onBack}
+      onEscape={() => (selected ? (select(null), true) : false)}
+    >
+      {body}
+    </Window>
   );
 }

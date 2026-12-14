@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { AGENT_GAP_MS, BEAT_GAP_MS, BEAT_MAX_STEP_MS, BEAT_MIN_INTERVAL_MS, type DeviceAppUsageRow, type DeviceClient, type DeviceUsageRow, type BeatResult, type Kind, type Source, type UsageRow } from "./types.ts";
+import { addMissingColumns } from "../sqlite.ts";
 
 /**
  * Usage in space.db (docs/usage.md): one row per open, and segments of time in
@@ -62,9 +63,7 @@ export class UsageStore {
     opts: { retentionDays?: number } = {},
   ) {
     db.exec(SCHEMA);
-    const columns = new Set(db.query<{ name: string }, []>("PRAGMA table_info(usage_device_segments)").all().map(c => c.name));
-    if (!columns.has("app")) db.exec("ALTER TABLE usage_device_segments ADD COLUMN app TEXT");
-    if (!columns.has("sequence")) db.exec("ALTER TABLE usage_device_segments ADD COLUMN sequence INTEGER NOT NULL DEFAULT -1");
+    addMissingColumns(db, "usage_device_segments", { app: "TEXT", sequence: "INTEGER NOT NULL DEFAULT -1" });
     const days = opts.retentionDays ?? 0;
     this.retentionMs = days > 0 ? days * 86400_000 : 0;
   }

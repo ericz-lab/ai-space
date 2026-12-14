@@ -107,7 +107,7 @@ git push <host> main      # 检出到 ~/.ai-space/core，运行 deploy/install.s
 
 `deploy/install.sh` 把 `deploy/ai-space.service` 装进 `~/.config/systemd/user/`，开启 linger，重启服务（在 Mac 上改为写一个 LaunchAgent；两者都由 `space service` 管理）。日志：`space logs space -f`。
 
-然后在 `~/.ai-space/core` 里运行 `bun run setup`。它先做基础配置：检查基础安装需要的工具（bun、git、一个已登录的 AI 运行时），询问核心配置项，并选择由谁运行各 app 的服务。之后再提供可选扩展，每一项也可以以后单独运行：`space setup github`、`ingress`（经隧道的域名访问，会打印 Cloudflare 的 `cf` 命令）、`backup`、`notifications`、`peers`。
+然后在 `~/.ai-space/core` 里运行 `bun run setup`。它先做基础配置：检查基础安装需要的工具（bun 和一个已登录的 AI 运行时；git 可选，只有从源码安装 app、`space app new` 和 Fix Engineer 需要它），询问核心配置项，并选择由谁运行各 app 的服务。之后再提供可选扩展，每一项也可以以后单独运行：`space setup github`、`ingress`（经隧道的域名访问，会打印 Cloudflare 的 `cf` 命令）、`backup`、`notifications`、`peers`。
 
 </details>
 
@@ -235,6 +235,8 @@ space backup ls                       # 每个 app 数据的快照
 | [应用目录](docs/app-catalog.md) | [存储](docs/storage.md) | [终端](docs/terminal.md) | [多语言](docs/i18n.md) |
 | | [通知](docs/notify.md) · [模型](docs/model.md) · [语音](docs/speech.md) · [对话](docs/chat.md) | [面板](docs/panel.md) · [使用统计](docs/usage.md) | [路线图](docs/roadmap.md) |
 
+全部文档按主题分组：[文档索引](docs/repository-map.md#docs)。
+
 ## 🧑‍💻 开发
 
 ```bash
@@ -242,7 +244,7 @@ bun install
 bun run init           # 创建 ~/.ai-space（幂等）
 bun run start          # 在 127.0.0.1:8700 启动 Space API 和面板
 bun run dev            # 热重载，包括 web UI
-bun run check          # 类型检查 + 测试
+bun run check          # 类型检查、lint、boundaries、boundary-casts、deadcode、测试
 bun run hooks          # 每个 clone 一次：push 前自动运行检查
 ```
 

@@ -1,0 +1,30 @@
+{
+  "title": "Pour-over in four steps",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "background": "#f4ede2",
+  "scenes": [
+    {
+      "id": "open", "title": "A better cup", "file": "scenes/open.html", "duration": 4.5,
+      "transition": { "type": "fade", "duration": 0.6 }
+    },
+    {
+      "id": "grind", "title": "Grind", "file": "scenes/grind.html", "duration": 5,
+      "transition": { "type": "slide", "duration": 0.7 },
+      "captions": [{ "start": 0.8, "end": 4.6, "text": "Weigh 20 g of beans and grind them like coarse sand." }]
+    },
+    {
+      "id": "bloom", "title": "Bloom", "file": "scenes/bloom.html", "duration": 5,
+      "transition": { "type": "wipe", "duration": 0.6 },
+      "captions": [{ "start": 0.8, "end": 4.6, "text": "Wet the grounds with 40 g of water and let them breathe for 30 seconds." }]
+    },
+    {
+      "id": "pour", "title": "Pour", "file": "scenes/pour.html", "duration": 6,
+      "transition": { "type": "dip", "duration": 0.8 },
+      "captions": [{ "start": 0.6, "end": 5.4, "text": "Pour in slow circles from the middle out, until the scale reads 320 g." }]
+    },
+    { "id": "enjoy", "title": "Enjoy", "file": "scenes/enjoy.html", "duration": 5 }
+  ],
+  "captions": [{ "start": 19.8, "end": 22.6, "text": "Ready in about three and a half minutes." }]
+}

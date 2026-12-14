@@ -8,8 +8,10 @@ import type { ChatCallbacks, ChatTurn, RuntimeAdapter, SteerInput } from "../run
 import { removeTemp } from "../testing.ts";
 import { TeamStore } from "../team/store.ts";
 import { captureHandler, createOrdersRoutes } from "./api.ts";
+import { topicReplyPort } from "./inbox.ts";
 import { directorSystemPrompt, engineerSystemPrompt, turnMessage } from "./prompt.ts";
-import { DIRECTOR_ID, OrdersService } from "./service.ts";
+import { DIRECTOR_AGENT } from "../agents/builtin.ts";
+import { OrdersService } from "./service.ts";
 import { fallbackTitle, parseDecision, sortPrompt } from "./sort.ts";
 import { lastWords, parseStatus, statusLine, stripStatus } from "./status.ts";
 import { OrdersStore } from "./store.ts";
@@ -20,7 +22,7 @@ const tempDir = () => {
   dirs.push(d);
   return d;
 };
-afterAll(() => dirs.forEach(removeTemp));
+afterAll(() => Promise.all(dirs.map(removeTemp)));
 
 const uuid = () => crypto.randomUUID();
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2, 3]);
@@ -40,6 +42,8 @@ function scripted(opts: { noSteer?: boolean; steer?: (turn: Turn, input: SteerIn
       return {
         kill: () => queueMicrotask(() => cb.onFinish("aborted")),
         ...(opts.noSteer ? {} : { steer: async (input: SteerInput) => { t.steered.push(input); opts.steer?.(t, input); } }),
+        // An answer resolves the request as a live runtime does.
+        respond: (id: string, decision: string, answers?: Record<string, string[]>) => { cb.onEvent(JSON.stringify({ type: "approval_resolved", id, decision, ...(answers ? { answers } : {}) })); return true; },
       };
     },
   } as unknown as RuntimeAdapter;
@@ -60,14 +64,14 @@ function harness(opts: { decide?: (prompt: string) => Promise<string | undefined
   const { runtime, turns } = scripted({ noSteer: opts.noSteer, steer: opts.steer });
   const bodies: Record<string, unknown>[] = [];
   const events: { name: string; data: Record<string, unknown> }[] = [];
-  const notes: { title: string; text: string; url: string; key: string; channel?: string }[] = [];
+  const notes: { title: string; text: string; url: string; key: string; channel?: string; topic?: number }[] = [];
   const prompts: string[] = [];
   const chat = async (req: Request & { params: Record<string, string> }) => {
     const body = (await req.json()) as Record<string, unknown>;
     bodies.push(body);
     expect(req.params).toEqual({ app: "space", agent: "director" });
     try {
-      const run = runs.start({ agent: DIRECTOR_ID, runtime, turn: { message: String(body.message), images: (body.images as never) ?? [], sessionId: body.sessionId as string | undefined, permissionMode: body.permissionMode as string | undefined, interactive: body.interactive === true, cwd: "/" } });
+      const run = runs.start({ agent: DIRECTOR_AGENT, runtime, turn: { message: String(body.message), images: (body.images as never) ?? [], sessionId: body.sessionId as string | undefined, permissionMode: body.permissionMode as string | undefined, interactive: body.interactive === true, cwd: "/" } });
       return new Response("data: {}\n\n", { headers: { "x-run-id": run.id } });
     } catch (e) {
       if (e instanceof RunBusyError) return Response.json({ ok: false, error: e.message }, { status: 409 });
@@ -136,9 +140,19 @@ describe("director prompt", () => {
     expect(directorSystemPrompt("/ws")).toContain("no one to delegate to");
   });
 
-  test("the Engineer works in app-src, follows each app's AGENTS.md and deploys only when briefed to", () => {
+  test("the Engineer works in a new worktree, verifies, opens a pull request and deploys only when briefed to", () => {
     const p = engineerSystemPrompt("/ws", "/skills/app-fix/scope.ts");
-    for (const words of ["app-src/<app>/", "apps/<app>/ is the deployed copy", "its own AGENTS.md", "deploy channel it names", "Deploy only when the brief says to deploy", "bun /skills/app-fix/scope.ts app-src/<app>", "A message from the Director can arrive while you work"]) expect(p).toContain(words);
+    for (const words of ["app-src/<app>/", "apps/<app>/ is the deployed copy", "its own AGENTS.md", "deploy channel it names", "A message from the Director can arrive while you work"]) expect(p).toContain(words);
+    // A worktree per piece of work, next to the checkout, which stays as it was.
+    for (const words of ["A new worktree for every piece of work", "never work in a main checkout's tree", "`space worktree add <repo> --name <name>`", "app-src/<app>-<name>/", "leave the main checkout's branch, tree and any uncommitted changes in it as they were", "`space worktree rm <id>`"]) expect(p).toContain(words);
+    // The scope check runs on the worktree; the checks and the running thing come before the pull request.
+    for (const words of ["bun /skills/app-fix/scope.ts app-src/<app>-<name>", "see the change working in the running thing", "fails the same way on the untouched base"]) expect(p).toContain(words);
+    // A pull request without asking, none without a GitHub remote, and never a deploy unless briefed.
+    for (const words of ["open the pull request, without asking", "`gh pr create`", "no GitHub remote", "A pull request is not a deploy", "unless the brief says to deploy", '"not deployed"', "the pull request's URL or why there is none"]) expect(p).toContain(words);
+    // The shared skill's own steps do not override this.
+    expect(p).toContain("where its Source, Scope, Commit and Ship steps differ from the rules above, the rules above win");
+    expect(p).not.toContain("push origin when the checkout has one");
+    expect(engineerSystemPrompt("/ws")).toContain("scope.ts next to its SKILL.md) on app-src/<app>-<name>");
   });
 
   test("a turn's message names each order, how it came and its screenshot", () => {
@@ -236,7 +250,8 @@ describe("topic decision", () => {
 
   test("continue, new, an answer to the waiting topic, and the fallbacks", async () => {
     let answer: string | undefined | Promise<string | undefined> = '{"new": "Weather"}';
-    const h = harness({ decide: () => answer });
+    // The model's answers come back at once; only the hanging one below waits out the timeout.
+    const h = harness({ decide: () => answer, sortTimeoutMs: 200 });
     await h.service.submit({ clientId: uuid(), text: "明天天气怎么样", via: "voice" });
     await h.service.idle();
     expect(h.store.topic(1)).toMatchObject({ title: "Weather", state: "working" });
@@ -256,15 +271,17 @@ describe("topic decision", () => {
     for (const bad of [undefined, "no idea", '{"continue": 42}', new Promise<undefined>(() => {})]) {
       answer = bad;
       await h.service.submit({ clientId: uuid(), text: "Order the printer paper\nthank you" });
+      // Each order is sorted with its own answer before the next one replaces it.
+      await h.service.idle();
     }
     const h2 = harness({ decide: () => new Promise(() => {}), sortTimeoutMs: 30 });
     await h2.service.submit({ clientId: uuid(), text: "slow model" });
     await h2.service.idle();
     expect(h2.store.get(1)).toMatchObject({ routedBy: "fallback" });
     await h.service.idle();
-    const fallbacks = [3, 4, 5].map((id) => h.store.get(id)!);
+    const fallbacks = [3, 4, 5, 6].map((id) => h.store.get(id)!);
     expect(fallbacks.every((o) => o.routedBy === "fallback")).toBe(true);
-    expect(new Set(fallbacks.map((o) => o.topicId)).size).toBe(3);
+    expect(new Set(fallbacks.map((o) => o.topicId)).size).toBe(4);
     expect(h.store.topic(fallbacks[0]!.topicId!)!.title).toBe("Order the printer paper");
   }, 10_000);
 
@@ -377,7 +394,7 @@ describe("director turns", () => {
     expect(h.store.topic(1)!.state).toBe("needs-you");
     // The person answers in the chat: the topic follows that turn.
     const person = scripted();
-    const chatRun = h.runs.start({ agent: DIRECTOR_ID, runtime: person.runtime, turn: { message: "from the chat", sessionId: "sid-p", cwd: "/" } });
+    const chatRun = h.runs.start({ agent: DIRECTOR_AGENT, runtime: person.runtime, turn: { message: "from the chat", sessionId: "sid-p", cwd: "/" } });
     expect(h.store.topic(1)!.runId).toBe(chatRun.id);
     person.turns[0]!.end(`ok\n${statusLine("done")}`, "sid-p");
     await h.service.idle();
@@ -390,7 +407,7 @@ describe("director turns", () => {
       if (!raced) {
         raced = true;
         h.service.stop(); // not adopted by the watch: only the busy answer tells
-        h.runs.start({ agent: DIRECTOR_ID, runtime: person.runtime, turn: { message: "raced", sessionId: "sid-p", cwd: "/" } });
+        h.runs.start({ agent: DIRECTOR_AGENT, runtime: person.runtime, turn: { message: "raced", sessionId: "sid-p", cwd: "/" } });
       }
       return chat(r);
     };
@@ -430,7 +447,7 @@ describe("state, events and the notification", () => {
     expect(h.service.asking(h.store.topic(1)!)).toEqual(["Run rm -rf old/"]);
     t.cb.onEvent(JSON.stringify({ type: "approval_request", id: "a2", tool: "Bash", title: "Run ls" }));
     expect(h.notes).toHaveLength(1);
-    expect(h.notes[0]).toMatchObject({ title: "Waiting for you: Clean up", text: "Run rm -rf old/", url: "/#order=1", key: "orders:1" });
+    expect(h.notes[0]).toMatchObject({ title: "Waiting for you: Clean up", text: "Run rm -rf old/", url: "/#order=1", key: "orders:1", topic: 1 });
     t.cb.onEvent(JSON.stringify({ type: "approval_resolved", id: "a1", decision: "allow" }));
     expect(h.store.topic(1)!.state).toBe("needs-you");
     t.cb.onEvent(JSON.stringify({ type: "approval_resolved", id: "a2", decision: "allow" }));
@@ -451,6 +468,40 @@ describe("state, events and the notification", () => {
     const all = JSON.stringify(h.events);
     expect(all).not.toContain(Buffer.from(PNG).toString("base64"));
     expect(all).not.toContain(h.data);
+  });
+
+  test("from the inbox: the topic's approvals and questions with their run, answered there; a reply is an order in the topic", async () => {
+    const h = harness({ decide: () => '{"new": "Clean up"}' });
+    const port = topicReplyPort(h.service, h.store);
+    const target = { kind: "topic" as const, topic: 1 };
+    await h.service.submit({ clientId: uuid(), text: "clean up" });
+    await h.service.idle();
+    const t = h.turns[0]!;
+    const run = h.store.topic(1)!.runId!;
+    t.cb.onEvent(JSON.stringify({ type: "approval_request", id: "a1", tool: "Bash", title: "Run rm -rf old/", detail: "rm -rf old/" }));
+    t.cb.onEvent(JSON.stringify({ type: "approval_request", id: "q1", tool: "AskUserQuestion", title: "Ask", questions: [{ id: "which", header: "Pick", question: "Which one?", options: [{ label: "A", description: "the first" }], multiSelect: false }] }));
+    const view = await port.view(target);
+    expect(view).toMatchObject({ title: "Clean up", state: "needs-you", url: "/#orders=1" });
+    expect(view!.waiting).toEqual([
+      { run, id: "a1", tool: "Bash", title: "Run rm -rf old/", detail: "rm -rf old/" },
+      { run, id: "q1", tool: "AskUserQuestion", title: "Ask", detail: "", questions: [{ id: "which", header: "Pick", question: "Which one?", options: [{ label: "A", description: "the first" }], multiSelect: false }] },
+    ]);
+    // Only what this topic waits on is answered: another run or an unknown id is refused.
+    expect(await port.answer(target, "run-x", "a1", "allow")).toBe(false);
+    expect(await port.answer({ kind: "topic", topic: 9 }, run, "a1", "allow")).toBe(false);
+    expect(await port.answer(target, run, "a1", "deny")).toBe(true);
+    expect(await port.answer(target, run, "a1", "deny")).toBe(false);
+    expect(await port.answer(target, run, "q1", "allow", { which: ["A"] })).toBe(true);
+    expect((await port.view(target))!.waiting).toEqual([]);
+    expect(h.store.topic(1)!.state).toBe("working");
+    // A reply goes into the topic as an order from the inbox; the running turn takes it.
+    const out = await port.reply(target, "and the logs too");
+    expect(out).toEqual({ text: "order #2", how: "order", order: 2, url: "/#order=2" });
+    expect(h.store.get(2)).toMatchObject({ topicId: 1, via: "inbox", text: "and the logs too" });
+    await h.service.idle();
+    expect(t.steered).toHaveLength(1);
+    expect(await port.view({ kind: "topic", topic: 9 })).toBeUndefined();
+    await expect(port.reply({ kind: "topic", topic: 9 }, "x")).rejects.toThrow("topic 9 no longer exists");
   });
 
   test("a reply without a status line is done, a failed run is failed, notify off sends nothing", async () => {
@@ -562,6 +613,57 @@ describe("capture target and routes", () => {
     for (const [path, method, params] of [["/api/orders", "GET", {}], ["/api/orders/2/image", "GET", { id: "2" }], ["/api/orders", "POST", {}], ["/api/orders/settings", "PUT", {}]] as const) {
       expect((await call(path, method, method === "GET" ? undefined : { text: "x" }, params)).status).toBe(403);
     }
+  });
+});
+
+describe("the person marks a topic done", () => {
+  const route = (h: ReturnType<typeof harness>, id: number) => {
+    const routes = createOrdersRoutes({ service: h.service, store: h.store, team: h.team });
+    return routes["/api/orders/topics/:id/done"]!.POST!(Object.assign(new Request(`http://space.local/api/orders/topics/${id}/done`, { method: "POST" }), { params: { id: String(id) } }));
+  };
+
+  test("a needs-you topic becomes done without an answer, is published once, and a later order sets the state again", async () => {
+    const h = harness({ decide: () => '{"new": "Umbrella"}' });
+    await h.service.submit({ clientId: uuid(), text: "明天天气怎么样" });
+    await h.service.idle();
+    h.turns[0]!.end(`要带伞吗？\n${statusLine("needs-you")}`);
+    await h.service.idle();
+    expect(h.store.topic(1)!.state).toBe("needs-you");
+    expect(h.notes).toHaveLength(1);
+    const res = await route(h, 1);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { topic: { state: string; archived: boolean } }).topic).toMatchObject({ state: "done", archived: false });
+    expect(h.store.topic(1)).toMatchObject({ state: "done", archived: false, summary: "要带伞吗？" });
+    expect(h.events.map((e) => e.data.state).filter(Boolean)).toEqual(["working", "needs-you", "done"]);
+    // Again: nothing changes, nothing is published.
+    expect((await route(h, 1)).status).toBe(200);
+    expect(h.events.filter((e) => e.name === "order.state")).toHaveLength(3);
+    expect(h.store.topics().map((t) => t.id)).toEqual([1]);
+    // A later order in the topic works as usual and can make it wait again (notified again).
+    await h.service.submit({ clientId: uuid(), text: "还有后天呢", topicId: 1 });
+    await h.service.idle();
+    expect(h.store.topic(1)!.state).toBe("working");
+    h.turns[1]!.end(`后天也下雨，要提醒你吗？\n${statusLine("needs-you")}`);
+    await h.service.idle();
+    expect(h.store.topic(1)!.state).toBe("needs-you");
+    expect(h.notes).toHaveLength(2);
+  });
+
+  test("refused while the turn runs or waits on an approval; a failed topic can be closed; unknown is 404", async () => {
+    const h = harness({ decide: () => '{"new": "Clean up"}' });
+    await h.service.submit({ clientId: uuid(), text: "删掉旧的备份" });
+    await h.service.idle();
+    expect((await route(h, 1)).status).toBe(409);
+    h.turns[0]!.cb.onEvent(JSON.stringify({ type: "approval_request", id: "a1", tool: "Bash", title: "Run rm" }));
+    expect(h.store.topic(1)!.state).toBe("needs-you");
+    expect((await route(h, 1)).status).toBe(409);
+    expect(h.store.topic(1)!.state).toBe("needs-you");
+    h.turns[0]!.cb.onFinish("the CLI crashed");
+    await h.service.idle();
+    expect(h.store.topic(1)!.state).toBe("failed");
+    expect((await route(h, 1)).status).toBe(200);
+    expect(h.store.topic(1)!.state).toBe("done");
+    expect((await route(h, 99)).status).toBe(404);
   });
 });
 

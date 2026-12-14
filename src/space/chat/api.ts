@@ -3,7 +3,9 @@ import { APP_PATTERN, type ModelCall } from "../model/types.ts";
 import { type ChatService, Locked, Refused, type TurnResult } from "./service.ts";
 import { parseScope, parseTitle, parseTurnInput } from "./spec.ts";
 import { MAX_ATTACHMENT_BYTES, type Attachment, type Message, type Thread, type TurnRecord } from "./types.ts";
-import { OPERATOR, Unauthorized, identify } from "../auth.ts";
+import { OPERATOR, Unauthorized, identify } from "../auth/caller.ts";
+import { bodyFields } from "../decode.ts";
+import { error as routeError, json as routeJson, type Handler, type RouteRequest as Req } from "../http.ts";
 
 /**
  * HTTP surface of the chat service, a Bun.serve `routes` table merged with the
@@ -38,8 +40,6 @@ export type ChatApiOptions = {
   widget?: () => Promise<{ js: string; css: string; etag: string }>;
 };
 
-type Req = Request & { params: Record<string, string> };
-type Handler = (req: Req) => Response | Promise<Response>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST" | "PUT" | "PATCH" | "DELETE", Handler>>>;
 
 class NotFound extends Error {}
@@ -81,7 +81,7 @@ export function createChatRoutes(opts: ChatApiOptions): Routes {
   };
 
   const body = async (req: Request): Promise<Record<string, unknown>> => {
-    const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const b = await bodyFields(req);
     if (!b || typeof b !== "object" || Array.isArray(b)) throw new Error("body must be a JSON object");
     return b;
   };
@@ -248,7 +248,7 @@ export function createChatRoutes(opts: ChatApiOptions): Routes {
     "/api/chat/threads/:id/stop": {
       POST: (req) =>
         guard(async () => {
-          const app = await resolveApp(req, (await req.json().catch(() => null) as { app?: unknown } | null)?.app);
+          const app = await resolveApp(req, (await bodyFields(req))?.app);
           const t = threadOf(app, req);
           return json({ ok: true, stopped: service.stop(t.id) });
         }),
@@ -381,10 +381,6 @@ function turnView(r: TurnResult, service: ChatService) {
   };
 }
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body, null, 2), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
-}
+// These routes answer pretty-printed JSON, as they always have: people read them with curl.
+const json = (body: unknown, status = 200) => routeJson(body, { status, pretty: true });
+const error = (status: number, message: string) => routeError(status, message, { pretty: true });

@@ -1,4 +1,5 @@
 import { parseDuration } from "../scheduler/schedule.ts";
+import { isFields } from "../decode.ts";
 
 /**
  * An entry of the `pets:` manifest section (docs/app-spec.md#pets): a desk pet the panel can show walking
@@ -38,7 +39,6 @@ const NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
 const MIN_REFRESH_MS = 15_000;
 const MAX_ANIMATIONS = 16;
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const int = (v: unknown, what: string, min: number, max: number): number => {
   if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) throw new Error(`${what} must be an integer between ${min} and ${max}`);
   return v;
@@ -51,7 +51,7 @@ const source = (v: unknown, what: string): string => {
 };
 
 export function parsePetSpec(raw: unknown, where = "pets[0]"): ManifestPet {
-  if (!isRecord(raw)) throw new Error(`${where} must be a mapping with name / sheet / grid / animations`);
+  if (!isFields(raw)) throw new Error(`${where} must be a mapping with name / sheet / grid / animations`);
   for (const key of Object.keys(raw)) if (!["name", "title", "sheet", "grid", "width", "pixelated", "animations", "rest", "mood", "refresh"].includes(key)) throw new Error(`${where} has unknown key "${key}"`);
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
   if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) throw new Error(`${where}: invalid or missing name`);
@@ -65,7 +65,7 @@ export function parsePetSpec(raw: unknown, where = "pets[0]"): ManifestPet {
   const rows = int(Number(grid[2]), `${pet}: grid rows`, 1, 16);
   const width = raw.width === undefined ? 70 : int(raw.width, `${pet}: width`, 24, 160);
   if (raw.pixelated !== undefined && typeof raw.pixelated !== "boolean") throw new Error(`${pet}: pixelated must be true or false`);
-  if (!isRecord(raw.animations)) throw new Error(`${pet}: animations must map names to { row, frames, ms }`);
+  if (!isFields(raw.animations)) throw new Error(`${pet}: animations must map names to { row, frames, ms }`);
   const names = Object.keys(raw.animations);
   if (names.length > MAX_ANIMATIONS) throw new Error(`${pet}: animations holds at most ${MAX_ANIMATIONS} entries`);
   const animations: Record<string, PetAnimation> = {};
@@ -73,7 +73,7 @@ export function parsePetSpec(raw: unknown, where = "pets[0]"): ManifestPet {
     const ctx = `${pet} animation "${anim}"`;
     if (!NAME_RE.test(anim)) throw new Error(`${ctx}: invalid name`);
     const a = raw.animations[anim];
-    if (!isRecord(a)) throw new Error(`${ctx} must be { row, frames, ms }`);
+    if (!isFields(a)) throw new Error(`${ctx} must be { row, frames, ms }`);
     for (const key of Object.keys(a)) if (!["row", "frames", "ms", "pause"].includes(key)) throw new Error(`${ctx} has unknown key "${key}"`);
     const pause = a.pause === undefined ? 0 : int(a.pause, `${ctx}: pause`, 0, 10_000);
     animations[anim] = { row: int(a.row, `${ctx}: row`, 0, rows - 1), frames: int(a.frames, `${ctx}: frames`, 1, columns), ms: int(a.ms, `${ctx}: ms`, 100, 10_000), ...(pause ? { pause } : {}) };

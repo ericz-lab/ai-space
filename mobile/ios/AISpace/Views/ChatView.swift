@@ -108,6 +108,7 @@ struct ChatPage: View {
     var openCardLink: (URL) -> Void = { _ in }
     @State private var picked: [PhotosPickerItem] = []
     @State private var reading = 0
+    @StateObject private var voice = OmniboxVoice()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -117,7 +118,9 @@ struct ChatPage: View {
                         if store.bubbles.isEmpty { intro }
                         ForEach(store.bubbles) { bubble in
                             ChatBubble(bubble: bubble, answer: bubble.live ? { id, allow, answers in await store.answer(id, allow: allow, answers: answers) } : nil,
-                                       cardsActionable: !bubble.cards.isEmpty && store.cardsActionable(bubble), cardStores: store.cardStores)
+                                       cardsActionable: !bubble.cards.isEmpty && store.cardsActionable(bubble), cardStores: store.cardStores,
+                                       openDelegation: { store.delegationShown = ChatDelegationRef(id: $0) },
+                                       grant: store.isRunning ? nil : { denied in Task { await store.grantAndRetry(denied) } })
                         }
                         Color.clear.frame(height: 1).id("end")
                     }
@@ -139,7 +142,11 @@ struct ChatPage: View {
                     .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.bottom, 6)
             }
             if !store.images.isEmpty { attachments }
-            composer
+            VStack(spacing: 0) {
+                options
+                composer
+            }
+            .overlay(alignment: .top) { Theme.hairline.frame(height: 1) }
         }
         .background {
             ZStack {
@@ -159,6 +166,7 @@ struct ChatPage: View {
                     .disabled(store.stopping)
                     .accessibilityLabel(store.stopping ? Text("Stopping") : Text("Stop"))
                 }
+                if !store.jobs.isEmpty { jobsMenu }
                 if machines.count > 1 { machineMenu }
                 Menu {
                     if store.sessions.isEmpty {
@@ -177,10 +185,10 @@ struct ChatPage: View {
                 } label: {
                     Image(systemName: "clock.arrow.circlepath")
                 }
-                .disabled(store.isRunning)
+                .disabled(!store.canLeave)
                 .accessibilityLabel(Text("Chats"))
                 Button { store.newChat() } label: { Image(systemName: "square.and.pencil") }
-                    .disabled(store.isRunning)
+                    .disabled(!store.canLeave)
                     .accessibilityLabel(Text("New Chat"))
             }
         }
@@ -190,6 +198,16 @@ struct ChatPage: View {
             load(items)
         }
         .environment(\.chatCards, ChatCardsContext(icons: icons, app: cardApp, open: openCardLink))
+        .sheet(item: $store.delegationShown) { ref in
+            ChatDelegationPage(api: store.api, id: ref.id, delegator: agent.displayTitle())
+        }
+        .task {
+            store.facts = agent.agent
+            await store.loadTeam()
+            await store.restore()
+        }
+        // The watch stream while the page is open: turns started elsewhere and background jobs.
+        .task { await store.watch() }
         .task { await store.loadSessions() }
         .task(id: store.isRunning) { if !store.isRunning { await store.loadSessions() } }
     }
@@ -221,16 +239,93 @@ struct ChatPage: View {
             .foregroundStyle(.secondary)
             .disabled(store.images.count >= 4 || reading > 0)
             .accessibilityLabel(Text("Add images"))
-            TextField(text: $store.draft, prompt: Text(store.isRunning ? "Add to the reply in progress…" : "Message"), axis: .vertical) { Text("Message") }
-                .lineLimit(1...6)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .frame(minHeight: 36)
-                .background(Theme.glass, in: RoundedRectangle(cornerRadius: Theme.radiusSmall, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall, style: .continuous).strokeBorder(Theme.glassBorder))
+            HStack(alignment: .bottom, spacing: 4) {
+                TextField(text: $store.draft, prompt: Text(store.isRunning ? "Add to the reply in progress…" : "Message"), axis: .vertical) { Text("Message") }
+                    .lineLimit(1...6)
+                    .padding(.vertical, 8)
+                // Only where the Space can transcribe; what is heard goes into the field, unsent.
+                VoiceMic(voice: voice, api: store.api, text: $store.draft, size: 16).padding(.bottom, 4)
+            }
+            .padding(.leading, 12).padding(.trailing, 6)
+            .frame(minHeight: 36)
+            .background(Theme.glass, in: RoundedRectangle(cornerRadius: Theme.radiusSmall, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall, style: .continuous).strokeBorder(Theme.glassBorder))
             ChatSendButton(enabled: store.canSend && reading == 0 && !agent.isOffline) { store.send() }
         }
-        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
-        .overlay(alignment: .top) { Theme.hairline.frame(height: 1) }
+        .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 10)
+    }
+
+    /// The next turn's model and permission, as the panel's chat picks them (the Orders composer's
+    /// pills): the agent's runtime and tier when it offers them, else the shared Claude model; the
+    /// permission, which for a team member is the team's. A Full member is warned about.
+    private var options: some View {
+        let facts = agent.agent
+        let value = store.modelValue
+        let model: [ComposerPill.Choice]
+        if let facts, facts.modelOptions != nil {
+            var list = [ComposerPill.Choice(id: "", label: ChatModelMenu.defaultLabel(facts), selected: value.isEmpty) { store.pickModel("") }]
+            if ChatModelMenu.savedNotOffered(value, facts) {
+                list.append(ComposerPill.Choice(id: "saved:" + value, label: ModelChoiceText.saved(value), selected: true) {})
+            }
+            for g in ChatModelMenu.groups(facts.modelOptions ?? []) {
+                for o in g.options {
+                    list.append(ComposerPill.Choice(id: o.value, label: o.label, hint: o.reason ?? "", disabled: o.reason != nil,
+                                                    selected: o.value == value, section: g.runtime) { store.pickModel(o.value) })
+                }
+            }
+            model = list
+        } else {
+            model = ChatModelMenu.shared.map { o in ComposerPill.Choice(id: o.value, label: o.label, selected: o.value == value) { store.pickModel(o.value) } }
+        }
+        let perm = store.turnPermission
+        let permissions = ChatPermission.allCases.map { p in
+            ComposerPill.Choice(id: p.rawValue, label: p.label, selected: p == perm) { Task { await store.pickPermission(p) } }
+        }
+        return VStack(alignment: .leading, spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ComposerPill(name: String(localized: "Model"), icon: "cpu",
+                                 value: facts.map { ChatModelMenu.shown(value, $0) } ?? (ChatModelMenu.shared.first { $0.value == value }?.label ?? value),
+                                 active: !value.isEmpty, choices: model,
+                                 foot: facts?.modelOptions != nil ? String(localized: "Runtime and model tier (full context)") : String(localized: "Model (next message)"),
+                                 disabled: facts?.modelOptions != nil && store.isRunning)
+                    ComposerPill(name: String(localized: "Permission"), icon: "lock.shield", value: perm.label,
+                                 active: perm != .readOnly, danger: perm == .all, choices: permissions,
+                                 foot: store.member != nil ? String(localized: "The team's permission for this member (Orders › Settings › Team): orders and delegations use it too") : nil)
+                }
+            }
+            if let m = store.member, m.permission == .full {
+                Text("Full permission: \(m.name(Lang.current)) runs any command and changes any file on this machine without asking, deletions and deploys included; the members it delegates to run with Full too.")
+                    .font(.caption2).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true)
+            }
+            if let e = store.permError {
+                Text(verbatim: e).font(.caption2).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 14).padding(.top, 10)
+    }
+
+    /// The conversation's background jobs: a count while some run, the list under it.
+    private var jobsMenu: some View {
+        let running = store.jobs.filter(\.isRunning).count
+        return Menu {
+            Section {
+                ForEach(store.jobs.reversed()) { j in
+                    let time = Date(timeIntervalSince1970: (j.endedAt ?? j.startedAt) / 1000).formatted(date: .omitted, time: .shortened)
+                    Button {} label: {
+                        Text(verbatim: "\(ChatJobText.kind(j.kind)) · \(j.description?.isEmpty == false ? j.description! : j.id)")
+                        Text(verbatim: "\(ChatJobText.status(j.status)) · \(time)")
+                    }
+                }
+            } header: { Text("Background jobs") }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "waveform.path.ecg")
+                if running > 0 { Text(verbatim: "\(running)").font(.caption.weight(.semibold)).monospacedDigit() }
+            }
+            .foregroundStyle(running > 0 ? Theme.link : Color.secondary)
+        }
+        .accessibilityLabel(Text(running > 0 ? String(format: String(localized: "%lld in background"), running) : String(localized: "Background jobs")))
     }
 
     /// The pictures waiting to go with the next message, each with a button to take it off.
@@ -328,7 +423,7 @@ struct ChatPage: View {
 }
 
 /// The panel's Send: a round button in the accent's gradient, grey while there is nothing to send.
-private struct ChatSendButton: View {
+struct ChatSendButton: View {
     let enabled: Bool
     let send: () -> Void
 
@@ -361,9 +456,22 @@ struct ChatBubble: View {
     var cardsActionable = false
     /// The conversation's card stores; nil draws no cards.
     var cardStores: ChatCardStores? = nil
+    /// Opens a delegation the reply started.
+    var openDelegation: ((Int) -> Void)? = nil
+    /// Grant and retry for the tools the reply was refused.
+    var grant: (([String]) -> Void)? = nil
 
     var body: some View {
-        if bubble.isUser { user } else { reply }
+        if bubble.isUser {
+            // A delegation's result delivered to the conversation reads as a folded result.
+            if let h = OrdersRules.resultHeader(bubble.text) {
+                OrdersResult(id: h.id, who: h.role, text: OrdersRules.resultBody(bubble.text))
+            } else {
+                user
+            }
+        } else {
+            reply
+        }
     }
 
     private var user: some View {
@@ -398,32 +506,14 @@ struct ChatBubble: View {
 
     private var reply: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if bubble.background {
+                Label("Started by a background event", systemImage: "bell.badge").font(.caption).foregroundStyle(.secondary)
+            }
             if bubble.steps.isEmpty {
                 if !bubble.text.isEmpty { ChatMarkdownText(text: bubble.text) }
             } else {
-                ForEach(ChatRows.groups(bubble.steps)) { group in
-                    switch group {
-                    case .tools(let steps):
-                        if ChatRows.folds(steps, historic: bubble.historic) {
-                            ChatToolGroup(steps: steps)
-                        } else {
-                            VStack(alignment: .leading, spacing: 2) { ForEach(steps) { ChatToolRow(step: $0) } }
-                        }
-                    case .step(let step):
-                        switch step.kind {
-                        case .text:
-                            ChatMarkdownText(text: step.text)
-                        case .approval:
-                            if let ask = bubble.asks[step.id] {
-                                ChatQuestionCard(step: step, ask: ask, answer: bubble.live ? answer : nil)
-                            } else {
-                                ChatApprovalCard(step: step, answer: bubble.live ? answer : nil)
-                            }
-                        case .steer, .tool:
-                            ChatSteerLine(text: step.text)
-                        }
-                    }
-                }
+                ChatStepList(steps: bubble.steps, asks: bubble.asks, historic: bubble.historic, answer: bubble.live ? answer : nil,
+                             openDelegation: openDelegation)
                 if let note = bubble.note {
                     Text(verbatim: note).font(.footnote).foregroundStyle(note.hasPrefix("⚠️") ? Theme.danger : .secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -437,6 +527,16 @@ struct ChatBubble: View {
             }
             if let waitingFor {
                 Text(verbatim: waitingFor).font(.caption).foregroundStyle(.secondary)
+            }
+            // A refusal without an approval to answer: the panel's Grant and retry.
+            if !bubble.denied.isEmpty, !bubble.live, !bubble.steps.contains(where: { $0.kind == .approval }) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(String(format: String(localized: "⛔ %@ was refused for lack of permission"), bubble.denied.joined(separator: ", ")))
+                        .font(.footnote).foregroundStyle(Theme.danger)
+                    if let grant {
+                        Button("Grant and retry") { grant(bubble.denied) }.buttonStyle(.bordered).controlSize(.small)
+                    }
+                }
             }
             if let activity = bubble.activity {
                 HStack(spacing: 8) {
@@ -461,6 +561,7 @@ struct ChatBubble: View {
         switch activity {
         case .starting: return String(localized: "Starting…")
         case .reconnecting: return String(localized: "Reconnecting…")
+        case .background: return String(localized: "A background job reported back; the agent is replying…")
         case .thinking(let model): return model.isEmpty ? String(localized: "Thinking…") : String(localized: "Thinking (\(model))…")
         case .running(let tool): return String(localized: "Running \(tool)…")
         }
@@ -468,7 +569,7 @@ struct ChatBubble: View {
 }
 
 /// A picture of a message, small and square.
-private struct ChatImageThumb: View {
+struct ChatImageThumb: View {
     let image: ChatImage
 
     var body: some View {
@@ -483,7 +584,7 @@ private struct ChatImageThumb: View {
 
 /// A run of calls of a past conversation folded to one line (src/web/ChatToolRow.tsx): what kind
 /// of work ran and how many calls, so a reopened chat reads as its answers; a tap opens the calls.
-private struct ChatToolGroup: View {
+struct ChatToolGroup: View {
     let steps: [ChatStep]
     @State private var open = false
 
@@ -520,7 +621,7 @@ private struct ChatToolGroup: View {
 /// One tool call as a quiet single line (src/web/ChatToolRow.tsx): its glyph, title and first
 /// line; a running call spins, and once it ends its dot says how, red for a failure and green
 /// for a success. A tap opens the call's full input and output.
-private struct ChatToolRow: View {
+struct ChatToolRow: View {
     let step: ChatStep
     @State private var open = false
 
@@ -539,6 +640,7 @@ private struct ChatToolRow: View {
         case .code: return String(localized: "Code")
         case .task: return String(localized: "Agent")
         case .plan: return String(localized: "Plan")
+        case .monitor: return String(localized: "Monitor")
         case .other: return ChatRows.plainName(step.title)
         }
     }
@@ -553,6 +655,7 @@ private struct ChatToolRow: View {
         case .code: return "number"
         case .task: return "sparkle"
         case .plan: return "list.bullet"
+        case .monitor: return "waveform.path.ecg"
         case .other: return "gearshape"
         }
     }
@@ -572,6 +675,8 @@ private struct ChatToolRow: View {
         case .running: return String(localized: "Running")
         case .failed: return String(localized: "Failed")
         case .incomplete: return String(localized: "No result received")
+        case .background: return String(localized: "Running in background")
+        case .stopped: return String(localized: "Stopped")
         default: return nil
         }
     }
@@ -598,7 +703,7 @@ private struct ChatToolRow: View {
                     .foregroundStyle(failed ? Theme.danger : .secondary)
             }
             Spacer(minLength: 4)
-            if step.state == .running { ProgressView().controlSize(.mini) }
+            if step.state == .running || step.state == .background { ProgressView().controlSize(.mini) }
             if let cue { Text(verbatim: cue).font(.caption2).foregroundStyle(failed ? Theme.danger : .secondary).layoutPriority(1) }
         }
         .foregroundStyle(open ? Theme.text : .secondary)
@@ -641,7 +746,7 @@ private struct ChatToolRow: View {
 
 /// An action the agent waits on (docs/runtimes.md#live-chat): what it wants to do, why, and the
 /// person's answer while the turn runs. Nothing is allowed without a tap here.
-private struct ChatApprovalCard: View {
+struct ChatApprovalCard: View {
     let step: ChatStep
     let answer: ((String, Bool, [String: [String]]?) async -> String?)?
     @State private var sending = false
@@ -720,9 +825,9 @@ private struct ChatApprovalCard: View {
 /// A question the agent asks while its turn runs (src/web/Chat.tsx `QuestionStep`): pick an
 /// option or type an answer. One question with one choice goes back on the tap; otherwise the
 /// answers go back with Send. Skip answers nothing and the agent goes on without it.
-private struct ChatQuestionCard: View {
+struct ChatQuestionCard: View {
     let step: ChatStep
-    let ask: ChatStore.Ask
+    let ask: ChatAsk
     let answer: ((String, Bool, [String: [String]]?) async -> String?)?
     @State private var picked: [String: [String]] = [:]
     @State private var typed: [String: String] = [:]
@@ -855,14 +960,16 @@ private struct ChatQuestionCard: View {
 }
 
 /// A message the person added while the turn ran, waiting for the agent to read it or already read.
-private struct ChatSteerLine: View {
+struct ChatSteerLine: View {
     let text: String
     var pending = false
+    /// Who added it; nil: the person.
+    var by: String? = nil
 
     /// The panel's `.chat-steer`: a line in the link colour down its edge, dashed while it waits.
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(verbatim: "↳ " + String(localized: "You")).font(.footnote.weight(.semibold)).foregroundStyle(Theme.link)
+            Text(verbatim: "↳ " + (by ?? String(localized: "You"))).font(.footnote.weight(.semibold)).foregroundStyle(Theme.link)
             if !text.isEmpty { Text(verbatim: text).font(.footnote).foregroundStyle(Theme.text) }
             if pending {
                 Text(verbatim: "· " + String(localized: "the agent reads it after its current step")).font(.caption2).foregroundStyle(.secondary)
@@ -888,7 +995,7 @@ private struct ChatSteerLine: View {
 }
 
 /// The small glyph at the head of an approval or a question, on a tile of its own colour.
-private struct ChatWorkIcon: View {
+struct ChatWorkIcon: View {
     let symbol: String
     let tint: Color
 
@@ -900,7 +1007,7 @@ private struct ChatWorkIcon: View {
     }
 }
 
-private extension View {
+extension View {
     /// The panel's `.chat-work` card: the sheet's glass without a border, tinted and edged in the
     /// colour of what it waits for while it waits.
     func chatWork(tint: Color?, fill: Double, edge: Double) -> some View {
@@ -912,5 +1019,188 @@ private extension View {
             }
         }
         .overlay { if let tint { shape.strokeBorder(tint.opacity(edge)) } }
+    }
+}
+
+/// A reply's steps in the order they happened (src/web/ChatWork.tsx `RunSteps`): its words, runs of
+/// tool calls (folded in a past conversation), approvals and questions as cards, messages added
+/// while it ran, the delegations it started and the reports ai-space put in. The agent chat and the
+/// Orders page draw a turn with it.
+struct ChatStepList: View {
+    let steps: [ChatStep]
+    let asks: [String: ChatAsk]
+    var historic = false
+    /// Answers an approval or the questions of the running turn; nil once the turn is over.
+    let answer: ((String, Bool, [String: [String]]?) async -> String?)?
+    /// What a text step shows of its words (the Orders page leaves the Director's status line out).
+    var words: (String) -> String = { $0 }
+    /// Who added a message while it ran; nil: the person.
+    var steerBy: (String) -> String? = { _ in nil }
+    /// The delegations the page knows, for a restored step that holds only the id.
+    var delegations: [DelegationView] = []
+    /// Opens a delegation's own conversation; nil: the card does not open.
+    var openDelegation: ((Int) -> Void)? = nil
+
+    var body: some View {
+        ForEach(ChatRows.groups(steps)) { group in
+            switch group {
+            case .tools(let run):
+                if ChatRows.folds(run, historic: historic) {
+                    ChatToolGroup(steps: run)
+                } else {
+                    VStack(alignment: .leading, spacing: 2) { ForEach(run) { ChatToolRow(step: $0) } }
+                }
+            case .step(let step):
+                switch step.kind {
+                case .text:
+                    let shown = words(step.text)
+                    if !shown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { ChatMarkdownText(text: shown) }
+                case .approval:
+                    if let ask = asks[step.id] {
+                        ChatQuestionCard(step: step, ask: ask, answer: answer)
+                    } else {
+                        ChatApprovalCard(step: step, answer: answer)
+                    }
+                case .steer, .tool:
+                    ChatSteerLine(text: step.text, by: steerBy(step.text))
+                case .delegation:
+                    ChatDelegationStep(step: step, known: delegations, open: openDelegation)
+                case .notice:
+                    Label { Text(verbatim: step.text).font(.footnote) } icon: { Image(systemName: "info.circle") }
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+}
+
+/// A delegation the turn started (docs/orders.md#in-the-chat-view): who it went to, its number
+/// and state, and what it asks or gave; on the Orders page a tap opens the delegate's conversation.
+struct ChatDelegationStep: View {
+    let step: ChatStep
+    let known: [DelegationView]
+    let open: ((Int) -> Void)?
+
+    private var delegation: DelegationView? {
+        if let d = step.output.data(using: .utf8).flatMap({ try? JSONDecoder().decode(DelegationView.self, from: $0) }) {
+            // The page's own copy is newer than the event the turn sent at its start.
+            return known.first { $0.id == d.id } ?? d
+        }
+        return step.delegationID.flatMap { id in known.first { $0.id == id } }
+    }
+
+    var body: some View {
+        let d = delegation
+        let id = d?.id ?? step.delegationID ?? 0
+        let content = VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                ChatWorkIcon(symbol: "person.2.fill", tint: Theme.link)
+                Text(verbatim: d.map { $0.to.title.isEmpty ? $0.to.role : $0.to.title } ?? step.title).font(.footnote.weight(.semibold))
+                Text(verbatim: "#\(id)").font(.caption2.monospaced()).foregroundStyle(.secondary)
+                Spacer(minLength: 6)
+                if let d { OrdersStateLabel(state: d.state).font(.caption2) }
+                if open != nil { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary) }
+            }
+            if let d, d.state == .waiting, let ask = d.asking.first {
+                Text(verbatim: OrdersRules.plainWords(ask)).font(.caption).foregroundStyle(Theme.warning).lineLimit(3)
+            } else if let d, d.ended, !OrdersRules.resultLine(d).isEmpty {
+                Text(verbatim: OrdersRules.resultLine(d)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .chatWork(tint: d?.state == .waiting ? Theme.warning : nil, fill: 0.10, edge: 0.40)
+        if let open, id > 0 {
+            Button { open(id) } label: { content }.buttonStyle(.plain)
+                .accessibilityLabel(Text("Open the delegate's conversation"))
+        } else {
+            content
+        }
+    }
+}
+
+/// A background job's kind and state as the panel names them (`chat.jobs.kind.*`, `chat.jobs.status.*`).
+enum ChatJobText {
+    static func kind(_ k: String) -> String {
+        switch k {
+        case "bash": return String(localized: "Command")
+        case "monitor": return String(localized: "Monitor")
+        case "agent": return String(localized: "Agent")
+        default: return String(localized: "Job")
+        }
+    }
+
+    static func status(_ s: String) -> String {
+        switch s {
+        case "running": return String(localized: "Running")
+        case "completed": return String(localized: "Finished")
+        case "failed": return String(localized: "Failed")
+        case "stopped": return String(localized: "Stopped")
+        default: return s
+        }
+    }
+}
+
+/// A delegation the chat's agent started, opened over the chat: the delegate's conversation as the
+/// Orders page draws it, followed while it works, with Stop.
+struct ChatDelegationPage: View {
+    @StateObject private var store: DelegationStore
+    let delegator: String
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+
+    init(api: SpaceAPI, id: Int, delegator: String) {
+        _store = StateObject(wrappedValue: DelegationStore(api: api, id: id))
+        self.delegator = delegator
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let d = store.delegation {
+                    DelegationConversation(d: d, name: d.to.title.isEmpty ? d.to.role : d.to.title, delegator: delegator,
+                                           messages: store.messages, unread: store.unread, run: store.run, error: store.error,
+                                           stopping: store.stopping) { Task { await store.stop() } }
+                } else if let error = store.error {
+                    ContentUnavailableView { Label("Delegation", systemImage: "person.2") } description: { Text(verbatim: error) }
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    if let d = store.delegation {
+                        VStack(spacing: 1) {
+                            HStack(spacing: 6) {
+                                OrdersAvatar(name: d.to.title.isEmpty ? d.to.role : d.to.title, size: 18)
+                                Text(verbatim: d.to.title.isEmpty ? d.to.role : d.to.title).font(.subheadline.weight(.semibold))
+                                Text(verbatim: "#\(d.id)").font(.caption2.monospaced()).foregroundStyle(.secondary)
+                            }
+                            HStack(spacing: 4) {
+                                OrdersStateLabel(state: d.state)
+                                if !d.to.machine.isEmpty { Text(verbatim: "· " + d.to.machine) }
+                            }
+                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            }
+            .task(id: phase == .active) {
+                guard phase == .active else { return }
+                await store.watch()
+            }
+            #if DEBUG
+            .task {
+                guard DebugScript.stopDelegationOnOpen else { return }
+                for _ in 0..<300 where store.delegation.map({ !$0.ended }) != true { try? await Task.sleep(nanoseconds: 100_000_000) }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                await store.stop()
+            }
+            #endif
+        }
     }
 }

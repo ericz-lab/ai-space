@@ -1,0 +1,29 @@
+/* A design's boards on the plane (boards.ts). Colors from the --sv-* theme. */
+.cv-heading { position: absolute; width: calc(var(--hw) * var(--z, 1) * 1px); transform: scale(calc(1 / var(--z, 1))) translateY(calc(-100% - 30px)); transform-origin: 0 0;
+  font-size: 16px; font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--sv-ink, #1b1b1b); }
+.cv-board { position: absolute; }
+.cv-slot { position: absolute; inset: 0; overflow: hidden; background: #fff; border-radius: 2px;
+  box-shadow: 0 0 0 calc(1px / var(--z, 1)) var(--sv-line, rgba(0,0,0,.12)), 0 calc(2px / var(--z, 1)) calc(14px / var(--z, 1)) rgba(0,0,0,.10); }
+.cv-frame { display: block; border: 0; background: #fff; }
+.cv-ph { position: absolute; inset: 0; display: grid; place-items: center; color: #9a9a96; font-size: 14px; }
+/* The title strip above a board keeps its size on screen whatever the zoom. */
+.cv-label { position: absolute; left: 0; bottom: 100%; display: flex; align-items: center; gap: 6px; height: 28px;
+  width: calc(var(--bw) * var(--z, 1) * 1px); transform: scale(calc(1 / var(--z, 1))); transform-origin: 0 100%; padding-bottom: 2px; }
+.cv-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 500; color: var(--sv-muted, #6b6b67); }
+/* The tools take room only while the board is hovered, so a narrow board keeps its whole title. */
+.cv-tools { display: none; gap: 2px; flex: none; }
+.cv-board:hover .cv-tools, .cv-tools:focus-within { display: flex; }
+/* Touch screens have no hover: a tap on a board shows its tools. */
+@media (hover: none) { .cv-board.on .cv-tools { display: flex; } }
+.pz.far .cv-label { visibility: hidden; }
+.cv-tool { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--sv-muted, #6b6b67); cursor: pointer; }
+.cv-tool:hover { background: var(--sv-hover, rgba(0,0,0,.07)); color: var(--sv-ink, #1b1b1b); }
+.cv-tool:focus-visible { outline: 2px solid var(--sv-accent, #7c5cff); outline-offset: 1px; }
+.cv-tool .ic { width: 15px; height: 15px; }
+.cv-pages { left: 12px; top: 12px; max-width: calc(100% - 24px); overflow-x: auto; }
+.cv-pages[hidden] { display: none; }
+.cv-page { height: 30px; padding: 0 12px; border: 0; border-radius: 9px; background: transparent; color: var(--sv-muted, #6b6b67); font: inherit; white-space: nowrap; cursor: pointer; }
+.cv-page:hover { color: var(--sv-ink, #1b1b1b); }
+.cv-page[aria-selected="true"] { background: var(--sv-sel, rgba(0,0,0,.07)); color: var(--sv-ink, #1b1b1b); font-weight: 500; }
+/* The public page has its title chip at the top left: the pages switcher goes under it. */
+#app .cv-pages { top: 58px; }

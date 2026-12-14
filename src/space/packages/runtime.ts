@@ -1,5 +1,6 @@
 import { copyFile, lstat, mkdir, open, stat, truncate } from "node:fs/promises";
 import { join } from "node:path";
+import { freePort } from "../free-port.ts";
 import type { PackageManifest } from "./manifest.ts";
 import type { PackageIndex } from "./contract.ts";
 
@@ -392,13 +393,6 @@ export class PackageRuntime {
     s.stopping = stop();
     try { await s.stopping; } finally { s.stopping = undefined; }
   }
-}
-
-function freePort(): number {
-  const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {}, open(socket) { socket.end(); } } });
-  const port = listener.port;
-  listener.stop(true);
-  return port;
 }
 
 async function spawnApp(app: RuntimeApp, port: number, env: Record<string, string>, logDir: string, maxLogBytes: number): Promise<Child> {

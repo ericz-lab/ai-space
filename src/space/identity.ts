@@ -1,4 +1,4 @@
-import { isOperator } from "./auth.ts";
+import { isOperator } from "./auth/caller.ts";
 
 /**
  * What this service is (docs/editions.md#service-identity): a client checks it before it says

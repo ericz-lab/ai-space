@@ -1,7 +1,12 @@
 import { useEffect, useState } from "react";
-import { type AppInfo, dateTime, fmtDuration, getJson, relTime } from "./api.ts";
+import { type AppInfo, getJson } from "./api.ts";
 import { type CallTrace, fallbackNote, traceLines } from "./call-trace.ts";
-import { type Key, type Lang, localized, useLang } from "./i18n.ts";
+import { type Key, type Lang, LOCALE, localized, useLang } from "./i18n.ts";
+import { Segmented } from "./Controls.tsx";
+import { fmtCost } from "./usage-format.ts";
+import { dateTime, fmtDuration, fmtTokens, relTime } from "./format.ts";
+import { Budgets, RuntimeLimits } from "./UsageBudgets.tsx";
+import { EmptyState, Loading, Notice } from "./States.tsx";
 import { pollWhileVisible } from "./poll.ts";
 
 // Model usage page under Settings: what the model service recorded, read-only.
@@ -13,6 +18,7 @@ import { pollWhileVisible } from "./poll.ts";
 // - On a hub the peers' calls are in too: the app as `<peer>/<app>` (who started it), the model as
 //   `<machine>:<model>` when another machine ran it (docs/model-machines.md#ledger).
 // - A call that fell back says from which model; one with a trace opens to how it was placed (docs/model.md#trace).
+// - Above the window: the daily budgets and each runtime's limits (UsageBudgets.tsx).
 // Token figures are what the runtime reported; a call with none shows a dash, nothing is estimated.
 
 type Totals = { calls: number; errors: number; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number; tokens: number; costUsd: number; unpriced?: number; durationMs: number };
@@ -60,15 +66,6 @@ const WINDOWS = ["5h", "24h", "7d", "30d"] as const;
 /** The model with the machine that ran it, when that is not this one: `david:gpt-6-luna`. */
 export const modelOn = (r: { model: string; machine?: string }): string => (r.machine ? `${r.machine}:${r.model}` : r.model);
 
-/** 1234 → 1.2K, 1234567 → 1.23M, 2689400000 → 2.69B; a missing figure is a dash. */
-export const fmtTokens = (n: number | undefined): string => {
-  if (n === undefined) return "–";
-  if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 1 : 2)}M`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}K`;
-  return String(n);
-};
-
 /**
  * A sum of costs that may leave calls out: the built-in gateway's calls with no price are not free,
  * so a sum of only those reads "unpriced", and a sum with some says how many it left out.
@@ -76,13 +73,6 @@ export const fmtTokens = (n: number | undefined): string => {
 export const fmtCostOf = (x: { costUsd: number; unpriced?: number }, t: (k: "usage.unpriced" | "usage.plusUnpriced", v?: Record<string, string | number>) => string): string => {
   if (!x.unpriced) return fmtCost(x.costUsd);
   return x.costUsd ? `${fmtCost(x.costUsd)} ${t("usage.plusUnpriced", { n: x.unpriced })}` : t("usage.unpriced");
-};
-
-export const fmtCost = (usd: number | undefined): string => {
-  if (usd === undefined) return "–";
-  if (usd >= 100) return `$${usd.toFixed(0)}`;
-  if (usd >= 1) return `$${usd.toFixed(2)}`;
-  return `$${usd.toFixed(3)}`;
 };
 
 const DAY = 86400_000;
@@ -121,7 +111,7 @@ function History({ h, metric, setMetric }: { h: UsageInfo["history"]; metric: Me
   weeks.forEach((w, i) => {
     const m = new Date(w).getUTCMonth();
     if (m !== lastMonth) {
-      months.push({ col: i, label: new Date(w).toLocaleDateString(lang === "zh" ? "zh-CN" : "en", { month: "short", timeZone: "UTC" }) });
+      months.push({ col: i, label: new Date(w).toLocaleDateString(LOCALE[lang], { month: "short", timeZone: "UTC" }) });
       lastMonth = m;
     }
   });
@@ -130,13 +120,7 @@ function History({ h, metric, setMetric }: { h: UsageInfo["history"]; metric: Me
     <section className="task-group">
       <div className="task-app">
         <span className="svc-name">{t("usage.history")}</span>
-        <span className="usage-windows">
-          {METRICS.map((m) => (
-            <button key={m} className={`usage-win${m === metric ? " on" : ""}`} onClick={() => setMetric(m)}>
-              {t(`usage.metric.${m}`)}
-            </button>
-          ))}
-        </span>
+        <Segmented className="usage-windows" label={t("usage.history")} value={metric} onChange={setMetric} items={METRICS.map((m) => ({ id: m, label: t(`usage.metric.${m}`) }))} />
       </div>
       <div className="usage-cards">
         <div className="usage-card">
@@ -209,6 +193,7 @@ export default function Usage() {
   const [calls, setCalls] = useState<CallInfo[]>([]);
   const [apps, setApps] = useState<Record<string, { title: string; i18n?: AppInfo["i18n"] }>>({});
   const [err, setErr] = useState("");
+  const [tries, setTries] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -221,7 +206,7 @@ export default function Usage() {
           setErr("");
         })
         .catch((e) => live && setErr(String((e as Error).message || e)));
-    load();
+    void load();
     getJson<{ apps: AppInfo[] }>("/api/apps?all=1")
       // Keyed by id: a peer's app is `<peer>/<app>`, as its calls are.
       .then((d) => setApps(Object.fromEntries((d.apps || []).map((a) => [a.id || a.name, { title: a.title, ...(a.i18n ? { i18n: a.i18n } : {}) }]))))
@@ -231,7 +216,7 @@ export default function Usage() {
       live = false;
       stop();
     };
-  }, [window]);
+  }, [window, tries]);
 
   const label = (app: string) => {
     const a = apps[app];
@@ -247,25 +232,22 @@ export default function Usage() {
           <span className="chat-sub" title={t("usage.spaceHint")}>
             {usage ? `${usage.space ? `${t("usage.space", { space: usage.space })} · ` : ""}${t("usage.backend", { backend: usage.backend })}` : ""}
           </span>
-          <span className="usage-windows">
-            {WINDOWS.map((w) => (
-              <button key={w} className={`usage-win${w === window ? " on" : ""}`} onClick={() => setWindow(w)}>
-                {w}
-              </button>
-            ))}
-          </span>
+          <Segmented className="usage-windows" label={t("usage.window")} value={window} onChange={setWindow} items={WINDOWS.map((w) => ({ id: w, label: w }))} />
         </div>
         <div className="task-body">
           <p className="task-note">{t("usage.costNote")}</p>
-          {err && <p className="task-note">{t("common.unavailable", { error: err })}</p>}
+          {err && <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err })}</Notice>}
           {usage?.peers
             ?.filter((p) => !p.ok)
             .map((p) => (
-              <p key={p.name} className="task-note">
+              <Notice key={p.name} tone="warning">
                 {p.asOf ? t("usage.peerStale", { peer: p.name, error: p.error ?? "", time: dateTime(p.asOf, lang) }) : t("usage.peerMissing", { peer: p.name, error: p.error ?? "" })}
-              </p>
+              </Notice>
             ))}
-          {usage === null && !err && <p className="task-note">{t("common.loading")}</p>}
+          {usage === null && !err && <Loading />}
+          {/* A budget is this Space's own (docs/model.md#budgets): its apps, not a peer's `<peer>/<app>`. */}
+          <Budgets apps={Object.entries(apps).filter(([id]) => !id.includes("/")).map(([id]) => ({ id, title: label(id) })).sort((a, b) => a.title.localeCompare(b.title, lang))} />
+          <RuntimeLimits />
           {tot && (
             <div className="usage-cards">
               <div className="usage-card">
@@ -286,7 +268,7 @@ export default function Usage() {
               </div>
             </div>
           )}
-          {usage && !usage.totals.calls && <p className="task-note">{t("usage.empty")}</p>}
+          {usage && !usage.totals.calls && <EmptyState title={t("usage.empty")} />}
           {usage && usage.byTag.length > 0 && (
             <section className="task-group">
               <div className="task-app">

@@ -6,8 +6,10 @@
  * notification on one channel, with its attempts and result. Everything is
  * plain JSON so it round-trips through SQLite and the HTTP API unchanged.
  */
+import type { NotifyAction, ReplyTarget } from "./reply.ts";
 
-export const CHANNEL_KINDS = ["telegram", "discord", "slack", "feishu", "dingtalk", "wecom", "bark", "ntfy", "webhook", "stdout"] as const;
+/** Every kind, in the order `space setup` offers them (notify/forms.ts). */
+export const CHANNEL_KINDS = ["telegram", "feishu", "discord", "slack", "dingtalk", "wecom", "bark", "ntfy", "webhook", "stdout"] as const;
 export type ChannelKind = (typeof CHANNEL_KINDS)[number];
 
 export const LEVELS = ["info", "success", "warn", "alert", "report"] as const;
@@ -85,6 +87,10 @@ export type NotificationInput = {
   /** Dedup window in milliseconds; the API accepts durations like `10m`. */
   windowMs?: number;
   wait?: boolean;
+  /** Where a reply from the inbox goes (docs/notify.md#replying-from-the-inbox). */
+  reply?: ReplyTarget;
+  /** Buttons the inbox shows on the thread. */
+  actions?: NotifyAction[];
 };
 
 export type Notification = {
@@ -100,6 +106,8 @@ export type Notification = {
   /** Local file holding uploaded image bytes; removed once every delivery is final. */
   imagePath?: string;
   imageType?: string;
+  reply?: ReplyTarget;
+  actions?: NotifyAction[];
   createdAt: number;
 };
 

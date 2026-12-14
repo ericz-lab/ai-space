@@ -1,0 +1,56 @@
+{
+  "title": "Shipping small",
+  "size": "16:9",
+  "slides": [
+    {
+      "id": "cover",
+      "title": "Shipping small",
+      "file": "slides/cover.html",
+      "notes": "Thanks for coming. This is the story of how the Atlas team went from releasing every two weeks to releasing every day, without hiring and without a big rewrite.\n\nI'll keep it to about twenty minutes, then questions."
+    },
+    {
+      "id": "problem",
+      "title": "Where we started",
+      "file": "slides/problem.html",
+      "section": "The problem",
+      "notes": "Fourteen days from merge to production. Most of that was waiting: for the release train, for QA sign-off, for someone to be on call on the right day.\n\nThe code itself was usually done in a day or two."
+    },
+    {
+      "id": "waiting",
+      "title": "Most of the time was waiting",
+      "file": "slides/waiting.html",
+      "notes": "When we actually timed a change end to end, 80% of the elapsed time was queues. Only one bar here is work anyone would call engineering."
+    },
+    {
+      "id": "changes",
+      "title": "Three changes",
+      "file": "slides/changes.html",
+      "section": "What we changed",
+      "notes": "Click through: each card comes in on its own.\n\nNone of these is new. The point is doing all three together; any one alone just moves the queue somewhere else."
+    },
+    {
+      "id": "pipeline",
+      "title": "The new path to production",
+      "file": "slides/pipeline.html",
+      "notes": "This is the whole pipeline now. Twenty-two minutes from merge to everyone, and a flag between the deploy and the release."
+    },
+    {
+      "id": "results",
+      "title": "Six months later",
+      "file": "slides/results.html",
+      "section": "What happened",
+      "notes": "Lead time is the headline, but the change-failure number is the one that convinced the skeptics: smaller changes broke less, not more."
+    },
+    {
+      "id": "lessons",
+      "title": "What we would tell another team",
+      "file": "slides/lessons.html"
+    },
+    {
+      "id": "questions",
+      "title": "Questions",
+      "file": "slides/questions.html",
+      "notes": "Leave this up during Q&A. The runbook link is in the team wiki."
+    }
+  ]
+}

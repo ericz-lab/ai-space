@@ -36,6 +36,27 @@ test("the iPhone pet plays the sheet as the web does", async () => {
   expect(swift).toContain(`moodOnce: ${dict(sprite.moods!.once!)}`);
 });
 
+test("the Android pet plays the sheet as the web does", async () => {
+  // mobile/android/.../core/PetRules.kt holds the same table for the Android client, with its own copy of the sheet.
+  const android = join(import.meta.dir, "../../mobile/android/app/src/main");
+  const kotlin = await Bun.file(join(android, "java/dev/aispace/android/core/PetRules.kt")).text();
+  const sprite = BUILTIN.claude!.sprite;
+  const anims: Record<string, { row: number; frames: number; ms: number; pause?: number }> = {};
+  for (const m of kotlin.matchAll(/"(\w+)" to PetAnimation\(row = (\d+), frames = (\d+), ms = (\d+)(?:, pause = (\d+))?\)/g)) {
+    anims[m[1]!] = { row: Number(m[2]), frames: Number(m[3]), ms: Number(m[4]), ...(m[5] ? { pause: Number(m[5]) } : {}) };
+  }
+  expect(anims).toEqual(sprite.anims);
+  const real = (n: number) => (Number.isInteger(n) ? n.toFixed(1) : String(n));
+  expect(kotlin).toContain(`columns = ${sprite.columns}, rows = ${sprite.rows}, width = ${real(sprite.width)}, speed = 55.0`);
+  expect(kotlin).toContain(`rests = listOf(${sprite.rests.map(([name, w]) => `"${name}" to ${real(w)}`).join(", ")})`);
+  const map = (rec: Record<string, string>) => `mapOf(${Object.entries(rec).map(([k, v]) => `"${k}" to "${v}"`).join(", ")})`;
+  expect(kotlin).toContain(`moodRests = ${map(sprite.moods!.rest)}`);
+  expect(kotlin).toContain(`moodOnce = ${map(sprite.moods!.once!)}`);
+  const copy = new Uint8Array(await Bun.file(join(android, "assets/pet-claude.webp")).arrayBuffer());
+  const sheet = new Uint8Array(await Bun.file(join(import.meta.dir, "public/pet-claude.webp")).arrayBuffer());
+  expect(Bun.hash(copy)).toBe(Bun.hash(sheet));
+});
+
 test("the bundled sheet is a WebP of the grid's size", async () => {
   const bytes = new Uint8Array(await Bun.file(join(import.meta.dir, "public/pet-claude.webp")).arrayBuffer());
   const text = (from: number, to: number) => String.fromCharCode(...bytes.slice(from, to));

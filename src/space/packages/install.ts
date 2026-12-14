@@ -1,6 +1,7 @@
 import { lstat, mkdir, open, rm, statfs } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { executableAgrees, renameToAbsent } from "../host-fs.ts";
+import { SPACE_APP } from "../space-app.ts";
 import type { Workspace } from "../workspace.ts";
 import { assertTarget, installationKey } from "./contract.ts";
 import { parsePackageIndex } from "./contract.ts";
@@ -76,7 +77,7 @@ export class PackageInstaller {
     assertTarget(inspected.index.target, this.host);
     assertPackageCompatibility(inspected.manifest, this.host.bun);
     const app = inspected.manifest.app;
-    if (app === "space") throw new Error("the app name space is reserved");
+    if (app === SPACE_APP) throw new Error(`the app name ${SPACE_APP} is reserved`);
     installationKey(this.store.spaceId, app);
     if (inspected.files.has(RECEIPT)) throw new Error(`${RECEIPT} is reserved for the installer`);
     await realDirectory(this.ws.apps);

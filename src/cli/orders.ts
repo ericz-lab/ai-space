@@ -1,6 +1,9 @@
 import { isAbsolute, resolve } from "node:path";
 import { need, noMore, parseArgs, parseDuration } from "./args.ts";
-import { confirm, scheduleText } from "./common.ts";
+import { confirm } from "./common.ts";
+import { scheduleText } from "./task-view.ts";
+import { fromIssueCmd, issuesCmd } from "./orders-issues.ts";
+import { giveCmd, goalCmd } from "./orders-goal.ts";
 import { until, when } from "./output.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
 
@@ -109,11 +112,110 @@ const scheduleCmd = async (ctx: Ctx, argv: string[]) => {
   throw new UsageError(`schedule ls, add, rm or run, not ${action}`);
 };
 
+type GroupMemberView = { role: string; title: string; status: string; lead: boolean };
+type GroupView = { id: number; title: string; state: string; lead: string; members: GroupMemberView[]; messages: number; lastActiveAt: string; archived: boolean };
+type GroupMessage = { id: number; speaker: string; text: string; status: string; createdAt: string; error?: string };
+
+/**
+ * `space orders group ls|new|show|say|set|stop` (docs/orders.md#groups): a chat of the person with several
+ * team members. `say` writes as the person; the members it names with @ (else the lead) answer in turn.
+ */
+const groupCmd = async (ctx: Ctx, argv: string[]) => {
+  const { flags, positional } = parseArgs(argv, { title: { kind: "value" }, member: { kind: "list" }, lead: { kind: "value" }, add: { kind: "list" }, remove: { kind: "list" }, archive: { kind: "bool" }, unarchive: { kind: "bool" }, archived: { kind: "bool" } });
+  const action = need(positional, 0, "ls|new|show|say|set|stop");
+  const c = await ctx.client();
+  const idAt = (max: number) => {
+    const id = Number(need(positional, 1, "the group's id"));
+    if (max) noMore(positional, max);
+    if (!Number.isInteger(id) || id <= 0) throw new UsageError("the group's id is a positive whole number");
+    return id;
+  };
+  const who = (g: GroupView) => g.members.map((m) => `${m.role}${m.lead ? "*" : ""}${m.status !== "idle" ? ` (${m.status})` : ""}`).join(", ");
+  if (action === "ls") {
+    noMore(positional, 1);
+    const r = await c.get<{ groups: GroupView[] }>(`/api/orders/groups${flags.archived ? "?archived=1" : ""}`);
+    if (ctx.flags.json) return ctx.print.data(r), 0;
+    ctx.print.table(r.groups, [
+      { title: "ID", get: (g) => g.id, align: "right" },
+      { title: "TITLE", get: (g) => g.title },
+      { title: "STATE", get: (g) => g.state },
+      { title: "MEMBERS", get: who },
+      { title: "MESSAGES", get: (g) => g.messages, align: "right" },
+      { title: "ACTIVE", get: (g) => when(g.lastActiveAt) },
+    ], flags.archived ? "no archived groups" : "no groups");
+    return 0;
+  }
+  if (action === "new") {
+    noMore(positional, 1);
+    if (!flags.title) throw new UsageError("--title is required");
+    if ((flags.member ?? []).length < 2) throw new UsageError("give two members or more: --member ROLE --member ROLE");
+    const r = await c.post<{ group: GroupView }>("/api/orders/groups", { title: flags.title, members: flags.member, ...(flags.lead ? { lead: flags.lead } : {}) });
+    if (ctx.flags.json) return ctx.print.data(r), 0;
+    ctx.print.line(`Group #${r.group.id} "${r.group.title}": ${who(r.group)}`);
+    return 0;
+  }
+  if (action === "show") {
+    const r = await c.get<{ group: GroupView; messages: GroupMessage[] }>(`/api/orders/groups/${idAt(2)}`);
+    if (ctx.flags.json) return ctx.print.data(r), 0;
+    ctx.print.line(`Group #${r.group.id} "${r.group.title}" · ${r.group.state} · ${who(r.group)}`);
+    for (const m of r.messages) {
+      if (m.speaker === "space") ctx.print.line(`-- hand-over to ${m.text} held: write to go on`);
+      else if (m.status === "pending" || m.status === "running") ctx.print.line(`${m.speaker}: (${m.status === "running" ? "working" : "next"})`);
+      else ctx.print.line(`${m.speaker === "person" ? "you" : m.speaker}${m.status !== "said" && m.status !== "done" ? ` [${m.status}]` : ""}: ${m.text || m.error || ""}`);
+    }
+    return 0;
+  }
+  if (action === "say") {
+    const id = idAt(0);
+    const words = positional.slice(2).join(" ").trim();
+    if (!words) throw new UsageError("say ID WORDS: the words to write in the group");
+    const r = await c.post<{ message: { id: number }; turns: string[] }>(`/api/orders/groups/${id}/messages`, { text: words, id: crypto.randomUUID() });
+    if (ctx.flags.json) return ctx.print.data(r), 0;
+    ctx.print.line(r.turns.length ? `Sent; ${r.turns.join(", then ")} will answer` : "Sent; the members it names are already up next");
+    return 0;
+  }
+  if (action === "set") {
+    const id = idAt(2);
+    if (flags.archive && flags.unarchive) throw new UsageError("--archive or --unarchive, not both");
+    const body = { ...(flags.title ? { title: flags.title } : {}), ...(flags.lead ? { lead: flags.lead } : {}), ...(flags.add?.length ? { add: flags.add } : {}), ...(flags.remove?.length ? { remove: flags.remove } : {}), ...(flags.archive ? { archived: true } : flags.unarchive ? { archived: false } : {}) };
+    if (!Object.keys(body).length) throw new UsageError("give --title, --lead, --add, --remove, --archive or --unarchive");
+    const r = await c.patch<{ group: GroupView }>(`/api/orders/groups/${id}`, body);
+    if (ctx.flags.json) return ctx.print.data(r), 0;
+    ctx.print.line(`Group #${r.group.id} "${r.group.title}"${r.group.archived ? " (archived)" : ""}: ${who(r.group)}`);
+    return 0;
+  }
+  if (action === "stop") {
+    const r = await c.post<{ stopped: boolean; cancelled: number }>(`/api/orders/groups/${idAt(2)}/stop`, {});
+    if (ctx.flags.json) return ctx.print.data(r), 0;
+    ctx.print.line(`${r.stopped ? "Stopped the running turn" : "No turn was running"}${r.cancelled ? `; ${r.cancelled} queued turn${r.cancelled > 1 ? "s" : ""} dropped` : ""}`);
+    return 0;
+  }
+  throw new UsageError(`group ls, new, show, say, set or stop, not ${action}`);
+};
+
+/** `space orders fork TOPIC` (docs/sessions.md#forking-a-topic): a new topic that goes on from a copy of this one's conversation. */
+const forkCmd = async (ctx: Ctx, argv: string[]) => {
+  const { positional } = parseArgs(argv, {});
+  const id = need(positional, 0, "TOPIC");
+  noMore(positional, 1);
+  if (!/^\d+$/.test(id)) throw new UsageError(`TOPIC is a topic's number, not ${id}`);
+  const r = await (await ctx.client()).post<{ topic: { id: number; title: string; forkedFrom: number } }>(`/api/orders/topics/${id}/fork`, {});
+  if (ctx.flags.json) return ctx.print.data(r), 0;
+  ctx.print.line(`Topic #${r.topic.id} "${r.topic.title}" forked from #${r.topic.forkedFrom}: its next order goes on from a copy of that conversation`);
+  return 0;
+};
+
 export const ordersNoun: Noun = {
   name: "orders",
-  summary: "the orders store: import the old path's history, scheduled orders (docs/orders.md)",
+  summary: "the orders store: give an order, a topic's goal, import the old path's history, scheduled orders, groups, forking a topic, topics from GitHub issues (docs/orders.md)",
   verbs: {
+    fork: { usage: "TOPIC", summary: "a new topic that goes on from a copy of TOPIC's conversation; TOPIC goes on as it was", run: forkCmd },
+    give: { usage: "WORDS... [--to ROLE] [--topic ID] [--queue] [--goal T --done-when T [--rounds N]]", summary: "give an order, to the Director (sorted) or a member, or into a topic; with a goal for its topic", run: giveCmd },
+    goal: { usage: "show ID | set ID --goal T --done-when T [--rounds N] | clear ID", summary: "a topic's goal: checked when its turn ends done, one more round when not met (3 by default)", run: goalCmd },
     import: { usage: "decree|hive [--from PATH|URL] [--images DIR] [--machine NAME] [--hive-machine NAME] [--dry-run]", summary: "add the decree app's orders or hive's topic rooms; reads only, deletes nothing", run: importCmd },
+    group: { usage: "ls [--archived] | new --title T --member ROLE --member ROLE... [--lead ROLE] | show ID | say ID WORDS... | set ID [--title T] [--lead ROLE] [--add ROLE]... [--remove ROLE]... [--archive|--unarchive] | stop ID", summary: "groups: the person and several team members in one chat; write, change members, stop", run: groupCmd },
+    "from-issue": { usage: "URL|OWNER/NAME#N [--no-plan] [--to ROLE]", summary: "open a topic from an open GitHub issue (in plan mode unless --no-plan); the same issue again answers its topic", run: fromIssueCmd },
+    issues: { usage: "ls | add OWNER/NAME [--label L] [--no-plan] [--to ROLE] [--every MIN] [--disabled] | set ID [--label L] [--plan|--no-plan] [--to ROLE] [--every MIN] [--enable|--disable] | rm ID [--yes] | poll [ID]", summary: "repositories whose open issues with a label (default space) open topics by themselves; poll one now", run: issuesCmd },
     schedule: { usage: "ls | add --title T --text T (--cron EXPR --tz ZONE | --at INSTANT | --every DUR) [--to ROLE] [--model M] [--same] [--disabled] | rm ID [--yes] | run ID", summary: "orders the Space gives itself on a schedule: list, add, delete, run one now", run: scheduleCmd },
   },
 };

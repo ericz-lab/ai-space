@@ -70,7 +70,9 @@ describe("boot, external sign-in (the default)", () => {
     const b = await boot();
     const get = (path: string, headers: Record<string, string> = {}) => fetch(`${b.base}${path}`, { headers });
 
-    expect((await get("/healthz")).status).toBe(200);
+    const health = await get("/healthz");
+    // The version, and the commit and deploy id when a git-push deploy marked the checkout (deploy/post-receive).
+    expect([health.status, await health.json()]).toEqual([200, expect.objectContaining({ ok: true, version: expect.stringMatching(/^\d+\.\d+\.\d+/) })]);
     expect(await (await get("/api/auth/session")).json()).toEqual({ ok: true, mode: "external" });
     // No SPACE_API_TOKEN: a loopback caller is the operator.
     expect((await get("/api/services")).status).toBe(200);

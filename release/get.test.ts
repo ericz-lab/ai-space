@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WINDOWS } from "../src/space/testing.ts";
@@ -41,14 +41,22 @@ async function release(dir: string, opts: { version: string; badSum?: boolean; m
   return dir;
 }
 
-/** A directory of stand-in programs: `uname` as that machine, and service managers that answer (or not). */
-async function bin(m: Machine, opts: { manager?: boolean } = {}): Promise<string> {
+/**
+ * The directory of stand-in programs: `uname` as the machine in $GET_TEST_OS and $GET_TEST_CPU, and
+ * service managers that answer unless $GET_TEST_MANAGER is "no". Made once for the file, the machine
+ * chosen per run by the environment: macOS checks every new executable the first time it runs (some
+ * 200 ms each), so stand-ins written afresh for every run cost more than the script itself. They
+ * are each run once at the start, side by side, so those checks overlap.
+ */
+let stubs = "";
+/** The installed `space` of a test: $GET_TEST_SPACE is the source its unit reports, or "old" for one older than `service info`. */
+let spaceStub = "";
+async function bin(): Promise<string> {
   const dir = await mkdtemp(join(root, "bin-"));
-  const exit = opts.manager === false ? 1 : 0;
   const files: Record<string, string> = {
-    uname: `#!/bin/sh\ncase "$1" in -m) echo ${m.cpu} ;; *) echo ${m.os} ;; esac\n`,
-    systemctl: `#!/bin/sh\nexit ${exit}\n`,
-    launchctl: `#!/bin/sh\nexit ${exit}\n`,
+    uname: `#!/bin/sh\ncase "$1" in -m) echo "$GET_TEST_CPU" ;; *) echo "$GET_TEST_OS" ;; esac\n`,
+    systemctl: `#!/bin/sh\n[ "$GET_TEST_MANAGER" != no ]\n`,
+    launchctl: `#!/bin/sh\n[ "$GET_TEST_MANAGER" != no ]\n`,
     open: `#!/bin/sh\necho "$1" > "$GET_TEST_MARK.opened"\n`,
     // curl as the network: file:// as is, the R2 mirror from $GET_TEST_MIRROR and GitHub from
     // $GET_TEST_GITHUB (a source left unset does not answer), nothing else. As a release is
@@ -81,11 +89,15 @@ async function bin(m: Machine, opts: { manager?: boolean } = {}): Promise<string
   return dir;
 }
 
+const SPACE_STUB = `#!/bin/sh\n[ "$GET_TEST_SPACE" != old ] || exit 2\n[ "$1 $2 $3" = "service info --json" ] || exit 2\nprintf '{\\n  "ok": true,\\n  "root": "/home/me/.ai-space/core",\\n  "source": "%s"\\n}\\n' "$GET_TEST_SPACE"\n`;
+
 async function run(dir: string, env: Record<string, string> = {}, opts: { machine?: Machine; manager?: boolean; home?: string } = {}) {
   const home = opts.home ?? (await mkdtemp(join(root, "home-")));
   const mark = join(home, "mark");
+  const machine = opts.machine ?? LINUX;
+  const stand = { GET_TEST_OS: machine.os, GET_TEST_CPU: machine.cpu, GET_TEST_MANAGER: opts.manager === false ? "no" : "yes" };
   const p = Bun.spawn(["bash", SCRIPT], {
-    env: { PATH: `${await bin(opts.machine ?? LINUX, opts)}:/usr/bin:/bin`, HOME: home, USER: "tester", TMPDIR: root, AI_SPACE_DOWNLOAD: `file://${dir}`, AI_SPACE_NO_OPEN: "1", GET_TEST_MARK: mark, ...env },
+    env: { PATH: `${stubs}:/usr/bin:/bin`, ...stand, HOME: home, USER: "tester", TMPDIR: root, AI_SPACE_DOWNLOAD: `file://${dir}`, AI_SPACE_NO_OPEN: "1", GET_TEST_MARK: mark, ...env },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -99,6 +111,12 @@ async function run(dir: string, env: Record<string, string> = {}, opts: { machin
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "space-get-"));
+  stubs = await bin();
+  spaceStub = join(root, "space");
+  await Bun.write(spaceStub, SPACE_STUB);
+  await chmod(spaceStub, 0o755);
+  const all = [...["uname", "systemctl", "launchctl", "open", "curl"].map((n) => join(stubs, n)), spaceStub];
+  if (process.platform === "darwin") await Promise.all(all.map((f) => Bun.spawn([f], { cwd: root, env: { GET_TEST_MARK: join(root, "warm") }, stdout: "ignore", stderr: "ignore" }).exited));
 });
 
 afterAll(async () => {
@@ -233,18 +251,15 @@ describe("the one-command installer", () => {
     const home = await mkdtemp(join(root, "home-"));
     await mkdir(join(home, ".local", "bin"), { recursive: true });
     const space = join(home, ".local", "bin", "space");
-    const answer = (source: string) => `#!/bin/sh\n[ "$1 $2 $3" = "service info --json" ] || exit 2\nprintf '{\\n  "ok": true,\\n  "root": "/home/me/.ai-space/core",\\n  "source": "${source}"\\n}\\n'\n`;
-    await Bun.write(space, answer("checkout"));
-    await chmod(space, 0o755);
-    const r = await run(dir, {}, { home });
+    // The one stub `space` for the three cases, linked in: what it answers is $GET_TEST_SPACE.
+    await symlink(spaceStub, space);
+    const r = await run(dir, { GET_TEST_SPACE: "checkout" }, { home });
     expect(r.code).not.toBe(0);
     expect(r.installed).toBeUndefined();
     expect(r.err).toContain("runs from a source checkout (/home/me/.ai-space/core)");
     // A release install is upgraded in place, and an older `space` without `service info` says nothing.
-    await Bun.write(space, answer("release"));
-    expect((await run(dir, {}, { home })).installed).toBe("installed 9.9.9");
-    await Bun.write(space, "#!/bin/sh\nexit 2\n");
-    expect((await run(dir, {}, { home })).installed).toBe("installed 9.9.9");
+    expect((await run(dir, { GET_TEST_SPACE: "release" }, { home })).installed).toBe("installed 9.9.9");
+    expect((await run(dir, { GET_TEST_SPACE: "old" }, { home })).installed).toBe("installed 9.9.9");
   });
 
   posixOnly("leaves a workspace of the AI Space app alone, on either system", async () => {

@@ -5,9 +5,7 @@
  * page. Runs sandboxed; bundled to dist/preload.cjs.
  */
 import { contextBridge, ipcRenderer } from "electron";
-import { type Bridge, isChannelName } from "../shared/ipc.ts";
-
-const EVENTS = new Set(["state"]);
+import { type Bridge, EVENTS, isChannelName } from "../shared/ipc.ts";
 
 const bridge: Bridge = {
   invoke: ((channel: string, ...args: unknown[]) => {

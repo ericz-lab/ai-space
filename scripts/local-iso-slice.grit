@@ -1,0 +1,4 @@
+// docs/time.md#display-and-date-input: `toISOString().slice(0, 16)` shows UTC clock components as local.
+`$date.toISOString().slice(0, 16)` where {
+  register_diagnostic(span=$date, message="toISOString().slice(0, 16) is UTC, not local time (docs/time.md#display-and-date-input). Format in an explicit zone; if the date was shifted on purpose, say so in a biome-ignore comment.")
+}

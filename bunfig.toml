@@ -1,0 +1,3 @@
+# `bun test` runs every test with a temporary home of its own: scripts/test-home.ts.
+[test]
+preload = ["./scripts/test-home.ts"]

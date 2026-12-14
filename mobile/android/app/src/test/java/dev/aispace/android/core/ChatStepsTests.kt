@@ -132,4 +132,53 @@ class ChatStepsTests {
         assertEquals("image/png", body.getString("mediaType"))
         assertEquals("AAAAAAAAAAAAAA==", body.getString("data"))
     }
+
+    @Test fun backgroundWorkStaysInTheBackgroundUntilItsJobEnds() {
+        var r = ChatReply()
+        for (line in listOf(
+            """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"sleep 20","run_in_background":true}}]}}""",
+            """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"m1","name":"Monitor","input":{"description":"ticks","command":"tail -f log"}}]}}""",
+            result("b1", "started"),
+            result("m1", "watching"),
+        )) r = r.applying(line)
+        assertEquals(listOf(ChatStepState.Background, ChatStepState.Background), r.steps.map { it.state })
+        assertEquals("ticks\ntail -f log", r.steps[1].text)
+        assertEquals(ToolVariant.Monitor, ChatTools.variant("Monitor"))
+        // The CLI's own end of a job, and a report the agent read as a message.
+        r = r.applying("""{"type":"system","subtype":"task_notification","task_id":"k1","tool_use_id":"b1","status":"completed","summary":"sleep done"}""")
+        r = r.applying("""{"type":"user","message":{"content":"<task-notification><task-id>k2</task-id><tool-use-id>m1</tool-use-id><summary>ticks</summary><event>tick 3\nmore</event></task-notification>"}}""")
+        assertEquals(ChatStepState.Succeeded, r.steps[0].state)
+        assertEquals(ChatStepState.Background, r.steps[1].state)
+        val notices = r.steps.filter { it.kind == ChatStepKind.Notice }
+        assertEquals(listOf("sleep done", "ticks: tick 3"), notices.map { it.text })
+        r = r.applying("""{"type":"user","message":{"content":"<task-notification><task-id>k2</task-id><tool-use-id>m1</tool-use-id><status>killed</status><summary>ticks</summary></task-notification>"}}""")
+        assertEquals(ChatStepState.Stopped, r.steps[1].state)
+        // A job that reports its end before its call's result keeps that end.
+        var early = ChatReply()
+        early = early.applying("""{"type":"assistant","message":{"content":[{"type":"tool_use","id":"b2","name":"Bash","input":{"command":"x","run_in_background":true}}]}}""")
+        early = early.applying("""{"type":"system","subtype":"task_notification","task_id":"k3","tool_use_id":"b2","status":"failed","summary":"x"}""")
+        early = early.applying(result("b2", "started"))
+        assertEquals(ChatStepState.Failed, early.steps.first().state)
+    }
+
+    @Test fun aRefusedCallIsNamedForGrantAndRetry() {
+        var r = ChatReply()
+        r = r.applying(tool("a", "rm x"))
+        r = r.applying(result("a", "This command requires approval", error = true))
+        r = r.applying(tool("b"))
+        r = r.applying(result("b", "no such file", error = true))
+        assertEquals(listOf("Bash"), r.denied)
+    }
+
+    @Test fun aMonitorCallShowsItsDescriptionAndWhatItWatches() {
+        val command = org.json.JSONObject("""{"description":" Watch the deploy ","command":"tail -f deploy.log"}""")
+        assertEquals("Watch the deploy\ntail -f deploy.log", ChatTools.monitorInput("Monitor", command))
+        val socket = org.json.JSONObject("""{"description":"Prices","ws":{"url":"wss://example.com/feed"}}""")
+        assertEquals("Prices\nwss://example.com/feed", ChatTools.monitorInput("mcp__claude__monitor", socket))
+        assertEquals("Only words", ChatTools.monitorInput("Monitor", org.json.JSONObject("""{"description":"Only words"}""")))
+        // No description, another tool or no input: drawn as any other call.
+        assertNull(ChatTools.monitorInput("Monitor", org.json.JSONObject("""{"command":"ls"}""")))
+        assertNull(ChatTools.monitorInput("Bash", command))
+        assertNull(ChatTools.monitorInput("Monitor", null))
+    }
 }

@@ -128,14 +128,6 @@ export function meshNode(status: MeshStatus | undefined, hostname: string): Mesh
 /** Whether `hostname` is another node of the mesh the local client reports (`meshNode`). */
 export function isMeshHost(status: MeshStatus | undefined, hostname: string): boolean { return meshNode(status, hostname) !== undefined; }
 
-/** Whether `hostname` is this node's own mesh address or MagicDNS name. */
-export function isOwnMeshHost(status: MeshStatus | undefined, hostname: string): boolean {
-  const self = status?.available ? status.self : undefined;
-  if (!self || !hostname) return false;
-  const h = bare(hostname);
-  return (self.dnsName !== "" && self.dnsName === h) || self.addresses.some((a) => sameAddress(a.toLowerCase(), h));
-}
-
 /** Where the Tailscale CLI is when it is not on the search path: the macOS app's, Homebrew's, the Linux packages'. */
 export const KNOWN_CLIS = ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale", "/usr/bin/tailscale", "/usr/sbin/tailscale"];
 

@@ -1,5 +1,6 @@
-import { mkdir, rename, stat } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { writeFileAtomic } from "../host-fs.ts";
 import { GATEWAY_SITES } from "../gateway/config.ts";
 import type { GatewayProvider } from "../gateway/types.ts";
 import { type Catalogue, CatalogueFeed, type VendorPrices } from "./catalogue.ts";
@@ -127,8 +128,7 @@ export class PriceBook {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const catalog = trimModelsDev(await res.json(), new Date(this.now()));
         await mkdir(dirname(cache), { recursive: true });
-        await Bun.write(`${cache}.tmp`, JSON.stringify(catalog));
-        await rename(`${cache}.tmp`, cache);
+        await writeFileAtomic(cache, JSON.stringify(catalog));
         const changed = JSON.stringify(catalog.providers) !== JSON.stringify(this.catalog?.providers);
         this.catalog = catalog;
         this.log(`models.dev prices: ${Object.keys(catalog.providers).length} providers`);

@@ -65,4 +65,17 @@ describe("parseDuration", () => {
     expect(() => parseDuration("0m")).toThrow();
     expect(() => parseDuration(-1)).toThrow();
   });
+
+  // Where the space command's own copy differed: it refused `1H`, took `0`, and rounded.
+  test("units in any case, blanks around, at least 1 ms, rounded down", () => {
+    expect(parseDuration("1H")).toBe(3_600_000);
+    expect(parseDuration(" 90S ")).toBe(90_000);
+    expect(parseDuration("500")).toBe(500);
+    expect(() => parseDuration("0")).toThrow();
+    expect(parseDuration("1.5")).toBe(1);
+    expect(parseDuration("1.9ms")).toBe(1);
+    // Below a millisecond it would be 0: an `every` of 0 never waits.
+    expect(() => parseDuration("0.5")).toThrow();
+    expect(() => parseDuration(0.5)).toThrow();
+  });
 });

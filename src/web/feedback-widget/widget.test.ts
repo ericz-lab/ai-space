@@ -56,5 +56,7 @@ describe("bundle", () => {
     expect(js).not.toContain("bun:sqlite");
     expect(js).toContain("/_space/feedback");
     expect(js).toContain("attachShadow");
+    // In a frame: picking for the Develop page's Preview tab, after the Space vouched for the parent (frame.ts).
+    expect(js).toContain("/_space/preview/check");
   });
 });

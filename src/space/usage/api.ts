@@ -1,4 +1,4 @@
-import { tokenEquals } from "../auth.ts";
+import { tokenEquals } from "../auth/caller.ts";
 import { USAGE_PATH, USAGE_SCRIPT } from "./script.ts";
 import type { UsageService } from "./service.ts";
 import { APP_PATTERN, KINDS, type Kind, WINDOWS, type Window } from "./types.ts";
@@ -122,6 +122,7 @@ export function createUsageRoutes(opts: UsageApiOptions): Routes {
   };
 }
 
+// Not http.ts: application/json without a charset or no-store, as these answers have always been; moving would change their headers.
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }

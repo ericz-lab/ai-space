@@ -1,0 +1,274 @@
+import { Database } from "bun:sqlite";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { removeTemp } from "../testing.ts";
+import { type WorktreeCaller, createWorktreeRoutes } from "./api.ts";
+import { type WorktreeView, WorktreeService } from "./service.ts";
+import { WorktreeStore } from "./store.ts";
+
+/**
+ * The worktree service on real git repositories in a temporary folder (docs/worktrees.md): an
+ * "upstream" bare repository, an app's checkout cloned from it under `app-src/`, and a repository
+ * with no remote; then the routes as the panel and a turn's run token reach them.
+ */
+
+setDefaultTimeout(30_000);
+
+let root = "";
+let home = "";
+let upstream = "";
+let app = "";
+let local = "";
+let db: Database;
+let store: WorktreeStore;
+let service: WorktreeService;
+const events: { name: string; data: Record<string, unknown> }[] = [];
+const archived = new Set<number>();
+
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const proc = Bun.spawn(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", ...args], { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  if (code !== 0) throw new Error(`git ${args.join(" ")}: ${err}`);
+  return out.trim();
+}
+
+async function commit(cwd: string, file: string, text: string): Promise<string> {
+  await Bun.write(join(cwd, file), text);
+  await git(cwd, "add", file);
+  await git(cwd, "commit", "-q", "-m", `change ${file}`);
+  return git(cwd, "rev-parse", "HEAD");
+}
+
+const binding = (b: Partial<WorktreeCaller> = {}): WorktreeCaller => ({ topicId: null, delegationId: null, agent: null, ...b });
+
+beforeAll(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "space-worktrees-")));
+  home = join(root, "ws");
+  await mkdir(join(home, "app-src"), { recursive: true });
+  // Upstream with one commit on main, then the app's checkout cloned from it.
+  upstream = join(root, "upstream.git");
+  await git(root, "init", "-q", "--bare", upstream);
+  const seed = join(root, "seed");
+  await git(root, "clone", "-q", upstream, seed);
+  await commit(seed, "README.md", "one\n");
+  await git(seed, "push", "-q", "origin", "HEAD:main");
+  app = join(home, "app-src", "notes");
+  await git(root, "clone", "-q", upstream, app);
+  // Upstream moves on after the clone: a worktree starts from what a fetch brings.
+  await commit(seed, "README.md", "two\n");
+  await git(seed, "push", "-q", "origin", "HEAD:main");
+  // A repository with no remote.
+  local = join(root, "platform");
+  await mkdir(local);
+  await git(local, "init", "-q");
+  await commit(local, "a.txt", "a\n");
+  db = new Database(":memory:");
+  store = new WorktreeStore(db);
+  service = new WorktreeService({ store, home, topicArchived: (id) => archived.has(id), publish: (name, data) => events.push({ name, data }) });
+});
+
+afterAll(async () => {
+  db.close();
+  await removeTemp(root);
+});
+
+describe("add", () => {
+  test("an app by its name: fetched, branched from the remote's default branch beside the checkout, recorded with its turn, published", async () => {
+    const before = await git(app, "rev-parse", "HEAD");
+    const tip = await git(upstream, "rev-parse", "main");
+    expect(tip).not.toBe(before);
+    const r = await service.add({ repo: "notes", name: "fix-button" }, binding({ topicId: 7, delegationId: 3, agent: "space/engineer" }));
+    expect(r.fetched).toBe(true);
+    expect(r.worktree).toMatchObject({ repo: app, path: `${app}-fix-button`, branch: "fix-button", baseRef: "origin/main", baseSha: tip, topicId: 7, delegationId: 3, agent: "space/engineer", removedAt: null });
+    expect(await git(r.worktree.path, "rev-parse", "HEAD")).toBe(tip);
+    expect(await git(r.worktree.path, "branch", "--show-current")).toBe("fix-button");
+    // No upstream is set: a push names its branch itself.
+    expect(await git(app, "config", "--get-regexp", "^branch\\.fix-button\\.").catch(() => "")).toBe("");
+    // The main checkout stays where it was.
+    expect(await git(app, "rev-parse", "HEAD")).toBe(before);
+    expect(await git(app, "branch", "--show-current")).toBe("main");
+    expect(events.at(-1)).toEqual({ name: "worktree.created", data: { id: r.worktree.id, repo: app, path: `${app}-fix-button`, branch: "fix-button", base: "origin/main", baseSha: tip, topic: 7, delegation: 3, agent: "space/engineer" } });
+    // From inside the worktree, the repository is the same main checkout.
+    const again = await service.add({ repo: r.worktree.path, name: "second" }, binding());
+    expect(again.worktree).toMatchObject({ repo: app, path: `${app}-second` });
+  });
+
+  test("a default name from the topic, the delegation or the time, made free with a number", async () => {
+    const a = await service.add({ repo: "notes" }, binding({ topicId: 12 }));
+    const b = await service.add({ repo: "notes" }, binding({ topicId: 12 }));
+    const c = await service.add({ repo: "notes" }, binding({ delegationId: 9 }));
+    const d = await service.add({ repo: "notes" }, binding());
+    expect([a.worktree.branch, b.worktree.branch, c.worktree.branch]).toEqual(["topic-12", "topic-12-2", "delegation-9"]);
+    expect(d.worktree.branch).toMatch(/^work-[0-9a-z]+$/);
+  });
+
+  test("refuses a taken or unusable name, and what is not a checkout", async () => {
+    const refused = async (input: Parameters<WorktreeService["add"]>[0]) => service.add(input, binding()).then(() => ({ status: 0, reason: "" }), (e: { status: number; reason: string }) => ({ status: e.status, reason: e.reason }));
+    expect(await refused({ repo: "notes", name: "fix-button" })).toEqual({ status: 409, reason: "path-taken" });
+    await git(app, "branch", "taken");
+    expect(await refused({ repo: "notes", name: "taken" })).toEqual({ status: 409, reason: "branch-taken" });
+    for (const name of ["Fix", "-x", "a/b", "a..b", "x.lock", ""]) expect((await refused({ repo: "notes", name })).reason).toBe("bad-name");
+    expect(await refused({ repo: "nope" })).toEqual({ status: 404, reason: "no-repo" });
+    expect(await refused({ repo: "relative/path" })).toEqual({ status: 400, reason: "bad-repo" });
+    expect(await refused({ repo: upstream })).toEqual({ status: 400, reason: "bare" });
+    expect(await refused({ repo: root })).toEqual({ status: 400, reason: "not-git" });
+    expect(await refused({ repo: "notes", name: "x1", base: "no-such-ref" })).toEqual({ status: 400, reason: "bad-base" });
+    expect(await refused({ repo: "notes", name: "x2", base: "--upload-pack=x" })).toEqual({ status: 400, reason: "bad-base" });
+    // Nothing was left behind by the refusals.
+    expect(await git(app, "branch", "--list", "x1", "x2")).toBe("");
+  });
+
+  test("a repository with no remote branches from its local default branch; --base names another", async () => {
+    const r = await service.add({ repo: local, name: "docs" }, binding());
+    expect(r).toMatchObject({ fetched: null, worktree: { repo: local, path: `${local}-docs`, baseRef: "main" } });
+    await git(local, "tag", "v1");
+    await commit(local, "b.txt", "b\n");
+    const t = await service.add({ repo: local, name: "from-tag", base: "v1" }, binding());
+    expect(t.worktree).toMatchObject({ baseRef: "v1", baseSha: await git(local, "rev-parse", "v1^{commit}") });
+  });
+
+  test("a fetch that fails leaves the last fetched ref, with a warning", async () => {
+    const broken = join(root, "broken");
+    await git(root, "clone", "-q", upstream, broken);
+    await git(broken, "remote", "set-url", "origin", join(root, "missing.git"));
+    const r = await service.add({ repo: broken, name: "offline" }, binding());
+    expect(r.fetched).toBe(false);
+    expect(r.warning).toContain("git fetch origin failed");
+    expect(r.worktree.baseRef).toBe("origin/main");
+  });
+});
+
+describe("status, remove and the sweep", () => {
+  test("ahead, behind, dirty and merged as git tells them", async () => {
+    const r = await service.add({ repo: "notes", name: "status" }, binding({ topicId: 20 }));
+    expect(await service.status(r.worktree)).toEqual({ exists: true, head: r.worktree.baseSha, dirty: 0, ahead: 0, behind: 0, merged: false });
+    await commit(r.worktree.path, "feature.txt", "f\n");
+    await Bun.write(join(r.worktree.path, "scratch.txt"), "s");
+    await Bun.write(join(r.worktree.path, "README.md"), "edited\n");
+    let s = await service.status(r.worktree);
+    expect([s.ahead, s.behind, s.dirty, s.merged]).toEqual([1, 0, 2, false]);
+    // The branch is merged upstream and fetched: merged.
+    await git(r.worktree.path, "push", "-q", "origin", "status:main");
+    await git(app, "fetch", "-q", "origin");
+    await git(r.worktree.path, "checkout", "-q", "--", "README.md");
+    await rm(join(r.worktree.path, "scratch.txt"));
+    s = await service.status(r.worktree);
+    expect([s.ahead, s.behind, s.dirty, s.merged]).toEqual([0, 0, 0, true]);
+  });
+
+  test("remove refuses a dirty tree without force, keeps the branch, prunes a directory already gone", async () => {
+    const r = await service.add({ repo: "notes", name: "to-remove" }, binding({ topicId: 21 }));
+    await Bun.write(join(r.worktree.path, "new.txt"), "n");
+    await Bun.write(join(r.worktree.path, "README.md"), "changed\n");
+    const dirty = await service.remove(r.worktree.id).catch((e: { status: number; reason: string; message: string }) => e);
+    expect(dirty).toMatchObject({ status: 409, reason: "dirty" });
+    expect((dirty as { message: string }).message).toContain("2 changed or untracked files (README.md, new.txt)");
+    const gone = await service.remove(r.worktree.id, { force: true });
+    expect(gone.removedAt).toBeNumber();
+    expect(await Bun.file(join(r.worktree.path, "new.txt")).exists()).toBe(false);
+    expect(await git(app, "branch", "--list", "to-remove")).toContain("to-remove");
+    expect(events.at(-1)).toEqual({ name: "worktree.removed", data: { id: r.worktree.id, repo: app, path: r.worktree.path, branch: "to-remove", topic: 21, forced: true } });
+    expect(await service.remove(r.worktree.id).catch((e: { reason: string }) => e.reason)).toBe("removed");
+    // A directory deleted by hand: pruned, recorded as removed.
+    const m = await service.add({ repo: "notes", name: "deleted-by-hand" }, binding());
+    await rm(m.worktree.path, { recursive: true, force: true });
+    await service.remove(m.worktree.id);
+    expect(await git(app, "worktree", "list", "--porcelain")).not.toContain("deleted-by-hand");
+  });
+
+  test("the sweep lists an archived topic's, a merged branch's and a missing directory's worktrees, and removes nothing", async () => {
+    const old = await service.add({ repo: "notes", name: "old-topic" }, binding({ topicId: 30 }));
+    archived.add(30);
+    const missing = await service.add({ repo: "notes", name: "missing" }, binding());
+    await rm(missing.worktree.path, { recursive: true, force: true });
+    const fresh = await service.add({ repo: "notes", name: "fresh" }, binding({ topicId: 31 }));
+    const swept = await service.sweep();
+    const reasons = (id: number) => swept.find((w) => w.id === id)?.sweep;
+    expect(reasons(old.worktree.id)).toEqual(["topic-archived"]);
+    expect(reasons(missing.worktree.id)).toEqual(["missing"]);
+    expect(reasons(fresh.worktree.id)).toBeUndefined();
+    // The merged one from the status test.
+    expect(swept.some((w) => w.branch === "status" && w.sweep?.includes("merged"))).toBe(true);
+    expect(store.get(old.worktree.id)!.removedAt).toBeNull();
+    expect(await Bun.file(join(old.worktree.path, "README.md")).exists()).toBe(true);
+  });
+});
+
+describe("the routes", () => {
+  const tokens = new Map<string, WorktreeCaller>([
+    ["srt_engineer", { topicId: 40, delegationId: 5, agent: "space/engineer" }],
+    ["srt_other", { topicId: 41, delegationId: 6, agent: "space/engineer" }],
+    ["srt_lonely", { topicId: null, delegationId: 8, agent: "space/engineer" }],
+  ]);
+  const routes = () =>
+    createWorktreeRoutes({
+      service,
+      runCaller: (t) => tokens.get(t) ?? (t.startsWith("srt_") ? "stale" : undefined),
+      owner: async (req) => (req.headers.get("x-app") ? Response.json({ ok: false, error: "not the owner" }, { status: 403 }) : undefined),
+    });
+  let base = "";
+  let server: ReturnType<typeof Bun.serve>;
+  beforeAll(() => {
+    server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: routes() as never });
+    base = `http://127.0.0.1:${server.port}`;
+  });
+  afterAll(() => server.stop(true));
+  const call = async (token: string | null, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const r = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    return { status: r.status, body: (await r.json()) as { ok: boolean; worktree: WorktreeView; worktrees: WorktreeView[]; error?: string; reason?: string; fetched?: boolean } };
+  };
+
+  test("a run token's worktree is bound to its topic and delegation; it reaches only its own", async () => {
+    const made = await call("srt_engineer", "POST", "/api/worktrees", { repo: "notes", name: "via-token" });
+    expect(made.status).toBe(201);
+    expect(made.body.worktree).toMatchObject({ repoName: "notes", branch: "via-token", topicId: 40, delegationId: 5, agent: "space/engineer", status: { exists: true, dirty: 0, ahead: 0 } });
+    const id = made.body.worktree.id;
+    expect((await call("srt_engineer", "POST", "/api/worktrees", { repo: "notes", topic: 1 })).status).toBe(403);
+    expect((await call("srt_engineer", "GET", "/api/worktrees?topic=30")).body.worktrees.map((w) => w.id)).toEqual([id]);
+    expect((await call("srt_engineer", "GET", `/api/worktrees/${id}`)).status).toBe(200);
+    expect((await call("srt_other", "GET", `/api/worktrees/${id}`)).status).toBe(403);
+    expect((await call("srt_other", "DELETE", `/api/worktrees/${id}`)).status).toBe(403);
+    expect((await call("srt_other", "GET", "/api/worktrees")).body.worktrees).toEqual([]);
+    // No topic: its delegation's.
+    const lonely = await call("srt_lonely", "POST", "/api/worktrees", { repo: "notes", name: "lonely" });
+    expect((await call("srt_lonely", "GET", "/api/worktrees")).body.worktrees.map((w) => w.id)).toEqual([lonely.body.worktree.id]);
+    // A token whose turn ended, the sweep, an app.
+    expect((await call("srt_ended", "GET", "/api/worktrees")).status).toBe(401);
+    expect((await call("srt_engineer", "GET", "/api/worktrees/sweep")).status).toBe(403);
+    expect((await call("app-token", "GET", "/api/worktrees", undefined, { "x-app": "notes" })).status).toBe(403);
+    // The turn removes its own.
+    const removed = await call("srt_engineer", "DELETE", `/api/worktrees/${id}`);
+    expect(removed).toMatchObject({ status: 200, body: { worktree: { id, removedAt: expect.any(String) } } });
+    expect((await call("srt_engineer", "GET", "/api/worktrees")).body.worktrees).toEqual([]);
+    expect((await call("srt_engineer", "GET", "/api/worktrees?all=1")).body.worktrees.map((w) => w.id)).toEqual([id]);
+  });
+
+  test("the owner gives a topic, lists by topic, sees the sweep, and gets 409 dirty without force", async () => {
+    const made = await call(null, "POST", "/api/worktrees", { repo: "notes", name: "by-person", topic: 50 });
+    expect(made.body.worktree).toMatchObject({ topicId: 50, delegationId: null, agent: null });
+    expect((await call(null, "GET", "/api/worktrees?topic=50")).body.worktrees.map((w) => w.branch)).toEqual(["by-person"]);
+    expect((await call(null, "GET", "/api/worktrees?topic=x")).status).toBe(400);
+    expect((await call(null, "POST", "/api/worktrees", { repo: 3 })).status).toBe(400);
+    expect((await call(null, "GET", "/api/worktrees/sweep")).body.worktrees.length).toBeGreaterThan(0);
+    await Bun.write(join(made.body.worktree.path, "x.txt"), "x");
+    expect(await call(null, "DELETE", `/api/worktrees/${made.body.worktree.id}`)).toMatchObject({ status: 409, body: { reason: "dirty" } });
+    expect((await call(null, "DELETE", `/api/worktrees/${made.body.worktree.id}?force=1`)).status).toBe(200);
+    expect((await call(null, "GET", "/api/worktrees/999")).status).toBe(404);
+  });
+});
+
+describe("the store", () => {
+  test("keeps removed rows, lists by topic and delegation, newest first", () => {
+    const s = new WorktreeStore(new Database(":memory:"));
+    const row = { repo: "/r", path: "/r-a", branch: "a", baseRef: "main", baseSha: "abc", topicId: 1, delegationId: 2, agent: null };
+    const a = s.create(row);
+    const b = s.create({ ...row, path: "/r-b", branch: "b" });
+    expect(s.list({ topicId: 1 }).map((w) => w.id)).toEqual([b.id, a.id]);
+    s.markRemoved(a.id);
+    expect(s.list({ delegationId: 2 }).map((w) => w.id)).toEqual([b.id]);
+    expect(s.list({ delegationId: 2, removed: true }).map((w) => w.id)).toEqual([b.id, a.id]);
+    expect(s.get(a.id)!.removedAt).toBeNumber();
+  });
+});

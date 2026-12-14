@@ -1,9 +1,12 @@
 import type { NotifyService } from "./engine.ts";
-import { Inbox, type InboxItem, parseInboxFilter } from "./inbox.ts";
+import { Inbox, type InboxItem, type InboxReply, parseInboxFilter } from "./inbox.ts";
+import { MAX_REPLY_TEXT, type ReplyOutcome, type ReplyPorts, type ReplyTarget, parseAnswer } from "./reply.ts";
 import { parseChannelName, parseNotificationInput } from "./spec.ts";
 import type { NotifyStore } from "./store.ts";
 import { APP_PATTERN, type Delivery, type Notification } from "./types.ts";
-import { OPERATOR, Unauthorized, identify, isOperator } from "../auth.ts";
+import { OPERATOR, Unauthorized, identify, isOperator } from "../auth/caller.ts";
+import { bodyFields } from "../decode.ts";
+import { error as routeError, json as routeJson, type Handler } from "../http.ts";
 
 /**
  * HTTP surface for notify, shaped as a Bun.serve `routes` table and merged
@@ -14,9 +17,16 @@ import { OPERATOR, Unauthorized, identify, isOperator } from "../auth.ts";
  *   POST /api/notify/channels/:name/test    send a test message to one channel (operator token only)
  *   GET  /api/notifications?app&limit       history, newest first, with deliveries
  *   GET  /api/notifications/:id             one notification and its deliveries
- *   GET  /api/inbox?app&filter&action&limit every app's notifications as threads, with read and done state
+ *   GET  /api/inbox?app&filter&action&limit every app's notifications as threads, with read and done state,
+ *                                           the summary and the quiet apps; filter: all, unread, open, done, focus
+ *   GET  /api/inbox/watch                   server-sent events: `{"type":"inbox"}` after each notification stored and each change of read, done or quiet
  *   POST /api/inbox/mark                    { threads, read?, done? }: set or clear read and done
  *   POST /api/inbox/read-all                { app? }: mark every unread thread read
+ *   GET  /api/inbox/thread?thread           one thread with its reply target now (what waits on the person) and its replies
+ *   POST /api/inbox/reply                   { thread, text }: the text goes to the thread's reply target
+ *   POST /api/inbox/answer                  { thread, run, request, decision, answers?, scope? }: answer what the target waits on (`scope: "session"` with allow, where the target takes it)
+ *   POST /api/inbox/action                  { thread, action }: one of the thread's declared actions
+ *   POST /api/inbox/quiet                   { app, quiet }: set an app to alerts only, or back to everything
  *
  * The inbox routes carry no token, like the panel's layout: the panel's page is the caller and
  * the same-origin guard refuses another site's writes (docs/panel.md#trust-boundary).
@@ -33,10 +43,15 @@ export type NotifyApiOptions = {
   token?: string;
   /** Resolve an app's own token to its name. */
   appForToken?: (token: string) => Promise<string | undefined>;
+  /** Where a reply goes, per kind of target (docs/notify.md#replying-from-the-inbox); a kind not given refuses replies. */
+  replies?: ReplyPorts;
+  /** Publish a `space/<name>` event: an action without reply text goes to its sender as `space/inbox.action`. */
+  publish?: (name: string, data: Record<string, unknown>) => void;
   now?: () => number;
+  /** How often the inbox's watch stream says it is alive; for tests. */
+  heartbeatMs?: number;
 };
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST", Handler>>>;
 
 export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
@@ -44,6 +59,39 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
   const token = opts.token?.trim() ?? "";
   const inbox = new Inbox(store.db);
   const now = opts.now ?? Date.now;
+
+  /** The thread a reply route names, with its target's port; an error response when there is none. */
+  const threadOf = (body: Record<string, unknown>): { item: InboxItem } | Response => {
+    const thread = typeof body.thread === "string" && body.thread.length <= 1000 ? body.thread : "";
+    if (!thread) return error(400, "thread is required");
+    const item = inbox.item(thread);
+    if (!item) return error(404, "unknown thread");
+    return { item };
+  };
+  const portOf = (target: ReplyTarget | undefined) => (target ? opts.replies?.[target.kind] : undefined);
+  /** Keep what was done and how it went; a done thread is the person's answer given. */
+  const record = (item: InboxItem, r: Pick<InboxReply, "kind" | "text" | "ok" | "result" | "how" | "order" | "url">): InboxReply => {
+    const at = now();
+    const kept = inbox.addReply({ thread: item.thread, notificationId: item.notificationId, at, ...r });
+    if (r.ok && inbox.mark([item.thread], { done: true }, at)) store.changed();
+    return kept;
+  };
+  const outcome = (item: InboxItem, kind: InboxReply["kind"], text: string, o: ReplyOutcome | { text: string; how: "event" | "answer" }) =>
+    json({ ok: true, reply: replyView(record(item, { kind, text, ok: true, result: o.text, ...(o.how ? { how: o.how } : {}), ...("order" in o && o.order !== undefined ? { order: o.order } : {}), ...("url" in o && o.url ? { url: o.url } : {}) })), summary: inbox.summary() });
+  const refused = (item: InboxItem, kind: InboxReply["kind"], text: string, e: unknown) => {
+    const message = (e as Error).message ?? String(e);
+    const status = typeof (e as { status?: unknown }).status === "number" ? (e as { status: number }).status : 409;
+    return json({ ok: false, error: message, reply: replyView(record(item, { kind, text, ok: false, result: message })) }, status >= 400 && status < 600 ? status : 409);
+  };
+  const sendReply = async (item: InboxItem, kind: InboxReply["kind"], text: string, shown = text) => {
+    const port = portOf(item.reply);
+    if (!item.reply || !port) return error(409, "this notification takes no reply");
+    try {
+      return outcome(item, kind, shown, await port.reply(item.reply, text));
+    } catch (e) {
+      return refused(item, kind, shown, e);
+    }
+  };
 
 
   const operator =
@@ -72,10 +120,10 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
     "/api/notify": {
       POST: async (req) => {
         try {
-          const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          const body = await bodyFields(req);
           if (!body || typeof body !== "object") return error(400, "body must be a JSON object");
           const app = await resolveApp(req, body);
-          const input = parseNotificationInput(body);
+          const input = parseNotificationInput(body, app);
           const result = await notify.send(app, input);
           return json({ ok: true, notification: view(result.notification, result.deliveries) }, input.wait ? 200 : 202);
         } catch (e) {
@@ -119,16 +167,20 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
           const action = ["1", "true"].includes(url.searchParams.get("action") ?? "");
           const limit = Number(url.searchParams.get("limit") ?? 100);
           const { items, summary } = inbox.page({ app, filter, action, limit: Number.isFinite(limit) ? limit : 100 });
-          return json({ ok: true, items: items.map(inboxView), summary });
+          return json({ ok: true, items: items.map(inboxView), summary, quiet: inbox.quiet() });
         } catch (e) {
           return error(400, (e as Error).message ?? String(e));
         }
       },
     },
 
+    "/api/inbox/watch": {
+      GET: () => inboxWatch(store, opts.heartbeatMs),
+    },
+
     "/api/inbox/mark": {
       POST: async (req) => {
-        const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+        const body = await bodyFields(req);
         if (!body || typeof body !== "object") return error(400, "body must be a JSON object");
         const { threads, read, done } = body;
         if (!Array.isArray(threads) || !threads.length || threads.length > 500 || !threads.every((t) => typeof t === "string" && t.length <= 1000))
@@ -137,17 +189,119 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         if (done !== undefined && typeof done !== "boolean") return error(400, "done must be a boolean");
         if (read === undefined && done === undefined) return error(400, "set read or done");
         const changed = inbox.mark(threads as string[], { read, done }, now());
+        if (changed) store.changed();
         return json({ ok: true, changed, summary: inbox.summary() });
       },
     },
 
     "/api/inbox/read-all": {
       POST: async (req) => {
-        const body = ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+        const body = (await bodyFields(req)) ?? {};
         const app = body.app;
         if (app !== undefined && (typeof app !== "string" || !APP_PATTERN.test(app))) return error(400, "invalid app");
         const changed = inbox.readAll(now(), app as string | undefined);
+        if (changed) store.changed();
         return json({ ok: true, changed, summary: inbox.summary() });
+      },
+    },
+
+    "/api/inbox/thread": {
+      GET: async (req) => {
+        const thread = new URL(req.url).searchParams.get("thread") ?? "";
+        const found = threadOf({ thread });
+        if (found instanceof Response) return found;
+        const { item } = found;
+        const port = portOf(item.reply);
+        let target: unknown = null;
+        let targetError: string | undefined;
+        if (item.reply && port) {
+          try {
+            const view = (await port.view(item.reply)) ?? null;
+            // An approval's scopes only from a port that passes them on.
+            target = view && !port.scoped ? { ...view, waiting: view.waiting.map(({ scopes: _, ...p }) => p) } : view;
+            if (!target) targetError = "gone";
+          } catch (e) {
+            targetError = (e as Error).message ?? String(e);
+          }
+        }
+        return json({ ok: true, item: inboxView(item), target, ...(targetError ? { targetError } : {}), canReply: Boolean(item.reply && port && target), replies: inbox.replies(item.thread).map(replyView) });
+      },
+    },
+
+    "/api/inbox/reply": {
+      POST: async (req) => {
+        const body = await bodyFields(req);
+        if (!body) return error(400, "body must be a JSON object");
+        const found = threadOf(body);
+        if (found instanceof Response) return found;
+        const text = typeof body.text === "string" ? body.text.trim() : "";
+        if (!text) return error(400, "text is required");
+        if (text.length > MAX_REPLY_TEXT) return error(413, `text is longer than ${MAX_REPLY_TEXT} characters`);
+        return sendReply(found.item, "text", text);
+      },
+    },
+
+    "/api/inbox/answer": {
+      POST: async (req) => {
+        const body = await bodyFields(req);
+        if (!body) return error(400, "body must be a JSON object");
+        const found = threadOf(body);
+        if (found instanceof Response) return found;
+        const { item } = found;
+        const port = portOf(item.reply);
+        if (!item.reply || !port) return error(409, "this notification takes no reply");
+        const run = typeof body.run === "string" ? body.run : "";
+        const request = typeof body.request === "string" ? body.request : "";
+        if (!run || !request) return error(400, "run and request are required");
+        let answer: ReturnType<typeof parseAnswer>;
+        try {
+          answer = parseAnswer(body);
+        } catch (e) {
+          return error(400, (e as Error).message);
+        }
+        // "Allow for this session" where the target passes the scope on; kept as `allow:session`.
+        if (answer.scope && !port.scoped) return error(400, "this target answers an approval once: scope is not taken");
+        const shown = answer.answers && Object.keys(answer.answers).length ? Object.values(answer.answers).flat().join(", ") : answer.scope ? `${answer.decision}:${answer.scope}` : answer.decision;
+        try {
+          const answered = answer.scope ? await port.answer(item.reply, run, request, answer.decision, answer.answers, answer.scope) : await port.answer(item.reply, run, request, answer.decision, answer.answers);
+          if (!answered) return refused(item, "answer", shown, new Error("this request is no longer waiting for an answer"));
+        } catch (e) {
+          return refused(item, "answer", shown, e);
+        }
+        return outcome(item, "answer", shown, { text: answer.scope ? shown : answer.decision, how: "answer" });
+      },
+    },
+
+    "/api/inbox/action": {
+      POST: async (req) => {
+        const body = await bodyFields(req);
+        if (!body) return error(400, "body must be a JSON object");
+        const found = threadOf(body);
+        if (found instanceof Response) return found;
+        const { item } = found;
+        const action = item.actions?.find((a) => a.id === body.action);
+        if (!action) return error(400, "unknown action");
+        if (action.reply) return sendReply(item, "action", action.reply, action.id);
+        if (!opts.publish) return error(503, "actions cannot be delivered here");
+        try {
+          opts.publish("inbox.action", { app: item.app, action: action.id, thread: item.thread, notification: item.notificationId, ...(item.key ? { key: item.key } : {}) });
+        } catch (e) {
+          return refused(item, "action", action.id, e);
+        }
+        return outcome(item, "action", action.id, { text: `sent to ${item.app}`, how: "event" });
+      },
+    },
+
+    "/api/inbox/quiet": {
+      POST: async (req) => {
+        const body = await bodyFields(req);
+        if (!body || typeof body !== "object") return error(400, "body must be a JSON object");
+        const { app, quiet } = body;
+        if (typeof app !== "string" || !APP_PATTERN.test(app)) return error(400, "invalid app");
+        if (typeof quiet !== "boolean") return error(400, "quiet must be a boolean");
+        const quietNow = inbox.setQuiet(app, quiet, now());
+        store.changed();
+        return json({ ok: true, quiet: quietNow, summary: inbox.summary() });
       },
     },
 
@@ -162,6 +316,35 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
 }
 
 
+/** The inbox's news as server-sent events: nothing but "it changed"; the page reads the list again. */
+function inboxWatch(store: NotifyStore, heartbeatMs = 20_000): Response {
+  const enc = new TextEncoder();
+  let unwatch: (() => void) | null = null;
+  let beat: ReturnType<typeof setInterval> | undefined;
+  const stop = () => {
+    clearInterval(beat);
+    unwatch?.();
+  };
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const write = (chunk: string) => {
+        try {
+          controller.enqueue(enc.encode(chunk));
+        } catch {
+          stop();
+        }
+      };
+      beat = setInterval(() => write(": keepalive\n\n"), heartbeatMs);
+      write(": watching\n\n"); // the headers go out with the first bytes
+      unwatch = store.watch(() => write('data: {"type":"inbox"}\n\n'));
+    },
+    cancel: stop,
+  });
+  return new Response(stream, {
+    headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", connection: "keep-alive", "x-accel-buffering": "no" },
+  });
+}
+
 export function view(n: Notification, deliveries: Delivery[]) {
   return {
     id: n.id,
@@ -173,6 +356,8 @@ export function view(n: Notification, deliveries: Delivery[]) {
     imageUrl: n.imageUrl,
     image: n.imagePath ? "uploaded" : n.imageUrl ? "link" : undefined,
     key: n.key,
+    reply: n.reply,
+    actions: n.actions,
     createdAt: new Date(n.createdAt).toISOString(),
     deliveries: deliveries.map((d) => ({
       channel: d.channel,
@@ -196,13 +381,10 @@ function inboxView(i: InboxItem) {
   };
 }
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body, null, 2), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
-  });
+function replyView(r: InboxReply) {
+  return { ...r, at: new Date(r.at).toISOString() };
 }
 
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
-}
+// These routes answer pretty-printed JSON, as they always have: people read them with curl.
+const json = (body: unknown, status = 200) => routeJson(body, { status, pretty: true });
+const error = (status: number, message: string) => routeError(status, message, { pretty: true });

@@ -3,11 +3,14 @@ import type { AppRegistry } from "../panel/registry.ts";
 import type { PeerHub } from "./hub.ts";
 import { peerId } from "./merge.ts";
 import { RenameError, type PeerRenamed, type RenameCounts } from "./rename.ts";
-import { sameOrigin } from "../auth.ts";
+import { sameOrigin } from "../auth/caller.ts";
+import { SPACE_APP } from "../space-app.ts";
 import { bridgeTo, wantsWebSocket } from "../terminal/api.ts";
 import { EMBED_HEADERS } from "../panel/widgets.ts";
 import { upgradeToChannelSocket } from "../packages/gateway.ts";
 import type { WsData } from "../terminal/service.ts";
+import { bodyFields } from "../decode.ts";
+import { error, json } from "../http.ts";
 
 /**
  * The hub side of peers, shaped as a Bun.serve `routes` table.
@@ -160,7 +163,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
       if (opts.callerApp) {
         const caller = await opts.callerApp(req);
         const target = req.params.app;
-        const granted = !!caller && !!target && target !== "space" && !!opts.agentCallers?.includes(caller);
+        const granted = !!caller && !!target && target !== SPACE_APP && !!opts.agentCallers?.includes(caller);
         if (caller !== null && !granted) return error(403, "an app may reach a peer's agents only when the operator lists it in SPACE_AGENT_CALLERS");
       }
       return proxy(timeoutMs)(req, server);
@@ -220,7 +223,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
         const from = req.params.peer ?? "";
         if (!hub.get(from)) return error(404, `unknown peer: ${from}`);
         if (hub.get(from)!.config.connection) return error(400, `peer ${from} is a package connection: give the connection another alias instead`);
-        const body = (await req.json().catch(() => ({}))) as { to?: unknown };
+        const body = (await bodyFields(req)) ?? {};
         if (typeof body.to !== "string" || !body.to.trim()) return error(400, "to must be the new peer name");
         try {
           return json({ ok: true, ...(await opts.rename(from, body.to.trim())) });
@@ -240,7 +243,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
         }
         const app = req.params.app ?? "";
         if (!client.snapshot?.apps.some((a) => a.name === app)) return error(404, `unknown app: ${client.name}/${app}`);
-        const body = (await req.json().catch(() => ({}))) as { hidden?: unknown };
+        const body = (await bodyFields(req)) ?? {};
         if (typeof body.hidden !== "boolean") return error(400, "hidden must be a boolean");
         const lay = layout.hide(peerId(client.name, app), body.hidden);
         const view = hub.apps(new Set(lay.hidden)).find((a) => a.id === peerId(client.name, app));
@@ -379,12 +382,4 @@ function relayed(res: Response): Response {
     },
   });
   return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

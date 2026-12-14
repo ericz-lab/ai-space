@@ -1,0 +1,4 @@
+- One **primary** button per view, for the main action ("New note", "Share"). Everything else is secondary or quiet.
+- Labels are verbs, two words at most. No "OK": say what it does.
+- **Danger** only for deleting or leaving; it always asks first.
+- The focus ring is 2 px of `accent` with a 2 px gap in the ground colour; it never disappears.

@@ -1,6 +1,6 @@
 import { ago, span, until } from "./output.ts";
 import { ApiError, type Noun } from "./types.ts";
-import { type TaskView, taskRef } from "./common.ts";
+import { type TaskView, taskRef } from "./task-view.ts";
 
 /**
  * `space status`: the machine at a glance, composed from seven routes the panel

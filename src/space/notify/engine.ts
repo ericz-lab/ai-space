@@ -1,6 +1,7 @@
 import { mkdir, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SPACE_APP } from "../space-app.ts";
 import type { NotifyStore } from "./store.ts";
 import { type Fetch, newProgress, TRANSPORTS, TransportError } from "./transports.ts";
 import {
@@ -45,8 +46,6 @@ export const CAP_WINDOW_MS = 10 * 60_000;
 const RETRY_DELAYS_MS = [1_000, 3_000, 10_000];
 const MAX_RATE_WAITS = 5;
 const MAX_RATE_WAIT_MS = 60_000;
-/** App name used for ai-space's own messages (channel tests, task reports carry the task's app). */
-export const SPACE_APP = "space";
 
 export type NotifyOptions = {
   store: NotifyStore;
@@ -154,6 +153,8 @@ export class NotifyService {
       text: input.text,
       ...(input.url ? { url: input.url } : {}),
       ...(input.key ? { key: input.key } : {}),
+      ...(input.reply ? { reply: input.reply } : {}),
+      ...(input.actions?.length ? { actions: input.actions } : {}),
       createdAt: now,
     };
 
@@ -231,6 +232,15 @@ export class NotifyService {
       return { notification, deliveries: this.store.listDeliveries(notification.id) };
     }
     return { notification, deliveries };
+  }
+
+  /**
+   * ai-space's own notice (an order that needs the person, a Develop session, a pull request): sent as
+   * the Space past the app rules, its key threading it in the inbox without holding back a repeat
+   * (a one-millisecond window), whatever the Space's notify spec says.
+   */
+  sendSpace(input: Omit<NotificationInput, "windowMs">): Promise<SendResult> {
+    return this.send(SPACE_APP, { ...input, windowMs: 1 }, { internal: true });
   }
 
   /** Send a test message to one channel, bypassing app rules. Resolves with the delivery result. */

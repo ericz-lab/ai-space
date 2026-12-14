@@ -1,0 +1,81 @@
+/* Quick Order's screenshot editor (index.tsx): one card filling a frameless window, in the web
+   panel's tokens and buttons (src/web/styles.css, imported first), as the box's card (16 px
+   corners, the panel's surface on the page's ground). Two toolbar rows on top (their empty parts
+   drag the window), the picture centred in the stage below. Own classes start with `se`. */
+
+html, body { background: transparent !important; height: 100%; overflow: hidden; }
+body { margin: 0; }
+#root { height: 100%; }
+
+.se-card {
+  box-sizing: border-box; height: 100%;
+  display: flex; flex-direction: column;
+  border-radius: 16px; overflow: hidden;
+  border: 1px solid var(--hairline);
+  background: linear-gradient(var(--panel), var(--panel)), var(--bg);
+  color: var(--text);
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+  user-select: none; -webkit-user-select: none;
+}
+
+/* The toolbar: its empty parts drag the window; every control stays clickable. */
+.se-bar { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 8px; -webkit-app-region: drag; border-bottom: 1px solid var(--hairline); }
+.se-row { display: flex; align-items: center; gap: 6px; min-height: 32px; min-width: 0; }
+.se-group { display: flex; align-items: center; gap: 2px; -webkit-app-region: no-drag; }
+.se-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--hairline); flex: none; }
+.se-fill { flex: 1; min-width: 8px; }
+
+.se-btn {
+  -webkit-app-region: no-drag;
+  width: 30px; height: 30px; flex: none; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer;
+}
+.se-btn:hover:not(:disabled) { background: var(--fill-hover); color: var(--text); }
+.se-btn:active:not(:disabled) { background: var(--fill-press); }
+.se-btn:disabled { opacity: 0.35; cursor: default; }
+.se-btn.on { color: var(--text); background: color-mix(in srgb, var(--text) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent); }
+.se-btn:focus-visible, .se-swatch:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.se-x { border-radius: 50%; }
+
+.se-swatch {
+  -webkit-app-region: no-drag;
+  width: 22px; height: 22px; flex: none; margin: 0 1px; padding: 0; cursor: pointer;
+  border-radius: 50%; border: 0;
+  background: var(--swatch);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 38%, transparent);
+}
+.se-swatch.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text); }
+
+/* The sizes: a dot of the stroke's weight. */
+.se-size i { display: block; border-radius: 50%; background: currentColor; }
+.se-size[data-size="s"] i { width: 4px; height: 4px; }
+.se-size[data-size="m"] i { width: 7px; height: 7px; }
+.se-size[data-size="l"] i { width: 11px; height: 11px; }
+
+.se-act { -webkit-app-region: no-drag; flex: none; gap: 6px; white-space: nowrap; }
+.se-act svg { flex: none; }
+.se-send { min-width: 0; }
+
+/* The stage: the picture centred on a quiet ground, never larger than it fits. */
+.se-stage {
+  flex: 1; min-height: 0; position: relative;
+  display: grid; place-items: center; padding: 14px; box-sizing: border-box;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.se-frame { position: relative; box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent), 0 6px 24px rgba(0, 0, 0, 0.18); }
+.se-canvas { display: block; touch-action: none; cursor: crosshair; }
+.se-canvas.tool-select { cursor: default; }
+.se-canvas.tool-text { cursor: text; }
+.se-card.busy .se-canvas { cursor: progress; }
+
+/* Words being typed: the same font, size, weight and line height as paint.ts draws them, no padding. */
+.se-text {
+  position: absolute; z-index: 1; margin: 0; padding: 0; border: 0; resize: none; overflow: hidden;
+  min-width: 1.5em; min-height: 1.25em; field-sizing: content;
+  white-space: pre; background: transparent;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+  font-weight: 600; line-height: 1.25; letter-spacing: normal;
+  outline: 1px dashed color-mix(in srgb, currentColor 70%, transparent); outline-offset: 3px;
+  user-select: text; -webkit-user-select: text;
+}
+.se-text::placeholder { color: transparent; }

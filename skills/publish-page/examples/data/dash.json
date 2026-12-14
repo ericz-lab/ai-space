@@ -1,0 +1,86 @@
+{
+  "title": "Harbor & Pine Coffee Roasters · Sales, April to September 2026",
+  "description": "Weekly bean sales across our two cafés, the online shop and wholesale, with the wholesale accounts behind them. Cold brew carried the summer; the online shop is the fastest-growing channel.",
+  "asOf": "2026-10-04",
+  "sources": [
+    {
+      "id": "sales",
+      "title": "Weekly sales by channel and product",
+      "file": "sources/sales.csv",
+      "note": "Exported from the point-of-sale system (cafés) and the online shop's order report, wholesale invoices added by hand from the accounting ledger. One row per week, channel and coffee; weeks start on Monday. Revenue is before tax and shipping.",
+      "updated": "2026-10-04",
+      "columns": {
+        "week": { "type": "date", "label": "Week" },
+        "channel": { "type": "string", "label": "Channel" },
+        "product": { "type": "string", "label": "Coffee" },
+        "bags": { "type": "number", "label": "Bags sold", "format": "integer" },
+        "revenue": { "type": "number", "label": "Revenue", "format": "currency:USD" },
+        "orders": { "type": "number", "label": "Orders", "format": "integer" }
+      }
+    },
+    {
+      "id": "accounts",
+      "title": "Wholesale accounts",
+      "file": "sources/accounts.csv",
+      "note": "From the wholesale CRM, average of the last three months per account. Paused accounts are still listed.",
+      "updated": "2026-10-01",
+      "columns": {
+        "account": { "type": "string", "label": "Account" },
+        "segment": { "type": "string", "label": "Segment" },
+        "city": { "type": "string", "label": "City" },
+        "kg_per_month": { "type": "number", "label": "kg per month", "format": "integer", "unit": "kg" },
+        "price_per_kg": { "type": "number", "label": "Price per kg", "format": "currency:USD:2" },
+        "monthly_revenue": { "type": "number", "label": "Monthly revenue", "format": "currency:USD" },
+        "since": { "type": "date", "label": "Customer since" },
+        "status": { "type": "string", "label": "Status" }
+      }
+    },
+    {
+      "id": "lineup",
+      "title": "Coffee lineup",
+      "file": "sources/products.json",
+      "note": "The roastery's current offer list; cupping scores from our own quality control sessions (SCA form).",
+      "updated": "2026-09-15",
+      "columns": {
+        "product": { "type": "string", "label": "Coffee" },
+        "origin": { "type": "string", "label": "Origin" },
+        "process": { "type": "string", "label": "Process" },
+        "roast": { "type": "string", "label": "Roast" },
+        "price_per_bag": { "type": "number", "label": "Retail price", "format": "currency:USD:2" },
+        "cupping_score": { "type": "number", "label": "Cupping score", "format": "number:1" }
+      }
+    }
+  ],
+  "filters": [
+    { "id": "week", "label": "Weeks", "source": "sales", "column": "week", "type": "date" },
+    { "id": "channel", "label": "Channel", "source": "sales", "column": "channel", "type": "multi" },
+    { "id": "product", "label": "Coffee", "source": "sales", "column": "product", "type": "select" },
+    { "id": "segment", "label": "Account segment", "source": "accounts", "column": "segment", "type": "select" },
+    { "id": "find", "label": "Find an account", "source": "accounts", "column": ["account", "city"], "type": "search" }
+  ],
+  "blocks": [
+    { "id": "revenue", "type": "stat", "title": "Revenue", "source": "sales", "y": "revenue", "x": "week", "interval": "quarter", "good": "up" },
+    { "id": "bags", "type": "stat", "title": "Bags sold", "source": "sales", "y": "bags", "x": "week", "interval": "quarter", "good": "up" },
+    { "id": "order-value", "type": "stat", "title": "Average order", "source": "sales", "y": "revenue", "per": "orders", "x": "week", "interval": "quarter", "format": "currency:USD:2", "good": "up" },
+    { "id": "active-accounts", "type": "stat", "title": "Active wholesale accounts", "source": "accounts", "agg": "count", "where": { "status": "Active" }, "target": 30, "note": "Goal for the year: 30" },
+
+    { "id": "weekly-revenue", "type": "area", "title": "Weekly revenue by channel", "source": "sales", "x": "week", "y": "revenue", "group": "channel", "stacked": true, "span": 8, "note": "The spike in the week of Aug 24 is the newsletter promotion (10% off online)." },
+    { "id": "channel-share", "type": "pie", "title": "Share of revenue by channel", "source": "sales", "x": "channel", "y": "revenue", "donut": true, "span": 4 },
+
+    { "id": "by-coffee", "type": "bar", "title": "Revenue by coffee", "source": "sales", "x": "product", "y": "revenue", "horizontal": true, "span": 6 },
+    { "id": "monthly-bags", "type": "bar", "title": "Bags per month, by channel", "source": "sales", "x": "week", "interval": "month", "y": "bags", "group": "channel", "stacked": true, "span": 6 },
+
+    { "id": "order-trend", "type": "line", "title": "Average order value by channel", "source": "sales", "x": "week", "interval": "month", "y": "revenue", "per": "orders", "group": "channel", "format": "currency:USD:2", "span": 6, "note": "Wholesale orders are large and few, so they sit far above the rest." },
+    { "id": "accounts-map", "type": "scatter", "title": "Wholesale accounts: volume and price", "source": "accounts", "x": "kg_per_month", "y": "price_per_kg", "group": "segment", "label": "account", "span": 6 },
+
+    { "id": "top-accounts", "type": "table", "title": "Wholesale accounts by monthly revenue", "source": "accounts",
+      "columns": ["account", "segment", "city", { "column": "kg_per_month", "bar": true }, { "column": "price_per_kg", "total": false }, { "column": "monthly_revenue", "bar": true }, "status"],
+      "sort": "-monthly_revenue", "limit": 12, "totals": true, "span": 7 },
+    { "id": "coffee-summary", "type": "table", "title": "Coffees at a glance", "source": "sales", "group": "product",
+      "columns": ["product", "bags", "revenue", { "column": "orders", "label": "Orders" }], "sort": "-revenue", "totals": true, "span": 5 },
+
+    { "id": "lineup-table", "type": "table", "title": "Current lineup", "source": "lineup", "columns": ["product", "origin", "process", "price_per_bag", "cupping_score"], "span": 7 },
+    { "id": "notes", "type": "text", "title": "What stands out", "span": 5,
+      "text": "- **Cold brew** sold more than twice as many bags in July as in April; plan the concentrate roast schedule from **late May**.\n- The **online shop** grows about 1% a week. The August newsletter promotion lifted one week by nearly half, at 10% off.\n- **Wholesale** brings in 38% of revenue from 28 accounts; two are paused (*Mossy Rock Coffee*, *Brightside Dental*).\n\nNumbers are before tax and shipping. See **Sources** for where each one comes from." }
+  ]
+}

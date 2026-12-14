@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLang } from "./i18n.ts";
+import { stored } from "./storage.ts";
 
 // The app catalog's client side (docs/app-catalog.md): the answer's shapes, `useCatalog` (reading
 // the catalog, install, upgrade, rebuild and uninstall with the owner's yes to an untrusted
@@ -18,6 +19,8 @@ export type CatalogEntry = {
   needs: string[];
   online: Localized[];
   publisher: { id: string; name: string; keyId: string; url?: string; trusted: boolean };
+  /** Downloads from the default store since its counter started; absent when 0 or unknown. */
+  downloads?: number;
   latest: { version: string; tag: string; sourcePackage: boolean } | null;
   installed: { version: string; origin: "package" | "source" | "local"; ref: string | null; dev: boolean; source?: "pristine" | "modified" | "own" } | null;
   state: "available" | "installed" | "update" | "unreleased" | "legacy";
@@ -224,21 +227,14 @@ export function CatalogWelcome({ onOpen }: { onOpen: () => void }) {
   const { t } = useLang();
   const [count, setCount] = useState(0);
   useEffect(() => {
-    try {
-      if (localStorage.getItem(WELCOME_KEY)) return;
-    } catch {
-      /* no storage: ask on every load until an app is installed */
-    }
+    // No storage: asked on every load until an app is installed.
+    if (stored.get(WELCOME_KEY)) return;
     void catalogOffers().then(setCount);
   }, []);
   if (!count) return null;
   const dismiss = () => {
     setCount(0);
-    try {
-      localStorage.setItem(WELCOME_KEY, "1");
-    } catch {
-      /* no storage: hidden for this page */
-    }
+    stored.set(WELCOME_KEY, "1");
   };
   return (
     <div className="cat-welcome" role="region" aria-label={t("catalog.welcomeTitle")}>

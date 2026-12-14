@@ -107,8 +107,6 @@ export const CLAUDE: PetSprite = {
   moodOnce: { done: "jump" },
 };
 
-/** Where the pet walks: along the bottom of the main window, or along the bottom of the screen over every app. */
-export type PetPlace = "window" | "desktop";
 export const PET_SIZES = { small: 60, medium: 80, large: 110 } as const;
 export type PetSize = keyof typeof PET_SIZES;
 export const isPetSize = (v: unknown): v is PetSize => typeof v === "string" && v in PET_SIZES;
@@ -372,46 +370,3 @@ export function spotX(fraction: number, stage: number, width: number): number {
 
 /** Which way the bubble opens: towards the middle of the stage, so it never runs off an edge. */
 export const opensRight = (x: number, width: number, stage: number) => x + width / 2 < stage / 2;
-
-// The desktop pet's process and the app talk in JSON lines, as the floating ball does.
-
-/** App → pet. */
-export type ToPet =
-  | { type: "init"; sheet: string; size: number; spot?: number; dark: boolean; labels: { toWindow: string; hide: string; name: string } }
-  | { type: "mood"; mood?: PetMood; line?: string }
-  | { type: "size"; size: number }
-  | { type: "look"; dark: boolean }
-  | { type: "quit" };
-
-/** Pet → app. */
-export type FromPet =
-  | { type: "ready" }
-  | { type: "moved"; spot: number }
-  | { type: "open"; open: PetOpen; startupId?: string }
-  | { type: "menu"; action: "window" | "hide" };
-
-/** A line from the pet's process, checked: anything malformed is dropped. */
-export function decodeFromPet(line: string): FromPet | undefined {
-  let m: Record<string, unknown>;
-  try {
-    m = JSON.parse(line) as Record<string, unknown>;
-  } catch {
-    return undefined;
-  }
-  if (typeof m !== "object" || m === null) return undefined;
-  switch (m.type) {
-    case "ready":
-      return { type: "ready" };
-    case "moved":
-      return typeof m.spot === "number" && Number.isFinite(m.spot) ? { type: "moved", spot: Math.min(Math.max(m.spot, 0), 1) } : undefined;
-    case "open": {
-      const open = decodeOpen(m.open);
-      if (!open || !(m.startupId === undefined || str(m.startupId))) return undefined;
-      return { type: "open", open, ...(m.startupId ? { startupId: m.startupId as string } : {}) };
-    }
-    case "menu":
-      return m.action === "window" || m.action === "hide" ? { type: "menu", action: m.action } : undefined;
-    default:
-      return undefined;
-  }
-}

@@ -1,7 +1,7 @@
 /**
  * What opening something of a Space does outside the panel's own launcher (a tile's link, a widget's
- * or a notification's link, an `aispace://open` link, `--open`, a link leaving a page), as the Mac's
- * `AppModel.open` and `openLink`. The one rule, the same as the web panel's in a browser
+ * or a notification's link, an `aispace://open` link, `--open`, a link leaving a page). The one
+ * rule, the same as the web panel's in a browser
  * (docs/electron-desktop.md#the-panels-own-pages):
  *
  * - an app becomes a tab of the window, a plain link to another site goes to the browser, an agent
@@ -17,12 +17,40 @@
 import { type Entry, pageUrl } from "../core/catalogue.ts";
 import { appForUrl } from "../core/desktop.ts";
 import { hostOf, sameOrigin } from "../core/url.ts";
+import type { Key } from "./i18n.ts";
 
-/** The built-ins that have a page of their own (src/web/panel-link.ts `WINDOWS`). */
-export const BUILTIN_PAGES = ["inbox", "terminal", "settings", "shortcuts", "store", "orders"] as const;
+/** The built-ins that have a page of their own: every one of src/web/panel-link.ts `WINDOWS` (open.test.ts compares). */
+export const BUILTIN_PAGES = ["inbox", "terminal", "desktop", "settings", "shortcuts", "store", "orders", "develop", "pages"] as const;
 export type BuiltinPage = (typeof BUILTIN_PAGES)[number];
 /** A page of the panel that is a tab: a built-in's, or the chat's. */
 export type PanelPage = BuiltinPage | "chat";
+
+/** A page's name in the bar, in the client's words (a chat's becomes its agent's once the panel says it). */
+export const PAGE_WORDS: Record<PanelPage, Key> = {
+  chat: "chat",
+  inbox: "inbox",
+  terminal: "terminal",
+  desktop: "remoteDesktop",
+  settings: "settings",
+  shortcuts: "shortcuts",
+  store: "appStore",
+  orders: "ordersTitle",
+  develop: "developTitle",
+  pages: "pagesTitle",
+};
+
+const isBuiltinPage = (name: string): name is BuiltinPage => (BUILTIN_PAGES as readonly string[]).includes(name);
+
+/**
+ * A page the panel reports open (`builtin:<name>`, `chat:<agent>`), with the name its tab shows: the
+ * client's word for a built-in it knows, the agent's for a chat, and for a built-in newer than the
+ * client the name the panel reported, so a report never fails over a page the client lacks.
+ */
+export function reportedPage(id: string, reported: string | undefined, word: (page: PanelPage) => string): { page: string; title: string } {
+  if (id.startsWith("chat:")) return { page: "chat", title: reported || word("chat") };
+  const page = id.slice("builtin:".length);
+  return { page, title: isBuiltinPage(page) ? word(page) : reported || page };
+}
 
 export type OpenAction =
   /** A tab of the window: `app:<id>` for an app, `page:<url>` for another page of the Space (never the panel's own page). */
@@ -49,7 +77,7 @@ export type OpenContext = {
   name?: string;
 };
 
-/** The Space's own origin, or an app host under the domain its router serves (the Mac's `isSpace`). */
+/** The Space's own origin, or an app host under the domain its router serves. */
 export function isSpaceUrl(url: string, ctx: Pick<OpenContext, "space" | "domain">): boolean {
   if (sameOrigin(url, ctx.space)) return true;
   const host = hostOf(url);
@@ -81,7 +109,7 @@ export function openEntry(entry: Entry, ctx: OpenContext): OpenAction {
   return { kind: "tab", id: `app:${entry.ref}`, title: entry.title, ...(entry.icon ? { icon: entry.icon } : {}), url };
 }
 
-/** A link leaving a page: an app of the Space opens in its tab, anything else in the browser (the Mac's `openLink`). */
+/** A link leaving a page: an app of the Space opens in its tab, anything else in the browser. */
 export function openLink(url: string, ctx: OpenContext): OpenAction {
   const app = appForUrl(url, ctx.apps, ctx.space, ctx.lang);
   if (app) return { kind: "tab", id: `app:${app.ref}`, title: app.title, ...(app.icon ? { icon: app.icon } : {}), url };
@@ -104,7 +132,7 @@ export function routeUrl(url: string, ctx: OpenContext): OpenAction {
 /** A built-in a name stands for (`settings`, `builtin:settings`), as `aispace://open?app=` and `--open` name them; null for any other name. */
 export function builtinOf(ref: string): BuiltinPage | null {
   const name = ref.replace(/^builtin:/, "");
-  return (BUILTIN_PAGES as readonly string[]).includes(name) ? (name as BuiltinPage) : null;
+  return isBuiltinPage(name) ? name : null;
 }
 
 /** A fragment the panel reads as a link (src/web/panel-link.ts): a name, then `=`, `&` or nothing. */
@@ -128,7 +156,7 @@ export function panelAddress(pathQueryHash: string): PanelAddress | null {
   if (!m) return null;
   const query = m[1] ?? "";
   const page = new URLSearchParams(query).get("page");
-  if (page === "chat" || (page && (BUILTIN_PAGES as readonly string[]).includes(page))) return { page: page as PanelPage, search: `?${query}` };
+  if (page === "chat" || (page && isBuiltinPage(page))) return { page, search: `?${query}` };
   const fragment = m[2] ?? "";
   if (/^orders=/.test(fragment)) return { hash: "orders" };
   return { hash: LINK_FRAGMENT.test(fragment) ? fragment : null };

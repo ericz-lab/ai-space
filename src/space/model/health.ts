@@ -5,6 +5,7 @@ import { pathOf, whichUsable, withUserToolDirs } from "../host-tools.ts";
 import { dshAppCandidates, isHarnessAppCli } from "../runtimes/discover.ts";
 import { findMagpie } from "../runtimes/magpie.ts";
 import { spawnCollect } from "../runtimes/process.ts";
+import { CLI_KINDS, KIND_TRAITS } from "../runtimes/kinds.ts";
 import type { OptionAvailability } from "../runtimes/registry.ts";
 import type { RuntimeSpec } from "../runtimes/types.ts";
 import { classifyFailure, type Failure, type FailureKind, REST_MS, restFor } from "./failure.ts";
@@ -51,7 +52,18 @@ export type HealthCell = {
   /** What the last error was, as failure.ts reads it. */
   lastErrorKind?: FailureKind;
   lastOkAt?: string;
+  /**
+   * The last time a call met the account's or plan's limit here (credit, quota or rate), and until
+   * when the cell rested for it. Unlike the rest, a success does not clear it: it is the history the
+   * usage window and `space model status` show (docs/model-machines.md#status).
+   */
+  lastLimit?: LastLimit;
 };
+
+/** A limit a call met: `at` when, `until` the end of the rest it caused, `said` when the runtime named that time. */
+export type LastLimit = { kind: "credit" | "quota" | "rate"; at: string; until: string; said?: true };
+
+const isLimit = (k: FailureKind): k is LastLimit["kind"] => k === "credit" || k === "quota" || k === "rate";
 
 export type ProbeResult = { reachable?: false; installed?: boolean; signedIn?: boolean; version?: string; path?: string; detail?: string; probeTimedOut?: true };
 /** `discover`: the CLI is looked for by name (and in its usual places), not only on the service's PATH. */
@@ -98,6 +110,29 @@ export class RuntimeHealth {
   }
 
   /**
+   * Each cell's last limit from the ledger, at boot (`ModelStore.limitFailures`, newest first): the
+   * same reading of the same errors a call's outcome gets, so a restart does not forget them, nor a
+   * rest that has not ended yet.
+   */
+  seedLimits(failures: { machine: string; runtime: string; at: number; error: string }[]): void {
+    for (const f of failures) {
+      const c = this.cell(f.machine, f.runtime);
+      if (c.lastLimit && Date.parse(c.lastLimit.at) >= f.at) continue;
+      const failure = classifyFailure(f.error, f.at);
+      const kind = failure.kind;
+      if (!isLimit(kind)) continue;
+      const rest = restFor(failure, f.at)!;
+      c.lastLimit = { kind, at: new Date(f.at).toISOString(), until: new Date(rest.until).toISOString(), ...(rest.said ? { said: true as const } : {}) };
+      // A rest that has not ended yet is the account's state, not the process's: it outlives a restart.
+      if (rest.until > this.now() && !c.limitedUntil) {
+        c.limitedUntil = c.lastLimit.until;
+        c.restKind = kind;
+        if (rest.said) c.restSaid = true;
+      }
+    }
+  }
+
+  /**
    * One call's outcome. A success clears the rest and the run of failures. A failure is read by
    * cause and rests the cell for it: until the time the error named, else credit 30 min, quota 15,
    * rate limits 1, 2, 4 … min and transport failures 1, 2, 4 … min in a row; auth and other errors
@@ -125,6 +160,8 @@ export class RuntimeHealth {
     if (!rest) return f;
     if (f.kind === "rate" || f.kind === "transport") this.streaks.set(key, { kind: f.kind, count: streak, until: rest.until });
     const current = c.limitedUntil ? Date.parse(c.limitedUntil) : 0;
+    const kind = f.kind;
+    if (isLimit(kind)) c.lastLimit = { kind, at: new Date(at).toISOString(), until: new Date(Math.max(current, rest.until)).toISOString(), ...(rest.said && current <= rest.until ? { said: true as const } : {}) };
     if (current > rest.until) return f;
     c.limitedUntil = new Date(rest.until).toISOString();
     c.restKind = f.kind;
@@ -203,12 +240,7 @@ export function problemOf(c: HealthCell, now = Date.now()): string | undefined {
 }
 
 /** The agent CLIs the inventory looks for on every machine, by their command name. */
-export const AGENT_CLIS = [
-  { cli: "claude", kind: "claude-code" },
-  { cli: "codex", kind: "codex-cli" },
-  { cli: "dsh", kind: "deepseek-harness" },
-  { cli: "agy", kind: "agy-cli" },
-] as const satisfies readonly { cli: string; kind: RuntimeSpec["kind"] }[];
+export const AGENT_CLIS = CLI_KINDS.map((kind) => ({ cli: KIND_TRAITS[kind].cli.bin, kind }));
 
 /**
  * Whether a model choice on this cell is offered (docs/model-machines.md#inventory): a CLI that is
@@ -291,8 +323,8 @@ function timedOut(what: string): ProbeResult {
   return { probeTimedOut: true, detail: `${what}: no answer within ${PROBE_TIMEOUT_MS / 1000}s` };
 }
 
-function defaultBin(kind: RuntimeSpec["kind"]): string {
-  return kind === "claude-code" ? "claude" : kind === "codex-cli" ? "codex" : kind === "agy-cli" ? "agy" : "dsh";
+function defaultBin(kind: (typeof CLI_KINDS)[number]): string {
+  return KIND_TRAITS[kind].cli.bin;
 }
 
 /** A CLI by name on the service's PATH and the user's tool directories; the harness also in its desktop app. */
@@ -313,8 +345,9 @@ async function localVersion(spawn: Spawn, bin: string[], env: Record<string, str
   }
 }
 
-function statusArgs(kind: RuntimeSpec["kind"]): string[] {
-  return kind === "claude-code" ? ["auth", "status"] : kind === "agy-cli" ? ["models"] : ["login", "status"];
+/** The kind's sign-in command; DeepSeek Harness has none and is read from its home before this is asked. */
+function statusArgs(kind: (typeof CLI_KINDS)[number]): readonly string[] {
+  return KIND_TRAITS[kind].cli.statusArgs ?? [];
 }
 
 /** `claude auth status` prints JSON with `loggedIn`; `codex login status` and `agy models` exit 0 when signed in. */

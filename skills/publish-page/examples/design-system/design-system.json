@@ -1,0 +1,133 @@
+{
+  "name": "Tidewell",
+  "description": "The design system of Tidewell, a quiet notes app for small teams: sand-coloured paper, deep tide green for action, a little coral for what needs a look.",
+  "version": "2.1",
+  "colors": {
+    "palettes": {
+      "Tide": {
+        "tide-50": "#EEF6F5",
+        "tide-100": "#D5EBE8",
+        "tide-200": "#A9D5CF",
+        "tide-300": "#74B9B1",
+        "tide-400": "#44998F",
+        "tide-500": "#217D73",
+        "tide-600": "#14655D",
+        "tide-700": "#0F514B",
+        "tide-800": "#0C3F3B",
+        "tide-900": "#0A2E2B"
+      },
+      "Sand": {
+        "sand-50": "#FAF8F4",
+        "sand-100": "#F3EFE7",
+        "sand-200": "#E6DFD2",
+        "sand-300": "#CFC5B4",
+        "sand-400": "#A99D89",
+        "sand-500": "#7D7262",
+        "sand-600": "#5E5547",
+        "sand-700": "#433C32",
+        "sand-800": "#2A2620",
+        "sand-900": "#171512"
+      },
+      "Coral": {
+        "coral-100": "#FCE7DF",
+        "coral-300": "#F4A98E",
+        "coral-500": "#E2673F",
+        "coral-700": "#A94322"
+      },
+      "Night": {
+        "night-600": "#33433F",
+        "night-700": "#22302E",
+        "night-800": "#172120",
+        "night-900": "#0F1615"
+      }
+    },
+    "roles": {
+      "background": { "value": "{sand-50}", "dark": "{night-900}", "usage": "The page behind everything." },
+      "surface": { "value": "#FFFFFF", "dark": "{night-800}", "usage": "Cards, sheets, the note being edited." },
+      "surface-sunken": { "value": "{sand-100}", "dark": "#0A100F", "usage": "Wells: the sidebar, code, empty states." },
+      "text": { "value": "{sand-900}", "dark": "#EDEAE3", "usage": "Titles and body copy on background, surface and surface-sunken." },
+      "text-muted": { "value": "{sand-600}", "dark": "#A8B3AF", "usage": "Timestamps, hints and secondary lines; never for anything that must be read to act." },
+      "border": { "value": "{sand-200}", "dark": "{night-600}", "usage": "Hairlines between rows and around fields." },
+      "accent": { "value": "{tide-600}", "dark": "{tide-300}", "usage": "Primary buttons, links, focus and the selected note." },
+      "on-accent": { "value": "#FFFFFF", "dark": "{night-900}", "usage": "Text and icons on an accent fill." },
+      "accent-wash": { "value": "{tide-50}", "dark": "#16302D", "usage": "The selected row, a hovered tag." },
+      "highlight": { "value": "{coral-500}", "dark": "{coral-300}", "usage": "The unread dot and mentions. One per view; never a button." },
+      "success": { "value": "#2F7D4F", "dark": "#6CCB91", "usage": "Saved, synced, done; always with a word." },
+      "warning": { "value": "#A8641A", "dark": "#E8B45A", "usage": "Offline, conflicts; always with a word." },
+      "danger": { "value": "#C2412D", "dark": "#F28B78", "usage": "Delete and errors; always with a word." }
+    }
+  },
+  "typography": {
+    "families": {
+      "sans": {
+        "stack": "\"Geist\", \"PingFang SC\", \"Noto Sans SC\", system-ui, sans-serif",
+        "files": [{ "src": "fonts/geist.woff2", "weight": "100 900" }],
+        "usage": "Everything in the product. Chinese falls back to the system's PingFang SC or Noto Sans SC."
+      },
+      "serif": {
+        "stack": "\"Iowan Old Style\", \"Songti SC\", \"Noto Serif SC\", Georgia, serif",
+        "usage": "Only the display style: marketing headlines and a note's title in reading view."
+      },
+      "mono": {
+        "stack": "\"Geist Mono\", ui-monospace, Menlo, monospace",
+        "files": [{ "src": "fonts/geist-mono.woff2", "weight": "100 900" }],
+        "usage": "Code blocks, keyboard shortcuts, IDs."
+      }
+    },
+    "styles": {
+      "display": { "family": "serif", "size": 56, "lineHeight": 1.05, "weight": 500, "tracking": -0.02, "usage": "One per page at most: the cover headline." },
+      "title": { "family": "sans", "size": 28, "lineHeight": 1.2, "weight": 600, "tracking": -0.01, "usage": "Page and dialog titles." },
+      "heading": { "family": "sans", "size": 20, "lineHeight": 1.3, "weight": 600, "usage": "Section headings and a card's title." },
+      "body": { "family": "sans", "size": 16, "lineHeight": 1.55, "weight": 400, "usage": "Notes and everything read at length." },
+      "small": { "family": "sans", "size": 13, "lineHeight": 1.45, "weight": 400, "tracking": 0.005, "usage": "Metadata, hints, table cells." },
+      "label": { "family": "sans", "size": 12, "lineHeight": 1.3, "weight": 600, "tracking": 0.04, "usage": "Field labels and tags." },
+      "code": { "family": "mono", "size": 13, "lineHeight": 1.5, "weight": 400, "usage": "Inline code and code blocks." }
+    }
+  },
+  "spacing": { "0": 0, "1": 4, "2": 8, "3": 12, "4": 16, "5": 24, "6": 32, "7": 48, "8": 64 },
+  "radii": {
+    "sm": { "value": 6, "usage": "Tags, checkboxes." },
+    "md": { "value": 10, "usage": "Buttons and fields." },
+    "lg": { "value": 16, "usage": "Cards and sheets." },
+    "pill": { "value": 999, "usage": "Avatars, the unread dot, segmented controls." }
+  },
+  "shadows": {
+    "sm": { "value": "0 1px 2px rgb(23 21 18 / 0.06), 0 1px 1px rgb(23 21 18 / 0.04)", "dark": "0 1px 2px rgb(0 0 0 / 0.5)", "usage": "Resting cards." },
+    "md": { "value": "0 4px 12px rgb(23 21 18 / 0.08), 0 1px 3px rgb(23 21 18 / 0.06)", "dark": "0 4px 14px rgb(0 0 0 / 0.55)", "usage": "Hovered cards, menus." },
+    "lg": { "value": "0 18px 40px rgb(23 21 18 / 0.14), 0 4px 10px rgb(23 21 18 / 0.06)", "dark": "0 18px 44px rgb(0 0 0 / 0.65)", "usage": "Dialogs and the command bar." }
+  },
+  "motion": {
+    "durations": {
+      "instant": { "value": 80, "usage": "Hover and press feedback." },
+      "quick": { "value": 160, "usage": "Menus, tags, toggles." },
+      "calm": { "value": 280, "usage": "Sheets and cards moving into place." },
+      "slow": { "value": 480, "usage": "Only the first sync animation." }
+    },
+    "easings": {
+      "standard": { "value": "cubic-bezier(0.2, 0, 0, 1)", "usage": "Anything that moves on screen." },
+      "enter": { "value": "cubic-bezier(0, 0, 0.2, 1)", "usage": "Things arriving." },
+      "exit": { "value": "cubic-bezier(0.4, 0, 1, 1)", "usage": "Things leaving." },
+      "tide": { "value": "cubic-bezier(0.65, 0, 0.35, 1)", "usage": "The sync wave, nothing else." }
+    }
+  },
+  "breakpoints": { "phone": 390, "tablet": 768, "desktop": 1280 },
+  "components": [
+    { "id": "button", "title": "Button", "description": "Primary, secondary, quiet and danger, in two sizes, with the focus ring and disabled state.", "file": "components/button.html", "notes": "components/button.md" },
+    { "id": "field", "title": "Text field", "description": "A label, the input, a hint or an error. The focus ring is the accent.", "file": "components/field.html" },
+    { "id": "tag", "title": "Tag and status", "description": "Tags a note carries, and status badges that always come with a word.", "file": "components/tag.html" },
+    { "id": "note-card", "title": "Note card", "description": "The note in a list: title, first lines, tags, who wrote it and when. One column on phones, a grid above.", "file": "components/note-card.html", "notes": "components/note-card.md" },
+    { "id": "banner", "title": "Banner", "description": "A line across the top of a view for sync state and errors.", "file": "components/banner.html" },
+    { "id": "app-bar", "title": "App bar", "description": "The top of every view: the mark, search and the new-note button. Search folds into an icon on phones.", "file": "components/app-bar.html" }
+  ],
+  "assets": [
+    { "file": "assets/logo.svg", "title": "Logo", "group": "Logos", "note": "The mark and the wordmark. On background and surface in light mode." },
+    { "file": "assets/logo-mark.svg", "title": "Mark", "group": "Logos", "note": "The wave alone, for app icons and favicons; at least 16 px." },
+    { "file": "assets/logo-reversed.svg", "title": "Logo, reversed", "group": "Logos", "note": "For dark grounds and photos." },
+    { "file": "assets/icons/note.svg", "title": "Note", "group": "Icons", "note": "24 px grid, 1.75 stroke, currentColor." },
+    { "file": "assets/icons/search.svg", "title": "Search", "group": "Icons", "note": "24 px grid, 1.75 stroke, currentColor." },
+    { "file": "assets/icons/share.svg", "title": "Share", "group": "Icons", "note": "24 px grid, 1.75 stroke, currentColor." },
+    { "file": "assets/icons/sync.svg", "title": "Sync", "group": "Icons", "note": "24 px grid, 1.75 stroke, currentColor." },
+    { "file": "assets/illustrations/empty-shore.svg", "title": "Empty shore", "group": "Illustrations", "note": "The empty notes list. Never larger than 240 px wide." }
+  ],
+  "guide": "guide.md"
+}

@@ -1,7 +1,7 @@
 import { ModelStore, importCalls } from "../space/model/index.ts";
 import { need, noMore, parseArgs, parseCount, parseDuration } from "./args.ts";
 import { appOf } from "./common.ts";
-import { ago, duration, tokens, usd, when } from "./output.ts";
+import { ago, duration, tokens, until, usd, when } from "./output.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
 
 /** `space model`: the model service's usage ledger, status, one call, and the offline import. */
@@ -77,10 +77,12 @@ const calls = async (ctx: Ctx, argv: string[]) => {
   return 0;
 };
 
+type Cell = { machine: string; runtime: string; limitedUntil?: string; restKind?: string; restSaid?: boolean; lastLimit?: { kind: string; at: string; until: string; said?: boolean } };
+
 const status = async (ctx: Ctx, argv: string[]) => {
   noMore(parseArgs(argv, {}).positional, 0);
   const c = await ctx.client();
-  const s = await c.get<{ backend: string; runtimes: { name: string; kind: string; backend: string; capabilities: Record<string, boolean>; default: boolean }[]; maxConcurrency: number; running: number; waiting: number }>("/api/model/status");
+  const s = await c.get<{ backend: string; runtimes: { name: string; kind: string; backend: string; capabilities: Record<string, boolean>; default: boolean }[]; machines?: Cell[]; maxConcurrency: number; running: number; waiting: number }>("/api/model/status");
   if (ctx.flags.json) return ctx.print.data(s), 0;
   ctx.print.line(`${s.running} running, ${s.waiting} waiting, cap ${s.maxConcurrency}`);
   ctx.print.line("");
@@ -90,7 +92,88 @@ const status = async (ctx: Ctx, argv: string[]) => {
     { title: "backend", get: (r) => r.backend },
     { title: "can", get: (r) => Object.entries(r.capabilities).filter(([, v]) => v).map(([k]) => k).join(", ") },
   ]);
+  // Each runtime that met an account or plan limit: whether it rests now, and the last limit it met (docs/model-machines.md#status).
+  const limited = (s.machines ?? []).filter((m) => m.limitedUntil || m.lastLimit);
+  if (limited.length) {
+    const now = Date.now();
+    ctx.print.line("");
+    ctx.print.table(limited, [
+      { title: "runtime", get: (m) => (m.machine ? `${m.machine}:${m.runtime}` : m.runtime) },
+      { title: "now", get: (m) => (m.limitedUntil && Date.parse(m.limitedUntil) > now ? `resting ${until(m.limitedUntil, now)}${m.restKind ? ` (${m.restKind}${m.restSaid ? ", as the runtime said" : ""})` : ""}` : "ready") },
+      { title: "last limit", get: (m) => (m.lastLimit ? `${m.lastLimit.kind} ${ago(m.lastLimit.at, now)}` : "") },
+      { title: "rested until", get: (m) => (m.lastLimit ? when(m.lastLimit.until) + (m.lastLimit.said ? " (as the runtime said)" : "") : "") },
+    ]);
+  }
   return 0;
+};
+
+type Budget = { app?: string; tokens?: number; costUsd?: number; timezone: string; day: string; resetsAt: string; used: { tokens: number; costUsd: number; calls: number }; exceeded?: "tokens" | "cost" };
+
+/** `2M`, `500k`, `1.5m`, `2000000` → a whole number of tokens. */
+function parseTokens(raw: string): number {
+  const m = /^(\d+(?:\.\d+)?)([kmb])?$/i.exec(raw.trim().replaceAll(",", "").replaceAll("_", ""));
+  const unit = { "": 1, k: 1e3, m: 1e6, b: 1e9 }[(m?.[2] ?? "").toLowerCase() as "" | "k" | "m" | "b"];
+  const n = m ? Math.round(Number(m[1]) * unit) : Number.NaN;
+  if (!Number.isSafeInteger(n) || n < 1) throw new UsageError(`--tokens takes a count such as 500k, 2M or 2000000, not ${raw}`);
+  return n;
+}
+
+const pct = (used: number, limit: number) => ` (${Math.floor((used / limit) * 100)}%)`;
+
+/** `space model budget [ls] | set APP|--space … | clear APP|--space`: daily budgets (docs/model.md#budgets). */
+const budget = async (ctx: Ctx, argv: string[]) => {
+  const { flags, positional } = parseArgs(argv, { space: { kind: "bool" }, tokens: { kind: "value" }, usd: { kind: "value" }, tz: { kind: "value" } });
+  const action = positional[0] ?? "ls";
+  const c = await ctx.client();
+  const scopeOf = () => {
+    const app = positional[1];
+    noMore(positional, 2);
+    if (flags.space === Boolean(app)) throw new UsageError("name an APP or --space (the budget over every app)");
+    return { app, path: app ? `/api/model/budgets/apps/${encodeURIComponent(app)}` : "/api/model/budgets/space", name: app ?? "the Space" };
+  };
+  if (action === "ls") {
+    noMore(positional, 1);
+    const r = await c.get<{ budgets: Budget[] }>("/api/model/budgets");
+    if (ctx.flags.json) return ctx.print.data(r), 0;
+    const now = Date.now();
+    ctx.print.table(r.budgets, [
+      { title: "budget", get: (b) => b.app ?? "(space)" },
+      { title: "tokens", get: (b) => (b.tokens !== undefined ? `${tokens(b.used.tokens)} of ${tokens(b.tokens)}${pct(b.used.tokens, b.tokens)}` : tokens(b.used.tokens)), align: "right" },
+      { title: "cost", get: (b) => (b.costUsd !== undefined ? `${usd(b.used.costUsd)} of ${usd(b.costUsd)}${pct(b.used.costUsd, b.costUsd)}` : usd(b.used.costUsd)), align: "right" },
+      { title: "calls", get: (b) => b.used.calls, align: "right" },
+      { title: "day", get: (b) => `${b.day} ${b.timezone}` },
+      { title: "resets", get: (b) => until(b.resetsAt, now) },
+      { title: "state", get: (b) => (b.exceeded ? "used up: calls refused" : "") },
+    ], "no budgets: apps' calls are not capped (space model budget set APP --tokens 2M --tz ZONE)");
+    return 0;
+  }
+  if (action === "set") {
+    const scope = scopeOf();
+    if (!flags.tokens && !flags.usd) throw new UsageError("set takes --tokens, --usd or both");
+    const costUsd = flags.usd === undefined ? undefined : Number(flags.usd.replace(/^\$/, ""));
+    if (costUsd !== undefined && !(Number.isFinite(costUsd) && costUsd > 0)) throw new UsageError(`--usd takes an amount above 0 such as 5 or 0.5, not ${flags.usd}`);
+    let tz = flags.tz;
+    if (!tz) {
+      // A day is a day in a zone (docs/time.md): an existing budget keeps its own; a new one is told it.
+      const existing = (await c.get<{ budgets: Budget[] }>("/api/model/budgets")).budgets.find((b) => (b.app ?? undefined) === scope.app);
+      if (!existing) throw new UsageError("--tz ZONE is required for a new budget: its day is a day in that zone (Asia/Seoul, America/New_York, UTC)");
+      tz = existing.timezone;
+    }
+    const r = await c.json<{ budget: Budget }>("PUT", scope.path, { tokens: flags.tokens ? parseTokens(flags.tokens) : null, costUsd: costUsd ?? null, timezone: tz });
+    if (ctx.flags.json) return ctx.print.data(r), 0;
+    const b = r.budget;
+    const limits = [b.tokens !== undefined ? `${tokens(b.tokens)} tokens` : "", b.costUsd !== undefined ? usd(b.costUsd) : ""].filter(Boolean).join(" and ");
+    ctx.print.line(`${scope.name}: at most ${limits} a day (${b.timezone}); today ${b.day}: ${tokens(b.used.tokens)} tokens, ${usd(b.used.costUsd)}${b.exceeded ? ", used up: calls are refused until " + when(b.resetsAt) : ""}`);
+    return 0;
+  }
+  if (action === "clear") {
+    const scope = scopeOf();
+    const r = await c.delete<{ removed: boolean }>(scope.path);
+    if (ctx.flags.json) return ctx.print.data(r), 0;
+    ctx.print.line(r.removed ? `${scope.name}: budget removed` : `${scope.name} had no budget`);
+    return 0;
+  }
+  throw new UsageError(`budget ls, set or clear, not ${action}`);
 };
 
 const run = async (ctx: Ctx, argv: string[]) => {
@@ -104,7 +187,7 @@ const run = async (ctx: Ctx, argv: string[]) => {
   if (flags.mode && flags.mode !== "slim" && flags.mode !== "full") throw new UsageError("--mode must be slim or full");
   const body = { prompt, ...(flags.mode ? { mode: flags.mode } : {}), ...(app ? { app } : {}), ...(flags.model ? { model: flags.model } : {}), ...(flags.tag ? { tag: flags.tag } : {}), ...(flags.system ? { system: flags.system } : {}), ...(flags.timeout ? { timeoutMs: parseDuration(flags.timeout, "--timeout") } : {}) };
   if (ctx.flags.json) {
-    const res = await c.json("POST", "/api/model/run", body, { asApp, timeoutMs: 15 * 60_000, accept: [502] });
+    const res = await c.json("POST", "/api/model/run", body, { asApp, timeoutMs: 15 * 60_000, accept: [429, 502] });
     ctx.print.data(res);
     return (res as { ok?: boolean }).ok ? 0 : 1;
   }
@@ -140,11 +223,12 @@ const importCmd = async (ctx: Ctx, argv: string[]) => {
 
 export const modelNoun: Noun = {
   name: "model",
-  summary: "model calls: usage by app and model, recent calls, runtimes, one call, import",
+  summary: "model calls: usage by app and model, recent calls, runtimes, budgets, one call, import",
   verbs: {
     usage: { usage: "[--window 5h|24h|7d|30d] [--app APP] [--by app|tag|model|runtime]", summary: "the ledger's sums, the panel's Model usage numbers", run: usage },
     calls: { usage: "[--app APP] [--tag TAG] [-n 30]", summary: "recent calls, newest first", run: calls },
-    status: { usage: "", summary: "runtimes, concurrency, calls in flight", run: status },
+    status: { usage: "", summary: "runtimes, concurrency, calls in flight, each runtime's rest and last limit", run: status },
+    budget: { usage: "[ls] | set APP|--space [--tokens N] [--usd X] [--tz ZONE] | clear APP|--space", summary: "daily budgets per app and for the Space: what is used today, set one, remove one", run: budget },
     run: { usage: "[--app APP] [--model M] [--tag T] [--mode slim|full] [--system S] [--timeout 10m] PROMPT…|-", summary: "one call, the answer streamed to stdout (PROMPT - reads stdin)", run: run },
     import: { usage: "APP FILE.jsonl", summary: "add an app's own call history to the ledger (offline, on this machine)", run: importCmd },
   },

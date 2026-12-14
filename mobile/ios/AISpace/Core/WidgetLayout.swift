@@ -1,7 +1,7 @@
 import Foundation
 
 /// The widget area's layout without any view (docs/panel.md#resize-a-widget), ported from the web
-/// panel's src/web/widget-layout.ts with the same constants and rules, so every client places the
+/// panel's src/web/widgets/widget-layout.ts with the same constants and rules, so every client places the
 /// same cards in the same boxes: a flow of cards with a fixed gap, wrapped into rows. Each card has a
 /// frame `{ w, h }`: `w` a fraction of the area's width, `h` a height in points. A card `w` wide is
 /// `w * (W + gap) - gap` in an area `W` wide, so fractions that sum to 1 fill a row exactly with the

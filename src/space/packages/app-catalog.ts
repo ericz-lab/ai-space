@@ -3,16 +3,18 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isOperator } from "../auth.ts";
+import { isOperator } from "../auth/caller.ts";
 import { whichUsable } from "../host-tools.ts";
-import { buildSource, sourceDir, StudioError, type StudioDeps } from "../studio.ts";
+import { buildSource, sourceDir, StudioError, type StudioDeps } from "./studio.ts";
 import { DEFAULT_ARCHIVE_LIMIT } from "./archive.ts";
+import { type Catalog, type CatalogApp, type CatalogPublisher, type CatalogRelease, type Localized, downloadsUrl, parseCatalog, parseDownloads } from "./app-catalog-format.ts";
 import { allowedLocation } from "./catalog-sources.ts";
-import { integer, releaseVersion } from "./contract.ts";
 import { inspectPackage, readPackageFile, sha256 } from "./pack.ts";
 import { keyIdOf } from "./publishers.ts";
 import { buildEnv } from "./release.ts";
+import { newerVersion } from "../version-compare.ts";
 import { placeSource, sourceCondition, type SourceOutcome } from "./source-copy.ts";
+import { bodyFields } from "../decode.ts";
 
 /**
  * The app catalog (docs/app-catalog.md): apps someone published for any Space, listed in a
@@ -30,34 +32,18 @@ import { placeSource, sourceCondition, type SourceOutcome } from "./source-copy.
  * `SPACE_PACKAGE_TRUST_KEYS`) installs without a question. Any other publisher the catalog names
  * needs the owner's confirmation once (`trust: true`); the Space then remembers its key. A package
  * that is unsigned, or signed by a key its catalog does not name, never installs from a catalog.
+ *
+ * Download counts: for the default catalog only, `downloads.json` beside it (the store's download
+ * counter, `{ apps: { <app>: n } }`) is read with the same cache and fallback as the catalog, and
+ * each app's count goes into the view. Another catalog has no counts; a count that cannot be read
+ * is left out, never an error.
  */
 
-export const CATALOG_FORMAT = 1;
 const CACHE_TTL_MS = 6 * 3600_000;
 const MAX_CATALOG_BYTES = 1024 * 1024;
-const NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const TOKEN_RE = /^[a-z][a-z0-9-]{0,31}$/;
-
-export type Localized = { en: string; zh?: string };
-export type CatalogPackage = { url: string; sha256: string };
-export type CatalogRelease = { version: string; tag: string; package: CatalogPackage; sourcePackage?: CatalogPackage; requires: { spaceApi: number; bun?: string } };
-export type CatalogPublisher = { id: string; name: string; keyId: string; publicKey: string; url?: string };
-export type CatalogApp = {
-  name: string;
-  publisher: string;
-  title: Localized;
-  description: Localized;
-  icon?: string;
-  repo: string;
-  license: string;
-  recommended: boolean;
-  /** What the app needs from the Space beyond itself: `model`, `s3`, `claude-code`, ... */
-  needs: string[];
-  /** What only works online. */
-  online: Localized[];
-  latest?: CatalogRelease;
-};
-export type Catalog = { catalog: 1; publishers: CatalogPublisher[]; apps: CatalogApp[] };
+const MAX_COUNTS_BYTES = 256 * 1024;
+/** After download counts could not be read, how long a view goes without trying again (it waits for the read). */
+const COUNTS_RETRY_MS = 15 * 60_000;
 
 export class CatalogError extends Error {
   constructor(
@@ -71,111 +57,10 @@ export class CatalogError extends Error {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Parsing. Unknown keys are ignored so that an older Space reads a newer catalog of format 1;
-// every key it knows is checked strictly.
-
-function obj(raw: unknown, where: string): Record<string, unknown> {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`${where} must be an object`);
-  return raw as Record<string, unknown>;
-}
-function str(raw: unknown, where: string, max = 300): string {
-  if (typeof raw !== "string" || !raw.trim() || raw.length > max || /[\x00-\x08\x0b-\x1f\x7f]/.test(raw)) throw new Error(`${where} must be a non-empty string of at most ${max} characters`);
-  return raw;
-}
-function list(raw: unknown, where: string, max: number): unknown[] {
-  if (raw === undefined) return [];
-  if (!Array.isArray(raw) || raw.length > max) throw new Error(`${where} must be a list of at most ${max}`);
-  return raw;
-}
-function localized(raw: unknown, where: string, max = 300): Localized {
-  if (typeof raw === "string") return { en: str(raw, where, max) };
-  const o = obj(raw, where);
-  return { en: str(o.en, `${where}.en`, max), ...(o.zh === undefined ? {} : { zh: str(o.zh, `${where}.zh`, max) }) };
-}
-function location(raw: unknown, where: string): string {
-  const value = str(raw, where, 2048);
-  // Relative references resolve against the catalog's own location (a mirror keeps packages beside it).
-  const url = new URL(value, "https://catalog.invalid/");
-  if (url.username || url.password || !["https:", "http:", "file:"].includes(url.protocol)) throw new Error(`${where} must be an https URL or a relative path`);
-  return value;
-}
-function pkg(raw: unknown, where: string): CatalogPackage {
-  const o = obj(raw, where);
-  const digest = str(o.sha256, `${where}.sha256`, 64);
-  if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error(`${where}.sha256 must be a lowercase SHA-256 digest`);
-  return { url: location(o.url, `${where}.url`), sha256: digest };
-}
-
-export function parseCatalog(raw: unknown): Catalog {
-  const doc = obj(raw, "catalog");
-  if (doc.catalog !== CATALOG_FORMAT) throw new Error(`unsupported catalog format ${String(doc.catalog)}; this Space reads format ${CATALOG_FORMAT}`);
-  const publishers = list(doc.publishers, "publishers", 200).map((raw, i): CatalogPublisher => {
-    const at = `publishers[${i}]`, p = obj(raw, at);
-    const id = str(p.id, `${at}.id`, 64);
-    if (!NAME_RE.test(id)) throw new Error(`${at}.id is not a valid id`);
-    const publicKey = str(p.publicKey, `${at}.publicKey`, 1024);
-    const keyId = str(p.keyId, `${at}.keyId`, 64);
-    let actual: string;
-    try { actual = keyIdOf(publicKey); } catch { throw new Error(`${at}.publicKey is not an Ed25519 public key`); }
-    if (actual !== keyId) throw new Error(`${at}.keyId does not match its public key`);
-    return { id, name: str(p.name, `${at}.name`, 100), keyId, publicKey, ...(p.url === undefined ? {} : { url: location(p.url, `${at}.url`) }) };
-  });
-  const ids = new Set(publishers.map((p) => p.id));
-  if (ids.size !== publishers.length) throw new Error("publisher ids must be unique");
-  const names = new Set<string>();
-  const apps = list(doc.apps, "apps", 1000).map((raw, i): CatalogApp => {
-    const at = `apps[${i}]`, a = obj(raw, at);
-    const name = str(a.name, `${at}.name`, 64);
-    if (!NAME_RE.test(name) || name === "space") throw new Error(`${at}.name is not a valid app name`);
-    if (names.has(name)) throw new Error(`${at}: ${name} is listed twice`);
-    names.add(name);
-    const publisher = str(a.publisher, `${at}.publisher`, 64);
-    if (!ids.has(publisher)) throw new Error(`${at}.publisher names no publisher of this catalog`);
-    const repo = str(a.repo, `${at}.repo`, 500);
-    // file: repositories serve local mirrors and tests; they are used only from a local catalog.
-    if (!/^(https|file):\/\/[^\s@]+$/.test(repo)) throw new Error(`${at}.repo must be an https URL`);
-    const needs = list(a.needs, `${at}.needs`, 20).map((n, j) => {
-      if (typeof n !== "string" || !TOKEN_RE.test(n)) throw new Error(`${at}.needs[${j}] must be a lowercase word`);
-      return n;
-    });
-    let latest: CatalogRelease | undefined;
-    if (a.latest !== undefined && a.latest !== null) {
-      const l = obj(a.latest, `${at}.latest`);
-      const r = obj(l.requires, `${at}.latest.requires`);
-      const tag = str(l.tag, `${at}.latest.tag`, 100);
-      if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(tag)) throw new Error(`${at}.latest.tag is not a valid tag`);
-      latest = {
-        version: releaseVersion(l.version, `${at}.latest.version`), tag,
-        package: pkg(l.package, `${at}.latest.package`),
-        ...(l.sourcePackage === undefined ? {} : { sourcePackage: pkg(l.sourcePackage, `${at}.latest.sourcePackage`) }),
-        requires: { spaceApi: integer(r.spaceApi, `${at}.latest.requires.spaceApi`, 1, Number.MAX_SAFE_INTEGER), ...(r.bun === undefined ? {} : { bun: releaseVersion(r.bun, `${at}.latest.requires.bun`) }) },
-      };
-    }
-    if (a.recommended !== undefined && typeof a.recommended !== "boolean") throw new Error(`${at}.recommended must be true or false`);
-    return {
-      name, publisher,
-      title: localized(a.title, `${at}.title`, 100),
-      description: localized(a.description, `${at}.description`, 1000),
-      ...(a.icon === undefined ? {} : { icon: location(a.icon, `${at}.icon`) }),
-      repo, license: str(a.license, `${at}.license`, 64), recommended: a.recommended === true, needs,
-      online: list(a.online, `${at}.online`, 20).map((o, j) => localized(o, `${at}.online[${j}]`)),
-      ...(latest ? { latest } : {}),
-    };
-  });
-  return { catalog: 1, publishers, apps };
-}
-
-/** True when `a` is a later major.minor.patch than `b`. */
-export function newerVersion(a: string, b: string): boolean {
-  const pa = a.split(".").map(Number), pb = b.split(".").map(Number);
-  for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
-  return false;
-}
-
-// ---------------------------------------------------------------------------------------------
 
 export type SourceState = { url: string; ok: boolean; fetchedAt?: string; stale?: boolean; error?: string; apps: number };
 type Loaded = { url: string; catalog?: Catalog; fetchedAt?: number; error?: string; stale?: boolean };
+type Counts = { url: string; apps?: Map<string, number>; fetchedAt?: number; failedAt?: number };
 type Origin = { app: string; origin: "package" | "source"; catalog: string; ref: string | null; variant: string | null; version: string };
 
 export type AppState = "available" | "installed" | "update" | "unreleased" | "legacy";
@@ -190,6 +75,8 @@ export type CatalogEntryView = {
   needs: string[];
   online: Localized[];
   catalog: string;
+  /** Downloads of the app's packages from the default store since its counter started; absent when 0 or unknown. */
+  downloads?: number;
   publisher: { id: string; name: string; keyId: string; url?: string; trusted: boolean };
   latest: { version: string; tag: string; sourcePackage: boolean; requires: CatalogRelease["requires"] } | null;
   /** `source`: the copy in app-src the Space made, untouched or changed by the owner; `own` for a directory that is not such a copy (a checkout, an app made here); absent without one. */
@@ -226,6 +113,7 @@ export type AppCatalogDeps = {
 
 export class AppCatalog {
   private readonly memory = new Map<string, Loaded>();
+  private readonly counts = new Map<string, Counts>();
   private readonly fetchFn: (url: string, init?: RequestInit) => Promise<Response>;
   private readonly now: () => number;
   private busy: Promise<unknown> = Promise.resolve();
@@ -343,6 +231,36 @@ export class AppCatalog {
     return Promise.all(this.d.sources.map((url) => this.loadOne(url, refresh)));
   }
 
+  /** A catalog's download counts, cached like the catalog; the last good copy when they cannot be read, else none. */
+  private async loadCounts(catalog: string, refresh: boolean): Promise<Map<string, number> | undefined> {
+    const url = downloadsUrl(catalog);
+    if (!url) return undefined;
+    let cached = this.counts.get(url);
+    if (!cached) {
+      const file = Bun.file(this.cacheFile(url));
+      if (await file.exists()) {
+        try {
+          const saved = (await file.json()) as { url: string; fetchedAt: number; body: unknown };
+          if (saved.url === url) cached = { url, apps: parseDownloads(saved.body), fetchedAt: saved.fetchedAt };
+        } catch {}
+      }
+    }
+    if (cached?.apps && !refresh && this.now() - (cached.fetchedAt ?? 0) < CACHE_TTL_MS) return cached.apps;
+    if (cached?.failedAt !== undefined && !refresh && this.now() - cached.failedAt < COUNTS_RETRY_MS) return cached.apps;
+    try {
+      const body = JSON.parse(new TextDecoder().decode(await this.fetchText(new URL(url), MAX_COUNTS_BYTES, 10_000)));
+      const loaded: Counts = { url, apps: parseDownloads(body), fetchedAt: this.now() };
+      this.counts.set(url, loaded);
+      await mkdir(this.cacheDir, { recursive: true });
+      await Bun.write(this.cacheFile(url), JSON.stringify({ url, fetchedAt: loaded.fetchedAt, body }));
+      return loaded.apps;
+    } catch {
+      // Counts are a nicety: keep the last copy, or show none, and do not hold every view up trying again.
+      this.counts.set(url, { ...(cached ?? { url }), failedAt: this.now() });
+      return cached?.apps;
+    }
+  }
+
   /** An app's entry: the first catalog listing it wins. */
   private async find(name: string): Promise<{ entry: CatalogApp; publisher: CatalogPublisher; catalog: string }> {
     for (const loaded of await this.loadAll()) {
@@ -359,11 +277,14 @@ export class AppCatalog {
   }
 
   async view(refresh = false): Promise<CatalogView> {
-    const loaded = await this.loadAll(refresh);
+    const [loaded, counts] = await Promise.all([
+      this.loadAll(refresh),
+      Promise.all(this.d.sources.map((url) => this.loadCounts(url, refresh))),
+    ]);
     const trusted = this.trustedKeyIds();
     const seen = new Set<string>();
     const apps: CatalogEntryView[] = [];
-    for (const l of loaded) {
+    for (const [li, l] of loaded.entries()) {
       for (const a of l.catalog?.apps ?? []) {
         if (seen.has(a.name)) continue;
         seen.add(a.name);
@@ -384,6 +305,7 @@ export class AppCatalog {
         apps.push({
           name: a.name, title: a.title, description: a.description, ...(a.icon ? { icon: new URL(a.icon, l.url).href } : {}),
           repo: a.repo, license: a.license, recommended: a.recommended, needs: a.needs, online: a.online, catalog: l.url,
+          ...(counts[li]?.get(a.name) ? { downloads: counts[li]!.get(a.name)! } : {}),
           publisher: { id: p.id, name: p.name, keyId: p.keyId, ...(p.url ? { url: p.url } : {}), trusted: trusted.has(p.keyId) },
           latest: a.latest ? { version: a.latest.version, tag: a.latest.tag, sourcePackage: !!a.latest.sourcePackage, requires: a.latest.requires } : null,
           installed, state,
@@ -443,6 +365,15 @@ export class AppCatalog {
     if (this.refreshing.has(url)) return;
     const run = this.loadOne(url, false).catch(() => {}).finally(() => this.refreshing.delete(url));
     this.refreshing.set(url, run);
+  }
+
+  /**
+   * Resolves once no background read is running: each has fetched, kept its copy in memory and
+   * written it to the run directory. For whoever must see their result or remove that directory
+   * (a test, a shutdown); `updates()` itself never waits on them.
+   */
+  async refreshed(): Promise<void> {
+    while (this.refreshing.size) await Promise.all(this.refreshing.values());
   }
 
   /** Installs and upgrades in flight, for the page to show while their requests wait. */
@@ -631,6 +562,7 @@ export class AppCatalog {
   }
 }
 
+// Response.json, not http.ts: its content-type is application/json;charset=utf-8, so moving would change these answers' headers.
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
 
 /**
@@ -653,7 +585,7 @@ export function createAppCatalogRoutes(catalog: AppCatalog, token: string) {
     }
   };
   const body = async (req: Request): Promise<InstallRequest> => {
-    const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const b = (await bodyFields(req)) ?? {};
     if (b.from !== undefined && b.from !== "package" && b.from !== "source") throw new CatalogError("from is package or source");
     if (b.ref !== undefined && typeof b.ref !== "string") throw new CatalogError("ref must be a string");
     return { ...(b.from ? { from: b.from as "package" | "source" } : {}), ...(typeof b.withSource === "boolean" ? { withSource: b.withSource } : {}), ...(b.replaceSource === true ? { replaceSource: true } : {}), ...(typeof b.ref === "string" ? { ref: b.ref } : {}), trust: b.trust === true };

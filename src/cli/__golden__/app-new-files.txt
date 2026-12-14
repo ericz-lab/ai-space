@@ -1,0 +1,12 @@
+.env.example
+.gitignore
+AGENTS.md
+README.md
+agents/assistant.md
+agents/assistant.svg
+deploy.sh
+deploy/app.service
+deploy/post-receive
+icon.svg
+space.yaml
+src/index.ts

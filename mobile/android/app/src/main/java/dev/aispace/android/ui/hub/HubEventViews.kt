@@ -14,13 +14,13 @@ import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Circle
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.NorthEast
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,14 +44,11 @@ import dev.aispace.android.core.HubFormat
 import dev.aispace.android.core.ISO8601
 import dev.aispace.android.core.InboxFilter
 import dev.aispace.android.core.InboxThread
-import dev.aispace.android.core.PackageApp
 import dev.aispace.android.core.SpaceApi
 import dev.aispace.android.core.SpaceEvent
-import dev.aispace.android.core.SpaceLink
 import dev.aispace.android.core.Urls
 import dev.aispace.android.live.EventsStore
 import dev.aispace.android.live.InboxStore
-import dev.aispace.android.live.PackagesStore
 import dev.aispace.android.ui.theme.AiTheme
 import dev.aispace.android.ui.theme.ThemeTokens
 import kotlinx.coroutines.launch
@@ -235,108 +232,6 @@ private fun CapabilityLine(kind: String, name: String, detail: String) {
 }
 
 /**
- * The packages of this Space and of the Spaces it is connected to, and the connections
- * (src/web/Packages.tsx). Sharing can be switched here; installing a package, removing one and
- * making a connection stay in the web panel.
- */
-@Composable
-internal fun PackagesPage(model: AppModel, connection: Connection, api: SpaceApi) {
-    val scope = rememberCoroutineScope()
-    val store = remember(api) { PackagesStore(api, scope) }
-    LaunchedEffect(store) { store.refresh() }
-    HubScaffold(stringResource(R.string.hub_packages)) { padding ->
-        val catalogue = store.catalogue
-        val local = catalogue?.apps ?: emptyList()
-        val links = store.links
-        val loaded = store.loaded
-        val saving = store.isSaving
-        HubList(padding, onRefresh = { store.refresh() }) {
-            group(
-                key = "local",
-                header = null,
-                headerContent = { Header(stringResource(R.string.hub_installed_here)) },
-            ) {
-                HubNotice(store)
-                if (loaded) {
-                    if (local.isEmpty()) NoteCell(stringResource(R.string.hub_no_packages))
-                    for (app in local) PackageRow(model, connection, app, opens = false)
-                }
-            }
-            for (remote in catalogue?.remotes ?: emptyList()) {
-                val apps = remote.apps ?: emptyList()
-                group(
-                    key = "remote:${remote.id}",
-                    headerContent = { Header(stringResource(R.string.hub_shared_by, SpaceLink.name(remote, links))) },
-                    footer = { if (remote.available == false) Text(stringResource(R.string.hub_not_answering)) },
-                ) {
-                    if (apps.isEmpty()) NoteCell(stringResource(R.string.hub_nothing_shared))
-                    for (app in apps) PackageRow(model, connection, app, opens = remote.available != false)
-                }
-            }
-            for (link in links) {
-                group(
-                    key = "link:${link.id}",
-                    headerContent = { Header(stringResource(R.string.hub_connection_to, link.name)) },
-                    footer = { Text(stringResource(R.string.hub_connection_footer)) },
-                ) {
-                    LabeledRow(stringResource(R.string.hub_status)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Dot(if (link.connected == true) ThemeTokens.success else AiTheme.tokens.secondaryText)
-                            Text(
-                                stringResource(if (link.connected == true) R.string.hub_connected else R.string.hub_not_connected),
-                                color = AiTheme.tokens.secondaryText,
-                            )
-                        }
-                    }
-                    link.direction?.let { direction ->
-                        LabeledRow(
-                            stringResource(R.string.hub_direction),
-                            stringResource(if (direction == "outgoing") R.string.hub_direction_out else R.string.hub_direction_in),
-                        )
-                    }
-                    link.url?.let { LabeledRow(stringResource(R.string.hub_address), it) }
-                    SwitchRow(stringResource(R.string.hub_connection_on), link.enabled != false, enabled = !saving) { on ->
-                        scope.launch { store.setEnabled(link, on) }
-                    }
-                    for (app in local) {
-                        SwitchRow(stringResource(R.string.hub_share, app.title ?: app.app), (link.apps ?: emptyList()).contains(app.app), enabled = !saving) { on ->
-                            scope.launch { store.setShared(link, app.app, on) }
-                        }
-                    }
-                }
-            }
-            group(key = "web", footer = { Text(stringResource(R.string.hub_web_panel_footer)) }) {
-                Cell(onClick = { model.webPanelFromHub() }) {
-                    Icon(Icons.Filled.Language, contentDescription = null, tint = AiTheme.tokens.accent)
-                    Text(stringResource(R.string.hub_web_panel_button), color = AiTheme.tokens.accent)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PackageRow(model: AppModel, connection: Connection, app: PackageApp, opens: Boolean) {
-    val url = if (opens && app.page != false) app.url?.let { Urls.resolve(connection.url, it) } else null
-    val title = app.title ?: app.app
-    Cell(onClick = url?.let { { model.openFromHub(it, title, connection) } }) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, color = AiTheme.tokens.text)
-            Text(listOfNotNull(app.version, app.state).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = AiTheme.tokens.secondaryText)
-        }
-        if (url != null) Icon(Icons.Filled.NorthEast, contentDescription = null, tint = AiTheme.tokens.secondaryText, modifier = Modifier.size(14.dp))
-    }
-}
-
-@Composable
-private fun SwitchRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    Cell {
-        Text(label, color = AiTheme.tokens.text, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
-    }
-}
-
-/**
  * Every app's notifications in one list (src/web/Inbox.tsx). Opening a row marks it read;
  * "done" closes a thread until a newer notification arrives in it.
  */
@@ -362,12 +257,19 @@ internal fun InboxListPage(model: AppModel, connection: Connection, api: SpaceAp
             val filter = store.filter
             val loaded = store.loaded
             val summary = store.summary
-            val filters = listOf(
-                InboxFilter.all.name to stringResource(R.string.hub_all),
-                InboxFilter.unread.name to stringResource(R.string.hub_unread),
-                InboxFilter.handle.name to stringResource(R.string.hub_to_handle),
-                InboxFilter.done.name to stringResource(R.string.hub_done),
-            )
+            val quiet = store.quiet.orEmpty()
+            val quietHeader = stringResource(R.string.hub_inbox_quiet_header)
+            val filters = store.filters.map { f ->
+                f.name to stringResource(
+                    when (f) {
+                        InboxFilter.focus -> R.string.hub_inbox_focus
+                        InboxFilter.all -> R.string.hub_all
+                        InboxFilter.unread -> R.string.hub_unread
+                        InboxFilter.handle -> R.string.hub_to_handle
+                        InboxFilter.done -> R.string.hub_done
+                    },
+                )
+            }
             HubList(padding, onRefresh = { store.refresh() }, state = listState) {
                 group(
                     key = "filter",
@@ -376,7 +278,16 @@ internal fun InboxListPage(model: AppModel, connection: Connection, api: SpaceAp
                     Segmented(filters, filter.name) { name -> store.choose(InboxFilter.valueOf(name)) }
                     HubNotice(store)
                     if (loaded && items.isEmpty()) {
-                        NoteCell(stringResource(if (filter == InboxFilter.all) R.string.hub_inbox_empty else R.string.hub_inbox_no_match))
+                        when (filter) {
+                            InboxFilter.focus -> Cell {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(stringResource(R.string.hub_inbox_caught_up), color = AiTheme.tokens.text, style = MaterialTheme.typography.bodyMedium)
+                                    Text(stringResource(R.string.hub_inbox_caught_up_hint), color = AiTheme.tokens.secondaryText, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            InboxFilter.all -> NoteCell(stringResource(R.string.hub_inbox_empty))
+                            else -> NoteCell(stringResource(R.string.hub_inbox_no_match))
+                        }
                     }
                 }
                 groupItems(items, key = { "thread:${it.thread}" }) { item ->
@@ -389,6 +300,25 @@ internal fun InboxListPage(model: AppModel, connection: Connection, api: SpaceAp
                                 contentDescription = stringResource(if (done) R.string.hub_reopen else R.string.hub_done),
                                 tint = ThemeTokens.success,
                             )
+                        }
+                    }
+                }
+                // The way back for an app whose threads are all left out: only while some app is quiet.
+                if (quiet.isNotEmpty()) {
+                    group(
+                        key = "quiet",
+                        header = quietHeader,
+                        footer = { Text(stringResource(R.string.hub_inbox_quiet_footer)) },
+                    ) {
+                        quiet.forEach { app ->
+                            Cell {
+                                Icon(Icons.Outlined.NotificationsOff, contentDescription = null, tint = AiTheme.tokens.secondaryText, modifier = Modifier.size(20.dp))
+                                Text(app, color = AiTheme.tokens.text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                TextButton(
+                                    onClick = { scope.launch { store.setQuiet(app, false) } },
+                                    enabled = !store.isSaving,
+                                ) { Text(stringResource(R.string.hub_inbox_quiet_restore)) }
+                            }
                         }
                     }
                 }
@@ -473,6 +403,14 @@ private fun InboxDetail(model: AppModel, connection: Connection, store: InboxSto
                 }
                 if (!done) {
                     ActionCell(Icons.Filled.Circle, stringResource(R.string.hub_mark_unread)) { scope.launch { store.mark(now.thread, read = false) } }
+                }
+                // Hidden on a Space without the setting (no `quiet` in its answer, or a 404 to the change).
+                store.quiet?.let { quiet ->
+                    val isQuiet = now.app in quiet
+                    ActionCell(
+                        if (isQuiet) Icons.Outlined.Notifications else Icons.Outlined.NotificationsOff,
+                        stringResource(if (isQuiet) R.string.hub_inbox_quiet_off else R.string.hub_inbox_quiet_on),
+                    ) { scope.launch { store.setQuiet(now.app, !isQuiet) } }
                 }
                 store.saveError?.let { NoteCell(stringResource(R.string.hub_not_saved, it), ThemeTokens.danger) }
             }

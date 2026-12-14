@@ -53,9 +53,11 @@ export const DEFAULT_SETTINGS: FeedbackSettings = {
  * starts once the app's current fix ends), `fixing` has a run, `review` waits for the person in
  * ai-todo, `failed` ended without a fix, `skipped` was not an app fix (it needs a person), and
  * `recorded` found no todo app to go to. `accepted` and `dropped` follow the task: the person marked
- * it done, or dropped or deleted it, in ai-todo (synced by FeedbackService.syncTodos).
+ * it done, or dropped or deleted it, in ai-todo (synced by FeedbackService.syncTodos). A fix that went
+ * through Orders (this machine, docs/feedback.md#through-orders) has no task and nothing to accept: it
+ * ends as `done` when fixed, and what is not right is said in its topic.
  */
-export const STATUSES = ["later", "queued", "fixing", "review", "failed", "skipped", "recorded", "accepted", "dropped"] as const;
+export const STATUSES = ["later", "queued", "fixing", "review", "failed", "skipped", "recorded", "accepted", "dropped", "done"] as const;
 export type Status = (typeof STATUSES)[number];
 
 /** States a row leaves when its task is closed in ai-todo: not while a fix is queued or running. */
@@ -89,6 +91,9 @@ export type PageContext = {
 
 export type FeedbackImage = { name: string; type: string; bytes: Uint8Array };
 
+/** A picture kept for a request that goes through Orders: a file on this machine the engineer is pointed at. */
+export type StoredImage = { path: string; type: string; name: string };
+
 export type FeedbackRow = {
   id: number;
   app: string;
@@ -100,6 +105,11 @@ export type FeedbackRow = {
   todoId: number | null;
   todoPeer: string;
   todoUrl: string | null;
+  /** The order that handed it to the Fix Engineer and its topic in Orders (this machine); null on the ai-todo path and before the hand-over. */
+  orderId: number | null;
+  topicId: number | null;
+  /** The pictures sent with it, kept as files for the Orders path; empty on the ai-todo path (they are on the task). */
+  images: StoredImage[];
   /** Where the person asked the fix to run ("" here, else a peer); null follows Settings. */
   fixMachine: string | null;
   /** The model the person picked for the fix (`runtime/tier`, "" for that machine's default); null follows Settings. */
@@ -114,7 +124,7 @@ export type FeedbackRow = {
 };
 
 /** What the page may read back: no context, no run ids. */
-export type RecentView = { id: number; text: string; status: Status; todoId: number | null; todoUrl: string | null; createdAt: number };
+export type RecentView = { id: number; text: string; status: Status; todoId: number | null; todoUrl: string | null; orderId: number | null; orderUrl: string | null; createdAt: number };
 
 export const LIMITS = {
   text: 4000,

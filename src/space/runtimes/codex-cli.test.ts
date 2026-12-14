@@ -29,7 +29,7 @@ describe("Codex completions", () => {
       expect(answer.args).toContain('web_search="live"');
       const remote = await codexRemoteCommand(fakeCodexBin(), request);
       const result = await spawnCollect(["bash", "-lc", remote.command], { stdin: remote.archive, timeoutMs: 5000 });
-      expect(result.code).toBe(0);
+      expect({ code: result.code, stderr: result.code === 0 ? "" : result.stderr }).toEqual({ code: 0, stderr: "" });
       expect(JSON.parse(parseCodexOutput(result.stdout).text!).args).toContain('web_search="live"');
       expect(JSON.parse(parseCodexOutput(result.stdout).text!).system).toBe(system || null);
       expect(await Bun.file(join(hostPath(remote.dir), "system.txt")).exists()).toBe(false);
@@ -83,7 +83,7 @@ describe("Codex completions", () => {
     const request = input({ prompt: "中文 ' $(touch /tmp/should-not-exist) `id`\n", system: "a'\"\\\n$HOME\n" });
     const remote = await codexRemoteCommand(fakeCodexBin(), request);
     const result = await spawnCollect(["bash", "-lc", remote.command], { stdin: remote.archive, timeoutMs: 5000 });
-    expect(result.code).toBe(0);
+    expect({ code: result.code, stderr: result.code === 0 ? "" : result.stderr }).toEqual({ code: 0, stderr: "" });
     const output = parseCodexOutput(result.stdout);
     // The CLI reports its real working directory; /tmp is a symlink on macOS. realpathSync.native also expands a Windows short name (RUNNER~1).
     expect(JSON.parse(output.text!)).toMatchObject({ prompt: request.prompt, system: request.system, cwd: join(realpathSync.native(dirname(hostPath(remote.dir))), basename(remote.dir)) });
@@ -247,6 +247,19 @@ describe("Codex chat", () => {
     }
   });
 
+  test("makes the turn's extra directories writable only in the edit sandbox", () => {
+    const at = (permissionMode?: string) => codexChatArgs({ ...turn({ permissionMode }), addDirs: ["/w/memory"] });
+    const edit = at("acceptEdits");
+    expect(edit.slice(edit.indexOf("--add-dir"), edit.indexOf("--add-dir") + 2)).toEqual(["--add-dir", "/w/memory"]);
+    expect(at()).not.toContain("--add-dir");
+    expect(at("bypassPermissions")).not.toContain("--add-dir");
+  });
+
+  test("a fork names the session to copy with `exec fork` instead of `exec resume`", () => {
+    const sessionId = "c0de0001-0000-4000-8000-000000000000";
+    expect(codexChatArgs(turn({ sessionId, fork: true })).slice(-3)).toEqual(["fork", sessionId, "-"]);
+  });
+
   test("surfaces crashes, invalid streams, auth failures, partial output and cancellation", async () => {
     for (const mode of ["exit", "malformed", "error", "partial", "hang"]) expect((await run(mode)).error).toBeTruthy();
     expect((await run("ok", { allowedTools: ["Read"] })).error).toContain("allow-lists");
@@ -389,7 +402,7 @@ test("web tool lists enable native web access locally and over SSH without enabl
     }
     const remote = await codexRemoteCommand(fakeCodexBin(), request);
     const output = await spawnCollect(["bash", "-lc", remote.command], { stdin: remote.archive, timeoutMs: 5000 });
-    expect(output.code).toBe(0);
+    expect({ code: output.code, stderr: output.code === 0 ? "" : output.stderr }).toEqual({ code: 0, stderr: "" });
     expect(JSON.parse(parseCodexOutput(output.stdout).text!).args).toContain('web_search="live"');
   }
   const sandboxOf = (over: Partial<CompleteInput>) => { const a = codexArgs(["codex"], input({ mode: "full", ...over }), "/tmp/x"); return a[a.indexOf("--sandbox") + 1]; };
@@ -517,7 +530,8 @@ test("completion images arrive intact locally and over the SSH archive and are c
     expect(await Bun.file(join(answer.cwd, "img1.png")).exists()).toBe(false);
     const remote = await codexRemoteCommand(fakeCodexBin(), request);
     const result = await spawnCollect(["bash", "-lc", remote.command], { stdin: remote.archive, timeoutMs: 5000 });
-    expect(result.code).toBe(0);
+    // The exit code with what the shell said, so a failure says why.
+    expect({ code: result.code, stderr: result.code === 0 ? "" : result.stderr }).toEqual({ code: 0, stderr: "" });
     expect(JSON.parse(parseCodexOutput(result.stdout).text!).images).toEqual([Array.from(bytes)]);
     expect(await Bun.file(join(remote.dir, "img1.png")).exists()).toBe(false);
     expect(await Bun.file(join(source, "source.png")).exists()).toBe(true);

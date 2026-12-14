@@ -1,13 +1,15 @@
 /**
- * The tray's menu as data (src/main/tray.ts shows it), as the Mac's menu bar window and the Windows
- * notification area menu: each saved Space with its state (Sign In, Offline, "N working"), up to
+ * The tray's menu as data (src/main/tray.ts shows it), for the macOS menu bar and the Windows
+ * notification area: each saved Space with its state (Sign In, Offline, "N working"), up to
  * three running turns (each opens its conversation) and up to four unread threads (each opens its
- * link or the Inbox) with the Inbox and its count; then Quick Chat, Open, Settings, Quit. No
+ * link or the Inbox) with the Inbox and its count; then Quick Chat, Open, Settings, Quit. Beside
+ * the macOS icon stands the unread count of the Space on show, as its Inbox tile has it. No
  * Electron here.
  */
 import type { MenuItemConstructorOptions } from "electron";
 import type { Key, Vars } from "../shared/i18n.ts";
 import { type LocalSpaceView, localTrayLine } from "../shared/local-space.ts";
+import { badgeCount, badgeText } from "../shared/live.ts";
 import { totalUnread } from "../shared/notifications.ts";
 import type { Ctx } from "./ctx.ts";
 import type { Space } from "./spaces.ts";
@@ -28,13 +30,19 @@ export type TraySpace = {
 
 export type TrayModel = {
   tooltip: string;
-  /** The text beside the icon in the macOS menu bar: the unread count of every Space, or "". */
+  /**
+   * The text beside the icon in the macOS menu bar: the unread count of the Space on show, the
+   * number its Inbox tile and the bar's Panel tab carry, or "". Each Space's own count is in the
+   * menu and the sum of all in the tooltip, so other Spaces' feeds do not fill the menu bar.
+   */
   title: string;
   /** An agent works on some Space: the icon carries a dot. */
   working: boolean;
   spacesLabel: string;
   spaces: TraySpace[];
   quickChat: { label: string; accelerator?: string } | null;
+  /** Quick Order's Screenshot Order… with its shortcut (src/main/features/quick-order.ts). */
+  quickOrder: { label: string; accelerator?: string } | null;
   /** This computer's Space: its status line, and Start while the client's own Server is stopped; absent with none here. */
   local?: { status: string; start?: string };
   open: string;
@@ -50,6 +58,7 @@ export type TrayActions = {
   thread: (spaceId: string, thread: string) => void;
   inbox: (spaceId: string) => void;
   quickChat: () => void;
+  quickOrder: () => void;
   startLocal: () => void;
   /** This computer's Space's status line: Settings at its section. */
   localSettings: () => void;
@@ -79,7 +88,7 @@ export function traySpace(t: (key: Key, vars?: Vars) => string, sp: Pick<Space, 
   };
 }
 
-export function trayModel(ctx: { brand: string; i18n: Pick<Ctx["i18n"], "t">; connections: { all(): { id: string }[] }; spaces: { selected(): Pick<Space, "conn"> | undefined; get(id: string): Pick<Space, "conn" | "monitor"> | undefined } }, quickChat: { accelerator?: string } | null = null, local?: LocalSpaceView): TrayModel {
+export function trayModel(ctx: { brand: string; i18n: Pick<Ctx["i18n"], "t">; connections: { all(): { id: string }[] }; spaces: { selected(): Pick<Space, "conn"> | undefined; get(id: string): Pick<Space, "conn" | "monitor"> | undefined } }, quickChat: { accelerator?: string } | null = null, local?: LocalSpaceView, quickOrder: { accelerator?: string } | null = null): TrayModel {
   const t = ctx.i18n.t;
   const sel = ctx.spaces.selected();
   const spaces = ctx.connections
@@ -92,17 +101,21 @@ export function trayModel(ctx: { brand: string; i18n: Pick<Ctx["i18n"], "t">; co
   const tip = [ctx.brand, ...(unread ? [t("unread", { n: unread })] : []), ...(working ? [t("agentsWorking", { n: working })] : [])];
   return {
     tooltip: tip.join(" · "),
-    title: unread ? String(unread > 99 ? "99+" : unread) : "",
+    title: badgeText(sel ? shownUnread(ctx.spaces.get(sel.conn.id)) : 0),
     working: working > 0,
     spacesLabel: t("traySpaces"),
     spaces: spaces.map((sp) => traySpace(t, sp, sp.conn.id === sel?.conn.id)),
     quickChat: quickChat ? { label: t("quickChat"), ...(quickChat.accelerator ? { accelerator: quickChat.accelerator } : {}) } : null,
+    quickOrder: quickOrder ? { label: t("quickOrderMenu"), ...(quickOrder.accelerator ? { accelerator: quickOrder.accelerator } : {}) } : null,
     ...(line ? { local: { status: t(LOCAL_STATUS[line.status]), ...(line.start ? { start: t("localTrayStart") } : {}) } } : {}),
     open: t("trayOpen", { brand: ctx.brand }),
     preferences: t("preferences"),
     quit: t("trayQuit", { brand: ctx.brand }),
   };
 }
+
+/** The unread count of a Space while it answers; 0 while it is offline, signed out or connecting. */
+const shownUnread = (sp: Pick<Space, "monitor"> | undefined) => (sp?.monitor.status.kind === "ready" ? badgeCount(sp.monitor.live) : 0);
 
 /** A line of the menu at most this long, with an ellipsis. */
 export const clip = (s: string, n = 56) => {
@@ -131,6 +144,7 @@ export function trayTemplate(m: TrayModel, a: TrayActions): MenuItemConstructorO
     items.push({ type: "separator" });
   }
   if (m.quickChat) items.push({ label: m.quickChat.label, ...(m.quickChat.accelerator ? { accelerator: m.quickChat.accelerator, registerAccelerator: false } : {}), click: a.quickChat });
+  if (m.quickOrder) items.push({ label: m.quickOrder.label, ...(m.quickOrder.accelerator ? { accelerator: m.quickOrder.accelerator, registerAccelerator: false } : {}), click: a.quickOrder });
   items.push({ label: m.open, click: a.open }, { type: "separator" }, { label: m.preferences, click: a.preferences }, { type: "separator" }, { label: m.quit, click: a.quit });
   return items;
 }

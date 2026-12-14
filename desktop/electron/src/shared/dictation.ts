@@ -1,9 +1,8 @@
 /**
  * Voice in any app (docs/electron-desktop.md#voice-in-any-app), the decisions without Electron: Settings ›
  * Voice's values, how a transcript goes in, what the overlay says and for how long, where a spoken
- * note goes and with what, and the screenshot's size. They were the retired native clients'
- * (the Mac's `DictationRules.swift`, `CaptureShotRules.swift`); the recording itself
- * is core's `LiveSession` (src/core/voice.ts). Pure; the tests check them.
+ * note goes and with what, and the screenshot's size. The recording itself is core's
+ * `LiveSession` (src/core/voice.ts). Pure; the tests check them.
  */
 import { type VoiceLanguageSetting, voiceSetting } from "../core/voice.ts";
 import { type HoldKeyId, holdKeyOf } from "./hold-key.ts";
@@ -12,7 +11,7 @@ import type { Platform } from "./platform.ts";
 // ---------------------------------------------------------------- Settings › Voice
 
 export type VoiceSettings = {
-  /** Hold a key in any app to talk into the field in front (off by default, as on the Mac). */
+  /** Hold a key in any app to talk into the field in front (off by default). */
   dictation: boolean;
   dictationKey: HoldKeyId;
   /** Hold a second key to send a spoken note to an app of the Space. */
@@ -190,7 +189,7 @@ const wideChar = (c: string | undefined) => {
   return (v >= 0x2e80 && v <= 0x9fff) || (v >= 0xf900 && v <= 0xfaff) || (v >= 0xff00 && v <= 0xffef);
 };
 
-/** The end of `text` within `units`: what is being said, cut at a word when one ends near the cut (the Mac's `tail(_:units:)`). */
+/** The end of `text` within `units`: what is being said, cut at a word when one ends near the cut. */
 export function tailUnits(text: string, units = OVERLAY_UNITS): string {
   const chars = [...text.trim()];
   let used = 0;
@@ -376,7 +375,7 @@ export const takesShot = (dest: Destination, enabled: boolean, granted: boolean)
 
 // ---------------------------------------------------------------- whether a Space can transcribe
 
-/** `GET /api/voice` answers, kept a minute per Space; a request that failed is not kept, and a failed recording forgets it (the Mac's `VoiceProbes`). */
+/** `GET /api/voice` answers, kept a minute per Space; a request that failed is not kept, and a failed recording forgets it. */
 export class VoiceProbes {
   private readonly answers = new Map<string, { at: number; transcribe: boolean }>();
   constructor(private readonly ttlMs = 60_000) {}

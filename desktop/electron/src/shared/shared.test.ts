@@ -66,10 +66,12 @@ describe("flags", () => {
     expect(parseFlags(["--zoom=9"]).zoom).toBeUndefined();
     expect(parseFlags([]).fullScreenLayout).toBe(false);
   });
-  test("`--dictate` or `--quick-chat` alone shows no window; with a link, a route or an entry it does", () => {
+  test("`--dictate`, `--quick-chat` or `--quick-order` alone shows no window; with a link, a route or an entry it does", () => {
     expect(windowless(["electron", ".", "--dictate"])).toBe(true);
     expect(windowless(["electron", ".", "--quick-chat"])).toBe(true);
     expect(windowless(["electron", ".", "--quick-chat", "--dictate"])).toBe(true);
+    expect(windowless(["electron", ".", "--quick-order"])).toBe(true);
+    expect(windowless(["electron", ".", "--quick-order", "--route=/settings/quick-order"])).toBe(false);
     expect(windowless(["electron", "."])).toBe(false);
     expect(windowless(["electron", ".", "--hidden"])).toBe(false);
     expect(windowless(["electron", ".", "--dictate", "aispace://inbox"])).toBe(false);

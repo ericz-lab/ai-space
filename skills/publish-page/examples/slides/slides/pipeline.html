@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>The new path to production</title><link rel="stylesheet" href="../deck.css">
+<style>
+  .flow { margin-top: 110px; display: flex; align-items: stretch; gap: 0; }
+  .stage { flex: 1; position: relative; padding: 40px 36px 44px; background: #fff; border-top: 10px solid var(--teal); }
+  .stage + .stage { margin-left: 18px; }
+  .stage.flag { border-top-color: var(--sun); }
+  .stage.live { border-top-color: var(--accent); }
+  .stage b { display: block; font-size: 38px; margin-bottom: 14px; }
+  .stage span { font-size: 28px; color: var(--muted); }
+  .stage .t { position: absolute; left: 36px; top: -64px; font-size: 26px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .total { margin-top: 72px; font-size: 40px; }
+  .total .num { color: var(--accent); font-size: 56px; }
+</style></head>
+<body class="slide">
+  <p class="eyebrow">What we changed</p>
+  <h2>The new path to production</h2>
+  <div class="flow">
+    <div class="stage"><span class="t">0 min</span><b>Merge</b><span>Review done, checks green</span></div>
+    <div class="stage"><span class="t">+9 min</span><b>Build &amp; test</b><span>2,400 checks in parallel</span></div>
+    <div class="stage"><span class="t">+16 min</span><b>Canary</b><span>5% of traffic, watched for 6 minutes</span></div>
+    <div class="stage live"><span class="t">+22 min</span><b>Everyone</b><span>Rolled out, flag still off</span></div>
+    <div class="stage flag"><span class="t">when ready</span><b>Release</b><span>Product turns the flag on</span></div>
+  </div>
+  <p class="total"><span class="num">22 min</span> from merge to every user, with a switch between deploy and release.</p>
+  <div class="foot"><span>Shipping small</span><span>5</span></div>
+</body></html>

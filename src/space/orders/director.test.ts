@@ -20,7 +20,8 @@ import { TeamStore } from "../team/store.ts";
 import { removeTemp } from "../testing.ts";
 import { workspacePaths } from "../workspace.ts";
 import { captureHandler } from "./api.ts";
-import { DIRECTOR_ID, OrdersService } from "./service.ts";
+import { DIRECTOR_AGENT } from "../agents/builtin.ts";
+import { OrdersService } from "./service.ts";
 import { OrdersStore } from "./store.ts";
 
 /**
@@ -78,11 +79,11 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${server.port}`;
 });
 
-afterAll(() => {
+afterAll(async () => {
   service.stop();
   server.stop(true);
-  runtimes.closeLive();
-  removeTemp(home);
+  await runtimes.closeLive();
+  await removeTemp(home);
 });
 
 const until = async (cond: () => boolean, ms = 8000) => {
@@ -118,9 +119,9 @@ describe("the Director on the chat route", () => {
     await service.idle();
     expect(store.topic(1)).toMatchObject({ sessionId: "live-session", state: "done", runId });
     // The topic's session is kept past the retention of the Director's chat list (2 here).
-    for (const sid of ["a", "b", "c"]) sessions.record(DIRECTOR_ID, `${sid}0000000-0000-4000-8000-000000000000`, undefined, sid);
-    expect(sessions.list(DIRECTOR_ID).map((s) => s.sid)).toContain("live-session");
-    expect(sessions.list(DIRECTOR_ID)).toHaveLength(3);
+    for (const sid of ["a", "b", "c"]) sessions.record(DIRECTOR_AGENT, `${sid}0000000-0000-4000-8000-000000000000`, undefined, sid);
+    expect(sessions.list(DIRECTOR_AGENT).map((s) => s.sid)).toContain("live-session");
+    expect(sessions.list(DIRECTOR_AGENT)).toHaveLength(3);
     team.update("director", { permission: "ask" });
   });
 
@@ -234,7 +235,7 @@ describe("the capture target space/order", () => {
     expect(list.targets.find((t) => t.id === "space/order")).toEqual({ id: "space/order", app: "space", capability: "order", title: "Orders", i18n: { zh: { title: "口谕" } }, kinds: ["text", "image"] });
     expect(list.textTargets.map((t) => t.id)).toEqual(["space/order", "david/space/order"]);
     const cat = (await (await fetch(`${url}/api/capabilities`)).json()) as { apps: { app: string; publishes: { name: string }[] }[] };
-    expect(cat.apps.find((a) => a.app === "space")!.publishes.map((p) => p.name)).toEqual(["peer.renamed", "order.issued", "order.sorted", "order.state", "delegation.started", "delegation.noted", "delegation.ended"]);
+    expect(cat.apps.find((a) => a.app === "space")!.publishes.map((p) => p.name)).toEqual(["peer.renamed", "order.issued", "order.sorted", "order.state", "delegation.started", "delegation.noted", "delegation.ended", "inbox.action", "worktree.created", "worktree.removed", "worktree.pr"]);
   });
 
   test("words and a picture reach the orders in process, once per id; a peer's goes through the peer", async () => {

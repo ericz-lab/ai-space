@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Three changes</title><link rel="stylesheet" href="../deck.css">
+<style>
+  .cards { margin-top: 80px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; flex: 1; max-height: 520px; }
+  .card .num { display: block; margin-bottom: 28px; font-size: 72px; color: var(--accent); }
+</style></head>
+<body class="slide">
+  <p class="eyebrow">What we changed</p>
+  <h2>Three changes, made together.</h2>
+  <div class="cards">
+    <section class="card" data-step="1"><span class="num">1</span><h3>Merge means deploy</h3><p>Every merge to main goes to production on its own. No train, no window.</p></section>
+    <section class="card" data-step="2"><span class="num">2</span><h3>Flags, not branches</h3><p>Unfinished work ships dark behind a flag and is switched on when it is ready.</p></section>
+    <section class="card" data-step="3"><span class="num">3</span><h3>Tests own quality</h3><p>QA moved from a gate at the end to writing the checks that run on every change.</p></section>
+  </div>
+  <div class="foot"><span>Shipping small</span><span>4</span></div>
+</body></html>

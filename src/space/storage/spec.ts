@@ -1,4 +1,5 @@
 import { type BlobBackend, type BlobSpec, DEFAULT_DATABASE_NAME, type DatabaseSpec, type Dialect, EMPTY_STORAGE, NAME_PATTERN, PREFIX_PATTERN, type StorageSpec } from "./types.ts";
+import { isFields } from "../decode.ts";
 
 /**
  * Parse the `storage:` section of a manifest.
@@ -16,7 +17,7 @@ import { type BlobBackend, type BlobSpec, DEFAULT_DATABASE_NAME, type DatabaseSp
  */
 export function parseStorageSpec(raw: unknown): StorageSpec {
   if (raw === undefined || raw === null) return EMPTY_STORAGE;
-  if (!isRecord(raw)) throw new Error("storage must be a mapping");
+  if (!isFields(raw)) throw new Error("storage must be a mapping");
   if (raw.database !== undefined && raw.databases !== undefined) {
     throw new Error("storage: declare either database or databases, not both");
   }
@@ -32,7 +33,7 @@ export function parseStorageSpec(raw: unknown): StorageSpec {
         databases.push({ name: parseName(entry, where), backend: "sqlite" });
         return;
       }
-      if (!isRecord(entry)) throw new Error(`${where} must be a name or a mapping`);
+      if (!isFields(entry)) throw new Error(`${where} must be a name or a mapping`);
       databases.push({
         name: parseName(entry.name, where),
         backend: entry.backend === undefined ? "sqlite" : parseBackend(entry.backend, `${where}.backend`),
@@ -64,7 +65,7 @@ export function parseName(v: unknown, where: string): string {
 export function parseBlobs(raw: unknown): BlobSpec | undefined {
   if (raw === undefined || raw === null || raw === "none" || raw === false) return undefined;
   if (typeof raw === "string") return { backend: parseBlobBackend(raw, "storage.blobs") };
-  if (!isRecord(raw)) throw new Error("storage.blobs must be none, file, s3 or a mapping");
+  if (!isFields(raw)) throw new Error("storage.blobs must be none, file, s3 or a mapping");
   const spec: BlobSpec = { backend: parseBlobBackend(raw.backend, "storage.blobs.backend") };
   if (raw.bucket !== undefined) {
     if (spec.backend !== "s3") throw new Error("storage.blobs.bucket only applies to the s3 backend");
@@ -96,6 +97,3 @@ export function parsePrefix(v: unknown, where: string): string {
   return p;
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}

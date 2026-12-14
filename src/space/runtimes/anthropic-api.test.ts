@@ -42,6 +42,23 @@ describe("anthropic-api runtime", () => {
     reply.status = 200;
   });
 
+  test("the stop reason explains a cut or missing answer", async () => {
+    reply.body = { content: [{ type: "text", text: "half an ans" }], stop_reason: "max_tokens" };
+    expect(await runtime.complete(input())).toEqual({ ok: true, text: "half an ans", truncated: true, backend: "api" });
+    reply.body = { content: [{ type: "text", text: "whole" }], stop_reason: "end_turn" };
+    expect(await runtime.complete(input())).toEqual({ ok: true, text: "whole", backend: "api" });
+    reply.body = { content: [{ type: "thinking", thinking: "..." }], stop_reason: "max_tokens" };
+    expect(await runtime.complete(input())).toEqual({ ok: false, error: "no text before the output cap (maxTokens 100; thinking counts toward it)", backend: "api" });
+    reply.body = { content: [], stop_reason: "refusal", stop_details: { category: "cyber" } };
+    expect(await runtime.complete(input())).toEqual({ ok: false, error: "the model declined the request (cyber)", backend: "api" });
+    reply.body = { content: [], stop_reason: "refusal", stop_details: { category: null } };
+    expect(await runtime.complete(input())).toEqual({ ok: false, error: "the model declined the request", backend: "api" });
+    reply.body = { content: [], stop_reason: "end_turn" };
+    expect(await runtime.complete(input())).toEqual({ ok: false, error: "empty answer (end_turn)", backend: "api" });
+    reply.body = { content: [] };
+    expect(await runtime.complete(input())).toEqual({ ok: false, error: "empty answer", backend: "api" });
+  });
+
   test("tools are refused rather than dropped", async () => {
     expect(await runtime.complete(input({ tools: ["WebSearch"] }))).toMatchObject({ ok: false, error: expect.stringMatching(/tools need a CLI runtime/) });
   });

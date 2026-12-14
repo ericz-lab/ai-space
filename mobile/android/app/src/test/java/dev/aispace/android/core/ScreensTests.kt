@@ -67,7 +67,9 @@ class ScreensTests {
         val s = Screens.seed(apps, listOf("x/one"), listOf("x/w"))
         assertTrue(s.size == 1 && s[0].id == "home")
         assertEquals(
-            (1..8).map { "app:a$it" } + listOf("builtin:inbox", "builtin:terminal", "builtin:settings", "agent:x/one", "widget:x/w"),
+            (1..8).map { "app:a$it" } +
+                listOf("store", "orders", "inbox", "shortcuts", "terminal", "desktop", "settings").map { "builtin:$it" } +
+                listOf("agent:x/one", "widget:x/w"),
             s[0].items,
         )
     }
@@ -102,11 +104,11 @@ class ScreenStoreTests {
         val store = ScreenStore(file)
         assertEquals(listOf(PanelScreen(id = "home")), store.screens(a))
         store.seed(a, panel)
-        // Built-in tiles are the panel's own windows; a pin whose entry is gone is kept for when it returns.
+        // Built-in tiles keep their places (drawn where the phone has their page); a pin whose entry is gone is kept for when it returns.
         assertEquals(
             listOf(
-                PanelScreen(id = "home", items = listOf("app:todo", "agent:space/assistant", "widget:todo/today", "app:gone")),
-                PanelScreen(id = "s2", items = listOf("app:docs")),
+                PanelScreen(id = "home", items = listOf("app:todo", "builtin:inbox", "agent:space/assistant", "widget:todo/today", "app:gone")),
+                PanelScreen(id = "s2", items = listOf("app:docs", "builtin:terminal")),
             ),
             store.screens(a),
         )
@@ -118,9 +120,15 @@ class ScreenStoreTests {
 
     @Test fun aPanelWithNothingPinnedIsNotCopiedYet() {
         val store = ScreenStore(file)
-        store.seed(a, listOf(PanelScreen(id = "home", items = listOf("builtin:inbox"))))
+        store.seed(a, listOf(PanelScreen(id = "home", items = listOf("unknown:thing"))))
         store.seed(a, panel)
         assertEquals(2, store.screens(a).size)
+    }
+
+    @Test fun builtInTilesAloneAreALayout() {
+        val store = ScreenStore(file)
+        store.seed(a, listOf(PanelScreen(id = "home", items = listOf("builtin:store", "builtin:desktop", "builtin:desktop"))))
+        assertEquals(listOf("builtin:store", "builtin:desktop"), store.screens(a).first().items)
     }
 
     @Test fun aLayoutMadeByHandIsNotOverwritten() {
@@ -161,9 +169,9 @@ class ScreenStoreTests {
     @Test fun panelIsCopiedOnceThenEditsStayOnThisDevice() {
         val store = ScreenStore(file)
         store.seed(a, listOf(PanelScreen(Screens.home, "", listOf("app:notes", "builtin:inbox"))))
-        assertEquals(listOf("app:notes"), store.screens(a).first().items)
+        assertEquals(listOf("app:notes", "builtin:inbox"), store.screens(a).first().items)
 
-        store.edit(a) { Screens.pin(it, Screens.home, "agent:space/assistant") }
+        store.edit(a) { Screens.unpin(Screens.pin(it, Screens.home, "agent:space/assistant"), Screens.home, "builtin:inbox") }
         // A later catalogue does not overwrite what was changed here.
         store.seed(a, listOf(PanelScreen(Screens.home, "", listOf("app:todo"))))
         val reread = ScreenStore(file)

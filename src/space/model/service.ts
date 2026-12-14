@@ -1,12 +1,14 @@
 import { assertCompletionMode, MODEL_TIERS, type OnDelta, type PriceBasis, type RuntimeAdapter } from "../runtimes/types.ts";
 import { RuntimeRegistry, claudeOnly, splitMachine } from "../runtimes/registry.ts";
 import { createGatewayModels } from "../runtimes/anthropic-api.ts";
+import { kindTraits } from "../runtimes/kinds.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import type { VendorImageDeps } from "./vendor-image.ts";
 import type { ModelStore } from "./store.ts";
 import type { ModelSource } from "./app-models.ts";
 import { classifyFailure, REST_KINDS } from "./failure.ts";
 import type { RuntimeHealth } from "./health.ts";
+import type { BudgetRefusal, ModelBudgets } from "./budgets.ts";
 import { type CallTrace, type ImageRunInput, type ImageRunOutcome, type ModelCall, type Origin, type RunInput, type RunOutcome, type TraceCandidate, type TraceStop, type TraceTry, type Usage } from "./types.ts";
 
 /**
@@ -47,7 +49,12 @@ export type ModelServiceOptions = {
   health?: RuntimeHealth;
   /** The built-in model gateway, for calls that name one of its models (above). */
   gateway?: { link: GatewayLink; fetch?: typeof fetch; vendorImage?: VendorImageDeps };
+  /** Daily budgets (budgets.ts): the routes ask before a call starts, and record the ones refused. */
+  budgets?: ModelBudgets;
 };
+
+/** The backend a call refused by a budget is recorded under: it ran nowhere. */
+export const BUDGET_BACKEND = "budget";
 
 export type RunResult = { outcome: RunOutcome; call: ModelCall };
 
@@ -92,8 +99,9 @@ function assertTakes(runtime: RuntimeAdapter, input: RunInput): void {
   }
   assertPlace(runtime, input);
   assertCompletionMode(input);
-  if (input.serviceTier !== undefined && runtime.kind !== "codex-cli") throw new Error("serviceTier requires a local Codex streaming runtime");
-  if (input.mode === "full" && runtime.kind !== "codex-cli" && runtime.kind !== "claude-code") throw new Error(`runtime ${runtime.name} does not support full completion mode`);
+  const traits = kindTraits(runtime.kind);
+  if (input.serviceTier !== undefined && !traits?.serviceTier) throw new Error("serviceTier requires a local Codex streaming runtime");
+  if (input.mode === "full" && !traits?.fullCompletion) throw new Error(`runtime ${runtime.name} does not support full completion mode`);
 }
 
 /**
@@ -109,9 +117,10 @@ function whyNot(runtime: RuntimeAdapter, input: RunInput): string | undefined {
     return (e as Error).message;
   }
   const local = input.tools.filter((t) => !WEB_TOOLS.has(t.split("(")[0]!));
-  if (input.tools.length && runtime.kind === "anthropic-api") return "the API runtime takes no tools";
-  if (local.length && (runtime.kind === "codex-cli" || runtime.kind === "deepseek-harness")) return `runtime ${runtime.name} answers with WebSearch/WebFetch only`;
-  if (input.files?.length && runtime.kind === "deepseek-harness") return `runtime ${runtime.name} takes no files`;
+  const traits = kindTraits(runtime.kind);
+  if (input.tools.length && traits?.completionTools === "none") return "the API runtime takes no tools";
+  if (local.length && traits?.completionTools === "web") return `runtime ${runtime.name} answers with WebSearch/WebFetch only`;
+  if (input.files?.length && traits?.completionFiles === false) return `runtime ${runtime.name} takes no files`;
   return undefined;
 }
 
@@ -127,6 +136,7 @@ export class ModelService {
   private readonly log: (m: string) => void;
   private readonly now: () => number;
   readonly health: RuntimeHealth | undefined;
+  readonly budgets: ModelBudgets | undefined;
   private running = 0;
   private readonly queue: (() => void)[] = [];
   private readonly inflight = new Map<Promise<RunResult | ImageResult>, Inflight>();
@@ -141,6 +151,7 @@ export class ModelService {
     this.log = opts.log ?? ((m) => console.log(`[model] ${m}`));
     this.now = opts.now ?? Date.now;
     this.health = opts.health;
+    this.budgets = opts.budgets;
     this.gateway = opts.gateway?.link;
     this.gatewayModels = opts.gateway ? createGatewayModels({ gateway: opts.gateway.link, ...(opts.gateway.fetch ? { fetch: opts.gateway.fetch } : {}), ...(opts.gateway.vendorImage ? { vendorImage: opts.gateway.vendorImage } : {}) }) : undefined;
   }
@@ -461,6 +472,32 @@ export class ModelService {
       costUsd: outcome.costUsd,
       ...(outcome.priceBasis ? { priceBasis: outcome.priceBasis } : {}),
       ...extra,
+    });
+  }
+
+  /**
+   * Whether a call of `app` may start under its daily budget and the Space's: the refusal when one is
+   * used up, undefined otherwise (always, without budgets). Asked by the routes an app calls and by
+   * the scheduler before an agent task; never by the person's own turns (docs/model.md#budgets).
+   */
+  overBudget(app: string): BudgetRefusal | undefined {
+    return this.budgets?.check(app);
+  }
+
+  /**
+   * The ledger row of a call a budget refused: it reached no runtime, so it has no runtime, machine or
+   * usage, `backend: budget`, the refusal as its error and a trace that stops at `budget`. The status
+   * table is not told: the runtime did nothing.
+   */
+  recordRefused(app: string, call: { tag: string; model: string; mode?: RunInput["mode"]; promptChars: number }, refusal: BudgetRefusal, opts: { origin?: Origin; source?: CallChoice } = {}): ModelCall {
+    const source = typeof opts.source === "object" ? opts.source.source : opts.source;
+    const skippedLayers = typeof opts.source === "object" && opts.source.skipped?.length ? opts.source.skipped : undefined;
+    this.log(`${app}/${call.tag}: ${refusal.message}`);
+    return this.store.add({
+      app, tag: call.tag, model: call.model, ...(call.mode ? { mode: call.mode } : {}), ...(source ? { modelSource: source } : {}),
+      backend: BUDGET_BACKEND, origin: opts.origin ?? "run", status: "error", error: refusal.message,
+      startedAt: this.now(), durationMs: 0, promptChars: call.promptChars,
+      trace: { ...(skippedLayers ? { skippedLayers } : {}), tries: [], stop: "budget" },
     });
   }
 

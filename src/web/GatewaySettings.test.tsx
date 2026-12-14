@@ -203,7 +203,7 @@ test("the Speech group with a vendor whose voices are many: pick a documented on
   const mm = { name: "minimax", label: "MiniMax", serves: { asr: true as const, tts: true as const, image: "no openai base" }, asrModels: ["asr-1.0"], ttsModels: ["speech-2.8-hd"], imageModels: [], voices: { "speech-2.8-hd": ["English_Graceful_Lady", "Chinese (Mandarin)_News_Anchor"] }, voicesOpen: true };
   const info = speechInfo({ providers: [oa, mm], order: { asr: [{ gateway: "minimax", model: "asr-1.0" }], tts: [{ gateway: "minimax", model: "speech-2.8-hd", voice: "my-cloned-voice" }, { gateway: "oa", model: "tts-1", voice: "nova" }] } });
   const html = renderToStaticMarkup(<SpeechCard g={gw()} editable initial={info} t={t} />);
-  expect(html).toMatch(/<input class="setselect" list="gw-voices-minimax"[^>]*value="my-cloned-voice"\/>/);
+  expect(html).toMatch(/<input class="field sm" list="gw-voices-minimax"[^>]*value="my-cloned-voice"\/>/);
   expect(html).toContain('<datalist id="gw-voices-minimax"><option value="English_Graceful_Lady"></option><option value="Chinese (Mandarin)_News_Anchor"></option></datalist>');
   // A fixed list stays a choice.
   expect(html).toContain('<option value="nova" selected="">nova</option>');

@@ -1,8 +1,9 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { repriceBasis, type Price } from "../prices/price.ts";
 import type { PriceBasis } from "../runtimes/types.ts";
 import { modelCostSql } from "../prices/gpt.ts";
 import { type CallStatus, type CallTrace, type ModelCall, type ModelCallInput, type Origin, type Usage, type UsageTotals } from "./types.ts";
+import { addMissingColumns, openSpaceDb } from "../sqlite.ts";
 
 /**
  * The ledger: one row per model call, in ai-space's own database next to the
@@ -148,15 +149,10 @@ export class ModelStore {
   private historyCache: { version: string; byScope: Map<string, LedgerHistory> } = { version: "", byScope: new Map() };
 
   constructor(path: string, opts: { retentionDays?: number } = {}) {
-    this.db = new Database(path, { create: true });
-    this.db.exec("PRAGMA journal_mode = WAL");
-    // Several stores share space.db: wait for another connection's write instead of failing at once.
-    this.db.exec("PRAGMA busy_timeout = 5000");
+    // Several stores share space.db: WAL, and a 5 s busy timeout to wait for another connection's write.
+    this.db = openSpaceDb(path);
     this.db.exec(SCHEMA);
-    for (const { table, column, ddl } of ADDED_COLUMNS) {
-      const cols = this.db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
-      if (!cols.some((c) => c.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
-    }
+    for (const { table, column, ddl } of ADDED_COLUMNS) addMissingColumns(this.db, table, { [column]: ddl });
     const days = opts.retentionDays ?? DEFAULT_RETENTION_DAYS;
     this.retentionMs = days > 0 ? days * 86400_000 : 0;
   }
@@ -366,6 +362,40 @@ export class ModelStore {
     if (this.historyCache.byScope.size >= 32) this.historyCache.byScope.clear();
     this.historyCache.byScope.set(key, value);
     return value;
+  }
+
+  /**
+   * What the calls in `[since, until)` spent, for a budget (budgets.ts): all four token kinds and the
+   * cost as the usage window counts them, for one app or, without one, every app. Imported history is
+   * not spending of that day and is left out.
+   */
+  spent(since: number, until: number, app?: string): { tokens: number; costUsd: number; calls: number } {
+    const r = this.db
+      .query<TotalsRow, (string | number)[]>(`SELECT ${totalsSql()} FROM model_calls WHERE started_at >= ? AND started_at < ? AND origin != 'import'${app !== undefined ? " AND app = ?" : ""}`)
+      .get(...[since, until, ...(app !== undefined ? [app] : [])]);
+    const t = totalsOf(r);
+    return { tokens: t.tokens, costUsd: t.costUsd, calls: t.calls };
+  }
+
+  /**
+   * The failures of the last `days` that a runtime's account or plan caused (credit, quota, rate),
+   * newest first, as the rows and their traces recorded them: each failed try of a trace, or the
+   * row's own error when it ran one try. RuntimeHealth seeds each cell's last limit from them at boot.
+   */
+  limitFailures(since: number, limit = 2000): { machine: string; runtime: string; at: number; error: string }[] {
+    const rows = this.db
+      .query<{ machine: string | null; runtime: string | null; status: string; error: string | null; started_at: number; trace: string | null }, [number, number]>(
+        "SELECT machine, runtime, status, error, started_at, trace FROM model_calls WHERE started_at >= ? AND origin != 'import' AND (status = 'error' OR trace IS NOT NULL) ORDER BY started_at DESC, id DESC LIMIT ?",
+      )
+      .all(since, limit);
+    const out: { machine: string; runtime: string; at: number; error: string }[] = [];
+    for (const r of rows) {
+      const trace = r.trace ? traceOf(r.trace).trace : undefined;
+      if (trace) {
+        for (const t of trace.tries) if (!t.ok && t.runtime && t.error && (t.kind === "credit" || t.kind === "quota" || t.kind === "rate")) out.push({ machine: t.machine ?? "", runtime: t.runtime, at: r.started_at, error: t.error });
+      } else if (r.status === "error" && r.runtime && r.error) out.push({ machine: r.machine ?? "", runtime: r.runtime, at: r.started_at, error: r.error });
+    }
+    return out;
   }
 
   /** Tags an app's calls used since a point in time, for the panel's per-tag model rows. */

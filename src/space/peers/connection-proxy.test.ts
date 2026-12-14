@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { terminalWebSocket } from "../terminal/api.ts";
 import { rejection } from "../testing.ts";
 import { RemoteCatalogue, sourceSharedApps } from "../packages/catalogue.ts";
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 import { Connections } from "../packages/connections.ts";
 import { PackageGateway } from "../packages/gateway.ts";
 import { PackageLinks, createConnectionRoutes } from "../packages/links.ts";

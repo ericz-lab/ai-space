@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { probeRuntime } from "../model/health.ts";
 import { createClaudeCode } from "./claude-code.ts";
 import { parseRuntimesYaml } from "./config.ts";
-import { MAGPIE_CALLER_KEY, findMagpie, loopbackUrl, magpieAddress, magpieClaudeEnv, magpieClaudeSettings, magpieConfigDir, readCatalog, readModelList, suggestMagpieTiers, validGatewayUrl } from "./magpie.ts";
+import { MAGPIE_CALLER_KEY, findMagpie, loopbackUrl, magpieAddress, magpieClaudeEnv, magpieClaudeSettings, magpieConfigDir, readCatalog, suggestMagpieTiers, validGatewayUrl } from "./magpie.ts";
 import { RuntimeRegistry } from "./registry.ts";
 import { fakeModelBin } from "./testing.ts";
 import type { ClaudeCodeSpec, CompleteInput } from "./types.ts";
@@ -69,7 +69,7 @@ describe("finding magpie", () => {
     const junk = await findMagpie({ env: {}, home: "/h", readText: none, which: none, fetch: gateway("junk") });
     expect(junk).toMatchObject({ running: false, error: "http://127.0.0.1:3425/v1/models is not a model list" });
     expect(junk.bin).toBeUndefined();
-    expect(readModelList({ data: [{ id: "a/b" }, { id: 3 }, { id: "-x" }, {}] })).toEqual(["a/b"]);
+    expect(readCatalog({ data: [{ id: "a/b" }, { id: 3 }, { id: "-x" }, {}] })?.models).toEqual(["a/b"]);
   });
 
   test("a gateway address in runtimes.yaml is a plain http(s) origin", () => {

@@ -36,6 +36,10 @@ export type TabView = {
   problem: LoadProblem | null;
   /** A built-in's page, shown by the panel's own document (src/web/host-pages.ts), not a view of its own. */
   page?: boolean;
+  /** An app tab's colour (`#rrggbb`), its page's `theme-color` or else its background: the bar takes it while the tab is in front (src/shared/tint.ts). */
+  tint?: string;
+  /** How the bar goes to `tint` when its page fades its own background (src/shared/tint.ts `TintFade`); none: at once, as the page. */
+  tintFade?: { ms: number; ease: string };
 };
 
 export type FirstLaunchView =
@@ -88,6 +92,12 @@ export type ClientState = {
    * nothing in it starts over), and shown again before the view leaves (src/main/views.ts).
    */
   covered: boolean;
+  /**
+   * The tab whose view is on screen: the one in front, or the one leaving while the panel under it
+   * draws (`covered` false then). The bar keeps its colour until the view has gone, so the bar and
+   * the page under it change in the same frame (src/shared/tint.ts `barTint`).
+   */
+  onScreen: string | null;
   window: WindowView;
   features: Record<string, unknown>;
 };

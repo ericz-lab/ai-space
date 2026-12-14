@@ -1,8 +1,8 @@
 /**
- * The tray icon (the menu bar on macOS), as the Mac's menu bar extra: the saved Spaces with their
+ * The tray icon (the menu bar on macOS): the saved Spaces with their
  * state, the turns running and the unread threads, Quick Chat, Open, Settings, Quit
- * (src/main/tray-menu.ts). On macOS the unread count of every Space stands beside the icon; the
- * tooltip says it everywhere. While an agent works the icon carries a dot (src/shared/tray-icon.ts).
+ * (src/main/tray-menu.ts). On macOS the unread count of the Space on show stands beside the icon;
+ * the tooltip says every Space's together, everywhere. While an agent works the icon carries a dot (src/shared/tray-icon.ts).
  * On Windows and Linux a click opens the window. The icons are assets/ (scripts/render-tray.cjs
  * draws them from docs/logo.svg).
  */
@@ -15,7 +15,7 @@ import { type TrayActions, type TrayModel, trayTemplate } from "./tray-menu.ts";
 export type { TrayActions, TrayModel };
 
 export class AppTray {
-  /** The icon shown, and its menu, for a self-test run (src/main/selftest.ts) to look at and click. */
+  /** The icon shown, and its menu, for a self-test run (src/main/drive/selftest.ts) to look at and click. */
   static current: { tray: Tray; menu: Menu; size: { width: number; height: number } } | null = null;
   private size = { width: 0, height: 0 };
   private tray: Tray | null = null;

@@ -27,6 +27,8 @@ class ChatStoreTests {
         while (store.isRunning) delay(5)
     }
     private fun history(text: String) = MockResponse().setBody("""{"messages":[{"role":"user","text":"$text"}]}""")
+    /** `GET …/runs?recent=0` when a session is opened: nothing running on it. */
+    private fun noRuns() = MockResponse().setBody("{\"runs\":[]}")
     private fun done() = MockResponse().setBody("data: {\"type\":\"done\"}\n\n")
     private fun turn(events: String, delayMs: Long = 0) = MockResponse()
         .setHeader("x-run-id", "run-1")
@@ -53,6 +55,7 @@ class ChatStoreTests {
 
     @Test fun sendingWaitsForTheSelectedHistory() = runBlocking {
         server.enqueue(history("history").setHeadersDelay(200, TimeUnit.MILLISECONDS))
+        server.enqueue(noRuns())
         val store = store(this)
         val pending = launch { store.open(ChatSessionInfo("chosen")) }
         requests(1)
@@ -66,13 +69,14 @@ class ChatStoreTests {
         server.enqueue(done())
         store.send()
         finished(store)
-        server.takeRequest()
+        repeat(2) { server.takeRequest() }
         assertTrue(server.takeRequest().body.readUtf8().contains("\"sessionId\":\"chosen\""))
     }
 
     @Test fun theLatestHistorySelectionWins() = runBlocking {
         server.enqueue(history("old").setHeadersDelay(200, TimeUnit.MILLISECONDS))
         server.enqueue(history("new"))
+        server.enqueue(noRuns())
         val store = store(this)
         val old = launch { store.open(ChatSessionInfo("old")) }
         requests(1)
@@ -114,12 +118,13 @@ class ChatStoreTests {
 
     @Test fun cancelClearsPrivateStateAndInvalidatesPendingSessionLists() = runBlocking {
         server.enqueue(history("private history"))
+        server.enqueue(noRuns())
         val store = store(this)
         store.open(ChatSessionInfo("private-session"))
         server.enqueue(MockResponse().setHeadersDelay(200, TimeUnit.MILLISECONDS)
             .setBody("{\"sessions\":[{\"sid\":\"private-session\"}]}"))
         val pending = launch { store.loadSessions() }
-        requests(2)
+        requests(3)
         store.draft.value = "private draft"
         store.cancel()
         pending.join()
@@ -131,7 +136,7 @@ class ChatStoreTests {
         store.draft.value = "fresh"
         store.send()
         finished(store)
-        repeat(2) { server.takeRequest() }
+        repeat(3) { server.takeRequest() }
         assertFalse(server.takeRequest().body.readUtf8().contains("sessionId"))
     }
 
@@ -299,6 +304,7 @@ class ChatStoreTests {
         server.enqueue(MockResponse().setBody(
             """{"messages":[{"role":"user","text":"list"},{"role":"ai","text":"","tools":[],"steps":[{"kind":"tool","name":"Bash","input":"ls","output":"a","failed":false}]}]}""",
         ))
+        server.enqueue(noRuns())
         val store = store(this)
         store.open(ChatSessionInfo("s"))
         assertEquals(2, store.bubbles.size)
@@ -394,5 +400,42 @@ class ChatStoreTests {
         finished(store)
         assertEquals(2, stops)
         assertFalse(store.stopping)
+    }
+
+    @Test fun aSteerWithoutAnAnswerIsNotSentAgainAndThePersonIsTold() = runBlocking {
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse = when {
+                request.path == "/agent/chat" -> turn("id: 1\ndata: {\"type\":\"done\"}\n\n", 1200)
+                // The steer reached the Space, which never answered: it may have been taken.
+                request.path!!.endsWith("/steer") -> MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        val store = ChatStore(SpaceApi(server.url("/").toUri(), CookieSource.none, quietMs = 300), "/agent", this)
+        store.draft.value = "hello"
+        store.send()
+        requests(1)
+        delay(100)
+        store.draft.value = "more"
+        store.send()
+        requests(2)
+        finished(store)
+        delay(100)
+        // No second turn with the same words, and no queued message for it.
+        assertEquals(2, server.requestCount)
+        assertEquals(listOf("hello"), store.bubbles.filter { it.isUser }.map { it.text })
+        assertNotNull(store.error)
+    }
+
+    @Test fun whatASteersFailureMeans() {
+        val refused = dev.aispace.android.core.ChatSteer::refused
+        assertTrue(refused(dev.aispace.android.core.SpaceApiError.Http(409, "the turn has ended")))
+        assertTrue(refused(dev.aispace.android.core.SpaceApiError.Http(400, "bad")))
+        assertTrue(refused(dev.aispace.android.core.SpaceApiError.AuthenticationRequired))
+        assertTrue(refused(java.net.ConnectException("refused")))
+        assertTrue(refused(java.net.UnknownHostException("nowhere")))
+        assertFalse(refused(dev.aispace.android.core.SpaceApiError.Http(502, "bad gateway")))
+        assertFalse(refused(java.net.SocketTimeoutException("timeout")))
+        assertFalse(refused(java.io.IOException("unexpected end of stream")))
     }
 }

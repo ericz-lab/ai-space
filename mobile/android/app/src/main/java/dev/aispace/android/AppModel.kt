@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.pm.ShortcutInfoCompat
@@ -15,7 +16,13 @@ import androidx.core.graphics.drawable.IconCompat
 import dev.aispace.android.core.AgentGroups
 import dev.aispace.android.core.CatalogueCache
 import dev.aispace.android.core.CatalogueEntry
+import dev.aispace.android.core.CreatedApp
+import dev.aispace.android.core.StoreRules
+import dev.aispace.android.live.AppAdmin
+import dev.aispace.android.live.CatalogChange
+import dev.aispace.android.live.CatalogStore
 import dev.aispace.android.core.ChatRoute
+import dev.aispace.android.core.ChatTurns
 import dev.aispace.android.core.Connection
 import dev.aispace.android.core.ConnectionRules
 import dev.aispace.android.core.ConnectionStore
@@ -28,6 +35,7 @@ import dev.aispace.android.core.SpaceHosts
 import dev.aispace.android.core.SpaceState
 import dev.aispace.android.core.Lang
 import dev.aispace.android.core.VoiceLanguage
+import dev.aispace.android.live.AccountStore
 import dev.aispace.android.live.AppPaths
 import dev.aispace.android.live.BackdropStore
 import dev.aispace.android.live.CatalogueLoader
@@ -36,9 +44,14 @@ import dev.aispace.android.live.OmniboxStore
 import dev.aispace.android.live.IconStore
 import dev.aispace.android.live.LoaderStatus
 import dev.aispace.android.live.SettingsLoader
+import dev.aispace.android.live.DeskPrefsText
+import dev.aispace.android.live.DesktopStore
 import dev.aispace.android.live.TerminalStore
 import dev.aispace.android.ui.theme.Appearance
 import dev.aispace.android.ui.theme.ThemePreset
+import dev.aispace.android.core.ThemeFile
+import dev.aispace.android.core.ThemeMode
+import dev.aispace.android.core.ThemePreferences
 import dev.aispace.android.web.SpaceProfile
 import dev.aispace.android.web.WebSession
 import kotlinx.coroutines.Job
@@ -91,7 +104,17 @@ sealed class HubPage {
     data object Packages : HubPage()
     data object Feedback : HubPage()
     data object MachineClis : HubPage()
+    data object Gateway : HubPage()
     data object Terminal : HubPage()
+    data object Desktop : HubPage()
+    /** The App Store, on an app's details when [app] names one. */
+    data class Store(val app: String? = null) : HubPage()
+    data object Shortcuts : HubPage()
+    /**
+     * Orders, the agent command desk; [open] starts it on a view or screen: `board`, `scheduled`,
+     * `new`, `settings`, `order:<id>` (that order's topic), `<topic>` or `<topic>/<delegation>`.
+     */
+    data class Orders(val open: String? = null) : HubPage()
     /** The agents to talk to, or one agent's conversation by its catalogue key. */
     data class Chat(val agent: String?) : HubPage()
 }
@@ -122,6 +145,12 @@ class AppModel(private val context: Context) {
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val prefs: SharedPreferences = context.getSharedPreferences("app", Context.MODE_PRIVATE)
 
+    /** The view the reader last chose on each widget card, on this device (the panel's `panel-widget-views`). */
+    val widgetViews = dev.aispace.android.core.WidgetViewChoice(
+        { prefs.getString(dev.aispace.android.core.WidgetViewChoice.KEY, null) },
+        { prefs.edit().putString(dev.aispace.android.core.WidgetViewChoice.KEY, it).apply() },
+    )
+
     val store = ConnectionStore(AppPaths.connections)
     val screens = ScreenStore(AppPaths.screens)
     private val cache = CatalogueCache(AppPaths.caches)
@@ -148,16 +177,46 @@ class AppModel(private val context: Context) {
         private set
     fun updateAppearance(value: Appearance) {
         appearance = value
-        prefs.edit().putString("appearance", value.name).apply()
+        // The theme on show is kept with the mode: without one, a stored mode reads as Aurora (ThemeFile.initialPresetId).
+        prefs.edit().putString("appearance", value.name).putString("theme", themeID).apply()
     }
 
-    /** The theme this phone is drawn in, by the id of one of the panel's presets. */
-    var themeID by mutableStateOf(prefs.getString("theme", null) ?: ThemePreset.aurora.id)
+    /**
+     * The theme this phone is drawn in, by the id of one of the panel's presets: Window Light for a
+     * phone that never chose one, what it showed before for one that did (ThemeFile.initialPresetId).
+     */
+    var themeID by mutableStateOf(ThemeFile.initialPresetId(prefs.getString("theme", null), prefs.contains("appearance")))
         private set
     val theme: ThemePreset get() = ThemePreset.named(themeID)
     fun updateTheme(id: String) {
         themeID = id
         prefs.edit().putString("theme", id).apply()
+    }
+
+    /** The operator's adjustments per mode (Settings › Appearance › Customize), kept as the theme file's `overrides`. */
+    var themeAdjustments by mutableStateOf(ThemeFile.readStoredOverrides(prefs.getString("themeOverrides", null), ThemePreferences()))
+        private set
+    fun updateThemeAdjustments(value: ThemePreferences) {
+        themeAdjustments = value
+        prefs.edit().putString("themeOverrides", ThemeFile.storeOverrides(value)).putString("theme", themeID).apply()
+    }
+
+    /** This phone's appearance in the panel's theme file terms, for Export. */
+    val themePreferences: ThemePreferences
+        get() = themeAdjustments.copy(
+            mode = when (appearance) {
+                Appearance.System -> ThemeMode.System
+                Appearance.Light -> ThemeMode.Light
+                Appearance.Dark -> ThemeMode.Dark
+            },
+            presetId = themeID,
+        )
+
+    /** Takes an imported theme file whole: mode, theme and adjustments. */
+    fun applyThemePreferences(value: ThemePreferences) {
+        updateTheme(value.presetId)
+        updateThemeAdjustments(value)
+        updateAppearance(Appearance.of(value.mode.id))
     }
 
     /** Draws the app in a theme for this launch without keeping it (DebugLaunch): the saved choice is the operator's. */
@@ -170,6 +229,70 @@ class AppModel(private val context: Context) {
     fun updateShowsWidgets(value: Boolean) {
         showsWidgets = value
         prefs.edit().putBoolean("hidesWidgets", !value).apply()
+    }
+
+    /** The desk pet along the bottom of the pages (docs/app-spec.md#space-mood), and how big it is. */
+    var showsPet by mutableStateOf(!prefs.getBoolean("hidesPet", false))
+        private set
+    fun updateShowsPet(value: Boolean) {
+        showsPet = value
+        prefs.edit().putBoolean("hidesPet", !value).apply()
+    }
+
+    var petSize by mutableStateOf(dev.aispace.android.core.PetSize.of(prefs.getString("petSize", null)))
+        private set
+    fun updatePetSize(value: dev.aispace.android.core.PetSize) {
+        petSize = value
+        prefs.edit().putString("petSize", value.id).apply()
+    }
+
+    /**
+     * A screenshot taken while the app is on screen, offered to the Space's capture targets (Android 14
+     * and later tell the app, `Activity.ScreenCaptureCallback`; MainActivity hands it here).
+     */
+    val capture = dev.aispace.android.live.ScreenshotCapture(
+        scope,
+        object : dev.aispace.android.live.ChatPrefs {
+            override fun get(key: String): String? = prefs.getString(key, null)
+            override fun set(key: String, value: String) = prefs.edit().putString(key, value).apply()
+        },
+        dev.aispace.android.live.CapturePicture::prepare,
+    ).also { c ->
+        c.source = dev.aispace.android.live.MediaScreenshots(context)
+        c.openPage = { url, title -> openCaptured(url, title) }
+    }
+
+    /** Pictures shared to the app and not yet kept by a Space (Settings › Pending Shares). */
+    val sharedCaptureStore = dev.aispace.android.core.SharedCaptureStore(java.io.File(context.filesDir, "shared-captures"))
+
+    /** The editor of a shared picture over the saved Spaces, each reached with its own profile's cookies. */
+    fun sharedCaptures(scope: CoroutineScope) = dev.aispace.android.live.SharedCaptureModel(
+        scope,
+        sharedCaptureStore,
+        spacesOf = { store.connections.value },
+        load = { dev.aispace.android.live.SharedCaptureModel.load(loader(it).api) },
+        upload = { space, item, picture, target -> dev.aispace.android.live.SharedCaptureModel.upload(loader(space).api, item, picture, target) },
+        prepare = { dev.aispace.android.live.CapturePicture.prepare(it)?.data },
+    )
+
+    fun screenshotTaken() {
+        capture.use(selected?.let { loader(it).api })
+        capture.screenshotTaken()
+    }
+
+    /** The page of what a capture target kept ("Spark #12"): in the app when it is one of the Space's pages. */
+    fun openCaptured(url: String, title: String) {
+        val connection = selected ?: return
+        val target = dev.aispace.android.core.Urls.resolve(connection.url, url) ?: return
+        afterHub { open(target, title, null, connection) }
+    }
+
+    /** A tap on the desk pet: the conversation of the agent the Space's mood points at, or the inbox. */
+    fun openPet(open: dev.aispace.android.core.SpaceMood.Open) {
+        when (open.kind) {
+            "inbox" -> handle(DeepLink.Inbox)
+            "chat" -> open.agent?.let { handle(DeepLink.Chat(it, null)) }
+        }
     }
 
     /**
@@ -244,8 +367,10 @@ class AppModel(private val context: Context) {
     private val icons = HashMap<UUID, IconStore>()
     private val settings = HashMap<UUID, SettingsLoader>()
     private val chats = HashMap<String, ChatStore>()
+    private val agentStates = HashMap<UUID, dev.aispace.android.live.AgentStates>()
     private val omniboxes = HashMap<UUID, OmniboxStore>()
     private val terminals = HashMap<UUID, TerminalStore>()
+    private val desktops = HashMap<UUID, DesktopStore>()
     private val backdrops = HashMap<UUID, BackdropStore>()
     private val panels = HashMap<UUID, WebSession>()
     private val profiles = HashMap<UUID, SpaceProfile>()
@@ -391,6 +516,8 @@ class AppModel(private val context: Context) {
             icons[connection.id]?.retryFailed()
             backdrops[connection.id]?.retryFailed()
             publishQuickActions()
+            refreshStoreUpdates(connection)
+            askOffers(connection)
             val pending = pendingLink
             if (pending != null && pending.second == connection.id) {
                 pendingLink = null
@@ -413,11 +540,20 @@ class AppModel(private val context: Context) {
     fun settings(connection: Connection): SettingsLoader =
         settings.getOrPut(connection.id) { SettingsLoader(loader(connection).api, scope) }
 
+    /** Each agent's working or waiting state for its tile's ring, per Space. */
+    fun agentStates(connection: Connection): dev.aispace.android.live.AgentStates =
+        agentStates.getOrPut(connection.id) { dev.aispace.android.live.AgentStates(loader(connection).api) }
+
     /** An agent's conversation, kept while the app runs so leaving the page does not lose it. */
     fun chat(connection: Connection, base: String): ChatStore =
         chats.getOrPut("${connection.id}|$base") {
             // A settled turn may have installed or changed an app: the library catches up without a pull.
-            ChatStore(loader(connection).api, base, scope) { loaders[connection.id]?.let { l -> scope.launch { l.refresh() } } }
+            // The model and permission picks are kept per Space, as the panel keeps them per origin.
+            val picks = object : dev.aispace.android.live.ChatPrefs {
+                override fun get(key: String): String? = prefs.getString("chat:${connection.id}:$key", null)
+                override fun set(key: String, value: String) = prefs.edit().putString("chat:${connection.id}:$key", value).apply()
+            }
+            ChatStore(loader(connection).api, base, scope, picks) { loaders[connection.id]?.let { l -> scope.launch { l.refresh() } } }
         }
 
     /**
@@ -450,6 +586,26 @@ class AppModel(private val context: Context) {
         terminals.getOrPut(connection.id) {
             TerminalStore(loader(connection).api, scope).also { it.openLink = { url -> openInBrowser(url) } }
         }
+
+    /**
+     * The Space's Remote Desktop on this phone. Its choices per machine are kept in the app's
+     * preferences per Space; a session lasts only while its page is on show and the app in front.
+     */
+    fun desktop(connection: Connection): DesktopStore {
+        val api = loader(connection).api
+        desktops[connection.id]?.let { if (it.api === api) return it else it.closeAll() }
+        val key = "desktopPrefs.${connection.id}"
+        val text = object : DeskPrefsText {
+            override fun read(): String? = prefs.getString(key, null)
+            override fun write(text: String) = prefs.edit().putString(key, text).apply()
+        }
+        return DesktopStore(api, scope, text).also { desktops[connection.id] = it }
+    }
+
+    /** The app went to the background: a remote screen is not watched from there, so its session ends. */
+    fun wentToBackground() {
+        for (d in desktops.values) d.leave()
+    }
 
     /** The artwork of the themes that have one, as this Space serves it. */
     fun backdrops(connection: Connection): BackdropStore =
@@ -557,16 +713,22 @@ class AppModel(private val context: Context) {
         val profile = profile(connection.id)
         forgetChats(connection.id)
         omniboxes[connection.id]?.clear()
+        catalogs.remove(connection.id)?.dismissAsks()
+        storeUpdates.remove(connection.id)
+        storeOffers.remove(connection.id)
         icons[connection.id]?.clear()
         AppPaths.icons(connection.id).deleteRecursively()
         discardTabs(connection.id)
         terminals[connection.id]?.closeAll()
+        desktops[connection.id]?.closeAll()
         panels.remove(connection.id)?.stop()
         val loader = loaders[connection.id]
         loader?.forget()
         settings[connection.id]?.forget()
         showingWebPanel = false
         scope.launch {
+            // The built-in sign-in's session ends on the Space too, while its cookie is still here.
+            loader?.api?.let { AccountStore.logOut(it) }
             profile.clear()
             // Again, for a refresh that started while the cookies were still there.
             loader?.forget()
@@ -609,6 +771,10 @@ class AppModel(private val context: Context) {
     private fun discard(id: UUID) {
         discardTabs(id)
         omniboxes.remove(id)?.clear()
+        catalogs.remove(id)?.dismissAsks()
+        storeUpdates.remove(id)
+        storeOffers.remove(id)
+        prefs.edit().remove("${StoreRules.WELCOME_KEY}.$id").apply()
         panels.remove(id)?.stop()
         loaders.remove(id)?.forget()
         settings.remove(id)
@@ -616,6 +782,8 @@ class AppModel(private val context: Context) {
         AppPaths.backdrops(id).deleteRecursively()
         forgetChats(id)
         terminals.remove(id)?.closeAll()
+        desktops.remove(id)?.closeAll()
+        prefs.edit().remove("desktopPrefs.$id").apply()
         icons[id]?.clear()
         // A Space can be removed before its icon store has been opened in this launch.
         AppPaths.icons(id).deleteRecursively()
@@ -625,6 +793,7 @@ class AppModel(private val context: Context) {
 
     /** The phone came back to the app: failed pages try again and the catalogue catches up. */
     fun becameActive() {
+        capture.recheck()
         val c = selected ?: return
         panels[c.id]?.recoverIfFailed()
         page?.session?.recoverIfFailed()
@@ -635,6 +804,7 @@ class AppModel(private val context: Context) {
 
     fun open(entry: CatalogueEntry) {
         val connection = selected ?: return
+        if (entry.kind == EntryKind.builtin) return openBuiltin(entry.ref)
         val url = entry.pageURL(connection.url)
         if (url == null) {
             // An agent has no page: it is talked to, on the machine chosen for it last time.
@@ -642,6 +812,123 @@ class AppModel(private val context: Context) {
             return
         }
         open(url, entry.displayTitle(), entry.key, connection)
+    }
+
+    /**
+     * One of the panel's own tiles ([dev.aispace.android.core.Builtins]): the page this client draws for
+     * it. A tile is drawn only for the ids mapped here.
+     */
+    fun openBuiltin(id: String) {
+        hubPage = when (id) {
+            "inbox" -> HubPage.Inbox
+            "terminal" -> HubPage.Terminal
+            "desktop" -> HubPage.Desktop
+            "store" -> HubPage.Store()
+            "shortcuts" -> HubPage.Shortcuts
+            "orders" -> HubPage.Orders()
+            else -> return
+        }
+    }
+
+    // The App Store around its page: the tile's badge, the first-use card, adding and uninstalling apps
+
+    /** Installed apps with a newer release, per Space (`GET /api/app-catalog/updates`): the Store tile's badge. */
+    val storeUpdates = mutableStateMapOf<UUID, Int>()
+
+    /** Catalog apps a Space with none of them could install, per Space: the first screen's first-use card. */
+    val storeOffers = mutableStateMapOf<UUID, Int>()
+    private val offersAsked = HashSet<UUID>()
+
+    /** The add-app dialog, opened on the screen its app is pinned to. */
+    var addingApp by mutableStateOf<String?>(null)
+
+    /** The app whose uninstall is being confirmed, from a tile's long-press menu. */
+    var uninstalling by mutableStateOf<CatalogueEntry?>(null)
+
+    fun admin(connection: Connection): AppAdmin = AppAdmin(loader(connection).api)
+
+    private val catalogs = HashMap<UUID, CatalogStore>()
+
+    /** The App Store's catalog and its changes, kept while the app runs: a change under way outlives its page. */
+    fun catalog(connection: Connection): CatalogStore {
+        val api = loader(connection).api
+        catalogs[connection.id]?.let { if (it.api === api) return it }
+        return CatalogStore(api, scope).also {
+            it.onChange = { change -> storeChanged(connection, change) }
+            catalogs[connection.id] = it
+        }
+    }
+
+    /** Counts the updates again; a Space that cannot say keeps no badge. */
+    fun refreshStoreUpdates(connection: Connection) {
+        scope.launch {
+            val n = try { admin(connection).updates() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (n == null) storeUpdates.remove(connection.id) else storeUpdates[connection.id] = n
+        }
+    }
+
+    /** Asks once per launch whether the first-use card has anything to offer, unless it was put away. */
+    private fun askOffers(connection: Connection) {
+        if (prefs.getBoolean("${StoreRules.WELCOME_KEY}.${connection.id}", false) || !offersAsked.add(connection.id)) return
+        scope.launch {
+            val n = try { admin(connection).welcomeOffers() } catch (e: CancellationException) { throw e } catch (_: Exception) { 0 }
+            storeOffers[connection.id] = n
+            if (n == 0) offersAsked.remove(connection.id)
+        }
+    }
+
+    /** "Not now": the first-use card stays away on this phone for this Space. */
+    fun dismissOffers(connection: Connection) {
+        storeOffers.remove(connection.id)
+        prefs.edit().putBoolean("${StoreRules.WELCOME_KEY}.${connection.id}", true).apply()
+    }
+
+    /** The App Store, from the first-use card or the add-app dialog. */
+    fun openStore(connection: Connection) {
+        storeOffers.remove(connection.id)
+        addingApp = null
+        hubPage = HubPage.Store()
+    }
+
+    /**
+     * After a change in the store: an app installed from it lands on the home screen, where it can be
+     * found again; every change reads the catalogue and the updates again.
+     */
+    fun storeChanged(connection: Connection, change: CatalogChange) {
+        if (change.action == "installed") pinToHome(connection, "app:${change.app}")
+        loaders[connection.id]?.let { l -> scope.launch { l.refresh() } }
+        refreshStoreUpdates(connection)
+    }
+
+    private fun pinToHome(connection: Connection, key: String, screen: String = Screens.home) {
+        if (!screens.isPinned(key, connection.id, screen)) screens.edit(connection.id) { Screens.pin(it, screen, key) }
+    }
+
+    /** A link app was added: pinned to the screen the dialog was opened on, the catalogue read again. */
+    fun appAdded(connection: Connection, app: String?, screen: String?) {
+        if (app != null && screen != null) pinToHome(connection, "app:$app", screen)
+        loaders[connection.id]?.let { l -> scope.launch { l.refresh() } }
+    }
+
+    /**
+     * A new app was made from the template: pinned, the catalogue read again, and Space Assistant
+     * asked to build what was described (docs/app-studio.md).
+     */
+    fun appCreated(connection: Connection, made: CreatedApp, screen: String?, ask: String) {
+        appAdded(connection, made.app, screen)
+        val base = ChatRoute.base("space/assistant", null) ?: return
+        val chat = chat(connection, base)
+        if (!chat.isRunning) {
+            chat.newChat(keepComposer = true)
+            chat.send(ask, intentID = null, timezone = java.util.TimeZone.getDefault().id)
+        }
+        hubPage = HubPage.Chat("agent:space/assistant")
+    }
+
+    /** An app opened from the store's page: the page closes, then the app opens as from its tile. */
+    fun openFromStore(connection: Connection, name: String) {
+        val entry = loaders[connection.id]?.catalogue?.value?.apps?.firstOrNull { it.ref == name && it.peer == null } ?: return
+        afterHub { open(entry) }
     }
 
     /** A page of the Space opens in the app with the Space's session; any other address is the browser's. */
@@ -743,7 +1030,10 @@ class AppModel(private val context: Context) {
                 // The text is put in the field, never sent: any web page can open a link.
                 val text = link.text
                 if (entry != null && text != null) {
-                    ChatRoute.base(entry.ref, entry.peer)?.let { base -> chat(connection, base).draft.value = text }
+                    ChatRoute.base(entry.ref, entry.peer)?.let { base ->
+                        val draft = chat(connection, base).draft
+                        draft.value = ChatTurns.withDraft(draft.value, text)
+                    }
                 }
                 hubPage = HubPage.Chat(entry?.key)
             }

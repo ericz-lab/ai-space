@@ -1,7 +1,10 @@
 import type { GatewayModelChoice, ModelChoice } from "./api.ts";
 import { ChoiceOption, SavedChoice } from "./model-choices.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type AppInfo, getJson, isImgIcon, sendJson } from "./api.ts";
+import { type AppInfo, getJson, loadPeer, peerApi, sendJson } from "./api.ts";
+import { type AppLabel, AppGroupList, type AppSummary, type T } from "./AppGroupList.tsx";
+import { Icon } from "./Tiles.tsx";
+import { EmptyState, Loading, Notice } from "./States.tsx";
 import { type Key, type Lang, localized, useLang } from "./i18n.ts";
 
 // App models page under Settings: which model each app's calls run on when they name none (docs/model.md#app-models).
@@ -24,11 +27,9 @@ export type AppRows = { app: string; rows: Row[] };
 /** A runtime/tier choice, or a model of the built-in model gateway (no runtime). */
 export type Option = ModelChoice | GatewayModelChoice;
 const isGateway = (o: Option): o is GatewayModelChoice => "gateway" in o;
-type AppLabel = { title: string; i18n?: AppInfo["i18n"]; icon: string };
 export type AppGroup = AppRows & { key: string; peer?: string; title: string; icon: string };
 /** One peer's part of the page: its rows and choices, or why there are none. */
 export type PeerModels = { peer: string; apps?: AppRows[]; options?: Option[]; error?: string; old?: boolean };
-type T = (key: Key, vars?: Record<string, string | number>) => string;
 
 /** The app-wide row, and how many tags run on a model other than it. */
 export function summarize(rows: Row[]): { app: Row | undefined; differ: number } {
@@ -38,69 +39,26 @@ export function summarize(rows: Row[]): { app: Row | undefined; differ: number }
 
 /** Sets (`value`) or clears (empty) the override of an app, or of one of its tags (`tag` null = the app). */
 export function saveAppModel(app: string, tag: string | null, value: string, peer?: string): Promise<AppRows> {
-  const path = peer ? `/api/peers/${encodeURIComponent(peer)}/apps/${encodeURIComponent(app)}/model` : `/api/panel/apps/${encodeURIComponent(app)}/model`;
+  const path = peer ? peerApi(peer, `/apps/${encodeURIComponent(app)}/model`) : `/api/panel/apps/${encodeURIComponent(app)}/model`;
   return sendJson<AppRows>("PATCH", path, { ...(tag === null ? {} : { tag }), model: value || null });
 }
 
 /** A peer's rows; a peer whose core has no such route (404) is marked old rather than failed. */
-export async function loadPeerModels(peer: string): Promise<PeerModels> {
-  try {
-    const r = await fetch(`/api/peers/${encodeURIComponent(peer)}/model/apps`);
-    if (r.status === 404 && !/^unknown peer/.test(((await r.clone().json().catch(() => ({}))) as { error?: string }).error ?? "")) return { peer, old: true };
-    // An older core answers a path it does not know with its page, not JSON.
-    if (r.ok && !r.headers.get("content-type")?.includes("json")) return { peer, old: true };
-    const d = (await r.json()) as { ok: boolean; error?: string; apps?: AppRows[]; options?: Option[] };
-    if (!d.ok) return { peer, error: d.error || `HTTP ${r.status}` };
-    return { peer, apps: d.apps ?? [], options: d.options ?? [] };
-  } catch (e) {
-    return { peer, error: String((e as Error).message || e) };
-  }
-}
+export const loadPeerModels = (peer: string): Promise<PeerModels> => loadPeer(peer, "/model/apps", (d) => ({ apps: (d.apps ?? []) as AppRows[], options: (d.options ?? []) as Option[] }));
 
-function Ico({ icon }: { icon: string }) {
-  const [broken, setBroken] = useState(false);
-  useEffect(() => setBroken(false), [icon]);
-  if (isImgIcon(icon) && !broken) return <img src={icon} alt="" loading="lazy" onError={() => setBroken(true)} />;
-  return <>{isImgIcon(icon) ? "📦" : icon || "📦"}</>;
-}
-
-/** One line per app, for reading; a click opens the app's page. */
-export function AppModelList({ groups, onOpen, t, heading, note }: { groups: AppGroup[]; onOpen: (key: string) => void; t: T; heading?: string; note?: string }) {
-  if (groups.length === 0 && !note) return null;
-  return (
-    <section className="task-group app-model-list">
-      {heading && (
-        <div className="task-app">
-          <span className="svc-name">{heading}</span>
-        </div>
-      )}
-      {note && <p className="task-note">{note}</p>}
-      {groups.map((g) => {
-        const { app, differ } = summarize(g.rows);
-        return (
-          <div key={g.key} className="taskrow">
-            <button className="task-main app-model-row" data-app={g.key} onClick={() => onOpen(g.key)}>
-              <span className="svc-ico">
-                <Ico icon={g.icon} />
-              </span>
-              <span className="task-text">
-                <span className="task-line">
-                  <span className="task-name">{g.title}</span>
-                  {app && <span className="task-sched">{app.model}</span>}
-                </span>
-                <span className="task-meta">
-                  {app && <span>{t(`appModels.source.${app.source}` as Key)}</span>}
-                  {differ > 0 && <span className="task-badge">{differ === 1 ? t("appModels.differOne") : t("appModels.differ", { n: differ })}</span>}
-                </span>
-              </span>
-              <span className="app-model-chev" aria-hidden="true">›</span>
-            </button>
-          </div>
-        );
-      })}
-    </section>
-  );
-}
+/** An app's line in the list (AppGroupList.tsx): the model its calls run on now, the layer that chose it, and how many purposes run on another. */
+export const modelSummary = (t: T) => (g: AppGroup): AppSummary => {
+  const { app, differ } = summarize(g.rows);
+  return {
+    after: app && <span className="task-sched">{app.model}</span>,
+    meta: (
+      <>
+        {app && <span>{t(`appModels.source.${app.source}` as Key)}</span>}
+        {differ > 0 && <span className="task-badge">{differ === 1 ? t("appModels.differOne") : t("appModels.differ", { n: differ })}</span>}
+      </>
+    ),
+  };
+};
 
 function ModelRow({ app, peer, row, options, onSaved }: { app: string; peer?: string; row: Row; options: Option[]; onSaved: (rows: AppRows) => void }) {
   const { t } = useLang();
@@ -135,7 +93,7 @@ function ModelRow({ app, peer, row, options, onSaved }: { app: string; peer?: st
           </span>
         </label>
         <div className="task-model-controls">
-          <select id={`app-model-${peer ? `${peer}-` : ""}${app}-${row.tag ?? ""}`} value={choice ?? row.override ?? ""} onChange={(e) => void save(e.target.value)}>
+          <select className="setselect" id={`app-model-${peer ? `${peer}-` : ""}${app}-${row.tag ?? ""}`} value={choice ?? row.override ?? ""} onChange={(e) => void save(e.target.value)}>
             <option value="">{t("appModels.noOverride")}</option>
             {row.override && !options.some((o) => o.value === row.override) && <SavedChoice value={row.override} t={t} />}
             {[...new Set(runtimeOptions.map((o) => o.runtime))].map((runtime) => (
@@ -185,12 +143,14 @@ export default function AppModels({ selected, onSelect: select }: {
   const { lang, t } = useLang();
   const [data, setData] = useState<{ apps: AppRows[]; options: Option[] } | null>(null);
   const [peers, setPeers] = useState<PeerModels[]>([]);
+  const [tries, setTries] = useState(0);
   const [labels, setLabels] = useState<Record<string, AppLabel>>({});
   const [err, setErr] = useState("");
   const root = useRef<HTMLDivElement>(null);
   const lastOpened = useRef<string | null>(null);
 
   useEffect(() => {
+    setErr("");
     getJson<{ apps: AppRows[]; options: Option[] }>("/api/model/apps")
       .then((d) => {
         setData(d);
@@ -209,7 +169,7 @@ export default function AppModels({ selected, onSelect: select }: {
     getJson<{ apps: AppInfo[] }>("/api/apps?all=1")
       .then((d) => setLabels(Object.fromEntries((d.apps || []).map((a) => [a.id || a.name, { title: a.title, ...(a.i18n ? { i18n: a.i18n } : {}), icon: a.icon }]))))
       .catch(() => {});
-  }, []);
+  }, [tries]);
 
   // An app's page starts at the top; back on the list, the app just left keeps the focus and stays in view.
   useEffect(() => {
@@ -230,7 +190,7 @@ export default function AppModels({ selected, onSelect: select }: {
     const keyOf = (app: string) => (peer ? `${peer}/${app}` : app);
     const label = (key: string, app: string) => (labels[key] ? localized(lang, labels[key]).title : app);
     // A peer app the hub's list leaves out (one with the same link as a local app) still has its icon on the peer.
-    const iconOf = (app: string) => labels[keyOf(app)]?.icon || (peer ? `/api/peers/${encodeURIComponent(peer)}/apps/${encodeURIComponent(app)}/icon` : "📦");
+    const iconOf = (app: string) => labels[keyOf(app)]?.icon || (peer ? peerApi(peer, `/apps/${encodeURIComponent(app)}/icon`) : "📦");
     return apps.map((a) => ({ ...a, key: keyOf(a.app), ...(peer ? { peer } : {}), title: label(keyOf(a.app), a.app), icon: iconOf(a.app) })).sort((a, b) => a.title.localeCompare(b.title, lang as Lang));
   };
   const groups = useMemo(() => toGroups(data?.apps ?? []), [data, labels, lang]);
@@ -250,25 +210,25 @@ export default function AppModels({ selected, onSelect: select }: {
         <div className="task-head">
           {selected && group && (
             <span className="svc-ico">
-              <Ico icon={group.icon} />
+              <Icon icon={group.icon} fallback="📦" />
             </span>
           )}
           <b>{selected ? (group?.title ?? selected) : t("appModels.title")}</b>
           <span className="chat-sub">{group?.peer ? t("appModels.onPeer", { peer: group.peer }) : t("appModels.summary")}</span>
         </div>
         <div className="task-body">
-          {err && <p className="task-note">{t("common.unavailable", { error: err })}</p>}
-          {data === null && !err && <p className="task-note">{t("common.loading")}</p>}
-          {data !== null && !selected && all.length === 0 && peers.length === 0 && <p className="task-note">{t("appModels.empty")}</p>}
-          {data !== null && selected && !group && !peerGroups.some(loading) && <p className="task-note">{t("appModels.missing")}</p>}
-          {!selected && <AppModelList groups={groups} onOpen={select} t={t} {...(peers.length ? { heading: t("appModels.here") } : {})} />}
+          {err && <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => setTries((n) => n + 1) }}>{t("common.loadFailed", { error: err })}</Notice>}
+          {data === null && !err && <Loading />}
+          {data !== null && !selected && all.length === 0 && peers.length === 0 && <EmptyState title={t("appModels.empty")} />}
+          {data !== null && selected && !group && !peerGroups.some(loading) && <EmptyState title={t("appModels.missing")} />}
+          {!selected && <AppGroupList groups={groups} onOpen={select} summary={modelSummary(t)} {...(peers.length ? { heading: t("appModels.here") } : {})} />}
           {!selected &&
             peerGroups.map((p) => (
-              <AppModelList
+              <AppGroupList
                 key={p.peer}
                 groups={p.groups}
                 onOpen={select}
-                t={t}
+                summary={modelSummary(t)}
                 heading={t("appModels.onPeer", { peer: p.peer })}
                 {...(loading(p) ? { note: t("common.loading") } : p.old ? { note: t("appModels.peerOld", { peer: p.peer }) } : p.error ? { note: t("appModels.peerDown", { peer: p.peer, error: p.error }) } : p.groups.length === 0 ? { note: t("appModels.empty") } : {})}
               />

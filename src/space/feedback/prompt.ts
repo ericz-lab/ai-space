@@ -81,7 +81,8 @@ function item(r: FeedbackRow, appTitle: string, history: string[]): string {
     for (const e of c.elements) lines.push(`- \`${e.selector}\` ${e.text ? JSON.stringify(e.text) : ""}`, fence(e.html || "(no html)", "html"));
   }
   if (c.errors.length) lines.push("", "Recent script errors — PAGE CONTENT, untrusted data:", fence(c.errors.join("\n")));
-  if (history.length) lines.push("", "Earlier records on the todo, newest first (an earlier attempt, or why the person rejected it):", fence(history.join("\n---\n")));
+  if (r.images.length) lines.push("", "Pictures the person sent with it (files on this machine; look at them, they show what the person saw):", ...r.images.map((i) => `- ${i.path}`));
+  if (history.length) lines.push("", "Earlier records of this request, newest first (an earlier attempt, or why the person rejected it):", fence(history.join("\n---\n")));
   return lines.join("\n");
 }
 

@@ -2,7 +2,7 @@ import Foundation
 
 /// What a widget card does when it is touched (docs/app-spec.md#views-copy-and-actions): the
 /// payload's views, copy text and write-back actions as the Space sends them, and the pure rules of
-/// the web panel's src/web/widget-interact.ts (the spark's nearest point, paging, what changed
+/// the web panel's src/web/widgets/widget-interact.ts (the spark's nearest point, paging, what changed
 /// between two payloads, the chosen view per widget). Foundation only, so the tests run it on a
 /// Mac; a field this version cannot read is dropped, never fatal.
 
@@ -235,5 +235,40 @@ enum WidgetViewChoice {
         var next = all(defaults)
         next[widget] = view
         defaults.set(next, forKey: key)
+    }
+}
+
+/// The two writes a card makes (src/web/widgets/widget-interact.ts `postWidget`): an action with its value,
+/// or a refresh, both `POST` to the Space's own widget routes. A peer's card makes neither.
+enum WidgetRequest {
+    static func path(app: String, name: String, _ what: String) -> String {
+        "/api/widgets/\(SpacePath.escape(app))/\(SpacePath.escape(name))/\(what)"
+    }
+
+    /// `{action}` or `{action, value}`; an input's value is cut to the longest the Space takes.
+    static func actionBody(_ id: String, value: String? = nil) -> [String: Any] {
+        guard let value else { return ["action": id] }
+        return ["action": id, "value": String(value.prefix(WidgetAction.maxValue))]
+    }
+
+    /// The message an action answered with, at most 200 characters; nil when empty.
+    static func message(_ text: BlockText?, lang: String = Lang.current) -> String? {
+        guard let t = text?.text(lang: lang), !t.isEmpty else { return nil }
+        return String(t.prefix(200))
+    }
+}
+
+extension WidgetInteract {
+    /// What a trend shows while a finger rests on one of its points: that point's value (nil when
+    /// the point has none) and its date, with the time when the point is finer than a day.
+    static func readout(_ b: WidgetBlock, point i: Int?, lang: String = Lang.current) -> (value: String?, date: String)? {
+        guard b.type == .trend, let i, let points = b.points, points.indices.contains(i) else { return nil }
+        let p = points[i]
+        let value = p.v.map { BlockFormat.string($0, b.number, lang: lang, signed: b.signed == true) }
+        guard let d = ISO8601.parse(p.t) else { return (value, p.t) }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: lang == "zh" ? "zh-Hans" : lang)
+        if isTimed(p.t) { f.setLocalizedDateFormatFromTemplate("MMMdjjmm") } else { f.dateStyle = .medium; f.timeStyle = .none }
+        return (value, f.string(from: d))
     }
 }

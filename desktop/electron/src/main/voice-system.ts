@@ -6,6 +6,7 @@
 import { BrowserWindow, clipboard, type ClipboardBookmark, ClipboardItem, desktopCapturer, type NativeImage, nativeImage, screen, shell, systemPreferences, webContents, type WebContents } from "electron";
 import { type Delivery, delivery, firstFitting, RESTORE_MS, restores, shotSize } from "../shared/dictation.ts";
 import type { Platform } from "../shared/platform.ts";
+import type { Grant, PermissionKind, Permissions } from "../shared/voice.ts";
 
 // ---------------------------------------------------------------- the paste
 
@@ -92,6 +93,15 @@ export async function putText(o: { text: string; main: BrowserWindow | null; pla
 
 /** The display under the pointer as a JPEG within the budget (the overlay is left out: content protection); null when it cannot be had. */
 export async function screenShot(log: (l: string) => void): Promise<Uint8Array | null> {
+  const shot = await screenImage(log);
+  return shot ? jpegWithin(shot.image) : null;
+}
+
+/**
+ * The display under the pointer as the system gives it, at most 2560 px on its long side, with its
+ * pixels per CSS pixel (Quick Order's editor edits it before it is stepped down); null when it cannot be had.
+ */
+export async function screenImage(log: (l: string) => void): Promise<{ image: NativeImage; scale: number } | null> {
   const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const full = { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) };
   const size = shotSize(full.width, full.height, 2560);
@@ -99,7 +109,7 @@ export async function screenShot(log: (l: string) => void): Promise<Uint8Array |
     const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: size });
     const src = sources.find((s) => s.display_id === String(d.id)) ?? (sources.length === 1 ? sources[0] : undefined);
     if (!src || src.thumbnail.isEmpty()) return null;
-    return jpegWithin(src.thumbnail);
+    return { image: src.thumbnail, scale: src.thumbnail.getSize().width / Math.max(1, d.size.width) };
   } catch (e) {
     log(`voice: screenshot: ${(e as Error).message}`);
     return null;
@@ -135,9 +145,6 @@ export function fakeScreen(): Uint8Array | null {
 
 // ---------------------------------------------------------------- permissions
 
-export type Grant = "granted" | "denied" | "not-determined" | "restricted" | "unknown";
-export type Permissions = { accessibility?: Grant; microphone?: Grant; screen?: Grant };
-
 /** What Settings shows: macOS all three, Windows the microphone's switch, Linux none. */
 export function permissions(platform: Platform): Permissions {
   const media = (k: "microphone" | "screen"): Grant => {
@@ -151,8 +158,6 @@ export function permissions(platform: Platform): Permissions {
   if (platform === "win32") return { microphone: media("microphone") };
   return {};
 }
-
-export type PermissionKind = "accessibility" | "microphone" | "screen";
 
 const PANES: Record<Platform, Partial<Record<PermissionKind, string>>> = {
   darwin: {

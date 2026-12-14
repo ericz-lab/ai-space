@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { guardBrowserWrites } from "../auth.ts";
+import { guardBrowserWrites } from "../auth/caller.ts";
 import { composeRoutes, gateRoutes } from "../auth/gate.ts";
 import { AuthService } from "../auth/service.ts";
 import { AuthStore } from "../auth/store.ts";
-import { guardHosts, hostRules } from "../hosts.ts";
+import { guardHosts, hostRules } from "../auth/hosts.ts";
 import { parseStatus, type MeshStatus } from "../mesh/status.ts";
 import { fixture, NOW } from "../mesh/testing.ts";
 import { terminalWebSocket } from "../terminal/api.ts";

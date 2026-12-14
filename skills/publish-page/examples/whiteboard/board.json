@@ -1,0 +1,441 @@
+{
+  "title": "Onboarding workshop — week 47",
+  "items": [
+    {
+      "id": "heading",
+      "type": "group",
+      "layout": "column",
+      "gap": 12,
+      "items": [
+        {
+          "id": "title",
+          "type": "text",
+          "text": "Onboarding workshop — week 47",
+          "size": "title",
+          "bold": true
+        },
+        {
+          "id": "subtitle",
+          "type": "text",
+          "text": "Where new teams drop off, what twelve interviews told us, and the signup flow we will ship in December.",
+          "size": "body",
+          "color": "gray",
+          "w": 880
+        }
+      ]
+    },
+    {
+      "id": "brainstorm",
+      "type": "group",
+      "layout": "row",
+      "items": [
+        {
+          "id": "heard",
+          "type": "frame",
+          "title": "What we heard",
+          "layout": "grid",
+          "columns": 2,
+          "color": "yellow",
+          "items": [
+            {
+              "id": "h1",
+              "type": "note",
+              "text": "“Work email or personal? I wasn’t sure which one to use.”"
+            },
+            {
+              "id": "h2",
+              "type": "note",
+              "text": "“The invite link had expired by the time I clicked it.”"
+            },
+            {
+              "id": "h3",
+              "type": "note",
+              "text": "“Setting up a workspace felt like a form for IT.”"
+            },
+            {
+              "id": "h4",
+              "type": "note",
+              "text": "“I wanted to see a real example before inviting anyone.”"
+            },
+            {
+              "id": "h5",
+              "type": "note",
+              "text": "“Took me two days to come back after signing up.”"
+            },
+            {
+              "id": "h6",
+              "type": "note",
+              "text": "“Loved that the first doc was already filled in.”"
+            }
+          ]
+        },
+        {
+          "id": "pain",
+          "type": "frame",
+          "title": "Pain points",
+          "layout": "grid",
+          "columns": 2,
+          "color": "pink",
+          "items": [
+            {
+              "id": "p1",
+              "type": "note",
+              "color": "pink",
+              "text": "38% leave at “Create workspace”"
+            },
+            {
+              "id": "p2",
+              "type": "note",
+              "color": "pink",
+              "text": "Invite links expire after 24 hours"
+            },
+            {
+              "id": "p3",
+              "type": "note",
+              "color": "pink",
+              "text": "No sample content on day one"
+            },
+            {
+              "id": "p4",
+              "type": "note",
+              "color": "pink",
+              "text": "Verification email lands in Outlook spam"
+            },
+            {
+              "id": "p5",
+              "type": "note",
+              "color": "pink",
+              "text": "Plan picker shows up before any value"
+            }
+          ]
+        },
+        {
+          "id": "ideas",
+          "type": "frame",
+          "title": "Ideas",
+          "layout": "grid",
+          "columns": 2,
+          "color": "green",
+          "items": [
+            {
+              "id": "i1",
+              "type": "note",
+              "color": "green",
+              "text": "Find the team’s workspace from the email domain"
+            },
+            {
+              "id": "i2",
+              "type": "note",
+              "color": "green",
+              "text": "7-day invite links anyone on the team can re-send"
+            },
+            {
+              "id": "i3",
+              "type": "note",
+              "color": "green",
+              "text": "Start with a sample project, removable in one click"
+            },
+            {
+              "id": "i4",
+              "type": "note",
+              "color": "green",
+              "text": "Magic-link sign-in, no password"
+            },
+            {
+              "id": "i5",
+              "type": "note",
+              "color": "green",
+              "text": "Move the plan choice to day 7"
+            },
+            {
+              "id": "i6",
+              "type": "note",
+              "color": "green",
+              "text": "A 3-minute guided first task"
+            },
+            {
+              "id": "pick",
+              "type": "stroke",
+              "x": 0,
+              "y": 0,
+              "color": "red",
+              "width": 4,
+              "points": [
+                [
+                  132,
+                  48
+                ],
+                [
+                  158,
+                  46
+                ],
+                [
+                  180,
+                  59
+                ],
+                [
+                  200,
+                  73
+                ],
+                [
+                  223,
+                  84
+                ],
+                [
+                  240,
+                  102
+                ],
+                [
+                  244,
+                  127
+                ],
+                [
+                  250,
+                  149
+                ],
+                [
+                  258,
+                  173
+                ],
+                [
+                  251,
+                  197
+                ],
+                [
+                  236,
+                  216
+                ],
+                [
+                  225,
+                  238
+                ],
+                [
+                  211,
+                  258
+                ],
+                [
+                  187,
+                  267
+                ],
+                [
+                  162,
+                  272
+                ],
+                [
+                  139,
+                  281
+                ],
+                [
+                  113,
+                  283
+                ],
+                [
+                  91,
+                  270
+                ],
+                [
+                  69,
+                  259
+                ],
+                [
+                  45,
+                  250
+                ],
+                [
+                  29,
+                  231
+                ],
+                [
+                  23,
+                  207
+                ],
+                [
+                  14,
+                  185
+                ],
+                [
+                  5,
+                  162
+                ],
+                [
+                  13,
+                  138
+                ],
+                [
+                  25,
+                  118
+                ],
+                [
+                  33,
+                  95
+                ],
+                [
+                  47,
+                  74
+                ],
+                [
+                  72,
+                  65
+                ],
+                [
+                  95,
+                  58
+                ],
+                [
+                  118,
+                  46
+                ],
+                [
+                  143,
+                  45
+                ],
+                [
+                  167,
+                  57
+                ],
+                [
+                  190,
+                  64
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "plan",
+      "type": "group",
+      "layout": "row",
+      "items": [
+        {
+          "id": "flow",
+          "type": "frame",
+          "title": "New signup flow",
+          "layout": "flow",
+          "direction": "right",
+          "items": [
+            {
+              "id": "s1",
+              "type": "shape",
+              "shape": "pill",
+              "text": "Open invite link",
+              "color": "blue"
+            },
+            {
+              "id": "s2",
+              "type": "shape",
+              "shape": "rounded",
+              "text": "Sign in with work email (magic link)"
+            },
+            {
+              "id": "d1",
+              "type": "shape",
+              "shape": "diamond",
+              "text": "Workspace for this domain?"
+            },
+            {
+              "id": "s3",
+              "type": "shape",
+              "shape": "rounded",
+              "text": "Join the team’s workspace"
+            },
+            {
+              "id": "s4",
+              "type": "shape",
+              "shape": "rounded",
+              "text": "Create workspace: name + one teammate"
+            },
+            {
+              "id": "s5",
+              "type": "shape",
+              "shape": "rounded",
+              "text": "Guided first task on a sample project"
+            },
+            {
+              "id": "s6",
+              "type": "shape",
+              "shape": "pill",
+              "text": "Activated",
+              "color": "green"
+            },
+            {
+              "id": "c1",
+              "type": "connector",
+              "from": "s1",
+              "to": "s2",
+              "route": "elbow"
+            },
+            {
+              "id": "c2",
+              "type": "connector",
+              "from": "s2",
+              "to": "d1",
+              "route": "elbow"
+            },
+            {
+              "id": "c3",
+              "type": "connector",
+              "from": "d1",
+              "to": "s3",
+              "route": "elbow",
+              "label": "yes"
+            },
+            {
+              "id": "c4",
+              "type": "connector",
+              "from": "d1",
+              "to": "s4",
+              "route": "elbow",
+              "label": "no"
+            },
+            {
+              "id": "c5",
+              "type": "connector",
+              "from": "s3",
+              "to": "s5",
+              "route": "elbow"
+            },
+            {
+              "id": "c6",
+              "type": "connector",
+              "from": "s4",
+              "to": "s5",
+              "route": "elbow"
+            },
+            {
+              "id": "c7",
+              "type": "connector",
+              "from": "s5",
+              "to": "s6",
+              "route": "elbow"
+            }
+          ]
+        },
+        {
+          "id": "funnel",
+          "type": "frame",
+          "title": "Signup funnel, last 30 days",
+          "layout": "column",
+          "items": [
+            {
+              "id": "chart",
+              "type": "image",
+              "file": "funnel.svg",
+              "alt": "Signup funnel: 100% open the invite, 81% sign in, 50% have a workspace, 34% finish a first task, 27% are active on day 7",
+              "w": 400
+            },
+            {
+              "id": "note-funnel",
+              "type": "text",
+              "text": "Goal for December: 45% finish a first task (now 34%).",
+              "size": "small",
+              "color": "gray",
+              "w": 400
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

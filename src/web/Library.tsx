@@ -1,10 +1,14 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { isImgIcon, recordOpen, type AgentInfo, type AppInfo, type BuiltinIcons, type UsageRow, type WidgetInfo } from "./api.ts";
+import type { BuiltinIcons } from "../space/panel/builtin-icons.ts";
+import { isImgIcon, recordOpen, type AgentInfo, type AppInfo, type UsageRow, type WidgetInfo } from "./api.ts";
 import { appHref, useDirectHref } from "./direct.ts";
 import { type Key, type Lang, localized, searchKeyText, searchText, useLang } from "./i18n.ts";
 import { pageHref } from "./panel-link.ts";
-import { BUILTINS, type Builtin, WIDGET_SIZES, type EntryKind, type Screen, entryKey, matches, parseKey } from "./screens.ts";
+import { BUILTIN_PAGES, BUILTINS, WIDGET_SIZES, type EntryKind, type Screen, entryKey, matches, parseKey } from "./screens.ts";
 import { Icon, Tile, Widget } from "./Tiles.tsx";
+import { SearchField, Toast } from "./Controls.tsx";
+import { EmptyState } from "./States.tsx";
+import { stored } from "./storage.ts";
 import { useAccentParam } from "./theme.ts";
 
 // The library: the screen left of home, with every app, agent and widget whether pinned or not.
@@ -21,15 +25,6 @@ const FILTERS: { value: Filter; label: Key }[] = [
   { value: "agent", label: "library.agents" },
   { value: "widget", label: "library.widgets" },
 ];
-const BUILTIN_TEXT: Record<Builtin, { title: Key; blurb: Key; fallback: string }> = {
-  store: { title: "store.title", blurb: "store.blurb", fallback: "🛍️" },
-  orders: { title: "orders.title", blurb: "orders.blurb", fallback: "📜" },
-  inbox: { title: "inbox.title", blurb: "inbox.blurb", fallback: "📥" },
-  shortcuts: { title: "sc.title", blurb: "sc.blurb", fallback: "⚡" },
-  terminal: { title: "term.title", blurb: "term.blurb", fallback: "⌨️" },
-  desktop: { title: "desk.title", blurb: "desk.blurb", fallback: "🖥️" },
-  settings: { title: "settings.title", blurb: "settings.blurb", fallback: "⚙️" },
-};
 
 /**
  * `text` is what the search reads besides the peer: the title and description in every language, and
@@ -51,7 +46,7 @@ export function libraryEntries(lists: { apps: AppInfo[]; agents: AgentInfo[]; wi
     out.push({ key: entryKey("app", a.id), kind: "app", icon: a.icon, fallback: "📦", title: shown.title, names: [...titles(a), a.id], text: [searchText(a), a.id].join(" "), kindLabel: t("library.kindApp"), peer: a.peer, href: a.url ? open(a.url) : undefined });
   }
   for (const b of BUILTINS) {
-    const x = BUILTIN_TEXT[b];
+    const x = BUILTIN_PAGES[b];
     out.push({ key: entryKey("builtin", b), kind: "builtin", icon: lists.builtins[b], fallback: x.fallback, title: t(x.title), names: [...searchKeyText(x.title).split(" "), b], text: [searchKeyText(x.title, x.blurb), b].join(" "), kindLabel: t("status.builtIn"), href: lists.builtinPages ? pageHref(b) : undefined });
   }
   for (const a of lists.agents) {
@@ -124,20 +119,10 @@ export default function Library({
   const accent = useAccentParam();
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
-  const [byUse, setByUse] = useState(() => {
-    try {
-      return localStorage.getItem("library-order") === "used";
-    } catch {
-      return false;
-    }
-  });
+  const [byUse, setByUse] = useState(() => stored.get("library-order") === "used");
   const orderByUse = (on: boolean) => {
     setByUse(on);
-    try {
-      localStorage.setItem("library-order", on ? "used" : "default");
-    } catch {
-      /* a convenience only */
-    }
+    stored.set("library-order", on ? "used" : "default");
   };
   const [sizes, setSizes] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<{ name: string; screen: string; n: number } | null>(null);
@@ -269,24 +254,10 @@ export default function Library({
   return (
     <div className="library">
       <div className="lib-bar">
-        <label className="lib-search">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="11" cy="11" r="7" />
-            <path d="m20 20-3.5-3.5" />
-          </svg>
-          <input
-            ref={search}
-            type="search"
-            value={q}
-            placeholder={t("library.search")}
-            aria-label={t("library.search")}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={onSearchKey}
-          />
-        </label>
-        <div className="lib-filters" role="tablist">
+        <SearchField inputRef={search} value={q} label={t("library.search")} onChange={setQ} onKeyDown={onSearchKey} />
+        <div className="lib-filters" role="group" aria-label={t("library.filter")}>
           {FILTERS.map((f) => (
-            <button key={f.value} role="tab" aria-selected={filter === f.value} className={`lib-chip${filter === f.value ? " on" : ""}`} onClick={() => setFilter(f.value)}>
+            <button key={f.value} type="button" aria-pressed={filter === f.value} className={`chip lib-chip${filter === f.value ? " on" : ""}`} onClick={() => setFilter(f.value)}>
               {t(f.label)}
               <span>{counts[f.value]}</span>
             </button>
@@ -312,10 +283,10 @@ export default function Library({
               </select>
             </label>
           )}
-          <button className={`btn2${addMode ? " primary" : ""}`} aria-pressed={addMode} onClick={() => onAddMode(!addMode)}>
+          <button type="button" className={`btn2 sm${addMode ? " primary" : ""}`} aria-pressed={addMode} onClick={() => onAddMode(!addMode)}>
             {addMode ? `✓ ${t("library.doneAdding")}` : `＋ ${t("library.addMode")}`}
           </button>
-          <button className="btn2" onClick={onAddLink}>
+          <button type="button" className="btn2 sm" onClick={onAddLink}>
             ＋ {t("library.addLink")}
           </button>
         </div>
@@ -372,12 +343,11 @@ export default function Library({
           </div>
         </>
       )}
-      {!shown.length && q && <div className="empty">{t("library.none", { q })}</div>}
+      {!shown.length && q && <EmptyState title={t("library.none", { q })} />}
       {toast && (
-        <div className="lib-toast" role="status" key={toast.n}>
-          <span>{t("library.addedTo", { name: toast.name, screen: nameOf(toast.screen) })}</span>
-          <button onClick={() => onGoTo(toast.screen)}>{t("screens.goTo", { name: nameOf(toast.screen) })} →</button>
-        </div>
+        <Toast key={toast.n} action={{ label: `${t("screens.goTo", { name: nameOf(toast.screen) })} →`, onClick: () => onGoTo(toast.screen) }}>
+          {t("library.addedTo", { name: toast.name, screen: nameOf(toast.screen) })}
+        </Toast>
       )}
     </div>
   );

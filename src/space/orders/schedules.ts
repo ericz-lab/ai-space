@@ -160,6 +160,7 @@ export function scheduleView(s: OrderSchedule) {
     lastOrderId: s.lastOrderId,
   };
 }
+/** @public The `ScheduleView` docs/orders.md names in `GET /api/orders/schedules`. */
 export type ScheduleView = ReturnType<typeof scheduleView>;
 
 // ---------------------------------------------------------------- validation (docs/time.md)
@@ -221,9 +222,6 @@ export function checkScheduleText(title: unknown, text: unknown): { title: strin
   const t = title.trim().replace(/\s+/g, " ");
   return { title: t.length > MAX_TITLE ? `${t.slice(0, MAX_TITLE - 1)}…` : t, text: text.trim() };
 }
-
-/** The schedule's next run strictly after `now`; undefined when it has none left. */
-export const nextAtOf = (schedule: Schedule, now: number) => nextRunAt(schedule, now);
 
 /**
  * The client id of the order a schedule gives at a due time: the same on every attempt, so a restart

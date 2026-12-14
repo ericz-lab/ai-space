@@ -10,7 +10,7 @@
  *   saved Spaces when there are several, drawn with the panel's sidebar rows;
  * - what the main process hands over: an agent, text for the field (never sent), pictures (given
  *   to the chat as a drop, so the panel's own checks apply);
- * - the keys of the Mac's Quick Chat: ⌘N a new conversation, ⌘O the conversation in the main window.
+ * - its keys: ⌘N a new conversation, ⌘O the conversation in the main window.
  */
 // The panel page's WebSocket stand-in first (src/renderer/panel/ws-install.ts): the chat runs on the
 // same origin, so a socket it opens reaches the Space through the same bridge.
@@ -24,9 +24,10 @@ import { type AgentInfo, type AppInfo, getJson, isImgIcon } from "../../../../..
 import { loadAuth } from "../../../../../src/web/Auth.tsx";
 import Chat, { type Draft } from "../../../../../src/web/Chat.tsx";
 import { LangContext, loadLang, LOCALE, localized, translate } from "../../../../../src/web/i18n.ts";
-import { markRelColorMath } from "../../../../../src/web/mono-accent.ts";
+import { markRelColorMath } from "../../../../../src/web/widgets/mono-accent.ts";
 import { linkedAgent } from "../../../../../src/web/panel-link.ts";
 import { initAppearance } from "../../../../../src/web/theme.ts";
+import { IconButton } from "../../../../../src/web/Window.tsx";
 import { type Key, t as clientT } from "../../shared/i18n.ts";
 import { pickAgent, QUICK_CHAT, type QuickChatBridge, type QuickChatCommand, type QuickChatInfo, type QuickImage } from "../../shared/quick-chat.ts";
 
@@ -161,7 +162,7 @@ function QuickChat() {
     if (agent) bridge.agent(agent.id);
   }, [agent?.id]);
 
-  // The agent's name in the chat's header opens the list; the Mac's keys.
+  // The agent's name in the chat's header opens the list; ⌘N and ⌘O as above.
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       const el = e.target as HTMLElement | null;
@@ -182,7 +183,7 @@ function QuickChat() {
       const k = e.key.toLowerCase();
       if (k === "j") setPicking((p) => !p);
       else if (k === "n") document.querySelector<HTMLButtonElement>(".chat-head .chat-narrow:not([aria-pressed])")?.click();
-      else if (k === "o") document.querySelector<HTMLAnchorElement>(".chat-head a.chat-hbtn")?.click();
+      else if (k === "o") document.querySelector<HTMLAnchorElement>(".chat-head a.icon-btn")?.click();
       else return;
       e.preventDefault();
     };
@@ -241,9 +242,7 @@ function QuickChat() {
                     <span className="chat-name">
                       <b>{t("quickChat")}</b>
                     </span>
-                    <button className="chat-hbtn" title={translate(lang, "common.close")} onClick={() => bridge.hide()}>
-                      ✕
-                    </button>
+                    <IconButton icon="close" label={translate(lang, "common.close")} onClick={() => bridge.hide()} />
                   </div>
                 </div>
                 <div className="qc-notice-body">

@@ -18,7 +18,8 @@ import css from "./widget.css" with { type: "text" };
 import { Drafts, giveBack, isSendKey, type DraftStorage } from "./compose.ts";
 import { strings, type Strings } from "./i18n.ts";
 import { esc, renderMd } from "./md.ts";
-import { followTurn, newRequestId, turnBody, type Attachment, type Context, type Final, type Message, type Thread } from "./turn.ts";
+import { requestId } from "../request-id.ts";
+import { followTurn, turnBody, type Attachment, type Context, type Final, type Message, type Thread } from "./turn.ts";
 
 export type { Attachment, Context, Message, Thread };
 
@@ -689,7 +690,7 @@ function mount(host: HTMLElement, opts: Options): Widget {
       appModel = asked;
       void loadModels().catch(() => {});
     }
-    const body = JSON.stringify(turnBody(message, attachments, newRequestId(), ctx, opts));
+    const body = JSON.stringify(turnBody(message, attachments, requestId(), ctx, opts));
     tn.open = () => fetch(`${base}/threads/${th.id}/turn`, { method: "POST", headers: { "content-type": "application/json" }, body, signal: tn.aborter.signal });
     tn.posted = true;
     await follow(tn);

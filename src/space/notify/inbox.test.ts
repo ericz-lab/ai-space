@@ -115,6 +115,51 @@ describe("Inbox", () => {
     expect(inbox.page({ filter: "done" }).summary).toEqual({ unread: 2, open: 1 });
   });
 
+  test("focus is unread threads and action threads not done", () => {
+    const readInfo = add("a", 1000);
+    const unreadInfo = add("a", 1100);
+    add("a", 1200, { level: "alert", key: "read-open" });
+    add("a", 1300, { level: "warn", key: "done" });
+    inbox.mark([readInfo, "k:a:read-open"], { read: true }, 2000);
+    inbox.mark(["k:a:done"], { done: true }, 2000);
+    expect(inbox.list({ filter: "focus" }).map((i) => i.thread)).toEqual(["k:a:read-open", unreadInfo]);
+    expect(inbox.page({ filter: "focus" })).toEqual({ items: inbox.list({ filter: "focus" }), summary: inbox.summary() });
+  });
+
+  test("a quiet app keeps only its alert and warn threads in the inbox; its own list shows all of it", () => {
+    add("feed", 1000, { text: "signal 1" });
+    add("feed", 1100, { level: "success", key: "s" });
+    add("feed", 1200, { level: "alert", key: "stall" });
+    add("feed", 1250, { level: "info", key: "turns" });
+    add("other", 1300, { text: "news" });
+    expect(inbox.summary()).toEqual({ unread: 5, open: 1 });
+    expect(inbox.quiet()).toEqual([]);
+
+    expect(inbox.setQuiet("feed", true, 2000)).toEqual(["feed"]);
+    expect(inbox.setQuiet("feed", true, 2100)).toEqual(["feed"]);
+    expect(inbox.list().map((i) => i.thread)).toEqual(["n_0005", "k:feed:stall"]);
+    expect(inbox.list({ filter: "focus" }).map((i) => i.thread)).toEqual(["n_0005", "k:feed:stall"]);
+    expect(inbox.list({ app: "feed" }).length).toBe(4);
+    expect(inbox.summary()).toEqual({ unread: 2, open: 1 });
+    expect(inbox.alerts(0)).toBe(1);
+    for (const opts of [{}, { app: "feed" }, { filter: "unread" as const }, { filter: "focus" as const }]) {
+      expect(inbox.page(opts)).toEqual({ items: inbox.list(opts), summary: inbox.summary() });
+    }
+
+    // The latest notification decides: a thread that turns alert comes back.
+    add("feed", 1400, { level: "alert", key: "turns" });
+    expect(inbox.list().map((i) => i.thread)).toContain("k:feed:turns");
+    expect(inbox.summary()).toEqual({ unread: 3, open: 2 });
+
+    // Read-all leaves what is hidden as it was; asked for the app, it reads all of it.
+    expect(inbox.readAll(3000)).toBe(3);
+    expect(inbox.list({ app: "feed", filter: "unread" }).length).toBe(2);
+    expect(inbox.readAll(3000, "feed")).toBe(2);
+
+    expect(inbox.setQuiet("feed", false, 4000)).toEqual([]);
+    expect(inbox.list().length).toBe(5);
+  });
+
   test("state of threads whose notifications were pruned is dropped on open", () => {
     const id = add("a", 1000);
     inbox.mark([id], { read: true }, 2000);

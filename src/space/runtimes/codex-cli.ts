@@ -7,6 +7,7 @@ import { spawnCollect } from "./process.ts";
 import { streamCodex } from "./codex-stream.ts";
 import { CodexLive } from "./codex-live.ts";
 import { LivePool } from "./live.ts";
+import { codexCliArgs, codexConversation } from "./cli-handoff.ts";
 import { readCodexTranscript, SESSION_ID_RE } from "./transcripts.ts";
 import { ustar } from "./tar.ts";
 import { assertCompletionMode, SSH_HOST_PATTERN, type AgentRun, type ChatTurn, type ChatCallbacks, type Backend, type CodexCliSpec, type CompleteInput, type GeneratedImage, type ImageInput, type RuntimeAdapter, type Usage } from "./types.ts";
@@ -129,6 +130,13 @@ export function createCodexCli(spec: CodexCliSpec, deps: Partial<{
     },
     closeLive: () => live.closeAll(),
     transcript: (cwd, sid) => readCodexTranscript(cwd, sid),
+    // Develop: chat or CLI (docs/develop.md#chat-or-cli): the same binary and environment as a chat turn's
+    interactiveCli: (s) => ({
+      argv: [...bin, ...codexCliArgs(s)],
+      env: s.env,
+      conversation: (since, exclude) => codexConversation(s.cwd, s.sessionId, since, exclude, s.env.CODEX_HOME || join(s.env.HOME ?? homedir(), ".codex")),
+    }),
+    closeLiveSession: (sid) => live.closeSession(sid),
   };
 }
 
@@ -208,6 +216,9 @@ export function codexImageArgs(bin: string[], input: Pick<ImageInput, "model" | 
     "--enable", "image_generation", "--enable", "code_mode", "--enable", "code_mode_host", "--enable", "skip_host_skill_discovery",
     ...input.files.flatMap((f) => ["--image", within(dir, f.name)]), "-"];
 }
+
+/** Whose list prices Codex's models are priced at (docs/prices.md); the adapter's own answers carry no cost. */
+export const CODEX_VENDOR = "openai";
 
 /** Marks each generated file after the event stream: `<marker> <name>`, then its base64 on one line. */
 export const IMAGE_MARKER = "@@space-image@@";
@@ -329,9 +340,11 @@ export function parseCodexOutput(raw: string): { text?: string; error?: string; 
 export function codexChatArgs(turn: ChatTurn, images: string[] = []): string[] {
   const sandbox = turn.permissionMode === "bypassPermissions" ? "danger-full-access" : turn.permissionMode === "acceptEdits" ? "workspace-write" : "read-only";
   return ["exec", "--skip-git-repo-check", "--json", "--sandbox", sandbox, "-c", 'approval_policy="never"', "-c", 'web_search="live"',
+    // The turn's extra directories (its memory) are writable where the sandbox writes at all.
+    ...(sandbox === "workspace-write" ? (turn.addDirs ?? []).flatMap((d) => ["--add-dir", d]) : []),
     ...(turn.model ? ["--model", turn.model] : []),
     ...(turn.systemPrompt ? ["-c", `developer_instructions=${JSON.stringify(turn.systemPrompt)}`] : []),
-    ...(turn.sessionId ? ["resume", turn.sessionId] : []), ...images.flatMap((path) => ["--image", path]), "-"];
+    ...(turn.sessionId ? [turn.fork ? "fork" : "resume", turn.sessionId] : []), ...images.flatMap((path) => ["--image", path]), "-"];
 }
 
 /**
@@ -362,7 +375,8 @@ function codexChat(bin: string[], turn: ChatTurn, cb: ChatCallbacks): { kill: ()
         }
       }
       if (turn.allowedTools?.length) throw new Error("Codex chat does not support custom tool allow-lists");
-      let sid = turn.sessionId;
+      // A fork's session is the one `thread.started` names, never the one it copied.
+      let sid = turn.fork ? undefined : turn.sessionId;
       const result = await spawnCollect([...bin, ...codexChatArgs(turn, paths)], {
         cwd: turn.cwd, env: turn.env, stdin: turn.message, signal: controller.signal,
         onLine(line) {

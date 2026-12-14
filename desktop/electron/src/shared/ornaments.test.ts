@@ -17,6 +17,7 @@ import {
   ballCenter,
   ballWindow,
   checkPicture,
+  CLOSE_TICKS,
   DIAMETER,
   decodeImage,
   dialItems,
@@ -35,9 +36,10 @@ import {
   sectionRequest,
   slotChoices,
   slotValue,
+  ticksAway,
 } from "./floating-ball.ts";
 import { t } from "./i18n.ts";
-import { circleStrips, isOverlayChannel, overlaySupport, overlayUsable, overlayWindowKind, parseOrnamentShot, passThroughBy } from "./overlay.ts";
+import { BALL, circleStrips, isOverlayChannel, overlaySupport, overlayUsable, overlayWindowKind, parseOrnamentShot, passThroughBy, PET } from "./overlay.ts";
 import { parseOpen } from "./quick-chat.ts";
 
 const MAC = { workArea: { x: 0, y: 25, width: 1440, height: 850 } };
@@ -85,6 +87,10 @@ describe("what each system gives the ornaments", () => {
     expect(isOverlayChannel("ball.press")).toBe(true);
     expect(isOverlayChannel("pet.open")).toBe(true);
     for (const bad of ["settings.set", "ball.", "ball.x.y", "connections.remove", "", 3]) expect(isOverlayChannel(bad)).toBe(false);
+    // Every channel the ball's and the pet's pages use passes the overlay preload, under its own name.
+    for (const [name, channel] of Object.entries(BALL)) expect(channel as string).toBe(`ball.${name}`);
+    for (const [name, channel] of Object.entries(PET)) expect(channel as string).toBe(`pet.${name}`);
+    for (const channel of [...Object.values(BALL), ...Object.values(PET)]) expect(isOverlayChannel(channel)).toBe(true);
     expect(parseOrnamentShot(["--ornament-shot=ball:dial", "--ornament-out=/tmp/a.png", "--screenshot=/tmp/m.png"])).toEqual({ kind: "ball", state: "dial", out: "/tmp/a.png" });
     expect(parseOrnamentShot(["--ornament-shot=ball:dial", "--ornament-out=/tmp/a.png"])).toBeUndefined();
     expect(parseOrnamentShot(["--ornament-shot=quick:dial", "--ornament-out=/x", "--screenshot=/y"])).toBeUndefined();
@@ -152,6 +158,18 @@ describe("the floating ball's settings and place", () => {
     expect(onShape({ x: 10, y: 10 }, true, d)).toBe(false);
     expect(outsideDial({ x: 500 + 88, y: 500 }, { x: 500, y: 500 })).toBe(false);
     expect(outsideDial({ x: 500 + 91, y: 500 }, { x: 500, y: 500 })).toBe(true);
+  });
+
+  test("the close delay counts only while the dial is on the screen: a page slow to hide the ball does not close it unseen", () => {
+    // Waiting for the page (longer than the close delay): the pointer away counts nothing.
+    let ticks = 0;
+    for (let i = 0; i < CLOSE_TICKS + 2; i++) ticks = ticksAway(ticks, true, false);
+    expect(ticks).toBe(0);
+    // Once shown, it closes after CLOSE_TICKS looks away; a look on the dial starts again.
+    for (let i = 0; i < CLOSE_TICKS - 1; i++) ticks = ticksAway(ticks, true, true);
+    expect(ticks).toBe(CLOSE_TICKS - 1);
+    expect(ticksAway(ticks, false, true)).toBe(0);
+    expect(ticksAway(ticks, true, true)).toBe(CLOSE_TICKS);
   });
 });
 

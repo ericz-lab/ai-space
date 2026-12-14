@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Manifest } from "./manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 import { INTERRUPTED, MAX_EVENT_REDELIVERIES, type Runner, Scheduler } from "./scheduler.ts";
 import { Store } from "./store.ts";
 import type { Task } from "./types.ts";
@@ -67,6 +67,20 @@ describe("manifest sync", () => {
     r = h.s.syncManifest(h.manifest([mt("a", { description: "changed" }), mt("b")]));
     expect(r.updated).toEqual(["b"]);
     expect(h.store.findTask("demo", "b")!.orphaned).toBe(false);
+  });
+
+  test("an interval task that has run before waits for its next slot when re-enabled", async () => {
+    const h = harness();
+    h.s.syncManifest(h.manifest([mt("a")]));
+    const a = h.store.findTask("demo", "a")!;
+    h.s.runNow(a.id);
+    await h.s.idle();
+    h.s.patchTask(a.id, { enabled: false });
+    h.advance(1_000);
+    h.s.patchTask(a.id, { enabled: null });
+    const task = h.store.getTask(a.id)!;
+    expect(task.state.lastRunAt).toBeDefined();
+    expect(task.state.nextRunAt).toBeGreaterThan(h.at());
   });
 
   test("operator overrides survive re-sync; schedule change resets nextRunAt", () => {

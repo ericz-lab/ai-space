@@ -6,15 +6,17 @@
  * topics, search, the board's cards and counts, the composer's commands, the lead's runtime and
  * what it can take, short times. `Orders.tsx` and the window's parts draw them.
  */
+import type { GoalView } from "./orders/orders-goal.ts";
 import { ENDED_STATES, type DelegationView } from "../space/agents/delegation-view.ts";
+import type { LeadView } from "../space/orders/service.ts";
 import { stripStatus } from "../space/orders/status.ts";
+import type { TopicIssue, TopicState } from "../space/orders/types.ts";
+import { CHAT_EFFORTS, type ChatFeatures as RuntimeChatFeatures } from "../space/runtimes/types.ts";
 import type { ChatStep, HistoryStep } from "./chat-steps.ts";
 import { type Key, type Lang, translate } from "./messages.ts";
 
-export type TopicState = "working" | "needs-you" | "done" | "failed";
-export type Permission = "ask" | "edit" | "full";
-/** Who leads a topic: the Director's row, or the member it was given to (`role: ""` once that member was removed). */
-export type LeadView = { agent: string; role: string; title: string; i18n?: { zh?: { title?: string } }; permission: Permission };
+export type { LeadView, TopicState };
+export type Permission = LeadView["permission"];
 export type TopicView = { id: number; title: string; sessionId: string | null; runId: string | null; state: TopicState; summary: string; createdAt: string; lastActiveAt: string; archived: boolean; orders?: number; asking?: string[]; delegations?: DelegationView[]; full?: boolean;
   /** The topic's own model for its next turn; null: the lead's setting. */
   model?: string | null;
@@ -27,18 +29,37 @@ export type TopicView = { id: number; title: string; sessionId: string | null; r
   /** The effort its next turns run with; null: the runtime's default. */
   effort?: string | null;
   /** How many of its waiting orders were queued for the next turn. */
-  queued?: number };
+  queued?: number;
+  /** The topic it was forked from (docs/sessions.md#forking-a-topic); `forkPending` until its first turn copied that conversation. */
+  forkedFrom?: number;
+  forkPending?: boolean;
+  /** The GitHub issue it was opened from (docs/orders.md#issues). */
+  issue?: TopicIssue;
+  /** Its goal, rounds and verdicts (docs/orders.md#goals). */
+  goal?: GoalView };
+export type { TopicIssue };
 export type OrderView = { id: number; label: string; topic: number | null; text: string; via: string | null; image?: { mime: string; bytes: number; url: string }; createdAt: string; routedBy: string | null; waiting: boolean; queued?: boolean; runId?: string | null };
 export type Message = { role: "user"; text: string } | { role: "ai"; text: string; steps?: HistoryStep[] };
 /** An imported room's conversation (hive): read-only; the first new turn in the topic was given it. */
 export type ImportedTranscript = { source: string; given: boolean; lines: { at: string; who: string; text: string }[] };
-/** What each runtime's chat takes (`GET /api/orders` → `capabilities`). */
-export type ChatFeatures = { plan: boolean; effort: boolean; steer: boolean };
+/**
+ * What each runtime's chat takes (`GET /api/orders` → `capabilities`): the three the Orders page reads.
+ * `fork` is left out on purpose: the page does not use it, and a Space from before it answers without it.
+ */
+export type ChatFeatures = Pick<RuntimeChatFeatures, "plan" | "effort" | "steer">;
 /** A team member as `GET /api/team` lists it. */
 export type Member = { role: string; title: string; i18n?: { zh?: { title?: string } }; agent: string; summary: string; model: string | null; permission: Permission; enabled: boolean; builtin: boolean; updatedAt: string };
 
-/** What the window has open: nothing, a new order, a topic's conversation, or one delegation of a topic. */
-export type Selection = null | { kind: "new" } | { kind: "topic"; topic: number } | { kind: "delegation"; topic: number; delegation: number };
+/** What the window has open: nothing, a new order, a topic's conversation, one delegation of a topic, a group, or a new group. */
+export type Selection = null | { kind: "new" } | { kind: "topic"; topic: number } | { kind: "delegation"; topic: number; delegation: number } | { kind: "group"; group: number } | { kind: "newGroup" };
+
+/** A member of a group (docs/orders.md#groups): the team's name and permission, and what it does now. */
+export type GroupMemberStatus = "idle" | "queued" | "working" | "waiting";
+export type GroupMemberView = { role: string; agent: string; title: string; i18n?: { zh?: { title?: string } }; permission: Permission; status: GroupMemberStatus; sessionId: string | null; runId?: string; lead: boolean; missing?: true };
+/** A group as `GET /api/orders` lists it. */
+export type GroupView = { id: number; kind: "group"; title: string; state: TopicState; summary: string; createdAt: string; lastActiveAt: string; archived: boolean; lead: string; members: GroupMemberView[]; messages: number; asking?: string[] };
+/** One row of a group's conversation: the person's words, a member's turn (queued, running, ended), or a held hand-over (`speaker: "space"`, `text` the member it was for). */
+export type GroupMessageView = { id: number; speaker: string; agent?: string; text: string; status: "said" | "pending" | "running" | "done" | "error" | "stopped" | "cancelled" | "held"; trigger?: "person" | "agent"; cause?: number; runId?: string; createdAt: string; endedAt?: string; error?: string };
 /** The window's three views: the topics, the board of all work, the scheduled orders. */
 export type OrdersView = "topics" | "board" | "scheduled";
 
@@ -73,9 +94,6 @@ const GROUPS: TopicGroup[] = ["needs", "working", "ended"];
 export type Glyphish = "working" | "needs" | "done" | "failed" | "idle";
 export const TOPIC_GLYPH: Record<TopicState, Glyphish> = { working: "working", "needs-you": "needs", done: "done", failed: "failed" };
 export const DELEGATION_GLYPH: Record<DelegationView["state"], Glyphish> = { running: "working", waiting: "needs", done: "done", stopped: "idle", error: "failed", timeout: "failed", interrupted: "failed" };
-/** The `status` dot's class for a topic's and a delegation's state (kept for the chat's own steps). */
-export const TOPIC_DOT: Record<TopicState, string> = { working: "ok", "needs-you": "paused", done: "", failed: "down" };
-export const DELEGATION_DOT: Record<DelegationView["state"], string> = { running: "ok", waiting: "paused", done: "", stopped: "", error: "down", timeout: "down", interrupted: "down" };
 
 const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0);
 const ended = (d: DelegationView) => (ENDED_STATES as readonly string[]).includes(d.state);
@@ -124,8 +142,9 @@ export function defaultTopic(topics: TopicView[]): number | null {
  * What stays open once the list changed: a topic that left it (archived, deleted) closes, and a
  * delegation its topic no longer lists falls back to the topic.
  */
-export function resolveSelection(sel: Selection, topics: TopicView[]): Selection {
-  if (!sel || sel.kind === "new") return sel;
+export function resolveSelection(sel: Selection, topics: TopicView[], groups: GroupView[] = []): Selection {
+  if (!sel || sel.kind === "new" || sel.kind === "newGroup") return sel;
+  if (sel.kind === "group") return groups.some((g) => g.id === sel.group) ? sel : null;
   const topic = topics.find((tp) => tp.id === sel.topic);
   if (!topic) return null;
   if (sel.kind === "delegation" && !(topic.delegations ?? []).some((d) => d.id === sel.delegation)) return { kind: "topic", topic: topic.id };
@@ -243,6 +262,29 @@ export function steeredOrders(history: Message[], orders: OrderView[], live?: { 
   return { after, live: liveOut };
 }
 
+// ---------------------------------------------------------------- a delegate's conversation
+
+/**
+ * A delegation's brief as the delegate's session holds it: the message starts (after any note the
+ * platform put before it) with the header `〔Delegation #3 · from the Director〕`. The delegation's
+ * id, who it names as the delegator, and the brief after the header; undefined for a message without
+ * one (the person typed it in the delegate's own chat).
+ */
+export function parseBrief(text: string): { id: number; from: string; text: string } | undefined {
+  const m = /(?:^|\n)〔Delegation #(\d+) · from ([^〕\n]+)〕[ \t]*\n?/.exec(text);
+  return m ? { id: Number(m[1]), from: m[2]!.trim(), text: text.slice(m.index + m[0].length).trim() } : undefined;
+}
+
+/**
+ * The messages added to a delegation (`say` notes) that none of `texts` holds (the transcript's
+ * user messages; while it runs, also the run's message and its steer steps): a runtime may take
+ * them into the turn without writing them down, so the page draws them itself.
+ */
+export function missingSays<N extends { kind: string; text: string }>(notes: N[], texts: string[]): N[] {
+  const held = texts.map(flat).filter(Boolean);
+  return notes.filter((n) => n.kind === "say" && !!flat(n.text) && !held.some((t) => t.includes(flat(n.text))));
+}
+
 // ---------------------------------------------------------------- search and moving through the list
 
 /** The topics whose title or summary holds every word of the query, any case; all for an empty query. */
@@ -290,20 +332,6 @@ export function topicLine(topic: TopicView, lang: Lang, members: Parameters<type
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-/** A short relative time for a row's corner: now, 5m, 3h, 2d, then the date. */
-export function shortAgo(iso: string, lang: Lang, now = Date.now()): string {
-  const ms = now - time(iso);
-  if (!Number.isFinite(ms) || !time(iso)) return "";
-  const m = Math.floor(ms / 60_000);
-  if (m < 1) return translate(lang, "orders.ago.now");
-  if (m < 60) return translate(lang, "orders.ago.m", { n: m });
-  const h = Math.floor(m / 60);
-  if (h < 24) return translate(lang, "orders.ago.h", { n: h });
-  const d = Math.floor(h / 24);
-  if (d < 7) return translate(lang, "orders.ago.d", { n: d });
-  return new Date(time(iso)).toLocaleDateString(lang === "zh" ? "zh-CN" : "en", { month: "short", day: "numeric" });
-}
-
 /** A running turn's elapsed time as m:ss, or h:mm:ss past an hour. */
 export function elapsed(startMs: number, now = Date.now()): string {
   const s = Math.max(0, Math.floor((now - startMs) / 1000));
@@ -328,7 +356,8 @@ export function leadRuntime(x: { topicRuntime?: string | null; chosenModel?: str
 /** What a runtime takes; a runtime the page does not know (or none) takes plan and effort, and an added message, as asked. */
 export const featuresOf = (caps: Record<string, ChatFeatures> | undefined, runtime: string | null): ChatFeatures => (runtime && caps?.[runtime]) || { plan: true, effort: true, steer: true };
 
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+/** Claude Code's effort levels, the Server's own list (runtimes/types.ts imports nothing at run time, so it is browser-safe). */
+export const EFFORTS = CHAT_EFFORTS;
 
 /** What Enter and Alt+Enter do with the box's words while a turn runs: add to it now, or queue for the next. */
 export function sendWhen(running: boolean, canSteer: boolean, alt: boolean): "now" | "queue" {
@@ -338,16 +367,27 @@ export function sendWhen(running: boolean, canSteer: boolean, alt: boolean): "no
 
 // ---------------------------------------------------------------- the composer's commands
 
-export type SlashCommand = "new" | "plan" | "model" | "effort" | "to" | "stop" | "queue" | "schedule" | "rename" | "archive" | "board" | "settings" | "help";
-export const SLASH_COMMANDS: SlashCommand[] = ["new", "plan", "model", "effort", "to", "stop", "queue", "schedule", "rename", "archive", "board", "settings", "help"];
+export type SlashCommand = "new" | "plan" | "model" | "effort" | "to" | "stop" | "queue" | "schedule" | "rename" | "archive" | "done" | "board" | "settings" | "help";
+export const SLASH_COMMANDS: SlashCommand[] = ["new", "plan", "model", "effort", "to", "stop", "queue", "schedule", "rename", "archive", "done", "board", "settings", "help"];
+
+/**
+ * Whether the person can mark a topic done (Done in the rail, `/done`): it waits for them or failed,
+ * and nothing of it runs or waits on an approval (its lead's turn, a delegation). The server refuses
+ * the rest (409), since the end of what runs decides the state.
+ */
+export function canFinish(topic: Pick<TopicView, "state" | "asking" | "delegations">, running: boolean): boolean {
+  if (topic.state !== "needs-you" && topic.state !== "failed") return false;
+  return !running && !topic.asking?.length && runningDelegations(topic as TopicView).length === 0;
+}
 
 /** The commands the box offers where it is (a topic or a new order, a turn running or not), filtered by what was typed after `/`. */
-export function slashMatches(typed: string, where: { inTopic: boolean; running: boolean; effort: boolean }): SlashCommand[] {
+export function slashMatches(typed: string, where: { inTopic: boolean; running: boolean; effort: boolean; canFinish?: boolean }): SlashCommand[] {
   const q = typed.replace(/^\//, "").toLowerCase();
   return SLASH_COMMANDS.filter((c) => {
     if (c === "to" && where.inTopic) return false;
     if ((c === "rename" || c === "archive") && !where.inTopic) return false;
     if (c === "stop" && !where.running) return false;
+    if (c === "done" && !(where.inTopic && where.canFinish)) return false;
     if (c === "effort" && !where.effort) return false;
     return c.startsWith(q);
   });
@@ -428,3 +468,73 @@ export const monogram = (name: string) => (Array.from(name.trim())[0] ?? "?").to
 
 /** The key of a word list item. */
 export const KEY: Record<BoardColumn, Key> = { needs: "orders.board.needs", working: "orders.board.working", done: "orders.board.done" };
+
+// ---------------------------------------------------------------- groups (docs/orders.md#groups)
+
+/** The words that address every member of a group, as the server reads them. */
+export const GROUP_ALL = ["all", "所有人"] as const;
+
+/** A group member's name in the language; a member that left the team keeps its role. */
+export const groupMemberName = (lang: Lang, m: Pick<GroupMemberView, "title" | "i18n" | "role">) => nameIn(lang, m) || m.role;
+
+/** The member a row of the conversation is: the group's member by role, else (it left) its role. */
+export function speakerName(lang: Lang, members: GroupMemberView[], speaker: string): string {
+  const m = members.find((x) => x.role === speaker);
+  return m ? groupMemberName(lang, m) : speaker;
+}
+
+/** A group's row in the left column: what it asks, who works, or its last words. */
+export function groupLine(g: GroupView, lang: Lang): { kind: "asking" | "working" | "ended"; text: string } {
+  if (g.state === "needs-you") return { kind: "asking", text: clip(plainWords(g.asking?.[0] ?? firstWords(g.summary)), 120) };
+  const busy = g.members.find((m) => m.status === "working" || m.status === "waiting");
+  if (g.state === "working" && busy) return { kind: "working", text: translate(lang, "orders.row.working", { who: groupMemberName(lang, busy) }) };
+  return { kind: "ended", text: clip(firstWords(g.summary), 120) };
+}
+
+/** The groups whose title, last words or members' names hold every word of the query. */
+export function searchGroups(groups: GroupView[], query: string): GroupView[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return groups;
+  return groups.filter((g) => {
+    const hay = `${g.title}\n${g.summary}\n${g.members.map((m) => `${m.role} ${m.title} ${m.i18n?.zh?.title ?? ""}`).join(" ")}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+/**
+ * The `@` being typed at the caret: the word after the last `@` before it (no space in between, the
+ * `@` at the start or after a space); null when the caret is not in one.
+ */
+export function mentionQuery(text: string, caret: number): { start: number; typed: string } | null {
+  const before = text.slice(0, caret);
+  const m = /(^|[\s(（,，、])@([^\s@]*)$/.exec(before);
+  return m ? { start: before.length - m[2]!.length - 1, typed: m[2]! } : null;
+}
+
+/** A member offered by the `@` list: a group member, or everyone. */
+export type MentionOption = { key: string; name: string; insert: string; hint: string; all?: boolean };
+
+/** What `@` offers: the members whose role or name starts with or holds what was typed, then everyone. */
+export function mentionOptions(members: GroupMemberView[], typed: string, lang: Lang): MentionOption[] {
+  const q = typed.toLowerCase();
+  const starts = (m: GroupMemberView) => m.role.startsWith(q) || m.title.toLowerCase().startsWith(q) || (m.i18n?.zh?.title ?? "").startsWith(typed);
+  const out: MentionOption[] = members
+    .filter((m) => !q || starts(m) || m.role.includes(q) || m.title.toLowerCase().includes(q) || (m.i18n?.zh?.title ?? "").includes(typed))
+    // What starts with the typed letters first.
+    .sort((a, b) => Number(starts(b)) - Number(starts(a)))
+    .map((m) => {
+      const name = groupMemberName(lang, m);
+      // The name as typed when it is one word, else the role: the server reads either.
+      return { key: m.role, name, insert: /\s/.test(name) ? m.role : name, hint: `@${m.role}` };
+    });
+  const allName = lang === "zh" ? "所有人" : "all";
+  if (!q || GROUP_ALL.some((a) => a.startsWith(q) || a.includes(typed)) || "everyone".startsWith(q)) out.push({ key: "@all", name: translate(lang, "orders.group.all"), insert: allName, hint: translate(lang, "orders.group.allHint"), all: true });
+  return out;
+}
+
+/** The text with the `@` at `start` (and what was typed after it) replaced by the member's mention and a space; the caret after it. */
+export function insertMention(text: string, at: { start: number; typed: string }, insert: string): { text: string; caret: number } {
+  const head = `${text.slice(0, at.start)}@${insert} `;
+  const tail = text.slice(at.start + 1 + at.typed.length).replace(/^ /, "");
+  return { text: head + tail, caret: head.length };
+}

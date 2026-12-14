@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRoutes } from "./api.ts";
-import { loadManifest } from "./manifest.ts";
+import { loadManifest } from "../manifest/manifest.ts";
 import { Scheduler } from "./scheduler.ts";
 import { Store } from "./store.ts";
 
@@ -130,6 +130,28 @@ describe("scheduler api", () => {
     const r = await call("/api/tasks", { method: "POST", headers: auth, body: JSON.stringify({ app: "demo", name: "x", schedule: { kind: "cron", expr: "bad" }, target: { kind: "command", command: "true" } }) });
     expect(r.status).toBe(400);
     expect(r.body.error).toMatch(/invalid cron/);
+  });
+
+  test("a create body's target is decoded by its kind, with the path of a bad field", async () => {
+    const create = (body: unknown) => call("/api/tasks", { method: "POST", headers: auth, body: JSON.stringify(body) });
+    const task = { app: "demo", name: "decoded", schedule: { kind: "every", everyMs: 3_600_000 } };
+    for (const [target, error] of [
+      [{ kind: "http" }, "target.url must be a string"],
+      [{ kind: "http", url: "http://127.0.0.1:1/", method: "FETCH" }, "target.method must be one of GET, POST, PUT, PATCH, DELETE"],
+      [{ kind: "command", command: 1 }, "target.command must be a string"],
+      [{ kind: "agent", runtime: "claude" }, "target.prompt must be a string"],
+      [{ kind: "ftp" }, "target.kind must be one of http, command, agent"],
+    ] as const) {
+      const r = await create({ ...task, target });
+      expect(r.status).toBe(400);
+      expect(r.body.error).toBe(error);
+    }
+    expect((await create(null)).body.error).toBe("the body must be an object");
+    const ok = await create({ ...task, target: { kind: "http", url: "http://127.0.0.1:1/", method: "post", extra: 1 } });
+    expect(ok.body.error).toBeUndefined();
+    expect(ok.status).toBe(201);
+    expect(ok.body.task.target).toEqual({ kind: "http", method: "POST", url: "http://127.0.0.1:1/" });
+    await call(`/api/tasks/${ok.body.task.id}`, { method: "DELETE", headers: auth });
   });
 
   test("the sync routes register the resolved manifest, as boot does", async () => {

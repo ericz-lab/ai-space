@@ -1,4 +1,6 @@
+import { type Fields, fieldsOrNull, lenient, number, object, string, withDefault } from "../decode.ts";
 import { availabilityOf } from "../model/health.ts";
+import { SPACE_APP } from "../space-app.ts";
 import type { RemoteRuntimes } from "../runtimes/registry.ts";
 import { RUNTIME_KINDS, Unsupported, type Backend, type CompleteFile, type CompleteInput, type CompleteOutcome, type ImageInput, type ImageOutcome, type OnDelta, type RuntimeAdapter, type RuntimeKind, type Usage } from "../runtimes/types.ts";
 import type { PeerClient } from "./client.ts";
@@ -31,11 +33,34 @@ const LINK_STATUS = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 5
 
 type Call = { model?: string; usage?: Usage; costUsd?: number };
 
+/**
+ * The ledger row a peer answers with, read leniently: a field of the wrong type is left out rather
+ * than refusing the answer, and a usage without the cache counts (none is ever sent without them,
+ * but they are the newest) reads them as 0. A usage that is not one is dropped, so it never reaches
+ * this hub's ledger as something else.
+ */
+const callOf = lenient(
+  object({
+    model: lenient(string),
+    usage: lenient(object({ inputTokens: number, cacheWriteTokens: withDefault(number, 0), cacheReadTokens: withDefault(number, 0), outputTokens: number })),
+    costUsd: lenient(number),
+  }),
+);
+
+/** One picture of a peer's answer: skipped unless both fields are strings. */
+const peerImage = lenient(object({ type: string, data: string }));
+
+/** A peer's JSON answer or stream event: its fields, unchecked but for the ledger row in `call`; null when it is not an object. */
+function answerOf(raw: unknown): (Fields & { call?: Call }) | null {
+  const f = fieldsOrNull(raw);
+  return f && { ...f, call: callOf(f.call, "call") };
+}
+
 export function createPeerRuntime(client: PeerClient, hub: string, runtime: { name: string; kind: RuntimeKind; image: boolean }, opts: { backoffMs?: number; linkMs?: number; log?: (line: string) => void } = {}): RuntimeAdapter {
   const backend: Backend = `peer:${client.name}`;
   const log = opts.log ?? ((line: string) => console.error(line));
   const fail = (error: string, call?: Call): CompleteOutcome => ({ ok: false, error, backend, ...figures(call) });
-  const callerOf = (input: { caller?: string }) => `${hub}/${input.caller ?? "space"}`;
+  const callerOf = (input: { caller?: string }) => `${hub}/${input.caller ?? SPACE_APP}`;
   const post = (path: string, input: { caller?: string; timeoutMs: number }, body: Record<string, unknown>, signal?: AbortSignal, timeoutMs = input.timeoutMs + LINK_MS) =>
     client.request(path, {
       method: "POST",
@@ -43,7 +68,7 @@ export function createPeerRuntime(client: PeerClient, hub: string, runtime: { na
       body: JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
-  const linkError = (r: Response, j: { error?: unknown } | null): string => {
+  const linkError = (r: Response, j: Fields | null): string => {
     if (r.status === 401) return `peer ${client.name} rejected the token`;
     if (r.status === 404) return `peer ${client.name} does not serve model calls (an older ai-space)`;
     return typeof j?.error === "string" ? j.error : `peer ${client.name}: HTTP ${r.status}`;
@@ -107,7 +132,7 @@ export function createPeerRuntime(client: PeerClient, hub: string, runtime: { na
           await r.body?.cancel().catch(() => {});
           continue;
         }
-        const j = (await r.json().catch(() => null)) as { ok?: boolean; text?: unknown; error?: unknown; call?: Call } | null;
+        const j = answerOf(await r.json().catch(() => null));
         if (r.ok && j?.ok === true && typeof j.text === "string") return { ok: true, text: j.text, backend, ...figures(j.call) };
         return fail(linkError(r, j), j?.call);
       }
@@ -120,9 +145,9 @@ export function createPeerRuntime(client: PeerClient, hub: string, runtime: { na
       } catch (e) {
         return { ok: false, error: signal?.aborted ? "aborted" : `peer ${client.name}: ${(e as Error).message}`, backend };
       }
-      const j = (await r.json().catch(() => null)) as { ok?: boolean; text?: unknown; error?: unknown; images?: { type?: unknown; data?: unknown }[]; call?: Call } | null;
+      const j = answerOf(await r.json().catch(() => null));
       if (r.ok && j?.ok === true && typeof j.text === "string" && Array.isArray(j.images)) {
-        const images = j.images.filter((i) => typeof i.type === "string" && typeof i.data === "string").map((i) => ({ type: i.type as string, bytes: new Uint8Array(Buffer.from(i.data as string, "base64")) }));
+        const images = j.images.flatMap((raw: unknown, i) => peerImage(raw, `images[${i}]`) ?? []).map((i) => ({ type: i.type, bytes: new Uint8Array(Buffer.from(i.data, "base64")) }));
         return { ok: true, text: j.text, images, backend, ...figures(j.call) };
       }
       return { ok: false, error: linkError(r, j), backend, ...figures(j?.call) };
@@ -204,7 +229,7 @@ async function readStream(r: Response, onDelta: OnDelta | undefined, fail: (erro
           else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
         }
         if (!data.length) continue;
-        const j = JSON.parse(data.join("\n")) as { text?: unknown; error?: unknown; call?: Call };
+        const j = answerOf(JSON.parse(data.join("\n"))) ?? {};
         if (name === "delta" && typeof j.text === "string") onDelta?.(j.text);
         else if (name === "done" && typeof j.text === "string") return { ok: true, text: j.text, backend, ...figures(j.call) };
         else if (name === "error") return fail(typeof j.error === "string" ? j.error : "the peer reported an error", j.call);

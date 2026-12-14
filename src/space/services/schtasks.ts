@@ -14,7 +14,7 @@ import { lastLine } from "./manager.ts";
  * The task runs the launcher under `conhost.exe --headless`, so no console window opens at
  * logon. The Task Scheduler knows less than systemd or launchd do: its "end" stops the launcher
  * and leaves what the launcher started, and its state comes back in the system's language. So
- * this file only registers, enables, starts and deletes; `service.ts` reads "running" from the
+ * this file only registers, enables, starts and deletes; `server.ts` reads "running" from the
  * workspace's lock and stops the process the lock names.
  */
 

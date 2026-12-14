@@ -19,7 +19,7 @@ Behaviour-level cards for the web panel (`src/web/`), for a coding agent that ha
 - Prefer handles cited from source: `data-entry` on tiles (`builtin:settings`, `app:<id>`, `agent:<id>`), `data-widget`, `data-section`, `data-view`, `role` plus the accessible name from `t()` (both languages are given in the cards), and link fragments. Class names are a fallback, coordinates never.
 - Panel links (`src/web/panel-link.ts`): `#inbox`, `#terminal`, `#desktop`, `#settings`, `#settings=<section>`, `#shortcuts`, `#store`, `#orders`, `#order=<id>`, `#chat`, `#chat=<app>/<agent>&text=…`; page links `#library`, `#screen=<n>` (1 is home), `#screen`, `#new-screen`. The panel clears the fragment once read. A built-in's own page is `/?page=<name>` (`store`, `orders`, `inbox`, `shortcuts`, `terminal`, `desktop`, `settings`, `chat`).
 - In a browser a built-in tile opens a new tab; the driver stays on its page. Use `goto '#<name>'` (window over the launcher) or `goto '/?page=<name>'` (the page) instead of clicking the tile and following the tab.
-- Several windows (chat, Orders, Inbox, Terminal, Shortcuts) stay mounted when closed and are hidden by `.overlay.off`; assert visibility, not presence. Settings and the App Store mount only while open.
+- Several windows (chat, Orders, Inbox, Terminal, Shortcuts) stay mounted when closed and are hidden by `.overlay.off`; assert visibility, not presence. Settings and the App Store mount only while open (and for the 140 ms exit). Every window is the shell in `src/web/Window.tsx`: the surface has `win win-<size>`, `role=dialog` named by its title, and a close button `role=button[name="Close"]`; confirmations are `Dialog`s (`.win-dialog`, `role=alertdialog`, Cancel carries `data-cancel`) above every window.
 - Many actions change the real Space (layout, orders, team, gateway files, installed apps) and some spend tokens. Each card's Gotchas says which; record and restore what a test changes.
 - Use `eval` to read state after a user path ran, not to replace the path. The long press is `hold`, a native `confirm()` is answered with `dialog accept|dismiss`, a `<select>` is click, ArrowDown, Enter.
 - Each card's drive block was run live against a fresh `up`; a step that needs more than a fresh instance (a signed-in runtime, a live app, a provider key, network) sits in a separate block that names the prerequisite.
@@ -42,11 +42,11 @@ Surfaces seen while writing these cards, with their main file, for a later pass:
 
 - Home screen, screens and dock: `src/web/App.tsx`, `src/web/ScreenNav.tsx`, `src/web/screens.ts` (← →, Escape, `#screen=`, swipe).
 - Library and add mode: `src/web/Library.tsx`.
-- Command box (omnibox), actions and voice input: `src/web/Omnibox.tsx`, `src/web/omnibox.ts`, `src/web/ActionRunner.tsx` (Cmd/Ctrl+K).
+- Command box (omnibox), actions and voice input: `src/web/Omnibox.tsx`, `src/space/shortcuts/ranking.ts`, `src/web/ActionRunner.tsx` (Cmd/Ctrl+K).
 - Shortcuts window: `src/web/Shortcuts.tsx`.
 - Inbox: `src/web/Inbox.tsx` (`#inbox`).
 - Terminal: `src/web/Terminal.tsx`, `src/web/TerminalKeyRow.tsx` (`#terminal`; off unless `SPACE_TERMINAL_ENABLED=1`).
-- Remote desktop viewer: `src/web/Desktop.tsx` (`#desktop`).
+- Remote desktop viewer: `src/web/remote-desktop/Desktop.tsx` (`#desktop`).
 - Settings → General, Appearance, Automation (tasks, events), Usage, Status, Packages, Account: `src/web/App.tsx`, `src/web/ThemeSettings.tsx`, `src/web/Tasks.tsx`, `src/web/Events.tsx`, `src/web/Activity.tsx`, `src/web/SettingsStatus.tsx`, `src/web/Packages.tsx`, `src/web/Auth.tsx`.
 - Fix this (随手改) button on app pages and its settings: `src/web/feedback-widget/`, `src/web/FeedbackSettings.tsx`, `src/space/feedback/`.
 - Sign-in (built-in auth): `src/web/Auth.tsx`, `docs/auth.md`.

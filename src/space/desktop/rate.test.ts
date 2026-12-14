@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BUDGET_FLOOR_BYTES, budgetOf, plan, qualityOf, rateStart, rateStep, type RateState } from "./rate.ts";
+import { BUDGET_FLOOR_BYTES, FULL_MAX_WIDTH, budgetOf, plan, qualitiesFor, qualityOf, rateStart, rateStep, type RateState } from "./rate.ts";
 
 const HOST = { maxWidth: 2560, fps: 30, bitrateKbps: 8000 };
 
@@ -22,7 +22,29 @@ describe("quality presets", () => {
     expect(plan("smooth", "local", small)).toEqual({ maxWidth: 1024, fps: 15, capKbps: 1000, startKbps: 800 });
   });
 
+  test("full sends the screen's own pixels unless the operator set a width, and never past H.264's frame", () => {
+    const unset = { maxWidth: 1920, widthCap: null, fps: 30, bitrateKbps: 8000 };
+    expect(plan("full", "local", unset)).toEqual({ maxWidth: FULL_MAX_WIDTH, fps: 30, capKbps: 8000, startKbps: 8000 });
+    expect(plan("full", "channel", unset)).toEqual({ maxWidth: FULL_MAX_WIDTH, fps: 30, capKbps: 8000, startKbps: 3000 });
+    expect(plan("full", "local", { ...unset, maxWidth: 2560, widthCap: 2560 }).maxWidth).toBe(2560);
+    expect(plan("full", "local", { ...unset, maxWidth: 7680, widthCap: 7680 }).maxWidth).toBe(FULL_MAX_WIDTH);
+    // The other presets keep their numbers.
+    expect(plan("sharp", "local", unset).maxWidth).toBe(1920);
+    expect(plan("auto", "local", unset).maxWidth).toBe(1920);
+  });
+
+  test("full is offered only where it sends more than sharp", () => {
+    const unset = { maxWidth: 1920, widthCap: null, fps: 30, bitrateKbps: 8000 };
+    expect(qualitiesFor(2880, unset)).toEqual(["auto", "full", "sharp", "balanced", "smooth"]);
+    expect(qualitiesFor(1920, unset)).toEqual(["auto", "sharp", "balanced", "smooth"]);
+    expect(qualitiesFor(undefined, unset)).not.toContain("full");
+    expect(qualitiesFor(2880, { ...unset, widthCap: 1920 })).not.toContain("full");
+    expect(qualitiesFor(2880, { ...unset, maxWidth: 2560, widthCap: 2560 })).not.toContain("full");
+    expect(qualitiesFor(3840, { ...unset, maxWidth: 2560, widthCap: 2560 })).not.toContain("full");
+  });
+
   test("an absent or unknown quality is auto", () => {
+    expect(qualityOf("full")).toBe("full");
     expect(qualityOf(undefined)).toBe("auto");
     expect(qualityOf("ultra")).toBe("auto");
     expect(qualityOf("smooth")).toBe("smooth");

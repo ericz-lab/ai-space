@@ -1,6 +1,6 @@
 import { lstat, mkdir, readdir, readlink, unlink } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
-import { linkDirectory } from "./links.ts";
+import { linkDirectory } from "./host-fs.ts";
 
 /**
  * One skill directory for the whole workspace.

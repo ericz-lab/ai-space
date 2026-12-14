@@ -5,35 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
-import { chatArgs } from "../runtimes/claude-code.ts";
 import { type RuntimeRegistry, claudeOnly } from "../runtimes/registry.ts";
-import { loadManifest } from "../scheduler/manifest.ts";
+import { loadManifest } from "../manifest/manifest.ts";
 import { workspacePaths } from "../workspace.ts";
-import { createAgentRoutes, supportsChatImages } from "./api.ts";
+import { type Agents, createAgentRoutes, createAgents, supportsChatImages } from "./api.ts";
 import { runResponse } from "./runtime.ts";
 import { RunRegistry } from "./runs.ts";
 import { SessionStore } from "./sessions.ts";
-import { parseTranscript, transcriptPath } from "./transcript.ts";
+import { claudeTranscriptPath, parseClaudeTranscript } from "../runtimes/transcripts.ts";
 import { claudeProjectDir } from "../runtimes/transcripts.ts";
 import { CAN_SYMLINK } from "../testing.ts";
+import { fakeChatBin } from "./testing-chat.ts";
 
-// A stand-in for the claude CLI: prints the message (on stdin) and its arguments back as stream-json events.
-const FAKE_CLI = `
-const args = process.argv.slice(2);
-let msg = await new Response(Bun.stdin.stream()).text();
-if (args.includes("--input-format")) {
-  const input = JSON.parse(msg);
-  msg = JSON.stringify(input.message.content);
-}
-const resume = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : "";
-const sid = resume ? "cafe0002-0000-4000-8000-000000000000" : "cafe0001-0000-4000-8000-000000000000";
-const out = (o) => console.log(JSON.stringify(o));
-if (msg === "crash") { console.error("boom"); process.exit(3); }
-if (msg === "slow") await new Promise((r) => setTimeout(r, 250));
-out({ type: "system", subtype: "init", session_id: sid, model: "fake", cwd: process.cwd() });
-out({ type: "assistant", message: { content: [{ type: "text", text: "echo " + msg + " | " + args.slice(2).filter((a) => a.startsWith("--")).join(" ") + " | prompt=" + (args[args.indexOf("--append-system-prompt") + 1] ?? "").slice(0, 40) + " | cwd=" + process.cwd() }] } });
-out({ type: "result", session_id: sid, is_error: false });
-`;
 
 let server: ReturnType<typeof Bun.serve>;
 let base = "";
@@ -41,6 +24,7 @@ let home = "";
 let appDir = "";
 let runtimes: RuntimeRegistry;
 let heldApps = 0;
+let agentsApi: Agents;
 const sessions = new SessionStore(new Database(":memory:"));
 
 beforeAll(async () => {
@@ -51,15 +35,11 @@ beforeAll(async () => {
   await writeFile(join(appDir, "space.yaml"), "name: notes\ntitle: Notes\ndescription: Personal notes.\nagents:\n  - { name: librarian, prompt: agents/librarian.md, tools: [Read, Grep], model: haiku }\n  - { name: coder, runtime: codex }\n");
   await writeFile(join(appDir, "agents", "librarian.md"), "You are the librarian.");
   await writeFile(join(appDir, "AGENTS.md"), "# Notes\nRead this first.");
-  await writeFile(join(home, "fake-claude.js"), FAKE_CLI);
-  runtimes = claudeOnly([process.execPath, join(home, "fake-claude.js")], { chatArgs: ["--extra"] });
+  runtimes = claudeOnly(fakeChatBin("echo"), { chatArgs: ["--extra"] });
   const registry = new AppRegistry();
   await registry.set(await loadManifest(appDir));
-  server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    routes: createAgentRoutes({ ws, registry, layout: new LayoutStore(new Database(":memory:")), sessions, runtimes, defaultModel: "sonnet", home, holdApp: async () => { heldApps++; return () => { heldApps--; }; } }),
-  });
+  agentsApi = createAgents({ ws, registry, layout: new LayoutStore(new Database(":memory:")), sessions, runtimes, defaultModel: "sonnet", home, holdApp: async () => { heldApps++; return () => { heldApps--; }; } });
+  server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: agentsApi.routes });
   base = `http://127.0.0.1:${server.port}`;
 });
 
@@ -81,16 +61,6 @@ describe("chat images", () => {
     expect(supportsChatImages("deepseek-harness", true)).toBe(true);
     expect(supportsChatImages("deepseek-harness", false)).toBe(false);
     expect(supportsChatImages("anthropic-api", true)).toBe(false);
-  });
-});
-
-describe("chat runtime", () => {
-  test("chatArgs builds the claude command line", () => {
-    expect(chatArgs({ message: "hi", cwd: "/x" })).toEqual(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]);
-    expect(chatArgs({ message: "hi", cwd: "/x", model: "opus", sessionId: "abc12345", permissionMode: "acceptEdits", systemPrompt: "S", allowedTools: ["Read", "Bash(ls *)"] }, ["--z"])).toEqual([
-      "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", "opus", "--resume", "abc12345", "--permission-mode", "acceptEdits", "--append-system-prompt", "S", "--allowedTools", "Read,Bash(ls *)", "--z",
-    ]);
-    expect(chatArgs({ message: "hi", cwd: "/x", permissionMode: "root" })).not.toContain("--permission-mode");
   });
 });
 
@@ -116,7 +86,10 @@ describe("agents api", () => {
 
   test("lists the space agent and the apps' agents", async () => {
     const r = (await (await fetch(`${base}/api/agents`)).json()) as { agents: { id: string }[] };
-    expect(r.agents.map((a) => a.id)).toEqual(["notes/coder", "notes/librarian", "space/assistant", "space/director", "space/engineer", "space/ui-fixer"]);
+    // The Developer works on the Develop page only (docs/develop.md#usage-and-status): listed when the page asks.
+    expect(r.agents.map((a) => a.id)).toEqual(["notes/coder", "notes/librarian", "space/assistant", "space/director", "space/engineer", "space/page-editor", "space/ui-fixer"]);
+    const page = (await (await fetch(`${base}/api/agents?develop=1`)).json()) as { agents: { id: string }[] };
+    expect(page.agents.map((a) => a.id)).toContain("space/developer");
     expect(r.agents.find((a) => a.id === "space/assistant")).toMatchObject({
       title: "Space Assistant",
       i18n: { zh: { title: "空间助手" } },
@@ -129,7 +102,8 @@ describe("agents api", () => {
     const ev = await events(r);
     expect(ev[0]).toMatchObject({ type: "system", session_id: "cafe0001-0000-4000-8000-000000000000" });
     const text = String((ev[1] as { message: { content: { text: string }[] } }).message.content[0]!.text);
-    expect(text).toContain("--model --permission-mode --append-system-prompt --allowedTools --extra");
+    // The memory directory (docs/app-spec.md#memory) comes with its edit rule in the allow-list.
+    expect(text).toContain("--model --permission-mode --append-system-prompt --add-dir --allowedTools --extra");
     expect(text).toContain("prompt=You are the librarian.");
     expect(text).toContain(`cwd=${appDir}`);
     expect(ev.at(-1)).toEqual({ type: "done" });
@@ -152,11 +126,12 @@ describe("agents api", () => {
     expect((await post("/api/agents/space/ui-fixer/chat", { message: "fix", effort: "turbo" })).status).toBe(400);
   });
 
-  test("space agent runs in the workspace root without an allow-list", async () => {
+  test("space agent runs in the workspace root with no allow-list but its memory's", async () => {
     const ev = await events(await post("/api/agents/space/assistant/chat", { message: "hi" }));
     const text = String((ev[1] as { message: { content: { text: string }[] } }).message.content[0]!.text);
     expect(text).toContain(`cwd=${home}`);
-    expect(text).not.toContain("--allowedTools");
+    // The Edit rule is written for a POSIX path only (runtimes/claude-live.ts addDirArgs).
+    expect(text).toContain(process.platform === "win32" ? "--add-dir --extra" : "--add-dir --allowedTools --extra");
     expect(text).toContain("--model");
   });
 
@@ -190,7 +165,7 @@ describe("agents api", () => {
     expect((await fetch(`${base}/api/agents/notes/librarian/sessions/not-a-sid!`)).status).toBe(400);
     expect((await fetch(`${base}/api/agents/notes/librarian/sessions/cafe0009-0000-4000-8000-000000000000`)).status).toBe(404);
     const sid = "cafe0002-0000-4000-8000-000000000000";
-    const file = transcriptPath(appDir, sid, home);
+    const file = claudeTranscriptPath(appDir, sid, home);
     await mkdir(join(file, ".."), { recursive: true });
     await writeFile(file, [JSON.stringify({ type: "user", message: { content: "hello" } }), JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "hi" }] } })].join("\n"));
     const t = (await (await fetch(`${base}/api/agents/notes/librarian/sessions/${sid}`)).json()) as { messages: unknown[] };
@@ -200,9 +175,26 @@ describe("agents api", () => {
     ]);
   });
 
+  test("in process, runtimeOf and sessionMessages answer what the list and transcript routes do", async () => {
+    const listed = ((await (await fetch(`${base}/api/agents?icons=manifest`)).json()) as { agents: { id: string; runtime?: string }[] }).agents;
+    for (const a of listed) expect(await agentsApi.runtimeOf(a.id)).toBe(a.runtime);
+    expect(await agentsApi.runtimeOf("notes/librarian")).toBe("claude");
+    // The Developer is not in the list: no runtime from it, as from the route without develop=1.
+    expect(await agentsApi.runtimeOf("space/developer")).toBeUndefined();
+    expect(await agentsApi.runtimeOf("notes/nobody")).toBeUndefined();
+    const sid = "cafe0002-0000-4000-8000-000000000000";
+    const routed = ((await (await fetch(`${base}/api/agents/notes/librarian/sessions/${sid}`)).json()) as { messages: unknown[] }).messages;
+    expect(await agentsApi.sessionMessages("notes", "librarian", sid)).toEqual(routed as never);
+    expect(routed.length).toBeGreaterThan(0);
+    // Where the route answers an error: null.
+    expect(await agentsApi.sessionMessages("notes", "librarian", "not-a-sid!")).toBeNull();
+    expect(await agentsApi.sessionMessages("notes", "librarian", "cafe0009-0000-4000-8000-000000000000")).toBeNull();
+    expect(await agentsApi.sessionMessages("notes", "nobody", sid)).toBeNull();
+  });
+
   test("a transcript is looked for where Claude Code files it: every other character a dash, long names hashed", async () => {
     const sid = "cafe0002-0000-4000-8000-000000000000";
-    expect(transcriptPath("/nowhere/my_app dir/v1.2", sid, "/h")).toBe(join("/h", ".claude", "projects", "-nowhere-my-app-dir-v1-2", `${sid}.jsonl`));
+    expect(claudeTranscriptPath("/nowhere/my_app dir/v1.2", sid, "/h")).toBe(join("/h", ".claude", "projects", "-nowhere-my-app-dir-v1-2", `${sid}.jsonl`));
     expect(claudeProjectDir("/srv/Café+x")).toBe("-srv-Caf--x");
     // Pinned from the CLI's own function: cut at 200 characters, then the path's hash.
     const long = "/home/me/apps/" + "long_app name/".repeat(15) + "x";
@@ -215,13 +207,13 @@ describe("agents api", () => {
       const real = await realpath(home);
       const link = join(home, "link_to home");
       await symlink(real, link);
-      expect(transcriptPath(link, sid, "/h")).toBe(transcriptPath(real, sid, "/h"));
+      expect(claudeTranscriptPath(link, sid, "/h")).toBe(claudeTranscriptPath(real, sid, "/h"));
     }
   });
 });
 
 describe("transcript", () => {
-  test("parseTranscript merges assistant blocks and skips framework messages", () => {
+  test("parseClaudeTranscript merges assistant blocks and skips framework messages", () => {
     const lines = [
       JSON.stringify({ type: "user", message: { content: "<command-name>x</command-name>" } }),
       JSON.stringify({ type: "user", message: { content: [{ type: "text", text: "read it" }] } }),
@@ -232,7 +224,7 @@ describe("transcript", () => {
       JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "done" }] } }),
       "not json",
     ];
-    expect(parseTranscript(lines.join("\n"))).toEqual([
+    expect(parseClaudeTranscript(lines.join("\n"))).toEqual([
       { role: "user", text: "read it" },
       {
         role: "ai",
@@ -253,7 +245,7 @@ describe("Space Assistant runtime selection", () => {
     const { RuntimeRegistry } = await import("../runtimes/registry.ts");
     const { fakeCodexBin } = await import("../runtimes/testing-codex.ts");
     const configured = new RuntimeRegistry({ default: "claude", runtimes: [
-      { name: "claude", kind: "claude-code", bin: [process.execPath, join(home, "fake-claude.js")], chatArgs: [] },
+      { name: "claude", kind: "claude-code", bin: fakeChatBin("echo"), chatArgs: [] },
       { name: "codex", kind: "codex-cli", bin: fakeCodexBin() },
     ] });
     const store = new SessionStore(new Database(":memory:"));
@@ -324,14 +316,14 @@ test("Space Assistant reads the live default for new chats but retains a resumed
   const { RuntimeRegistry } = await import("../runtimes/registry.ts");
   const { fakeCodexBin } = await import("../runtimes/testing-codex.ts");
   const configured = new RuntimeRegistry({ default: "claude", runtimes: [
-    { name: "claude", kind: "claude-code", bin: [process.execPath, join(home, "fake-claude.js")], chatArgs: [] },
+    { name: "claude", kind: "claude-code", bin: fakeChatBin("echo"), chatArgs: [] },
     { name: "codex", kind: "codex-cli", bin: fakeCodexBin() },
   ] });
   const db = new Database(":memory:");
   const store = new SessionStore(db);
   let preference = "claude/basic";
-  const local = Bun.serve({ port: 0, routes: createAgentRoutes({ ws: workspacePaths(home), registry: new AppRegistry(), layout: new LayoutStore(db), sessions: store, runtimes: configured, baseDefaultModel: () => preference }) });
-  const url = `http://localhost:${local.port}`;
+  const local = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createAgentRoutes({ ws: workspacePaths(home), registry: new AppRegistry(), layout: new LayoutStore(db), sessions: store, runtimes: configured, baseDefaultModel: () => preference }) });
+  const url = `http://127.0.0.1:${local.port}`;
   const chat = async (body: unknown) => {
     const response = await fetch(`${url}/api/agents/space/assistant/chat`, { method: "POST", body: JSON.stringify(body) });
     expect(response.status).toBe(200);
@@ -356,7 +348,7 @@ test("app agents pick a chat runtime through the app's model layers and the spac
   const { fakeCodexBin } = await import("../runtimes/testing-codex.ts");
   // As on a machine whose Claude is configured but whose chats should run on Codex.
   const configured = new RuntimeRegistry({ default: "claude", runtimes: [
-    { name: "claude", kind: "claude-code", bin: [process.execPath, join(home, "fake-claude.js")], chatArgs: [] },
+    { name: "claude", kind: "claude-code", bin: fakeChatBin("echo"), chatArgs: [] },
     { name: "codex", kind: "codex-cli", bin: fakeCodexBin() },
   ] });
   const dir = join(home, "apps", "todo");

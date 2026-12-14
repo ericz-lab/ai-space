@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { createClaudeCode } from "./claude-code.ts";
-import { ClaudeLive, jobKind } from "./claude-live.ts";
+import { ClaudeLive, jobKind, reportedCommands } from "./claude-live.ts";
 import { backgroundMs, LivePool, type LiveProcess } from "./live.ts";
 import { fakeLiveBin } from "./testing-live.ts";
 import type { BackgroundJob, ChatCallbacks, ChatHandle, ChatTurn } from "./types.ts";
@@ -155,6 +155,25 @@ describe("Claude Code background work", () => {
   });
 });
 
+describe("a tool request no one can answer", () => {
+  test("is denied with why: the person stopped the turn, or nobody follows it", () => {
+    const live = new ClaudeLive(fakeLiveBin("claude"), base, []);
+    cleanup.push(() => live.close());
+    const sent: Ev[] = [];
+    const inner = live as unknown as { write: (m: Ev) => void; current: { stopping: boolean } | null; controlRequest: (ev: Ev) => void };
+    inner.write = (m) => sent.push(m);
+    const ask = () => inner.controlRequest({ request_id: "perm-9", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" } } });
+    const denial = () => ((sent.at(-1)!.response as Ev).response as Ev).message;
+    ask();
+    expect(sent.at(-1)).toMatchObject({ type: "control_response", response: { subtype: "success", request_id: "perm-9", response: { behavior: "deny" } } });
+    expect(denial()).toBe("Nobody is following this turn, so this action cannot be approved now. Go on without it, and say in your reply what waits for the person's approval.");
+    inner.current = { stopping: true };
+    ask();
+    expect(denial()).toBe("The person stopped this turn.");
+    inner.current = null;
+  });
+});
+
 describe("live pool and background work", () => {
   const fake = (over: Partial<LiveProcess> = {}) => {
     const p = { sid: "s1", fingerprint: "", alive: true, busy: false, background: false, lastActive: 0, closed: false, ...over } as LiveProcess & { closed: boolean; background: boolean; busy: boolean };
@@ -191,6 +210,26 @@ describe("live pool and background work", () => {
     expect(p.closed).toBe(true);
   });
 
+  test("closeAll settles once every process opened has exited, a dropped one too", async () => {
+    const pool = new LivePool({ idleMs: 10_000, maxIdle: 0 });
+    let exitA = () => {};
+    let exitB = () => {};
+    const a = fake({ sid: "a", whenExited: new Promise<void>((r) => (exitA = r)) });
+    const b = fake({ sid: "b", whenExited: new Promise<void>((r) => (exitB = r)) });
+    await run(pool, a); // maxIdle 0: closed and dropped as soon as its turn ends
+    await run(pool, b);
+    expect(a.closed).toBe(true);
+    let settled = false;
+    const closing = pool.closeAll().then(() => (settled = true));
+    expect(b.closed).toBe(true);
+    exitB();
+    await Bun.sleep(10);
+    expect(settled).toBe(false); // a has not exited yet
+    exitA();
+    await closing;
+    expect(settled).toBe(true);
+  });
+
   test("the limit comes from SPACE_CHAT_BACKGROUND_MINUTES", () => {
     expect(backgroundMs(undefined)).toBe(120 * 60_000);
     expect(backgroundMs("30")).toBe(30 * 60_000);
@@ -204,5 +243,32 @@ describe("live pool and background work", () => {
     expect(jobKind(undefined, "local_bash")).toBe("bash");
     expect(jobKind("Task", "local_agent")).toBe("agent");
     expect(jobKind(undefined, "remote")).toBe("other");
+  });
+});
+
+describe("the CLI's slash commands (Develop composer)", () => {
+  test("the initialize answer's commands, checked and cut short; nothing else of it", () => {
+    expect(reportedCommands({ commands: [{ name: "compact", description: "Clear\n history", argumentHint: "<x>" }, { name: "bad name" }, { name: "__internal" }, { name: "figma:use", description: 3 }], account: { email: "a@b" } })).toEqual([
+      { name: "compact", description: "Clear history", argumentHint: "<x>" },
+      { name: "figma:use", description: "", argumentHint: "" },
+    ]);
+    expect(reportedCommands({})).toBeNull();
+    expect(reportedCommands(null)).toBeNull();
+    expect(reportedCommands({ commands: Array.from({ length: 400 }, (_, i) => ({ name: `c${i}` })) })!.length).toBe(300);
+  });
+
+  test("each turn carries them: the first once the CLI answered, a later one at its start", async () => {
+    const live = new ClaudeLive(fakeLiveBin("claude"), base, []);
+    cleanup.push(() => live.close());
+    const commandsOf = (events: Ev[]) => events.filter((e) => e.type === "commands").map((e) => (e.commands as { name: string }[]).map((c) => c.name));
+    const first = watcher();
+    live.turn(base, first.cb());
+    await first.seen.done;
+    expect(commandsOf(first.seen.events)).toEqual([["compact", "review"]]);
+    expect(JSON.stringify(first.seen.events)).not.toContain("someone@example.com");
+    const second = watcher();
+    live.turn({ ...base, message: "again" }, second.cb());
+    await second.seen.done;
+    expect(commandsOf(second.seen.events)).toEqual([["compact", "review"]]);
   });
 });

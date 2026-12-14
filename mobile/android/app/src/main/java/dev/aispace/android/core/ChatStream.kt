@@ -42,6 +42,9 @@ class SSEParser {
 sealed class ChatActivity {
     data object Starting : ChatActivity()
     data object Reconnecting : ChatActivity()
+
+    /** A background job reported back and the agent is replying to it. */
+    data object Background : ChatActivity()
     data class Thinking(val model: String) : ChatActivity()
     data class Running(val tool: String) : ChatActivity()
 }
@@ -100,9 +103,14 @@ data class ChatApproval(
     val answers: Map<String, List<String>> = emptyMap(),
 )
 
-enum class ChatStepKind { Text, Tool, Approval, Steer }
+/** A `notice` is a background job's report (a `notice` event, or a task notification); a `delegation` a delegation of the turn (docs/orders.md#in-the-chat-view). */
+enum class ChatStepKind { Text, Tool, Approval, Steer, Notice, Delegation }
 
-enum class ChatStepState { Running, Succeeded, Failed, Incomplete, Waiting, Allowed, Denied, Cancelled }
+/**
+ * [Background]: a call that started work going on after it returned (a Bash call with
+ * `run_in_background`, a Monitor) until the job's end is known; [Stopped]: such a job was stopped.
+ */
+enum class ChatStepState { Running, Background, Succeeded, Failed, Incomplete, Stopped, Waiting, Allowed, Denied, Cancelled }
 
 /**
  * Ordered, observable work in one turn (src/web/chat-steps.ts): the agent's text and its tool
@@ -119,6 +127,9 @@ data class ChatStep(
     val state: ChatStepState = ChatStepState.Running,
     val questions: List<ChatQuestion> = emptyList(),
     val answers: Map<String, List<String>> = emptyMap(),
+    /** `delegation`: the delegation's id, and its view when the stream carried one (a restored transcript has only the id). */
+    val delegationId: Long? = null,
+    val delegation: DelegationView? = null,
 ) {
     /** The approval this step stands for, with the request's own ID; null for any other kind. */
     val approval: ChatApproval?
@@ -148,8 +159,12 @@ data class ChatStep(
                 val step = steps.opt(i) as? JSONObject ?: continue
                 when (step.str("kind")) {
                     "text" -> out.add(ChatStep("history:$i", ChatStepKind.Text, text = step.str("text") ?: "", state = ChatStepState.Succeeded))
+                    "notice" -> out.add(ChatStep("history:$i", ChatStepKind.Notice, text = step.str("text") ?: "", output = step.str("detail") ?: "", state = ChatStepState.Succeeded))
                     "tool" -> out.add(
-                        ChatStep(
+                        DelegationRules.startedBy(step.str("input") ?: "", step.str("output") ?: "", step.bool("failed") == true)?.let { id ->
+                            // A restored `space delegate start` call is the delegation's step (src/web/chat-steps.ts `historySteps`).
+                            ChatStep("history:$i", ChatStepKind.Delegation, title = step.str("name") ?: "", text = step.str("input") ?: "", output = step.str("output") ?: "", state = ChatStepState.Succeeded, delegationId = id)
+                        } ?: ChatStep(
                             "history:$i", ChatStepKind.Tool,
                             title = step.str("name") ?: "tool",
                             text = step.str("input") ?: "",
@@ -165,7 +180,7 @@ data class ChatStep(
 }
 
 /** How a tool row is drawn: its symbol and its localized title (src/web/chat-steps.ts `toolVariant`). */
-enum class ToolVariant { Bash, Read, Write, Edit, Search, Web, Code, Task, Plan, Other }
+enum class ToolVariant { Bash, Read, Write, Edit, Search, Web, Code, Task, Plan, Monitor, Other }
 
 object ChatTools {
     private val variants = listOf(
@@ -178,12 +193,42 @@ object ChatTools {
         Regex("^(run_code|code)$", RegexOption.IGNORE_CASE) to ToolVariant.Code,
         Regex("^(task|agent|subagent|spawn_agent|send_message|wait_agent)$", RegexOption.IGNORE_CASE) to ToolVariant.Task,
         Regex("^(todowrite|todo_write|update_plan)$", RegexOption.IGNORE_CASE) to ToolVariant.Plan,
+        Regex("^monitor$", RegexOption.IGNORE_CASE) to ToolVariant.Monitor,
     )
 
     fun variant(name: String): ToolVariant {
         val bare = name.replace(Regex("^mcp__.*__"), "")
         return variants.firstOrNull { it.first.matches(bare) }?.second ?: ToolVariant.Other
     }
+
+    /**
+     * A Monitor's row: its description, then the command or socket it watches
+     * (src/space/runtimes/tool-text.ts `monitorInput`); null for any other call.
+     */
+    fun monitorInput(name: String, input: JSONObject?): String? {
+        if (name.replace(Regex("^mcp__.*__"), "").lowercase() != "monitor" || input == null) return null
+        val description = (input.opt("description") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val source = (input.opt("command") as? String) ?: (input.optJSONObject("ws")?.opt("url") as? String) ?: ""
+        return listOf(description, source).filter { it.isNotEmpty() }.joinToString("\n")
+    }
+
+    /** A background job's report as Claude Code hands it to the agent (tool-text.ts `taskNotice`). */
+    data class TaskNotice(val taskId: String, val toolUseId: String?, val status: String?, val line: String, val detail: String)
+
+    fun taskNotice(text: String): TaskNotice? {
+        val body = Regex("^\\s*<task-notification>([\\s\\S]*?)</task-notification>").find(text)?.groupValues?.get(1) ?: return null
+        fun tag(name: String) = Regex("<$name>([\\s\\S]*?)</$name>").find(body)?.groupValues?.get(1)?.trim()?.ifEmpty { null }
+        val taskId = tag("task-id") ?: ""
+        val summary = tag("summary") ?: ""
+        val event = tag("event")
+        val status = tag("status")
+        val line = (if (event != null) "$summary: ${event.split("\n")[0]}" else summary).ifEmpty { taskId.ifEmpty { "background job" } }
+        val detail = listOfNotNull(summary.ifEmpty { null }, event, status?.let { "status: $it" }).joinToString("\n")
+        return TaskNotice(taskId, tag("tool-use-id"), status, line.take(300), detail.take(12000))
+    }
+
+    /** A tool's error that says the call was refused for want of permission (src/web/Chat.tsx). */
+    fun refusal(text: String): Boolean = Regex("requires approval|permission|granted|denied", RegexOption.IGNORE_CASE).containsMatchIn(text)
 
     /** An MCP tool's name as a person reads it: `mcp__github__search` → `github · search`. */
     fun title(name: String): String = name.removePrefix("mcp__").replace("__", " · ")
@@ -265,6 +310,14 @@ data class ChatReply(
     val consumedSteers: List<String> = emptyList(),
     /** What the agent's tools did, as cards under the reply (docs/chat-cards.md), each with its event's token. */
     val cards: List<ShownCard> = emptyList(),
+    /**
+     * Tools whose call came back refused for want of permission while no approval was asked
+     * (a runtime without live approvals): the reply offers to grant more and retry.
+     */
+    val denied: List<String> = emptyList(),
+    /** Calls that started background work, by step id; and the jobs whose end is known before their call's result. */
+    private val backgrounded: Set<String> = emptySet(),
+    private val ended: Map<String, ChatStepState> = emptyMap(),
     private val streamingStep: String? = null,
     private val serial: Int = 0,
 ) {
@@ -344,9 +397,25 @@ data class ChatReply(
                     serial = serial + 1,
                 )
             }
-            "system" -> if (ev.str("subtype") == "init") {
-                copy(sessionID = ev.str("session_id") ?: sessionID, activity = ChatActivity.Thinking(ev.str("model") ?: ""))
-            } else this
+            "system" -> when (ev.str("subtype")) {
+                "init" -> copy(sessionID = ev.str("session_id") ?: sessionID, activity = ChatActivity.Thinking(ev.str("model") ?: ""))
+                // A background job's end, as the CLI reports it.
+                "task_notification" -> ev.str("task_id")?.let { task ->
+                    val summary = ev.str("summary") ?: ""
+                    val status = ev.str("status")
+                    notice("notice:$task:${status ?: ""}", summary.ifEmpty { task }, listOfNotNull(summary.ifEmpty { null }, status?.let { "status: $it" }).joinToString("\n"), ev.str("tool_use_id"), status)
+                } ?: this
+                else -> this
+            }
+            // ai-space's own report of a background job.
+            "notice" -> ev.str("text")?.takeIf { it.isNotEmpty() }?.let { notice("notice:${serial + 1}", it, "").copy(serial = serial + 1) } ?: this
+            // A delegation of this turn started or changed: one step per delegation, where it first appeared.
+            "delegation" -> {
+                val d = ev.obj("delegation")?.let { DelegationView.from(it) } ?: return this
+                val at = steps.indexOfFirst { it.id == "delegation:${d.id}" }
+                if (at >= 0) copy(steps = steps.replaced(at, steps[at].copy(delegation = d)))
+                else copy(steps = steps + ChatStep("delegation:${d.id}", ChatStepKind.Delegation, title = d.to.role, text = d.label, state = ChatStepState.Succeeded, delegationId = d.id, delegation = d))
+            }
             "stream_event" -> {
                 val delta = ev.obj("event")?.obj("delta")
                 val t = delta?.str("text")
@@ -372,13 +441,17 @@ data class ChatReply(
                     if (b.str("type") != "tool_use") continue
                     val id = b.str("id") ?: continue
                     val input = b.obj("input")
-                    val hint = detail(input?.let { it.opt("command") ?: it.opt("file_path") ?: it.opt("path") ?: it.opt("query") ?: it.opt("url") } ?: b.opt("input"))
+                    val name = b.str("name") ?: "tool"
+                    val hint = ChatTools.monitorInput(name, input)
+                        ?: detail(input?.let { it.opt("command") ?: it.opt("file_path") ?: it.opt("path") ?: it.opt("query") ?: it.opt("url") } ?: b.opt("input"))
+                    if (ChatTools.variant(name) == ToolVariant.Monitor || input?.optBoolean("run_in_background") == true) {
+                        next = next.copy(backgrounded = next.backgrounded + "tool:$id")
+                    }
                     val at = next.steps.indexOfFirst { it.id == "tool:$id" }
                     if (at >= 0) {
                         if (hint.isNotEmpty()) next = next.copy(steps = next.steps.replaced(at, next.steps[at].copy(text = hint)))
                         continue
                     }
-                    val name = b.str("name") ?: "tool"
                     next = next.copy(
                         tools = next.tools + name,
                         steps = next.steps + ChatStep("tool:$id", ChatStepKind.Tool, title = name, text = hint),
@@ -389,12 +462,30 @@ data class ChatReply(
             }
             "user" -> {
                 var next = this
+                // A background job's report the agent read: a message of the CLI's, not the person's.
+                ev.obj("message")?.optString("content")?.takeIf { ev.obj("message")?.opt("content") is String }?.let { content ->
+                    ChatTools.taskNotice(content)?.let { n ->
+                        next = if (n.status != null) next.notice("notice:${n.taskId}:${n.status}", n.line, n.detail, n.toolUseId, n.status)
+                        else next.notice("notice:${next.serial + 1}", n.line, n.detail).copy(serial = next.serial + 1)
+                    }
+                }
                 for (b in blocks(ev.obj("message")?.arr("content"))) {
                     if (b.str("type") != "tool_result") continue
-                    val at = next.steps.indexOfFirst { it.id == "tool:" + (b.str("tool_use_id") ?: "") }
+                    val stepId = "tool:" + (b.str("tool_use_id") ?: "")
+                    val at = next.steps.indexOfFirst { it.id == stepId }
                     if (at >= 0) {
-                        val state = if (b.bool("is_error") == true) ChatStepState.Failed else ChatStepState.Succeeded
+                        val error = b.bool("is_error") == true
+                        // A job that already reported its end keeps that state.
+                        val state = when {
+                            error -> ChatStepState.Failed
+                            else -> next.ended[stepId] ?: if (stepId in next.backgrounded) ChatStepState.Background else ChatStepState.Succeeded
+                        }
                         next = next.copy(steps = next.steps.replaced(at, next.steps[at].copy(output = detail(b.opt("content")), state = state)))
+                        // A call the turn was not allowed to make comes back as an error (src/web/Chat.tsx).
+                        if (error && ChatTools.refusal(detail(b.opt("content")))) {
+                            val name = next.steps[at].title
+                            if (name !in next.denied) next = next.copy(denied = next.denied + name)
+                        }
                     }
                     val running = next.steps.lastOrNull { it.kind == ChatStepKind.Tool && it.state == ChatStepState.Running }
                     next = next.copy(activity = running?.let { ChatActivity.Running(it.title) } ?: ChatActivity.Thinking(""))
@@ -418,6 +509,21 @@ data class ChatReply(
             "done" -> settled().copy(finished = true, activity = null)
             else -> this
         }
+    }
+
+    private fun notice(id: String, text: String, output: String, toolUseId: String? = null, status: String? = null): ChatReply {
+        var next = this
+        val end = ChatJob.endState(status)
+        if (toolUseId != null && end != null) {
+            val row = "tool:$toolUseId"
+            next = next.copy(ended = next.ended + (row to end))
+            val at = next.steps.indexOfFirst { it.id == row }
+            if (at >= 0 && (next.steps[at].state == ChatStepState.Background || next.steps[at].state == ChatStepState.Running)) {
+                next = next.copy(steps = next.steps.replaced(at, next.steps[at].copy(state = end)))
+            }
+        }
+        return if (next.steps.any { it.id == id }) next
+        else next.copy(steps = next.steps + ChatStep(id, ChatStepKind.Notice, text = text.take(300), output = output.take(12000), state = ChatStepState.Succeeded))
     }
 
     /**

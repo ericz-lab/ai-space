@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { chmod, cp, mkdir, mkdtemp, readlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INSTALLERS, RELEASE_FILES, SERVER, artifacts, missing, notes, stableName, sums, unexpected } from "./manifest.ts";
+import { INSTALLERS, RELEASE_FILES, artifacts, missing, notes, stableName, sums, unexpected } from "./manifest.ts";
 import { ELECTRON_ARCHS, ELECTRON_KINDS, checkPackagedPayload, electronFileName, electronOs, packagedResources, readAsarFile, signing } from "./electron.ts";
-import { archiveName, bunAsset, fetchBun, included, nativeFiles, parseTarget, releaseOs, runtimeBun, sumOf } from "./server.ts";
+import { SERVER_ARCHIVE, releaseOs } from "../src/space/release-names.ts";
+import { archiveName, bunAsset, fetchBun, included, nativeFiles, parseTarget, runtimeBun, sumOf } from "./server.ts";
 
 describe("the server archive", () => {
   test("takes the runtime tree and leaves tests and the clients out", () => {
@@ -161,7 +162,7 @@ describe("stable download names", () => {
     expect(stableName("ai-space-0.3.0-linux-x64.tar.gz")).toBe("ai-space-server-linux-x64.tar.gz");
     expect(stableName("ai-space-1.2.3-dev.abc1234-macos-arm64.tar.gz")).toBe("ai-space-server-macos-arm64.tar.gz");
     expect(stableName("ai-space-server-linux-x64.tar.gz")).toBeUndefined();
-    expect(SERVER.test("ai-space-desktop-0.3.0-linux-x64.tar.gz")).toBe(false);
+    expect(SERVER_ARCHIVE.test("ai-space-desktop-0.3.0-linux-x64.tar.gz")).toBe(false);
     expect(stableName("install.sh")).toBeUndefined();
   });
 

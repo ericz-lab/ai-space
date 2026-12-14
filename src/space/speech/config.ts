@@ -19,6 +19,7 @@ import {
   type SpeechServerAddress,
   type SpeechServerSpec,
 } from "./types.ts";
+import { isFields } from "../decode.ts";
 
 /**
  * Which speech providers a space has (docs/speech.md#configuration): the `speech:` section of
@@ -65,7 +66,7 @@ export function parseProvidersYaml(text: string, env: Record<string, string | un
     throw new Error(`${PROVIDERS_FILE}: invalid YAML: ${(e as Error).message}`);
   }
   if (doc === null || doc === undefined) return { config: builtinSpeech(), warnings: [], source: "builtin" };
-  if (!isRecord(doc)) throw new Error(`${PROVIDERS_FILE}: must be a mapping`);
+  if (!isFields(doc)) throw new Error(`${PROVIDERS_FILE}: must be a mapping`);
   for (const key of Object.keys(doc)) if (key !== "speech") throw new Error(`${PROVIDERS_FILE}: unknown key "${key}"`);
   if (doc.speech === undefined || doc.speech === null) return { config: builtinSpeech(), warnings: [], source: "builtin" };
   const { config, warnings } = parseSpeech(doc.speech, env);
@@ -74,16 +75,16 @@ export function parseProvidersYaml(text: string, env: Record<string, string | un
 
 export function parseSpeech(raw: unknown, env: Record<string, string | undefined> = process.env): { config: SpeechConfig; warnings: string[] } {
   const ctx = `${PROVIDERS_FILE}: speech`;
-  if (!isRecord(raw)) throw new Error(`${ctx} must be a mapping`);
+  if (!isFields(raw)) throw new Error(`${ctx} must be a mapping`);
   for (const key of Object.keys(raw)) if (!["default", "providers", "fallback", "voices", "terms"].includes(key)) throw new Error(`${ctx} has unknown key "${key}"`);
-  if (!isRecord(raw.providers) || Object.keys(raw.providers).length === 0) throw new Error(`${ctx}.providers must be a non-empty mapping`);
+  if (!isFields(raw.providers) || Object.keys(raw.providers).length === 0) throw new Error(`${ctx}.providers must be a non-empty mapping`);
 
   const warnings: string[] = [];
   const off: Record<string, string> = {};
   const providers: ProviderSpec[] = [];
   for (const [name, p] of Object.entries(raw.providers)) {
     if (!PROVIDER_NAME_PATTERN.test(name)) throw new Error(`${ctx}: invalid provider name "${name}"`);
-    if (!isRecord(p)) throw new Error(`${ctx}: provider ${name} must be a mapping`);
+    if (!isFields(p)) throw new Error(`${ctx}: provider ${name} must be a mapping`);
     const kind = p.kind;
     if (typeof kind !== "string" || !(SPEECH_KINDS as readonly string[]).includes(kind)) throw new Error(`${ctx}: provider ${name}: kind must be one of ${SPEECH_KINDS.join(", ")}`);
     const spec = parseProvider(name, kind as SpeechKind, p, env);
@@ -102,7 +103,7 @@ export function parseSpeech(raw: unknown, env: Record<string, string | undefined
 
   const def: SpeechConfig["default"] = {};
   if (raw.default !== undefined && raw.default !== null) {
-    if (!isRecord(raw.default)) throw new Error(`${ctx}.default must map asr, tts and live to providers`);
+    if (!isFields(raw.default)) throw new Error(`${ctx}.default must map asr, tts and live to providers`);
     for (const [role, name] of Object.entries(raw.default)) {
       if (!(SPEECH_ROLES as readonly string[]).includes(role)) throw new Error(`${ctx}.default has unknown key "${role}"`);
       const p = known(name, `${ctx}.default.${role}`);
@@ -119,7 +120,7 @@ export function parseSpeech(raw: unknown, env: Record<string, string | undefined
 
   const fallback: SpeechConfig["fallback"] = {};
   if (raw.fallback !== undefined && raw.fallback !== null) {
-    if (!isRecord(raw.fallback)) throw new Error(`${ctx}.fallback must map asr, tts and live to lists of providers`);
+    if (!isFields(raw.fallback)) throw new Error(`${ctx}.fallback must map asr, tts and live to lists of providers`);
     for (const [role, list] of Object.entries(raw.fallback)) {
       const where = `${ctx}.fallback.${role}`;
       if (!(SPEECH_ROLES as readonly string[]).includes(role)) throw new Error(`${ctx}.fallback has unknown key "${role}"`);
@@ -141,12 +142,12 @@ export function parseSpeech(raw: unknown, env: Record<string, string | undefined
 
   const voices: SpeechConfig["voices"] = {};
   if (raw.voices !== undefined && raw.voices !== null) {
-    if (!isRecord(raw.voices)) throw new Error(`${ctx}.voices must map a voice name to each provider's own voice`);
+    if (!isFields(raw.voices)) throw new Error(`${ctx}.voices must map a voice name to each provider's own voice`);
     for (const [voice, map] of Object.entries(raw.voices)) {
       const where = `${ctx}.voices.${voice}`;
       if (!VOICE_PATTERN.test(voice) || voice.includes("/")) throw new Error(`${ctx}.voices: invalid voice name "${voice}"`);
       if (byName.has(voice)) throw new Error(`${where}: a voice may not be named like a provider`);
-      if (!isRecord(map) || Object.keys(map).length === 0) throw new Error(`${where} must map providers to their own voice names`);
+      if (!isFields(map) || Object.keys(map).length === 0) throw new Error(`${where} must map providers to their own voice names`);
       const out: Record<string, string> = {};
       for (const [p, own] of Object.entries(map)) {
         known(p, where);
@@ -291,7 +292,7 @@ const OWN_HEADERS = new Set(["authorization", "host", "cookie", "content-type", 
 function parseAddress(entry: unknown, ctx: string, env: Record<string, string | undefined>): SpeechServerAddress {
   let raw: unknown = entry;
   let headersEnv: string | undefined;
-  if (isRecord(entry)) {
+  if (isFields(entry)) {
     for (const key of Object.keys(entry)) if (key !== "url" && key !== "headersEnv") throw new Error(`${ctx} has unknown key "${key}"`);
     raw = entry.url;
     headersEnv = optionalString(entry.headersEnv, `${ctx}: headersEnv`);
@@ -449,7 +450,7 @@ export function checkGatewayProviders(config: SpeechConfig, has: (provider: stri
 
 function parsePrice(raw: unknown, ctx: string): Price | undefined {
   if (raw === undefined || raw === null) return undefined;
-  if (!isRecord(raw)) throw new Error(`${ctx}: price must be a mapping`);
+  if (!isFields(raw)) throw new Error(`${ctx}: price must be a mapping`);
   const out: Price = {};
   for (const [key, v] of Object.entries(raw)) {
     if (key !== "transcribePerMinute" && key !== "speakPerMillionChars") throw new Error(`${ctx}: price has unknown key "${key}"`);
@@ -465,10 +466,6 @@ export async function loadSpeech(workspaceHome: string, env: Record<string, stri
   if (!(await file.exists())) return { config: builtinSpeech(), source: "builtin", warnings: [] };
   const { config, warnings, source } = parseProvidersYaml(await file.text(), env);
   return { config, source, warnings };
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 function optionalString(v: unknown, ctx: string): string | undefined {

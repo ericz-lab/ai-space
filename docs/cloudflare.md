@@ -21,7 +21,7 @@ ai-space itself never calls Cloudflare's API. It spawns no Cloudflare tool at ru
 | Who is logged in (`X-Space-User` from `Cf-Access-Authenticated-User-Email`) | `src/space/router/caddyfile.ts` | header set by the edge | the same | kept |
 | Workers, Pages, KV, D1 (Wrangler's domain) | nowhere | not used | not used | none: no app or script in ai-space or on the deployed machine uses Wrangler |
 
-The single list of these objects in code is `src/space/cloudflare.ts`: the ingress, DNS and Access bodies, and the `cf` commands that create them, in order. `setup` prints them for the machine it runs on; this page and install.md show the same commands.
+The single list of these objects in code is `src/cli/setup/cloudflare.ts`: the ingress, DNS and Access bodies, and the `cf` commands that create them, in order. `setup` prints them for the machine it runs on; this page and install.md show the same commands.
 
 ## The cf CLI
 

@@ -1,0 +1,71 @@
+{
+  // Biome as a linter only (`bun run lint`): the formatter stays off, so nothing here reformats a file.
+  // The base is the correctness and suspicious groups' recommended rules; a rule that only flagged
+  // deliberate code in this repository is off below with the reason, rather than ignored line by line.
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "files": {
+    // desktop/electron is its own package with its own checks; mobile/ holds Swift and Kotlin.
+    "includes": ["**/*.ts", "**/*.tsx", "!desktop/electron", "!mobile"]
+  },
+  "formatter": { "enabled": false },
+  "assist": { "enabled": false },
+  // Rules of this repository's own (scripts/*.grit, GritQL), each naming the document it enforces.
+  "plugins": ["./scripts/local-iso-slice.grit"],
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "none",
+      "correctness": {
+        "preset": "recommended",
+        // `return voidCall()` as a shorter `voidCall(); return;`: the repository's style, never a lost value.
+        "noVoidTypeReturn": "off"
+      },
+      "suspicious": {
+        "preset": "recommended",
+        // `any` sits at deliberate edges (route handler variance, untyped CLI transcripts, test fixtures);
+        // strict tsc already refuses an implicit one.
+        "noExplicitAny": "off",
+        // `while ((i = buf.indexOf("\n")) >= 0)` and `(x ??= []).push(...)` are idioms here.
+        "noAssignInExpressions": "off",
+        // ANSI escapes and control bytes are matched on purpose (terminal output, wire formats).
+        "noControlCharactersInRegex": "off",
+        // `${VAR}` in plain strings is shell and manifest interpolation, not a forgotten template.
+        "noTemplateCurlyInString": "off",
+        // `let x;` assigned on every branch: tsc's control flow types it, and strict mode checks it.
+        "noImplicitAnyLet": "off",
+        // `forEach((x) => set.add(x))`: the returned value is ignored by design.
+        "useIterableCallbackReturn": "off",
+        // `Promise<void> | void` callbacks accept sync and async handlers alike.
+        "noConfusingVoidType": "off",
+        // Only module-local helpers named `escape` and `valueOf`; nothing reads those globals.
+        "noShadowRestrictedNames": "off"
+      },
+      "nursery": {
+        // A promise neither awaited, returned, caught nor marked `void`: a rejection nobody sees.
+        "noFloatingPromises": "error"
+      },
+      "style": {
+        // AGENTS.md and CLAUDE.md: Bun's built-ins, not these packages.
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "dotenv": "Bun loads .env itself (CLAUDE.md).",
+              "express": "Use Bun.serve (CLAUDE.md).",
+              "ws": "WebSocket is built into Bun (CLAUDE.md).",
+              "better-sqlite3": "Use bun:sqlite (CLAUDE.md).",
+              "ioredis": "Use Bun.redis (CLAUDE.md).",
+              "pg": "Use Bun.sql (CLAUDE.md).",
+              "postgres": "Use Bun.sql (CLAUDE.md).",
+              "execa": "Use Bun.$ or Bun.spawn (CLAUDE.md).",
+              "node-fetch": "fetch is built into Bun.",
+              "jest": "Tests run on bun:test (AGENTS.md).",
+              "@jest/globals": "Tests run on bun:test (AGENTS.md).",
+              "vitest": "Tests run on bun:test (AGENTS.md)."
+            }
+          }
+        }
+      }
+    }
+  }
+}

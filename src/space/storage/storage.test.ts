@@ -332,7 +332,7 @@ describe("storage routes", () => {
   let base: string;
 
   beforeEach(() => {
-    server = Bun.serve({ port: 0, routes: createStorageRoutes({ storage, token: "secret" }), fetch: () => new Response("nf", { status: 404 }) });
+    server = Bun.serve({ hostname: "127.0.0.1", port: 0, routes: createStorageRoutes({ storage, token: "secret" }), fetch: () => new Response("nf", { status: 404 }) });
     base = `http://127.0.0.1:${server.port}`;
   });
   afterEach(() => server.stop(true));

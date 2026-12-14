@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.IndeterminateCheckBox
 import androidx.compose.material.icons.outlined.Key
@@ -65,7 +66,17 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -109,7 +120,10 @@ import dev.aispace.android.AppModel
 import dev.aispace.android.MainTab
 import dev.aispace.android.R
 import dev.aispace.android.core.AgentGroups
+import dev.aispace.android.core.AgentRing
+import dev.aispace.android.core.AgentRings
 import dev.aispace.android.core.CatalogWidget
+import dev.aispace.android.core.LibraryKind
 import dev.aispace.android.core.Catalogue
 import dev.aispace.android.core.CatalogueEntry
 import dev.aispace.android.core.CatalogueSearch
@@ -155,7 +169,18 @@ fun HomePage(
     val status by loader.status.collectAsState()
     val records by model.screens.records.collectAsState()
     val screens = remember(records, connection.id) { model.screens.screens(connection.id) }
-    val env = HomeEnv(model, connection, loader, icons, screens, status, catalogue)
+    val agentStates = remember(connection.id) { model.agentStates(connection) }
+    val rings by agentStates.states.collectAsState()
+    val env = HomeEnv(model, connection, loader, icons, screens, status, catalogue, rings)
+    if (screenID != null) {
+        // The rings of the agents on this screen, read while it is the page on show and the app in front.
+        val current by model.pager.id.collectAsState()
+        val inFront = dev.aispace.android.ui.orders.rememberInFront()
+        val holdsAgent = screens.firstOrNull { it.id == screenID }?.items?.any { it.startsWith("agent:") } == true
+        LaunchedEffect(current == screenID && inFront && holdsAgent) {
+            if (current == screenID && inFront && holdsAgent) agentStates.follow()
+        }
+    }
     if (screenID != null) {
         ScreenPage(env, screenID, modifier)
     } else {
@@ -172,6 +197,8 @@ private class HomeEnv(
     val screens: List<PanelScreen>,
     val status: LoaderStatus,
     val catalogue: Catalogue?,
+    /** Each agent's ring by `<app>/<agent>` (docs/panel.md#agent-state). */
+    val rings: Map<String, AgentRing> = emptyMap(),
 ) {
     /**
      * A health dot is a claim about now: while the catalogue on show is not this moment's answer (the
@@ -208,6 +235,8 @@ private sealed class PageItem(val key: String, val gap: Dp) {
     class NothingInLibrary(gap: Dp) : PageItem("empty-library", gap)
     class NoResults(val query: String, gap: Dp) : PageItem("empty-search", gap)
     class NothingOnScreen(gap: Dp) : PageItem("empty-screen", gap)
+    /** The first screen's first-use card: the App Store, one tap away (AppCatalog.tsx `CatalogWelcome`). */
+    class Welcome(val offers: Int, gap: Dp) : PageItem("welcome", gap)
 }
 
 /** Builds a page's rows: [spacing] between the page's parts, 16 between the rows of one grid. */
@@ -254,6 +283,7 @@ private fun LibraryPage(env: HomeEnv, modifier: Modifier) {
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val fieldTop = statusTop + 12.dp
     val query = model.query
+    var kind by rememberSaveable { mutableStateOf(LibraryKind.all) }
     Box(modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -266,17 +296,25 @@ private fun LibraryPage(env: HomeEnv, modifier: Modifier) {
                     }
                 },
         ) {
-            Page(env, top = fieldTop + 48.dp + 12.dp + 12.dp, longPress = null) { columns ->
+            Page(env, top = fieldTop + 48.dp + 12.dp + 36.dp + 12.dp + 12.dp, longPress = null) { columns ->
                 val catalogue = env.catalogue
                 val visible = showsStatus(env.status, catalogue)
-                remember(catalogue, query, columns, visible) {
+                remember(catalogue, query, columns, visible, kind) {
                     PageRows(12.dp).apply {
                         if (visible) status()
-                        if (catalogue != null) library(catalogue, query, columns)
+                        if (catalogue != null) library(catalogue, query, columns, kind)
                     }.items
                 }
             }
         }
+        // The filter by kind under the search, each chip with how many of its kind match.
+        val counts = remember(env.catalogue, query) {
+            env.catalogue?.let { c ->
+                val (a, g, w) = libraryMatches(c, query)
+                LibraryKind.counts(a.map { it.kind } + g.map { it.kind } + w.map { EntryKind.widget })
+            } ?: emptyMap()
+        }
+        KindChips(kind, counts, { kind = it }, Modifier.align(Alignment.TopCenter).padding(top = fieldTop + 48.dp + 12.dp))
         SearchField(
             model = model,
             focused = searchFocused,
@@ -289,21 +327,32 @@ private fun LibraryPage(env: HomeEnv, modifier: Modifier) {
 }
 
 /** Everything the Space has, pinned or not. */
-private fun PageRows.library(catalogue: Catalogue, query: String, columns: Int) {
-    val apps = CatalogueSearch.filter(catalogue.apps, query)
-    val agents = CatalogueSearch.filter(catalogue.shownAgents, query)
-    val widgets = catalogue.widgets.filter { CatalogueSearch.matches(Catalogue.entry(it), query) }
+/** What the library holds that the search matches, by kind: apps (the panel's own tiles among them), agents, widgets. */
+private fun libraryMatches(catalogue: Catalogue, query: String): Triple<List<CatalogueEntry>, List<CatalogueEntry>, List<CatalogWidget>> = Triple(
+    // The panel's own tiles follow the apps, as the panel's library has them.
+    CatalogueSearch.filter(catalogue.apps + catalogue.builtins, query),
+    CatalogueSearch.filter(catalogue.shownAgents, query),
+    catalogue.widgets.filter { CatalogueSearch.matches(Catalogue.entry(it), query) }.distinctBy { it.id },
+)
+
+private fun PageRows.library(catalogue: Catalogue, query: String, columns: Int, kind: LibraryKind) {
+    val (allApps, allAgents, allWidgets) = libraryMatches(catalogue, query)
+    val apps = if (kind.admits(EntryKind.app)) allApps else emptyList()
+    val agents = if (kind.admits(EntryKind.agent)) allAgents else emptyList()
+    val widgets = if (kind.admits(EntryKind.widget)) allWidgets else emptyList()
+    // A section's title only with every kind shown, as the panel's library has it.
+    val titled = kind == LibraryKind.all
     if (apps.isNotEmpty()) {
-        heading(R.string.home_apps, first = true)
+        if (titled) heading(R.string.home_apps, first = true)
         grid("apps", apps, columns, null)
     }
     if (agents.isNotEmpty()) {
-        heading(R.string.home_agents, first = apps.isEmpty())
+        if (titled) heading(R.string.home_agents, first = apps.isEmpty())
         grid("agents", agents, columns, null)
     }
     if (widgets.isNotEmpty()) {
-        heading(R.string.home_widgets, first = apps.isEmpty() && agents.isEmpty())
-        widgets.distinctBy { it.id }.forEach { widget(it, null) }
+        if (titled) heading(R.string.home_widgets, first = apps.isEmpty() && agents.isEmpty())
+        widgets.forEach { widget(it, null) }
     }
     if (apps.isEmpty() && agents.isEmpty() && widgets.isEmpty()) {
         if (query.isEmpty()) add { PageItem.NothingInLibrary(it) } else add { PageItem.NoResults(query, it) }
@@ -320,7 +369,8 @@ private fun ScreenPage(env: HomeEnv, screenID: String, modifier: Modifier) {
     // The first screen has universal search at its top (docs/shortcuts.md); the others start at once.
     val first = env.screens.firstOrNull()?.id == screenID
     val fieldTop = statusTop + 12.dp
-    val page = @Composable { m: Modifier ->
+    // [searching]: universal search shows results over the page, and the first-use card steps aside.
+    val page = @Composable { m: Modifier, searching: Boolean ->
         Page(
             env, top = if (first) fieldTop + 48.dp + 12.dp + 12.dp else statusTop + 12.dp, modifier = m,
             longPress = {
@@ -330,15 +380,17 @@ private fun ScreenPage(env: HomeEnv, screenID: String, modifier: Modifier) {
         ) { columns ->
             val catalogue = env.catalogue
             val visible = showsStatus(env.status, catalogue)
-            remember(catalogue, screen, columns, visible, showsWidgets) {
+            val offers = if (first && !searching) model.storeOffers[env.connection.id] ?: 0 else 0
+            remember(catalogue, screen, columns, visible, showsWidgets, offers) {
                 PageRows(22.dp).apply {
                     if (visible) status()
+                    if (offers > 0) add { PageItem.Welcome(offers, it) }
                     if (catalogue != null && screen != null) screenRows(catalogue, screen, columns, showsWidgets)
                 }.items
             }
         }
     }
-    if (!first) return page(modifier)
+    if (!first) return page(modifier, false)
     UniversalSearch(env, fieldTop, modifier, page)
 }
 
@@ -347,7 +399,7 @@ private fun ScreenPage(env: HomeEnv, screenID: String, modifier: Modifier) {
  * screen, so they neither push the tiles down nor sit beneath them.
  */
 @Composable
-private fun UniversalSearch(env: HomeEnv, fieldTop: Dp, modifier: Modifier, page: @Composable (Modifier) -> Unit) {
+private fun UniversalSearch(env: HomeEnv, fieldTop: Dp, modifier: Modifier, page: @Composable (Modifier, Boolean) -> Unit) {
     val model = env.model
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -374,6 +426,7 @@ private fun UniversalSearch(env: HomeEnv, fieldTop: Dp, modifier: Modifier, page
                     dismiss()
                 }
             },
+            query.isNotEmpty(),
         )
         OmniboxField(
             query = query,
@@ -527,9 +580,11 @@ private fun PageRow(env: HomeEnv, item: PageItem, columns: Int) {
                 icons = env.icons,
                 open = { link -> env.open(link, entry) },
                 onLongPress = { menu = true },
+                writes = remember(env.loader) { WidgetWrites(env.model.widgetViews) { w, what, action, value -> env.loader.postWidget(w, what, action, value) } },
                 menu = { EntryMenu(env, entry, item.screen, expanded = menu, onDismiss = { menu = false }) },
             )
         }
+        is PageItem.Welcome -> WelcomeCard(item.offers, onOpen = { env.model.openStore(env.connection) }, onLater = { env.model.dismissOffers(env.connection) })
         is PageItem.NothingInLibrary -> EmptyState(
             Icons.Outlined.GridView,
             stringResource(R.string.home_nothing_here),
@@ -554,14 +609,57 @@ private fun PageRow(env: HomeEnv, item: PageItem, columns: Int) {
 private fun MenuTile(env: HomeEnv, entry: CatalogueEntry, screen: String?) {
     var menu by remember { mutableStateOf(false) }
     Box {
+        val updates = if (entry.kind == EntryKind.builtin && entry.ref == "store") env.model.storeUpdates[env.connection.id] ?: 0 else 0
         EntryTile(
             entry = env.current(entry),
             icons = env.icons,
             peer = env.catalogue?.peer(entry.peer),
             onClick = { env.model.open(entry) },
             onLongClick = { menu = true },
+            badge = if (updates > 0) updates to stringResource(R.string.store_badge, updates) else null,
+            // On a screen only: the library's tiles show no ring, as the panel's library cards do not.
+            ring = if (screen != null) AgentRings.of(env.rings, entry) else null,
         )
         EntryMenu(env, entry, screen, expanded = menu, onDismiss = { menu = false })
+    }
+}
+
+/** The library's filter by kind (`.lib-filters`): All, Apps, Agents, Widgets, each with its count. */
+@Composable
+private fun KindChips(kind: LibraryKind, counts: Map<LibraryKind, Int>, choose: (LibraryKind) -> Unit, modifier: Modifier) {
+    val t = AiTheme.tokens
+    val label = stringResource(R.string.library_filter)
+    Row(
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp)
+            .semantics { contentDescription = label },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (k in LibraryKind.entries) {
+            val on = k == kind
+            val name = stringResource(
+                when (k) {
+                    LibraryKind.all -> R.string.library_all
+                    LibraryKind.app -> R.string.home_apps
+                    LibraryKind.agent -> R.string.home_agents
+                    LibraryKind.widget -> R.string.home_widgets
+                },
+            )
+            val n = counts[k] ?: 0
+            val spoken = stringResource(R.string.library_kind_count, name, n)
+            Row(
+                Modifier.height(36.dp).clip(CircleShape)
+                    .background(if (on) t.text else t.glass)
+                    .border(1.dp, if (on) t.text else t.hairline, CircleShape)
+                    .clickable(role = Role.Tab) { choose(k) }
+                    .clearAndSetSemantics { contentDescription = spoken; selected = on; role = Role.Tab }
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(name, style = HomeType.subheadline, fontWeight = FontWeight.Medium, color = if (on) t.ground else t.text, maxLines = 1)
+                Text(n.toString(), style = HomeType.caption.tabular(), color = if (on) t.ground.copy(alpha = 0.7f) else t.secondaryText, maxLines = 1)
+            }
+        }
     }
 }
 
@@ -661,6 +759,18 @@ private fun MainEntryItems(
         )
     }
     val url: URI? = entry.pageURL(connection.url)
+    // An app this Space (or a peer through it) can uninstall; one a connected Space shares is managed there.
+    if (entry.kind == EntryKind.app && entry.app != null && entry.app.connection == null) {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.uninstall_action)) },
+            onClick = {
+                close()
+                model.uninstalling = entry
+            },
+            leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
+            colors = danger,
+        )
+    }
     if (url != null) {
         DropdownMenuItem(
             text = { Text(stringResource(R.string.home_open_in_browser)) },
@@ -678,6 +788,23 @@ private fun MainEntryItems(
             },
             leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
         )
+    }
+}
+
+/** "Add your first apps": how many the App Store offers, Open the App Store, and Not now. */
+@Composable
+private fun WelcomeCard(offers: Int, onOpen: () -> Unit, onLater: () -> Unit) {
+    val t = AiTheme.tokens
+    Column(
+        Modifier.fillMaxWidth().borderlessGlass(neutral = true).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(stringResource(R.string.catalog_welcome_title), style = HomeType.headline, color = t.text, modifier = Modifier.semantics { heading() })
+        Text(stringResource(R.string.catalog_welcome_text, offers), style = HomeType.subheadline, color = t.secondaryText)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = onOpen) { Text(stringResource(R.string.catalog_welcome_open)) }
+            OutlinedButton(onClick = onLater) { Text(stringResource(R.string.catalog_welcome_later)) }
+        }
     }
 }
 

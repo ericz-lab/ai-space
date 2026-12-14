@@ -40,10 +40,13 @@ import { SSH_HOST_PATTERN, type AgentOutcome, type Backend, type ChatCallbacks, 
 export const DEFAULT_PROFILE = "headless";
 const DEFAULT_PROVIDER = "deepseek-official";
 
+/** Whose list prices the harness's models are priced at (docs/prices.md). */
+export const DEEPSEEK_VENDOR = "deepseek";
+
 /** Cost at DeepSeek's list price, peak (docs/prices.md: tables/deepseek.json); undefined when the model has none. */
 export function dshCost(model: string, u: Usage): number | undefined {
-  const found = activePrices().forVendor("deepseek", model);
-  return found ? costOf(found.price, pricedAnswer(`deepseek/${model}`, u)) : undefined;
+  const found = activePrices().forVendor(DEEPSEEK_VENDOR, model);
+  return found ? costOf(found.price, pricedAnswer(`${DEEPSEEK_VENDOR}/${model}`, u)) : undefined;
 }
 
 /** Tool rows of the base bundle that a lean answer switches off. `tool-web` stays when web tools were asked for. */

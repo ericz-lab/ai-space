@@ -1,8 +1,9 @@
-import { manifestFromDocument, type Manifest } from "../scheduler/manifest.ts";
+import { manifestFromDocument, type Manifest } from "../manifest/manifest.ts";
 import { parseStorageSpec } from "../storage/spec.ts";
 import { parseBackupSpec } from "../storage/backup/spec.ts";
 import { parseNotifySpec } from "../notify/spec.ts";
-import { choice, integer, mapping, packagePath, PACKAGE_API, releaseVersion, text } from "./contract.ts";
+import { choice, integer, mapping, text } from "../decode.ts";
+import { packagePath, PACKAGE_API, releaseVersion } from "./contract.ts";
 
 export type AppLaunch =
   | { kind: "static"; root: string; index: string }
@@ -27,7 +28,7 @@ export type PackageManifest = Omit<Manifest, "spec" | "service" | "url" | "deplo
  */
 export type SourceBuild = { install: string[]; run: string[]; include: string[]; source?: string[] };
 
-const COMMON = ["name", "title", "description", "icon", "status", "repo", "i18n", "agents", "widgets", "skills", "tasks", "storage", "notify", "backup", "events", "provides", "model", "checks"];
+const COMMON = ["name", "title", "description", "icon", "status", "repo", "i18n", "agents", "widgets", "skills", "tasks", "storage", "notify", "backup", "events", "provides", "model", "speech", "checks"];
 
 export function parsePackageManifest(yaml: string): PackageManifest {
   const doc = mapping(Bun.YAML.parse(yaml), "manifest", ["spec", "version", "requires", "offline", "launch", "build", ...COMMON]);

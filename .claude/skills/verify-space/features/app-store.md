@@ -21,7 +21,7 @@ The built-in App Store over the app catalog: Discover, Installed and Updates tab
 
 - Home or library: the App Store tile (`builtin:store`); in a browser it opens a new tab at `/?page=store`.
 - Links: `#store` opens it over the launcher. The home screen's first-use card has "Open the App Store". The Add app dialog (library `+`, or edit mode's Add tile) has a way to it too.
-- Inside: tabs on top, search beside them, click a card for its details; "‹ App Store" or Escape goes back from details; Escape again closes the window (not on its own page).
+- Inside: tabs on top, search beside them, click a card for its details; the back row "App Store" (`button.setpage-back`) or Escape goes back from details; Escape again closes the window (not on its own page).
 
 ## Driving it with control-space
 

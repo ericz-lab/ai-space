@@ -1,6 +1,6 @@
 import { chmod, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 import { interpolate as interpolateEnv, loadAppEnv } from "../scheduler/targets.ts";
 import type { Scope, ServiceManager, UnitState } from "./manager.ts";
 import { serviceEnv } from "./unit.ts";

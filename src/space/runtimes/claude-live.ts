@@ -1,5 +1,5 @@
 import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, type LiveProcess } from "./live.ts";
-import { CHAT_EFFORTS, PERMISSION_MODES, type AgentQuestion, type ApprovalDecision, type BackgroundJob, type ChatCallbacks, type ChatHandle, type ChatTurn, type QuestionAnswers, type SteerInput } from "./types.ts";
+import { CHAT_EFFORTS, PERMISSION_MODES, type AgentQuestion, type ApprovalDecision, type ApprovalScope, type BackgroundJob, type ChatCallbacks, type ChatHandle, type ChatTurn, type QuestionAnswers, type SteerInput } from "./types.ts";
 
 /**
  * Claude Code live chat (docs/runtimes.md#live-chat): one `claude -p` process per conversation,
@@ -51,14 +51,58 @@ export function claudeLiveArgs(t: ChatTurn, extra: string[] = []): string[] {
   if (t.model) args.push("--model", t.model);
   const effort = effortOf(t);
   if (effort) args.push("--effort", effort);
-  if (t.sessionId) args.push("--resume", t.sessionId);
+  if (t.sessionId) args.push("--resume", t.sessionId, ...(t.fork ? ["--fork-session"] : []), ...(t.fork && t.resumeAt ? ["--resume-session-at", t.resumeAt] : []));
   if (t.systemPrompt) args.push("--append-system-prompt", t.systemPrompt);
-  if (t.allowedTools?.length) args.push("--allowedTools", t.allowedTools.join(","));
+  args.push(...addDirArgs(t));
   args.push(...extra);
   return args;
 }
 
+/**
+ * The turn's extra directories (`ChatTurn.addDirs`) and its tool allow-list: `--add-dir` makes a
+ * directory one the CLI reads, and an `Edit(//<dir>/**)` rule lets it edit there without asking in
+ * every mode but plan (an Edit rule covers every file-editing tool). A directory whose path holds a
+ * character of the rule syntax (or is not a POSIX path) gets no rule: the agent asks instead. Shared with
+ * claude-code.ts's one-shot turns.
+ */
+export function addDirArgs(t: Pick<ChatTurn, "addDirs" | "allowedTools">): string[] {
+  const dirs = t.addDirs ?? [];
+  // `//` starts an absolute path in a rule; a Windows path is mounted without one.
+  const tools = [...(t.allowedTools ?? []), ...dirs.filter((d) => d.startsWith("/") && !/[,()\s]/.test(d)).map((d) => `Edit(/${d.replace(/\/+$/, "")}/**)`)];
+  return [...dirs.flatMap((d) => ["--add-dir", d]), ...(tools.length ? ["--allowedTools", tools.join(",")] : [])];
+}
+
 /** A user message line for the CLI's stdin. */
+// Slash commands (Develop composer, docs/develop.md#composer)
+
+/** A slash command or skill the CLI reported in its `initialize` answer: its name, one line about it, the argument it takes. */
+export type RuntimeCommand = { name: string; description: string; argumentHint: string };
+
+const COMMAND_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
+
+/**
+ * The commands of the CLI's `initialize` answer (`response.commands`: `{ name, description,
+ * argumentHint }`), checked and cut short: at most 300, a description of one line up to 200
+ * characters. Everything else that answer holds (the account, the models) is left out.
+ */
+export function reportedCommands(response: unknown): RuntimeCommand[] | null {
+  const list = response && typeof response === "object" && "commands" in response ? (response as { commands: unknown }).commands : null;
+  if (!Array.isArray(list)) return null;
+  const out: RuntimeCommand[] = [];
+  for (const c of list) {
+    if (!c || typeof c !== "object") continue;
+    const { name, description, argumentHint } = c as Record<string, unknown>;
+    if (typeof name !== "string" || !COMMAND_NAME_RE.test(name) || name.startsWith("__")) continue;
+    const line = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
+    out.push({ name, description: line(description, 200), argumentHint: line(argumentHint, 80) });
+    if (out.length >= 300) break;
+  }
+  return out;
+}
+
+/** The event a turn carries with the commands: `{"type":"commands","commands":[…]}`. */
+export const commandsLine = (commands: RuntimeCommand[]) => JSON.stringify({ type: "commands", commands });
+
 export function claudeUserLine(input: SteerInput): string {
   const content = input.images?.length
     ? [...(input.message ? [{ type: "text", text: input.message }] : []), ...input.images.map((image) => ({ type: "image", source: { type: "base64", media_type: image.mediaType, data: image.data } }))]
@@ -77,7 +121,7 @@ type Turn = {
   stopTimer?: ReturnType<typeof setTimeout>;
 };
 
-type Approval = { input: unknown; questions?: AgentQuestion[] };
+type Approval = { input: unknown; questions?: AgentQuestion[]; suggestions?: object[] };
 type Event = Record<string, unknown> & { type?: string; subtype?: string; session_id?: unknown };
 
 /** A background job's report: the replayed `<task-notification>` message, or a result that answered one. */
@@ -110,6 +154,9 @@ export class ClaudeLive implements LiveProcess {
   private readonly jobs = new Map<string, BackgroundJob>();
   /** Tool names by call id, so a job knows whether a Monitor or a Bash call started it. */
   private readonly toolNames = new Map<string, string>();
+  /** Develop composer: the `initialize` request's id and the commands its answer named. */
+  private readonly initId: string;
+  private commands: RuntimeCommand[] | null = null;
 
   constructor(
     bin: string[],
@@ -119,11 +166,13 @@ export class ClaudeLive implements LiveProcess {
     fingerprint: (turn: ChatTurn) => string = claudeLiveFingerprint,
   ) {
     this.fingerprint = fingerprint(first);
-    this.sid = first.sessionId ?? null;
+    // A fork's session is the new one the CLI reports, never the one it copied.
+    this.sid = first.fork ? null : first.sessionId ?? null;
     this.model = first.model;
     this.mode = modeOf(first);
     this.proc = Bun.spawn([...bin, ...claudeLiveArgs(first, extra)], { cwd: first.cwd, env: first.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-    this.write({ type: "control_request", request_id: this.requestId(), request: { subtype: "initialize" } });
+    this.initId = this.requestId();
+    this.write({ type: "control_request", request_id: this.initId, request: { subtype: "initialize" } });
     const proc = this.proc;
     this.stderr = tail(proc.stderr);
     void readLines(proc.stdout, (line) => this.line(line))
@@ -164,8 +213,14 @@ export class ClaudeLive implements LiveProcess {
       this.mode = mode;
       this.write({ type: "control_request", request_id: this.requestId(), request: { subtype: "set_permission_mode", mode } });
     }
+    // Develop composer: a later turn on this process carries the commands the CLI named at its start.
+    if (this.commands) cb.onEvent(commandsLine(this.commands));
     this.raw(claudeUserLine(turn));
     return this.handleOf(t);
+  }
+
+  get whenExited(): Promise<number> {
+    return this.proc.exited;
   }
 
   close(): void {
@@ -185,7 +240,7 @@ export class ClaudeLive implements LiveProcess {
     return {
       kill: () => this.stop(t),
       steer: (input) => this.steer(t, input),
-      respond: (id, decision, answers) => this.respond(t, id, decision, answers),
+      respond: (id, decision, answers, scope) => this.respond(t, id, decision, answers, scope),
     };
   }
 
@@ -195,7 +250,7 @@ export class ClaudeLive implements LiveProcess {
     this.raw(claudeUserLine(input));
   }
 
-  private respond(t: Turn, id: string, decision: ApprovalDecision, answers?: QuestionAnswers): boolean {
+  private respond(t: Turn, id: string, decision: ApprovalDecision, answers?: QuestionAnswers, scope?: ApprovalScope): boolean {
     if (this.current !== t) return false;
     const questions = this.questionsOf.get(id);
     const given = questions && decision === "allow" ? questionAnswers(questions, answers) : null;
@@ -206,7 +261,9 @@ export class ClaudeLive implements LiveProcess {
       ? given
         ? { behavior: "allow", updatedInput: { ...(approval.input as object), answers: Object.fromEntries(questions.flatMap((q) => (given[q.id] ? [[q.question, given[q.id]!.join(", ")]] : []))) } }
         : { behavior: "deny", message: "The user skipped the question. Go on with your best judgement, or ask again in your reply." }
-      : decision === "allow" ? { behavior: "allow", updatedInput: approval.input } : { behavior: "deny", message: "The user declined this action." };
+      : decision === "allow"
+        ? { behavior: "allow", updatedInput: approval.input, ...(scope === "session" && approval.suggestions?.length ? { updatedPermissions: sessionPermissions(approval.suggestions) } : {}) }
+        : { behavior: "deny", message: "The user declined this action." };
     this.write({ type: "control_response", response: { subtype: "success", request_id: id, response } });
     return true;
   }
@@ -238,12 +295,20 @@ export class ClaudeLive implements LiveProcess {
       this.questionsOf.delete(String(ev.request_id));
       return void this.approvals?.take(String(ev.request_id), "cancelled");
     }
-    if (ev.type === "control_response") return;
+    if (ev.type === "control_response") return this.controlResponse(ev);
     if (ev.type === "assistant") this.toolCalls(ev);
     if (ev.type === "system") this.track(ev);
     const t = this.current;
     if (t) this.inTurn(t, line, ev);
     else this.between(line, ev);
+  }
+
+  /** The answer to `initialize` names the CLI's slash commands and skills: the turn under way carries them (Develop composer). */
+  private controlResponse(ev: Event): void {
+    const r = ev.response as { subtype?: string; request_id?: string; response?: unknown } | undefined;
+    if (r?.request_id !== this.initId || r.subtype !== "success") return;
+    this.commands = reportedCommands(r.response);
+    if (this.commands) this.current?.cb.onEvent(commandsLine(this.commands));
   }
 
   private inTurn(t: Turn, line: string, ev: Event): void {
@@ -324,7 +389,7 @@ export class ClaudeLive implements LiveProcess {
     for (const [line, ev] of held) if (this.current === t) this.inTurn(t, line, ev);
   }
 
-  private controlRequest(ev: { request_id: string; request?: { subtype?: string; tool_name?: string; input?: unknown; description?: string; decision_reason?: string } }): void {
+  private controlRequest(ev: { request_id: string; request?: { subtype?: string; tool_name?: string; input?: unknown; description?: string; decision_reason?: string; permission_suggestions?: unknown } }): void {
     const req = ev.request ?? {};
     if (req.subtype === "can_use_tool" && req.tool_name === "AskUserQuestion" && this.current && !this.current.stopping && this.approvals) {
       const questions = agentQuestions((req.input as { questions?: unknown } | undefined)?.questions);
@@ -333,16 +398,23 @@ export class ClaudeLive implements LiveProcess {
       return;
     }
     if (req.subtype === "can_use_tool" && this.current && !this.current.stopping && this.approvals) {
-      this.approvals.add(ev.request_id, { input: req.input }, {
+      // The CLI offers rules that would allow this kind of action from now on (`permission_suggestions`):
+      // "Allow for this session" applies them to the session only (docs/develop.md#transcript).
+      const suggestions = Array.isArray(req.permission_suggestions) ? req.permission_suggestions.filter((s): s is object => !!s && typeof s === "object") : [];
+      this.approvals.add(ev.request_id, { input: req.input, ...(suggestions.length ? { suggestions } : {}) }, {
         tool: req.tool_name ?? "tool",
         title: approvalTitle(req.input),
         ...(req.description || req.decision_reason ? { detail: String(req.description || req.decision_reason).slice(0, 2000) } : {}),
         input: req.input,
+        ...(suggestions.length ? { scopes: ["session"] } : {}),
       });
       return;
     }
     if (req.subtype === "can_use_tool") {
-      this.write({ type: "control_response", response: { subtype: "success", request_id: ev.request_id, response: { behavior: "deny", message: "No turn is running." } } });
+      const message = this.current?.stopping
+        ? "The person stopped this turn."
+        : "Nobody is following this turn, so this action cannot be approved now. Go on without it, and say in your reply what waits for the person's approval.";
+      this.write({ type: "control_response", response: { subtype: "success", request_id: ev.request_id, response: { behavior: "deny", message } } });
       return;
     }
     this.write({ type: "control_response", response: { subtype: "error", request_id: ev.request_id, error: `ai-space does not handle ${req.subtype ?? "this request"}` } });
@@ -510,4 +582,9 @@ function replayText(ev: Record<string, unknown>): string {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) return content.flatMap((c) => (c && typeof c === "object" && (c as { type?: string }).type === "text" ? [String((c as { text?: unknown }).text ?? "")] : [])).join("\n");
   return "";
+}
+
+/** The CLI's suggested permission updates, each kept to this session (not written to a settings file). */
+export function sessionPermissions(suggestions: object[]): object[] {
+  return suggestions.map((s) => ({ ...s, destination: "session" }));
 }

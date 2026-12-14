@@ -18,6 +18,11 @@ export function isHostname(s: string): boolean {
   return DOMAIN_RE.test(s);
 }
 
+/** The panel's public address, `https://<SPACE_PANEL_HOST>`, for links in what ai-space sends; empty without a panel host. */
+export function panelOrigin(config: Pick<RouterConfig, "panelHost">): string {
+  return config.panelHost ? `https://${config.panelHost}` : "";
+}
+
 export function loadRouterConfig(env: Record<string, string | undefined>): { config: RouterConfig; warnings: string[] } {
   const warnings: string[] = [];
   let backend = (env.SPACE_ROUTER?.trim().toLowerCase() || "none") as RouterConfig["backend"];

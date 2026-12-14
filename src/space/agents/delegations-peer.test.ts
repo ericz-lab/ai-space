@@ -18,7 +18,9 @@ import { removeTemp } from "../testing.ts";
 import { workspacePaths } from "../workspace.ts";
 import { createAgentRoutes } from "./api.ts";
 import { type DelegationView, parseResultHeader } from "./delegation-view.ts";
-import { DelegationService, DelegationStore, RunTokens } from "./delegations.ts";
+import { DelegationStore } from "./delegation-store.ts";
+import { DelegationService } from "./delegations.ts";
+import { RunTokens } from "./run-tokens.ts";
 import { createDelegationRoutes } from "./delegations-api.ts";
 import { RunRegistry } from "./runs.ts";
 import { SessionStore } from "./sessions.ts";
@@ -40,7 +42,7 @@ let skew = 0;
 
 let home = "";
 let peerHome = "";
-const cleanup: (() => void)[] = [];
+const cleanup: (() => Promise<void>)[] = [];
 
 // ---- the peer
 let peerRuns: RunRegistry;
@@ -156,13 +158,16 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${server.port}`;
 });
 
-afterAll(() => {
+afterAll(async () => {
   service.stop();
   server.stop(true);
   peerServer.stop(true);
-  for (const c of cleanup) c();
-  removeTemp(home);
-  removeTemp(peerHome);
+  // As the service shuts down: no new turn (a result delivered as one), then the live processes,
+  // which run in the hub's workspace, gone before it is removed (Windows keeps a working directory).
+  await Promise.all([runs.shutdown(), peerRuns.shutdown()]);
+  await Promise.all(cleanup.map((c) => c()));
+  await removeTemp(home);
+  await removeTemp(peerHome);
 });
 
 const until = async (cond: () => boolean, ms = 10_000) => {

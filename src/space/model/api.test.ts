@@ -23,7 +23,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "space-model-api-"));
   store = new ModelStore(join(dir, "space.db"));
   service = new ModelService({ store, runtimes: claudeOnly(fakeModelBin()), maxConcurrency: 2, log: () => {} });
-  server = Bun.serve({
+  server = Bun.serve({ hostname: "127.0.0.1",
     port: 0,
     routes: createModelRoutes({ service, token: "op-token", appForToken: async (t) => TOKENS[t], defaultModel: "haiku" }),
     fetch: () => new Response("nf", { status: 404 }),
@@ -111,7 +111,7 @@ describe("POST /api/model/run", () => {
     const saved = process.env.CODEX_HOME;
     process.env.CODEX_HOME = home;
     const codex = new ModelService({ store, runtimes: new RuntimeRegistry({ default: "codex", runtimes: [{ name: "codex", kind: "codex-cli", bin: fakeCodexBin("image"), models: { intermediate: "gpt-6-sol" } }] }), log: () => {} });
-    const codexServer = Bun.serve({ port: 0, routes: createModelRoutes({ service: codex, token: "op-token", appForToken: async (t) => TOKENS[t] }), fetch: () => new Response("nf", { status: 404 }) });
+    const codexServer = Bun.serve({ hostname: "127.0.0.1", port: 0, routes: createModelRoutes({ service: codex, token: "op-token", appForToken: async (t) => TOKENS[t] }), fetch: () => new Response("nf", { status: 404 }) });
     try {
       const res = await fetch(`http://127.0.0.1:${codexServer.port}/api/model/image`, { method: "POST", headers: { authorization: "Bearer sat_my-app" }, body: JSON.stringify({ prompt: "edit img1", model: "codex/intermediate", images: [{ data: Buffer.from(png).toString("base64") }] }) });
       expect(res.status).toBe(200);

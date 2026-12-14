@@ -28,7 +28,11 @@ test("the inventory cell: missing, signed out, a runtime, and an add button only
   expect(here).toContain("Add to runtimes.yaml");
   const peer = renderToStaticMarkup(<CliCell c={{ ...base, installed: true, signedIn: true }} local={false} busy={false} onAdd={noop} t={t} />);
   expect(peer).not.toContain("Add to runtimes.yaml");
-  expect(peer).toContain("Not a runtime there");
+  expect(peer).toContain("Not a runtime");
+  // Added to runtimes.yaml and not running yet: said so on this machine's row, no button.
+  const pending = renderToStaticMarkup(<CliCell c={{ ...base, installed: true, pending: ["codex"] }} local busy={false} onAdd={noop} t={t} />);
+  expect(pending).toContain("Added as codex. Restart ai-space to use it.");
+  expect(pending).not.toContain("Add to runtimes.yaml");
   expect(renderToStaticMarkup(<CliCell c={{ ...base, installed: true, configured: true, runtimes: ["codex"] }} local busy={false} onAdd={noop} t={t} />)).toContain("Runtime: codex");
 });
 

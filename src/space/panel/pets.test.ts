@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseManifest } from "../scheduler/manifest.ts";
+import { parseManifest } from "../manifest/manifest.ts";
 import { parsePetSpec } from "./pet-spec.ts";
 import { PetFeed, sanitizeMood } from "./pets.ts";
 import type { AppRegistry } from "./registry.ts";

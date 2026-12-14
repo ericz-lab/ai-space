@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { BUILTIN } from "../../../../src/web/Pet.tsx";
 import {
-  BUBBLE_ROOM, BUBBLE_WIDTH, CLAUDE, type PetMood, PetMotion, type SpaceMood, bubbleUntilChange, bubbleVisible, decodeFromPet, decodeMood, deskSprite,
+  BUBBLE_ROOM, BUBBLE_WIDTH, CLAUDE, type PetMood, PetMotion, type SpaceMood, bubbleUntilChange, bubbleVisible, decodeMood, deskSprite,
   deskWindow, opensRight, sayText, shownMood, spotFraction, spotX,
 } from "./pet.ts";
 import type { Rect } from "./floating-ball.ts";
@@ -200,14 +200,4 @@ describe("on the desktop", () => {
     expect(spotFraction(10, 50, 80)).toBe(0);
   });
 
-  test("the pet's process is trusted with nothing it has not said properly", () => {
-    expect(decodeFromPet('{"type":"moved","spot":0.25}')).toEqual({ type: "moved", spot: 0.25 });
-    expect(decodeFromPet('{"type":"moved","spot":7}')).toEqual({ type: "moved", spot: 1 });
-    expect(decodeFromPet('{"type":"open","open":{"kind":"chat","agent":"ai-todo/planner"},"startupId":"x"}')).toEqual({ type: "open", open: { kind: "chat", agent: "ai-todo/planner" }, startupId: "x" });
-    expect(decodeFromPet('{"type":"open","open":{"kind":"inbox"}}')).toEqual({ type: "open", open: { kind: "inbox" } });
-    expect(decodeFromPet('{"type":"open","open":{"kind":"page","url":"file:///"}}')).toBeUndefined();
-    expect(decodeFromPet('{"type":"menu","action":"window"}')).toEqual({ type: "menu", action: "window" });
-    expect(decodeFromPet('{"type":"menu","action":"quit"}')).toBeUndefined();
-    expect(decodeFromPet("not json")).toBeUndefined();
-  });
 });

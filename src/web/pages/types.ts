@@ -1,0 +1,26 @@
+// What the API sends, as the app page uses it.
+export type Origin = { claudeSession?: string; codexThread?: string; spaceAgent?: string; cwd?: string; source?: string };
+/** `kind`: the current version's page kind (src/kinds, web/kinds). */
+export type Site = { name: string; url: string; visibility: "public" | "unlisted"; spa: boolean; current: number; versions: number; bytes: number; files: number; kind: string; updatedAt: string };
+export type Version = { num: number; bytes: number; files: number; note: string; origin: Origin | null; createdAt: string; current: boolean; kind: string };
+export type Rect = { x: number; y: number; w: number; h: number };
+/**
+ * A comment's target: an element or text in a framed page (or in a part of it), a whole part, the
+ * whole page, or an item the page's kind owns (`key`, `label`, `detail` for the agent, `data` to
+ * re-find it). See web/kinds/types.ts.
+ */
+export type Chip = {
+  kind: "element" | "text" | "page" | "part" | "item";
+  path: string; selector: string; tag?: string; text?: string; html?: string; quote?: string; x?: number; y?: number;
+  part?: string; partTitle?: string; box?: Rect;
+  key?: string; label?: string; detail?: string; data?: Record<string, unknown>;
+};
+export type Message = {
+  id: number; site: string; thread: number | null; text: string; chips: Chip[]; status: "running" | "done" | "failed" | "stopped";
+  reply: string; steps: string[]; mode: "continued" | "new" | null; agent: string | null; session: string | null;
+  base: number; version: number | null; error: string; detail: string; createdAt: string; finishedAt: string | null;
+};
+export type Thread = { id: number; site: string; anchor: Chip; resolved: boolean; createdAt: string; resolvedAt: string | null };
+export type Conversation = { mode: "continue" | "new" | "none"; agent: string | null; session: string | null };
+export type ChatState = { messages: Message[]; threads: Thread[]; conversation: Conversation };
+export type Config = { mode: "path" | "subdomain"; domain: string; example: string; maxSiteBytes: number; space: boolean };

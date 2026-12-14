@@ -140,7 +140,7 @@ The workspace is `~/.ai-space` unless `SPACE_HOME` is set for the install: `SPAC
 
 ### A new workspace
 
-When `init` creates the workspace's `.env` (the first install, or `SPACE_HOME` pointing at an empty directory), it writes a few defaults after the starter values, so the panel works without editing anything (`src/cli/lifecycle.ts`, `newWorkspaceEnv` in `src/space/defaults.ts`):
+When `init` creates the workspace's `.env` (the first install, or `SPACE_HOME` pointing at an empty directory), it writes a few defaults after the starter values, so the panel works without editing anything (`src/space/workspace-init.ts`, `newWorkspaceEnv` in `src/space/defaults.ts`):
 
 - `SPACE_DEFAULT_APPS=none`: nothing is cloned with git. Apps come from the app catalog, from the panel's first-use card or Add ([app-catalog.md](app-catalog.md)), and run as packages. A value given in the environment of that first `init` (`SPACE_DEFAULT_APPS=<clone URLs> bash deploy/install.sh`) is written instead.
 - `SPACE_PACKAGE_PORT`: the loopback gateway packaged apps open through ([app-packages.md](app-packages.md#application-entry-gateway)). It is `SPACE_PORT` + 2 (8702) when that port is free, any free port otherwise, or the value in the environment; keep it stable afterwards, since an app's origin, and so its browser storage, depends on it.
@@ -148,18 +148,55 @@ When `init` creates the workspace's `.env` (the first install, or `SPACE_HOME` p
 
 A workspace whose `.env` already exists is never rewritten: it keeps what it had, including the old defaults below (no package gateway until `SPACE_PACKAGE_PORT` is set, the built-in default apps when `SPACE_DEFAULT_APPS` is unset). The web terminal stays off on a new workspace too: with `SPACE_AUTH=external` and no access layer, anything that reaches the loopback port would get a shell ([terminal.md](terminal.md)).
 
+Every workspace, new or old, also opens W-Pages' pages listener on `127.0.0.1`, `SPACE_PORT` + 3 (8703) by default ([pages.md](pages.md#serving-and-trust)). When that port is taken it takes any free port and pages' addresses change with it: set `SPACE_PAGES_PORT` to keep them stable, or `off` for no listener.
+
 ### Default apps
 
 With `SPACE_DEFAULT_APPS` unset (a workspace made before the defaults above), `init` clones the built-in default apps (`src/space/defaults.ts`) into `apps/<name>` when that directory is absent, and once ai-space answers, `install.sh` runs `bun src/index.ts install-defaults`, which runs each default app's own `deploy/install.sh` (a user unit, started) now that the app's `space.env` exists. Today the list is `ai-usage`, the usage dashboard; `SPACE_DEFAULT_APPS=none` in `.env` (or the environment of the `init` run) skips it, a comma-separated list of clone URLs replaces it. The default app binds loopback and its manifest names `http://127.0.0.1:<port>`; on a server with a hostname, set `SPACE_APP_URL_AI_USAGE=https://usage.<domain>` in `.env` (it keeps the manifest's `?lang={lang}&accent={accent}`) and add the hostname to the tunnel (step 5) like any other app. Its dashboard merges the peers of step 9 that run it too.
 
-**Git-push deploys, from the laptop**
+### Git-push deploys
+
+Set up once per machine, from the laptop:
 
 ```bash
 ssh <host> "git init --bare ~/.ai-space/repos/ai-space.git"
 scp deploy/post-receive <host>:~/.ai-space/repos/ai-space.git/hooks/post-receive && ssh <host> chmod +x ~/.ai-space/repos/ai-space.git/hooks/post-receive
 git remote add <host> <host>:~/.ai-space/repos/ai-space.git
-git push <host> main      # checks out into the unit's checkout (~/.ai-space/core by default), runs deploy/install.sh, restarts the unit
+git push <host> main      # checks out, installs, restarts, waits for the new Server, rolls back if it does not come up
 ```
+
+What a push of `main` does there (`deploy/post-receive`):
+
+1. Checks main out into the checkout the installed service runs from: the systemd unit's `WorkingDirectory` on Linux, the LaunchAgent's (`~/Library/LaunchAgents/ai.space.server.plist`) on a Mac, else `<workspace>/core`. The workspace is `SPACE_HOME`, else the unit's, else `~/.ai-space`.
+2. Writes `.deploy` into that checkout: the commit and a fresh deploy id. The Server reads it at start and answers both on `GET /healthz` (`{ ok, version, commit, deploy }`; a release answers its `RELEASE.json` commit).
+3. Runs `deploy/install.sh` (dependencies, the unit, the restart, its own wait for `/healthz`).
+4. Waits, at most `AI_SPACE_DEPLOY_TIMEOUT` seconds (90), for `127.0.0.1:<SPACE_PORT>/healthz` to answer with this deploy's id, so the process before, still answering, is not taken for the new one.
+5. When the installer fails or the wait runs out: moves main in the bare repository back to the commit that ran before (the one the last deploy wrote into `.deploy`, else what main was before the push), checks it out, installs it and waits for it the same way. A first install has nothing to go back to and says so; a rollback that fails says so too, with what answers on the port now.
+
+The pusher sees every step, and the last line is one of
+
+```
+ai-space deploy result: ok commit=<pushed> running=<pushed>
+ai-space deploy result: rolled-back commit=<pushed> running=<previous>
+ai-space deploy result: failed commit=<pushed> running=<commit|none|unknown>
+```
+
+with the log at `<workspace>/logs/deploy.log`. The hook exits 0, 1 (rolled back) or 2 (nothing healthy), but `git push` ignores a post-receive's status and returns 0 either way: read the result line, or deploy with `bun run deploy` below, which does. After a rollback `main` on the machine names the commit that runs, so `git ls-remote <host> main` tells what runs there. Only a push that moves `main` deploys; a tag or another branch is accepted and nothing else happens. Run by hand in the bare repository with nothing on stdin, the hook deploys its `main` again.
+
+One deploy runs at a time on a machine: the hook holds `repos/ai-space.git/ai-space-deploy.lock` (a directory with its pid; one whose process is gone is taken over), and a push that arrives meanwhile waits for it, at most `AI_SPACE_DEPLOY_LOCK_WAIT` seconds (900), then deploys `main` as it is by then. The installer runs with its output in a file under `<workspace>/logs/` that the pusher is shown as it grows, and with none of the hook's other descriptors, so a process it leaves running cannot keep `git push` waiting.
+
+**Keeping the hook current.** The hook is a copy made at setup. `deploy/install.sh` (from a checkout, not a release) refreshes it on every run with `deploy/update-hook.sh`: `<workspace>/repos/ai-space.git/hooks/post-receive` and the hook of the bare repository the installer was started from are replaced by this checkout's `deploy/post-receive` when they are ai-space's own (their first comment line) and differ. A machine set up with an older hook therefore needs no step by hand: its next deploy runs the older hook one last time (checkout, install, no rollback), and that deploy's installer puts the new hook in place for every deploy after it.
+
+**Several machines: `bun run deploy`.** From the checkout on the laptop, with main checked out and no changes to tracked files:
+
+```bash
+git config ai-space.deployRemotes "<canary> <second> <third>"   # once per clone: the deploy remotes, in order
+bun run deploy --dry-run         # the plan: each remote's main now, and what would be pushed
+bun run deploy                   # check once, then push main to each remote, one at a time
+bun run deploy <host> [<host>]   # these remotes, in this order, instead of the configured list
+```
+
+It runs `bun run check` once (with a temporary `HOME`), then pushes the commit to the first remote alone, the canary, and to the others after it, one at a time. A remote counts as done when its hook's result line says `ok`, `git ls-remote` shows the commit on its main, and, when `git config ai-space.<remote>.healthUrl <url>` names one, that `/healthz` URL answers with the commit from the laptop as well (an address the laptop reaches without credentials, such as the machine's LAN or mesh address; a hostname behind Cloudflare Access is not). A push that has not finished after 30 minutes is stopped and counts as failed. The first remote that fails stops the run, and the others are not pushed; a remote already at the commit is not pushed again. The run ends with each remote's commit and status. Its pushes carry `AI_SPACE_CHECKED_COMMIT`, by which the pre-push hook (`.githooks/pre-push`) skips the check it ran already, instead of running it once per remote. A machine that still had the older hook reports no result line; its installer's own health line is taken instead and the run says so.
 
 **From a release archive** instead of a checkout: a tagged release has an archive for Linux x64 and arm64, macOS arm64 and x64 and Windows x64 (`ai-space-<version>-<os>-<arch>.tar.gz`, [release.md](release.md#what-a-release-contains)), each with its own Bun, so the machine needs no Bun or Git for ai-space itself. `tar -xzf ai-space-<version>-linux-<arch>.tar.gz && bash ai-space-<version>-linux-<arch>/install.sh` installs the same unit (on a Mac a LaunchAgent, [release.md](release.md#the-background-service)), and installing the next archive upgrades it, with a rollback if it does not come up ([release.md](release.md)).
 
@@ -178,6 +215,8 @@ SPACE_CHAT_MODEL=sonnet
 SPACE_SUPERVISOR=space                      # ai-space runs each app's service as space-<app>.service (supervision.md)
 SPACE_NAME=<short machine name>             # what this space calls itself (machines.md)
 ```
+
+`SPACE_PORT` unset or empty is 8700, the same for the service, the `space` command, `setup` and AI Space Desktop (`src/space/port.ts`). Anything but digits from 0 to 65535 is refused: the service does not start and says so. `0` lets the system pick a free port, for tests; the `space` command and other readers, which cannot know that port, try 8700.
 
 `SPACE_SUPERVISOR=space` needs the lingering that `install.sh` enabled; `setup` checks it and offers only `operator` without it. On a Mac the apps run as LaunchAgents (`~/Library/LaunchAgents/space.<app>.plist`) instead, which needs the user logged in at the Mac (automatic login after a reboot) rather than lingering; `setup` checks that instead ([supervision.md](supervision.md#macos)). An app the operator already runs from its own LaunchAgent labelled after it moves over with `space app supervise <app>`. With `operator` (the default when the line is absent) the apps' services are units you install yourself, and two more lines tell the space how to handle them:
 
@@ -425,7 +464,7 @@ Then check, in this order:
 4. Tasks drawer: run one task by hand (`POST /api/tasks/:id/run` with the token) and see the run and its output.
 5. `cat ~/.ai-space/data/<app>/space.env` holds `DATABASE_URL`, `BLOB_URL` and `SPACE_APP_TOKEN`. Under `space`, `space app service <app>` shows `space-<app>.service` active and the last sync `installed` or `unchanged`, and `~/.ai-space/run/env/<app>.env` carries those variables plus `PORT`; under `operator`, the app's own unit has `EnvironmentFile=-%h/.ai-space/data/<app>/space.env`.
 6. Stop a task's target once so it fails three times, or post a test notification: the message arrives on the default channel.
-7. `git push <host> main` from the laptop redeploys and the unit comes back within seconds.
+7. `git push <host> main` from the laptop redeploys and the unit comes back within seconds; the push ends with `ai-space deploy result: ok ...` ([git-push deploys](#git-push-deploys)).
 
 ## Windows
 

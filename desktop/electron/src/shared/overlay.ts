@@ -74,6 +74,36 @@ export type OverlayBridge = {
 export const isOverlayChannel = (s: unknown): s is string => typeof s === "string" && s.length <= 48 && /^(ball|pet)\.[a-zA-Z]+$/.test(s);
 
 /**
+ * The floating ball's channels between its page (src/renderer/overlay/ball.tsx) and the main process
+ * (src/main/features/floating-ball.ts): `state` and `shot` go to the page, the others come from it.
+ * A value never changes alone: both sides use these names.
+ */
+export const BALL = {
+  ready: "ball.ready",
+  expand: "ball.expand",
+  hidden: "ball.hidden",
+  pass: "ball.pass",
+  dragEnd: "ball.dragEnd",
+  press: "ball.press",
+  release: "ball.release",
+  drop: "ball.drop",
+  menu: "ball.menu",
+  state: "ball.state",
+  shot: "ball.shot",
+} as const;
+
+/** The desk pet's channels (src/renderer/overlay/pet.tsx, src/main/features/desk-pet.ts): `state` goes to the page, the others come from it. */
+export const PET = {
+  ready: "pet.ready",
+  pass: "pet.pass",
+  shape: "pet.shape",
+  moved: "pet.moved",
+  open: "pet.open",
+  menu: "pet.menu",
+  state: "pet.state",
+} as const;
+
+/**
  * A screenshot of an ornament (dev/ornament-shots.ts): `--ornament-shot=ball:<state>` or
  * `pet:<state>` and `--ornament-out=<file>`, given with `--screenshot` so the run is hidden. The
  * feature draws that state in its invisible window, saves the PNG and quits.

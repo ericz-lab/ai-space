@@ -1,6 +1,7 @@
 package dev.aispace.android.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -171,8 +172,30 @@ class HubModelsTests {
             InboxThread,
         )
         assertEquals(listOf("first line", "Titled"), items.map { it.heading })
-        assertEquals(listOf("filter=all", "filter=unread", "filter=open&action=1", "filter=done"), InboxFilter.entries.map { it.query })
+        assertEquals(listOf("filter=focus", "filter=all", "filter=unread", "filter=open&action=1", "filter=done"), InboxFilter.entries.map { it.query })
+        assertEquals(InboxFilter.focus, InboxFilter.entries.first())
         assertEquals(140, InboxThread.firstLine("x".repeat(200)).length)
+    }
+
+    @Test fun readsTheQuietAppsWhenTheSpaceSendsThem() {
+        val now = Hub.decode("""{"items":[],"summary":{"unread":2,"open":1},"quiet":["feed","news"]}""", InboxPage)
+        assertEquals(listOf("feed", "news"), now.quiet)
+        // An older Space sends no `quiet`: no quiet controls, the rest still read.
+        val older = Hub.decode("""{"items":[],"summary":{"unread":2,"open":1}}""", InboxPage)
+        assertNull(older.quiet)
+        assertEquals(2, older.summary!!.unread)
+        val answer = Hub.decode("""{"ok":true,"quiet":["feed"],"summary":{"unread":5,"open":3}}""", InboxQuietAnswer)
+        assertEquals(listOf("feed"), answer.quiet)
+        assertEquals(InboxSummary(5, 3), answer.summary)
+    }
+
+    @Test fun anOlderSpacesRefusalOfFocusIsKnown() {
+        assertTrue(InboxFilter.refusesFocus(SpaceApiError.Http(400, "filter must be one of all, unread, open, done")))
+        assertFalse(InboxFilter.refusesFocus(SpaceApiError.Http(400, "limit must be a number")))
+        assertFalse(InboxFilter.refusesFocus(SpaceApiError.Http(500, "filter must be one of all, unread, open, done")))
+        assertFalse(InboxFilter.refusesFocus(SpaceApiError.AuthenticationRequired))
+        assertEquals(InboxFilter.entries, InboxFilter.offered(focusRefused = false))
+        assertEquals(listOf(InboxFilter.all, InboxFilter.unread, InboxFilter.handle, InboxFilter.done), InboxFilter.offered(focusRefused = true))
     }
 
     @Test fun findsAnAgentsChatRoute() {

@@ -1,16 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import type { KV } from "./storage.ts";
 import {
   BOOT_KEY,
   COLOR_VARS,
+  DEFAULT_PRESET_ID,
   DEFAULT_THEME,
-  type KV,
   LEGACY_KEY,
   MAX_IMPORT_BYTES,
   PRESETS,
   backdropOf,
   STORAGE_KEY,
+  WIDGET_STYLE_ATTR,
   accentParam,
+  applyWidgetStyle,
   bootRecord,
   contrastOn,
   defaultPreferences,
@@ -88,6 +91,70 @@ describe("muted text contrast", () => {
   });
 });
 
+// The agent tiles' rings (styles.css `.tile.agent`, docs/panel.md#agent-state): the accent and the
+// warning pulled toward the text by the share styles.css gives each mode, checked against the page's
+// ground as above, 3:1 (a graphic next to the agent's name, design guidelines 9.1).
+describe("agent ring contrast", () => {
+  const css = require("node:fs").readFileSync(join(import.meta.dir, "styles.css"), "utf8") as string;
+  const share = (scheme: "light" | "dark", v: string, token: string) => {
+    const rule = scheme === "dark" ? ':root[data-theme="dark"] .tile.agent {' : "\n.tile.agent {";
+    const body = css.slice(css.indexOf(rule), css.indexOf("}", css.indexOf(rule)));
+    const m = new RegExp(`${v}: color-mix\\(in srgb, var\\(${token}\\) (\\d+)%, var\\(--text\\)\\)`).exec(body);
+    expect(m, `${scheme} ${v}`).not.toBeNull();
+    return Number(m![1]) / 100;
+  };
+  const mix = (a: string, p: number, b: string) => {
+    const x = parseColor(a)!, y = parseColor(b)!;
+    const m = (u: number, v: number) => Math.round(u * p + v * (1 - p));
+    return `rgb(${m(x.r, y.r)}, ${m(x.g, y.g)}, ${m(x.b, y.b)})`;
+  };
+  const over = (fg: string, bg: string) => {
+    const f = parseColor(fg)!, b = parseColor(bg)!;
+    const m = (x: number, y: number) => Math.round(x * f.a + y * (1 - f.a));
+    return `rgb(${m(f.r, b.r)}, ${m(f.g, b.g)}, ${m(f.b, b.b)})`;
+  };
+  const ratio = (a: string, b: string) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi! + 0.05) / (lo! + 0.05);
+  };
+  const cases = PRESETS.flatMap((p) => (["light", "dark"] as const).map((scheme) => [p.id, scheme] as const));
+
+  test.each(cases)("%s %s: the working arc and the waiting ring reach 3:1 on the page", (presetId, scheme) => {
+    const t = resolveTokens({ ...defaultPreferences(), presetId }, scheme);
+    const glow = Number(toCssVars(t)["--glow-opacity"]);
+    const grounds = [t.background, ...(glow ? [t.glowA, t.glowB, t.glowC].map((g) => over(withAlpha(g, glow), t.background)) : [])];
+    const arc = mix(t.accent, share(scheme, "--agent-ring", "--accent"), t.text);
+    const wait = mix(t.warning, share(scheme, "--agent-wait", "--warning"), t.text);
+    for (const ground of grounds) {
+      expect(ratio(arc, ground), `arc ${arc} on ${ground}`).toBeGreaterThanOrEqual(3);
+      expect(ratio(wait, ground), `wait ${wait} on ${ground}`).toBeGreaterThanOrEqual(3);
+    }
+  });
+});
+
+// The Orders window's own palette (magpie's, styles.css `.tasks.orders`) is set apart from the presets,
+// so the same rule is checked on its surfaces: text and muted text reach 4.5:1 on each.
+describe("orders palette contrast", () => {
+  const css = require("node:fs").readFileSync(join(import.meta.dir, "styles.css"), "utf8") as string;
+  const block = (selector: string) => {
+    const start = css.indexOf(`\n${selector} {\n`);
+    expect(start, selector).toBeGreaterThan(-1);
+    const body = css.slice(start, css.indexOf("\n}", start + 1));
+    return Object.fromEntries([...body.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]!.trim()]));
+  };
+  const light = block(".tasks.orders");
+  const schemes = { light, dark: { ...light, ...block(':root[data-theme="dark"] .tasks.orders') } };
+  const ratio = (a: string, b: string) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi! + 0.05) / (lo! + 0.05);
+  };
+
+  test.each(Object.entries(schemes))("%s", (_scheme, vars) => {
+    for (const surface of ["--panel", "--solid", "--glass", "--glass-strong", "--code-bg"])
+      for (const fg of ["--text", "--muted"]) expect(ratio(vars[fg]!, vars[surface]!), `${fg} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
 describe("default preset mirrors styles.css", () => {
   const css = require("node:fs").readFileSync(join(import.meta.dir, "styles.css"), "utf8") as string;
   const block = (selector: string) => {
@@ -102,7 +169,7 @@ describe("default preset mirrors styles.css", () => {
     ["light", light],
     ["dark", dark],
   ] as const)("%s", (scheme, vars) => {
-    const resolved = toCssVars(resolveTokens(defaultPreferences(), scheme));
+    const resolved = toCssVars(resolveTokens({ ...defaultPreferences(), presetId: DEFAULT_THEME.id }, scheme));
     for (const [k, v] of Object.entries(resolved)) expect(vars[k], `${scheme} ${k}`).toBe(v);
   });
 });
@@ -132,7 +199,7 @@ describe("resolution", () => {
   });
 
   test("surface opacity changes the alpha of the glass only", () => {
-    const r = resolveTokens({ ...defaultPreferences(), overrides: { light: { surfaceAlpha: 0.2 }, dark: {} } }, "light");
+    const r = resolveTokens({ ...defaultPreferences(), presetId: "aurora", overrides: { light: { surfaceAlpha: 0.2 }, dark: {} } }, "light");
     expect(r.surface).toBe("rgba(255, 255, 255, 0.2)");
     expect(r.surfaceStrong).toBe(DEFAULT_THEME.light.surfaceStrong);
   });
@@ -171,7 +238,8 @@ describe("resolution", () => {
 describe("accent for app pages", () => {
   const RE = /^[0-9a-f]{6}\.[0-9a-f]{6}$/;
   test("is the resolved light and dark accent of the chosen preset, six hex digits each", () => {
-    expect(accentParam(defaultPreferences())).toBe("8b5cf6.8b5cf6");
+    expect(accentParam(defaultPreferences())).toBe("3560d8.8fb0ff");
+    expect(accentParam({ ...defaultPreferences(), presetId: "aurora" })).toBe("8b5cf6.8b5cf6");
     expect(accentParam({ ...defaultPreferences(), presetId: "simple" })).toBe("2563eb.3b82f6");
     for (const p of PRESETS) expect(accentParam({ ...defaultPreferences(), presetId: p.id })).toMatch(RE);
   });
@@ -187,6 +255,9 @@ describe("accent for app pages", () => {
   });
 });
 
+/** Stored data that names no usable preset: Aurora, what it showed before Window Light became the default. */
+const aurora = (mode: "system" | "light" | "dark" = "system") => ({ ...defaultPreferences(mode), presetId: "aurora" });
+
 describe("validation", () => {
   test("keeps valid parts and reports the rest", () => {
     const { prefs, issues } = validatePreferences({ version: 1, mode: "dusk", presetId: "warm", overrides: { light: { accent: "javascript:alert(1)", radius: 99, blur: 8, glow: "yes", extra: 1 }, sepia: {} } });
@@ -198,8 +269,8 @@ describe("validation", () => {
     );
   });
 
-  test("a different version or shape is the default", () => {
-    expect(validatePreferences({ version: 2, mode: "dark" })).toEqual({ prefs: defaultPreferences(), issues: [{ code: "version", path: "version" }] });
+  test("a different version or shape is Aurora, what stored data showed before Window Light became the default", () => {
+    expect(validatePreferences({ version: 2, mode: "dark" })).toEqual({ prefs: aurora(), issues: [{ code: "version", path: "version" }] });
     expect(validatePreferences([]).issues[0]!.code).toBe("notObject");
   });
 
@@ -213,11 +284,26 @@ describe("persistence and migration", () => {
     expect(loadPreferences(memory())).toEqual({ prefs: defaultPreferences("system"), problem: null });
   });
 
+  test("the default is Window Light over the Aurora base; a stored choice keeps what it showed", () => {
+    expect(DEFAULT_PRESET_ID).toBe("window");
+    expect(defaultPreferences().presetId).toBe("window");
+    expect(DEFAULT_THEME.id).toBe("aurora");
+    // Saved Aurora, with or without an accent override, stays Aurora.
+    const saved = { version: 1, mode: "light", presetId: "aurora", overrides: { light: { accent: "#0ea5e9" }, dark: {} } };
+    const kept = loadPreferences(memory({ [STORAGE_KEY]: JSON.stringify(saved) })).prefs;
+    expect(kept).toEqual({ ...saved, widgetStyle: "color" } as typeof kept);
+    expect(resolveTokens(kept, "light").background).toBe(DEFAULT_THEME.light.background);
+    // Stored data that names no preset meant Aurora when it was written.
+    expect(loadPreferences(memory({ [STORAGE_KEY]: JSON.stringify({ version: 1, mode: "dark", overrides: { dark: { accent: "#22c55e" } } }) })).prefs.presetId).toBe("aurora");
+    expect(importPreferences(JSON.stringify({ format: "ai-space-panel-theme", version: 1, mode: "dark" }))).toEqual({ ok: true, prefs: aurora("dark") });
+  });
+
   test("the legacy light/dark switch becomes a fixed mode and is removed", () => {
     const kv = memory({ [LEGACY_KEY]: "dark" });
     const { prefs, problem } = loadPreferences(kv);
     expect(problem).toBeNull();
     expect(prefs.mode).toBe("dark");
+    expect(prefs.presetId).toBe("aurora");
     expect(JSON.parse(kv.data[STORAGE_KEY]!)).toEqual(prefs);
     expect(kv.data[LEGACY_KEY]).toBeUndefined();
   });
@@ -231,8 +317,8 @@ describe("persistence and migration", () => {
     expect(loadPreferences(kv).prefs).toEqual({ ...defaultPreferences("light"), presetId: "simple" });
   });
 
-  test("unreadable data is flagged and the default used", () => {
-    expect(loadPreferences(memory({ [STORAGE_KEY]: "{oops" }))).toEqual({ prefs: defaultPreferences(), problem: { issues: [{ code: "notJson" }] } });
+  test("unreadable data is flagged and Aurora, what it showed before, used", () => {
+    expect(loadPreferences(memory({ [STORAGE_KEY]: "{oops" }))).toEqual({ prefs: aurora(), problem: { issues: [{ code: "notJson" }] } });
     expect(loadPreferences(memory({ [STORAGE_KEY]: '{"version":1,"presetId":"nope"}' })).problem?.issues[0]?.code).toBe("unknownPreset");
   });
 
@@ -256,8 +342,71 @@ describe("persistence and migration", () => {
     expect(boot.light["--bg"]).toBe("#faf6f0");
     expect(boot.dark["--bg"]).toBe("#211a15");
     expect(boot.themeColor).toEqual({ light: "#faf6f0", dark: "#211a15" });
+    expect(boot.backdrop).toEqual({ light: null, dark: null });
+    expect(bootRecord({ ...defaultPreferences(), presetId: "ribbons", overrides: { light: { glow: false }, dark: {} } }).backdrop).toEqual({ light: null, dark: "ribbons" });
     for (const k of [...Object.keys(boot.light), ...Object.keys(boot.dark)]) expect(k).toMatch(/^--[a-z0-9-]+$/);
     expect(BOOT_KEY).not.toBe(STORAGE_KEY);
+  });
+});
+
+// The inline scripts that paint before the bundle hold the default's boot record for a browser that
+// stored nothing; they must be the record theme.ts writes, or the first frame flashes another look.
+describe("first paint with nothing stored", () => {
+  const first = (file: string) => {
+    const html = require("node:fs").readFileSync(join(import.meta.dir, file), "utf8") as string;
+    const m = /var FIRST = (\{.*\});/.exec(html);
+    expect(m, file).not.toBeNull();
+    return JSON.parse(m![1]!);
+  };
+  test.each(["index.html", "../../desktop/electron/src/renderer/panel/panel.html"])("%s", (file) => {
+    // Neither is held: with nothing stored the mode is the system's and the widgets are color, which set nothing.
+    const { mode: _mode, widgetStyle, ...record } = bootRecord(defaultPreferences());
+    expect(widgetStyle).toBe("color");
+    expect(first(file)).toEqual(record);
+    expect(record.backdrop).toEqual({ light: "window", dark: "window" });
+  });
+});
+
+describe("widget style", () => {
+  const stored = (widgetStyle: unknown) => memory({ [STORAGE_KEY]: JSON.stringify({ version: 1, mode: "dark", presetId: "warm", overrides: { light: {}, dark: {} }, widgetStyle }) });
+
+  test("color by default, also for what earlier versions stored", () => {
+    expect(defaultPreferences().widgetStyle).toBe("color");
+    expect(loadPreferences(memory()).prefs.widgetStyle).toBe("color");
+    expect(loadPreferences(memory({ [STORAGE_KEY]: '{"version":1,"mode":"dark","presetId":"warm","overrides":{"light":{},"dark":{}}}' }))).toEqual({ prefs: { ...defaultPreferences("dark"), presetId: "warm" }, problem: null });
+  });
+
+  test("mono is kept and saved back unchanged", () => {
+    expect(loadPreferences(stored("mono"))).toEqual({ prefs: { ...defaultPreferences("dark"), presetId: "warm", widgetStyle: "mono" }, problem: null });
+    const kv = memory();
+    const prefs = { ...defaultPreferences("light"), widgetStyle: "mono" as const };
+    expect(savePreferences(kv, prefs)).toBe(true);
+    expect(loadPreferences(kv)).toEqual({ prefs, problem: null });
+    expect(bootRecord(prefs).widgetStyle).toBe("mono");
+  });
+
+  test("an unknown value falls back to color, the rest kept, and is reported", () => {
+    for (const bad of ["neon", "", 1, null, { mono: true }]) {
+      const r = loadPreferences(stored(bad));
+      expect(r.prefs).toEqual({ ...defaultPreferences("dark"), presetId: "warm" });
+      expect(r.problem?.issues).toEqual([{ code: "notWidgetStyle", path: "widgetStyle" }]);
+    }
+  });
+
+  test("the applier sets the attribute for mono and clears it for color", () => {
+    const attrs = new Map<string, string>();
+    const root = { setAttribute: (k: string, v: string) => void attrs.set(k, v), removeAttribute: (k: string) => void attrs.delete(k) };
+    applyWidgetStyle(root, "mono");
+    expect(attrs.get(WIDGET_STYLE_ATTR)).toBe("mono");
+    expect(WIDGET_STYLE_ATTR).toBe("data-widget-style");
+    applyWidgetStyle(root, "color");
+    expect(attrs.has(WIDGET_STYLE_ATTR)).toBe(false);
+  });
+
+  // The two inline boot scripts set it from the boot record before the stylesheet's first use.
+  test.each(["index.html", "../../desktop/electron/src/renderer/panel/panel.html"])("%s sets mono before the bundle", async (file) => {
+    const html = await Bun.file(join(import.meta.dir, file)).text();
+    expect(html).toContain(`if (boot.widgetStyle === "mono") root.setAttribute("${WIDGET_STYLE_ATTR}", "mono");`);
   });
 });
 
@@ -266,6 +415,11 @@ describe("import and export", () => {
 
   test("round trip", () => {
     expect(importPreferences(exportPreferences(prefs))).toEqual({ ok: true, prefs });
+    const mono = { ...prefs, widgetStyle: "mono" as const };
+    expect(importPreferences(exportPreferences(mono))).toEqual({ ok: true, prefs: mono });
+    // A file from before the widget style imports as color.
+    const { widgetStyle: _w, ...old } = JSON.parse(exportPreferences(mono));
+    expect(importPreferences(JSON.stringify(old))).toEqual({ ok: true, prefs });
   });
 
   test("refuses the whole file on any problem", () => {
@@ -281,6 +435,7 @@ describe("import and export", () => {
     expect(codes(file({ overrides: { light: { background: "url(https://x/y.png)" } } }))).toEqual(["notColor"]);
     expect(codes(file({ overrides: { dark: { blur: -1 } } }))).toEqual(["notNumber"]);
     expect(codes(file({ presetId: "../../etc" }))).toEqual(["unknownPreset"]);
+    expect(codes(file({ widgetStyle: "neon" }))).toEqual(["notWidgetStyle"]);
     expect(codes(file({ pad: "x".repeat(MAX_IMPORT_BYTES) }))).toEqual(["tooLarge"]);
   });
 });

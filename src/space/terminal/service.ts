@@ -1,8 +1,10 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { ServerWebSocket } from "bun";
+import { type PassphraseCheck, PassphraseGate, TicketBook } from "../auth/passphrase.ts";
 import { type TerminalConfig, sessionEnv } from "./config.ts";
 import { type PtyBackend, type PtyHandle, clamp, detectPtyBackend, spawnPty } from "./pty.ts";
 import type { SessionRecord, TerminalStore } from "./store.ts";
+import { type Fields, fieldsOrNull } from "../decode.ts";
 
 /**
  * Terminal sessions on this machine.
@@ -53,8 +55,6 @@ export type TerminalStatus = {
   active: number;
 };
 
-export type PassphraseCheck = "ok" | "required" | "wrong" | "locked";
-
 type Session = {
   id: string;
   createdAt: number;
@@ -67,6 +67,13 @@ type Session = {
   pty?: PtyHandle;
   ws?: ServerWebSocket<WsData>;
   lastInputAt: number;
+  /** Where the shell starts when it is not the workspace root: a Develop session's directory, as the Space resolved it. */
+  cwd?: string;
+  // Develop: chat or CLI (docs/develop.md#chat-or-cli)
+  /** The command instead of the shell: a Develop session's CLI launcher, made by the Space. */
+  cmd?: string[];
+  /** Told once when the session ends or is dropped, with how and the exit code. */
+  onEnd?: (reason: string, code: number | null) => void;
   bytesIn: number;
   bytesOut: number;
   ended: boolean;
@@ -101,12 +108,19 @@ const MAX_BACKLOG = 4 * 1024 * 1024;
 export class TerminalService {
   readonly backend: PtyBackend | undefined;
   private readonly sessions = new Map<string, Session>();
-  private readonly byTicket = new Map<string, Session>();
+  private readonly tickets: TicketBook<Session>;
+  private readonly gate: PassphraseGate;
   private timer: ReturnType<typeof setInterval> | undefined;
-  private failures: number[] = [];
-  private lockedUntil = 0;
 
   constructor(private readonly opts: TerminalServiceOptions) {
+    this.tickets = new TicketBook({ ttlMs: opts.ticketTtlMs ?? TICKET_TTL_MS, now: () => this.now() });
+    this.gate = new PassphraseGate({
+      expected: () => this.opts.config.passphrase,
+      tries: PASSPHRASE_TRIES,
+      lockMs: PASSPHRASE_LOCK_MS,
+      now: () => this.now(),
+      onLock: () => this.log(`passphrase locked for ${PASSPHRASE_LOCK_MS / 1000}s after ${PASSPHRASE_TRIES} failures`),
+    });
     this.backend = opts.backend ?? (opts.config.enabled ? detectPtyBackend(opts.env ?? process.env) : undefined);
     if (opts.config.enabled) {
       this.timer = setInterval(() => this.sweep(), opts.sweepMs ?? SWEEP_MS);
@@ -137,63 +151,49 @@ export class TerminalService {
 
   /** Constant-time passphrase check with a lockout after repeated failures; `given` is the header value or null. */
   checkPassphrase(given: string | null): PassphraseCheck {
-    const expected = this.opts.config.passphrase;
-    if (!expected) return "ok";
-    const now = this.now();
-    if (now < this.lockedUntil) return "locked";
-    if (given === null || given === "") return "required";
-    const a = Buffer.from(given, "utf8");
-    const b = Buffer.from(expected, "utf8");
-    const ok = a.length === b.length && timingSafeEqual(a, b);
-    if (ok) {
-      this.failures = [];
-      return "ok";
-    }
-    this.failures = this.failures.filter((t) => now - t < PASSPHRASE_LOCK_MS);
-    this.failures.push(now);
-    if (this.failures.length >= PASSPHRASE_TRIES) {
-      this.lockedUntil = now + PASSPHRASE_LOCK_MS;
-      this.failures = [];
-      this.log(`passphrase locked for ${PASSPHRASE_LOCK_MS / 1000}s after ${PASSPHRASE_TRIES} failures`);
-      return "locked";
-    }
-    return "wrong";
+    return this.gate.check(given);
   }
 
-  /** Reserve a session and issue its ticket. Throws `TooManySessions` at the cap. */
-  create(input: { cols?: number; rows?: number; agent?: string }): { id: string; ticket: string; expiresIn: number } {
+  /**
+   * Reserve a session and issue its ticket. Throws `TooManySessions` at the cap. `cwd` is for the
+   * Space's own callers only (the route passes a Develop session's directory it resolved itself);
+   * nothing a browser sends becomes a path.
+   */
+  create(input: { cols?: number; rows?: number; agent?: string; cwd?: string; cmd?: string[]; onEnd?: (reason: string, code: number | null) => void }): { id: string; ticket: string; expiresIn: number } {
     if (!this.enabled) throw new Error("terminal is not enabled");
     this.sweep();
     if (this.sessions.size >= this.opts.config.maxSessions) throw new TooManySessions(this.opts.config.maxSessions);
     const now = this.now();
     const id = randomBytes(8).toString("hex");
-    const ticket = randomBytes(24).toString("base64url");
-    const ttl = this.opts.ticketTtlMs ?? TICKET_TTL_MS;
+    const ttl = this.tickets.ttlMs;
     const s: Session = {
       id,
       createdAt: now,
       cols: clamp(input.cols ?? 80),
       rows: clamp(input.rows ?? 24),
       agent: (input.agent ?? "").slice(0, 200),
-      ticket,
       ticketExpiresAt: now + ttl,
       lastInputAt: now,
+      ...(input.cwd ? { cwd: input.cwd } : {}),
+      ...(input.cmd?.length ? { cmd: input.cmd } : {}),
+      ...(input.onEnd ? { onEnd: input.onEnd } : {}),
       bytesIn: 0,
       bytesOut: 0,
       ended: false,
     };
+    const { ticket } = this.tickets.issue(s, now);
+    s.ticket = ticket;
     this.sessions.set(id, s);
-    this.byTicket.set(ticket, s);
     return { id, ticket, expiresIn: ttl };
   }
 
   /** Exchange a ticket for its session, once. Undefined for an unknown, used or expired ticket. */
   redeem(ticket: string): { id: string } | undefined {
-    const s = this.byTicket.get(ticket);
-    if (!s) return undefined;
-    this.byTicket.delete(ticket);
+    const t = this.tickets.redeem(ticket);
+    if (!t) return undefined;
+    const s = t.value;
     s.ticket = undefined;
-    if (this.now() > s.ticketExpiresAt) {
+    if (t.expired) {
       this.drop(s, "expired");
       return undefined;
     }
@@ -220,6 +220,15 @@ export class TerminalService {
       return true;
     }
     this.end(s, reason);
+    return true;
+  }
+
+  // Develop: chat or CLI (docs/develop.md#chat-or-cli)
+  /** Type into an open session as the browser would (the CLI's own exit keys); false when it is not open. */
+  write(id: string, data: Uint8Array): boolean {
+    const s = this.sessions.get(id);
+    if (!s?.pty || s.ended) return false;
+    s.pty.write(data);
     return true;
   }
 
@@ -260,8 +269,8 @@ export class TerminalService {
     const env = sessionEnv(this.opts.env ?? process.env, { ...(this.opts.extraEnv ?? {}), SPACE_TERMINAL_SESSION: s.id });
     try {
       s.pty = spawnPty(this.backend!, {
-        cmd: this.opts.config.shell,
-        cwd: this.opts.cwd,
+        cmd: s.cmd ?? this.opts.config.shell,
+        cwd: s.cwd ?? this.opts.cwd,
         env,
         cols: s.cols,
         rows: s.rows,
@@ -274,7 +283,7 @@ export class TerminalService {
         onExit: (code, detail) => this.exited(s, code, detail),
       });
     } catch (e) {
-      const msg = `cannot start ${this.opts.config.shell[0]}: ${(e as Error).message}`;
+      const msg = `cannot start ${(s.cmd ?? this.opts.config.shell)[0]}: ${(e as Error).message}`;
       this.log(msg);
       send(ws, { type: "error", error: msg });
       this.end(s, "failed");
@@ -282,19 +291,20 @@ export class TerminalService {
     }
     this.opts.store?.open({ id: s.id, startedAt: now, agent: s.agent, cols: s.cols, rows: s.rows });
     this.log(`session ${s.id} opened (pid ${s.pty.pid}, ${s.cols}x${s.rows})`);
-    send(ws, { type: "ready", id: s.id, backend: this.backend, shell: this.opts.config.shell[0], idleMs: this.opts.config.idleMs });
+    send(ws, { type: "ready", id: s.id, backend: this.backend, shell: (s.cmd ?? this.opts.config.shell)[0], idleMs: this.opts.config.idleMs });
   }
 
   private message(s: Session, ws: ServerWebSocket<WsData>, m: string | Buffer): void {
     if (s.ended || !s.pty) return;
     if (typeof m === "string") {
       // Control messages are JSON text frames; keystrokes are binary frames.
-      let c: { type?: unknown; cols?: unknown; rows?: unknown };
+      let c: Fields | null;
       try {
-        c = JSON.parse(m) as typeof c;
+        c = fieldsOrNull(JSON.parse(m));
       } catch {
         return;
       }
+      if (!c) return;
       if (c.type === "resize" && typeof c.cols === "number" && typeof c.rows === "number") {
         s.cols = clamp(c.cols);
         s.rows = clamp(c.rows);
@@ -320,7 +330,7 @@ export class TerminalService {
     if (s.ended) return;
     s.ended = true;
     this.sessions.delete(s.id);
-    if (s.ticket) this.byTicket.delete(s.ticket);
+    if (s.ticket) this.tickets.revoke(s.ticket);
     const ws = s.ws;
     s.ws = undefined;
     if (s.pty && reason !== "exit") s.pty.kill();
@@ -336,14 +346,27 @@ export class TerminalService {
       this.opts.store?.close({ id: s.id, endedAt: this.now(), exitCode: code, reason, bytesIn: s.bytesIn, bytesOut: s.bytesOut });
       this.log(`session ${s.id} ended: ${reason}${code !== null ? ` (exit ${code})` : ""}`);
     }
+    this.told(s, reason, code);
+  }
+
+  /** Tell a session's owner (a Develop CLI) once that it ended. */
+  private told(s: Session, reason: string, code: number | null): void {
+    const f = s.onEnd;
+    s.onEnd = undefined;
+    try {
+      f?.(reason, code);
+    } catch (e) {
+      this.log(`session ${s.id}: its end was not handled: ${(e as Error).message}`);
+    }
   }
 
   /** Forget a session that never got its socket. */
   private drop(s: Session, reason: string): void {
     s.ended = true;
     this.sessions.delete(s.id);
-    if (s.ticket) this.byTicket.delete(s.ticket);
+    if (s.ticket) this.tickets.revoke(s.ticket);
     if (reason !== "expired") this.log(`session ${s.id} dropped: ${reason}`);
+    this.told(s, reason, null);
   }
 
   private sweep(): void {

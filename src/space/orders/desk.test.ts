@@ -10,7 +10,8 @@ import { removeTemp } from "../testing.ts";
 import { createOrdersRoutes } from "./api.ts";
 import { directorSystemPrompt } from "./prompt.ts";
 import { isInstant, parseOrderSchedule, parseProposal, proposePrompt, scheduleClientId, scheduleTopicTitle } from "./schedules.ts";
-import { DIRECTOR_ID, OrdersService } from "./service.ts";
+import { DIRECTOR_AGENT } from "../agents/builtin.ts";
+import { OrdersService } from "./service.ts";
 import { endsWithQuestion, statusLine } from "./status.ts";
 import { OrdersStore } from "./store.ts";
 
@@ -26,7 +27,7 @@ const tempDir = () => {
   dirs.push(d);
   return d;
 };
-afterAll(() => dirs.forEach(removeTemp));
+afterAll(() => Promise.all(dirs.map(removeTemp)));
 
 const uuid = () => crypto.randomUUID();
 const text = (t: string) => JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: t }] } });
@@ -48,7 +49,7 @@ function scripted(turns: Turn[], agent: () => string) {
 
 const MODELS = [{ value: "claude/advanced", runtime: "claude" }, { value: "claude/basic", runtime: "claude" }, { value: "codex/intermediate", runtime: "codex" }];
 /** Each runtime's chat features in the harness: Claude takes all, Codex no effort, DeepSeek Harness no plan or effort. */
-const FEATURES: Record<string, ChatFeatures> = { claude: { plan: true, effort: true, steer: true }, codex: { plan: true, effort: false, steer: true }, dsh: { plan: false, effort: false, steer: false } };
+const FEATURES: Record<string, ChatFeatures> = { claude: { plan: true, effort: true, steer: true, fork: true }, codex: { plan: true, effort: false, steer: true, fork: true }, dsh: { plan: false, effort: false, steer: false, fork: false } };
 
 function harness(opts: { decide?: (prompt: string) => string | undefined; propose?: (prompt: string) => Promise<string | undefined> | string | undefined; sessionRuntimes?: Record<string, string>; agentRuntimes?: Record<string, string>; missing?: string[]; db?: Database; data?: string; clock?: { now: number } } = {}) {
   const clock = opts.clock ?? { now: Date.parse("2026-12-07T00:00:00Z") };
@@ -59,7 +60,7 @@ function harness(opts: { decide?: (prompt: string) => string | undefined; propos
   const team = new TeamStore(db);
   const runs = new RunRegistry(db);
   const turns: Turn[] = [];
-  let starting = DIRECTOR_ID;
+  let starting: string = DIRECTOR_AGENT;
   const runtime = scripted(turns, () => starting);
   const bodies: (Record<string, unknown> & { path: string })[] = [];
   const prompts: string[] = [];
@@ -72,7 +73,7 @@ function harness(opts: { decide?: (prompt: string) => string | undefined; propos
     bodies.push({ ...body, path: new URL(req.url).pathname });
     starting = agent;
     try {
-      const run = runs.start({ agent, runtime, turn: { message: String(body.message), images: (body.images as never) ?? [], sessionId: body.sessionId as string | undefined, permissionMode: body.permissionMode as string | undefined, interactive: true, cwd: "/" } });
+      const run = runs.start({ agent, runtime, turn: { message: String(body.message), images: (body.images as never) ?? [], sessionId: body.sessionId as string | undefined, ...(body.fork === true ? { fork: true } : {}), permissionMode: body.permissionMode as string | undefined, interactive: true, cwd: "/" } });
       return new Response("data: {}\n\n", { headers: { "x-run-id": run.id } });
     } catch (e) {
       if (e instanceof RunBusyError) return Response.json({ ok: false, error: e.message }, { status: 409 });
@@ -121,6 +122,53 @@ function harness(opts: { decide?: (prompt: string) => string | undefined; propos
 
 const engineer = "space/engineer";
 
+describe("forking a topic", () => {
+  test("a fork keeps the lead and settings; its first turn copies the conversation, then it goes on in its own", async () => {
+    const h = harness({ sessionRuntimes: { "sid-eng": "claude" } });
+    await h.call("/api/orders", "POST", { text: "Fix the header of notes", to: "engineer" });
+    await h.service.idle();
+    // Nothing to fork before the topic has a conversation.
+    expect((await h.call("/api/orders/topics/1/fork", "POST")).status).toBe(409);
+    h.turns[0]!.end("Fixed.", "sid-eng");
+    await h.service.idle();
+    h.service.renameTopic(1, { mode: "plan", effort: "high" });
+    const r = await h.call("/api/orders/topics/1/fork", "POST");
+    expect(r.status).toBe(201);
+    expect(r.body.topic).toMatchObject({ id: 2, title: "Fix the header of notes (fork)", state: "done", sessionId: null, forkedFrom: 1, forkPending: true, lead: { agent: engineer }, mode: "plan", effort: "high", runtime: "claude" });
+    // The session the fork copies is kept for it until its first turn has one of its own.
+    expect(h.store.pinnedSessions(engineer)).toEqual(["sid-eng"]);
+    await h.service.submit({ clientId: uuid(), text: "try another way", topicId: 2 });
+    await h.service.idle();
+    expect(h.bodies[1]).toMatchObject({ path: "/api/agents/space/engineer/chat", sessionId: "sid-eng", fork: true, message: "try another way", permissionMode: "plan", effort: "high" });
+    // The fork's turn is not the parent topic's, though it names the parent's session.
+    expect(h.runs.get(h.store.topic(2)!.runId!)!.sessionId).toBeNull();
+    expect(h.store.topic(1)!.runId).not.toBe(h.store.topic(2)!.runId);
+    h.turns[1]!.end("Another way.", "sid-fork");
+    await h.service.idle();
+    expect(h.store.topic(2)).toMatchObject({ sessionId: "sid-fork", forkedFrom: 1, state: "done" });
+    expect(h.store.topic(1)).toMatchObject({ sessionId: "sid-eng" });
+    expect((await h.call("/api/orders/topics/2")).body.topic).toMatchObject({ forkedFrom: 1 });
+    expect((await h.call("/api/orders/topics/2")).body.topic.forkPending).toBeUndefined();
+    // Its next turn resumes its own conversation.
+    await h.service.submit({ clientId: uuid(), text: "go on", topicId: 2 });
+    await h.service.idle();
+    expect(h.bodies[2]).toMatchObject({ sessionId: "sid-fork" });
+    expect(h.bodies[2]!.fork).toBeUndefined();
+  });
+
+  test("a runtime that cannot fork, a group and an unknown topic are refused", async () => {
+    const h = harness({ sessionRuntimes: { "sid-d": "dsh" } });
+    await h.call("/api/orders", "POST", { text: "a question", to: "engineer" });
+    await h.service.idle();
+    h.turns[0]!.end("ok", "sid-d");
+    await h.service.idle();
+    const r = await h.call("/api/orders/topics/1/fork", "POST");
+    expect(r.status).toBe(501);
+    expect(r.body.error).toBe("runtime dsh cannot fork a conversation");
+    expect((await h.call("/api/orders/topics/99/fork", "POST")).status).toBe(404);
+  });
+});
+
 describe("a topic led by a team member", () => {
   test("opens its own topic with no sorting call; its turns go to the member's agent, plain, with its model and permission", async () => {
     const h = harness();
@@ -146,7 +194,7 @@ describe("a topic led by a team member", () => {
     await h.service.idle();
     expect(h.store.topic(1)).toMatchObject({ state: "done", sessionId: "sid-eng", summary: "Fixed both." });
     expect(h.store.pinnedSessions(engineer)).toEqual(["sid-eng"]);
-    expect(h.store.pinnedSessions(DIRECTOR_ID)).toEqual([]);
+    expect(h.store.pinnedSessions(DIRECTOR_AGENT)).toEqual([]);
     // The next order in the topic continues its session; a status line is not the member's to write.
     await h.service.submit({ clientId: uuid(), text: "deploy it", topicId: 1 });
     await h.service.idle();
@@ -226,7 +274,7 @@ describe("a topic led by a team member", () => {
       expect(r.status).toBe(400);
       expect(r.body.error).toContain(words);
     };
-    await refused({ to: "designer" }, "designer is not a role of the team; the team has director, remote, writer");
+    await refused({ to: "designer" }, "designer is not a role of the team; the team has director, fixer, remote, writer");
     await refused({ to: "engineer" }, "Engineer (engineer) is disabled on the team");
     await refused({ to: "remote" }, "David's engineer runs on david; a topic's lead must be an agent of this Space. Give the order to the Director, who can delegate there.");
     await refused({ to: "writer" }, "Writer's agent notes/writer is not on this Space any more");
@@ -271,7 +319,7 @@ describe("mode and effort", () => {
   });
 
   test("plan replaces the lead's permission and effort goes as asked, each left out when the runtime cannot take it", async () => {
-    const h = harness({ sessionRuntimes: { "sid-dsh": "dsh" }, agentRuntimes: { [engineer]: "claude", [DIRECTOR_ID]: "mystery" } });
+    const h = harness({ sessionRuntimes: { "sid-dsh": "dsh" }, agentRuntimes: { [engineer]: "claude", [DIRECTOR_AGENT]: "mystery" } });
     // Claude (from the agent list): both.
     await h.service.submit({ clientId: uuid(), text: "a", to: "engineer", mode: "plan", effort: "high" });
     await h.service.idle();
@@ -303,12 +351,12 @@ describe("mode and effort", () => {
   test("capabilities: the map the routes are given, and the runtimes' own table", async () => {
     const h = harness();
     expect((await h.call("/api/orders")).body.capabilities).toEqual(FEATURES);
-    expect(chatFeatures({ kind: "claude-code", capabilities: { chat: true } })).toEqual({ plan: true, effort: true, steer: true });
-    expect(chatFeatures({ kind: "codex-cli", capabilities: { chat: true } })).toEqual({ plan: true, effort: false, steer: true });
-    expect(chatFeatures({ kind: "deepseek-harness", capabilities: { chat: true } })).toEqual({ plan: false, effort: false, steer: false });
-    expect(chatFeatures({ kind: "agy-cli", capabilities: { chat: true } })).toEqual({ plan: true, effort: true, steer: false });
-    expect(chatFeatures({ kind: "anthropic-api", capabilities: { chat: false } })).toEqual({ plan: false, effort: false, steer: false });
-    expect(chatFeatures({ kind: "claude-code", capabilities: { chat: false } })).toEqual({ plan: false, effort: false, steer: false });
+    expect(chatFeatures({ kind: "claude-code", capabilities: { chat: true } })).toEqual({ plan: true, effort: true, steer: true, fork: true });
+    expect(chatFeatures({ kind: "codex-cli", capabilities: { chat: true } })).toEqual({ plan: true, effort: false, steer: true, fork: true });
+    expect(chatFeatures({ kind: "deepseek-harness", capabilities: { chat: true } })).toEqual({ plan: false, effort: false, steer: false, fork: false });
+    expect(chatFeatures({ kind: "agy-cli", capabilities: { chat: true } })).toEqual({ plan: true, effort: true, steer: false, fork: false });
+    expect(chatFeatures({ kind: "anthropic-api", capabilities: { chat: false } })).toEqual({ plan: false, effort: false, steer: false, fork: false });
+    expect(chatFeatures({ kind: "claude-code", capabilities: { chat: false } })).toEqual({ plan: false, effort: false, steer: false, fork: false });
   });
 });
 
@@ -398,12 +446,12 @@ describe("scheduled orders", () => {
     expect(r.status).toBe(201);
     // 2026-12-07T00:00Z is 09:00 in Seoul: the next run is tomorrow's.
     expect(r.body.schedule).toEqual({ id: 1, title: "Morning brief", text: "Summarise my inbox", to: null, model: null, schedule: cron, into: "new", topicId: null, enabled: true, createdAt: "2026-12-07T00:00:00.000Z", lastAt: null, nextAt: "2026-12-08T00:00:00.000Z", lastOrderId: null });
-    await h.service.tickSchedules();
+    await h.service.scheduled.tickSchedules();
     expect(h.store.unsorted()).toEqual([]);
     expect(h.store.topics()).toEqual([]);
     // Three days later (two slots missed): one order, then the next slot from now.
     h.clock.now = Date.parse("2026-12-10T03:00:00Z");
-    await h.service.tickSchedules();
+    await h.service.scheduled.tickSchedules();
     await h.service.idle();
     expect(h.prompts).toEqual([]);
     const topic = h.store.topics()[0]!;
@@ -414,7 +462,7 @@ describe("scheduled orders", () => {
     expect(after).toMatchObject({ lastAt: h.clock.now, nextAt: Date.parse("2026-12-11T00:00:00Z"), lastOrderId: 1, topicId: null });
     // A restart between the order and the bookkeeping: the same due time answers the first order.
     h.store.schedules.patch(1, { nextAt: Date.parse("2026-12-08T00:00:00Z") });
-    await h.service.tickSchedules();
+    await h.service.scheduled.tickSchedules();
     await h.service.idle();
     expect(h.store.topics()).toHaveLength(1);
     expect(scheduleClientId(1, 5)).toBe(scheduleClientId(1, 5));
@@ -429,7 +477,7 @@ describe("scheduled orders", () => {
     expect(s.schedule).toEqual({ kind: "every", everyMs: 3_600_000, anchorMs: h.clock.now });
     expect(s.to).toBe("engineer");
     h.clock.now += 3_600_000;
-    await h.service.tickSchedules();
+    await h.service.scheduled.tickSchedules();
     await h.service.idle();
     const first = h.store.schedules.get(1)!.topicId!;
     expect(h.store.topic(first)).toMatchObject({ agent: engineer, title: "Check builds · 2026-12-07 UTC" });
@@ -437,7 +485,7 @@ describe("scheduled orders", () => {
     h.turns[0]!.end("green", "sid-b");
     await h.service.idle();
     h.clock.now += 3_600_000;
-    await h.service.tickSchedules();
+    await h.service.scheduled.tickSchedules();
     await h.service.idle();
     expect(h.store.ofTopic(first)).toHaveLength(2);
     expect(h.bodies[1]).toMatchObject({ sessionId: "sid-b" });
@@ -446,7 +494,7 @@ describe("scheduled orders", () => {
     // Archived: a new topic, which becomes the one it keeps.
     h.service.renameTopic(first, { archived: true });
     h.clock.now += 3_600_000;
-    await h.service.tickSchedules();
+    await h.service.scheduled.tickSchedules();
     await h.service.idle();
     const second = h.store.schedules.get(1)!.topicId!;
     expect(second).not.toBe(first);
@@ -459,11 +507,11 @@ describe("scheduled orders", () => {
     const h = harness();
     await h.call("/api/orders/schedules", "POST", { title: "Call", text: "Remind me to call", schedule: { kind: "at", at: "2026-12-07T18:00:00+09:00" } });
     h.clock.now = Date.parse("2026-12-07T09:00:00Z");
-    await h.service.tickSchedules();
+    await h.service.scheduled.tickSchedules();
     await h.service.idle();
     expect(h.store.topics()[0]!.title).toBe("Call · 2026-12-07");
     expect(h.store.schedules.get(1)).toMatchObject({ enabled: false, nextAt: null });
-    await h.service.tickSchedules();
+    await h.service.scheduled.tickSchedules();
     expect(h.store.topics()).toHaveLength(1);
     // A cron, run by hand: an order now, its next run unchanged.
     await h.call("/api/orders/schedules", "POST", { title: "Brief", text: "Brief me", schedule: cron, enabled: false });

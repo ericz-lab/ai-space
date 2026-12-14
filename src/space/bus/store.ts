@@ -1,5 +1,6 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { type CallRecord, type Consumer, type ConsumerCall, type ConsumerSubscription, type Delivery, type DeliveryKind, type DeliveryStatus, type HttpMethod, MAX_CALLS, MAX_DELIVERIES } from "./types.ts";
+import { addMissingColumns, openSpaceDb } from "../sqlite.ts";
 
 /**
  * SQLite persistence for deliveries, calls and external consumers, in ai-space's own database next
@@ -117,15 +118,10 @@ export class BusStore {
   readonly db: Database;
 
   constructor(path: string) {
-    this.db = new Database(path, { create: true });
-    this.db.exec("PRAGMA journal_mode = WAL");
-    // Several stores share space.db: wait for another connection's write instead of failing at once.
-    this.db.exec("PRAGMA busy_timeout = 5000");
+    // Several stores share space.db: WAL, and a 5 s busy timeout to wait for another connection's write.
+    this.db = openSpaceDb(path);
     this.db.exec(SCHEMA);
-    for (const { table, column, ddl } of ADDED_COLUMNS) {
-      const cols = this.db.query<{ name: string }, []>(`PRAGMA table_info(${table})`).all();
-      if (!cols.some((c) => c.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
-    }
+    for (const { table, column, ddl } of ADDED_COLUMNS) addMissingColumns(this.db, table, { [column]: ddl });
   }
 
   close(): void {

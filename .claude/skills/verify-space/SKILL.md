@@ -97,8 +97,12 @@ bun run control-space down                 # add --session <name> for others
 
 - `control-space.ts` - the CLI (`bun run control-space`, or `bun .claude/skills/verify-space/control-space.ts`). `__keeper` is internal: the background process that stays attached to the page, records console and network to the evidence folder, and holds the viewport emulation (DevTools drops an emulation when its session detaches).
 - `../../../skills/app-fix/cdp.ts` - the DevTools client, shared with `verify-app` (it stays standalone there; control-space wraps it for one page target).
-- `control-space.test.ts` - `HOME=$(mktemp -d) bun test ./.claude/skills/verify-space/`; add `CONTROL_SPACE_E2E=1` for the real up/doctor/type/down run.
+- `control-space.test.ts` - `bun test ./.claude/skills/verify-space/` (the test preload gives it a temporary home); add `CONTROL_SPACE_E2E=1` for the real up/doctor/type/down run.
 - State lives in `<tmp>/control-space/<session>.json` (`CONTROL_SPACE_DIR` moves it).
+
+## Regression suite
+
+`bun run e2e` runs the panel's base-feature case list (`e2e/cases.yaml`) in one go: its own throwaway Server with the stand-in Claude runtime (a chat answers `echo: <text>`, no model, no cost) and one headless Chrome, cases in parallel browser contexts, about 8 s in all, a report with a screenshot of each failure. Run it after a larger change, before the targeted proof above; [docs/testing.md](../../../docs/testing.md#panel-regression-suite) has the step vocabulary and how to add a case.
 
 ## Feature map
 
@@ -106,7 +110,7 @@ bun run control-space down                 # add --session <name> for others
 
 ## Desktop (Electron)
 
-`control-space` does not drive the Electron client in this version. The client's own harnesses live in `desktop/electron/dev/`; run them with a temporary HOME (AGENTS.md) after `bun run electron:install` once:
+`control-space` does not drive the Electron client in this version. The client's own harnesses live in `desktop/electron/dev/`; run them with a temporary HOME (the `desktop/electron/` section of `docs/repository-map.md`) after `bun run electron:install` once:
 
 - Screenshots of every page and state against the fake Space, light and dark: `HOME=$(mktemp -d) bun run electron:shots`, or with options `HOME=$(mktemp -d) bun desktop/electron/dev/screenshots.ts --lang=zh --only=<regex>`.
 - Flash check, every change of page recorded frame by frame (needs a desktop and screen-recording permission; local only): `cd desktop/electron && HOME=$(mktemp -d) bun run flicker`.

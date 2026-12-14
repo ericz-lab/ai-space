@@ -1,7 +1,11 @@
+import { array, decodeValue, fields, object } from "../decode.ts";
 import { createPackageRoutes } from "./api.ts";
 import type { PackageGateway } from "./gateway.ts";
 import { createConnectionRoutes, type PackageLinks } from "./links.ts";
 import type { PackageRuntime } from "./runtime.ts";
+
+/** A connected Space's catalogue as the panel lists it: its apps passed on as they came, each with this Space's URL added. */
+const remoteCatalogue = object({ apps: array(fields) });
 
 /** Same trust boundary as the existing operator panel; never served on app origins. */
 /** `localViewer` (hosts.ts): a viewer at this machine opens a local app on the gateway's loopback origin. */
@@ -46,8 +50,8 @@ export function createPackagePanelRoutes(opts: Parameters<typeof createPackageRo
         try {
           const response = await opts.links.request(c.id, { operation: "catalogue" }, null, AbortSignal.timeout(3000));
           if (!response.ok) { await response.body?.cancel().catch(() => {}); throw new Error("catalogue unavailable"); }
-          const data = await response.json() as { apps: { app: string; title: string; version: string; page?: boolean }[] };
-          return { connectionId: c.id, spaceId: c.remoteSpaceId, available: true, apps: data.apps.map((a) => ({ ...a, url: `/_space/connections/${c.id}/apps/${encodeURIComponent(a.app)}` })) };
+          const data = decodeValue(await response.json(), remoteCatalogue, "catalogue");
+          return { connectionId: c.id, spaceId: c.remoteSpaceId, available: true, apps: data.apps.map((a) => ({ ...a, url: `/_space/connections/${c.id}/apps/${encodeURIComponent(String(a.app))}` })) };
         } catch { return { connectionId: c.id, spaceId: c.remoteSpaceId, available: false, apps: [] }; }
       }));
       // What a grant can name here, spec-1 apps included; `page: false` ones are shared API-only.

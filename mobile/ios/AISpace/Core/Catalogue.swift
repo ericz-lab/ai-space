@@ -43,6 +43,8 @@ struct CatalogApp: Decodable, Hashable {
     var manifestOnly: Bool?
     var hidden: Bool?
     var service: Service?
+    /// Set when the app is a package another Space shares over a connection: used here, never managed.
+    var connection: String?
 }
 
 struct CatalogWidget: Decodable, Hashable, Identifiable {
@@ -116,6 +118,25 @@ enum Reach: Equatable {
     case paused
 }
 
+/// What a tile's uninstall says and where it sends it (src/web/AppForms.tsx `UninstallForm`).
+/// What the chat needs of an agent beyond its tile: its app and name on its machine, its runtime,
+/// and the runtime/tier choices it advertises (`modelOptions` of `/api/agents`; nil from an older
+/// Space, whose agents take the shared Claude model pick).
+struct AgentFacts: Hashable {
+    var app: String
+    var name: String
+    var runtime: String?
+    var modelOptions: [ModelChoice]?
+}
+
+struct AppFacts: Hashable {
+    /// The app's name on its machine (a peer's app is `<peer>/<name>` in the catalogue).
+    var name: String
+    var port: Int?
+    var manifestOnly: Bool
+    var connection: String?
+}
+
 /// One app, agent or widget, keyed the way the panel keys it (`app:<id>`, `agent:<id>`,
 /// `widget:<id>`, peer prefix included), so a pin survives a title change.
 struct CatalogueEntry: Identifiable, Hashable {
@@ -131,6 +152,10 @@ struct CatalogueEntry: Identifiable, Hashable {
     /// The page to open: the app's `url` or the widget's `link`, `{lang}` and `{accent}` not yet filled in.
     var link: String?
     var reach: Reach
+    /// An app's own facts, for uninstalling it from its tile (AppRemoval); nil for the rest.
+    var app: AppFacts? = nil
+    /// An agent's chat facts; nil for anything else.
+    var agent: AgentFacts? = nil
 
     var id: String { key }
     var key: String { "\(kind.rawValue):\(ref)" }
@@ -187,6 +212,8 @@ struct Catalogue: Equatable {
     /// Where a short row of widget cards puts its free space; nil from a Space older than the
     /// stepless layout, which then lays the cards out by their sizes as before.
     var widgetAlign: WidgetAlign?
+    /// Widgets removed from the panel (`hidden` of `/api/widgets`), which the list leaves out.
+    var hiddenWidgets: [String] = []
     var fetchedAt = Date.distantPast
 
     /// The Space keeps frames and answers widget actions and refreshes (it sends `widgetAlign`).
@@ -223,7 +250,16 @@ struct Catalogue: Equatable {
 
     private struct AppsBody: Decodable { var ok: Bool?; var apps: Lossy<CatalogApp> }
     private struct AgentsBody: Decodable { var agents: Lossy<AgentInfo> }
-    private struct WidgetsBody: Decodable { var widgets: Lossy<CatalogWidget> }
+    /// Read apart from AgentInfo (which the share extension shares and keeps small); a malformed
+    /// `modelOptions` leaves the agent without choices rather than out of the catalogue.
+    private struct AgentFactsBody: Decodable {
+        struct Row: Decodable {
+            var id: String
+            var modelOptions: Lenient<Lossy<ModelChoice>>?
+        }
+        var agents: Lossy<Row>
+    }
+    private struct WidgetsBody: Decodable { var widgets: Lossy<CatalogWidget>; var hidden: [String]? }
     private struct PeersBody: Decodable { var peers: Lossy<PeerStatus> }
     private struct LayoutBody: Decodable {
         struct Layout: Decodable {
@@ -248,10 +284,17 @@ struct Catalogue: Equatable {
 
         var out = Catalogue()
         out.peers = peers
+        out.hiddenWidgets = widgetsBody.hidden ?? []
         out.apps = appsBody.apps.elements
             .filter { $0.hidden != true && $0.status != "archived" && !($0.url ?? "").isEmpty }
             .map { entry($0, offlinePeers: offline) }
-        out.agentGroups = AgentGroups.group(agentsBody.agents.elements.map { entry($0, offlinePeers: offline) })
+        let options = Dictionary(((try? decoder.decode(AgentFactsBody.self, from: payload.agents))?.agents.elements ?? [])
+            .map { ($0.id, $0.modelOptions?.value?.elements) }, uniquingKeysWith: { a, _ in a })
+        out.agentGroups = AgentGroups.group(agentsBody.agents.elements.map { a in
+            var e = entry(a, offlinePeers: offline)
+            e.agent = AgentFacts(app: a.app, name: a.name, runtime: a.runtime, modelOptions: options[a.id] ?? nil)
+            return e
+        })
         out.agents = out.agentGroups.map(\.primary)
         // Read apart: an older Space, or one whose icons are not strings, still has its apps.
         out.builtinIcons = (try? decoder.decode(BuiltinsBody.self, from: payload.apps))?.builtins ?? [:]
@@ -283,7 +326,8 @@ struct Catalogue: Equatable {
             reach = .link
         }
         return CatalogueEntry(kind: .app, ref: a.id, title: a.title, detail: a.description, i18n: a.i18n,
-                              icon: a.icon, peer: a.peer, link: a.url, reach: reach)
+                              icon: a.icon, peer: a.peer, link: a.url, reach: reach,
+                              app: AppFacts(name: a.name, port: a.service?.port, manifestOnly: a.manifestOnly == true, connection: a.connection))
     }
 
     static func entry(_ a: AgentInfo, offlinePeers: Set<String> = []) -> CatalogueEntry {

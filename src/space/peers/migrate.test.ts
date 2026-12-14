@@ -19,6 +19,7 @@ import { createConnectionPeerServe } from "./connection-serve.ts";
 import { PeerHub } from "./hub.ts";
 import { type MigrateResult, createMigrateRoutes } from "./migrate.ts";
 import { createPeerServeHandlers, createPeerServeRoutes, type PeerServeOptions } from "./serve.ts";
+import { PEER_SCOPES } from "./scopes.ts";
 import { PeerStore } from "./store.ts";
 
 // Whole Spaces in one process, each with the pieces `space peer migrate` touches on either side: its connections
@@ -106,7 +107,10 @@ function space(name: string, srv: ReturnType<typeof server>, opts: SpaceOpts = {
   hub.start();
   const migrate = async (peer: string, body: Record<string, unknown> = {}) => {
     const r = await fetch(`${srv.url.origin}/api/peers/${peer}/migrate`, { method: "POST", headers: { authorization: "Bearer op", "content-type": "application/json" }, body: JSON.stringify(body) });
-    return { status: r.status, body: (await r.json()) as MigrateResult };
+    const answer = { status: r.status, body: (await r.json()) as MigrateResult };
+    // No case expects a server error: when one comes, its reason is in the output whatever the case then checks.
+    if (answer.status >= 500) console.error(`migrate ${peer}: ${answer.status} ${JSON.stringify(answer.body)}`);
+    return answer;
   };
   return { name, srv, origin: srv.url.origin, connections, links, hub, store, layout, catalogue, connectionPeers, env, envFile, seen, deps, migrate, envText: () => readFileSync(envFile, "utf8") };
 }
@@ -128,7 +132,8 @@ test("a legacy peer moves onto a connection under its name, keeping its stored r
   hub.layout.hide("box/media", true);
   expect(hub.hub.get("box")!.via).toBe("http");
   const { status, body } = await hub.migrate("box");
-  expect(status).toBe(200);
+  // The error with the status, so a failure says why.
+  expect({ status, error: body.error }).toEqual({ status: 200, error: undefined });
   expect(body).toMatchObject({ ok: true, state: "migrated", peer: "box", peerSpaceId: peer.connections.spaceId });
   expect(body.steps.map((s) => [s.step, s.status])).toEqual([["connection", "done"], ["peer", "done"], ["verify", "done"], ["legacy", "done"]]);
   // What changed for the owner is said: the peer's access-layer headers, the refresh, the hub's own address.
@@ -244,6 +249,7 @@ test("a peer without the adopt route is pointed at --manual; manual mode and --f
   const create = lines.find((l) => l.startsWith("space connection create outgoing"))!;
   expect(create).toBe(`space connection create outgoing ${hub.connections.spaceId} --endpoint ${hub.origin} --token-env ${tokenEnv} --full-trust --yes`);
   expect(lines.at(-1)).toBe("space peer migrate box --finish");
+  expect(lines).toContain(`#    (or --scopes ${PEER_SCOPES.join(",")} to grant scopes one by one)`);
   // --finish before the peer did anything: the verification fails and nothing changes.
   const early = await hub.migrate("box", { mode: "finish", waitMs: 1000 });
   expect(early.body).toMatchObject({ ok: false, state: "unverified" });

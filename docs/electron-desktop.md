@@ -18,7 +18,7 @@ The window is the web panel (`src/web`), with a bar above it.
   (`src/web/main.tsx` and `styles.css`, unchanged) and shows it for the Space on show: its
   screens with edge navigation, the library, the command box, tiles, widgets, the floating chat
   and the windows its links open, its themes and its words; its built-in pages (Settings, Inbox,
-  Shortcuts, Terminal, App Store, Orders) open as tabs ([The panel's own pages](#the-panels-own-pages)). The client draws no launcher of its
+  Shortcuts, Terminal, App Store, Orders, Develop, W-Pages, Remote Desktop) open as tabs ([The panel's own pages](#the-panels-own-pages)). The client draws no launcher of its
   own; the library is the page left of home, and the bar's Panel tab brings the screens back
   ([The Library and the Panel](#the-library-and-the-panel)).
 - **The bar** is what a browser tab does not have:
@@ -143,7 +143,7 @@ in (`src/shared/open.ts` `panelUrl`, `routeUrl`, `openEntry`, `builtinPage`):
 
 | the address (on the Space's origin) | in a browser | in the client |
 | --- | --- | --- |
-| a built-in's page, `/?page=settings` (also `inbox`, `shortcuts`, `terminal`, `store`, `orders`) | a new tab of that page | that built-in's tab |
+| a built-in's page, `/?page=settings` (also `inbox`, `shortcuts`, `terminal`, `store`, `orders`, `develop`, `pages`, `desktop`: every window of `src/web/panel-link.ts` `WINDOWS`, which `src/shared/open.ts` `BUILTIN_PAGES` repeats and its test compares) | a new tab of that page | that built-in's tab |
 | a chat page, `/?page=chat&agent=…&session=…` (the floating chat's "Open in a new tab", Orders' Open in chat, the tray's running turn, Quick Chat's link) | a new tab of that page | that agent's chat tab, on that conversation |
 | a link into the panel, `/#order=12` (an Orders notification), `/#inbox`, `/#chat=…` | the launcher, with that window over it | the panel, which reads the fragment; `#orders=<topic>` (an Orders notification without an order) becomes `#orders`, the Orders window with no topic opened |
 | the page itself, `/` or `/index.html` | the launcher | the panel |
@@ -155,7 +155,7 @@ The ways in, all through that rule:
 
 | the way in | what it names |
 | --- | --- |
-| a built-in's tile on a screen, in the Library, the command box | `/?page=<name>` (the panel's own `BUILTIN_PAGES`, [panel.md](panel.md#built-in-pages)) |
+| a built-in's tile on a screen, in the Library, the command box | `/?page=<name>` (the panel's own `PAGES_IN_TABS` in `src/web/App.tsx`, [panel.md](panel.md#built-in-pages)) |
 | a widget's row or link, an Inbox thread's link | its link |
 | a notification's click, a tray thread, the tray's running turn | its link; without one, the Inbox's tab |
 | Quick Chat's "open in window" | the chat page |
@@ -186,8 +186,10 @@ mode, socket shim and proxy, since it is the same document. It is never the Spac
 - **One per built-in per Space** (`builtin:<name>`; a chat's is one per agent, `chat:<agent>`).
   Opened again, it comes to the front as it is; only an address that says more (a shortcut to run,
   another conversation) mounts it afresh on that address, and a Settings section moves it there.
-- **Its name and icon** are the built-in's (the client's words, the Space's `builtinIcons` or
-  `/<name>.svg`; 💬 and the agent's name, as the panel reports it, for a chat).
+- **Its name and icon** are the built-in's (the client's words, `src/shared/open.ts` `PAGE_WORDS`,
+  the Space's `builtinIcons` or `/<name>.svg`; 💬 and the agent's name, as the panel reports it, for
+  a chat). A built-in the panel reports that this client does not know yet (a newer Space) keeps the
+  name the panel reported (`reportedPage`): it still gets its tab, and the report is never dropped.
 - **Back and Forward** are off. **Reload** mounts that page afresh (`#page-reload=<id>`), not the
   panel; **Open in Browser** opens the Space's `/?page=…`.
 - **Its links** are the panel's own: an app's link is an app's tab, a link into the panel
@@ -235,6 +237,51 @@ The panel's appearance (its mode and theme, saved in the panel's own storage) is
   that saved a mode of its own takes the client's and paints it; one that saved none follows the
   system scheme, which is the client's. A panel that loads later takes it before it paints
   (`?desktop-mode=`).
+
+### The bar follows the app
+
+With an app's tab in front, the bar takes that app's colour, as Safari's tab bar and Android Chrome
+follow a page's `theme-color` (`src/shared/tint.ts`, read per tab in `src/main/views.ts`, drawn by
+`TopBar.tsx`). No setting, and nothing an app must do.
+
+- **Where the colour comes from**, in order: the page's `<meta name="theme-color">` (the one whose
+  `media` matches, as Electron's `did-change-theme-color` reports it and a look at the page finds
+  it), else the page's own background (the computed `background-color` of `body`, else of the root
+  element). Only an opaque colour counts; a transparent background, or none, leaves the bar as it is.
+- **When it is read again**: once the page's document is ready and after each load, when the tab
+  comes to the front, after an in-page navigation (a moment later, once the page has restyled), and
+  when the system or the client's theme changes (an app that follows `prefers-color-scheme` changes
+  colour then). Each look is one short script with a time limit; a look for a document already
+  gone is dropped, and the window is told only when the colour changes. A navigation to another
+  document starts without a colour until the new page reports one.
+- **When the app changes its own colours**, with no navigation (its own light/dark switch setting
+  `data-theme` or a class on `<html>`, or the page following `prefers-color-scheme`): once a
+  document is ready, each app tab, in front or not, waits on the page for a change that may
+  recolour it (`TINT_WATCH_SCRIPT`: any attribute of the root element or of `body`, a `theme-color`
+  meta or a `style` / `link` element added, removed or changed in `head`, the system's
+  `prefers-color-scheme`). On one, the page looks at itself in its next animation frame, after its
+  own code for the change has run and before that frame is painted, and the watch answers with that
+  look, so the bar is told the colour the page is about to show and turns with it (a tab behind
+  another draws no frames: it looks 100 ms later). Two later looks (0.3 s and 1.2 s) make sure of
+  the colour in case the page goes on restyling. Then it waits again: at once when the colour
+  changed, else 0.3 s later. No preload script and no polling: the watch is a script run in the
+  page that ends at the first change, one per document; so a page that changes its root without
+  pause, its colour the same, costs one look every 0.3 s at most.
+- **A page that fades** its background (a CSS transition of `background-color` on `body` or the
+  root element): the look answers the colour the fade ends on and the time it has left, with its
+  easing, and the bar fades to it over that time, so the two arrive together.
+- **The bar** takes the colour as its background in the same frame as the page, with no fade of its
+  own (only a page's own fade, as above; none with reduced motion). Leaving an app's tab for the
+  Panel or a built-in's page, its view stays until the panel under it has drawn
+  ([No flashes between pages](#no-flashes-between-pages)), and the bar keeps the tab's colour until
+  then (the state's `onScreen`). It sets `data-tint="light"` or `"dark"` by the colour's luminance, which sets the tokens its content reads
+  (text, muted, hairline, the tab chip in front, hover tints) for that ground, so the Space switcher,
+  the tabs, the tools and the window's own buttons stay clear on any colour (Windows' Close still
+  turns red under the pointer). The downloads notice in the bar keeps the panel's own colours.
+- **Where it does not apply**: the Panel and the library, a built-in's page tab, the sign-in view,
+  a tab showing a load problem's card, and the first launch keep the panel's own bar.
+
+Apps are told how to choose the colour in [app-spec.md](app-spec.md#app-pages).
 
 ### No flashes between pages
 
@@ -520,9 +567,12 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   - the Inbox (its tab).
 
   Then come this computer's Space's status line (and Start while the client's own Server is
-  stopped; [This computer's Space](#settings--this-computers-space)), Quick Chat (with its
-  shortcut), Open, Settings and Quit. The title (macOS) and the
-  tooltip carry the unread count of every Space. While an agent works anywhere, the icon has a dot,
+  stopped; [This computer's Space](#settings--this-computers-space)), Quick Chat and Screenshot
+  Order… ([Quick Order](#quick-order)), each with its shortcut, Open, Settings and Quit. The title (macOS)
+  carries the unread count of the Space on show, the number its Inbox tile has (quiet apps' feeds
+  left out, [notify.md](notify.md#inbox)), so another Space's backlog does not fill the menu bar; the
+  tooltip carries the unread count of every Space. The macOS icon is a template image whose mark
+  fills 16 of its 18 points, the size of the menu bar's other icons. While an agent works anywhere, the icon has a dot,
   drawn on the icon's own pixels (`src/shared/tray-icon.ts`).
 - **Badge.** It shows the unread count of every reachable Space together:
   - the Dock badge on macOS;
@@ -554,10 +604,12 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   - `chat?agent=&text=` opens Quick Chat with that agent. The text goes into the field without
     being sent (at most 20,000 characters).
 - **Second launch.** A second launch hands over its `aispace://` link, `--route`, `--open`,
-  `--quick-chat`, `--dictate` and `--note` to the running client, then exits. With none of them the
-  window is shown.
+  `--quick-chat`, `--quick-order`, `--dictate` and `--note` to the running client, then exits. With none
+  of them the window is shown.
 - **`--quick-chat`** opens [Quick Chat](#quick-chat) only: asked alone it shows no main window, at
   the first launch (the window is made hidden) and from a second launch.
+- **`--quick-order`** takes a screenshot and opens [Quick Order](#quick-order)'s editor (and then
+  its box) only, the same way: asked alone it shows no main window.
 - **`--dictate`** toggles voice input ([Voice in any app](#voice-in-any-app)). Asked alone it shows
   no window, at the first launch (the window is made hidden) and from a second launch, so the words
   go into the app in front; beside a link, `--route` or `--open` those still show it.
@@ -584,6 +636,7 @@ kept in `desktop-settings.json`.
 - **This Computer's Space**: the Server on this computer
   ([This computer's Space](#settings--this-computers-space)).
 - **Quick Chat**: the global shortcut ([Quick Chat](#quick-chat)).
+- **Quick Order**: the global shortcut of the screenshot order ([Quick Order](#quick-order)).
 - **Voice**: see [Voice in any app](#voice-in-any-app).
 - **Floating Ball** ([On the desktop](#on-the-desktop)).
 - **Downloads**: the folder, a save dialog for each file, the list opened at each start
@@ -683,6 +736,90 @@ looked at, the client waits for the answer, for up to five seconds (`settingsPla
     `{spaceId?, agent?, text?, images?, anchor?}`, checked by `parseOpen`.
 - **No Services menu entry** on macOS: Electron has no clean way to declare an NSServices
   provider. Other apps can use an `aispace://chat?text=` link instead.
+
+### Quick Order
+
+`src/main/features/quick-order.ts`, rules `src/shared/quick-order.ts`, page
+`src/renderer/quick-order/` (快捷口谕); the screenshot editor `src/main/shot-editor.ts`, rules
+`src/shared/shot-editor.ts`, page `src/renderer/shot-editor/`. A screenshot taken over any app,
+marked up in an editor, then a small box to write an order ([orders.md](orders.md)) with the
+picture attached.
+
+- **The screenshot** is taken at the press:
+  - macOS: the system's own selection (`screencapture -i -x`): drag a region, or press Space to
+    pick a window. Esc there takes none, and nothing opens. The file goes to a temporary folder and
+    is removed once read. Without Screen Recording it is not run: the system is asked once (as
+    voice asks), and the box opens straight away without a picture, saying so, with Open Settings.
+  - Windows and Linux: the whole display under the pointer (at most 2560 px on its long side), as
+    a spoken note's screenshot. When it cannot be had the box opens without a picture, saying so.
+  - The picture goes to the editor as it was taken (a PNG, at full quality, with the display's
+    scale). Only what the editor sends on is stepped down to a JPEG that fits 3 MiB (the call is
+    capped at 4 MiB).
+- **The editor.** Frameless, always on top, on every desktop; it takes the keyboard. Its size is
+  the picture's at its natural size (pixels ÷ the display's scale) plus the toolbar, within 90 % of
+  the work area of the display under the pointer and at least 640 × 420, centred on it; a larger
+  picture is shown scaled down. The toolbar's empty parts drag it. It is the client's own page, in
+  the panel's tokens, following the client's theme and language.
+  - **Tools** (the key picks it when no words are being typed): Select and move (V: click a mark to
+    select it, drag to move it, Delete or Backspace removes it), Rectangle (R), Ellipse (O),
+    Arrow (A), Line (L), Pen (P), Marker (M, a wide see-through highlighter), Text (T), Mosaic (B,
+    a dragged region in blocks), Numbered step (N, circled numbers counting up in the order placed;
+    removing one renumbers the rest), Crop (C, a dragged region becomes the picture; undoable).
+    Shift makes a square or a circle, and a line or an arrow at a multiple of 45°.
+  - **Colours** red (the default), orange, yellow, green, blue, purple, black, white; **sizes**
+    small, medium, large (the stroke, the marker, the words, the step's circle, the mosaic's
+    block), scaled by the picture's scale so they look the same on any display.
+  - **Words** are typed in a real field over the picture at the click, so an input method works;
+    no key acts while it composes. Clicking elsewhere or Mod+Enter keeps them, Esc drops just these
+    words. A double-click on words (or a click with Text) edits them again. The flattened words are
+    drawn with the field's font, size, weight, line height and colour.
+  - **Undo / Redo**: Mod+Z, Shift+Mod+Z (Ctrl+Y too off macOS); each mark, move, removal and crop
+    is one step.
+  - **Send to Orders** (发给口谕; Enter or Mod+Enter when no words are being typed) flattens the
+    picture with its marks at its natural size (the crop applied), hides the editor and opens the
+    box with it. It is offered whatever the Space's state: the box says what is wrong.
+  - **Copy** (Mod+C) puts the flattened picture on the clipboard, **Save…** (Mod+S) asks where to
+    write it as a PNG (Downloads, `Screenshot 2026-12-09 at 14.03.22.png`, 截屏 … in Chinese); both
+    then close the editor as Cancel does, and a cancelled Save dialog leaves it open.
+  - **Cancel** (Esc, ×): back to the box as it was when it was open, else nothing at all (the
+    picture and the marks dropped).
+  - The page hands the main process only a PNG of at most 40 MiB, from its own top frame.
+- **The box.** 420 px wide, frameless, always on top, on every desktop, in the upper middle of the
+  display under the pointer; it takes the keyboard. It is the client's own page (not the panel's
+  chat), in the panel's tokens, following the client's theme and language. It shows "Order to
+  <Space>" (口谕 · <Space>), the picture with Edit (标注) and × to remove it, a field (Enter
+  sends, Shift+Enter is a new line, nothing while an input method composes), Send and a hint. Esc
+  or × hides it and drops the picture, the marks and the words; a click elsewhere does not hide it.
+- **Again.** Pressed while the box is open: the box is hidden and the new screenshot goes to the
+  editor; Send to Orders there replaces the picture and the words stay, Cancel brings the box back
+  as it was. Edit on the box's picture shows the editor again with its marks (kept while it is
+  hidden); Send to Orders replaces the picture, the words kept. Pressed while the editor is open:
+  the editor gets the new screenshot, its marks dropped.
+- **Where it goes.** The Space a spoken note goes to: the one on show. Its `GET /api/capture` must
+  list `space/order`; with no Space, one to sign in to, one out of reach or one without Orders the
+  box says so instead of offering Send.
+  - With the picture: `POST /api/capture/image?to=space/order`, multipart `file` (`screen.jpg`),
+    `text`, `via: screenshot`, `id`.
+  - Without it: `POST /api/capture/text?to=space/order`, `{ text, via: "type", id }`.
+  - No words, no Send: Orders refuses a picture alone.
+  - `id` is made when the box opens and kept across retries. The fallbacks are a spoken note's:
+    a picture refused (400, 404, 413) goes once as words, a network error is tried once more.
+  - Kept: "Sent: Order #12" with Open, which opens the answer's link (`/#order=12`) in the main
+    window as an Orders notification does; the box hides by itself after 2.5 s. Failed: the reason
+    in one line, the words and the picture kept, Send again.
+- **Ways to open it:**
+  - the global shortcut: Off, ⇧⌘ A (the default), ⌃⌘ A, or ⇧⌘ 2 (Ctrl+Shift+A, Ctrl+Alt+A,
+    Ctrl+Shift+2 elsewhere). None is Quick Chat's or a menu's. Settings says when another app
+    holds it, or when a Wayland desktop gives none;
+  - the Space menu and the tray: Screenshot Order… (截图口谕…);
+  - `--quick-order` (a second launch hands it to the running client), the Wayland way: bind it
+    to a key in the desktop's settings;
+  - the command `quickOrder.open` for other features.
+- **Developer runs** never read the real screen (the stand-in picture): `--quick-order-shot=<state>`
+  draws the box in a state, sent on through the editor untouched, or the editor itself with sample
+  marks on a mock app (`editor`); `--quick-order-drive=image|text|fallback` draws in the editor
+  with pointer events and sends it on with its own button before the box's flow
+  ([Testing](#testing), Quick Order pictures).
 
 ### Notifications
 
@@ -979,6 +1116,14 @@ Quick Chat requests.
 - **The dial.** Resting the pointer on the ball for 120 ms opens the dial (the window grows to
   232 px around the dial's centre, moved in to stay whole on the screen). It closes once the
   pointer has been past its rim for three looks 100 ms apart (the main process reads the cursor).
+  The window changes between the ball's and the dial's bounds with nothing drawn in it: the page
+  draws at places in its window, and the system shows new bounds and the page's next picture in no
+  fixed order, so a picture drawn for one window landed at the other's corner for a frame or two (a
+  stray ball beside the opening or closing dial). The page hides what it draws (the open dial first
+  shrinks away in 0.12 s, its opening backwards) and answers `ball.hidden` once that is on the
+  screen; then the main process changes the bounds, and the page draws again once its window has the
+  new size (the dial growing from its centre, or the ball fading in). `bun run ball-flicker` (in
+  `desktop/electron`) records both on the screen, frame by frame, and fails on a stray ball.
   The sections are Keep, Space Assistant, Todo and Design Studio unless Settings sets an app,
   an agent or None for the selected Space; the catalogue is read again when older than a minute.
   An empty section is a dashed circle with a plus; the hub names the section under the pointer.
@@ -1044,6 +1189,82 @@ it has them and its tests compare its table with `Pet.tsx`'s.
 - A screen already locked when the client starts is not known to be locked (Electron reports only
   the change), so the pet walks until the next lock and unlock.
 
+## The Develop preview
+
+The Develop page's Preview tab ([develop.md](develop.md#in-the-desktop-client)) shows the session's
+page in a browser view of the client's own, not in a frame. So it shows pages that refuse frames,
+knows the true address and title, picks on any page, takes pictures and reads the page's console.
+
+- **Files.** The pure rules are `src/shared/preview.ts`. The views are `src/main/preview-views.ts`;
+  their IPC is `src/main/features/preview.ts`. The picker put into the page is
+  `src/renderer/preview-pick/world.ts`, bundled to `dist/preview-pick.js`. The page's side is
+  `src/web/develop/panels/NativePreview.tsx` and `preview-native.ts`, and
+  `src/space/develop/preview-native.ts` is shared by both.
+- **One view per Develop session.** It is a `WebContentsView` the main process places on the window
+  over the tab's stage. At most three are kept across the window; past that, the one shown longest
+  ago closes. A view closes with its session's page (the panel's next document forgets it), with its
+  Space (removed in Settings, its preview storage cleared too) and with the window.
+- **The bridge.** The panel frame has no preload. It sends `preview.*` (`NATIVE_CHANNELS`) through
+  its `window.space` bridge to the shell (`src/renderer/shell/frame-bridge.ts`), which adds the
+  frame's Space and relays them. The main process answers with `preview` events, which the shell
+  hands only to that Space's frames.
+
+### Isolation
+
+Each guard below is set on every preview view, or on the Space's preview session.
+
+- **Session and storage.** Each Space has its own persistent session, `persist:preview-<Space>`,
+  apart from the Space's own session (`space-<Space>`). The page gets none of the Space's cookies or
+  storage. Its user agent carries no Electron or client token, and spellcheck is off.
+- **Web preferences.** No preload; `contextIsolation`, `sandbox`, `webSecurity`, and no Node in the
+  page, its frames or its workers. `<webview>` is refused, and nothing opens by dropping a file on it.
+- **Permissions.** Every permission request and check is refused, and so are device permissions and
+  screen capture. Each origin and permission asked is written to the log once
+  (`preview: <origin> asked for <permission>: refused`), as the list a later decision starts from.
+- **New windows** (`window.open`, `target=_blank`) never open in the client. An http(s) one goes to
+  the system browser only within a moment of the person's own click or key in the view; any other is
+  dropped.
+- **Downloads** are cancelled, and the address goes to the system browser. The console gets a line.
+- **Certificate errors** are never let through: the page fails, and the console gets a line.
+- **Schemes.** Only http, https, ws and wss are loaded, and data, blob and devtools inside a page.
+  `file:` and every other scheme are refused, for the address, every navigation (of the page and its
+  frames, and redirects) and every request (`session.webRequest`).
+- **The Space.** Its own origin, and its ports on loopback, are never loaded nor requested. A request
+  refused is a line in the console.
+- **Loopback.** A loopback address (`localhost`, 127.0.0.0/8, `::1`, `0.0.0.0`) is this computer's.
+  It is allowed only when the Space is on this computer (its address is on loopback), or when the
+  person typed a loopback address into this view's address field. A remote Space's kept address or
+  app address naming loopback means that Space's machine, so it is refused, as are the page's own
+  requests to loopback.
+- **Pick** runs in an isolated world (1207) that the page's scripts cannot reach, and takes only
+  trusted input. One pick per press (`PickGate`): an answer without a press, for an older press, or a
+  second time is dropped. Esc cancels. What comes back is cleaned again on the page (`cleanPick`).
+
+### On the window, a picture, or off
+
+A native view draws above the web page, so the client never lets it hide something of the page:
+
+- **Where.** About every animation frame, and at once when something of the page changes, the panel
+  reports the stage's rectangle. The rectangle is cut by the window and by every ancestor that clips,
+  and the report says whether something of the panel is over it. Two checks look for that: the top
+  element at a grid of points, and each dialog, menu, list or tooltip that overlaps the stage. The
+  shell adds whether its own page (a sheet, a menu of the bar) is over the frame at that place.
+- **Show, freeze or hide.** The view is off the window (`hide`) when the tab is not shown, the Space
+  is not the one in front, an app's tab is in front, the window is hidden or minimized, or the page
+  failed. While something is over it (`freeze`), the page draws a still picture of the view in its
+  place, and then the view leaves: on the panel's word, or after 400 ms. When the cover goes, the
+  view comes back first and then the picture goes, so nothing blinks. Window resize, zoom, show,
+  hide, minimize and restore all place the views again.
+- **Sizes.** Phone (375) and Tablet (768) lay the page out at that width with device emulation, and
+  draw it scaled down when the stage is narrower.
+
+### Testing
+
+`src/shared/preview.test.ts` covers the rules: addresses, loopback, requests refused, show, freeze
+or hide, layout and emulation, eviction, the pick gate, the capture box and the console's lines. The
+driven flow `--drive=preview` (Testing, below) runs the views in a hidden window against a real
+Space.
+
 ## How it differs from a browser tab
 
 - **The screens are the Space's.** The client draws no Home, library or screens of its own; it
@@ -1102,8 +1323,10 @@ no fixture for.
   Chat (`[drive] ok|fail`): a click on Keep and a picture dropped on Todo each open Quick Chat beside
   the ball on that section's agent, the picture as a thumbnail in its field. They hand Quick Chat
   what the ball's page would (`ball.release`, `ball.drop`); no pointer moves.
-- **Driven flows** run with the screenshots, in hidden runs. Each prints `[drive] ok|fail` with
-  what it found:
+- **Driven flows** run with the screenshots, in hidden runs (`--drive=<flow>`, in
+  `src/main/drive/`: `flows.ts` names them, the longer ones have files of their own, and
+  `helpers.ts` holds `DriveDeps`, what of the main process a flow reaches). Each prints
+  `[drive] ok|fail` with what it found:
   - the Space's own sign-in and the access layer's sign-in;
   - `panel-commands`: the menu's Inbox opens the Inbox's tab, Library the Library, Screens home;
   - `screens`: the row and the Panel tab (two screens on the fake Space): Next and Previous Page
@@ -1186,8 +1409,28 @@ no fixture for.
     expected words come from the panel's own messages in the run's language;
   - `inbox`: three unread threads read with Mark all read in the Inbox's tab; back on the Panel, the
     bar's badge, the Inbox tile, the tray's title and the Dock's count are 0 within 3 s;
+  - `preview` ([The Develop preview](#the-develop-preview), `src/main/drive/preview.ts`). It runs
+    against a real Space with a Develop session: `AI_SPACE_PREVIEW_SESSION=<id>` and
+    `AI_SPACE_PREVIEW_PAGE=<a local page>`, for example `bun run control-space up` plus a small
+    `Bun.serve` page started and stopped by its PID; a Linux run may need `--no-sandbox` when
+    Electron's `chrome-sandbox` is not set up. The page:
+    - is typed into the address field and shown at the tab's place, without `window.space`,
+      `require`, `process` or a cookie, in `preview-<Space>`;
+    - follows a link, the address field following it, then Back;
+    - is shown even with `X-Frame-Options: DENY`;
+    - has its forged clicks pick nothing, and a CDP click picks its button into the composer;
+    - Capture's menu over it makes the view give way to its picture (or the view stays when the menu
+      ends above it), and the element's capture lands in the message box;
+    - has its console error, warning, 404 and a request to the Space's own address listed with a
+      count, and "Send to the agent" makes a chip;
+    - Develop's Add project dialog over it makes the view give way, and Esc brings it back;
+    - on the Changes tab, has no view, then the same page on Preview again.
+
+    Pictures with the view drawn in go beside the `--screenshot` file
+    (`preview-NN-<step>.png`). It reads English words, so run it with `--lang=en`; other languages
+    draw the same pictures and fail the checks that look for those words;
 - **Flicker** (`bun run flicker` in `desktop/electron`, `dev/flicker.ts`, the flow
-  `src/main/flicker.ts`, the judge `src/shared/flicker.ts`): the window recorded as the system
+  `src/main/drive/flicker.ts`, the judge `src/shared/flicker.ts`): the window recorded as the system
   composites it (its own window only, through Chromium's desktop capture, 40 to 100 frames a second)
   while it is driven, with the pointer through CDP, through every change of page: each built-in
   opened from its tile (first and again), an app's tab, a tab to the Library (the menu) and to the
@@ -1199,6 +1442,26 @@ no fixture for.
   (four of five at least; the window's page is tried a second time below that, as its capture drops more frames now and then). It prints each change's frames and puts the pictures of any flash in
   `dist/flicker/`. It needs a desktop and, on macOS, the screen-recording permission for Electron,
   and shows the window small in a corner for about a minute a run: a local check, not run in CI.
+- **Bar tint** (`bun run bar-tint` in `desktop/electron`, `dev/bar-tint.ts`, the flow
+  `src/main/drive/bar-tint.ts`): the same recorder with the bar kept in the picture, while the fake
+  Space's Todo turns its own theme (at once, and with its 0.4 s fade), the client's theme turns
+  under Notes (which follows `prefers-color-scheme`), and the window goes from one app tab to the
+  other and to the Panel. For each turn it prints when the page and the bar reached their new
+  colour; it fails when they are more than 50 ms apart, or the bar shows a colour that is neither
+  the one before, nor the one after, nor on the way between. Same needs as Flicker.
+- **Quick Order pictures** (`--only='^quick-order-'`, `--quick-order-shot=<state>`) show the box
+  with the picture and words, without a picture (Screen Recording not allowed), sending, kept,
+  failed and on a Space without Orders, and the screenshot editor with sample marks (a rectangle, an arrow, words, a mosaic, numbered steps) on
+  a mock app (`editor`), in light, dark and Chinese. The picture is the stand-in screen: a hidden
+  run never reads the real one, never runs `screencapture`, registers no shortcut, never writes
+  the clipboard and asks for no file. `bun run voice --only=order` drives the editor and the box
+  against the fake Space (`--quick-order-drive=image|text|fallback`): a rectangle drawn on the
+  editor's canvas with pointer events and its Send to Orders clicked (printing the picture's size,
+  the marks and the flattened bytes); for `image` also Edit from the box (the marks kept, another
+  drawn, words typed with the text tool, the order's words kept) and a press while the box is
+  open followed by Cancel (the box back as it was); then words typed, the picture kept or
+  removed, Send clicked on the page; each run checks what `space/order` got (`via: screenshot`
+  with the JPEG, or `via: type`, also after a 413).
 - **Quick Chat pictures** (`--only='^quick-chat-'`) show it empty, with a draft, streaming, at an
   approval, replied, and with the agent list, in light and dark. They come from hidden runs that
   drive the real page against the fake Space's scripted chat ("slow" streams, "approval" asks).
@@ -1259,7 +1522,9 @@ no fixture for.
 - **What a person checks**: a real click on the Dock icon and the menu bar icon, a shortcut typed on
   the keyboard (a synthetic key event does not reach the system's menu), a link opened from another
   app, the system's microphone prompt, a real two-finger swipe on a trackpad, real full screen
-  (the traffic lights gone), right ⌥ held on a Mac (the hook and the flags probe), an AltGr layout
+  (the traffic lights gone), right ⌥ held on a Mac (the hook and the flags probe), Quick Order's shortcut pressed over
+  another app with the system's selection and its Screen Recording prompt, the editor with a real
+  mouse and an input method, its Copy (the clipboard) and Save… (the dialog), an AltGr layout
   and an elevated window on Windows, a real Wayland desktop's shortcut dialog (KDE Plasma 6,
   GNOME 48+), and a picture dragged from another app onto the ball.
 

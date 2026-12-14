@@ -1,7 +1,7 @@
 /**
  * The rules of a page shown inside the window (an app's tab, the web panel), without Electron;
  * src/main/views.ts applies them. Where a link goes is core's `decideNavigation`
- * (src/core/navigation.ts, the Mac's NavigationPolicy); this file adds the view's
+ * (src/core/navigation.ts); this file adds the view's
  * rectangle, what a failed load means, the view's keys, the browser address of a package app and
  * a download's file name. Pure.
  */
@@ -73,7 +73,7 @@ export function viewKey(input: { type: string; key: string; meta: boolean; contr
   return null;
 }
 
-/** Whether a Space path is a package app's entry (src/space/packages/panel.ts; the Mac's `ConnectionRules.isPackageEntry`). */
+/** Whether a Space path is a package app's entry (src/space/packages/panel.ts; the iPhone's `ConnectionRules.isPackageEntry`). */
 export function isPackageEntry(path: string): boolean {
   const parts = path.split("?")[0]!.split("/").filter(Boolean);
   if (parts[0] !== "_space") return false;
@@ -81,7 +81,7 @@ export function isPackageEntry(path: string): boolean {
 }
 
 /**
- * The page of a tab to open in the system browser (the Mac's `ConnectionRules.browserURL`). A
+ * The page of a tab to open in the system browser (the iPhone's `ConnectionRules.browserURL`). A
  * package app opens through its entry on the Space, which redirects with a one-time ticket to the
  * app's own origin, and that origin only admits the view that redeemed it: so the browser gets the
  * entry again, with the page the tab was on in `path`, and redeems a ticket of its own.

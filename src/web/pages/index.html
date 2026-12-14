@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>W-Pages</title>
+<link rel="icon" type="image/svg+xml" href="../public/pages.svg">
+<!-- Theme and language before the first paint (docs/app-spec.md, App pages): ?theme= / ?lang=, then the saved
+     choice, then the system and the browser. A ?lang= from the panel is kept for the next visit. ?embed=1: inside the
+     panel's window (src/web/Pages.tsx), which sets both, so the page's own switches are hidden. -->
+<script>(function(){var d=document.documentElement,q=new URLSearchParams(location.search);var get=function(k){try{return localStorage.getItem(k)}catch(e){return null}};var t=q.get("theme")||get("wpages.theme");if(t==="light"||t==="dark")d.dataset.theme=t;var l=q.get("lang");if(l&&/^(zh|en)/i.test(l)){try{localStorage.setItem("wpages.lang",/^zh/i.test(l)?"zh":"en")}catch(e){}}else l=get("wpages.lang")||((navigator.languages||[navigator.language]).find(function(x){return /^(zh|en)/i.test(x)})||"en");d.lang=/^zh/i.test(l)?"zh-CN":"en";if(q.get("embed")==="1")d.dataset.embed="";})();</script>
+<!-- The panel's accent (docs/ui-kit.md#accent): ?accent=<light>.<dark>, kept under space.accent. -->
+<script>(function(){var re=/^[0-9a-f]{6}\.[0-9a-f]{6}$/i,a=new URLSearchParams(location.search).get("accent");if(a&&re.test(a)){try{localStorage.setItem("space.accent",a)}catch(e){}}else{try{a=localStorage.getItem("space.accent")}catch(e){a=null}}if(!a||!re.test(a))return;var c=a.split("."),s=document.createElement("style");s.textContent=':root{--accent:#'+c[0]+'}@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--accent:#'+c[1]+'}}:root[data-theme="dark"]{--accent:#'+c[1]+'}';document.head.appendChild(s)})()</script>
+<!-- Space Tiles (docs/ui-kit.md): the Space's kit (layer space, added at runtime so the bundler leaves the path alone),
+     then this page's rules (layer app). -->
+<script>(function(){var s=document.createElement("style");s.textContent='@layer kit, space, app;@import url("/_space/ui.css") layer(space);';document.head.appendChild(s)})()</script>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+
+<!-- Home: every web page as a card. -->
+<div class="screen" id="home" hidden>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"><img src="../public/pages.svg" alt="" width="32" height="32"></span>
+      <div class="brand-txt"><strong data-i18n="app.title"></strong><span class="brand-sub" id="mode-sub"></span></div>
+    </div>
+    <span class="grow"></span>
+    <div class="sp-search home-search" role="search">
+      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <label class="sp-sr" for="search" data-i18n="home.search"></label>
+      <input id="search" type="search" autocomplete="off" data-i18n-ph="home.search">
+    </div>
+    <a class="sp-btn-ink new-btn" href="#/new"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="home.new"></span></a>
+    <div class="prefs">
+      <div class="sp-seg sm langs" role="group" data-i18n-aria="lang.label">
+        <button type="button" data-lang="zh" lang="zh-CN">中</button>
+        <button type="button" data-lang="en" lang="en">EN</button>
+      </div>
+      <button type="button" class="sp-icon-btn theme-btn"></button>
+    </div>
+  </header>
+  <main class="home-main">
+    <ul class="cards" id="cards"></ul>
+    <div class="sp-state home-empty" id="home-empty" hidden>
+      <span class="ico"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></span>
+      <p id="home-empty-text"></p>
+      <a class="sp-btn" href="#/new" id="home-empty-new" data-i18n="home.new"></a>
+    </div>
+  </main>
+</div>
+
+<!-- A new page, or a new version of one: the drop zone turns into the publish form. -->
+<div class="screen" id="new" hidden>
+  <header class="topbar">
+    <a class="sp-icon-btn" id="new-back" href="#/" data-i18n-aria="nav.back" data-i18n-title="nav.back"><svg class="ic" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></a>
+    <h1 class="bar-title" id="new-title"></h1>
+    <span class="grow"></span>
+    <div class="prefs">
+      <div class="sp-seg sm langs" role="group" data-i18n-aria="lang.label">
+        <button type="button" data-lang="zh" lang="zh-CN">中</button>
+        <button type="button" data-lang="en" lang="en">EN</button>
+      </div>
+      <button type="button" class="sp-icon-btn theme-btn"></button>
+    </div>
+  </header>
+  <main class="new-main">
+    <p class="sp-hint" id="new-sub"></p>
+    <div class="sp-tile drop" id="drop" tabindex="0">
+      <div class="drop-empty" id="drop-empty">
+        <svg class="drop-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+        <p class="drop-title" data-i18n="drop.title"></p>
+        <p class="drop-pick">
+          <button type="button" class="sp-btn outline sm" id="pick-files" data-i18n="drop.files"></button>
+          <button type="button" class="sp-btn outline sm" id="pick-folder" data-i18n="drop.folder"></button>
+        </p>
+        <p class="sp-hint" id="drop-hint"></p>
+      </div>
+      <form class="draft" id="draft" hidden>
+        <p class="draft-files" id="draft-files"></p>
+        <div class="sp-field" id="name-field">
+          <label for="name" data-i18n="draft.name"></label>
+          <div class="addr" id="addr"><span class="addr-head" id="addr-head"></span><input id="name" autocomplete="off" spellcheck="false" maxlength="63"><span class="addr-tail" id="addr-tail"></span></div>
+        </div>
+        <label class="sp-switch opt" id="unlisted-row"><span class="opt-txt"><b data-i18n="draft.unlisted"></b><span class="sp-hint" data-i18n="draft.unlistedHelp"></span></span><input type="checkbox" id="unlisted"><span class="sp-track"></span></label>
+        <label class="sp-switch opt"><span class="opt-txt"><b data-i18n="draft.spa"></b><span class="sp-hint" data-i18n="draft.spaHelp"></span></span><input type="checkbox" id="spa"><span class="sp-track"></span></label>
+        <div class="draft-actions">
+          <button type="button" class="sp-btn" id="cancel" data-i18n="draft.cancel"></button>
+          <button type="submit" class="sp-btn-ink" id="publish" data-i18n="draft.publish"></button>
+        </div>
+      </form>
+      <input type="file" id="files" multiple hidden>
+      <input type="file" id="folder" webkitdirectory multiple hidden>
+    </div>
+    <div class="sp-tile pad cli">
+      <h2 class="sp-tt"><span class="sp-sq"></span><span data-i18n="cli.title"></span></h2>
+      <p class="sp-hint" data-i18n="cli.help"></p>
+      <code class="sp-code">space pages publish ./report.html</code>
+    </div>
+  </main>
+</div>
+
+<!-- One page, like a browser: the address, the comment controls and the history on top, then the page itself. -->
+<div class="screen viewer" id="viewer" hidden>
+  <header class="vbar">
+    <a class="sp-icon-btn" href="#/" data-i18n-aria="nav.back" data-i18n-title="nav.back"><svg class="ic" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></a>
+    <div class="address" id="address">
+      <svg class="ic globe" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+      <a id="v-url" class="url" target="_blank" rel="noopener"></a>
+      <button type="button" class="sp-icon-btn sm" id="v-copy" data-i18n-aria="act.copy" data-i18n-title="act.copy"><svg class="ic" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="12" height="12" rx="2.75"/><path d="M15.5 5.5v-.25A2.75 2.75 0 0 0 12.75 2.5H6.25A2.75 2.75 0 0 0 3.5 5.25v6.5a2.75 2.75 0 0 0 2.75 2.75h.25"/></svg></button>
+      <a class="sp-icon-btn sm" id="v-open" target="_blank" rel="noopener" data-i18n-aria="act.open" data-i18n-title="act.open"><svg class="ic" viewBox="0 0 24 24"><path d="M10.5 5H7.5A3.5 3.5 0 0 0 4 8.5v8A3.5 3.5 0 0 0 7.5 20h8a3.5 3.5 0 0 0 3.5-3.5v-3"/><path d="M14.5 4H20v5.5M20 4l-8.25 8.25"/></svg></a>
+    </div>
+    <!-- Comments, one group: comment mode, a request about the whole page, all comments. -->
+    <div class="dock" id="dock" role="toolbar" data-i18n-aria="dock.label">
+      <button type="button" class="dock-btn" id="comment-mode" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 4.5h13A2.5 2.5 0 0 1 21 7v8a2.5 2.5 0 0 1-2.5 2.5H13L8.5 21v-3.5h-3A2.5 2.5 0 0 1 3 15V7a2.5 2.5 0 0 1 2.5-2.5Z"/><path d="M12 8.25v5.5M9.25 11h5.5"/></svg><span class="dock-dot" id="mode-dot" hidden></span></button>
+      <button type="button" class="dock-btn" id="page-ask" data-i18n-aria="dock.page" data-i18n-title="dock.page"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 8.75h18"/><path d="M12 11.25c.35 1.9 1.1 2.65 3 3-1.9.35-2.65 1.1-3 3-.35-1.9-1.1-2.65-3-3 1.9-.35 2.65-1.1 3-3Z"/></svg></button>
+      <button type="button" class="dock-btn" id="list-toggle" aria-expanded="false" aria-controls="list"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h8.5A2.5 2.5 0 0 1 16 6.5v4.5a2.5 2.5 0 0 1-2.5 2.5H9L5.5 16.25V13.5H5A2.5 2.5 0 0 1 2.5 11V6.5A2.5 2.5 0 0 1 5 4Z"/><path d="M19 9.5a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-2.5 2.5v2.25L15.75 18.5H12.5"/></svg><span class="dock-n" id="list-n" hidden></span></button>
+    </div>
+    <button type="button" class="sp-btn ver-btn" id="v-versions" aria-expanded="false" aria-controls="history"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg><span id="v-ver"></span></button>
+    <div class="prefs wide-only">
+      <div class="sp-seg sm langs" role="group" data-i18n-aria="lang.label">
+        <button type="button" data-lang="zh" lang="zh-CN">中</button>
+        <button type="button" data-lang="en" lang="en">EN</button>
+      </div>
+      <button type="button" class="sp-icon-btn theme-btn"></button>
+    </div>
+  </header>
+
+  <div class="old-bar" id="old-bar" hidden>
+    <span id="old-text"></span>
+    <button type="button" class="sp-btn sm" id="old-back" data-i18n="ver.backToCurrent"></button>
+  </div>
+
+
+  <div class="stage" id="stage">
+    <!-- The shown version, mounted by its kind (web/kinds): one frame for a page, a canvas of boards for a design. -->
+    <div class="surface" id="surface"></div>
+    <p class="select-tip" id="select-tip" hidden></p>
+    <!-- Pins and outlines over the page, in the frame's coordinates; the thread's popover. -->
+    <div class="pins" id="pins"></div>
+    <section class="pop" id="pop" role="dialog" hidden></section>
+
+    <!-- Every thread on the page, open and resolved. -->
+    <section class="sp-tile panel list" id="list" hidden>
+      <div class="panel-head">
+        <h2 class="sp-tt"><span class="sp-sq"></span><span data-i18n="list.title"></span></h2>
+        <span class="grow"></span>
+        <label class="list-filter"><input type="checkbox" id="list-resolved"><span data-i18n="list.showResolved"></span></label>
+        <button type="button" class="sp-icon-btn" id="list-close" data-i18n-aria="nav.close" data-i18n-title="nav.close"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      <div class="panel-body">
+        <div class="sp-banner warn" id="no-space" hidden>
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.5 20h19Z"/><path d="M12 10v4M12 17h.01"/></svg>
+          <div class="grow"><b data-i18n="space.off"></b><p class="sp-hint" data-i18n="space.offHelp"></p></div>
+        </div>
+        <p class="sp-hint where" id="where"></p>
+        <ul class="threads" id="threads"></ul>
+      </div>
+    </section>
+
+    <section class="sp-tile panel history" id="history" hidden>
+      <div class="panel-head">
+        <h2 class="sp-tt"><span class="sp-sq"></span><span data-i18n="ver.title"></span></h2>
+        <span class="grow"></span>
+        <button type="button" class="sp-icon-btn" id="history-close" data-i18n-aria="nav.close" data-i18n-title="nav.close"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      <ul class="panel-body vers" id="versions"></ul>
+      <div class="panel-foot">
+        <button type="button" class="sp-btn sm" id="v-update"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg><span data-i18n="act.update"></span></button>
+        <span class="grow"></span>
+        <button type="button" class="sp-btn ghost sm danger-txt" id="v-delete" data-i18n="act.delete"></button>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="sp-toast" id="toast" role="status"><span id="toast-text"></span></div>
+<dialog class="sp-dialog sm" id="confirm">
+  <form method="dialog">
+    <div class="sp-dialog-head"><h2 id="confirm-title"></h2></div>
+    <div class="sp-dialog-body"><p id="confirm-text"></p></div>
+    <div class="sp-dialog-foot">
+      <button class="sp-btn" value="cancel" data-i18n="draft.cancel"></button>
+      <button class="sp-btn-danger" value="ok" id="confirm-ok" data-i18n="act.delete"></button>
+    </div>
+  </form>
+</dialog>
+<script type="module" src="./app.ts"></script>
+</body>
+</html>

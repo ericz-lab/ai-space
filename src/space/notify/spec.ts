@@ -1,5 +1,7 @@
 import { parseDuration } from "../scheduler/schedule.ts";
+import { parseActions, parseReplyTarget } from "./reply.ts";
 import { DEFAULT_CHANNEL, DEFAULT_WINDOW_MS, type Image, LEVELS, MAX_IMAGE_BYTES, NAME_PATTERN, type NotificationInput, type NotifySpec, isLevel } from "./types.ts";
+import { isFields } from "../decode.ts";
 
 /**
  * Parsing of the `notify:` manifest section and of notification request bodies.
@@ -16,7 +18,7 @@ import { DEFAULT_CHANNEL, DEFAULT_WINDOW_MS, type Image, LEVELS, MAX_IMAGE_BYTES
 export function parseNotifySpec(raw: unknown, fallback: { title?: string } = {}): NotifySpec {
   const spec: NotifySpec = { default: DEFAULT_CHANNEL, channels: [DEFAULT_CHANNEL], windowMs: DEFAULT_WINDOW_MS, ...(fallback.title ? { title: fallback.title } : {}) };
   if (raw === undefined || raw === null) return spec;
-  if (!isRecord(raw)) throw new Error("notify must be a mapping");
+  if (!isFields(raw)) throw new Error("notify must be a mapping");
   for (const key of Object.keys(raw)) {
     if (!["default", "channels", "title", "window"].includes(key)) throw new Error(`notify: unknown key "${key}"`);
   }
@@ -48,9 +50,12 @@ export function parseChannelName(v: unknown, where: string): string {
   return name;
 }
 
-/** Validate a `POST /api/notify` body. Throws with the field name on any problem. */
-export function parseNotificationInput(body: unknown): NotificationInput {
-  if (!isRecord(body)) throw new Error("body must be a JSON object");
+/**
+ * Validate a `POST /api/notify` body. Throws with the field name on any problem. `app` is the sender,
+ * for the reply target's check (an app names only its own agents).
+ */
+export function parseNotificationInput(body: unknown, app = ""): NotificationInput {
+  if (!isFields(body)) throw new Error("body must be a JSON object");
   const text = typeof body.text === "string" ? body.text.trim() : "";
   const title = typeof body.title === "string" ? body.title.trim() : "";
   if (body.title !== undefined && typeof body.title !== "string") throw new Error("title must be a string");
@@ -84,11 +89,13 @@ export function parseNotificationInput(body: unknown): NotificationInput {
     if (typeof body.wait !== "boolean") throw new Error("wait must be boolean");
     input.wait = body.wait;
   }
+  if (body.reply !== undefined && body.reply !== null) input.reply = parseReplyTarget(body.reply, app);
+  if (body.actions !== undefined && body.actions !== null) input.actions = parseActions(body.actions, input.reply);
   return input;
 }
 
 function parseImage(raw: unknown): Image {
-  if (!isRecord(raw)) throw new Error("image must be an object with url, or data and type");
+  if (!isFields(raw)) throw new Error("image must be an object with url, or data and type");
   if (typeof raw.url === "string") {
     if (!/^https?:\/\//.test(raw.url)) throw new Error("image.url must be an http(s) url");
     return { url: raw.url };
@@ -100,6 +107,3 @@ function parseImage(raw: unknown): Image {
   return { data: raw.data, type };
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}

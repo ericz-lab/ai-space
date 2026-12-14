@@ -1,5 +1,26 @@
+import { boolean, DecodeError, fieldsOrNull, int, object, oneOf, refine, string, tagged } from "../decode.ts";
+
 const LIMIT = 1024 * 1024;
 export type SocketFrame = { kind: "message"; binary: boolean; data: string } | { kind: "close"; code: number; reason: string };
+
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+/** A frame of a socket that crosses a channel, as the other Space sends it: one JSON object per line. */
+const socketFrame = tagged("kind", {
+  message: object({ kind: oneOf(["message"]), binary: boolean, data: refine(string, (d) => d.length <= Math.ceil(LIMIT / 3) * 4 && BASE64.test(d), "must be base64 within the message limit") }),
+  close: object({ kind: oneOf(["close"]), code: int(), reason: refine(string, (r) => r.length <= 123, "must be at most 123 characters") }),
+});
+
+/** One frame line; a bad frame throws what the socket reader has always reported for it. */
+function readFrame(line: string): SocketFrame {
+  const raw: unknown = JSON.parse(line);
+  try {
+    return socketFrame(raw, "frame");
+  } catch (e) {
+    if (!(e instanceof DecodeError)) throw e;
+    const kind = fieldsOrNull(raw)?.kind;
+    throw new Error(kind === "message" ? "invalid socket message" : kind === "close" ? "invalid socket close" : "invalid socket frame kind");
+  }
+}
 
 export function socketQueue(onCancel?: () => void) {
   let controller: ReadableStreamDefaultController<Uint8Array>;
@@ -38,13 +59,8 @@ export async function* socketFrames(stream: ReadableStream<Uint8Array>): AsyncGe
       if (pending.length > 2 * LIMIT) throw new Error("socket frame exceeds limit");
       let newline: number;
       while ((newline = pending.indexOf("\n")) >= 0) {
-        const f = JSON.parse(pending.slice(0, newline)) as SocketFrame;
+        const f = readFrame(pending.slice(0, newline));
         pending = pending.slice(newline + 1);
-        if (f.kind === "message") {
-          if (typeof f.binary !== "boolean" || typeof f.data !== "string" || f.data.length > Math.ceil(LIMIT / 3) * 4 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(f.data)) throw new Error("invalid socket message");
-        } else if (f.kind === "close") {
-          if (!Number.isInteger(f.code) || typeof f.reason !== "string" || f.reason.length > 123) throw new Error("invalid socket close");
-        } else throw new Error("invalid socket frame kind");
         yield f;
       }
     }

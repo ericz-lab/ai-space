@@ -14,12 +14,14 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.aispace.android.core.PagePlaceholders
+import dev.aispace.android.core.ThemeFile
+import dev.aispace.android.core.ThemePreferences
 
 /**
  * One of the panel's themes (PRESETS in src/web/theme.ts) as the phone draws it: the ground, the text,
  * the accent, the three glows and the radius, for light and for dark. The presets that have drawn
- * artwork behind the panel (Orbit, Northern Lights, Paper Cut, Prism) name it; the Space serves it and
- * the backdrop store draws it, over the theme's ground until it has.
+ * artwork behind the panel (Orbit, Northern Lights, Paper Cut, Prism, Window Light, Contour, Ribbons)
+ * name it; the Space serves it and the backdrop store draws it, over the theme's ground until it has.
  */
 @Immutable
 data class ThemePreset(
@@ -71,8 +73,22 @@ data class ThemePreset(
             ThemePreset("northern", "Northern Lights", light(0xF3F1FA, accent = 0x0B7FC9), dark(0x040816, accent = 0x4BE3A8, solid = 0x182540, panel = 0xF710182C), backdrop = "northern"),
             ThemePreset("papercut", "Paper Cut", light(0xF8F5EF, accent = 0x4D79DE), dark(0x1A2337, accent = 0x7CC4EA, solid = 0x26324C, panel = 0xF71E283E), backdrop = "papercut"),
             ThemePreset("prism", "Prism", light(0xE6E8ED, accent = 0x7257FF), dark(0x12141C, accent = 0xA394FF, solid = 0x242838, panel = 0xF71C1F2C), backdrop = "prism"),
+            // Three with their own palettes (src/web/theme.ts); the artwork paints the ground as a gradient from it.
+            ThemePreset("window", "Window Light",
+                light(0xECE6D9, accent = 0x3560D8, text = 0x1C1A17, solid = 0xFFFDF7, muted = 0.66f, panel = 0xF5FFFDF7),
+                dark(0x141822, accent = 0x8FB0FF, text = 0xEEF1F6, solid = 0x232937, muted = 0.68f, panel = 0xF71E2330), backdrop = "window"),
+            ThemePreset("contour", "Contour",
+                light(0xE9ECE3, accent = 0x1F7A5A, text = 0x18201B, solid = 0xFCFEF9, muted = 0.68f, panel = 0xF5FCFEF9),
+                dark(0x111815, accent = 0x6FD3A8, text = 0xECF2EE, solid = 0x1E2A24, muted = 0.68f, panel = 0xF71A241F), backdrop = "contour"),
+            ThemePreset("ribbons", "Ribbons",
+                light(0xF6EFE9, accent = 0xBA3567, text = 0x231A1D, solid = 0xFFFCFA, muted = 0.68f, panel = 0xF5FFFCFA),
+                dark(0x1A1320, accent = 0xFF8FB1, text = 0xF4EEF2, solid = 0x2A2030, muted = 0.7f, panel = 0xF7281E2E), backdrop = "ribbons"),
         )
 
+        /** The theme of a phone that never chose one (ThemeFile.DEFAULT_PRESET_ID). */
+        val default: ThemePreset get() = named(ThemeFile.DEFAULT_PRESET_ID)
+
+        /** A preset by id; Aurora for one that is not known (ThemeFile.STORED_FALLBACK_PRESET_ID). */
         fun named(id: String?): ThemePreset = all.firstOrNull { it.id == id } ?: aurora
     }
 }
@@ -160,13 +176,16 @@ fun isDark(appearance: Appearance): Boolean = when (appearance) {
     Appearance.Dark -> true
 }
 
-/** The app's theme: the preset's tokens, and a Material colour scheme made from them for the stock components. */
+/**
+ * The app's theme: the preset's tokens with the operator's adjustments for the scheme on show
+ * ([customized]), and a Material colour scheme made from them for the stock components.
+ */
 @Composable
-fun AISpaceTheme(preset: ThemePreset, appearance: Appearance, content: @Composable () -> Unit) {
+fun AISpaceTheme(preset: ThemePreset, appearance: Appearance, adjustments: ThemePreferences? = null, content: @Composable () -> Unit) {
     val dark = isDark(appearance)
-    val tokens = ThemeTokens(preset, dark)
+    val tokens = ThemeTokens(if (adjustments == null) preset else preset.customized(adjustments, dark), dark)
     // App pages opened from here take this theme's accent through `{accent}` (docs/ui-kit.md#accent).
-    SideEffect { PagePlaceholders.accent = PagePlaceholders.accent(preset.light.accent, preset.dark.accent) }
+    SideEffect { PagePlaceholders.accent = PagePlaceholders.accent(tokens.preset.light.accent, tokens.preset.dark.accent) }
     val scheme = if (dark) {
         darkColorScheme(
             primary = tokens.accent, background = tokens.ground, surface = tokens.solid,

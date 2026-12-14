@@ -5,12 +5,13 @@
  * dist/voice-overlay.cjs.
  */
 import { contextBridge, ipcRenderer } from "electron";
+import { VO } from "../shared/voice-overlay.ts";
 
 let view: unknown;
 let onView: ((msg: unknown) => void) | null = null;
 let mic: "start" | "stop" | null = null;
 let onMic: ((cmd: "start" | "stop") => void) | null = null;
-ipcRenderer.on("voice-overlay:view", (_e, msg) => {
+ipcRenderer.on(VO.view, (_e, msg) => {
   view = msg;
   onView?.(msg);
 });
@@ -18,8 +19,8 @@ const micCmd = (cmd: "start" | "stop") => {
   mic = cmd;
   onMic?.(cmd);
 };
-ipcRenderer.on("voice-overlay:mic-start", () => micCmd("start"));
-ipcRenderer.on("voice-overlay:mic-stop", () => micCmd("stop"));
+ipcRenderer.on(VO.micStart, () => micCmd("start"));
+ipcRenderer.on(VO.micStop, () => micCmd("stop"));
 
 contextBridge.exposeInMainWorld("voiceOverlay", {
   onView: (fn: (msg: unknown) => void) => {
@@ -30,6 +31,6 @@ contextBridge.exposeInMainWorld("voiceOverlay", {
     onMic = fn;
     if (mic === "start") fn(mic);
   },
-  mic: (state: { kind: string; detail?: string }) => ipcRenderer.send("voice-overlay:mic", state),
-  audio: (pcm: ArrayBuffer) => ipcRenderer.send("voice-overlay:audio", pcm),
+  mic: (state: { kind: string; detail?: string }) => ipcRenderer.send(VO.mic, state),
+  audio: (pcm: ArrayBuffer) => ipcRenderer.send(VO.audio, pcm),
 });

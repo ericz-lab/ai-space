@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { parsePackageManifest } from "../../packages/manifest.ts";
-import { MANIFEST_FILE, loadManifest } from "../../scheduler/manifest.ts";
+import { MANIFEST_FILE, loadManifest } from "../../manifest/manifest.ts";
 import { runStopCommand } from "../../panel/index.ts";
 import type { Workspace } from "../../workspace.ts";
 import { openDatabase, sqliteUrl } from "../db.ts";
@@ -13,7 +13,8 @@ import { type BackupDeps, type BackupJob, formatBytes, runBackup } from "./run.t
 import { parseBackupSpec } from "./spec.ts";
 import { BackupStore } from "./store.ts";
 import { openBackupTarget } from "./target.ts";
-import { type BackupSpec, DEFAULT_SPEC, SPACE_APP, stamp } from "./types.ts";
+import { SPACE_APP } from "../../space-app.ts";
+import { type BackupSpec, DEFAULT_SPEC, stamp } from "./types.ts";
 import { verifyAll } from "./verify.ts";
 
 /**

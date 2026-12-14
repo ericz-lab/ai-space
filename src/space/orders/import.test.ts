@@ -119,6 +119,17 @@ describe("importing decree", () => {
     expect(store.ofTopic(store.topicByImportKey(DECREES_TOPIC_KEY)!.id).map((o) => o.text)).toEqual(["Fix the notes header", "Look up the train times"]);
   });
 
+  test("from decree's URL: an entry of another shape is skipped with its reason, the others imported", async () => {
+    const store = fresh();
+    const f = (async () => Response.json({ ok: true, decrees: [
+      { id: "3", text: "A string id" },
+      { id: 4, text: "Kept", source: 7, createdAt: new Date(T0).toISOString() },
+    ] })) as unknown as typeof fetch;
+    const r = await importOrders(store, { ...opts, kind: "decree", from: "http://127.0.0.1:9196", fetch: f });
+    expect(r).toMatchObject({ added: { orders: 1 } });
+    expect(r.skipped).toEqual([{ item: "decree entry 0", reason: "http://127.0.0.1:9196/api/decrees: decrees[0].id must be an integer from 0 to 9007199254740991" }]);
+  });
+
   test("refuses what is not decree's database, and a missing file", async () => {
     await expect(importOrders(fresh(), { ...opts, kind: "decree", from: hiveDb })).rejects.toThrow("not decree's database");
     await expect(importOrders(fresh(), { ...opts, kind: "decree", from: join(dir, "nope.db") })).rejects.toThrow("is not a file");

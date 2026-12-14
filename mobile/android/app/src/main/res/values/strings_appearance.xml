@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Settings › Appearance and the hidden widgets row of General, in the panel's wording (src/web/messages.ts). -->
+<resources>
+    <string name="preset_aurora">Aurora</string>
+    <string name="preset_simple">Simple</string>
+    <string name="preset_warm">Warm</string>
+    <string name="preset_orbit">Orbit</string>
+    <string name="preset_northern">Northern Lights</string>
+    <string name="preset_papercut">Paper Cut</string>
+    <string name="preset_prism">Prism</string>
+    <string name="preset_window">Window Light</string>
+    <string name="preset_contour">Contour</string>
+    <string name="preset_ribbons">Ribbons</string>
+
+    <string name="appearance_customize">Customize</string>
+    <string name="appearance_editing">Changes here apply to the %1$s look; the other mode keeps its own.</string>
+    <string name="appearance_scheme_light">light</string>
+    <string name="appearance_scheme_dark">dark</string>
+    <string name="appearance_accent">Accent color</string>
+    <string name="appearance_background">Background color</string>
+    <string name="appearance_radius">Corner radius</string>
+    <string name="appearance_glow">Background glow</string>
+    <string name="appearance_reset">Reset to default</string>
+    <string name="appearance_preset_prompt">You have adjustments on top of the current theme. Keep them on %1$s, or clear them?</string>
+    <string name="appearance_keep">Keep adjustments</string>
+    <string name="appearance_clear">Clear adjustments</string>
+    <string name="appearance_export">Export</string>
+    <string name="appearance_import">Import</string>
+    <string name="appearance_imported">Theme imported.</string>
+    <string name="appearance_import_failed">Import failed; nothing changed: %1$s</string>
+    <string name="appearance_cancel">Cancel</string>
+    <string name="appearance_save">Save</string>
+    <string name="appearance_hex">Hex</string>
+    <string name="appearance_not_color">not a color</string>
+
+    <string name="theme_issue_not_json">not valid JSON</string>
+    <string name="theme_issue_too_large">the file is larger than %1$s KB</string>
+    <string name="theme_issue_wrong_format">not an exported panel theme</string>
+    <string name="theme_issue_version">made by an unsupported version</string>
+    <string name="theme_issue_not_object">%1$s: not an object</string>
+    <string name="theme_issue_unknown_field">%1$s: unknown field</string>
+    <string name="theme_issue_not_color">%1$s: not a color</string>
+    <string name="theme_issue_not_number">%1$s: not a number from %2$s to %3$s</string>
+    <string name="theme_issue_not_boolean">%1$s: not true or false</string>
+    <string name="theme_issue_not_mode">%1$s: not system, light or dark</string>
+    <string name="theme_issue_unknown_preset">%1$s: unknown theme</string>
+
+    <string name="settings_hidden_widgets">Removed widgets: %1$d</string>
+    <string name="settings_show_again">Show again</string>
+</resources>

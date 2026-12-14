@@ -1,5 +1,5 @@
 /**
- * The tray icon while an agent works anywhere (the Mac's menu bar shows a filled mark then): the
+ * The tray icon while an agent works anywhere: the
  * same picture with a dot in its lower right corner, cut free of the mark by a clear ring. Drawn
  * on the icon's own pixels (`nativeImage.toBitmap()`, 4 bytes a pixel), so no second set of assets.
  * Pure.

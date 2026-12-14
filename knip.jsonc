@@ -1,0 +1,68 @@
+{
+  // `bun run deadcode`: unused files, exports, types and dependencies (knip, run by Bun).
+  // An export kept on purpose with no caller in this repository (a shape apps or docs name) carries
+  // `/** @public ... */` with the reason; knip leaves those alone.
+  "$schema": "./node_modules/knip/schema-jsonc.json",
+  // An export its own file uses is not dead, only wider than it needs to be: not reported.
+  "ignoreExportsUsedInFile": true,
+  // System tools the package scripts call (the iPhone project generator).
+  "ignoreBinaries": ["xcodegen"],
+  "workspaces": {
+    ".": {
+      // src/index.ts, the package.json scripts (previews, pilot, prices, release, deploy, control-space)
+      // and the test files are found by knip itself; these are the entries it cannot see.
+      "entry": [
+        // Browser bundles: the panel (index.html's script) and the scripts Bun.build bundles at run time.
+        "src/web/main.tsx",
+        "src/web/chat-widget/widget.ts",
+        "src/web/feedback-widget/widget.ts",
+        "src/web/remote-desktop/desktop-preview-client.tsx",
+        "src/web/widgets/widget-preview-client.tsx",
+        // W-Pages' page (src/web/pages/index.html's script) and its kinds' public pages, bundled at run time.
+        "src/web/pages/app.ts",
+        "src/web/pages/kinds/*/public.ts",
+        // Programs started by path: the Windows terminal helper, and the stand-ins tests spawn.
+        "src/space/terminal/conpty_helper.ts",
+        "src/space/desktop/fake_helper.ts",
+        "src/space/runtimes/testing-codex-stream.ts",
+        "scripts/fixtures/home-probe.ts",
+        "release/*.ts",
+        "scripts/*.ts",
+        "deploy/**/*.ts",
+        // Shared skills' scripts and the app templates, run or copied in an app's workspace.
+        "skills/**/*.ts",
+        ".claude/skills/**/*.ts"
+      ],
+      "project": ["**/*.{ts,tsx}", ".claude/skills/**/*.ts", "!mobile/**"]
+    },
+    // The desktop client: what build.ts bundles, the scripts it and package.ts run, and the dev tools
+    // (dev/lifecycle.ts and the others are run by hand or by package.json). The test files are found
+    // by knip itself. It also imports the panel and the Server's shared modules, which count as used here.
+    "desktop/electron": {
+      "entry": [
+        "src/main/index.ts",
+        "src/preload/*.ts",
+        "src/renderer/shell/index.tsx",
+        "src/renderer/panel/entry.ts",
+        "src/renderer/quick-chat/index.tsx",
+        "src/renderer/quick-order/index.tsx",
+        "src/renderer/shot-editor/index.tsx",
+        "src/renderer/voice/overlay.tsx",
+        "src/renderer/overlay/{ball,pet}.tsx",
+        "src/renderer/preview-pick/world.ts",
+        "dev/*.ts",
+        "scripts/*.cjs"
+      ],
+      "project": ["**/*.{ts,tsx,cjs}"],
+      // build.ts resolves the panel's packages from this folder (they are bundled into the client).
+      // react and react-dom: tsconfig.json maps them to this folder's @types, so once its node_modules
+      // are installed knip no longer sees them imported.
+      // `electron` is the binary of the package of that name.
+      "ignoreDependencies": ["@xterm/addon-fit", "@xterm/xterm", "croner", "react", "react-dom"],
+      "ignoreBinaries": ["electron"]
+    }
+  },
+  "ignoreIssues": {
+    "desktop/electron/**": ["duplicates"]
+  }
+}

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tag and status</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  .tag { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 var(--space-2); border-radius: var(--radius-sm);
+    background: var(--color-surface-sunken); color: var(--color-text); font: var(--text-label); letter-spacing: var(--text-label-tracking); }
+  .tag:hover { background: var(--color-accent-wash); }
+  .tag .hash { color: var(--color-text-muted); }
+  .status { display: inline-flex; align-items: center; gap: 6px; font: var(--text-small); color: var(--color-text); }
+  .dot { width: 8px; height: 8px; border-radius: var(--radius-pill); }
+  .ok .dot { background: var(--color-success); }
+  .warn .dot { background: var(--color-warning); }
+  .bad .dot { background: var(--color-danger); }
+  .new .dot { background: var(--color-highlight); }
+</style>
+</head>
+<body>
+<div class="stack">
+  <div>
+    <div class="caption">Tags</div>
+    <div class="row">
+      <span class="tag"><span class="hash">#</span>roadmap</span>
+      <span class="tag"><span class="hash">#</span>design-review</span>
+      <span class="tag"><span class="hash">#</span>周会</span>
+      <span class="tag">+2</span>
+    </div>
+  </div>
+  <div>
+    <div class="caption">Status</div>
+    <div class="row">
+      <span class="status ok"><span class="dot"></span>Synced</span>
+      <span class="status warn"><span class="dot"></span>Offline, 2 changes waiting</span>
+      <span class="status bad"><span class="dot"></span>Couldn't save</span>
+      <span class="status new"><span class="dot"></span>Changed since you looked</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>

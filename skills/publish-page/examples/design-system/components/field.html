@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Text field</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-5); }
+  .field { display: flex; flex-direction: column; gap: var(--space-2); }
+  .field label { font: var(--text-label); letter-spacing: var(--text-label-tracking); color: var(--color-text); }
+  .input { height: 40px; padding: 0 var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+    background: var(--color-surface); color: var(--color-text); font: var(--text-body); outline: none;
+    transition: border-color var(--duration-quick) var(--ease-standard), box-shadow var(--duration-quick) var(--ease-standard); }
+  .input::placeholder { color: var(--color-text-muted); }
+  .input:focus, .input.focus { border-color: var(--color-accent); box-shadow: 0 0 0 3px var(--color-accent-wash); }
+  .field.error .input { border-color: var(--color-danger); }
+  .hint { font: var(--text-small); color: var(--color-text-muted); }
+  .field.error .hint { color: var(--color-danger); }
+</style>
+</head>
+<body>
+<div class="grid">
+  <div class="field">
+    <label for="a">Space name</label>
+    <input id="a" class="input" placeholder="Design reviews">
+    <span class="hint">Everyone in the space can see its notes.</span>
+  </div>
+  <div class="field">
+    <label for="b">Invite by email</label>
+    <input id="b" class="input focus" value="mei@tidewell.app">
+    <span class="hint">Press Enter to add another.</span>
+  </div>
+  <div class="field error">
+    <label for="c">空间链接</label>
+    <input id="c" class="input" value="design reviews">
+    <span class="hint">链接里不能有空格，用 - 连起来。</span>
+  </div>
+</div>
+</body>
+</html>

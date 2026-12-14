@@ -107,7 +107,7 @@ git push <host> main      # checks out into ~/.ai-space/core, runs deploy/instal
 
 `deploy/install.sh` installs `deploy/ai-space.service` into `~/.config/systemd/user/`, enables linger, and restarts the service (on a Mac it writes a LaunchAgent instead; `space service` drives either). Logs: `space logs space -f`.
 
-Then run `bun run setup` in `~/.ai-space/core`. It does the basic configuration first: checks the tools the basic install needs (bun, git, one logged-in AI runtime), asks for the core values, and chooses who runs the apps' services. Then it offers the optional extensions, each of which can also be run later on its own: `space setup github`, `ingress` (a domain through a tunnel, with Cloudflare's `cf` commands printed), `backup`, `notifications`, `peers`.
+Then run `bun run setup` in `~/.ai-space/core`. It does the basic configuration first: checks the tools the basic install needs (bun and one logged-in AI runtime; git is optional, needed only for apps from source, `space app new` and the Fix Engineer), asks for the core values, and chooses who runs the apps' services. Then it offers the optional extensions, each of which can also be run later on its own: `space setup github`, `ingress` (a domain through a tunnel, with Cloudflare's `cf` commands printed), `backup`, `notifications`, `peers`.
 
 </details>
 
@@ -235,6 +235,8 @@ The per-area table is in [docs/app-spec.md](docs/app-spec.md#implementation-stat
 | [App catalog](docs/app-catalog.md) | [Storage](docs/storage.md) | [Terminal](docs/terminal.md) | [i18n](docs/i18n.md) |
 | | [Notify](docs/notify.md) · [Model](docs/model.md) · [Speech](docs/speech.md) · [Chat](docs/chat.md) | [Panel](docs/panel.md) · [Usage](docs/usage.md) | [Roadmap](docs/roadmap.md) |
 
+Every doc, grouped by topic: [the docs index](docs/repository-map.md#docs).
+
 ## 🧑‍💻 Development
 
 ```bash
@@ -242,7 +244,7 @@ bun install
 bun run init           # create ~/.ai-space (idempotent)
 bun run start          # boot the Space API and the panel on 127.0.0.1:8700
 bun run dev            # hot reload, including the web UI
-bun run check          # typecheck + tests
+bun run check          # typecheck, lint, boundaries, boundary-casts, deadcode, tests
 bun run hooks          # once per clone: run the checks before every push
 ```
 

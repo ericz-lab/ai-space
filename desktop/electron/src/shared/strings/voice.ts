@@ -1,7 +1,6 @@
 /**
  * The words of voice in any app (src/main/features/voice.ts): the overlay and Preferences › Voice.
- * The overlay's were the native Mac client's (`DictationRules`, `DictationOverlay.swift`); the language
- * choices are the web panel's (`settings.voiceLanguage*` in src/web/messages.ts).
+ * The language choices are the web panel's (`settings.voiceLanguage*` in src/web/messages.ts).
  */
 export const en = {
   voiceSection: "Voice",

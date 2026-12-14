@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sc_title">快捷指令</string>
+    <string name="sc_blurb">搜索框能直接执行的动作:计算、换汇、查询应用、新建、运行任务。</string>
+    <string name="sc_search">查找动作</string>
+    <string name="sc_builtin">内置</string>
+    <string name="sc_effect_write">会新建</string>
+    <string name="sc_effect_run">运行任务</string>
+    <string name="sc_recent">最近运行</string>
+    <string name="sc_no_runs">还没有运行记录。</string>
+    <string name="sc_no_match">没有匹配的动作。</string>
+    <string name="sc_none">这里还没有动作。应用安装后会加上自己的动作。</string>
+    <string name="sc_actions">动作</string>
+    <string name="sc_show">查询</string>
+    <string name="sc_again">再来一次</string>
+    <string name="sc_retry">重试</string>
+    <string name="sc_copy">复制</string>
+    <string name="sc_copied">已复制</string>
+    <string name="sc_created">已创建</string>
+    <string name="sc_no_items">没有结果。</string>
+    <string name="sc_unavailable">暂不可用:%1$s</string>
+    <string name="sc_destination">写入 %1$s</string>
+    <string name="sc_timezone">时区 %1$s</string>
+    <string name="sc_date_hint">today、tomorrow 或 YYYY-MM-DD</string>
+    <string name="sc_source">来源:%1$s</string>
+    <string name="sc_as_of">报价时间 %1$s</string>
+    <string name="sc_stale">缓存报价,服务这次没刷新到</string>
+    <string name="sc_task_run">运行 #%1$s</string>
+    <string name="sc_open_tasks">打开任务</string>
+    <string name="sc_unknown">没收到回答,%1$s 可能已经创建了。</string>
+    <string name="sc_unknown_safe">它能识别重复请求,重试不会再建一条。</string>
+    <string name="sc_status_running">运行中</string>
+    <string name="sc_status_ok">完成</string>
+    <string name="sc_status_error">失败</string>
+    <string name="sc_status_unknown">结果未知</string>
+    <string name="sc_period_today">今天</string>
+    <string name="sc_period_tomorrow">明天</string>
+    <string name="sc_period_this_week">本周</string>
+    <string name="sc_period_next_week">下周</string>
+    <string name="sc_period_this_month">本月</string>
+    <string name="sc_period_last_7_days">最近 7 天</string>
+    <string name="sc_attempts">尝试 %1$d 次</string>
+    <string name="omni_guessing">正在用模型识别…</string>
+    <string name="omni_guess_action">模型识别 · 填好表单</string>
+    <string name="omni_guess_agent">模型识别 · 交给智能体</string>
+</resources>

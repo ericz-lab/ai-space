@@ -82,7 +82,7 @@ import kotlin.math.abs
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RootView(model: AppModel) {
-    AISpaceTheme(model.theme, model.appearance) {
+    AISpaceTheme(model.theme, model.appearance, model.themeAdjustments) {
         val t = AiTheme.tokens
         // Read so a change to the saved Spaces makes the view again (model.selected reads the store).
         val connections by model.store.connections.collectAsState()
@@ -93,6 +93,8 @@ fun RootView(model: AppModel) {
             } else {
                 ConnectView(model, isFirst = true)
             }
+            // A screenshot's offer and card, over every page and cover.
+            ScreenshotOverlay(model.capture)
         }
         if (model.showingAdd) {
             ModalBottomSheet(
@@ -215,6 +217,9 @@ fun MainTabs(model: AppModel, connection: Connection) {
                 .background(Brush.verticalGradient(0f to t.ground.copy(alpha = 0.85f), 0.5f to t.ground.copy(alpha = 0.85f), 1f to t.ground.copy(alpha = 0f))),
         )
 
+        // The desk pet walks along the bottom of every page, under whatever comes up over them.
+        if (model.showsPet) PhonePet(model, loader.api, Modifier.align(Alignment.BottomStart))
+
         // Covers over the pages: a page of the Space, the web panel, an app's page.
         var lastHub by remember { mutableStateOf<HubPage?>(null) }
         model.hubPage?.let { if (lastHub != it) lastHub = it }
@@ -233,6 +238,8 @@ fun MainTabs(model: AppModel, connection: Connection) {
     }
 
     if (model.showingScreenMenu) ScreenMenu(model, connection, all.map { it.id }, hasCatalogue = catalogue != null)
+    model.addingApp?.let { screen -> AddAppSheet(model, connection, screen) }
+    model.uninstalling?.let { entry -> UninstallDialog(model, connection, entry) }
     if (model.confirmingDeleteScreen) {
         AlertDialog(
             onDismissRequest = { model.confirmingDeleteScreen = false },
@@ -301,6 +308,10 @@ private fun ScreenMenu(model: AppModel, connection: Connection, ids: List<String
                 title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = t.secondaryText, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
             )
+            MenuRow(stringResource(R.string.add_title)) {
+                close()
+                model.addingApp = model.homePage
+            }
             MenuRow(stringResource(R.string.shell_new_screen), enabled = ids.size < Screens.limit) {
                 close()
                 model.addScreen(connection)

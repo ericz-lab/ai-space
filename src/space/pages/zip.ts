@@ -1,0 +1,54 @@
+/** A small zip reader: the central directory, stored and deflated entries. No zip64, no encryption. */
+import { inflateRawSync } from "node:zlib";
+
+export type ZipEntry = { path: string; bytes: Uint8Array };
+
+export class ZipError extends Error {}
+
+export function isZip(bytes: Uint8Array): boolean {
+  return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+}
+
+export function readZip(bytes: Uint8Array, limits: { maxBytes: number; maxFiles: number }): ZipEntry[] {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // End of central directory: the last 0x06054b50 within the final 64 KiB + 22 bytes.
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65_557); i--) {
+    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new ZipError("not a zip file");
+  const count = view.getUint16(eocd + 10, true);
+  let at = view.getUint32(eocd + 16, true);
+  if (count > limits.maxFiles) throw new ZipError(`too many files (${count} > ${limits.maxFiles})`);
+  const out: ZipEntry[] = [];
+  let total = 0;
+  const decoder = new TextDecoder();
+  for (let n = 0; n < count; n++) {
+    if (at + 46 > bytes.length || view.getUint32(at, true) !== 0x02014b50) throw new ZipError("broken central directory");
+    const flags = view.getUint16(at + 8, true);
+    const method = view.getUint16(at + 10, true);
+    const csize = view.getUint32(at + 20, true);
+    const usize = view.getUint32(at + 24, true);
+    const nameLen = view.getUint16(at + 28, true);
+    const extraLen = view.getUint16(at + 30, true);
+    const commentLen = view.getUint16(at + 32, true);
+    const local = view.getUint32(at + 42, true);
+    const path = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLen));
+    at += 46 + nameLen + extraLen + commentLen;
+    if (path.endsWith("/")) continue; // a directory
+    if (flags & 1) throw new ZipError(`encrypted entry: ${path}`);
+    if (csize === 0xffffffff || usize === 0xffffffff) throw new ZipError("zip64 is not supported");
+    total += usize;
+    if (total > limits.maxBytes) throw new ZipError("the archive is larger than the limit");
+    if (view.getUint32(local, true) !== 0x04034b50) throw new ZipError(`broken entry: ${path}`);
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    const raw = bytes.subarray(start, start + csize);
+    let data: Uint8Array;
+    if (method === 0) data = raw;
+    else if (method === 8) data = new Uint8Array(inflateRawSync(raw, { maxOutputLength: Math.max(usize, 1) }));
+    else throw new ZipError(`unsupported compression method ${method}: ${path}`);
+    if (data.length !== usize) throw new ZipError(`size mismatch: ${path}`);
+    out.push({ path, bytes: data });
+  }
+  return out;
+}

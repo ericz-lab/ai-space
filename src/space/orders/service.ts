@@ -1,13 +1,15 @@
 import { RunStateError, type RunInfo, type RunRegistry } from "../agents/runs.ts";
 import type { ChatImage } from "../agents/images.ts";
+import { DIRECTOR_AGENT } from "../agents/builtin.ts";
+import { startTurn } from "../agents/turn.ts";
 import { finalText } from "../feedback/prompt.ts";
-import { CHAT_EFFORTS, type ChatFeatures } from "../runtimes/types.ts";
-import { nextRunAt } from "../scheduler/schedule.ts";
-import { isTimezone } from "../shortcuts/time.ts";
+import { type PendingRequest, pendingOf } from "../notify/reply.ts";
+import { CHAT_EFFORTS, type ApprovalDecision, type ChatFeatures, type QuestionAnswers } from "../runtimes/types.ts";
 import { DIRECTOR_ROLE, PERMISSION_MODE, type TeamMember, type TeamStore } from "../team/store.ts";
+import { type Evaluate, GoalLoop, parseGoalInput } from "./goals.ts";
 import { transcriptPrompt } from "./import.ts";
-import { DIRECTOR_AGENT, plainTurnMessage, turnMessage } from "./prompt.ts";
-import { MAX_SCHEDULES, PROPOSE_SYSTEM, PROPOSE_TIMEOUT_MS, SCHEDULE_INTO, SCHEDULE_TICK_MS, type OrderSchedule, type Proposal, type ScheduleInto, checkScheduleText, parseOrderSchedule, parseProposal, proposePrompt, scheduleClientId, scheduleTopicTitle } from "./schedules.ts";
+import { plainTurnMessage, turnMessage } from "./prompt.ts";
+import { ScheduledOrders } from "./scheduled-orders.ts";
 import { type Candidate, SORT_SYSTEM, fallbackTitle, parseDecision, sortPrompt } from "./sort.ts";
 import { endsWithQuestion, lastWords, parseStatus, stripStatus } from "./status.ts";
 import type { NewOrder, OrdersStore } from "./store.ts";
@@ -27,11 +29,14 @@ import {
   type RoutedBy,
   SORT_TIMEOUT_MS,
   type Topic,
+  type TopicIssue,
   type TopicMode,
   type TopicState,
   orderUrl,
+  runtimeOf,
   sniffImage,
 } from "./types.ts";
+import type { Handler as ChatHandler } from "../http.ts";
 
 /**
  * The orders service (docs/orders.md): stores an order, sorts it into a topic with one model call,
@@ -47,12 +52,9 @@ import {
  * The command desk (docs/orders.md#the-command-desk-as-built): a topic may be led by another member
  * of the team instead of the Director (its turns go to that member's agent, with its team model and
  * permission), may run in plan mode and with an effort, an order may be queued for the next turn
- * instead of steered into the running one, and orders may be given on a schedule (a ticker here).
+ * instead of steered into the running one, and orders may be given on a schedule (`scheduled-orders.ts`).
  */
 
-export const DIRECTOR_ID = `space/${DIRECTOR_AGENT}`;
-
-type ChatHandler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
 
 export type OrdersServiceOptions = {
   store: OrdersStore;
@@ -66,8 +68,11 @@ export type OrdersServiceOptions = {
   messages?: (sessionId: string, agent: string) => Promise<{ role: string; text: string }[]>;
   /** Publish a `space/<name>` event on the bus. */
   publish?: (name: string, data: Record<string, unknown>) => void;
-  /** Send the `needs-you` notification; `channel` undefined is the default channel. */
-  notify?: (n: { title: string; text: string; url: string; key: string; channel?: string }) => Promise<void>;
+  /**
+   * Send the `needs-you` notification; `channel` undefined is the default channel. `topic` is the reply
+   * target: a reply in the inbox becomes an order in it (docs/notify.md#replying-from-the-inbox).
+   */
+  notify?: (n: { title: string; text: string; url: string; key: string; channel?: string; topic?: number }) => Promise<void>;
   /** The panel's address for the notification's link (`https://panel.example`); empty: a path. */
   panelBase?: string;
   /** The notify channels that exist, for the setting's check. */
@@ -80,6 +85,8 @@ export type OrdersServiceOptions = {
     activity: (session: string) => { running: boolean; waiting: boolean; asking: string[]; full: boolean };
     onChange: (fn: (d: { id: number; label: string; from: { session: string | null }; to: { title: string; role: string }; state: string; asking: string[] }) => void) => () => void;
     onHeld: (fn: (d: { id: number; label: string; from: { session: string | null }; to: { title: string; role: string } }) => void) => () => void;
+    /** The runs on this Space of the session's delegations that wait for the person (`waitingOn`). */
+    waitingRuns?: (session: string) => { run: string; who: string }[];
   };
   /**
    * The models a topic may take (docs/orders.md#the-model-of-a-topic): the team route's options for
@@ -103,6 +110,9 @@ export type OrdersServiceOptions = {
   /** The schedules' ticker (every 30 s and once at start); false in tests that tick by hand. */
   scheduleTicker?: boolean;
   sortTimeoutMs?: number;
+  /** A topic's goal check (`orders.goal`, docs/orders.md#goals); absent: a goal can be set, and its check says it could not run. */
+  evaluateGoal?: Evaluate;
+  goalTimeoutMs?: number;
   log?: (line: string) => void;
   now?: () => number;
 };
@@ -127,8 +137,15 @@ export type SubmitInput = {
   effort?: string | null;
   /** `now` (default): steered into a running turn; `queue`: waits for the running turn's end. */
   when?: "now" | "queue";
-  /** In process only (a scheduled order): open a new topic with this title, no sorting call. */
-  newTopic?: { title: string; by: RoutedBy };
+  /** A goal for the topic the order lands in, `{ text, doneWhen, maxRounds? }` (docs/orders.md#goals). */
+  goal?: unknown;
+  /** In process only (a scheduled order, an issue): open a new topic with this title, no sorting call; `issue` is kept on it. */
+  newTopic?: { title: string; by: RoutedBy; issue?: TopicIssue };
+  /**
+   * In process only (a Fix this request, docs/feedback.md#through-orders): what a member's turn is given in
+   * place of the words. The page and the events still show `text`. Never read from a request's body.
+   */
+  brief?: string;
 };
 
 /** A topic's lead: its agent, its team row (undefined when removed since), and whether it is the Director. */
@@ -136,9 +153,6 @@ export type Lead = { agent: string; member: TeamMember | undefined; director: bo
 
 /** What `TopicView.lead` carries: who leads the topic, as the team names it. */
 export type LeadView = { agent: string; role: string; title: string; i18n?: { zh?: { title?: string } }; permission: "ask" | "edit" | "full" };
-
-/** The runtime of a `runtime/tier` value: what the chat route compares with a session's runtime. */
-const runtimeOf = (model: string) => model.slice(0, Math.max(0, model.indexOf("/")));
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -156,14 +170,50 @@ export class OrdersService {
   private readonly followed = new Map<string, { topicId: number; asking: Map<string, string> }>();
   private unwatch: (() => void) | null = null;
   private readonly offs: (() => void)[] = [];
-  private ticker: ReturnType<typeof setInterval> | null = null;
-  private ticking: Promise<void> | null = null;
+  /** Topics' goals: checked when a turn ends done, one more round when not met (orders/goals.ts). */
+  readonly goals: GoalLoop;
+  /** Scheduled orders: their routes, the ticker and the proposal call (orders/scheduled-orders.ts). */
+  readonly scheduled: ScheduledOrders;
 
   constructor(private readonly opts: OrdersServiceOptions) {
     this.store = opts.store;
     this.runs = opts.runs;
     this.log = opts.log ?? ((l) => console.log(`[orders] ${l}`));
     this.now = opts.now ?? Date.now;
+    this.goals = new GoalLoop({
+      store: opts.store.goals,
+      orders: opts.store,
+      evaluate: opts.evaluateGoal,
+      timeoutMs: opts.goalTimeoutMs,
+      log: this.log,
+      host: {
+        busy: (topic) => {
+          const act = this.delegationActivity(topic);
+          return Boolean(this.running(topic)) || act.running || act.waiting;
+        },
+        messages: async (topic) => (topic.sessionId && this.opts.messages ? await this.opts.messages(topic.sessionId, this.lead(topic).agent) : []),
+        dispatch: (topicId) => void this.dispatch(topicId),
+        needsYou: (topicId, words) => {
+          this.lastReportedNeedsYou.add(topicId);
+          this.setState(topicId, "needs-you", undefined, words);
+        },
+      },
+    });
+    this.scheduled = new ScheduledOrders({
+      store: opts.store,
+      team: opts.team,
+      host: {
+        submit: (input) => this.submit(input),
+        sessionRuntime: (topic) => this.sessionRuntime(topic),
+        leadFor: (to, filed) => this.leadFor(to, filed),
+        checkModel: (model, topic) => this.checkModel(model, topic),
+      },
+      propose: opts.propose,
+      proposeTimeoutMs: opts.proposeTimeoutMs,
+      scheduleTicker: opts.scheduleTicker,
+      log: this.log,
+      now: this.now,
+    });
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -210,29 +260,24 @@ export class OrdersService {
         this.setState(topic.id, "needs-you", `${d.label} (${d.to.title || d.to.role}) came back after several results in a row; the Director waits for you to look.`);
       }));
     }
+    this.goals.start();
     this.kickSort();
     for (const id of this.store.topicsWaiting()) void this.dispatch(id);
-    // Scheduled orders: once now (a run missed while the service was down runs once), then every 30 s.
-    if (this.opts.scheduleTicker !== false) {
-      void this.tickSchedules();
-      this.ticker = setInterval(() => void this.tickSchedules(), SCHEDULE_TICK_MS);
-      (this.ticker as { unref?: () => void }).unref?.();
-    }
+    this.scheduled.start();
   }
 
   stop(): void {
     this.unwatch?.();
     this.unwatch = null;
     for (const off of this.offs.splice(0)) off();
-    if (this.ticker) clearInterval(this.ticker);
-    this.ticker = null;
+    this.scheduled.stop();
   }
 
   // ---------------------------------------------------------------- the lead
 
   /** A topic's lead: the Director, or the member whose agent the topic names. */
   lead(topic: Pick<Topic, "agent">): Lead {
-    if (!topic.agent || topic.agent === DIRECTOR_ID) return { agent: DIRECTOR_ID, member: this.opts.team.director(), director: true };
+    if (!topic.agent || topic.agent === DIRECTOR_AGENT) return { agent: DIRECTOR_AGENT, member: this.opts.team.director(), director: true };
     return { agent: topic.agent, member: this.opts.team.byAgent(topic.agent), director: false };
   }
 
@@ -256,7 +301,7 @@ export class OrdersService {
     const member = this.opts.team.get(role);
     const roles = () => this.opts.team.list().filter((m) => m.enabled).map((m) => m.role).join(", ");
     if (!member) throw new OrdersError(400, `${role} is not a role of the team; the team has ${roles() || "no one"}`);
-    const agent = member.role === DIRECTOR_ROLE || member.agent === DIRECTOR_ID ? null : member.agent;
+    const agent = member.role === DIRECTOR_ROLE || member.agent === DIRECTOR_AGENT ? null : member.agent;
     if (filed) {
       if ((filed.agent ?? null) !== agent) throw new OrdersError(400, `topic ${filed.id} is led by ${this.leadView(filed).title}; an order for it goes to its lead (leave to out)`);
       return agent;
@@ -341,11 +386,13 @@ export class OrdersService {
     if (text.length > MAX_ORDER_TEXT) throw new OrdersError(413, `text is ${text.length} characters; the limit is ${MAX_ORDER_TEXT}`);
     if (input.via !== undefined && !(ORDER_VIA as readonly string[]).includes(input.via)) throw new OrdersError(400, `via must be one of ${ORDER_VIA.join(", ")}`);
     if (input.when !== undefined && input.when !== "now" && input.when !== "queue") throw new OrdersError(400, "when must be now or queue");
+    if (input.brief !== undefined && (!input.brief.trim() || input.brief.length > MAX_TURN_MESSAGE)) throw new OrdersError(413, `the brief must be 1 to ${MAX_TURN_MESSAGE} characters`);
     const topicSettings = this.topicSettings(input);
     const repeat = this.store.byClientId(clientId);
     if (repeat) return { order: repeat, created: false };
     const filed = input.topicId === undefined ? undefined : this.store.topic(input.topicId);
     if (input.topicId !== undefined && !filed) throw new OrdersError(404, `unknown topic ${input.topicId}`);
+    if (filed?.kind === "group") throw new OrdersError(400, `${filed.id} is a group; write in it with POST /api/orders/groups/${filed.id}/messages`);
     const lead = await this.leadFor(input.to, filed);
     if (input.model !== undefined) this.checkModel(input.model, filed);
     // A member's order, or a scheduled one, opens its own topic: no sorting call.
@@ -359,7 +406,7 @@ export class OrdersService {
       image = { bytes: input.image.bytes, mime };
     }
     // Published the moment the row exists, so `order.issued` always comes before the order's sorting.
-    const { order, created } = await this.store.add({ clientId, text, ...(input.via ? { via: input.via as OrderVia } : {}), ...(image ? { image } : {}), ...(input.model ? { model: input.model } : {}), ...(input.when === "queue" ? { queued: true } : {}), ...(topicSettings ? { topicSettings } : {}) }, (o) => {
+    const { order, created } = await this.store.add({ clientId, text, ...(input.brief ? { brief: input.brief } : {}), ...(input.via ? { via: input.via as OrderVia } : {}), ...(image ? { image } : {}), ...(input.model ? { model: input.model } : {}), ...(input.when === "queue" ? { queued: true } : {}), ...(topicSettings ? { topicSettings } : {}) }, (o) => {
       this.publish("order.issued", {
         id: o.id,
         text: clip(o.text, MAX_SUMMARY),
@@ -372,6 +419,7 @@ export class OrdersService {
       if (input.topicId !== undefined) this.file(o, this.store.topic(input.topicId)!, false, "person");
       else if (opens) {
         opened = this.store.addTopic(opens.title, lead);
+        if (input.newTopic?.issue) this.store.setTopicIssue(opened.id, input.newTopic.issue);
         this.file(o, opened, true, opens.by);
         this.publish("order.state", { topic: { id: opened.id, title: opened.title }, state: "working", order: o.id });
       }
@@ -384,10 +432,11 @@ export class OrdersService {
   }
 
   /** The mode and effort given with an order, checked: what the topic it lands in takes (undefined: nothing given). */
-  private topicSettings(input: { mode?: unknown; effort?: unknown }): Order["topicSettings"] | undefined {
+  private topicSettings(input: { mode?: unknown; effort?: unknown; goal?: unknown }): Order["topicSettings"] | undefined {
     const out: NonNullable<Order["topicSettings"]> = {};
     if (input.mode !== undefined) out.mode = checkMode(input.mode);
     if (input.effort !== undefined) out.effort = checkEffort(input.effort);
+    if (input.goal !== undefined) out.goal = parseGoalInput(input.goal);
     return Object.keys(out).length ? out : undefined;
   }
 
@@ -411,7 +460,7 @@ export class OrdersService {
     let topic: Topic | undefined;
     if (to.topicId !== undefined) {
       topic = this.store.topic(to.topicId);
-      if (!topic) throw new OrdersError(404, `unknown topic ${to.topicId}`);
+      if (!topic || topic.kind === "group") throw new OrdersError(404, `unknown topic ${to.topicId}`);
     } else {
       const title = to.title?.trim() ?? "";
       if (!title) throw new OrdersError(400, "name the topic, or give the new topic's title");
@@ -429,6 +478,59 @@ export class OrdersService {
     if (order.topicId === null) throw new OrdersError(409, "the order is still being sorted");
     this.store.taken([order.id], null);
     void this.dispatch(order.topicId);
+  }
+
+  /**
+   * The person closes a topic that waits for them (`needs-you`) or failed, without an answer: it
+   * becomes `done` (published as any change; nothing is archived or deleted). Refused (409) while the
+   * lead's turn runs or a delegation of it runs or waits, since their end decides the state. A topic
+   * already `done` answers as it is. A later order starts a turn and sets the state again as usual.
+   */
+  finishTopic(id: number): Topic {
+    const topic = this.store.topic(id);
+    if (!topic || topic.kind === "group") throw new OrdersError(404, `unknown topic ${id}`);
+    if (topic.state === "done") return topic;
+    if (topic.state === "working") throw new OrdersError(409, "the topic is working; stop it or wait for its turn to end");
+    const act = this.delegationActivity(topic);
+    if (this.running(topic) || act.running || act.waiting) throw new OrdersError(409, "something of this topic still runs or waits for an answer; answer or stop it first");
+    this.lastReportedNeedsYou.delete(id);
+    this.setState(id, "done");
+    return this.store.topic(id)!;
+  }
+
+  /**
+   * The person forks a topic (docs/sessions.md#forking-a-topic): a new topic with the same lead and
+   * settings whose first turn runs on a copy of this topic's conversation as it is now, so the two go
+   * on apart. Refused for a group, a topic with no conversation yet, and a runtime that cannot fork.
+   */
+  forkTopic(id: number): Topic {
+    const topic = this.store.topic(id);
+    if (!topic || topic.kind === "group") throw new OrdersError(404, `unknown topic ${id}`);
+    if (!topic.sessionId) throw new OrdersError(409, "this topic has no conversation to fork yet");
+    const runtime = this.sessionRuntime(topic);
+    if (runtime && this.opts.chatFeatures?.(runtime)?.fork === false) throw new OrdersError(501, `runtime ${runtime} cannot fork a conversation`);
+    const fork = this.store.forkTopic(topic, clip(`${topic.title} (fork)`, MAX_TITLE));
+    this.log(`topic ${fork.id}: forked from topic ${topic.id}`);
+    this.publish("order.state", { topic: { id: fork.id, title: fork.title }, state: fork.state });
+    return fork;
+  }
+
+  /**
+   * The person sets a topic's goal (`PUT /api/orders/topics/:id/goal`): it replaces any goal it had,
+   * counts its rounds from 0 and, on a topic that is done and idle, is checked at once.
+   */
+  setGoal(id: number, raw: unknown): Topic {
+    const topic = this.store.topic(id);
+    if (!topic) throw new OrdersError(404, `unknown topic ${id}`);
+    this.goals.set(topic, parseGoalInput(raw), { checkNow: true });
+    return this.store.topic(id)!;
+  }
+
+  /** The person clears a topic's goal; a check in flight is not acted on. False when it had none. */
+  clearGoal(id: number): boolean {
+    const topic = this.store.topic(id);
+    if (!topic || topic.kind === "group") throw new OrdersError(404, `unknown topic ${id}`);
+    return this.goals.clear(topic);
   }
 
   /** The person renames, archives or sets the model, mode or effort of a topic; each applies to the next turn that starts. */
@@ -456,7 +558,9 @@ export class OrdersService {
 
   /** The runtime of the topic's conversation, when it has one and the record knows it. */
   sessionRuntime(topic: Topic | undefined): string | undefined {
-    return topic?.sessionId ? this.opts.sessionRuntime?.(topic.sessionId, this.lead(topic).agent) : undefined;
+    // A fork's conversation runs on the runtime of the one it copies.
+    const sid = topic?.sessionId ?? topic?.forkSession;
+    return topic && sid ? this.opts.sessionRuntime?.(sid, this.lead(topic).agent) : undefined;
   }
 
   /**
@@ -471,6 +575,50 @@ export class OrdersService {
     if (!option) throw new OrdersError(400, `model must be one of this Space's chat models (${options.map((o) => o.value).join(", ") || "none"})`);
     const runtime = this.sessionRuntime(topic);
     if (runtime && runtimeOf(model) !== runtime) throw new OrdersError(400, `this topic's conversation runs on ${runtime}; pick one of ${runtime}'s models, or give a new order to use ${runtimeOf(model)}`);
+  }
+
+  // ---------------------------------------------------------------- in process (Fix this)
+
+  /**
+   * The turn that took an order, once its topic's hand-over has settled: the run it started, or the
+   * running turn it was added to. An order that waits behind a turn that cannot take a message is
+   * waited for. Throws when no turn started (the topic is `failed` and its summary says why).
+   */
+  async turnOf(orderId: number): Promise<string> {
+    for (let round = 0; round < 50; round++) {
+      const order = this.store.get(orderId);
+      if (!order) throw new OrdersError(404, `unknown order ${orderId}`);
+      if (order.runId) return order.runId;
+      if (order.topicId === null) throw new OrdersError(409, "the order is still being sorted");
+      const lock = this.locks.get(order.topicId);
+      if (lock) {
+        await lock;
+        continue;
+      }
+      const topic = this.store.topic(order.topicId);
+      const run = topic ? this.running(topic) : undefined;
+      if (!run) throw new OrdersError(502, topic?.summary || "the turn did not start");
+      // It waits for the running turn's end, which hands it over (`ended`).
+      await new Promise<void>((resolve) => {
+        if (!this.runs.subscribe(run.id, Number.MAX_SAFE_INTEGER, { onEvent: () => {}, onEnd: () => resolve() })) resolve();
+      });
+      await Bun.sleep(0);
+    }
+    throw new OrdersError(502, `${orderLabelOf(orderId)} was not taken by a turn`);
+  }
+
+  /**
+   * What a member's turn came to, said by the caller that read its reply (Fix this reads the Fix
+   * Engineer's `RESULT:` line): the topic's state and summary in place of what the turn's end gave it.
+   * `needs-you` is notified as any wait. Nothing changes while a turn of the topic runs.
+   */
+  conclude(topicId: number, state: "done" | "needs-you" | "failed", summary: string): void {
+    const topic = this.store.topic(topicId);
+    if (!topic || topic.kind === "group" || this.running(topic)) return;
+    if (state === "needs-you") this.lastReportedNeedsYou.add(topicId);
+    else this.lastReportedNeedsYou.delete(topicId);
+    this.store.patchTopic(topicId, { summary: clip(summary.trim(), MAX_SUMMARY) });
+    this.setState(topicId, state, undefined, state === "needs-you" ? summary : undefined);
   }
 
   // ---------------------------------------------------------------- sorting
@@ -506,6 +654,9 @@ export class OrdersService {
       const { mode, effort } = order.topicSettings;
       this.store.patchTopic(topic.id, { ...(mode !== undefined ? { mode } : {}), ...(effort !== undefined ? { effort } : {}) });
     }
+    // A goal given with the order becomes the topic's; any other order of the person's counts its rounds from 0 again.
+    if (order.topicSettings?.goal) this.goals.set(topic, order.topicSettings.goal);
+    else if (order.via !== "goal") this.goals.personOrder(topic.id);
     this.publish("order.sorted", { id: order.id, topic: { id: topic.id, title: topic.title, new: created }, by });
   }
 
@@ -578,7 +729,8 @@ export class OrdersService {
   private async deliver(topicId: number): Promise<void> {
     // Three rounds at most: a turn that ends between the busy answer and the steer is followed by a start.
     for (let round = 0; round < 3; round++) {
-      const waiting = this.store.waiting(topicId);
+      // An order of the person's goes before a goal's round that waits with it (orders/goals.ts).
+      const waiting = await this.goals.yieldToPerson(topicId, this.store.waiting(topicId));
       const topic = this.store.topic(topicId);
       if (!waiting.length || !topic) return;
       const lead = this.lead(topic);
@@ -620,35 +772,25 @@ export class OrdersService {
       const body = {
         message: room >= 1_000 ? `${transcriptPrompt(imported!.source, imported!.lines, room)}\n\n${message}` : message,
         ...(images.length ? { images } : {}),
-        ...(topic.sessionId ? { sessionId: topic.sessionId } : {}),
+        // A forked topic's first turn copies the conversation it was forked from (docs/sessions.md#forking-a-topic).
+        ...(topic.sessionId ? { sessionId: topic.sessionId } : topic.forkSession ? { sessionId: topic.forkSession, fork: true } : {}),
         ...(model ? { model } : {}),
         ...(permissionMode ? { permissionMode } : {}),
         ...(effort ? { effort } : {}),
         interactive: true,
       };
-      const [app, name] = splitAgent(lead.agent);
-      const req = Object.assign(new Request(`http://space.local/api/agents/${app}/${name}/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { params: { app, agent: name } });
-      const res = await this.opts.chat(req);
-      if (res.status === 409) {
-        // Another turn on the session is running (one the person started in the chat): add to it next round.
-        await res.body?.cancel().catch(() => {});
-        continue;
-      }
-      const runId = res.headers.get("x-run-id");
-      if (!res.ok || !runId) {
-        const text = await res.text().catch(() => "");
-        let reason = text;
-        try {
-          reason = (JSON.parse(text) as { error?: string }).error ?? text;
-        } catch { /* plain text */ }
-        reason = clip(reason || `HTTP ${res.status}`, MAX_SUMMARY);
+      const turn = await startTurn(this.opts.chat, lead.agent, body);
+      // Another turn on the session is running (one the person started in the chat): add to it next round.
+      if (!turn.started && turn.busy) continue;
+      if (!turn.started) {
+        const reason = clip(turn.reason || `HTTP ${turn.status}`, MAX_SUMMARY);
         const who = lead.director ? "The Director" : this.leadView(topic).title;
         this.log(`topic ${topicId}: ${who}'s turn did not start: ${reason}`);
         // The orders stay waiting: the next order, or a resend from the page, tries again.
         this.setState(topicId, "failed", `${who}'s turn did not start: ${reason}`);
         return;
       }
-      await res.body?.cancel().catch(() => {});
+      const { runId } = turn;
       this.store.taken(waiting.map((o) => o.id), runId);
       if (room >= 1_000) this.store.transcriptGiven(topicId);
       this.store.patchTopic(topicId, { runId });
@@ -695,7 +837,7 @@ export class OrdersService {
    * session's (a record that changed under it) is left out rather than fail the turn.
    */
   private turnModel(topic: Topic, leadModel: string | null): string | undefined {
-    if (!topic.sessionId) return topic.model ?? leadModel ?? undefined;
+    if (!topic.sessionId && !topic.forkSession) return topic.model ?? leadModel ?? undefined;
     if (!topic.model) return undefined;
     const runtime = this.sessionRuntime(topic);
     if (runtime && runtimeOf(topic.model) !== runtime) {
@@ -788,6 +930,8 @@ export class OrdersService {
     else if (act.running && state === "done") state = "working";
     this.store.touch(topicId);
     this.setState(topicId, state, summary, state === "needs-you" ? lastWords(text) : undefined);
+    // A goal is checked when the turn ended done with nothing else to do (docs/orders.md#goals).
+    this.goals.turnEnded(this.store.topic(topicId) ?? topic, run, state, text);
     if (this.store.waiting(topicId).length) void this.dispatch(topicId);
   }
 
@@ -809,7 +953,7 @@ export class OrdersService {
     const url = `${this.opts.panelBase ?? ""}${last ? orderUrl(last.id) : `/#orders=${topic.id}`}`;
     try {
       const who = this.lead(topic).director ? "The Director" : this.leadView(topic).title;
-      await this.opts.notify({ title: `Waiting for you: ${topic.title}`, text: clip(asked.replace(/\s+/g, " ").trim() || `${who} asks you something.`, 300), url, key: `orders:${topic.id}`, ...(setting !== "default" ? { channel: setting } : {}) });
+      await this.opts.notify({ title: `Waiting for you: ${topic.title}`, text: clip(asked.replace(/\s+/g, " ").trim() || `${who} asks you something.`, 300), url, key: `orders:${topic.id}`, topic: topic.id, ...(setting !== "default" ? { channel: setting } : {}) });
     } catch (e) {
       this.log(`topic ${topic.id}: notification not sent: ${(e as Error).message}`);
     }
@@ -837,178 +981,30 @@ export class OrdersService {
     return [...own, ...this.delegationActivity(topic).asking];
   }
 
+  /**
+   * The approvals and questions a topic waits on now, each with the run that asks: its lead's running
+   * turn, then its delegates' runs on this Space. What the inbox answers (docs/notify.md#replying-from-the-inbox).
+   */
+  waitingOn(topicId: number): PendingRequest[] {
+    const topic = this.store.topic(topicId);
+    if (!topic) return [];
+    const runs: { run: string; who?: string }[] = [];
+    const lead = this.running(topic);
+    if (lead) runs.push({ run: lead.id });
+    if (topic.sessionId) runs.push(...(this.opts.delegations?.waitingRuns?.(topic.sessionId) ?? []));
+    return runs.flatMap(({ run, who }) => this.runs.openRequests(run).flatMap((line) => pendingOf(run, line, who) ?? []));
+  }
+
+  /** Answer one of `waitingOn(topicId)`; false when it no longer waits (or was never the topic's). */
+  answer(topicId: number, run: string, request: string, decision: ApprovalDecision, answers?: QuestionAnswers): boolean {
+    if (!this.waitingOn(topicId).some((p) => p.run === run && p.id === request)) return false;
+    return this.runs.respond(run, request, decision, answers);
+  }
+
   /** Whether full permission is in force on a topic: its lead's (not in plan mode), or a delegation of it that runs with it. */
   full(topic: Topic): boolean {
     return (topic.mode !== "plan" && this.lead(topic).member?.permission === "full") || this.delegationActivity(topic).full;
   }
-
-  // ---------------------------------------------------------------- scheduled orders (orders/schedules.ts)
-
-  schedules(): OrderSchedule[] {
-    return this.store.schedules.list();
-  }
-
-  /** A new scheduled order: `{ title, text, to?, model?, schedule, into?, enabled? }`, checked as a typed order is. */
-  async createSchedule(raw: unknown): Promise<OrderSchedule> {
-    const b = scheduleBody(raw, ["title", "text", "schedule"]);
-    if (this.store.schedules.list().length >= MAX_SCHEDULES) throw new OrdersError(409, `at most ${MAX_SCHEDULES} scheduled orders`);
-    const { title, text } = checked(() => checkScheduleText(b.title, b.text));
-    const schedule = this.anchored(checked(() => parseOrderSchedule(b.schedule)));
-    const to = await this.scheduleTo(b.to);
-    const model = this.scheduleModel(b.model);
-    const into = scheduleInto(b.into);
-    if (b.enabled !== undefined && typeof b.enabled !== "boolean") throw new OrdersError(400, "enabled must be true or false");
-    const enabled = b.enabled !== false;
-    const nextAt = nextRunAt(schedule, this.now());
-    if (nextAt === undefined) throw new OrdersError(400, "the schedule has no run left: its time is past");
-    return this.store.schedules.add({ title, text, to, model, schedule, into, enabled, nextAt: enabled ? nextAt : null });
-  }
-
-  /** Change a scheduled order; a new schedule, or one enabled again, counts its next run from now. */
-  async patchSchedule(id: number, raw: unknown): Promise<OrderSchedule> {
-    const cur = this.store.schedules.get(id);
-    if (!cur) throw new OrdersError(404, `unknown schedule ${id}`);
-    const b = scheduleBody(raw, []);
-    const patch: Parameters<OrdersStore["schedules"]["patch"]>[1] = {};
-    if (b.title !== undefined || b.text !== undefined) {
-      const t = checked(() => checkScheduleText(b.title ?? cur.title, b.text ?? cur.text));
-      patch.title = t.title;
-      patch.text = t.text;
-    }
-    if (b.schedule !== undefined) patch.schedule = this.anchored(checked(() => parseOrderSchedule(b.schedule)));
-    if (b.to !== undefined) {
-      patch.to = await this.scheduleTo(b.to);
-      // Another lead: the topic it kept adding to is not that lead's.
-      if (patch.to !== cur.to) patch.topicId = null;
-    }
-    if (b.model !== undefined) patch.model = this.scheduleModel(b.model);
-    if (b.into !== undefined) patch.into = scheduleInto(b.into);
-    if (b.enabled !== undefined) {
-      if (typeof b.enabled !== "boolean") throw new OrdersError(400, "enabled must be true or false");
-      patch.enabled = b.enabled;
-    }
-    const enabled = patch.enabled ?? cur.enabled;
-    if (patch.schedule !== undefined || patch.enabled !== undefined) {
-      const next = enabled ? nextRunAt(patch.schedule ?? cur.schedule, this.now()) : undefined;
-      if (enabled && next === undefined) throw new OrdersError(400, "the schedule has no run left: its time is past");
-      patch.nextAt = next ?? null;
-    }
-    return this.store.schedules.patch(id, patch)!;
-  }
-
-  removeSchedule(id: number): void {
-    if (!this.store.schedules.remove(id)) throw new OrdersError(404, `unknown schedule ${id}`);
-  }
-
-  /** Run a scheduled order now, whatever its time; its next run stays where it was. */
-  async runSchedule(id: number): Promise<Order> {
-    const s = this.store.schedules.get(id);
-    if (!s) throw new OrdersError(404, `unknown schedule ${id}`);
-    const order = await this.runScheduled(s, crypto.randomUUID(), this.now());
-    this.store.schedules.patch(id, { lastAt: this.now() });
-    return order;
-  }
-
-  /**
-   * One look at the schedules: each enabled one that is due gives its order once, whatever the number
-   * of slots it missed, and its next run is counted from now; an `at` disables itself after it ran.
-   * The order's client id comes from the schedule and the due time, so a restart cannot give it twice.
-   */
-  tickSchedules(): Promise<void> {
-    if (this.ticking) return this.ticking;
-    this.ticking = (async () => {
-      const now = this.now();
-      for (const s of this.store.schedules.due(now)) {
-        try {
-          await this.runScheduled(s, scheduleClientId(s.id, s.nextAt!), now);
-        } catch (e) {
-          this.log(`schedule ${s.id} (${s.title}): the order was not given: ${(e as Error).message}`);
-        }
-        const next = s.schedule.kind === "at" ? undefined : nextRunAt(s.schedule, now);
-        this.store.schedules.patch(s.id, { lastAt: now, nextAt: next ?? null, ...(next === undefined ? { enabled: false } : {}) });
-      }
-    })()
-      .catch((e) => this.log(`schedules: ${(e as Error).message}`))
-      .finally(() => {
-        this.ticking = null;
-      });
-    return this.ticking;
-  }
-
-  /** Give a schedule's order: into its topic (`same`, while it is there, open and led by the same lead), else a new topic of its own. */
-  private async runScheduled(s: OrderSchedule, clientId: string, at: number): Promise<Order> {
-    const leadAgent = s.to ? (this.opts.team.get(s.to)?.agent ?? null) : null;
-    const lead = leadAgent === DIRECTOR_ID ? null : leadAgent;
-    const kept = s.into === "same" && s.topicId !== null ? this.store.topic(s.topicId) : undefined;
-    const topic = kept && !kept.archived && (kept.agent ?? null) === lead ? kept : undefined;
-    // A model of another runtime than the kept topic's conversation is left out: the session cannot switch.
-    const runtime = this.sessionRuntime(topic);
-    const model = s.model && !(runtime && runtimeOf(s.model) !== runtime) ? s.model : undefined;
-    const { order } = await this.submit({
-      clientId,
-      text: s.text,
-      via: "schedule",
-      ...(s.to ? { to: s.to } : {}),
-      ...(model ? { model } : {}),
-      ...(topic ? { topicId: topic.id } : { newTopic: { title: scheduleTopicTitle(s, at), by: "schedule" } }),
-    });
-    const filed = this.store.get(order.id) ?? order;
-    this.store.schedules.patch(s.id, { lastOrderId: filed.id, ...(s.into === "same" && filed.topicId !== null ? { topicId: filed.topicId } : {}) });
-    return filed;
-  }
-
-  /**
-   * Read a schedule out of the person's words (`POST /api/orders/schedules/propose`): one model call
-   * (`orders.schedule`) given the words, the current instant and the person's zone; its answer is
-   * checked like a schedule the person typed. 422 when no time was understood or the call failed.
-   */
-  async propose(text: unknown, timezone: unknown): Promise<Proposal> {
-    if (typeof text !== "string" || !text.trim()) throw new OrdersError(400, "text must be the words of the order");
-    if (text.length > 4000) throw new OrdersError(400, "text is longer than 4000 characters");
-    if (!isTimezone(timezone)) throw new OrdersError(400, "timezone must be an IANA zone, such as Asia/Seoul (the browser's)");
-    if (!this.opts.propose) throw new OrdersError(503, "no model for proposals on this Space");
-    const now = this.now();
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.opts.proposeTimeoutMs ?? PROPOSE_TIMEOUT_MS);
-    let answer: string | undefined;
-    try {
-      answer = await Promise.race([
-        this.opts.propose(proposePrompt(text, timezone, now), PROPOSE_SYSTEM, ctrl.signal),
-        new Promise<undefined>((resolve) => ctrl.signal.addEventListener("abort", () => resolve(undefined))),
-      ]);
-    } catch (e) {
-      this.log(`schedule proposal failed: ${(e as Error).message}`);
-    } finally {
-      clearTimeout(timer);
-    }
-    if (answer === undefined) throw new OrdersError(422, "the model did not answer; try again, or set the time by hand");
-    const p = parseProposal(answer, now);
-    if ("error" in p) throw new OrdersError(422, p.error);
-    return p;
-  }
-
-  /** An `every` without an anchor counts from now, so its runs do not drift with the ticker. */
-  private anchored(s: ReturnType<typeof parseOrderSchedule>): ReturnType<typeof parseOrderSchedule> {
-    return s.kind === "every" && s.anchorMs === undefined ? { ...s, anchorMs: this.now() } : s;
-  }
-
-  private async scheduleTo(raw: unknown): Promise<string | null> {
-    if (raw === undefined || raw === null) return null;
-    const agent = await this.leadFor(raw, undefined);
-    return agent === null ? null : (raw as string).trim();
-  }
-
-  private scheduleModel(raw: unknown): string | null {
-    if (raw === undefined || raw === null) return null;
-    if (typeof raw !== "string") throw new OrdersError(400, "model must be one of this Space's chat models");
-    this.checkModel(raw, undefined);
-    return raw;
-  }
-}
-
-function splitAgent(agent: string): [string, string] {
-  const i = agent.indexOf("/");
-  return [agent.slice(0, i), agent.slice(i + 1)];
 }
 
 const orderLabelOf = (id: number) => `Order #${id}`;
@@ -1023,30 +1019,4 @@ function checkEffort(raw: unknown): string | null {
   if (raw === null) return null;
   if (typeof raw !== "string" || !(CHAT_EFFORTS as readonly string[]).includes(raw)) throw new OrdersError(400, `effort must be one of ${CHAT_EFFORTS.join(", ")}, or null`);
   return raw;
-}
-
-const SCHEDULE_FIELDS = ["title", "text", "to", "model", "schedule", "into", "enabled"];
-
-function scheduleBody(raw: unknown, required: string[]): Record<string, unknown> {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new OrdersError(400, "the body must be JSON { title, text, to?, model?, schedule, into?, enabled? }");
-  const b = raw as Record<string, unknown>;
-  const extra = Object.keys(b).filter((k) => !SCHEDULE_FIELDS.includes(k));
-  if (extra.length) throw new OrdersError(400, `unknown field ${extra.join(", ")}`);
-  const missing = required.filter((k) => b[k] === undefined);
-  if (missing.length) throw new OrdersError(400, `${missing.join(", ")} ${missing.length > 1 ? "are" : "is"} required`);
-  return b;
-}
-
-function scheduleInto(raw: unknown): ScheduleInto {
-  if (raw === undefined) return "new";
-  if (!(SCHEDULE_INTO as readonly unknown[]).includes(raw)) throw new OrdersError(400, "into must be new or same");
-  return raw as ScheduleInto;
-}
-
-function checked<T>(fn: () => T): T {
-  try {
-    return fn();
-  } catch (e) {
-    throw new OrdersError(400, (e as Error).message);
-  }
 }

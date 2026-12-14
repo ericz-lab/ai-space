@@ -1,0 +1,11 @@
+{
+  "title": "门店排班系统 v2 方案",
+  "subtitle": "把排班从表格搬进系统：自动生成初稿，店长只做调整",
+  "author": "门店系统组",
+  "date": "2026-11-25",
+  "tabs": [
+    { "id": "overview", "title": "概览", "file": "overview.md" },
+    { "id": "design", "title": "设计", "file": "design.md" },
+    { "id": "plan", "title": "上线计划", "file": "plan.md" }
+  ]
+}

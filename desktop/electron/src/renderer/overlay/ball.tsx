@@ -1,6 +1,6 @@
 /**
  * The floating ball's page (src/main/features/floating-ball.ts owns the window): the ball, or the
- * open dial around it, drawn to Design Studio's spec (design 11, as the Mac's FloatingDial: a
+ * open dial around it, drawn to Design Studio's spec (design 11: a
  * 168 px disc, four sections around a 60 px hub that names the one under the pointer, 28 px icons,
  * the hovered section tinted, an empty one a dashed circle with a plus, sections that cannot take
  * a dragged picture faded and grey) in the panel's tokens (src/web/styles.css). It hit-tests the
@@ -9,9 +9,9 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { isPictureType, offer, sectionAt } from "../../core/floating-ball.ts";
+import { ANGLE, isPictureType, offer, sectionAt } from "../../core/floating-ball.ts";
 import { checkPicture, type DialItem, DIAL_DIAMETER, DIAMETER, HUB_DIAMETER, hubLabel, OPEN_DELAY_MS, onShape, type Point, SECTIONS, type Section } from "../../shared/floating-ball.ts";
-import type { OverlayBridge } from "../../shared/overlay.ts";
+import { BALL, type OverlayBridge } from "../../shared/overlay.ts";
 import { spaceImage } from "../shell/bridge.ts";
 import "../../../../../src/web/styles.css";
 import "./overlay.css";
@@ -24,16 +24,17 @@ declare global {
 }
 
 type Words = { label: string; addInSettings: string; sendTo: string; several: string; notAPicture: string; unreadable: string; tooLarge: string };
-type View = { open: boolean; center: Point; dragging: boolean; dark: boolean; lang: string; items: Record<Section, DialItem>; words: Words; space?: { id: string; url: string } };
+/** `size`: the window's width and height the state is for; `hide`: draw nothing and answer `ball.hidden` with it once that is on the screen (the window's bounds change next). */
+type View = { open: boolean; center: Point; size: number; hide?: number; dragging: boolean; dark: boolean; lang: string; items: Record<Section, DialItem>; words: Words; space?: { id: string; url: string } };
 
 const bridge = window.overlay;
+/** How long the open dial takes to shrink away before the window becomes the ball's (ball.css `fb-close`). */
+const CLOSE_MS = 120;
 const query = new URLSearchParams(location.search);
 const platform = query.get("platform") ?? "darwin";
 const forward = platform !== "linux";
 if (query.get("shot")) document.documentElement.classList.add("shot");
 
-/** Degrees counterclockwise from the right, as core's ANGLE. */
-const ANGLE: Record<Section, number> = { keep: 90, assistant: 0, todo: 270, design: 180 };
 const OUTER = DIAL_DIAMETER / 2;
 const INNER = HUB_DIAMETER / 2;
 const rad = (d: number) => (d * Math.PI) / 180;
@@ -49,6 +50,11 @@ function Ball() {
   const [highlight, setHighlight] = useState<Section | undefined>();
   const [hover, setHover] = useState(false);
   const [message, setMessage] = useState<string | undefined>();
+  /**
+   * What the state says is drawn ("shown"): not while the window's bounds change ("hidden"; the open
+   * dial shrinks away first, "closing"), and only once the window has the size the state is for.
+   */
+  const [phase, setPhase] = useState<"shown" | "closing" | "hidden">("hidden");
   const view = useRef<View | null>(null);
   view.current = v;
   const pressed = useRef(false);
@@ -57,7 +63,7 @@ function Ball() {
   const shotHighlight = useRef(false);
 
   useEffect(() => {
-    const off = bridge.on("ball.state", (p) => {
+    const off = bridge.on(BALL.state, (p) => {
       const next = p as View;
       // The main process takes the pointer itself when the dial opens or closes (and then sends the
       // state): the next hit test is sent whatever it says, or a "through" the page sent before would
@@ -66,16 +72,44 @@ function Ball() {
       if (!next.open && !shotHighlight.current) setHighlight(undefined);
       setV(next);
     });
-    const offShot = bridge.on("ball.shot", (p) => {
+    const offShot = bridge.on(BALL.shot, (p) => {
       shotHighlight.current = true;
       setHighlight((p as { highlight?: Section }).highlight);
     });
-    void bridge.invoke("ball.ready");
+    void bridge.invoke(BALL.ready);
     return () => {
       off();
       offShot();
     };
   }, []);
+  // The window changes between the ball's and the dial's bounds with nothing drawn in it
+  // (src/main/features/floating-ball.ts `reshape`): a picture drawn for one lands at the wrong place in the other.
+  useEffect(() => {
+    if (!v) return;
+    let raf = 0;
+    const hide = v.hide;
+    if (hide !== undefined) {
+      if (phase === "shown") return setPhase(v.open ? "closing" : "hidden");
+      if (phase === "closing") {
+        const t = setTimeout(() => setPhase("hidden"), CLOSE_MS);
+        return () => clearTimeout(t);
+      }
+      // Two frames: the empty one has been handed to the system, not only laid out.
+      raf = requestAnimationFrame(() => (raf = requestAnimationFrame(() => bridge.send(BALL.hidden, hide))));
+      return () => cancelAnimationFrame(raf);
+    }
+    if (phase === "shown") return;
+    let frames = 0;
+    const started = performance.now();
+    const look = () => {
+      frames = innerWidth === v.size && innerHeight === v.size ? frames + 1 : 0;
+      // Two frames at the new size (the system shows the new bounds by then), or a window manager that gave another size: drawn after a moment anyway.
+      if (frames >= 2 || performance.now() - started > 300) setPhase("shown");
+      else raf = requestAnimationFrame(look);
+    };
+    raf = requestAnimationFrame(look);
+    return () => cancelAnimationFrame(raf);
+  }, [v, phase]);
   useEffect(() => {
     if (!v) return;
     document.documentElement.dataset.theme = v.dark ? "dark" : "light";
@@ -89,7 +123,7 @@ function Ball() {
     const pass = (t: boolean, why: "move" | "leave") => {
       if (!forward || through.current === t) return;
       through.current = t;
-      bridge.send("ball.pass", t, why);
+      bridge.send(BALL.pass, t, why);
     };
     const move = (e: MouseEvent) => {
       const s = view.current;
@@ -107,7 +141,7 @@ function Ball() {
       else if (on && !opening.current)
         opening.current = setTimeout(() => {
           opening.current = undefined;
-          void bridge.invoke("ball.expand");
+          void bridge.invoke(BALL.expand);
         }, OPEN_DELAY_MS);
       else if (!on && opening.current) {
         clearTimeout(opening.current);
@@ -134,7 +168,7 @@ function Ball() {
     pressed.current = false;
     const s = view.current;
     const section = s?.open ? sectionAt({ x: e.clientX, y: e.clientY }, s.center) : undefined;
-    void bridge.invoke("ball.release", section ?? null);
+    void bridge.invoke(BALL.release, section ?? null);
   };
 
   const down = (e: React.PointerEvent) => {
@@ -145,7 +179,7 @@ function Ball() {
     opening.current = undefined;
     pressed.current = true;
     (e.target as Element).setPointerCapture?.(e.pointerId);
-    void bridge.invoke("ball.press");
+    void bridge.invoke(BALL.press);
   };
 
   const say = (text: string) => {
@@ -171,7 +205,7 @@ function Ball() {
       e.dataTransfer.dropEffect = "none";
       return;
     }
-    if (!s.open || !s.dragging) void bridge.invoke("ball.expand", true);
+    if (!s.open || !s.dragging) void bridge.invoke(BALL.expand, true);
     const sec = s.open ? sectionAt({ x: e.clientX, y: e.clientY }, s.center) : undefined;
     setHighlight(sec);
     e.dataTransfer.dropEffect = sec && !s.items[sec].usable ? "none" : "copy";
@@ -179,20 +213,20 @@ function Ball() {
   const dragLeave = (e: React.DragEvent) => {
     if (e.clientX > 0 && e.clientY > 0 && e.clientX < innerWidth && e.clientY < innerHeight) return;
     setHighlight(undefined);
-    bridge.send("ball.dragEnd");
+    bridge.send(BALL.dragEnd);
   };
   const drop = async (e: React.DragEvent) => {
     e.preventDefault();
     const s = view.current;
     if (!s) return;
     const section = s.open ? sectionAt({ x: e.clientX, y: e.clientY }, s.center) : undefined;
-    if (section && !s.items[section].usable) return bridge.send("ball.dragEnd");
+    if (section && !s.items[section].usable) return bridge.send(BALL.dragEnd);
     const files = [...e.dataTransfer.files];
     let image: { name: string; type: string; dataUrl: string } | undefined;
     if (files.length) {
       const verdict = checkPicture(files, isPictureType);
       if (verdict !== "ok") {
-        bridge.send("ball.dragEnd");
+        bridge.send(BALL.dragEnd);
         return say(verdict === "several" ? s.words.several : verdict === "too-large" ? s.words.tooLarge : s.words.notAPicture);
       }
       const f = files[0]!;
@@ -208,10 +242,10 @@ function Ball() {
       if (/^data:image\//i.test(uri)) image = { name: "Image", type: uri.slice(5, uri.indexOf(";")), dataUrl: uri };
     }
     if (!image) {
-      bridge.send("ball.dragEnd");
+      bridge.send(BALL.dragEnd);
       return say(s.words.unreadable);
     }
-    const r = (await bridge.invoke("ball.drop", section ?? null, image)) as { ok: boolean; reason?: string };
+    const r = (await bridge.invoke(BALL.drop, section ?? null, image)) as { ok: boolean; reason?: string };
     if (!r.ok) say(s.words.unreadable);
   };
 
@@ -225,7 +259,7 @@ function Ball() {
       onPointerUp={release}
       onContextMenu={(e) => {
         e.preventDefault();
-        void bridge.invoke("ball.menu");
+        void bridge.invoke(BALL.menu);
       }}
       onDragEnter={dragOver}
       onDragOver={dragOver}
@@ -233,7 +267,7 @@ function Ball() {
       onDrop={(e) => void drop(e)}
       aria-label={v.words.label}
     >
-      {v.open ? <Dial v={v} highlight={highlight} label={label} /> : <Closed center={v.center} hover={hover} />}
+      {phase === "hidden" ? null : v.open ? <Dial v={v} highlight={highlight} label={label} closing={phase === "closing"} /> : <Closed center={v.center} hover={hover} />}
     </div>
   );
 }
@@ -248,11 +282,11 @@ function Closed({ center, hover }: { center: Point; hover: boolean }) {
   );
 }
 
-function Dial({ v, highlight, label }: { v: View; highlight: Section | undefined; label: string | undefined }) {
+function Dial({ v, highlight, label, closing }: { v: View; highlight: Section | undefined; label: string | undefined; closing: boolean }) {
   const c = v.center;
   const usable = (s: Section) => v.items[s].usable;
   return (
-    <div className="fb-dial" style={{ left: c.x - OUTER, top: c.y - OUTER, width: OUTER * 2, height: OUTER * 2 }}>
+    <div className={`fb-dial${closing ? " fb-closing" : ""}`} style={{ left: c.x - OUTER, top: c.y - OUTER, width: OUTER * 2, height: OUTER * 2 }}>
       <svg className="fb-disc" width={OUTER * 2} height={OUTER * 2} viewBox={`0 0 ${OUTER * 2} ${OUTER * 2}`} aria-hidden="true">
         <circle className="fb-rim" cx={OUTER} cy={OUTER} r={OUTER - 0.5} />
         {SECTIONS.map((s) => (
@@ -278,7 +312,7 @@ function Dial({ v, highlight, label }: { v: View; highlight: Section | undefined
   );
 }
 
-/** The section's line symbols when the Space has no entry for it (the Mac's SF Symbols, drawn as the panel's 16 px icons). */
+/** The section's line symbols when the Space has no entry for it (drawn as the panel's 16 px icons). */
 const SYMBOL: Record<Section, React.ReactNode> = {
   keep: <path d="M4.5 2.5H11.5V13.5L8 11L4.5 13.5Z" />,
   assistant: <path d="M8 2.2L9.3 6.7L13.8 8L9.3 9.3L8 13.8L6.7 9.3L2.2 8L6.7 6.7Z" />,

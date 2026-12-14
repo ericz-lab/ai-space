@@ -1,12 +1,15 @@
 import type { Database } from "bun:sqlite";
+import { DEVELOPER_AGENT, DIRECTOR_AGENT, ENGINEER_AGENT, FIXER_AGENT } from "../agents/builtin.ts";
 
 /**
  * The team (docs/orders.md#team): who does the work behind an order and with what rights, one row
  * per member in `team_members` (space.db). Two rows are built in and seeded on every Space: the
  * Director (`space/director`), who takes every order and delegates, and the Engineer
- * (`space/engineer`), who changes an app's source. The person adds members from this Space's app
- * agents (a Designer, say). A built-in row can be edited and (the Engineer) disabled, never removed;
- * the Director cannot be disabled. Only the Director delegates, so the team is flat.
+ * (`space/engineer`), who changes an app's source. A third is built in since Fix this goes through
+ * Orders (docs/feedback.md#through-orders): the Fix Engineer (`space/ui-fixer`), who leads the topics
+ * of Fix this requests and takes the person's own orders, and is not a delegate of the Director. The
+ * person adds members from this Space's app agents (a Designer, say). A built-in row can be edited
+ * and (all but the Director) disabled, never removed. Only the Director delegates, so the team is flat.
  */
 
 /** What a member may do without asking, and the runtime permission mode each setting sends. */
@@ -33,6 +36,20 @@ export type TeamMember = {
 
 export const DIRECTOR_ROLE = "director";
 export const ENGINEER_ROLE = "engineer";
+export const FIXER_ROLE = "fixer";
+/**
+ * Whether the Director may be offered a member and delegate to it. The Fix Engineer is not: its
+ * rules are written for a request from an app's page, it runs with full permission by default, and
+ * app work the Director hands out is the Engineer's (docs/orders.md#built-in-members).
+ */
+export const delegable = (m: Pick<TeamMember, "agent">): boolean => m.agent !== FIXER_AGENT && memberable(m.agent);
+
+/**
+ * Whether an agent may be a member of the team: not the Developer, of this Space or a peer's, which
+ * works only in a Develop session the person opened (docs/develop.md#usage-and-status), so a turn the
+ * Director or a group starts would be refused.
+ */
+export const memberable = (agent: string): boolean => agent !== DEVELOPER_AGENT && !agent.endsWith(`/${DEVELOPER_AGENT}`);
 
 /** A role: a short lowercase name the Director writes (`designer`), unique. */
 export const ROLE_RE = /^[a-z][a-z0-9-]{0,31}$/;
@@ -45,7 +62,7 @@ export const SEED: Omit<TeamMember, "updatedAt">[] = [
     role: DIRECTOR_ROLE,
     title: "Director",
     i18n: { zh: { title: "总管" } },
-    agent: "space/director",
+    agent: DIRECTOR_AGENT,
     summary: "Takes every order: answers, looks things up, records to-dos, delegates to the team and asks the person when an order needs more.",
     model: null,
     permission: "ask",
@@ -56,10 +73,22 @@ export const SEED: Omit<TeamMember, "updatedAt">[] = [
     role: ENGINEER_ROLE,
     title: "Engineer",
     i18n: { zh: { title: "工程师" } },
-    agent: "space/engineer",
+    agent: ENGINEER_AGENT,
     summary: "Changes an app's source in app-src/<app>/, runs its checks and deploys it through the app's own channel. Give it one app per brief.",
     model: null,
     permission: "edit",
+    enabled: true,
+    builtin: true,
+  },
+  {
+    role: FIXER_ROLE,
+    title: "Fix Engineer",
+    i18n: { zh: { title: "修复工程师" } },
+    agent: FIXER_AGENT,
+    summary: "Fixes what a person points at on an app's own page (Fix this): changes that one app, checks it and deploys it. Takes Fix this requests and your own orders; the Director does not delegate to it.",
+    model: null,
+    // Fix this has always run it with full permission: it builds, tests and deploys without a person at the page.
+    permission: "full",
     enabled: true,
     builtin: true,
   },

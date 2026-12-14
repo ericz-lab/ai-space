@@ -2,7 +2,8 @@
 // mark (docs/logo.svg).
 //   electron scripts/render-tray.cjs <logo.svg> <out dir>
 //   trayTemplate.png, trayTemplate@2x.png  macOS: the mark in black on transparent (a template image,
-//                                          which macOS tints for the light and dark menu bar)
+//                                          which macOS tints for the light and dark menu bar), 18 pt
+//                                          with the mark at 16 pt, as the bar's other icons
 //   tray.png, tray@2x.png                  Windows, Linux: the mark in its colours
 const { app, BrowserWindow } = require("electron");
 const fs = require("node:fs");
@@ -12,12 +13,14 @@ const [svgPath, outDir] = process.argv.slice(-2);
 app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
   const svg = fs.readFileSync(svgPath, "utf8");
-  const mono = svg.replace(/fill="#[0-9A-Fa-f]{6}"/g, 'fill="#000000"');
+  // The template's mark is cut to its own bounds (the logo leaves a quarter of its box empty), so
+  // it fills 16 of 18 points as the menu bar's other icons do; drawn whole it read a size smaller.
+  const mono = svg.replace(/fill="#[0-9A-Fa-f]{6}"/g, 'fill="#000000"').replace(/width="512" height="512" viewBox="0 0 512 512"/, 'width="388" height="388" viewBox="62 62 388 388"');
   const src = (s) => `data:image/svg+xml;base64,${Buffer.from(s).toString("base64")}`;
   // The mark with a little air around it, as menu bar icons have.
   const jobs = [
-    ["trayTemplate.png", mono, 16, 14],
-    ["trayTemplate@2x.png", mono, 32, 28],
+    ["trayTemplate.png", mono, 18, 16],
+    ["trayTemplate@2x.png", mono, 36, 32],
     ["tray.png", svg, 32, 30],
     ["tray@2x.png", svg, 64, 60],
   ];

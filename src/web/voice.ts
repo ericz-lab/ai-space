@@ -1,3 +1,5 @@
+import { stored } from "./storage.ts";
+
 /** Provisional text replaces its segment; final events commit even an empty correction. */
 export class VoiceTranscript {
   private segments = new Map<number, { text: string; final: boolean }>();
@@ -61,22 +63,13 @@ export function voiceLanguage(setting: string, panelLang: string): string {
 
 /** The saved setting, "" when none (or no storage). */
 export function loadVoiceLanguage(): VoiceLanguageSetting {
-  try {
-    const saved = localStorage.getItem(VOICE_LANGUAGE_KEY) ?? "";
-    if (saved === "auto" || isVoiceCode(saved)) return saved;
-  } catch {
-    /* no storage: the panel's language */
-  }
-  return "";
+  const saved = stored.get(VOICE_LANGUAGE_KEY) ?? "";
+  return saved === "auto" || isVoiceCode(saved) ? saved : "";
 }
 
 export function saveVoiceLanguage(setting: VoiceLanguageSetting): void {
-  try {
-    if (setting) localStorage.setItem(VOICE_LANGUAGE_KEY, setting);
-    else localStorage.removeItem(VOICE_LANGUAGE_KEY);
-  } catch {
-    /* no storage: the choice lasts for this page */
-  }
+  if (setting) stored.set(VOICE_LANGUAGE_KEY, setting);
+  else stored.remove(VOICE_LANGUAGE_KEY);
 }
 
 export type VoiceState = "connecting" | "recording" | "transcribing" | "idle";

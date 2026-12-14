@@ -13,6 +13,7 @@ import { BrowserWindow, ipcMain, type IpcMainEvent, nativeTheme, screen, session
 import { join } from "node:path";
 import type { OverlayView } from "../shared/dictation.ts";
 import type { Platform } from "../shared/platform.ts";
+import { VO } from "../shared/voice-overlay.ts";
 import { microphoneAllowed } from "./spaces.ts";
 import type { MicEvents } from "./voice-flow.ts";
 
@@ -32,13 +33,13 @@ export class VoiceOverlay {
   constructor(
     private readonly o: { distDir: string; platform: Platform; quiet: boolean; log: (line: string) => void },
   ) {
-    ipcMain.on("voice-overlay:mic", (e: IpcMainEvent, m: unknown) => {
+    ipcMain.on(VO.mic, (e: IpcMainEvent, m: unknown) => {
       if (!this.own(e) || !this.mic || !m || typeof m !== "object") return;
       const x = m as { kind?: string; detail?: unknown };
       if (x.kind === "open") this.mic.open();
       else if (x.kind === "denied" || x.kind === "missing" || x.kind === "failed") this.mic.fail(x.kind, String(x.detail ?? "").slice(0, 300));
     });
-    ipcMain.on("voice-overlay:audio", (e: IpcMainEvent, data: unknown) => {
+    ipcMain.on(VO.audio, (e: IpcMainEvent, data: unknown) => {
       if (!this.own(e) || !this.mic) return;
       const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : null;
       if (bytes && bytes.length > 0 && bytes.length <= 64_000) this.mic.audio(bytes);
@@ -114,7 +115,7 @@ export class VoiceOverlay {
     await this.ensure();
     const win = this.win;
     if (!win || win.isDestroyed() || this.last !== msg) return;
-    win.webContents.send("voice-overlay:view", msg);
+    win.webContents.send(VO.view, msg);
     if (!view) {
       // The page fades the card out, then the window goes.
       setTimeout(() => {
@@ -145,12 +146,12 @@ export class VoiceOverlay {
     this.mic = e;
     await this.ensure();
     if (this.mic !== e) return;
-    this.win?.webContents.send("voice-overlay:mic-start");
+    this.win?.webContents.send(VO.micStart);
   }
 
   stopMic(): void {
     this.mic = null;
-    if (this.win && !this.win.isDestroyed()) this.win.webContents.send("voice-overlay:mic-stop");
+    if (this.win && !this.win.isDestroyed()) this.win.webContents.send(VO.micStop);
   }
 
   /** The window as a PNG (developer screenshots). */

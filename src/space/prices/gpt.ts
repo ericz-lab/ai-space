@@ -1,5 +1,5 @@
 import { activePrices, type PriceBook } from "./book.ts";
-import type { Price, PriceCatalog } from "./price.ts";
+import type { Price } from "./price.ts";
 
 /**
  * The vendor list prices in the shape apps read (`GET /api/model/pricing`, version 1) and the
@@ -64,8 +64,6 @@ export function rateFromPrice(p: Price): VendorRate | undefined {
   }
   return { input: p.input, cacheWrite: p.cacheWrite ?? null, cacheRead: p.cacheRead ?? p.input, output: p.output, longContext };
 }
-/** The name PR 214 gave it. */
-export const rateFromModelsDev = rateFromPrice;
 
 function section(book: PriceBook, vendor: string, idPattern: RegExp): { models: Record<string, VendorRate>; sources: Record<string, string> } {
   const models: Record<string, VendorRate> = {};
@@ -155,4 +153,3 @@ export function modelCostSql(): string {
 }
 
 /** Tests: a models.dev catalogue for the active book, as if it had been fetched. */
-export type { PriceCatalog };

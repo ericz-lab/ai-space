@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The desk pet (docs/app-spec.md#space-mood), in the iPhone client's words. -->
+<resources>
+    <string name="pet_label">Desk pet</string>
+    <string name="pet_size">Pet size</string>
+    <string name="pet_size_small">Small</string>
+    <string name="pet_size_medium">Medium</string>
+    <string name="pet_size_large">Large</string>
+    <string name="pet_note">Claude walks along the bottom of the pages and shows what the Space is doing: it looks on while agents work, hops in the corner while one waits for you, spins when a turn is done and sleeps when all is quiet. Tap it to open that chat or the inbox.</string>
+</resources>

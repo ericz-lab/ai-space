@@ -13,6 +13,7 @@ import {
   MAX_CONSUMER_SUBSCRIPTIONS,
   consumerKey,
 } from "./types.ts";
+import { isFields } from "../decode.ts";
 
 /**
  * External consumers (docs/events.md#external-consumers): programs on other
@@ -53,7 +54,7 @@ export class ConsumerError extends Error {
  * ```
  */
 export function parseConsumerInput(raw: unknown): ConsumerInput {
-  if (!isRecord(raw)) throw new ConsumerError(400, "body must be a JSON object with name / subscriptions / calls");
+  if (!isFields(raw)) throw new ConsumerError(400, "body must be a JSON object with name / subscriptions / calls");
   for (const key of Object.keys(raw)) if (!["name", "description", "subscriptions", "calls"].includes(key)) throw new ConsumerError(400, `unknown key "${key}"`);
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
   if (!NAME_RE.test(name)) throw new ConsumerError(400, "name must be 1-63 letters, digits, dots, dashes or underscores");
@@ -67,7 +68,7 @@ export function parseConsumerInput(raw: unknown): ConsumerInput {
   if (subs.length > MAX_CONSUMER_SUBSCRIPTIONS) throw new ConsumerError(400, `at most ${MAX_CONSUMER_SUBSCRIPTIONS} subscriptions`);
   const subscriptions = subs.map((s, i): ConsumerSubscription => {
     const item = typeof s === "string" ? { event: s } : s;
-    if (!isRecord(item)) throw new ConsumerError(400, `subscriptions[${i}] must be an event name or { event, filter }`);
+    if (!isFields(item)) throw new ConsumerError(400, `subscriptions[${i}] must be an event name or { event, filter }`);
     for (const key of Object.keys(item)) if (key !== "event" && key !== "filter") throw new ConsumerError(400, `subscriptions[${i}] has unknown key "${key}"`);
     try {
       // Same rules as a manifest's events.consumes: exact name or <app>/*, string equality filters.
@@ -82,7 +83,7 @@ export function parseConsumerInput(raw: unknown): ConsumerInput {
   if (rawCalls.length > MAX_CONSUMER_CALLS) throw new ConsumerError(400, `at most ${MAX_CONSUMER_CALLS} calls`);
   const calls = rawCalls.map((c, i): ConsumerCall => {
     const item = typeof c === "string" ? { capability: c } : c;
-    if (!isRecord(item)) throw new ConsumerError(400, `calls[${i}] must be "<app>/<capability>" or { capability, filter }`);
+    if (!isFields(item)) throw new ConsumerError(400, `calls[${i}] must be "<app>/<capability>" or { capability, filter }`);
     for (const key of Object.keys(item)) if (key !== "capability" && key !== "filter") throw new ConsumerError(400, `calls[${i}] has unknown key "${key}"`);
     const m = typeof item.capability === "string" ? CAPABILITY_RE.exec(item.capability.trim()) : null;
     if (!m) throw new ConsumerError(400, `calls[${i}].capability must be <app>/<capability>`);
@@ -93,7 +94,7 @@ export function parseConsumerInput(raw: unknown): ConsumerInput {
 }
 
 function parseFilter(raw: unknown, where: string): EventFilter {
-  if (!isRecord(raw) || !Object.keys(raw).length) throw new ConsumerError(400, `${where} must map body fields to a value or a list of values`);
+  if (!isFields(raw) || !Object.keys(raw).length) throw new ConsumerError(400, `${where} must map body fields to a value or a list of values`);
   const out: EventFilter = {};
   for (const [k, v] of Object.entries(raw)) {
     const scalar = (x: unknown) => typeof x === "string" || typeof x === "number" || typeof x === "boolean";
@@ -192,7 +193,7 @@ export class Consumers {
     } catch {
       throw new ConsumerError(403, `${app}/${capability} is limited for consumer ${consumer.name}: the body must be a JSON object`);
     }
-    if (!isRecord(parsed) || !entries.some((c) => filterMatches(c.filter, parsed as Record<string, unknown>))) {
+    if (!isFields(parsed) || !entries.some((c) => filterMatches(c.filter, parsed as Record<string, unknown>))) {
       const allowed = entries.map((c) => JSON.stringify(c.filter)).join(" or ");
       throw new ConsumerError(403, `consumer ${consumer.name} may call ${app}/${capability} only with ${allowed}`);
     }
@@ -213,6 +214,3 @@ export function consumerView(c: Consumer) {
   };
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}

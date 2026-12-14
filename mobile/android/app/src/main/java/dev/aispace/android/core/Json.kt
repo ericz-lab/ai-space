@@ -88,8 +88,11 @@ fun JSONObject.str(key: String): String? = opt(key) as? String
 /** A boolean field, or null when absent, null or not a boolean. */
 fun JSONObject.bool(key: String): Boolean? = opt(key) as? Boolean
 
-/** A number field as a Double, or null when absent, null or not a number. */
-fun JSONObject.dbl(key: String): Double? = (opt(key) as? Number)?.toDouble()
+/**
+ * A number field as a Double, or null when absent, null, not a number or not finite (a literal
+ * past a Double's range reads as infinite: it is no figure the Space meant).
+ */
+fun JSONObject.dbl(key: String): Double? = (opt(key) as? Number)?.toDouble()?.takeIf { it.isFinite() }
 
 /** A whole-number field, or null when absent, null, not a number or not whole. */
 fun JSONObject.int(key: String): Int? = Json.exactInt(opt(key) as? Number)?.let {

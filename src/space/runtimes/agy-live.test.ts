@@ -130,6 +130,23 @@ describe("agy-cli ACP live chat", () => {
     expect(textOf(denied.events)).toContain("decision:reject_once");
   });
 
+  test("message chunks stream as deltas and arrive as one message per stretch of text", async () => {
+    const runtime = make();
+    const r = await start(runtime, turn({ message: "chunks" })).done;
+    expect(r.error).toBeNull();
+    const deltas = r.events.filter((e) => e.type === "stream_event").map((e) => (e.event as { delta: { text: string } }).delta.text);
+    expect(deltas).toEqual(["Intro\n\n> line one\n>\n> 这", "件事值得思考。\n> **来源**", ": 44572051942", "Done", "."]);
+    const messages = r.events.filter((e) => e.type === "assistant").map((e) => (e.message as { content: { type: string; text?: string }[] }).content[0]!);
+    expect(messages).toEqual([
+      { type: "text", text: "Intro\n\n> line one\n>\n> 这件事值得思考。\n> **来源**: 44572051942" },
+      expect.objectContaining({ type: "tool_use", name: "run_command" }),
+      { type: "text", text: "Done." },
+    ]);
+    // The last message comes right before the result.
+    const kinds = r.events.map((e) => e.type);
+    expect(kinds.lastIndexOf("assistant")).toBe(kinds.indexOf("result") - 1);
+  });
+
   test("images pass through when advertised and fail cleanly when not", async () => {
     const runtime = make();
     const data = Buffer.from("\x89PNG\r\n\x1a\n", "latin1").toString("base64");
@@ -144,10 +161,11 @@ describe("agy-cli ACP live chat", () => {
   test("cancel stops a running turn and keeps the live process usable", async () => {
     const runtime = make();
     const { done, handle, events } = start(runtime, turn({ message: "hold" }));
-    await until(() => events.some((e) => e.type === "assistant"));
+    await until(() => events.some((e) => e.type === "stream_event"));
     handle.kill();
     const stopped = await done;
     expect(stopped.error).toBe("stopped");
+    expect(textOf(stopped.events)).toBe("working...");
     expect(stopped.events.at(-1)).toMatchObject({ type: "result", subtype: "cancelled" });
 
     const next = await start(runtime, turn({ message: "after", sessionId: stopped.sid })).done;

@@ -316,6 +316,10 @@ describe("chatArgs", () => {
     expect(chatArgs({ message: "hi", cwd: "/x", permissionMode: "root" })).not.toContain("--permission-mode");
   });
 
+  test("a fork resumes the session with --fork-session, so the CLI copies it under a new id", () => {
+    expect(chatArgs({ message: "hi", cwd: "/x", sessionId: "abc12345", fork: true })).toEqual(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--resume", "abc12345", "--fork-session"]);
+  });
+
   test("passes a known effort level after the permission mode, and drops anything else", () => {
     expect(chatArgs({ message: "hi", cwd: "/x", permissionMode: "bypassPermissions", effort: "xhigh" })).toEqual([
       "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", "bypassPermissions", "--effort", "xhigh",

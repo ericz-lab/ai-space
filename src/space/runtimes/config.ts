@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { magpieAddress, validGatewayUrl } from "./magpie.ts";
 import { FALLBACK_MODEL_PATTERN, MACHINE_NAME_PATTERN, MODEL_TIERS, RUNTIME_KINDS, RUNTIME_NAME_PATTERN, SSH_HOST_PATTERN, type MachineSpec, type ModelTier, type RuntimeKind, type RuntimeSpec, type RuntimesConfig, type TierModels } from "./types.ts";
+import { isFields } from "../decode.ts";
 
 /**
  * Which runtimes a space has: `<workspace>/runtimes.yaml`, or, when the file
@@ -68,22 +69,22 @@ export function parseRuntimesYaml(text: string, env: Record<string, string | und
   } catch (e) {
     throw new Error(`${RUNTIMES_FILE}: invalid YAML: ${(e as Error).message}`);
   }
-  if (!isRecord(doc)) throw new Error(`${RUNTIMES_FILE}: must be a mapping`);
+  if (!isFields(doc)) throw new Error(`${RUNTIMES_FILE}: must be a mapping`);
   for (const key of Object.keys(doc)) if (key !== "default" && key !== "runtimes" && key !== "machines" && key !== "fallback") throw new Error(`${RUNTIMES_FILE}: unknown key "${key}"`);
-  if (!isRecord(doc.runtimes) || Object.keys(doc.runtimes).length === 0) throw new Error(`${RUNTIMES_FILE}: runtimes must be a non-empty mapping`);
+  if (!isFields(doc.runtimes) || Object.keys(doc.runtimes).length === 0) throw new Error(`${RUNTIMES_FILE}: runtimes must be a non-empty mapping`);
 
   const warnings: string[] = [];
   const runtimes: RuntimeSpec[] = [];
   for (const [name, raw] of Object.entries(doc.runtimes)) {
     if (!RUNTIME_NAME_PATTERN.test(name)) throw new Error(`${RUNTIMES_FILE}: invalid runtime name "${name}"`);
-    if (!isRecord(raw)) throw new Error(`${RUNTIMES_FILE}: runtime ${name} must be a mapping`);
+    if (!isFields(raw)) throw new Error(`${RUNTIMES_FILE}: runtime ${name} must be a mapping`);
     const kind = raw.kind;
     if (typeof kind !== "string" || !(RUNTIME_KINDS as readonly string[]).includes(kind)) throw new Error(`${RUNTIMES_FILE}: runtime ${name}: kind must be one of ${RUNTIME_KINDS.join(", ")}`);
     const spec = parseSpec(name, kind as RuntimeKind, raw, env);
     if ("warning" in spec) warnings.push(spec.warning);
     else {
       if (raw.models !== undefined) {
-        if (!isRecord(raw.models)) throw new Error(`${RUNTIMES_FILE}: runtime ${name}: models must be a mapping`);
+        if (!isFields(raw.models)) throw new Error(`${RUNTIMES_FILE}: runtime ${name}: models must be a mapping`);
         const models: TierModels = {};
         for (const [tier, model] of Object.entries(raw.models)) {
           if (!(MODEL_TIERS as readonly string[]).includes(tier)) throw new Error(`${RUNTIMES_FILE}: unknown model tier ${tier}`);
@@ -120,7 +121,7 @@ export function parseRuntimesYaml(text: string, env: Record<string, string | und
  */
 function parseFallback(raw: unknown, runtimes: RuntimeSpec[], machines: MachineSpec[], skipped: Set<string>, warnings: string[]): Record<string, string[]> {
   if (raw === undefined || raw === null) return {};
-  if (!isRecord(raw)) throw new Error(`${RUNTIMES_FILE}: fallback must map a model to a list of models`);
+  if (!isFields(raw)) throw new Error(`${RUNTIMES_FILE}: fallback must map a model to a list of models`);
   const rank = (tier: string) => (MODEL_TIERS as readonly string[]).indexOf(tier);
   /** The model's tier, or undefined when it names a runtime that was skipped. */
   const check = (model: string, where: string): string | undefined => {
@@ -166,11 +167,11 @@ function parseFallback(raw: unknown, runtimes: RuntimeSpec[], machines: MachineS
 
 function parseMachines(raw: unknown): MachineSpec[] {
   if (raw === undefined || raw === null) return [];
-  if (!isRecord(raw)) throw new Error(`${RUNTIMES_FILE}: machines must be a mapping`);
+  if (!isFields(raw)) throw new Error(`${RUNTIMES_FILE}: machines must be a mapping`);
   return Object.entries(raw).map(([name, m]) => {
     const ctx = `${RUNTIMES_FILE}: machine ${name}`;
     if (!MACHINE_NAME_PATTERN.test(name)) throw new Error(`${RUNTIMES_FILE}: invalid machine name "${name}"`);
-    if (!isRecord(m)) throw new Error(`${ctx} must be a mapping`);
+    if (!isFields(m)) throw new Error(`${ctx} must be a mapping`);
     for (const key of Object.keys(m)) if (key !== "ssh") throw new Error(`${ctx} has unknown key "${key}"`);
     const ssh = optionalString(m.ssh, `${ctx}: ssh`);
     if (!ssh || !SSH_HOST_PATTERN.test(ssh)) throw new Error(`${ctx}: ssh must be a host name or alias`);
@@ -253,10 +254,6 @@ export async function loadRuntimes(workspaceHome: string, env: Record<string, st
   if (!(await file.exists())) return { config: runtimesFromEnv(env), source: "env", warnings: [] };
   const { config, warnings } = parseRuntimesYaml(await file.text(), env);
   return { config, source: "file", warnings };
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 function optionalString(v: unknown, ctx: string): string | undefined {

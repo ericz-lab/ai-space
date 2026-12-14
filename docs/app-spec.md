@@ -6,7 +6,7 @@ Spec version: `1`. An app states the version it targets with `spec: 1` at the to
 
 Time-related fields and behavior follow [Time and timezone conventions](time.md): distinguish instants from calendar dates, declare schedule zones, and use consistent user-timezone context across web, CLI and AI inputs. The document separates requirements for new work from existing implementation gaps.
 
-Status: the `tasks`, `storage` and `notify` sections, the top-level identity fields, `agents` (chat), `widgets`, skills linking and chat agent skill indexing, the panel, the workspace layout and the `space.env` hand-over are implemented. The JSON Schema, `validate`, `/api/spec` and scheduled-task skills remain pending; the [status table](#implementation-status) at the end tracks it.
+Status: implemented except where the [status table](#implementation-status) at the end says otherwise. Still to come: the JSON Schema, `validate` and `/api/spec`, the managed blob API, and skills for scheduled agent tasks (skills are linked for hand-started sessions and indexed in an agent's chat prompt).
 
 ## What an app is
 
@@ -161,7 +161,7 @@ agents:
       - ./skills                   # every skill directory under skills/
       - ./skills/import-notes      # or a single one
       - space:keep                 # a shared skill ai-space provides
-    memory: shared                 # shared (default: the workspace memory) | app | none
+    memory: shared                 # shared (default: the workspace memory) | app | none; see Memory below
 ```
 
 | Key | Notes |
@@ -171,9 +171,63 @@ agents:
 | `prompt` | The system prompt. The app's `AGENTS.md` and `description` are appended so every agent knows the app it belongs to. |
 | `tools` | Passed to Claude Code as its allow-list. Server-side only: the chat client cannot widen it. On Codex the chat's permission sandbox applies instead. |
 | `skills` | App-local paths (`./...`) or shared skills (`space:<name>`). See [Skills](#skills). |
-| `memory` | Which long-term memory directory the session mounts. |
+| `memory` | Which long-term memory directory each turn mounts: `shared` (the default) the workspace's, `app` the app's own, `none` nothing. See [Memory](#memory). |
 
-Scheduled agent runs are not agents. They are tasks with an `agent` target (see [`tasks`](#tasks)); a task may reuse a declared agent's configuration with `run: { agent: { use: assistant, prompt: prompts/daily.md } }` (`use` is not yet wired in the scheduler runner; specify explicit fields for now).
+#### Memory
+
+An agent keeps what it learns between conversations as plain Markdown files, which the person reads and corrects in Settings › Memory or with `space memory`. The agent's `memory:` key picks the directory each chat turn mounts:
+
+| `memory` | Directory | Shared with |
+| --- | --- | --- |
+| `shared` (default) | `<workspace>/memory/` | every agent that keeps the default, plus Space Assistant and the Director |
+| `app` | `<workspace>/data/<app>/memory/` | the app's agents with `memory: app` |
+| `none` | nothing | |
+
+An app's memory sits beside its data, not in its deployed tree (`apps/<app>/`, which a deploy replaces): a deploy leaves it alone, the app's [backup](#backup) snapshots it with the rest of `data/<app>/`, and the app's own service can read it as `$SPACE_APP_DATA_DIR/memory/`. The workspace memory is outside every app's data and is not in a backup snapshot yet.
+
+The directory holds an index and one file per fact:
+
+```text
+<dir>/MEMORY.md               - [Prefers Chinese](prefers-zh.md) — answer in Chinese unless asked otherwise
+<dir>/prefers-zh.md           ---
+                              name: Prefers Chinese
+                              description: the language of answers
+                              ---
+                              Answer in Chinese. Why: said so on 2026-12-01; code and identifiers stay English.
+```
+
+Every turn's system prompt gets a `--- Memory ---` section after the skills: where the directory is and who shares it, the rules for keeping it (one fact per file with a `name`/`description` frontmatter; one index line per file; save what cannot be looked up again: what the person asks to remember, preferences, corrections, facts about their setup no file holds; not what the code, the files or the conversation already hold; update the file on the subject instead of adding a second; delete what turned out wrong; never secrets; check a memory against the current state before acting on it; write only inside the directory), then `MEMORY.md` itself, cut at **200 lines and 12,000 characters** with a line saying how long the whole index is. The directory is made on the first turn; an empty index is shown as "no memories yet". Because the index is in the system prompt, a turn after the memory changed starts without the prompt cache, and a [live process](runtimes.md#live-chat) restarts on its session.
+
+What the runtime may do with the directory (`ChatTurn.addDirs`):
+
+| Runtime | How | Writes in the read-only default | edit files | all permissions | plan |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code | `--add-dir <dir>` and an `Edit(//<dir>/**)` allow rule (one-shot and live) | yes, without asking | yes | yes | no |
+| Codex | `--add-dir <dir>` (one-shot) or a writable root (live), in the `workspace-write` sandbox only | no: the read-only sandbox writes nothing | yes | yes (no sandbox) | no |
+| DeepSeek Harness, Antigravity CLI | not passed: the prompt names the directory | as the runtime's own sandbox allows | as the runtime's own sandbox allows | yes | no |
+
+An agent that cannot write its memory in a turn is told to say what it would have saved. Reading the directory works everywhere: Codex's sandboxes read the whole disk, and Claude Code reads what `--add-dir` names.
+
+The built-in agents: Space Assistant and the Director keep the workspace memory (they are the ones the person talks to); the Engineer, the Fix Engineer, the Page Editor and the Developer ([develop.md](develop.md#the-agent)) keep none, since they work from a brief and what they learn about an app belongs in its `AGENTS.md`, where it travels with the source (`BUILTIN_MEMORY` in `src/space/agents/builtin.ts`). Scheduled agent tasks mount no memory.
+
+The panel and the command reach the files through owner routes (`src/space/agents/memory-api.ts`):
+
+```text
+GET    /api/memory                         the scopes: shared, then each app whose agents keep memory: app or that has files
+GET    /api/memory/shared                  its files (index first): name, size, modifiedAt, title, description, indexed; and the limits
+GET    /api/memory/shared/:file            { name, text }
+PUT    /api/memory/shared/:file            { text }: the file written whole, at most 64 KB
+DELETE /api/memory/shared/:file            the file, and its line in MEMORY.md
+       /api/memory/apps/:app[/:file]       the same for an app's own memory
+```
+
+A file is a flat name ending in `.md` (letters, digits, `.`, `_`, `-`; no leading dot, no `..`), never a path; an entry that is a link or a directory is neither listed nor opened, so nothing outside the directory is reachable. The memory directory itself may be a link (to a synced folder, say).
+
+The panel shows memory as a Settings section per scope, not inside an agent's view, because one memory is shared by several agents. Memory is part 5 of the development capabilities ([orders.md](orders.md#background-development-capabilities)). Where the shape came from (read, nothing copied): `stablyai/orca` (MIT), whose bots keep `MEMORY.md` as an index with details in one file per topic, never store secrets, load only the first 200 index lines per session and are told where their memory is: taken are the 200-line cap, the index plus files and the rules in the prompt; left out are its `SOUL.md` (an agent's manifest `prompt` already says who it is), its nightly model-run tidy-up with undo, its re-add guard and its `forget` command with provenance (each needs a scheduled model run or a history store; a tidy-up could come later as a scheduler task). `earendil-works/pi` (MIT) loads context files into named prompt sections that carry their path: taken is one named section that states its path; left out are the ancestor walk and extensions (an agent's directory is fixed by its manifest). The plain-file convention of an index line per memory pointing at one Markdown file per fact, as Claude Code's own memory directories keep it, gave the directory's shape and the frontmatter.
+
+Verified: the routes, the path guards, the prompt section and the arguments each runtime gets, by tests beside the code; Claude Code writing the mounted directory in the read-only default and being refused its working directory, by hand; Settings › Memory on an isolated Server (list, open, edit, add, delete, switch scope; both widths, languages and themes). Not verified: Codex writing the directory (its sandbox could not start where this was built), DeepSeek Harness and Antigravity CLI, a model's use of its memory over several conversations, peers (memory is per machine) and the desktop and phone clients.
+
+Scheduled agent runs are not agents. They are tasks with an `agent` target (see [`tasks`](#tasks)); a task may reuse a declared agent's configuration with `run: { agent: { use: assistant, prompt: prompts/daily.md } }` (what `use` takes is under [`tasks`](#tasks)).
 
 ### `widgets`
 
@@ -326,7 +380,7 @@ ai-space reads the sheet and the mood (`/api/pets`, `/api/pets/:app/:name/sheet`
 The pets that come with ai-space (the panel's Claude, and the same Claude in the desktop and iPhone clients) show the Space itself rather than one app. ai-space works the mood out from what it already holds, and the clients only read it: `GET /api/pets/mood` (the panel's session, like `/api/pets`; `src/space/panel/mood.ts`) returns
 
 ```json
-{ "ok": true, "state": "waiting", "reason": "approval", "move": "stay", "say": { "en": "Planner is waiting for you", "zh": "规划师 在等你" }, "open": { "kind": "chat", "agent": "ai-todo/planner" }, "counts": { "running": 2, "waiting": 1, "failed": 0, "unread": 3, "alerts": 0, "feedback": 0 }, "asOf": "2026-11-13T10:00:00.000Z" }
+{ "ok": true, "state": "waiting", "reason": "approval", "move": "stay", "say": { "en": "Planner is waiting for you", "zh": "规划师 在等你" }, "open": { "kind": "chat", "agent": "ai-todo/planner" }, "counts": { "running": 2, "waiting": 1, "failed": 0, "unread": 3, "alerts": 0, "feedback": 0 }, "agents": { "ai-todo/planner": "waiting", "space/director": "working" }, "asOf": "2026-11-13T10:00:00.000Z" }
 ```
 
 The first rule that holds sets it:
@@ -342,7 +396,7 @@ The first rule that holds sets it:
 | `sleep` | no turn started or ended for two hours | `stay` | none |
 | `idle` | otherwise | `roam` | none |
 
-Plain unread notifications (`info`, `success`, `report`) do not make the pet wait: an inbox fed by news and reports is rarely empty, and a pet that always waits says nothing. `counts.unread` still reports every unread thread. `say` names the agent by its title (in Chinese when the manifest translates it) or counts them ("2 agents are working"); `idle` and `sleep` say nothing. A read is served again for 3 seconds. The turns are this machine's: a hub's mood does not include work running on its peers. Each client maps the state onto its pet's animations; for Claude (12 × 5 sheet: walk, sleep, look, hop, jump) the table is the same everywhere (`src/web/Pet.tsx` `CLAUDE.moods`, `mobile/ios/AISpace/Shared/PetRules.swift`, `desktop/electron/src/core/pet.ts`):
+Plain unread notifications (`info`, `success`, `report`) do not make the pet wait: an inbox fed by news and reports is rarely empty, and a pet that always waits says nothing. `counts.unread` still reports every unread thread. `say` names the agent by its title (in Chinese when the manifest translates it) or counts them ("2 agents are working"); `idle` and `sleep` say nothing. A read is served again for 3 seconds, except `agents`: each agent with a turn running, by `<app>/<agent>`, `working`, or `waiting` when one of its turns waits on the person (waiting wins), read fresh on every request from memory; the panel draws it as a ring on the agent's tile ([panel.md](panel.md#agent-state)). It came later than the rest: a client that does not know it ignores it, and an older Space leaves it out. The turns are this machine's: a hub's mood does not include work running on its peers. Each client maps the state onto its pet's animations; for Claude (12 × 5 sheet: walk, sleep, look, hop, jump) the table is the same everywhere (`src/web/Pet.tsx` `CLAUDE.moods`, `mobile/ios/AISpace/Shared/PetRules.swift`, `desktop/electron/src/core/pet.ts`):
 
 | `state` | Claude rests in | played once as it begins |
 | --- | --- | --- |
@@ -419,7 +473,7 @@ tasks:
       http: { method: POST, url: "http://127.0.0.1:${PORT}/jobs/index" }
 ```
 
-At most one of `at` / `every` / `schedule`, and/or `triggers` (events other apps publish with `POST /api/events`; a task with only triggers has no clock; `debounce` waits for a quiet period after the last matching event, `maxWait`, default twice the `debounce`, caps the wait from the first one), and exactly one of `run.http` / `run.command` / `run.agent` per task. `run.agent` takes `runtime`, `prompt`, `model`, and optionally `permissionMode` (`acceptEdits`, `bypassPermissions`, `plan`) and `tools` (auto-approved tools; a Codex runtime refuses a tool list and takes only `permissionMode`); without them the run is read-only. `bypassPermissions` lets the agent run any command as the space's user, so it belongs only on a task whose prompt the app controls. Commands and agent runs execute in the app directory with the app's environment (`.env` and `space.env` merged). Real cron expressions live only here, never in a machine's crontab.
+At most one of `at` / `every` / `schedule`, and/or `triggers` (events other apps publish with `POST /api/events`; a task with only triggers has no clock; `debounce` waits for a quiet period after the last matching event, `maxWait`, default twice the `debounce`, caps the wait from the first one), and exactly one of `run.http` / `run.command` / `run.agent` per task. `run.agent` takes `runtime`, `prompt`, `model`, and optionally `permissionMode` (`acceptEdits`, `bypassPermissions`, `plan`) and `tools` (auto-approved tools; a Codex runtime refuses a tool list and takes only `permissionMode`); without them the run is read-only. `run.agent.use` names an agent of the same manifest's `agents:` and takes its `runtime`, `model` and `tools` as defaults; a field the task writes itself (and a task-level `model:`) wins, and a `use` that names no declared agent is a manifest error. The task still needs its own `prompt`; the agent's prompt, `cwd`, `skills` and `memory` are not taken, and an agent has no `permissionMode` to give. `bypassPermissions` lets the agent run any command as the space's user, so it belongs only on a task whose prompt the app controls. Commands and agent runs execute in the app directory with the app's environment (`.env` and `space.env` merged). Real cron expressions live only here, never in a machine's crontab.
 
 ### `events` and `provides`
 
@@ -589,7 +643,7 @@ Authorization: Bearer ${SPACE_APP_TOKEN}
 { "level": "alert", "title": "Feed stalled", "text": "No items for 3 hours.", "url": "https://…", "key": "feed-stalled" }
 ```
 
-`level` is `info` (default), `success`, `warn`, `alert` or `report`; `text` is plain text; `image` is optional. The call returns as soon as the message is queued. Naming a channel outside `channels` is a 400; sending when no channel is configured succeeds and is recorded as skipped, so an app never fails because notifications are not set up. Shell tasks use `bun src/index.ts notify`, agents use the shared skill `space:notify`. Tasks can ask the scheduler to notify on failure or success with `notify: { when: [error, ok], channel: ops }` and no app code at all.
+`level` is `info` (default), `success`, `warn`, `alert` or `report`; `text` is plain text; `image` is optional. The call returns as soon as the message is queued. Naming a channel outside `channels` is a 400; sending when no channel is configured succeeds and is recorded as skipped, so an app never fails because notifications are not set up. Shell tasks use `bun src/index.ts notify`, agents use the shared skill `space:notify`. Tasks can ask the scheduler to notify on failure or success with `notify: { when: [error, ok], channel: ops }` and no app code at all. A notification that asks the person something can carry `reply` (one of the app's own agents and a session, or an Orders topic) and up to three `actions`; the panel's inbox then takes the answer and sends it there, or publishes `space/inbox.action` for the app to handle ([notify.md](notify.md#replying-from-the-inbox)). Both are optional.
 
 ## Repository
 
@@ -740,6 +794,8 @@ The `<head>` part, before any stylesheet that paints (the rest, the dictionary a
 
 The built-in apps share one stylesheet, served at `/_space/ui.css`; a page that wants the same look links it as [ui-kit.md](ui-kit.md) describes.
 
+The desktop client's bar takes the colour of the app in front, as Safari's tab bar and Android Chrome do ([electron-desktop.md](electron-desktop.md#the-bar-follows-the-app)). Without anything declared it takes the page's background; to choose the colour, declare `<meta name="theme-color">`, one per scheme with `media`: `<meta name="theme-color" content="#f6ead8" media="(prefers-color-scheme: light)">` and `<meta name="theme-color" content="#2b2118" media="(prefers-color-scheme: dark)">`. A page whose theme button overrides the system scheme sets the meta's `content` to match when it switches; the bar follows the change. Use an opaque colour (one with transparency is ignored).
+
 Before shipping a page, look at it at 1440 px and 375 px wide, in both languages and both themes: nothing frames the app, every string switches, and the theme button cycles and survives a reload.
 
 `bun skills/app-fix/verify-app.ts <page url>` does the mechanical part: it screenshots the page at both widths in both languages and both themes and reports console errors, failed requests, horizontal overflow, an outer frame, and two input problems (a field under 16 px at phone width, Enter sending while an input method composes). In a workspace the script is at `.claude/skills/app-fix/verify-app.ts`. Its report lists under `notChecked` what a person still has to look at: every string switching, the theme button cycling and surviving a reload, no flash before the first paint.
@@ -816,22 +872,22 @@ notify:
 | `storage` databases and blob hand-over | Implemented; managed blob API pending |
 | `backup` | Implemented (`src/space/storage/backup/`): daily snapshots, retention, weekly verify, `restore` |
 | `notify`, `/api/notify`, `SPACE_APP_TOKEN` | Implemented (`src/space/notify/`, `skills/notify/`) |
-| Top-level `spec`, `title`, `description`, `icon`, `url`, `status`, `repo` | Implemented (`src/space/scheduler/manifest.ts`); `paused`/`archived` stop the app's tasks |
+| Top-level `spec`, `title`, `description`, `icon`, `url`, `status`, `repo` | Implemented (`src/space/manifest/manifest.ts`); `paused`/`archived` stop the app's tasks |
 | `service` | Implemented (`src/space/services/`): under `SPACE_SUPERVISOR=space` one user unit per app (a LaunchAgent on macOS), reconciled on every sync, the environment file with `PORT`, logs from its journal (a log file on macOS); under `operator` the operator's units, probed, stopped through `SPACE_SERVICE_STOP`, logs through `SPACE_SERVICE_LOGS` |
 | Router, `/api/router` | Implemented (`src/space/router/`): with `SPACE_ROUTER=caddy` every app's hostname is routed on the machine, no per-app registration ([router.md](router.md)) |
-| `agents`, chat route | Implemented (`src/space/agents/`) on every chat runtime; `skills` listed in the agent's prompt per turn; `memory` parsed but not applied yet; an app reaches its own agents with its token, and every app's when the operator lists it in `SPACE_AGENT_CALLERS` ([panel.md](panel.md#apps-and-their-agents)) |
+| `agents`, chat route | Implemented (`src/space/agents/`) on every chat runtime; `skills` listed in the agent's prompt per turn; `memory` mounted per turn with its index in the prompt, kept in Settings › Memory and `space memory` ([Memory](#memory)); not for scheduled agent tasks; an app reaches its own agents with its token, and every app's when the operator lists it in `SPACE_AGENT_CALLERS` ([panel.md](panel.md#apps-and-their-agents)) |
 | Model service, `/api/model/run` | Implemented (`src/space/model/`) |
 | Built-in model gateway, `/api/model-gateway/*` | Implemented (`src/space/gateway/`): passthrough of Anthropic Messages, OpenAI audio and OpenAI Images for ai-space's own runtimes and speech, never for apps ([model-gateway.md](model-gateway.md)) |
 | Speech service, `/api/speech/*`, `speech` | Implemented (`src/space/speech/`): `voice-studio`, `speech-server`, `openai-compatible` and `minimax` providers; `dashscope`, live through an API and `clone` later ([speech.md](speech.md#later)) |
 | Chat service, `/api/chat/*`, the widget | Implemented (`src/space/chat/`, `src/web/chat-widget/`) |
-| `widgets`, `/api/widgets` | Implemented (`src/space/panel/`); views, copy, actions and refresh on the web panel (`src/web/WidgetBlocks.tsx`, `src/web/Tiles.tsx`), which the desktop client shows; the iPhone client ports them (`mobile/ios/AISpace/Core/WidgetInteract.swift`) |
+| `widgets`, `/api/widgets` | Implemented (`src/space/panel/`); views, copy, actions and refresh on the web panel (`src/web/widgets/WidgetBlocks.tsx`, `src/web/Tiles.tsx`), which the desktop client shows; the iPhone client ports them (`mobile/ios/AISpace/Core/WidgetInteract.swift`) |
 | `pets`, `/api/pets` | Implemented (`src/space/panel/pet-spec.ts`, `src/space/panel/pets.ts`, `src/web/Pet.tsx`); this space only, not across peers; not in package manifests |
-| Space mood, `/api/pets/mood` | Implemented (`src/space/panel/mood.ts`); read by the panel's Claude pet, the desktop client's pet on the desktop and the iPhone client's pet; this machine's turns only |
+| Space mood, `/api/pets/mood` | Implemented (`src/space/panel/mood.ts`); read by the panel's Claude pet, the desktop client's pet on the desktop and the iPhone client's pet, and its `agents` by the panel's agent tiles (`src/space/panel/agent-states.ts`); this machine's turns only |
 | `checks`, `/api/checks` | Implemented (`src/space/checks/`, `src/space/panel/api.ts`); the inspection page is space-ops |
 | Panel (web UI, layout, manifest-only apps) | Implemented ([panel.md](panel.md)) |
 | `skills`, shared skills under `skills/` | Linked into `<workspace>/.claude/skills/` for sessions started by hand (`src/space/skills.ts`); an agent's own, shared and other apps' skills indexed in its chat prompt; scheduled agent tasks not yet |
 | JSON Schema (`schema/space.schema.json`), `validate`, `/api/spec` | Planned |
-| `space app new`, its templates, GitHub repository creation | Implemented (`src/cli/newapp.ts`, `skills/space-app/templates/`) |
+| `space app new`, its templates, GitHub repository creation | Implemented (`src/cli/app-new.ts`, `skills/space-app/templates/`) |
 
 ### Per-task model choice
 

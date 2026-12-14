@@ -105,6 +105,19 @@ describe("send", () => {
     expect(f.calls).toHaveLength(3);
   });
 
+  test("sendSpace sends as the Space past the app rules, and a repeated key is sent again", async () => {
+    const svc = service();
+    // A spec that would refuse the channel and hold a repeat back for an hour: a notice of the Space's ignores both.
+    svc.syncApp("space", { default: "default", channels: ["default"], windowMs: 3_600_000 });
+    f.reply({ status: 200, body: { id: "d1" } }, { status: 200, body: { id: "d2" } });
+    const a = await svc.sendSpace({ level: "warn", title: "Order", text: "needs you", key: "topic:1", channels: ["ops"], reply: { kind: "topic", topic: 1 }, wait: true });
+    expect(a.notification).toMatchObject({ app: "space", level: "warn", key: "topic:1", reply: { kind: "topic", topic: 1 } });
+    expect(a.deliveries[0]).toMatchObject({ channel: "ops", status: "sent" });
+    clock += 2;
+    const b = await svc.sendSpace({ text: "needs you again", key: "topic:1", channels: ["ops"], wait: true });
+    expect(b.deliveries[0]).toMatchObject({ channel: "ops", status: "sent" });
+  });
+
   test("past the per-app cap the rest is skipped and one notice goes out per window", async () => {
     const svc = service();
     for (let i = 0; i < CAP + 3; i++) f.reply(tgOk(i));

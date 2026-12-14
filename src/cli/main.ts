@@ -14,6 +14,7 @@ import { completionNoun } from "./completion.ts";
 import { consumerNoun } from "./consumer.ts";
 import { delegateNoun } from "./delegate.ts";
 import { ordersNoun } from "./orders.ts";
+import { pagesNoun } from "./pages.ts";
 import { eventNoun } from "./event.ts";
 import { lifecycleNouns } from "./lifecycle.ts";
 import { logsNoun } from "./logs.ts";
@@ -22,11 +23,17 @@ import { usageNoun } from "./usage.ts";
 import { notifyNoun } from "./notify.ts";
 import { peerNoun } from "./peer.ts";
 import { connectionNoun } from "./connection.ts";
+import { memoryNoun } from "./memory.ts";
 import { meshNoun } from "./mesh.ts";
 import { routerNoun } from "./router.ts";
-import { openNoun, serviceNoun, uninstallNoun, upgradeNoun } from "./service.ts";
+import { serviceNoun } from "./service.ts";
+import { upgradeNoun } from "./upgrade.ts";
+import { uninstallNoun } from "./uninstall.ts";
+import { openNoun } from "./open.ts";
 import { statusNoun } from "./status.ts";
 import { taskNoun } from "./task.ts";
+import { worktreeNoun } from "./worktree.ts";
+import { developNoun } from "./develop.ts";
 
 /**
  * The `space` command: nouns, then verbs (docs/cli.md).
@@ -38,7 +45,7 @@ import { taskNoun } from "./task.ts";
  * the docs and the scheduler's tasks spell keeps working.
  */
 
-export const NOUNS: Noun[] = [statusNoun, authNoun, appNoun, taskNoun, logsNoun, modelNoun, usageNoun, notifyNoun, backupNoun, chatNoun, delegateNoun, ordersNoun, eventNoun, consumerNoun, peerNoun, connectionNoun, meshNoun, routerNoun, apiNoun, serviceNoun, upgradeNoun, uninstallNoun, openNoun, ...lifecycleNouns, completionNoun];
+export const NOUNS: Noun[] = [statusNoun, authNoun, appNoun, taskNoun, logsNoun, modelNoun, usageNoun, notifyNoun, backupNoun, chatNoun, delegateNoun, worktreeNoun, developNoun, ordersNoun, pagesNoun, eventNoun, consumerNoun, peerNoun, connectionNoun, meshNoun, memoryNoun, routerNoun, apiNoun, serviceNoun, upgradeNoun, uninstallNoun, openNoun, ...lifecycleNouns, completionNoun];
 
 /** Older spellings of `src/index.ts`: word → noun and verb. */
 export const ALIASES: Record<string, string[]> = {
@@ -106,7 +113,8 @@ export async function run(argv: string[], options: RunOptions = {}): Promise<num
   const words = expandAlias(rest);
   const first = words[0];
   if (!first || first === "help") {
-    const nounName = words[1];
+    // `space help backups` (and `space backups --help`) is the help of the alias's noun.
+    const nounName = words[1] && !NOUNS.some((n) => n.name === words[1]) ? (ALIASES[words[1]]?.[0] ?? words[1]) : words[1];
     const noun = nounName ? NOUNS.find((n) => n.name === nounName) : undefined;
     if (nounName && !noun) {
       io.err(`space: unknown command: ${nounName}${didYouMean(nounName, NOUNS.map((n) => n.name), (w) => `space help ${w}`)}`);
@@ -181,12 +189,16 @@ export function editDistance(a: string, b: string): number {
   return prev[b.length]!;
 }
 
-/** `backup x` → `backup run x`; a word that is already a noun is left alone. */
+/**
+ * `backup x` → `backup run x`; a word that is already a noun is left alone. `<alias> help` is the help of the
+ * alias's noun (`backups help` → `backup help`), not its verb run with the word `help`.
+ */
 export function expandAlias(words: string[]): string[] {
   const first = words[0];
   if (!first) return words;
   const alias = ALIASES[first];
   if (!alias || NOUNS.some((n) => n.name === first && n.verbs[words[1] ?? ""])) return words;
+  if (words[1] === "help") return [alias[0]!, "help"];
   return [...alias, ...words.slice(1)];
 }
 

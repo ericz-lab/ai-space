@@ -74,6 +74,14 @@ export interface Events {
   state: ClientState;
 }
 
+/**
+ * Every push of `Events` by name, here and from the features' own declarations: the preload
+ * (src/preload/index.ts) passes these and no other. A push added to `Events` and not listed here, or
+ * listed and not in `Events`, does not compile.
+ */
+const EVENTS_LISTED: Record<keyof Events, true> = { state: true, preview: true };
+export const EVENTS: ReadonlySet<string> = new Set(Object.keys(EVENTS_LISTED));
+
 export type Channel = keyof Invokes;
 
 /** A channel's name: `<feature>.<call>`, letters, digits and dashes. */

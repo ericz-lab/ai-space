@@ -15,6 +15,8 @@ export type LinkDeps = {
   connection: (id: string) => Pick<Connection, "direction" | "url" | "enabled"> | undefined;
   /** The mesh status as last read (mesh/status.ts `MeshReader.cached`); undefined before any read. */
   mesh: () => MeshStatus | undefined;
+  /** Which endpoint a connection's channel is on now (packages/links.ts `viaOf`); unset, always its endpoint. */
+  via?: (connectionId: string) => "endpoint" | "fallback" | undefined;
 };
 
 /**
@@ -23,7 +25,8 @@ export type LinkDeps = {
  * - a peer over an outgoing connection, or a legacy peer, whose endpoint is a mesh node: `mesh-direct` or
  *   `mesh-relay` by the node's path; undefined while the client reports it idle or offline (no live session
  *   says which way the next packets go);
- * - the same over a public HTTPS origin (not a mesh node): `hub`; over loopback (an SSH forward), or over plain
+ * - the same over a public HTTPS origin (not a mesh node): `hub`; and `hub` for a connection whose channel is on
+ *   its fallback endpoint (an HTTPS origin) now, whatever its endpoint is; over loopback (an SSH forward), or over plain
  *   HTTP to a mesh address the client does not report now (not dialed), undefined;
  * - a peer over an incoming connection: undefined. The other Space dialed this one, and its address is not
  *   recorded, so whether it came over the mesh is not known here;
@@ -36,6 +39,7 @@ export function linkOf(peerName: string, deps: LinkDeps): PeerLink | undefined {
   if (peer.connection) {
     const c = deps.connection(peer.connection);
     if (!c?.enabled || c.direction !== "outgoing") return undefined;
+    if (deps.via?.(peer.connection) === "fallback") return "hub";
     url = c.url ?? undefined;
   } else url = peer.url;
   if (!url) return undefined;

@@ -20,8 +20,14 @@ data class SpaceService(
     val status: String? = null,
     /** Who runs the process: the Space, or the operator (docs/supervision.md). */
     val supervisor: String? = null,
+    /** Under the Space: the last sync's outcome for the unit, and its error. */
+    val supervisionAction: String? = null,
+    val supervisionError: String? = null,
 ) {
     val id: String get() = peer?.let { "$it/$app" } ?: app
+
+    /** The Space's unit for it conflicts with another or failed at the last sync. */
+    val unitProblem: Boolean get() = supervisionAction == "conflict" || supervisionAction == "failed"
 
     fun displayTitle(lang: String = Lang.current): String = Lang.pick(title, i18n, Lang.title, lang)
 
@@ -49,6 +55,8 @@ data class SpaceService(
                 health = o.str("health"),
                 status = o.str("status"),
                 supervisor = o.str("supervisor"),
+                supervisionAction = o.obj("supervision")?.str("action"),
+                supervisionError = o.obj("supervision")?.str("error"),
             )
         }
     }
@@ -165,13 +173,20 @@ data class SpaceSettings(
     val models: ModelPreferences? = null,
     /** Where the backups go, when the Space says. */
     val backupTarget: String? = null,
+    /** Peers on the older SPACE_PEER_* channel (`via: "http"` in `/api/services` `peers`). */
+    val legacyPeers: Set<String> = emptySet(),
 ) {
     companion object {
         /** The Space's settings from the answers of its routes; an answer that is not the route's reads as empty. */
         fun decode(services: String?, backups: String?, models: String? = null): SpaceSettings {
             var out = SpaceSettings()
-            Json.obj(services)?.arr("services")?.let { rows ->
+            val serviceBody = Json.obj(services)
+            serviceBody?.arr("services")?.let { rows ->
                 out = out.copy(services = Json.lossy(rows, SpaceService).filter { it.status != "archived" })
+            }
+            serviceBody?.arr("peers")?.let { rows ->
+                val legacy = (0 until rows.length()).mapNotNull { i -> rows.optJSONObject(i)?.takeIf { it.str("via") == "http" }?.str("name") }
+                out = out.copy(legacyPeers = legacy.toSet())
             }
             Json.obj(backups)?.let { body ->
                 body.arr("backups")?.let { rows -> out = out.copy(backups = Json.lossy(rows, SpaceBackup), backupTarget = body.str("target")) }

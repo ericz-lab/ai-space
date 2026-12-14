@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { DIRECT_KEY, type DirectApp, type KV, appHref, directLinks, loadDirectOpen, probeAllowed, probeSpace, probeTargets, saveDirectOpen } from "./direct.ts";
+import type { KV } from "./storage.ts";
+import { DIRECT_KEY, type DirectApp, appHref, directLinks, loadDirectOpen, probeAllowed, probeSpace, probeTargets, saveDirectOpen } from "./direct.ts";
 
 const memory = (): KV & { data: Map<string, string> } => {
   const data = new Map<string, string>();

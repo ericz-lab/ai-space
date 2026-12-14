@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { ClaudeLive, claudeLiveFingerprint } from "./claude-live.ts";
+import { ClaudeLive, addDirArgs, claudeLiveFingerprint } from "./claude-live.ts";
+import { claudeCliArgs, claudeConversation } from "./cli-handoff.ts";
 import { LivePool } from "./live.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import { gatewayFigures } from "../gateway/trace.ts";
@@ -28,9 +29,12 @@ import { assertCompletionMode, CHAT_EFFORTS, FILE_NAME_PATTERN, PERMISSION_MODES
  * prompt. `--system-prompt` replaces the prompt, `--tools ""` drops the tool
  * set, `--strict-mcp-config` drops the servers; the same prompt then costs 393
  * tokens. A call that asks for tools gets exactly those and nothing else.
- * Thinking is the other fixed cost: the CLI thinks before every answer, ten
- * times a one-line translation's tokens; a request's `thinking` cap becomes
- * `MAX_THINKING_TOKENS` in the runtime's environment, 0 turning it off.
+ * Thinking is the other fixed cost. A request's `thinking` cap becomes
+ * `MAX_THINKING_TOKENS` in the runtime's environment. Claude Code applies it
+ * only to models with a fixed thinking budget; on Opus 5.5, Sonnet 5.5,
+ * Haiku 5.5 and the Fable models it has no effect (0 included) and the effort
+ * level decides how much they think. `complete` passes no effort, so those
+ * models run at the CLI's default.
  *
  * Files (the chat service's image attachments) are opened by the CLI's Read
  * tool: the call gets `Read` among its tools and a note at the end of the
@@ -144,6 +148,20 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
     closeLive: () => live.closeAll(),
 
     transcript: (cwd, sid) => readClaudeTranscript(cwd, sid, spec.transcriptHome),
+
+    // Develop: chat or CLI (docs/develop.md#chat-or-cli): the same binary, gateway and environment as a chat turn's
+    interactiveCli(s) {
+      // Local whatever `ssh` says, as chat is.
+      const r = route();
+      if ("error" in r) return { error: r.error };
+      const sid = s.sessionId ?? s.newSessionId;
+      return {
+        argv: [...r.bin, ...claudeCliArgs(s)],
+        env: (spec.magpie || space ? r.env(s.env) : s.env) ?? s.env,
+        conversation: (since, exclude) => claudeConversation(s.cwd, sid, since, exclude, spec.transcriptHome),
+      };
+    },
+    closeLiveSession: (sid) => live.closeSession(sid),
   };
 }
 
@@ -361,11 +379,11 @@ export function agentArgs(run: Pick<AgentRun, "model" | "permissionMode" | "allo
 export function chatArgs(t: ChatTurn, extra: string[] = []): string[] {
   const args = ["-p", ...(t.images?.length ? ["--input-format", "stream-json"] : []), "--output-format", "stream-json", "--verbose", "--include-partial-messages"];
   if (t.model) args.push("--model", t.model);
-  if (t.sessionId) args.push("--resume", t.sessionId);
+  if (t.sessionId) args.push("--resume", t.sessionId, ...(t.fork ? ["--fork-session"] : []), ...(t.fork && t.resumeAt ? ["--resume-session-at", t.resumeAt] : []));
   if ((PERMISSION_MODES as readonly string[]).includes(t.permissionMode ?? "")) args.push("--permission-mode", t.permissionMode!);
   if (t.effort && (CHAT_EFFORTS as readonly string[]).includes(t.effort)) args.push("--effort", t.effort);
   if (t.systemPrompt) args.push("--append-system-prompt", t.systemPrompt);
-  if (t.allowedTools?.length) args.push("--allowedTools", t.allowedTools.join(","));
+  args.push(...addDirArgs(t));
   args.push(...extra);
   return args;
 }

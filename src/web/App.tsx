@@ -2,47 +2,41 @@ import type { AgentIntentView } from "../space/shortcuts/agent-intents.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type CatalogChange, CatalogWelcome } from "./AppCatalog.tsx";
 import { AddForm, UninstallForm } from "./AppForms.tsx";
-import MachineClis from "./MachineClis.tsx";
-import GatewaySettings from "./GatewaySettings.tsx";
-import ModelPreference from "./ModelPreference.tsx";
-import { AccountSettings, loadAuth } from "./Auth.tsx";
 import Chat, { type Ask, type Draft } from "./Chat.tsx";
-import { PAGE, chatHref, linkedAgent, pageAgent, pageHref, pageSection, pageSession, type PageLink, type PanelLink, parsePageLink, parsePanelLink } from "./panel-link.ts";
-import { HOST_EVENT, type HostSlot, hostGroups, hostItem, hostSlots, shownSection, slotKey } from "./settings-host.ts";
+import { PAGE, chatHref, linkedAgent, pageAgent, pageHref, pageSession, type PageLink, type PanelLink, parsePageLink, parsePanelLink } from "./panel-link.ts";
 import { type HostPage, type HostPageLink, hostPageSection, openHostPage, pageAddress, parseHostPageLink, reloadHostPage } from "./host-pages.ts";
 import { PageContext } from "./page-context.ts";
 import Pet, { BUILTIN, DEFAULT_PET } from "./Pet.tsx";
-import PetField from "./PetField.tsx";
+import { agentRing, useSpaceMood } from "./space-mood.ts";
 import Tasks from "./Tasks.tsx";
 import Terminal from "./Terminal.tsx";
-import Desktop from "./Desktop.tsx";
-import Usage from "./Usage.tsx";
-import Activity from "./Activity.tsx";
-import AppModels from "./AppModels.tsx";
-import Events from "./Events.tsx";
+import Desktop from "./remote-desktop/Desktop.tsx";
 import Inbox from "./Inbox.tsx";
-import Orders from "./Orders.tsx";
+import Orders from "./orders/Orders.tsx";
+import Pages from "./Pages.tsx";
+import Develop from "./develop/Develop.tsx";
 import Library, { libraryEntries } from "./Library.tsx";
 import Omnibox from "./Omnibox.tsx";
 import Shortcuts from "./Shortcuts.tsx";
 import Store from "./Store.tsx";
+import { useLinger } from "./Window.tsx";
 import Pager from "./Pager.tsx";
 import ScreenNav, { PhoneNav, ScreenEdges } from "./ScreenNav.tsx";
-import { BUILTINS, type Builtin, HOME, type Screen, addScreen, entryKey, move, parseKey, pin, removeScreen, seedScreens, unpin } from "./screens.ts";
+import { BUILTIN_PAGES, type Builtin, HOME, isBuiltin, type Screen, addScreen, entryKey, move, parseKey, pin, removeScreen, seedScreens, unpin } from "./screens.ts";
 import { canonicalItems, groupAgents, groupById, groupOf, preferredMachine } from "./agent-groups.ts";
-import { BUILTIN_ICONS, fmtDuration, getJson, recordOpen, relTime, repoUrl, sendJson, type AgentInfo, type AppInfo, type BuiltinIcons, type InboxSummary, type UsageKind, type UsageRow, type WidgetInfo } from "./api.ts";
-import { LANGS, type Lang, localized, saveLang, useLang } from "./i18n.ts";
-import { loadVoiceLanguage, saveVoiceLanguage, VOICE_LANGUAGES, type VoiceLanguageSetting } from "./voice.ts";
-import SettingsStatus from "./SettingsStatus.tsx";
-import { SECTION_LABEL, type SettingsSection, SettingsNav, saveSection, savedSection } from "./SettingsNav.tsx";
-import Packages from "./Packages.tsx";
-import FeedbackSettings from "./FeedbackSettings.tsx";
-import { backdropOf, previewAppearance, useAccentParam, useAppearance } from "./theme.ts";
-import { DirectContext, appHref, directLinks, loadDirectOpen, saveDirectOpen, useDirectSpaces } from "./direct.ts";
-import ThemeSettings from "./ThemeSettings.tsx";
+import { getJson, recordOpen, repoUrl, sendJson, type AgentInfo, type AppInfo, type UsageKind, type WidgetInfo } from "./api.ts";
+import { BUILTIN_ICONS, type BuiltinIcons } from "../space/panel/builtin-icons.ts";
+import { fmtDuration, relTime } from "./format.ts";
+import { type Lang, localized, useLang } from "./i18n.ts";
+import Settings, { type Prefs, useSettings } from "./Settings.tsx";
+import { backdropOf, useAccentParam, useAppearance } from "./theme.ts";
+import { DirectContext, appHref, directLinks, loadDirectOpen, useDirectSpaces } from "./direct.ts";
 import { type DragProps, HEALTH, STATUS, Tile } from "./Tiles.tsx";
-import { WidgetArea } from "./WidgetArea.tsx";
-import { type Align, type LayoutWrite, applyWrite } from "./widget-layout.ts";
+import { WidgetArea } from "./widgets/WidgetArea.tsx";
+import { ConfirmButton, Toast } from "./Controls.tsx";
+import { type Align, type LayoutWrite, applyWrite } from "./widgets/widget-layout.ts";
+import { stored } from "./storage.ts";
+import { useLauncherBadges } from "./launcher-badges.ts";
 
 // Launcher-style panel: App and Agent tiles with hover details, widget cards, a chat window.
 // The page is a row of screens (docs/panel.md#screens): the library with everything on the left,
@@ -57,11 +51,8 @@ import { type Align, type LayoutWrite, applyWrite } from "./widget-layout.ts";
 // Entries from peer machines say where they run in their hover details and are muted while that peer is down.
 // Every string the panel owns goes through `t` (i18n.ts); manifest text is picked with `localized`.
 
-/** `petBuiltin` is the chosen pet, a name in Pet.tsx `BUILTIN`. */
-type Prefs = { noPop?: boolean; noPet?: boolean; noWidget?: boolean; petBuiltin?: string };
-
-/** Floating panels over the page; one at a time. */
-type Panel = "settings" | "chat" | "tasks" | "terminal" | "desktop" | "inbox" | "shortcuts" | "store" | "orders";
+/** Floating panels over the page, one at a time: a built-in's window, the chat or the tasks. */
+type Panel = Builtin | "chat" | "tasks";
 
 /**
  * What is behind the page: the three glow blobs, or the preset's backdrop (theme.ts) framed from
@@ -93,31 +84,6 @@ function Backdrop() {
   );
 }
 
-/**
- * A section a host draws (settings-host.ts): an empty element handed to the host while it is
- * shown, taken back when it goes. The panel puts nothing in it.
- */
-function HostSection({ section, asked, className = "sethost" }: { section: string; asked?: string; className?: string }) {
-  const el = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const host = window.__panelHost?.settings;
-    const node = el.current;
-    if (!host || !node) return;
-    try {
-      host.mount(node, section, asked && asked !== section ? asked : undefined);
-    } catch { /* the host's own failure leaves the section empty */ }
-    return () => {
-      try {
-        host.unmount(node);
-      } catch { /* as above */ }
-    };
-  }, [section, asked]);
-  return <div ref={el} className={className} data-section={section} />;
-}
-
-/** A host's rows in a place of a Space's own section (settings-host.ts `slots`), nothing when it fills none. */
-const HostRows = ({ slot, slots }: { slot: HostSlot; slots: HostSlot[] }) => (slots.includes(slot) ? <HostSection key={slot} section={slotKey(slot)} className="sethost-rows" /> : null);
-
 /** `onLang` changes the language of the whole page; the root (main.tsx) owns the value and provides it. */
 /**
  * The iPhone client (mobile/ios) shows this page in its Panel tab and has its own screens, library
@@ -132,11 +98,13 @@ const IN_PHONE_APP = typeof navigator !== "undefined" && /\bAISpaceMobile\//.tes
  * all its pages (Pager.tsx), so a swipe moves it with the fingers; the dock and its hint are
  * not drawn, Escape in the library goes back to the screen shown last, and the root says where the
  * page is (`data-panel-page`: "library" or the screen's index) for the host. Without the attribute nothing changes. A built-in tile is a page of its
- * own there too (`BUILTIN_PAGES`): the host makes the new tab it asks for one of its own tabs.
+ * own there too (`PAGES_IN_TABS`): the host makes the new tab it asks for one of its own tabs.
  */
 const HOST_NAV = typeof document !== "undefined" && document.documentElement.dataset.panelHost === "desktop";
 /** A built-in tile opens its page in a new tab, as an app's does; the phone app has no tabs, so there it opens over the page. */
-const BUILTIN_PAGES = !IN_PHONE_APP;
+const PAGES_IN_TABS = !IN_PHONE_APP;
+/** How often the launcher reads the agents' states for their rings while a screen holds an agent. */
+const AGENT_RING_MS = 4_000;
 // A built-in page fills its tab (styles.css `.page-mode`); inside a host, while a host page is in front (App's `front`).
 if (PAGE && typeof document !== "undefined") document.documentElement.classList.add("page-mode");
 
@@ -186,109 +154,38 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     if (panel === "chat") void reload();
     setPanel(null);
   };
+  // The windows mounted only while open stay a moment longer, for their exit (Window.tsx).
+  const settingsLinger = useLinger(panel === "settings");
+  const storeLinger = useLinger(panel === "store");
+  const desktopLinger = useLinger(panel === "desktop");
+  const pagesLinger = useLinger(panel === "pages");
+  const developLinger = useLinger(panel === "develop");
   // The chat opens on the space agent by default; an agent tile switches to that agent.
-  const [chatAgent, setChatAgent] = useState<AgentInfo>({ id: "space/assistant", app: "space", name: "assistant", title: "Space Assistant", i18n: { zh: { title: "空间助手" } }, avatar: "/assistant.svg", appIcon: "✨", runtime: "claude" });
+  const [chatAgent, setChatAgent] = useState<AgentInfo>(SPACE_ASSISTANT);
   const [prefs, setPrefs] = useState<Prefs>(() => {
-    try {
-      return (JSON.parse(localStorage.getItem("panel-prefs") || "{}") as Prefs) || {};
-    } catch {
-      return {};
-    }
+    const saved = stored.getJson("panel-prefs");
+    return saved && typeof saved === "object" ? (saved as Prefs) : {};
   });
   const savePrefs = (n: Prefs) => {
-    localStorage.setItem("panel-prefs", JSON.stringify(n));
+    stored.setJson("panel-prefs", n);
     return n;
   };
   const togglePref = (k: "noPop" | "noPet" | "noWidget") => setPrefs((p) => savePrefs({ ...p, [k]: !p[k] }));
-  const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguageSetting>(loadVoiceLanguage);
   const pet = prefs.petBuiltin && BUILTIN[prefs.petBuiltin] ? prefs.petBuiltin : DEFAULT_PET;
   const setPet = (name: string) => setPrefs((p) => savePrefs({ ...p, petBuiltin: name }));
   // Settings is open as a window (over the launcher, or a browser's tab of its own) or as a host's page.
-  const setsFloating = panel === "settings";
-  const setsOpen = setsFloating || hostPages.some((p) => p.page === "settings");
-  useEffect(() => {
-    if (!setsFloating || PAGE) return;
-    // Escape goes one step back: out of the field being typed in, then from a page to its section,
-    // then out of the settings. What is half typed is not lost to one key.
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      const el = e.target;
-      if (el instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !(el instanceof HTMLInputElement && /^(checkbox|radio|button|range|color|file)$/.test(el.type))) return el.blur();
-      settingsEscape.current();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [setsFloating]);
-  const settingsEscape = useRef<() => void>(() => setPanel(null));
-  // An appearance draft is previewed while the settings are open, whichever section is shown, and dropped when they close.
-  useEffect(() => {
-    if (!setsOpen) previewAppearance(null);
-  }, [setsOpen]);
-  // The account section exists only under built-in sign-in (docs/auth.md).
-  const [hasAccount, setHasAccount] = useState(false);
-  useEffect(() => {
-    if (setsOpen) void loadAuth().then((s) => setHasAccount(s.mode === "builtin" && !!s.signedIn)).catch(() => {});
-  }, [setsOpen]);
-  const setSections: SettingsSection[] = ["general", "appearance", "models", "gateway", "automation", "feedback", "usage", "status", "packages", ...(hasAccount ? ["account" as const] : [])];
-  // What a host adds to the navigation (settings-host.ts; the desktop client's own sections), none in a browser.
-  const [hostSets, setHostSets] = useState(hostGroups);
-  const [hostRows, setHostRows] = useState(hostSlots);
-  useEffect(() => {
-    const read = () => {
-      setHostSets(hostGroups());
-      setHostRows(hostSlots());
-    };
-    window.addEventListener(HOST_EVENT, read);
-    read();
-    return () => window.removeEventListener(HOST_EVENT, read);
-  }, []);
-  // The section asked for: the page's address (`?section=`, read once and dropped from it, so a
-  // reload shows the section shown last), else the one shown last; shown as `shownSection` decides.
-  const [setSectionPicked, setSetSection] = useState<string>(() => {
-    const asked = pageSection(location.search);
-    if (asked) {
-      const q = new URLSearchParams(location.search);
-      q.delete("section");
-      history.replaceState(history.state, "", `${location.pathname}?${q.toString()}${location.hash}`);
-    }
-    return asked ?? savedSection() ?? "general";
-  });
-  const setSection = shownSection(setSectionPicked, setSections, hostSets);
-  const hostShown = hostItem(hostSets, setSection);
-  const ownSection = (hostShown ? "general" : setSection) as SettingsSection;
-  const [settingsPage, setSettingsPageRaw] = useState<"appModels" | "tasks" | "events" | "usage" | "activity" | null>(null);
-  // The app whose model page Settings shows: the Models section lists the apps itself, and a click
-  // opens that app's page as the section's sub-page, so back returns to the list.
-  const [appModelsApp, setAppModelsApp] = useState<string | null>(null);
-  // The app whose tasks Settings shows, one level under the tasks page: back returns to the list of apps.
-  const [tasksApp, setTasksApp] = useState<string | null>(null);
-  const setSettingsPage = (p: typeof settingsPage) => {
-    setAppModelsApp(null);
-    setTasksApp(null);
-    setSettingsPageRaw(p);
-  };
-  const openAppModel = (app: string | null) => {
-    setAppModelsApp(app);
-    setSettingsPageRaw(app ? "appModels" : null);
-  };
-  const pickSection = (s: string) => {
-    setSettingsPage(null);
-    setSetSection(s);
-    saveSection(s);
-  };
+  const settings = useSettings(panel === "settings" || hostPages.some((p) => p.page === "settings"));
+  const pickSection = settings.pick;
   const openSettings = () => setPanel("settings");
-  const openTerminal = () => setPanel("terminal");
-  const openDesktop = () => setPanel("desktop");
-  const openInbox = () => setPanel("inbox");
   const openShortcuts = () => setPanel("shortcuts");
-  const openOrders = () => setPanel("orders");
+  // The session a link (`#develop=<id>`) names, for the Develop page to open.
+  const [developFocus, setDevelopFocus] = useState<{ session?: number; at: number } | null>(null);
   // The order a link (`#order=<id>`) names, for the Orders window to open its topic.
-  const [orderFocus, setOrderFocus] = useState<{ order: number; at: number } | null>(null);
-  const openStore = () => setPanel("store");
+  const [orderFocus, setOrderFocus] = useState<{ order?: number; group?: number; at: number } | null>(null);
   /** The App Store as a tile opens it: a page in a new tab, over the page in the phone app. */
   const showStore = () => {
     recordOpen("builtin", "store", "panel");
-    if (BUILTIN_PAGES) openPage(pageHref("store"));
+    if (PAGES_IN_TABS) openPage(pageHref("store"));
     else setPanel("store");
   };
   const openTasks = () => setPanel("tasks");
@@ -381,7 +278,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   const askAssistant = (text: string) => {
     const assistant = agents.find((a) => a.app === "space" && !a.peer);
     if (assistant) setChatAgent(assistant);
-    else setChatAgent((cur) => (cur.app === "space" && !cur.peer ? cur : { id: "space/assistant", app: "space", name: "assistant", title: "Space Assistant", i18n: { zh: { title: "空间助手" } }, avatar: "/assistant.svg", appIcon: "✨", runtime: "claude" }));
+    else setChatAgent((cur) => (cur.app === "space" && !cur.peer ? cur : SPACE_ASSISTANT));
     setAsk((cur) => ({ id: (cur?.id ?? 0) + 1, text }));
     setPanel("chat");
   };
@@ -446,8 +343,9 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     if (!link) return;
     if (link.open !== "chat") {
       setLink(null);
-      if (link.open === "orders" && link.order) setOrderFocus({ order: link.order, at: Date.now() });
+      if (link.open === "orders" && (link.order || link.group)) setOrderFocus({ ...(link.order ? { order: link.order } : { group: link.group }), at: Date.now() });
       if (link.open === "settings" && link.section) pickSection(link.section);
+      if (link.open === "develop" && link.session) setDevelopFocus({ session: link.session, at: Date.now() });
       setPanel(link.open);
       return;
     }
@@ -474,7 +372,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     reloadActive.current = Promise.all([getJson<{ apps: AppInfo[]; builtins?: BuiltinIcons }>("/api/apps"), getJson<{ agents: AgentInfo[] }>("/api/agents")])
       .then(([p, a]) => {
         setApps(p.apps);
-        if (p.builtins) setBuiltins(p.builtins);
+        if (p.builtins) setBuiltins({ ...BUILTIN_ICONS, ...p.builtins });
         setAgents(a.agents);
         setChatAgent((current) => a.agents.find((agent) => agent.id === current.id) ?? current);
         setLoaded(true);
@@ -502,94 +400,8 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     };
   }, []);
 
-  // Widgets: once on load, then every 5 minutes while visible; the server caches per widget refresh.
-  const [widgets, setWidgets] = useState<WidgetInfo[]>([]);
-  // Ids of the widgets removed from the panel; the settings can show them again.
-  const [hiddenWidgets, setHiddenWidgets] = useState<string[]>([]);
-  const [widgetsTried, setWidgetsTried] = useState(false);
-  const pullWidgets = () =>
-    getJson<{ widgets: WidgetInfo[]; hidden?: string[] }>("/api/widgets")
-      .then((d) => {
-        setWidgets(d.widgets || []);
-        setHiddenWidgets(d.hidden || []);
-      })
-      .catch(() => {})
-      .finally(() => setWidgetsTried(true));
-  useEffect(() => {
-    const pull = () => {
-      if (!document.hidden) void pullWidgets();
-    };
-    pull();
-    const t = setInterval(pull, 300_000);
-    document.addEventListener("visibilitychange", pull);
-    return () => {
-      clearInterval(t);
-      document.removeEventListener("visibilitychange", pull);
-    };
-  }, []);
-
-  // The inbox tile's badge: unread threads, once on load, every minute while visible and when the
-  // page is shown or focused again; the inbox window reports every change it makes.
-  const [inbox, setInbox] = useState<InboxSummary | null>(null);
-  useEffect(() => {
-    const pull = () => {
-      if (!document.hidden)
-        getJson<{ summary: InboxSummary }>("/api/inbox?filter=unread&limit=1")
-          .then((d) => setInbox(d.summary))
-          .catch(() => {});
-    };
-    pull();
-    const t = setInterval(pull, 60_000);
-    document.addEventListener("visibilitychange", pull);
-    // Back from another window or tab (threads read there): no visibility change, so on focus too.
-    window.addEventListener("focus", pull);
-    return () => {
-      clearInterval(t);
-      document.removeEventListener("visibilitychange", pull);
-      window.removeEventListener("focus", pull);
-    };
-  }, []);
-
-  // The App Store tile's badge: installed apps with a newer release, counted by the server from the
-  // catalogs it has cached (it never waits for the network); on load, every 5 minutes while visible,
-  // and after each change made in the store.
-  const [storeUpdates, setStoreUpdates] = useState(0);
-  const pullStoreUpdates = () =>
-    getJson<{ count: number }>("/api/app-catalog/updates")
-      .then((d) => setStoreUpdates(d.count))
-      .catch(() => {});
-  useEffect(() => {
-    const pull = () => {
-      if (!document.hidden) void pullStoreUpdates();
-    };
-    pull();
-    const t = setInterval(pull, 300_000);
-    document.addEventListener("visibilitychange", pull);
-    return () => {
-      clearInterval(t);
-      document.removeEventListener("visibilitychange", pull);
-    };
-  }, []);
-
-  // The last 30 days of use (docs/usage.md), for the hover line and the library's "Most used"
-  // order: on load, every 5 minutes while visible, and each time the library opens.
-  const [usage, setUsage] = useState<Map<string, UsageRow>>(new Map());
-  const pullUsage = () =>
-    getJson<{ usage: UsageRow[] }>("/api/usage?window=30d")
-      .then((d) => setUsage(new Map(d.usage.map((r) => [entryKey(r.kind, r.key), r]))))
-      .catch(() => {});
-  useEffect(() => {
-    const pull = () => {
-      if (!document.hidden) void pullUsage();
-    };
-    pull();
-    const t = setInterval(pull, 300_000);
-    document.addEventListener("visibilitychange", pull);
-    return () => {
-      clearInterval(t);
-      document.removeEventListener("visibilitychange", pull);
-    };
-  }, []);
+  // The widget cards, the built-in tiles' badges and the use counts, read in the background (launcher-badges.ts).
+  const { widgets, setWidgets, hiddenWidgets, setHiddenWidgets, widgetsTried, pullWidgets, inbox, setInbox, developWaiting, storeUpdates, pullStoreUpdates, usage, pullUsage } = useLauncherBadges({ developOpen: panel === "develop" });
   const usageHint = (key: string) => {
     const u = usage.get(key);
     if (!u || (!u.opens && !u.activeMs)) return null;
@@ -655,6 +467,10 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   const [layoutState, setLayoutState] = useState<"loading" | "ok" | "failed">("loading");
   // Where a widget row's free space goes (docs/panel.md#resize-a-widget).
   const [widgetAlign, setWidgetAlign] = useState<Align>("start");
+  // The agent tiles' rings (docs/panel.md#agent-state): each agent's state from the Space's mood,
+  // read every few seconds while a screen holds an agent and the launcher is shown.
+  const agentsPinned = !pageShown && !!screens?.some((s) => s.items.some((k) => k.startsWith("agent:")));
+  const mood = useSpaceMood(agentsPinned ? AGENT_RING_MS : null);
   useEffect(() => {
     getJson<{ layout: { screens: Screen[] | null; widgetAlign?: Align } }>("/api/panel/layout")
       .then((d) => {
@@ -787,8 +603,6 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     const root = document.documentElement;
     root.dataset.panelPage = pos === -1 ? "library" : String(pos);
   }, [pos, screens?.length]);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  useEffect(() => setConfirmDelete(false), [pos, editing]);
   const deleteScreen = (id: string) => {
     updateScreens((cur) => removeScreen(cur, id));
     setDir("from-left");
@@ -839,7 +653,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
         return;
       }
       // Escape in the library's empty search field leaves the library too.
-      const emptySearch = e.target instanceof HTMLInputElement && e.target.classList.contains("lib-search") && !e.target.value;
+      const emptySearch = e.target instanceof HTMLInputElement && !!e.target.closest(".lib-search") && !e.target.value;
       // Escape leaves edit mode, as the Done button does.
       if (e.key === "Escape" && k.editing && !k.floating) return setEditing(false);
       if (e.key === "Escape" && k.pos === -1 && !k.floating && (emptySearch || !typing(e.target))) return k.go(HOST_NAV ? Math.min(lastScreen.current, (screensRef.current?.length ?? 1) - 1) : 0);
@@ -930,7 +744,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
         }
       : undefined;
 
-  const entries = useMemo(() => libraryEntries({ apps, agents: shownAgents, widgets: prefs.noWidget ? [] : widgets, builtins, builtinPages: BUILTIN_PAGES }, lang, t, accent, direct), [apps, shownAgents, widgets, builtins, prefs.noWidget, lang, t, accent, direct]);
+  const entries = useMemo(() => libraryEntries({ apps, agents: shownAgents, widgets: prefs.noWidget ? [] : widgets, builtins, builtinPages: PAGES_IN_TABS }, lang, t, accent, direct), [apps, shownAgents, widgets, builtins, prefs.noWidget, lang, t, accent, direct]);
 
   /** Opens an agent's chat or one of the panel's own windows, from the library. */
   const openEntry = (key: string) => {
@@ -940,17 +754,19 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       if (a) openAgent(a);
     } else if (e?.kind === "builtin") {
       // A built-in this panel does not know (a newer client's) opens nothing rather than another one.
-      if (!(BUILTINS as readonly string[]).includes(e.id)) return;
-      const b = e.id as Builtin;
-      if (BUILTIN_PAGES) openPage(pageHref(b));
+      if (!isBuiltin(e.id)) return;
+      const b = e.id;
+      if (PAGES_IN_TABS) openPage(pageHref(b));
       else setPanel(b);
     }
   };
 
   // The details under the pointer: shown on the library's tiles (Home, left of the screens), not on
   // the screens' own tiles, and not in add mode.
-  const builtinText = (b: Builtin) =>
-    b === "store" ? { title: t("store.title"), blurb: t("store.blurb"), fallback: "🛍️" } : b === "orders" ? { title: t("orders.title"), blurb: t("orders.blurb"), fallback: "📜" } : b === "inbox" ? { title: t("inbox.title"), blurb: t("inbox.blurb"), fallback: "📥" } : b === "shortcuts" ? { title: t("sc.title"), blurb: t("sc.blurb"), fallback: "⚡" } : b === "terminal" ? { title: t("term.title"), blurb: t("term.blurb"), fallback: "⌨️" } : b === "desktop" ? { title: t("desk.title"), blurb: t("desk.blurb"), fallback: "🖥️" } : { title: t("settings.title"), blurb: t("settings.blurb"), fallback: "⚙️" };
+  const builtinText = (b: Builtin) => {
+    const p = BUILTIN_PAGES[b];
+    return { title: t(p.title), blurb: t(p.blurb), fallback: p.fallback };
+  };
   // A built-in page's tab is named after it, as an app's is.
   useEffect(() => {
     if (PAGE) document.title = `${PAGE === "chat" ? localized(lang, chatAgent).title : builtinText(PAGE).title} · ai-space`;
@@ -979,6 +795,10 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
         return <Inbox open={shown} onClose={onClose} onSummary={setInbox} />;
       case "orders":
         return <Orders open={shown} onClose={onClose} focus={null} />;
+      case "pages":
+        return <Pages open={shown} onClose={onClose} />;
+      case "develop":
+        return <Develop open={shown} onClose={onClose} focus={null} />;
       case "shortcuts":
         return <Shortcuts open={shown} onClose={onClose} onOpenTasks={openTasks} />;
       case "store":
@@ -1063,7 +883,6 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   // One screen: its tiles (apps, agents, the panel's own) in a grid, then its widget cards. A key
   // whose entry is gone (uninstalled, a peer that left) is skipped and stays in the layout.
   const builtinTile = (b: Builtin, key: string, onRemove: () => void, drag: DragProps) => {
-    const open = b === "store" ? openStore : b === "orders" ? openOrders : b === "inbox" ? openInbox : b === "shortcuts" ? openShortcuts : b === "terminal" ? openTerminal : b === "desktop" ? openDesktop : openSettings;
     const text = builtinText(b);
     return (
       <Tile
@@ -1072,8 +891,8 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
         fallback={text.fallback}
         name={text.title}
         editing={editing}
-        href={BUILTIN_PAGES ? pageHref(b) : undefined}
-        onOpen={BUILTIN_PAGES ? undefined : open}
+        href={PAGES_IN_TABS ? pageHref(b) : undefined}
+        onOpen={PAGES_IN_TABS ? undefined : () => setPanel(b)}
         onUse={() => recordOpen("builtin", b, "panel")}
         onRemove={onRemove}
         removeTitle={t("screens.unpin")}
@@ -1081,7 +900,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
         dragProps={drag}
         className="builtin"
         entry={key}
-        badge={b === "inbox" && inbox ? { n: inbox.unread, title: t("inbox.badge", { n: inbox.unread }) } : b === "store" && storeUpdates ? { n: storeUpdates, title: t("store.badge", { n: storeUpdates }) } : undefined}
+        badge={b === "inbox" && inbox ? { n: inbox.unread, title: t("inbox.badge", { n: inbox.unread }) } : b === "store" && storeUpdates ? { n: storeUpdates, title: t("store.badge", { n: storeUpdates }) } : b === "develop" && developWaiting ? { n: developWaiting, title: t("develop.badge", { n: developWaiting }) } : undefined}
       />
     );
   };
@@ -1102,23 +921,28 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       entry={key}
     />
   );
-  const agentTile = (a: AgentInfo, key: string, onRemove: () => void, drag: DragProps) => (
-    <Tile
-      key={key}
-      icon={a.avatar}
-      fallback="🦾"
-      name={localized(lang, a).title}
-      editing={editing}
-      onOpen={() => openAgent(a)}
-      onRemove={onRemove}
-      removeTitle={t("screens.unpin")}
-      showPop={false}
-      dragProps={drag}
-      corner={a.app !== "space" && a.appIcon !== a.avatar ? a.appIcon : undefined}
-      className="agent"
-      entry={key}
-    />
-  );
+  const agentTile = (a: AgentInfo, key: string, onRemove: () => void, drag: DragProps) => {
+    const name = localized(lang, a).title;
+    const ring = agentRing(mood, a);
+    return (
+      <Tile
+        key={key}
+        icon={a.avatar}
+        fallback="🦾"
+        name={name}
+        editing={editing}
+        onOpen={() => openAgent(a)}
+        onRemove={onRemove}
+        removeTitle={t("screens.unpin")}
+        showPop={false}
+        dragProps={drag}
+        corner={a.app !== "space" && a.appIcon !== a.avatar ? a.appIcon : undefined}
+        ring={ring && { state: ring, label: t(ring === "working" ? "tile.agentWorking" : "tile.agentWaiting", { name }) }}
+        className="agent"
+        entry={key}
+      />
+    );
+  };
   const renderScreen = (s: Screen) => {
     const appOf = new Map(apps.map((a) => [a.id, a]));
     const agentOf = (id: string) => groupById(groups, id)?.primary;
@@ -1129,7 +953,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       if (e.kind === "app") return appOf.has(e.id);
       if (e.kind === "agent") return !!agentOf(e.id);
       if (e.kind === "widget") return widgetOf.has(e.id) && !prefs.noWidget;
-      return (BUILTINS as readonly string[]).includes(e.id);
+      return isBuiltin(e.id);
     };
     const tiles = s.items.filter((k) => exists(k) && !k.startsWith("widget:"));
     const cards = s.items.filter((k) => exists(k) && k.startsWith("widget:"));
@@ -1214,167 +1038,35 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
 
   /** An entry's title for the App usage window; a key whose entry is gone shows as itself. */
   const nameOf = (kind: UsageKind, key: string) => {
-    if (kind === "builtin") return key === "store" ? t("store.title") : key === "orders" ? t("orders.title") : key === "inbox" ? t("inbox.title") : key === "shortcuts" ? t("sc.title") : key === "terminal" ? t("term.title") : key === "desktop" ? t("desk.title") : key === "settings" ? t("settings.title") : key;
+    if (kind === "builtin") return isBuiltin(key) ? t(BUILTIN_PAGES[key].title) : key;
     const found = kind === "app" ? apps.find((a) => a.id === key) : agents.find((a) => a.id === key);
     return found ? localized(lang, found).title : key;
   };
 
-  const pickLang = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const next = e.target.value as Lang;
-    saveLang(next);
-    onLang(next);
-  };
-
   /** The Settings window: over the launcher, the whole page in a browser's tab of its own, or a host's page (`shown` while in front). */
   const settingsWindow = (shown: boolean, onClose: () => void) => (
-        <div className={`overlay top${shown ? "" : " off"}`} onClick={onClose}>
-          <div className="panel settings" role="dialog" aria-label={t("settings.title")} onClick={(e) => e.stopPropagation()}>
-            <div className="panel-head">
-              <b>{t("settings.title")}</b>
-              <button className="set-close" title={t("common.close")} aria-label={t("common.close")} onClick={onClose}>
-                ✕
-              </button>
-            </div>
-            <div className="setlayout">
-              <SettingsNav sections={setSections} current={setSection} onPick={pickSection} t={t} groups={hostSets} />
-              <div className="setbody" key={settingsPage ?? setSection}>
-                {settingsPage ? <>
-                  <button className="setpage-back" onClick={() => (settingsPage === "tasks" && tasksApp ? setTasksApp(null) : setSettingsPage(null))}>
-                    <span aria-hidden="true">‹</span> {settingsPage === "tasks" && tasksApp ? t("tasks.title") : t(SECTION_LABEL[ownSection])}
-                  </button>
-                  {settingsPage === "usage" && <Usage />}
-                  {settingsPage === "activity" && <Activity nameOf={nameOf} />}
-                  {settingsPage === "appModels" && <AppModels selected={appModelsApp} onSelect={openAppModel} />}
-                  {settingsPage === "tasks" && <Tasks open embedded onClose={close} selected={tasksApp} onSelect={setTasksApp} />}
-                  {settingsPage === "events" && <Events />}
-                </> : <>
-                <h3 className="setpage-title">{hostShown ? hostShown.item.title : t(SECTION_LABEL[ownSection])}</h3>
-                {hostShown && <HostSection key={setSection} section={setSection} asked={setSectionPicked} />}
-                {setSection === "general" && (
-                  <div className="setcard">
-                    <label className="setrow">
-                      {t("settings.hover")}
-                      <input type="checkbox" role="switch" checked={!prefs.noPop} onChange={() => togglePref("noPop")} />
-                    </label>
-                    <label className="setrow">
-                      {t("settings.pet")}
-                      <input type="checkbox" role="switch" checked={!prefs.noPet} onChange={() => togglePref("noPet")} />
-                    </label>
-                    {!prefs.noPet && <PetField pet={pet} onPet={setPet} />}
-                    <HostRows slot="general/pet" slots={hostRows} />
-                    <label className="setrow">
-                      {t("settings.widgets")}
-                      <input type="checkbox" role="switch" checked={!prefs.noWidget} onChange={() => togglePref("noWidget")} />
-                    </label>
-                    {hiddenWidgets.length > 0 && (
-                      <button className="setrow setlink" onClick={showHiddenWidgets}>
-                        {t("settings.hiddenWidgets", { n: hiddenWidgets.length })}
-                        <span>{t("settings.showAgain")}</span>
-                      </button>
-                    )}
-                    <label className="setrow">
-                      {t("settings.directOpen")}
-                      <input type="checkbox" role="switch" checked={directOpen} onChange={() => { saveDirectOpen(!directOpen); setDirectOpen(!directOpen); }} />
-                    </label>
-                    <p className="setnote">{t("settings.directOpenHelp")}</p>
-                    <label className="setrow">
-                      {t("settings.language")}
-                      <select className="setselect" value={lang} onChange={pickLang}>
-                        {LANGS.map((l) => (
-                          <option key={l.code} value={l.code}>
-                            {l.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="setrow">
-                      {t("settings.voiceLanguage")}
-                      <select
-                        className="setselect"
-                        value={voiceLanguage}
-                        onChange={(e) => {
-                          const next = e.target.value as VoiceLanguageSetting;
-                          saveVoiceLanguage(next);
-                          setVoiceLanguage(next);
-                        }}
-                      >
-                        <option value="">{t("settings.voiceLanguage.same")}</option>
-                        <option value="auto">{t("settings.voiceLanguage.auto")}</option>
-                        {VOICE_LANGUAGES.map((l) => (
-                          <option key={l.code} value={l.code}>
-                            {l.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <HostRows slot="general" slots={hostRows} />
-                  </div>
-                )}
-                {setSection === "appearance" && (
-                  <div className="setcard">
-                    <ThemeSettings />
-                  </div>
-                )}
-                {setSection === "models" && (
-                  <>
-                    <div className="setcard">
-                      <ModelPreference onSaved={() => {
-                        void getJson<{ agents: AgentInfo[] }>("/api/agents").then((d) => {
-                          setAgents(d.agents);
-                          setChatAgent((current) => d.agents.find((a) => a.id === current.id) ?? current);
-                        }).catch(() => {});
-                      }} />
-                    </div>
-                    <MachineClis onGateway={() => pickSection("gateway")} />
-                    <AppModels selected={null} onSelect={openAppModel} />
-                  </>
-                )}
-                {setSection === "gateway" && <GatewaySettings />}
-                {setSection === "automation" && (
-                  <div className="setcard">
-                    <button className="setrow setlink" onClick={() => setSettingsPage("tasks")}>
-                      {t("settings.tasks")}
-                      <span>›</span>
-                    </button>
-                    <button className="setrow setlink" onClick={() => setSettingsPage("events")}>
-                      {t("settings.events")}
-                      <span>›</span>
-                    </button>
-                  </div>
-                )}
-                {setSection === "usage" && (
-                  <div className="setcard">
-                    <button className="setrow setlink" onClick={() => setSettingsPage("usage")}>
-                      {t("settings.usage")}
-                      <span>›</span>
-                    </button>
-                    <button className="setrow setlink" onClick={() => setSettingsPage("activity")}>
-                      {t("settings.activity")}
-                      <span>›</span>
-                    </button>
-                  </div>
-                )}
-                {setSection === "feedback" && <FeedbackSettings />}
-                {setSection === "status" && (
-                  <div className="setcard">
-                    <SettingsStatus />
-                  </div>
-                )}
-                {setSection === "packages" && (
-                  <div className="setcard">
-                    <Packages onChange={reload} />
-                  </div>
-                )}
-                {setSection === "account" && (
-                  <div className="setcard">
-                    <AccountSettings />
-                  </div>
-                )}
-                </>}
-              </div>
-            </div>
-          </div>
-        </div>
+    <Settings
+      state={settings}
+      open={shown}
+      onClose={onClose}
+      onLang={onLang}
+      prefs={prefs}
+      onTogglePref={togglePref}
+      pet={pet}
+      onPet={setPet}
+      hiddenWidgets={hiddenWidgets}
+      onShowHiddenWidgets={showHiddenWidgets}
+      directOpen={directOpen}
+      onDirectOpen={setDirectOpen}
+      onModelSaved={() => {
+        void getJson<{ agents: AgentInfo[] }>("/api/agents").then((d) => {
+          setAgents(d.agents);
+          setChatAgent((current) => d.agents.find((a) => a.id === current.id) ?? current);
+        }).catch(() => {});
+      }}
+      onPackagesChange={reload}
+      nameOf={nameOf}
+    />
   );
 
   // The pages of the row, without their frame: one at a time in a browser, all of them in a host's row (Pager.tsx).
@@ -1386,7 +1078,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
         agents={shownAgents}
         widgets={widgets}
         builtins={builtins}
-        builtinPages={BUILTIN_PAGES}
+        builtinPages={PAGES_IN_TABS}
         screens={rows}
         screenName={screenName}
         target={libTarget}
@@ -1415,9 +1107,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
           <button className="btn2 primary" onClick={() => setEditing(false)}>
             {t("screens.done")}
           </button>
-          {s.id !== HOME && <button className={`btn2${confirmDelete ? " danger" : ""}`} onClick={() => (confirmDelete ? deleteScreen(s.id) : setConfirmDelete(true))}>
-            {confirmDelete ? t("screens.deleteConfirm") : t("screens.delete")}
-          </button>}
+          {s.id !== HOME && <ConfirmButton key={`${s.id}:${pos}`} className="btn2" label={t("screens.delete")} ask={t("screens.deleteConfirm")} onConfirm={() => deleteScreen(s.id)} />}
         </div>
       )}
       {s.id === HOME && !editing && <Omnibox entries={entries} onOpen={openEntry} onAsk={askAssistant} focusSignal={omniFocus} onOpenShortcuts={openShortcuts} onOpenTasks={openTasks} onAgentIntent={askSkillAgent} />}
@@ -1425,8 +1115,6 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       {renderScreen(s)}
     </>
   );
-
-  settingsEscape.current = () => (settingsPage ? (settingsPage === "tasks" && tasksApp ? setTasksApp(null) : setSettingsPage(null)) : setPanel(null));
 
   return (
     <DirectContext.Provider value={direct}>
@@ -1469,10 +1157,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       )}
       {screens && !IN_PHONE_APP && !pageShown && !HOST_NAV && <ScreenNav pos={pos} names={rows.map(screenName)} onGo={go} onNew={newScreen} onSearch={searchLibrary} />}
       {layoutUnsaved && (
-        <div className="lib-toast" role="alert">
-          <span>{t("screens.notSaved")}</span>
-          <button onClick={retryLayout}>{t("screens.retrySave")}</button>
-        </div>
+        <Toast action={{ label: t("screens.retrySave"), onClick: retryLayout }}>{t("screens.notSaved")}</Toast>
       )}
       {!prefs.noPet && !pageShown && <Pet name={pet} />}
       {uninstalling && (
@@ -1481,7 +1166,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
           onClose={() => setUninstalling(null)}
           onDone={() => {
             setUninstalling(null);
-            reload();
+            void reload();
           }}
         />
       )}
@@ -1495,18 +1180,18 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
           onSaved={(app) => {
             if (app && adding.pinTo) pinEntry(entryKey("app", app.id), adding.pinTo);
             setAdding(null);
-            reload();
+            void reload();
           }}
           onCreated={(made) => {
             if (adding.pinTo) pinEntry(entryKey("app", made.app), adding.pinTo);
             setAdding(null);
-            reload();
+            void reload();
             // The template is installed; the assistant now builds what was asked for (docs/app-studio.md).
             askAssistant(t("create.ask", { name: made.app, what: made.description }));
           }}
         />
       )}
-      {panel === "settings" && settingsWindow(true, close)}
+      {settingsLinger && settingsWindow(panel === "settings", close)}
       {/* The built-in pages a host has tabs for (HOST_NAV): mounted while their tab exists, the one in front shown. */}
       {HOST_NAV && hostPages.map((p) => (
         <PageContext.Provider key={p.key} value={{ page: p.page, search: p.search }}>
@@ -1516,13 +1201,17 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       <Tasks open={panel === "tasks"} onClose={close} onBack={openSettings} />
       <Terminal open={panel === "terminal"} onClose={close} />
       {/* Mounted only while open: a screen session must not outlive the window. */}
-      {panel === "desktop" && <Desktop open onClose={close} />}
+      {desktopLinger && <Desktop open={panel === "desktop"} onClose={close} />}
       <Inbox open={panel === "inbox"} onClose={close} onSummary={setInbox} />
       <Orders open={panel === "orders"} onClose={close} focus={orderFocus} />
+      {/* Mounted only while open: its frame loads W-Pages' page when it mounts. */}
+      {pagesLinger && <Pages open={panel === "pages"} onClose={close} />}
+      {/* Mounted only while open: it reads its projects and follows a turn while it shows. */}
+      {developLinger && <Develop open={panel === "develop"} onClose={close} focus={developFocus} />}
       <Shortcuts open={panel === "shortcuts"} onClose={close} onOpenTasks={openTasks} />
       {/* Mounted only while open: it reads the catalog when it mounts. */}
-      {panel === "store" && <Store open onClose={close} onChange={storeChanged} openUrl={appUrl} />}
-      <Chat open={panel === "chat"} agent={chatAgent} agents={agents} apps={apps} onClose={close} onSwitch={openChat} newTab={BUILTIN_PAGES && PAGE !== "chat"} session={pageSessionId ?? undefined} ask={ask} draft={draft} onTurnSettled={() => { void reload(); }} />
+      {storeLinger && <Store open={panel === "store"} onClose={close} onChange={storeChanged} openUrl={appUrl} />}
+      <Chat open={panel === "chat"} agent={chatAgent} agents={agents} apps={apps} onClose={close} onSwitch={openChat} newTab={PAGES_IN_TABS && PAGE !== "chat"} session={pageSessionId ?? undefined} ask={ask} draft={draft} onTurnSettled={() => { void reload(); }} />
     </DirectContext.Provider>
   );
 }

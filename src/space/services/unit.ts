@@ -1,4 +1,4 @@
-import type { Manifest } from "../scheduler/manifest.ts";
+import type { Manifest } from "../manifest/manifest.ts";
 
 /**
  * What a supervised app looks like to systemd: one user unit and one

@@ -60,7 +60,7 @@ test("the routes for a hub list tasks and runs and change only a task's model", 
 test("a scheduled HTTP run uses the saved model all the way through a completion", async () => {
   const runtimes = registry();
   const seen: string[] = [];
-  const app = Bun.serve({ port: 0, fetch: async (req) => {
+  const app = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async (req) => {
     const requested = req.headers.get("x-space-model")!;
     const selected = runtimes.resolve(requested);
     seen.push(`${selected.runtime.name}/${selected.model}`);
@@ -70,7 +70,7 @@ test("a scheduled HTTP run uses the saved model all the way through a completion
   const store = new Store(":memory:");
   const scheduler = new Scheduler({ store, log: () => {} });
   try {
-    const task = scheduler.addTask({ app: "news", name: "classify", schedule: { kind: "every", everyMs: 60_000 }, target: { kind: "http", method: "POST", url: `http://localhost:${app.port}`, model: "codex/basic" } });
+    const task = scheduler.addTask({ app: "news", name: "classify", schedule: { kind: "every", everyMs: 60_000 }, target: { kind: "http", method: "POST", url: `http://127.0.0.1:${app.port}`, model: "codex/basic" } });
     scheduler.patchTask(task.id, { model: "codex/junior" });
     await scheduler.tick(); await scheduler.idle();
     expect(store.listRuns(task.id)[0]!.status).toBe("ok");

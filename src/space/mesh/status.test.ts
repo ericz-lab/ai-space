@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { fixture, NOW, ago } from "./testing.ts";
-import { findCli, isMeshHost, isOwnMeshHost, KNOWN_CLIS, LIVE_HANDSHAKE_MS, MeshReader, meshNode, parseStatus, type MeshRunner } from "./status.ts";
+import { findCli, isMeshHost, KNOWN_CLIS, LIVE_HANDSHAKE_MS, MeshReader, meshNode, parseStatus, type MeshRunner } from "./status.ts";
 
 test("the client's status becomes this node and its peers, with each peer's path", () => {
   const s = parseStatus(fixture(), NOW);
@@ -42,9 +42,6 @@ test("a mesh host is an address or a full name the client reports for another no
   // Nothing is a mesh host without a running client.
   expect(isMeshHost(parseStatus({ BackendState: "Stopped" }), "100.64.0.2")).toBe(false);
   expect(isMeshHost(undefined, "100.64.0.2")).toBe(false);
-  // This node's own names, for the host check.
-  for (const h of ["100.64.0.3", "macbook.ts.internal", "[fd7a:115c:a1e0::3]"]) expect(isOwnMeshHost(s, h)).toBe(true);
-  for (const h of ["100.64.0.2", "macbook", "100.64.0.30"]) expect(isOwnMeshHost(s, h)).toBe(false);
 });
 
 test("the CLI is SPACE_MESH_CLI, else on the path, else a known location", () => {

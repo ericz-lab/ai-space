@@ -1,5 +1,9 @@
-import { bearer } from "../auth.ts";
-import { DelegationError, type DelegationService, type RunCaller, type RunTokens } from "./delegations.ts";
+import { bearer } from "../auth/caller.ts";
+import { DelegationError, type DelegationService } from "./delegations.ts";
+import type { RunCaller, RunTokens } from "./run-tokens.ts";
+import { bodyFields } from "../decode.ts";
+import type { RaceService } from "./races.ts";
+import { error, json, type Handler } from "../http.ts";
 
 /**
  * The delegation routes (docs/orders.md#routes-and-commands). A delegating agent's run reaches them
@@ -12,14 +16,22 @@ import { DelegationError, type DelegationService, type RunCaller, type RunTokens
  *   GET  /api/delegations/:id          token/owner → { ok, delegation, notes, tail }
  *   GET  /api/delegations?session=     token/owner → { ok, delegations } (a token: its own session's, whatever is asked)
  *
+ * Races (docs/orders.md#race), the same callers:
+ *
+ *   POST /api/delegations/races             run token   { to, models: [runtime/tier, ...], brief } → 201 { ok, race }
+ *   GET  /api/delegations/races?session=    token/owner → { ok, races }
+ *   GET  /api/delegations/races/:id         token/owner → { ok, race }
+ *   POST /api/delegations/races/:id/stop    token/owner → { ok, stopped, racers: [{ id, stopped, last }] }
+ *   POST /api/delegations/races/:id/pick    token/owner { delegation } → { ok, race, winner, losers }
+ *
  * The routes check their callers themselves (the gate's `self` policy): a run token is not one of
  * the credentials the gate knows, and an app's token is refused here.
  */
 
-type Handler = (req: Request & { params: Record<string, string> }) => Response | Promise<Response>;
-
 export type DelegationApiOptions = {
   service: DelegationService;
+  /** Races; absent: the race routes answer 404. */
+  races?: RaceService;
   tokens: RunTokens;
   /** Undefined when the request is the owner's (a session, a device, the operator, or no gate at all); else the refusal. */
   owner: (req: Request) => Promise<Response | undefined>;
@@ -29,9 +41,11 @@ export function createDelegationRoutes(opts: DelegationApiOptions): Record<strin
   /** The caller: a run (its token), the owner (null), or a refusal. */
   const who = async (req: Request, runOnly: boolean): Promise<RunCaller | null | Response> => {
     const t = bearer(req);
-    const run = t ? opts.tokens.resolve(t) : undefined;
+    const run = t ? opts.tokens.callerOf(t) : undefined;
+    if (run === "stale") return error(401, "this run token is not valid any more: it works only while its turn runs");
+    // A delegate's token is for the worktree routes; a delegate cannot delegate further.
+    if (run?.delegation !== undefined) return error(403, "this run token belongs to a delegate's turn: it reaches only `space worktree`, not the delegations");
     if (run) return run;
-    if (t && t.startsWith("srt_")) return error(401, "this run token is not valid any more: it works only while its turn runs");
     if (runOnly) return error(403, "only a delegating agent's turn may do this, with its SPACE_RUN_TOKEN; the person adds to a delegate in the delegate's own chat");
     return (await opts.owner(req)) ?? null;
   };
@@ -52,11 +66,43 @@ export function createDelegationRoutes(opts: DelegationApiOptions): Record<strin
     if (!Number.isInteger(id) || id <= 0) throw new DelegationError(400, "the id must be a delegation's number");
     return id;
   };
+  const races = () => {
+    if (!opts.races) throw new DelegationError(404, "races are not offered on this Space");
+    return opts.races;
+  };
+  const raceId = (req: { params: Record<string, string> }) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw new DelegationError(400, "the id must be a race's number");
+    return id;
+  };
   return {
+    "/api/delegations/races": {
+      GET: route(false, async (req, caller) => json({ ok: true, races: await races().list(caller, new URL(req.url).searchParams.get("session")) })),
+      POST: route(true, async (req, caller) => {
+        const body = await bodyFields(req);
+        if (!body) return error(400, "the body must be JSON { to, models, brief }");
+        const race = await races().begin(caller!, { to: typeof body.to === "string" ? body.to : "", models: body.models, brief: typeof body.brief === "string" ? body.brief : "" });
+        return json({ ok: true, race }, 201);
+      }),
+    },
+    "/api/delegations/races/:id": {
+      GET: route(false, async (req, caller) => json({ ok: true, race: await races().read(caller, raceId(req)) })),
+    },
+    "/api/delegations/races/:id/stop": {
+      POST: route(false, async (req, caller) => json({ ok: true, ...(await races().halt(caller, raceId(req))) })),
+    },
+    "/api/delegations/races/:id/pick": {
+      POST: route(false, async (req, caller) => {
+        const body = await bodyFields(req);
+        const d = Number(typeof body?.delegation === "string" ? body.delegation.replace(/^#/, "") : body?.delegation);
+        if (!Number.isInteger(d) || d <= 0) return error(400, "delegation must be the winning racer's delegation number");
+        return json({ ok: true, ...(await races().pick(caller, raceId(req), d)) });
+      }),
+    },
     "/api/delegations": {
       GET: route(false, (req, caller) => json({ ok: true, delegations: opts.service.list(caller, new URL(req.url).searchParams.get("session")) })),
       POST: route(true, async (req, caller) => {
-        const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+        const body = await bodyFields(req);
         if (!body || typeof body !== "object" || Array.isArray(body)) return error(400, "the body must be JSON { to, brief, continue?, images? }");
         const cont = body.continue === undefined || body.continue === null ? undefined : Number(body.continue);
         if (cont !== undefined && !Number.isInteger(cont)) return error(400, "continue must be a delegation's number");
@@ -77,7 +123,7 @@ export function createDelegationRoutes(opts: DelegationApiOptions): Record<strin
     },
     "/api/delegations/:id/steer": {
       POST: route(true, async (req, caller) => {
-        const body = (await req.json().catch(() => null)) as { message?: unknown } | null;
+        const body = await bodyFields(req);
         const r = await opts.service.say(caller!, idOf(req), typeof body?.message === "string" ? body.message : "");
         return json(r);
       }),
@@ -86,12 +132,4 @@ export function createDelegationRoutes(opts: DelegationApiOptions): Record<strin
       POST: route(false, async (req, caller) => json({ ok: true, ...(await opts.service.halt(caller, idOf(req))) })),
     },
   };
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
-}
-
-function error(status: number, message: string): Response {
-  return json({ ok: false, error: message }, status);
 }

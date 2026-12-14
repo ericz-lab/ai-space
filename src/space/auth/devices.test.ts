@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { isOperator } from "../auth.ts";
+import { isOperator } from "./caller.ts";
 import { createAuthRoutes } from "./api.ts";
 import { SESSION_COOKIE, composeRoutes, gateRoutes } from "./gate.ts";
 import { AuthService } from "./service.ts";

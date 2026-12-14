@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { reducedMotion } from "./motion.ts";
 import { AIM_PX, crosses, downwards, EdgePull, missedTurn, SwipeGoal, turns, WheelGesture } from "./pager-rules.ts";
 
 // The row of pages inside the desktop client (docs/panel.md#the-row-in-the-desktop-client): one
@@ -20,8 +21,6 @@ const GLIDE = 320;
 const FAST = 12;
 /** How long, in ms, a gesture that caught the row has to show that it is a swipe. */
 const UNDECIDED = 50;
-
-const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** True when something between `el` and the row scrolls that way itself (a wide table; a widget's list). */
 function scrollsItself(el: Element | null, row: Element, way: "x" | "y"): boolean {

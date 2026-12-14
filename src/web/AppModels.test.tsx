@@ -1,10 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import AppModels, { type AppGroup, AppModelDetail, AppModelList, loadPeerModels, type Option, saveAppModel, summarize } from "./AppModels.tsx";
+import AppModels, { type AppGroup, AppModelDetail, loadPeerModels, modelSummary, type Option, saveAppModel, summarize } from "./AppModels.tsx";
+import { AppGroupList } from "./AppGroupList.tsx";
 import { translate } from "./messages.ts";
 
 const t = (key: Parameters<typeof translate>[1], vars?: Record<string, string | number>) => translate("en", key, vars);
+/** The Models section's list as AppModels draws it. */
+const AppModelList = (p: { groups: AppGroup[]; onOpen: (key: string) => void; t: typeof t; heading?: string; note?: string }) => AppGroupList({ ...p, summary: modelSummary(p.t) });
 const options: Option[] = [
   { value: "codex/basic", runtime: "codex", tier: "basic", model: "gpt-mini" },
   { value: "david:codex/intermediate", runtime: "codex", tier: "intermediate", model: "gpt" },

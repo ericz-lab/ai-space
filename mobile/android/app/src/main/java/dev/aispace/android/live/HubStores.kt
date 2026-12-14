@@ -12,14 +12,17 @@ import dev.aispace.android.core.AppModelRows
 import dev.aispace.android.core.AppUsageRow
 import dev.aispace.android.core.CapabilityApp
 import dev.aispace.android.core.DecodingException
+import dev.aispace.android.core.DeviceUsageRow
 import dev.aispace.android.core.EventDelivery
 import dev.aispace.android.core.Feedback
 import dev.aispace.android.core.FeedbackItem
 import dev.aispace.android.core.FeedbackPatch
 import dev.aispace.android.core.FeedbackView
+import dev.aispace.android.core.Gateway
 import dev.aispace.android.core.Hub
 import dev.aispace.android.core.InboxFilter
 import dev.aispace.android.core.InboxPage
+import dev.aispace.android.core.InboxQuietAnswer
 import dev.aispace.android.core.InboxSummary
 import dev.aispace.android.core.InboxThread
 import dev.aispace.android.core.Inventory
@@ -30,16 +33,11 @@ import dev.aispace.android.core.int
 import dev.aispace.android.core.ModelCall
 import dev.aispace.android.core.ModelChoice
 import dev.aispace.android.core.ModelUsage
-import dev.aispace.android.core.PackageCatalogue
 import dev.aispace.android.core.PeerAppModels
 import dev.aispace.android.core.PeerStatus
 import dev.aispace.android.core.SpaceApi
 import dev.aispace.android.core.SpaceApiError
 import dev.aispace.android.core.SpaceEvent
-import dev.aispace.android.core.SpaceLink
-import dev.aispace.android.core.SpacePath
-import dev.aispace.android.core.SpaceTask
-import dev.aispace.android.core.TaskRun
 import dev.aispace.android.core.obj
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -193,61 +191,6 @@ open class HubStore(val api: SpaceApi, protected val scope: CoroutineScope) {
     }
 }
 
-class TasksStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) {
-    var tasks by mutableStateOf<List<SpaceTask>>(emptyList())
-        private set
-    var options by mutableStateOf<List<ModelChoice>>(emptyList())
-        private set
-    var runs by mutableStateOf<Map<String, List<TaskRun>>>(emptyMap())
-        private set
-    var runErrors by mutableStateOf<Map<String, String>>(emptyMap())
-        private set
-
-    override suspend fun load() {
-        if (options.isEmpty()) {
-            scope.launch {
-                val text = try { api.text("/api/tasks/models") } catch (e: CancellationException) { throw e } catch (e: Exception) { return@launch }
-                options = try { Hub.rows("models", text, ModelChoice) } catch (e: Exception) { emptyList() }
-            }
-        }
-        coroutineScope {
-            val names = async { fetchLabels() }
-            val fresh = Hub.rows("tasks", api.text("/api/tasks"), SpaceTask)
-            names.await()
-            tasks = fresh
-        }
-    }
-
-    /** The tasks by app, apps by title, tasks by name. */
-    val groups: List<Pair<String, List<SpaceTask>>>
-        get() = tasks.groupBy { it.app }
-            .map { (app, list) -> app to list.sortedBy { it.name } }
-            .sortedWith { a, b -> HubStore.titleOrder.compare(title(a.first), title(b.first)) }
-
-    fun task(id: String): SpaceTask? = tasks.firstOrNull { it.id == id }
-
-    suspend fun loadRuns(id: String) {
-        try {
-            val rows = Hub.rows("runs", api.text("/api/tasks/${SpacePath.escape(id)}/runs?limit=20"), TaskRun)
-            runs = runs + (id to rows)
-            runErrors = runErrors - id
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            runErrors = runErrors + (id to HubStore.message(e))
-        }
-    }
-
-    /** Sets the model the task runs on from its next run, or returns it to its default with null. */
-    suspend fun setModel(id: String, value: String?) {
-        save {
-            val answer = api.send("PATCH", "/api/panel/tasks/${SpacePath.escape(id)}/model", JSONObject().put("model", value ?: JSONObject.NULL))
-            val fresh = HubStore.decodeOrNull(answer, JsonReader<SpaceTask> { o -> o.obj("task")?.let { SpaceTask.from(it) } })
-            if (fresh != null) tasks = tasks.map { if (it.id == id) fresh else it }
-        }
-    }
-}
-
 class ModelUsageStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) {
     var window by mutableStateOf("24h")
         private set
@@ -295,6 +238,14 @@ class AppUsageStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope)
     var month by mutableStateOf<Map<String, AppUsageRow>>(emptyMap())
         private set
 
+    /** Each Space client's foreground time in the window (`/api/usage/devices`); the kind does not apply. */
+    var devices by mutableStateOf<List<DeviceUsageRow>>(emptyList())
+        private set
+    var devicesError by mutableStateOf<String?>(null)
+        private set
+    var devicesLoaded by mutableStateOf(false)
+        private set
+
     fun choose(window: String = this.window, kind: String = this.kind) {
         if (window == this.window && kind == this.kind) return
         this.window = window
@@ -306,6 +257,8 @@ class AppUsageStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope)
         val w = window
         val k = kind
         val q = if (k == "all") "" else "&kind=$k"
+        // An older Space without the device report still shows the apps' use.
+        loadDevices(w)
         val fresh = Hub.rows("usage", api.text("/api/usage?window=$w$q"), AppUsageRow)
         var thirty = fresh
         if (w != "30d") {
@@ -317,6 +270,22 @@ class AppUsageStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope)
         val map = LinkedHashMap<String, AppUsageRow>()
         for (r in thirty) map.putIfAbsent(r.id, r)
         month = map
+    }
+
+    private suspend fun loadDevices(asked: String) {
+        devicesLoaded = false
+        devicesError = null
+        devices = emptyList()
+        try {
+            val fresh = Hub.rows("devices", api.text(DeviceUsageRow.path(asked)), DeviceUsageRow)
+            if (asked != window) return
+            devices = fresh
+            devicesLoaded = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (asked == window) devicesError = message(e)
+        }
     }
 
     val opens: Int get() = rows.sumOf { it.opens }
@@ -431,39 +400,23 @@ class EventsStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) {
     }
 }
 
-class PackagesStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) {
-    var catalogue by mutableStateOf<PackageCatalogue?>(null)
-        private set
-    var links by mutableStateOf<List<SpaceLink>>(emptyList())
-        private set
-
-    override suspend fun load() {
-        catalogue = Hub.decode(api.text("/api/panel/package-catalogue"), PackageCatalogue)
-        val data = try { api.text("/api/panel/connections") } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
-        if (data != null) links = try { Hub.rows("connections", data, SpaceLink) } catch (e: Exception) { emptyList() }
-    }
-
-    /** Turns a connection on or off. The connection itself stays. */
-    suspend fun setEnabled(link: SpaceLink, on: Boolean) {
-        save { api.send("PATCH", "/api/panel/connections/${SpacePath.escape(link.id)}", JSONObject().put("enabled", on)) }
-        refresh()
-    }
-
-    /** Shares one of this Space's packages over a connection, or stops sharing it. */
-    suspend fun setShared(link: SpaceLink, app: String, on: Boolean) {
-        val apps = (link.apps ?: emptyList()).filter { it != app } + (if (on) listOf(app) else emptyList())
-        save { api.send("PATCH", "/api/panel/connections/${SpacePath.escape(link.id)}", JSONObject().put("apps", JSONArray(apps))) }
-        refresh()
-    }
-}
-
 class InboxStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) {
-    var filter by mutableStateOf(InboxFilter.all)
+    var filter by mutableStateOf(InboxFilter.focus)
         private set
     var items by mutableStateOf<List<InboxThread>>(emptyList())
         private set
     var summary by mutableStateOf<InboxSummary?>(null)
         private set
+
+    /** The Space refused `filter=focus` (older than it): All is shown and focus no longer offered, for this store's lifetime. */
+    var focusRefused by mutableStateOf(false)
+        private set
+
+    /** The apps set to alerts only, or null when the Space has no such setting (older than it). */
+    var quiet by mutableStateOf<List<String>?>(null)
+        private set
+
+    val filters: List<InboxFilter> get() = InboxFilter.offered(focusRefused)
 
     fun choose(filter: InboxFilter) {
         if (filter == this.filter) return
@@ -472,11 +425,41 @@ class InboxStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) {
     }
 
     override suspend fun load() {
-        val asked = filter
-        val body = Hub.decode(api.text("/api/inbox?${asked.query}&limit=200"), InboxPage)
+        var asked = filter
+        val text = try {
+            api.text("/api/inbox?${asked.query}&limit=200")
+        } catch (e: SpaceApiError.Http) {
+            if (asked != InboxFilter.focus || !InboxFilter.refusesFocus(e)) throw e
+            // An older Space: show everything instead, never the refusal.
+            focusRefused = true
+            if (filter == InboxFilter.focus) filter = InboxFilter.all
+            asked = InboxFilter.all
+            api.text("/api/inbox?${asked.query}&limit=200")
+        }
+        val body = Hub.decode(text, InboxPage)
         if (asked != filter) return
         items = body.items ?: emptyList()
         summary = body.summary ?: summary
+        quiet = body.quiet
+    }
+
+    /**
+     * Sets [app] to alerts only, or back to everything. The answer's counts are shown at once and
+     * the list read again. A Space without the setting (404) loses the controls instead of an error.
+     */
+    suspend fun setQuiet(app: String, quiet: Boolean) {
+        val body = JSONObject().put("app", app).put("quiet", quiet)
+        save {
+            try {
+                val answer = Hub.decode(api.send("POST", "/api/inbox/quiet", body), InboxQuietAnswer)
+                answer.quiet?.let { this.quiet = it }
+                answer.summary?.let { summary = it }
+            } catch (e: SpaceApiError.Http) {
+                if (e.code != 404) throw e
+                this.quiet = null
+            }
+        }
+        refresh()
     }
 
     fun item(thread: String): InboxThread? = items.firstOrNull { it.thread == thread }
@@ -586,13 +569,23 @@ class MachineClisStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, sco
     var pending by mutableStateOf<Set<String>>(emptySet())
         private set
 
+    /** The runtimes through a model gateway (the built-in one's and magpie's), for the link to Settings → Gateway. */
+    var through by mutableStateOf<List<String>>(emptyList())
+        private set
+
     override suspend fun load() {
-        machines = Inventory.decode(api.text(Inventory.PATH))
+        val text = api.text(Inventory.PATH)
+        machines = Inventory.decode(text)
+        through = Gateway.through(text)
     }
 
     /** Probes every runtime and CLI again now; the answer is the fresh list. */
     suspend fun recheck() {
-        save { machines = Inventory.decode(api.send("POST", Inventory.PROBE, JSONObject())) }
+        save {
+            val text = api.send("POST", Inventory.PROBE, JSONObject(), slow = true)
+            machines = Inventory.decode(text)
+            through = Gateway.through(text)
+        }
     }
 
     suspend fun add(kind: String) {

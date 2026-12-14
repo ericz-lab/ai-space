@@ -4,15 +4,16 @@ The Orders window (口谕): an agent command desk. Orders given by voice from a 
 
 ## Sub-features
 
-- orders-window: the dialog, the three views, keys and the shortcut sheet, `src/web/Orders.tsx` (`Orders`, `ShortcutSheet`); list polled every 5 s while open
-- list: views, New order, search, topics grouped needs you / working / ended (today, earlier), unread, nested delegations, Open / Archived, `src/web/OrdersList.tsx`; rules in `src/web/orders-rules.ts`; sorting in `src/space/orders/sort.ts`
-- composer: attach, To / Mode / Model / Effort / Permission pills, `/` and `@` menus, steer and queue, queued chips, drafts, `src/web/OrdersComposer.tsx`; `POST /api/orders`, `PATCH /api/orders/topics/:id`, `POST /api/orders/:id/now`, `PUT /api/team`
-- topic: title bar (glyph, state, lead, plan, elapsed), conversation (never blank), live turn and Stop, Jump to latest, `src/web/OrdersConversation.tsx` (`TopicCentre`); the New order hero (`NewCentre`)
-- rail: folding cards Agents / Orders / Topic, order and topic actions, `src/web/OrdersRail.tsx`; routes `/api/orders/:id/resend|move`, `DELETE /api/orders/:id`, `PATCH /api/orders/topics/:id`
-- board: team strip, Needs you / Working / Done (24 h) cards, Stop, `src/web/OrdersBoard.tsx`
-- scheduled: propose, form, list, `src/web/OrdersSchedules.tsx`, `src/web/orders-schedule.ts`; `/api/orders/schedules*` in `src/space/orders/api.ts`
-- orders-settings and team: `src/web/Orders.tsx` (`OrdersSettings`, `TeamSection`); `/api/orders/settings`, `GET/PUT /api/team`
+- orders-window: the dialog, the three views, keys and the shortcut sheet, `src/web/orders/Orders.tsx` (`Orders`, `ShortcutSheet`); list polled every 5 s while open
+- list: views, New order, search, topics grouped needs you / working / ended (today, earlier), unread, nested delegations, Open / Archived, `src/web/orders/OrdersList.tsx`; rules in `src/web/orders-rules.ts`; sorting in `src/space/orders/sort.ts`
+- composer: attach, To / Mode / Model / Effort / Permission pills, `/` and `@` menus, steer and queue, queued chips, drafts, `src/web/orders/OrdersComposer.tsx`; `POST /api/orders`, `PATCH /api/orders/topics/:id`, `POST /api/orders/:id/now`, `PUT /api/team`
+- topic: title bar (glyph, state, lead, plan, elapsed), conversation (never blank), live turn and Stop, Jump to latest, `src/web/orders/OrdersConversation.tsx` (`TopicCentre`); the New order hero (`NewCentre`)
+- rail: folding cards Agents / Orders / Topic, order and topic actions, `src/web/orders/OrdersRail.tsx`; routes `/api/orders/:id/resend|move`, `DELETE /api/orders/:id`, `PATCH /api/orders/topics/:id`
+- board: team strip, Needs you / Working / Done (24 h) cards, Stop, `src/web/orders/OrdersBoard.tsx`
+- scheduled: propose, form, list, `src/web/orders/OrdersSchedules.tsx`, `src/web/orders/orders-schedule.ts`; `/api/orders/schedules*` in `src/space/orders/api.ts`
+- orders-settings and team: `src/web/orders/Orders.tsx` (`OrdersSettings`, `TeamSection`); `/api/orders/settings`, `GET/PUT /api/team`
 - order-link: `#order=<id>` opens the window on that order's topic, `src/web/panel-link.ts`
+- goal: a topic's goal band, the Goal pill (New order adds the fields; in a topic it opens the band's form), a round drawn as the goal check, `src/web/orders/OrdersGoal.tsx`; `PUT|DELETE /api/orders/topics/:id/goal`, `goal` on `POST /api/orders` (docs/orders.md#goals). Tables `order_goals` (`topic_id`, `text`, `done_when`, `max_rounds`, `rounds`, `status`) and `order_goal_checks` (`goal_id`, `topic_id`, `round`, `at`, `verdict` met|not-met|error, `reason`) for seeding; a fresh `up` runs the real check on Save, which fails "Not logged in" and leaves the topic needs you
 - capture: the `space/order` capture target, `src/space/orders/api.ts`, `src/space/bus/builtin.ts`
 
 ## How to get to it (user POV)
@@ -86,7 +87,7 @@ bun .claude/skills/verify-space/control-space.ts wait-settle --timeout 60
 ## Gotchas
 
 - `lang` and `theme` reload the panel and close the window: `goto '#orders'` again after them.
-- The schedule switch's input is transparent over its track: `click` on `role=switch[...]` can report it not visible; use `eval` to click it, or click the row's track `.orders-switch span`.
+- The schedule switch is the panel's one switch (`input.switch.orders-sched-switch`, `role=switch`): `click` on `role=switch[name="… runs"]` works.
 - A typed order is real: stored, sorted by a model call (tag `orders.topic`), and a lead turn on the Space's runtime. Archive or delete what a test made.
 - No native `confirm()` is left: Delete, Remove and Stop arm on the first click and act on a second within 3 s.
 - Escape closes, in turn: an open pill menu, the keys sheet, the rail over the centre, the phone's pane back to the list, then the window. On `/?page=orders` it never closes the window.

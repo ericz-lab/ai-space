@@ -117,7 +117,7 @@ final class CatalogueLoader: ObservableObject {
         catalogue = c
     }
 
-    /// A layout write drawn at once, before the Space has stored it (src/web/widget-layout.ts
+    /// A layout write drawn at once, before the Space has stored it (src/web/widgets/widget-layout.ts
     /// `applyWrite`): frames and sizes by widget id, a size alone dropping the frame, and the alignment.
     func apply(_ write: LayoutWrite) {
         guard var c = catalogue else { return }
@@ -128,6 +128,14 @@ final class CatalogueLoader: ObservableObject {
         }
         if let align = write.widgetAlign { c.widgetAlign = align }
         if c != catalogue { catalogue = c }
+    }
+
+    /// Shows the widgets removed from the panel again (`hiddenWidgets: {id: false}`), for every device.
+    func showHiddenWidgets() async throws {
+        let ids = catalogue?.hiddenWidgets ?? []
+        guard !ids.isEmpty else { return }
+        _ = try await api.send("PUT", "/api/panel/layout", json: ["hiddenWidgets": Dictionary(uniqueKeysWithValues: ids.map { ($0, false) })])
+        await refresh()
     }
 
     /// Signing out forgets what the Space showed, not only the session. A refresh on its way
