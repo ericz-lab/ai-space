@@ -21,6 +21,7 @@ import { chatHref, withDraft } from "./panel-link.ts";
 import { IconButton, Window } from "./Window.tsx";
 import { EmptyState, Notice } from "./States.tsx";
 import { stored } from "./storage.ts";
+import { type AssistantOptionsAnswer, type AssistantPick, forgetLegacy, legacyPick, pickFor } from "./assistant-choice.ts";
 import { watchWhileVisible } from "./watch-stream.ts";
 
 // Chat window (a floating panel). The server streams the runtime's stream-json events over SSE.
@@ -36,7 +37,9 @@ import { watchWhileVisible } from "./watch-stream.ts";
 //   it after its current step. A runtime that cannot take it (no live chat, or the turn just ended)
 //   gets it queued in the page and sent next, in order. ⏹ stops the current run.
 // - An action the permission tier does not cover waits for the person: an approval card in the reply.
-// - Model and write-permission tier are picked in the header and remembered in localStorage.
+// - Model and write-permission tier are picked in the header. The runtime/model pick is kept by the Space, one per
+//   app agent (docs/assistant.md#choices-and-options), so every device and the app's assistant widget share it; the
+//   permission tier (and an older peer's Claude model) stays in localStorage.
 // - Background work (docs/runtimes.md#background-work): one stream per space (`GET …/agents/watch`) says
 //   when an agent starts a turn by itself to answer a background job's report; the conversation it
 //   belongs to attaches to it like to any run. The same stream carries each conversation's job list:
@@ -141,13 +144,26 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   const fileRef = useRef<HTMLInputElement>(null);
   const [stick, setStick] = useState(true); // stick to the bottom unless the user scrolled up
   const [model, setModel] = useState(stored.get("chat-model") || "");
-  const [baseChoices, setBaseChoices] = useState<Record<string, string>>({});
-  const choicesRef = useRef<Record<string, string>>({});
-  const baseChoice = (id: string) => choicesRef.current[id] ?? stored.get(`chat-base-model:${id}`) ?? "";
-  const saveBaseChoice = (id: string, value: string) => {
-    choicesRef.current[id] = value;
-    setBaseChoices({ ...choicesRef.current });
-    stored.set(`chat-base-model:${id}`, value);
+  // The runtime/model pick is the Space's, one per app agent whatever the machine (docs/assistant.md#choices-and-options):
+  // read per agent group, null for no pick; until it is read, the pick this browser kept before is used.
+  const [serverChoices, setServerChoices] = useState<Record<string, AssistantPick | null>>({});
+  const choicesRef = useRef<Record<string, AssistantPick | null>>({});
+  const [modelSaveError, setModelSaveError] = useState("");
+  const putChoices = (next: Record<string, AssistantPick | null>) => {
+    choicesRef.current = next;
+    setServerChoices(next);
+  };
+  const baseChoice = (a: AgentInfo) => pickFor(choicesRef.current, a);
+  // Picks made here while the Space's was being read: that answer is older and does not replace them.
+  const picksMadeRef = useRef(0);
+  /** Keep a pick for `a`'s agent on `a`'s machine; `quiet`: one taken from a past session, whose refusal is not shown. */
+  const saveBaseChoice = (a: AgentInfo, value: string, quiet = false) => {
+    picksMadeRef.current++;
+    const machine = a.peer ?? "";
+    putChoices({ ...choicesRef.current, [groupKeyOf(a)]: machine || value ? { machine, model: value } : null });
+    sendJson<AssistantOptionsAnswer>("PUT", "/api/assistant/choice", { app: a.app, agent: a.name, machine, model: value })
+      .then(() => setModelSaveError(""))
+      .catch((e) => { if (!quiet) setModelSaveError(tRef.current("chat.modelSaveFailed", { error: (e as Error).message })); });
   };
   const [perm, setPerm] = useState(stored.get("chat-perm") || ""); // '' read-only | acceptEdits | bypassPermissions
   const [hist, setHist] = useState<ChatSession[] | null>(null); // null = history panel closed
@@ -270,7 +286,35 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   // A picture the agent names by its path on its machine, fetched through its conversation (docs/panel.md#chat).
   const shownSid = conv.sid;
   const md: MdOptions = shownSid ? { localImage: (path) => `${base}/sessions/${encodeURIComponent(shownSid)}/image?path=${encodeURIComponent(path)}` } : {};
-  const selectedBaseModel = baseChoices[key] ?? baseChoice(key);
+  const selectedBaseModel = pickFor(serverChoices, agent);
+  // The group's pick from the Space; the first time it has none, this browser's earlier pick is moved there once.
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    const variants = machines;
+    const picksMade = picksMadeRef.current;
+    getJson<AssistantOptionsAnswer>(`/api/assistant/options?app=${encodeURIComponent(agent.app)}&agent=${encodeURIComponent(agent.name)}`)
+      .then(async (d) => {
+        if (!live || picksMadeRef.current !== picksMade) return;
+        const legacy = legacyPick(variants, agent);
+        if (d.choice || !legacy) {
+          putChoices({ ...choicesRef.current, [group.key]: d.choice ? { machine: d.choice.machine, model: d.choice.model } : null });
+          forgetLegacy(variants);
+          return;
+        }
+        try {
+          const m = await sendJson<AssistantOptionsAnswer>("PUT", "/api/assistant/choice", { app: agent.app, agent: agent.name, machine: legacy.machine, model: legacy.model });
+          if (live) putChoices({ ...choicesRef.current, [group.key]: m.choice ? { machine: m.choice.machine, model: m.choice.model } : null });
+          forgetLegacy(variants);
+        } catch (e) {
+          // The Space refused the old pick (no longer offered): it is dropped. Unreachable: tried again next time.
+          if (!(e instanceof TypeError)) forgetLegacy(variants);
+          if (live && !(e instanceof TypeError)) putChoices({ ...choicesRef.current, [group.key]: null });
+        }
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [open, group.key]);
   const pickBaseModel = (value: string) => {
     const previousRuntime = (selectedBaseModel || agent.runtime).split("/")[0];
     const nextRuntime = (value || agent.runtime).split("/")[0];
@@ -278,7 +322,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
       patch(key, (v) => ({ ...v, msgs: [], sid: null, jobs: undefined, forkOf: undefined }));
       setHist(null);
     }
-    saveBaseChoice(key, value);
+    saveBaseChoice(agent, value);
   };
 
   useEffect(() => {
@@ -632,7 +676,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
 
   const send = (text: string, intentId?: string, images?: ChatImage[]) => {
     patch(key, (v) => ({ ...v, agent: agent || v.agent, msgs: [...v.msgs, { role: "user", text, images }] }));
-    runner(key).queue.push({ ...queuedChatTurn(agent, text, modelRef.current, baseChoice(key), turnPerm(agent), intentId ? { intentId, timezone: browserZone() } : undefined), images });
+    runner(key).queue.push({ ...queuedChatTurn(agent, text, modelRef.current, baseChoice(agent), turnPerm(agent), intentId ? { intentId, timezone: browserZone() } : undefined), images });
     void drain(key, base);
   };
   // A question from the box starts a new conversation, unless the current one is still working:
@@ -689,7 +733,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     mark((p) => { const i = p.lastIndexOf(label); return i < 0 ? p : p.filter((_, j) => j !== i); });
     if (runner(k).active === a || runner(k).running) {
       patch(k, (v) => ({ ...v, msgs: [...v.msgs, { role: "user", text, images }] }));
-      runner(k).queue.push({ ...queuedChatTurn(agent, text, modelRef.current, baseChoice(k), turnPerm(agent)), images });
+      runner(k).queue.push({ ...queuedChatTurn(agent, text, modelRef.current, baseChoice(agent), turnPerm(agent)), images });
       patch(k, (v) => ({ ...v, queued: runner(k).queue.length }));
       void drain(k, a.base);
     } else send(text, undefined, images);
@@ -782,7 +826,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
     if (agent.modelOptions) {
       const runtime = s.runtime ?? agent.runtime;
       const option = agent.modelOptions.find((o) => o.runtime === runtime && o.model === s.model);
-      saveBaseChoice(key, option?.value ?? (s.model ? `${runtime}/${s.model}` : ""));
+      saveBaseChoice(agent, option?.value ?? (s.model ? `${runtime}/${s.model}` : ""), true);
     }
     leave(key);
     let msgs: Msg[];
@@ -1058,6 +1102,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
           </button>
         )}
         {imageError && <div className="msg-note" role="alert">{imageError}</div>}
+        {modelSaveError && <div className="msg-note" role="alert">{modelSaveError}</div>}
         {stopFailed && <div className="msg-note" role="alert">{stopFailed}</div>}
         {agent.stale && <div className="msg-note" role="status">{t("chat.machineOfflineNote", { machine: agent.peer ?? t("chat.thisMachine") })}</div>}
         {!!images.length && <div className="chat-images chat-image-drafts">{images.map((image, index) => <div key={index}>
