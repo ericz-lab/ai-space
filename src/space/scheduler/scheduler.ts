@@ -346,8 +346,8 @@ export class Scheduler {
       return false;
     }
     if (task.state.nextRunAt !== undefined) return false;
-    // A task that has never run (or was just re-enabled) is due right away for
-    // interval schedules; cron and one-shot wait for their natural moment.
+    // An interval task that has never run is due right away; one that has run before
+    // (re-enabled, say) waits for its next interval slot. Cron and one-shot wait for their natural moment.
     const schedule = effectiveSchedule(task);
     const next = schedule.kind === "every" && task.state.lastRunAt === undefined ? now : nextRunAt(schedule, now);
     if (next === undefined) return false;
