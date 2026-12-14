@@ -10,13 +10,50 @@ An app page that loads `/_space/feedback.js` gets a small button in its bottom-r
 
 One script, `GET /_space/feedback.js` (`src/web/feedback-widget/`, bundled at boot like the chat widget). It asks `GET /_space/feedback/config` first; when the feature or the app is off, it adds nothing to the page.
 
-- **Look.** A 36 px round button (44 px on touch screens) at 60 % opacity, full on hover, dimmed while the page scrolls. Everything lives in a closed shadow root on a `<space-feedback>` element: the page's styles do not reach it and its styles do not leak. The design is the Design Studio sheet "Feedback Widget Component Sheet" (one surface, one hairline, one shadow, one blue accent).
+- **Look.** A 36 px round button (44 px on touch screens) at 60 % opacity, full on hover, dimmed while the page scrolls. The button is the page's shared floating button, drawn in a closed shadow root on a `<space-dock>` element ([One button for every widget](#one-button-for-every-widget)); the card lives in another closed shadow root on a `<space-feedback>` element. The page's styles do not reach either and their styles do not leak. The design is the Design Studio sheet "Feedback Widget Component Sheet" (one surface, one hairline, one shadow, one blue accent).
 - **Theme and language follow the page:** `data-theme` / `data-color-scheme` / `data-mode` or a `dark`/`light` class on `<html>` or `<body>`, else the system; Chinese when `<html lang>` starts with `zh`, else English. It watches those attributes and redraws when they change.
 - **Drag** the button anywhere; the spot is kept per app in `localStorage` (`space-feedback.pos.<app>`). Double-click puts it back in the corner. A press that moves less than 4 px is a click.
 - **Alt+Shift+F** opens and closes it from anywhere on the page. The key is matched by its physical position (`KeyboardEvent.code === "KeyF"`), so a Mac's Option layer (Option+Shift+F types "Ï") does not get in the way. **Esc** closes it or cancels picking. **Ctrl+Enter** (⌘ Enter on a Mac) sends.
 - **The card** (320 px; a bottom sheet under 520 px): the text, **Pick element** (hover outlines an element with its selector; a click picks it; up to five), **Screenshot** (the browser's own screen-capture prompt with the current tab preferred; desktop browsers only), **Attach** (a PNG, JPEG or WebP up to 3 MB; pasting an image into the text works too; two at most), **Fix now | Fix later** (preset from Settings), **Fix on** (only when the space has peers: this machine or one of its peers, preset from Settings; the last one picked is kept per app in `localStorage`, `space-feedback.machine.<app>`), **Model** (the models the engineer can run on at that machine, as [The Fix Engineer](#the-fix-engineer) says, plus **Default model**, that machine's own default; it changes with **Fix on**; preset to the last one picked for this app while that machine offers it (`space-feedback.model.<app>`), else Settings' model while it does, else the default), **Send**. A grey footer shows what goes with it: app, theme, page, client. **Hide on this page** hides the button until the tab is closed. The last three pieces of feedback of this app show with their state and a link to their task.
 - It never shows inside a frame (there it only picks for the Develop page's Preview tab, [In a frame](#in-a-frame)), never runs twice on one page, and never reads input values, cookies or storage.
 - **Picking** is `picker.ts`, shared with the framed mode: the outline, the selector beside it, the bar with Esc, the page's presses held back while it is on.
+
+### One button for every widget
+
+An app page never gets two floating buttons. Fix this and the app's assistant (a later widget) share one, the **dock** (`src/web/dock/`). It is not a script of its own: every widget's bundle imports the same module (`spaceDock()` from `src/web/dock/dock.ts`), so an app adds no third `<script>` line.
+
+| What the page registered | The button | A click |
+| --- | --- | --- |
+| Fix this only | Fix this's button, as described above | opens the Fix this card |
+| the assistant only | the assistant's icon | opens the assistant |
+| both | the assistant's icon (one button) | opens the assistant |
+
+With both, Fix this is reached three ways: a small satellite button (28 px) that slides out above the main one on hover with a mouse or when the keyboard reaches the button (desktop only; touch has no hover), an icon the assistant draws in its own header from `dock.secondaryActions()` (the way in on a phone), and its own shortcut, Alt+Shift+F, unchanged.
+
+**The registration contract.** The first bundle to run makes the dock and puts it on `window.__spaceDock`; a later one finds it there and only registers. A widget registers one action:
+
+```ts
+spaceDock().register({
+  id: "fix",                // "assistant" (primary) or "fix" (secondary); the same id again replaces it
+  icon: "<svg …>",          // the widget's own static SVG
+  label: () => "Fix this",  // in the page's language, read on every redraw
+  shortcut: "Alt+Shift+F",  // shown after the name; the widget listens for its key itself
+  priority: 10,             // the highest is the primary (the assistant uses 100)
+  open, close, isOpen,      // its panel; close() is also how the dock closes it for another
+  hidden: () => false,      // optional: out of the dock for now ("Hide on this page")
+  hidesDock: () => false,   // optional: the whole dock steps aside (picking an element)
+  moved: () => {},          // optional: the button was dragged while this panel is open
+}, { app: "<app>" });       // the app the position is kept for (the first one given wins)
+```
+
+The dock gives back what a widget needs: `open(id)`, `close(id)` and `toggle(id)` (opening one action closes every other open one, so only one panel is ever open; a widget's own shortcut goes through `toggle` too), `update()` (redraw after a label, open or hidden state changed), `primary()`, `secondaryActions()`, `anchor()` (where the button is, `{ right, bottom, size }`, to place a panel beside it), `focus()` (the keyboard back to the button after a panel closes by its own close button or Esc) and `subscribe()`. Registering after the button was drawn redraws it: a page that loads Fix this first shows Fix this's button until the assistant registers, then the assistant's with Fix this as its satellite.
+
+- **Order does not matter.** Whichever script runs first makes the dock; the button goes on the page with the first action, once there is a `<body>`.
+- **Versions.** `window.__spaceDock` carries `v` (`DOCK_VERSION` in `core.ts`). A bundle that finds a dock of another version, or something else under that name, makes a private dock and draws its own button, leaving the other in place: two buttons for a while, never none. Raise the version on any change an older bundle's dock could not serve.
+- **Shared behaviour.** The button's look, drag, double-click, scroll dimming, full-screen and frame rules above are the dock's; so is its spot, kept under Fix this's original key `space-feedback.pos.<app>`, so a spot dragged before the dock existed stays. Theme and language follow the page by the same rules as the card (`page.ts`).
+- **A widget's mistake stays its own.** A callback that throws is caught; the dock keeps drawing the other actions.
+
+The rules that need no browser (which action is primary, registration in either order, one panel at a time, the version check, the clamp and the kept position) are tested in `src/web/dock/core.test.ts`.
 
 ### In a frame
 

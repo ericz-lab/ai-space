@@ -1,4 +1,6 @@
-import { base64Of, clampPosition, describe, pageTheme, type Picked } from "./capture.ts";
+import type { DockAction } from "../dock/core.ts";
+import { spaceDock } from "../dock/dock.ts";
+import { base64Of, describe, pageTheme, type Picked } from "./capture.ts";
 import { startFramed } from "./frame.ts";
 import { type Key, type Lang, pageLang, tr } from "./i18n.ts";
 import { createPicker } from "./picker.ts";
@@ -17,8 +19,9 @@ const SCRIPT_ORIGIN = (() => {
 /**
  * The feedback button an app page loads with `/_space/feedback.js` (docs/feedback.md#the-button).
  * It asks `/_space/feedback/config` whether this app shows it; off, it adds nothing to the page.
- * On, it draws one small button in its own closed shadow root, bottom right, which the person can
- * drag (the spot is kept per app); a click or Alt+Shift+F opens a card: a sentence, picked
+ * On, it registers the "fix" action with the page's shared floating button (src/web/dock/, one
+ * button for every widget: Fix this alone is the button, beside the assistant it is a satellite);
+ * a click or Alt+Shift+F opens a card, in its own closed shadow root: a sentence, picked
  * elements, a screenshot or a picture, "fix now" or "fix later", the machine the fix runs on (when
  * the space has peers), the model it runs on (what that machine offers), and the page's context
  * shown in one grey line. Everything is sent to `/_space/feedback` on the page's own origin; the
@@ -104,7 +107,6 @@ function start(): void {
 
 function mount(cfg: Config, errors: string[]): void {
   const app = cfg.app!;
-  const POS_KEY = `space-feedback.pos.${app.name}`;
   const HIDE_KEY = `space-feedback.hidden.${app.name}`;
   const MACHINE_KEY = `space-feedback.machine.${app.name}`;
   const MODEL_KEY = `space-feedback.model.${app.name}`;
@@ -162,68 +164,10 @@ function mount(cfg: Config, errors: string[]): void {
   };
   let model = pickModel();
 
-  // ---- the button
-  const fab = el("button", { class: "fab", type: "button", html: ICONS.fab });
-  root.append(fab);
+  // ---- the button: the page's shared dock draws it (its spot stays under `space-feedback.pos.<app>`)
+  const dock = spaceDock();
   const size = () => (coarse() ? 44 : 36);
   const margin = () => (coarse() ? 20 : 16);
-  let pos = (() => {
-    try {
-      const p = JSON.parse(store.get(local, POS_KEY) ?? "null") as { right?: number; bottom?: number } | null;
-      if (p && typeof p.right === "number" && typeof p.bottom === "number") return { right: p.right, bottom: p.bottom };
-    } catch { /* default */ }
-    return null;
-  })();
-  const place = () => {
-    const p = clampPosition(pos ?? { right: margin(), bottom: margin() }, size(), window.innerWidth, window.innerHeight);
-    fab.style.right = `${p.right}px`;
-    fab.style.bottom = pos ? `${p.bottom}px` : `calc(${p.bottom}px + env(safe-area-inset-bottom))`;
-    return p;
-  };
-
-  // Drag: a press that moves more than 4 px moves the button; a press that does not is a click.
-  let drag: { x: number; y: number; right: number; bottom: number; moved: boolean; id: number } | null = null;
-  fab.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
-    const p = place();
-    drag = { x: e.clientX, y: e.clientY, right: p.right, bottom: p.bottom, moved: false, id: e.pointerId };
-    fab.setPointerCapture(e.pointerId);
-  });
-  fab.addEventListener("pointermove", (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    const dx = e.clientX - drag.x;
-    const dy = e.clientY - drag.y;
-    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
-    drag.moved = true;
-    fab.classList.add("dragging");
-    pos = clampPosition({ right: drag.right - dx, bottom: drag.bottom - dy }, size(), window.innerWidth, window.innerHeight);
-    place();
-    if (open) placeCard();
-  });
-  const endDrag = (e: PointerEvent) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    const moved = drag.moved;
-    drag = null;
-    fab.classList.remove("dragging");
-    if (moved) store.set(local, POS_KEY, JSON.stringify(pos));
-    else toggle();
-  };
-  fab.addEventListener("pointerup", endDrag);
-  fab.addEventListener("pointercancel", (e) => { if (drag && e.pointerId === drag.id) { drag = null; fab.classList.remove("dragging"); } });
-  fab.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
-  });
-  // Double-click puts it back in its corner.
-  fab.addEventListener("dblclick", () => { pos = null; store.set(local, POS_KEY, null); place(); });
-
-  // Quiet while the page scrolls.
-  let scrollTimer: ReturnType<typeof setTimeout> | undefined;
-  window.addEventListener("scroll", () => {
-    if (open) return;
-    fab.classList.add("dim");
-    clearTimeout(scrollTimer);
-    scrollTimer = setTimeout(() => fab.classList.remove("dim"), 600);
-  }, { passive: true, capture: true });
 
   // ---- the card
   const card = el("div", { class: "card", role: "dialog", "aria-modal": "false" });
@@ -252,8 +196,9 @@ function mount(cfg: Config, errors: string[]): void {
   const placeCard = () => {
     root.classList.toggle("sheet", narrow());
     if (narrow()) { card.style.cssText = ""; return; }
-    const p = place();
-    const s = size();
+    const a = dock.anchor();
+    const p = a ?? { right: margin(), bottom: margin() };
+    const s = a?.size ?? size();
     const cw = Math.min(320, window.innerWidth - 16);
     const ch = card.offsetHeight || 300;
     // Above the button when there is room, else below; aligned to the button's side.
@@ -269,11 +214,7 @@ function mount(cfg: Config, errors: string[]): void {
     const hadFocus = shadow.activeElement === textarea;
     root.dataset.theme = pageTheme(document, window);
     root.classList.toggle("coarse", coarse());
-    fab.setAttribute("aria-label", t("button"));
-    fab.title = t("button");
-    fab.setAttribute("aria-expanded", String(open));
-    fab.classList.toggle("open", open);
-    fab.hidden = (hidden && !open) || picker.active || !!document.fullscreenElement;
+    dock.update();
     card.hidden = !open || picker.active;
     card.setAttribute("aria-label", t("title"));
     card.replaceChildren();
@@ -461,17 +402,32 @@ function mount(cfg: Config, errors: string[]): void {
     void loadRecent();
     textarea.focus();
   };
-  const close = () => {
+  /** Closes the card; the keyboard goes back to the button unless another panel is taking over. */
+  const close = (focusButton = true) => {
     open = false;
     if (picker.active) picker.stop();
     render();
-    fab.focus();
+    if (focusButton) dock.focus();
   };
-  const toggle = () => (open ? close() : openCard());
+  // Through the dock, so opening the card closes another widget's panel (one at a time).
+  const toggle = () => dock.toggle("fix");
   const hideHere = () => {
     hidden = true;
     store.set(session, HIDE_KEY, "1");
     close();
+  };
+  const action: DockAction = {
+    id: "fix",
+    icon: ICONS.fab,
+    label: () => t("title"),
+    shortcut: "Alt+Shift+F",
+    priority: 10,
+    open: () => openCard(),
+    close: () => close(false),
+    isOpen: () => open,
+    hidden: () => hidden && !open,
+    hidesDock: () => picker.active,
+    moved: () => { if (open) placeCard(); },
   };
 
   // ---- send
@@ -535,7 +491,8 @@ function mount(cfg: Config, errors: string[]): void {
     if (e.key === "Escape" && (open || picker.active) && !e.isComposing) {
       e.preventDefault();
       if (picker.active) picker.stop();
-      else close();
+      else dock.close("fix");
+      if (!open) dock.focus();
     }
   }, true);
 
@@ -546,18 +503,17 @@ function mount(cfg: Config, errors: string[]): void {
     const now = `${lang}|${pageTheme(document, window)}|${Boolean(document.fullscreenElement)}`;
     if (now === seen) return;
     seen = now;
-    place();
     render();
   };
   const watch = new MutationObserver(refresh);
   watch.observe(document.documentElement, { attributes: true, attributeFilter: ["lang", "data-theme", "class", "data-color-scheme", "data-mode"] });
   if (document.body) watch.observe(document.body, { attributes: true, attributeFilter: ["data-theme", "class"] });
   window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", refresh);
-  window.addEventListener("resize", () => { place(); if (open) placeCard(); });
+  window.addEventListener("resize", () => { if (open) placeCard(); });
   document.addEventListener("fullscreenchange", refresh);
 
-  place();
   refresh();
+  dock.register(action, { app: app.name });
 }
 
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });

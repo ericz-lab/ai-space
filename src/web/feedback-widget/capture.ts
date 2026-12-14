@@ -2,8 +2,7 @@ import { cleanHtml, redact } from "../../space/feedback/context.ts";
 
 /**
  * What the button learns about the page it sits on (docs/feedback.md#context): a selector for a
- * picked element, the element as cleaned data, the page's theme, and a position for the button that
- * stays inside the window. Nothing reads input values, cookies or storage.
+ * picked element, the element as cleaned data and the page's theme. Nothing reads input values, cookies or storage.
  */
 
 /** Class names worth keeping in a selector: not hashed or generated ones (`css-1x2y3z`, `_a1b2`). */
@@ -62,24 +61,8 @@ export function describe(el: Element): Picked {
   };
 }
 
-/** The page's colour theme as the app set it (`data-theme`, a `dark`/`light` class), else the system's. */
-export function pageTheme(doc: Document, win: Window): "light" | "dark" {
-  for (const el of [doc.documentElement, doc.body]) {
-    if (!el) continue;
-    const t = el.getAttribute("data-theme") ?? el.getAttribute("data-color-scheme") ?? el.getAttribute("data-mode");
-    if (t === "dark" || t === "light") return t;
-    if (el.classList.contains("dark")) return "dark";
-    if (el.classList.contains("light")) return "light";
-  }
-  return win.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
-/** The button's corner offsets, kept inside the window. */
-export function clampPosition(p: { right: number; bottom: number }, size: number, vw: number, vh: number, margin = 8): { right: number; bottom: number } {
-  const maxR = Math.max(margin, vw - size - margin);
-  const maxB = Math.max(margin, vh - size - margin);
-  return { right: Math.round(Math.min(maxR, Math.max(margin, p.right))), bottom: Math.round(Math.min(maxB, Math.max(margin, p.bottom))) };
-}
+/** The page's colour theme (the dock's rule, so the button and the card agree). */
+export { pageTheme } from "../dock/page.ts";
 
 /** A data URL's base64 part and its size in bytes. */
 export function base64Of(dataUrl: string): { data: string; bytes: number } {

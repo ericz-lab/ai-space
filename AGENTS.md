@@ -91,7 +91,8 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/web/` - the web panel (React); docs/panel.md, docs/i18n.md
 - `src/web/chat-widget/` - the chat widget apps embed; docs/chat.md
 - `src/web/develop/` - the Develop page; docs/develop.md
-- `src/web/feedback-widget/` - the Fix this button on app pages; docs/feedback.md
+- `src/web/dock/` - app pages' shared floating button; docs/feedback.md
+- `src/web/feedback-widget/` - Fix this on app pages; docs/feedback.md
 - `src/web/orders/` - the Orders window; docs/orders.md
 - `src/web/pages/` - W-Pages' view and its kinds' viewers; docs/pages.md
 - `src/web/pets/` - the desk pet's sprite build
@@ -129,7 +130,7 @@ bun run test        # the test files in parallel (docs/testing.md); test:serial 
 
 Or run all of it with `bun run check`. A lint rule that only flags deliberate code is turned off in `biome.jsonc` with its reason; a known boundary exception goes in `ALLOWED` in `scripts/boundaries.ts` with its reason; data parsed from outside the process (`JSON.parse`, `.json()`, YAML) is decoded with `src/space/decode.ts`, not cast, and `scripts/boundary-casts.json` only goes down; an export kept with no caller in this repository (a shape apps or docs name) is marked `/** @public ... */`. Pushing to a server's deploy remote (`deploy/post-receive`) deploys with no CI gate, so enable the pre-push hook once per clone with `bun run hooks`. While iterating, run `bun test ./src/path/to/file.test.ts` (every `bun test` gets a temporary home of its own), but run the full check before pushing. Do not bypass failing checks. If a failure is pre-existing, verify it against the current base and document the evidence in the PR.
 
-A change the web panel shows (`src/web/`, or a route it draws) is proved in the panel itself with the `verify-space` skill (`.claude/skills/verify-space/SKILL.md`): `bun run control-space up` starts an isolated Server and headless Chrome (temporary HOME and workspace, never this machine's own), then drive, screenshot at 1440 and 375 in both languages and themes, and `bun run control-space down`.
+A change the web panel shows (`src/web/`, or a route it draws) is proved in the panel itself with the `verify-space` skill (`.claude/skills/verify-space/SKILL.md`): `bun run control-space up` starts an isolated Server and headless Chrome (temp HOME), then drive, screenshot at 1440 and 375 in both languages and themes, and `bun run control-space down`.
 
 Some directories have checks of their own, outside `bun run check`; their caveats and what CI adds are in the directory's section of [docs/repository-map.md](docs/repository-map.md):
 

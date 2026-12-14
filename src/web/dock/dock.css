@@ -1,0 +1,98 @@
+/* The shared floating button (docs/feedback.md#one-button-for-every-widget), inside its own closed
+   shadow root on <space-dock>. The look is Fix this's button from the Design Studio component sheet
+   "Feedback Widget Component Sheet": one surface, one hairline, one shadow, one calm accent. Colours
+   follow the page's theme through [data-theme] on the root. */
+
+:host { all: initial; }
+
+.root {
+  --surface: #fbfbfd;
+  --ink: #1d2027;
+  --rule-strong: #c5cad4;
+  --accent: #3b6fd8;
+  --shadow: 0 8px 24px rgba(20, 24, 36, 0.1);
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  color: var(--ink);
+  color-scheme: light;
+}
+.root[data-theme="dark"] {
+  --surface: #1c1d21;
+  --ink: #e7e8ec;
+  --rule-strong: #43464f;
+  --accent: #7aa2f7;
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* The group: the main button and, above it, the other actions' satellites. */
+.dock { position: fixed; width: 36px; height: 36px; pointer-events: auto; }
+.coarse .dock { width: 44px; height: 44px; }
+
+/* The main button: 60% until hovered, focused or open. */
+.fab {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--rule-strong);
+  box-shadow: var(--shadow);
+  opacity: 0.6;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: opacity 160ms ease-out, transform 160ms ease-out;
+}
+.fab:hover, .fab.open, .fab:focus-visible, .dock.expanded .fab { opacity: 1; }
+.fab:active { opacity: 1; transform: scale(0.94); }
+.dock.dim .fab { opacity: 0.3; }
+.dock.dragging .fab { opacity: 1; cursor: grabbing; transform: none; transition: opacity 160ms ease-out; }
+.coarse .fab svg { width: 20px; height: 20px; }
+
+/* Satellites: slide out above the main button on hover or keyboard focus (desktop only). The
+   column's padding bridges the gap, so the pointer can travel from the button to a satellite. */
+.sats {
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  transform: translate(-50%, 6px);
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 4px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 140ms ease-out, transform 140ms ease-out, visibility 0s linear 140ms;
+}
+.dock.expanded .sats { opacity: 1; visibility: visible; pointer-events: auto; transform: translate(-50%, 0); transition: opacity 140ms ease-out, transform 140ms ease-out, visibility 0s; }
+.sat {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--rule-strong);
+  box-shadow: var(--shadow);
+}
+.sat svg { width: 15px; height: 15px; }
+.sat.open { border-color: var(--accent); color: var(--accent); }
+
+@media (prefers-reduced-motion: reduce) { .fab, .sats, .dock.expanded .sats { transition: none; } }
