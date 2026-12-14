@@ -2,13 +2,40 @@
 const escape = (s: string) => s.replace(/[&<>"\x00]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "\x00": "" })[c]!);
 export const BARE_URL = /https?:\/\/[^\s<>　-〿一-鿿＀-￯]+/g;
 export const trimUrl = (u: string) => u.replace(/[),.;:!?'"*]+$/, "");
-function inline(source: string): string {
+/**
+ * Where a picture the reply names by its path on the agent's machine is fetched from
+ * (`/api/agents/:app/:agent/sessions/:sid/image?path=`), or null when it cannot be: the
+ * renderer then leaves `![alt](/path.png)` as the text it is.
+ */
+export type LocalImage = (path: string) => string | null;
+export type MdOptions = { localImage?: LocalImage };
+
+const IMAGE_PATH = /^\/[^\0]*\.(?:png|jpe?g|gif|webp)$/i;
+// `escape` turned `&` into `&amp;`: a path or URL inside the Markdown is read back before it is used.
+const unescape = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+function inline(source: string, opts: MdOptions = {}): string {
   const slots: string[] = [];
   const stash = (html: string) => `\x00${slots.push(html) - 1}\x00`;
   const link = (url: string, label: string) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  /** A picture's address: an http(s) URL as written, a path on the agent's machine through `localImage`. */
+  const imageSrc = (raw: string): string | null => {
+    if (/^https?:\/\//i.test(raw)) return raw;
+    const path = unescape(raw);
+    const local = IMAGE_PATH.test(path) ? opts.localImage?.(path) : null;
+    return local ? escape(local) : null;
+  };
   return escape(source)
     .replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, _ticks, code: string) => stash(`<code>${code}</code>`))
     .replace(/\\([\\`*{}_\[\]()#+.!|>-])/g, (_, c: string) => stash(c))
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (whole, alt: string, raw: string) => {
+      const src = imageSrc(raw);
+      return src ? stash(`<a class="md-img" href="${src}" target="_blank" rel="noopener noreferrer"><img src="${src}" alt="${alt}" loading="lazy"></a>`) : whole;
+    })
+    .replace(/\[([^\]]+)\]\((\/[^)\s]+)\)/g, (whole, label: string, raw: string) => {
+      const src = imageSrc(raw);
+      return src ? stash(link(src, label)) : whole;
+    })
     .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, (_, label: string, url: string) => stash(link(url, label)))
     .replace(BARE_URL, (url) => { const clean = trimUrl(url); return stash(link(clean, clean)) + url.slice(clean.length); })
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
@@ -24,7 +51,7 @@ function cells(line: string): string[] {
 const listItem = /^(\s*)([-+*]|\d+[.)])\s+(.*)$/;
 
 /** Small streaming-friendly renderer, shared by final replies and individual work messages. */
-export function mdHtml(source: string): string {
+export function mdHtml(source: string, opts: MdOptions = {}): string {
   const lines = source.split("\n");
   let out = "";
   const lists: { indent: number; tag: "ol" | "ul" }[] = [];
@@ -53,7 +80,7 @@ export function mdHtml(source: string): string {
         const cell = (value: string, index: number, tag: string) => {
           const sep = separators[index]!;
           const align = sep.startsWith(":") && sep.endsWith(":") ? "center" : sep.endsWith(":") ? "right" : "left";
-          return `<${tag} style="text-align:${align}">${inline(value)}</${tag}>`;
+          return `<${tag} style="text-align:${align}">${inline(value, opts)}</${tag}>`;
         };
         out += `<div class="tblwrap"><table><thead><tr>${headers.map((c, j) => cell(c, j, "th")).join("")}</tr></thead><tbody>`;
         i++;
@@ -78,14 +105,14 @@ export function mdHtml(source: string): string {
         out += `<${tag}${tag === "ol" ? ` start="${parseInt(item[2]!, 10)}"` : ""}><li>`;
         lists.push({ indent, tag });
       }
-      out += inline(item[3]!);
+      out += inline(item[3]!, opts);
       continue;
     }
     closeLists();
     const heading = /^(#{1,6})\s+(.+)$/.exec(t);
-    if (heading) out += `<h${heading[1]!.length}>${inline(heading[2]!)}</h${heading[1]!.length}>`;
-    else if (t.startsWith("> ")) out += `<blockquote>${inline(t.slice(2))}</blockquote>`;
-    else out += `<p>${inline(t)}</p>`;
+    if (heading) out += `<h${heading[1]!.length}>${inline(heading[2]!, opts)}</h${heading[1]!.length}>`;
+    else if (t.startsWith("> ")) out += `<blockquote>${inline(t.slice(2), opts)}</blockquote>`;
+    else out += `<p>${inline(t, opts)}</p>`;
   }
   closeLists();
   return out;

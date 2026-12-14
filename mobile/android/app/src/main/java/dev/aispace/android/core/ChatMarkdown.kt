@@ -4,7 +4,7 @@ package dev.aispace.android.core
  * The block structure of an agent's Markdown reply, as the web chat lays it out
  * (src/web/chat-markdown.ts `mdHtml`) and the iPhone client draws it (ChatMarkdownText.swift):
  * headings, paragraphs, ordered and unordered lists (nested by indent), block quotes, fenced code,
- * tables and rules. Inline styles stay in the text of each block; the view draws them.
+ * tables, rules and pictures on a line of their own (`![alt](src)`). Inline styles stay in the text of each block; the view draws them.
  *
  * A reply is parsed again on every streamed piece, so a half-written one must read as what it
  * will become: an unclosed fence is a code block to the end (marked [MdBlock.Code.open]), and a
@@ -30,6 +30,43 @@ sealed class MdBlock {
     /** A table: every row has as many cells as [header]. */
     data class Table(val header: List<String>, val align: List<Align>, val rows: List<List<String>>) : MdBlock()
     data object Rule : MdBlock()
+
+    /**
+     * A picture on a line of its own, `![alt](src)`: [src] as written, an http(s) URL or a path on
+     * the agent's machine; [ReplyImages.source] says where it is fetched from.
+     */
+    data class Image(val alt: String, val src: String) : MdBlock()
+}
+
+/**
+ * Where a picture a reply names is fetched from, as the panel's chat does (src/web/chat-markdown.ts
+ * `imageSrc`): an http(s) URL as written; an absolute path to a PNG, JPEG, GIF or WebP on the
+ * agent's machine through the conversation's image route,
+ * `<agent base>/sessions/:sid/image?path=` (src/space/agents/reply-images.ts), which the hub
+ * forwards for a peer's agent since the base is then `/api/peers/<peer>/agents/...`.
+ */
+object ReplyImages {
+    private val picturePath = Regex("^/[^\\x00]*\\.(?:png|jpe?g|gif|webp)$", RegexOption.IGNORE_CASE)
+
+    fun isWeb(src: String): Boolean = src.startsWith("http://", ignoreCase = true) || src.startsWith("https://", ignoreCase = true)
+
+    /** Whether [path] is an absolute path to a picture the image route may serve. */
+    fun isPicturePath(path: String): Boolean = path.length <= 1024 && picturePath.matches(path)
+
+    /** The image route of [path] in the conversation [session] of the agent at [base] (`/api[/peers/<p>]/agents/<app>/<name>`). */
+    fun route(base: String, session: String, path: String): String =
+        "$base/sessions/${SpacePath.escape(session)}/image?path=${SpacePath.escape(path)}"
+
+    /**
+     * Where [src] is fetched from: the URL itself for http(s), the image route for a picture path
+     * when the agent's [base] and the conversation's [session] are known, else null (the
+     * Markdown then shows as written).
+     */
+    fun source(src: String, base: String?, session: String?): String? = when {
+        isWeb(src) -> src
+        isPicturePath(src) && !base.isNullOrEmpty() && !session.isNullOrEmpty() -> route(base, session, src)
+        else -> null
+    }
 }
 
 object ChatMarkdown {
@@ -42,6 +79,8 @@ object ChatMarkdown {
     private val separatorCell = Regex("^:?-+:?$")
     /** A separator row still being written: only pipes, colons, dashes and spaces, with a pipe and a dash. */
     private val partialSeparator = Regex("^[\\s|:\\-]*$")
+    /** A picture alone on its line: `![alt](src)`, the source without spaces. */
+    private val image = Regex("^!\\[([^\\]]*)\\]\\(([^)\\s]+)\\)$")
 
     fun parse(source: String): List<MdBlock> = try {
         blocks(source.replace("\r\n", "\n").replace('\r', '\n').split("\n"), atEnd = true)
@@ -109,7 +148,7 @@ object ChatMarkdown {
         val line = lines[at]
         val t = line.trim()
         if (t.isEmpty()) return true
-        if (fence.matches(t) || heading.matches(t) || rule.matches(t) || t.startsWith(">")) return true
+        if (fence.matches(t) || heading.matches(t) || rule.matches(t) || image.matches(t) || t.startsWith(">")) return true
         if (listItem.matches(line)) return true
         return tableAt(lines, at, atEnd) != null
     }
@@ -172,6 +211,11 @@ object ChatMarkdown {
                 }
                 if (rule.matches(t)) {
                     out.add(MdBlock.Rule)
+                    i += 1
+                    return@run
+                }
+                image.matchEntire(t)?.let { m ->
+                    out.add(MdBlock.Image(m.groupValues[1], m.groupValues[2]))
                     i += 1
                     return@run
                 }

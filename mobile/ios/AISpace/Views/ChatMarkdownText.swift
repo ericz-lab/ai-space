@@ -3,16 +3,38 @@ import SwiftUI
 /// An agent's text with its Markdown blocks laid out: headings, lists (ordered and nested),
 /// quotes, code blocks and tables, as the panel draws them. Foundation parses the Markdown
 /// (`ChatMarkdown`, AISpace/Shared/ChatMarkdown.swift); SwiftUI draws the inline styles.
+///
+/// A picture on a line of its own (`![alt](src)`) is drawn as an image block (`ChatReplyImage`):
+/// an http(s) URL as written, a path on the agent's machine through its conversation's image route
+/// when the page set `chatImages`. A link to such a path (`[open](/work/map.png)`) opens the
+/// picture instead of going nowhere.
 struct ChatMarkdownText: View {
     let text: String
+    @Environment(\.chatImages) private var images
+    @State private var viewing: ChatImageViewing?
+
+    private var source: ChatImageSource { images?.source ?? ChatImageSource(base: "", sid: nil) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(ChatMarkdown.parse(text)) { ChatMarkdownBlock(node: $0) }
+            ForEach(Array(ChatMarkdown.segments(text).enumerated()), id: \.offset) { _, segment in
+                switch segment {
+                case .text(let markdown):
+                    ForEach(ChatMarkdown.parse(markdown)) { ChatMarkdownBlock(node: $0) }
+                case .image(let alt, let src):
+                    ChatReplyImage(alt: alt, target: source.target(src), api: images?.api) { viewing = ChatImageViewing(target: $0, alt: $1) }
+                }
+            }
         }
         .textSelection(.enabled)
         .foregroundStyle(Theme.text)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.openURL, OpenURLAction { url in
+            guard let target = source.target(link: url) else { return .systemAction }
+            viewing = ChatImageViewing(target: target, alt: "")
+            return .handled
+        })
+        .fullScreenCover(item: $viewing) { ChatImageViewer(viewing: $0, api: images?.api) }
     }
 }
 

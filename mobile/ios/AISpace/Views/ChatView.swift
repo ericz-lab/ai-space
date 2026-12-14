@@ -198,6 +198,8 @@ struct ChatPage: View {
             load(items)
         }
         .environment(\.chatCards, ChatCardsContext(icons: icons, app: cardApp, open: openCardLink))
+        // A picture a reply names by its path on the agent's machine (docs/panel.md#chat).
+        .environment(\.chatImages, ChatImageContext(source: ChatImageSource(base: store.base, sid: store.sessionID), api: store.api))
         .sheet(item: $store.delegationShown) { ref in
             ChatDelegationPage(api: store.api, id: ref.id, delegator: agent.displayTitle())
         }

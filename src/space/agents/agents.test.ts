@@ -175,6 +175,35 @@ describe("agents api", () => {
     ]);
   });
 
+  test("a picture the agent's reply named is served through its conversation, and no other file", async () => {
+    const sid = "cafe0003-0000-4000-8000-000000000000";
+    const picture = join(home, "work", "map 1.png");
+    const unnamed = join(home, "work", "secret.png");
+    await mkdir(join(home, "work"), { recursive: true });
+    await writeFile(picture, new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]));
+    await writeFile(unnamed, new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+    await writeFile(join(home, "work", "notes.txt"), "text");
+    const file = claudeTranscriptPath(appDir, sid, home);
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(file, [
+      JSON.stringify({ type: "user", message: { content: `show ${unnamed}` } }),
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: `Here it is:\n\n![map](${picture})\n\nnotes in ${join(home, "work", "notes.txt")}` }] } }),
+    ].join("\n"));
+    const image = (sessionId: string, path: string) => fetch(`${base}/api/agents/notes/librarian/sessions/${sessionId}/image?path=${encodeURIComponent(path)}`);
+    const ok = await image(sid, picture);
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("content-type")).toBe("image/png");
+    expect(ok.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(new Uint8Array(await ok.arrayBuffer())).toEqual(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]));
+    // Only what the agent named: not what the person typed, not another conversation's, not a non-picture.
+    expect((await image(sid, unnamed)).status).toBe(404);
+    expect((await image("cafe0002-0000-4000-8000-000000000000", picture)).status).toBe(404);
+    expect((await image(sid, join(home, "work", "notes.txt"))).status).toBe(400);
+    expect((await image(sid, "work/map 1.png")).status).toBe(400);
+    expect((await image(sid, `${home}/work/../work/map 1.png`)).status).toBe(400);
+    expect((await image("not-a-sid!", picture)).status).toBe(400);
+  });
+
   test("in process, runtimeOf and sessionMessages answer what the list and transcript routes do", async () => {
     const listed = ((await (await fetch(`${base}/api/agents?icons=manifest`)).json()) as { agents: { id: string; runtime?: string }[] }).agents;
     for (const a of listed) expect(await agentsApi.runtimeOf(a.id)).toBe(a.runtime);

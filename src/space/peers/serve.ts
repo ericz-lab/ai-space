@@ -39,7 +39,7 @@ import { json } from "../http.ts";
  *                                                  hub reading a peer app's API (an app without a service, or a path outside
  *                                                  /api/, is 404; only GET, so nothing is changed from afar)
  *   POST /api/peer/agents/:app/:agent/chat         = /api/agents/:app/:agent/chat
- *   GET  /api/peer/agents/:app/:agent/sessions[/:sid]
+ *   GET  /api/peer/agents/:app/:agent/sessions[/:sid[/image]]
  *   GET  /api/peer/agents/runs                     = /api/agents/runs
  *   GET  /api/peer/agents/:app/:agent/runs[/:id[/events]]  = /api/agents/:app/:agent/runs…
  *   POST /api/peer/agents/:app/:agent/runs/:id/stop = /api/agents/:app/:agent/runs/:id/stop
@@ -366,6 +366,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
     "/api/peer/agents/cards/action": { POST: guard((req, server) => mirror(opts.agents, "/api/agents/cards/action", "POST")(req, server)) },
     "/api/peer/agents/:app/:agent/sessions": { GET: guard(mirror(opts.agents, "/api/agents/:app/:agent/sessions", "GET")) },
     "/api/peer/agents/:app/:agent/sessions/:sid": { GET: guard(mirror(opts.agents, "/api/agents/:app/:agent/sessions/:sid", "GET")) },
+    "/api/peer/agents/:app/:agent/sessions/:sid/image": { GET: guard(mirror(opts.agents, "/api/agents/:app/:agent/sessions/:sid/image", "GET")) },
     "/api/peer/agents/runs": { GET: guard(async (req, server) => {
       const response = await mirror(opts.agents, "/api/agents/runs", "GET")(req, server);
       if (!response || !opts.allowApp || !response.ok) return response;

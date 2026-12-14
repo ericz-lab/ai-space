@@ -1473,6 +1473,8 @@ a.chat-card-stat:hover { background: color-mix(in srgb, var(--text) 4%, var(--so
 .md ul, .md ol { margin: 4px 0; padding-left: 18px; }
 .md li { margin: 2px 0; }
 .md a { color: var(--link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--link) 35%, transparent); }
+.md a.md-img { display: block; width: fit-content; max-width: 100%; margin: 8px 0; border: 0; }
+.md a.md-img img { display: block; max-width: min(100%, 560px); max-height: 420px; height: auto; border-radius: 10px; border: 1px solid var(--hairline); }
 .msg.user a { color: var(--link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--link) 35%, transparent); word-break: break-all; }
 .md code {
   font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px;

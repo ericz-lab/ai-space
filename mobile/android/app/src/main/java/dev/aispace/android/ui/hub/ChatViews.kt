@@ -100,6 +100,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -376,6 +377,9 @@ internal fun ChatPage(
                 scope.launch { store.open(session) }
             },
         )
+        // Pictures the replies name by a path on the agent's machine come through this conversation's image route.
+        val pictures = remember(store, store.sessionID) { ReplyImageSource(store.api, store.base, store.sessionID) }
+        CompositionLocalProvider(LocalReplyImages provides pictures) {
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
             state = listState,
@@ -395,6 +399,7 @@ internal fun ChatPage(
                 )
             }
             item(key = "end") { Spacer(Modifier.height(1.dp)) }
+        }
         }
         store.error?.let {
             Text(
@@ -777,7 +782,16 @@ private fun BubbleRow(
  * Inline Markdown (bold, italic, code, links) with the line breaks kept; blocks stay as written,
  * as the iOS client's `inlineOnlyPreservingWhitespace` reads it.
  */
-internal fun inlineMarkdown(text: String, link: Color, code: Color): AnnotatedString = buildAnnotatedString {
+internal fun inlineMarkdown(
+    text: String,
+    link: Color,
+    code: Color,
+    /**
+     * Opens a picture a link names (`[label](/abs/path.png)`, or an inline `![alt](src)`) in the
+     * app's viewer; null leaves a path link as plain text and a web one to the browser.
+     */
+    openImage: ((src: String) -> Unit)? = null,
+): AnnotatedString = buildAnnotatedString {
     var i = 0
     val n = text.length
     while (i < n) {
@@ -800,7 +814,7 @@ internal fun inlineMarkdown(text: String, link: Color, code: Color): AnnotatedSt
             val marker = "$c$c"
             val end = text.indexOf(marker, i + 2)
             if (end > i + 2 && !text[i + 2].isWhitespace()) {
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(inlineMarkdown(text.substring(i + 2, end), link, code)) }
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(inlineMarkdown(text.substring(i + 2, end), link, code, openImage)) }
                 i = end + 2
                 continue
             }
@@ -808,7 +822,7 @@ internal fun inlineMarkdown(text: String, link: Color, code: Color): AnnotatedSt
         if (c == '~' && i + 1 < n && text[i + 1] == '~') {
             val end = text.indexOf("~~", i + 2)
             if (end > i + 2) {
-                withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(inlineMarkdown(text.substring(i + 2, end), link, code)) }
+                withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(inlineMarkdown(text.substring(i + 2, end), link, code, openImage)) }
                 i = end + 2
                 continue
             }
@@ -816,20 +830,33 @@ internal fun inlineMarkdown(text: String, link: Color, code: Color): AnnotatedSt
         if ((c == '*' || c == '_') && i + 1 < n && !text[i + 1].isWhitespace() && (c == '*' || i == 0 || !text[i - 1].isLetterOrDigit())) {
             val end = text.indexOf(c, i + 1)
             if (end > i + 1 && !text[end - 1].isWhitespace() && text.substring(i + 1, end).none { it == '\n' }) {
-                withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(inlineMarkdown(text.substring(i + 1, end), link, code)) }
+                withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(inlineMarkdown(text.substring(i + 1, end), link, code, openImage)) }
                 i = end + 1
                 continue
             }
         }
-        if (c == '[') {
-            val close = text.indexOf(']', i + 1)
-            if (close > i && close + 1 < n && text[close + 1] == '(') {
+        // A picture inside a line (`![alt](src)`): its alt as a link to it.
+        val picture = c == '!' && i + 1 < n && text[i + 1] == '['
+        if (c == '[' || picture) {
+            val open = if (picture) i + 1 else i
+            val close = text.indexOf(']', open + 1)
+            if (close > open && close + 1 < n && text[close + 1] == '(') {
                 val paren = text.indexOf(')', close + 2)
                 val url = if (paren > close) text.substring(close + 2, paren).trim() else ""
                 if (paren > close && url.isNotEmpty() && !url.contains(' ')) {
-                    val label = text.substring(i + 1, close)
-                    withLink(LinkAnnotation.Url(url, TextLinkStyles(style = SpanStyle(color = link, textDecoration = TextDecoration.Underline)))) {
-                        append(inlineMarkdown(label, link, code))
+                    val label = text.substring(open + 1, close).ifEmpty { if (picture) url.substringAfterLast('/') else "" }
+                    val styles = TextLinkStyles(style = SpanStyle(color = link, textDecoration = TextDecoration.Underline))
+                    // A picture on the agent's machine opens through the conversation's image route, in the viewer.
+                    val viewed = openImage != null && (dev.aispace.android.core.ReplyImages.isPicturePath(url) || picture)
+                    val annotation = when {
+                        viewed -> LinkAnnotation.Clickable(url, styles) { openImage?.invoke(url) }
+                        dev.aispace.android.core.ReplyImages.isWeb(url) || !url.startsWith("/") -> LinkAnnotation.Url(url, styles)
+                        else -> null
+                    }
+                    if (annotation != null) {
+                        withLink(annotation) { append(inlineMarkdown(label, link, code, openImage)) }
+                    } else {
+                        append(inlineMarkdown(label, link, code, openImage))
                     }
                     i = paren + 1
                     continue

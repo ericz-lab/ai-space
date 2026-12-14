@@ -33,7 +33,7 @@ import { error, json } from "../http.ts";
  *   GET   /api/peers/:peer/apps/:app/appcolor           ┐ forwarded to the peer's /api/peer/... with
  *   GET   /api/peers/:peer/widgets/:app/:name/embed     │ the token and extra headers added, the
  *   POST  /api/peers/:peer/agents/:app/:agent/chat      │ answer streamed back as is
- *   GET   /api/peers/:peer/agents/:app/:agent/sessions[/:sid] │
+ *   GET   /api/peers/:peer/agents/:app/:agent/sessions[/:sid[/image]] │
  *   GET   /api/peers/:peer/agents/runs                  │
  *   GET   /api/peers/:peer/agents/:app/:agent/runs[/:id[/events]] │
  *   POST  /api/peers/:peer/agents/:app/:agent/runs/:id/stop │
@@ -314,6 +314,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
     "/api/peers/:peer/agents/cards/action": { POST: agentProxy(CARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/sessions": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/sessions/:sid": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
+    "/api/peers/:peer/agents/:app/:agent/sessions/:sid/image": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     // An app on this hub reading a peer app's API; the peer bounds the call with its own timeout.
     // A legacy peer of that name wins; otherwise a connection whose Space has that label and shares the app.
     "/api/peers/:peer/apps/:app/proxy/*": {
