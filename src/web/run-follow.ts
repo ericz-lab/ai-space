@@ -54,6 +54,18 @@ export class SseParser {
 
 const RECONNECT_TRIES = 5;
 
+/**
+ * A route under a chat's base: `base` may carry a query of its own (the assistant widget's
+ * `/_space/assistant?machine=<peer>`, docs/assistant.md#the-widget), which goes after the route's.
+ * A base without one is `base + path`, as the panel's always were.
+ */
+export function routeAt(base: string, path: string): string {
+  const q = base.indexOf("?");
+  if (q < 0) return `${base}${path}`;
+  const own = base.slice(q + 1);
+  return `${base.slice(0, q)}${path}${path.includes("?") ? "&" : "?"}${own}`;
+}
+
 /** What a follower adds to `followRun` (all optional). */
 export type FollowOptions = {
   signal?: AbortSignal;
@@ -83,7 +95,7 @@ export async function followRun(base: string, runId: string | null, onEvent: (ev
   let id = runId;
   let finished = false;
   let retries = 0;
-  const open = () => (id === null && start ? start(signal) : fetch(`${base}/runs/${encodeURIComponent(id ?? "")}/events?after=${parser.lastSeq}`, { signal }));
+  const open = () => (id === null && start ? start(signal) : fetch(routeAt(base, `/runs/${encodeURIComponent(id ?? "")}/events?after=${parser.lastSeq}`), { signal }));
   while (!finished) {
     let r: Response;
     try {
@@ -130,19 +142,20 @@ export async function followRun(base: string, runId: string | null, onEvent: (ev
 
 /** Stop a running turn; rejects when the stop did not reach the Space. */
 export async function stopRunAt(base: string, runId: string): Promise<void> {
-  const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}/stop`, { method: "POST" });
+  const r = await fetch(routeAt(base, `/runs/${encodeURIComponent(runId)}/stop`), { method: "POST" });
   // Read the answer to its end, so the request is finished for the browser and its tools.
   await r.arrayBuffer().catch(() => undefined);
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
 }
 
 /**
- * Add a message to a running turn (the run's steer route); null when it went through, else why not.
+ * Add a message to a running turn (the run's steer route), with what the person attached to it
+ * (docs/panel.md#page-context); null when it went through, else why not.
  * The runtime reports it as a `steer` event once it has read it.
  */
-export async function steerRun(base: string, runId: string, message: string, images?: unknown[]): Promise<string | null> {
+export async function steerRun(base: string, runId: string, message: string, images?: unknown[], attach?: unknown): Promise<string | null> {
   try {
-    const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}/steer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message, ...(images ? { images } : {}) }) });
+    const r = await fetch(routeAt(base, `/runs/${encodeURIComponent(runId)}/steer`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message, ...(images ? { images } : {}), ...(attach ? { attach } : {}) }) });
     // Read either way, so the request is finished for the browser and its tools.
     const error = fieldsOrNull(await r.json().catch(() => null))?.error;
     if (r.ok) return null;
@@ -158,7 +171,7 @@ export async function steerRun(base: string, runId: string, message: string, ima
  */
 export async function postAnswer(base: string, runId: string, requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: "session"): Promise<string | null> {
   try {
-    const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(requestId)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision, ...(answers ? { answers } : {}), ...(scope ? { scope } : {}) }) });
+    const r = await fetch(routeAt(base, `/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(requestId)}`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision, ...(answers ? { answers } : {}), ...(scope ? { scope } : {}) }) });
     // The body is read either way: an answer left unread keeps the request open for the browser and its tools.
     const j = (await r.json().catch(() => ({}))) as { error?: string };
     if (r.ok) return null;
@@ -205,7 +218,7 @@ export function useLiveRun(base: string | null, runId: string | null, active: bo
     const ctrl = new AbortController();
     let gone = false;
     (async () => {
-      const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}`, { signal: ctrl.signal });
+      const r = await fetch(routeAt(base, `/runs/${encodeURIComponent(runId)}`), { signal: ctrl.signal });
       const j = (await r.json().catch(() => ({}))) as { run?: { status?: string; message?: string; startedAt?: number } };
       if (gone || j.run?.status !== "running") return;
       const steps = new ChatSteps();

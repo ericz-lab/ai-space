@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { ENDED_STATES, parseResultHeader, type DelegationNoteView, type DelegationView } from "../space/agents/delegation-view.ts";
 import { getJson } from "./api.ts";
 import { dateTime, relTime } from "./format.ts";
-import { mdHtml } from "./chat-markdown.ts";
+import { mdHtml, type MdOptions } from "./chat-markdown.ts";
 import { stepGroups, type ChatQuestion, type ChatStep } from "./chat-steps.ts";
-import { NoticeStep, WorkStep } from "./ChatToolRow.tsx";
+import { NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
 import { Glyph } from "./Glyph.tsx";
 import { useLang } from "./i18n.ts";
 import { chatHref } from "./panel-link.ts";
@@ -206,13 +206,16 @@ export function DelegationResult({ text }: { text: string }) {
  * through `onAnswer` while it runs, notices, added messages, delegations. An added message is the
  * person's ("You") unless `steerBy` names who added it (a delegate's run: its delegator for the
  * messages the delegation recorded, the person for one added through the delegate's own run).
+ * `md` is the Markdown's options (a picture the reply names by its path); `historic` folds each run
+ * of tool calls into one line, as the chat shows a restored transcript.
  */
-export function RunSteps({ steps, live, onAnswer, text = (s) => s, steerBy }: { steps: ChatStep[]; live: boolean; onAnswer?: (requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>) => Promise<string | null>; text?: (s: string) => string; steerBy?: string | ((text: string) => string) }) {
+export function RunSteps({ steps, live, onAnswer, text = (s) => s, steerBy, md, historic = false }: { steps: ChatStep[]; live: boolean; onAnswer?: (requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>) => Promise<string | null>; text?: (s: string) => string; steerBy?: string | ((text: string) => string); md?: MdOptions; historic?: boolean }) {
   const { t } = useLang();
   const answer = live && onAnswer ? onAnswer : undefined;
   return <>{stepGroups(steps).map((step) => Array.isArray(step) ?
-    <div key={step[0]!.id} className="chat-tools">{step.map((tool) => <WorkStep key={tool.id} step={tool} />)}</div> :
-    step.kind === "text" ? (text(step.text).trim() ? <div key={step.id} className={`md ${step.state === "running" ? "live" : ""}`} dangerouslySetInnerHTML={{ __html: mdHtml(text(step.text)) }} /> : null) :
+    (historic && step.length > 1 ? <ToolGroup key={step[0]!.id} steps={step} folded /> :
+    <div key={step[0]!.id} className="chat-tools">{step.map((tool) => <WorkStep key={tool.id} step={tool} />)}</div>) :
+    step.kind === "text" ? (text(step.text).trim() ? <div key={step.id} className={`md ${step.state === "running" ? "live" : ""}`} dangerouslySetInnerHTML={{ __html: mdHtml(text(step.text), md) }} /> : null) :
     step.kind === "approval" && step.questions ? <QuestionStep key={step.id} step={step} onAnswer={answer ? (answers) => answer(step.id.slice("approval:".length), answers ? "allow" : "deny", answers ?? undefined) : undefined} /> :
     step.kind === "approval" ? <ApprovalStep key={step.id} step={step} onAnswer={answer ? (decision) => answer(step.id.slice("approval:".length), decision) : undefined} /> :
     step.kind === "notice" ? <NoticeStep key={step.id} step={step} /> :
