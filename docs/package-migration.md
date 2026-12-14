@@ -1,6 +1,6 @@
 # Migrate a source application to an installation package
 
-Package installation is opt-in. Existing spec-1 defaults, `init`, source templates and source deployment remain supported; they do not silently convert a running application. Follow [app-packages.md](app-packages.md) for the release contract and [cli.md](cli.md) for commands. The first release supports macOS/Linux, static pages, Bun/native processes, tasks and agents. Windows and embedded iframe widgets are not supported; item widgets are supported.
+Package installation is opt-in. Existing spec-1 defaults, `init`, source templates and source deployment remain supported; they do not silently convert a running application. Follow [app-packages.md](app-packages.md) for the release contract and [cli.md](cli.md) for commands. Portable `any/any` packages run on Linux, macOS and Windows (static pages, Bun processes, tasks and agents); `runtime: native` platform targets support Linux and macOS only. Embedded iframe widgets are not supported; item widgets are supported.
 
 ## Prepare a release in the source checkout
 

@@ -23,8 +23,10 @@ The contract is docs/app-studio.md of ai-space. In short:
     around the app), **Chinese and English** (every visible string in `app.ts`'s `zh`/`en`
     dictionary, the 中 / EN switch, an `i18n: zh:` title and description in `space.yaml`), and a **theme button** (system → light
     → dark, saved, applied in `<head>` before the first paint).
-  - Bun built-ins only (`bun:sqlite`, `fetch`, `Bun.file`): there is no `bun install` step and no
-    `node_modules` in a package. Keep data in `process.env.SPACE_APP_DATA_DIR`.
+  - The default template uses Bun built-ins only (`bun:sqlite`, `fetch`, `Bun.file`) with no
+    `node_modules` in the package; when npm dependencies are needed, add a `build:` section that
+    installs and bundles them (docs/app-catalog.md#building-from-source). Keep data in
+    `process.env.SPACE_APP_DATA_DIR`.
   - Agents, widgets, tasks and storage go in `space.yaml` as docs/app-spec.md describes them;
     package rules (docs/app-packages.md#installed-tasks-and-agents): task URLs are paths like
     `/jobs/refresh`, cron tasks name their zone.

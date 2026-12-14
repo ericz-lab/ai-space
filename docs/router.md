@@ -188,7 +188,7 @@ Workspace `.env`:
 | `SPACE_PANEL_HOST` | unset | route this hostname to the panel too |
 | `SPACE_ROUTER_CADDY` | `caddy` | the binary |
 | `SPACE_ROUTER_FALLBACK` | unset | a loopback port (`9071` or `127.0.0.1:9071`) that answers the hostnames no app claims, instead of the 404 |
-| `SPACE_LOCAL_OPEN` | on | `off` (or `0`, `false`, `no`): a viewer at this machine gets the public `url` too ([above](#a-viewer-on-this-machine)) |
+| `SPACE_LOCAL_OPEN` | on | `off` (or `0`, `false`, `no`): a viewer at this machine gets the public `url` too ([above](#a-viewer-at-this-machine)) |
 | `SPACE_DIRECT_DOMAIN`, `SPACE_DIRECT_PORT`, `SPACE_DIRECT_CERT`, `SPACE_DIRECT_KEY`, `SPACE_DIRECT_ORIGINS` | unset, `8443` | the direct origin ([above](#the-direct-origin)) |
 
 `run/` joins the workspace layout (`workspace.ts`): `run/Caddyfile`, `run/caddy.sock`. `logs/router/` holds the per-app access logs.
@@ -199,13 +199,15 @@ Workspace `.env`:
 
 ```json
 {
+  "ok": true,
   "router": "caddy",
   "domain": "example.com",
   "port": 8080,
+  "fallback": "",
   "file": "/home/u/.ai-space/run/Caddyfile",
   "routes": [
     { "app": "a", "host": "a.example.com", "target": "127.0.0.1:8710", "status": "wildcard" },
-    { "app": "old", "host": "old.example.com", "target": "127.0.0.1:8720", "status": "explicit" }
+    { "app": "old", "host": "old.other.com", "target": "127.0.0.1:8720", "status": "explicit" }
   ],
   "lastSync": { "at": "2026-09-22T08:00:00Z", "ok": true, "changed": false }
 }

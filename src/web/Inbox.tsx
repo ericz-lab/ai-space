@@ -15,7 +15,7 @@ import { InboxActions, InboxThread } from "./InboxThread.tsx";
 // - `alert` and `warn` are the levels that ask for something; the "to handle" filter shows only those still open.
 // - A notification with a reply target or actions is answered in its thread (InboxThread.tsx, docs/notify.md#replying-from-the-inbox).
 // - "New" (the default) is what is unread or still to handle; "All" keeps everything.
-// - An app set to alerts only (quiet) shows only its alert and warn threads, except when the app is picked.
+// - An app set to alerts only (quiet) shows only its alert and warn threads, and one set off (muted, Settings › Notifications) none, except when the app is picked.
 // The list refreshes every 30 s while open; every change reports the new summary to the launcher's badge.
 
 type Filter = "focus" | "all" | "unread" | "handle" | "done";
@@ -40,6 +40,7 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
   const [apps, setApps] = useState<string[]>([]);
   // Apps set to alerts only; listed in the app menu even when none of their threads shows.
   const [quiet, setQuiet] = useState<string[]>([]);
+  const [muted, setMuted] = useState<string[]>([]);
   const [err, setErr] = useState("");
   const [openThread, setOpenThread] = useState<string | null>(null);
   const openRef = useRef(openThread);
@@ -62,7 +63,7 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
   const request = useRef(0);
   const load = () => {
     const mine = ++request.current;
-    return getJson<{ items: InboxItem[]; summary: InboxSummary; quiet?: string[] }>(`/api/inbox?${QUERY[filter]}&limit=200${app ? `&app=${encodeURIComponent(app)}` : ""}`)
+    return getJson<{ items: InboxItem[]; summary: InboxSummary; quiet?: string[]; muted?: string[] }>(`/api/inbox?${QUERY[filter]}&limit=200${app ? `&app=${encodeURIComponent(app)}` : ""}`)
       .then((d) => {
         if (mine !== request.current) return;
         // Under "Unread" and "New", the thread being read stays where it is: opening it marked it
@@ -75,8 +76,9 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
         });
         report(d.summary);
         setQuiet(d.quiet || []);
+        setMuted(d.muted || []);
         // The app menu remembers every app seen, so narrowing the list does not empty it.
-        setApps((prev) => [...new Set([...prev, ...(d.items || []).map((i) => i.app), ...(d.quiet || [])])].sort());
+        setApps((prev) => [...new Set([...prev, ...(d.items || []).map((i) => i.app), ...(d.quiet || []), ...(d.muted || [])])].sort());
         setErr("");
       })
       .catch((e) => mine === request.current && setErr(String((e as Error).message || e)));
@@ -117,6 +119,18 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
       .then((d) => {
         setQuiet(d.quiet);
         setApps((prev) => [...new Set([...prev, ...d.quiet])].sort());
+        report(d.summary);
+        void load();
+      })
+      .catch((e) => setErr(String((e as Error).message || e)));
+
+  // Settings › Notifications' Off, from a thread: none of the app's notifications in the inbox any more.
+  const setAppOff = (a: string) =>
+    sendJson<{ quiet: string[]; muted: string[]; summary: InboxSummary }>("POST", "/api/inbox/mode", { app: a, mode: "off" })
+      .then((d) => {
+        setQuiet(d.quiet);
+        setMuted(d.muted);
+        setApps((prev) => [...new Set([...prev, ...d.muted])].sort());
         report(d.summary);
         void load();
       })
@@ -173,7 +187,7 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
             <option value="">{t("inbox.allApps")}</option>
             {apps.map((a) => (
               <option key={a} value={a}>
-                {quiet.includes(a) ? t("inbox.quietApp", { app: appTitle(a) }) : appTitle(a)}
+                {quiet.includes(a) ? t("inbox.quietApp", { app: appTitle(a) }) : muted.includes(a) ? t("inbox.mutedApp", { app: appTitle(a) }) : appTitle(a)}
               </option>
             ))}
           </select>
@@ -182,6 +196,9 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
           {err && <Notice tone="danger" action={{ label: t("common.retry"), onClick: () => void load() }}>{t("common.loadFailed", { error: err })}</Notice>}
           {app && quiet.includes(app) && (
             <Notice action={{ label: t("inbox.quietOff"), onClick: () => void setAppQuiet(app, false) }}>{t("inbox.quietNotice", { app: appTitle(app) })}</Notice>
+          )}
+          {app && muted.includes(app) && (
+            <Notice action={{ label: t("inbox.quietOff"), onClick: () => void setAppQuiet(app, false) }}>{t("inbox.mutedNotice", { app: appTitle(app) })}</Notice>
           )}
           {items === null && !err && <Loading />}
           {items !== null &&
@@ -237,9 +254,14 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
                         {t("inbox.markUnread")}
                       </button>
                     )}
-                    <button type="button" className="btn2 sm inbox-pill" onClick={() => void setAppQuiet(i.app, !quiet.includes(i.app))}>
-                      {t(quiet.includes(i.app) ? "inbox.quietOff" : "inbox.quietOn")}
+                    <button type="button" className="btn2 sm inbox-pill" onClick={() => void setAppQuiet(i.app, !quiet.includes(i.app) && !muted.includes(i.app))}>
+                      {t(quiet.includes(i.app) || muted.includes(i.app) ? "inbox.quietOff" : "inbox.quietOn")}
                     </button>
+                    {!muted.includes(i.app) && (
+                      <button type="button" className="btn2 sm inbox-pill" onClick={() => void setAppOff(i.app)}>
+                        {t("inbox.mutedOn")}
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

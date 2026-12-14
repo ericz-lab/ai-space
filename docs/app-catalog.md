@@ -258,14 +258,14 @@ directory when it runs from a bundle.
 | Route | Policy | Body / answer |
 | --- | --- | --- |
 | `GET /api/app-catalog[?refresh=1]` | owner | `{ sources, apps, trusted, git }`: each app with `latest`, `downloads` (default catalog only; absent when 0 or unknown), `installed` (`version`, `origin` package / source / local, `ref`, `dev`, `source` pristine / modified / own when `app-src/<app>` exists), `state` (available, installed, update, unreleased, legacy) and its publisher's `trusted` |
-| `POST /api/app-catalog/:app/install` | owner | `{ from?: "package" \| "source", withSource?, ref?, trust? }` (`withSource` defaults to true) → `{ result: { app, version, action, from, ref, dir?, source?: { dir, action: "copied" \| "updated" \| "kept" \| "replaced", saved? } } }` |
+| `POST /api/app-catalog/:app/install` | owner | `{ from?: "package" \| "source", withSource?, replaceSource?, ref?, trust? }` (`withSource` defaults to true) → `{ result: { app, version, action, from, ref, dir?, source?: { dir, action: "copied" \| "updated" \| "kept" \| "replaced", saved? } } }` |
 | `POST /api/app-catalog/:app/upgrade` | owner | `{ from?, ref?, trust?, withSource?, replaceSource? }`, same answer |
 | `GET /api/app-catalog/updates` | owner | `{ count, apps: [{ name, installed, latest }], fetchedAt? }`: installed apps with a newer release in the cached catalogs; never waits for the network (an old or missing copy is read again in the background) |
 | `GET /api/app-catalog/progress` | owner | `{ progress: [{ app, kind: "install" \| "upgrade", stage, received?, total?, since }] }`: changes in flight; `stage` is `download` (with bytes), `verify`, `install`, `source`, `clone`, `pull` or `build` |
 | `DELETE /api/app-catalog/publishers/:keyId` | owner | `{ removed }` |
 
 A refusal is `{ ok: false, error, code }`; `code` is one of `trust-required` (with `publisher`:
-ask, then repeat with `trust: true`), `not-found`, `legacy`, `not-installed`, `unreleased`,
+ask, then repeat with `trust: true`), `invalid`, `not-found`, `legacy`, `not-installed`, `unreleased`,
 `current`, `location`, `download`, `checksum`, `invalid-package`, `signature`, `mismatch`,
 `upgrade-failed`, `install-failed`, `source-modified` (with `changed` and `dir`: the owner changed the app's source; repeat with `replaceSource`, or build theirs), `git-missing`, `git`, `dirty` (the checkout has changes of the
 owner's: commit them, or build them as they are), `build`.
@@ -292,7 +292,7 @@ records its own rows; the page gathers the others' one of two ways:
 
 ## Not yet
 
-- The production publisher key in `publishers.json` and the first signed releases in the public
-  catalog: until then the default catalog lists apps whose publisher each Space confirms once.
+- Broader third-party publisher keys in `publishers.json` (the `ericz-lab` publisher key is already
+  shipped in `src/space/packages/publishers.json`; other publishers are confirmed once per Space).
 - Every ai-space app in the catalog, and `SPACE_DEFAULT_APPS` replaced by it.
 - Removing a source checkout with the app: uninstall keeps `app-src/<app>`.

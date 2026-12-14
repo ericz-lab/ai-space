@@ -14,7 +14,7 @@ The Bun stack stays the default ([space-app skill](../skills/space-app/SKILL.md)
 | Log to stdout and stderr | `println!` / `eprintln!` (or `tracing` to stdout); the journal keeps it |
 | Storage from `space.env` | `DATABASE_URL=sqlite:///abs/path.db`: strip `sqlite://`, open the path with `rusqlite` (`bundled` feature, no system SQLite needed); fall back to `data/main.db` for a standalone run |
 | Other variables | `SPACE_APP`, `SPACE_APP_DIR`, `SPACE_APP_DATA_DIR`, `SPACE_API_URL`, `SPACE_APP_TOKEN`, `SPACE_NAME`, read with `std::env::var`; nothing to load, the unit's environment file sets them |
-| Widget | `GET <source>` → `{ "ok": true, "items": [{ "text", "url", "time" }] }`; `text` may be `{ "en": …, "zh": … }` |
+| Widget | `GET <source>` → `{ "ok": true, "items": [{ "text", "url", "time" }] }`; `items[].text` is a plain string (localized `{ "en": …, "zh": … }` maps apply to `blocks`) |
 | Times | UTC RFC 3339 with `Z` on the wire ([time.md](time.md)), e.g. `chrono::Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)`; the page shows them in the viewer's zone |
 | Page rules | full-bleed, 中 / EN, system → light → dark theme, accent, `/_space/usage.js` and `/_space/feedback.js`: see [Pages](#pages) |
 
@@ -146,6 +146,6 @@ For the second, `web/index.html` is a thin shell: the page-rule `<head>` script 
 - [ ] `service.command` runs a built binary; `deploy.install: []`, `check` and `build` scripts that add `~/.cargo/bin` to `PATH`
 - [ ] `build.sh` builds aside and swaps in last; artifacts git-ignored
 - [ ] Host prepared once (wasm-bindgen CLI of the locked version); release profile only on hosts short of disk
-- [ ] Page keeps the three page rules and loads `/_space/usage.js` and `/_space/feedback.js`; checked at 1440 px and 390 px, both languages, both themes
+- [ ] Page keeps the three page rules and loads `/_space/usage.js` and `/_space/feedback.js`; checked at 1440 px and 375 px, both languages, both themes
 - [ ] Behind the access proxy: API calls carry the session cookie; versioned assets cached; first load fails visibly
 - [ ] `AGENTS.md` names the deploy channel, the gate and the traps, for the Fix Engineer

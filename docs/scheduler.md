@@ -65,7 +65,7 @@ Rules the engine enforces:
 - **Events coalesce.** A burst of matching events, or events arriving while the task runs, produce one more run, never one per event.
 - **Restart.** On start, stale `runningAt` markers are cleared, past-due tasks are due immediately, and the manifest sync is idempotent.
 
-Concurrency is a single limit for the whole scheduler (`SPACE_MAX_CONCURRENCY`). A slow task holds a slot for its whole duration, so size the limit to the number of long-running tasks that may overlap, not to CPU count.
+Concurrency is a single limit for the whole scheduler (`SPACE_MAX_CONCURRENCY`, default 2). A slow task holds a slot for its whole duration, so size the limit to the number of long-running tasks that may overlap, not to CPU count.
 
 ## Targets
 
@@ -111,7 +111,7 @@ Authorization: Bearer <SPACE_APP_TOKEN>
 
 The publishing app comes from the token, and the event is stored as `<app>/<name>`; an app cannot publish under another app's name. The operator token (`SPACE_API_TOKEN`) is also accepted and then requires `app` in the body, for the CLI and for tests. `data` is a JSON object of at most 64 KB. The response is `202` with the stored event and the tasks it reached (`matched`). A command task already has `SPACE_API_URL` and `SPACE_APP_TOKEN` in its environment, so the last line of a pipeline is one `curl`.
 
-Events are per machine, like tasks: a task subscribes to the apps on its own ai-space. Peers do not forward events.
+Tasks run locally on the machine that defines them, while a hub mirrors local events published on its peers (`peer: <name>`) and dispatches them to matching tasks on the hub ([events.md](events.md#across-machines-peers)).
 
 ### Delivery
 
@@ -141,7 +141,7 @@ Pending events live in the task state in `space.db`, so a restart delivers them.
 
 ### Not yet
 
-- Events ai-space itself publishes (`space/task.finished`, `space/service.down`), with a loop guard.
+- Scheduler and service lifecycle events (`space/task.finished`, `space/service.down`), with a loop guard (see [events.md](events.md#events-of-ai-space-itself) for the `space/*` events ai-space already publishes).
 - External webhooks (`POST /api/hooks/:app/:hook` with a per-hook secret) turned into events.
 
 ## Registering tasks
@@ -202,9 +202,9 @@ Listens on `SPACE_HOST:SPACE_PORT` (default `127.0.0.1:8700`). Mutating routes r
 ```
 GET    /healthz
 GET    /api/tasks                 effective view of every task, with state
-POST   /api/tasks                 { app, name, schedule, target, timeoutMs?, enabled? }
+POST   /api/tasks                 { app, name, schedule?, triggers?, target, description?, timeoutMs?, enabled? }
 GET    /api/tasks/:id
-PATCH  /api/tasks/:id             { enabled?, schedule? }   null clears a manifest override
+PATCH  /api/tasks/:id             { enabled?, schedule?, model? }   null clears a manifest override
 DELETE /api/tasks/:id             API tasks and orphaned manifest tasks only
 POST   /api/tasks/:id/run         force a run now (202, or 409 when already running)
 GET    /api/tasks/:id/runs?limit  history, newest first, each with trigger and eventIds
@@ -218,7 +218,7 @@ POST   /api/apps/:app/sync        re-read the app's space.yaml
 
 Everything lives under the workspace (`~/.ai-space` by default, `SPACE_HOME` to override): `core/` for this code, `apps/` for app checkouts, `app-src/` for app source checkouts during development, `repos/` for the bare repositories a `git push` deploys through (`repos/<name>.git`, each with a `post-receive` hook; only on a machine that takes pushes), `data/` for SQLite and per-app data, `logs/`, and `.env`. The workspace is created on first boot or by `bun run init`.
 
-ai-space runs as a user-level systemd unit (`deploy/ai-space.service`, installed by `deploy/install.sh`). Apps that need a long-running process run under their own unit, and the scheduler reaches them over `127.0.0.1`. A bare-repo `post-receive` hook (`deploy/post-receive`, installed in `<workspace>/repos/ai-space.git`) turns `git push <host> main` into checkout, install and restart.
+ai-space runs as a background service installed by `space service install` (a user-level systemd unit on Linux, a LaunchAgent on macOS, or a Windows Task Scheduler task; `deploy/ai-space.service` and `deploy/install.sh` also remain for Linux installs). Apps that need a long-running process run under their own unit, and the scheduler reaches them over `127.0.0.1`. A bare-repo `post-receive` hook (`deploy/post-receive`, installed in `<workspace>/repos/ai-space.git`) turns `git push <host> main` into checkout, install and restart.
 
 ## Stopping and restarting
 
@@ -284,7 +284,7 @@ Motivation: an operator should be able to preserve a task's capability tier and 
 
 Use the four tiers from [runtimes.md](runtimes.md#capability-tiers): `basic` (Haiku/Luna), `junior` (Sonnet/Terra), `intermediate` (Opus/Sol), and `advanced` (Fable/Astra). Migrate a previous Sonnet task to junior and an Opus task to intermediate, not to basic.
 
-Agent tasks support model selection directly. Only runtimes with the `agent` capability are offered for them (Claude Code, DeepSeek Harness and Codex CLI; see runtimes.md). Agent tier aliases are resolved before starting the CLI, and the model ledger records the actual runtime and concrete model. When the app's daily budget, or the Space's, is used up, an agent task fails before its runtime starts, with the budget's words as its error and a ledger row of its own ([model.md](model.md#budgets)).
+Agent tasks support model selection directly. Only runtimes with the `agent` capability are offered for them (Claude Code, DeepSeek Harness, Codex CLI and Antigravity CLI (`agy`); see [runtimes.md](runtimes.md)). Agent tier aliases are resolved before starting the CLI, and the model ledger records the actual runtime and concrete model. When the app's daily budget, or the Space's, is used up, an agent task fails before its runtime starts, with the budget's words as its error and a ledger row of its own ([model.md](model.md#budgets)).
 
 HTTP and command tasks explicitly opt in by declaring a task-level `model` in `space.yaml`. This is a contract: the app must consume the selected model, not merely declare the field. The parser stores the default in `target.model` (API-created tasks set that field directly):
 
