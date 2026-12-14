@@ -113,7 +113,8 @@ export async function run(argv: string[], options: RunOptions = {}): Promise<num
   const words = expandAlias(rest);
   const first = words[0];
   if (!first || first === "help") {
-    const nounName = words[1];
+    // `space help backups` (and `space backups --help`) is the help of the alias's noun.
+    const nounName = words[1] && !NOUNS.some((n) => n.name === words[1]) ? (ALIASES[words[1]]?.[0] ?? words[1]) : words[1];
     const noun = nounName ? NOUNS.find((n) => n.name === nounName) : undefined;
     if (nounName && !noun) {
       io.err(`space: unknown command: ${nounName}${didYouMean(nounName, NOUNS.map((n) => n.name), (w) => `space help ${w}`)}`);
@@ -188,12 +189,16 @@ export function editDistance(a: string, b: string): number {
   return prev[b.length]!;
 }
 
-/** `backup x` → `backup run x`; a word that is already a noun is left alone. */
+/**
+ * `backup x` → `backup run x`; a word that is already a noun is left alone. `<alias> help` is the help of the
+ * alias's noun (`backups help` → `backup help`), not its verb run with the word `help`.
+ */
 export function expandAlias(words: string[]): string[] {
   const first = words[0];
   if (!first) return words;
   const alias = ALIASES[first];
   if (!alias || NOUNS.some((n) => n.name === first && n.verbs[words[1] ?? ""])) return words;
+  if (words[1] === "help") return [alias[0]!, "help"];
   return [...alias, ...words.slice(1)];
 }
 

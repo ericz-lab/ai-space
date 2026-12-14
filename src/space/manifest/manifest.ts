@@ -202,7 +202,7 @@ export function manifestFromDocument(doc: unknown, dir: string): Manifest {
   const tasks: ManifestTask[] = [];
   const seen = new Set<string>();
   rawTasks.forEach((raw, i) => {
-    const t = parseTask(raw, i);
+    const t = parseTask(raw, i, agents);
     if (seen.has(t.name)) throw new Error(`duplicate task name: ${t.name}`);
     seen.add(t.name);
     tasks.push(t);
@@ -388,7 +388,7 @@ function parseWidget(raw: unknown, where: string): ManifestWidget {
 
 // ---------------------------------------------------------------- tasks
 
-function parseTask(raw: unknown, index: number): ManifestTask {
+function parseTask(raw: unknown, index: number, agents: ManifestAgent[]): ManifestTask {
   const where = `tasks[${index}]`;
   if (!isFields(raw)) throw new Error(`${where} must be a mapping`);
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
@@ -398,7 +398,7 @@ function parseTask(raw: unknown, index: number): ManifestTask {
   const triggers = raw.triggers === undefined ? undefined : parseTriggers(raw.triggers, ctx);
   const schedule = parseSchedule(raw, ctx, triggers !== undefined);
   assertSchedule(schedule);
-  const target = parseTarget(raw.run, ctx);
+  const target = parseTarget(raw.run, ctx, agents);
   if (raw.model !== undefined) {
     assertTaskModel(raw.model);
     target.model = raw.model;
@@ -447,7 +447,11 @@ function parseSchedule(raw: Record<string, unknown>, ctx: string, hasTriggers: b
   return { kind: "cron", expr: raw.schedule, ...(tz ? { tz } : {}) };
 }
 
-function parseTarget(run: unknown, ctx: string): Target {
+/**
+ * `run.agent.use` names an agent of the same manifest's `agents:`; its runtime, model and tools are the
+ * target's defaults, and what the task writes itself wins. The agent's prompt, cwd, skills and memory are not taken.
+ */
+function parseTarget(run: unknown, ctx: string, agents: ManifestAgent[]): Target {
   if (!isFields(run)) throw new Error(`${ctx}: run must be a mapping with http / command / agent`);
   const kinds = ["http", "command", "agent"].filter((k) => run[k] !== undefined);
   if (kinds.length !== 1) throw new Error(`${ctx}: run must declare exactly one of http / command / agent`);
@@ -476,12 +480,16 @@ function parseTarget(run: unknown, ctx: string): Target {
 
   const a = run.agent;
   if (!isFields(a) || typeof a.prompt !== "string") throw new Error(`${ctx}: run.agent needs a prompt path`);
-  const runtime = parseRuntimeName(a.runtime, `${ctx}: run.agent.runtime`);
+  if (a.use !== undefined && (typeof a.use !== "string" || !a.use.trim())) throw new Error(`${ctx}: run.agent.use must be the name of an agent under agents`);
+  const used = a.use === undefined ? undefined : agents.find((agent) => agent.name === (a.use as string).trim());
+  if (a.use !== undefined && !used) throw new Error(`${ctx}: run.agent.use: no agent named "${String(a.use).trim()}" is declared under agents`);
+  const runtime = a.runtime === undefined && used?.runtime ? used.runtime : parseRuntimeName(a.runtime, `${ctx}: run.agent.runtime`);
   if (a.model !== undefined && typeof a.model !== "string") throw new Error(`${ctx}: run.agent.model must be a string`);
+  const model = a.model === undefined ? used?.model : a.model;
   const permissionMode = parsePermissionMode(a.permissionMode, `${ctx}: run.agent.permissionMode`);
   if (a.verify !== undefined && (typeof a.verify !== "string" || !a.verify.trim())) throw new Error(`${ctx}: run.agent.verify must be a nonempty command`);
-  const tools = stringList(a.tools, `${ctx}: run.agent.tools`);
-  return { kind: "agent", runtime, prompt: a.prompt, ...(a.verify ? { verify: a.verify } : {}), ...(a.model ? { model: a.model } : {}), ...(permissionMode ? { permissionMode } : {}), ...(tools.length ? { tools } : {}) };
+  const tools = a.tools === undefined && used ? used.tools : stringList(a.tools, `${ctx}: run.agent.tools`);
+  return { kind: "agent", runtime, prompt: a.prompt, ...(a.verify ? { verify: a.verify } : {}), ...(model ? { model } : {}), ...(permissionMode ? { permissionMode } : {}), ...(tools.length ? { tools } : {}) };
 }
 
 /** An agent target's write tier: one of the runtimes' permission modes, or absent (read-only). */

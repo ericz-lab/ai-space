@@ -72,6 +72,32 @@ describe("parseManifest", () => {
   });
 });
 
+describe("run.agent.use", () => {
+  const agents = "agents:\n  - name: librarian\n    runtime: codex\n    model: sol\n    tools: [Read, Grep]\n";
+  const task = (agent: string) => `${agents}tasks:\n  - name: weekly\n    every: 1d\n    run: { agent: { ${agent} } }\n`;
+
+  test("takes the declared agent's runtime, model and tools", () => {
+    expect(parseManifest(task("use: librarian, prompt: p"), "/d").tasks[0]?.target).toEqual({ kind: "agent", runtime: "codex", model: "sol", tools: ["Read", "Grep"], prompt: "p" });
+  });
+
+  test("fields written on the task win", () => {
+    expect(parseManifest(task("use: librarian, prompt: p, runtime: claude, model: opus, tools: [Bash], permissionMode: acceptEdits"), "/d").tasks[0]?.target)
+      .toEqual({ kind: "agent", runtime: "claude", model: "opus", tools: ["Bash"], permissionMode: "acceptEdits", prompt: "p" });
+    // The task-level model: is above both.
+    expect(parseManifest(`${agents}tasks:\n  - name: weekly\n    every: 1d\n    model: codex/basic\n    run: { agent: { use: librarian, prompt: p } }\n`, "/d").tasks[0]?.target).toMatchObject({ runtime: "codex", model: "codex/basic" });
+  });
+
+  test("an agent without a runtime leaves the task's default", () => {
+    expect(parseManifest("agents:\n  - name: helper\ntasks:\n  - name: a\n    every: 1m\n    run: { agent: { use: helper, prompt: p } }\n", "/d").tasks[0]?.target).toEqual({ kind: "agent", runtime: "claude", prompt: "p" });
+  });
+
+  test("a use that names no declared agent, or is not a name, is refused", () => {
+    expect(() => parseManifest(task("use: archivist, prompt: p"), "/d")).toThrow(/task "weekly": run.agent.use: no agent named "archivist"/);
+    expect(() => parseManifest("tasks:\n  - name: a\n    every: 1m\n    run: { agent: { use: librarian, prompt: p } }\n", "/d")).toThrow(/no agent named "librarian"/);
+    expect(() => parseManifest(task("use: [librarian], prompt: p"), "/d")).toThrow(/run.agent.use must be the name of an agent/);
+  });
+});
+
 test("the storage section is passed through raw for the storage service", () => {
   const m = parseManifest("name: demo\nstorage:\n  databases: [news, { name: cache }]\ntasks: []\n", "/x");
   expect(m.storage).toEqual({ databases: ["news", { name: "cache" }] });

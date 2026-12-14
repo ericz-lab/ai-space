@@ -201,6 +201,7 @@ Like an app grant, a scope is granted by the Space that serves: it says what **t
 | `model` | Answers and pictures from the runtimes `SPACE_PEER_MODEL` offers, cancelling them, the model ledger (usage and calls), the app-model list. |
 | `tasks` | Scheduled tasks, their runs, the models a task can run on, a task's model. |
 | `terminal` | The terminal's info, sessions and their sockets, when `SPACE_TERMINAL_ENABLED` is on here. |
+| `desktop` | The desktop's sessions and their sockets (the screen and its input), when `SPACE_DESKTOP_ENABLED` is on here ([desktop.md](desktop.md)). |
 | `apps` | The every-app API proxy: GET on any spec-1 app's `/api/` and its sockets. (Sharing one app is what an app grant is for.) |
 | `manage` | What changes this Space: uninstalling an app, an app's model override, the feedback settings and rows, a feedback fix (which runs the Fix Engineer and deploys here). |
 
@@ -208,7 +209,7 @@ Every `/api/peer/*` route is mapped to exactly one scope in one table, `PEER_ROU
 
 **Full trust** (`fullTrust: true`) grants every scope, those a later version adds included: the equivalent of a hub holding this Space's `SPACE_HUB_TOKEN`. It is stored apart from the ticked scopes, so "every current scope ticked" stays exactly those scopes after an upgrade adds one, and turning full trust off leaves the ticked ones. It lets the other Space use this machine's agents, models and terminal and change its apps; grant it only to a machine the same owner controls.
 
-What applied over HTTPS applies on top of the scopes: a route the peer does not serve is 404 (no terminal routes unless `SPACE_TERMINAL_ENABLED`, no model run or image unless `SPACE_PEER_MODEL` names a runtime), installed packages stay out of every peer route (a connection shares a package by its app grant), and the hub's own rules (`SPACE_AGENT_CALLERS`, its hidden apps, its same-origin checks) are the hub's.
+What applied over HTTPS applies on top of the scopes: a route the peer does not serve is 404 (no terminal routes unless `SPACE_TERMINAL_ENABLED`, no desktop routes unless `SPACE_DESKTOP_ENABLED`, no model run or image unless `SPACE_PEER_MODEL` names a runtime), installed packages stay out of every peer route (a connection shares a package by its app grant), and the hub's own rules (`SPACE_AGENT_CALLERS`, its hidden apps, its same-origin checks) are the hub's.
 
 A change of scopes keeps the channel, as a change of apps does. Adding a scope closes nothing. Removing one, or turning full trust off, cancels only the streams the other side opened under a scope no longer granted (an agent chat's SSE under `agents`, a terminal socket under `terminal`), and every new request is checked as it arrives. Disabling, removing and rotating close everything.
 

@@ -8,7 +8,7 @@ export { LANGS, LOCALE, MESSAGES, translate, type Key, type Lang, type Vars } fr
 /**
  * The panel's language in React (see docs/i18n.md); the dictionaries live in messages.ts. Manifest
  * text (app, agent and widget titles) is chosen with `localized` from the `i18n` field the API sends
- * next to the plain field.
+ * next to the plain field, also in a language the panel has no dictionary for.
  */
 
 export const STORAGE_KEY = "panel-lang";
@@ -25,11 +25,17 @@ export function detectLang(tags: readonly string[]): Lang {
   return "en";
 }
 
+/** The browser's languages, in its order; none without a browser (tests, server-side rendering). */
+function browserTags(): readonly string[] {
+  if (typeof navigator === "undefined") return [];
+  return navigator.languages?.length ? navigator.languages : navigator.language ? [navigator.language] : [];
+}
+
 /** The saved preference, else the browser's languages. Works without localStorage. */
 export function loadLang(): Lang {
   const saved = stored.get(STORAGE_KEY);
   if (isLang(saved)) return saved;
-  return detectLang(typeof navigator === "undefined" ? [] : navigator.languages?.length ? navigator.languages : [navigator.language]);
+  return detectLang(browserTags());
 }
 
 export function saveLang(lang: Lang): void {
@@ -40,14 +46,41 @@ export function saveLang(lang: Lang): void {
 export type I18n = Record<string, { title?: string; description?: string }>;
 
 /**
- * Manifest text in `lang`: the `i18n` entry for that tag, else one whose primary tag matches
- * (`zh-Hant` for `zh`), else the plain field.
+ * The language tags manifest text is looked up by, in order (docs/i18n.md#choosing-the-language). A
+ * language the reader pinned in Settings is the only one. Otherwise the panel's language came from the
+ * browser's: its tags up to and including the first one the panel has a dictionary for, so a French
+ * browser sees an app's `i18n.fr` text around English panel strings; when none has a dictionary, the
+ * panel's language (English) last. A `lang` the browser's tags do not lead to is used alone.
  */
-export function localized<T extends { title: string; description?: string; i18n?: I18n }>(lang: Lang, x: T): { title: string; description?: string } {
+export function manifestTags(lang: Lang, pinned: boolean, browser: readonly string[]): string[] {
+  if (pinned || detectLang(browser) !== lang) return [lang];
+  const known = browser.findIndex((tag) => isLang(primary(tag)));
+  return known === -1 ? [...browser, lang] : browser.slice(0, known + 1);
+}
+
+/**
+ * Manifest text in the first of `tags` it has: per tag, the `i18n` entry for that tag, else the one for
+ * its primary tag, else one whose primary tag matches (`zh-Hant` for `zh`, `fr` for `fr-CA`); after
+ * the last tag, the plain field.
+ */
+export function localizedIn<T extends { title: string; description?: string; i18n?: I18n }>(tags: readonly string[], x: T): { title: string; description?: string } {
   const i18n = x.i18n ?? {};
-  const entry = i18n[lang] ?? Object.entries(i18n).find(([tag]) => primary(tag) === lang)?.[1];
+  let entry: I18n[string] | undefined;
+  for (const tag of tags) {
+    const p = primary(tag);
+    entry = i18n[tag] ?? i18n[p] ?? Object.entries(i18n).find(([t]) => primary(t) === p)?.[1];
+    if (entry) break;
+  }
   const description = entry?.description ?? x.description;
   return { title: entry?.title ?? x.title, ...(description !== undefined ? { description } : {}) };
+}
+
+/**
+ * Manifest text for a reader whose panel is in `lang`: `localizedIn` over `manifestTags`, from the saved
+ * preference and the browser's languages as they are now (neither: `lang` alone).
+ */
+export function localized<T extends { title: string; description?: string; i18n?: I18n }>(lang: Lang, x: T): { title: string; description?: string } {
+  return localizedIn(manifestTags(lang, isLang(stored.get(STORAGE_KEY)), browserTags()), x);
 }
 
 /**

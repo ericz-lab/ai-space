@@ -99,6 +99,19 @@ describe("application contract", () => {
     }
   });
 
+  test("a speech section carries local-only as in a plain manifest", () => {
+    expect(parsePackageManifest(app({ speech: { "local-only": true } })).speech).toEqual({ localOnly: true });
+    expect(parsePackageManifest(app()).speech).toBeUndefined();
+    for (const speech of ["yes", { "local-only": "true" }, { cloud: false }]) expect(() => parsePackageManifest(app({ speech }))).toThrow(/speech/);
+  });
+
+  test("a task's run.agent.use takes the declared agent's settings", () => {
+    const agents = [{ name: "librarian", runtime: "codex", model: "sol", tools: ["Read"] }];
+    const tasks = [{ name: "weekly", schedule: "0 9 * * 1", timezone: "Asia/Seoul", run: { agent: { use: "librarian", prompt: "prompts/weekly.md" } } }];
+    expect(parsePackageManifest(app({ agents, tasks })).tasks[0]?.target).toEqual({ kind: "agent", runtime: "codex", model: "sol", tools: ["Read"], prompt: "prompts/weekly.md" });
+    expect(() => parsePackageManifest(app({ tasks }))).toThrow(/no agent named "librarian"/);
+  });
+
   test("task-only apps do not need a service and calendar schedules require explicit intent", () => {
     const tasks = [{ name: "refresh", schedule: "0 9 * * *", timezone: "Asia/Seoul", run: { command: "bun jobs/refresh.ts" } }];
     const m = parsePackageManifest(app({ launch: undefined, tasks }));
