@@ -32,6 +32,8 @@ export function mergeApps(peer: string, snap: PeerSnapshot, hidden: Set<string>,
     // A peer app is never deleted from the hub, whatever it is on its own machine.
     manifestOnly: false,
     ...(a.service ? { service: { port: a.service.port, health: stale ? "unknown" : a.service.health } } : {}),
+    // The direct site passes on; its `open` entry is a path on the peer's own panel, nothing on this one.
+    ...(a.direct ? { direct: { url: a.direct.url, space: a.direct.space } } : {}),
     agents: a.agents.map((ag) => mergeAgent(peer, ag, stale)),
     widgets: a.widgets.map((w) => ({ ...w, id: peerId(peer, w.id) })),
   }));

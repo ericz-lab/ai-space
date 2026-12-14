@@ -6,6 +6,7 @@ import { createPeerRoutes } from "../peers/api.ts";
 import type { SpeechApiOptions } from "../speech/api.ts";
 import { terminalWebSocket } from "../terminal/api.ts";
 import { ACCESS_USER_HEADER, createAssistantAppRoutes, matchPath } from "./app-routes.ts";
+import { ASSISTANT_COOKIE, AssistantSessions } from "./direct-session.ts";
 import { AssistantChoices } from "./store.ts";
 
 /**
@@ -40,7 +41,7 @@ const peerAgent = (runtime: string, values: string[]): AgentView => ({
   modelOptions: values.map((value) => ({ value, runtime: value.split("/")[0]!, tier: value.split("/")[1] as "basic", model: "m" })),
 });
 
-function setup(o: { yaml?: string; manifest?: (m: Manifest) => Manifest; directTrusted?: boolean; liveDown?: string } = {}) {
+function setup(o: { yaml?: string; manifest?: (m: Manifest) => Manifest; directTrusted?: boolean; liveDown?: string; sessions?: AssistantSessions } = {}) {
   const parsed = parseManifest(o.yaml ?? YAML, "/apps/board");
   const manifests: Record<string, Manifest> = { board: o.manifest ? o.manifest(parsed) : parsed, plain: parseManifest("name: plain\nagents: [{ name: helper }]\n", "/apps/plain") };
   const calls: Call[] = [];
@@ -100,6 +101,7 @@ function setup(o: { yaml?: string; manifest?: (m: Manifest) => Manifest; directT
     speech: { service } as unknown as SpeechApiOptions,
     script: async (bundle) => ({ js: `/* ${bundle} */`, etag: `"${bundle}-1"` }),
     trust: { directDomain: "lan.example.com", directTrusted: o.directTrusted ?? false },
+    ...(o.sessions ? { sessions: o.sessions } : {}),
   });
   return { app, calls, forwarded, choices, speechSeen, manifests };
 }
@@ -441,5 +443,125 @@ describe("trust", () => {
     expect((await app.gateway("board", request("/_space/assistant/nothing", { app: null }), undefined as never))!.status).toBe(404);
     // A request that only says it came through the gateway is not one: the mark is the gateway's own, in process.
     expect((await send(app.routes, "/_space/assistant/chat", { ...chat, app: null, person: false, headers: { "x-space-gateway": "1" } })).status).toBe(400);
+  });
+});
+
+describe("signing in on the direct origin", () => {
+  const DIRECT = "board.lan.example.com:8443";
+  const DIRECT_ORIGIN = `https://${DIRECT}`;
+  const chat = { body: { message: "hi" }, host: DIRECT, origin: DIRECT_ORIGIN, person: false };
+  const navigate = { "sec-fetch-mode": "navigate", "sec-fetch-site": "cross-site" };
+  const fixture = () => {
+    const live = new Set([7]);
+    const sessions = new AssistantSessions({ live: (id) => live.has(id) });
+    return { ...setup({ sessions }), sessions, live };
+  };
+  /** The session route's answer for a ticket, and the cookie it set. */
+  const redeem = async (routes: ReturnType<typeof setup>["app"]["routes"], ticket: string, init: Init = {}) => {
+    const r = await send(routes, `/_space/assistant/session?ticket=${ticket}&next=${encodeURIComponent("/notes?x=1")}`, { host: DIRECT, person: false, ...init, headers: { ...navigate, ...init.headers } });
+    const cookie = r.headers.get("set-cookie") ?? "";
+    return { r, cookie, value: /^[^=]+=([^;]*)/.exec(cookie)?.[1] ?? "" };
+  };
+
+  test("a ticket becomes a session cookie only the assistant's paths of that origin receive, then a page goes on to next", async () => {
+    const { app, sessions } = fixture();
+    const { r, cookie, value } = await redeem(app.routes, sessions.issue("board", DIRECT_ORIGIN, 7));
+    expect(r.status).toBe(200);
+    expect(cookie.startsWith(`${ASSISTANT_COOKIE}=`)).toBe(true);
+    for (const attr of ["HttpOnly", "Secure", "SameSite=Strict", "Path=/_space/assistant/", "Max-Age=43200"]) expect(cookie.split("; ")).toContain(attr);
+    // Host-only: no Domain, so a sibling app on the direct domain never gets it.
+    expect(cookie.toLowerCase()).not.toContain("domain=");
+    expect(r.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    expect(r.headers.get("location")).toBeNull();
+    const html = await r.text();
+    expect(html).toContain('<meta http-equiv="refresh" content="0;url=/notes?x=1">');
+    expect(value.length).toBeGreaterThan(30);
+  });
+
+  test("the session lets that app's assistant through on that origin, and nothing else", async () => {
+    const { app, calls, sessions } = fixture();
+    const { value } = await redeem(app.routes, sessions.issue("board", DIRECT_ORIGIN, 7));
+    const cookie = { cookie: `${ASSISTANT_COOKIE}=${value}` };
+    expect(await (await send(app.routes, "/_space/assistant/config", { host: DIRECT, person: false, headers: cookie })).json()).toMatchObject({ enabled: true, app: "board" });
+    expect((await send(app.routes, "/_space/assistant/chat", { ...chat, headers: cookie })).status).toBe(200);
+    expect(calls).toHaveLength(1);
+    // Without it: as before.
+    expect((await send(app.routes, "/_space/assistant/chat", chat)).status).toBe(401);
+    expect(await (await send(app.routes, "/_space/assistant/config", { host: DIRECT, person: false })).json()).toMatchObject({ enabled: false, reason: "sign-in" });
+    // Another app's router name on the same cookie (another app's direct site): refused.
+    expect((await send(app.routes, "/_space/assistant/chat", { ...chat, app: "plain", host: "plain.lan.example.com:8443", origin: "https://plain.lan.example.com:8443", headers: cookie })).status).toBe(401);
+    // The same app on another origin (its public hostname, another port): the session is the direct origin's only.
+    expect((await send(app.routes, "/_space/assistant/chat", { ...chat, host: "board.example.com", origin: ORIGIN, headers: cookie })).status).toBe(401);
+    expect((await send(app.routes, "/_space/assistant/chat", { ...chat, host: "board.lan.example.com:9443", origin: "https://board.lan.example.com:9443", headers: cookie })).status).toBe(401);
+    // A forged value: refused.
+    expect((await send(app.routes, "/_space/assistant/chat", { ...chat, headers: { cookie: `${ASSISTANT_COOKIE}=forged` } })).status).toBe(401);
+    // Every other gate holds: another origin's page, a bearer.
+    expect((await send(app.routes, "/_space/assistant/chat", { ...chat, origin: "https://plain.lan.example.com:8443", headers: cookie })).status).toBe(403);
+    expect((await send(app.routes, "/_space/assistant/chat", { ...chat, headers: { ...cookie, authorization: "Bearer x" } })).status).toBe(403);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("a ticket is good once, for its app on its origin, within its time", async () => {
+    let now = 1_000_000;
+    const live = new Set([7]);
+    const sessions = new AssistantSessions({ live: (id) => live.has(id), now: () => now });
+    const { app } = setup({ sessions });
+    const t = sessions.issue("board", DIRECT_ORIGIN, 7);
+    expect((await redeem(app.routes, t)).r.status).toBe(200);
+    expect((await redeem(app.routes, t)).r.status).toBe(403);
+    // Another app's ticket on this app's site, this app's ticket on another port: refused, and spent.
+    const other = sessions.issue("plain", DIRECT_ORIGIN, 7);
+    expect((await redeem(app.routes, other)).r.status).toBe(403);
+    const elsewhere = sessions.issue("board", "https://board.lan.example.com:9443", 7);
+    expect((await redeem(app.routes, elsewhere)).r.status).toBe(403);
+    expect((await redeem(app.routes, elsewhere, { host: "board.lan.example.com:9443" })).r.status).toBe(403);
+    // Expired.
+    const late = sessions.issue("board", DIRECT_ORIGIN, 7);
+    now += 30_001;
+    expect((await redeem(app.routes, late)).r.status).toBe(403);
+    // Its panel session signed out before it was used.
+    const orphan = sessions.issue("board", DIRECT_ORIGIN, 7);
+    live.delete(7);
+    expect((await redeem(app.routes, orphan)).r.status).toBe(403);
+  });
+
+  test("only through the router, only on a direct site, only as a navigation; next must stay on this origin", async () => {
+    const { app, sessions } = fixture();
+    // The Server's own port: no router key, no such path (like /_space/direct).
+    const t = sessions.issue("board", DIRECT_ORIGIN, 7);
+    expect((await redeem(app.routes, t, { app: null })).r.status).toBe(404);
+    expect((await redeem(app.routes, t, { key: "wrong" })).r.status).toBe(404);
+    expect(sessions.size.tickets).toBe(1);
+    // The public hostname: no such path either.
+    expect((await redeem(app.routes, t, { host: "board.example.com" })).r.status).toBe(404);
+    // A fetch from a script, a bearer: refused.
+    expect((await redeem(app.routes, t, { headers: { "sec-fetch-mode": "cors" } })).r.status).toBe(403);
+    expect((await redeem(app.routes, t, { headers: { authorization: "Bearer x" } })).r.status).toBe(403);
+    for (const bad of ["//evil.example/x", "/\\evil.example", "https://evil.example/", "javascript:alert(1)", "notes", "/\t/evil.example", "/ x", ""]) {
+      const r = await send(app.routes, `/_space/assistant/session?ticket=${t}&next=${encodeURIComponent(bad)}`, { host: DIRECT, person: false, headers: navigate });
+      expect([bad, r.status]).toEqual([bad, 400]);
+    }
+    // A bad next spends no ticket; a good one does.
+    expect((await redeem(app.routes, t)).r.status).toBe(200);
+    // A next with markup is escaped in the page.
+    const t2 = sessions.issue("board", DIRECT_ORIGIN, 7);
+    const r = await send(app.routes, `/_space/assistant/session?ticket=${t2}&next=${encodeURIComponent('/a"><script>x</script>')}`, { host: DIRECT, person: false, headers: navigate });
+    expect(await r.text()).not.toContain("<script>x");
+    // The package gateway never answers it.
+    expect((await app.gateway("board", request(`/_space/assistant/session?ticket=${t2}&next=%2F`, { app: null, host: DIRECT }), undefined as never))!.status).toBe(404);
+  });
+
+  test("signing out ends every session; a session whose panel session ended stops counting", async () => {
+    const { app, sessions, live } = fixture();
+    const a = await redeem(app.routes, sessions.issue("board", DIRECT_ORIGIN, 7));
+    const chatWith = (v: string) => send(app.routes, "/_space/assistant/chat", { ...chat, headers: { cookie: `${ASSISTANT_COOKIE}=${v}` } });
+    expect((await chatWith(a.value)).status).toBe(200);
+    sessions.endAll();
+    expect((await chatWith(a.value)).status).toBe(401);
+    const b = await redeem(app.routes, sessions.issue("board", DIRECT_ORIGIN, 7));
+    expect((await chatWith(b.value)).status).toBe(200);
+    live.delete(7);
+    expect((await chatWith(b.value)).status).toBe(401);
   });
 });

@@ -56,7 +56,8 @@ async function body(req: Request): Promise<Record<string, unknown>> {
   }
 }
 
-export function createAuthRoutes(opts: { mode: AuthMode; auth: AuthService }) {
+/** `onLogout`: a sign-out happened; what else this browser's panel session vouched for ends with it (the assistant's direct-origin sessions). */
+export function createAuthRoutes(opts: { mode: AuthMode; auth: AuthService; onLogout?: () => void }) {
   const { auth } = opts;
   const builtin = opts.mode === "builtin";
   const off = () => json(404, { ok: false, error: "built-in sign-in is off (SPACE_AUTH=external)" });
@@ -84,7 +85,11 @@ export function createAuthRoutes(opts: { mode: AuthMode; auth: AuthService }) {
     "/api/auth/logout": {
       POST: (req: Request) => {
         if (!builtin) return off();
-        auth.logout(cookieValue(req, SESSION_COOKIE));
+        const token = cookieValue(req, SESSION_COOKIE);
+        const live = auth.verify(token);
+        auth.logout(token);
+        // Only a real sign-out: a request without a live session ends nothing.
+        if (live) opts.onLogout?.();
         return json(200, { ok: true }, { "set-cookie": cookie(req, "", 0) });
       },
     },

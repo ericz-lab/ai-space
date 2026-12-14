@@ -1,5 +1,5 @@
 import type { Manifest, ManifestWidget } from "../manifest/manifest.ts";
-import { iconUrl, resolveLink, type ViewI18n, widgetI18n } from "./view.ts";
+import { iconUrl, OPEN_PATH, resolveLink, type ViewI18n, widgetI18n } from "./view.ts";
 import { type AppRegistry, manifestFor } from "./registry.ts";
 import { type CardAction, MAX_ACTION_VALUE, type WidgetBlock, type WidgetViewDef, declaredActions, dedupeActionIds, sanitizeActions, sanitizeBlocks, sanitizeViews } from "./blocks.ts";
 
@@ -229,7 +229,7 @@ function blockLinks(m: Manifest, blocks: WidgetBlock[]): WidgetBlock[] {
 /** An item's or block's link, relative to the app's URL (the public one, or its loopback form for a local viewer); only http(s) reaches the page. */
 function contentLink(m: Manifest, url: string): string {
   const abs = resolveLink(m, url);
-  return /^https?:\/\//.test(abs) || m.spec === 2 && abs.startsWith("/_space/apps/") ? abs : "";
+  return /^https?:\/\//.test(abs) || m.spec === 2 && abs.startsWith("/_space/apps/") || abs.startsWith(OPEN_PATH) ? abs : "";
 }
 
 /** Absolute URL of a widget source, or undefined when a path has no service to attach to. */

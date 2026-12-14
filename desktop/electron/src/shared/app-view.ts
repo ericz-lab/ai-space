@@ -124,6 +124,11 @@ export const GESTURE_MS = 5000;
  * (`<app>-<hash>.localhost:<port>`), its public name or its direct origin.
  */
 export const PACKAGE_SESSION_PATH = "/_space/package-session";
+/**
+ * The same for a source app with an assistant (src/space/assistant/direct-session.ts `SESSION_ROUTE`): the Space's open
+ * entry (`/_space/open/<app>`) redirects to `<the app's direct origin>/_space/assistant/session?ticket=…`.
+ */
+export const ASSISTANT_SESSION_PATH = "/_space/assistant/session";
 
 /**
  * The origins that are an app's tab's own, the one rule its links, its new windows and its
@@ -141,7 +146,7 @@ export function tabOrigins(opened: string): string[] {
 /** A main-frame server redirect `from` → `to`: the origin it adds to the tab's own (`tabOrigins`), or null. */
 export function redirectOrigin(from: string, to: string, origins: readonly string[]): string | null {
   const u = parseUrl(to);
-  if (!u || (u.scheme !== "http" && u.scheme !== "https") || u.path !== PACKAGE_SESSION_PATH) return null;
+  if (!u || (u.scheme !== "http" && u.scheme !== "https") || (u.path !== PACKAGE_SESSION_PATH && u.path !== ASSISTANT_SESSION_PATH)) return null;
   if (!isOwnPage(from, origins) || isOwnPage(to, origins)) return null;
   return origin(to) ?? null;
 }

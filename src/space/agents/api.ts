@@ -288,7 +288,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
   // `local`: a viewer at this machine, given the loopback url. The run stream's cards are shared by every watcher: public.
   const cardLink = (app: string, local = false) => (url: string) => {
     const entry = registry.get(app);
-    return entry ? resolveLink(manifestFor(entry, local), url) : "";
+    // The loopback address, never the open entry: a card's image is a resource, not a page to sign in to.
+    return entry ? resolveLink(manifestFor(entry, local, false), url) : "";
   };
   const isLocal = (req: Request, server: unknown) => opts.localViewer?.(req, server) === true;
   const cards = new CardBook(runs, { appOf: cardApp, resolve: (app, url) => cardLink(app)(url) });

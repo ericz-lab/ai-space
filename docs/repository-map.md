@@ -285,6 +285,7 @@ The assistant every app page gets (docs/assistant.md) and its choices (docs/assi
 - `options.ts` (the machines with an agent, their model options, what is in effect and the fallback)
 - `api.ts` (`GET /api/assistant/options`, `PUT /api/assistant/choice`, and who may call them)
 - `app-routes.ts` (`/_space/assistant*` on the app's own origin: the router's or the package gateway's app, the page's origin, the access layer's login; every call bound to the manifest's agent and tier, forwarded to the agent routes here or the hub's peer routes, and the speech handlers of `src/space/speech/api.ts`) with `app-routes.test.ts` (the trust rules, the binding, the model and machine, speech).
+- `direct-session.ts` (signing in on the direct origin: the panel's `/_space/open/:app` ticket, the sessions it becomes, `next` validation, the open entry a viewer at this machine gets; docs/assistant.md#signing-in-on-the-direct-origin) with `direct-session.test.ts` (who may ask, single use, expiry, sign-out, the link rule).
 
 ### src/space/auth/
 

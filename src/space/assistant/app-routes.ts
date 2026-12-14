@@ -1,5 +1,6 @@
 import { chatBody } from "../agents/images.ts";
 import { sameOrigin } from "../auth/caller.ts";
+import { cookieValue } from "../auth/gate.ts";
 import { hostName } from "../auth/hosts.ts";
 import { error, json } from "../http.ts";
 import type { Manifest, ManifestAgent } from "../manifest/manifest.ts";
@@ -8,6 +9,7 @@ import { assistantSpeechHandlers, type SpeechApiOptions } from "../speech/api.ts
 import { routerApp } from "../usage/api.ts";
 import { APP_PATTERN } from "../usage/types.ts";
 import { type AssistantApiOptions, createAssistantRoutes } from "./api.ts";
+import { ASSISTANT_COOKIE, type AssistantSessions, handoffPage, safeNext, sessionCookie } from "./direct-session.ts";
 import { effectiveChoice, machinesFor, pickError, type MachineOptions } from "./options.ts";
 import type { AppAssistantSpec } from "./spec.ts";
 
@@ -19,6 +21,7 @@ import type { AppAssistantSpec } from "./spec.ts";
  *
  *   GET  /_space/assistant.js                     the loader (public)        GET /_space/assistant/main.js   the drawer (public)
  *   GET  /_space/assistant/config                 { enabled, app, agent, placement, presets, permission, speech }
+ *   GET  /_space/assistant/session?ticket&next    on a direct site: the panel's ticket for a session cookie (direct-session.ts)
  *   GET  /_space/assistant/options                /api/assistant/options for the manifest's agent
  *   PUT  /_space/assistant/choice                 { machine, model } → /api/assistant/choice for it
  *   GET  /_space/assistant/avatar                 the agent's avatar file
@@ -35,7 +38,8 @@ import type { AppAssistantSpec } from "./spec.ts";
  *
  * Who may (docs/assistant.md#trust): a request the router (or the gateway) vouches for, from the app's own
  * page (no other site, no bearer), by a person the access layer signed in, or the gateway's session; a direct
- * site (no access layer) only where loopback is no sign-in anyway. Anything else is refused, never run.
+ * site (no access layer) with the session the panel handed over, or where loopback is no sign-in anyway. Anything
+ * else is refused, never run.
  */
 
 type Params = Record<string, string>;
@@ -71,6 +75,8 @@ export type AssistantAppOptions = {
    * credential is already the operator (SPACE_AUTH=external and no SPACE_API_TOKEN).
    */
   trust: { directDomain?: string; directTrusted: boolean };
+  /** The sessions the panel hands over to a direct site (direct-session.ts); absent, a direct site has none. */
+  sessions?: AssistantSessions;
 };
 
 /** The access layer's signed-in login, as Cloudflare Access adds it and the router passes it on. */
@@ -119,13 +125,23 @@ export function createAssistantAppRoutes(opts: AssistantAppOptions): {
     return app;
   };
 
-  /** Why no signed-in person stands behind this request, or undefined when one does. */
-  const noPerson = (req: Request): string | undefined => {
-    if (fromGateway.has(req)) return undefined;
+  /** The origin of a request on a direct site (a name under `SPACE_DIRECT_DOMAIN`), else undefined. */
+  const directOrigin = (req: Request): string | undefined => {
     const direct = opts.trust.directDomain?.toLowerCase();
-    const host = hostName(req.headers.get("host") ?? "");
-    if (direct && (host === direct || host.endsWith(`.${direct}`))) {
-      return opts.trust.directTrusted ? undefined : "the direct origin has no access layer, and on this Space loopback is no sign-in: open the app through its public address";
+    const raw = (req.headers.get("host") ?? "").toLowerCase();
+    const host = hostName(raw);
+    return direct && (host === direct || host.endsWith(`.${direct}`)) ? `https://${raw}` : undefined;
+  };
+
+  /** Why no signed-in person stands behind this request for `app`, or undefined when one does. */
+  const noPerson = (req: Request, app: string): string | undefined => {
+    if (fromGateway.has(req)) return undefined;
+    const direct = directOrigin(req);
+    if (direct) {
+      if (opts.trust.directTrusted) return undefined;
+      // The panel's handover: a session of this app on this very origin, its panel session still signed in.
+      if (opts.sessions?.valid(cookieValue(req, ASSISTANT_COOKIE), app, direct)) return undefined;
+      return "the direct origin has no access layer: open the app from Space's panel, which signs this browser in here";
     }
     if (req.headers.get(ACCESS_USER_HEADER)?.trim()) return undefined;
     return "sign-in required: the assistant answers only behind the access layer of app hostnames (Cloudflare Access)";
@@ -143,7 +159,7 @@ export function createAssistantAppRoutes(opts: AssistantAppOptions): {
     const app = appOf(req);
     if (app instanceof Response) return app;
     if (!fromPage(req, write)) return error(403, "cross-origin request refused: the assistant answers its app's own pages");
-    const why = noPerson(req);
+    const why = noPerson(req, app);
     if (why) return json({ ok: false, error: why, signIn: true }, 401);
     const b = bound(app);
     if (!b) return error(404, `${app} has no assistant: its manifest declares none, or its agent is gone`);
@@ -285,8 +301,27 @@ export function createAssistantAppRoutes(opts: AssistantAppOptions): {
         const b = bound(app);
         if (!b) return json({ ok: true, enabled: false, app });
         // Nothing of the assistant for a visitor nobody signed in: the widget stays off.
-        if (noPerson(req)) return json({ ok: true, enabled: false, app, reason: "sign-in" });
+        if (noPerson(req, app)) return json({ ok: true, enabled: false, app, reason: "sign-in" });
         return json(configView(b, speechState(opts.speech, app)));
+      },
+    },
+    // The panel's ticket for a session on this direct site (direct-session.ts). Through the router only: on the Server's
+    // own port (no router key) and on any name but a direct site's, there is no such path.
+    [`${PREFIX}/session`]: {
+      GET: (req) => {
+        const app = fromGateway.has(req) ? undefined : routerApp(req, opts.routerKey);
+        const origin = directOrigin(req);
+        if (!app || !APP_PATTERN.test(app) || !origin || !opts.sessions) return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
+        // A top-level navigation: a script on another page cannot spend a ticket in this browser's name.
+        const mode = req.headers.get("sec-fetch-mode");
+        if ((mode !== null && mode !== "navigate") || req.headers.has("authorization")) return error(403, "open the app from Space's panel");
+        const q = new URL(req.url).searchParams;
+        const next = safeNext(q.get("next"));
+        if (!next) return error(400, "next must be a path on this origin");
+        const current = cookieValue(req, ASSISTANT_COOKIE);
+        const session = opts.sessions.redeem(q.get("ticket") ?? "", app, origin, current || undefined);
+        if (!session) return new Response("Invalid or expired ticket: open the app from Space's panel again", { status: 403, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+        return handoffPage(next, sessionCookie(session));
       },
     },
     [`${PREFIX}/options`]: {

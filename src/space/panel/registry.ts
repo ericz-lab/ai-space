@@ -23,19 +23,29 @@ export type RegisteredApp = {
    * sent to another machine or routed uses that.
    */
   localUrl?: string;
+  /**
+   * For an app that declares an assistant, on a Space whose direct origin can sign a browser in: the panel's open entry
+   * (view.ts `openUrl`) for the path of `localUrl`, which a viewer at this machine is given instead, so the page opens on
+   * the direct origin with the assistant (docs/router.md#a-viewer-at-this-machine). Unset, the viewer gets `localUrl`.
+   */
+  localOpen?: string;
 };
 
-/** The manifest a viewer sees the app through: with `url` swapped for its loopback form when `local` and it has one. */
-export function manifestFor(entry: RegisteredApp, local: boolean): Manifest {
-  return local && entry.localUrl ? { ...entry.manifest, url: entry.localUrl } : entry.manifest;
+/**
+ * The manifest a viewer sees the app through: with `url` swapped for its local form when `local` and it has one. `open`
+ * false keeps the loopback address where a link must be a resource (a card's image) or a page to frame (the Preview tab).
+ */
+export function manifestFor(entry: RegisteredApp, local: boolean, open = true): Manifest {
+  const url = local ? (open && entry.localOpen) || entry.localUrl : undefined;
+  return url ? { ...entry.manifest, url } : entry.manifest;
 }
 
 export class AppRegistry {
   private readonly apps = new Map<string, RegisteredApp>();
 
-  async set(manifest: Manifest, opts: { localUrl?: string } = {}): Promise<RegisteredApp> {
+  async set(manifest: Manifest, opts: { localUrl?: string; localOpen?: string } = {}): Promise<RegisteredApp> {
     const manifestOnly = manifest.spec !== 2 && !manifest.service && !(await isDir(join(manifest.dir, ".git")));
-    const entry: RegisteredApp = { manifest, manifestOnly, registeredAt: Date.now(), ...(opts.localUrl ? { localUrl: opts.localUrl } : {}) };
+    const entry: RegisteredApp = { manifest, manifestOnly, registeredAt: Date.now(), ...(opts.localUrl ? { localUrl: opts.localUrl } : {}), ...(opts.localUrl && opts.localOpen ? { localOpen: opts.localOpen } : {}) };
     this.apps.set(manifest.app, entry);
     return entry;
   }

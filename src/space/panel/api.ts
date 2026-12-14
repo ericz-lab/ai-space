@@ -105,7 +105,12 @@ export type PanelApiOptions = {
    * The direct origin (docs/router.md#the-direct-origin): each app's direct site by app (router.ts `directOrigins`)
    * and this Space's id, for the `direct` of a local app's view. Absent = no app has one.
    */
-  direct?: { origins: () => Map<string, string>; space: string };
+  direct?: {
+    origins: () => Map<string, string>;
+    space: string;
+    /** The panel's open entry of an app that signs a browser in on its direct origin (docs/assistant.md#signing-in-on-the-direct-origin), if it has one. */
+    open?: (app: string) => string | undefined;
+  };
 };
 
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST" | "PATCH" | "PUT" | "DELETE", Handler>>>;
@@ -177,7 +182,8 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
   const viewOf = (name: string, hidden: Set<string>, local = false, origins = opts.direct?.origins()): AppView => {
     const entry = entryOf(name);
     const origin = origins?.get(name);
-    return appView(entry, { hidden: hidden.has(name), health: lastHealthOf(entry), local, ...(origin && opts.direct ? { direct: { origin, space: opts.direct.space } } : {}) });
+    const open = origin ? opts.direct?.open?.(name) : undefined;
+    return appView(entry, { hidden: hidden.has(name), health: lastHealthOf(entry), local, ...(origin && opts.direct ? { direct: { origin, space: opts.direct.space, ...(open ? { open } : {}) } } : {}) });
   };
 
   // The grid holds what a person can open: apps with a `url`, not archived, not hidden by the

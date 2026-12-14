@@ -257,6 +257,8 @@ describe("an app's own origins", () => {
     expect(own).toEqual([space, app]);
     // The direct origin and a public per-app name, the same way.
     expect(redirectOrigin("https://space.lan.ai-space.win:8443/_space/apps/x", "https://x-1.space.lan.ai-space.win:8443/_space/package-session?ticket=t", ["https://space.lan.ai-space.win:8443"])).toBe("https://x-1.space.lan.ai-space.win:8443");
+    // A source app with an assistant: the open entry's redirect to its direct origin's session route.
+    expect(redirectOrigin("http://127.0.0.1:8700/_space/open/notes?path=%2F", "https://notes.lan.ai-space.win:8443/_space/assistant/session?ticket=t&next=%2F", ["http://127.0.0.1:8700"])).toBe("https://notes.lan.ai-space.win:8443");
   });
   test("nothing else joins: other redirects, other paths, redirects from another site", () => {
     // An access layer's sign-in in front of the entry.

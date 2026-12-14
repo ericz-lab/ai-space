@@ -1,7 +1,7 @@
 import type { Manifest } from "../manifest/manifest.ts";
 import type { ManifestPet, PetAnimation } from "./pet-spec.ts";
 import { type AppRegistry, manifestFor } from "./registry.ts";
-import { resolveLink } from "./view.ts";
+import { OPEN_PATH, resolveLink } from "./view.ts";
 
 /**
  * Desk pets that apps declare (`pets:`, docs/app-spec.md#pets). The panel lists them, loads each sheet
@@ -129,7 +129,7 @@ export class PetFeed {
     if (at === m || !hit.data.ok || !hit.link) return hit.data;
     const { link: _, ...rest } = hit.data;
     const abs = resolveLink(at, hit.link);
-    return /^https?:\/\//.test(abs) ? { ...rest, link: abs } : rest;
+    return /^https?:\/\//.test(abs) || abs.startsWith(OPEN_PATH) ? { ...rest, link: abs } : rest;
   }
 
   private find(app: string, name: string): { m: Manifest; p: ManifestPet } {

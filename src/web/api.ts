@@ -153,7 +153,7 @@ export type AppInfo = {
   icon: string;
   url?: string;
   /** The app's direct site and its Space's id, for a browser on that machine (direct.ts, docs/router.md#the-direct-origin). */
-  direct?: { url: string; space: string };
+  direct?: { url: string; space: string; open?: string };
   /** The owning Space's id, for a package shared over a connection. */
   spaceId?: string;
   repo?: string;

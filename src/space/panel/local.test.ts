@@ -14,6 +14,7 @@ import { mergeApps } from "../peers/merge.ts";
 import { createPeerServeRoutes } from "../peers/serve.ts";
 import { loadManifest } from "../manifest/manifest.ts";
 import { workspacePaths } from "../workspace.ts";
+import { localOpenFor } from "../assistant/direct-session.ts";
 import { createPanelRoutes } from "./api.ts";
 import { HealthProbe } from "./health.ts";
 import { LayoutStore } from "./layout.ts";
@@ -42,7 +43,7 @@ const viaTunnel = { "x-forwarded-for": "203.0.113.9" };
 const client = (r: Request) => personsClient(r, { isDevice: () => false });
 
 /** One registry and one panel per switch setting and client test; the peer is a stub hub with one app. */
-async function panel(on: boolean, isClient = client, direct?: { origins: () => Map<string, string>; space: string }) {
+async function panel(on: boolean, isClient = client, direct?: { origins: () => Map<string, string>; space: string; open?: (app: string) => string | undefined }, handoff?: "ticket" | "trusted") {
   const home = await mkdtemp(join(tmpdir(), "space-local-"));
   const ws = workspacePaths(home);
   const registry = new AppRegistry();
@@ -54,11 +55,15 @@ async function panel(on: boolean, isClient = client, direct?: { origins: () => M
   const env = { SPACE_APP_URL_USAGE: "https://usage.hub.example.net/" };
   const register = async (name: string, yaml: string) => {
     const m = await write(name, yaml);
-    await registry.set(applyEnvOverrides(m, env, { domain: DOMAIN }), { localUrl: loopbackUrl(m, env, { domain: DOMAIN }) });
+    const localUrl = loopbackUrl(m, env, { domain: DOMAIN });
+    const localOpen = localOpenFor(m, localUrl, handoff);
+    await registry.set(applyEnvOverrides(m, env, { domain: DOMAIN }), { localUrl, ...(localOpen ? { localOpen } : {}) });
   };
   await register("notes", "name: notes\nurl: /docs\nservice: { command: x, port: 8712 }\nwidgets:\n  - { name: recent, source: /api/widget, link: /#recent }\npets:\n  - { name: cat, sheet: /a.png, grid: 1x2, animations: { walk: { row: 0, frames: 1, ms: 500 }, idle: { row: 1, frames: 1, ms: 500 } }, rest: idle, mood: /api/mood }\n");
   await register("usage", "name: usage\nurl: /\nservice: { command: x, port: 8720 }\n");
   await register("site", "name: site\nurl: https://site.example.org/\nservice: { command: x, port: 8730 }\n");
+  // An app with an assistant; its widget only where a test looks at it (the other tests read the first widget).
+  await register("board", `name: board\nurl: /b?lang={lang}\nservice: { command: x, port: 8740 }\nagents: [{ name: analyst }]\nassistant: { agent: analyst }\n${handoff ? "widgets:\n  - { name: recent, source: /api/widget, link: /#recent }\n" : ""}`);
   const peerApp = { id: "david/notes", name: "notes", peer: "david", title: "Notes", icon: "", url: "https://notes.david.example.net/docs", status: "active", manifestOnly: false, hidden: false, agents: [], widgets: [] } as AppView;
   const peers = { apps: () => [peerApp], widgets: () => [], services: () => [], status: () => [], agents: () => [] } as unknown as PeerHub;
   const routes = createPanelRoutes({
@@ -233,5 +238,46 @@ describe("only a person's client is a viewer, through the gate and a real loopba
       // The network test still comes first: a device through a proxy is not a viewer here.
       expect(await s.urls({ ...bearerOf(s.device), "x-forwarded-for": "203.0.113.9" })).toEqual(PUBLIC);
     } finally { s.server.stop(true); }
+  });
+});
+
+// An app with an assistant opens on its direct origin, signed in (docs/assistant.md#signing-in-on-the-direct-origin).
+describe("an app with an assistant, for a viewer at this machine", () => {
+  const origins = () => new Map([["notes", "https://notes.lan.example.com:8443"], ["board", "https://board.lan.example.com:8443"]]);
+  const direct = { origins, space: "space-1", open: (app: string) => (app === "board" ? "/_space/open/board" : undefined) };
+
+  test("with a direct origin, its local link is the panel's open entry, and every link derived from it; an app without one keeps loopback", async () => {
+    const p = await panel(true, client, direct, "ticket");
+    const local = (await p.get("/api/apps", loopback)).apps;
+    const board = byName(local, "board");
+    expect(board.url).toBe("/_space/open/board?path=%2Fb%3Flang%3D%7Blang%7D");
+    expect(board.widgets[0].link).toBe("/_space/open/board?path=%2F%23recent");
+    expect(board.direct).toEqual({ url: "https://board.lan.example.com:8443/b?lang={lang}", space: "space-1", open: "/_space/open/board" });
+    // The widget's payload links too, and the Preview tab's list keeps the loopback address.
+    const w = (await p.get("/api/widgets", loopback)).widgets.find((x: Body) => x.id === "board/recent");
+    expect(w).toMatchObject({ link: "/_space/open/board?path=%2F%23recent", items: [{ url: "/_space/open/board?path=%2Fn%2F1" }, { url: "https://other.example.org/x" }], blocks: [{ url: "/_space/open/board?path=%2F%3Ff%3D1" }] });
+    expect(p.registry.get("board")?.localUrl).toBe("http://127.0.0.1:8740/b?lang={lang}");
+    // Without an assistant: today's loopback address exactly.
+    expect(byName(local, "notes")).toMatchObject({ url: "http://127.0.0.1:8712/docs", widgets: [{ link: "http://127.0.0.1:8712/#recent" }] });
+    expect(byName(local, "notes").direct).toEqual({ url: "https://notes.lan.example.com:8443/docs", space: "space-1" });
+    // A viewer elsewhere: the public url, with the open entry offered for the panel's direct links.
+    const remote = byName((await p.get("/api/apps", loopback, viaTunnel)).apps, "board");
+    expect(remote.url).toBe("https://board.example.com/b?lang={lang}");
+    expect(remote.direct.open).toBe("/_space/open/board");
+  });
+
+  test("without a direct origin (no handoff), nothing changes: loopback, no open entry", async () => {
+    const p = await panel(true, client);
+    const board = byName((await p.get("/api/apps", loopback)).apps, "board");
+    expect(board.url).toBe("http://127.0.0.1:8740/b?lang={lang}");
+    expect(board.direct).toBeUndefined();
+    expect(p.registry.get("board")?.localOpen).toBeUndefined();
+  });
+
+  test("a hub passes a peer's direct site on without its open entry", async () => {
+    const p = await panel(true, client, direct, "ticket");
+    const snapshot = { name: "box", apps: (await p.get("/api/apps", loopback, viaTunnel)).apps, services: [], widgets: [], agents: [] };
+    const merged = mergeApps("box", snapshot as never, new Set(), false);
+    expect(byName(merged, "box/board").direct).toEqual({ url: "https://board.lan.example.com:8443/b?lang={lang}", space: "space-1" });
   });
 });
