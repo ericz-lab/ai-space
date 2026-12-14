@@ -97,6 +97,25 @@ describe("directLinks", () => {
     expect(href("https://notes.example.com/docs")).toBe("https://notes.example.com/docs");
   });
 
+  test("the panel's own app with an assistant goes through its open entry, which signs this browser in there; a peer's never", () => {
+    const withOpen: DirectApp[] = [
+      { url: "https://board.example.com/b?lang={lang}", direct: { url: "https://board.lan.example.com:8443/b?lang={lang}", space: "hub", open: "/_space/open/board" } },
+      // A peer's app that (from an older hub or a hand-made answer) carries one: ignored, the direct origin as before.
+      { url: "https://notes.example.com/docs", peer: "mac", direct: { url: "https://notes.lan.example.com:8443/docs", space: "m", open: "/_space/open/notes" } },
+      // Not an open entry at all: ignored.
+      { url: "https://odd.example.com/", direct: { url: "https://odd.lan.example.com:8443/", space: "hub", open: "https://evil.example/" } },
+    ];
+    const href = directLinks(withOpen, new Set(["hub", "m"]));
+    expect(href("https://board.example.com/b?lang={lang}")).toBe("/_space/open/board?path=%2Fb%3Flang%3D%7Blang%7D");
+    expect(href("https://board.example.com")).toBe("/_space/open/board?path=%2F");
+    expect(href("https://notes.example.com/docs")).toBe("https://notes.lan.example.com:8443/docs");
+    expect(href("https://odd.example.com/x")).toBe("https://odd.lan.example.com:8443/x");
+    // The placeholders are filled in the encoded path.
+    expect(appHref("https://board.example.com/b?lang={lang}", { lang: "zh", accent: "x", direct: href })).toBe("/_space/open/board?path=%2Fb%3Flang%3Dzh");
+    // Not confirmed: the public url.
+    expect(directLinks(withOpen, new Set(["m"]))("https://board.example.com/b")).toBe("https://board.example.com/b");
+  });
+
   test("appHref swaps the origin, then fills the placeholders", () => {
     const direct = directLinks(apps, new Set(["m"]));
     expect(appHref("https://notes.example.com/docs?lang={lang}&a={accent}", { lang: "zh", accent: "111111.222222", direct })).toBe("https://notes.lan.example.com:8443/docs?lang=zh&a=111111.222222");

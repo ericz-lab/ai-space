@@ -55,7 +55,11 @@ export type AppView = {
    * A local app's direct site (docs/router.md#the-direct-origin): `url` with its origin swapped for the direct one,
    * and `space`, the owning Space's id, which the site's `/_space/direct` answers. Passed on unchanged by peers and hubs.
    */
-  direct?: { url: string; space: string };
+  /**
+   * `open`: set on an app of this Space that declares an assistant, when the Space can sign a browser in on its direct
+   * origin: this panel's entry (`/_space/open/<app>`) that opens it there signed in. A panel uses it only for its own Space's apps.
+   */
+  direct?: { url: string; space: string; open?: string };
   /** The id of the Space that owns a package shared over a connection (`connection` set): a panel matches it with a `direct.space`. */
   spaceId?: string;
   repo?: string;
@@ -120,10 +124,31 @@ export function avatarUrl(m: Manifest, a: ManifestAgent): string {
   return `/api/agents/${encodeURIComponent(m.app)}/${encodeURIComponent(a.name)}/avatar`;
 }
 
+/**
+ * The panel's entry that opens an app with the assistant on its direct origin (docs/assistant.md#signing-in-on-the-direct-origin):
+ * `/_space/open/<app>?path=<path>`, relative to the panel, as a package's `/_space/apps/<app>` is.
+ */
+export const OPEN_PATH = "/_space/open/";
+export function openUrl(app: string, path = "/"): string {
+  return `${OPEN_PATH}${encodeURIComponent(app)}?path=${encodeURIComponent(path)}`;
+}
+
 /** A widget or agent link relative to the app's public URL; falls back to the app URL or empty. */
 export function resolveLink(m: Manifest, link: string | undefined): string {
   if (link && /^https?:\/\//.test(link)) return link;
   if (m.spec === 2 && m.url) return link ? `${m.url}?path=${encodeURIComponent(link.startsWith("/") ? link : "/" + link)}` : m.url;
+  if (m.url?.startsWith(OPEN_PATH)) {
+    // The open entry's path resolves the link, as the app's own url would; the result is another open entry.
+    if (!link) return m.url;
+    const q = m.url.indexOf("?");
+    const base = q < 0 ? "/" : new URLSearchParams(m.url.slice(q + 1)).get("path") ?? "/";
+    try {
+      const u = new URL(link, `http://app.invalid${base.startsWith("/") ? base : "/"}`);
+      return `${q < 0 ? m.url : m.url.slice(0, q)}?path=${encodeURIComponent(u.pathname + u.search + u.hash)}`;
+    } catch {
+      return m.url;
+    }
+  }
   if (!m.url) return "";
   if (!link) return m.url;
   try {
@@ -161,7 +186,7 @@ export function swapOrigin(url: string, origin: string): string | undefined {
  * `local`: the viewer is at this machine, and the url and the links derived from it are the loopback form when the app has one.
  * `direct`: the app's direct site and this Space's id; the view's `direct` derives from the public url whatever `local` is.
  */
-export function appView(entry: RegisteredApp, opts: { hidden: boolean; health?: Health | "unknown"; local?: boolean; direct?: { origin: string; space: string } }): AppView {
+export function appView(entry: RegisteredApp, opts: { hidden: boolean; health?: Health | "unknown"; local?: boolean; direct?: { origin: string; space: string; open?: string } }): AppView {
   const m = manifestFor(entry, opts.local === true);
   const directUrl = opts.direct && entry.manifest.url ? swapOrigin(entry.manifest.url, opts.direct.origin) : undefined;
   return {
@@ -172,7 +197,7 @@ export function appView(entry: RegisteredApp, opts: { hidden: boolean; health?: 
     ...appI18n(m),
     icon: iconUrl(m),
     ...(m.url !== undefined ? { url: m.url } : {}),
-    ...(directUrl && opts.direct ? { direct: { url: directUrl, space: opts.direct.space } } : {}),
+    ...(directUrl && opts.direct ? { direct: { url: directUrl, space: opts.direct.space, ...(opts.direct.open ? { open: opts.direct.open } : {}) } } : {}),
     ...(m.repo !== undefined ? { repo: m.repo } : {}),
     status: m.status,
     manifestOnly: entry.manifestOnly,

@@ -16,7 +16,7 @@ import { createGatewaySettingsRoutes } from "./space/gateway/settings.ts";
 import { ModelPreferences, createModelPreferenceRoutes } from "./space/model/preferences.ts";
 import { AppModels, createAppModelRoutes, createPeerAppModelRoutes, gatewayModelOptions } from "./space/model/app-models.ts";
 import { ChatService, ChatStore, createChatRoutes } from "./space/chat/index.ts";
-import { AssistantChoices, createAssistantAppRoutes, createAssistantRoutes } from "./space/assistant/index.ts";
+import { AssistantChoices, AssistantSessions, createAssistantAppRoutes, createAssistantOpenRoutes, createAssistantRoutes, localOpenFor, opensSignedIn } from "./space/assistant/index.ts";
 import { buildWidget } from "./web/chat-widget/build.ts";
 import { RuntimeRegistry, loadRuntimes } from "./space/runtimes/index.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
@@ -92,7 +92,7 @@ import { createMeshRoutes } from "./space/mesh/api.ts";
 import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
 import { MeshReader } from "./space/mesh/status.ts";
 import { createLinkOf } from "./space/mesh/link.ts";
-import { AUTH_PUBLIC, AUTH_SELF, AuthService, AuthStore, composeRoutes, createAuthRoutes, ensureOperatorToken, gateRoutes } from "./space/auth/index.ts";
+import { AUTH_PUBLIC, AUTH_SELF, AuthService, AuthStore, composeRoutes, cookieValue, createAuthRoutes, ensureOperatorToken, gateRoutes, SESSION_COOKIE } from "./space/auth/index.ts";
 import { ShortcutStore, Shortcuts, createShortcutRoutes } from "./space/shortcuts/index.ts";
 import { settleWorkingDirectory } from "./space/host-fs.ts";
 
@@ -172,6 +172,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const packageConnections = new Connections(store.db, packageStore.spaceId);
   // Before the links: what a connection may share includes the registered spec-1 apps.
   const registry = new AppRegistry();
+  // Signing a browser in on an app's direct origin for its assistant (docs/assistant.md#signing-in-on-the-direct-origin):
+  // a ticket for the owner's panel session under builtin; under external without an operator token loopback is the operator
+  // already and the direct origin needs none; otherwise (or with no direct origin) nothing changes.
+  const handoff: "ticket" | "trusted" | undefined = !config.router.direct ? undefined : config.auth === "builtin" ? "ticket" : !config.apiToken ? "trusted" : undefined;
+  const assistantSessions = new AssistantSessions({ live: (id) => auth.sessions().some((s) => s.id === id) });
   let packageGateway: PackageGateway;
   // The local mesh client (docs/mesh.md): read only, cached; a connection may dial a node it reports over plain HTTP.
   const mesh = new MeshReader({ env });
@@ -519,7 +524,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     bus.syncApp(manifest.app, { events: manifest.events, provides: manifest.provides });
     const backup = backupsOn ? backupTask(manifest.app, parseBackupSpec(manifest.backup), taskDefaults) : undefined;
     if (backup && manifest.tasks.some((t) => t.name === BACKUP_TASK)) throw new Error(`task name "${BACKUP_TASK}" is reserved for ai-space's backup task; rename it, or set backup: false to bring your own`);
-    await registry.set(manifest.spec === 2 && packageRuntime.get(manifest.app)?.manifest.launch ? { ...manifest, url: `/_space/apps/${encodeURIComponent(manifest.app)}` } : manifest, { localUrl });
+    // An app with an assistant opens on its direct origin for a viewer at this machine, through the panel's open entry.
+    const localOpen = localOpenFor(manifest, localUrl, handoff);
+    await registry.set(manifest.spec === 2 && packageRuntime.get(manifest.app)?.manifest.launch ? { ...manifest, url: `/_space/apps/${encodeURIComponent(manifest.app)}` } : manifest, { localUrl, ...(localOpen ? { localOpen } : {}) });
     // After storage, so the unit's environment has the app's space.env. Never throws: a unit that
     // fails is recorded and shows on the Services list, the rest of the app still registers.
     if (manifest.spec !== 2) await supervisor.apply(manifest);
@@ -618,7 +625,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const isLocalViewer = (req: Request, server: unknown) => localViewer(req, server, { on: config.localOpen, client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) });
   const panelRoutes = createPanelRoutes({
     localViewer: isLocalViewer,
-    ...(config.router.direct ? { direct: { origins: () => router.directOrigins(), space: packageStore.spaceId } } : {}),
+    ...(config.router.direct ? { direct: { origins: () => router.directOrigins(), space: packageStore.spaceId, open: (app: string) => (handoff === "ticket" && opensSignedIn(registry.get(app)?.manifest) ? `/_space/open/${encodeURIComponent(app)}` : undefined) } } : {}),
     // "Add an app from a link" reads the page on whichever runtime this space has, as every other
     // model call does: a machine with only Codex has no `claude` to spawn.
     resolveLink: async (link) => {
@@ -895,7 +902,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     db: store.db,
     session: (id) => develop!.session(id),
     home: ws.home,
-    apps: (local) => registry.list().map((e) => { const m = manifestFor(e, local); return { name: m.app, title: m.title ?? m.app, url: m.url }; }),
+    apps: (local) => registry.list().map((e) => { const m = manifestFor(e, local, false); return { name: m.app, title: m.title ?? m.app, url: m.url }; }),
     spacePorts: () => [config.port],
   });
   // Chat or CLI (docs/develop.md#chat-or-cli): a session opened as its runtime's own CLI in the terminal, and back.
@@ -1030,6 +1037,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     script: buildAssistantScript({ dev }),
     // A direct site (no access layer) runs the assistant only where loopback without a credential is the operator already.
     trust: { ...(config.router.direct ? { directDomain: config.router.direct.domain } : {}), directTrusted: config.auth === "external" && !config.apiToken },
+    sessions: assistantSessions,
   });
   packageGateway.assistant = (app, req, server) => assistantApp.gateway(app, req, server as never);
   // A shell in the workspace root, opt-in; on a peer it is offered to the hub only while enabled here.
@@ -1229,7 +1237,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["self", createPeerServeRoutes({ token: config.hubToken, ...peerServe, adopt: createAdoptHandler({ connections: packageConnections, links: packageLinks, env, envFile: ws.envFile, isPeer: (id) => peers.names().some((n) => peers.get(n)?.config.spaceId === id || peers.get(n)?.snapshot?.id === id), log: (l) => console.log(l) }) })],
       ["public", createWebRoutes()],
       ["public", createUiKitRoutes(uiKit)],
-      ["owner", createAuthRoutes({ mode: config.auth, auth })],
+      ["owner", createAuthRoutes({ mode: config.auth, auth, onLogout: () => assistantSessions.endAll() })],
+      // The panel's entry that opens an app signed in on its direct origin (docs/assistant.md#signing-in-on-the-direct-origin).
+      ["owner", handoff ? createAssistantOpenRoutes({ mode: handoff, app: (name) => registry.get(name), origins: () => router.directOrigins(), sessions: assistantSessions, panelSession: (req) => auth.verify(cookieValue(req, SESSION_COOKIE))?.id, localViewer: isLocalViewer }) : {}],
     ],
     {
       ...Object.fromEntries(AUTH_PUBLIC.map((k) => [k, "public" as const])),

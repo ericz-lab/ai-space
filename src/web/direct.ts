@@ -14,7 +14,8 @@ import { withAccent } from "./theme.ts";
  * the local network, which must not surprise a viewer on another device.
  */
 
-export type DirectSite = { url: string; space: string };
+/** `open`: this panel's entry that opens the app signed in on its direct origin, for its assistant (one of this panel's own Space's apps only). */
+export type DirectSite = { url: string; space: string; open?: string };
 /** What the module reads of an app view (api.ts `AppInfo`). */
 export type DirectApp = { url?: string; peer?: string; connection?: string; spaceId?: string; direct?: DirectSite };
 
@@ -86,11 +87,15 @@ const withLocal = (url: string): string => {
  * The link rewriter for the Spaces `confirmed` as this browser's machine: a url on the public origin of one of
  * their apps moves to that app's direct origin, the rest of it (path, query, placeholders) unchanged; a package's
  * entry (`/_space/connections/<id>/apps/…` of a connection to such a Space, or `/_space/apps/…` when it is this
- * panel's own Space) gets `local=1`. Everything else is returned as it is.
+ * panel's own Space) gets `local=1`. An app of this panel's own Space whose view names an `open` entry (it has an
+ * assistant, docs/assistant.md#signing-in-on-the-direct-origin) goes through that entry instead, which signs this browser
+ * in on the direct origin; a peer's app has none, and opens on its direct origin without the assistant. Everything else
+ * is returned as it is.
  */
 export function directLinks(apps: DirectApp[], confirmed: ReadonlySet<string>): (url: string) => string {
   if (!confirmed.size) return (url) => url;
   const origins = new Map<string, string>();
+  const opens = new Map<string, string>();
   const connections = new Set<string>();
   let own = false;
   for (const a of apps) {
@@ -98,6 +103,7 @@ export function directLinks(apps: DirectApp[], confirmed: ReadonlySet<string>): 
       const from = originOf(a.url), to = originOf(a.direct.url);
       if (from && to && from !== to) origins.set(from, to);
       if (!a.peer && !a.connection) own = true;
+      if (from && !a.peer && !a.connection && a.direct.open?.startsWith("/_space/open/") && !opens.has(from)) opens.set(from, a.direct.open);
     }
     if (a.connection && a.spaceId && confirmed.has(a.spaceId)) connections.add(a.connection);
   }
@@ -105,6 +111,11 @@ export function directLinks(apps: DirectApp[], confirmed: ReadonlySet<string>): 
     const m = ORIGIN.exec(url);
     if (m) {
       const from = originOf(m[1]!);
+      const open = from ? opens.get(from) : undefined;
+      if (open) {
+        const rest = m[2] || "/";
+        return `${open}?path=${encodeURIComponent(rest.startsWith("/") ? rest : `/${rest}`)}`;
+      }
       const to = from ? origins.get(from) : undefined;
       return to ? to + m[2] : url;
     }
