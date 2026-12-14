@@ -108,7 +108,14 @@ beforeAll(async () => {
 
 afterAll(() => server.stop(true));
 
-const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+/** A session takes one turn at a time and its run ends a moment after its stream does: a 409 is waited out. */
+const post = async (path: string, body: unknown): Promise<Response> => {
+  for (let i = 0; ; i++) {
+    const r = await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (r.status !== 409 || i >= 100) return r;
+    await Bun.sleep(30);
+  }
+};
 /** The message the stand-in was given, from its echo. */
 const echoed = async (r: Response): Promise<string> => {
   expect(r.status).toBe(200);
