@@ -89,6 +89,7 @@ Platform services, one doc each:
 - `worktrees.md` (the git worktree of a piece of work, made and recorded by the platform: its changes and comments, its pull request, races)
 - `sessions.md` (chat sessions: fork and full-text search)
 - `chat.md` (conversations for apps' pages and the embeddable widget)
+- `assistant.md` (one assistant entry for every app: the machine and model an app agent's chat runs on, kept per app agent)
 - `chat-cards.md` (the cards under an agent's reply that show what its tools did, with Undo: the contract and how ai-space implements it)
 - `pages.md` (W-Pages built in: published pages on their own loopback listener, versions and rollback, comments that go back to the conversation that published a page, `space pages`, the import from the wpages app)
 - `shortcuts.md` (actions run from the command box and the Shortcuts panel: catalogue, app actions, runs, the API)
@@ -273,6 +274,15 @@ Chat with agents:
 - `testing-chat.ts` (the claude CLI stand-ins the agents tests run) with `testing-no.env` (empty on purpose: a stand-in run by Bun reads it instead of the `.env` of its directory).
 
 `space memory` is `src/cli/memory.ts`; Settings › Memory is `src/web/MemorySettings.tsx`.
+
+### src/space/assistant/
+
+The assistant's choices (docs/assistant.md#choices-and-options):
+
+- `index.ts` (what `src/index.ts` boots from)
+- `store.ts` (`assistant_choices` in space.db: the pick per app agent)
+- `options.ts` (the machines with an agent, their model options, what is in effect and the fallback)
+- `api.ts` (`GET /api/assistant/options`, `PUT /api/assistant/choice`, and who may call them).
 
 ### src/space/auth/
 
@@ -918,6 +928,7 @@ The web UI, bundled by Bun's HTML import:
 - `run-follow.ts` (a run's event stream read and followed, the chat window's turns included (`followRun` with the request that starts one); answers, steers and stops posted)
 - `ChatToolRow.tsx` (a tool call as one line with its glyph, opening to its input and output)
 - `chat-request.ts` (captures runtime/model and permissions for each queued turn)
+- `assistant-choice.ts` (the chat's runtime/model pick as the Space keeps it, and the one-time move of the browser's earlier pick; docs/assistant.md#choices-and-options)
 - `ChatSearch.tsx`, `chat-search.ts` (the chat's search box over every agent's sessions and its marked snippets; docs/sessions.md#search)
 - `Tasks.tsx` (scheduled tasks panel with per-task runtime/tier selection)
 - `Events.tsx` (the bus: catalogue, recent events and their deliveries)

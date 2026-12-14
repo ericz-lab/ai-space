@@ -4,7 +4,7 @@ This guide is for AI coding agents working in the ai-space repository. Read it b
 
 ## Project Snapshot
 
-ai-space is a workspace for AI-related experiments and tools, written in TypeScript and run with Bun. Bun handles dependency installation, running, testing, and building.
+ai-space is a workspace for AI-related experiments and tools, written in TypeScript and run with Bun.
 
 If you were started inside a checkout on a machine where ai-space is not installed yet, or asked to install it on another machine, follow [docs/install-by-agent.md](docs/install-by-agent.md); [docs/install.md](docs/install.md) is the reference it points into.
 
@@ -56,6 +56,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/cli/setup/` - the `space setup` wizard
 - `src/space/` - Space services, one directory or file each
 - `src/space/agents/` - chat with agents, runs, delegations, sessions, page context; docs/chat-cards.md, docs/sessions.md
+- `src/space/assistant/` - app agents' machine and model picks; docs/assistant.md
 - `src/space/auth/` - API callers, Host names, built-in sign-in; docs/auth.md
 - `src/space/bus/` - events and calls between apps; docs/events.md
 - `src/space/chat/` - conversations for apps' pages; docs/chat.md
@@ -145,5 +146,5 @@ Some directories have checks of their own, outside `bun run check`; their caveat
 - Do not add dependencies without clear project benefit.
 - Do not commit `.env` files, secrets, tokens, or personal data.
 - Do not overwrite remote branches with `git push --force`; use `--force-with-lease` when a rewrite is intended.
-- Do not ignore review feedback. Decline out-of-scope suggestions with justification instead of silently dropping them.
+- Do not ignore review feedback; decline out-of-scope suggestions with a reason, never silently.
 - Do not surface-patch recurring review findings; repeated fix requests usually indicate a design issue, so find and fix the root cause.
