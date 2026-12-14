@@ -90,9 +90,9 @@ i18n:                              # translations of the display text, by langua
 | `url` | string | Public entry URL; the panel shows a tile only for apps that have one. Widget and agent links are resolved relative to it. A `{lang}` placeholder in its query (`https://my-app.example.com/?lang={lang}`) is replaced by the panel's language when the tile is opened; without one the app sees only the browser's language. See [i18n](i18n.md#apps). An `{accent}` placeholder (`?lang={lang}&accent={accent}`) is replaced by the accent of the panel's theme in that browser, `<light>.<dark>` as six hex digits each; see [ui-kit](ui-kit.md#accent). A **path** (`/`, `/docs?lang={lang}`) means "my page, on the hostname the space assigns": it resolves to `https://<name>.<SPACE_DOMAIN><path>` on a space with a domain and to `http://127.0.0.1:<service.port><path>` on one without, so a public app writes `url: /` and is right on every machine; it needs a `service` with a `port`. See [router](router.md). An operator overrides either form per machine with `SPACE_APP_URL_<NAME>` in the workspace `.env` (the app name uppercased, `-` and `.` as `_`); an override without a query of its own keeps the manifest url's query, placeholders included, so `SPACE_APP_URL_TODO=https://todo.example.com` still opens `https://todo.example.com/?lang=zh&accent=…`. |
 | `status` | enum | `paused` keeps the app listed but stops its tasks and service; `archived` hides it and stops everything. Storage is never dropped by a status change. |
 | `repo` | string | The origin URL. |
-| `i18n` | mapping | Translations of `title` and `description`, and by name of the agents', widgets', checks' and pets' text, keyed by language tag (`zh`, `zh-Hant`, `pt-BR`). The panel shows the reader's language when the manifest has it and the plain field otherwise; names are never translated. Only declared agent, widget, check and pet names may appear. See [i18n](i18n.md). |
+| `i18n` | mapping | Translations of `title` and `description`, and by name of the agents', widgets', checks' and pets' text, keyed by language tag (`zh`, `zh-Hant`, `pt-BR`). The panel shows the reader's language when the manifest has it and the plain field otherwise; names are never translated. Only declared agent, widget, check and pet names may appear; the [assistant's presets](#assistant) are translated in their order. See [i18n](i18n.md). |
 
-Sections: `service`, `agents`, `widgets`, `pets`, `skills`, `tasks`, `events`, `provides`, `storage`, `backup`, `model`, `speech`, `checks`, `notify`, `deploy`. Each is optional.
+Sections: `service`, `agents`, `widgets`, `pets`, `skills`, `tasks`, `events`, `provides`, `storage`, `backup`, `model`, `speech`, `assistant`, `checks`, `notify`, `deploy`. Each is optional.
 
 ```yaml
 i18n:
@@ -598,6 +598,32 @@ speech:
 
 A cloud provider in a fallback list is then skipped for the app's calls, and a cloud first choice is refused with a 403.
 
+### `assistant`
+
+The assistant every page of the app gets: a chat with one of the app's own agents, which the Space serves on the app's own origin ([Assistant](#assistant-on-app-pages), [assistant.md](assistant.md#the-manifest)). The app writes no proxy and no chat UI.
+
+```yaml
+assistant:
+  agent: planner                   # required: the name of one of this app's agents
+  placement: launcher              # launcher (default): the shared floating button | inline: the page places the drawer itself
+  permission: default              # the tier every turn runs with: default (read-only) | acceptEdits | plan | bypassPermissions
+  presets:                         # at most 8, shown before the first message
+    - { label: Plan today, prompt: Put today's tasks in order, send: true }
+i18n:
+  zh:
+    assistant:
+      presets: [{ label: 排今天, prompt: 帮我排今天的顺序 }]   # in the order of assistant.presets, at most as many
+```
+
+| Key | Type | Notes |
+| --- | --- | --- |
+| `agent` | string | Required. An agent declared under `agents`; any other name rejects the manifest. The page cannot name another. |
+| `placement` | enum | `launcher` (default) or `inline`. |
+| `permission` | enum | The permission tier of the agent chat route: `default` (no permission mode: the read-only default), `acceptEdits`, `plan` or `bypassPermissions`. Every turn runs with it; the page cannot change it. |
+| `presets` | list | Each `{ label, prompt, send? }`: `label` at most 40 characters, `prompt` at most 2,000; `send: true` sends the prompt at once, otherwise (the default) it fills the message box. |
+
+A package's spec-2 release manifest takes the same section with the same checks.
+
 ### `checks`
 
 The day's work an operator should be able to look at: whether today's import ran, whether today's digest was published. An inspection page (space-ops) reads each check on its own cadence and shows one of **done**, **pending** (not done, not due yet), **late** (not done after `due`, or not done with no `due`), **off** (nothing is due today) and **unknown** (unreachable, or a field is missing). A check is not a fault: it never opens an incident or sends a notification. Execution failures stay with the task; a check says whether the outcome is there.
@@ -793,6 +819,18 @@ Every app page carries the space's Fix this (随手改) button, with one more li
 ```
 
 The button shows only when the owner turned it on for the app (Settings → Fix this). What the person sends becomes an ai-todo task with the page's context, and the Fix Engineer fixes the app in its `app-src/<app>/` checkout and deploys it through the app's channel. An app that wants this keeps its `AGENTS.md` deploy channel and its checks current: they are what the engineer follows. On an older ai-space, or without the router, the script is a 404 and the page is unchanged. See [feedback.md](feedback.md).
+
+<a id="assistant-on-app-pages"></a>
+
+### Assistant
+
+A page of an app that declares [`assistant:`](#assistant) loads one more script, the same way:
+
+```html
+<script src="/_space/assistant.js" defer></script>
+```
+
+It asks `GET /_space/assistant/config` and shows nothing when the app has no assistant or nobody signed in is looking. Otherwise it adds the assistant to the shared floating button (or, with `placement: inline`, to the place the page gives it): a drawer that chats with the manifest's agent through `/_space/assistant/*` on the page's own origin, with the machine and model pick, pictures and dictation. The conversation is the agent's, so it also shows in the panel's history. On a host with no access layer in front, without the router or on an older ai-space, it does nothing. See [assistant.md](assistant.md).
 
 ## App pages
 

@@ -89,7 +89,7 @@ Platform services, one doc each:
 - `worktrees.md` (the git worktree of a piece of work, made and recorded by the platform: its changes and comments, its pull request, races)
 - `sessions.md` (chat sessions: fork and full-text search)
 - `chat.md` (conversations for apps' pages and the embeddable widget)
-- `assistant.md` (one assistant entry for every app: the machine and model an app agent's chat runs on, kept per app agent)
+- `assistant.md` (one assistant entry for every app: the `assistant:` manifest section, the routes on the app's own origin and who may reach them, the machine and model an app agent's chat runs on, kept per app agent)
 - `chat-cards.md` (the cards under an agent's reply that show what its tools did, with Undo: the contract and how ai-space implements it)
 - `pages.md` (W-Pages built in: published pages on their own loopback listener, versions and rollback, comments that go back to the conversation that published a page, `space pages`, the import from the wpages app)
 - `shortcuts.md` (actions run from the command box and the Shortcuts panel: catalogue, app actions, runs, the API)
@@ -277,12 +277,14 @@ Chat with agents:
 
 ### src/space/assistant/
 
-The assistant's choices (docs/assistant.md#choices-and-options):
+The assistant every app page gets (docs/assistant.md) and its choices (docs/assistant.md#choices-and-options):
 
 - `index.ts` (what `src/index.ts` boots from)
+- `spec.ts` (the manifest's `assistant:` section and its `i18n` presets; `src/space/manifest/manifest.ts` and the spec-2 release manifest call it)
 - `store.ts` (`assistant_choices` in space.db: the pick per app agent)
 - `options.ts` (the machines with an agent, their model options, what is in effect and the fallback)
-- `api.ts` (`GET /api/assistant/options`, `PUT /api/assistant/choice`, and who may call them).
+- `api.ts` (`GET /api/assistant/options`, `PUT /api/assistant/choice`, and who may call them)
+- `app-routes.ts` (`/_space/assistant*` on the app's own origin: the router's or the package gateway's app, the page's origin, the access layer's login; every call bound to the manifest's agent and tier, forwarded to the agent routes here or the hub's peer routes, and the speech handlers of `src/space/speech/api.ts`) with `app-routes.test.ts` (the trust rules, the binding, the model and machine, speech).
 
 ### src/space/auth/
 
@@ -994,6 +996,13 @@ The Develop page's conversation (docs/develop.md#transcript); the turn model its
 - `picked.ts` (the Preview tab's `<picked-elements>` block read back out of a person's message, strictly; pure) with `PickedElements.tsx` (those elements as chips that open to their selector, page, box, text, styles and escaped HTML)
 - `testing-streams.ts` (recorded Claude Code and Codex lines for the tests), `render.test.tsx`
 
+
+### src/web/assistant-widget/
+
+The assistant on app pages (docs/assistant.md#routes), bundled at boot like the feedback button and served on the app's origin as `/_space/assistant.js` (the loader) and `/_space/assistant/main.js` (the drawer):
+
+- `build.ts` (`buildAssistantScript()`: the two bundles with their etags)
+- `loader.ts`, `main.ts` (the entries)
 
 ### src/web/dock/
 

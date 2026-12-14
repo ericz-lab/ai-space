@@ -56,7 +56,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/cli/setup/` - the `space setup` wizard
 - `src/space/` - Space services, one directory or file each
 - `src/space/agents/` - chat with agents, runs, delegations, sessions, page context; docs/chat-cards.md, docs/sessions.md
-- `src/space/assistant/` - app agents' machine and model picks; docs/assistant.md
+- `src/space/assistant/` - app pages' assistant and its picks; docs/assistant.md
 - `src/space/auth/` - API callers, Host names, built-in sign-in; docs/auth.md
 - `src/space/bus/` - events and calls between apps; docs/events.md
 - `src/space/chat/` - conversations for apps' pages; docs/chat.md
@@ -89,9 +89,10 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/space/usage/` - opens and time in use; docs/usage.md
 - `src/space/worktrees/` - the git worktree of a piece of work; docs/worktrees.md
 - `src/web/` - the web panel (React); docs/panel.md, docs/i18n.md
+- `src/web/assistant-widget/` - app pages' assistant; docs/assistant.md
 - `src/web/chat-widget/` - the chat widget apps embed; docs/chat.md
 - `src/web/develop/` - the Develop page; docs/develop.md
-- `src/web/dock/` - app pages' shared floating button; docs/feedback.md
+- `src/web/dock/` - app pages' floating button; docs/feedback.md
 - `src/web/feedback-widget/` - Fix this on app pages; docs/feedback.md
 - `src/web/orders/` - the Orders window; docs/orders.md
 - `src/web/pages/` - W-Pages' view and its kinds' viewers; docs/pages.md
@@ -112,7 +113,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 
 Types: `feat` (a new feature), `fix` (a bug fix), `docs` (documentation only), `chore` (build, release, dependency bumps, tooling config, housekeeping), `refactor` (neither fixes a bug nor adds a feature), `perf`, `test`, `style` (formatting only), `ci` (CI configuration and scripts), `build` (build system or external dependencies), `hardening` (security hardening, permission tightening, path isolation), `revert`.
 
-Examples: `feat(zai): add GLM-5.3-Flash Coding Plan support (#2185)`, `fix(launcher): route direct Node launch paths through launcher`, `docs: add security policy`. Not: `update stuff` (no type), `Fix: Bug` (capitalized, no information).
+Examples: `feat(zai): add GLM-5.3-Flash Coding Plan support (#2185)`, `docs: add security policy`. Not: `update stuff` (no type), `Fix: Bug` (capitalized, no information).
 
 ## Validation
 

@@ -28,7 +28,7 @@ export type PackageManifest = Omit<Manifest, "spec" | "service" | "url" | "deplo
  */
 export type SourceBuild = { install: string[]; run: string[]; include: string[]; source?: string[] };
 
-const COMMON = ["name", "title", "description", "icon", "status", "repo", "i18n", "agents", "widgets", "skills", "tasks", "storage", "notify", "backup", "events", "provides", "model", "speech", "checks"];
+const COMMON = ["name", "title", "description", "icon", "status", "repo", "i18n", "agents", "widgets", "skills", "tasks", "storage", "notify", "backup", "events", "provides", "model", "speech", "assistant", "checks"];
 
 export function parsePackageManifest(yaml: string): PackageManifest {
   const doc = mapping(Bun.YAML.parse(yaml), "manifest", ["spec", "version", "requires", "offline", "launch", "build", ...COMMON]);

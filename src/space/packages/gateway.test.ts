@@ -268,6 +268,7 @@ test("an owner with a public gateway hands the opener a ticket on its own origin
   expect((await fetch(`http://127.0.0.1:${opener.port}/`, { headers: { host: url.host } })).status).toBe(404);
   owner.gateway.usageBeat = () => { throw new Error("another Space's operator does not beat here"); };
   owner.gateway.feedback = (app) => new Response(`feedback ${app}`);
+  owner.gateway.assistant = (app, req) => new Response(`assistant ${app} ${new URL(req.url).pathname}`);
   owner.gateway.uiKit = () => new Response("kit");
   const b = await browser(opener.gateway, l.target, owner.port);
   expect(b.url.origin).toBe(url.origin);
@@ -275,6 +276,9 @@ test("an owner with a public gateway hands the opener a ticket on its own origin
   expect((await b.request("/_space/usage.js")).status).toBe(404);
   expect((await b.request("/_space/usage/beat", { method: "POST", headers: { origin: b.url.origin }, body: "{}" })).status).toBe(404);
   expect((await b.request("/_space/feedback.js")).status).toBe(404);
+  // Nor this Space's agent: the assistant is the owner's own session's only.
+  expect((await b.request("/_space/assistant.js")).status).toBe(404);
+  expect((await b.request("/_space/assistant/chat", { method: "POST", headers: { origin: b.url.origin }, body: "{}" })).status).toBe(404);
   expect(await (await b.request("/_space/ui.css")).text()).toBe("kit");
   // The owner's own operator on the same origin keeps its own session, with usage and feedback.
   owner.gateway.usageBeat = () => {};
@@ -282,6 +286,8 @@ test("an owner with a public gateway hands the opener a ticket on its own origin
   expect(own.url.origin).toBe(url.origin);
   expect((await own.request("/_space/usage.js")).status).toBe(200);
   expect(await (await own.request("/_space/feedback.js")).text()).toBe("feedback notes");
+  expect(await (await own.request("/_space/assistant/config")).text()).toBe("assistant notes /_space/assistant/config");
+  expect(await (await own.request("/_space/assistant.js")).text()).toBe("assistant notes /_space/assistant.js");
   expect((await b.request("/_space/usage.js")).status).toBe(404);
   expect(owner.opens.map((m) => m.path)).toEqual(["/api/echo?x=1", "/"]);
   // A path that is not local never leaves the opener.

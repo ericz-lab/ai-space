@@ -53,6 +53,8 @@ export class PackageGateway {
   usageBeat?: (app: string, tab: unknown) => void;
   /** Answers a local app's `/_space/feedback*` (docs/feedback.md) as the router does for source apps; unset, they are 404. */
   feedback?: (app: string, req: Request) => Response | Promise<Response>;
+  /** Answers a local app's `/_space/assistant*` (docs/assistant.md#routes) as the router does for source apps; unset, they are 404. */
+  assistant?: (app: string, req: Request, server: Server<WsData>) => Response | undefined | Promise<Response | undefined>;
   /** Answers `/_space/ui.css`, the built-in apps' stylesheet (docs/ui-kit.md): static, so a remote app gets this Space's too; unset, it is 404. */
   uiKit?: (req: Request) => Response | Promise<Response>;
   /**
@@ -276,6 +278,11 @@ export class PackageGateway {
       // The app is the session's, never the page's; a remote app's feedback belongs to its own Space, and
       // another Space's operator opening this one's app directly does not file it here either.
       return remote || !this.feedback ? new Response("Not found", { status: 404 }) : this.feedback(entry.app, req);
+    }
+    if (url.pathname === "/_space/assistant.js" || url.pathname.startsWith("/_space/assistant/")) {
+      // The same: the session's app, this Space's agent; a remote app's assistant is its own Space's, and another
+      // Space's operator opening this one's app directly does not run this Space's agent.
+      return remote || !this.assistant ? new Response("Not found", { status: 404 }) : this.assistant(entry.app, req, server);
     }
     const headers = appHeaders([...req.headers]);
     const cookie = (headers.get("cookie") ?? "").split(";").filter((p) => !p.trim().startsWith(`${COOKIE}=`)).join(";");
