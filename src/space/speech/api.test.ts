@@ -284,10 +284,10 @@ describe("the speech routes", () => {
 });
 
 /** Open a live session and collect its events until the socket closes. */
-async function session(url: string, frames: (ws: WebSocket, events: Record<string, unknown>[]) => void): Promise<{ events: Record<string, unknown>[]; code: number }> {
+async function session(url: string, frames: (ws: WebSocket, events: Record<string, unknown>[]) => void, headers?: Record<string, string>): Promise<{ events: Record<string, unknown>[]; code: number }> {
   const events: Record<string, unknown>[] = [];
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url);
+    const ws = headers ? new WebSocket(url, { headers } as unknown as string[]) : new WebSocket(url);
     ws.binaryType = "arraybuffer";
     ws.onmessage = (e) => {
       events.push(JSON.parse(e.data as string));
@@ -444,6 +444,78 @@ speech:
       expect((await r.json()).error).toBe("cloud (openai-compatible): local-only: notes keeps its speech off cloud providers");
     } finally {
       s.stop();
+    }
+  });
+});
+
+describe("the assistant's dictation", () => {
+  const TERMS = "speech:\n  providers:\n    voice-studio: { kind: voice-studio }\n  terms: [skill, ai-space]\n";
+  const NOTES = { authorization: "Bearer notes-token" };
+
+  test("only an app's token passes: none, an unknown one, the operator's and the owner-less panel are a 401", async () => {
+    const s = space({ at: "local" });
+    try {
+      for (const headers of [{}, { authorization: "Bearer wrong" }, { authorization: "Bearer op" }] as Record<string, string>[]) {
+        expect((await fetch(`${s.url}/api/assistant/speech/status`, { headers })).status).toBe(401);
+        expect((await fetch(`${s.url}/api/assistant/speech/transcribe`, { method: "POST", headers, body: audio() })).status).toBe(401);
+        expect((await fetch(`${s.url}/api/assistant/speech/live`, { headers: { ...headers, upgrade: "websocket" } })).status).toBe(401);
+      }
+      expect(s.store.recent()).toHaveLength(0);
+      // With the token, a plain request is still asked for a socket.
+      expect((await fetch(`${s.url}/api/assistant/speech/live`, { headers: NOTES })).status).toBe(426);
+    } finally {
+      s.stop();
+    }
+  });
+
+  test("a clip is the person's dictation, recorded to the app: tag voice-input whatever the form says, the Space's terms first", async () => {
+    const { config } = parseProvidersYaml(TERMS, {});
+    const s = space({ at: "local", config });
+    try {
+      const r = await fetch(`${s.url}/api/assistant/speech/transcribe`, { method: "POST", headers: NOTES, body: audio("hi", { language: "zh", context: "Claude Code", tag: "other" }) });
+      expect(r.status).toBe(200);
+      expect(await r.json()).toMatchObject({ ok: true, text: "heard hi", provider: "voice-studio" });
+      expect(seen.at(-1)).toEqual({ path: "/api/asr", caller: "notes", body: "zh|skill, ai-space, Claude Code" });
+      expect(s.store.recent()[0]).toMatchObject({ app: "notes", tag: "voice-input", capability: "transcribe", status: "ok" });
+    } finally {
+      s.stop();
+    }
+  });
+
+  test("a live session from the app's server runs with its token, even with its page's Origin passed on", async () => {
+    const { config } = parseProvidersYaml(TERMS, {});
+    const s = space({ at: "local", config });
+    try {
+      const { events, code } = await session(`${s.ws}/api/assistant/speech/live`, dictate("zh", { tag: "other", context: "Claude Code" }), { ...NOTES, origin: "https://notes.example" });
+      expect(events.map((e) => e.type)).toEqual(["loading", "ready", "partial", "partial", "final", "done"]);
+      expect(code).toBe(1000);
+      expect(JSON.parse(seen.filter((x) => x.path === "/api/asr/realtime").at(-1)!.start!).context).toBe("skill, ai-space, Claude Code");
+      await Bun.sleep(20);
+      expect(s.store.recent()[0]).toMatchObject({ app: "notes", tag: "voice-input", capability: "live", status: "ok", chars: 4 });
+      // The panel's own route keeps its origin check.
+      expect((await fetch(`${s.url}/api/voice/realtime`, { headers: { ...NOTES, origin: "https://notes.example", upgrade: "websocket" } })).status).toBe(403);
+    } finally {
+      s.stop();
+    }
+  });
+
+  test("status says whether live and clips can run now for this app, and why not", async () => {
+    const here = space({ at: "local" });
+    const none = space({ at: "none" });
+    const { config } = parseProvidersYaml("speech:\n  default: { asr: cloud, live: gpu }\n  providers:\n    gpu: { kind: voice-studio, machine: far }\n    cloud: { kind: openai-compatible }\n", {});
+    const local = space({ at: "none", config, localOnly: ["notes"] });
+    try {
+      expect(await fetch(`${here.url}/api/assistant/speech/status`, { headers: NOTES }).then((r) => r.json())).toEqual({ ok: true, live: { available: true }, transcribe: { available: true } });
+      const off = await fetch(`${none.url}/api/assistant/speech/status`, { headers: NOTES }).then((r) => r.json());
+      expect(off).toMatchObject({ ok: true, live: { available: false, reason: expect.stringContaining("no live provider can be reached") }, transcribe: { available: false, reason: expect.stringContaining("no transcription provider can be reached") } });
+      // A local-only app whose transcription default is a cloud provider is told so.
+      const refused = await fetch(`${local.url}/api/assistant/speech/status`, { headers: NOTES }).then((r) => r.json());
+      expect(refused.transcribe).toEqual({ available: false, reason: "cloud (openai-compatible): local-only: notes keeps its speech off cloud providers" });
+      expect(refused.live.available).toBe(false);
+    } finally {
+      here.stop();
+      none.stop();
+      local.stop();
     }
   });
 });

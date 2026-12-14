@@ -27,7 +27,8 @@ const defaultConnect: Connect = (url, headers) => new WebSocket(url, { headers }
 /** Close codes the Space itself sends, with the event before them. */
 const CLOSE: Record<string, number> = { invalid_request: 4400, local_only: 4403, no_provider: 4404, unavailable: 4503 };
 
-export function liveAttachment(opts: { service: SpeechService; caller: SpeechCaller; connect?: Connect; log?: (line: string) => void }): WsAttachment {
+/** `fixedTag`: the caller's tag stands and a `start` that names one is not asked (the assistant's dictation is always `voice-input`). */
+export function liveAttachment(opts: { service: SpeechService; caller: SpeechCaller; fixedTag?: boolean; connect?: Connect; log?: (line: string) => void }): WsAttachment {
   const connect = opts.connect ?? defaultConnect;
   let client: ServerWebSocket<WsData> | undefined;
   let session: LiveSession | undefined;
@@ -193,7 +194,7 @@ export function liveAttachment(opts: { service: SpeechService; caller: SpeechCal
         for (const [k, v] of Object.entries(FORMAT)) if (msg[k] !== undefined && msg[k] !== v) return refuse("invalid_request", `${k} must be ${v}`);
         const lang = msg.language ?? "";
         if (typeof lang !== "string" || !/^[A-Za-z-]{0,16}$/.test(lang)) return refuse("invalid_request", "language must be a language code");
-        if (msg.tag !== undefined) {
+        if (msg.tag !== undefined && !opts.fixedTag) {
           if (typeof msg.tag !== "string" || !TAG_PATTERN.test(msg.tag)) return refuse("invalid_request", "tag must be a short name");
           caller = { ...caller, tag: msg.tag };
         }

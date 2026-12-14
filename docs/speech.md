@@ -42,6 +42,20 @@ The panel's older routes stay and now go through the same layer, so the other cl
 
 `voice-studio` keeps its `provides:` (`transcribe`, `speak`) for the apps that still call it through the bus; they move to `/api/speech/*` one by one ([Migration](#migration)).
 
+### Assistant
+
+The assistant widget on an app's page dictates into its input box as the panel's voice input does. The page holds no token, so it goes to its app's own server (the proxy prefix `/space/assistant/*`), which forwards to these routes with the app's `SPACE_APP_TOKEN`. They are the panel's voice input for that app: the same handlers, recorded to the app with the tag `voice-input`, the Space's [terms](#terms) first and the normal [provider choice and fallback](#choosing-a-provider), the app's [local-only](#privacy) rule included.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /api/assistant/speech/status` | | `{ ok, live: { available, reason? }, transcribe: { available, reason? } }`: whether a live session and a clip could run now for this app, and why not (no provider, none reachable, local-only), so the widget can hide its microphone. Nothing is probed. |
+| `POST /api/assistant/speech/transcribe` | as `/api/voice/transcribe` (`file`, `language`, `context`, `provider`) | as `/api/speech/transcribe`. The clip fallback when live does not answer. |
+| `WS /api/assistant/speech/live` | the [live protocol](#live-protocol) | the same |
+
+- **An app's token only**: no token, one that names nobody, the operator's token and the owner's session are a 401. The panel keeps `/api/voice/*`.
+- **The tag is fixed**: a `tag` in the form or the live `start` is ignored; the row is always `voice-input`.
+- **No origin check on the socket**: a browser cannot put a bearer on a WebSocket, so an upgrade that carries an app's token comes from that app's server, which may pass its page's `Origin` on. The panel's live routes keep theirs.
+
 ## Configuration
 
 `<workspace>/providers.yaml` holds one section per capability; today only `speech:`. It is a file of its own, not a section of `runtimes.yaml`: an older ai-space refuses an unknown key in `runtimes.yaml` and would then lose every runtime on a rollback, and a space without `runtimes.yaml` (its runtimes from `.env`) can still configure speech.
@@ -85,7 +99,7 @@ Without the file, or without its `speech:` section, the space has the one provid
 
 - **Shape**: a list of strings, each trimmed and non-empty, with no comma or line break inside one (a term with one is two terms: give each its own entry), none twice (case-insensitively), and at most 300 characters joined, the recognizer's limit. A word YAML reads as a number or a boolean (`3090`, `yes`) is quoted. A missing key, `null` or `[]` is no terms; the built-in default (no file) has none, so terms need a `speech:` section with its `providers:`.
 - **Keep it short**: a recognizer biased with a long list hears its words where they were not said. List the words that actually go wrong, not every name the person knows.
-- **Where they go**: only to the person's own dictation: [live](#live-protocol) sessions (`/api/speech/live` and `/api/voice/realtime`) and voice input's clip route `POST /api/voice/transcribe`, the clients' fallback when the live route does not answer. `POST /api/speech/transcribe` is for files an app transcribes, which are not what the person said: it sends only the caller's own `context`.
+- **Where they go**: only to the person's own dictation: [live](#live-protocol) sessions (`/api/speech/live` and `/api/voice/realtime`) and voice input's clip route `POST /api/voice/transcribe`, the clients' fallback when the live route does not answer, and the [assistant's](#assistant) `POST /api/assistant/speech/transcribe` and live socket. `POST /api/speech/transcribe` is for files an app transcribes, which are not what the person said: it sends only the caller's own `context`.
 - **With the client's context**: the terms come first and whole, then the client's `context` without the terms it repeats; when the two exceed 300 characters, the client's part is cut at a comma (or, inside its first part that does not fit, between words), never inside a word (`speechContext` in `types.ts`).
 - `GET /api/speech` shows them as `terms`. A save from Settings keeps them; the running service reads them again when the file is reloaded (a save from Settings, a change of the model gateway), so a hand edit applies at the next of those or a restart, as for the rest of the file. Settings has no editor for them yet.
 
@@ -227,7 +241,7 @@ Before a call, the voice is checked against the provider's list: `voice-studio`'
 
 The Space holds at most 640 frames (about a minute of speech) while the provider's socket opens. Each session is one ledger row: the seconds of audio the client sent, the characters of final text, how it ended.
 
-A browser socket must come from the panel's origin, as for `/api/voice/realtime`; an app's backend connects with its token in the `Authorization` header.
+A browser socket must come from the panel's origin, as for `/api/voice/realtime`; an app's backend connects with its token in the `Authorization` header (`/api/assistant/speech/live` for the person's dictation through the [assistant](#assistant)).
 
 ## Languages
 
@@ -301,4 +315,4 @@ Callers in apps, each in its own repository and deployed on its own: an app that
 
 ## Code
 
-`src/space/speech/`: `types.ts` (capabilities, requests and answers, the adapter interface, `SpeechError`, `speechContext`), `config.ts` (`providers.yaml`'s `speech:` section, its `terms:`, and the built-in default), `spec.ts` (the manifest's `speech:` section), `voice-studio.ts`, `speech-server.ts` (the identity probe, the choice of address), `openai.ts` and `minimax.ts` (the adapters), `wav.ts` (a WAV's length, cutting and wrapping one), `prices.ts` (reading vendor list prices from `src/space/prices/`), `store.ts` (the `speech_calls` ledger), `service.ts` (choosing, fallback, voices, local-only, status cells, rows), `live.ts` (the live session between the client and the provider's socket), `api.ts` (the routes, the compatibility routes).
+`src/space/speech/`: `types.ts` (capabilities, requests and answers, the adapter interface, `SpeechError`, `speechContext`), `config.ts` (`providers.yaml`'s `speech:` section, its `terms:`, and the built-in default), `spec.ts` (the manifest's `speech:` section), `voice-studio.ts`, `speech-server.ts` (the identity probe, the choice of address), `openai.ts` and `minimax.ts` (the adapters), `wav.ts` (a WAV's length, cutting and wrapping one), `prices.ts` (reading vendor list prices from `src/space/prices/`), `store.ts` (the `speech_calls` ledger), `service.ts` (choosing, fallback, voices, local-only, status cells, rows), `live.ts` (the live session between the client and the provider's socket), `api.ts` (the routes, the compatibility routes, the assistant routes).
