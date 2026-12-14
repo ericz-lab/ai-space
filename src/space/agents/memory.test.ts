@@ -50,7 +50,7 @@ test("the prompt names the directory, the rules and the index, and says when the
   expect(p).toContain("must carry `machine:`");
   expect(p).toContain("<workspace>/apps/x");
   expect(p).toContain("by tier (basic, junior, intermediate)");
-  expect(p).toContain("/w/memory/local/");
+  expect(p).toContain(`${join("/w/memory", "local")}/`); // the platform's separator: backslashes on Windows
   expect(memoryPrompt({ kind: "app", app: "notes" }, "/d", "")).toContain("(empty: no memories yet)");
   expect(memoryPrompt({ kind: "app", app: "notes" }, "/d", "")).toContain('agents of the app "notes"');
   // An app's memory stays on its machine: no machine rules.
