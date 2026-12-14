@@ -25,8 +25,15 @@ import { error as fail, json } from "../http.ts";
  *   POST /api/voice/transcribe          as /api/speech/transcribe, tag voice-input, the Space's terms in its context
  *   GET  /api/voice/realtime            as /api/speech/live, tag voice-input
  *
+ * and the assistant widget's dictation, which an app's server forwards with its token (docs/speech.md#assistant):
+ *
+ *   GET  /api/assistant/speech/status      { ok, live: { available, reason? }, transcribe: { available, reason? } } for this app
+ *   POST /api/assistant/speech/transcribe  as /api/voice/transcribe, for the app: tag voice-input, the Space's terms
+ *   GET  /api/assistant/speech/live        as /api/voice/realtime, for the app: tag voice-input
+ *
  * An app's `SPACE_APP_TOKEN` calls as that app; the operator token, the owner's session and the panel
- * (no token: its writes are held to its own origin by `guardBrowserWrites`) call as `space`.
+ * (no token: its writes are held to its own origin by `guardBrowserWrites`) call as `space`. The
+ * assistant routes take an app's token only.
  */
 
 export type SpeechApiOptions = {
@@ -57,13 +64,21 @@ export function createSpeechRoutes(opts: SpeechApiOptions): Routes {
     return who === undefined ? undefined : who === OPERATOR ? SPACE_APP : who.app;
   };
 
+  /** The app behind the presented token, and nobody else: the assistant routes are an app server's. */
+  const appOf = async (req: Request): Promise<string | undefined> => {
+    if (isOwner(req) || !bearer(req) || !opts.appForToken) return undefined;
+    const who = await identify(req, { token, appForToken: opts.appForToken });
+    return who === undefined || who === OPERATOR ? undefined : who.app;
+  };
+  type Who = (req: Request) => Promise<string | undefined>;
+
   /**
    * `terms`: the Space's terms join the caller's context (docs/speech.md#terms). Only for the person's
    * own dictation (`/api/voice/transcribe`, voice input's clip fallback); a file an app transcribes
    * through `/api/speech/transcribe` is not what the person said, so it gets only its own context.
    */
-  const transcribe = (defaultTag: string, terms = false): Handler => async (req) => {
-    const app = await callerOf(req);
+  const transcribe = (defaultTag: string, terms = false, who: Who = callerOf, fixedTag = false): Handler => async (req) => {
+    const app = await who(req);
     if (!app) return fail(401, "unauthorized");
     const length = Number(req.headers.get("content-length") ?? 0);
     if (length > MAX_TRANSCRIBE_BYTES + 64 * 1024) return fail(413, `the body is ${length} bytes; a file may be at most ${MAX_TRANSCRIBE_BYTES}`);
@@ -87,7 +102,7 @@ export function createSpeechRoutes(opts: SpeechApiOptions): Routes {
     const own = field("context");
     if (own.length > MAX_CONTEXT_CHARS) return fail(400, `context is at most ${MAX_CONTEXT_CHARS} characters`);
     const context = terms ? speechContext(service.terms, own) : own;
-    const tag = field("tag") || defaultTag;
+    const tag = (!fixedTag && field("tag")) || defaultTag;
     if (!TAG_PATTERN.test(tag)) return fail(400, "tag must be a short name");
     const provider = field("provider");
     if (provider && !PROVIDER_NAME_PATTERN.test(provider)) return fail(400, "provider must be a provider name");
@@ -101,15 +116,27 @@ export function createSpeechRoutes(opts: SpeechApiOptions): Routes {
     }
   };
 
-  const live = (defaultTag: string): Handler => async (req, server) => {
-    if (!sameOrigin(req)) return fail(403, "cross-origin request refused");
-    if (!wantsWebSocket(req)) return fail(426, "websocket required");
-    const app = await callerOf(req);
-    if (!app) return fail(401, "unauthorized");
+  /**
+   * `assistant`: an app's token is required and the tag is fixed. The panel's origin check is not asked
+   * there: a browser cannot put a bearer on a socket, so a request that carries an app's token comes from
+   * that app's server, which may pass its page's `Origin` on.
+   */
+  const live = (defaultTag: string, assistant = false): Handler => async (req, server) => {
+    let app: string | undefined;
+    if (assistant) {
+      app = await appOf(req);
+      if (!app) return fail(401, "unauthorized");
+      if (!wantsWebSocket(req)) return fail(426, "websocket required");
+    } else {
+      if (!sameOrigin(req)) return fail(403, "cross-origin request refused");
+      if (!wantsWebSocket(req)) return fail(426, "websocket required");
+      app = await callerOf(req);
+      if (!app) return fail(401, "unauthorized");
+    }
     const caller: SpeechCaller = { app, tag: defaultTag };
     const why = service.liveUnavailable(caller);
     if (why) return fail(503, why);
-    if (server.upgrade(req, { data: { attachment: liveAttachment({ service, caller, ...(opts.connect ? { connect: opts.connect } : {}) }) } })) return undefined;
+    if (server.upgrade(req, { data: { attachment: liveAttachment({ service, caller, ...(assistant ? { fixedTag: true } : {}), ...(opts.connect ? { connect: opts.connect } : {}) }) } })) return undefined;
     return fail(400, "websocket upgrade failed");
   };
 
@@ -173,6 +200,18 @@ export function createSpeechRoutes(opts: SpeechApiOptions): Routes {
     },
     "/api/voice/transcribe": { POST: transcribe("voice-input", true) },
     "/api/voice/realtime": { GET: live("voice-input") },
+
+    "/api/assistant/speech/status": {
+      GET: async (req) => {
+        const app = await appOf(req);
+        if (!app) return fail(401, "unauthorized");
+        const caller: SpeechCaller = { app, tag: "voice-input" };
+        const state = (why: string | undefined) => (why ? { available: false, reason: why } : { available: true });
+        return json({ ok: true, live: state(service.liveUnavailable(caller)), transcribe: state(service.transcribeUnavailable(caller)) });
+      },
+    },
+    "/api/assistant/speech/transcribe": { POST: transcribe("voice-input", true, appOf, true) },
+    "/api/assistant/speech/live": { GET: live("voice-input", true) },
   };
 }
 

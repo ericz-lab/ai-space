@@ -368,10 +368,20 @@ export class SpeechService {
 
   /** Why a live session with the default provider could not start now; undefined when one may. Checked before the socket is upgraded. */
   liveUnavailable(caller: SpeechCaller): string | undefined {
+    return this.unavailable("live", caller);
+  }
+
+  /** Why this caller's clip could not be transcribed now; undefined when it may (the caller's local-only rule included, unlike `canTranscribe`). */
+  transcribeUnavailable(caller: SpeechCaller): string | undefined {
+    return this.unavailable("asr", caller);
+  }
+
+  private unavailable(role: "asr" | "live", caller: SpeechCaller): string | undefined {
+    const capability = ROLE_CAPABILITY[role];
     try {
-      const plan = this.plan<null>("live", caller, undefined, () => ({ data: null }));
-      if (plan.candidates.some((c) => c.adapter.state("live").located)) return undefined;
-      return `no live provider can be reached: ${plan.candidates.map((c) => c.adapter.state("live").detail ?? c.adapter.name).join("; ")}`;
+      const plan = this.plan<null>(role, caller, undefined, () => ({ data: null }));
+      if (plan.candidates.some((c) => c.adapter.state(capability).located)) return undefined;
+      return `no ${role === "live" ? "live" : "transcription"} provider can be reached: ${plan.candidates.map((c) => c.adapter.state(capability).detail ?? c.adapter.name).join("; ")}`;
     } catch (e) {
       return (e as Error).message;
     }
