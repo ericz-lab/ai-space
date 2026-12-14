@@ -3,7 +3,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { dataBlock } from "../agents/anchor.ts";
 import { createAgentRoutes } from "../agents/api.ts";
+import { claudeTranscriptPath } from "../runtimes/transcripts.ts";
 import { SessionStore } from "../agents/sessions.ts";
 import { createBusRoutes } from "../bus/api.ts";
 import { Bus } from "../bus/bus.ts";
@@ -71,6 +73,7 @@ let hubServer: ReturnType<typeof Bun.serve>;
 let peerBase = "";
 let hub = "";
 let mediaDir = "";
+let peerHomeDir = "";
 let hubHome = "";
 let clock = 1_000_000;
 let outage = false;
@@ -127,6 +130,7 @@ const hubFetch = (async (input: string | URL | Request, init?: RequestInit) => {
 beforeAll(async () => {
   // ---- the peer: one app with a page, a service, an agent, two widgets
   const peerHome = await realpath(await mkdtemp(join(tmpdir(), "space-peer-")));
+  peerHomeDir = peerHome;
   const pws = workspacePaths(peerHome);
   mediaDir = join(pws.apps, "media");
   await mkdir(join(mediaDir, "agents", ".git"), { recursive: true });
@@ -411,6 +415,31 @@ describe("hub", () => {
     expect((await fetch(`${hub}/api/peers/david/apps/media`)).status).toBe(404);
     expect((await fetch(`${hub}/api/peers/david/panel/layout`)).status).toBe(404);
     expect((await fetch(`${hub}/api/peers/david/apps`, jsonInit("POST", { name: "x" }))).status).toBe(404);
+  });
+
+  test("a peer agent's chat, steer and session carry the page context and an attachment as they came", async () => {
+    const context = { summary: "Clips, newest first", items: [{ kind: "clip", id: 1, title: "Clip one", body: "dropped" }] };
+    const chat = await fetch(`${hub}/api/peers/david/agents/media/helper/chat`, jsonInit("POST", { message: "which one?", context, attach: { selection: "Clip one" } }));
+    const ev = await events(chat);
+    const text = String((ev[1] as { message: { content: { text: string }[] } }).message.content[0]!.text);
+    // Cleaned on the peer, where the agent runs: once each, before the message.
+    expect(text.split("<space-context>").length - 1).toBe(1);
+    expect(text).toContain('{"summary":"Clips, newest first","items":[{"kind":"clip","id":1,"title":"Clip one"}]}');
+    expect(text).toContain('<space-attached>\n{"selection":"Clip one"}');
+    expect(text).not.toContain("dropped");
+    // Steer takes an attachment there too: a malformed one is the peer's 400, a good one reaches the ended turn's 409.
+    const runId = chat.headers.get("x-run-id")!;
+    expect((await get(hub, `/api/peers/david/agents/media/helper/runs/${runId}/steer`, jsonInit("POST", { message: "x", attach: "junk" }))).body).toMatchObject({ ok: false, error: expect.stringContaining("attach must be an object") });
+    expect((await get(hub, `/api/peers/david/agents/media/helper/runs/${runId}/steer`, jsonInit("POST", { message: "x", attach: { selection: "y" } }))).status).toBe(409);
+    // The session as the hub reads it: the person's words, and the context it began with.
+    const sid = "cafe0001-0000-4000-8000-000000000000";
+    const anchor = { summary: "Clips, newest first", items: [{ kind: "clip", id: 1, title: "Clip one" }] };
+    const file = claudeTranscriptPath(mediaDir, sid, peerHomeDir);
+    await mkdir(join(file, ".."), { recursive: true });
+    await writeFile(file, [JSON.stringify({ type: "user", message: { content: `${dataBlock("context", anchor)}\n\n${dataBlock("attached", { selection: "Clip one" })}\n\nwhich one?` } }), JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "that one" }] } })].join("\n"));
+    const session = await get(hub, `/api/peers/david/agents/media/helper/sessions/${sid}`);
+    expect(session.body.context).toEqual(anchor);
+    expect(session.body.messages[0]).toEqual({ role: "user", text: "which one?", attached: { selection: "Clip one" } });
   });
 
   test("a socket of the peer app is bridged through the hub in both directions", async () => {

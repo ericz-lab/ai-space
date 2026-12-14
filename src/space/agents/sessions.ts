@@ -37,7 +37,8 @@ export class SessionStore {
   ) {
     db.exec(SCHEMA);
     // `cwd`: the directory a session runs in when it is not its agent's own (a Develop session, docs/develop.md).
-    addMissingColumns(db, "chat_sessions", { runtime: "TEXT", model: "TEXT", intent_id: "TEXT", intent_timezone: "TEXT", parent_sid: "TEXT", cwd: "TEXT" });
+    // `context`: the page context the conversation began with (agents/anchor.ts), as JSON; null for most sessions.
+    addMissingColumns(db, "chat_sessions", { runtime: "TEXT", model: "TEXT", intent_id: "TEXT", intent_timezone: "TEXT", parent_sid: "TEXT", cwd: "TEXT", context: "TEXT" });
   }
 
   /** Sessions of an agent the retention never deletes, whatever their age (set once the owner of the pointers exists). */
@@ -69,6 +70,11 @@ export class SessionStore {
     return this.db.query<{ cwd: string | null }, [string, string]>("SELECT cwd FROM chat_sessions WHERE agent = ? AND sid = ?").get(agent, sid)?.cwd ?? null;
   }
 
+  /** The page context the session began with (agents/anchor.ts `Anchor`), as the JSON stored; null for a session without one. */
+  contextOf(agent: string, sid: string): string | null {
+    return this.db.query<{ context: string | null }, [string, string]>("SELECT context FROM chat_sessions WHERE agent = ? AND sid = ?").get(agent, sid)?.context ?? null;
+  }
+
   intentContext(agent: string, sid: string): { id: string; timezone: string } | null {
     const row = this.db.query<{ intent_id: string | null; intent_timezone: string | null }, [string, string]>("SELECT intent_id, intent_timezone FROM chat_sessions WHERE agent = ? AND sid = ?").get(agent, sid);
     return row?.intent_id && row.intent_timezone ? { id: row.intent_id, timezone: row.intent_timezone } : null;
@@ -78,12 +84,15 @@ export class SessionStore {
    * Record `sid` for `agent`; when `prevSid` is known, that row is renamed instead of adding one. `parent`
    * names the session a fork was copied from: a new row, never a rename of the parent's. `cwd` is the
    * session's own directory (a Develop session's); a rename or a later turn without one keeps the row's.
+   * `anchor` is the page context of a new conversation, as JSON: a rename and a fork carry the one of the
+   * session they come from, and a later turn never replaces it.
    */
-  record(agent: string, sid: string, prevSid: string | undefined, title: string, runtime?: string, model?: string, intent?: { id: string; timezone: string }, parent?: string, cwd?: string): void {
+  record(agent: string, sid: string, prevSid: string | undefined, title: string, runtime?: string, model?: string, intent?: { id: string; timezone: string }, parent?: string, cwd?: string, anchor?: string): void {
     const now = this.now();
     const tx = this.db.transaction(() => {
       const from = parent ?? prevSid;
       const context = intent ?? (from ? this.intentContext(agent, from) : null);
+      const pageContext = (from ? this.contextOf(agent, from) : null) ?? anchor ?? null;
       const prev = prevSid && !parent ? this.db.query<{ title: string; parent_sid: string | null; cwd: string | null }, [string, string]>("SELECT title, parent_sid, cwd FROM chat_sessions WHERE agent = ? AND sid = ?").get(agent, prevSid) : null;
       if (prev && prevSid && prevSid !== sid) {
         this.db.query("DELETE FROM chat_sessions WHERE agent = ? AND sid = ?").run(agent, prevSid);
@@ -91,8 +100,8 @@ export class SessionStore {
         this.db.query("UPDATE chat_sessions SET parent_sid = ? WHERE agent = ? AND parent_sid = ?").run(sid, agent, prevSid);
       }
       this.db
-        .query("INSERT INTO chat_sessions (agent, sid, title, ts, runtime, model, intent_id, intent_timezone, parent_sid, cwd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent, sid) DO UPDATE SET ts = excluded.ts, runtime = excluded.runtime, model = excluded.model, intent_id = excluded.intent_id, intent_timezone = excluded.intent_timezone, parent_sid = COALESCE(excluded.parent_sid, parent_sid), cwd = COALESCE(excluded.cwd, cwd)")
-        .run(agent, sid, prev?.title || title.slice(0, 80), now, runtime ?? null, model ?? null, context?.id ?? null, context?.timezone ?? null, (parent && parent !== sid ? parent : prev?.parent_sid) ?? null, cwd ?? prev?.cwd ?? null);
+        .query("INSERT INTO chat_sessions (agent, sid, title, ts, runtime, model, intent_id, intent_timezone, parent_sid, cwd, context) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent, sid) DO UPDATE SET ts = excluded.ts, runtime = excluded.runtime, model = excluded.model, intent_id = excluded.intent_id, intent_timezone = excluded.intent_timezone, parent_sid = COALESCE(excluded.parent_sid, parent_sid), cwd = COALESCE(excluded.cwd, cwd), context = COALESCE(context, excluded.context)")
+        .run(agent, sid, prev?.title || title.slice(0, 80), now, runtime ?? null, model ?? null, context?.id ?? null, context?.timezone ?? null, (parent && parent !== sid ? parent : prev?.parent_sid) ?? null, cwd ?? prev?.cwd ?? null, pageContext);
       const exempt = this.exemptSids(agent);
       const keepAlso = exempt.length ? ` AND sid NOT IN (${exempt.map(() => "?").join(", ")})` : "";
       this.db.query(`DELETE FROM chat_sessions WHERE agent = ? AND sid NOT IN (SELECT sid FROM chat_sessions WHERE agent = ? ORDER BY ts DESC LIMIT ?)${keepAlso}`).run(agent, agent, this.keep, ...exempt);

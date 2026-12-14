@@ -248,6 +248,7 @@ Chat with agents:
 
 - `index.ts` (what the rest of ai-space imports)
 - `images.ts` (the pictures a chat message carries, shared by the native and web chat: their shape, types and limits, checked; never a path or URL from a client)
+- `anchor.ts` (the page context a chat carries, docs/panel.md#page-context: the anchor a new conversation begins with and one message's attachment, cleaned (shape, limits, `redact`), the marked data blocks put before the message, and taken back off a restored transcript)
 - `reply-images.ts` (a picture an agent's reply names by its path on this machine, served through its conversation: picture types by absolute path only, the size cap; the route checks the agent's own output named it)
 - `runtime.ts` (a run's events as SSE)
 - `runs.ts` (chat turns as background runs: event buffer with sequence numbers, `agent_runs` in space.db, stop, timeout, shutdown)
