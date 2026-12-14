@@ -21,3 +21,12 @@ test("the words main carries: the reply's families in both languages", () => {
   expect(src).toContain('"dlg.state.done"');
   expect(src).not.toContain('"settings.');
 });
+
+test("the model menu is placed against the composer's controls row, never wider than it, so it stays inside the drawer", async () => {
+  const css = await Bun.file(new URL("./widget.css", import.meta.url)).text();
+  const rule = (sel: string) => css.match(new RegExp(`^${sel.replace(".", "\\.")} \\{([^}]*)\\}`, "m"))?.[1] ?? "";
+  expect(rule(".controls")).toContain("position: relative");
+  expect(rule(".chip-wrap")).not.toContain("position");
+  expect(rule(".menu")).toContain("left: 0");
+  expect(rule(".menu")).toContain("width: min(340px, 100%)");
+});

@@ -199,10 +199,11 @@ button:disabled { cursor: default; }
 .box textarea { display: block; width: 100%; min-height: 40px; max-height: 180px; field-sizing: content; resize: none; padding: 4px 6px; border: 0; background: transparent; color: var(--ink); line-height: 1.5; }
 .box textarea:focus-visible { outline: none; }
 .box textarea::placeholder { color: var(--ink-2); opacity: 1; }
-.controls { display: flex; align-items: center; gap: 2px; min-width: 0; }
+/* The menu's box: the row is as wide as the composer, so the menu stays inside the drawer wherever the chip sits. */
+.controls { position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; }
 .controls .grow { flex: 1; }
 .mic.recording, .mic.connecting { color: var(--danger-ui); background: var(--danger-soft); }
-.chip-wrap { position: relative; min-width: 0; }
+.chip-wrap { min-width: 0; }
 .chip { display: inline-flex; align-items: center; gap: 2px; height: 28px; max-width: 100%; min-width: 0; padding: 0 4px 0 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--footer); font: 11px/1 var(--mono); color: var(--ink); }
 .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
 .chip svg { width: 14px; height: 14px; }
@@ -214,7 +215,7 @@ button:disabled { cursor: default; }
 .stop { color: var(--ink); }
 
 /* 7 · the machine and model menu: grouped by machine, this one first */
-.menu { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 2; width: min(340px, calc(100vw - 24px)); max-height: min(420px, 60vh); overflow: auto; padding: 6px; background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; box-shadow: var(--shadow); }
+.menu { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 2; width: min(340px, 100%); max-height: min(420px, 60vh); overflow: auto; padding: 6px; background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; box-shadow: var(--shadow); }
 .group + .group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--rule); }
 .group-head { display: flex; align-items: baseline; gap: 6px; padding: 4px 8px; }
 .group-head small { color: var(--ink-2); font-size: 11px; }
