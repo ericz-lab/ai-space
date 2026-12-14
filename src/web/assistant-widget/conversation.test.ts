@@ -64,3 +64,47 @@ test("a failed turn keeps the turn to retry", async () => {
   expect(ai.role === "ai" && ai.note).toContain("not configured");
   expect(c.state.busy).toBe(false);
 });
+
+test("a message steered into the running turn shows in that reply only, not as a bubble of its own below it", async () => {
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  const steered: Record<string, unknown>[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (url.includes("/steer")) { steered.push(JSON.parse(String(init?.body))); return Response.json({ ok: true }); }
+    const enc = new TextEncoder();
+    const body = new ReadableStream({
+      async start(c) {
+        c.enqueue(enc.encode(`id: 1\ndata: ${JSON.stringify({ type: "system", subtype: "init", session_id: "s1" })}\n\n`));
+        await held;
+        c.enqueue(enc.encode(`id: 2\ndata: ${JSON.stringify({ type: "steer", text: "keep going" })}\n\n`));
+        c.enqueue(enc.encode(`id: 3\ndata: ${JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "heard" }] } })}\n\ndata: {"type":"done"}\n\n`));
+        c.close();
+      },
+    });
+    return new Response(body, { headers: { "x-run-id": "r1" } });
+  }) as typeof fetch;
+  const c = new Conversation("/_space/assistant?machine=", () => "", (k) => k);
+  const first = c.send({ message: "wait" });
+  while (!c.state.sid) await Bun.sleep(5);
+  await c.send({ message: "keep going" });
+  expect(steered).toEqual([{ message: "keep going" }]);
+  expect(c.state.msgs.map((m) => m.role)).toEqual(["user", "ai"]);
+  expect(c.state.msgs[1]).toMatchObject({ role: "ai", pending: ["keep going"] });
+  release();
+  await first;
+  expect(c.state.msgs.map((m) => m.role)).toEqual(["user", "ai"]);
+  expect(c.state.msgs[1]).toMatchObject({ role: "ai", pending: [] });
+});
+
+test("a restored conversation follows its running turn and keeps the marks of that turn's message", async () => {
+  globalThis.fetch = (async (url: string) => {
+    if (url.includes("/sessions/s1")) return Response.json({ ok: true, context: { summary: "S" }, messages: [{ role: "user", text: "wait" }] });
+    if (url.includes("/runs?recent")) return Response.json({ ok: true, runs: [{ id: "r1", sessionId: "s1", status: "running", message: "wait" }] });
+    return new Response(`data: ${JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "late" }] } })}\n\ndata: {"type":"done"}\n\n`);
+  }) as typeof fetch;
+  const c = new Conversation("/_space/assistant?machine=", () => "", (k) => k);
+  await c.restore("s1");
+  for (let i = 0; i < 100 && (c.state.msgs.length < 2 || c.state.busy); i++) await Bun.sleep(5);
+  expect(c.state.msgs[0]).toMatchObject({ role: "user", text: "wait", carried: ["context"] });
+  expect(c.state.msgs).toHaveLength(2);
+});

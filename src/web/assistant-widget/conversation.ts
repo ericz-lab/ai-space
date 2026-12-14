@@ -89,9 +89,10 @@ export class Conversation {
     if (this.state.busy) {
       const failed = this.runId ? await steerRun(this.base, this.runId, turn.message, turn.images, turn.attach) : "no run yet";
       if (!failed) {
-        this.pushUser({ role: "user", text: turn.message, ...(turn.images?.length ? { images: turn.images } : {}), carried });
+        // Shown in the running reply only, as the panel does: waiting until the agent reads it, then as the
+        // reply's own steer step. A bubble of its own would repeat it, below the reply it went into.
         const at = this.state.msgs.findLastIndex((m) => m.role === "ai" && m.live);
-        if (at >= 0) this.updateAi(at, this.epoch, (m) => ({ ...m, pending: [...(m.pending ?? []), turn.message] }));
+        if (at >= 0) this.updateAi(at, this.epoch, (m) => ({ ...m, pending: [...(m.pending ?? []), turn.message || `🖼 ×${turn.images?.length ?? 0}`] }));
         return;
       }
       this.queue.push(turn);
@@ -237,7 +238,10 @@ export class Conversation {
     const own = message.trim();
     const at = own ? this.state.msgs.findLastIndex((m) => m.role === "user" && m.text.includes(own)) : -1;
     const msgs = at >= 0 ? this.state.msgs.slice(0, at) : this.state.msgs;
-    this.set({ msgs: message ? [...msgs, { role: "user", text: message, carried: [] }] : msgs, busy: true });
+    // The transcript's own copy of the message, when it has one, keeps its marks (the context it carried, its pictures).
+    const cut = at >= 0 ? this.state.msgs[at] : undefined;
+    const mine: UserMsg = cut?.role === "user" ? { ...cut, text: message } : { role: "user", text: message, carried: [] };
+    this.set({ msgs: message ? [...msgs, mine] : msgs, busy: true });
     const index = this.state.msgs.length;
     this.set({ msgs: [...this.state.msgs, { role: "ai", steps: [], cards: [], live: true, status: { key: "chat.reconnecting" } }] });
     const steps = new ChatSteps();
