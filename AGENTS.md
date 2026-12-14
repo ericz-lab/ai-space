@@ -55,7 +55,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/cli/__golden__/` - golden transcripts of the verbs; docs/testing.md
 - `src/cli/setup/` - the `space setup` wizard
 - `src/space/` - Space services, one directory or file each
-- `src/space/agents/` - chat with agents, runs, delegations, session fork and search; docs/chat-cards.md, docs/sessions.md
+- `src/space/agents/` - chat with agents, runs, delegations, sessions, page context; docs/chat-cards.md, docs/sessions.md
 - `src/space/assistant/` - app agents' machine and model picks; docs/assistant.md
 - `src/space/auth/` - API callers, Host names, built-in sign-in; docs/auth.md
 - `src/space/bus/` - events and calls between apps; docs/events.md

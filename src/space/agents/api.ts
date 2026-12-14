@@ -1,4 +1,5 @@
 import { chatBody, parseChatImages } from "./images.ts";
+import { type Anchor, type Attach, dataBlock, parseAnchor, parseAttach, takeBlock } from "./anchor.ts";
 import { bearer, tokenEquals } from "../auth/caller.ts";
 import { intents } from "../shortcuts/resolve.ts";
 import type { Action } from "../shortcuts/types.ts";
@@ -50,19 +51,21 @@ import { error, json, type Handler } from "../http.ts";
  *
  *   GET  /api/agents                              every agent of every visible app, plus the space's own (Space Assistant,
  *                                                 the Director, the Engineer, the Fix Engineer), then the peers' agents
- *   POST /api/agents/:app/:agent/chat             { message, sessionId?, fork?, model?, permissionMode?, effort?, interactive? } → SSE of a new background run (x-run-id);
- *                                                 `fork: true` runs the turn on a copy of `sessionId` (docs/sessions.md#fork), 501 where the runtime cannot
+ *   POST /api/agents/:app/:agent/chat             { message, sessionId?, fork?, model?, permissionMode?, effort?, interactive?, context?, attach? } → SSE of a new background run (x-run-id);
+ *                                                 `fork: true` runs the turn on a copy of `sessionId` (docs/sessions.md#fork), 501 where the runtime cannot;
+ *                                                 `context` (a new conversation only) and `attach`: what the person is looking at, as data (agents/anchor.ts)
  *   GET  /api/agents/runs?recent=<s>&agent=        runs newest first: running ones and those that ended in the last `recent` seconds
  *   GET  /api/agents/:app/:agent/runs              the agent's runs (same query)
  *   GET  /api/agents/:app/:agent/runs/:id          one run
  *   GET  /api/agents/:app/:agent/runs/:id/events?after=<seq>   SSE: replay after `seq`, then live
  *   POST /api/agents/:app/:agent/runs/:id/stop     stop a running turn
- *   POST /api/agents/:app/:agent/runs/:id/steer    { message, images? } add a message to a running interactive turn
+ *   POST /api/agents/:app/:agent/runs/:id/steer    { message, images?, attach? } add a message to a running interactive turn
  *   POST /api/agents/:app/:agent/runs/:id/approvals/:rid  { decision: allow|deny, scope?: session } answer the turn's approval request
  *   GET  /api/agents/watch                         SSE: the same as below, for every agent on this space
  *   GET  /api/agents/:app/:agent/watch             SSE: the agent's runs starting and ending (also those it starts by itself) and its conversations' background jobs
  *   GET  /api/agents/:app/:agent/sessions         recent sessions; `parent` is the session one was forked from, `forkable` whether its runtime can fork it
- *   GET  /api/agents/:app/:agent/sessions/:sid    restored transcript; an `ai` message carries the `cards` of its tool outputs
+ *   GET  /api/agents/:app/:agent/sessions/:sid    restored transcript; an `ai` message carries the `cards` of its tool outputs, a `user` one what was
+ *                                                 `attached` to it; `context`: the page context the session began with, or null
  *   GET  /api/agents/:app/:agent/sessions/:sid/image?path=   a picture on this machine the agent's replies in the session named (reply-images.ts)
  *   GET  /api/sessions/search?q=&agent=&limit=    { hits }: messages of every agent's kept sessions holding every word of `q` (docs/sessions.md#search)
  *   POST /api/shortcuts/interpret                 { text, timezone } → a basic-tier model's guess: one action with its form filled, or one agent intent; never runs
@@ -252,8 +255,11 @@ export type Agents = {
    */
   localChoices(app: string, name: string): LocalAgentChoices | undefined;
   /** `GET /api/agents/:app/:agent/sessions/:sid` for a viewer elsewhere: the restored transcript, null where the route answers an error. */
-  sessionMessages(app: string, name: string, sid: string): Promise<(TranscriptMessage & { cards?: Card[] })[] | null>;
+  sessionMessages(app: string, name: string, sid: string): Promise<SessionMessage[] | null>;
 };
+
+/** A restored message: an `ai` one with the cards of its tool outputs, a `user` one with what was attached to it. */
+export type SessionMessage = TranscriptMessage & { cards?: Card[]; attached?: Attach };
 
 export function createAgents(opts: AgentsApiOptions): Agents {
   const { registry, layout, sessions } = opts;
@@ -489,14 +495,37 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     return icons ? listed.map((a) => applyToAgent(icons, a)) : listed;
   };
 
-  /** A session's restored transcript with its cards; null without a transcript. */
-  const sessionTranscript = async (agent: ResolvedAgent, sid: string, local: boolean): Promise<(TranscriptMessage & { cards?: Card[] })[] | null> => {
+  /**
+   * A session's restored transcript with its cards; null without a transcript. A person's message is shown
+   * as they wrote it: the page context, the card changes note and an attachment ai-space put before it are
+   * taken off, the attachment kept as `attached`. `context` is the session's page context: its row's, else
+   * the one its first message carries (a session the retention no longer lists).
+   */
+  const sessionTranscript = async (agent: ResolvedAgent, sid: string, local: boolean): Promise<{ messages: SessionMessage[]; context: Anchor | null } | null> => {
     // The runtime that ran the session keeps its record.
     const messages = await transcriptOf(agent, sid);
     if (!messages) return null;
     const cardsApp = cardApp(agent.id);
-    const shown = messages.map((m) => (m.role === "user" ? { ...m, text: withoutChangesNote(m.text) } : m));
-    return transcriptCards(shown, cardsApp ? cardLink(cardsApp, local) : null);
+    let carried: Anchor | undefined;
+    const shown = messages.map((m): SessionMessage => {
+      if (m.role !== "user") return m;
+      const anchored = takeBlock(m.text, "context");
+      carried ??= anchored.value;
+      const attached = takeBlock(withoutChangesNote(anchored.text), "attached");
+      return { ...m, text: attached.text, ...(attached.value ? { attached: attached.value } : {}) };
+    });
+    return { messages: transcriptCards(shown, cardsApp ? cardLink(cardsApp, local) : null), context: storedAnchor(agent.id, sid) ?? carried ?? null };
+  };
+  /** The page context recorded with a session, cleaned again as it is read. */
+  const storedAnchor = (agent: string, sid: string): Anchor | undefined => {
+    const stored = sessions.contextOf(agent, sid);
+    if (!stored) return undefined;
+    try {
+      const raw: unknown = JSON.parse(stored);
+      return parseAnchor(raw);
+    } catch {
+      return undefined;
+    }
   };
 
   /** Whether the agent's own output in session `sid` named `path`: a run of it (also one still answering), else its transcript. */
@@ -579,8 +608,10 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         if (!body) return error(400, "body must be JSON");
         let message = typeof body.message === "string" ? body.message.trim() : "";
         const images = parseChatImages(body.images);
-        if (!message && !images.length) return error(400, "message is required");
-        if (!message) message = "Please inspect the attached images.";
+        // One more item or a short selection the person attached to this message (agents/anchor.ts).
+        const attach = parseAttach(body.attach);
+        if (!message && !images.length && !attach) return error(400, "message is required");
+        if (!message) message = images.length ? "Please inspect the attached images." : "Please look at what I attached.";
         if (message.length > MAX_MESSAGE) return error(400, `message is longer than ${MAX_MESSAGE} characters`);
         let sessionId = typeof body.sessionId === "string" && SESSION_ID_RE.test(body.sessionId) ? body.sessionId : undefined;
         if (body.fork !== undefined && typeof body.fork !== "boolean") return error(400, "fork must be true or false");
@@ -612,6 +643,9 @@ export function createAgents(opts: AgentsApiOptions): Agents {
           agent.systemPrompt = developerSystemPrompt(dir.cwd);
         }
         if (fork && !sessionId) return error(400, "a fork needs the sessionId of the conversation to copy");
+        // The page context is fixed when a conversation begins: a turn that goes on with one ignores the
+        // request's, so a page cannot move it later. The runtime keeps it in the session from the first turn on.
+        const anchor = sessionId ? undefined : parseAnchor(body.context);
         let skillIntent = sessionId ? sessions.intentContext(agent.id, sessionId) : null;
         if (body.intentId !== undefined) {
           if (typeof body.intentId !== "string") return error(400, "intentId must be a string");
@@ -699,14 +733,14 @@ export function createAgents(opts: AgentsApiOptions): Agents {
             runtime,
             model,
             ...(trigger ? { trigger } : {}),
-            ...(changes || stamp ? { message } : {}),
+            ...(changes || stamp || anchor || attach ? { message } : {}),
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
-            turn: { message: [changes, stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: traits?.manifestTools ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
+            turn: { message: [anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: traits?.manifestTools ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
             // A fork is a session of its own beside the one it copied, which it names as its parent.
             onSession: (sid) => {
               const cwd = developer ? agent.cwd : undefined;
               if (fork) sessions.record(agent.id, sid, undefined, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, sessionId, cwd);
-              else sessions.record(agent.id, sid, sessionId, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, undefined, cwd);
+              else sessions.record(agent.id, sid, sessionId, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, undefined, cwd, anchor ? JSON.stringify(anchor) : undefined);
               // A fork is a conversation of its own: the Develop session goes on with the one it copied.
               if (developId !== undefined && (!fork || developFork)) opts.develop?.sessionStarted(developId, sid);
             },
@@ -806,10 +840,12 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         if (!body) return error(400, "body must be JSON");
         const message = typeof body.message === "string" ? body.message.trim() : "";
         const images = parseChatImages(body.images);
-        if (!message && !images.length) return error(400, "message is required");
+        const attach = parseAttach(body.attach);
+        if (!message && !images.length && !attach) return error(400, "message is required");
         if (message.length > MAX_MESSAGE) return error(400, `message is longer than ${MAX_MESSAGE} characters`);
+        const text = message || (images.length ? "Please inspect the attached images." : "Please look at what I attached.");
         try {
-          await runs.steer(run.id, { message: message || "Please inspect the attached images.", images });
+          await runs.steer(run.id, { message: attach ? `${dataBlock("attached", attach)}\n\n${text}` : text, images });
         } catch (e) {
           if (e instanceof RunStateError) return error(409, e.message);
           throw e;
@@ -863,9 +899,9 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const agent = await resolveAgent(req.params.app ?? "", req.params.agent ?? "");
         const sid = req.params.sid ?? "";
         if (!SESSION_ID_RE.test(sid)) return error(400, "invalid session id");
-        const messages = await sessionTranscript(agent, sid, isLocal(req, server));
-        if (!messages) return error(404, "transcript not found");
-        return json({ ok: true, messages });
+        const restored = await sessionTranscript(agent, sid, isLocal(req, server));
+        if (!restored) return error(404, "transcript not found");
+        return json({ ok: true, messages: restored.messages, context: restored.context });
       }),
     },
 
@@ -904,7 +940,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     sessionMessages: async (app, name, sid) => {
       try {
         const agent = await resolveAgent(app, name);
-        return SESSION_ID_RE.test(sid) ? await sessionTranscript(agent, sid, false) : null;
+        return SESSION_ID_RE.test(sid) ? (await sessionTranscript(agent, sid, false))?.messages ?? null : null;
       } catch {
         return null;
       }
