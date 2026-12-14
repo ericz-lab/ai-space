@@ -51,7 +51,7 @@ Four subcommands and two scheduled tasks:
 
 | Piece | Kind | Purpose |
 | --- | --- | --- |
-| `backup <app>` | CLI | Snapshot, archive, upload, record, prune one app (`space` for ai-space's own `space.db`). |
+| `backup <app>` | CLI | Snapshot, archive, upload, record, prune one app (`space` for ai-space's own `space.db` and the workspace memory). |
 | `backup`, one task per app | scheduler `command` task, source `manifest`, name `backup` | Runs the CLI on the app's schedule. Contributed by the backup module when the manifest syncs; the app does not declare it. |
 | `backup-verify` | CLI and a weekly task owned by `space` | Downloads the newest snapshot of every app, opens it, records the result. Fails when any app has no successful snapshot in the last two days. |
 | `backups [<app>]` | CLI | Lists snapshots from the target's sidecars; works without `space.db`. |
@@ -74,7 +74,7 @@ For app `<app>` with data dir `D = <workspace>/data/<app>/`, the archive holds:
 
 The source database is opened read-write but never written: a read-only handle cannot create the `-shm` file a WAL database needs, so it fails on a database whose owner closed cleanly.
 
-`space` (ai-space itself) is snapshotted the same way with `D = <workspace>/data/`, top level only: `space.db` and nothing else, since every app directory is its own snapshot. The running ai-space writes `space.db` while the backup process reads it; `VACUUM INTO` takes a read transaction, which never blocks a WAL writer. The index write from the subprocess waits `busy_timeout` like every other connection.
+`space` (ai-space itself) is snapshotted the same way with `D = <workspace>/data/`, top level only: `space.db` and nothing else of it, since every app directory is its own snapshot; beside it the workspace memory, `<workspace>/memory/` whole (its `local/` and, on a hub, its git history included), as `files/memory/` ([app-spec.md](app-spec.md#memory-on-several-machines)). The running ai-space writes `space.db` while the backup process reads it; `VACUUM INTO` takes a read transaction, which never blocks a WAL writer. The index write from the subprocess waits `busy_timeout` like every other connection.
 
 ## Archive and upload
 
@@ -159,7 +159,7 @@ bun src/index.ts restore <app> [--at <time>] --in-place [--stopped]
 3. Unpacks, and keeps the current `space.env` (it is regenerated on the next sync anyway). When the snapshot holds no blobs (they are opt-in), the current `blobs/` directory is moved back from the aside directory into the restored one, so a filesystem blob store is not left behind.
 4. Prints the start step. Starting is the operator's, because ai-space does not own the unit.
 
-A postgres dump is unpacked, not loaded; the command prints the `pg_restore` line to run. `space` refuses `--in-place`: its snapshot holds only `space.db`, which is copied by hand while ai-space is stopped.
+A postgres dump is unpacked, not loaded; the command prints the `pg_restore` line to run. `space` refuses `--in-place`: its snapshot holds `space.db` and the workspace memory (`memory/` in the restored directory), which are copied back by hand while ai-space is stopped.
 
 There is no restore route in the API. Replacing live data stays a terminal action with the machine's own credentials.
 

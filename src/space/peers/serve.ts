@@ -31,6 +31,10 @@ import { json } from "../http.ts";
  *   PUT  /api/peer/feedback/settings               │ shows and sets the switches of the apps that run here
  *   GET  /api/peer/feedback?limit                  │ (feedback/api.ts `createFeedbackPeerServeRoutes`, docs/feedback.md)
  *   POST /api/peer/feedback/fix                    ┘
+ *   GET  /api/peer/memory                          ┐ the workspace memory's facts with their hashes, one fact read,
+ *   GET  /api/peer/memory/:file                    │ written or deleted while unchanged since the hub read it: the
+ *   PUT  /api/peer/memory/:file {text, base}       │ hub's memory sync (agents/memory-sync.ts, docs/app-spec.md#memory)
+ *   DELETE /api/peer/memory/:file?base             ┘
  *   GET  /api/peer/apps/:app/appcolor              = /api/panel/appcolor?app=
  *   GET  /api/peer/agents/:app/:agent/avatar       = /api/agents/:app/:agent/avatar
  *   GET  /api/peer/widgets/:app/:name/embed        = /api/widgets/:app/:name/embed
@@ -114,6 +118,8 @@ export type PeerServeOptions = {
   tasks?: Routes;
   /** The feedback routes for a hub's Settings → Feedback (feedback/api.ts `createFeedbackPeerServeRoutes`). */
   feedback?: Routes;
+  /** The workspace memory's routes for a hub's memory sync (agents/memory-sync.ts `createMemoryPeerRoutes`). */
+  memory?: Routes;
   /**
    * `POST /api/peer/connections/adopt` (adopt.ts `createAdoptHandler`): a hub moving this Space onto a package
    * connection. HTTPS only, behind the token; never one of `createPeerServeHandlers`, so no connection reaches it.
@@ -316,6 +322,16 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           },
           "/api/peer/feedback": { GET: guard(async (req, server) => onlyShared(await mirror(opts.feedback!, "/api/peer/feedback", "GET")(req, server), "items")) },
           "/api/peer/feedback/fix": { POST: guard(mirror(opts.feedback, "/api/peer/feedback/fix", "POST")) },
+        }
+      : {}),
+    ...(opts.memory
+      ? {
+          "/api/peer/memory": { GET: guard(mirror(opts.memory, "/api/peer/memory", "GET")) },
+          "/api/peer/memory/:file": {
+            GET: guard(mirror(opts.memory, "/api/peer/memory/:file", "GET")),
+            PUT: guard(mirror(opts.memory, "/api/peer/memory/:file", "PUT")),
+            DELETE: guard(mirror(opts.memory, "/api/peer/memory/:file", "DELETE")),
+          },
         }
       : {}),
     ...(opts.appModels

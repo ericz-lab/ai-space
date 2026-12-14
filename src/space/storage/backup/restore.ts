@@ -45,7 +45,7 @@ export const SNAPSHOT_META_DIR = ".snapshot";
 export async function restoreSnapshot(deps: BackupDeps, opts: RestoreOptions): Promise<RestoreResult> {
   if (!opts.to && !opts.inPlace) throw new Error("restore needs --to <dir> or --in-place");
   if (opts.to && opts.inPlace) throw new Error("restore takes either --to or --in-place, not both");
-  if (opts.inPlace && opts.app === SPACE_APP) throw new Error(`the ${SPACE_APP} snapshot holds only space.db; restore it with --to and copy the file while ai-space is stopped`);
+  if (opts.inPlace && opts.app === SPACE_APP) throw new Error(`the ${SPACE_APP} snapshot holds space.db and the workspace memory; restore it with --to and copy them back while ai-space is stopped`);
   const now = (opts.now ?? (() => new Date()))();
 
   const refs = await listSnapshots(deps.target, opts.app);

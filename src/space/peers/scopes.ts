@@ -15,6 +15,8 @@
  *   desktop   the desktop's sessions and their sockets (the screen and its input), when `SPACE_DESKTOP_ENABLED` is on here
  *   apps      the app API proxy: GET on any spec-1 app's `/api/` and its sockets (one app at a time is
  *             what a connection's app grant is for; this is the legacy peer's every-app proxy)
+ *   memory    the workspace memory's facts: list them with their hashes, read, write and delete one (the
+ *             hub's memory sync, agents/memory-sync.ts); never `local/`, never the generated index
  *   manage    what changes this Space: uninstalling an app, an app's model override, the feedback
  *             settings and rows, and a feedback fix (which runs the Fix Engineer and deploys here)
  *
@@ -28,7 +30,7 @@
  * its hidden apps) are the hub's.
  */
 
-export const PEER_SCOPES = ["panel", "agents", "events", "model", "tasks", "terminal", "desktop", "apps", "manage"] as const;
+export const PEER_SCOPES = ["panel", "agents", "events", "model", "tasks", "terminal", "desktop", "apps", "memory", "manage"] as const;
 export type PeerScope = (typeof PEER_SCOPES)[number];
 export type PeerMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 
@@ -80,6 +82,11 @@ export const PEER_ROUTES: readonly { method: PeerMethod; path: string; scope: Pe
   { method: "GET", path: "/api/peer/desktop/ws", scope: "desktop" },
 
   { method: "GET", path: "/api/peer/apps/:app/proxy/*", scope: "apps" },
+
+  { method: "GET", path: "/api/peer/memory", scope: "memory" },
+  { method: "GET", path: "/api/peer/memory/:file", scope: "memory" },
+  { method: "PUT", path: "/api/peer/memory/:file", scope: "memory" },
+  { method: "DELETE", path: "/api/peer/memory/:file", scope: "memory" },
 
   { method: "DELETE", path: "/api/peer/apps/:app", scope: "manage" },
   { method: "PATCH", path: "/api/peer/apps/:app/model", scope: "manage" },

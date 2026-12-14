@@ -17,7 +17,7 @@ Goals:
 Non-goals:
 
 - An ORM or query builder. The client runs SQL. Portability comes from a short list of rules, not from an abstraction layer.
-- Multi-machine replication or a distributed database. One workspace, one machine, one primary copy.
+- Multi-machine replication or a distributed database. One workspace, one machine, one primary copy. The one narrow exception is outside this service: the agents' workspace memory (a directory of small Markdown files) is merged by the hub and copied to its peers over the peer channel, with no merge of conflicting edits ([app-spec.md](app-spec.md#memory-on-several-machines)). App data, databases and blobs are never replicated.
 - Image processing, transcoding, or CDN features. The blob store stores bytes and serves them.
 - MySQL. Bun's client supports it, but nothing here is tested against it.
 

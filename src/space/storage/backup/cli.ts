@@ -167,7 +167,8 @@ async function restore(argv: string[], ctx: CliContext, deps: BackupDeps, out: (
  * pruned, because the default retention could drop snapshots the app's real `keep:` holds on to.
  */
 export async function jobFor(app: string, ctx: Pick<CliContext, "ws" | "storage" | "appDirs">): Promise<BackupJob> {
-  if (app === SPACE_APP) return { app, dataDir: ctx.ws.data, spec: { ...DEFAULT_SPEC }, shallow: true };
+  // ai-space's own: space.db and the other top-level files of data/, and the workspace memory beside them.
+  if (app === SPACE_APP) return { app, dataDir: ctx.ws.data, spec: { ...DEFAULT_SPEC }, shallow: true, extra: [{ dir: join(ctx.ws.home, "memory"), as: "memory" }] };
   const dataDir = ctx.storage.appDataDir(app);
   if (!(await isDir(dataDir))) throw new Error(`${app} has no data directory (${dataDir})`);
   const { found, unreadable } = await findManifest(app, ctx);
