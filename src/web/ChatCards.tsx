@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import type { Card, CardIcon, CardItem, CardItemState, CardStyle, CardTag } from "../space/agents/cards.ts";
 import { type AgentInfo, type AppInfo, isImgIcon } from "./api.ts";
 import { useDirectHref } from "./direct.ts";
+import { routeAt } from "./run-follow.ts";
 import { type Key, type Lang, LOCALE, localized, useLang, type Vars } from "./i18n.ts";
 
 /**
@@ -27,11 +28,12 @@ export function cardApp(agent: Pick<AgentInfo, "app" | "peer" | "appIcon">, apps
   return { ...(icon ? { icon } : {}), ...(info ? { name: localized(lang, info).title } : {}) };
 }
 
-export function ChatCards({ cards, apiBase, agent, actionable, app }: { cards: ShownCard[]; /** `/api`, or `/api/peers/<peer>` for a peer's agent. */ apiBase: string; /** `<app>/<agent>` on the machine `apiBase` reaches. */ agent: string; actionable: boolean; app?: CardApp }) {
+export function ChatCards({ cards, apiBase, agent, actionable, app, cardsBase }: { cards: ShownCard[]; /** `/api`, or `/api/peers/<peer>` for a peer's agent. */ apiBase: string; /** `<app>/<agent>` on the machine `apiBase` reaches. */ agent: string; actionable: boolean; app?: CardApp; /** Where the cards' `state` and `action` routes are, when not `<apiBase>/agents/cards`: the assistant widget's `/_space/assistant/cards`, which names the agent itself (the body carries none). */ cardsBase?: string }) {
+  const base = cardsBase ?? `${apiBase}/agents/cards`;
   return (
     <div className="chat-cards">
       {cards.map((c, i) => (
-        <ChatCard key={`${c.token ?? "h"}:${c.index}:${i}`} shown={c} apiBase={apiBase} agent={agent} actionable={actionable} app={app} />
+        <ChatCard key={`${c.token ?? "h"}:${c.index}:${i}`} shown={c} cardsBase={base} agent={cardsBase ? undefined : agent} actionable={actionable} app={app} />
       ))}
     </div>
   );
@@ -144,7 +146,7 @@ function Hit({ url, className, children }: { url?: string; className: string; ch
   return url ? <a className={className} href={direct(url)} target="_blank" rel="noopener noreferrer">{children}</a> : <div className={className}>{children}</div>;
 }
 
-function ChatCard({ shown, apiBase, agent, actionable, app }: { shown: ShownCard; apiBase: string; agent: string; actionable: boolean; app?: CardApp }) {
+function ChatCard({ shown, cardsBase, agent, actionable, app }: { shown: ShownCard; cardsBase: string; agent?: string; actionable: boolean; app?: CardApp }) {
   const { t, lang } = useLang();
   const { card, token, index } = shown;
   const direct = useDirectHref();
@@ -157,12 +159,12 @@ function ChatCard({ shown, apiBase, agent, actionable, app }: { shown: ShownCard
   useEffect(() => {
     if (!card.state) return;
     let gone = false;
-    fetch(`${apiBase}/agents/cards/state`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agent, card }) })
+    fetch(routeAt(cardsBase, "/state"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agent, card }) })
       .then((r) => r.json() as Promise<{ ok: boolean; items?: CardItemState[] }>)
       .then((j) => { if (!gone && j.ok && j.items) merge(j.items); })
       .catch(() => {});
     return () => { gone = true; };
-  }, [apiBase, agent, card]);
+  }, [cardsBase, agent, card]);
 
   const canUndo = actionable && !readOnly && !!token && !!card.actions?.undo;
   const undoable = (id: string) => canUndo && states[id]?.status !== "removed" && !states[id]?.changed;
@@ -170,7 +172,7 @@ function ChatCard({ shown, apiBase, agent, actionable, app }: { shown: ShownCard
     setBusy(true);
     setNote("");
     try {
-      const r = await fetch(`${apiBase}/agents/cards/action`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, card: index, action: "undo", items: ids }) });
+      const r = await fetch(routeAt(cardsBase, "/action"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, card: index, action: "undo", items: ids }) });
       const j = (await r.json().catch(() => ({}))) as { ok?: boolean; items?: CardItemState[]; error?: string; readOnly?: boolean };
       if (j.readOnly) {
         setReadOnly(true);

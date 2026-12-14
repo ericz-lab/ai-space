@@ -1001,8 +1001,12 @@ The Develop page's conversation (docs/develop.md#transcript); the turn model its
 
 The assistant on app pages (docs/assistant.md#routes), bundled at boot like the feedback button and served on the app's origin as `/_space/assistant.js` (the loader) and `/_space/assistant/main.js` (the drawer):
 
-- `build.ts` (`buildAssistantScript()`: the two bundles with their etags)
-- `loader.ts`, `main.ts` (the entries)
+- `build.ts` (`buildAssistantScript()`: the two bundles with their etags; `main` gets only the panel strings its pieces read and the panel's chat rules from `panel-css.ts`) with `build.test.ts`, `panel-css.test.ts`; `virtual.d.ts` (the constant it defines for `main`)
+- `loader.ts` (the small entry: reads `config`, registers the dock's `assistant` action, ⌘/Ctrl+J, fetches `main.js` on the first open) with `queue.ts` (`window.SpaceAssistant` and the calls made before the drawer is there) and `queue.test.ts`
+- `main.ts` (the drawer's entry: the closed shadow root, theme and language, focus return), `App.tsx` (the drawer: header, context bar, messages with the panel's `RunSteps` and `ChatCards`, composer, the model menu), `widget.css`, `i18n.ts` (its own words in en/zh)
+- `conversation.ts` (one conversation's turns over the assistant routes: send, steer, stop, retry, answers, restore) with `conversation.test.ts`
+- `rules.ts` (pure: config and options read leniently, the page-context and attach rules, drafts, image limits, the chip and its menu, dictation into the box) with `rules.test.ts`
+- `dictation.ts` (the microphone: live over the speech socket, else a clip to transcribe) with `dictation.test.ts`
 
 ### src/web/dock/
 
