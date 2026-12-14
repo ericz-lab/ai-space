@@ -70,11 +70,11 @@ ai-space's price catalogue is one JSON document: `{ schema: 1, asOf, vendors: { 
 
 `v1` is the schema in the path. A later schema is published beside it (`v2.json`), and `v1.json` keeps being published for the releases that read it.
 
-`bun run prices check [--against <url|file>] [--max-move 0.5] [--strict]` compares this checkout's catalogue with the published one. A change past the bound is any of these:
+`bun run prices check [--against <url|file>] [--max-move 0.5] [--strict] [--report <file>]` compares this checkout's catalogue with the published one. A change past the bound is any of these:
 
 - a figure moved by more than half again or a third less;
 - a figure removed;
-- a new figure of zero;
+- a new figure of zero (other than cache read/write prices);
 - prices changed without `asOf` moving.
 
 `--strict` exits 1 when a change is past the bound. It is the gate for a change no person has reviewed.

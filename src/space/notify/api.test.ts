@@ -196,6 +196,31 @@ describe("inbox", () => {
     expect(await (await post("/api/inbox/quiet", { app: "my-app", quiet: false })).json()).toEqual({ ok: true, quiet: [], summary: { unread: 3, open: 1 } });
   });
 
+  test("mode sets an app off, alerts only or back; apps lists them with their counts", async () => {
+    await post("/api/notify", { text: "signal", channel: "ops", wait: true }, "sat_my-app");
+    await post("/api/notify", { level: "alert", text: "stalled", channel: "ops", key: "stall", wait: true }, "sat_my-app");
+    await post("/api/notify", { text: "news", wait: true }, "sat_other");
+    type List = { items: { app: string }[]; summary: { unread: number; open: number }; quiet: string[]; muted: string[] };
+
+    const off = await post("/api/inbox/mode", { app: "my-app", mode: "off" });
+    expect(await off.json()).toEqual({ ok: true, app: "my-app", mode: "off", quiet: [], muted: ["my-app"], summary: { unread: 1, open: 0 } });
+    const all = (await (await fetch(`${base}/api/inbox`)).json()) as List;
+    expect(all).toMatchObject({ quiet: [], muted: ["my-app"] });
+    expect(all.items.map((i) => i.app)).toEqual(["other"]);
+    expect(((await (await fetch(`${base}/api/inbox?app=my-app`)).json()) as List).items.length).toBe(2);
+
+    const apps = (await (await fetch(`${base}/api/inbox/apps`)).json()) as { apps: { app: string; mode: string; count: number }[] };
+    expect(apps.apps.map((a) => [a.app, a.mode, a.count])).toEqual([
+      ["my-app", "off", 2],
+      ["other", "all", 1],
+    ]);
+
+    expect(await (await post("/api/inbox/mode", { app: "my-app", mode: "alerts" })).json()).toMatchObject({ quiet: ["my-app"], muted: [], summary: { unread: 2, open: 1 } });
+    expect(await (await post("/api/inbox/mode", { app: "my-app", mode: "all" })).json()).toMatchObject({ quiet: [], muted: [], summary: { unread: 3, open: 1 } });
+    expect((await post("/api/inbox/mode", { app: "my-app", mode: "mute" })).status).toBe(400);
+    expect((await post("/api/inbox/mode", { app: "Bad!", mode: "off" })).status).toBe(400);
+  });
+
   test("bad input is 400", async () => {
     expect((await post("/api/inbox/quiet", { app: "Bad!", quiet: true })).status).toBe(400);
     expect((await post("/api/inbox/quiet", { app: "my-app" })).status).toBe(400);

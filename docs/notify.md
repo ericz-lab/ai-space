@@ -39,7 +39,7 @@ A channel is a kind plus credentials plus a recipient, named by the operator and
 
 | Field | Meaning |
 | --- | --- |
-| `name` | Operator-chosen, `[a-z0-9][a-z0-9-]*`. `default` must exist when any channel exists. |
+| `name` | Operator-chosen, `[a-z0-9][a-z0-9-]*`. `default` is recommended: apps naming no channel send there (recorded as `skipped` if unconfigured). |
 | `kind` | `telegram`, `discord`, `slack`, `feishu`, `dingtalk`, `wecom`, `bark`, `ntfy`, `webhook`, `stdout`. |
 | `url` | Kind-specific URL holding credentials and recipient (see [Channel URLs](#channel-urls)). |
 | `enabled` | Kill switch. Disabled channels accept notifications and record them as `skipped`. |
@@ -89,8 +89,8 @@ One row per notification per channel: `channel`, `status` (`queued`, `sent`, `er
 Channels are configured in `<workspace>/.env` as `SPACE_NOTIFY_<NAME>=<url>`, one line per channel. This keeps one configuration file, matches how storage hands over `DATABASE_URL` and `BLOB_URL`, and keeps credentials out of every manifest.
 
 ```
-# Chat channels. NAME becomes the channel name in lowercase. "default" is required
-# when any channel is set; apps that name no channel send there.
+# Chat channels. NAME becomes the channel name in lowercase. "default" is recommended:
+# apps that name no channel send there (recorded as skipped if unconfigured).
 SPACE_NOTIFY_DEFAULT=telegram://123456:AAxx@-1001234567890
 SPACE_NOTIFY_TRADES=telegram://987654:BBxx@-1009876543210?thread=42
 SPACE_NOTIFY_TEAM=discord://1234567890/abcdefghijkl
@@ -148,7 +148,7 @@ Content-Type: application/json
 { "level": "alert", "title": "Feed stalled", "text": "No items for 3 hours.\nLast ok: 09:12 UTC", "url": "https://…", "key": "feed-stalled" }
 ```
 
-Response `202 { "ok": true, "id": "n_…", "channels": ["ops"] }`, or `200` with the deliveries when `wait: true`. The app identity comes from the token: ai-space writes a per-app `SPACE_APP_TOKEN` into `space.env` alongside `DATABASE_URL`, and the notify route maps token to app. The shared `SPACE_API_TOKEN` is also accepted and then requires an explicit `app` in the body; that is the path for the CLI and for operators.
+Response `202` (or `200` when `wait: true`) with `{ "ok": true, "notification": { "id": "n_…", …, "deliveries": […] } }`. The app identity comes from the token: ai-space writes a per-app `SPACE_APP_TOKEN` into `space.env` alongside `DATABASE_URL`, and the notify route maps token to app. The shared `SPACE_API_TOKEN` is also accepted and then requires an explicit `app` in the body; that is the path for the CLI and for operators.
 
 `SPACE_API_URL` is already in every app's environment, so the whole client is one `fetch`. No SDK.
 
@@ -158,7 +158,7 @@ Response `202 { "ok": true, "id": "n_…", "channels": ["ops"] }`, or `200` with
 bun src/index.ts notify --app my-app --level warn --title "Backup" "Restore check failed"
 ```
 
-The command posts to the running ai-space over loopback; when ai-space is not running it prints the message to stderr and exits 1, so a cron-style script notices. A `space-notify` wrapper on `PATH` is a deployment nicety, not part of the contract.
+The command posts to the running ai-space over loopback; when ai-space is not running it prints the message to stderr and exits 3, so a cron-style script notices. A `space-notify` wrapper on `PATH` is a deployment nicety, not part of the contract.
 
 ### From an agent
 
@@ -176,14 +176,14 @@ Per channel, from the same notification:
 
 | kind | title | text | url | image | limit |
 | --- | --- | --- | --- | --- | --- |
-| telegram | `<b>` | HTML-escaped | last line as `<a>` | `sendPhoto` with caption (≤ 1024), else text | 4096, split at 4000 by line |
+| telegram | `<b>` | HTML-escaped | last line (HTML-escaped; Telegram auto-links plain URLs) | `sendPhoto` with caption (≤ 1024), else text | 4096, split at 4000 by line |
 | discord | `**bold**` | markdown special chars escaped | last line | multipart file | 2000, split at 1900 by line |
 | slack | `*bold*` | `& < >` escaped | `<url|text>` | link only | 40000 |
-| feishu | first line | as is | last line | link only | 30 KB |
+| feishu | first line | as is | last line | link only | 30000 |
 | dingtalk | markdown title | markdown-escaped | last line | `![](url)` | 20000 |
 | wecom | first line | as is | last line | separate image message | 2048 bytes, split by line |
-| bark | `title` | `body` | `url` | `icon` when url given | 4 KB |
-| ntfy | `title` | `message` | `click` | `attach` | 4 KB |
+| bark | `title` | `body` | `url` | `icon` when url given | 4000 |
+| ntfy | `title` | `message` | `click` | `attach` | 4000 |
 | webhook | JSON | JSON | JSON | JSON (url only, data stripped) | none |
 
 Splitting: a message longer than the channel limit is split at line boundaries into numbered parts; only the first part carries the image. Nothing is truncated silently.
@@ -195,7 +195,7 @@ Emoji and the `[app]` tag are prepended after rendering the title, and only once
 The engine is an outbox with per-channel workers.
 
 1. **Accept.** Validate, resolve channels, check dedup, write the notification and one `queued` delivery per channel. Return.
-2. **Send.** Each channel has one worker that drains its queue in order. Between two sends it waits the channel's minimum gap (Telegram 1 s per chat, Discord 0.5 s, webhooks 0.2 s). This is the global rate limit the earlier copies lacked and one app's loop cannot starve another app.
+2. **Send.** Each channel has one worker that drains its queue in order. Between two sends it waits the channel's minimum gap, applied per channel (`telegram`/`slack` 1 s, `feishu` 0.6 s, `discord` 0.5 s, `dingtalk`/`wecom` 3 s, `bark`/`ntfy`/`webhook` 0.2 s). This is the global rate limit the earlier copies lacked and one app's loop cannot starve another app.
 3. **Retry.** Network errors and 5xx retry three times with 1 s, 3 s, 10 s waits. A 429 waits for the provider's `retry_after` (Telegram `parameters.retry_after`, Discord `retry_after`, `Retry-After` header otherwise), at most 60 s, and does not count as an attempt. Other 4xx are final: the message is wrong, retrying cannot help. A message sent in several requests (split parts, several chats, a photo then text) is retried from the request that failed: the parts that arrived are not sent again. That record is kept in memory, so a message cut off by a restart is sent whole.
 4. **Degrade.** A failed photo upload retries as text with the same content, once. Text never gets lost because an image was too large.
 5. **Record.** Every attempt updates the delivery row. The last error text is kept as is, including the provider's body, which is what one needs to fix a broken webhook.
@@ -209,7 +209,7 @@ Rules the engine enforces:
 
 ## Storage
 
-Four tables in `<workspace>/data/space.db`, following the additive migration rule: `notifications` (id, app, level, title, text, url, key, has image, reply target and actions as JSON (`reply_to`, `actions`, added in place), created) and `deliveries` (notification id, channel, status, attempts, last error, provider id, sent at), `inbox_state` (thread, read at, done at) and `inbox_quiet` (app, set at; both see [Inbox](#inbox)) and `inbox_replies` (what was sent from a thread and how it went, the latest 50 per thread; see [Replying from the inbox](#replying-from-the-inbox)). Images are not stored in the database; `data` payloads are written to `<workspace>/data/<app>/notify/` and deleted after delivery, or at once when no channel is to deliver them (all skipped). The store keeps the latest 2000 notifications per app.
+Four tables in `<workspace>/data/space.db`, following the additive migration rule: `notifications` (id, app, level, title, text, url, key, has image, reply target and actions as JSON (`reply_to`, `actions`, added in place), created) and `deliveries` (notification id, channel, status, attempts, last error, provider id, sent at), `inbox_state` (thread, read at, done at) and `inbox_quiet` (app, set at, mode `alerts` or `off`, added in place; both see [Inbox](#inbox)) and `inbox_replies` (what was sent from a thread and how it went, the latest 50 per thread; see [Replying from the inbox](#replying-from-the-inbox)). Images are not stored in the database; `data` payloads are written to `<workspace>/data/<app>/notify/` and deleted after delivery, or at once when no channel is to deliver them (all skipped). The store keeps the latest 2000 notifications per app.
 
 ## API
 
@@ -232,6 +232,8 @@ POST   /api/inbox/reply                  { thread, text }
 POST   /api/inbox/answer                 { thread, run, request, decision, answers?, scope? }
 POST   /api/inbox/action                 { thread, action }
 POST   /api/inbox/quiet                  { app, quiet }: an app to alerts only, or back
+GET    /api/inbox/apps                   every app with notifications or a mode: { app, mode, count, lastAt }, most first
+POST   /api/inbox/mode                   { app, mode }: all, alerts (alerts only) or off (none of it in the inbox)
 ```
 
 ## Inbox
@@ -243,6 +245,7 @@ Channels are for being interrupted; the inbox is where everything an app sent ca
 - **Needs action.** `alert` and `warn` are the levels that ask for something to be done; the rest are results. The "to handle" filter is `filter=open&action=1`: threads at those levels that are not done.
 - **Filters.** `filter` is `all` (default), `unread`, `open`, `done` or `focus` (unread, or at an action level and not done: what the panel opens on, as "New"); `app` narrows to one app; `limit` defaults to 100, at most 500. The answer always carries `summary: { unread, open }`, which the tile's badge shows, and `quiet`, the apps set to alerts only (sorted ids). Another `filter` is a 400.
 - **Alerts only.** A person can set an app quiet, for an app that reports a steady feed (market signals, news) next to the failures that matter: `POST /api/inbox/quiet { app, quiet: true }` (one `inbox_quiet` row per app), and `quiet: false` undoes it; the answer is `{ ok, quiet, summary }`. A quiet app's threads whose latest notification is not `alert` or `warn` are then left out of the list, the summary (so the tile's badge and the desk pet's mood) and read-all without an app; its alert and warn threads still show, and a thread whose latest notification turns `alert` comes back. Nothing is deleted, channels deliver as before, and notifications already stored follow the setting at once. Asked for that app (`app=<id>`), the list shows all of it; the summary stays the inbox's own, without what is hidden.
+- **Off.** An app can also be set off, for one whose feed nobody needs to see at all (a trading agent's every signal): `POST /api/inbox/mode { app, mode: "off" }` (the same `inbox_quiet` row, `mode = 'off'`; `mode: "alerts"` is alerts only and `"all"` removes the row, as `quiet: false` does). Its threads, alerts included, are then left out of the list, the summary, `alerts` (the desk pet) and read-all without an app; the list answers name such apps in `muted`, and `quiet` keeps only the alerts-only ones. As with alerts only, nothing is deleted, channels deliver as before, and asked for that app the list shows all of it. The desktop client's system notifications and badges read `filter=open`, so they follow both settings without a change of their own. The panel sets each app in Settings › Notifications, which lists `GET /api/inbox/apps`, and from a thread.
 - **Who may write.** Like the panel's layout, the routes carry no token: the panel's page is the caller, and the same-origin guard refuses another site's writes ([panel.md](panel.md#trust-boundary)).
 
 Not in this version: events in the inbox (they are machine-to-machine signals, not messages for a person) and peers' inboxes in the hub's panel. Replying to an agent from a thread and actions an app declares are built: [Replying from the inbox](#replying-from-the-inbox).
@@ -356,7 +359,7 @@ One file per concern in `src/space/notify/`, tests next to each:
 | `engine.ts` | `NotifyService`: accept, dedup, cap, one worker per channel, retries, stale handling, image parking. |
 | `api.ts` | The routes; app identity from `SPACE_APP_TOKEN` (resolved by the storage service) or the operator token plus `app`. |
 | `tasks.ts` | The scheduler hook that turns run results into messages. |
-| `inbox.ts` | The inbox: notifications grouped into threads by `app` and `key`, read and done state (`inbox_state`), apps set to alerts only (`inbox_quiet`), the summary, what was sent from a thread (`inbox_replies`). |
+| `inbox.ts` | The inbox: notifications grouped into threads by `app` and `key`, read and done state (`inbox_state`), apps set to alerts only or off (`inbox_quiet`), the summary, what was sent from a thread (`inbox_replies`). |
 | `reply.ts` | A notification's reply target and actions, their checks and stored form, the `ReplyPort` a kind of target is handed to, an approval request as the thread shows it. The ports are `src/space/orders/inbox.ts` (a topic) and `src/space/agents/inbox-reply.ts` (a session), wired by the entry point. |
 
 The scheduler exposes an `onFinish` callback and stores `tasks[].notify`; the storage service issues the per-app token (`app_tokens` table) and writes it into `space.env`; the entry point wires the three together and adds the `notify` subcommand. The shared skill lives in `skills/notify/SKILL.md`.
