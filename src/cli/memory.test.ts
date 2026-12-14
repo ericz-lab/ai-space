@@ -16,7 +16,7 @@ test("memory ls lists the scopes, and one scope's files with --app or --shared",
   const one = await runCli(["memory", "ls", "--app", "notes"], (t) => t.scripted.reply({ status: 200, body: files }));
   expect(one.calls[0]!.url).toMatch(/\/api\/memory\/apps\/notes$/);
   expect(one.out[0]).toBe("/w/data/notes/memory");
-  expect(one.out.find((l) => l.startsWith("tags.md "))).toMatch(/Tag rules +no +9/);
+  expect(one.out.find((l) => l.startsWith("tags.md "))).toMatch(/Tag rules +no +- +9/);
   const shared = await runCli(["memory", "ls", "--shared"], (t) => t.scripted.reply({ status: 200, body: { ...files, files: [] } }));
   expect(shared.calls[0]!.url).toMatch(/\/api\/memory\/shared$/);
   expect(shared.err).toContain("no memories yet");

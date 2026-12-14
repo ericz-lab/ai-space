@@ -12,6 +12,7 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import dev.aispace.android.core.DeskComposer
 import dev.aispace.android.core.DeskKeys
+import kotlin.math.abs
 
 /**
  * An invisible view that takes the keyboard for the remote screen: the soft keyboard's text (through
@@ -67,7 +68,17 @@ class DeskKeyInput(context: Context) : View(context) {
         }
 
         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-            composer.compose(text?.toString() ?: "")
+            send(composer.compose(text?.toString() ?: ""))
+            return true
+        }
+
+        /**
+         * A word the input method committed, taken back into composition. The base class would mark a
+         * span of its own empty text and the composition's result would then be typed after the word
+         * the host already has; the composer replaces it instead.
+         */
+        override fun setComposingRegion(start: Int, end: Int): Boolean {
+            send(composer.region(abs(end - start)))
             return true
         }
 
@@ -77,13 +88,21 @@ class DeskKeyInput(context: Context) : View(context) {
         }
 
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+            composer.deleted(beforeLength)
             repeat(beforeLength.coerceAtMost(64)) { tap("Backspace") }
             repeat(afterLength.coerceAtMost(64)) { tap("Delete") }
             return true
         }
 
+        // The base class would delete from its own empty text and send nothing (an emoji's Backspace).
+        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean =
+            deleteSurroundingText(beforeLength, afterLength)
+
         override fun sendKeyEvent(event: KeyEvent): Boolean {
-            if (!composer.isComposing) key(event)
+            if (!composer.isComposing) {
+                if (event.keyCode == KeyEvent.KEYCODE_DEL && event.action == KeyEvent.ACTION_DOWN) composer.deleted(1)
+                key(event)
+            }
             return true
         }
 
@@ -96,7 +115,11 @@ class DeskKeyInput(context: Context) : View(context) {
     private fun send(out: DeskComposer.Out?) {
         when (out) {
             is DeskComposer.Out.Typed -> onText(out.text)
-            is DeskComposer.Out.Composed -> onComposed(out.text)
+            is DeskComposer.Out.Composed -> {
+                // What it replaces on the host goes first (a word taken back into composition).
+                repeat(out.erase.coerceAtMost(64)) { tap("Backspace") }
+                if (out.text.isNotEmpty()) onComposed(out.text)
+            }
             null -> {}
         }
     }

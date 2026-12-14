@@ -1,4 +1,4 @@
-import { mdHtml, BARE_URL, trimUrl } from "./chat-markdown.ts";
+import { mdHtml, BARE_URL, trimUrl, type MdOptions } from "./chat-markdown.ts";
 import { readChatImages, imageURL, type ChatImage } from "./chat-images.ts";
 import { applyJobs, ChatSteps, historySteps, ReplyActivity, stepGroups, submitsChat, type ChatJob, type ChatStep, type HistoryStep } from "./chat-steps.ts";
 import { JobsBadge, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
@@ -267,6 +267,9 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   const conv = convs[key] || EMPTY_CONV;
   const patch = (k: string, fn: (v: Conv) => Conv) => setConvs((c) => ({ ...c, [k]: fn(c[k] || { ...EMPTY_CONV }) }));
   const base = agentPath(`${agent.app}/${agent.name}`, agent.peer);
+  // A picture the agent names by its path on its machine, fetched through its conversation (docs/panel.md#chat).
+  const shownSid = conv.sid;
+  const md: MdOptions = shownSid ? { localImage: (path) => `${base}/sessions/${encodeURIComponent(shownSid)}/image?path=${encodeURIComponent(path)}` } : {};
   const selectedBaseModel = baseChoices[key] ?? baseChoice(key);
   const pickBaseModel = (value: string) => {
     const previousRuntime = (selectedBaseModel || agent.runtime).split("/")[0];
@@ -1024,7 +1027,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
                   <ToolGroup key={step[0]!.id} steps={step} folded /> :
                   <div key={step[0]!.id} className="chat-tools">{step.map((tool) => <WorkStep key={tool.id} step={tool} />)}</div> :
                   step.kind === "text" ?
-                  <div key={step.id} className={`md ${step.state === "running" ? "live" : ""}`} dangerouslySetInnerHTML={{ __html: mdHtml(step.text) }} /> :
+                  <div key={step.id} className={`md ${step.state === "running" ? "live" : ""}`} dangerouslySetInnerHTML={{ __html: mdHtml(step.text, md) }} /> :
                   step.kind === "approval" && step.questions ? <QuestionStep key={step.id} step={step} onAnswer={m.live ? (answers) => answer(key, step.id.slice("approval:".length), answers ? "allow" : "deny", answers ?? undefined) : undefined} /> :
                   step.kind === "approval" ? <ApprovalStep key={step.id} step={step} onAnswer={m.live ? (decision) => answer(key, step.id.slice("approval:".length), decision) : undefined} /> :
                   step.kind === "notice" ? <NoticeStep key={step.id} step={step} /> :
@@ -1033,7 +1036,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
                   <div key={step.id} className="chat-steer"><b>↳ {t("chat.steerYou")}</b> {linkNodes(step.text)}</div>
                 ) : <>
                   {m.tools.length > 0 && <div className="chat-tools">{m.tools.map((tool, index) => <WorkStep key={index} step={{ id: String(index), kind: "tool", name: tool.name, text: tool.hint, output: "", state: "incomplete" }} />)}</div>}
-                  <div className={`md ${m.live ? "live" : ""}`} dangerouslySetInnerHTML={{ __html: mdHtml(m.text) }} />
+                  <div className={`md ${m.live ? "live" : ""}`} dangerouslySetInnerHTML={{ __html: mdHtml(m.text, md) }} />
                 </>}
                 {m.cards?.length ? <ChatCards cards={m.cards} apiBase={peerApi(agent.peer)} agent={`${agent.app}/${agent.name}`} app={cardApp(agent, apps, lang)} actionable={!conv.msgs.slice(i + 1).some((x) => x.role === "user")} /> : null}
                 {m.pending?.map((p, j) => <div key={`pending:${j}`} className="chat-steer pending"><b>↳ {t("chat.steerYou")}</b> {linkNodes(p)} <small>· {t("chat.steerPending")}</small></div>)}

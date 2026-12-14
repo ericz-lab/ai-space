@@ -11,6 +11,7 @@ import { loadManifest } from "../manifest/manifest.ts";
 import { workspacePaths } from "../workspace.ts";
 import { createAgentRoutes } from "./api.ts";
 import { createMemoryRoutes } from "./memory-api.ts";
+import { MemorySync, createMemoryPeerRoutes } from "./memory-sync.ts";
 import { RunRegistry } from "./runs.ts";
 import { SessionStore } from "./sessions.ts";
 
@@ -35,7 +36,9 @@ test("the memory routes list the scopes and read, write and delete files inside 
       { scope: "shared", dir: join(f.home, "memory"), files: 0, agents: ["space/assistant", "space/director", "notes/helper"] },
       { scope: "app", app: "notes", title: "Notes", dir: join(f.home, "data", "notes", "memory"), files: 0, agents: ["notes/librarian"] },
     ]);
-    expect((await call("PUT", "/api/memory/shared/MEMORY.md", { text: "- [Zh](prefers-zh.md) — answer in Chinese\n" })).status).toBe(200);
+    // The index is generated from the facts, never written.
+    expect((await call("PUT", "/api/memory/shared/MEMORY.md", { text: "- [Zh](prefers-zh.md) — answer in Chinese\n" })).status).toBe(400);
+    expect((await call("DELETE", "/api/memory/shared/MEMORY.md")).status).toBe(400);
     expect((await call("PUT", "/api/memory/shared/prefers-zh.md", { text: "---\nname: Prefers Chinese\ndescription: language\n---\nAnswer in Chinese.\n" })).status).toBe(200);
     const shared = await (await call("GET", "/api/memory/shared")).json();
     expect(shared.files.map((x: { name: string }) => x.name)).toEqual(["MEMORY.md", "prefers-zh.md"]);
@@ -78,11 +81,13 @@ const info={addDir:a.includes("--add-dir")?a[a.indexOf("--add-dir")+1]:null, too
 console.log(JSON.stringify({type:"system",subtype:"init",session_id:sid}));
 console.log(JSON.stringify({type:"assistant",message:{content:[{type:"text",text:"INFO"+JSON.stringify(info)+"END"}]}}));
 console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
-  await Bun.write(join(f.home, "memory", "MEMORY.md"), "- [Zh](prefers-zh.md) — answer in Chinese\n");
+  await Bun.write(join(f.home, "memory", "prefers-zh.md"), "---\nname: Zh\ndescription: answer in Chinese\n---\nAnswer in Chinese.\n");
+  await Bun.write(join(f.home, "memory", "gpu.md"), "---\nname: GPU box\ndescription: the card\nmachine: box\n---\nAn RTX.\n");
+  await Bun.write(join(f.home, "memory", "laptop.md"), "---\nname: Laptop\ndescription: the lid\nmachine: laptop\n---\nCloses.\n");
   const db = new Database(":memory:");
   const server = Bun.serve({
     port: 0, hostname: "127.0.0.1",
-    routes: createAgentRoutes({ ws: f.ws, registry: f.registry, layout: new LayoutStore(db), sessions: new SessionStore(db), runs: new RunRegistry(db), runtimes: claudeOnly([process.execPath, cli]) }),
+    routes: createAgentRoutes({ ws: f.ws, machine: "box", registry: f.registry, layout: new LayoutStore(db), sessions: new SessionStore(db), runs: new RunRegistry(db), runtimes: claudeOnly([process.execPath, cli]) }),
   });
   const turn = async (agent: string): Promise<{ addDir: string | null; tools: string | null; memory: string | null }> => {
     const res = await fetch(new URL(`/api/agents/${agent}/chat`, server.url), { method: "POST", body: JSON.stringify({ message: "hi" }) });
@@ -99,6 +104,11 @@ console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
     expect(helper.tools).toBe(process.platform === "win32" ? null : `Edit(/${shared}/**)`);
     expect(helper.memory).toContain(`the directory ${shared}`);
     expect(helper.memory).toContain("- [Zh](prefers-zh.md) — answer in Chinese");
+    // The index is generated for this machine: its own facts in, another machine's only counted.
+    expect(helper.memory).toContain("- [GPU box](gpu.md) — the card");
+    expect(helper.memory).not.toContain("laptop.md");
+    expect(helper.memory).toContain("1 more fact is about other machines: laptop");
+    expect(helper.memory).toContain(`(this machine is "box")`);
     const own = await turn("notes/librarian");
     expect(own.addDir).toBe(join(f.home, "data", "notes", "memory"));
     expect(own.memory).toContain("(empty: no memories yet)");
@@ -106,6 +116,50 @@ console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
     expect((await turn("space/assistant")).addDir).toBe(shared);
     expect((await turn("space/director")).addDir).toBe(shared);
     expect((await turn("space/engineer")).memory).toBeNull();
+  } finally {
+    server.stop(true);
+    await removeTemp(f.home);
+  }
+});
+
+test("local/ facts are reached as one encoded segment; the sync routes answer on a Space with and without peers", async () => {
+  const f = await fixture();
+  const routes = (sync?: MemorySync) => createMemoryRoutes({ ws: f.ws, registry: f.registry, builtinShared: [], machine: "box", ...(sync ? { sync } : {}) });
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: routes() });
+  const call = (method: string, path: string, body?: unknown, s = server) => fetch(new URL(path, s.url), { method, ...(body ? { body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}) });
+  try {
+    expect((await call("PUT", "/api/memory/shared/local%2Fports.md", { text: "---\nname: Ports\ndescription: which\n---\nx\n" })).status).toBe(200);
+    expect(await Bun.file(join(f.home, "memory", "local", "ports.md")).exists()).toBe(true);
+    const view = await (await call("GET", "/api/memory/shared")).json();
+    expect(view.machine).toBe("box");
+    expect(view.files.map((x: { name: string }) => x.name)).toEqual(["MEMORY.md", "local/ports.md"]);
+    expect((await (await call("GET", "/api/memory/shared/local%2Fports.md")).json()).text).toContain("Ports");
+    expect((await call("PUT", "/api/memory/shared/local%2F..%2Fx.md", { text: "x" })).status).toBe(400);
+    // No peers: no hub, nothing to approve.
+    expect(await (await call("GET", "/api/memory/sync")).json()).toMatchObject({ ok: true, hub: false, machine: "box", held: [] });
+    expect((await call("POST", "/api/memory/sync/approve", { file: "a.md" })).status).toBe(409);
+    expect((await call("POST", "/api/memory/sync/approve", {})).status).toBe(400);
+
+    // A hub: a peer's fact is held back, then approved over the route and pulled in.
+    const peerDir = join(f.home, "peer-memory");
+    await Bun.write(join(peerDir, "repo.md"), "---\nname: Repo\ndescription: where\n---\n/home/someone/code\n");
+    const peer = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createMemoryPeerRoutes({ dir: peerDir, machine: "other" }) });
+    const sync = new MemorySync({ dir: join(f.home, "memory"), statePath: join(f.home, "data", "memory-sync.json"), machine: "box", git: false, log: () => {}, peers: () => [{ name: "other", request: (path, init) => fetch(new URL(path, peer.url), init) }] });
+    const hub = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: routes(sync) });
+    try {
+      const ran = await (await call("POST", "/api/memory/sync", undefined, hub)).json();
+      expect(ran).toMatchObject({ ok: true, hub: true, peers: [{ name: "other", state: "ok" }], held: [{ file: "repo.md", from: "other" }] });
+      expect(await (await call("GET", "/api/memory/sync", undefined, hub)).json()).toMatchObject({ held: [{ file: "repo.md" }] });
+      expect((await call("POST", "/api/memory/sync/approve", { file: "nope.md" }, hub)).status).toBe(404);
+      expect(await (await call("POST", "/api/memory/sync/approve", { file: "repo.md" }, hub)).json()).toEqual({ ok: true, file: "repo.md", approved: 1 });
+      await call("POST", "/api/memory/sync", undefined, hub);
+      expect(await Bun.file(join(f.home, "memory", "repo.md")).text()).toContain("/home/someone/code");
+      // local/ stays on its machine.
+      expect(await Bun.file(join(peerDir, "local", "ports.md")).exists()).toBe(false);
+    } finally {
+      hub.stop(true);
+      peer.stop(true);
+    }
   } finally {
     server.stop(true);
     await removeTemp(f.home);

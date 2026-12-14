@@ -57,7 +57,7 @@ function peerOptions(state: { chatAborted: boolean; terminalClosed: boolean; cal
     "/api/agents": { GET: () => Response.json({ ok: true, agents: [{ id: "media/helper", app: "media", name: "helper", title: "Helper", avatar: "/api/agents/media/helper/avatar", appIcon: "" }] }) },
     "/api/agents/:app/:agent/chat": { POST: (req) => ticking("data: hello\n\n", () => { state.chatAborted = true; }, req.signal) },
   };
-  for (const p of ["sessions", "sessions/:sid", "runs", "runs/:id", "runs/:id/events", "watch"]) agents[`/api/agents/:app/:agent/${p}`] = { GET: echo(`agents ${p}`) };
+  for (const p of ["sessions", "sessions/:sid", "sessions/:sid/image", "runs", "runs/:id", "runs/:id/events", "watch"]) agents[`/api/agents/:app/:agent/${p}`] = { GET: echo(`agents ${p}`) };
   for (const p of ["runs/:id/stop", "runs/:id/steer", "runs/:id/approvals/:rid"]) agents[`/api/agents/:app/:agent/${p}`] = { POST: echo(`agents ${p}`) };
   agents["/api/agents/runs"] = { GET: () => Response.json({ ok: true, runs: [] }) };
   // The terminal's socket: an echo, and `terminalClosed` once it is closed from either end.

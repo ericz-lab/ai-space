@@ -71,4 +71,76 @@ struct ChatMarkdownTests {
             #expect(text.isEmpty || !nodes.isEmpty)
         }
     }
+
+    // MARK: Pictures in replies
+
+    @Test func aPictureOnItsOwnLineIsItsOwnSegment() {
+        let segments = ChatMarkdown.segments("""
+        做好了：
+
+        ![贵州 3D 地形图](/home/eric/.ai-space/work/guizhou-terrain.png)
+        [打开原图（1600 × 1200）](/home/eric/.ai-space/work/guizhou-terrain.png)
+        """)
+        #expect(segments == [
+            .text("做好了：\n"),
+            .image(alt: "贵州 3D 地形图", src: "/home/eric/.ai-space/work/guizhou-terrain.png"),
+            .text("[打开原图（1600 × 1200）](/home/eric/.ai-space/work/guizhou-terrain.png)"),
+        ])
+    }
+
+    @Test func severalPicturesOnOneLineAngleBracketsAndTitles() {
+        #expect(ChatMarkdown.segments("  ![a](https://x.test/a.png) ![b](</work/my map.jpg> \"title\")") == [
+            .image(alt: "a", src: "https://x.test/a.png"),
+            .image(alt: "b", src: "/work/my map.jpg"),
+        ])
+    }
+
+    @Test func picturesInsideTextOrCodeStayText() {
+        let inline = "看这张 ![图](/work/a.png) 很好"
+        #expect(ChatMarkdown.segments(inline) == [.text(inline)])
+        let code = "```\n![x](/work/a.png)\n```"
+        #expect(ChatMarkdown.segments(code) == [.text(code)])
+        #expect(ChatMarkdown.segments("") == [])
+        #expect(ChatMarkdown.segments("plain") == [.text("plain")])
+    }
+
+    @Test func imagePathsAreAbsolutePictures() {
+        #expect(ChatMarkdown.isImagePath("/home/eric/a.PNG"))
+        #expect(ChatMarkdown.isImagePath("/w/b.jpeg"))
+        #expect(ChatMarkdown.isImagePath("/w/c.webp"))
+        #expect(!ChatMarkdown.isImagePath("work/a.png"))
+        #expect(!ChatMarkdown.isImagePath("/w/a.svg"))
+        #expect(!ChatMarkdown.isImagePath("/w/a.png/readme"))
+        #expect(!ChatMarkdown.isImagePath("/w/png"))
+    }
+
+    @Test func aPathMapsToTheSessionImageRouteOfTheAgentOrItsPeer() {
+        let local = ChatImageSource(base: "/api/agents/space/assistant", sid: "s-1")
+        #expect(local.target("/home/eric/.ai-space/work/guizhou-terrain.png") ==
+            .space("/api/agents/space/assistant/sessions/s-1/image?path=%2Fhome%2Feric%2F.ai-space%2Fwork%2Fguizhou-terrain.png"))
+        let peer = ChatImageSource(base: "/api/peers/eric/agents/space/assistant", sid: "abc")
+        #expect(peer.target("/w/地形 图.png") ==
+            .space("/api/peers/eric/agents/space/assistant/sessions/abc/image?path=%2Fw%2F%E5%9C%B0%E5%BD%A2%20%E5%9B%BE.png"))
+        // An encoded path reads as the path it names.
+        #expect(peer.target("/w/a%20b.png") == .space("/api/peers/eric/agents/space/assistant/sessions/abc/image?path=%2Fw%2Fa%20b.png"))
+    }
+
+    @Test func urlsAsWrittenAndNothingWithoutASession() {
+        let source = ChatImageSource(base: "/api/agents/space/assistant", sid: nil)
+        #expect(source.target("https://example.test/a.png") == .remote(URL(string: "https://example.test/a.png")!))
+        #expect(source.target("/w/a.png") == nil)
+        #expect(ChatImageSource(base: "/api/agents/a/b", sid: "s").target("relative/a.png") == nil)
+        #expect(ChatImageSource(base: "/api/agents/a/b", sid: "s").target("/w/notes.txt") == nil)
+    }
+
+    @Test func aLinkToAPicturePathOpensThePicture() throws {
+        let source = ChatImageSource(base: "/api/agents/space/assistant", sid: "s-1")
+        // The link as Foundation's parser leaves it.
+        let parsed = try AttributedString(markdown: "[打开原图](/home/eric/.ai-space/work/guizhou-terrain.png)")
+        let link = try #require(parsed.runs.compactMap(\.link).first)
+        #expect(source.target(link: link) ==
+            .space("/api/agents/space/assistant/sessions/s-1/image?path=%2Fhome%2Feric%2F.ai-space%2Fwork%2Fguizhou-terrain.png"))
+        #expect(source.target(link: URL(string: "https://example.test/a.png")!) == nil)
+        #expect(source.target(link: URL(string: "/w/notes.txt")!) == nil)
+    }
 }

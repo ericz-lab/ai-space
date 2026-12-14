@@ -13,7 +13,7 @@ type App = { app: string; title: string; version: string; url: string; page?: bo
 /** `shareable`: what a grant can name here, installed packages and spec-1 apps with a service (`page: false`, API only). */
 type Catalogue = { spaceId: string; apps: App[]; shareable?: { app: string; title: string; page: boolean }[]; remotes: { connectionId: string; spaceId: string; available: boolean; apps: App[] }[] };
 /** What this Space lets the other do through its peer API (docs/app-packages.md#peer-scopes); kept in this order, as the server does. */
-const SCOPES = ["panel", "agents", "events", "model", "tasks", "terminal", "desktop", "apps", "manage"] as const;
+const SCOPES = ["panel", "agents", "events", "model", "tasks", "terminal", "desktop", "apps", "memory", "manage"] as const;
 type PeerState = "peer" | "no-panel" | "shadowed" | "reserved" | "invalid-name";
 type Connection = {
   id: string; remoteSpaceId: string; direction: string; apps: string[]; enabled: boolean; connected: boolean;
