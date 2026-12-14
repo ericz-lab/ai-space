@@ -10,7 +10,7 @@ A terminal is also the most direct exposure a web page can have, so this design 
 
 ## Shape
 
-One built-in panel, opened from Settings, with a machine picker (this machine and every peer that offers a terminal) and one tab per session. Each session is one shell process in a pseudo-terminal on the chosen machine, connected to an xterm.js instance in the browser over one WebSocket.
+A built-in tile on the panel, with a machine picker (this machine and every peer that offers a terminal) and one tab per session. Each session is one shell process in a pseudo-terminal on the chosen machine, connected to an xterm.js instance in the browser over one WebSocket.
 
 ```
 browser ── xterm.js ══ ws ══ hub ai-space ── PTY ── $SHELL -l            (this machine)

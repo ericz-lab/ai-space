@@ -54,7 +54,7 @@ Four subcommands and two scheduled tasks:
 | `backup <app>` | CLI | Snapshot, archive, upload, record, prune one app (`space` for ai-space's own `space.db` and the workspace memory). |
 | `backup`, one task per app | scheduler `command` task, source `manifest`, name `backup` | Runs the CLI on the app's schedule. Contributed by the backup module when the manifest syncs; the app does not declare it. |
 | `backup-verify` | CLI and a weekly task owned by `space` | Downloads the newest snapshot of every app, opens it, records the result. Fails when any app has no successful snapshot in the last two days. |
-| `backups [<app>]` | CLI | Lists snapshots from the target's sidecars; works without `space.db`. |
+| `backups [<app>] [--target]` | CLI | Lists snapshots (queries the running Space HTTP API by default; `--target`, or `space backup ls [<app>] --target`, reads target sidecars directly without `space.db` or a running Server). |
 | `restore <app>` | CLI | Fetches a snapshot and unpacks it into a directory or in place. |
 
 `space` is a reserved app name: it holds ai-space's own tasks and its own snapshot. A manifest may not use it, and may not declare a task named `backup` unless it sets `backup: false`.
@@ -143,7 +143,8 @@ One failing app fails the task, with every app's result in the run output. Verif
 ## Restore
 
 ```
-bun src/index.ts backups [<app>]                                 list snapshots (from the target)
+bun src/index.ts backups [<app>]                                 list snapshots (via the running Space HTTP API)
+bun src/index.ts backups [<app>] --target                        list snapshots directly from target sidecars (no space.db or running Server; also `space backup ls [<app>] --target`)
 bun src/index.ts restore <app> [--at <time>] --to <dir>          unpack only
 bun src/index.ts restore <app> [--at <time>] --in-place [--stopped]
 ```
@@ -158,6 +159,8 @@ bun src/index.ts restore <app> [--at <time>] --in-place [--stopped]
 2. Moves the current directory to `<workspace>/data/<app>.pre-restore-<stamp>/`, which ai-space never deletes.
 3. Unpacks, and keeps the current `space.env` (it is regenerated on the next sync anyway). When the snapshot holds no blobs (they are opt-in), the current `blobs/` directory is moved back from the aside directory into the restored one, so a filesystem blob store is not left behind.
 4. Prints the start step. Starting is the operator's, because ai-space does not own the unit.
+
+Under `SPACE_SUPERVISOR=space`, `SPACE_SERVICE_STOP` is disallowed, so `--in-place` uses `space app stop <app>`, then `restore <app> --in-place --stopped`, then `space app start <app>`.
 
 A postgres dump is unpacked, not loaded; the command prints the `pg_restore` line to run. `space` refuses `--in-place`: its snapshot holds `space.db` and the workspace memory (`memory/` in the restored directory), which are copied back by hand while ai-space is stopped.
 
@@ -227,7 +230,7 @@ Tests: `spec`, `retention` and `tasks` are unit-tested, and `target` retries aga
 | Target unreachable | A connection that fails or drops (Bun's `S3Error` code `ConnectionClosed`, `ConnectionRefused`, an `E…` errno, a timeout) or a service that says try again (`InternalError`, `ServiceUnavailable`, `SlowDown`) is tried again after 15 s, 1 min and 5 min, each retry logged; an answer such as `AccessDenied` fails at once. When the last attempt fails too: staging cleaned, task fails with the S3 code in its error, and the next try is the next daily slot. `backup-verify` catches the growing age. |
 | Machine asleep at the slot | A laptop on battery with the lid closed wakes for a few seconds at a time; the overdue task starts in such a wake and the machine sleeps again mid-upload, which drops the connection. The retry waits run on through the sleep, so a later attempt lands on a later wake; `space status` says when the last run failed while the newest good snapshot is still fresh. |
 | Corrupt snapshot | Found by the weekly verify; marked; the next prune drops it when a good one exists. |
-| Machine lost | `backups` and `restore --to` need only the bucket credentials and a checkout of ai-space. |
+| Machine lost | `backups --target` (or `space backup ls --target`) and `restore --to` need only the bucket credentials and a checkout of ai-space (no `space.db` or running Server). |
 | An operator points `SPACE_BACKUP_URL` at a prefix with other files | Only keys of the form `<app>/<stamp>.tar.zst` with a sidecar are ever listed or deleted. |
 
 ## Migrating from the shell script

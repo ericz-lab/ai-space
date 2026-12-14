@@ -8,7 +8,7 @@ Status: implemented (`src/space/usage/`). The space counts how often the person 
 | --- | --- | --- |
 | app | a tile on a screen or a library card was clicked | the time its page was visible and had input within the last 2 minutes, from the [heartbeat script](#heartbeat) |
 | agent | one chat turn (`RunRegistry.start`); opening the chat window alone does not count | one segment per conversation: turns less than 10 minutes apart join, and the segment runs from the first turn's start to the last turn's end |
-| built-in (settings, inbox, terminal) | its tile or library card was clicked | not measured |
+| built-in (store, orders, inbox, shortcuts, terminal, desktop, settings) | its tile or library card was clicked | not measured |
 
 - Only "opened" and "in use" are recorded. Nothing says who, from which address, what was on the page or what happened inside the app.
 - On a hub, opening a peer's app or built-in is recorded on the hub under the panel's id, `<peer>/<app>`. A chat with a peer's agent runs on the peer and is counted there. The machines' figures are never merged.
@@ -64,7 +64,7 @@ POST /api/panel/usage/open     {kind, key, source}      the panel's pages (same 
 GET  /_space/usage.js                                    the heartbeat script
 POST /_space/usage/beat        {tab}                     only through the router; the app is X-Space-App; 204
 GET  /api/usage?window=7d|30d|90d|all&kind=app|agent|builtin
-     → { usage: [{kind, key, opens, activeMs, sessions, lastAt, daily: [{day, opens, activeMs}]}] }
+     → { ok, window, usage: [{kind, key, opens, activeMs, sessions, lastAt, daily: [{day, opens, activeMs}]}] }
 ```
 
 The panel sends opens with `navigator.sendBeacon`, so an open is never held up and a link to a new tab still records one. `GET /api/usage` (default window `30d`) needs no token, like `/api/model/usage`. Rows are ordered by time in use, then by opens.
@@ -123,7 +123,7 @@ last beat can undercount the last interval. Native networking delays also reduce
 sampling precision. A visit that only sends its first beat has zero duration.
 
 `GET /api/usage/devices?window=7d|30d|90d|all` returns
-`{ ok, window, devices: [{ deviceId, client, sessions, activeMs, lastAt }] }`.
+`{ ok, window, devices: [{ deviceId, client, sessions, activeMs, lastAt, apps }] }`.
 `lastAt` is a UTC ISO instant. `sessions` counts distinct foreground visit IDs
 with an observation overlapping the window; `activeMs` is the union of observed
 intervals for that device/client, clipped to `[windowStart, now)`. Thus concurrent

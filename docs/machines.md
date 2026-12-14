@@ -11,7 +11,7 @@ A space runs on one machine, but the sessions that operate it start in several p
 | user | the account ai-space runs as | shown in the guide; the account whose home holds the workspace |
 | workspace | `SPACE_HOME`, default `~/.ai-space` | where `apps/`, `data/`, `.env` and the guide are |
 
-`setup` asks for the name ([install.md](install.md)); pick a short, stable word that says which box this is (`office`, `gpu-box`), not the hostname. Cloud hostnames are opaque (`VM-0-2-ubuntu`, `ip-10-0-0-7`) and change when the machine is rebuilt. The hub refers to a peer by the name in its own `SPACE_PEER_<NAME>` variables; keep the two the same, or the panel shows one word and the peer's guide another.
+`setup` asks for the name ([install.md](install.md)); pick a short, stable word that says which box this is (`office`, `gpu-box`), not the hostname. Cloud hostnames are opaque (`VM-0-2-ubuntu`, `ip-10-0-0-7`) and change when the machine is rebuilt. A connection peer automatically takes the peer's `SPACE_NAME` on the hub (unless overridden by a connection alias); on a legacy hub configured with `SPACE_PEER_<NAME>` variables, keep the two the same, or the panel shows one word and the peer's guide another.
 
 Renaming a machine has consequences: the default backup target moves to the new prefix (pin `SPACE_BACKUP_URL` before renaming, or accept that old snapshots stay under the old prefix), the peer name on the hub must follow, and the guide is regenerated at the next boot.
 
@@ -19,7 +19,7 @@ Renaming a machine has consequences: the default backup target moves to the new 
 
 The workspace `AGENTS.md` (`CLAUDE.md` is a link to it) opens with a "This machine" section that names the space, the hostname, the user and the workspace, and states that everything under the workspace is local: read the files, call the API on the loopback, never ssh. ai-space generates it on boot, on `init` and on every apps sync, from `SPACE_NAME` when the `.env` holds one (the guide sync reads the file itself, before the `.env` is loaded into the process) and from the hostname otherwise. Any agent tool started by hand anywhere in the workspace reads it, so the session knows where it is before it runs a command.
 
-Sessions ai-space starts for an app (agent chat, agent tasks, command tasks) also get the app's environment: `SPACE_APP`, `SPACE_APP_DIR`, `SPACE_APP_DATA_DIR`, `SPACE_API_URL`, `SPACE_APP_TOKEN`, `SPACE_NAME` and the storage hand-over (`DATABASE_URL`, `DATABASE_URL_<NAME>`, `BLOB_URL`) from `data/<app>/space.env`. A hand session gets those from the same file, or from `bun src/index.ts env <app>` run in `core/`.
+Sessions ai-space starts for an app (agent chat, agent tasks, command tasks) also get the app's environment: `SPACE_APP`, `SPACE_APP_DIR`, `SPACE_APP_DATA_DIR`, `SPACE_API_URL`, `SPACE_APP_TOKEN`, `SPACE_NAME` and the storage hand-over (`DATABASE_URL`, `DATABASE_URL_<NAME>`, `BLOB_URL`) from `data/<app>/space.env`. A hand session gets those from the same file, or from `space app env <app>` (or `bun src/index.ts env <app>` run in `core/`).
 
 A development machine has none of this for the host's data. That is the whole difference: on the host the production files exist locally, elsewhere they do not. Test for that, not for a name.
 
