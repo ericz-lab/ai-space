@@ -31,3 +31,20 @@ test("code remains literal, incomplete fences remain visible and HTML is inert",
   expect(mdHtml('[link](https://example.com/?q="x")')).toContain('q=&quot;x&quot;');
   expect(mdHtml('**bold** *italic*')).toContain('<strong>bold</strong> <em>italic</em>');
 });
+test("a picture the reply names by its path on the agent's machine is shown through the conversation", () => {
+  const localImage = (path: string) => `/api/agents/space/assistant/sessions/s1/image?path=${encodeURIComponent(path)}`;
+  const reply = "Done.\n\n![Terrain & map](/home/eric/work/map_v2.png)\n\n[Open it (1600 × 1200)](/home/eric/work/map_v2.png)";
+  const html = mdHtml(reply, { localImage });
+  const src = "/api/agents/space/assistant/sessions/s1/image?path=%2Fhome%2Feric%2Fwork%2Fmap_v2.png";
+  expect(html).toContain(`<a class="md-img" href="${src}" target="_blank" rel="noopener noreferrer"><img src="${src}" alt="Terrain &amp; map" loading="lazy"></a>`);
+  expect(html).toContain(`<a href="${src}" target="_blank" rel="noopener noreferrer">Open it (1600 × 1200)</a>`);
+  // Without a conversation to fetch through, or for a path that is no picture, the text stays as written.
+  expect(mdHtml(reply)).toContain("![Terrain &amp; map](/home/eric/work/map_v2.png)");
+  expect(mdHtml("[notes](/home/eric/notes.txt)", { localImage })).toBe("<p>[notes](/home/eric/notes.txt)</p>");
+  expect(mdHtml("![x](work/map.png)", { localImage })).toBe("<p>![x](work/map.png)</p>");
+});
+test("a picture on the web is shown as written; other schemes stay text", () => {
+  expect(mdHtml("![chart](https://example.com/a.png?x=1&y=2)")).toContain('<img src="https://example.com/a.png?x=1&amp;y=2" alt="chart" loading="lazy">');
+  expect(mdHtml("![x](javascript:alert(1))")).not.toContain("<img");
+  expect(mdHtml('![a" onerror="x](https://e.com/a.png)')).toContain('alt="a&quot; onerror=&quot;x"');
+});

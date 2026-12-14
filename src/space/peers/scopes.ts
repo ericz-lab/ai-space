@@ -48,6 +48,7 @@ export const PEER_ROUTES: readonly { method: PeerMethod; path: string; scope: Pe
   { method: "POST", path: "/api/peer/agents/:app/:agent/chat", scope: "agents" },
   { method: "GET", path: "/api/peer/agents/:app/:agent/sessions", scope: "agents" },
   { method: "GET", path: "/api/peer/agents/:app/:agent/sessions/:sid", scope: "agents" },
+  { method: "GET", path: "/api/peer/agents/:app/:agent/sessions/:sid/image", scope: "agents" },
   { method: "GET", path: "/api/peer/agents/:app/:agent/runs", scope: "agents" },
   { method: "GET", path: "/api/peer/agents/:app/:agent/runs/:id", scope: "agents" },
   { method: "GET", path: "/api/peer/agents/:app/:agent/runs/:id/events", scope: "agents" },

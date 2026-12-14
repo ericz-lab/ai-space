@@ -140,4 +140,49 @@ class ChatMarkdownTests {
         val t = MdBlock.Table(listOf("ab", "名字"), listOf(MdBlock.Align.Start, MdBlock.Align.Start), listOf(listOf("abcde", "x")))
         assertEquals(listOf(5, 4), ChatMarkdown.columnWidths(t))
     }
+    @Test fun aPictureOnItsOwnLineIsAnImageBlock() {
+        val b = parse(
+            "看这张图：\n![贵州 3D 地形图](/home/eric/.ai-space/work/guizhou-terrain.png)\n" +
+                "[打开原图（1600 × 1200）](/home/eric/.ai-space/work/guizhou-terrain.png)",
+        )
+        assertEquals(
+            listOf(
+                MdBlock.Paragraph("看这张图："),
+                MdBlock.Image("贵州 3D 地形图", "/home/eric/.ai-space/work/guizhou-terrain.png"),
+                MdBlock.Paragraph("[打开原图（1600 × 1200）](/home/eric/.ai-space/work/guizhou-terrain.png)"),
+            ),
+            b,
+        )
+        assertEquals(listOf(MdBlock.Image("", "https://x.test/a.webp")), parse("  ![](https://x.test/a.webp)  "))
+        // Inside a line, or with a space in its source, it stays text for the inline pass.
+        assertEquals(listOf(MdBlock.Paragraph("see ![a](/a.png) here")), parse("see ![a](/a.png) here"))
+        assertEquals(listOf(MdBlock.Paragraph("![a](/my pic.png)")), parse("![a](/my pic.png)"))
+        // In a list item it is the item's block.
+        val list = parse("- ![a](/a.png)").single() as MdBlock.ListBlock
+        assertEquals(listOf(MdBlock.Image("a", "/a.png")), list.items.single().blocks)
+        // Half-written, it reads as text until its closing paren comes.
+        assertEquals(listOf(MdBlock.Paragraph("![a](/a.pn")), parse("![a](/a.pn"))
+    }
+
+    @Test fun picturePathsMapToTheConversationsImageRoute() {
+        val path = "/home/eric/.ai-space/work/guizhou-terrain.png"
+        assertEquals(
+            "/api/agents/assistant/assistant/sessions/s-1/image?path=%2Fhome%2Feric%2F.ai-space%2Fwork%2Fguizhou-terrain.png",
+            ReplyImages.source(path, "/api/agents/assistant/assistant", "s-1"),
+        )
+        // A peer's agent: the hub forwards the same route.
+        val peerBase = ChatRoute.base("david/assistant/assistant", "david")!!
+        assertEquals(
+            "/api/peers/david/agents/assistant/assistant/sessions/a%20b/image?path=%2Ftmp%2F%E5%9B%BE.JPG",
+            ReplyImages.source("/tmp/图.JPG", peerBase, "a b"),
+        )
+        // A web picture as written; nothing to fetch without a conversation, or for another kind of file.
+        assertEquals("https://x.test/a.png", ReplyImages.source("https://x.test/a.png", null, null))
+        assertNull(ReplyImages.source(path, "/api/agents/a/b", null))
+        assertNull(ReplyImages.source(path, null, "s"))
+        assertNull(ReplyImages.source("/etc/passwd", "/api/agents/a/b", "s"))
+        assertNull(ReplyImages.source("work/a.png", "/api/agents/a/b", "s"))
+        assertTrue(listOf("/a.jpeg", "/a.gif", "/a.WebP", "/a.jpg").all { ReplyImages.isPicturePath(it) })
+        assertFalse(ReplyImages.isPicturePath("/a.png.txt"))
+    }
 }

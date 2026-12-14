@@ -40,6 +40,7 @@ import type { RunTokens } from "./run-tokens.ts";
 import { turnOptions } from "./turn.ts";
 import { bodyFields } from "../decode.ts";
 import { SPACE_APP } from "../space-app.ts";
+import { namesPath, replyImage, replyImageType } from "./reply-images.ts";
 import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, DIRECTOR_TOOLS, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions } from "./builtin.ts";
 import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
 import { error, json, type Handler } from "../http.ts";
@@ -62,6 +63,7 @@ import { error, json, type Handler } from "../http.ts";
  *   GET  /api/agents/:app/:agent/watch             SSE: the agent's runs starting and ending (also those it starts by itself) and its conversations' background jobs
  *   GET  /api/agents/:app/:agent/sessions         recent sessions; `parent` is the session one was forked from, `forkable` whether its runtime can fork it
  *   GET  /api/agents/:app/:agent/sessions/:sid    restored transcript; an `ai` message carries the `cards` of its tool outputs
+ *   GET  /api/agents/:app/:agent/sessions/:sid/image?path=   a picture on this machine the agent's replies in the session named (reply-images.ts)
  *   GET  /api/sessions/search?q=&agent=&limit=    { hits }: messages of every agent's kept sessions holding every word of `q` (docs/sessions.md#search)
  *   POST /api/shortcuts/interpret                 { text, timezone } → a basic-tier model's guess: one action with its form filled, or one agent intent; never runs
  *   POST /api/agents/cards/state                   { agent, card } → the card's items as its app answers them now (docs/chat-cards.md)
@@ -476,6 +478,19 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     return transcriptCards(shown, cardsApp ? cardLink(cardsApp, local) : null);
   };
 
+  /** Whether the agent's own output in session `sid` named `path`: a run of it (also one still answering), else its transcript. */
+  const sessionNames = async (agent: ResolvedAgent, sid: string, path: string): Promise<boolean> => {
+    for (const run of runs.list({ agent: agent.id, limit: 200 })) {
+      if (run.sid !== sid && run.sessionId !== sid) continue;
+      let named = false;
+      const off = runs.subscribe(run.id, 0, { onEvent: (ev) => { if (!named && namesPath(ev.line, path)) named = true; }, onEnd: () => {} });
+      off?.();
+      if (named) return true;
+    }
+    const messages = await transcriptOf(agent, sid).catch(() => null);
+    return !!messages?.some((m) => m.role === "ai" && namesPath(m.text, path));
+  };
+
   const routes: Routes = {
     "/api/shortcuts/resolve": {
       POST: wrap(async (req) => {
@@ -830,6 +845,18 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const messages = await sessionTranscript(agent, sid, isLocal(req, server));
         if (!messages) return error(404, "transcript not found");
         return json({ ok: true, messages });
+      }),
+    },
+
+    "/api/agents/:app/:agent/sessions/:sid/image": {
+      GET: wrap(async (req) => {
+        const agent = await resolveAgent(req.params.app ?? "", req.params.agent ?? "");
+        const sid = req.params.sid ?? "";
+        if (!SESSION_ID_RE.test(sid)) return error(400, "invalid session id");
+        const path = new URL(req.url).searchParams.get("path") ?? "";
+        if (!replyImageType(path)) return error(400, "path must be the absolute path of a png, jpg, gif or webp picture");
+        if (!(await sessionNames(agent, sid, path))) return error(404, "no reply in this conversation names that picture");
+        return replyImage(path);
       }),
     },
   };
