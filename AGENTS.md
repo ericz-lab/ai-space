@@ -4,7 +4,7 @@ This guide is for AI coding agents working in the ai-space repository. Read it b
 
 ## Project Snapshot
 
-ai-space is a workspace for AI-related experiments and tools, written in TypeScript and run with Bun. Bun handles dependency installation, running, testing, and building.
+ai-space is a workspace for AI-related experiments and tools, written in TypeScript and run with Bun.
 
 If you were started inside a checkout on a machine where ai-space is not installed yet, or asked to install it on another machine, follow [docs/install-by-agent.md](docs/install-by-agent.md); [docs/install.md](docs/install.md) is the reference it points into.
 
@@ -56,6 +56,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/cli/setup/` - the `space setup` wizard
 - `src/space/` - Space services, one directory or file each
 - `src/space/agents/` - chat with agents, runs, delegations, session fork and search; docs/chat-cards.md, docs/sessions.md
+- `src/space/assistant/` - app agents' machine and model picks; docs/assistant.md
 - `src/space/auth/` - API callers, Host names, built-in sign-in; docs/auth.md
 - `src/space/bus/` - events and calls between apps; docs/events.md
 - `src/space/chat/` - conversations for apps' pages; docs/chat.md
@@ -127,7 +128,7 @@ bun run deadcode    # unused files, exports and dependencies (knip.jsonc)
 bun run test        # the test files in parallel (docs/testing.md); test:serial in one process
 ```
 
-Or run all of it with `bun run check`. A lint rule that only flags deliberate code is turned off in `biome.jsonc` with its reason; a known boundary exception goes in `ALLOWED` in `scripts/boundaries.ts` with its reason; data parsed from outside the process (`JSON.parse`, `.json()`, YAML) is decoded with `src/space/decode.ts`, not cast, and `scripts/boundary-casts.json` only goes down; an export kept with no caller in this repository (a shape apps or docs name) is marked `/** @public ... */`. A push to `main` is a deploy (`deploy/post-receive`) and nothing else runs the checks, so enable the pre-push hook once per clone with `bun run hooks`. While iterating, run `bun test ./src/path/to/file.test.ts` (every `bun test` gets a temporary home of its own), but run the full check before pushing. Do not bypass failing checks. If a failure is pre-existing, verify it against the current base and document the evidence in the PR.
+Or run all of it with `bun run check`. A lint rule that only flags deliberate code is turned off in `biome.jsonc` with its reason; a known boundary exception goes in `ALLOWED` in `scripts/boundaries.ts` with its reason; data parsed from outside the process (`JSON.parse`, `.json()`, YAML) is decoded with `src/space/decode.ts`, not cast, and `scripts/boundary-casts.json` only goes down; an export kept with no caller in this repository (a shape apps or docs name) is marked `/** @public ... */`. Pushing to a server's deploy remote (`deploy/post-receive`) deploys with no CI gate, so enable the pre-push hook once per clone with `bun run hooks`. While iterating, run `bun test ./src/path/to/file.test.ts` (every `bun test` gets a temporary home of its own), but run the full check before pushing. Do not bypass failing checks. If a failure is pre-existing, verify it against the current base and document the evidence in the PR.
 
 A change the web panel shows (`src/web/`, or a route it draws) is proved in the panel itself with the `verify-space` skill (`.claude/skills/verify-space/SKILL.md`): `bun run control-space up` starts an isolated Server and headless Chrome, then drive, screenshot at 1440 and 375 in both languages and themes, and `bun run control-space down`.
 
@@ -146,5 +147,5 @@ Some directories have checks of their own, outside `bun run check`; their caveat
 - Do not add dependencies without clear project benefit.
 - Do not commit `.env` files, secrets, tokens, or personal data.
 - Do not overwrite remote branches with `git push --force`; use `--force-with-lease` when a rewrite is intended.
-- Do not ignore review feedback. Decline out-of-scope suggestions with justification instead of silently dropping them.
+- Do not ignore review feedback; decline out-of-scope suggestions with a reason, never silently.
 - Do not surface-patch recurring review findings; repeated fix requests usually indicate a design issue, so find and fix the root cause.

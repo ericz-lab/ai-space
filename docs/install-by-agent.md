@@ -123,7 +123,7 @@ Proof: `systemctl --user is-active cloudflared`; from outside, `curl -sI https:/
 
 ### Phase 8: first app (step 10)
 
-Clone or create one app under `~/.ai-space/apps/`, `POST /api/apps/sync`, then run the seven checks of install.md step 10. The `space-app` skill in `skills/space-app/` covers creating or adopting an app.
+The quickest first app comes from the app catalog (`space app install <name>`, [app-catalog.md](app-catalog.md)); otherwise clone or create one app under `~/.ai-space/apps/` and `POST /api/apps/sync`. Then run the seven checks of install.md step 10. The `space-app` skill in `skills/space-app/` covers creating or adopting an app.
 
 ## Report back
 
@@ -137,7 +137,7 @@ Base, required on every install:
 - [ ] Time zone set (`timedatectl`)
 - [ ] `bun --version` is 1.3 or newer, on PATH in a fresh login shell
 - [ ] git identity set (`git config --global -l`)
-- [ ] One runtime logged in: `claude -p "Say ok" --output-format json` returns `"is_error":false`, or `codex login status` exits 0
+- [ ] One runtime logged in: `claude -p "Say ok" --output-format json` returns `"is_error":false`, `codex login status` exits 0, or `dsh` / `agy` is signed in ([runtimes.md](runtimes.md))
 - [ ] `~/.ai-space/core` is a clean checkout of the intended branch (`git status`, `git log -1`)
 - [ ] `systemctl --user is-active ai-space` is `active`, `is-enabled` is `enabled`, `loginctl show-user <user> -p Linger` is `yes`
 - [ ] `curl -s 127.0.0.1:8700/healthz` is `{"ok":true}`

@@ -160,6 +160,57 @@ describe("Inbox", () => {
     expect(inbox.list().length).toBe(5);
   });
 
+  test("an app set off keeps none of its threads in the inbox, alerts included; its own list shows all of it", () => {
+    add("trade-agent", 1000, { text: "signal 1" });
+    add("trade-agent", 1100, { level: "alert", key: "stall" });
+    add("other", 1200, { text: "news" });
+    add("other", 1300, { level: "warn", key: "w" });
+    expect(inbox.summary()).toEqual({ unread: 4, open: 2 });
+    expect(inbox.mode("trade-agent")).toBe("all");
+
+    inbox.setMode("trade-agent", "off", 2000);
+    expect(inbox.mode("trade-agent")).toBe("off");
+    expect(inbox.muted()).toEqual(["trade-agent"]);
+    expect(inbox.quiet()).toEqual([]);
+    expect(inbox.list().map((i) => i.app)).toEqual(["other", "other"]);
+    expect(inbox.summary()).toEqual({ unread: 2, open: 1 });
+    expect(inbox.alerts(0)).toBe(1);
+    expect(inbox.list({ app: "trade-agent" }).length).toBe(2);
+    expect(inbox.page({ filter: "focus" })).toEqual({ items: inbox.list({ filter: "focus" }), summary: inbox.summary() });
+    // Read-all without an app leaves the hidden threads unread.
+    expect(inbox.readAll(3000)).toBe(2);
+    expect(inbox.list({ app: "trade-agent", filter: "unread" }).length).toBe(2);
+
+    // Off to alerts only and back to everything.
+    inbox.setMode("trade-agent", "alerts", 4000);
+    expect(inbox.quiet()).toEqual(["trade-agent"]);
+    expect(inbox.muted()).toEqual([]);
+    expect(inbox.list().map((i) => i.thread)).toContain("k:trade-agent:stall");
+    expect(inbox.setQuiet("trade-agent", false, 5000)).toEqual([]);
+    expect(inbox.mode("trade-agent")).toBe("all");
+    expect(inbox.list().length).toBe(4);
+  });
+
+  test("apps lists every app with notifications or a mode, most notifications first", () => {
+    add("a", 1000);
+    add("b", 1100);
+    add("b", 1200);
+    inbox.setMode("c", "off", 1300);
+    inbox.setMode("a", "alerts", 1400);
+    expect(inbox.apps()).toEqual([
+      { app: "b", mode: "all", count: 2, lastAt: 1200 },
+      { app: "a", mode: "alerts", count: 1, lastAt: 1000 },
+      { app: "c", mode: "off", count: 0, lastAt: null },
+    ]);
+  });
+
+  test("a quiet table from before modes gets the column, its rows alerts only", () => {
+    store.db.exec("DROP TABLE inbox_quiet; CREATE TABLE inbox_quiet (app TEXT PRIMARY KEY, set_at INTEGER NOT NULL); INSERT INTO inbox_quiet VALUES ('feed', 1)");
+    const again = new Inbox(store.db);
+    expect(again.quiet()).toEqual(["feed"]);
+    expect(again.mode("feed")).toBe("alerts");
+  });
+
   test("state of threads whose notifications were pruned is dropped on open", () => {
     const id = add("a", 1000);
     inbox.mark([id], { read: true }, 2000);

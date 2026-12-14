@@ -16,6 +16,7 @@ import { createGatewaySettingsRoutes } from "./space/gateway/settings.ts";
 import { ModelPreferences, createModelPreferenceRoutes } from "./space/model/preferences.ts";
 import { AppModels, createAppModelRoutes, createPeerAppModelRoutes, gatewayModelOptions } from "./space/model/app-models.ts";
 import { ChatService, ChatStore, createChatRoutes } from "./space/chat/index.ts";
+import { AssistantChoices, createAssistantRoutes } from "./space/assistant/index.ts";
 import { buildWidget } from "./web/chat-widget/build.ts";
 import { RuntimeRegistry, loadRuntimes } from "./space/runtimes/index.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
@@ -1118,6 +1119,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // Apps may read the budgets (the room left today); setting one is the owner's (the route refuses an app's token).
       ["app-read", createBudgetRoutes({ budgets: modelBudgets, knownApp: (app) => Boolean(registry.get(app)), callerApp })],
       ["app", createChatRoutes({ service: chat, token: config.apiToken, appForToken: (t) => storage.appForToken(t), widget })],
+      // The pick of machine and model per app agent, for the panel's agent chat and the assistant widget (docs/assistant.md); the routes check the caller.
+      ["app", createAssistantRoutes({ choices: new AssistantChoices(store.db), name: config.name, local: (app, agent) => agents.localChoices(app, agent), peers, callerApp })],
       ["public", createIdentityRoutes({ version, id: packageStore.spaceId, name: config.name, token: config.apiToken, uptime: () => uptime.summary() })],
       ["owner", createUptimeRoutes({ uptime, token: config.apiToken, appForToken: (t) => storage.appForToken(t) })],
       ["owner", panelRoutes],

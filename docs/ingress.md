@@ -57,5 +57,5 @@ None of these changes the decision for the panel and the agents' routes, which s
 
 ## What this does not decide
 
-- **One hostname per app, or a wildcard.** Whether each app gets its own tunnel rule or one wildcard rule sends everything to a router on the machine is the next decision and is orthogonal to this one; both run over the tunnel.
+- **One hostname per app, or a wildcard.** Both run over the tunnel; the wildcard router behind it is implemented in [router.md](router.md) (and [auth.md](auth.md) adds optional built-in panel sign-in).
 - **How the peer's apps are named** (their own domain, a subdomain, explicit records). Also orthogonal: each machine has its own tunnel whatever the names are.

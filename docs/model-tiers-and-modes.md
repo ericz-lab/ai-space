@@ -108,14 +108,19 @@ runtimes:
       advanced: gpt-6-astra
 ```
 
-The table above is built into the two CLI runtime kinds. The `models` entries are
-optional overrides, so only tiers that need different identifiers must be listed.
-A mapping value must name a model; it cannot refer to another tier alias.
-Other runtime kinds need explicit mappings if they are to resolve these aliases.
+The table above is built into Claude Code and Codex CLI, and built-in tier defaults now
+also cover `deepseek-harness` and `agy-cli` (see [Capability tiers](runtimes.md#capability-tiers));
+at boot, Codex also reads the installed CLI's catalogue (`codex debug models`) to pick
+current models per tier unless pinned. The `models` entries are optional overrides, so
+only tiers that need different identifiers must be listed. A mapping value must name a
+model; it cannot refer to another tier alias. `anthropic-api` needs explicit mappings if
+it is to resolve these aliases.
 
-For remote execution, add `ssh: <host-alias>` to the runtime. The CLI executable,
-login, and model access must be available on that host. `bin` may be an absolute
-path when the remote login environment does not put the executable on `PATH`.
+For remote execution, prefer peer spaces or `machines:` entries in `runtimes.yaml`
+([Model calls by machine](model-machines.md)), which supersede runtime-level
+`ssh: <host-alias>` (still supported for compatibility). The CLI executable, login, and
+model access must be available on that host. `bin` may be an absolute path when the
+remote login environment does not put the executable on `PATH`.
 
 To default application model requests to Basic Codex while keeping Claude as the
 workspace's default runtime, set this in the workspace environment:
@@ -345,10 +350,10 @@ operator usage.
 | Slim tool configuration | Empty built-in tool list; strict MCP configuration; safe mode | Optional tool facilities disabled; residual definitions may remain |
 | Full tool configuration | Native tool set; an explicit list can select tools | Native tool set when no list is supplied; explicit WebSearch/WebFetch lists use isolated web-only execution |
 | Custom system prompt | `--system-prompt` | `model_instructions_file` |
-| Internal file attachments | Supported outside explicit slim mode; may activate `Read` | Unsupported in either mode |
+| Internal file attachments | Supported outside explicit slim mode; may activate `Read` | Image attachments supported in omitted or `full` mode via `--image`; rejected in explicit `slim` mode |
 | Reasoning control | Request `thinking` is passed through `MAX_THINKING_TOKENS`; behavior depends on the CLI/model | Slim uses low effort; full uses the CLI default; numeric `thinking` does not control the budget |
 | Output limit | `maxTokens` is not a hard CLI output cap | `maxTokens` is not a hard CLI output cap |
-| Streaming through the adapter | Text deltas where requested | One final text chunk after successful stream validation |
+| Streaming through the adapter | Text deltas where requested | One final text chunk by default; incremental text deltas via `codex app-server` for local tool-free slim calls when `streamCompletions: true` is configured |
 | Execution location | Local or SSH for completions | Local or SSH for completions |
 
 The `files` field belongs to the internal completion interface, not a general file
@@ -374,11 +379,10 @@ The task center's model selector changes the model, not the request mode. The
 application chooses `mode` and `system` when it calls the model service. There is
 currently no equivalent task-center mode or system-prompt editor.
 
-These modes apply to the `complete` operation. They do not alter scheduler `agent`
-execution or persistent panel `chat` sessions. Codex currently supports completion
-requests through this adapter, including full completions, but does not implement
-the separate scheduler-agent or persistent-chat operations. Selecting full mode
-does not add those capabilities.
+These modes apply only to the `complete` operation. They do not alter scheduler `agent`
+execution or persistent panel `chat` sessions. Alongside completions, Codex CLI also
+supports `agent`, `chat` (one-shot and live), and `image` operations, each with its own
+runtime contract.
 
 See [Scheduler](scheduler.md) for task overrides and [Runtimes](runtimes.md) for the
 operation and capability contract.
@@ -395,11 +399,11 @@ For example, `codex/intermediate` resolves to runtime `codex` and model `gpt-6.1
 A Claude tier can resolve to a CLI alias such as `opus`; that is the identifier sent
 to the CLI, not necessarily a provider version independently discovered by ai-space.
 
-For Codex, the CLI's total input count includes cached input. ai-space separates it:
+For Codex, the CLI's total input count includes cached and cache-written input. ai-space separates them:
 
 ```text
-non-cached input = CLI input_tokens - CLI cached_input_tokens
-total input = ledger inputTokens + ledger cacheReadTokens
+non-cached input = CLI input_tokens - CLI cached_input_tokens - CLI cache_write_input_tokens
+total input = ledger inputTokens + ledger cacheReadTokens + ledger cacheWriteTokens
 ```
 
 Cached tokens are reused input, not a second independent copy to add to the CLI's
@@ -414,7 +418,9 @@ an example measurement, not a fixed per-request cost or a general quality benchm
 
 Compare cached input, non-cached input, output, correctness, and latency together.
 A reduction in total tokens is not automatically the same percentage reduction in
-cost. ai-space does not invent a monetary cost when the CLI does not report one.
+cost. Codex CLI does not report a subscription bill, so the ledger leaves the stored cost
+unset and computes read-time GPT API-equivalent cost estimates from the shared price module
+([Prices](prices.md)).
 
 Useful inspection commands and endpoints:
 
@@ -473,7 +479,8 @@ host is enabled for these calls because current Codex routes web tools through i
 ai-todo execution and the web-enabled Todo/Notes chat contexts while inheriting
 the workspace default model. Shell, plugins, apps and other optional tools remain
 disabled for explicit web-only requests, including those marked `full`. Other
-custom tool names and attachments still return explicit unsupported errors.
+custom tool names still return explicit unsupported errors. Image attachments are
+supported in omitted or full mode via `--image` (rejected only in explicit `slim` mode).
 Explicit `slim` requests continue to reject tool lists; omitting tools keeps web
 access disabled outside native full mode.
 

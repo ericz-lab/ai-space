@@ -1,5 +1,5 @@
 import type { NotifyService } from "./engine.ts";
-import { Inbox, type InboxItem, type InboxReply, parseInboxFilter } from "./inbox.ts";
+import { APP_MODES, Inbox, type InboxItem, type InboxReply, isAppMode, parseInboxFilter } from "./inbox.ts";
 import { MAX_REPLY_TEXT, type ReplyOutcome, type ReplyPorts, type ReplyTarget, parseAnswer } from "./reply.ts";
 import { parseChannelName, parseNotificationInput } from "./spec.ts";
 import type { NotifyStore } from "./store.ts";
@@ -18,7 +18,7 @@ import { error as routeError, json as routeJson, type Handler } from "../http.ts
  *   GET  /api/notifications?app&limit       history, newest first, with deliveries
  *   GET  /api/notifications/:id             one notification and its deliveries
  *   GET  /api/inbox?app&filter&action&limit every app's notifications as threads, with read and done state,
- *                                           the summary and the quiet apps; filter: all, unread, open, done, focus
+ *                                           the summary, the quiet apps and the apps set off; filter: all, unread, open, done, focus
  *   GET  /api/inbox/watch                   server-sent events: `{"type":"inbox"}` after each notification stored and each change of read, done or quiet
  *   POST /api/inbox/mark                    { threads, read?, done? }: set or clear read and done
  *   POST /api/inbox/read-all                { app? }: mark every unread thread read
@@ -27,6 +27,8 @@ import { error as routeError, json as routeJson, type Handler } from "../http.ts
  *   POST /api/inbox/answer                  { thread, run, request, decision, answers?, scope? }: answer what the target waits on (`scope: "session"` with allow, where the target takes it)
  *   POST /api/inbox/action                  { thread, action }: one of the thread's declared actions
  *   POST /api/inbox/quiet                   { app, quiet }: set an app to alerts only, or back to everything
+ *   GET  /api/inbox/apps                    every app with notifications: its mode, how many are stored, the latest's time
+ *   POST /api/inbox/mode                    { app, mode }: all, alerts (only its alerts and warnings) or off (none of it)
  *
  * The inbox routes carry no token, like the panel's layout: the panel's page is the caller and
  * the same-origin guard refuses another site's writes (docs/panel.md#trust-boundary).
@@ -167,7 +169,7 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
           const action = ["1", "true"].includes(url.searchParams.get("action") ?? "");
           const limit = Number(url.searchParams.get("limit") ?? 100);
           const { items, summary } = inbox.page({ app, filter, action, limit: Number.isFinite(limit) ? limit : 100 });
-          return json({ ok: true, items: items.map(inboxView), summary, quiet: inbox.quiet() });
+          return json({ ok: true, items: items.map(inboxView), summary, quiet: inbox.quiet(), muted: inbox.muted() });
         } catch (e) {
           return error(400, (e as Error).message ?? String(e));
         }
@@ -302,6 +304,23 @@ export function createNotifyRoutes(opts: NotifyApiOptions): Routes {
         const quietNow = inbox.setQuiet(app, quiet, now());
         store.changed();
         return json({ ok: true, quiet: quietNow, summary: inbox.summary() });
+      },
+    },
+
+    "/api/inbox/apps": {
+      GET: () => json({ ok: true, apps: inbox.apps() }),
+    },
+
+    "/api/inbox/mode": {
+      POST: async (req) => {
+        const body = await bodyFields(req);
+        if (!body || typeof body !== "object") return error(400, "body must be a JSON object");
+        const { app, mode } = body;
+        if (typeof app !== "string" || !APP_PATTERN.test(app)) return error(400, "invalid app");
+        if (!isAppMode(mode)) return error(400, `mode must be one of ${APP_MODES.join(", ")}`);
+        inbox.setMode(app, mode, now());
+        store.changed();
+        return json({ ok: true, app, mode, quiet: inbox.quiet(), muted: inbox.muted(), summary: inbox.summary() });
       },
     },
 

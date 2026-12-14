@@ -16,7 +16,8 @@ import { type Level, isLevel } from "./types.ts";
  * An app set quiet ("alerts only", `inbox_quiet`) keeps only its threads at an action level in the
  * inbox: the others are left out of the list, the summary and the mood, but stay stored and are
  * listed when the list is asked for that app. The latest notification of a thread decides, so a
- * quiet app's thread that turns `alert` comes back.
+ * quiet app's thread that turns `alert` comes back. An app set off (`mode = 'off'` in the same table)
+ * keeps none of its threads there, alerts included: they are listed only when that app is asked for.
  */
 
 export const ACTION_LEVELS: readonly Level[] = ["alert", "warn"];
@@ -69,6 +70,14 @@ export const REPLY_HOWS = ["order", "steer", "turn", "event", "answer"] as const
 export type ReplyHow = (typeof REPLY_HOWS)[number];
 
 export type InboxSummary = { unread: number; open: number };
+
+/** What of an app's notifications the inbox shows: everything (no row), its alerts and warnings only, or none. */
+export const APP_MODES = ["all", "alerts", "off"] as const;
+export type AppMode = (typeof APP_MODES)[number];
+export const isAppMode = (v: unknown): v is AppMode => (APP_MODES as readonly unknown[]).includes(v);
+
+/** One app that has notifications, for the per-app setting: how many are stored and when the latest came. */
+export type InboxApp = { app: string; mode: AppMode; count: number; lastAt: number | null };
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS inbox_state (
@@ -126,6 +135,9 @@ type ItemRow = {
 export class Inbox {
   constructor(private readonly db: Database) {
     db.exec(SCHEMA);
+    // Added in place (additive migration): what a row means, alerts only or off.
+    const cols = db.query<{ name: string }, []>("PRAGMA table_info(inbox_quiet)").all();
+    if (!cols.some((c) => c.name === "mode")) db.exec("ALTER TABLE inbox_quiet ADD COLUMN mode TEXT NOT NULL DEFAULT 'alerts'");
     this.prune();
   }
 
@@ -185,14 +197,15 @@ export class Inbox {
 
   /**
    * Unread threads at an action level (`ACTION_LEVELS`), not done, whose latest notification came at or after `since`.
-   * A quiet app hides none of these: it hides only threads below an action level.
+   * A quiet app hides none of these: it hides only threads below an action level. An app set off hides them too.
    */
   alerts(since: number): number {
     const row = this.db
       .query<{ n: number }, (string | number)[]>(
         `SELECT COUNT(*) AS n FROM (${THREADS}) WHERE rn = 1
            AND level IN (${ACTION_LEVELS.map(() => "?").join(", ")})
-           AND (read_at IS NULL OR read_at < last_at) AND (done_at IS NULL OR done_at < last_at) AND last_at >= ?`,
+           AND (read_at IS NULL OR read_at < last_at) AND (done_at IS NULL OR done_at < last_at) AND last_at >= ?
+           AND ${NOT_OFF_SQL}`,
       )
       .get(...ACTION_LEVELS, since);
     return row?.n ?? 0;
@@ -252,17 +265,51 @@ export class Inbox {
 
   /** The apps set to alerts only, sorted. */
   quiet(): string[] {
+    return this.appsIn("alerts");
+  }
+
+  /** The apps set off (none of their notifications in the inbox), sorted. */
+  muted(): string[] {
+    return this.appsIn("off");
+  }
+
+  private appsIn(mode: Exclude<AppMode, "all">): string[] {
     return this.db
-      .query<{ app: string }, []>("SELECT app FROM inbox_quiet ORDER BY app")
-      .all()
+      .query<{ app: string }, [string]>("SELECT app FROM inbox_quiet WHERE mode = ? ORDER BY app")
+      .all(mode)
       .map((r) => r.app);
+  }
+
+  /** One app's mode: `all` unless it was set otherwise. */
+  mode(app: string): AppMode {
+    const m = this.db.query<{ mode: string }, [string]>("SELECT mode FROM inbox_quiet WHERE app = ?").get(app)?.mode;
+    return m === "off" ? "off" : m ? "alerts" : "all";
   }
 
   /** Set an app to alerts only (`true`) or back to everything (`false`). Returns the quiet apps. */
   setQuiet(app: string, on: boolean, now: number): string[] {
-    if (on) this.db.query("INSERT INTO inbox_quiet (app, set_at) VALUES (?, ?) ON CONFLICT(app) DO NOTHING").run(app, now);
-    else this.db.query("DELETE FROM inbox_quiet WHERE app = ?").run(app);
+    this.setMode(app, on ? "alerts" : "all", now);
     return this.quiet();
+  }
+
+  /** Set what of an app's notifications the inbox shows. */
+  setMode(app: string, mode: AppMode, now: number): void {
+    if (mode === "all") this.db.query("DELETE FROM inbox_quiet WHERE app = ?").run(app);
+    else this.db.query("INSERT INTO inbox_quiet (app, set_at, mode) VALUES (?, ?, ?) ON CONFLICT(app) DO UPDATE SET mode = excluded.mode, set_at = excluded.set_at").run(app, now, mode);
+  }
+
+  /** Every app with notifications stored, or set to a mode, most notifications first. */
+  apps(): InboxApp[] {
+    const rows = this.db
+      .query<{ app: string; cnt: number; last_at: number | null; mode: string | null }, []>(
+        `SELECT a.app, COALESCE(n.cnt, 0) AS cnt, n.last_at, q.mode FROM
+           (SELECT app FROM notifications UNION SELECT app FROM inbox_quiet) a
+           LEFT JOIN (SELECT app, COUNT(*) AS cnt, MAX(created_at) AS last_at FROM notifications GROUP BY app) n ON n.app = a.app
+           LEFT JOIN inbox_quiet q ON q.app = a.app
+         ORDER BY cnt DESC, a.app`,
+      )
+      .all();
+    return rows.map((r) => ({ app: r.app, mode: r.mode === "off" ? "off" : r.mode ? "alerts" : "all", count: r.cnt, lastAt: r.last_at }));
   }
 
   /** Mark every thread read, optionally of one app. Returns how many changed. */
@@ -318,8 +365,11 @@ function listWhere(opts: InboxQuery): { where: string; args: (string | number)[]
 /** `ACTION_LEVELS` as SQL literals (constants, so no arguments to thread through a query). */
 const ACTION_IN = ACTION_LEVELS.map((l) => `'${l}'`).join(", ");
 
-/** A latest row the inbox shows outside its app's own list: not a quiet app's, or at an action level. */
-const VISIBLE_SQL = `(app NOT IN (SELECT app FROM inbox_quiet) OR level IN (${ACTION_IN}))`;
+/** Not a row of an app set off. */
+const NOT_OFF_SQL = `app NOT IN (SELECT app FROM inbox_quiet WHERE mode = 'off')`;
+
+/** A latest row the inbox shows outside its app's own list: not a quiet or off app's, or at an action level of an app not off. */
+const VISIBLE_SQL = `(app NOT IN (SELECT app FROM inbox_quiet) OR (level IN (${ACTION_IN}) AND ${NOT_OFF_SQL}))`;
 
 /** Unread threads and open action threads over the latest rows; takes `ACTION_LEVELS` as arguments. */
 const SUMMARY_SQL = `SUM(read_at IS NULL OR read_at < last_at) AS unread,

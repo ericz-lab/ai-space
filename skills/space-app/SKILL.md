@@ -22,7 +22,8 @@ Set these once and reuse them in every command below:
 ```bash
 WS=${SPACE_HOME:-$HOME/.ai-space}
 API=http://127.0.0.1:${SPACE_PORT:-8700}
-TOKEN=$(grep -E '^SPACE_API_TOKEN=' "$WS/.env" | cut -d= -f2-)   # on the host
+TOKEN=$(grep -E '^SPACE_API_TOKEN=' "$WS/.env" 2>/dev/null | cut -d= -f2-)
+[ -n "$TOKEN" ] || TOKEN=$(cat "$WS/run/operator-token" 2>/dev/null)   # on the host
 ```
 
 ## 0. Decide the mode
@@ -49,8 +50,8 @@ Do not invent values: a description you cannot write from the request is a quest
 ## 1. Read the workspace first
 
 ```bash
-curl -sS "$API/api/apps?all=1" | jq -r '.apps[] | [.name, .status, (.url // "-")] | @tsv'   # names already taken
-curl -sS "$API/api/services"   | jq -r '.services[] | [.app, .port] | @tsv'                # ports already taken
+curl -sS -H "authorization: Bearer $TOKEN" "$API/api/apps?all=1" | jq -r '.apps[] | [.name, .status, (.url // "-")] | @tsv'   # names already taken
+curl -sS -H "authorization: Bearer $TOKEN" "$API/api/services"   | jq -r '.services[] | [.app, .port] | @tsv'                # ports already taken
 grep -E '^SPACE_(NOTIFY_|S3_|PG_ADMIN_URL)' "$WS/.env" | cut -d= -f1                          # channels, S3, Postgres available
 ```
 
@@ -61,14 +62,14 @@ Pick a free port for a service. Declare only what the workspace can honour: `sto
 One request, no repository, no restart. Either hand the panel a link and let it read the page:
 
 ```bash
-curl -sS -X POST "$API/api/apps" -H 'content-type: application/json' -d '{"link":"https://example.test/tool"}'
+curl -sS -X POST "$API/api/apps" -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"link":"https://example.test/tool"}'
 ```
 
 or post the identity fields directly (`name`, `title`, `description`, `icon` as emoji or URL, `url`, `repo`). The panel writes `apps/<name>/space.yaml` and syncs it. A link app cannot declare a service; if it later grows code, replace the directory with the clone (mode **adopt**) and restart.
 
-An app that runs on another machine with its own ai-space does not need a link app: register that machine as a peer of this one (`SPACE_PEER_<NAME>` in the workspace `.env`, [docs/peers.md](../../docs/peers.md)) and its apps, agents, widgets and services appear here as `<peer>/<app>`, with chat forwarded. `GET /api/peers` lists link apps a peer makes redundant under `duplicates`; delete those.
+An app that runs on another machine with its own ai-space does not need a link app: connect that machine as a peer through a package connection ([docs/peers.md](../../docs/peers.md)) and its apps, agents, widgets and services appear here as `<peer>/<app>`, with chat forwarded. `GET /api/peers` lists link apps a peer makes redundant under `duplicates`; delete those.
 
-To remove one: `curl -sS -X DELETE "$API/api/apps/<name>"`. For an app with code the same call uninstalls it: service stopped, directory moved to `<workspace>/trash/`, data kept.
+To remove one: `curl -sS -X DELETE -H "authorization: Bearer $TOKEN" "$API/api/apps/<name>"`. For an app with code the same call uninstalls it: service stopped, directory moved to `<workspace>/trash/`, data kept.
 
 ## 3. Create a code app
 
@@ -138,18 +139,18 @@ The manifest lives in the repository. Change it there, commit, deploy, sync; nev
 | hide from the panel | `PATCH /api/apps/<name>` with `{ "hidden": true }`; the app stays registered and scheduled | not a manifest field; the layout keeps it |
 | remove | `space app uninstall <name>` (or `DELETE /api/apps/<name>`): stops the service and moves the checkout to `<workspace>/trash/`; tasks, agents and widgets disappear | `<workspace>/data/<name>/` stays until the operator removes it by hand; confirm before deleting anything |
 
-Parsing is strict: an unknown key, a wrong type or an unresolvable `${VAR}` rejects the whole app. Validate locally (step 3.6) before every deploy.
+Parsing is strict: an unknown key or a wrong type rejects the whole app. Validate locally (step 3.6) before every deploy.
 
 ## 7. Verify
 
 Every mode ends with evidence, not a claim:
 
 ```bash
-curl -sS "$API/api/apps/<name>" | jq '.app | {name, status, url, agents: (.agents|length), widgets: (.widgets|length)}'
-curl -sS "$API/api/services" | jq '.services[] | select(.app=="<name>")'       # port + health, apps with a service
-curl -sS "$API/api/widgets"  | jq '.widgets[] | select(.app=="<name>")'         # widget payload or error
-curl -sS "$API/api/tasks"    | jq '.tasks[] | select(.app=="<name>") | {name, nextRunAt: .state.nextRunAt}'
-curl -sS "$API/api/agents"   | jq '.agents[] | select(.app=="<name>")'
+curl -sS -H "authorization: Bearer $TOKEN" "$API/api/apps/<name>" | jq '.app | {name, status, url, agents: (.agents|length), widgets: (.widgets|length)}'
+curl -sS -H "authorization: Bearer $TOKEN" "$API/api/services" | jq '.services[] | select(.app=="<name>")'       # port + health, apps with a service
+curl -sS -H "authorization: Bearer $TOKEN" "$API/api/widgets"  | jq '.widgets[] | select(.app=="<name>")'         # widget payload or error
+curl -sS -H "authorization: Bearer $TOKEN" "$API/api/tasks"    | jq '.tasks[] | select(.app=="<name>") | {name, nextRunAt: .state.nextRunAt}'
+curl -sS -H "authorization: Bearer $TOKEN" "$API/api/agents"   | jq '.agents[] | select(.app=="<name>")'
 curl -sS -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:<port>/healthz"     # on the host
 cat "$WS/data/<name>/space.env"                                                 # provisioned variables, never edited by hand
 ```

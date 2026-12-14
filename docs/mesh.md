@@ -1,6 +1,6 @@
 # Mesh: a private network of the hub and its peers
 
-Status, as of 2026-12-08: the `mesh` app (its own repository, like every app) exists and has run on the hub since 2026-12-06: Headscale 0.29.8, its control endpoint and embedded relay behind the operator's own web server, STUN on UDP 3478, reachable from outside since 2026-12-07. Nodes `seoul` (the hub), `thinkbook` and `macbook` have joined.
+Status: the `mesh` app (its own repository, like every app) runs Headscale on the hub, with its control endpoint and embedded relay behind the operator's web server and STUN on UDP 3478, connecting nodes such as `hub`, `peer-a` and `laptop`.
 
 In ai-space, implemented: reading the local client's status ([Knowing the network](#knowing-the-network-srcspacemesh): `src/space/mesh/`, `GET /api/mesh`, `space mesh status`, the Status page), plain HTTP to a mesh node for a connection, checked at every dial ([Connections over the mesh](#connections-over-the-mesh)), a connection's fallback endpoint (`--fallback`, `space connection fallback`), the connection list saying which channels ride the mesh and whether direct or relayed, or run on their fallback, a `linkOf` helper for pages that list peers, and [a second listener](#a-second-listener) that serves `/healthz` and the connection channel only. Not implemented: the catalogue's `mesh` field, a warning for a pair relayed for minutes, the second listener's legacy `/api/peer/*` and panel under built-in sign-in, `space mesh join`/`up`/`approve`/`remove`, forwards (`SPACE_MESH_FORWARD_*`) and `service.public`.
 
@@ -92,7 +92,9 @@ Which front:
 
 The firewall (or the cloud's security group) admits TCP 443 and UDP `MESH_STUN_PORT`. `setup` checks both from outside by asking the client on another node for a `netcheck`.
 
-## Joining a machine
+## Joining a machine (planned)
+
+*Not implemented yet: the `space mesh join`, `up`, `approve` and `remove` commands below are planned; today nodes join through the `mesh` app and `tailscale` directly.*
 
 The hub first, then each peer, the same way. On the hub:
 
@@ -124,7 +126,7 @@ A client is in one tailnet at a time. A machine already on another tailnet (an e
 
 - Reads the local client's state through `tailscale status --json` (no socket access needed beyond what the CLI has as the operator's user): this node's name, addresses, online state, and for each other node its path and its home relay (`status.ts`). The CLI is `SPACE_MESH_CLI` when set, else `tailscale` on the search path, else the macOS app's `/Applications/Tailscale.app/Contents/MacOS/Tailscale`, `/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin` or `/usr/sbin`. `SPACE_MESH_SOCKET` adds `--socket=<path>`, for a machine whose mesh client is a second tailscaled beside a system one that belongs to another tailnet. One read takes at most 3 s and is reused for 10 s; a missing CLI, a stopped or logged-out client, a timeout or unreadable output is `available: false` with the reason, never an error.
 - A peer's path is `direct` when the client has a current direct address for it (`CurAddr`), `relay` when it is online with a live WireGuard session (a handshake within three minutes) but no direct address, and `idle` otherwise: nothing is flowing, and the next packets decide. `relay` in the node is its home relay region, which a relayed path would use, not a claim that it is relayed.
-- A **mesh host** is an address or full MagicDNS name the client lists for another node now, and nothing wider: an address in `100.64.0.0/10` the client does not report is not one, and neither is a short name. Addresses work as well as names, which matters where the client does not take the tailnet's DNS (the Mac today).
+- A **mesh host** is an address or full MagicDNS name the client lists for another node now, and nothing wider: an address in `100.64.0.0/10` the client does not report is not one, and neither is a short name. Addresses work as well as names, which matters where the client does not take the tailnet's DNS (macOS clients without MagicDNS).
 - `GET /api/mesh` (owner, operator check): the status, every node with its path, and `connections`, each outgoing connection with its endpoint's host, `onMesh`, the node and its path. Incoming connections are left out: this Space does not know where the other one dialed from.
 - `space mesh status [--json]` prints the nodes (name, address, online, path, relay, OS, tags) and the connections that ride the mesh; one line and exit 1 when there is no running client.
 - Settings › Status lists the nodes (this machine first) with online and direct, relayed or idle, while a client runs.
@@ -154,7 +156,7 @@ space connection create outgoing <hub's Space ID> \
 
 Two changes to the connection rules:
 
-- **Plain HTTP to a mesh address** (implemented). Plain HTTP is accepted for loopback and for a host the local client reports as another node (its full MagicDNS name or one of the addresses it lists, never an address range), checked when the connection is created and again before every dial: WireGuard already encrypts and authenticates both machines, and a TLS certificate for a private name is a cost with no gain. If the client is gone or does not know the host, the dial is not made and the connection's state says `the endpoint is not on the mesh (the local mesh client does not report it)`; the link tries again on its usual schedule. `GET /api/connections` gives such a connection `mesh: { node, path }`, `space connection ls` shows `mesh (direct)` or `mesh (relay)` in its `via` column, and the panel's connection rows say it too. The receiving Space needs nothing: the channel route checks the connection's token and Space ID, whatever address or name the request came for.
+- **Plain HTTP to a mesh address** (implemented). Plain HTTP is accepted for loopback and for a host the local client reports as another node (its full MagicDNS name or one of the addresses it lists, never an address range), checked when the connection is created and again before every dial: WireGuard already encrypts and authenticates both machines, and a TLS certificate for a private name is a cost with no gain. If the client is gone or does not know the host, the dial is not made and the connection's state says `the endpoint is not on the mesh (the local mesh client does not report it)`; the link tries again on its usual schedule. `GET /api/connections` gives such a connection `mesh: { node, path }`, `space connection ls` shows `mesh (direct)`, `mesh (relay)` or `mesh` (when idle or unknown) in its `via` column, and the panel's connection rows say it too. The receiving Space needs nothing: the channel route checks the connection's token and Space ID, whatever address or name the request came for.
 - **A fallback endpoint** (implemented). Optional, an HTTPS origin, set at creation like the endpoint (`--fallback`) and set or cleared later with `space connection fallback <id> <url> | --clear` (`PATCH /api/connections/:id` `{ fallback }`); a table from before gets the column empty. The link dials the endpoint first and the fallback after a **failed connect**: the endpoint is not on the mesh (the pre-dial check above), the socket could not connect (refused, unreachable, a DNS or TLS failure), or nothing upgraded within the handshake timeout (10 s). A **refused handshake** is an answer and is not followed by the fallback: an HTTP answer other than the upgrade (a 401 for a wrong token, a 426 for another protocol), or a `hello` with another Space ID or protocol. When both fail the state says both reasons (`fallback: …; endpoint: …`).
   - Back to the endpoint: every reconnect starts with the endpoint, and while the channel is on the fallback the link asks the endpoint `GET /healthz` (with the mesh check, and the connection's headers) at most every five minutes. A probe, not a second channel: the other Space keeps one channel per connection and closes the older one when another opens, so two channels cannot overlap and hand work over. When the endpoint answers, the channel moves back by a clean reconnect (endpoint first) at once if it carries no streams; a busy channel moves once it is idle, or at the next probe that still finds the endpoint up, whichever comes first, so the streams on it at that moment end as they do on any reconnect.
   - Reporting: while up, `GET /api/connections` gives the row `via: "endpoint"` or `"fallback"` beside its `fallback` origin, and a row on its fallback has no `mesh`; `space connection ls` shows `fallback (<host>)` in its `via` column; the panel's connection row says "on the fallback, <host>" next to its state; and `linkOf` says `hub` for it, so the Remote Desktop card does not claim a mesh path that is not in use.
@@ -166,7 +168,9 @@ Nothing else about a connection changes: the token, the Space ID handshake, the 
 
 Connections are not limited to a hub: any two Spaces may have one, with scopes and grants per direction. On the mesh two peers can connect to each other directly (the laptop and the GPU machine, say) and their channel never touches the hub, which before the mesh was not possible for a peer without a public origin. Nothing in the connection protocol is new for that; the mesh only makes the endpoint reachable.
 
-### Forwards
+### Forwards (planned)
+
+*Not implemented yet (`SPACE_MESH_FORWARD_*`).*
 
 Apps written against `http://127.0.0.1:<port>` of an app on another machine need no change if ai-space opens that port for them:
 
@@ -176,7 +180,9 @@ SPACE_MESH_FORWARD_NEWS=8799 hub/news-feed     # 127.0.0.1:8799 on this machine 
 
 ai-space binds `127.0.0.1:8799` and passes each request as the owner through the app proxy of the connection to that Space (`/api/peers/<space>/apps/<app>/proxy/api/*`, [peers.md](peers.md#an-apps-own-api)). The limits are that proxy's: GET and WebSocket, paths under `/api/`, and the other Space must grant the app on the connection. That is what the SSH forwards in use today carry; a forward that needs more is a capability ([events.md](events.md)) instead. Forwards work over a connection on the public origin too; the mesh only makes them fast. The Status page lists the forwards and their last error.
 
-### Manifest
+### Manifest (planned)
+
+*Not implemented yet (`service.public`).*
 
 `service.public` lists sockets an app binds outside loopback, so the contract's "binds `127.0.0.1:${PORT}` and nothing else" ([app-spec.md](app-spec.md#service)) has a declared exception rather than a silent one:
 

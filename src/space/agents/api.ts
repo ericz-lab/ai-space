@@ -159,6 +159,18 @@ export type AgentsApiOptions = {
   develop?: DevelopTurns;
 };
 
+/** One runtime/tier value an agent's chat may pick, with whether a turn on it may carry images (the panel's and the widget's turns are interactive). */
+export type ChoiceOption = NonNullable<AgentView["modelOptions"]>[number] & { images: boolean };
+
+/** `Agents.localChoices`: an agent's model options on this machine and its default. */
+export type LocalAgentChoices = {
+  /** The runtime a new chat starts on when nothing names a model. */
+  runtime: string;
+  models: ChoiceOption[];
+  /** What runs when the request names no model: `model` is the qualified value when this machine can name it; `manifest` when the agent's or app's declaration decided it. */
+  default: { runtime: string; model?: string; source: "manifest" | "default" };
+};
+
 /** What the chat route asks the Develop service (develop/service.ts) about a Developer turn. */
 export type DevelopTurns = {
   /** The session's directory and the runtime session it continues; or why a turn cannot run there. */
@@ -202,7 +214,7 @@ const MAX_CONTEXT = 24_000;
  * take them on every turn; DeepSeek Harness and Antigravity CLI only through their live ACP process,
  * which advertises image support.
  */
-export function supportsChatImages(kind: RuntimeKind, interactive: boolean): boolean {
+export function supportsChatImages(kind: RuntimeKind | string | undefined, interactive: boolean): boolean {
   const images = kindTraits(kind)?.chatImages;
   return images === "always" || (images === "interactive" && interactive);
 }
@@ -233,6 +245,12 @@ export type Agents = {
   routes: Routes;
   /** The runtime a new conversation with `agent` starts on, as `GET /api/agents` lists it; undefined for an agent not listed there. */
   runtimeOf(agent: string): Promise<string | undefined>;
+  /**
+   * What a new chat with an agent of this machine may run on (docs/assistant.md#choices-and-options): the runtime/tier
+   * values `GET /api/agents` lists for it, each with whether it takes images, and what it runs on when the request names
+   * no model; undefined for an agent this machine does not have. The panel's hidden apps are not left out.
+   */
+  localChoices(app: string, name: string): LocalAgentChoices | undefined;
   /** `GET /api/agents/:app/:agent/sessions/:sid` for a viewer elsewhere: the restored transcript, null where the route answers an error. */
   sessionMessages(app: string, name: string, sid: string): Promise<(TranscriptMessage & { cards?: Card[] })[] | null>;
 };
@@ -315,13 +333,16 @@ export function createAgents(opts: AgentsApiOptions): Agents {
    * then Space Assistant's default. A layer this space cannot chat on (a runtime it lacks or that is not
    * logged in as a chat runtime) falls through, as the app-model layers do for model calls.
    */
-  const agentDefault = (app: string, agent: { runtime?: string; model?: string }): string => {
+  const agentDefault = (app: string, agent: { runtime?: string; model?: string }): string => agentDefaultLayer(app, agent).value;
+  /** `agentDefault` with the layer that decided it: the app-wide override, the agent's declaration, the app's `model.default`, or Space Assistant's default. */
+  const agentDefaultLayer = (app: string, agent: { runtime?: string; model?: string }): { value: string; layer: "override" | "agent" | "app" | "base" } => {
     const base = baseDefault();
     const baseRt = baseRuntime(opts.runtimes, base);
     const layers = opts.appModel?.(app);
     const declared = agent.model || agent.runtime ? qualify(agent.model ?? "intermediate", agent.runtime ?? baseRt, agent.runtime) : undefined;
-    for (const value of [qualify(layers?.override, baseRt), declared, qualify(layers?.manifest, baseRt)]) if (value && chatRunnable(value)) return value;
-    return base?.includes("/") ? base : `${baseRt}/${base && opts.runtimes.get(baseRt)?.kind === "claude-code" ? base : "intermediate"}`;
+    const tried = [["override", qualify(layers?.override, baseRt)], ["agent", declared], ["app", qualify(layers?.manifest, baseRt)]] as const;
+    for (const [layer, value] of tried) if (value && chatRunnable(value)) return { value, layer };
+    return { value: base?.includes("/") ? base : `${baseRt}/${base && opts.runtimes.get(baseRt)?.kind === "claude-code" ? base : "intermediate"}`, layer: "base" };
   };
 
   const wrap =
@@ -863,6 +884,20 @@ export function createAgents(opts: AgentsApiOptions): Agents {
 
   return {
     routes,
+    localChoices: (app, name) => {
+      // The same values `GET /api/agents` lists for the agent, whether or not the panel hides its app.
+      const withKinds = (options: NonNullable<AgentView["modelOptions"]>) => options.map((o) => ({ ...o, images: supportsChatImages(opts.runtimes.get(o.runtime)?.kind, true) }));
+      if (app === SPACE_APP) {
+        const view = builtinAgentViews(opts.runtimes, baseDefault()).find((v) => v.name === name);
+        return view ? { runtime: view.runtime ?? "", models: withKinds(view.modelOptions ?? []), default: { runtime: view.runtime ?? "", source: "default" } } : undefined;
+      }
+      const entry = registry.get(app);
+      const a = entry?.manifest.agents.find((x) => x.name === name);
+      if (!entry || !a || entry.manifest.status === "archived") return undefined;
+      const { value, layer } = agentDefaultLayer(app, a);
+      const runtime = value.slice(0, value.indexOf("/"));
+      return { runtime, models: withKinds(chatOptions(opts.runtimes)), default: { runtime, model: value, source: layer === "agent" || layer === "app" ? "manifest" : "default" } };
+    },
     // The icon packs change no runtime: left out, as `icons=manifest` does.
     runtimeOf: async (agent) => (await listAgents({ icons: false, develop: false })).find((a) => a.id === agent)?.runtime,
     // As the route answers: an unknown agent, a malformed session id or a failed read is no transcript.

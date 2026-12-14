@@ -4,7 +4,7 @@ import { type HostGroup, hostKey, isSectionName } from "./settings-host.ts";
 import { stored } from "./storage.ts";
 
 // The settings dialog's sections: a list on the left, one section's cards on the right.
-export type SettingsSection = "general" | "appearance" | "models" | "gateway" | "automation" | "feedback" | "memory" | "usage" | "status" | "packages" | "account";
+export type SettingsSection = "general" | "appearance" | "models" | "gateway" | "automation" | "feedback" | "notifications" | "memory" | "usage" | "status" | "packages" | "account";
 
 const ICONS: Record<SettingsSection, ReactNode> = {
   general: <><circle cx="8" cy="8" r="2.2" /><path d="M8 1.6V3.2M8 12.8V14.4M1.6 8H3.2M12.8 8H14.4M3.5 3.5L4.6 4.6M11.4 11.4L12.5 12.5M3.5 12.5L4.6 11.4M11.4 4.6L12.5 3.5" /></>,
@@ -14,6 +14,8 @@ const ICONS: Record<SettingsSection, ReactNode> = {
   gateway: <><rect x="5.6" y="5.2" width="4.8" height="5.6" rx="1" /><path d="M1.8 4.4H5.6M1.8 8H5.6M1.8 11.6H5.6M10.4 8H14.2" /></>,
   automation: <><circle cx="8" cy="8" r="6.2" /><path d="M8 4.6V8L10.4 9.6" /></>,
   feedback: <><path d="M2.4 3.6C2.4 2.9 2.9 2.4 3.6 2.4H12.4C13.1 2.4 13.6 2.9 13.6 3.6V9.8C13.6 10.5 13.1 11 12.4 11H6.6L3.8 13.4V11H3.6C2.9 11 2.4 10.5 2.4 9.8Z" /><path d="M5.4 5.8H10.6M5.4 8H8.8" /></>,
+  // A bell: what of each app reaches the inbox.
+  notifications: <><path d="M4 11.2V7.2C4 5 5.8 3.2 8 3.2S12 5 12 7.2V11.2L13.2 12.4H2.8Z" /><path d="M6.6 14C6.9 14.5 7.4 14.8 8 14.8S9.1 14.5 9.4 14" /></>,
   // A notebook with a bookmark: what the agents keep between conversations.
   memory: <><path d="M3.6 2.4H12.4V13.6H3.6Z" /><path d="M5.8 2.4V13.6" /><path d="M8.6 2.4V6.4L9.8 5.4L11 6.4V2.4" /></>,
   usage: <><path d="M2.4 13.6H13.6" /><path d="M4.4 11V7.6" /><path d="M8 11V3.8" /><path d="M11.6 11V6" /></>,
@@ -29,6 +31,7 @@ export const SECTION_LABEL: Record<SettingsSection, Key> = {
   gateway: "settings.section.gateway",
   automation: "settings.section.automation",
   feedback: "settings.section.feedback",
+  notifications: "settings.section.notifications",
   memory: "settings.section.memory",
   usage: "settings.section.usage",
   status: "settings.status",
