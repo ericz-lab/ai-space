@@ -7,6 +7,7 @@ import { ENV_PREFIX, nameToEnv, parseHeaders } from "./config.ts";
 import type { ConnectionPeerState } from "./connection-peers.ts";
 import type { PeerHub } from "./hub.ts";
 import { peerEnvKeys } from "./rename.ts";
+import { PEER_SCOPES } from "./scopes.ts";
 
 /** The peer's answer to the adopt request, read leniently: a field of the wrong type is left out; not an object, nothing. */
 const adoptAnswer = lenient(object({ error: lenient(string), created: lenient(boolean), raised: lenient(boolean), connection: lenient(object({ id: lenient(string) })) }));
@@ -358,7 +359,7 @@ function manualCommands(d: MigrateDeps, name: string, conn: Connection, token: s
       `space service restart`,
       `# 3. The connection to this hub, granting it full trust (what SPACE_HUB_TOKEN gave it):`,
       `space connection create outgoing ${hubId} --endpoint ${hubUrl} --token-env ${tokenEnv}${hubHeaders ? ` --headers-env ${adoptHeadersEnv(hubId)}` : ""} --full-trust --yes`,
-      `#    (or --scopes panel,agents,events,model,tasks,terminal,apps,manage to grant scopes one by one)`,
+      `#    (or --scopes ${PEER_SCOPES.join(",")} to grant scopes one by one)`,
     );
   }
   lines.push(`# Then on this hub:`, `space peer migrate ${name} --finish`);

@@ -98,7 +98,7 @@ SPACE_CONNECTION_0D8CE9409BC8_TOKEN=<token>
 space service restart
 # 3. The connection to this hub, granting it full trust (what SPACE_HUB_TOKEN gave it):
 space connection create outgoing <hub's Space id> --endpoint https://space.example.com --token-env SPACE_CONNECTION_0D8CE9409BC8_TOKEN --full-trust --yes
-#    (or --scopes panel,agents,events,model,tasks,terminal,apps,manage to grant scopes one by one)
+#    (or --scopes panel,agents,events,model,tasks,terminal,desktop,apps,manage to grant scopes one by one)
 # Then on this hub:
 space peer migrate box --finish
 ```

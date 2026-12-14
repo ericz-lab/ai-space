@@ -1,3 +1,4 @@
+import { PEER_SCOPES } from "../space/peers/scopes.ts";
 import { need, noMore, parseArgs } from "./args.ts";
 import { confirm } from "./common.ts";
 import { UsageError, type Ctx, type Noun } from "./types.ts";
@@ -118,7 +119,7 @@ export const connectionNoun: Noun = { name: "connection", summary: "package Hub 
   ls: { usage: "", summary: "identity, grants, scopes and connection state; whether each is a peer here", run: ls },
   create: { usage: "incoming|outgoing REMOTE_SPACE_ID [--endpoint URL [--fallback HTTPS_URL] --token-env NAME [--headers-env NAME]] [--apps APP,...] [--scopes SCOPE,...] [--full-trust [--yes]] [--alias NAME]", summary: "create a connection; incoming credentials are returned once", run: create },
   grant: { usage: "CONNECTION_ID --apps APP,...", summary: "replace this machine's shared-app list: packages, or spec-1 apps with a service (API only); empty revokes all", run: grant },
-  scopes: { usage: "CONNECTION_ID [--scopes panel,agents,events,model,tasks,terminal,apps,manage] [--full-trust on|off [--yes]]",summary: "replace what the other Space may do through this one's peer API; empty grants none", run: scopes },
+  scopes: { usage: `CONNECTION_ID [--scopes ${PEER_SCOPES.join(",")}] [--full-trust on|off [--yes]]`, summary: "replace what the other Space may do through this one's peer API; empty grants none", run: scopes },
   alias: { usage: "CONNECTION_ID NAME | CONNECTION_ID --clear", summary: "the peer name the other Space goes by here (default: its SPACE_NAME)", run: alias },
   fallback: { usage: "CONNECTION_ID HTTPS_URL | CONNECTION_ID --clear", summary: "an outgoing connection's public origin, dialed when its endpoint fails to connect", run: fallback },
   enable: { usage: "CONNECTION_ID", summary: "enable reconnection with existing grants", run: enabled(true) },

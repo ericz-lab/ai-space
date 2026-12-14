@@ -19,6 +19,7 @@ import { createConnectionPeerServe } from "./connection-serve.ts";
 import { PeerHub } from "./hub.ts";
 import { type MigrateResult, createMigrateRoutes } from "./migrate.ts";
 import { createPeerServeHandlers, createPeerServeRoutes, type PeerServeOptions } from "./serve.ts";
+import { PEER_SCOPES } from "./scopes.ts";
 import { PeerStore } from "./store.ts";
 
 // Whole Spaces in one process, each with the pieces `space peer migrate` touches on either side: its connections
@@ -248,6 +249,7 @@ test("a peer without the adopt route is pointed at --manual; manual mode and --f
   const create = lines.find((l) => l.startsWith("space connection create outgoing"))!;
   expect(create).toBe(`space connection create outgoing ${hub.connections.spaceId} --endpoint ${hub.origin} --token-env ${tokenEnv} --full-trust --yes`);
   expect(lines.at(-1)).toBe("space peer migrate box --finish");
+  expect(lines).toContain(`#    (or --scopes ${PEER_SCOPES.join(",")} to grant scopes one by one)`);
   // --finish before the peer did anything: the verification fails and nothing changes.
   const early = await hub.migrate("box", { mode: "finish", waitMs: 1000 });
   expect(early.body).toMatchObject({ ok: false, state: "unverified" });

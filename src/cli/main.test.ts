@@ -117,6 +117,22 @@ describe("help and dispatch", () => {
     for (const [noun, verb] of Object.values(ALIASES)) expect(NOUNS.find((n) => n.name === noun)?.verbs[verb!]).toBeDefined();
   });
 
+  test("an alias followed by help is the help of its noun, not its verb", async () => {
+    expect(expandAlias(["backup", "help"])).toEqual(["backup", "help"]);
+    expect(expandAlias(["backups", "help"])).toEqual(["backup", "help"]);
+    expect(expandAlias(["restore", "help"])).toEqual(["backup", "help"]);
+    expect(expandAlias(["env", "help"])).toEqual(["app", "help"]);
+    expect(expandAlias(["backup", "demo", "help"])).toEqual(["backup", "run", "demo", "help"]);
+    const backupHelp = (await runCli(["help", "backup"])).out;
+    expect(backupHelp[0]).toBe("usage: space backup <verb> [args]");
+    for (const words of [["backup", "help"], ["backups", "help"], ["restore", "help"], ["backup", "--help"], ["backups", "--help"], ["help", "restore"]]) {
+      const r = await runCli(words);
+      expect(r.code).toBe(EXIT.ok);
+      expect(r.calls).toEqual([]);
+      expect(r.out).toEqual(backupHelp);
+    }
+  });
+
   test("help lists every noun and a noun's verbs", () => {
     const h = help().join("\n");
     for (const n of NOUNS) expect(h).toContain(n.name);

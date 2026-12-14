@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { PEER_SCOPES } from "../space/peers/scopes.ts";
+import { connectionNoun } from "./connection.ts";
 import { runCli } from "./testing.ts";
 
 const row = (over: Record<string, unknown>) => ({ id: "c1", remoteSpaceId: "0d8c0000-0000-4000-8000-000000000000", direction: "outgoing", enabled: true, connected: true, apps: [], scopes: [], fullTrust: false, alias: null, remoteName: null, ...over });
@@ -37,4 +39,8 @@ test("connection ls says when a channel is on its fallback; create and fallback 
   const cleared = await runCli(["connection", "fallback", "c1", "--clear"]);
   expect(cleared.calls[0]?.body).toEqual({ fallback: null });
   expect((await runCli(["connection", "fallback", "c1"])).code).not.toBe(0);
+});
+
+test("connection scopes' usage lists every peer scope", () => {
+  expect(connectionNoun.verbs.scopes!.usage).toContain(`--scopes ${PEER_SCOPES.join(",")}]`);
 });
