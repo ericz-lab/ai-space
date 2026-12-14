@@ -172,10 +172,21 @@ object DeskKeys {
  * sent while it changes, so the Latin letters typed for it never reach the host. Once the composition
  * ends, by a commit or by the input method finishing it, the result goes as one `{type:"text"}`. Text
  * committed with no composition before it is typed as keys where it has them ([DeskKeys.type]).
+ *
+ * The phone keeps no text, but an input method keeps its own copy of what it committed and can take a
+ * word of it back into composition (`setComposingRegion`: a keyboard that resumes suggestions when
+ * Backspace reaches a word, or that corrects one). That word is already on the host, so whatever the
+ * composition ends as must replace it there ([Out.Composed.erase] Backspaces first), not be typed after
+ * it: otherwise the word arrives twice. The region is taken to end at the cursor, as such a keyboard's
+ * does.
  */
 class DeskComposer {
     /** The word being composed now; "" when none. */
     var composing: String = ""
+        private set
+
+    /** How many characters of the composition are already on the host (a region taken back); 0 when none. */
+    var onHost: Int = 0
         private set
 
     val isComposing: Boolean get() = composing.isNotEmpty()
@@ -184,32 +195,57 @@ class DeskComposer {
     sealed class Out {
         /** Typed as keys where it can be, as text where not. */
         data class Typed(val text: String) : Out()
-        /** A composed result, sent whole as text. */
-        data class Composed(val text: String) : Out()
+        /** A composed result, sent whole as text after [erase] Backspaces take away what it replaces. */
+        data class Composed(val text: String, val erase: Int = 0) : Out()
     }
 
-    /** `setComposingText`: the word changed; nothing goes yet. */
-    fun compose(text: String) {
+    /** `setComposingText`: the word changed; nothing goes yet, unless a word taken back was emptied. */
+    fun compose(text: String): Out? {
         composing = text
+        if (text.isNotEmpty() || onHost == 0) return null
+        val erase = onHost
+        onHost = 0
+        return Out.Composed("", erase)
+    }
+
+    /**
+     * `setComposingRegion`: the input method takes [length] characters it committed before back into
+     * composition. A word it was composing until now stays as it was, so that one goes first.
+     */
+    fun region(length: Int): Out? {
+        val before = finish()
+        onHost = length.coerceAtLeast(0)
+        return before
+    }
+
+    /** Backspace or `deleteSurroundingText` reached the host while a region is held: it is that much shorter. */
+    fun deleted(before: Int) {
+        if (!isComposing) onHost = (onHost - before.coerceAtLeast(0)).coerceAtLeast(0)
     }
 
     /** `commitText`: the composition's result as text, or text typed without one. */
     fun commit(text: String): Out? {
-        val composed = isComposing
+        val composed = isComposing || onHost > 0
+        val erase = onHost
         composing = ""
-        if (text.isEmpty()) return null
-        return if (composed) Out.Composed(text) else Out.Typed(text)
+        onHost = 0
+        if (text.isEmpty()) return if (erase > 0) Out.Composed("", erase) else null
+        return if (composed) Out.Composed(text, erase) else Out.Typed(text)
     }
 
     /** `finishComposingText`: the input method keeps the word as it stands; it goes as text. */
     fun finish(): Out? {
         val word = composing
+        val erase = onHost
         composing = ""
-        return if (word.isEmpty()) null else Out.Composed(word)
+        onHost = 0
+        // A region taken back and left as it was is on the host already.
+        return if (word.isEmpty()) null else Out.Composed(word, erase)
     }
 
     /** The connection was made again (the keyboard came back): a word left half composed is dropped. */
     fun reset() {
         composing = ""
+        onHost = 0
     }
 }
