@@ -16,7 +16,7 @@ import { createGatewaySettingsRoutes } from "./space/gateway/settings.ts";
 import { ModelPreferences, createModelPreferenceRoutes } from "./space/model/preferences.ts";
 import { AppModels, createAppModelRoutes, createPeerAppModelRoutes, gatewayModelOptions } from "./space/model/app-models.ts";
 import { ChatService, ChatStore, createChatRoutes } from "./space/chat/index.ts";
-import { AssistantChoices, createAssistantRoutes } from "./space/assistant/index.ts";
+import { AssistantChoices, createAssistantAppRoutes, createAssistantRoutes } from "./space/assistant/index.ts";
 import { buildWidget } from "./web/chat-widget/build.ts";
 import { RuntimeRegistry, loadRuntimes } from "./space/runtimes/index.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
@@ -57,6 +57,7 @@ import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRou
 import { FeedbackService, FeedbackStore, PeerFeedbackSync, createFeedbackPeerServeRoutes, createFeedbackRoutes, deployFromOrigin, fixOrders, fixerModels, fixerPort, localFixer, peerFixer, todoSinkFor } from "./space/feedback/index.ts";
 import { TODO_APP } from "./space/feedback/todo.ts";
 import { buildFeedbackScript } from "./web/feedback-widget/build.ts";
+import { buildAssistantScript } from "./web/assistant-widget/build.ts";
 import { Launchctl, Supervisor, createServiceRoutes, hostManager } from "./space/services/index.ts";
 import { createWebRoutes } from "./web/routes.ts";
 import { EDITION, createIdentityRoutes } from "./space/identity.ts";
@@ -1013,6 +1014,24 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     headers.set(ROUTER_KEY_HEADER, routerKey);
     return route(new Request(req, { headers }));
   };
+  // The hub's forwarding to its peers' agents and apps (docs/peers.md), here because the assistant reaches its agent on a peer through it.
+  const peerRoutes = createPeerRoutes({ hub: peers, layout, registry, callerApp, agentCallers: config.agentCallers, connections: { find: (peer, app) => packageCatalogue.find(peer, app), request: (id, meta, body, signal) => packageLinks.request(id, meta, body, signal) }, rename: (from, to) => renamePeer({ hub: peers, db: store.db, envFile: ws.envFile, env, taken: (name) => Boolean(registry.get(name)), publish: (data) => publishSpace("peer.renamed", data) }, from, to) });
+  // The assistant on every app's own origin (docs/assistant.md#routes): bound to the manifest's agent and permission, through the router or the package gateway.
+  const assistantChoiceSources = { choices: new AssistantChoices(store.db), name: config.name, local: (app: string, agent: string) => agents.localChoices(app, agent), peers };
+  const assistantApp = createAssistantAppRoutes({
+    routerKey,
+    manifest: (app) => registry.get(app)?.manifest,
+    choices: assistantChoiceSources,
+    agents: agentRoutes,
+    peerAgents: peerRoutes,
+    panel: panelRoutes,
+    cardApp: (token) => agents.cardTokenApp(token),
+    speech: { service: speech, token: config.apiToken, appForToken: (t) => storage.appForToken(t) },
+    script: buildAssistantScript({ dev }),
+    // A direct site (no access layer) runs the assistant only where loopback without a credential is the operator already.
+    trust: { ...(config.router.direct ? { directDomain: config.router.direct.domain } : {}), directTrusted: config.auth === "external" && !config.apiToken },
+  });
+  packageGateway.assistant = (app, req, server) => assistantApp.gateway(app, req, server as never);
   // A shell in the workspace root, opt-in; on a peer it is offered to the hub only while enabled here.
   const terminal = new TerminalService({ config: config.terminal, cwd: ws.home, store: new TerminalStore(store.db), env, extraEnv: { SPACE_HOME: ws.home } });
   if (config.terminal.enabled && !terminal.backend) console.error("[terminal] enabled, but this runtime has no Bun.Terminal and no python3 on PATH; sessions cannot open");
@@ -1120,7 +1139,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["app-read", createBudgetRoutes({ budgets: modelBudgets, knownApp: (app) => Boolean(registry.get(app)), callerApp })],
       ["app", createChatRoutes({ service: chat, token: config.apiToken, appForToken: (t) => storage.appForToken(t), widget })],
       // The pick of machine and model per app agent, for the panel's agent chat and the assistant widget (docs/assistant.md); the routes check the caller.
-      ["app", createAssistantRoutes({ choices: new AssistantChoices(store.db), name: config.name, local: (app, agent) => agents.localChoices(app, agent), peers, callerApp })],
+      ["app", createAssistantRoutes({ ...assistantChoiceSources, callerApp })],
       ["public", createIdentityRoutes({ version, id: packageStore.spaceId, name: config.name, token: config.apiToken, uptime: () => uptime.summary() })],
       ["owner", createUptimeRoutes({ uptime, token: config.apiToken, appForToken: (t) => storage.appForToken(t) })],
       ["owner", panelRoutes],
@@ -1138,6 +1157,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // The direct origin's probe (docs/router.md#the-direct-origin): through the router only, CORS for the panels allowed to ask.
       ["public", createDirectProbeRoutes({ spaceId: packageStore.spaceId, routerKey, allowed: directOriginRule({ connections: () => packageConnections.list(), panelHost: config.router.panelHost, extra: config.router.direct?.origins }) })],
       ["owner", feedbackRoutes],
+      // The assistant on app pages: each route checks the router's word, the page's origin and the access layer's login itself (docs/assistant.md#trust).
+      ["self", assistantApp.routes],
       ["owner", pages.routes],
       ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_AGENT)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
       ["owner", createIssueRoutes({ issues: orderIssues, orders, store: ordersStore, callerApp })],
@@ -1198,7 +1219,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // The agents' memory, for Settings › Memory and `space memory` (docs/app-spec.md#memory).
       ["owner", createMemoryRoutes({ ws, registry, machine: config.name, sync: memorySync, builtinShared: Object.entries(BUILTIN_MEMORY).filter(([, m]) => m === "shared").map(([name]) => `${SPACE_APP}/${name}`) })],
       // A rename moves what this hub keeps under the peer's name and tells the apps (docs/peers.md#renaming-a-peer).
-      ["owner", createPeerRoutes({ hub: peers, layout, registry, callerApp, agentCallers: config.agentCallers, connections: { find: (peer, app) => packageCatalogue.find(peer, app), request: (id, meta, body, signal) => packageLinks.request(id, meta, body, signal) }, rename: (from, to) => renamePeer({ hub: peers, db: store.db, envFile: ws.envFile, env, taken: (name) => Boolean(registry.get(name)), publish: (data) => publishSpace("peer.renamed", data) }, from, to) })],
+      ["owner", peerRoutes],
       ["owner", terminalRoutes],
       ["owner", desktopRoutes],
       // `space peer migrate` on a hub (docs/peers.md#moving-a-legacy-peer); the peer's side is the adopt route below.

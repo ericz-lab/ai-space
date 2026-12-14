@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { agentPath, followRun, historyBeforeRun, postAnswer, SseParser, steerRun, stopRunAt } from "./run-follow.ts";
+import { agentPath, followRun, historyBeforeRun, postAnswer, routeAt, SseParser, steerRun, stopRunAt } from "./run-follow.ts";
+
+test("a route under a base: the panel's as before, a base's own query after the route's", () => {
+  expect(routeAt("/api/agents/a/b", "/runs/r1/events?after=3")).toBe("/api/agents/a/b/runs/r1/events?after=3");
+  expect(routeAt("/_space/assistant?machine=david", "/runs/r1/events?after=3")).toBe("/_space/assistant/runs/r1/events?after=3&machine=david");
+  expect(routeAt("/_space/assistant?machine=", "/chat")).toBe("/_space/assistant/chat?machine=");
+});
 
 test("the parser joins split chunks, skips comments and drops events already seen", () => {
   const p = new SseParser();

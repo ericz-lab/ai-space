@@ -256,6 +256,8 @@ export type Agents = {
   localChoices(app: string, name: string): LocalAgentChoices | undefined;
   /** `GET /api/agents/:app/:agent/sessions/:sid` for a viewer elsewhere: the restored transcript, null where the route answers an error. */
   sessionMessages(app: string, name: string, sid: string): Promise<SessionMessage[] | null>;
+  /** The app a chat card's action token was issued for, while it is live; undefined for an unknown token. */
+  cardTokenApp(token: string): string | undefined;
 };
 
 /** A restored message: an `ai` one with the cards of its tool outputs, a `user` one with what was attached to it. */
@@ -934,6 +936,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
       const runtime = value.slice(0, value.indexOf("/"));
       return { runtime, models: withKinds(chatOptions(opts.runtimes)), default: { runtime, model: value, source: layer === "agent" || layer === "app" ? "manifest" : "default" } };
     },
+    cardTokenApp: (token) => cards.grant(token)?.app,
     // The icon packs change no runtime: left out, as `icons=manifest` does.
     runtimeOf: async (agent) => (await listAgents({ icons: false, develop: false })).find((a) => a.id === agent)?.runtime,
     // As the route answers: an unknown agent, a malformed session id or a failed read is no transcript.

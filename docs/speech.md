@@ -44,7 +44,7 @@ The panel's older routes stay and now go through the same layer, so the other cl
 
 ### Assistant
 
-The assistant widget on an app's page dictates into its input box as the panel's voice input does. The page holds no token, so it goes to its app's own server (the proxy prefix `/space/assistant/*`), which forwards to these routes with the app's `SPACE_APP_TOKEN`. They are the panel's voice input for that app: the same handlers, recorded to the app with the tag `voice-input`, the Space's [terms](#terms) first and the normal [provider choice and fallback](#choosing-a-provider), the app's [local-only](#privacy) rule included.
+The assistant widget on an app's page dictates into its input box as the panel's voice input does. The page holds no token: it calls `/_space/assistant/speech/status`, `/transcribe` and `/live` on its own origin, which the router sends to the Space with the app's name ([assistant.md](assistant.md#routes)); those run the handlers below with the app the router named, after the assistant's own checks (the page's origin, the socket's too, and a signed-in person, [assistant.md](assistant.md#trust)). An app that forwards speech from its own server calls these routes with its `SPACE_APP_TOKEN`. Both are the panel's voice input for that app: the same handlers, recorded to the app with the tag `voice-input`, the Space's [terms](#terms) first and the normal [provider choice and fallback](#choosing-a-provider), the app's [local-only](#privacy) rule included.
 
 | Route | Body | Answer |
 | --- | --- | --- |
@@ -52,9 +52,9 @@ The assistant widget on an app's page dictates into its input box as the panel's
 | `POST /api/assistant/speech/transcribe` | as `/api/voice/transcribe` (`file`, `language`, `context`, `provider`) | as `/api/speech/transcribe`. The clip fallback when live does not answer. |
 | `WS /api/assistant/speech/live` | the [live protocol](#live-protocol) | the same |
 
-- **An app's token only**: no token, one that names nobody, the operator's token and the owner's session are a 401. The panel keeps `/api/voice/*`.
+- **An app's token only** on `/api/assistant/speech/*`: no token, one that names nobody, the operator's token and the owner's session are a 401. The panel keeps `/api/voice/*`.
 - **The tag is fixed**: a `tag` in the form or the live `start` is ignored; the row is always `voice-input`.
-- **No origin check on the socket**: a browser cannot put a bearer on a WebSocket, so an upgrade that carries an app's token comes from that app's server, which may pass its page's `Origin` on. The panel's live routes keep theirs.
+- **No origin check on the token's socket**: a browser cannot put a bearer on a WebSocket, so an upgrade that carries an app's token comes from that app's server, which may pass its page's `Origin` on. The panel's live routes keep theirs, and `/_space/assistant/speech/live` requires the page's own `Origin`.
 
 ## Configuration
 

@@ -93,8 +93,11 @@ export class LiveVoice {
   private heldBytes = 0;
   private flushedBytes = 0;
   private transcript: VoiceTranscript;
-  /** `language`: what `voiceLanguage` chose; empty lets the provider detect it. */
-  constructor(prefix: string, private onText: (text: string) => void, private onState: (state: VoiceState) => void, private onError: (error: string) => void, private language = "") {
+  /**
+   * `language`: what `voiceLanguage` chose; empty lets the provider detect it. `path`: the live
+   * route, the panel's own unless another page dictates through its app (`/_space/assistant/speech/live`).
+   */
+  constructor(prefix: string, private onText: (text: string) => void, private onState: (state: VoiceState) => void, private onError: (error: string) => void, private language = "", private path = "/api/speech/live") {
     this.transcript = new VoiceTranscript(prefix);
   }
   private deadline(ms: number) {
@@ -182,7 +185,7 @@ export class LiveVoice {
       clearTimeout(this.timer);
       this.timer = setTimeout(() => this.stop(), 90_000);
       // The Space's live dictation (docs/speech.md#live-protocol): whichever provider it is configured with.
-      const url = new URL("/api/speech/live", location.href);
+      const url = new URL(this.path, location.href);
       url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
       const socket = this.socket = new WebSocket(url);
       socket.onopen = () => socket.send(JSON.stringify({ type: "start", format: "pcm_s16le", sample_rate: 16000, channels: 1, language: this.language, tag: "voice-input" }));
