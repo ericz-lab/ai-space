@@ -24,6 +24,9 @@ Where Android differs:
 | Appearance | The app's light/dark choice draws the app; web pages follow the system's `prefers-color-scheme`. |
 | Terminal | Termux's terminal emulator and view (Apache-2.0, vendored in `terminal/`, see its README) in place of SwiftTerm, fed by the Space's socket instead of a local process. Links in the terminal are not detected. |
 | Language | English and Chinese resources; Android 13+ per-app language through `locales_config.xml`. |
+| Settings placement | Settings is a page in Android's horizontal pager and `ScreenStore` drops all `builtin:` tiles when copying panel screens (on iOS, Settings is a `builtin:settings` tile that opens as a full-screen cover). |
+| Desk pet | Not ported yet. |
+| Screenshots & sharing | Foreground screenshot capture and system image sharing (the iOS Share Extension / Pending Shares) are not ported yet. |
 
 ## Voice input
 

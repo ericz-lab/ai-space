@@ -10,7 +10,7 @@ A terminal is also the most direct exposure a web page can have, so this design 
 
 ## Shape
 
-One built-in panel, opened from Settings, with a machine picker (this machine and every peer that offers a terminal) and one tab per session. Each session is one shell process in a pseudo-terminal on the chosen machine, connected to an xterm.js instance in the browser over one WebSocket.
+A built-in tile on the panel, with a machine picker (this machine and every peer that offers a terminal) and one tab per session. Each session is one shell process in a pseudo-terminal on the chosen machine, connected to an xterm.js instance in the browser over one WebSocket.
 
 ```
 browser ── xterm.js ══ ws ══ hub ai-space ── PTY ── $SHELL -l            (this machine)
@@ -141,7 +141,7 @@ The Android client (mobile/android/README.md) does the same with Termux's emulat
 
 ```
 src/space/terminal/   config.ts (SPACE_TERMINAL_*, the environment strip), pty.ts (forkpty helper, Bun.Terminal and python backends; pty_helper.py, pty_helper.c; conpty_helper.ts on Windows),
-                      pty_helper.py, service.ts (tickets, sessions, cap, idle sweep, passphrase lockout), store.ts (audit rows),
+                      service.ts (tickets, sessions, cap, idle sweep, passphrase lockout), store.ts (audit rows),
                       api.ts (routes, the websocket handler, the hub bridge; the same-origin check is in src/space/auth.ts), terminal.test.ts
 src/web/Terminal.tsx  the panel (xterm.js, tabs, machine picker, passphrase, history)
 src/web/TerminalKeyRow.tsx, terminal-keys.ts   the key row on a phone and its table (Keys on a phone)

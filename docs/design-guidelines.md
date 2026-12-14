@@ -85,7 +85,7 @@ Tokens not listed (`code`, `terminal`, `terminalText`, `inverse`, `scrim`) keep 
 - **Status colors carry meaning, never decoration.** Green, amber, and red appear only for state. Every status color comes with a word or a symbol (`.status` already pairs a dot with a label).
 - **One accent per screen region.** The accent marks the primary action, the current selection, and edit-mode handles. It does not color headings or icons.
 - **Accent adjustments carry their companions.** When an operator sets only `accent`, `link` and `focus` follow it and `onAccent` becomes black or white by luminance (implemented in `layer()` in `theme.ts`). Do not let a preset break this by setting `link` alone to a color that clashes with its accent.
-- **Third-party colors stay inside app content.** App icons, embedded widgets, and the chat widget's `--sc-*` tokens keep their own colors. The panel's accent never reaches apps (implemented).
+- **Third-party colors stay inside app content.** App icons, neutral palettes, radii, embedded widgets, and the chat widget's `--sc-*` tokens keep their own colors. The panel's accent reaches an app only when the app opts in via `{accent}` (`?accent=<light>.<dark>`, [ui-kit.md](ui-kit.md#accent)) (implemented).
 
 ## 5. Surfaces and materials
 
@@ -114,7 +114,7 @@ Tokens not listed (`code`, `terminal`, `terminalText`, `inverse`, `scrim`) keep 
 ### 5.3 Rules
 
 - **No glass on glass.** A `backdrop-filter` surface never sits inside another one. Inside glass, use a flat fill (`surfaceStrong` for hover, `hairline` for dividers). The tile pop-over is a sibling layer, not nested glass.
-- **Reading surfaces are nearly opaque.** `panel` alpha stays at or above 0.94 in every preset. Chat, settings, and forms are read for minutes, not glanced at. The settings and the agent chat are the exception: a sheet of `panel` at 80% (in dark mode first pulled 60% toward near-black) over a 28 px blur, so the page shows through as color while text keeps its contrast; it falls back to the opaque `panel` without backdrop effects or under `prefers-reduced-transparency`.
+- **Reading surfaces are nearly opaque.** `panel` alpha stays at or above 0.94 in every preset. Chat, settings, and forms are read for minutes, not glanced at. The settings and the agent chat are the exception: a sheet of `panel` at 80% in light mode, and in dark mode pulled 60% toward near-black at 74%, over a 28 px blur, so the page shows through as color while text keeps its contrast; it falls back to the opaque `panel` without backdrop effects or under `prefers-reduced-transparency`.
 - **Text and icons are always fully opaque.** Only fills are translucent. The one exception is `muted`, whose alpha is part of its color and is covered by the contrast check.
 - **The operator's opacity slider applies to `surface` only** (implemented: `surfaceAlpha`). It never changes `panel`, so reading surfaces stay readable at any slider value.
 - **Proposed: fallback without backdrop effects.** Under `@supports not (backdrop-filter: blur(1px))` and under `prefers-reduced-transparency: reduce`, glass uses `surfaceStrong` and the blur is dropped. Today there is no fallback; without `backdrop-filter`, glass shows the field through a pale fill.
@@ -130,7 +130,7 @@ Use the scale **4, 8, 12, 16, 20, 24, 32, 48, 56 px**. 20 and 56 are already in 
 | Page padding | `clamp(40px, 8vh, 80px)` top, `clamp(24px, 5vw, 64px)` sides; phone: 28 px top, 20 px sides |
 | Section gap | 56 px; phone 40 px |
 | Launcher grid | 96 px columns, gap 28 px rows × 20 px columns; phone `minmax(76px, 1fr)`, 22 × 10 px |
-| Widget area | stepless rows of cards, gap 20 px; a card `w × (W + 20) − 20` px wide, 200 px to the area, 140–900 px tall; one column below 700 px (docs/panel.md#resize-a-widget). The library's previews keep the `minmax(min(320px, 100%), 1fr)` grid |
+| Widget area | stepless rows of cards, gap 20 px; a card `w × (W + 20) − 20` px wide, 200 px to the area, 140–900 px tall; one column below 700 px ([panel.md#arranging-hiding-and-uninstalling-apps](panel.md#arranging-hiding-and-uninstalling-apps)). The library's previews keep the `minmax(min(320px, 100%), 1fr)` grid |
 | Panel head | 14 px × 16 px |
 | Settings rows | 8 px × 10 px |
 | Modal | 24 px |
@@ -182,7 +182,7 @@ Rules:
 - **App icons keep their artwork.** The panel standardizes only the plate: 64 px, `--radius-md`, centered, 8 px above a two-line name (implemented). Icon packs (panel.md#icon-packs) follow the same plate.
 - **Emoji icons sit on the solid plate** (`.tile-icon.solid`, implemented). Image icons cover their plate.
 - **No glass or border under image icons** (implemented, `.tile-icon:has(> img)`). An image icon covers the tile completely, so the glass border would only ring the artwork in white, and the backdrop filter would cost a compositing layer per tile without being seen. A broken image falls back to an emoji and gets the plate back.
-- **Built-in controls use one icon family** with the same stroke weight (1.75 px at 24 px) and optical size. The built-in tiles (Terminal, Settings) keep their opaque plates.
+- **Built-in controls use one icon family** with the same stroke weight (1.75 px at 24 px) and optical size. The built-in tiles (App Store, Orders, Inbox, Shortcuts, Terminal, Desktop, Settings) keep their opaque plates.
 - **Badges** sit at the top right of the icon (`-6px, -6px`), 20 px high, `danger` fill for unread or failed, with a number. The agent's app sits at the bottom right (implemented). No other positions.
 
 ## 9. Accessibility
@@ -254,7 +254,7 @@ Every interactive element has these states. Values are relative to the element's
 
 Implemented unless marked *(proposed)*.
 
-**Launcher tile.** Rest: plate + name. Hover: lift and, on desktop, the pop-over after the pointer rests. Focus: ring on the plate. Edit mode: jiggle (static under reduced motion), a 22 px remove badge (`danger`, top edge), built-in tiles at 0.6 opacity and not draggable. Stale (peer offline): 0.45 opacity, 60% grayscale, explained in the pop-over.
+**Launcher tile.** Rest: plate + name. Hover: lift; on desktop, tiles in the library (outside add mode) also show the pop-over after the pointer rests. Focus: ring on the plate. Edit mode: jiggle (static under reduced motion) and a 22 px remove badge (`danger`, top edge); built-in tiles move and unpin like app tiles. Stale (peer offline): 0.45 opacity, 60% grayscale, explained in the pop-over.
 
 **Widget card.** Neutral glass over a share of the ground color, with reduced backdrop saturation. No visible outer border, inset edge highlight or warning outline. Keep the original 16 × 18 px padding, text hierarchy and chart treatment. Stacked hero and row sections retain their spacing but have no border between them. The omnibox has no visible outer border; its expanded results retain their internal separator. The preset artwork keeps its central ground-color veil. Error: the source's message in `muted`, never a blank card. Edit mode retains its resize grip and focus outline. Controls inside a card (views, copy, checks, buttons, the input, page dots) use neutral fills, pills and round shapes: the chosen view is a `text` 10% fill, never the accent; only the send button and a confirm's primary button take the accent. They keep the 11 px floor, hit 28 px with a mouse and 44 px on touch, show the `--focus` ring, and are inert in edit mode; errors read in `--danger`, the app's message in `--muted`, in one line at the bottom of the card.
 
@@ -287,16 +287,15 @@ The screens layout ([Panel design](panel.md#screens)) is implemented. How it mee
 - **The dock** (implemented) sits bottom center on strong glass, near black in dark mode (`rgba(18, 20, 27, 0.9)`): library, home, one line monitor icon per screen, and search, all drawn as 22 px line icons on 42 px buttons, without hover tooltips. With a mouse it is out of sight until the pointer comes within 110 px of the bottom of the window or the keyboard focus enters it, and rises in over 220 ms; touch screens always show it, except a phone (a touch screen 640 px wide or less), which has no dock: the same buttons stand in a row at the top of the page, in its flow (library, home and screens on the left, search on the right; drawn as in the dock, with 44 px touch targets), so nothing covers the content. The current one sits on a filled circle like the other dock buttons.
 - **Screens have no titles or names**: each has only a visually hidden heading (Home, Screen 2, …), and the dock's highlighted icon (a phone's row at the top) says where you are. A new screen is created at once, without a naming step.
 - **Screen changes** slide 48 px with a fade in 280 ms and do not animate under reduced motion (implemented, section 10.3).
-- **"Added" state** (implemented): in add mode the Add button turns into "✓ Added" for an entry already on the target screen, and a notice links to that screen. The check and the word carry the state, not color alone.
-- **The library opens by default** (implemented): a whole card is one link that opens the entry, lifting 1 px with a stronger border on hover. A toggle button switches to add mode (primary, "✓ Done" while on, `aria-pressed`), where the cards carry Add buttons and the target menu appears. Widgets are shown as live previews (the real widget card, packed densely) rather than list cards, with their size menu and Add in the card header.
-- **Agents are round** (implemented): an agent's avatar is a circle everywhere (tiles, library cards, chat tabs and, wider than a phone, chat headers), while apps and the panel's own tiles stay rounded squares, so the shape alone tells them apart. The badge of the app an agent belongs to is a circle on the avatar's edge.
+- **"Added" state** (implemented): in add mode each tile carries a `.lib-pick` badge on its icon (＋ to pin, ✓ when already on the target screen, − under the pointer to unpin) and widget preview cards turn their Add button into "✓ Added"; a notice links to that screen. The check and the word carry the state, not color alone.
+- **The library opens by default** (implemented): apps, built-ins and agents show as tiles (`.lib-tile`) that open the entry on click. A toggle button switches to add mode (primary, "✓ Done" while on, `aria-pressed`), where tiles carry `.lib-pick` badges and the target menu appears. Widgets are shown as live preview cards (the real widget card, packed densely) rather than tiles, with their size menu and Add button in the card header.
+- **Agents are round** (implemented): an agent's avatar is a circle everywhere (tiles, library tiles, chat tabs and, wider than a phone, chat headers), while apps and the panel's own tiles stay rounded squares, so the shape alone tells them apart. The badge of the app an agent belongs to is a circle on the avatar's edge.
 - **Tiles line up with the cards below** (implemented): the tile grid is pulled out by the 16 px between a 96 px tile and its 64 px icon, so the first icon's left edge sits on the widget cards' left edge.
-- **Search** (implemented): ⌘K / Ctrl+K opens the library with the search focused.
+- **Search** (implemented): ⌘K / Ctrl+K goes Home and focuses the command box (omnibox); the dock's search button opens the library with its search focused.
 
 Still open (proposed):
 
 - **The background stays fixed to the viewport, not to a screen.** The `.aurora` layer is `position: fixed` today, so this holds. The Space arc must keep it that way and must not be repainted during a slide.
-- **Library cards are glass** (`.lib-card` has its own backdrop filter), so a library with every app means dozens of blurred layers. Draw library cards with the flat `surfaceStrong` fill and no backdrop filter (5.3, section 8's performance note). The library is a list to scan, not a place for depth.
 - **The dock's inactive icons** (`muted`) must reach 3:1 against the dock in every preset (9.1). Check this in the contrast test.
 - **The edge handle** at 0.22 opacity is decorative; the button on hover or focus is the control. Keep it that way: the handle must not become the only cue on any input type.
 

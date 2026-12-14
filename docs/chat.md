@@ -198,7 +198,7 @@ An app that kept its own chat table brings it along once: `bun src/index.ts chat
 | The connection drops mid-answer | The widget reopens the stream under the same `requestId`; after a few failed attempts the answer says so and offers Retry. |
 | The person presses Stop | The answer keeps what arrived and is marked stopped; the next turn replays without that pair. |
 | An upload that is not an image, or too large | `415` / `413`, a toast on the page; nothing stored. |
-| The runtime cannot open files | The turn fails with the runtime's reason (the API and dsh runtimes refuse files); the message is stored with the error. |
+| The runtime cannot open files | The turn fails with the runtime's reason (`anthropic-api` handles images as native base64 blocks, while `dsh`, and non-image files or tools on the API runtime, are refused); the message is stored with the error. |
 | ai-space restarts mid-turn | The turn's process dies with it. At boot the turn is closed as interrupted with the text saved so far; the widget, reconnecting under the same `requestId`, shows it with Retry. |
 
 ## Follow-ups
@@ -206,5 +206,4 @@ An app that kept its own chat table brings it along once: `bun src/index.ts chat
 - Retry that reuses the failed message and its images instead of asking again as a new message.
 - Widget tests in a DOM: its turn, draft and key logic is tested apart from the page (`turn.ts`, `compose.ts`), the wiring to the page is not.
 - Retention for old threads; today everything is kept.
-- Native image blocks on the API runtime, so a space on `SPACE_MODEL_API_KEY` can see images too.
 - A panel window over every app's threads.

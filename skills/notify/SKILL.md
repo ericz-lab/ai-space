@@ -29,7 +29,7 @@ curl -sS -X POST "$SPACE_API_URL/api/notify" \
 
 The call returns `202` with the notification id as soon as it is queued. Add `"wait": true` to get `200` with the per-channel delivery result instead; use it for the last message before the session ends.
 
-Without `SPACE_APP_TOKEN` (an operator session), pass the operator token from `SPACE_API_TOKEN` and name the app: add `"app": "<app-name>"` to the body.
+Without `SPACE_APP_TOKEN` (an operator session), use `space notify send --app <name> …`, or pass the operator token (from `SPACE_API_TOKEN`, or `<workspace>/run/operator-token` when `SPACE_API_TOKEN` is unset under `SPACE_AUTH=builtin`) and add `"app": "<app-name>"` to the body.
 
 ## Fields
 
@@ -53,7 +53,7 @@ Without `SPACE_APP_TOKEN` (an operator session), pass the operator token from `S
 ## Checking what went out
 
 ```bash
-curl -sS "$SPACE_API_URL/api/notifications?app=$SPACE_APP&limit=5"
+curl -sS -H "authorization: Bearer $SPACE_APP_TOKEN" "$SPACE_API_URL/api/notifications?app=$SPACE_APP&limit=5"
 ```
 
 Each notification lists its deliveries with `status` (`sent`, `queued`, `error`, `skipped`, `deduped`) and the provider's error text when there is one.

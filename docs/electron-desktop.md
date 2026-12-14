@@ -133,7 +133,7 @@ keeps the row as a browser shows it; the bar's Panel tab is the whole row
   sideways itself. A gesture starts at its first wheel event, the only cancelable one (so the
   listener is not passive), or after a 260 ms pause. `scrollBounce` does nothing for the panel:
   Chromium bounces only a window's own document, not one in a frame, nor a scroller in a page.
-- Search stays Cmd/Ctrl+F (Space menu) and the command box on home.
+- Search stays Cmd/Ctrl+F (Edit menu) and the command box on home.
 
 ### The panel's own pages
 
@@ -503,12 +503,12 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
 
 ## The shell
 
-- **App menu.** The Space menu and its shortcuts, with Cmd on macOS and Ctrl elsewhere: Back to Space, Home, Screens, Settings, Previous and Next Page, Inbox, Chat,
+- **App menu.** The Space menu and its shortcuts, with Cmd on macOS and Ctrl elsewhere: Back to Space, Library, Screens, New Screen, Settings, Previous and Next Page, Inbox, Chat,
   Terminal, Web Panel, Reload, Open in Browser, and Cmd/Ctrl+1–9 for the Spaces. The commands act
   on the panel through what it already answers to (`src/main/panel-commands.ts`):
   - Settings, Inbox and Terminal open that built-in's tab ([The panel's own pages](#the-panels-own-pages));
     Chat sets the panel's `#chat` link (the floating chat).
-  - Search presses Mod+K.
+  - Edit › Search presses Mod+K in the panel.
   - Previous and Next Page press the arrow keys (between the screens only).
   - Library, Screens and New Screen set the panel's page links (`#library`, `#screen=1`,
     `#new-screen`), see [The Library and the Panel](#the-library-and-the-panel).
@@ -554,8 +554,8 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   - `chat?agent=&text=` opens Quick Chat with that agent. The text goes into the field without
     being sent (at most 20,000 characters).
 - **Second launch.** A second launch hands over its `aispace://` link, `--route`, `--open`,
-  `--quick-chat` and `--dictate` to the running client, then exits. With none of them the window is
-  shown.
+  `--quick-chat`, `--dictate` and `--note` to the running client, then exits. With none of them the
+  window is shown.
 - **`--quick-chat`** opens [Quick Chat](#quick-chat) only: asked alone it shows no main window, at
   the first launch (the window is made hidden) and from a second launch.
 - **`--dictate`** toggles voice input ([Voice in any app](#voice-in-any-app)). Asked alone it shows
@@ -691,8 +691,8 @@ looked at, the client waits for the answer, for up to five seconds (`settingsPla
 - **What is posted.** After each look at a Space (every 30 s, every saved Space), its unread
   threads that are new or changed are posted as system notifications, at most five a look.
   - The first look at a Space only records what is there.
-  - The record is kept per Space in `config/desktop-inbox-seen.json`, so a restart posts nothing
-    twice.
+  - The record is kept per Space in `desktop-inbox-seen.json` in the client's config folder
+    (beside `connections.json` and `desktop-settings.json`), so a restart posts nothing twice.
 - **Content.** The title is the thread's title or its app. The subtitle (macOS) is the app, plus
   the Space's name when there are several Spaces. The text is the thread's text. Alerts and
   warnings play a sound.
@@ -814,8 +814,9 @@ Hold the key anywhere, talk, and let go. The words go into the field in front.
   unless something else was copied meanwhile. Electron has no clipboard change count, so "still
   ours" compares the text. When no keystroke can be posted (no Accessibility on macOS, Wayland),
   the words stay on the clipboard and the overlay says so.
-- **Language.** Same as the client, detect, or 中文 / English / 日本語 / 한국어 (Settings ›
-  Voice). It is sent in the socket's `start` message and with the clip.
+- **Language.** Same as the client, detect, or 中文 / English / 日本語 / 한국어 (in the Space's
+  Settings › General when connected, and in Desktop Client's Settings › Voice when standalone).
+  It is sent in the socket's `start` message and with the clip.
 
 ### The keys
 
@@ -912,7 +913,7 @@ It shows:
   once" (Seen ✓), then "hold it, speak, let go: the words go to <app>". It is a short checklist,
   not a wizard.
 - Toggles for both keys and, with the hook, their key choices; a warning if both use the same key.
-- The note's app, "attach a screenshot", and the voice language.
+- The note's app, "attach a screenshot", and (when standalone, with no Space connected) the voice language; when connected, Voice language lives in the Space's Settings › General.
 - Permissions:
   - macOS: Accessibility, Microphone and Screen Recording, each with Open Settings (the
     microphone offers Allow while the system has not asked yet).
@@ -1001,8 +1002,10 @@ Quick Chat requests.
 
 ### The desk pet
 
-Settings › Desk Pet: Where (In the window, On the desktop, Off) and Size (small 60, medium 80,
-large 110 px). In the window, the default, it is the web panel's own pet (`src/web/Pet.tsx`),
+When connected, the desk pet controls live in the Space's Settings › General (under the pet row:
+"Show the pet on the desktop" and Size: small 60, medium 80, large 110 px); when standalone with no
+Space, they live in Desktop Client's Settings › Desk Pet (Where: In the window, On the desktop,
+Off; and Size). In the window, the default, it is the web panel's own pet (`src/web/Pet.tsx`),
 which the panel draws inside its frame with its own setting.
 
 On the desktop it walks and rests along the bottom of the primary display's work area (above the
@@ -1102,7 +1105,7 @@ no fixture for.
 - **Driven flows** run with the screenshots, in hidden runs. Each prints `[drive] ok|fail` with
   what it found:
   - the Space's own sign-in and the access layer's sign-in;
-  - `panel-commands`: the menu's Inbox opens the Inbox's tab, Home the Library, Screens home;
+  - `panel-commands`: the menu's Inbox opens the Inbox's tab, Library the Library, Screens home;
   - `screens`: the row and the Panel tab (two screens on the fake Space): Next and Previous Page
     stop at the ends, the library and the last screen, Previous Page, ← and a swipe from home reach
     the library and Next Page, → and a swipe come back, both edges at home and only the right one in

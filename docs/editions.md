@@ -171,7 +171,7 @@ Space** and **Connect to a Remote AI Space**. The first connects to the Space on
 that answers is connected to, a stopped one the client manages is started, and with none the client
 installs the Server it carries behind a single progress bar, then connects. A Server that runs from
 a source checkout, or one the client cannot tell, is connected to but never installed over. The
-remote entry is the address form. Afterwards Preferences › This Computer's Space starts, stops,
+remote entry is the address form. Afterwards Settings › Desktop Client › This Computer's Space starts, stops,
 restarts, updates and uninstalls the Server the client installed
 ([electron-desktop.md](electron-desktop.md#this-computers-space)). Removing the app leaves AI Space
 in place. Remote use needs no Bun, no Git and no developer tools on the client machine.
@@ -181,7 +181,7 @@ behind its access layer. A connection counts only after the client has checked t
 API answer, not because a port answered ([electron-desktop.md](electron-desktop.md#connections-and-the-first-launch)).
 
 **Today:** the desktop client (macOS arm64 and x64, Windows x64, Linux x64 and arm64) and the
-iPhone client connect to existing Spaces, and the desktop client installs and manages the Server on
+iPhone and Android clients connect to existing Spaces, and the desktop client installs and manages the Server on
 its own computer. A release tag builds the desktop client on all three systems: a `.dmg`
 signed and notarized once the Developer ID secrets are configured, the Windows installer not signed
 yet, the Linux AppImage and tarball ([release.md](release.md)). Missing: the Developer ID

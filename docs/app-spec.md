@@ -6,7 +6,7 @@ Spec version: `1`. An app states the version it targets with `spec: 1` at the to
 
 Time-related fields and behavior follow [Time and timezone conventions](time.md): distinguish instants from calendar dates, declare schedule zones, and use consistent user-timezone context across web, CLI and AI inputs. The document separates requirements for new work from existing implementation gaps.
 
-Status: the `tasks`, `storage` and `notify` sections, the top-level identity fields, `agents` (chat), `widgets`, the panel, the workspace layout and the `space.env` hand-over are implemented. `skills` mounting, the JSON Schema and `validate` are specified here first and implemented next; the [status table](#implementation-status) at the end tracks it.
+Status: the `tasks`, `storage` and `notify` sections, the top-level identity fields, `agents` (chat), `widgets`, skills linking and chat agent skill indexing, the panel, the workspace layout and the `space.env` hand-over are implemented. The JSON Schema, `validate`, `/api/spec` and scheduled-task skills remain pending; the [status table](#implementation-status) at the end tracks it.
 
 ## What an app is
 
@@ -20,7 +20,7 @@ An app is the unit of ownership in ai-space. It is one directory, one git reposi
 - **storage**: databases and blob stores ai-space provisions for the app;
 - **notify**: the chat channels the app may send notifications to.
 
-The model is the Android one: the app declares its widgets and agents, ships them in its own repository, and the space's web UI is the launcher that lists, places and routes them. Nothing in the space exists outside an app except the space's own services and the space agent (`space/assistant`), the default chat identity that works in the workspace root; see [panel.md](panel.md).
+The model is the Android one: the app declares its widgets and agents, ships them in its own repository, and the space's web UI is the launcher that lists, places and routes them. Nothing in the space exists outside an app except the space's own services and the built-in Space agents (`space/assistant`, the default chat identity in the workspace root, along with `space/director`, `space/engineer` and `space/ui-fixer`); see [panel.md](panel.md).
 
 Six rules apply to every app:
 
@@ -63,7 +63,7 @@ Runtime state never lives in the app directory. ai-space keeps it under `<worksp
 
 This is the active spec-1 contract. The separate [application package contract](app-packages.md) defines spec 2 and its implementation boundary; a legacy sync rejects spec 2 until package activation is supported.
 
-The manifest is a YAML mapping. Parsing is strict: an unknown top-level key, a wrong type or a bad value rejects the whole app, so nothing partially applies. `${VAR}` and `${VAR:-default}` placeholders in strings are resolved from `<workspace>/.env` and the process environment at sync time.
+The manifest is a YAML mapping. Parsing is strict: an unknown top-level key, a wrong type or a bad value rejects the whole app, so nothing partially applies. `${VAR}` and `${VAR:-default}` placeholders are resolved from `<workspace>/.env` and the process environment at service reconciliation time (`service.command` and `service.env` under `SPACE_SUPERVISOR=space`) and at task run time (`run.http` and `run.command`), rather than across all manifest fields at sync time.
 
 ### Top level
 
@@ -173,7 +173,7 @@ agents:
 | `skills` | App-local paths (`./...`) or shared skills (`space:<name>`). See [Skills](#skills). |
 | `memory` | Which long-term memory directory the session mounts. |
 
-Scheduled agent runs are not agents. They are tasks with an `agent` target (see [`tasks`](#tasks)); a task may reuse a declared agent's configuration with `run: { agent: { use: assistant, prompt: prompts/daily.md } }`.
+Scheduled agent runs are not agents. They are tasks with an `agent` target (see [`tasks`](#tasks)); a task may reuse a declared agent's configuration with `run: { agent: { use: assistant, prompt: prompts/daily.md } }` (`use` is not yet wired in the scheduler runner; specify explicit fields for now).
 
 ### `widgets`
 
@@ -361,7 +361,7 @@ Skills are instructions a runtime loads for a session. They follow the Claude Co
 
 Two homes:
 
-- **App skills** live in the app repository under `skills/<skill>/SKILL.md`. They ship with the app and are private to it. Declare them on the agents that use them; the `skills:` top-level section is only needed to expose them for scheduled agent tasks or to give them a title.
+- **App skills** live in the app repository under `skills/<skill>/SKILL.md`. They ship with the app and are private to it. Declare them on the agents that use them; the top-level `skills:` section is currently accepted as a reserved no-op (scheduled-task skill mounting is not yet wired).
 - **Shared skills** live in ai-space under `skills/<skill>/` and are referenced as `space:<skill>`. A skill becomes shared when it is about the space itself or many apps need it.
 - **Another app's skill** is referenced as `<app>:<skill>`: the skill of that name in the other app's `skills/` (or `.claude/skills/`). This is how an agent uses a neighbour's workflow (market-infer's analyst searches whymove's news with `whymove:news-search`) without copying it; the skill stays with the app that owns the data it reads. It must be portable in the sense below, since it runs from the other app's directory.
 
@@ -369,7 +369,7 @@ An agent's list takes `./skills` (every skill under it), `./skills/<skill>` (one
 
 ```yaml
 skills:
-  - path: skills/import-notes      # optional listing; agents reference skills directly
+  - path: skills/import-notes      # accepted as a reserved no-op; agents reference skills directly
 ```
 
 **A skill is portable.** The same file runs on the host in a scheduled agent session, in a session an operator starts by hand in the workspace, and on a development machine that reaches the host over ssh, so it never hardcodes a machine: no hostname, IP address, ssh alias, home directory, absolute path outside the workspace, or environment marker of its own (a `PROD=1` that only one machine sets) to tell those places apart. It reads paths from the variables ai-space hands the app (`SPACE_APP_DIR`, `SPACE_APP_DATA_DIR`, `DATABASE_URL` / `DATABASE_URL_<NAME>`, `BLOB_URL`; on the host they are in `data/<app>/space.env` and printed by `bun src/index.ts env <app>`), the API from `SPACE_API_URL`, and where it is running from the workspace `AGENTS.md`, whose "This machine" section names the host, user and workspace. A skill that must reach another machine takes that host from the operator's notes there (`AGENTS.local.md`) or asks, and says in its text that it does. The test is that moving the app to another host changes nothing in the skill. The same holds for agent prompts and task prompts. [machines.md](machines.md) has the reasoning, a locator-script pattern and the pitfalls.
@@ -449,11 +449,17 @@ provides:
       idempotent: true
       result: receipt                                # list | receipt | value
       inputs: [{ name: title, type: text, label: Title, required: true, query: true }]
+  capture-image:
+    http: { method: POST, path: /api/capture }
+    capture:                                         # optional: offered in clients' capture picker
+      kinds: [image]                                 # image, text, or both
+      title: Capture
+      i18n: { zh: { title: 随手记 } }
 ```
 
 An optional `action.patterns` list defines full-sentence search templates with alternatives, optional phrases and named input slots; custom additions can also be stored through the Shortcuts API without changing the manifest. See [sentence patterns](shortcuts.md#sentence-patterns).
 
-An `action:` block makes the capability something the operator runs directly; its inputs, results and rules are in [shortcuts.md](shortcuts.md#app-actions).
+An `action:` block makes the capability something the operator runs directly; its inputs, results and rules are in [shortcuts.md](shortcuts.md#app-actions). A `capture:` block registers the capability as a target for client image or text captures; see [events.md](events.md#capture).
 
 http deliveries and calls reach the app's declared `service` on loopback; the app trusts `x-space-event-id` / `x-space-caller` from there and dedupes deliveries on the event id (at-least-once).
 
@@ -476,7 +482,9 @@ Optional. Every app with a data directory is snapshotted daily without declaring
 ```yaml
 backup: false                      # opt out; or a mapping:
 backup:
+  enabled: true                    # default: true; false opts out
   schedule: "0 3 * * *"            # default: the workspace hour with a per-app minute
+  timezone: Asia/Shanghai          # optional IANA timezone for schedule (required in spec 2 when schedule is set)
   timeout: 90m                     # default: SPACE_BACKUP_TIMEOUT_MIN (30m)
   keep: { daily: 1, weekly: 1, monthly: 1 }
   include: [databases, files]      # add blobs for a filesystem blob store
@@ -648,7 +656,7 @@ Environment, always:
 | `SPACE_APP_DATA_DIR` | Absolute path of `<workspace>/data/<name>/`. |
 | `SPACE_API_URL` | Base URL of the Space API, loopback. Written to `space.env`. |
 | `SPACE_NAME` | What this space calls itself ([machines.md](machines.md)); the name a hub and other machines know it by. Written to `space.env`. |
-| `SPACE_APP_TOKEN` | Per-app bearer token for the Space API; identifies the app on `POST /api/notify`, `POST /api/events`, `GET /api/events/stream`, `POST /api/call/*`, `POST /api/model/run` and the `/api/chat/*` routes. Written to `space.env`. |
+| `SPACE_APP_TOKEN` | Per-app bearer token for the Space API; identifies the app on `POST /api/notify`, `POST /api/events`, `GET /api/events/stream`, `POST /api/call/*`, `POST /api/model/run`, `/api/speech/*`, `/api/agents/*`, the `/api/chat/*` routes, and app-readable read endpoints (`GET /api/apps`, `/api/services`, `/api/peers`, `/api/checks`, `/api/space/uptime`). Written to `space.env`. |
 | `PORT` | For services, and for the app's http and command tasks: the declared `service.port`. |
 | `SPACE_AGENT_ID` | For an agent's chat turn: the agent's id, `<app>/<agent>`. A command the agent runs can record it next to the runtime's own session id, so that an app allowed to reach that agent can continue the conversation later. |
 | `SPACE_TRIGGER` | For task runs: `schedule`, `manual` or `event`. With events, `SPACE_EVENT` (the latest) and `SPACE_EVENTS` (all) as JSON. |
@@ -659,7 +667,7 @@ API, for apps and their agents:
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/apps` | Every app with its status, agents and widgets; an app reading it with its own token gets each app's public `url`, never the loopback form a person's client at this machine is given ([router](router.md#a-viewer-on-this-machine)). |
+| `GET /api/apps` | Every app with its status, agents and widgets; an app reading it with its own token gets each app's public `url`, never the loopback form a person's client at this machine is given ([router](router.md#a-viewer-at-this-machine)). |
 | `POST /api/apps`, `PATCH`/`DELETE /api/apps/:app` | Create a manifest-only app, hide an app, uninstall an app (service stopped, directory out of the workspace, data kept). |
 | `GET /api/tasks`, `POST /api/tasks/:id/run` | Inspect and trigger the app's own tasks. |
 | `POST /api/events`, `GET /api/events` | Publish an event for other apps (`{ name, data }`, stored as `<app>/<name>`); read recent events. |
@@ -708,7 +716,7 @@ The button shows only when the owner turned it on for the app (Settings → Fix 
 
 ## App pages
 
-Every page an app shows people keeps three rules. Each was missed in app after app and fixed by hand afterwards (pages shipped inside a frame, in one language, or with no way to change the theme), so they are part of the contract. Both templates start with them (the package template's `public/`, docs/app-studio.md), and the app template styles in style-book (`cream-chat`) carry them too.
+Every page an app shows people keeps three rules. Each was missed in app after app and fixed by hand afterwards (pages shipped inside a frame, in one language, or with no way to change the theme), so they are part of the contract. The package template (`skills/space-app/package-template/public/`, [app-studio.md](app-studio.md)) starts with all three rules (full-bleed, i18n, theme) as well as the usage and feedback scripts, while the spec-1 template (`skills/space-app/templates/`) includes the usage and feedback scripts; the app template styles in style-book (`cream-chat`) carry the three rules too.
 
 1. **Full-bleed.** The app's layout is the viewport and fills the window edge to edge, on a desktop and on a phone. No page padding, outer border, rounded card or shadow around the app as a whole, and no "wall" color showing around it. Regions (sidebar, toolbar, content) reach the edges and are separated by 1px rules. A reading column may cap its width inside a region; the region's background still reaches the edges.
 2. **Chinese and English.** Every visible string (headings, buttons, placeholders, empty states, errors, `title`, `aria-label`, `<title>`, date and time formats) comes from a dictionary with `zh` and `en`, and a visible switch (中 / EN) changes it at once. The page resolves its language from the `?lang=` hint the panel adds ([i18n.md](i18n.md#apps)), then the choice saved in `localStorage`, then `navigator.languages`, then English. A spec-1 manifest declares `url: /?lang={lang}` (or the full URL with that query) so the panel can pass its language; a package (spec 2) is opened at the Space's own URL and falls back to the saved choice and the browser. Either way the manifest gives an `i18n: zh:` title and description. Text written by people, agents or models is shown as written; error messages the server returns are mapped to the page's language or returned as codes.

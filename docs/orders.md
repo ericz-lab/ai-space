@@ -243,10 +243,11 @@ This is narrower than `SPACE_AGENT_CALLERS`, which lets a whole app reach every 
 The agent uses them through the CLI, which reads `SPACE_API_URL` and `SPACE_RUN_TOKEN` from its environment:
 
 ```
-space delegate start <role> --brief-file <path>   [--continue <id>]
+space delegate start <role> (--brief "<text>" | --brief-file <path|->) [--continue <id>] [--image <order>...]
 space delegate say   <id> "<message>"
 space delegate stop  <id>
 space delegate show  <id>
+space delegate ls    [--session <sid>]
 ```
 
 - **start** opens an interactive turn of the delegate with the brief as its message and the member's model and permission mode. `continue` starts it on the session of an earlier delegation of the same delegator (the delegate remembers what it did); without it the delegate starts a fresh session. `images` passes an order's screenshot along as a chat image. It answers at once with the delegation's id; it does not wait for the work.
@@ -257,6 +258,7 @@ space delegate show  <id>
   | Claude Code | read once the running tool call ends | refused (409) |
   | Codex | `turn/steer` into the running turn | refused (409) |
   | DeepSeek Harness | not supported (409) | |
+  | Antigravity CLI (`agy-cli`) | not supported (409) | |
 
   The route turns each refusal into `{ ok: false, reason: "ended" }` or `{ ok: false, reason: "unsupported" }`. It never resends or queues on its own: the delegator is told the message was not taken and decides (start again with `continue`, or leave it).
 - **stop** calls the run's `stop` and answers with `last`, the delegate's final output up to that point. Files the delegate already changed are not restored; the delegator reads `last` and decides.
@@ -277,8 +279,8 @@ Two tables in `space.db` (`src/space/agents/delegations.ts`):
 
 | table | holds |
 | --- | --- |
-| `delegations` | `id`, `from_agent`, `from_session`, `to_agent`, `to_machine` (empty = this Space), `to_session`, `run_id`, `state` (`running`, `waiting` for an approval, `done`, `error`, `stopped`, `timeout`, `interrupted`), `order_id` (when it came from an order), `created_at`, `ended_at` |
-| `delegation_notes` | `delegation_id`, `seq`, `at`, `kind` (`brief`, `say`, `stop`, `result`), `text`, `taken` (for `say`: accepted by the runtime), `read_at` (for `say`: when the runtime reported the agent read it, from the run's `{"type":"steer"}` event) |
+| `delegations` | `id`, `from_agent`, `from_session`, `from_run`, `to_agent`, `to_role`, `to_title`, `to_machine` (empty = this Space), `to_session`, `run_id`, `state` (`running`, `waiting` for an approval, `done`, `error`, `stopped`, `timeout`, `interrupted`), `permission`, `order_id` (when it came from an order), `continued`, `delivered`, `created_at`, `ended_at`, `to_seq`, `unreachable_since` |
+| `delegation_notes` | `delegation_id`, `seq`, `at`, `kind` (`brief`, `say`, `stop`, `result`), `text`, `taken` (for `say`: accepted by the runtime), `read_at` (for `say`: when the runtime reported the agent read it, from the run's `{"type":"steer"}` event), `reason` |
 
 The brief is never overwritten. Every later message and the stop are appended, so the record shows how the request changed and what the delegate had been told at each point. The delegate's own steps (files read, commands run) stay in its session, where they already are; the record points at it.
 
@@ -354,7 +356,7 @@ Each phase is usable alone and is tested before the next: unit tests for the sto
 Code: `src/space/orders/` (store, sorting, prompt, service, routes, status line), `src/space/team/` (the Director's row), `src/space/bus/builtin.ts` (ai-space's own bus entry), `src/web/Orders.tsx` (the page). Where it differs from the sections above, this is what runs:
 
 - **The target is a bus capability.** ai-space registers itself in the bus as the app `space` (`Bus.syncBuiltin`, docs/events.md#events-of-ai-space-itself) with the capability `order`, answered in process. So `captureTargets` and `forwardToTarget` are unchanged: `space/order` is listed because the bus lists it, a peer's snapshot carries it, and a hub forwards `<peer>/space/order` like any target. The handler takes calls only from `space` (this Space's operator) or `<hub>/space` (a hub's operator forwarding); an app calling it gets 403.
-- **Events.** `space/peer.renamed` was published before this; what is new is that `space` is in the catalogue (`GET /api/capabilities`) with its four events, so `consumes` can name them. `order.issued` carries the text clipped to 600 characters, like every `summary`. `url` is relative to the Space that keeps the order: `/#order=<id>`.
+- **Events.** `space/peer.renamed` was published before this; what is new is that `space` is in the catalogue (`GET /api/capabilities`) with its seven events (the four `order.*` events from phase 1 and the three `delegation.*` events added in phase 2), so `consumes` can name them. `order.issued` carries the text clipped to 600 characters, like every `summary`. `url` is relative to the Space that keeps the order: `/#order=<id>`.
 - **`sorting` is a count, not a topic state.** An order not yet sorted has no topic; the page shows "n being sorted". A topic is `working`, `needs-you`, `done` or `failed`.
 - **State.** The service follows each Director run on a topic's session: the ones it starts and the ones the person starts in the chat on that session (`RunRegistry.watch`). `needs-you` comes from an open approval or question of the run, or from the status line `〔状态: needs-you〕` at the end of the reply (also read: `status`, `[]`/`【】`, a full-width colon). A run that ends stopped is `done`; `error`, `timeout`, `interrupted` are `failed` with the reason as the summary. At start, a topic left `working` by a run that is no longer running becomes `failed` ("ai-space restarted during the turn").
 - **Busy topic.** If the topic's run is running, the order is steered into it. If the steer fails and the run still runs (DeepSeek Harness, a runtime without steering) the order waits for the turn's end; if the run has just ended, or the chat answers 409 for a turn the person started between the look and the start, the service tries again (three rounds), so the order goes into that turn or starts the next one. A turn that does not start at all (no runtime, a refused request) leaves the order waiting and the topic `failed` with the reason; "Send again" on the page retries.

@@ -23,7 +23,7 @@ The runtime name hides which machine runs a call. `codex/basic` may run on this 
 
 A call has two independent parts:
 
-- **Runtime**: the process that talks to the model. A live chat keeps one CLI process per conversation (`claude -p --input-format stream-json`, `codex app-server`, `dsh --profile acp`) and talks to it over stdio. Approvals, steering and stop go to that process (`src/space/runtimes/live.ts`). A runtime process always runs on one machine.
+- **Runtime**: the process that talks to the model. A live chat keeps one CLI process per conversation (`claude -p --input-format stream-json`, `codex app-server`, `dsh --profile acp`, `agy acp`) and talks to it over stdio. Approvals, steering and stop go to that process (`src/space/runtimes/live.ts`). A runtime process always runs on one machine.
 - **Peer**: forwarding between machines. For a peer agent, the hub forwards `/api/peers/<peer>/agents/<app>/<agent>/chat` and the run routes (`stop`, `steer`, `approvals`) to the peer and streams the SSE back unchanged. The peer holds no process for the hub; it only carries requests and event streams.
 
 So the long connection of an agent chat belongs to the runtime, on the machine where the app lives. The peer only carries the browser's requests to that machine. This proposal keeps that split and gives `complete` the same shape.
@@ -135,7 +135,7 @@ runtimes:
 
 ## Ledger
 
-`model_calls` gains a `machine` column. It holds the machine that ran the call: empty for this machine, otherwise the peer, the `machines:` name, or a runtime's own ssh host. `backend` keeps describing the path: `local`, `ssh:<alias>`, `api`, and a new value `peer:<name>`.
+`model_calls` gains a `machine` column. It holds the machine that ran the call: empty for this machine, otherwise the peer, the `machines:` name, or a runtime's own ssh host. `backend` keeps describing the path: `local`, `ssh:<alias>`, `api`, `gateway`, and `peer:<name>`.
 
 A call forwarded to a peer writes two rows:
 
@@ -148,7 +148,7 @@ The hub row keeps per-app views correct where the app lives. The peer row makes 
 
 ### The hub's usage page
 
-The hub's Settings → Model usage (`GET /api/model/usage`, `GET /api/model/calls`) shows every peer's calls with its own. Code: `model/report.ts` (the report, a peer's rows as the hub shows them, the merge), `peers/ledgers.ts` (asking the peers), `createPeerUsageRoutes` in `model/api.ts` (the peer side).
+The hub's Settings → Usage → Model usage (`GET /api/model/usage`, `GET /api/model/calls`) shows every peer's calls with its own. Code: `model/report.ts` (the report, a peer's rows as the hub shows them, the merge), `peers/ledgers.ts` (asking the peers), `createPeerUsageRoutes` in `model/api.ts` (the peer side).
 
 - **Who started the call** is the row kept: the caller's `origin: run` (or `task`) row. A peer's app shows as `<peer>/<app>`, under the name the hub gives the peer.
 - **Where it ran** is the machine: a row the peer ran itself names the peer; a row it sent on keeps the machine it names. The page shows the model as `<machine>:<model>` (`david:gpt-6-luna`), whichever space made the call, and the bare model for a call the hub ran.
@@ -164,7 +164,7 @@ Recent calls from a peer carry `peer` and `peerId` (the peer's own id); their `i
 
 - **reachable**: false when ssh to a `machines:` login (or a runtime's own ssh host) fails; installed and signed in are then unknown.
 - **installed**: the CLI is found on the `PATH` the service actually runs with, not the operator's login shell. Over ssh, on that machine's login `PATH`, as the adapters run it.
-- **signed in**: probes that spend no tokens, at boot and every hour: `claude auth status` (its `loggedIn`), `codex login status` (exit 0), and for DeepSeek Harness the API key in the harness home's `.env` or, with `provider: deepseek-account`, its `.credentials.yaml`. An API runtime is signed in when its key is set.
+- **signed in**: probes that spend no tokens, at boot and every hour: `claude auth status` (its `loggedIn`), `codex login status` (exit 0), `agy models` for Antigravity CLI (local-only, chat and agent runs only), and for DeepSeek Harness the API key in the harness home's `.env` or, with `provider: deepseek-account`, its `.credentials.yaml`. An API runtime is signed in when its key is set.
 - **limited until**, with its cause: a failed call is sorted into one of six causes by its message (`src/space/model/failure.ts`), and four of them rest the cell:
 
   | cause | read from | rest |
@@ -187,13 +187,13 @@ Settings → Status shows the table; a resting cell names its cause (quota used 
 
 ## Inventory
 
-The status table covers configured runtimes; the inventory answers "which agent CLIs does each machine have". At boot, every hour and on demand, each machine (this one and every `machines:` login) is probed for `claude`, `codex` and `dsh` by name, whether or not a runtime uses them: installed, version, signed in. Here the search also covers the user's tool directories (`~/.local/bin`, `/opt/homebrew/bin`, …) and the DeepSeek Harness app's own CLI, so a CLI the service's `PATH` does not have is still found, with its path. A peer probes itself and puts its own row in its snapshot (`inventory`, without paths), whatever `SPACE_PEER_MODEL` says; an older peer has none and is shown as such.
+The status table covers configured runtimes; the inventory answers "which agent CLIs does each machine have". At boot, every hour and on demand, each machine (this one and every `machines:` login) is probed for `claude`, `codex`, `dsh` and `agy` by name (with `agy-cli` local-only and chat/agent-only), whether or not a runtime uses them: installed, version, signed in. Here the search also covers the user's tool directories (`~/.local/bin`, `/opt/homebrew/bin`, …) and the DeepSeek Harness app's own CLI, so a CLI the service's `PATH` does not have is still found, with its path. A peer probes itself and puts its own row in its snapshot (`inventory`, without paths), whatever `SPACE_PEER_MODEL` says; an older peer has none and is shown as such.
 
 - `GET /api/model/inventory`: `{ machines: [{ machine, via: local|ssh|peer, reachable?, stale?, old?, clis: [{ cli, kind, installed?, signedIn?, version?, path?, configured, runtimes }] }] }`. For a configured CLI the runtime's own probe (its own `bin`) wins; discovery fills in the rest.
 - `POST /api/model/status/probe` (operator): probe every runtime and CLI again now and refresh the peers' snapshots; answers as `GET`. Settings → Models has a **Check again** button for it, so a CLI installed or signed in a minute ago does not wait for the hourly probe.
 - `POST /api/model/runtimes {kind}` (operator): add a CLI found here that no runtime uses to `runtimes.yaml`, under its name (`codex`, else `codex-2`, …) with the absolute path this side found. The path never comes from the request; the file is edited as text, so comments stay, and the result must parse before it is written. Without a file, it starts from the runtimes the environment describes (keys stay in the environment). The runtime is offered after ai-space restarts. A peer's row is read-only: its CLIs are added on the peer.
 - [magpie](model-gateway.md#magpie): the inventory also says whether magpie's gateway answers on this machine and with which models (`magpie` in `GET /api/model/inventory`: `running`, `models`, `configured`, the runtimes that use it, and which form adding it would write). `POST /api/model/runtimes {kind: "magpie", models: {basic, intermediate, …} | model}` (operator) writes a runtime through it: the Claude Code form when `claude` is installed here, else the API form with `MAGPIE_API_KEY` in `.env`. Refused (409) when the gateway does not answer or a runtime already uses it. Settings → Gateway shows it as magpie's row ([model-gateway.md](model-gateway.md#settings)).
-- The [built-in model gateway](model-gateway.md#settings): `gateway` in `GET /api/model/inventory` (whether it answers, each provider with its bases, on/off and rest, its models, its `tiers:` and the runtimes with `gateway: space`). `PUT /api/model/gateway/tiers {tiers}` (operator) writes its tiers to `gateway.yaml`.
+- The [built-in model gateway](model-gateway.md#settings): `GET /api/model/inventory` includes `gatewayRuntimes` (the runtimes with `gateway: space`); full gateway status, providers, models, and tiers come from `GET /api/model/gateway`, and `PUT /api/model/gateway/tiers {tiers}` (operator) writes its tiers to `gateway.yaml`.
 
 Settings → Models shows the inventory as a table (machine × CLI): version, signed in or not, the runtime that uses it, and the add button on this machine's row. Under it, a line names the runtimes whose tiers come from a model gateway and opens Settings → Gateway, where the built-in model gateway and magpie are configured ([model-gateway.md](model-gateway.md#settings)).
 
@@ -206,14 +206,14 @@ Without a fallback list, behaviour does not change: a call goes to the machine a
 ```yaml
 fallback:
   codex/basic: [box:codex/basic, dsh/basic]
-  intermediate: [claude/intermediate]     # a bare tier means the default runtime's: codex/intermediate here
+  codex/intermediate: [claude/intermediate]  # keys always include runtime/tier; a bare `intermediate` request matches the default runtime's entry
 ```
 
 **Loading.** The key and every entry are `[machine:]runtime/tier`. Each must name a configured runtime: here or on a `machines:` login (a peer's runtimes are checked when called, since the peer decides what it offers). The API runtime has no machine. An entry may not repeat itself or its key, and its tier may not be above the key's (`basic` < `junior` < `intermediate` < `advanced`), so a fallback never raises cost. A list that breaks a rule fails the load; an entry whose runtime was skipped for a missing key is dropped with a warning.
 
 **Which calls.** A call to `/api/model/run` whose resolved model is a key: the request's own model, or the one its app's layers chose (`codex/basic`, or a bare `basic` on a space whose default runtime is `codex`). A call another space forwarded here (`origin: peer`) does not fall back here: the caller's list decides. Image calls do not fall back.
 
-**Order.** The first choice, then the entries as written. Before anything runs, an entry that rests, is signed out, unreachable or not installed (as this space knows the cell: its own probes and the calls it sent there) moves after the others, in its own order, and is still tried: its rest may have ended, and dropping it could leave no candidate. An entry that cannot take this call is skipped with the reason: [placement](#placement) (full mode or machine tools on another machine), tools the runtime refuses (any for the API runtime, other than web tools for Codex and DeepSeek Harness), files (the API runtime, DeepSeek Harness).
+**Order.** The first choice, then the entries as written. Before anything runs, an entry that rests, is signed out, unreachable or not installed (as this space knows the cell: its own probes and the calls it sent there) moves after the others, in its own order, and is still tried: its rest may have ended, and dropping it could leave no candidate. An entry that cannot take this call is skipped with the reason: [placement](#placement) (full mode or machine tools on another machine), tools the runtime refuses (any for the API runtime, other than web tools for Codex and DeepSeek Harness), files (DeepSeek Harness).
 
 **When it moves on.** Only after a `credit`, `quota`, `rate` or `transport` failure ([status](#status)), and only while no output has reached the caller: once a streamed call has sent its first `delta`, a failure ends it there, so the caller never sees two halves. A refused sign-in, a bad request, a timeout or an abort ends the call. The candidates share the request's `timeoutMs`: the first gets all of it, each later one what is left, and none starts with less than 5 s left. The call holds one slot of the concurrency cap throughout.
 

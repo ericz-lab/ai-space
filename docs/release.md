@@ -103,7 +103,7 @@ The tag must equal `package.json`'s version, or the run stops at its first job. 
    `bun release/electron.ts --check-payload desktop/electron/release`. Right after the smoke test it
    uploads the payload archive as the artifact `server-<os>-<arch>`: one
    build serves both, so the standalone Server and the one inside the client are the same file.
-   Packaging has a 15-minute limit on Linux and Windows (40 on the Mac, for notarization), and its
+   Packaging has a 15-minute limit on Linux, 30 on Windows, and 40 on the Mac (for notarization), and its
    stdin is `/dev/null`: a hang fails that step with its log instead of eating the job's time. On
    Linux (x64 and arm64) electron-builder runs on Electron's own Node, not on Bun
    ([below](#ai-space-desktop)).
@@ -315,7 +315,7 @@ On the first install the workspace is new, and `init` makes it usable as it is
 ([install.md](install.md#a-new-workspace)): no app is cloned with git (apps come from the app
 catalog on the panel's first-use card), the package gateway gets a port (`SPACE_PACKAGE_PORT`, 8702
 next to 8700) so catalog apps open, and `runtimes.yaml` lists the agent CLIs found on the machine.
-When none is found (`claude`, `codex`, `dsh`) it says how to get one: ai-space works through one
+When none is found (`claude`, `codex`, `dsh`, `agy`) it says how to get one: ai-space works through one
 signed-in CLI, and the installer never installs one. An existing workspace's `.env` is never
 rewritten, so an upgrade changes none of its values. A new workspace needs nothing more; `space
 setup`, as in [install.md](install.md) step 4, is for the optional settings.
@@ -410,7 +410,7 @@ sleep turned off (`sudo pmset -a sleep 0`); the installer says so and changes ne
   It never installs an older version, and the same version counts as current whatever its commit,
   unless `--force`. `AI_SPACE_DOWNLOAD` replaces both sources.
 - **AI Space Desktop** (`desktop`): the client upgrades it, at launch when the Server it carries is
-  newer and the Space is idle, else from Settings › This Computer's Space › Update Now
+  newer and the Space is idle, else from Settings › Desktop Client › This Computer's Space › Update Now
   ([electron-desktop.md](electron-desktop.md#this-computers-space)), and never to an older one.
   `space upgrade` there says so and changes nothing; `--check` too.
 - `space upgrade --from <archive.tar.gz>`, on either: unpacks the archive, checks its `RELEASE.json`
@@ -554,6 +554,6 @@ What has to follow this change, and is not done by it:
   Server from the client, the panel opens and `space status` answers; quit the client and the Space
   still answers; on a Mac, the unpacked `runtime/bun` starts without a Gatekeeper prompt (the
   notarization note above). Then the client of the next version over it: the upgrade at launch keeps
-  the apps and data; Preferences › This Computer's Space › Uninstall… leaves the workspace.
+  the apps and data; Settings › Desktop Client › This Computer's Space › Uninstall… leaves the workspace.
 - A computer whose Server runs from a source checkout: the client connects, shows "Managed from
   source" and installs nothing, with the service stopped too.

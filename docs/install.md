@@ -82,7 +82,7 @@ Per-app runtimes (Python, uv, Node, ffmpeg) are installed when the app needs the
 
 ## 2. Claude Code
 
-The panel chat, `agent` scheduler targets and the "Add from link" flow all spawn `claude -p` as this user, so the CLI must be installed and logged in for this user, in this home.
+Claude Code is one supported runtime; panel chat, `agent` scheduler targets and the "Add from link" flow run on whichever runtime is configured ([runtimes.md](runtimes.md)). To use Claude Code, install and log in to the CLI as this user, in this home.
 
 ```bash
 curl -fsSL https://claude.ai/install.sh | bash      # native installer, no Node required
@@ -144,7 +144,7 @@ When `init` creates the workspace's `.env` (the first install, or `SPACE_HOME` p
 
 - `SPACE_DEFAULT_APPS=none`: nothing is cloned with git. Apps come from the app catalog, from the panel's first-use card or Add ([app-catalog.md](app-catalog.md)), and run as packages. A value given in the environment of that first `init` (`SPACE_DEFAULT_APPS=<clone URLs> bash deploy/install.sh`) is written instead.
 - `SPACE_PACKAGE_PORT`: the loopback gateway packaged apps open through ([app-packages.md](app-packages.md#application-entry-gateway)). It is `SPACE_PORT` + 2 (8702) when that port is free, any free port otherwise, or the value in the environment; keep it stable afterwards, since an app's origin, and so its browser storage, depends on it.
-- `runtimes.yaml`: the agent CLIs found on the machine (Claude Code, Codex, DeepSeek Harness, each by its absolute path), with `default:` the first of them, unless the environment already names a runtime (`SPACE_MODEL_BIN`, `SPACE_CHAT_BIN`, `SPACE_MODEL_SSH_HOST`, `SPACE_MODEL_API_KEY`) or the file exists. When Claude Code is not among them, `SPACE_MODEL_DEFAULT` is set to `junior` (that runtime's junior tier), since its built-in `sonnet` is a Claude model. No CLI found: no file, and one is added later in Settings, Models.
+- `runtimes.yaml`: the agent CLIs found on the machine (Claude Code, Codex, DeepSeek Harness, Antigravity CLI (`agy`), each by its absolute path), with `default:` the first completion-capable runtime (omitted if only `agy` is found), unless the environment already names a runtime (`SPACE_MODEL_BIN`, `SPACE_CHAT_BIN`, `SPACE_MODEL_SSH_HOST`, `SPACE_MODEL_API_KEY`) or the file exists. When Claude Code is not among them, `SPACE_MODEL_DEFAULT` is set to `junior` (that runtime's junior tier), since its built-in `sonnet` is a Claude model. No CLI found: no file, and one is added later in Settings, Models.
 
 A workspace whose `.env` already exists is never rewritten: it keeps what it had, including the old defaults below (no package gateway until `SPACE_PACKAGE_PORT` is set, the built-in default apps when `SPACE_DEFAULT_APPS` is unset). The web terminal stays off on a new workspace too: with `SPACE_AUTH=external` and no access layer, anything that reaches the loopback port would get a shell ([terminal.md](terminal.md)).
 
@@ -165,7 +165,7 @@ git push <host> main      # checks out into the unit's checkout (~/.ai-space/cor
 
 **Workspace `.env`**
 
-The interactive way: `space setup` (or `bun run setup` in `~/.ai-space/core`). It does the basic configuration: checks the tools of steps 1 and 2 (bun and one logged-in runtime: Claude Code, Codex or DeepSeek Harness; git and its identity are optional, needed only for apps from source, `space app new` and the Fix Engineer), offers [magpie](model-gateway.md#magpie) as a runtime when its gateway answers on this machine and lingering for the systemd user manager, asks for the core values below and who runs the apps' services. It then lists the extensions with their state and configures the ones you name, now or later with `space setup github`, `ingress`, `backup`, `notifications` or `peers`; an extension's tools (`gh`, `cloudflared`, `cf`, `caddy`, `tar`, `zstd`) are checked only when it is on. It sends a test message, probes the bucket, shows a summary with secrets masked, writes `~/.ai-space/.env` keeping every line it did not touch, restarts the unit, and ends with "Basic install: ready" or what is missing, then each extension as `off`, `on` or `incomplete`. Existing values are the defaults, so re-running it is how a value is changed later, and re-running the basic part keeps every extension's values.
+The interactive way: `space setup` (or `bun run setup` in `~/.ai-space/core`). It does the basic configuration: checks the tools of steps 1 and 2 (bun and one logged-in runtime: Claude Code, Codex, DeepSeek Harness or Antigravity CLI (`agy`); git and its identity are optional, needed only for apps from source, `space app new` and the Fix Engineer), offers [magpie](model-gateway.md#magpie) as a runtime when its gateway answers on this machine and lingering for the systemd user manager, asks for the core values below and who runs the apps' services. It then lists the extensions with their state and configures the ones you name, now or later with `space setup github`, `ingress`, `backup`, `notifications` or `peers`; an extension's tools (`gh`, `cloudflared`, `cf`, `caddy`, `tar`, `zstd`) are checked only when it is on. It sends a test message, probes the bucket, shows a summary with secrets masked, writes `~/.ai-space/.env` keeping every line it did not touch, restarts the unit, and ends with "Basic install: ready" or what is missing, then each extension as `off`, `on` or `incomplete`. Existing values are the defaults, so re-running it is how a value is changed later, and re-running the basic part keeps every extension's values.
 
 By hand: edit `~/.ai-space/.env`; `.env.example` in the checkout lists every key. Set now:
 
@@ -431,7 +431,7 @@ Then check, in this order:
 
 The Server runs on Windows itself, without WSL. The short way is AI Space Desktop for Windows: it carries the Server and installs it, with no Bun and nothing asked, into `%LOCALAPPDATA%\ai-space` with the workspace `%USERPROFILE%\.ai-space` and a Task Scheduler task as its background service ([electron-desktop.md](electron-desktop.md#this-computers-space), [release.md](release.md#installing-the-server)). Without the client, `irm https://ai-space.me/install.ps1 | iex` installs the same Server from the release's Windows x64 archive, which Windows on Arm runs emulated ([release.md](release.md#one-command-install)).
 
-To remove it, use Preferences › This Computer's Space › Uninstall… in the client, or in a new terminal (the installer put `space` on your `Path`):
+To remove it, use Settings › Desktop Client › This Computer's Space › Uninstall… in the client, or in a new terminal (the installer put `space` on your `Path`):
 
 ```powershell
 space uninstall --dry-run     # what it would do
@@ -469,7 +469,6 @@ Not there yet on Windows: an app run on its own (`space app mode APP standalone`
 - **The workspace `.env`.** `~/.ai-space/data/` is snapshotted daily to the R2 bucket once step 7 is done (see [backup.md](backup.md); `bun src/index.ts backups` lists them, `backup-verify` opens the newest). `~/.ai-space/.env` is never in a snapshot: keep a copy in the password manager.
 - **Handing a running machine over to `SPACE_SUPERVISOR=space`.** Done by hand, app by app, as [supervision.md](supervision.md#rollout) describes; a command that does it with a health check and a rollback is still to come. An app installer that writes its own unit must skip that when it sees `SPACE_SUPERVISOR=space` in its environment (`install-defaults` passes it), or its unit and the space's conflict.
 - **PostgreSQL.** Only if an app declares `storage.database: postgres`: install the server, create a superuser for ai-space, set `SPACE_PG_ADMIN_URL`.
-- **Codex.** The chat runtime is Claude Code only; a `codex` agent answers 501.
 
 ## Outside this repository
 

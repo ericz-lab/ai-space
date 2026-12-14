@@ -143,7 +143,7 @@ When the person sends the next message, ai-space puts one line before it if a ca
 The lines must reach ai-space whole:
 
 - **Claude Code** (live and headless): the tool result arrives as the CLI printed it.
-- **Codex** (live and headless) and **DeepSeek Harness live** (ACP; every client's chat is live): the output is cut at 12 000 characters before it is sent, keeping card lines whole after the cut (`clipOutput` in `src/space/runtimes/tool-text.ts`). Restored transcripts cut the same way.
+- **Codex** (live and headless), **DeepSeek Harness live** (ACP; every client's chat is live) and **Antigravity CLI** (`agy-cli`, live and headless): the output is cut at 12 000 characters before it is sent, keeping card lines whole after the cut (`clipOutput` in `src/space/runtimes/tool-text.ts`). Restored transcripts cut the same way.
 - **DeepSeek Harness headless** (`interactive: false`, API callers only) sends no successful tool results, and its transcripts record none: no cards there.
 - An agent that pipes the CLI's output (`| head`, `| grep`) can lose the line; an app whose agent does that tells it not to in its skill or prompt.
 

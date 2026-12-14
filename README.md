@@ -52,7 +52,7 @@ Underneath, the core gives every app what a running AI system needs and nobody w
 ## 🌟 Key features
 
 - 🏠 **Own everything.** One server, one directory (`~/.ai-space`), plain files and SQLite. Data leaves it only for the model runtimes, bucket and chat apps you configure.
-- 🤖 **Agents you already use.** Agents run as [Claude Code](https://claude.com/claude-code) or Codex sessions, with their skills, MCP tools and memory; the Anthropic API and DeepSeek Harness are runtimes too. → [runtimes](docs/runtimes.md)
+- 🤖 **Agents you already use.** Agents run as [Claude Code](https://claude.com/claude-code) or Codex sessions, with their skills, MCP tools and memory; the Anthropic API, DeepSeek Harness and Antigravity CLI (`agy`, for chat and agent tasks) are runtimes too. → [runtimes](docs/runtimes.md)
 - 🗓️ **Scheduler.** `at` / `every` / `cron` schedules and event triggers, with `http`, `command` and `agent` targets. → [scheduler](docs/scheduler.md)
 - 🔌 **Bus.** Events and calls between apps, delivered at least once, with a catalogue and a history. → [events](docs/events.md)
 - 🔔 **Notify.** One call reaches Telegram, Discord, Slack, Feishu, DingTalk, WeCom, Bark, ntfy or a webhook; queued, rate limited, retried, and gathered in a panel inbox. → [notify](docs/notify.md)
@@ -62,7 +62,7 @@ Underneath, the core gives every app what a running AI system needs and nobody w
 - 💾 **Storage & backup.** Per-app SQLite or PostgreSQL and a blob store; daily snapshots to any S3 bucket, weekly verification, restore. → [storage](docs/storage.md) · [backup](docs/backup.md)
 - 🛠️ **Supervision.** ai-space can run each app's service as a systemd user unit (a LaunchAgent on macOS) and keep it in step with the manifest. → [supervision](docs/supervision.md)
 - 🖥️ **Panel.** App launcher, agent chat, widgets, task history, inbox, in English or Chinese; it counts how often each app and agent is opened and for how long. → [panel](docs/panel.md) · [usage](docs/usage.md)
-- 💻 **Desktop app.** One client for Mac, Windows and Linux: the web panel in a window of its own, with a bar for Spaces and app tabs, a tray or menu bar icon, inbox notifications, Quick Chat over any app, voice input into any app and a floating ball; at first launch it offers two entries: connect to the AI Space on that computer (installed first from the Server the app carries, behind one progress bar, when there is none; then started, stopped, updated and uninstalled from Preferences) or to one on another machine. → [desktop client](docs/electron-desktop.md)
+- 💻 **Desktop app.** One client for Mac, Windows and Linux: the web panel in a window of its own, with a bar for Spaces and app tabs, a tray or menu bar icon, inbox notifications, Quick Chat over any app, voice input into any app and a floating ball; at first launch it offers two entries: connect to the AI Space on that computer (installed first from the Server the app carries, behind one progress bar, when there is none; then started, stopped, updated and uninstalled from Settings) or to one on another machine. → [desktop client](docs/electron-desktop.md)
 - 🌐 **Peers.** One panel over several machines. → [peers](docs/peers.md)
 - ⌨️ **Web terminal** (off by default) and a **`space` CLI** for everything the API does. → [terminal](docs/terminal.md) · [cli](docs/cli.md)
 
@@ -140,10 +140,10 @@ With only these, the basic install is complete: the panel is on loopback, opened
 - **Clients.** The web panel in any browser, AI Space Desktop on Mac, Linux and Windows, the mobile apps, the `space` CLI, and the coding agents that build apps with the shared skills. All of them talk to a Space through the one Space API.
 - **AI Space Server.** One Space per machine. On a desktop computer, AI Space Desktop carries it and installs it; on a server or a headless machine it is installed with one command from the release's Server archive (`curl -fsSL https://ai-space.me/install.sh | bash`), or from source (`deploy/install.sh`) for development and git-push deploys. The Space service (Bun) serves the Space API and the panel, handles sign-in, keeps the app registry, routes app hostnames and runs the package gateway.
 - **Apps.** Signed packages from the app catalog, or source apps built in `app-src` and App Studio. Each app may bring a service, widgets, agents, tasks and a pet, and calls the shared services instead of building its own: scheduler, bus, notify, chat, speech, storage, backup, supervision, shortcuts, models, terminal and Fix this.
-- **Agent runtimes.** Agent runs and model calls go to Claude Code, Codex, DeepSeek Harness or the Anthropic API, picked by four capability tiers.
+- **Agent runtimes.** Agent runs and model calls go to Claude Code, Codex, DeepSeek Harness, Antigravity CLI (`agy`, for chat and agent tasks) or the Anthropic API, picked by four capability tiers.
 - **Workspace.** Everything a Space owns lives in `~/.ai-space` as plain files and SQLite.
 - **Peers.** A hub Space shows one panel over several machines and forwards calls, model runs and terminals to its peers; each peer keeps its own workspace.
-- **Optional extensions.** `space setup ingress`, `backup`, `notifications` and `github` add a hostname behind a login, bucket snapshots, chat messages and repositories when you need them.
+- **Optional extensions.** `space setup ingress`, `backup`, `notifications`, `github` and `peers` add a hostname behind a login, bucket snapshots, chat messages, repositories and linked machines when you need them.
 
 The diagram is drawn on the whiteboard app (an ai-space app) and exported from it as SVG; edit the board and export again to change it.
 
@@ -162,7 +162,7 @@ Everything ai-space owns on a machine lives in one directory, `~/.ai-space` by d
 
 `bun run init` creates it. A new workspace starts ready to use: its `.env` turns on the package gateway that catalog apps open through, `runtimes.yaml` lists the agent CLIs found on the machine, and no app is cloned ([docs/install.md](docs/install.md#a-new-workspace)). A workspace made before keeps its default apps, each a public repository cloned into `apps/` and started by its own installer (today [ai-usage](https://github.com/ericz-lab/ai-usage)); `SPACE_DEFAULT_APPS=none` in `.env` skips them, a list of clone URLs replaces them.
 
-More apps come from the **app catalog** ([ai-space-apps](https://github.com/ericz-lab/ai-space-apps)): the panel's App Store, or `space app install <name>`. By default an app arrives as a signed package and nothing is cloned, fetched or run; `--source` clones it into `app-src/<name>` and builds it on your machine, so you can change it. Details in [docs/app-catalog.md](docs/app-catalog.md).
+More apps come from the **app catalog** ([ai-space-apps](https://github.com/ericz-lab/ai-space-apps)): the panel's App Store, or `space app install <name>`. By default an app arrives as a signed package and nothing is cloned, no dependencies are fetched, and no install script is run; `--source` clones it into `app-src/<name>` and builds it on your machine, so you can change it. Details in [docs/app-catalog.md](docs/app-catalog.md).
 
 ## ⌨️ Usage
 
@@ -175,7 +175,7 @@ space task run <app>/<task> --wait    # run a task now and wait for the result
 space logs <app> -f                   # follow an app's log
 space model usage                     # tokens by app and model
 space usage --window 7d               # opens and time in use by app and agent
-space notify send "hello"             # test the notification channels
+space notify test default             # test the notification channels
 space backup ls                       # snapshots of every app's data
 ```
 
@@ -218,7 +218,7 @@ In place: the scheduler (schedules and event triggers), the bus, storage (databa
 Next, roughly in order:
 
 - [ ] **Resource limits** in the unit of a supervised app.
-- [ ] **Skills mounting**: make `skills:` and `memory:` from the manifest available to agent sessions. Shared and app skills are already linked into `<workspace>/.claude/skills/`.
+- [ ] **Skills and memory mounting**: apply `memory:` from the manifest and `skills:` on scheduled agent tasks. Shared and app skills are already linked into `<workspace>/.claude/skills/`, and manifest `skills:` is resolved and injected into agent chat turns.
 - [ ] **Managed blob API**: index table, streaming routes and presigning on top of the blob stores that are already provisioned.
 - [ ] **App tooling**: `schema/space.schema.json`, `validate` and `/api/spec`.
 

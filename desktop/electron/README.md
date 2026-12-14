@@ -14,8 +14,8 @@ bun run electron:package     # installers into release/ (--dir for an unpacked a
 bun run release:electron     # (from the root) a release's files for this system into dist/ (docs/release.md#ai-space-desktop)
 bun release/electron.ts --dir                       # (from the root) the unpacked app; builds and checks its Server payload
 bun release/electron.ts --check-payload desktop/electron/release   # only the check of the Server inside a package
-bun dev/fake-space.ts --mode=access   # a stand-in Space on :8790 (modes: ready, access, builtin, not-a-space; --local, --app-origin, --files)
-bun dev/lifecycle.ts         # a visible self-test: window, tray, menus, links, second launch, quit
+bun dev/fake-space.ts --mode=access   # (here) a stand-in Space on :8790 (modes: ready, access, builtin, not-a-space; --local, --app-origin, --files)
+bun dev/lifecycle.ts         # (here) a visible self-test: window, tray, menus, links, second launch, quit
 bun run desktop-selftest     # (here) the floating ball and the note's key with real input (--wayland on Linux)
 bun run flicker              # (here, a desktop) every change of page recorded frame by frame; fails on a flash
 bun run portal-check         # (here, Linux) the Wayland GlobalShortcuts module against the real xdg-desktop-portal
@@ -44,14 +44,16 @@ src/main/features/           the features, one file each, listed in features/ind
 src/main/{mac,win,linux}/    per-system pieces with injected dependencies: macOS's key-release probe, Windows'
                              elevated-window watch, Linux's XWayland relaunch, D-Bus and GlobalShortcuts portal
 src/preload/index.ts         window.space: invoke(<feature>.<call>, …) and on("state")
-src/preload/page.ts          the Settings tab's window.space: only the client's settings channels (shared/client-settings.ts)
+src/preload/{overlay,quick-chat,voice-overlay}.ts  narrow preloads for the ornaments, Quick Chat and the voice overlay
 src/renderer/routes.tsx      the window's pages by route
-src/renderer/shell/          the window's own page (bar, frames, first launch); the client's settings sections
-                             (ClientSettings.tsx), drawn in the Settings tab and, with no Space, as /settings/<id>
+src/renderer/shell/          the window's own page (bar, frames, first launch, frame-bridge.ts); the client's
+                             settings sections (ClientSettings.tsx), drawn in the Settings tab and, with no Space,
+                             as /settings/<id>
 src/renderer/panel/          the web panel's page as the client serves it (src/web, unchanged), its
                              WebSocket stand-in (ws-shim.ts; the main side is main/ws-bridge.ts) and its
                              side of the window (host.ts: the host mark, the open pages, its theme, a swipe), and
-                             in the Settings tab the client's sections (settings-host.tsx, the panel's host hook)
+                             in the Settings tab the client's sections (settings-host.tsx, the panel's host hook;
+                             frame-bridge.ts relays SETTINGS_TAB_CHANNELS to the window's page)
 src/renderer/overlay/        the desktop ornaments' pages (the floating ball, the desk pet)
 src/renderer/quick-chat/     Quick Chat's page: the panel's Chat.tsx on the Space's origin (preload/quick-chat.ts)
 src/renderer/voice/          the voice overlay (features/voice.ts with src/main/voice-*.ts)
@@ -98,7 +100,7 @@ export const notesFeature: Feature = {
 | `windows.main()`, `windows.show(route?)` | the window |
 | `nav.route/go/perform/openUrl/panel(cmd)`, `nav.settings(section?)`, `nav.clientSection()` | routes, an app's tab or the browser, a command in the panel (`{hash}`, `{key, mod}`, `{page}`); the client's settings at a section (the Settings tab, or the window's page with no Space), and the one on show |
 | `tabs` | the app tabs (`open`, `select`, `close`, `command`) |
-| `ipc.handle(channel, fn)` | a bridge call, accepted only from the window's own page (and, for the channels in `SETTINGS_TAB_CHANNELS`, the Settings tab's page) |
+| `ipc.handle(channel, fn)` | a bridge call, accepted only from the window's own main frame (the Settings tab's panel frame has no preload and relays `SETTINGS_TAB_CHANNELS` through `frame-bridge.ts`) |
 | `state.get/set/feature(name, value)`, `state.onChange(fn)` | the window's state; a feature's own part under `features.<name>` |
 | `links.onLink(fn)` | `aispace://` links (one taker: deep-links.ts) |
 | `commands.register/run`, `menu.add(menu, item, run)`, `menu.rebuild()` | commands for the menu, the tray and shortcuts; `run(id, arg?)` hands another feature's command an argument (`quickChat.open` takes `{spaceId?, agent?, text?, images?, anchor?}`) |

@@ -6,7 +6,7 @@ Status: implemented in `src/space/gateway/` (the built-in model gateway: Anthrop
 
 | term | what it is | here |
 | --- | --- | --- |
-| **AI runtime** | an agent CLI with its own loop and tools | Claude Code, Codex CLI, Gemini CLI, DeepSeek Harness ([runtimes.md](runtimes.md)) |
+| **AI runtime** | an agent CLI with its own loop and tools | Claude Code, Codex CLI, Antigravity CLI, DeepSeek Harness ([runtimes.md](runtimes.md)) |
 | **model gateway** | sits between the model vendors and what calls them: holds the keys, picks the vendor, fails over, records what answered. Not a runtime: an app's call that names one of its models needs no runtime, and a runtime may use its Messages API | the built-in one (this page), or [magpie](#magpie) |
 | **model provider** | the vendor behind a gateway | DeepSeek, Zhipu, Kimi, MiniMax, OpenAI, … |
 
@@ -284,7 +284,7 @@ runtimes:
 
 ### The Messages API: `anthropic-api` with `gateway: space` (deprecated)
 
-Deprecated: an app names a gateway model instead, and the call goes to the gateway with no runtime ([model.md](model.md#models)). Such a runtime in `runtimes.yaml` still loads and answers as described here, but Settings no longer adds one or lists it under the runtimes through the gateway. Nothing in ai-space depends on one (Seoul's `gateway-api` can go).
+Deprecated: an app names a gateway model instead, and the call goes to the gateway with no runtime ([model.md](model.md#models)). Such a runtime in `runtimes.yaml` still loads and answers as described here, but Settings no longer adds one or lists it under the runtimes through the gateway. Nothing in ai-space depends on one.
 
 ```yaml
 runtimes:
@@ -334,7 +334,7 @@ speech:
 
 A vendor whose speech is not OpenAI's shape gets a speech kind of its own instead, because the gateway forwards without translating: today `minimax` (`kind: minimax`, `gateway: space`, `provider: <a minimax provider>`), which reads that provider's key and host (either base will do: no `openai` base is needed) when a call is made and calls MiniMax directly with MiniMax's own model ids ([speech.md](speech.md#kinds)). What a provider serves for speech counts these (`servesOf`, `NATIVE_SPEECH` in `kinds.ts`); the gateway's own speech model lists do not, since it forwards none of them (`forwardsOf`).
 
-With `gateway:` the provider takes no `url`, `apiKeyEnv` or `selfHosted`. Through the built-in gateway each call carries a token issued for it, and the address is read when the call is made. A provider that names a `gateway.yaml` provider that is missing, has no `openai` base or is off is turned off at boot with the reason, as one with a missing key is. Through magpie the address is magpie's and the key is magpie's caller key, so magpie's `/v1/audio/*` works the same way. OpenAI's list prices apply when the gateway provider's `openai` base is OpenAI's own host. Live dictation (`WS /api/speech/live`) does not go through a model gateway. A provider with `gateway:` is a cloud provider (it takes no `selfHosted`), so an app with `speech.local: true` never reaches it ([speech.md](speech.md#privacy)). Settings → Gateway's [Speech group](#speech-group) writes such providers for you.
+With `gateway:` the provider takes no `url`, `apiKeyEnv` or `selfHosted`. Through the built-in gateway each call carries a token issued for it, and the address is read when the call is made. A provider that names a `gateway.yaml` provider that is missing, has no `openai` base or is off is turned off at boot with the reason, as one with a missing key is. Through magpie the address is magpie's and the key is magpie's caller key, so magpie's `/v1/audio/*` works the same way. OpenAI's list prices apply when the gateway provider's `openai` base is OpenAI's own host. Live dictation (`WS /api/speech/live`) does not go through a model gateway. A provider with `gateway:` is a cloud provider (it takes no `selfHosted`), so an app with `speech.local-only: true` never reaches it ([speech.md](speech.md#privacy)). Settings → Gateway's [Speech group](#speech-group) writes such providers for you.
 
 ## Settings
 
@@ -374,7 +374,7 @@ magpie's speech is not part of this group: a `gateway: magpie` provider is still
 
 ### Image group
 
-The picture models an app can name in `POST /api/model/image` ([Images](#images)). It lists each provider with whether it can draw and why not, and its picture models, with **AddImageModel** (the vendor's documented ids, one click each, or one typed) on a provider that can draw. **Make a test picture** draws one small picture through the gateway (a red circle on white) with the picture model picked next to it (models of kind `image` on providers that can draw, and groups of them), shown in the page, on click only and saying it costs. There is no picture tier and no Save: an older `tiers.image` is shown with a warning that it is ignored. It states the URL rule above.
+The picture models an app can name in `POST /api/model/image` ([Images](#images)). It lists each provider with whether it can draw and why not, and its picture models, with `+ <model>` buttons for the vendor's documented ids and an **Add** field to type another on a provider that can draw. **Make a test picture** draws one small picture through the gateway (a red circle on white) with the picture model picked next to it (models of kind `image` on providers that can draw, and groups of them), shown in the page, on click only and saying it costs. There is no picture tier and no Save: an older `tiers.image` is shown with a warning that it is ignored. It states the URL rule above.
 
 ### Keys
 
@@ -414,7 +414,7 @@ Every route is the operator's: the owner's session, a device credential or the o
 | `POST /api/model/gateway/providers` | `{name, preset?, messages?, openai?, auth?, key?, apiKeyEnv?, models, kinds?}`: add one |
 | `PUT /api/model/gateway/providers/:name` | `{messages?, openai?, auth?, models?, kinds?, disabled?}`; `""` removes a base override |
 | `PUT /api/model/gateway/providers/:name/key` | `{key}`: set or replace its key |
-| `DELETE /api/model/gateway/providers/:name?key=delete\|keep` | remove it, with groups and tiers as above |
+| `DELETE /api/model/gateway/providers/:name?key=auto\|delete\|keep` | remove it, with groups and tiers as above (default `auto`) |
 | `POST /api/model/gateway/providers/:name/test` | `{model?}`: the test above; `{results: [{base, ok, ms, status?, error?, detail?}]}` |
 | `POST /api/model/gateway/models` | `{provider}` or `{preset\|messages\|openai, auth?, key?}`: `{source: "vendor"\|"defaults", models, defaults, kinds?, error?}` |
 | `PUT /api/model/gateway/groups` | `{groups: {name: [provider/model, …]}}`: the whole set |

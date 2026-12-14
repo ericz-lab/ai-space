@@ -39,7 +39,7 @@ A channel is a kind plus credentials plus a recipient, named by the operator and
 
 | Field | Meaning |
 | --- | --- |
-| `name` | Operator-chosen, `[a-z0-9][a-z0-9-]*`. `default` must exist when any channel exists. |
+| `name` | Operator-chosen, `[a-z0-9][a-z0-9-]*`. `default` is recommended: apps naming no channel send there (recorded as `skipped` if unconfigured). |
 | `kind` | `telegram`, `discord`, `slack`, `feishu`, `dingtalk`, `wecom`, `bark`, `ntfy`, `webhook`, `stdout`. |
 | `url` | Kind-specific URL holding credentials and recipient (see [Channel URLs](#channel-urls)). |
 | `enabled` | Kill switch. Disabled channels accept notifications and record them as `skipped`. |
@@ -87,8 +87,8 @@ One row per notification per channel: `channel`, `status` (`queued`, `sent`, `er
 Channels are configured in `<workspace>/.env` as `SPACE_NOTIFY_<NAME>=<url>`, one line per channel. This keeps one configuration file, matches how storage hands over `DATABASE_URL` and `BLOB_URL`, and keeps credentials out of every manifest.
 
 ```
-# Chat channels. NAME becomes the channel name in lowercase. "default" is required
-# when any channel is set; apps that name no channel send there.
+# Chat channels. NAME becomes the channel name in lowercase. "default" is recommended:
+# apps that name no channel send there (recorded as skipped if unconfigured).
 SPACE_NOTIFY_DEFAULT=telegram://123456:AAxx@-1001234567890
 SPACE_NOTIFY_TRADES=telegram://987654:BBxx@-1009876543210?thread=42
 SPACE_NOTIFY_TEAM=discord://1234567890/abcdefghijkl
@@ -146,7 +146,7 @@ Content-Type: application/json
 { "level": "alert", "title": "Feed stalled", "text": "No items for 3 hours.\nLast ok: 09:12 UTC", "url": "https://…", "key": "feed-stalled" }
 ```
 
-Response `202 { "ok": true, "id": "n_…", "channels": ["ops"] }`, or `200` with the deliveries when `wait: true`. The app identity comes from the token: ai-space writes a per-app `SPACE_APP_TOKEN` into `space.env` alongside `DATABASE_URL`, and the notify route maps token to app. The shared `SPACE_API_TOKEN` is also accepted and then requires an explicit `app` in the body; that is the path for the CLI and for operators.
+Response `202` (or `200` when `wait: true`) with `{ "ok": true, "notification": { "id": "n_…", …, "deliveries": […] } }`. The app identity comes from the token: ai-space writes a per-app `SPACE_APP_TOKEN` into `space.env` alongside `DATABASE_URL`, and the notify route maps token to app. The shared `SPACE_API_TOKEN` is also accepted and then requires an explicit `app` in the body; that is the path for the CLI and for operators.
 
 `SPACE_API_URL` is already in every app's environment, so the whole client is one `fetch`. No SDK.
 
@@ -156,7 +156,7 @@ Response `202 { "ok": true, "id": "n_…", "channels": ["ops"] }`, or `200` with
 bun src/index.ts notify --app my-app --level warn --title "Backup" "Restore check failed"
 ```
 
-The command posts to the running ai-space over loopback; when ai-space is not running it prints the message to stderr and exits 1, so a cron-style script notices. A `space-notify` wrapper on `PATH` is a deployment nicety, not part of the contract.
+The command posts to the running ai-space over loopback; when ai-space is not running it prints the message to stderr and exits 3, so a cron-style script notices. A `space-notify` wrapper on `PATH` is a deployment nicety, not part of the contract.
 
 ### From an agent
 
@@ -174,14 +174,14 @@ Per channel, from the same notification:
 
 | kind | title | text | url | image | limit |
 | --- | --- | --- | --- | --- | --- |
-| telegram | `<b>` | HTML-escaped | last line as `<a>` | `sendPhoto` with caption (≤ 1024), else text | 4096, split at 4000 by line |
+| telegram | `<b>` | HTML-escaped | last line (HTML-escaped; Telegram auto-links plain URLs) | `sendPhoto` with caption (≤ 1024), else text | 4096, split at 4000 by line |
 | discord | `**bold**` | markdown special chars escaped | last line | multipart file | 2000, split at 1900 by line |
 | slack | `*bold*` | `& < >` escaped | `<url|text>` | link only | 40000 |
-| feishu | first line | as is | last line | link only | 30 KB |
+| feishu | first line | as is | last line | link only | 30000 |
 | dingtalk | markdown title | markdown-escaped | last line | `![](url)` | 20000 |
 | wecom | first line | as is | last line | separate image message | 2048 bytes, split by line |
-| bark | `title` | `body` | `url` | `icon` when url given | 4 KB |
-| ntfy | `title` | `message` | `click` | `attach` | 4 KB |
+| bark | `title` | `body` | `url` | `icon` when url given | 4000 |
+| ntfy | `title` | `message` | `click` | `attach` | 4000 |
 | webhook | JSON | JSON | JSON | JSON (url only, data stripped) | none |
 
 Splitting: a message longer than the channel limit is split at line boundaries into numbered parts; only the first part carries the image. Nothing is truncated silently.
@@ -193,7 +193,7 @@ Emoji and the `[app]` tag are prepended after rendering the title, and only once
 The engine is an outbox with per-channel workers.
 
 1. **Accept.** Validate, resolve channels, check dedup, write the notification and one `queued` delivery per channel. Return.
-2. **Send.** Each channel has one worker that drains its queue in order. Between two sends it waits the channel's minimum gap (Telegram 1 s per chat, Discord 0.5 s, webhooks 0.2 s). This is the global rate limit the earlier copies lacked and one app's loop cannot starve another app.
+2. **Send.** Each channel has one worker that drains its queue in order. Between two sends it waits the channel's minimum gap, applied per channel (`telegram`/`slack` 1 s, `feishu` 0.6 s, `discord` 0.5 s, `dingtalk`/`wecom` 3 s, `bark`/`ntfy`/`webhook` 0.2 s). This is the global rate limit the earlier copies lacked and one app's loop cannot starve another app.
 3. **Retry.** Network errors and 5xx retry three times with 1 s, 3 s, 10 s waits. A 429 waits for the provider's `retry_after` (Telegram `parameters.retry_after`, Discord `retry_after`, `Retry-After` header otherwise), at most 60 s, and does not count as an attempt. Other 4xx are final: the message is wrong, retrying cannot help. A message sent in several requests (split parts, several chats, a photo then text) is retried from the request that failed: the parts that arrived are not sent again. That record is kept in memory, so a message cut off by a restart is sent whole.
 4. **Degrade.** A failed photo upload retries as text with the same content, once. Text never gets lost because an image was too large.
 5. **Record.** Every attempt updates the delivery row. The last error text is kept as is, including the provider's body, which is what one needs to fix a broken webhook.

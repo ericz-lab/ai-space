@@ -43,7 +43,7 @@ The **host helper** is one process per session that owns everything touching the
 | Host | Helper | Capture | Encoders | Input |
 | --- | --- | --- | --- | --- |
 | Linux, Wayland (first) | `linux_helper.py` (the system Python with PyGObject and GStreamer) | `xdg-desktop-portal` RemoteDesktop + ScreenCast, `pipewiresrc` | `vah264enc`, `x264enc`, `openh264enc`; `jpegenc` | the same portal session (`NotifyPointerMotionAbsolute`, `NotifyKeyboardKeycode`) |
-| Linux, X11 | the same helper | `ximagesrc` | the same | XTest (through the helper) |
+| Linux, X11 | the same helper | `ximagesrc` | the same | view-only today (XTest input planned) |
 | macOS (second) | `macos_helper.swift`, one Swift file compiled by the Xcode Command Line Tools' `swiftc` on first use (below) | ScreenCaptureKit (`SCStream` of the main display, cursor drawn in) | VideoToolbox (H.264 constrained baseline, low-latency rate control, bitrate changed on the running session); JPEG through ImageIO | `CGEvent` at the HID tap; typed text as Unicode key events |
 | Windows (later) | a helper started in the user's session | `ddagrab` | Media Foundation, NVENC, QSV, x264 | `SendInput` |
 
@@ -67,7 +67,7 @@ Rules, the terminal's where they apply:
 - **Video**: H.264, constrained baseline, no B-frames, one IDR at the start and then only on request. SPS and PPS before every IDR. The SPS carries `bitstream_restriction` with `max_num_reorder_frames=0`: without it a browser's decoder holds several frames before showing the first (measured elsewhere: 267 ms of decode delay down to 2.5 ms).
 - **Pictures**: JPEG, each frame whole, at a few frames per second. Bigger per frame than video's P-frames but never needs a keyframe, never accumulates errors, and needs no encoder install. It is the mode for a host without an H.264 encoder, and the viewer's switch for a slow, far path.
 
-The viewer starts in video when the host offers it and the path is local or measured under 150 ms; otherwise in pictures. It never switches back to video by itself (Helix found automatic switching flaps); the operator can.
+Sessions start in video when the host offers it, switch immediately to pictures if the browser lacks WebCodecs, and on peer/channel paths auto-switch once to pictures after five consecutive stats ticks above 150 ms. It never switches back to video by itself (Helix found automatic switching flaps); the operator can.
 
 ### Pacing
 
@@ -131,20 +131,20 @@ Opening a session is the terminal's two steps ([terminal.md](terminal.md#opening
 | Direction | Frame | Content |
 | --- | --- | --- |
 | host → viewer | binary | 1 byte kind (`1` H.264 access unit, `2` JPEG), 1 byte flags (bit 0 keyframe), 4 bytes frame number, 8 bytes capture time in host milliseconds (float64), then the payload; big-endian |
-| host → viewer | text | `ready` (mode, modes, width, height, encoder, input, idle limit, `quality`, `path` local or channel, `unlocked`: this session unlocked the screen), `stats` (fps, kbps sent, delay, held fraction, `targetKbps`), `mode` (after a change), `closed` (reason), `error` |
+| host → viewer | text | `ready` (mode, modes, width, height, encoder, input, idle limit, `quality`, `path` local or channel, `unlocked`: this session unlocked the screen), `stats` (fps, kbps sent, delay, held fraction, `targetKbps`), `mode` (after a change), `pong`, `closed` (reason), `error` |
 | viewer → host | text | `ack` (frame number, bytes), `keyframe`, `mode` (video or pictures), `pointer` (x, y, buttons), `wheel` (dx, dy), `key` (code, key, down), `text` (a paste, typed), `lock` (lock the host's screen and end the session), `ping` |
 
-`text` carries at most 2000 characters; line ends become Enter, tabs Tab, every other control character is dropped, and each remaining character is typed by its keysym, which the compositor maps onto the session's own keyboard layout (a character the layout has no key for may not arrive). It counts as input for the idle limit. `text` and `lock` are ignored on a view-only host.
+`text` carries at most 2000 characters; line ends become Enter, tabs Tab, and every other control character is dropped. On Linux Wayland each remaining character is typed by its keysym, which the compositor maps onto the session's own keyboard layout (a character the layout has no key for may not arrive); on macOS characters are injected directly as Unicode `CGEvent` key events. It counts as input for the idle limit. `text` and `lock` are ignored on a view-only host.
 
 The reasons a session ends with include `screen locked` (refused: the screen is locked and unlocking is off), `screen locked: unlock failed`, `locked by the viewer`, `closed`, `idle`, `killed`, `shutdown`, and the helper's own (`helper: …`).
 
-A frame over 4 MB is refused, as on every socket of the panel.
+A frame over 1 MB (1 MiB) is refused, as on every socket of the panel.
 
 A session ends when the viewer leaves, no input has come for `SPACE_DESKTOP_IDLE` (default 30 minutes; watching is not input, so a forgotten tab does not keep a screen open all night), the helper exits (the screen locked, the portal session closed, the display went away) with its reason, the operator ends it, or ai-space stops.
 
 ### Between ai-space and the helper
 
-The helper's stdout carries records of 1 byte kind, 4 bytes length, payload: a frame (its flags, capture time and data; ai-space numbers it) or a JSON event (`ready`, `token`, `error`). Its stdin carries JSON lines: input events cleaned by ai-space (`pointer`, `wheel`, `key`, `text`), `mode`, `hold`, `go`, `keyframe`, `bitrate` (kbps), `quit`. ai-space never interprets a pixel.
+The helper's stdout carries records of 1 byte kind, 4 bytes length, payload: a frame (its branch, flags, capture time and data; ai-space numbers it) or a JSON event (`ready`, `mode`, `error`, `closed`; Wayland restore tokens are written directly to `--token-file`). Its stdin carries JSON lines: input events cleaned by ai-space (`pointer`, `wheel`, `key`, `text`), `mode`, `hold`, `go`, `keyframe`, `bitrate` (kbps), `quit`. ai-space never interprets a pixel.
 
 ## Permissions
 
@@ -197,8 +197,8 @@ Everything in the terminal's [trust boundary](terminal.md#trust-boundary) applie
 What the desktop adds:
 
 - **A screen shows more than a shell.** Mail, chats, a password manager left open, notifications. Turn it on only where the panel's operator may see the screen.
-- **Someone may be sitting at it.** A session is visible to a person at the machine. GNOME and macOS show their own sharing indicator; on X11 and Windows ai-space shows a desktop notification when a session starts and ends. `SPACE_DESKTOP_VIEW_ONLY=1` makes a machine watch-only.
-- **The OS permissions belong to the ai-space process.** On a Mac, Screen Recording and Accessibility granted to ai-space are usable by anything ai-space runs (an agent's tools, a task). That was already true of a shell under the operator's user; the permission makes it concrete. `setup` says so before it opens the panes. On Wayland the restore token is a standing grant: it sits in the workspace's data directory, readable by the operator's user only.
+- **Someone may be sitting at it.** A session is visible to a person at the machine. GNOME and macOS show their own sharing indicator; desktop notifications on session start and end for X11 and Windows are planned (not yet implemented). `SPACE_DESKTOP_VIEW_ONLY=1` makes a machine watch-only.
+- **The OS permissions belong to the ai-space process.** On a Mac, Screen Recording and Accessibility granted to ai-space are usable by anything ai-space runs (an agent's tools, a task). That was already true of a shell under the operator's user; the permission makes it concrete (a `setup` step that explains the grants before opening the panes is planned, not yet implemented). On Wayland the restore token is a standing grant: it sits in the workspace's data directory, readable by the operator's user only.
 - **Input goes where the operator's hands would.** The helper injects into the user's session, never into a lock screen or the secure desktop. A paste is typed as keys into whatever has focus, as hands would type it; the host's clipboard is never read or written.
 - **Unlocking is the operator's choice, per machine.** Off by default. With `SPACE_DESKTOP_UNLOCK=1` a session unlocks a locked screen without its password and locks it again when the last session ends ([A locked screen](#a-locked-screen)); the passphrase is then the gate the lock screen was. A machine that leaves it off is never unlocked by ai-space. Any viewer allowed input can lock the screen.
 - **The `desktop` scope is its own.** [peers.md](peers.md#trust-boundary) says the hub holds a shell on every peer; with this it also holds every screen whose machine enables one.
@@ -237,7 +237,7 @@ src/web/desktop-preview*.ts(x)   the viewer's local review page over fixtures (`
 ## Failure modes considered
 
 - Missing requirements: the probe's list in the status and the picker ("install gstreamer1.0-plugins-ugly for video"); pictures only without an encoder; no session at all without capture.
-- The portal dialog is declined, or nobody answers it within a minute: the session ends with that reason.
+- The portal dialog is declined, or nobody answers it within 90 seconds: the session ends with that reason.
 - The screen is locked when a session opens: refused with `screen locked`, or with unlocking on unlocked first; an unlock that does not take within five seconds ends the session with `screen locked: unlock failed`.
 - The screen locks during a session: the portal ends the stream and the helper exits with its reason.
 - The viewer leaves while the screen unlocks: the helper is never started, and the screen locks again.
@@ -245,7 +245,7 @@ src/web/desktop-preview*.ts(x)   the viewer's local review page over fixtures (`
 - A slow path: the budget fills, the helper holds, the bitrate steps down, the delay shows it; the operator can pick `smooth` or switch to pictures.
 - The viewer's decoder errs or falls behind: it asks for a keyframe and drops what it has.
 - The helper crashes: the session ends with its last error line.
-- ai-space restarts: helpers are killed with their process group; rows left open are marked `lost` at the next boot.
+- ai-space restarts: helpers are sent `{"type":"quit"}` and then terminated with `proc.kill()` after 1500 ms if still running; rows left open are marked `lost` at the next boot.
 
 ## What this does not decide
 

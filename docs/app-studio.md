@@ -46,9 +46,11 @@ A spec-2 package with a Bun process and no dependencies to install:
 | --- | --- |
 | `space.yaml` | `spec: 2`, `requires: { spaceApi: 1, bun: 1.3.0 }`, `launch: { kind: process, runtime: bun, entry: server.ts, mode: on-demand, health: /healthz }` |
 | `server.ts` | `Bun.serve` on `PORT`, loopback only: the page, `/healthz`, `/api/hello` |
+| `model.ts` | helper for calling `/api/model/run` with `SPACE_APP_TOKEN` and no fixed model |
 | `public/` | `index.html`, `app.ts`, `style.css`, bundled by Bun's HTML import at start: a full-bleed page with a top bar holding the 中 / EN switch and the theme button, a zh/en dictionary in `app.ts`, light and dark tokens in `style.css` |
 | `AGENTS.md` | the rules for whoever changes it |
 | `icon.svg` | the tile's icon |
+| `.github/workflows/release.yml` | GitHub Actions workflow template for building, signing and publishing tagged releases |
 
 The host's Bun runs it. An app opens through the package gateway, so the Space needs
 `SPACE_PACKAGE_PORT`; `init` writes it into a new workspace's `.env`
@@ -59,8 +61,8 @@ The host's Bun runs it. An app opens through the package gateway, so the Space n
 | Route | Policy | Body / answer |
 | --- | --- | --- |
 | `GET /api/studio/apps` | owner | `{ apps: [{ app, title, version, installed, changed, dir }] }`: the spec-2 sources in `app-src/`, the installed version, whether a file changed since the last build |
-| `POST /api/studio/apps` | owner | `{ name, title?, description? }` → `{ dir, build: { app, version, action } }`; 409 when the name is taken |
-| `POST /api/studio/apps/:app/build` | owner | `{ build: { app, version, action: "installed" \| "upgraded" } }`; 400 with the reason for an invalid source, 404 without one, 409 when the install or upgrade fails |
+| `POST /api/studio/apps` | owner | `{ name, title?, description? }` → `{ dir, build: { app, version, action, package } }`; 409 when the name is taken |
+| `POST /api/studio/apps/:app/build` | owner | `{ build: { app, version, action: "installed" \| "upgraded", package } }`; 400 with the reason for an invalid source, 404 without one, 409 when the install or upgrade fails |
 
 ## Limits
 

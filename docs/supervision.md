@@ -202,7 +202,7 @@ healthy answer.
    operator unit is still enabled shows `conflict` and keeps running under that unit, untouched.
    Until an app is handed over, its logs and its uninstall are the operator's again
    (`journalctl -u <app>`, `systemctl disable --now <app>`).
-3. Done: `setup` asks the question (section 3 of 6), checks lingering among the tools, offers `space`
+3. Done: `setup` asks the question (section 3 of 3), checks lingering among the tools, offers `space`
    by default on a machine with lingering and no operator templates, and clears the templates when
    `space` is chosen; install.md and install-by-agent.md write `SPACE_SUPERVISOR=space` for a fresh
    install. The default app's installer (ai-usage) must honour `SPACE_SUPERVISOR=space` before a
@@ -288,9 +288,10 @@ reconcile table, conflicts, hand-over, uninstall), with these words swapped:
   is copied to `service.log.1` and truncated in place (launchd keeps it open for appending, so the
   app goes on writing at the new end).
 - **ai-space itself** is not one of these jobs: restarting it leaves every app running, and the
-  next sync finds them `unchanged`. How ai-space itself is kept running on a Mac (a LaunchAgent of
-  the operator's, a terminal) is up to the operator; `SPACE_SERVICE_LOGS` still says where its own
-  log is for `space logs space`.
+  next sync finds them `unchanged`. `space service install` manages ai-space's own LaunchAgent
+  (`ai.space.server.plist`), logging to `<workspace>/logs/space.log`, and `space logs space` reads
+  that file automatically on macOS (`SPACE_SERVICE_LOGS` is disallowed under
+  `SPACE_SUPERVISOR=space`).
 
 ## Not in v1
 

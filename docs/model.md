@@ -4,7 +4,7 @@ For the operator guide to capability tiers, request modes, and custom system pro
 
 The model service is the Space-layer answer to "run this prompt through a model". An app hands ai-space a prompt and a purpose; ai-space runs it on the backend the workspace is configured for, returns the answer with the usage the runtime reported, and writes one row to a ledger. Agent tasks the scheduler runs land in the same ledger. The panel shows the ledger by app, purpose, model and backend over a rolling window.
 
-Status: implemented in `src/space/model/` (runner with three backends, ledger, service, API, scheduler hook, panel view).
+Status: implemented in `src/space/model/` (runtime and model gateway runner, ledger, service, API, scheduler hook, panel view).
 
 ## Why a Space service
 
@@ -79,7 +79,7 @@ The Claude Code runtime starts `claude` lean. Measured on one machine with a one
 | `--system-prompt "…" --strict-mcp-config --tools ""` | 393 in total, nothing cached |
 | the same with `--tools WebSearch --allowedTools WebSearch` | 1,538 |
 
-So a default slim call gets `--system-prompt` (the request's `system`, or a two-sentence default), `--strict-mcp-config` (no MCP servers), and `--tools` set to exactly the tools the request named, with `""` when it named none. Over ssh the system prompt travels base64-encoded and is decoded by the remote shell, so free text never meets the command line. The prompt itself is spooled into a temporary file on the remote machine (`cat > "$f"`) before the CLI starts, because the CLI stops waiting for stdin after three seconds and a prompt of a few hundred KB can take longer than that to cross a slow link (measured 2026-09-19 over a Cloudflare-proxied ssh: 600 KB arrived at once, 780 KB only after three seconds, and the call failed).
+So a default slim call gets `--safe-mode` (no project customizations, skills, plugins or hooks), `--system-prompt` (the request's `system`, or a two-sentence default), `--strict-mcp-config` (no MCP servers), and `--tools` set to exactly the tools the request named, with `""` when it named none. Over ssh the system prompt travels base64-encoded and is decoded by the remote shell, so free text never meets the command line. The prompt itself is spooled into a temporary file on the remote machine (`cat > "$f"`) before the CLI starts, because the CLI stops waiting for stdin after three seconds and a prompt of a few hundred KB can take longer than that to cross a slow link (measured 2026-09-19 over a Cloudflare-proxied ssh: 600 KB arrived at once, 780 KB only after three seconds, and the call failed).
 
 A call may carry files (`CompleteInput.files`: the chat service's image attachments, or a request's `images`). The Claude Code runtime then adds `Read` to the call's tools and ends the prompt with a note naming each file and where it is. Locally that is the path the caller gave. Over ssh the prompt and the files travel on the one stdin as a tar archive built in memory (`src/space/runtimes/tar.ts`); the remote command is `dir=/tmp/sc-<16 hex>; mkdir "$dir" && tar -xf - -C "$dir" && claude … < "$dir/prompt"; rc=$?; rm -rf "$dir"; exit $rc`, so the directory is gone whatever the CLI did. File names are generated (`a17.png`), never the person's, and are checked against the same safe character set as every other word. Codex completions stage images locally or carry them in the SSH archive, attach them with `--image`, and remove the staged copies after completion. The API runtime sends each image as a base64 image block after a text block naming it. The dsh runtime refuses a call with files.
 
@@ -102,11 +102,12 @@ What an app sends to `POST /api/model/run`:
 | `system` | string? | The system prompt. Replaces the CLI's native base instructions in either mode. Full without `system` retains native instructions; slim default: "You answer one request from an application. Reply with exactly what it asks for and nothing else." At most 200K characters: an app may put a slowly changing reference list (the catalogue a classification maps onto) here, where the CLI caches it across calls, and keep only the varying material in `prompt`. |
 | `model` | string? | A runtime's model: an alias or id as `claude --model` accepts it, a tier (`basic`), or `runtime/tier` (`codex/intermediate`); or a model gateway model (`ds/deepseek-chat`, a group), [Models](#models). Omit it to let the space choose by app and tag ([App models](#app-models)); an app names one only when the call cannot work on another. |
 | `tag` | string? | The purpose of the call inside the app: `translate`, `story`, `digest`. Default `other`. This is the grain the panel groups by. |
-| `tools` | string[]? | Tools the CLI may use, as `--allowedTools` takes them (`WebSearch`, `Bash(git:*)`). None in slim (nonempty lists are rejected); native tools in full when omitted. Explicit lists are supported by Claude Code, refused by Codex and the API backend. Omitting mode retains the legacy selective-tool behavior. |
+| `tools` | string[]? | Tools the CLI may use, as `--allowedTools` takes them (`WebSearch`, `Bash(git:*)`). None in slim (nonempty lists are rejected); native tools in full when omitted. Explicit lists are supported by Claude Code; Codex CLI and DeepSeek Harness accept `WebSearch`/`WebFetch` lists only; `anthropic-api` refuses all tools. Omitting mode retains the legacy selective-tool behavior. |
 | `permissionMode` | string? | Write tier of a full-mode call: `acceptEdits`, `bypassPermissions` or `plan`, as for a chat turn or an agent task. Only with `mode: "full"`. Absent keeps the headless default: Claude Code refuses tools that need approval, Codex stays in its read-only sandbox. `bypassPermissions` lets the call run any command as the service's user (Claude Code `--permission-mode bypassPermissions`, Codex `--sandbox danger-full-access`): an app asks for it only for work the operator handed over, and never with a prompt someone else can write. |
 | `timeoutMs` | number? | Default 120 s, at most 30 min. |
 | `maxTokens` | number? | Output cap on the API backend; the CLI has none. Default 4096. |
 | `thinking` | number? | Cap on thinking tokens; `0` turns thinking off. Absent = the runtime's default. A translation or a rating needs none; a classification over a long list may want a few thousand. |
+| `serviceTier` | `"priority"` or `"default"`? | Per-request Codex speed tier (`"priority"` for Fast, `"default"` for standard speed); supported only for local, tool-free Codex streaming completions with `streamCompletions: true` ([Per-request Codex speed tier](runtimes.md#per-request-codex-speed-tier)). |
 | `images` | `{ data }[]`? | Images the model looks at: `data` is base64 (a `data:image/…;base64,` prefix is accepted). At most 8, each at most 5 MB, 20 MB together; png, jpeg, gif or webp, sniffed from the bytes. They are written to a temporary directory for the call, handed to the runtime as files named `img1.png`, `img2.jpg`… in order, and removed when it ends; the prompt may refer to them by those names. Not in slim mode (omit `mode`, or `full`); the dsh runtime refuses them. |
 | `stream` | boolean? | Answer as server-sent events while the text is produced (below). Default false: one JSON answer at the end. |
 
@@ -130,6 +131,8 @@ A comment line (`: keepalive`) goes out every 15 s while nothing else does, so a
 | --- | --- |
 | `app`, `tag`, `model` | Who, why, what was asked for. |
 | `modelSource` | Which layer chose the model: `choice` (the chat widget's picker), `request`, `override-tag`, `override-app`, `manifest-tag`, `manifest-default` or `default` ([App models](#app-models)). Absent on older rows, imports and agent tasks. |
+| `runtime` | The configured runtime name (`claude`, `codex`, `dsh`, …); absent on direct model gateway calls (`backend: gateway`) and imports. |
+| `mode` | `slim` or `full` for mode-aware and text-only completions; absent on older rows, imports, agent/chat runs, and legacy selective-tool calls. |
 | `backend` | `local`, `ssh:<host>`, `api`, `peer:<name>` for a call forwarded to another space ([model-machines.md](model-machines.md)), `gateway` for a call that named a model gateway model (no runtime; [Models](#models)), or `agent:<runtime>` for scheduler tasks. |
 | `machine` | The machine that ran it when not this one: a peer, a `machines:` login or a runtime's own ssh host; absent for this machine. |
 | `origin` | `run` (an app's request), `task` (an agent task the scheduler ran) or `peer` (a call another space forwarded here, recorded under `<space>/<app>`). |
@@ -151,7 +154,7 @@ A row says which runtime, machine and model answered and which [layer](#app-mode
 - `tries`: each runtime tried, with `runtime` (absent for a call to a model gateway model, which has none), `machine`, `model`, `ok`, `ms`, and for a failure the error (cut to 200 characters), its `kind` (`credit`, `quota`, `rate`, `auth`, `transport`, `other`; [model-machines.md](model-machines.md#status)) and `streamed` when output had already reached the caller. `served` is what a model gateway said answered it: magpie's `X-Magpie-Model`, or the built-in model gateway's trace, for a call to one of its models or a runtime with `gateway: space` ([model-gateway.md](model-gateway.md#trace-not-a-second-ledger)).
 - `stop`: why the chain stopped: `answered`, `not-switched` (a failure a call does not move on for), `streamed`, `no-time` (the request's timeout was spent), `exhausted` (every candidate failed) or `aborted`.
 
-A call with one candidate, one try and nothing skipped stores no trace: its row is the whole story. Settings → Scheduler → Model usage shows `fallback from …` and the number of tries on the call's line, and the trace under it.
+A call with one candidate, one try and nothing skipped stores no trace: its row is the whole story. Settings → Usage → Model usage shows `fallback from …` and the number of tries on the call's line, and the trace under it.
 
 ### App models
 
@@ -211,7 +214,7 @@ A task with an `agent` target (`docs/scheduler.md`) runs on the runtime the targ
 ```
 POST /api/model/run                       run one call (app token, or operator token + app)
 POST /api/model/image                     pictures from a prompt and optional input images (same tokens)
-GET  /api/model/status                    backend, concurrency cap, calls running and waiting, the fallback lists (`fallback`), the status cells (`machines`)
+GET  /api/model/status                    backend, configured `runtimes`, concurrency cap, calls running and waiting, `servesPeers`, the fallback lists (`fallback`), the status cells (`machines`)
 GET  /api/model/usage?window=24h&app=x    totals and sums by app, by app/tag/model/machine, by model/machine, by backend/origin over 5h | 24h | 7d | 30d, plus `history`: lifetime totals and per-day sums since the first row; on a hub without `app`, the peers' rows too and `peers` (which answered)
 GET  /api/model/calls?app&tag&limit       recent calls, newest first, with `fallbackFrom`, `tries` and `trace` when they have them; on a hub without `app` or `tag`, the peers' calls too
 GET  /api/model/apps                      every app's model per tag and the layer that chose it
@@ -225,7 +228,7 @@ The read routes carry no token, like the scheduler's: the panel runs in a browse
 
 Settings → Models lists every app on one line under the default model, sorted by title: the model its calls run on now, the layer that chose it, and how many of its tags run on another model. A click opens the app's page, with a row for the app and one per tag: the model it runs on now, the layer that chose it and the `space.yaml` value, with a select that sets or clears the override (saved at once, used by the next call); back returns to the list.
 
-Settings → Scheduler → Model usage opens a floating window. It reads the open Space's own ledger, and its header names that Space: the calls of the apps that run there, including those it sent to another machine (`machine` and `peer:<name>` in the backend rows). On a hub it also shows its peers' calls, read from their ledgers ([model-machines.md](model-machines.md#the-hubs-usage-page)). Then: the window selector (5 h matches a subscription's rolling quota), four cards (calls, tokens, cost, model time), a table by app, purpose and model with the four token kinds side by side, a table by model and backend, and the last thirty calls with their outcome (a fallback and the [trace](#trace) included). Below the window comes the history: days recorded, lifetime calls, tokens and cost with the daily average, a day grid over the last year (one square per day, shade by that day's tokens, cost or calls) and weekly bars. The panel refreshes every 30 s while open.
+Settings → Usage → Model usage opens a floating window. It reads the open Space's own ledger, and its header names that Space: the calls of the apps that run there, including those it sent to another machine (`machine` and `peer:<name>` in the backend rows). On a hub it also shows its peers' calls, read from their ledgers ([model-machines.md](model-machines.md#the-hubs-usage-page)). Then: the window selector (5 h matches a subscription's rolling quota), four cards (calls, tokens, cost, model time), a table by app, purpose and model with the four token kinds side by side, a table by model and backend, and the last thirty calls with their outcome (a fallback and the [trace](#trace) included). Below the window comes the history: days recorded, lifetime calls, tokens and cost with the daily average, a day grid over the last year (one square per day, shade by that day's tokens, cost or calls) and weekly bars. The panel refreshes every 30 s while open.
 
 ## Adopting it in an app
 
@@ -256,7 +259,7 @@ An app that shows the answer while it is written adds `stream: true` and reads t
 | ssh host unreachable | Same: `ssh` exits non-zero, the call fails with its stderr. |
 | Call longer than `timeoutMs` | The process is killed; the call fails with `timed out`. |
 | More calls than the cap | They wait in order; `GET /api/model/status` shows how many. A waiting call's `durationMs` includes the wait. |
-| ai-space restarts mid-call | The process dies with it; the app sees a connection error and no row is written for that call. |
+| ai-space restarts mid-call | Graceful restarts wait up to `SPACE_DRAIN_SECONDS` (default 300 s) for in-flight calls to finish, then record `interrupted` ledger rows for any still running ([Restarts](#restarts)). Only an ungraceful crash or `SIGKILL` kills the process without writing a row. |
 | An app sends the operator token | It must name `app` in the body; without it, 400. |
 | A prompt over 2 MB | 400. |
 

@@ -105,4 +105,4 @@ Then, run index.ts
 bun --hot ./index.ts
 ```
 
-For more information, read the Bun API docs in `node_modules/bun-types/docs/**.md`.
+For more information, read the Bun API docs in `node_modules/bun-types/docs/**/*.{md,mdx}`.

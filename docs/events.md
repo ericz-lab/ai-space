@@ -123,7 +123,7 @@ The target is called as `space` (so `callers`, when set, must include it) with a
 }
 ```
 
-`targets` holds the targets that take `image` only, as clients older than `text` read it; `textTargets` the ones that take `text`. A target that takes both is in both lists, and `kinds` on each says what it takes. `POST /api/capture/image?to=<id>` and `POST /api/capture/text?to=<id>` forward the client's request as the operator to that one, here or through its peer; each refuses an id that is not a declared target or one that does not take its kind (404), and the text route refuses an empty or too long note, a `via` it does not know and an `id` that is not a UUID (400, 413) before anything is sent. All three are panel routes: no token, writes held to the panel's origin.
+`targets` holds only the targets that accept `image`, as clients older than `text` read it; `textTargets` the ones that take `text`. A target that takes both is in both lists, and `kinds` on each says what it takes. `POST /api/capture/image?to=<id>` and `POST /api/capture/text?to=<id>` forward the client's request as the operator to that one, here or through its peer; each refuses an id that is not a declared target or one that does not take its kind (404), and the text route refuses an empty or too long note, a `via` it does not know and an `id` that is not a UUID (400, 413) before anything is sent. All three are panel routes: no token, writes held to the panel's origin.
 
 Every Space also offers its own target, `space/order` (`kinds: [text, image]`, title Orders / 口谕): an order for its built-in Director ([orders.md](orders.md#the-capture-target)). It is a capability of ai-space's own bus entry (below), answered in process, so it is listed, called and offered to a hub (`<peer>/space/order`) like an app's. It takes calls from `space` and `<hub>/space` only; a picture without words is refused (400). It answers `{ ok, url: "/#order=<id>", label: "Order #<id>" }`.
 
@@ -151,7 +151,11 @@ GET  /api/deliveries?app&status&limit     deliveries, newest first
 POST /api/deliveries/:id/retry            queue a dead or skipped delivery again (operator token)
 GET  /api/capabilities                    the catalogue (a peer's apps with its `health` and `asOf`)
 POST /api/call/:app/:capability           forward as the calling app
+POST /api/call/:peer/:app/:capability     forward to a named peer's app
 GET  /api/calls?app&caller&limit          call history
+GET  /api/capture                         capture targets of this space and its peers (panel route)
+POST /api/capture/image?to=<id>           send an image capture to a target (panel route)
+POST /api/capture/text?to=<id>            send a text capture to a target (panel route)
 GET  /api/consumers                       external consumers (operator token; below)
 POST /api/consumers                       create one; the credential is in the answer, once
 GET  /api/consumers/:name                 one, with delivery counts

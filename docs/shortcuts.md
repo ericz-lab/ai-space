@@ -1,6 +1,6 @@
 # Shortcuts and universal search
 
-Status: phase 1, backend-configured sentence patterns, and skill-equipped agent intent routing are implemented (Web). Phases 2 and 3 below are still a plan.
+Status: phase 1, backend-configured sentence patterns, skill-equipped agent intent routing, and model interpretation (`POST /api/shortcuts/interpret`) are implemented (Web). Phases 2 and 3 below are still a plan.
 
 Frequent operations run straight from the home screen's command box ([panel.md](panel.md#omnibox)) and from the built-in Shortcuts window: calculate, convert currencies, query financial news and calendars, create todos and run scheduler tasks, without opening each app. Every entry point shares one action catalogue, one validation, one executor and one set of result cards.
 
@@ -18,7 +18,7 @@ Frequent operations run straight from the home screen's command box ([panel.md](
 
 Direct results (arithmetic, a conversion) and an action named at the start of the text, or whose name the text equals or starts, rank first and take Enter; looser name matches follow the library's entries. Reads with their required inputs filled run on Enter; writes wait for Create, tasks for Run: one clear button, no second confirmation. Arrow keys move the highlight, Escape closes an open form, then clears, then leaves. Enter that ends an IME composition never submits. Relative words in the text are read deterministically (今天/明天/后天, today/tomorrow, 本周/下周/本月, `15:00`, `3点`, `下午3点`, `3pm`, `YYYY-MM-DD`); nothing calls a model.
 
-The Shortcuts window (a built-in tile, `builtin:shortcuts`) lists the actions that can run with a search (one the catalogue marks unavailable is left out until something provides it), opens any action's form, and lists recent runs with their status and result. `/?page=shortcuts&run=<text>` opens it on the action the sentence names, with what the sentence filled (resolved as the command box resolves it; a complete read runs at once, a write waits for Create); the parameter is then dropped from the address so a reload does not run it again. The Mac and Linux clients' command boxes open it that way. A run executes on the server: closing the box or the window does not stop it, and the window (or the "N running" hint in the empty, focused box) shows it again.
+The Shortcuts window (a built-in tile, `builtin:shortcuts`) lists the actions that can run with a search (one the catalogue marks unavailable is left out until something provides it), opens any action's form, and lists recent runs with their status and result. `/?page=shortcuts&run=<text>` opens it on the action the sentence names, with what the sentence filled (resolved as the command box resolves it; a complete read runs at once, a write waits for Create); the parameter is then dropped from the address so a reload does not run it again. A run executes on the server: closing the box or the window does not stop it, and the window (or the "N running" hint in the empty, focused box) shows it again.
 
 ## Model
 
@@ -265,6 +265,8 @@ The panel's routes, like `/api/voice`: no token, browser writes held to the pane
 | `GET /api/shortcuts/actions` | The catalogue: built-ins, app actions here and on peers, unfilled slots, each with `available` / `reason`. |
 | `POST /api/shortcuts/interpret` | `{ text, timezone }` → `{ interpretation, skipped, failed? }`; the basic-tier model's suggestion (an action with `args`, or `{ kind: "agent", intent }`), checked against the catalogue; never executes. |
 | `POST /api/shortcuts/patterns` | `{ action, peer?, patterns }` → updated catalogue; backend-managed custom sentence patterns. |
+| `GET /api/shortcuts/agent-intents` | Backend-configured skill-equipped agent intent definitions and their availability. |
+| `POST /api/shortcuts/agent-intents` | `{ id, title, agent, skills, patterns, enabled? }` → create or replace a skill-equipped agent intent definition. |
 | `POST /api/shortcuts/runs` | `{ action, peer?, args, timezone, requestId }` → `{ run, duplicate }` (201, or 200 for a repeat). |
 | `GET /api/shortcuts/runs?limit` | Recent runs, newest first. |
 | `GET /api/shortcuts/runs/:id` | One run; a task run's status is read from the scheduler. |
@@ -275,13 +277,13 @@ The panel's routes, like `/api/voice`: no token, browser writes held to the pane
 
 ### Phase 1 Core execution in universal search and Shortcuts (implemented)
 
-The catalogue and executor, the six templates with their providers, the command box's action rows, argument forms and result cards, the Shortcuts window with recent runs, reconnectable runs. AI summaries (an action that calls the model after submission) are not in phase 1: model-assisted actions start with phase 2's parameter filling. The iPhone Panel 1 search shows native action rows, forms and result cards. An empty search shows no history shortcut. macOS does not show action rows yet.
+The catalogue and executor, the six templates with their providers, the command box's action rows, argument forms and result cards, the Shortcuts window with recent runs, reconnectable runs, and model-assisted interpretation / parameter filling (`POST /api/shortcuts/interpret`). AI summaries (an action that calls the model after submission) are not in phase 1. The iPhone Panel 1 search shows native action rows, forms and result cards. An empty search shows no history shortcut.
 
 ### Phase 2 Personalization and native access
 
 Add saved defaults, editing, favorites, ordering, save-from-search, screen pinning,
-and recent-action ranking. Add model-assisted parameter filling for complex natural language,
-with editable previews and explicit handling of ambiguity. Avoid conflicts with
+and recent-action ranking (model-assisted parameter filling for natural language is
+already implemented via [Model interpretation](#model-interpretation)). Avoid conflicts with
 the desktop client's Quick Chat shortcut when selecting a keyboard entry.
 
 Acceptance:
@@ -307,8 +309,6 @@ Acceptance:
 
 General workflow graphs, arbitrary scripts, and a new scheduling engine are outside
 the initial scope. Establish the single-action experience before composition.
-
-General workflow graphs, arbitrary scripts, and a new scheduling engine are outside the initial scope.
 
 ## Native search and shared resolution
 
