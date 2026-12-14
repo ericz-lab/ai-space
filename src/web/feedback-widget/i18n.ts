@@ -2,7 +2,6 @@
 
 const en = {
   title: "Fix this",
-  button: "Fix this (Alt+Shift+F)",
   placeholder: "What's wrong? One sentence is enough.",
   pick: "Pick element",
   shot: "Screenshot",
@@ -62,7 +61,6 @@ export type Lang = "en" | "zh";
 
 const zh: Record<Key, string> = {
   title: "随手改",
-  button: "随手改（Alt+Shift+F）",
   placeholder: "哪里不对？一句话就够。",
   pick: "选元素",
   shot: "截图",
@@ -127,7 +125,5 @@ export function tr(lang: Lang, key: Key, vars: Record<string, string | number> =
   return text.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ""));
 }
 
-/** The page's language: its `<html lang>`, Chinese or English. */
-export function pageLang(doc: Document): Lang {
-  return /^zh/i.test(doc.documentElement.lang || "") ? "zh" : "en";
-}
+/** The page's language: its `<html lang>`, Chinese or English (the dock's rule, so the button and the card agree). */
+export { pageLang } from "../dock/page.ts";

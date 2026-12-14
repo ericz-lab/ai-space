@@ -389,7 +389,7 @@ The Fix this (随手改) button on app pages and the Fix Engineer (docs/feedback
 - `service.ts` (submit, queue, one run per app, reports)
 - `api.ts` (`/_space/feedback*` with the router's `X-Space-App`, `/api/panel/feedback*`).
 
-The button is `src/web/feedback-widget/` (vanilla TS in a closed shadow root, bundled at boot by `build.ts`); the panel's section is `src/web/FeedbackSettings.tsx`.
+The card is `src/web/feedback-widget/` (vanilla TS in a closed shadow root, bundled at boot by `build.ts`); its button is the shared dock, `src/web/dock/`; the panel's section is `src/web/FeedbackSettings.tsx`.
 
 ### src/space/gateway/
 
@@ -982,6 +982,14 @@ The Develop page's conversation (docs/develop.md#transcript); the turn model its
 - `picked.ts` (the Preview tab's `<picked-elements>` block read back out of a person's message, strictly; pure) with `PickedElements.tsx` (those elements as chips that open to their selector, page, box, text, styles and escaped HTML)
 - `testing-streams.ts` (recorded Claude Code and Codex lines for the tests), `render.test.tsx`
 
+
+### src/web/dock/
+
+The one floating button that app-page widgets share (docs/feedback.md#one-button-for-every-widget): no script of its own, every widget's bundle imports it.
+
+- `core.ts` (its rules without the DOM: the action contract, the primary action, one panel open at a time, the `window.__spaceDock` version check) with `core.test.ts`
+- `dock.ts` (`spaceDock()`: the button and its satellites in a closed shadow root on `<space-dock>`, drag, dimming, full screen) with `dock.css`
+- `page.ts` (the page's theme and language, the clamp and the kept position, `space-feedback.pos.<app>`)
 
 ### src/web/orders/
 

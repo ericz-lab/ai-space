@@ -1,4 +1,4 @@
-/* The feedback button (docs/feedback.md#the-button), inside its own shadow root: nothing here
+/* The Fix this card (docs/feedback.md#the-button), inside its own shadow root: nothing here
    reaches the page, nothing of the page reaches here. Colours follow the page's theme through
    [data-theme] on the root. The look is the Design Studio component sheet "Feedback Widget
    Component Sheet" (design 6, version 2): quiet, one hairline, one shadow, one calm accent. */
@@ -72,34 +72,7 @@ button { cursor: pointer; }
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 kbd { font: 12px/1 var(--mono); padding: 3px 5px; border: 1px solid var(--rule-strong); border-radius: 4px; color: var(--muted); background: var(--surface); white-space: nowrap; }
 
-/* 1 · the button: 60% until hovered, focused or open */
-.fab {
-  position: fixed;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--surface);
-  color: var(--ink);
-  border: 1px solid var(--rule-strong);
-  box-shadow: var(--shadow);
-  pointer-events: auto;
-  opacity: 0.6;
-  cursor: grab;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  transition: opacity 160ms ease-out, transform 160ms ease-out;
-}
-.fab svg { width: 18px; height: 18px; }
-.fab:hover, .fab.open, .fab:focus-visible { opacity: 1; }
-.fab:active { opacity: 1; transform: scale(0.94); }
-.fab.dim { opacity: 0.3; }
-.fab.dragging { opacity: 1; cursor: grabbing; transform: none; transition: opacity 160ms ease-out; }
-.coarse .fab { width: 44px; height: 44px; }
-.coarse .fab svg { width: 20px; height: 20px; }
+/* 1 · the button is the shared dock's (src/web/dock/dock.css) */
 
 /* small buttons */
 .icon-btn { width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); }
@@ -240,4 +213,3 @@ a.recent-row:active { background: var(--press); }
 .coarse .pickbar { height: 44px; }
 .coarse .pickbar button { height: 36px; }
 
-@media (prefers-reduced-motion: reduce) { .fab { transition: none; } }

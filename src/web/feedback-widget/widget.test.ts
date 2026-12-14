@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildFeedbackScript } from "./build.ts";
-import { base64Of, clampPosition, pageTheme, stableClasses } from "./capture.ts";
+import { base64Of, pageTheme, stableClasses } from "./capture.ts";
 import { pageLang, tr } from "./i18n.ts";
 
 /** Just enough of an element for pageTheme. */
@@ -22,12 +22,6 @@ describe("capture", () => {
     expect(stableClasses(["Button123", "jsx-2948"])).toEqual([]);
   });
 
-  test("the button stays inside the window", () => {
-    expect(clampPosition({ right: -50, bottom: 9999 }, 36, 375, 812)).toEqual({ right: 8, bottom: 812 - 36 - 8 });
-    expect(clampPosition({ right: 16, bottom: 16 }, 44, 375, 812)).toEqual({ right: 16, bottom: 16 });
-    expect(clampPosition({ right: 100, bottom: 100 }, 36, 20, 20)).toEqual({ right: 8, bottom: 8 });
-  });
-
   test("a data URL's size", () => {
     expect(base64Of("data:image/png;base64,QUJD")).toEqual({ data: "QUJD", bytes: 3 });
     expect(base64Of("data:image/png;base64,QUI=")).toEqual({ data: "QUI=", bytes: 2 });
@@ -37,7 +31,7 @@ describe("capture", () => {
     expect(pageLang({ documentElement: { lang: "zh-CN" } } as unknown as Document)).toBe("zh");
     expect(pageLang({ documentElement: { lang: "" } } as unknown as Document)).toBe("en");
     expect(tr("zh", "saved", { n: 312 })).toBe("已记到待办 #312");
-    expect(tr("en", "button")).toBe("Fix this (Alt+Shift+F)");
+    expect([tr("en", "title"), tr("zh", "title")]).toEqual(["Fix this", "随手改"]);
     // A status from a newer space shows as itself, not a crash.
     expect(tr("zh", "status.archived" as Parameters<typeof tr>[1])).toBe("archived");
     // The model menu names the tier in the page's language; a tier it does not know shows as itself.
@@ -56,6 +50,9 @@ describe("bundle", () => {
     expect(js).not.toContain("bun:sqlite");
     expect(js).toContain("/_space/feedback");
     expect(js).toContain("attachShadow");
+    // The button is the page's shared dock (src/web/dock/), found or made on window.__spaceDock.
+    expect(js).toContain("__spaceDock");
+    expect(js).toContain("space-feedback.pos.");
     // In a frame: picking for the Develop page's Preview tab, after the Space vouched for the parent (frame.ts).
     expect(js).toContain("/_space/preview/check");
   });
