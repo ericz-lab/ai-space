@@ -129,6 +129,8 @@ async function runHttp(target: Extract<Target, { kind: "http" }>, ctx: RunContex
 export const SERVICE_START_GRACE_MS = 30_000;
 const SERVICE_START_POLL_MS = 250;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+/** The `code` of Bun's fetch error for a refused connection: `ECONNREFUSED` since Bun 1.4, `ConnectionRefused` before. */
+const REFUSED = new Set(["ECONNREFUSED", "ConnectionRefused"]);
 
 async function fetchWhileStarting(url: string, init: BunFetchRequestInit, signal: AbortSignal, graceMs: number, pollMs: number): Promise<Response> {
   const local = (() => { try { return LOOPBACK.has(new URL(url).hostname); } catch { return false; } })();
@@ -137,7 +139,7 @@ async function fetchWhileStarting(url: string, init: BunFetchRequestInit, signal
     try {
       return await fetch(url, init);
     } catch (e) {
-      if ((e as { code?: string }).code !== "ConnectionRefused" || !local || signal.aborted) throw e;
+      if (!REFUSED.has((e as { code?: string }).code ?? "") || !local || signal.aborted) throw e;
       if (Date.now() >= deadline) throw new Error(`nothing listening at ${new URL(url).host} after ${Math.round(graceMs / 1000)} s: is the app's service running?`);
       await Bun.sleep(pollMs);
     }

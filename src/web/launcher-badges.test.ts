@@ -9,7 +9,7 @@ const flip = (doc: ReturnType<typeof page>, hidden: boolean) => {
 const MIN = 60_000;
 
 /**
- * A fake clock for `setInterval` (Bun 1.3, which CI pins, has no `jest.advanceTimersByTime`): `advance`
+ * A fake clock for `setInterval` (Bun 1.3, which CI pinned before 1.4.5, has no `jest.advanceTimersByTime`): `advance`
  * moves time on and runs every interval that falls due, in order.
  */
 const real = { setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };

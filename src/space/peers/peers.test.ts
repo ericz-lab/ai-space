@@ -485,7 +485,8 @@ describe("hub", () => {
     // Upgraded on the hub, then closed with the reason when the far end refuses: no such app, no such socket.
     const noApp = await open(`${hubWs}/api/peers/david/apps/notes-link/proxy/api/live`);
     expect(noApp).toMatchObject({ code: 4002 });
-    expect(noApp.reason).toContain("peer david refused the socket");
+    // With the HTTP answer the far end gave instead of the upgrade, whichever way this Bun reports it.
+    expect(noApp.reason).toMatch(/^peer david refused the socket \(Expected 101 status code/);
     const noSocket = await open(`${hubWs}/api/peers/david/apps/media/proxy/api/nothing`);
     expect(noSocket).toMatchObject({ code: 4002 });
     expect(noSocket.reason).toContain("app media refused the socket");

@@ -145,7 +145,9 @@ describe("pictures through the built-in gateway (anthropic-api with gateway: spa
         const path = new URL(req.url).pathname;
         if (req.headers.get("content-type")?.startsWith("multipart/")) {
           const form: Record<string, string[]> = {};
-          for (const [k, v] of await req.formData()) (form[k] ??= []).push(typeof v === "string" ? v : `<file ${(v as File).name} ${(v as File).size} ${(v as File).type}>`);
+          // A text field's line breaks go over the wire as CRLF from Bun 1.4 on (the HTML spec's multipart/form-data
+          // encoding, as undici does; Bun 1.3 sent them as written), so they are read back as LF here.
+          for (const [k, v] of await req.formData()) (form[k] ??= []).push(typeof v === "string" ? v.replace(/\r\n/g, "\n") : `<file ${(v as File).name} ${(v as File).size} ${(v as File).type}>`);
           seen.push({ path, auth: req.headers.get("authorization"), form });
         } else seen.push({ path, auth: req.headers.get("authorization"), json: (await req.json()) as Record<string, unknown> });
         return answer?.() ?? Response.json({ created: 1, data: [{ b64_json: Buffer.from(png).toString("base64") }], usage: { input_tokens: 50, output_tokens: 4000 } });

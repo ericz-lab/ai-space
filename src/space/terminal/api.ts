@@ -246,6 +246,7 @@ export function bridgeTo(open: () => WebSocket, target: string): WsAttachment {
   return {
     open(ws) {
       let opened = false;
+      let failure = "";
       try {
         up = open();
       } catch (e) {
@@ -266,11 +267,15 @@ export function bridgeTo(open: () => WebSocket, target: string): WsAttachment {
         if (ws.readyState !== 1) return;
         // Only 1000 and 3000-4999 may be sent; anything else (a dropped connection, a 401) becomes 4002 with the reason.
         const code = e.code === 1000 || (e.code >= 3000 && e.code <= 4999) ? e.code : 4002;
-        const reason = opened ? e.reason || "peer closed" : `${target} refused the socket${e.reason ? ` (${e.reason})` : ""}`;
+        const why = e.reason || failure;
+        const reason = opened ? e.reason || "peer closed" : `${target} refused the socket${why ? ` (${why})` : ""}`;
         ws.close(code, reason.slice(0, 120));
       };
-      up.onerror = () => {
-        /* onclose follows with the reason */
+      // onclose follows. Bun 1.3 put the cause of a socket that never opened in the close reason; Bun 1.4 leaves
+      // the reason empty and says it only here ("WebSocket connection to '…' failed: Expected 101 status code: 404").
+      up.onerror = (e) => {
+        const m = String((e as ErrorEvent).message ?? "");
+        if (!opened && m) failure = m.replace(/^WebSocket connection to .* failed: /, "");
       };
     },
     message(_ws, m) {
