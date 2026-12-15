@@ -128,6 +128,8 @@ g.case("supervise --json: failed exits 1", ["app", "supervise", "notes", "--json
 g.case("supervise: refused without a hand-over", ["app", "supervise", "notes"], (t) => t.scripted.reply({ status: 409, body: { ok: false, error: "SPACE_SUPERVISOR=operator" } }));
 g.case("help: the verbs", ["app", "help"]);
 g.case("supervise: space or operator only", ["app", "supervise", "notes", "nobody"]);
+g.case("open --mesh: a URL on the mesh road", ["app", "open", "notes", "--space-id", "11111111-1111-4111-8111-111111111111", "--connection", "22222222-2222-4222-8222-222222222222", "--mesh"], (t) =>
+  t.scripted.reply(ok({ ok: true, url: "https://notes-0123456789abcdef.mesh.example:8443/_space/package-session?ticket=T", spaceId: "11111111-1111-4111-8111-111111111111", app: "notes", direct: true })));
 
 // `env` reads storage on this machine: a workspace of its own.
 let home: string;

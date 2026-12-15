@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { terminalWebSocket } from "../terminal/api.ts";
 import { Connections, type Connection } from "./connections.ts";
-import { PackageGateway, originLabel } from "./gateway.ts";
+import { PackageGateway, createPackageOpenRoutes, holdResponse, originLabel } from "./gateway.ts";
 import { spaceId } from "./contract.ts";
 import { PackageLinks, createConnectionRoutes, type SharedApp } from "./links.ts";
 import { parsePackageManifest } from "./manifest.ts";
@@ -15,7 +15,7 @@ const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const f of cleanups.splice(0).reverse()) await f(); });
 type OpenHandler = (connection: Connection, meta: Record<string, unknown>) => Promise<Response>;
 /** `open: false` is an owner of an older version, which has no `open` operation; a function answers it instead of the gateway. */
-async function machine(label: string, { publicBase, directBase, open }: { publicBase?: string; directBase?: string; open?: false | OpenHandler } = {}) {
+async function machine(label: string, { publicBase, directBase, meshBase, open }: { publicBase?: string; directBase?: string; meshBase?: string; open?: false | OpenHandler } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "space-gateway-")); cleanups.push(() => rm(dir, { recursive: true, force: true }));
   const db = new Database(":memory:"); cleanups.push(() => db.close());
   const connections = new Connections(db, crypto.randomUUID());
@@ -32,6 +32,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.PORT)
     }
     if (path === "/redirect") return new Response(null, {status: 302, headers: {location: "http://127.0.0.1:"+server.port+"/api/echo"}});
     if (path === "/cookies") { const h=new Headers(); h.append("set-cookie", "one=1; Domain=localhost; Path=/"); h.append("set-cookie", "two=2; Path=/"); return new Response("cookies",{headers:h}); }
+    if (path === "/blob") return new Response(new Uint8Array(4 << 20));
     if (path === "/stream") return new Response(new ReadableStream({start(c){c.enqueue(new TextEncoder().encode("data: started\\n\\n"));}}), {headers:{"content-type":"text/event-stream"}});
     return Response.json({label:process.env.LABEL, method:req.method, body:await req.text(),cookie:req.headers.get("cookie"), custom:req.headers.get("x-keep-token"), caller:req.headers.get("x-space-caller"), forwarded:req.headers.get("x-forwarded-host")});
   }, websocket: {message(ws,m){ws.send(m)}}
@@ -41,12 +42,13 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.PORT)
   let gateway: PackageGateway;
   const env: Record<string, string | undefined> = {};
   const opens: Record<string, unknown>[] = [];
-  const direct: OpenHandler = open || ((c, meta) => gateway.openFor(c.id, meta.app as string, meta.path ?? "/", { local: meta.local === true }));
-  const links = new PackageLinks(connections, { env, apps: () => [{ app: "notes", title: label, version: "1.0.0" }] satisfies SharedApp[], handle: (_c, meta, body, signal) => gateway.local(meta, body, signal),
+  const direct: OpenHandler = open || ((c, meta) => gateway.openFor(c.id, meta.app as string, meta.path ?? "/", { local: meta.local === true, ...(meta.road === "mesh" ? { road: "mesh" as const } : {}) }));
+  const links = new PackageLinks(connections, { env, apps: () => [{ app: "notes", title: label, version: "1.0.0" }] satisfies SharedApp[], handle: (_c, meta, body, signal) => gateway.local(meta, body, signal), meshOrigin: () => gateway.meshOrigin(),
     ...(open === false ? {} : { open: (c: Connection, meta: Record<string, unknown>) => { opens.push(meta); return direct(c, meta); } }) });
   cleanups.push(() => links.close());
   gateway = new PackageGateway(runtime, links, connections.spaceId);
   const port = gateway.start(0, publicBase, directBase); cleanups.push(() => gateway.close());
+  gateway.setMeshBase(meshBase);
   return { gateway, connections, links, runtime, port, env, opens, db };
 }
 
@@ -69,7 +71,7 @@ async function link(owner: Awaited<ReturnType<typeof machine>>, opener: Awaited<
 }
 
 /** `port`: the gateway the URL's host is served by when that is not the URL's own port (a public origin's edge in front of it). */
-async function browser(gateway: PackageGateway, target: Parameters<PackageGateway["open"]>[0], port?: number, opts?: { local?: boolean; atOwner?: boolean }) {
+async function browser(gateway: PackageGateway, target: Parameters<PackageGateway["open"]>[0], port?: number, opts?: { local?: boolean; atOwner?: boolean; mesh?: boolean }) {
   const opened = await gateway.open(target, "/", opts);
   const url = new URL(opened.url);
   const request = (path: string, init: RequestInit = {}) => {
@@ -177,6 +179,57 @@ test("a streaming response holds its runtime lease until cancellation", async ()
   const reader = response.body!.getReader();
   await reader.read(); expect(m.runtime.status("notes")?.leases).toBe(1);
   await reader.cancel(); expect(m.runtime.status("notes")?.leases).toBe(0);
+});
+
+/** A body of 64 KiB chunks made as they are pulled, counting them, with how it ended. */
+function counted(chunks = 1000) {
+  const seen = { pulled: 0, cancelled: undefined as unknown, released: 0 };
+  const body = new ReadableStream<Uint8Array>({
+    pull(c) { if (seen.pulled >= chunks) return c.close(); seen.pulled++; c.enqueue(new Uint8Array(64 * 1024)); },
+    cancel(reason) { seen.cancelled = reason ?? "cancelled"; },
+  }, { highWaterMark: 0 });
+  return { seen, response: new Response(body), release: () => { seen.released++; } };
+}
+
+test("a held body reads upstream only as its reader asks, however slow the reader", async () => {
+  const u = counted();
+  const reader = holdResponse(u.response, new Headers(), u.release).body!.getReader();
+  for (let i = 0; i < 20; i++) await Bun.sleep(0);
+  expect(u.seen.pulled).toBeLessThanOrEqual(2);
+  for (let i = 0; i < 10; i++) await reader.read();
+  for (let i = 0; i < 20; i++) await Bun.sleep(0);
+  expect(u.seen.pulled).toBeLessThanOrEqual(12);
+  // A reader that goes away cancels upstream and releases once.
+  await reader.cancel("gone");
+  expect(u.seen.cancelled).toBe("gone"); expect(u.seen.released).toBe(1);
+});
+
+test("an abort ends a held body at once, cancelling upstream; the release comes once", async () => {
+  const u = counted(), abort = new AbortController();
+  const reader = holdResponse(u.response, new Headers(), u.release, abort.signal).body!.getReader();
+  await reader.read();
+  abort.abort(new Error("grant revoked"));
+  await expect(reader.read()).rejects.toThrow("grant revoked");
+  expect(u.seen.cancelled).toBeInstanceOf(Error); expect(u.seen.released).toBe(1);
+  // Already aborted: nothing is read.
+  const late = counted();
+  await expect(holdResponse(late.response, new Headers(), late.release, abort.signal).text()).rejects.toThrow("grant revoked");
+  expect(late.seen.pulled).toBe(0); expect(late.seen.released).toBe(1);
+});
+
+test("an app's response its fetch already buffered ends with the request's signal, and the lease goes", async () => {
+  const m = await machine("blob");
+  const abort = new AbortController();
+  const response = await m.gateway.local({ operation: "fetch", app: "notes", path: "/blob" }, null, abort.signal);
+  const reader = response.body!.getReader();
+  let read = (await reader.read()).value!.length;
+  await Bun.sleep(50); // the whole body is in the gateway's fetch by now
+  expect(m.runtime.status("notes")?.leases).toBe(1);
+  abort.abort(new Error("connection removed"));
+  // Without the signal the rest of the 4 MiB would still arrive.
+  await expect((async () => { for (;;) { const r = await reader.read(); if (r.done) return; read += r.value.length; } })()).rejects.toThrow("connection removed");
+  expect(read).toBeLessThan(4 << 20);
+  expect(m.runtime.status("notes")?.leases).toBe(0);
 });
 
 // Explicit integration lane: no Caddy download or system trust changes during normal unit tests.
@@ -411,6 +464,10 @@ test("an owner's answer that is not a ticket on that app's origin is not followe
     `https://${label}.apps.test/_space/package-session?ticket=t&next=https://evil.example`,
     `https://user:pass@${label}.apps.test/_space/package-session?ticket=t`,
     `https://${label}/_space/package-session?ticket=t`,
+    // On the owner's mesh origin the same checks hold: only the app's own label, first.
+    `https://x.${label}.box.mesh.test:8443/_space/package-session?ticket=t`,
+    `http://${label}.box.mesh.test:8443/_space/package-session?ticket=t`,
+    `https://${label}.box.mesh.test:8443/_space/package-session?ticket=t#x`,
     "not a url", 42,
   ];
   for (const url of forged) {
@@ -422,4 +479,133 @@ test("an owner's answer that is not a ticket on that app's origin is not followe
   expect(l.sent).toHaveLength(forged.length);
   answer = { url: `https://${label}.apps.test/_space/package-session?ticket=t` };
   expect(await opener.gateway.open(l.target)).toMatchObject({ direct: true, url: answer.url });
+  answer = { url: `https://${label}.box.mesh.test:8443/_space/package-session?ticket=t` };
+  expect(await opener.gateway.open(l.target, "/", { mesh: true })).toMatchObject({ direct: true, url: answer.url });
+});
+
+// The mesh origin (docs/router.md#the-mesh-origin): the panel found the browser reaches the app's Space over the mesh.
+test("a viewer on the mesh opens a local app on the mesh origin, with a Secure session of its own, while there is one", async () => {
+  const m = await machine("here", { publicBase: "https://apps.test", directBase: "https://lan.test:8443", meshBase: "https://box.mesh.test:8443" });
+  const target = { app: "notes", spaceId: m.connections.spaceId };
+  const label = originLabel(m.connections.spaceId, "notes");
+  expect(m.gateway.meshOrigin()).toBe("https://box.mesh.test:8443");
+  expect(m.gateway.meshSite("notes")).toBe(`https://${label}.box.mesh.test:8443`);
+  const mesh = await browser(m.gateway, target, m.port, { mesh: true });
+  expect(mesh.url.host).toBe(`${label}.box.mesh.test:8443`);
+  expect(await (await mesh.request("/api/echo")).json()).toMatchObject({ label: "here" });
+  const ticket = new URL((await m.gateway.open(target, "/", { mesh: true })).url);
+  expect((await fetch(`http://127.0.0.1:${m.port}${ticket.pathname}${ticket.search}`, { headers: { host: ticket.host } })).headers.get("set-cookie")).toContain("Secure");
+  const pub = await browser(m.gateway, target, m.port);
+  expect((await pub.request("/api/echo", { headers: { cookie: mesh.cookie } })).status).toBe(401);
+  // The loopback and the direct origin come first.
+  expect(new URL((await m.gateway.open(target, "/", { local: true, mesh: true })).url).hostname).toBe(`${label}.localhost`);
+  expect(new URL((await m.gateway.open(target, "/", { atOwner: true, mesh: true })).url).host).toBe(`${label}.lan.test:8443`);
+  // Another Space asking for the mesh road gets it; `local` wins; asking plainly, the public origin.
+  const asked = async (opts: { local?: boolean; road?: "mesh" }) => new URL(((await (await m.gateway.openFor("connection-id", "notes", "/", opts)).json()) as { url: string }).url).host;
+  expect(await asked({ road: "mesh" })).toBe(`${label}.box.mesh.test:8443`);
+  expect(await asked({ road: "mesh", local: true })).toBe(`${label}.lan.test:8443`);
+  expect(await asked({})).toBe(`${label}.apps.test`);
+  // The site went away (the address left): the next opens take the public origin, the sessions made there stay.
+  m.gateway.setMeshBase(undefined);
+  expect(m.gateway.meshOrigin()).toBeUndefined();
+  expect(m.gateway.meshSite("notes")).toBeUndefined();
+  expect(new URL((await m.gateway.open(target, "/", { mesh: true })).url).host).toBe(`${label}.apps.test`);
+  expect(await asked({ road: "mesh" })).toBe(`${label}.apps.test`);
+  expect((await mesh.request("/api/echo")).status).toBe(200);
+  // An owner with only a mesh origin answers the mesh road and refuses the plain open.
+  const meshOnly = await machine("mesh-only", { meshBase: "https://box.mesh.test:8443" });
+  expect((await meshOnly.gateway.openFor("connection-id", "notes", "/", { road: "mesh" })).status).toBe(200);
+  expect(await (await meshOnly.gateway.openFor("connection-id", "notes")).json()).toEqual({ error: "direct open not available" });
+  expect(() => meshOnly.gateway.setMeshBase("http://box.mesh.test:8443")).toThrow(/HTTPS origin/);
+});
+
+test("an opener asks the owner for its mesh origin for a viewer on the mesh; an owner without one answers its public origin", async () => {
+  const owner = await machine("owner", { publicBase: "https://apps.test", meshBase: "https://box.mesh.test:8443" }), opener = await machine("opener");
+  const l = await link(owner, opener);
+  const label = originLabel(owner.connections.spaceId, "notes");
+  const mesh = await opener.gateway.open(l.target, "/", { mesh: true });
+  expect(mesh).toMatchObject({ direct: true });
+  expect(new URL(mesh.url).host).toBe(`${label}.box.mesh.test:8443`);
+  expect(new URL((await opener.gateway.open(l.target)).url).host).toBe(`${label}.apps.test`);
+  expect(l.sent).toEqual([{ operation: "open", app: "notes", path: "/", road: "mesh" }, { operation: "open", app: "notes", path: "/" }]);
+  // The catalogue names the owner's mesh origin while it has one; a road other than `mesh` means nothing.
+  const catalogue = async () => (await (await opener.links.request(l.target.connectionId, { operation: "catalogue" })).json()) as { meshOrigin?: string };
+  expect((await catalogue()).meshOrigin).toBe("https://box.mesh.test:8443");
+  const other = await (await opener.links.request(l.target.connectionId, { operation: "open", app: "notes", path: "/", road: "elsewhere" })).json() as { url: string };
+  expect(new URL(other.url).host).toBe(`${label}.apps.test`);
+  // The session on the owner's mesh origin is bound to the connection like any direct open.
+  const b = await browser(opener.gateway, l.target, owner.port, { mesh: true });
+  expect(b.url.host).toBe(`${label}.box.mesh.test:8443`);
+  expect(await (await b.request("/api/echo")).json()).toMatchObject({ label: "owner" });
+  owner.connections.update(l.incoming.id, { apps: [] });
+  expect((await b.request("/api/echo")).status).toBe(401);
+  // An owner with only a public gateway answers that one, in the same round trip, and is asked again next time.
+  const pubOnly = await machine("pub", { publicBase: "https://apps.test" }), opener2 = await machine("opener2");
+  const l2 = await link(pubOnly, opener2);
+  expect((await (await opener2.links.request(l2.target.connectionId, { operation: "catalogue" })).json() as { meshOrigin?: string }).meshOrigin).toBeUndefined();
+  for (let i = 0; i < 2; i++) expect(new URL((await opener2.gateway.open(l2.target, "/", { mesh: true })).url).host).toBe(`${originLabel(pubOnly.connections.spaceId, "notes")}.apps.test`);
+  expect(l2.sent).toHaveLength(2);
+  // An owner with only a mesh origin: the plain open is refused and skipped for a while, the mesh road is not.
+  const meshOnly = await machine("mesh-only", { meshBase: "https://box.mesh.test:8443" }), opener3 = await machine("opener3");
+  const l3 = await link(meshOnly, opener3);
+  expect(new URL((await opener3.gateway.open(l3.target)).url).hostname).toMatch(/\.localhost$/);
+  expect(new URL((await opener3.gateway.open(l3.target, "/", { mesh: true })).url).host).toBe(`${originLabel(meshOnly.connections.spaceId, "notes")}.box.mesh.test:8443`);
+  expect(l3.sent.map((m) => (m as { road?: string }).road ?? "")).toEqual(["", "mesh"]);
+});
+
+test("an owner of an older version refuses the road key: the plain open follows, and the key is not sent again for a while", async () => {
+  // Two ways an older owner says no: an error answer, or a request it fails as a whole (links.ts decodes the keys; the channel cancels it).
+  const refusals: OpenHandler[] = [
+    async () => Response.json({ error: 'request has unknown key "road"' }, { status: 400 }),
+    async () => { throw new Error('request has unknown key "road"'); },
+  ];
+  for (const refuse of refusals) {
+    let older: PackageGateway;
+    const old = await machine("old", { publicBase: "https://apps.test", open: async (c, meta) => meta.road ? refuse(c, meta) : older.openFor(c.id, meta.app as string) }), opener = await machine("opener");
+    older = old.gateway;
+    const l = await link(old, opener);
+    for (let i = 0; i < 2; i++) expect((await opener.gateway.open(l.target, "/", { mesh: true })).direct).toBe(true);
+    expect(l.sent.map((m) => (m as { road?: string }).road ?? "")).toEqual(["mesh", "", ""]);
+    // A new channel (the owner upgraded, say) asks again.
+    opener.connections.update(l.target.connectionId, { enabled: false });
+    opener.connections.update(l.target.connectionId, { enabled: true });
+    await l.connected();
+    await opener.gateway.open(l.target, "/", { mesh: true });
+    expect(l.sent.map((m) => (m as { road?: string }).road ?? "").slice(3)).toEqual(["mesh", ""]);
+    for (const f of cleanups.splice(0).reverse()) await f();
+  }
+});
+
+test("POST /api/packages/open takes road \"mesh\" as the panel's ?mesh=1; any other road is refused", async () => {
+  const m = await machine("road", { publicBase: "https://apps.test", meshBase: "https://box.mesh.test:8443" });
+  const label = originLabel(m.connections.spaceId, "notes");
+  const route = createPackageOpenRoutes(m.gateway, "op")["/api/packages/open"].POST;
+  const post = async (body: Record<string, unknown>) => {
+    const req = new Request("http://space/api/packages/open", { method: "POST", headers: { authorization: "Bearer op", "content-type": "application/json" }, body: JSON.stringify({ app: "notes", spaceId: m.connections.spaceId, ...body }) });
+    const r = await route(Object.assign(req, { params: {} }));
+    const answer = await r.json() as { url?: string; error?: string };
+    return { status: r.status, host: answer.url ? new URL(answer.url).host : undefined, error: answer.error };
+  };
+  expect(await post({ road: "mesh" })).toMatchObject({ status: 200, host: `${label}.box.mesh.test:8443` });
+  expect(await post({})).toMatchObject({ status: 200, host: `${label}.apps.test` });
+  expect(await post({ road: "local" })).toMatchObject({ status: 400, error: 'road must be "mesh"' });
+  expect(await post({ road: true })).toMatchObject({ status: 400 });
+  expect(await post({ way: "mesh" })).toMatchObject({ status: 400, error: expect.stringContaining("way") });
+});
+
+test("a session the gateway does not know, on any name shaped like one of its app origins, gets the 401 that asks for a new open", async () => {
+  // A fresh gateway is one just restarted: no ticket issued, no origin known.
+  const m = await machine("restarted", { publicBase: "https://apps.test", directBase: "https://lan.test:8443", meshBase: "https://box.mesh.test:8443" });
+  const label = originLabel(m.connections.spaceId, "notes");
+  const status = async (host: string) => (await fetch(`http://127.0.0.1:${m.port}/api/echo`, { headers: { host, cookie: "__space_package_session=old" } })).status;
+  for (const host of [`${label}.localhost:${m.port}`, `${label}.apps.test`, `${label}.apps.test:443`, `${label}.lan.test:8443`, `${label}.box.mesh.test:8443`, `${label.toUpperCase()}.APPS.test`])
+    expect([host, await status(host)]).toEqual([host, 401]);
+  // Whether an app of that name is installed is not told: any such name gets the same answer.
+  expect(await status("ghost-0123456789abcdef.apps.test")).toBe(401);
+  for (const host of ["notes.apps.test", `${label}.other.test`, `${label}.localhost:1`, `${label}.lan.test`, `${label}.box.mesh.test`, label, `x.${label}.apps.test`, `-0123456789abcdef.apps.test`, `notes-0123456789abcdeg.apps.test`])
+    expect([host, await status(host)]).toEqual([host, 404]);
+  // Nothing was created: a ticket still makes the first session there.
+  const b = await browser(m.gateway, { app: "notes", spaceId: m.connections.spaceId }, m.port);
+  expect(b.url.host).toBe(`${label}.apps.test`);
+  expect((await b.request("/api/echo")).status).toBe(200);
 });

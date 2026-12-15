@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { KV } from "./storage.ts";
-import { DIRECT_KEY, type DirectApp, appHref, directLinks, loadDirectOpen, probeAllowed, probeSpace, probeTargets, saveDirectOpen } from "./direct.ts";
+import { DIRECT_KEY, type DirectApp, MESH_KEY, appHref, directLinks, loadDirectOpen, loadMeshOpen, meshLinks, probeAllowed, probeSpace, probeTargets, saveDirectOpen, saveMeshOpen } from "./direct.ts";
 
 const memory = (): KV & { data: Map<string, string> } => {
   const data = new Map<string, string>();
@@ -120,5 +120,64 @@ describe("directLinks", () => {
     const direct = directLinks(apps, new Set(["m"]));
     expect(appHref("https://notes.example.com/docs?lang={lang}&a={accent}", { lang: "zh", accent: "111111.222222", direct })).toBe("https://notes.lan.example.com:8443/docs?lang=zh&a=111111.222222");
     expect(appHref("https://notes.example.com/docs?lang={lang}", { lang: "en", accent: "x" })).toBe("https://notes.example.com/docs?lang=en");
+  });
+});
+
+// The mesh road (docs/router.md#the-mesh-origin): packages with a site on their Space's mesh origin.
+describe("the mesh road", () => {
+  const meshApps: DirectApp[] = [
+    { url: "/_space/apps/sketch", mesh: { url: "https://sketch-0123456789abcdef.hub.mesh.example.com:8443", space: "hub" } },
+    { url: "/_space/apps/notes", mesh: { url: "https://notes-0123456789abcdef.hub.mesh.example.com:8443", space: "hub" } },
+    { url: "/_space/connections/c-1/apps/draw", connection: "c-1", spaceId: "m", peer: "mac", mesh: { url: "https://draw-0123456789abcdef.mac.mesh.example.com:8443", space: "m" } },
+    { url: "/_space/connections/c-2/apps/draw", connection: "c-2", spaceId: "other", peer: "david" },
+    // A peer's app passed on with a mesh site: it confirms its Space, but this panel's own `/_space/apps/` are not its.
+    { url: "https://far.example.net/", peer: "far", mesh: { url: "https://x-0123456789abcdef.far.mesh.example.com:8443", space: "far" } },
+  ];
+
+  test("its own opt-in, off by default, beside the direct one", () => {
+    const kv = memory();
+    expect(loadMeshOpen(kv)).toBe(false);
+    saveMeshOpen(true, kv);
+    expect(kv.data.get(MESH_KEY)).toBe("on");
+    expect(loadMeshOpen(kv)).toBe(true);
+    expect(loadDirectOpen(kv)).toBe(false);
+    saveMeshOpen(false, kv);
+    expect(kv.data.has(MESH_KEY)).toBe(false);
+  });
+
+  test("one mesh site per Space, probed at /_space/mesh", async () => {
+    expect([...probeTargets(meshApps, "mesh")]).toEqual([["hub", "https://sketch-0123456789abcdef.hub.mesh.example.com:8443"], ["m", "https://draw-0123456789abcdef.mac.mesh.example.com:8443"], ["far", "https://x-0123456789abcdef.far.mesh.example.com:8443"]]);
+    expect([...probeTargets(meshApps)]).toEqual([]);
+    const seen: string[] = [];
+    const answering = (async (input: string | URL | Request) => { seen.push(String(input)); return Response.json({ ok: true, spaceId: "hub" }); }) as typeof fetch;
+    expect(await probeSpace("hub", "https://sketch-0123456789abcdef.hub.mesh.example.com:8443", answering, "mesh")).toBe(true);
+    expect(seen).toEqual(["https://sketch-0123456789abcdef.hub.mesh.example.com:8443/_space/mesh"]);
+    expect(await probeSpace("m", "https://draw-0123456789abcdef.mac.mesh.example.com:8443", answering, "mesh")).toBe(false);
+  });
+
+  test("a confirmed Space's package entries get mesh=1: a connection's, and this panel's own when its own Space is confirmed", () => {
+    const none = meshLinks(meshApps, new Set());
+    for (const a of meshApps) expect(none(a.url!)).toBe(a.url!);
+    const href = meshLinks(meshApps, new Set(["m"]));
+    expect(href("/_space/connections/c-1/apps/draw")).toBe("/_space/connections/c-1/apps/draw?mesh=1");
+    expect(href("/_space/connections/c-1/apps/draw?path=%2Fb#x")).toBe("/_space/connections/c-1/apps/draw?path=%2Fb&mesh=1#x");
+    expect(href("/_space/connections/c-1/apps/draw?mesh=1")).toBe("/_space/connections/c-1/apps/draw?mesh=1");
+    for (const url of ["/_space/connections/c-2/apps/draw", "/_space/apps/sketch", "https://far.example.net/", "/api/x"]) expect(href(url)).toBe(url);
+    const own = meshLinks(meshApps, new Set(["hub"]));
+    expect(own("/_space/apps/sketch")).toBe("/_space/apps/sketch?mesh=1");
+    expect(own("/_space/connections/c-1/apps/draw")).toBe("/_space/connections/c-1/apps/draw");
+    // Only a peer's Space confirmed: this panel's own entries stay as they are.
+    expect(meshLinks(meshApps, new Set(["far"]))("/_space/apps/sketch")).toBe("/_space/apps/sketch");
+  });
+
+  test("a Space confirmed as this machine keeps local=1 and gets no mesh=1", () => {
+    const local = new Set(["m"]);
+    const href = meshLinks(meshApps, new Set(["m", "hub"]), local);
+    expect(href("/_space/connections/c-1/apps/draw")).toBe("/_space/connections/c-1/apps/draw");
+    expect(href("/_space/apps/sketch")).toBe("/_space/apps/sketch?mesh=1");
+    // As the panel composes them: the direct rewriter first, then this one, which leaves a local=1 link alone.
+    const direct = directLinks(meshApps, local);
+    expect(href(direct("/_space/connections/c-1/apps/draw"))).toBe("/_space/connections/c-1/apps/draw?local=1");
+    expect(meshLinks(meshApps, new Set(["hub"]))("/_space/apps/sketch?local=1")).toBe("/_space/apps/sketch?local=1");
   });
 });

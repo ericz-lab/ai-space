@@ -305,7 +305,7 @@ export const appNoun: Noun = {
     install: { usage: "NAME [--source [--ref REF]] [--no-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]", summary: "install an app of the catalog (signed package, or --source: cloned to app-src and built here), or a package file", run: installOrCatalog() },
     upgrade: { usage: "NAME [--source|--package] [--replace-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]", summary: "bring a catalog app to its new release (or its checkout forward), or replace a package from a file; code and data are retained", run: installOrCatalog(true) },
     packages: { usage: "", summary: "Space identity and package installation history", run: packagesVerb },
-    open: { usage: "APP [--space-id UUID --connection UUID]", summary: "print a one-use URL for a local or authorized remote package app", run: openPackageVerb },
+    open: { usage: "APP [--space-id UUID --connection UUID] [--mesh]", summary: "print a one-use URL for a local or authorized remote package app (--mesh: on the mesh origin)", run: openPackageVerb },
     rollback: { usage: "APP RETAINED_OPERATION_ID [--yes] [--operation-id UUID]", summary: "restore retained package code without restoring data", run: packageChangeVerb("rollback") },
     "remove-package": { usage: "APP [--yes] [--operation-id UUID]", summary: "unregister a package and retain code and data", run: packageChangeVerb("remove") },
     pack: { usage: "DIR --output FILE [--include PATH,...] [--manifest FILE] [--target OS/ARCH] [--source-included] [--sign-key FILE]", summary: "create an offline application package from explicitly selected prepared files", run: packVerb },

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import type { DirectConfig, RouterConfig } from "./types.ts";
+import type { DirectConfig, MeshConfig, RouterConfig } from "./types.ts";
 
 /**
  * `SPACE_ROUTER*` and `SPACE_DOMAIN` from the environment. A bad value turns
@@ -10,6 +10,7 @@ import type { DirectConfig, RouterConfig } from "./types.ts";
 
 export const DEFAULT_ROUTER_PORT = 8080;
 export const DEFAULT_DIRECT_PORT = 8443;
+export const DEFAULT_MESH_PORT = 8443;
 
 const LABEL = "[a-z0-9]([a-z0-9-]*[a-z0-9])?";
 const DOMAIN_RE = new RegExp(`^${LABEL}(\\.${LABEL})+$`);
@@ -59,7 +60,8 @@ export function loadRouterConfig(env: Record<string, string | undefined>): { con
     else warnings.push(`SPACE_ROUTER_FALLBACK=${rawFallback} is not a loopback port (9071 or 127.0.0.1:9071); unknown hostnames keep the 404`);
   }
   const direct = loadDirect(env, { on: backend === "caddy", domain, port }, warnings);
-  return { config: { backend, domain, port, panelHost, caddyBin: env.SPACE_ROUTER_CADDY?.trim() || "caddy", fallback, ...(direct ? { direct } : {}) }, warnings };
+  const mesh = loadMesh(env, { on: backend === "caddy", domain, port, direct: direct?.domain }, warnings);
+  return { config: { backend, domain, port, panelHost, caddyBin: env.SPACE_ROUTER_CADDY?.trim() || "caddy", fallback, ...(direct ? { direct } : {}), ...(mesh ? { mesh } : {}) }, warnings };
 }
 
 /**
@@ -77,16 +79,9 @@ function loadDirect(env: Record<string, string | undefined>, router: { on: boole
   const rawPort = env.SPACE_DIRECT_PORT?.trim();
   const port = rawPort ? Number(rawPort) : DEFAULT_DIRECT_PORT;
   if (!Number.isInteger(port) || port < 1 || port > 65535 || port === router.port) return off(`SPACE_DIRECT_PORT=${rawPort} is not a port other than SPACE_ROUTER_PORT`);
-  const file = (name: "SPACE_DIRECT_CERT" | "SPACE_DIRECT_KEY") => {
-    const v = env[name]?.trim() ?? "";
-    // A space, a quote or a brace in the Caddyfile breaks the reload for every app.
-    if (!v || !isAbsolute(v) || !/^[^\s"'{}]+$/.test(v)) return `${name} must be the absolute path of a file`;
-    if (!existsSync(v)) return `${name}=${v} does not exist`;
-    return { path: v };
-  };
-  const cert = file("SPACE_DIRECT_CERT");
+  const cert = certFile(env, "SPACE_DIRECT_CERT");
   if (typeof cert === "string") return off(cert);
-  const key = file("SPACE_DIRECT_KEY");
+  const key = certFile(env, "SPACE_DIRECT_KEY");
   if (typeof key === "string") return off(key);
   const origins: string[] = [];
   for (const o of (env.SPACE_DIRECT_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean)) {
@@ -96,4 +91,38 @@ function loadDirect(env: Record<string, string | undefined>, router: { on: boole
     else warnings.push(`SPACE_DIRECT_ORIGINS: ${o} is not an https origin; ignored`);
   }
   return { domain, port, cert: cert.path, key: key.path, origins };
+}
+
+/** A certificate or key setting: an absolute path that exists, or what is wrong with it. */
+function certFile(env: Record<string, string | undefined>, name: string): { path: string } | string {
+  const v = env[name]?.trim() ?? "";
+  // A space, a quote or a brace in the Caddyfile breaks the reload for every app.
+  if (!v || !isAbsolute(v) || !/^[^\s"'{}]+$/.test(v)) return `${name} must be the absolute path of a file`;
+  if (!existsSync(v)) return `${name}=${v} does not exist`;
+  return { path: v };
+}
+
+/**
+ * `SPACE_MESH_DOMAIN`, `SPACE_MESH_PORT`, `SPACE_MESH_CERT`, `SPACE_MESH_KEY` (docs/router.md#the-mesh-origin): on only with
+ * the router, a domain of its own (not `SPACE_DOMAIN`, not `SPACE_DIRECT_DOMAIN`), and a certificate and key that exist. The
+ * port may be the direct origin's (the sites bind other addresses), never the router's. Anything missing turns it off with a
+ * warning; nothing else is affected.
+ */
+function loadMesh(env: Record<string, string | undefined>, router: { on: boolean; domain: string; port: number; direct?: string }, warnings: string[]): MeshConfig | undefined {
+  const raw = env.SPACE_MESH_DOMAIN?.trim() ?? "";
+  if (!raw) return undefined;
+  const off = (why: string) => { warnings.push(`${why}; the mesh origin is off`); return undefined; };
+  const domain = raw.toLowerCase().replace(/\.$/, "");
+  if (!isHostname(domain)) return off(`SPACE_MESH_DOMAIN=${raw} is not a domain name`);
+  if (!router.on) return off("SPACE_MESH_DOMAIN needs SPACE_ROUTER=caddy");
+  if (domain === router.domain) return off("SPACE_MESH_DOMAIN must differ from SPACE_DOMAIN");
+  if (domain === router.direct) return off("SPACE_MESH_DOMAIN must differ from SPACE_DIRECT_DOMAIN");
+  const rawPort = env.SPACE_MESH_PORT?.trim();
+  const port = rawPort ? Number(rawPort) : DEFAULT_MESH_PORT;
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || port === router.port) return off(`SPACE_MESH_PORT=${rawPort} is not a port other than SPACE_ROUTER_PORT`);
+  const cert = certFile(env, "SPACE_MESH_CERT");
+  if (typeof cert === "string") return off(cert);
+  const key = certFile(env, "SPACE_MESH_KEY");
+  if (typeof key === "string") return off(key);
+  return { domain, port, cert: cert.path, key: key.path };
 }

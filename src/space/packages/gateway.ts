@@ -25,6 +25,8 @@ type Session = { entry: Entry; expires: number; path?: string; via?: string };
 type Work = { via: string; app: string; controller: AbortController };
 const COOKIE = "__space_package_session";
 const TICKET_PATH = "/_space/package-session";
+/** An `originLabel`: a name part of up to 40 characters, then `-` and 16 hex digits. */
+const ORIGIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?-[0-9a-f]{16}$/;
 const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 /** How long a hub skips the direct open of a connection whose owner cannot do it (older, or no public gateway). */
 export const NO_DIRECT_MS = 5 * 60_000;
@@ -48,6 +50,11 @@ export class PackageGateway {
    * viewer whose browser runs on this machine but whose panel is another Space's (`atOwner`). The router sends its names here.
    */
   private directBase?: URL;
+  /**
+   * The mesh origin (`https://<SPACE_MESH_DOMAIN>:<SPACE_MESH_PORT>`, docs/router.md#the-mesh-origin), while the router's mesh
+   * site is rendered (`setMeshBase`): for a viewer whose browser reaches this machine over the mesh (the panel's `?mesh=1`).
+   */
+  private meshBase?: URL;
   private readonly unsubscribe: () => void;
   /** Records a local app's usage heartbeat; set once the usage service exists. Unset, the paths are 404. */
   usageBeat?: (app: string, tab: unknown) => void;
@@ -68,7 +75,7 @@ export class PackageGateway {
     // fallback endpoint keeps the connection and its grants; a channel it moves ends its streams by itself.
     this.unsubscribe = links.connections.onChange((id, change) => {
       if (change.kind === "label" || change.kind === "fallback") return;
-      if (change.kind === "reset") { this.noDirect.delete(id); this.noDirect.delete(`${id} local`); }
+      if (change.kind === "reset") for (const key of [id, `${id} local`, `${id} mesh`]) this.noDirect.delete(key);
       const gone = change.kind === "grants" ? (app: string) => change.revoked.includes(app) : () => true;
       for (const w of this.work) if (w.via === id && gone(w.app)) { this.work.delete(w); w.controller.abort(); }
       for (const map of [this.tickets, this.sessions]) for (const [key, s] of map) if (s.via === id && gone(s.entry.app)) map.delete(key);
@@ -76,19 +83,27 @@ export class PackageGateway {
   }
 
   start(port: number, publicBase?: string, directBase?: string): number {
-    const origin = (raw: string | undefined, what: string) => {
-      const base = raw ? new URL(raw) : undefined;
-      if (base && (base.protocol !== "https:" || base.username || base.password || base.pathname !== "/" || base.search || base.hash)) throw new Error(`package ${what} base must be an HTTPS origin`);
-      return base;
-    };
-    const base = origin(publicBase, "public");
-    const direct = origin(directBase, "direct");
+    const base = httpsOrigin(publicBase, "public");
+    const direct = httpsOrigin(directBase, "direct");
     if (this.server) throw new Error("package gateway already started");
     this.server = Bun.serve({ hostname: "127.0.0.1", port, idleTimeout: 255, websocket: terminalWebSocket, fetch: (req, server) => this.fetch(req, server) });
     this.loopback = new URL(`http://localhost:${this.server.port}`);
     this.publicBase = base;
     this.directBase = direct;
     return this.server.port!;
+  }
+
+  /** Follow the router's mesh site: its base while it is rendered, undefined while it is not. */
+  setMeshBase(raw: string | undefined): void { this.meshBase = httpsOrigin(raw, "mesh"); }
+
+  /** The mesh origin's base while there is one (`https://<domain>:<port>`), as connected Spaces are told in the catalogue. */
+  meshOrigin(): string | undefined { return this.meshBase?.origin; }
+
+  /** A local app's own origin on the mesh, `https://<origin label>.<domain>:<port>`, where the panel probes `/_space/mesh`; undefined without a mesh base. */
+  meshSite(app: string): string | undefined {
+    if (!this.meshBase) return undefined;
+    const origin = new URL(this.meshBase); origin.hostname = `${originLabel(this.spaceId, app)}.${origin.hostname}`;
+    return origin.origin;
   }
 
   close(): void {
@@ -102,9 +117,11 @@ export class PackageGateway {
    * local app opens on its loopback origin even with a public one (docs/app-packages.md); an app over a connection
    * does not change. `atOwner`: the panel found that the browser runs on the machine of the app's Space (the panel's
    * `?local=1`, docs/router.md#the-direct-origin): a local app opens on the direct origin when there is one, and a
-   * connection's owner is asked for a ticket on its own. Every origin of one app works, each with its own sessions.
+   * connection's owner is asked for a ticket on its own. `mesh`: the panel found that the browser reaches the app's Space over
+   * the mesh (the panel's `?mesh=1`, docs/router.md#the-mesh-origin): a local app opens on the mesh origin when there is one,
+   * and a connection's owner is asked for a ticket there (`road: "mesh"`). Every origin of one app works, each with its own sessions.
    */
-  async open(asked: Omit<Target, "spaceId"> & { spaceId: string }, path = "/", opts: { local?: boolean; atOwner?: boolean } = {}): Promise<{ url: string; spaceId: string; app: string; direct?: true }> {
+  async open(asked: Omit<Target, "spaceId"> & { spaceId: string }, path = "/", opts: { local?: boolean; atOwner?: boolean; mesh?: boolean } = {}): Promise<{ url: string; spaceId: string; app: string; direct?: true }> {
     requestPath(path);
     if (!this.loopback) throw new Error("application gateway is disabled; configure SPACE_PACKAGE_PORT");
     const target: Target = { ...asked, spaceId: spaceId(asked.spaceId, "spaceId") };
@@ -113,11 +130,14 @@ export class PackageGateway {
       if (target.connectionId || !this.runtime.get(target.app)?.manifest.launch) throw new Error("local application has no page");
       if (opts.local) return { url: this.ticket(target, path, this.loopback), spaceId: target.spaceId, app: target.app };
       if (opts.atOwner && this.directBase) return { url: this.ticket(target, path, this.directBase), spaceId: target.spaceId, app: target.app };
+      if (opts.mesh && this.meshBase) return { url: this.ticket(target, path, this.meshBase), spaceId: target.spaceId, app: target.app };
     } else {
       const c = target.connectionId ? this.links.connections.get(target.connectionId) : undefined;
       if (!c || c.remoteSpaceId !== target.spaceId) throw new Error("application connection does not match Space identity");
       // First ask the owner for a ticket on its own gateway: one round trip, then the browser talks to it directly.
-      const direct = (opts.atOwner ? await this.direct(c.id, target, path, true) : undefined) ?? await this.direct(c.id, target, path);
+      const direct = (opts.atOwner ? await this.direct(c.id, target, path, "local") : undefined)
+        ?? (opts.mesh ? await this.direct(c.id, target, path, "mesh") : undefined)
+        ?? await this.direct(c.id, target, path);
       if (direct) return { url: direct, spaceId: target.spaceId, app: target.app, direct: true };
       const response = await this.links.request(c.id, { operation: "catalogue" });
       const catalogue = decodeValue(await response.json(), sharedApps, "catalogue");
@@ -133,17 +153,18 @@ export class PackageGateway {
    * this Space's own origin of the local app, bound to that connection, as `{ url }`. Only an installed package's page
    * on a public gateway: the loopback default means nothing to another Space, and a spec-1 page is not shared.
    * `local`: the viewer's browser runs on this machine (the operation's `local: true`), and the direct origin, if
-   * there is one, comes before the public one.
+   * there is one, comes before the public one. `road: "mesh"`: the viewer's browser reaches this machine over the mesh, and
+   * the mesh origin, if there is one, comes before the public one; `local` wins when both are given.
    */
-  async openFor(via: string, app: string, path: unknown = "/", opts: { local?: boolean } = {}): Promise<Response> {
-    const base = (opts.local && this.directBase) || this.publicBase;
+  async openFor(via: string, app: string, path: unknown = "/", opts: { local?: boolean; road?: "mesh" } = {}): Promise<Response> {
+    const base = (opts.local && this.directBase) || (opts.road === "mesh" && this.meshBase) || this.publicBase;
     if (!base) return Response.json({ error: "direct open not available" }, { status: 404 });
     if (!this.runtime.get(app)?.manifest.launch) return Response.json({ error: "application has no page" }, { status: 404 });
     try { return Response.json({ url: this.ticket({ app, spaceId: this.spaceId }, requestPath(path), base, via) }); }
     catch (e) { return Response.json({ error: (e as Error).message }, { status: 400 }); }
   }
 
-  /** A single-use ticket on `base` (the loopback or the public origin); the app's entry there is keyed by its host. */
+  /** A single-use ticket on `base` (the loopback, direct, mesh or public origin); the app's entry there is keyed by its host. */
   private ticket(target: Target, path: string, base: URL, via?: string): string {
     this.prune();
     if (this.tickets.size + this.sessions.size >= 1024) throw new Error("application session limit reached");
@@ -159,15 +180,23 @@ export class PackageGateway {
   /**
    * The owner's ticket URL for a direct open, or undefined to proxy as before: an owner that is older (403), has no public
    * gateway (404) or is slow, or an answer that is not a ticket on that app's origin of that Space. Only an offline Space throws.
-   * `local` asks for the owner's direct origin (`openFor`); an owner that cannot do that one (older ones refuse the key) is
-   * not asked for it again for a while, and the caller asks without it.
+   * `road` asks for the owner's direct origin (`local`, the operation's `local: true`) or its mesh origin (`mesh`, its
+   * `road: "mesh"`, `openFor`); an owner that cannot do that one (older ones refuse the key) is not asked for it again for a
+   * while, and the caller asks without it. An owner skipped for the plain open is skipped for `local` too; not for `mesh`,
+   * since an owner with a mesh origin and no public one refuses only the plain open.
    */
-  private async direct(id: string, target: Target, path: string, local = false): Promise<string | undefined> {
-    const skip = local ? `${id} local` : id;
-    if ((this.noDirect.get(skip) ?? 0) > Date.now() || local && (this.noDirect.get(id) ?? 0) > Date.now()) return undefined;
+  private async direct(id: string, target: Target, path: string, road?: "local" | "mesh"): Promise<string | undefined> {
+    const skip = road ? `${id} ${road}` : id;
+    if ((this.noDirect.get(skip) ?? 0) > Date.now() || road === "local" && (this.noDirect.get(id) ?? 0) > Date.now()) return undefined;
+    const key = road === "local" ? { local: true } : road === "mesh" ? { road: "mesh" } : {};
     let response: Response;
-    try { response = await this.links.request(id, { operation: "open", app: target.app, path, ...(local ? { local: true } : {}) }, null, AbortSignal.timeout(5000)); }
-    catch (e) { if ((e as Error).message === "remote Space is offline") throw e; return undefined; }
+    try { response = await this.links.request(id, { operation: "open", app: target.app, path, ...key }, null, AbortSignal.timeout(5000)); }
+    catch (e) {
+      if ((e as Error).message === "remote Space is offline") throw e;
+      // An older owner fails the whole request on the unknown key (the channel cancels it), as does a slow one: not again for a while.
+      if (road) this.noDirect.set(skip, Date.now() + NO_DIRECT_MS);
+      return undefined;
+    }
     let answer: Fields | null | undefined;
     try { answer = fieldsOrNull(await response.json()); } catch { await response.body?.cancel().catch(() => {}); }
     // Not this owner at all, for any app: skip it for a while. A refusal of one app is not cached.
@@ -175,7 +204,7 @@ export class PackageGateway {
       this.noDirect.set(skip, Date.now() + NO_DIRECT_MS); return undefined;
     }
     const url = response.status === 200 && typeof answer?.url === "string" ? directUrl(answer.url, originLabel(target.spaceId, target.app)) : undefined;
-    if (local && !url && response.status !== 403) this.noDirect.set(skip, Date.now() + NO_DIRECT_MS);
+    if (road && !url && response.status !== 403) this.noDirect.set(skip, Date.now() + NO_DIRECT_MS);
     return url;
   }
 
@@ -217,7 +246,7 @@ export class PackageGateway {
         if (target.origin === origin) output.set("location", target.pathname + target.search + target.hash);
       }
       output.delete("transfer-encoding"); output.delete("connection");
-      return holdResponse(response, output, release);
+      return holdResponse(response, output, release, signal);
     } catch (e) { release(); throw e; }
   }
 
@@ -248,8 +277,11 @@ export class PackageGateway {
 
   private async fetch(req: Request, server: Server<WsData>): Promise<Response | undefined> {
     const url = new URL(req.url);
-    const entry = this.entries.get(req.headers.get("host") ?? url.host);
-    if (!entry) return new Response("Unknown application origin", { status: 404 });
+    const host = req.headers.get("host") ?? url.host;
+    const entry = this.entries.get(host);
+    // Entries live in memory, filled in as tickets are issued: after a restart a page's old session names an origin not
+    // known yet. Any name shaped like an app origin of this gateway gets the 401 that asks for a new open, existing app or not.
+    if (!entry) return this.originShaped(host) ? new Response("Open this application from Space", { status: 401 }) : new Response("Unknown application origin", { status: 404 });
     if (url.pathname === TICKET_PATH) {
       const token = url.searchParams.get("ticket") ?? "";
       const ticket = this.tickets.get(token); this.tickets.delete(token);
@@ -304,8 +336,24 @@ export class PackageGateway {
       output.set("referrer-policy", "no-referrer"); output.set("origin-agent-cluster", "?1");
       output.set("x-content-type-options", "nosniff");
       const response = new Response(req.method === "HEAD" ? null : upstream.body, { status: upstream.status, headers: output });
-      return work ? holdResponse(response, output, work.done) : response;
+      if (!work) return response;
+      // Bun 1.3.0's response sink reads ahead without backpressure and keeps sending what it took after the body errors:
+      // an abort while this body is still read from the app drops the client's connection too (at Bun's idle check, about 5 s).
+      const drop = () => server.timeout(req, 1);
+      work.signal.addEventListener("abort", drop, { once: true });
+      return holdResponse(response, output, () => { work.signal.removeEventListener("abort", drop); work.done(); }, work.signal);
     } catch { return new Response("Application is unavailable", { status: 502 }); }
+  }
+
+  /** Whether `host` is `<origin label>.<base>` for one of this gateway's bases (loopback, public, direct, mesh): the form `ticket` gives. */
+  private originShaped(host: string): boolean {
+    const dot = host.indexOf(".");
+    if (dot <= 0 || !ORIGIN_LABEL.test(host.slice(0, dot).toLowerCase())) return false;
+    const rest = host.slice(dot + 1);
+    return [this.loopback, this.publicBase, this.directBase, this.meshBase].some((base) => {
+      if (!base) return false;
+      try { return new URL(`${base.protocol}//${rest}`).host === base.host; } catch { return false; }
+    });
   }
 
   private browserSocket(req: Request, server: Server<WsData>, entry: Entry, meta: unknown, via?: string): Promise<Response | undefined> {
@@ -420,6 +468,13 @@ export async function upgradeToChannelSocket(req: Request, server: Server<WsData
   return undefined;
 }
 
+/** A base origin setting: an HTTPS origin with nothing after it, or undefined when unset. */
+function httpsOrigin(raw: string | undefined, what: string): URL | undefined {
+  const base = raw ? new URL(raw) : undefined;
+  if (base && (base.protocol !== "https:" || base.username || base.password || base.pathname !== "/" || base.search || base.hash)) throw new Error(`package ${what} base must be an HTTPS origin`);
+  return base;
+}
+
 function appHeaders(raw: unknown): Headers {
   const input = new Headers(raw as HeadersInit | undefined);
   const headers = new Headers();
@@ -435,16 +490,32 @@ function requestPath(raw: unknown): string {
   if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\") || path.includes("#") || /[\x00-\x20\x7f]/.test(path)) throw new Error("application path must be local");
   return path;
 }
-function holdResponse(response: Response, headers: Headers, release: () => void): Response {
-  if (!response.body) { release(); return new Response(null, { status: response.status, headers }); }
+/**
+ * `response` with `headers`, its body read from upstream only as its reader asks (no chunk read ahead), and `release`
+ * called once when the body ends, fails, is cancelled by its reader or is cut by `signal`. `signal` ends the body at
+ * once: Bun's fetch keeps delivering what it already buffered after its own signal aborts, so a body read through it
+ * would otherwise run on past a revocation. The upstream reader is cancelled and the body errors.
+ */
+export function holdResponse(response: Response, headers: Headers, release: () => void, signal?: AbortSignal): Response {
+  let released = false;
+  const done = () => { if (released) return; released = true; signal?.removeEventListener("abort", cut); release(); };
+  let cut = () => {};
+  if (!response.body) { done(); return new Response(null, { status: response.status, headers }); }
   const reader = response.body.getReader();
   return new Response(new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try { const { done, value } = await reader.read(); if (done) { controller.close(); release(); } else controller.enqueue(value); }
-      catch (e) { controller.error(e); release(); }
+    start(controller) {
+      cut = () => { if (released) return; controller.error(signal!.reason); void reader.cancel(signal!.reason).catch(() => {}); done(); };
+      if (signal?.aborted) cut(); else signal?.addEventListener("abort", cut, { once: true });
     },
-    async cancel() { try { await reader.cancel(); } finally { release(); } },
-  }), { status: response.status, headers });
+    async pull(controller) {
+      try {
+        const { done: end, value } = await reader.read();
+        if (released) return;
+        if (end) { controller.close(); done(); } else controller.enqueue(value);
+      } catch (e) { if (!released) { controller.error(e); done(); } }
+    },
+    async cancel(reason) { try { await reader.cancel(reason); } finally { done(); } },
+  }, { highWaterMark: 0 }), { status: response.status, headers });
 }
 
 type RequestWithParams = Request & { params: Record<string, string> };
@@ -454,9 +525,11 @@ export function createPackageOpenRoutes(gateway: PackageGateway, token: string, 
     "/api/packages/open": { POST: async (req: RequestWithParams, server?: unknown) => {
       if (!isOperator(req, token)) return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
       try {
-        const d = mapping(await req.json(), "application target", ["app", "spaceId", "connectionId"]);
+        const d = mapping(await req.json(), "application target", ["app", "spaceId", "connectionId", "road"]);
         const target = { app: text(d.app, "app", 64), spaceId: text(d.spaceId, "spaceId", 36), ...(d.connectionId === undefined ? {} : { connectionId: text(d.connectionId, "connectionId", 36) }) };
-        return Response.json({ ok: true, ...await gateway.open(target, "/", { local: localViewer?.(req, server) === true }) });
+        // `road: "mesh"`: the viewer's browser reaches the app's Space over the mesh, as the panel routes' `?mesh=1`.
+        if (d.road !== undefined && d.road !== "mesh") throw new Error('road must be "mesh"');
+        return Response.json({ ok: true, ...await gateway.open(target, "/", { local: localViewer?.(req, server) === true, mesh: d.road === "mesh" }) });
       } catch (e) { return Response.json({ ok: false, error: (e as Error).message }, { status: 400 }); }
     } },
   };

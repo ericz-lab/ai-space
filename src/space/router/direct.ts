@@ -1,4 +1,6 @@
-import { routerApp } from "../usage/api.ts";
+import { tokenEquals } from "../auth/caller.ts";
+import { APP_HEADER, ROUTER_KEY_HEADER, routerApp } from "../usage/api.ts";
+import { ROAD_HEADER } from "./caddyfile.ts";
 
 /**
  * `GET /_space/direct`: the probe of the direct origin (docs/router.md#the-direct-origin). A panel
@@ -11,9 +13,20 @@ import { routerApp } from "../usage/api.ts";
  * preflight is answered the same way. This is the one route that answers a preflight; everything else
  * keeps refusing a cross-site write (auth.ts `crossSiteWrite`). The answer is the Space's id, which
  * `/api/space` already gives anyone; what it lets another site learn is that this browser reaches here.
+ *
+ * `GET /_space/mesh` is the same probe for the mesh origin (docs/router.md#the-mesh-origin), with the same answer and the same
+ * allowed origins, on any name under the mesh domain. It answers only what came through the router's mesh site: the router's
+ * key with `X-Space-Road: mesh` and no `X-Space-App`. Every app site sets `X-Space-App` with the key, and the mesh site drops
+ * a client's, so no other site and no client of ai-space's own port can pass for it.
  */
 
 const DIRECT_PATH = "/_space/direct";
+const MESH_PATH = "/_space/mesh";
+
+/** True for a request the router's mesh site sent on (caddyfile.ts). */
+function throughMeshSite(req: Request, key: string): boolean {
+  return tokenEquals(req.headers.get(ROUTER_KEY_HEADER) ?? "", key) && req.headers.get(ROAD_HEADER) === "mesh" && !req.headers.has(APP_HEADER);
+}
 
 export type DirectProbeOptions = {
   /** This Space's id (`/api/space`). */
@@ -32,14 +45,18 @@ export function createDirectProbeRoutes(opts: DirectProbeOptions): Record<string
     if (!origin || !opts.allowed(origin)) return {};
     return { "access-control-allow-origin": origin, "access-control-allow-private-network": "true", vary: "Origin" };
   };
-  const answer = (req: Request, preflight: boolean): Response => {
-    if (!routerApp(req, opts.routerKey)) return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
+  const answer = (req: Request, preflight: boolean, through: (req: Request) => boolean): Response => {
+    if (!through(req)) return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
     const allow = cors(req);
     const headers = { "cache-control": "no-store", ...allow };
     if (preflight) return new Response(null, { status: 204, headers: { ...headers, ...(allow["access-control-allow-origin"] ? { "access-control-allow-methods": "GET", "access-control-max-age": "600" } : {}) } });
     return Response.json({ ok: true, spaceId: opts.spaceId }, { headers });
   };
-  return { [DIRECT_PATH]: { GET: (req) => answer(req, false), OPTIONS: (req) => answer(req, true) } };
+  const probe = (through: (req: Request) => boolean) => ({ GET: (req: Request) => answer(req, false, through), OPTIONS: (req: Request) => answer(req, true, through) });
+  return {
+    [DIRECT_PATH]: probe((req) => !!routerApp(req, opts.routerKey)),
+    [MESH_PATH]: probe((req) => throughMeshSite(req, opts.routerKey)),
+  };
 }
 
 /**

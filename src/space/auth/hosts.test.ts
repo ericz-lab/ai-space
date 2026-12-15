@@ -24,6 +24,13 @@ describe("hostAllowed", () => {
     for (const h of ["a.example.com", "notlan.example.com", "127.0.0.1:8700"]) expect(hostAllowed(h, direct)).toBe(true);
   });
 
+  test("a name under the mesh domain is refused as well, next to the direct domain", () => {
+    const both = hostRules({ domain: "example.com", allowed: "*.mesh.example.com", direct: "lan.example.com", mesh: "box.mesh.example.com" });
+    for (const h of ["notes-0123456789abcdef.box.mesh.example.com:8443", "box.mesh.example.com", "a.lan.example.com:8443"]) expect(hostAllowed(h, both)).toBe(false);
+    for (const h of ["other.mesh.example.com", "a.example.com", "100.64.0.5:8700"]) expect(hostAllowed(h, both)).toBe(true);
+    expect(hostAllowed("a.box.mesh.example.com", hostRules({ allowed: "*.example.com", mesh: "box.mesh.example.com" }))).toBe(false);
+  });
+
   test("hostName drops the port and keeps IPv6 brackets", () => {
     expect(hostName("Evil.Test:8700")).toBe("evil.test");
     expect(hostName("[::1]:8700")).toBe("[::1]");

@@ -30,7 +30,7 @@ import { fmtDuration, relTime } from "./format.ts";
 import { type Lang, localized, useLang } from "./i18n.ts";
 import Settings, { type Prefs, useSettings } from "./Settings.tsx";
 import { backdropOf, useAccentParam, useAppearance } from "./theme.ts";
-import { DirectContext, appHref, directLinks, loadDirectOpen, useDirectSpaces } from "./direct.ts";
+import { DirectContext, appHref, directLinks, loadDirectOpen, loadMeshOpen, meshLinks, useDirectSpaces } from "./direct.ts";
 import { type DragProps, HEALTH, STATUS, Tile } from "./Tiles.tsx";
 import { WidgetArea } from "./widgets/WidgetArea.tsx";
 import { ConfirmButton, Toast } from "./Controls.tsx";
@@ -130,7 +130,13 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   // This browser's opt-in to open the apps of its own computer there (direct.ts, docs/router.md#the-direct-origin).
   const [directOpen, setDirectOpen] = useState(loadDirectOpen);
   const directSpaces = useDirectSpaces(apps, directOpen);
-  const direct = useMemo(() => directLinks(apps, directSpaces), [apps, directSpaces]);
+  // And to open packages over the mesh (direct.ts, docs/router.md#the-mesh-origin); this machine's own Space keeps the direct origin.
+  const [meshOpen, setMeshOpen] = useState(loadMeshOpen);
+  const meshSpaces = useDirectSpaces(apps, meshOpen, fetch, "mesh");
+  const direct = useMemo(() => {
+    const local = directLinks(apps, directSpaces), mesh = meshLinks(apps, meshSpaces, directSpaces);
+    return (url: string) => mesh(local(url));
+  }, [apps, directSpaces, meshSpaces]);
   const appLink = (url: string) => appHref(url, { lang, accent, direct });
   const [editing, setEditing] = useState(false);
   // The screen an app added from a link is pinned to; `null` when added from the library.
@@ -1058,6 +1064,8 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       onShowHiddenWidgets={showHiddenWidgets}
       directOpen={directOpen}
       onDirectOpen={setDirectOpen}
+      meshOpen={meshOpen}
+      onMeshOpen={setMeshOpen}
       onModelSaved={() => {
         void getJson<{ agents: AgentInfo[] }>("/api/agents").then((d) => {
           setAgents(d.agents);

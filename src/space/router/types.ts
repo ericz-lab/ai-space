@@ -24,6 +24,8 @@ export type RouterConfig = {
   fallback: string;
   /** The direct origin (docs/router.md#the-direct-origin); unset = off. */
   direct?: DirectConfig;
+  /** The mesh origin (docs/router.md#the-mesh-origin); unset = off. */
+  mesh?: MeshConfig;
 };
 
 /**
@@ -41,6 +43,21 @@ export type DirectConfig = {
   key: string;
   /** `SPACE_DIRECT_ORIGINS`: more panel origins (besides the connections' hubs and `SPACE_PANEL_HOST`) allowed to probe. */
   origins: string[];
+};
+
+/**
+ * `SPACE_MESH_*`: one https site, `*.<domain>:<port>`, bound to this machine's own mesh (tailnet) address, that sends every
+ * name under it to the package gateway. The operator points `*.<domain>` at that address and provides a certificate for it;
+ * only nodes of the mesh reach it.
+ */
+export type MeshConfig = {
+  /** `SPACE_MESH_DOMAIN`: this machine's own domain on the mesh, e.g. `box.mesh.example.com`. */
+  domain: string;
+  /** `SPACE_MESH_PORT`: the port the site binds on the mesh address (8443). */
+  port: number;
+  /** `SPACE_MESH_CERT`, `SPACE_MESH_KEY`: absolute paths of the full chain and its key, for `*.<domain>`. */
+  cert: string;
+  key: string;
 };
 
 /**
@@ -79,6 +96,8 @@ export type RouterStatus = {
   fallback: string;
   /** The direct origin's domain and port, when it is on. */
   direct?: { domain: string; port: number };
+  /** The mesh origin's domain and port, when it is configured; `address` while its site is rendered on that mesh address. */
+  mesh?: { domain: string; port: number; address?: string };
   /** Where the configuration is written. */
   file: string;
   routes: Route[];

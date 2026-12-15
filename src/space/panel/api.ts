@@ -111,6 +111,11 @@ export type PanelApiOptions = {
     /** The panel's open entry of an app that signs a browser in on its direct origin (docs/assistant.md#signing-in-on-the-direct-origin), if it has one. */
     open?: (app: string) => string | undefined;
   };
+  /**
+   * The mesh origin (docs/router.md#the-mesh-origin): a package's origin there (gateway.ts `meshSite`), undefined for an app
+   * that has none or while the mesh site is off, and this Space's id, for the `mesh` of a local app's view. Absent = none.
+   */
+  mesh?: { site: (app: string) => string | undefined; space: string };
 };
 
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST" | "PATCH" | "PUT" | "DELETE", Handler>>>;
@@ -183,7 +188,8 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
     const entry = entryOf(name);
     const origin = origins?.get(name);
     const open = origin ? opts.direct?.open?.(name) : undefined;
-    return appView(entry, { hidden: hidden.has(name), health: lastHealthOf(entry), local, ...(origin && opts.direct ? { direct: { origin, space: opts.direct.space, ...(open ? { open } : {}) } } : {}) });
+    const mesh = opts.mesh?.site(name);
+    return appView(entry, { hidden: hidden.has(name), health: lastHealthOf(entry), local, ...(origin && opts.direct ? { direct: { origin, space: opts.direct.space, ...(open ? { open } : {}) } } : {}), ...(mesh && opts.mesh ? { mesh: { url: mesh, space: opts.mesh.space } } : {}) });
   };
 
   // The grid holds what a person can open: apps with a `url`, not archived, not hidden by the

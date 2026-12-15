@@ -43,7 +43,7 @@ const viaTunnel = { "x-forwarded-for": "203.0.113.9" };
 const client = (r: Request) => personsClient(r, { isDevice: () => false });
 
 /** One registry and one panel per switch setting and client test; the peer is a stub hub with one app. */
-async function panel(on: boolean, isClient = client, direct?: { origins: () => Map<string, string>; space: string; open?: (app: string) => string | undefined }, handoff?: "ticket" | "trusted") {
+async function panel(on: boolean, isClient = client, direct?: { origins: () => Map<string, string>; space: string; open?: (app: string) => string | undefined }, handoff?: "ticket" | "trusted", mesh?: { site: (app: string) => string | undefined; space: string }) {
   const home = await mkdtemp(join(tmpdir(), "space-local-"));
   const ws = workspacePaths(home);
   const registry = new AppRegistry();
@@ -71,6 +71,7 @@ async function panel(on: boolean, isClient = client, direct?: { origins: () => M
     health: new HealthProbe({ fetch: fakeFetch }), onCreate: async () => {}, onRemove: async () => {}, fetch: fakeFetch, peers,
     localViewer: (req, server) => localViewer(req, server, { on, client: isClient }),
     ...(direct ? { direct } : {}),
+    ...(mesh ? { mesh } : {}),
   }) as unknown as Record<string, Record<string, H>>;
   const get = async (path: string, server: unknown, headers: Record<string, string> = {}): Promise<Body> => {
     const req = Object.assign(new Request(`http://127.0.0.1:8700${path}`, { headers }), { params: { app: "notes", name: "cat" } });
@@ -184,6 +185,22 @@ describe("an app's direct site", () => {
     }) as unknown as Record<string, Record<string, H>>;
     const list = (await (await hubRoutes["/api/apps"]!.GET!(Object.assign(new Request("https://space.example.com/api/apps", { headers: viaTunnel }), { params: {} }), undefined))!.json()) as Body;
     expect(byName(list.apps, "box/notes")).toMatchObject({ peer: "box", url: "https://notes.example.com/docs", direct: { url: "https://notes.lan.example.com:8443/docs", space: "space-1" } });
+  });
+});
+
+// The mesh origin (docs/router.md#the-mesh-origin): a package's site there, where a panel probes `/_space/mesh`.
+describe("an app's mesh site", () => {
+  test("an app the owner names a mesh site for carries it with this Space's id, whatever the viewer; the others none", async () => {
+    const p = await panel(true, client, undefined, undefined, { site: (app) => (app === "notes" ? "https://notes-0123456789abcdef.box.mesh.example.com:8443" : undefined), space: "space-1" });
+    const want = { url: "https://notes-0123456789abcdef.box.mesh.example.com:8443", space: "space-1" };
+    for (const headers of [viaTunnel, {}]) {
+      const apps = (await p.get("/api/apps", loopback, headers)).apps;
+      expect(byName(apps, "notes").mesh).toEqual(want);
+      expect(byName(apps, "usage").mesh).toBeUndefined();
+      expect(byName(apps, "david/notes").mesh).toBeUndefined();
+    }
+    expect((await p.get("/api/apps/notes", loopback, viaTunnel)).app.mesh).toEqual(want);
+    expect(byName((await on.get("/api/apps", loopback)).apps, "notes").mesh).toBeUndefined();
   });
 });
 

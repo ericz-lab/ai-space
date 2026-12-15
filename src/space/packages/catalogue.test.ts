@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { RemoteCatalogue } from "./catalogue.ts";
+import { spaceId } from "./contract.ts";
+import { originLabel } from "./gateway.ts";
 import type { PackageLinks } from "./links.ts";
 
 type Conn = { id: string; remoteSpaceId: string; enabled: boolean };
@@ -33,6 +35,26 @@ test("lists a connected Space's shared apps as tiles named after that Space", as
     expect(views[0]).toMatchObject({ name: "voice-chat", peer: "david", connection: "c1", stale: false, title: "Voice chat", url: "/_space/connections/c1/apps/voice-chat", hidden: false });
     expect(views[1]!.url).toBeUndefined();
     expect(views[1]!.hidden).toBe(true);
+  } finally { catalogue.close(); }
+});
+
+test("a Space's mesh origin gives each of its shared pages a site to probe there; an older Space or a bad value gives none", async () => {
+  let mesh: unknown = "https://box.mesh.example.com:8443";
+  const { links } = fake([{ id: "c1", remoteSpaceId: SPACE, enabled: true }], () => Response.json({
+    spaceId: SPACE, name: "david", ...(mesh === undefined ? {} : { meshOrigin: mesh }),
+    apps: [{ app: "voice-chat", title: "Voice chat", version: "0.1.0", page: true }, { app: "nightly", title: "Nightly", version: "1.0.0", page: false }],
+  }));
+  const catalogue = new RemoteCatalogue(links, { refreshMs: 3_600_000 });
+  try {
+    await catalogue.refresh();
+    const [page, api] = catalogue.views(new Set());
+    expect(page!.mesh).toEqual({ url: `https://${originLabel(spaceId(SPACE, "s"), "voice-chat")}.box.mesh.example.com:8443`, space: SPACE });
+    expect(api!.mesh).toBeUndefined();
+    for (const bad of [undefined, "http://box.mesh.example.com:8443", "https://box.mesh.example.com/x", "https://u:p@box.mesh.example.com", "not a url", 42]) {
+      mesh = bad;
+      await catalogue.refresh();
+      expect(catalogue.views(new Set())[0]!.mesh).toBeUndefined();
+    }
   } finally { catalogue.close(); }
 });
 
