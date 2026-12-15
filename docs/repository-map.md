@@ -634,6 +634,7 @@ A hostname for every app without a per-app registration (docs/router.md):
 - `router.ts` (coalesced sync after every registry change, last result)
 - `api.ts` (`GET /api/router`, `POST /api/router/sync`)
 - `direct.ts` (`GET /_space/direct`, docs/router.md#the-direct-origin: the probe a panel page on another Space makes to learn whether an app's direct name reaches this Space from its browser; CORS for allowed origins only)
+- `mesh.ts` (docs/router.md#the-mesh-origin: which of this machine's interfaces holds its tailnet address, polled so the mesh site appears when the mesh client comes up and goes when it stops)
 - `index.ts` (what the rest of ai-space imports)
 - `app-url.ts` (a manifest's `url` on this machine: the `SPACE_APP_URL_<NAME>` override, a path `url` resolved against `SPACE_DOMAIN` or the service's loopback port, and its loopback form for a viewer here; applied in `src/index.ts` before the panel's registry gets the manifest).
 
