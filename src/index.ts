@@ -51,7 +51,7 @@ import { manifestFor } from "./space/panel/registry.ts";
 import { createDevelopRewindRoutes } from "./space/develop/rewind-api.ts";
 import { RewindService, RewindStore } from "./space/develop/rewind-service.ts";
 import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
-import { Router, applyEnvOverrides, createDirectProbeRoutes, createRouterRoutes, directOriginRule, loopbackUrl, panelOrigin } from "./space/router/index.ts";
+import { MeshRoad, Router, applyEnvOverrides, createDirectProbeRoutes, createRouterRoutes, directOriginRule, loopbackUrl, panelOrigin } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
 import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRoutes } from "./space/usage/index.ts";
 import { FeedbackService, FeedbackStore, PeerFeedbackSync, createFeedbackPeerServeRoutes, createFeedbackRoutes, deployFromOrigin, fixOrders, fixerModels, fixerPort, localFixer, peerFixer, todoSinkFor } from "./space/feedback/index.ts";
@@ -185,7 +185,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     mesh,
     name: config.name,
     handle: (_connection, meta, body, signal) => packageGateway.local(meta, body, signal),
-    open: (connection, meta) => packageGateway.openFor(connection.id, meta.app as string, meta.path ?? "/", { local: meta.local === true }),
+    open: (connection, meta) => packageGateway.openFor(connection.id, meta.app as string, meta.path ?? "/", { local: meta.local === true, ...(meta.road === "mesh" ? { road: "mesh" as const } : {}) }),
+    // Sent with the catalogue while the router's mesh site is up (docs/router.md#the-mesh-origin).
+    meshOrigin: () => packageGateway.meshOrigin(),
     // Installed packages, then spec-1 apps with a service port, API-only (docs/app-packages.md#source-apps-over-a-connection).
     apps: () => [...packageStore.installed().filter((o) => packageRuntime.get(o.app)).map((o) => {
       const app = packageRuntime.get(o.app)!;
@@ -486,7 +488,23 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     logDir: join(ws.logs, "router"),
     ...(config.packagePort !== undefined ? { packagePort: config.packagePort } : {}),
     log: (l) => console.error(`[router] ${l}`),
+    // The gateway hands out tickets on the mesh origin only while the file Caddy loaded has its site (docs/router.md#the-mesh-origin).
+    ...(config.router.mesh ? { onSync: () => packageGateway.setMeshBase(router.meshOrigin()) } : {}),
   });
+  // The mesh origin's site follows this node's mesh address (docs/router.md#the-mesh-origin), through the router's own sync.
+  // Without the package gateway there is nothing to serve there.
+  let meshRoad: MeshRoad | undefined;
+  if (config.router.mesh && router.enabled) {
+    if (config.packagePort === undefined) console.error("[router] SPACE_MESH_DOMAIN needs SPACE_PACKAGE_PORT (the package gateway); the mesh origin is off");
+    else {
+      meshRoad = new MeshRoad({
+        mesh,
+        log: (l) => console.error(l),
+        onChange: async (address) => { await router.setMeshAddress(address); },
+      });
+      void meshRoad.start();
+    }
+  }
 
   // Service supervision (docs/supervision.md): under SPACE_SUPERVISOR=space one user unit per app
   // (systemd on Linux, a LaunchAgent on macOS), kept in step with its manifest on every sync;
@@ -626,6 +644,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const panelRoutes = createPanelRoutes({
     localViewer: isLocalViewer,
     ...(config.router.direct ? { direct: { origins: () => router.directOrigins(), space: packageStore.spaceId, open: (app: string) => (handoff === "ticket" && opensSignedIn(registry.get(app)?.manifest) ? `/_space/open/${encodeURIComponent(app)}` : undefined) } } : {}),
+    // A package's origin on the mesh origin, where the panel probes `/_space/mesh` (docs/router.md#the-mesh-origin).
+    ...(meshRoad ? { mesh: { site: (app: string) => (packageRuntime.get(app)?.manifest.launch ? packageGateway.meshSite(app) : undefined), space: packageStore.spaceId } } : {}),
     // "Add an app from a link" reads the page on whichever runtime this space has, as every other
     // model call does: a machine with only Codex has no `claude` to spawn.
     resolveLink: async (link) => {
@@ -1162,7 +1182,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createPackageOpenRoutes(packageGateway, config.apiToken, isLocalViewer)],
       ["owner", createRouterRoutes({ router })],
       ["owner", createUsageRoutes({ service: usage, knownApp: (app) => Boolean(registry.get(app)), routerKey })],
-      // The direct origin's probe (docs/router.md#the-direct-origin): through the router only, CORS for the panels allowed to ask.
+      // The direct and mesh origins' probes (docs/router.md#the-direct-origin, #the-mesh-origin): through the router only, CORS for the panels allowed to ask.
       ["public", createDirectProbeRoutes({ spaceId: packageStore.spaceId, routerKey, allowed: directOriginRule({ connections: () => packageConnections.list(), panelHost: config.router.panelHost, extra: config.router.direct?.origins }) })],
       ["owner", feedbackRoutes],
       // The assistant on app pages: each route checks the router's word, the page's origin and the access layer's login itself (docs/assistant.md#trust).
@@ -1262,6 +1282,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/pages/overlay.js": "public",
       // Probed from another Space's panel before any sign-in and with no access layer in front; it only names this Space.
       "/_space/direct": "public",
+      "/_space/mesh": "public",
       // Preview: a page in the Develop page's frame checks the panel's token; it answers only the origin the token was made for.
       "/_space/preview/check": "public",
       // Checked by the connection's own token and the remote space's id.
@@ -1313,7 +1334,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Each module types its own table; the merged one is a plain record, hence the cast.
   // A name this space does not know, without a credential, is refused (DNS rebinding; src/space/auth/hosts.ts).
   const served = guardHosts(guardBrowserWrites(gateRoutes(routes, policies, { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)) })), policies, {
-    rules: hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}) }),
+    rules: hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}), ...(config.router.mesh ? { mesh: config.router.mesh.domain } : {}) }),
     hasCredential: async (req) => {
       const t = bearer(req);
       if (!t) return false;
@@ -1380,6 +1401,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     packageLinks.close();
     packageGateway.close();
     meshListener?.stop();
+    meshRoad?.stop();
     const at = Date.now();
     const [runs, calls, chats] = await Promise.all([scheduler.drain(config.drainMs), model.drain(config.drainMs), agentRuns.shutdown(config.drainMs)]);
     console.log(`[space] drained in ${Date.now() - at}ms: ${runs.finished} run(s) finished, ${runs.aborted} aborted; ${calls.finished} model call(s) finished, ${calls.interrupted} interrupted; ${chats.finished} chat turn(s) finished, ${chats.interrupted} interrupted`);

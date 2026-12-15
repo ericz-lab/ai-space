@@ -90,11 +90,11 @@ export async function packagesVerb(ctx: Ctx, argv: string[]): Promise<number> {
 }
 
 export async function openPackageVerb(ctx: Ctx, argv: string[]): Promise<number> {
-  const { flags, positional } = parseArgs(argv, { "space-id": { kind: "value" }, connection: { kind: "value" } });
+  const { flags, positional } = parseArgs(argv, { "space-id": { kind: "value" }, connection: { kind: "value" }, mesh: { kind: "bool" } });
   const app = need(positional, 0, "APP"); noMore(positional, 1);
   const c = await ctx.client();
   const spaceId = flags["space-id"] ?? (await c.get<{ spaceId: string }>("/api/packages")).spaceId;
-  const result = await c.post<{ url: string }>("/api/packages/open", { app, spaceId, ...(flags.connection ? { connectionId: flags.connection } : {}) });
+  const result = await c.post<{ url: string }>("/api/packages/open", { app, spaceId, ...(flags.connection ? { connectionId: flags.connection } : {}), ...(flags.mesh ? { road: "mesh" } : {}) });
   if (ctx.flags.json) ctx.print.data(result); else ctx.print.line(result.url);
   return 0;
 }

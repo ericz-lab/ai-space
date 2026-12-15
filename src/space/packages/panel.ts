@@ -19,9 +19,10 @@ export function createPackagePanelRoutes(opts: Parameters<typeof createPackageRo
       const connectionId = req.params.connection;
       const spaceId = connectionId ? opts.links.connections.get(connectionId)?.remoteSpaceId : opts.installer.store.spaceId;
       if (!spaceId) throw new Error("unknown Space connection");
-      // `local=1`: the panel found the browser on the machine of the app's Space (docs/router.md#the-direct-origin).
+      // `local=1`: the panel found the browser on the machine of the app's Space (docs/router.md#the-direct-origin);
+      // `mesh=1`: it found that the browser reaches that Space over the mesh (docs/router.md#the-mesh-origin).
       const query = new URL(req.url).searchParams;
-      const result = await opts.gateway.open({ app: req.params.app!, spaceId, ...(connectionId ? { connectionId } : {}) }, query.get("path") ?? "/", { local: opts.localViewer?.(req, server) === true, atOwner: query.get("local") === "1" });
+      const result = await opts.gateway.open({ app: req.params.app!, spaceId, ...(connectionId ? { connectionId } : {}) }, query.get("path") ?? "/", { local: opts.localViewer?.(req, server) === true, atOwner: query.get("local") === "1", mesh: query.get("mesh") === "1" });
       return new Response(null, { status: 303, headers: { location: result.url, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
     } catch (e) { return new Response((e as Error).message, { status: 503 }); }
   };

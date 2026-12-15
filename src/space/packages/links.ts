@@ -95,6 +95,11 @@ export class PackageLinks {
      * ticket on this Space's own gateway bound to the connection. Unset, the operation is refused as an older version does.
      */
     open?: (connection: Connection, meta: Record<string, unknown>) => Promise<Response>;
+    /**
+     * This Space's mesh origin (`https://<SPACE_MESH_DOMAIN>:<port>`, docs/router.md#the-mesh-origin) while its site is up,
+     * sent with the catalogue as `meshOrigin` so a connected Space's panel can probe it; unset or undefined, none is sent.
+     */
+    meshOrigin?: () => string | undefined;
     /** Tests shorten these. */
     timing?: Partial<typeof DIAL_TIMING>;
     /** The local mesh client (mesh/status.ts `MeshReader`); unset, no endpoint is on the mesh. */
@@ -353,10 +358,15 @@ export class PackageLinks {
   private async handle(id: string, meta: unknown, body: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<Response> {
     const c = this.connections.get(id);
     if (!c?.enabled) return Response.json({ error: "connection revoked" }, { status: 403 });
-    // `local`: an `open` for a viewer whose browser runs on this machine (gateway.ts `openFor`).
-    const m = mapping(meta, "request", ["operation", "app", "path", "method", "headers", "socket", "local"]);
-    // What this Space shares with the other: its apps, and what it lets the other do through `peer` (none, some scopes, or full trust).
-    if (m.operation === "catalogue") return Response.json({ spaceId: this.connections.spaceId, ...(this.options.name ? { name: this.options.name } : {}), apps: this.options.apps().filter((a) => this.connections.allows(id, a.app)), peer: { scopes: grantedScopes(c), fullTrust: c.fullTrust } });
+    // `local`: an `open` for a viewer whose browser runs on this machine; `road`: one whose browser reaches it by another road,
+    // of which only `mesh` means anything (gateway.ts `openFor`). An older Space refuses both keys.
+    const m = mapping(meta, "request", ["operation", "app", "path", "method", "headers", "socket", "local", "road"]);
+    // What this Space shares with the other: its apps, what it lets the other do through `peer` (none, some scopes, or full
+    // trust), and its mesh origin while it has one.
+    if (m.operation === "catalogue") {
+      const meshOrigin = this.options.meshOrigin?.();
+      return Response.json({ spaceId: this.connections.spaceId, ...(this.options.name ? { name: this.options.name } : {}), apps: this.options.apps().filter((a) => this.connections.allows(id, a.app)), peer: { scopes: grantedScopes(c), fullTrust: c.fullTrust }, ...(meshOrigin ? { meshOrigin } : {}) });
+    }
     if (m.operation === "peer") return this.peer ? this.peer(c, m, body, signal) : Response.json({ ok: false, error: "peer API not available" }, { status: 404 });
     if (typeof m.app !== "string" || !this.connections.allows(id, m.app)) return Response.json({ error: "application access denied" }, { status: 403 });
     if (m.operation !== "icon" && m.operation !== "fetch" && m.operation !== "socket" && !(m.operation === "open" && this.options.open)) return Response.json({ error: "operation not allowed" }, { status: 403 });

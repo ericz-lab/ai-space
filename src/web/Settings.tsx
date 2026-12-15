@@ -23,7 +23,7 @@ import FeedbackSettings from "./FeedbackSettings.tsx";
 import MemorySettings from "./MemorySettings.tsx";
 import NotifySettings from "./NotifySettings.tsx";
 import { previewAppearance } from "./theme.ts";
-import { saveDirectOpen } from "./direct.ts";
+import { saveDirectOpen, saveMeshOpen } from "./direct.ts";
 import ThemeSettings from "./ThemeSettings.tsx";
 
 // The Settings window (docs/panel.md#settings): the section list on the left, one section's cards
@@ -141,6 +141,8 @@ export default function Settings(props: {
   onShowHiddenWidgets: () => void;
   directOpen: boolean;
   onDirectOpen: (on: boolean) => void;
+  meshOpen: boolean;
+  onMeshOpen: (on: boolean) => void;
   /** The default model was saved: the agents' list is read again for their models. */
   onModelSaved: () => void;
   /** A package was installed or removed. */
@@ -203,6 +205,11 @@ export default function Settings(props: {
                 <input type="checkbox" role="switch" checked={p.directOpen} onChange={() => { saveDirectOpen(!p.directOpen); p.onDirectOpen(!p.directOpen); }} />
               </label>
               <p className="setnote">{t("settings.directOpenHelp")}</p>
+              <label className="setrow">
+                {t("settings.meshOpen")}
+                <input type="checkbox" role="switch" checked={p.meshOpen} onChange={() => { saveMeshOpen(!p.meshOpen); p.onMeshOpen(!p.meshOpen); }} />
+              </label>
+              <p className="setnote">{t("settings.meshOpenHelp")}</p>
               <label className="setrow">
                 {t("settings.language")}
                 <select className="setselect" value={lang} onChange={pickLang}>

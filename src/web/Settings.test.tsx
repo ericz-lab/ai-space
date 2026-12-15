@@ -23,7 +23,7 @@ const state = (over: Partial<SettingsState> = {}): SettingsState => ({
 const render = (s: SettingsState, lang: "en" | "zh" = "en") =>
   renderToStaticMarkup(
     <LangContext.Provider value={lang}>
-    <Settings state={s} open onClose={noop} onLang={noop} prefs={{}} onTogglePref={noop} pet="claude" onPet={noop} hiddenWidgets={["w"]} onShowHiddenWidgets={noop} directOpen={false} onDirectOpen={noop} onModelSaved={noop} onPackagesChange={noop} nameOf={(_k, key) => key} />
+    <Settings state={s} open onClose={noop} onLang={noop} prefs={{}} onTogglePref={noop} pet="claude" onPet={noop} hiddenWidgets={["w"]} onShowHiddenWidgets={noop} directOpen={false} onDirectOpen={noop} meshOpen={false} onMeshOpen={noop} onModelSaved={noop} onPackagesChange={noop} nameOf={(_k, key) => key} />
     </LangContext.Provider>,
   );
 const title = (s: SettingsSection) => `<h3 class="setpage-title">${translate("en", SECTION_LABEL[s])}</h3>`;
@@ -45,7 +45,7 @@ test("a section the panel does not offer shows General", () => {
 
 test("General holds the panel's own switches and the hidden widgets' row", () => {
   const html = render(state());
-  for (const k of ["settings.hover", "settings.pet", "settings.widgets", "settings.directOpen", "settings.language", "settings.voiceLanguage"] as const) expect(html).toContain(translate("en", k));
+  for (const k of ["settings.hover", "settings.pet", "settings.widgets", "settings.directOpen", "settings.meshOpen", "settings.language", "settings.voiceLanguage"] as const) expect(html).toContain(translate("en", k));
   expect(html).toContain(translate("en", "settings.hiddenWidgets", { n: 1 }));
 });
 

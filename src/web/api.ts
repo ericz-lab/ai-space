@@ -154,6 +154,8 @@ export type AppInfo = {
   url?: string;
   /** The app's direct site and its Space's id, for a browser on that machine (direct.ts, docs/router.md#the-direct-origin). */
   direct?: { url: string; space: string; open?: string };
+  /** A package's site on its Space's mesh origin and that Space's id, for a browser on the mesh (direct.ts, docs/router.md#the-mesh-origin). */
+  mesh?: { url: string; space: string };
   /** The owning Space's id, for a package shared over a connection. */
   spaceId?: string;
   repo?: string;

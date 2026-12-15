@@ -103,6 +103,13 @@ test("the panel's entry and package open give a viewer at this machine the loopb
     // `local=1`: the panel found the browser on this machine through another Space's panel (docs/router.md#the-direct-origin).
     expect(await open({ "x-forwarded-for": "203.0.113.9" }, "/_space/apps/demo?local=1")).toMatch(/^demo-[0-9a-f]{16}\.lan\.test:8443$/);
     expect(await open({ "x-forwarded-for": "203.0.113.9" })).toMatch(remote);
+    // `mesh=1`: the browser reaches this Space over the mesh (docs/router.md#the-mesh-origin); without a mesh site, the public origin.
+    expect(await open({ "x-forwarded-for": "203.0.113.9" }, "/_space/apps/demo?mesh=1")).toMatch(remote);
+    gateway.setMeshBase("https://box.mesh.test:8443");
+    expect(await open({ "x-forwarded-for": "203.0.113.9" }, "/_space/apps/demo?mesh=1")).toMatch(/^demo-[0-9a-f]{16}\.box\.mesh\.test:8443$/);
+    expect(await open({ "x-forwarded-for": "203.0.113.9" }, "/_space/apps/demo?local=1&mesh=1")).toMatch(/^demo-[0-9a-f]{16}\.lan\.test:8443$/);
+    expect(await open({}, "/_space/apps/demo?mesh=1")).toMatch(local);
+    gateway.setMeshBase(undefined);
     expect(await open({ authorization: "Bearer spd_phone" })).toMatch(local);
     expect(await open({ authorization: "Bearer op" })).toMatch(remote);
     expect(await open({ authorization: "Bearer app-token" })).toMatch(remote);

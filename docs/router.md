@@ -111,6 +111,61 @@ What the site is and is not:
 
 **Renewing the certificate.** Caddy reads the files when it loads its configuration, and a renewal under the same names leaves the Caddyfile unchanged, which a plain reload skips. After the files are replaced, `space router sync` (`POST /api/router/sync`) reloads with `caddy reload --force`; a restart of ai-space or of the Caddy unit does it too. Hook it into the renewal (certbot's `--deploy-hook`, acme.sh's `--reloadcmd`).
 
+## The mesh origin
+
+The direct origin reaches this machine only from itself. A device of the operator's on the [mesh](mesh.md) (a laptop away from home, a phone) reaches it too, but opens a package through the public wildcard and back, or through the connection channel ([cross-machine.md](cross-machine.md#the-roads)). The mesh origin is the road between them: the package gateway gets an https address that only a node of the mesh reaches, and the panel finds out for itself whether the browser is on the mesh. It is built like the direct origin, for packages only (a spec-1 app's page has no site here).
+
+The operator provides, once per machine:
+
+- a DNS-only wildcard record `*.box.mesh.example.com` → this machine's mesh (tailnet) address (`100.64.x.x`); the domain is this machine's own, since a wildcard covers one label, and it is neither `SPACE_DOMAIN` nor `SPACE_DIRECT_DOMAIN`;
+- a real certificate for `*.box.mesh.example.com` (a DNS-01 wildcard), as the full chain and its key, files the ai-space user can read.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SPACE_MESH_DOMAIN` | unset | this machine's domain on the mesh; on only with `SPACE_ROUTER=caddy` and a package gateway (`SPACE_PACKAGE_PORT`) |
+| `SPACE_MESH_PORT` | `8443` | the port the site binds on the mesh address; not `SPACE_ROUTER_PORT`, and may be `SPACE_DIRECT_PORT` (another address) |
+| `SPACE_MESH_CERT`, `SPACE_MESH_KEY` | unset | absolute paths of the full chain and the key; both must exist when ai-space starts |
+
+A missing or bad value turns the mesh origin off with a `[router]` warning; the router and the direct origin are unaffected. Without `SPACE_PACKAGE_PORT` it is off too, said once at boot.
+
+**The site.** One site, `https://*.<SPACE_MESH_DOMAIN>:<SPACE_MESH_PORT>`, with `bind <mesh address>` and `tls <cert> <key>`: `/_space/mesh` goes to ai-space with the router key and `X-Space-Road: mesh` (the probe, below); every other path and name goes to the package gateway, `Host` kept. No access layer is in front, so a client's `X-Space-User` and `X-Space-App` are dropped on both. `GET /api/router` shows `mesh: { domain, port, address }`, `address` while the site is in the file Caddy last loaded.
+
+```
+# the mesh origin
+https://*.box.mesh.example.com:8443 {
+	bind 100.64.0.5
+	tls /etc/ssl/mesh/fullchain.pem /etc/ssl/mesh/key.pem
+	handle /_space/mesh {
+		reverse_proxy 127.0.0.1:8700 {
+			header_up X-Space-Router 3f9c…
+			header_up X-Space-Road mesh
+			header_up -X-Space-User
+			header_up -X-Space-App
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8702 {
+			header_up -X-Space-User
+			header_up -X-Space-App
+		}
+	}
+}
+```
+
+**The address.** Caddy is never handed an address it cannot bind: a failed reload would hold back every app's routes. The site is rendered only while the mesh client reports this node's own IPv4 address ([mesh.md](mesh.md#knowing-the-network-srcspacemesh)) and that address is one of this machine's interfaces. A userspace client has none: then the road is off, logged once per address. The address is read every 30 seconds, as the [second listener](mesh.md#a-second-listener) does (`MeshRoad` in `src/space/router/mesh.ts`); a change re-renders through the router's own sync, so the Caddyfile keeps one writer. Should Caddy still refuse a file with the site, the router writes it again without the site, so the apps' routes load, and leaves the site out until the address changes; a failure that the file without the site has too (Caddy down) does not count against it. The package gateway hands out tickets on the mesh origin only once a sync that wrote the site succeeded, and stops when it goes (`Router.meshOrigin`).
+
+What the site is and is not:
+
+- **Reachable from the mesh.** Every node the [policy](mesh.md#policy) lets reach this machine's port can open a connection to it. It serves only the package gateway and the probe, never the panel or the Space API, which stay where [mesh.md](mesh.md#a-second-listener) put them.
+- **The gateway stays closed.** A request needs a session made from a ticket, as on every other origin; the probe is the one unauthenticated path, and it names only the Space. ai-space never treats a name under the mesh domain as one of its own (`src/space/auth/hosts.ts`), for the same reason as the direct domain.
+- **A real certificate**, so the page is a secure context: the session cookie is `Secure`, and the microphone and the clipboard work.
+
+**The probe.** `GET /_space/mesh` on any name under the mesh domain answers like `/_space/direct`: `{ ok: true, spaceId }`, `Cache-Control: no-store`, the same CORS and private network headers, the same preflight, and the same allowed origins. It answers only what came through the mesh site: the router key with `X-Space-Road: mesh` and no `X-Space-App`. Every app site sets `X-Space-App` with the key and the mesh site drops a client's, so no other site and no client of ai-space's own port passes for it (`createDirectProbeRoutes` in `src/space/router/direct.ts`).
+
+**The panel.** `GET /api/apps` gives each package of this Space with a page `mesh: { url, space }` while the site is up: `url` is the package's own origin there, `https://<origin label>.<SPACE_MESH_DOMAIN>:<port>` (the name a ticket would use), and `space` this Space's id. A connected Space's catalogue carries its mesh origin as `meshOrigin` (`https://<domain>:<port>`; not the planned `mesh` field of [mesh.md](mesh.md#knowing-the-network-srcspacemesh), which would describe the node), and its shared pages' tiles get `mesh: { url, space }` from it, computed with the same origin label; an older Space sends none, and there is nothing to probe. A legacy peer's snapshot passes the field on unchanged with the rest of its app views. In a browser that opted in (Settings › General › "Open apps over the mesh", kept in `localStorage`, off by default; [panel.md](panel.md)), on an https page not on loopback, the panel fetches `/_space/mesh` on one mesh url per Space, with a 3-second limit and the same five-minute hold, and takes the Space as reachable over the mesh only when the answer's `spaceId` is that Space's. A confirmed Space's package entries then get `?mesh=1`: `/_space/connections/<id>/apps/…` of a connection to it, and `/_space/apps/…` when it is the panel's own Space. A Space the direct probe confirmed as this machine keeps `?local=1` and gets no `?mesh=1` (`meshLinks` in `src/web/direct.ts`).
+
+**The open.** `?mesh=1` on `/_space/apps/<app>` gives a ticket on the mesh origin when there is one (after the loopback and the direct origin, before the public one). On `/_space/connections/<id>/apps/<app>` the opening Space asks the owner with `road: "mesh"` ([app-packages.md](app-packages.md#direct-open)).
+
 ## Routing table
 
 From the registry, for every app that has a `service.port` and a `url` whose host is not a loopback address, one route:
@@ -168,6 +223,7 @@ http://:8080 {
 - `X-Space-User` hands the app the login that Access verified, without the app parsing a JWT. The header is set by the edge and an app should trust it only behind the edge.
 - `/_space/*` on every app's hostname goes to ai-space itself (`SPACE_PORT`) with `X-Space-App` set to the app: the usage heartbeat script and its beats ([usage.md](usage.md#heartbeat)), the Fix this button ([feedback.md](feedback.md)) and the assistant ([assistant.md](assistant.md#routes), which also wants the access layer's `Cf-Access-Authenticated-User-Email` that reaches it on this path). The page calls its own origin, and the app name is the router's, not the page's. `X-Space-Router` carries a key ai-space makes at each start; ai-space reads `X-Space-App` only when that key comes with it, so a client that reaches `SPACE_PORT` directly cannot name an app. The key is why the Caddyfile is rewritten at every start, and why it is readable by its owner only. The panel's own site (`SPACE_PANEL_HOST`) has no such block and drops a client's `X-Space-App` (`header_up -X-Space-App`).
 - The last block answers hostnames that arrive through the wildcard but belong to no app: `no such app` with a 404, or, when `SPACE_ROUTER_FALLBACK` is set, that loopback port with `X-Space-User` set and a client's `X-Space-App` dropped. The fallback is for a server that answers many names of its own, such as an app with one page per subdomain, or the package gateway (`SPACE_PACKAGE_PORT`) when `SPACE_PACKAGE_BASE_URL` is the router's own domain, so the gateway's `<app>-<hex>.<domain>` names arrive through the same wildcard (connected Spaces then open this one's shared apps [directly](app-packages.md#direct-open)). App hostnames still win, since Caddy matches a named site before the hostless one. It is the operator's setting, not a manifest field, because whatever listens there receives every unknown name under the wildcard.
+- With the [direct origin](#the-direct-origin) and the [mesh origin](#the-mesh-origin) on, their https sites come before this last block.
 - Tabs, not spaces: the Caddyfile formatter's convention.
 
 ## Rendering and reload
@@ -190,6 +246,7 @@ Workspace `.env`:
 | `SPACE_ROUTER_FALLBACK` | unset | a loopback port (`9071` or `127.0.0.1:9071`) that answers the hostnames no app claims, instead of the 404 |
 | `SPACE_LOCAL_OPEN` | on | `off` (or `0`, `false`, `no`): a viewer at this machine gets the public `url` too ([above](#a-viewer-at-this-machine)) |
 | `SPACE_DIRECT_DOMAIN`, `SPACE_DIRECT_PORT`, `SPACE_DIRECT_CERT`, `SPACE_DIRECT_KEY`, `SPACE_DIRECT_ORIGINS` | unset, `8443` | the direct origin ([above](#the-direct-origin)) |
+| `SPACE_MESH_DOMAIN`, `SPACE_MESH_PORT`, `SPACE_MESH_CERT`, `SPACE_MESH_KEY` | unset, `8443` | the mesh origin ([above](#the-mesh-origin)) |
 
 `run/` joins the workspace layout (`workspace.ts`): `run/Caddyfile`, `run/caddy.sock`. `logs/router/` holds the per-app access logs.
 
@@ -213,7 +270,7 @@ Workspace `.env`:
 }
 ```
 
-`status: explicit` is the operator's list of hostnames that still depend on a hand-made rule.
+`status: explicit` is the operator's list of hostnames that still depend on a hand-made rule. With the direct origin on, the answer has `direct: { domain, port }` and each route its `direct` site; with the mesh origin configured, `mesh: { domain, port, address }`, `address` only while its site is rendered.
 
 ## Install
 

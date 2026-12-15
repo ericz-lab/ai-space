@@ -228,6 +228,7 @@ space app upgrade notes-v2.spaceapp
 space app packages
 space app open notes
 space app open notes --space-id HUB_UUID --connection CONNECTION_UUID
+space app open notes --space-id HUB_UUID --connection CONNECTION_UUID --mesh
 space app rollback notes RETAINED_OPERATION_ID --yes
 space app remove-package notes --yes
 space connection ls
@@ -248,7 +249,7 @@ space connection enable CONNECTION_UUID
 space connection rm CONNECTION_UUID
 ```
 
-`--allow-unsigned` is an explicit trust decision for a package without a signature. Signed packages use the host's configured publisher keys. Install/upgrade/change commands print an operation UUID before writing; reuse it with `--operation-id UUID` if the response is interrupted. `app open` prints a one-use URL rather than launching a browser on the server. A use-only peer connection cannot install or manage remote apps; `--url` requires a separate operator credential for that Space.
+`--allow-unsigned` is an explicit trust decision for a package without a signature. Signed packages use the host's configured publisher keys. Install/upgrade/change commands print an operation UUID before writing; reuse it with `--operation-id UUID` if the response is interrupted. `app open` prints a one-use URL rather than launching a browser on the server; `--mesh` asks for it on the mesh origin, for a browser that reaches the app's Space over the mesh (`road: "mesh"`, [app-packages.md](app-packages.md#direct-open)), and gets the next origin when there is none. A use-only peer connection cannot install or manage remote apps; `--url` requires a separate operator credential for that Space.
 
 Creating an incoming connection returns its token once. Store it in the outgoing peer's host environment under the selected name; restart that Space to load a new environment variable. `--fallback URL` on an outgoing connection is a second endpoint, an HTTPS origin, dialed when the endpoint fails to connect (a network failure, a timeout, a mesh endpoint the client does not report) but not when it refuses the handshake; `connection fallback` sets or clears it later, and `connection ls` shows `fallback (<host>)` in its `via` column while the channel is on it ([mesh.md](mesh.md#connections-over-the-mesh)). `--headers-env NAME` on an outgoing connection names a second variable with `Name: value; Name: value`, headers it sends when it dials, for an access layer in front of the other Space (a Cloudflare Access service token). The `--apps` list always names apps **owned by the machine where the command runs**: installed packages, or spec-1 apps with a `service.port`, which are shared API-only ([app-packages.md](app-packages.md#source-apps-over-a-connection)). On a peer's outgoing connection it controls Hub-to-peer access and starts empty. `grant` replaces the list; an app left off it loses its in-flight requests and sockets, the connection and the other apps' streams stay up.
 

@@ -82,6 +82,7 @@ Platform services, one doc each:
 - `router.md` (one wildcard tunnel rule and a proxy on loopback whose configuration ai-space writes: a hostname for every app without a registration)
 - `peers.md` (one panel over several machines)
 - `mesh.md` (a self-hosted private network for the hub and its peers)
+- `cross-machine.md` (proposal: one gateway for every package's page and API from another machine, the roads to it, service tokens, and the staged retirement of the spec-1 paths)
 - `auth.md` (built-in sign-in: modes, sessions, the access policy of every route)
 - `terminal.md` (the web terminal and its trust boundary)
 - `desktop.md` (another machine's screen as a video stream: the host helper, pacing, the viewer)

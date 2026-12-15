@@ -25,6 +25,12 @@ import type { Route } from "./types.ts";
  * an https site on its direct name, bound to loopback with the operator's certificate: the same
  * handlers, but no access layer is in front, so no `X-Space-User`, and a client's is dropped. The
  * wildcard site of the direct domain answers its other names: the package gateway, or a 404.
+ *
+ * With the mesh origin on (docs/router.md#the-mesh-origin) and an address to bind, one more https site, `*.<mesh domain>`,
+ * is bound to this machine's mesh address with the operator's certificate and sends every name to the package gateway, `Host`
+ * kept. No access layer is in front: a client's `X-Space-User` and `X-Space-App` are dropped. Its `/_space/mesh` goes to
+ * ai-space with the router's key and `X-Space-Road: mesh` and no `X-Space-App`, which no other site sends together: that is
+ * how the probe knows it came through this site (direct.ts). The router renders it only for an address this machine has.
  */
 
 export type CaddyfileOptions = {
@@ -42,7 +48,12 @@ export type CaddyfileOptions = {
   routerKey?: string;
   /** The direct origin: its port, certificate and key, and the package gateway (`127.0.0.1:<port>`) for its other names. */
   direct?: { domain: string; port: number; cert: string; key: string; gateway?: string };
+  /** The mesh origin: its port, certificate and key, the mesh address to bind and the package gateway (`127.0.0.1:<port>`); rendered only with both. */
+  mesh?: { domain: string; port: number; cert: string; key: string; address?: string; gateway?: string };
 };
+
+/** The header the mesh site sets on `/_space/mesh` (direct.ts `createDirectProbeRoutes`). */
+export const ROAD_HEADER = "X-Space-Road";
 
 export const CADDYFILE_HEADER = "# Written by ai-space from its registry; edits are overwritten. See docs/router.md.";
 
@@ -91,6 +102,27 @@ export function renderCaddyfile(routes: Route[], opts: CaddyfileOptions): string
       ? [`\treverse_proxy ${d.gateway} {`, "\t\theader_up -X-Space-User", "\t\theader_up -X-Space-App", "\t}"]
       : ['\trespond "no such app" 404'];
     lines.push(`https://*.${d.domain}:${d.port} {`, ...tls, ...other, "}", "");
+  }
+  const m = opts.mesh;
+  if (m?.address && m.gateway) {
+    const drop = ["\t\t\theader_up -X-Space-User", "\t\t\theader_up -X-Space-App"];
+    const probe = opts.routerKey
+      ? ["\thandle /_space/mesh {", `\t\treverse_proxy 127.0.0.1:${opts.spacePort} {`, `\t\t\theader_up X-Space-Router ${opts.routerKey}`, `\t\t\theader_up ${ROAD_HEADER} mesh`, ...drop, "\t\t}", "\t}"]
+      : [];
+    lines.push(
+      "# the mesh origin",
+      `https://*.${m.domain}:${m.port} {`,
+      `\tbind ${m.address}`,
+      `\ttls ${m.cert} ${m.key}`,
+      ...probe,
+      "\thandle {",
+      `\t\treverse_proxy ${m.gateway} {`,
+      ...drop,
+      "\t\t}",
+      "\t}",
+      "}",
+      "",
+    );
   }
   const catchAll = opts.fallback
     ? [`\treverse_proxy ${opts.fallback} {`, "\t\theader_up X-Space-User {header.Cf-Access-Authenticated-User-Email}", "\t\theader_up -X-Space-App", "\t}"]

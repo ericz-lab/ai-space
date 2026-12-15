@@ -14,15 +14,17 @@ import type { Policy } from "./gate.ts";
  * - each entry of `SPACE_ALLOWED_HOSTS` (comma or space separated; `*.example.com` covers subdomains).
  *
  * Never a name under the direct domain (`SPACE_DIRECT_DOMAIN`, docs/router.md#the-direct-origin), even when one of the
- * above covers it: those sites have no access layer in front, and only the `public` `/_space/*` routes belong there.
+ * above covers it: those sites have no access layer in front, and only the `public` `/_space/*` routes belong there. The same
+ * holds for a name under the mesh domain (`SPACE_MESH_DOMAIN`, docs/router.md#the-mesh-origin), for the same reason.
  *
  * Routes whose policy is `public` or `self` are not checked: they need no secret, or check their own.
  */
 
-export type HostRules = { exact: Set<string>; suffixes: string[]; refused?: string };
+/** `refused`: domains whose names, and their own, are never this Space's (the direct and mesh domains). */
+export type HostRules = { exact: Set<string>; suffixes: string[]; refused?: string[] };
 
-/** The rules from the panel host, the router's domain and `SPACE_ALLOWED_HOSTS`; `direct`, the direct domain, is refused. */
-export function hostRules(opts: { panelHost?: string; domain?: string; allowed?: string; direct?: string }): HostRules {
+/** The rules from the panel host, the router's domain and `SPACE_ALLOWED_HOSTS`; `direct` and `mesh`, the direct and mesh domains, are refused. */
+export function hostRules(opts: { panelHost?: string; domain?: string; allowed?: string; direct?: string; mesh?: string }): HostRules {
   const exact = new Set<string>();
   const suffixes: string[] = [];
   const norm = (s: string) => s.trim().toLowerCase().replace(/\.$/, "");
@@ -37,7 +39,8 @@ export function hostRules(opts: { panelHost?: string; domain?: string; allowed?:
     if (entry.startsWith("*.")) suffixes.push(entry.slice(1));
     else exact.add(entry);
   }
-  return { exact, suffixes, ...(opts.direct ? { refused: norm(opts.direct) } : {}) };
+  const refused = [opts.direct, opts.mesh].filter((d): d is string => !!d).map(norm);
+  return { exact, suffixes, ...(refused.length ? { refused } : {}) };
 }
 
 /** The name in a `Host` header, without the port, lowercased; IPv6 keeps its brackets. */
@@ -54,7 +57,7 @@ export function hostAllowed(header: string | null, rules: HostRules): boolean {
   if (!header) return true;
   const name = hostName(header);
   if (!name) return true;
-  if (rules.refused && (name === rules.refused || name.endsWith(`.${rules.refused}`))) return false;
+  if (rules.refused?.some((d) => name === d || name.endsWith(`.${d}`))) return false;
   if (IPV4.test(name) || name.startsWith("[")) return true;
   if (name === "localhost" || name.endsWith(".localhost")) return true;
   return rules.exact.has(name) || rules.suffixes.some((s) => name.endsWith(s));

@@ -2,7 +2,7 @@
 
 Status: the `mesh` app (its own repository, like every app) runs Headscale on the hub, with its control endpoint and embedded relay behind the operator's web server and STUN on UDP 3478, connecting nodes such as `hub`, `peer-a` and `laptop`.
 
-In ai-space, implemented: reading the local client's status ([Knowing the network](#knowing-the-network-srcspacemesh): `src/space/mesh/`, `GET /api/mesh`, `space mesh status`, the Status page), plain HTTP to a mesh node for a connection, checked at every dial ([Connections over the mesh](#connections-over-the-mesh)), a connection's fallback endpoint (`--fallback`, `space connection fallback`), the connection list saying which channels ride the mesh and whether direct or relayed, or run on their fallback, a `linkOf` helper for pages that list peers, and [a second listener](#a-second-listener) that serves `/healthz` and the connection channel only. Not implemented: the catalogue's `mesh` field, a warning for a pair relayed for minutes, the second listener's legacy `/api/peer/*` and panel under built-in sign-in, `space mesh join`/`up`/`approve`/`remove`, forwards (`SPACE_MESH_FORWARD_*`) and `service.public`.
+In ai-space, implemented: reading the local client's status ([Knowing the network](#knowing-the-network-srcspacemesh): `src/space/mesh/`, `GET /api/mesh`, `space mesh status`, the Status page), plain HTTP to a mesh node for a connection, checked at every dial ([Connections over the mesh](#connections-over-the-mesh)), a connection's fallback endpoint (`--fallback`, `space connection fallback`), the connection list saying which channels ride the mesh and whether direct or relayed, or run on their fallback, a `linkOf` helper for pages that list peers, [a second listener](#a-second-listener) that serves `/healthz` and the connection channel only, and the mesh origin: a router site on this node's mesh address that serves the package gateway to the operator's devices, with its probe, the catalogue's `meshOrigin` and the `road: "mesh"` open ([router.md](router.md#the-mesh-origin)). Not implemented: the catalogue's `mesh` field (below), a warning for a pair relayed for minutes, the second listener's legacy `/api/peer/*` and panel under built-in sign-in, `space mesh join`/`up`/`approve`/`remove`, forwards (`SPACE_MESH_FORWARD_*`) and `service.public`.
 
 ## Problem
 
@@ -75,6 +75,7 @@ Generated from the configuration, never edited by hand (a change is a redeploy):
 - Machines that run ai-space join with the tag `tag:space`. Tagged nodes do not expire, so a server never drops off the network because a key aged out.
 - The operator's own devices (laptop, phone) join as `MESH_OWNER` and expire on Headscale's default schedule.
 - `MESH_OWNER` → everything; `tag:space` → `tag:space` on the ai-space port only (`SPACE_PORT`). Nothing else: an app's own port is not reachable over the network, it goes through ai-space's proxy as today.
+- The [mesh origin](router.md#the-mesh-origin)'s port (`SPACE_MESH_PORT`) needs no line of its own today: only browsers on the operator's devices use it, and `MESH_OWNER` already reaches every port. `tag:space` → `tag:space` on that port is for programs calling another machine's gateway ([service tokens](cross-machine.md#service-tokens)), which are not built; it is added with them.
 
 ## The public endpoint
 
@@ -220,10 +221,11 @@ The tunnel stays in place until the mesh has run without it; nothing is removed 
 ## What this does not decide
 
 - **Ingress for browsers.** The panel and app hostnames for the operator's browser stay on [ingress.md](ingress.md)'s choice. Serving them without an edge needs the access layer rebuilt in the space first ([auth.md](auth.md), stage 2); the mesh does not change that.
-- **Direct open on the mesh.** A shared package's page could open at its owner's mesh address for a browser on the operator's mesh devices ([app-packages.md](app-packages.md#direct-open)); that needs a certificate for a private name and is left for later.
 - **A viewer on the same LAN.** A browser on the same LAN as the machine it watches or uses still goes through the hub, whether over the channel or, later, over the mesh. A direct path from the browser to the machine on a LAN needs a listener reachable beyond loopback, which is the same piece as [A second listener](#a-second-listener) and is not built.
 - **Remote desktop.** It will want the mesh (a screen is the heaviest machine-to-machine stream there is) but is its own design: [desktop.md](desktop.md).
 - **More than one control server**, or a tailnet shared with other people. One space, one network, one operator.
+
+Direct open on the mesh, once listed here, is built: a package's page opens on its owner's mesh origin, a name with a certificate of its own on the owner's mesh address, for a browser on the operator's mesh devices ([router.md](router.md#the-mesh-origin), [cross-machine.md](cross-machine.md#the-mesh-road)).
 
 ## Rollout
 

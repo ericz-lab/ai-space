@@ -60,6 +60,12 @@ export type AppView = {
    * origin: this panel's entry (`/_space/open/<app>`) that opens it there signed in. A panel uses it only for its own Space's apps.
    */
   direct?: { url: string; space: string; open?: string };
+  /**
+   * A package's origin on its Space's mesh origin (docs/router.md#the-mesh-origin), `https://<origin label>.<mesh domain>:<port>`,
+   * and `space`, the owning Space's id, which `/_space/mesh` there answers: what a panel probes to learn whether this browser
+   * reaches that Space over the mesh. Set on this Space's packages and on a connected Space's that sends its mesh origin.
+   */
+  mesh?: { url: string; space: string };
   /** The id of the Space that owns a package shared over a connection (`connection` set): a panel matches it with a `direct.space`. */
   spaceId?: string;
   repo?: string;
@@ -185,8 +191,9 @@ export function swapOrigin(url: string, origin: string): string | undefined {
 /**
  * `local`: the viewer is at this machine, and the url and the links derived from it are the loopback form when the app has one.
  * `direct`: the app's direct site and this Space's id; the view's `direct` derives from the public url whatever `local` is.
+ * `mesh`: a package's origin on the mesh origin and this Space's id, passed on as the view's `mesh`.
  */
-export function appView(entry: RegisteredApp, opts: { hidden: boolean; health?: Health | "unknown"; local?: boolean; direct?: { origin: string; space: string; open?: string } }): AppView {
+export function appView(entry: RegisteredApp, opts: { hidden: boolean; health?: Health | "unknown"; local?: boolean; direct?: { origin: string; space: string; open?: string }; mesh?: { url: string; space: string } }): AppView {
   const m = manifestFor(entry, opts.local === true);
   const directUrl = opts.direct && entry.manifest.url ? swapOrigin(entry.manifest.url, opts.direct.origin) : undefined;
   return {
@@ -198,6 +205,7 @@ export function appView(entry: RegisteredApp, opts: { hidden: boolean; health?: 
     icon: iconUrl(m),
     ...(m.url !== undefined ? { url: m.url } : {}),
     ...(directUrl && opts.direct ? { direct: { url: directUrl, space: opts.direct.space, ...(opts.direct.open ? { open: opts.direct.open } : {}) } } : {}),
+    ...(opts.mesh ? { mesh: { url: opts.mesh.url, space: opts.mesh.space } } : {}),
     ...(m.repo !== undefined ? { repo: m.repo } : {}),
     status: m.status,
     manifestOnly: entry.manifestOnly,

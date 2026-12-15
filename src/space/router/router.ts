@@ -14,6 +14,10 @@ import type { Route, RouterConfig, RouterStatus, SyncResult } from "./types.ts";
  *
  * With the backend `none` nothing is written; the table is still computed so
  * the API can show what would be routed.
+ *
+ * The mesh origin's site (docs/router.md#the-mesh-origin) follows the mesh address it is given (`setMeshAddress`, from
+ * mesh.ts `MeshRoad`) through the same sync, so the Caddyfile keeps one writer. It is rendered only with an address and the
+ * package gateway's port; `meshOrigin()` names it once a sync that wrote it succeeded.
  */
 
 export type RouterOptions = {
@@ -36,6 +40,8 @@ export type RouterOptions = {
   log?: (line: string) => void;
   /** How long to wait for more changes before writing; default 200 ms. */
   debounceMs?: number;
+  /** Called after every write attempt, for what follows `meshOrigin()` (the package gateway). */
+  onSync?: () => void;
 };
 
 export class Router {
@@ -46,6 +52,12 @@ export class Router {
   private pending?: { promise: Promise<SyncResult>; resolve: (r: SyncResult) => void };
   private timer?: ReturnType<typeof setTimeout>;
   private chain: Promise<unknown> = Promise.resolve();
+  /** The mesh address the site should bind now (`setMeshAddress`). */
+  private meshWanted?: string;
+  /** The mesh address in the file the last successful sync wrote; undefined when that file has no mesh site. */
+  private meshRendered?: string;
+  /** A mesh address whose site Caddy refused: left out until the address changes, so the apps' routes still load. */
+  private meshRefused?: string;
 
   constructor(private readonly opts: RouterOptions) {
     this.backend = opts.backend ?? new CaddyBackend({ bin: opts.config.caddyBin, file: opts.file, socket: opts.socket });
@@ -63,8 +75,32 @@ export class Router {
   }
 
   status(): RouterStatus {
-    const { backend, domain, port, fallback, direct } = this.opts.config;
-    return { router: backend, domain, port, fallback, ...(direct ? { direct: { domain: direct.domain, port: direct.port } } : {}), file: this.opts.file, routes: this.table(), ...(this.lastSync ? { lastSync: this.lastSync } : {}) };
+    const { backend, domain, port, fallback, direct, mesh } = this.opts.config;
+    const meshStatus = mesh ? { mesh: { domain: mesh.domain, port: mesh.port, ...(this.meshRendered ? { address: this.meshRendered } : {}) } } : {};
+    return { router: backend, domain, port, fallback, ...(direct ? { direct: { domain: direct.domain, port: direct.port } } : {}), ...meshStatus, file: this.opts.file, routes: this.table(), ...(this.lastSync ? { lastSync: this.lastSync } : {}) };
+  }
+
+  /**
+   * The mesh origin's base, `https://<SPACE_MESH_DOMAIN>:<SPACE_MESH_PORT>`, while its site is in the file Caddy last loaded
+   * without an error; undefined otherwise (off, no address, no package gateway, or the last sync failed).
+   */
+  meshOrigin(): string | undefined {
+    const mesh = this.opts.config.mesh;
+    return mesh && this.meshRendered && this.lastSync?.ok ? `https://${mesh.domain}:${mesh.port}` : undefined;
+  }
+
+  /** Follow a new mesh address (undefined: none): a sync when it changes the file, resolved once that sync ran. */
+  setMeshAddress(address: string | undefined): Promise<SyncResult> | undefined {
+    if (address === this.meshWanted) return undefined;
+    this.meshWanted = address; this.meshRefused = undefined;
+    return this.opts.config.mesh ? this.sync() : undefined;
+  }
+
+  /** The mesh site to render: with the mesh origin on, an address and the package gateway; else none. */
+  private meshSite() {
+    const { mesh } = this.opts.config;
+    if (!mesh || !this.meshWanted || !this.opts.packagePort || this.meshWanted === this.meshRefused) return undefined;
+    return { domain: mesh.domain, port: mesh.port, cert: mesh.cert, key: mesh.key, address: this.meshWanted, gateway: `127.0.0.1:${this.opts.packagePort}` };
   }
 
   /** Each app's direct site (`https://<label>.<direct domain>:<port>`), by app; empty when the router or the direct origin is off. */
@@ -85,7 +121,7 @@ export class Router {
     this.timer = setTimeout(() => {
       this.timer = undefined;
       this.pending = undefined;
-      this.chain = this.chain.then(() => this.run()).then(p.resolve);
+      this.chain = this.chain.then(() => this.runAndTell()).then(p.resolve);
     }, this.debounceMs);
     return p.promise;
   }
@@ -95,7 +131,7 @@ export class Router {
    * direct certificate is loaded, since its file's name, and so the Caddyfile, stays the same. Runs after any sync in flight.
    */
   syncNow(): Promise<SyncResult> {
-    const p = this.chain.then(() => this.run(true));
+    const p = this.chain.then(() => this.runAndTell(true));
     this.chain = p;
     return p;
   }
@@ -107,6 +143,12 @@ export class Router {
     this.pending = undefined;
   }
 
+  private async runAndTell(force = false): Promise<SyncResult> {
+    const result = await this.run(force);
+    try { this.opts.onSync?.(); } catch (e) { this.log(`after sync: ${(e as Error).message}`); }
+    return result;
+  }
+
   private async run(force = false): Promise<SyncResult> {
     const at = new Date().toISOString();
     if (!this.enabled) return (this.lastSync = { at, ok: true, changed: false });
@@ -115,6 +157,7 @@ export class Router {
       for (const r of routes) if (r.status === "conflict") this.log(`${r.app}: ${r.host} is already routed to another app; not rendered`);
       await mkdir(this.opts.logDir, { recursive: true });
       const { direct } = this.opts.config;
+      const mesh = this.meshSite();
       const changed = await this.backend.write(
         renderCaddyfile(routes, {
           port: this.opts.config.port,
@@ -124,6 +167,7 @@ export class Router {
           fallback: this.opts.config.fallback,
           routerKey: this.opts.routerKey,
           ...(direct ? { direct: { domain: direct.domain, port: direct.port, cert: direct.cert, key: direct.key, ...(this.opts.packagePort ? { gateway: `127.0.0.1:${this.opts.packagePort}` } : {}) } } : {}),
+          ...(mesh ? { mesh } : {}),
         }),
       );
       // Reload on a change, and again after a failure even when nothing changed (Caddy may be up now).
@@ -131,9 +175,20 @@ export class Router {
         await this.backend.reload({ force: force && !changed });
         this.log(`${changed ? "wrote" : "kept"} ${this.opts.file} (${routes.filter((r) => r.status !== "conflict").length} routes) and reloaded caddy`);
       }
+      this.meshRendered = mesh?.address;
       return (this.lastSync = { at, ok: true, changed });
     } catch (e) {
       const error = (e as Error).message;
+      // The mesh site is the one part whose address comes from outside: without it the rest may load.
+      const mesh = this.meshSite();
+      if (mesh) {
+        this.meshRefused = mesh.address;
+        this.log(`sync failed with the mesh origin on ${mesh.address} (${error}); trying again without it`);
+        const without = await this.run(force);
+        // It fails without the site too (Caddy is down, say): the site was not the cause, so the next sync has it again.
+        if (!without.ok) this.meshRefused = undefined;
+        return without;
+      }
       this.log(`sync failed: ${error}`);
       return (this.lastSync = { at, ok: false, changed: false, error });
     }
