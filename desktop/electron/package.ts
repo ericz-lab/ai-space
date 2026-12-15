@@ -144,19 +144,17 @@ export function config(version: string, iconDir: string): Configuration {
 }
 
 /**
- * What runs electron-builder: Bun, as everything else here, except on Linux (x64 and arm64), where
- * Bun 1.3.0's node:zlib and node:stream stall now and then (an inflate stream that does not end): the
- * v0.4.0 release's Linux arm64 package hung after the node_modules traversal for 29 minutes, and a
- * release run of 2026-11-30 hung the Linux x64 one after the AppImage tools' download until its
- * 15-minute limit. There Electron's own Node runs it (scripts/builder.cjs). macOS and Windows stay on
- * Bun (no stall seen; the Mac's signing and notarization run inside electron-builder).
- * `AI_SPACE_BUILDER=bun|electron` chooses either.
+ * What runs electron-builder: Electron's own Node (scripts/builder.cjs) on every system, not Bun, whose
+ * node:zlib and node:stream stall under it. Bun 1.3.0 did on Linux now and then (an inflate stream that
+ * does not end): the v0.4.0 release's Linux arm64 package hung after the node_modules traversal for 29
+ * minutes, and a release run of 2026-11-30 hung the Linux x64 one after the AppImage tools' download.
+ * Bun 1.4.5 does on macOS every time, at the node_modules traversal (the check of 2026-12-15, and the same
+ * on a Mac; Electron's Node takes 15 seconds there). Windows showed no stall and goes the same way, so one
+ * path is tested. `AI_SPACE_BUILDER=bun|electron` chooses either.
  */
-export function builderRuntime(platform: string, arch: string, env: Record<string, string | undefined> = {}): "bun" | "electron" {
+export function builderRuntime(env: Record<string, string | undefined> = {}): "bun" | "electron" {
   const asked = env.AI_SPACE_BUILDER?.trim();
-  if (asked === "bun" || asked === "electron") return asked;
-  void arch;
-  return platform === "linux" ? "electron" : "bun";
+  return asked === "bun" || asked === "electron" ? asked : "electron";
 }
 
 /** electron-builder under Electron as Node, with `c` written to a file it reads; returns what it made, one path a line. */
@@ -164,7 +162,7 @@ async function buildWithElectron(c: Configuration, os: BuilderOs): Promise<strin
   const file = join(HERE, "build", "builder-config.json");
   await Bun.write(file, JSON.stringify(c));
   const electron = String(require(join(HERE, "node_modules", "electron", "index.js")));
-  console.error(`[package] electron-builder runs on Electron's Node (${process.env.AI_SPACE_BUILDER?.trim() ? "AI_SPACE_BUILDER" : "Bun's streams stall on this system"})`);
+  console.error(`[package] electron-builder runs on Electron's Node (${process.env.AI_SPACE_BUILDER?.trim() ? "AI_SPACE_BUILDER" : "Bun's streams stall under it"})`);
   // ELECTRON_NO_ASAR: Electron's Node reads an .asar as a folder; electron-builder writes them as files.
   const p = Bun.spawn([electron, join(HERE, "scripts", "builder.cjs"), file, os], { cwd: HERE, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", ELECTRON_NO_ASAR: "1" }, stdin: "ignore", stdout: "pipe", stderr: "inherit" });
   let text = "";
@@ -195,6 +193,6 @@ if (import.meta.main) {
   // electron-builder signs nothing in a pull request's build, to protect certificates; ad hoc uses none.
   if (os === "mac" && !hasMacIdentity(process.env)) process.env.CSC_FOR_PULL_REQUEST = "true";
   const c = onlyArch ? forArch(config(version, iconDir), onlyArch) : config(version, iconDir);
-  if (builderRuntime(process.platform, process.arch, process.env) === "electron") console.log((await buildWithElectron(c, os)) || join(HERE, "release"));
+  if (builderRuntime(process.env) === "electron") console.log((await buildWithElectron(c, os)) || join(HERE, "release"));
   else console.log((await build({ projectDir: HERE, targets: platform.createTarget(), config: c, publish: "never" })).join("\n") || join(HERE, "release"));
 }

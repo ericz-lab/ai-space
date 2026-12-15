@@ -491,9 +491,10 @@ Electron, the client's one native module (the key hook, `uiohook-napi`) ships N-
 for every system and CPU, and `release/server.ts` downloads that CPU's Bun. Electron's and
 electron-builder's downloads are cached between runs (`actions/cache`, keyed on
 `desktop/electron/bun.lock`). On Linux, package.ts draws the icons with Electron, so the job runs it
-under `xvfb-run` and lets Chromium's sandbox use user namespaces. On Linux, x64 and arm64, package.ts
+under `xvfb-run` and lets Chromium's sandbox use user namespaces. On every system package.ts
 runs electron-builder on Electron's own Node (`ELECTRON_RUN_AS_NODE=1`, `desktop/electron/scripts/builder.cjs`)
-instead of Bun: there Bun 1.3.0's `node:zlib` inflate stream stalls now and then (a 200 MB inflate had
+instead of Bun. Bun 1.4.5 hangs on macOS at electron-builder's node_modules traversal every time
+(the check of 2026-12-15; Electron's Node takes 15 seconds), and on Linux Bun 1.3.0's `node:zlib` inflate stream stalls now and then (a 200 MB inflate had
 not finished after 5 minutes on the `ubuntu-24.04-arm` runner in two runs, where Node takes a
 second; a 50 MB one finished; on 2026-11-30 a Linux x64 release run hung the same way after
 electron-builder downloaded the AppImage tools, until its 15-minute limit), and the

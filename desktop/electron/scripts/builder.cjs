@@ -4,7 +4,8 @@
 // ended after 5 minutes in two runs on arm64, a 50 MB one ended), and electron-builder's own streams
 // stalled with it: the v0.4.0 release's Linux arm64 job hung after the node_modules traversal, and a
 // Linux x64 release run of 2026-11-30 after the AppImage tools' download, each until its time limit.
-// So every Linux build runs electron-builder here; macOS and Windows stay on Bun. Electron's own Node runs the same electron-builder from the same node_modules.
+// Bun 1.4.5 stalls on macOS every time, at the node_modules traversal. So every build runs electron-builder
+// here. Electron's own Node runs the same electron-builder from the same node_modules.
 //   ELECTRON_RUN_AS_NODE=1 ELECTRON_NO_ASAR=1 electron scripts/builder.cjs <config.json> <linux|mac|win>
 // Prints what electron-builder made, one path a line, as package.ts does.
 const path = require("node:path");
