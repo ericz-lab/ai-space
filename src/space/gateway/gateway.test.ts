@@ -181,6 +181,17 @@ describe("Messages passthrough", () => {
     expect(trace.unpriced).toEqual(["ds/other"]);
   });
 
+  test("OpenAI Chat goes to the openai base as it is, the model rewritten, its usage counted (Live Desk's Operator)", async () => {
+    const v = vendor(() => json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "finish", arguments: "{}" } }] } }], usage: { prompt_tokens: 1200, completion_tokens: 20 } }));
+    started.push(v);
+    const { post, gateway, grant } = serve(`providers:\n  gem: { openai: '${v.url}/v1beta/openai', apiKeyEnv: K }\n`, { K: "sk-gem" });
+    const res = await post("/v1/chat/completions", { model: "gem/flash-lite", messages: [{ role: "user", content: "hi" }], tools: [] });
+    expect(res.status).toBe(200);
+    expect(v.seen[0]).toMatchObject({ path: "/v1beta/openai/chat/completions", headers: expect.objectContaining({ authorization: "Bearer sk-gem" }) });
+    expect(JSON.parse(v.seen[0]!.body)).toMatchObject({ model: "flash-lite", tools: [] });
+    expect(gateway.traces.get(grant.run)).toMatchObject({ served: "gem/flash-lite", usage: { inputTokens: 1200, outputTokens: 20 } });
+  });
+
   test("pictures are counted and priced per picture; the answers kept for the ledger to price again", async () => {
     const v = vendor(() => json({ data: [{ b64_json: "aGk=" }, { b64_json: "aGk=" }] }));
     started.push(v);

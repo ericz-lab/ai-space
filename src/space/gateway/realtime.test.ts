@@ -36,6 +36,8 @@ describe("gateway.yaml: realtime", () => {
     const gem = c.providers.find((p) => p.name === "gem")!;
     expect(gem.realtime).toBe(GEMINI_WS);
     expect(GATEWAY_PRESETS.gemini!.realtime).toBe(GEMINI_WS);
+    // Its OpenAI-compatible base, for chat with images and tools (Live Desk's Operator); not for speech.
+    expect(GATEWAY_PRESETS.gemini!.openai).toBe("https://generativelanguage.googleapis.com/v1beta/openai");
     expect(kindOf(gem, "gemini-4-live")).toBe("realtime");
     expect(kindOf(gem, "gemini-chat")).toBe("text");
     expect(c.providers.find((p) => p.name === "own")!.realtime).toBe("ws://127.0.0.1:9999/live");
@@ -106,7 +108,7 @@ describe("ModelGateway.realtime", () => {
     expect(v.realtimeModels).toEqual(["gem/gemini-4-live", "gem/gemini-3.1-flash-live-preview", "own/my-live"]);
     // A text model on a provider with no messages base is not offered for text either.
     expect(v.textModels).toEqual(["text/deepseek-chat"]);
-    expect(g.models().data.find((m) => m.id === "gem/gemini-4-live")).toMatchObject({ kind: "realtime", bases: ["realtime"] });
+    expect(g.models().data.find((m) => m.id === "gem/gemini-4-live")).toMatchObject({ kind: "realtime", bases: ["openai", "realtime"] });
     expect(g.kindsOf("gem/gemini-4-live")).toEqual(["realtime"]);
   });
 });

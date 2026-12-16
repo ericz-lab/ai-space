@@ -9,6 +9,7 @@ import type { GatewayOperation, ModelGateway } from "./service.ts";
  *   POST /api/model-gateway/v1/messages               Anthropic Messages, JSON or SSE back as the provider sent it
  *   POST /api/model-gateway/v1/messages/count_tokens  the same base; a provider without it answers its own error
  *   GET  /api/model-gateway/v1/models                 provider/model ids and groups (OpenAI-style list)
+ *   POST /api/model-gateway/v1/chat/completions       OpenAI Chat, to a provider's openai base (Live Desk's Operator)
  *   POST /api/model-gateway/v1/audio/speech           OpenAI audio, to a provider's openai base
  *   POST /api/model-gateway/v1/audio/transcriptions   multipart, as sent
  *   POST /api/model-gateway/v1/images/generations     OpenAI Images
@@ -54,6 +55,7 @@ export function createGatewayRoutes(gateway: ModelGateway) {
         return new Response(JSON.stringify(gateway.models()), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
       },
     },
+    [`${GATEWAY_PREFIX}/v1/chat/completions`]: post(openai("/chat/completions", "openai")),
     [`${GATEWAY_PREFIX}/v1/audio/speech`]: post(openai("/audio/speech", "none")),
     [`${GATEWAY_PREFIX}/v1/audio/transcriptions`]: post(openai("/audio/transcriptions", "openai")),
     [`${GATEWAY_PREFIX}/v1/images/generations`]: post(openai("/images/generations", "openai")),

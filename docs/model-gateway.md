@@ -62,7 +62,7 @@ tiers:                            # optional: what answers each tier for Claude 
   advanced: mine/mine-large
 ```
 
-- A provider declares which bases it has. `messages` is the base Claude Code's `ANTHROPIC_BASE_URL` would be: `/v1/messages` is appended. `openai` is an OpenAI-style base: `/audio/speech`, `/audio/transcriptions`, `/images/generations` and `/images/edits` are appended. The bases decide what the gateway can forward to that provider.
+- A provider declares which bases it has. `messages` is the base Claude Code's `ANTHROPIC_BASE_URL` would be: `/v1/messages` is appended. `openai` is an OpenAI-style base: `/audio/speech`, `/audio/transcriptions`, `/images/generations`, `/images/edits` and `/chat/completions` are appended. The bases decide what the gateway can forward to that provider.
 - `auth` says how the key travels on the `messages` base. The default is `Authorization: Bearer`, which is what Claude Code sends for `ANTHROPIC_AUTH_TOKEN` and what the vendors below document. The `openai` base always uses a bearer.
 - `apiKeyEnv` names a variable from the environment or the workspace `.env`. A provider whose variable is empty stays listed but is off, with a warning at boot, as a speech provider is. A provider without `apiKeyEnv` gets no auth header, for a local server.
 - `disabled: true` turns a provider off and keeps it in the file (Settings → Gateway's **Turn off**). It is listed, off, with the reason "turned off".
@@ -125,7 +125,7 @@ A preset fills in the bases only. The key always comes from `apiKeyEnv`, and a b
 | `ark-coding` | messages `https://ark.cn-beijing.volces.com/api/coding` (Ark Coding Plan) | bearer | https://docs.volcengine.com/docs/ark/coding-plan-personal-ai-claude-code?lang=zh |
 | `ark-plan` | messages `https://ark.cn-beijing.volces.com/api/plan` (Ark Agent Plan) | bearer | https://docs.volcengine.com/docs/ark/agent-plan-personal-claude-code?lang=zh |
 | `openrouter` | messages `https://openrouter.ai/api`, openai `https://openrouter.ai/api/v1` (audio) | bearer | https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration |
-| `gemini` | realtime `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` (the Live API only; checked 2026-12-15) | `x-goog-api-key` header | https://aistudio.google.com/docs/live-api/get-started-websocket |
+| `gemini` | realtime `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` (the Live API; checked 2026-12-15); openai `https://generativelanguage.googleapis.com/v1beta/openai` (its OpenAI-compatible chat, for `chat/completions` only: no speech or pictures there; checked 2026-12-16) | `x-goog-api-key` header on the socket, bearer on the openai base | https://aistudio.google.com/docs/live-api/get-started-websocket |
 
 The four rows from `ark` down were checked on 2026-11-24.
 
@@ -234,6 +234,7 @@ Under `/api/model-gateway`, which is the base a child process gets. Claude Code 
 | `POST /api/model-gateway/v1/audio/transcriptions` | `{openai}/audio/transcriptions` | multipart as sent, only `model` rewritten |
 | `POST /api/model-gateway/v1/images/generations` | `{openai}/images/generations` | OpenAI Images |
 | `POST /api/model-gateway/v1/images/edits` | `{openai}/images/edits` | multipart (`image[]`) or JSON, as sent |
+| `POST /api/model-gateway/v1/chat/completions` | `{openai}/chat/completions` | OpenAI Chat Completions, JSON as sent with only `model` rewritten; usage read from `prompt_tokens` and `completion_tokens`. For a vendor with no Messages base whose chat model takes pictures and tools, such as Live Desk's Operator ([livedesk.md](livedesk.md#the-operator)) on Gemini |
 
 The gateway's own errors use the caller's protocol: `{ type: "error", error: { type, message } }` on the Messages routes, `{ error: { message, type } }` on the others. An unknown model is a 400. A provider that is off is a 503. A provider that lacks the needed base is a 400 naming it. The answer carries `x-space-gateway-served: provider/model`.
 
@@ -346,7 +347,7 @@ providers:
   gem:
     preset: gemini                # realtime: the Live API's socket
     apiKeyEnv: GEMINI_API_KEY
-    models: [gemini-4-live, gemini-3.1-flash-live-preview]   # documented ids: realtime by rule
+    models: [gemini-4-live, gemini-3.1-flash-live-preview, gemini-3.5-flash-lite]   # documented live ids: realtime by rule; the rest text (chat on the openai base)
   mine:
     realtime: wss://live.example.com/ws   # a socket of its own, spoken as Gemini Live
     apiKeyEnv: MINE_LIVE_KEY

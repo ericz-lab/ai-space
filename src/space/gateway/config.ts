@@ -53,9 +53,15 @@ export const GATEWAY_PRESETS: Record<string, Pick<GatewayProvider, "messages" | 
   "ark-plan": { messages: "https://ark.cn-beijing.volces.com/api/plan", auth: "bearer" },
   // OpenRouter: Messages at /api/v1/messages, and an OpenAI-style base with audio (checked 2026-11-24).
   openrouter: { messages: "https://openrouter.ai/api", openai: "https://openrouter.ai/api/v1", auth: "bearer" },
-  // Google's Gemini API: the Live API's socket only (checked 2026-12-15 on aistudio.google.com/docs/live-api/get-started-websocket).
-  // `auth` is unused here: the key travels as the realtime protocol says (REALTIME_AUTH).
-  gemini: { realtime: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent", auth: "bearer" },
+  // Google's Gemini API: the Live API's socket (checked 2026-12-15 on aistudio.google.com/docs/live-api/get-started-websocket)
+  // and its OpenAI-compatible base, for chat completions with images and tools (checked 2026-12-16 on
+  // aistudio.google.com/docs/openai; Live Desk's Operator). The key travels as a bearer there, and on the socket
+  // as the realtime protocol says (REALTIME_AUTH).
+  gemini: {
+    realtime: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
+    openai: "https://generativelanguage.googleapis.com/v1beta/openai",
+    auth: "bearer",
+  },
 };
 
 /**

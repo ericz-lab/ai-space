@@ -152,6 +152,8 @@ export const PRESET_LACKS: Record<string, Partial<Record<Exclude<ForwardedKind, 
   openrouter: { tts: "its speech answers mp3 or pcm, and ai-space's speech asks for wav", image: "its pictures are POST /api/v1/images, not /images/generations" },
   ark: { asr: "Doubao speech is on openspeech.bytedance.com with its own protocol", tts: "Doubao speech is on openspeech.bytedance.com with its own protocol" },
   "ark-plan": { asr: "Doubao speech is on openspeech.bytedance.com with its own protocol", tts: "Doubao speech is on openspeech.bytedance.com with its own protocol" },
+  // Its OpenAI-compatible base is for chat (the Operator); its speech is the Live API and its own, not /audio.
+  gemini: { asr: "Gemini's transcription is not /audio/transcriptions", tts: "Gemini's speech is not /audio/speech", image: "Gemini's pictures through its OpenAI-compatible base were not checked" },
   "ark-coding": { asr: "a Coding Plan key is for coding tools only", tts: "a Coding Plan key is for coding tools only", image: "a Coding Plan key is for coding tools only" },
 };
 
