@@ -63,6 +63,8 @@ export async function runBackup(deps: BackupDeps, job: BackupJob): Promise<Backu
   await mkdir(root, { recursive: true });
   await acquireLock(lock, job.app);
   const key = archiveKey(job.app, now);
+  /** The archive is in the target but its sidecar is not: nothing would ever list or prune it. */
+  let orphan = false;
   try {
     await rm(appRoot, { recursive: true, force: true }); // leftovers of a killed run
     const stageDir = join(appRoot, stamp(now));
@@ -75,16 +77,20 @@ export async function runBackup(deps: BackupDeps, job: BackupJob): Promise<Backu
     const sidecar: SnapshotManifest = { ...manifest, key, archive };
     log(`${job.app}: archive ${formatBytes(archive.bytes)}, uploading to ${deps.target.url}${key}`);
     await deps.target.put(key, archivePath);
+    orphan = true;
     await deps.target.putText(sidecarKey(key), JSON.stringify(sidecar, null, 2));
+    orphan = false;
     const durationMs = Date.now() - started;
     await deps.store.record({ app: job.app, key, at: now.getTime(), bytes: archive.bytes, sha256: archive.sha256, status: "ok", durationMs, entries: manifest.entries.length });
 
-    const pruned = job.prune === false ? [] : await pruneApp(deps, job.app, job.spec.keep);
+    // The snapshot is safe and recorded; a prune that fails (a key without delete permission) leaves old ones for the next run.
+    const pruned = job.prune === false ? [] : await pruneApp(deps, job.app, job.spec.keep).catch((e) => (log(`${job.app}: prune failed: ${(e as Error).message}`), []));
     if (job.prune === false) log(`${job.app}: retention skipped`);
     if (pruned.length) log(`${job.app}: pruned ${pruned.length} old snapshot(s)`);
     return { key, at: manifest.at, bytes: archive.bytes, sha256: archive.sha256, entries: manifest.entries.length, durationMs, skipped: manifest.skipped, pruned };
   } catch (e) {
     const error = (e as Error).message ?? String(e);
+    if (orphan) await deps.target.delete(key).catch((r) => log(`${job.app}: ${key} without a sidecar could not be deleted: ${(r as Error).message}`));
     await deps.store.record({ app: job.app, key, at: now.getTime(), bytes: 0, sha256: "", status: "error", error, durationMs: Date.now() - started, entries: 0 })
       .catch((r) => log(`${job.app}: the failed run could not be recorded: ${(r as Error).message}`));
     throw e;
@@ -100,7 +106,7 @@ export async function pruneApp(deps: BackupDeps, app: string, keep: Keep): Promi
   const candidates = [];
   for (const r of refs) {
     const row = await deps.store.get(r.key);
-    candidates.push({ key: r.key, at: r.at.getTime(), failed: row?.verifyOk === false });
+    candidates.push({ key: r.key, at: r.at.getTime(), failed: row?.verifyOk === false, verified: row?.verifyOk === true });
   }
   const { drop } = selectRetained(candidates, keep);
   for (const key of drop) {

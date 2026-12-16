@@ -88,7 +88,7 @@ import { type Config, backupTaskDefaults, openBackups, openStorage } from "./spa
 import { SHARED_SKILLS } from "./space/paths.ts";
 import { run } from "./cli/main.ts";
 import { bearer, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth/caller.ts";
-import { guardHosts, hostRules, localViewer } from "./space/auth/hosts.ts";
+import { guardHosts, hostRules, localViewer, unknownHost } from "./space/auth/hosts.ts";
 import { createMeshRoutes } from "./space/mesh/api.ts";
 import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
 import { MeshReader } from "./space/mesh/status.ts";
@@ -189,6 +189,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const packageLinks = new PackageLinks(packageConnections, {
     env,
     mesh,
+    log: (line) => console.log(line),
     name: config.name,
     handle: (_connection, meta, body, signal) => packageGateway.local(meta, body, signal),
     open: (connection, meta) => packageGateway.openFor(connection.id, meta.app as string, meta.path ?? "/", { local: meta.local === true, ...(meta.road === "mesh" ? { road: "mesh" as const } : {}) }),
@@ -731,8 +732,12 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Run tokens: a Director turn's SPACE_RUN_TOKEN, the only credential the delegation routes take from an agent.
   const runTokens = new RunTokens(agentRuns);
   const callerApp = (req: Request) => callerAppOf(req, { operatorToken: config.apiToken, hubToken: config.hubToken, isDevice: (t) => Boolean(auth.verifyDevice(t)), appForToken: (t) => storage.appForToken(t) });
+  // The names this Space answers (DNS rebinding; src/space/auth/hosts.ts): guardHosts below, and the `self` routes that take the owner without a token.
+  const knownHosts = hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}), ...(config.router.mesh ? { mesh: config.router.mesh.domain } : {}) });
   /** For routes under the gate's `self` policy that also take a run token: undefined for the owner, else the refusal. */
   const selfOwner = (refusal: string) => async (req: Request): Promise<Response | undefined> => {
+    const unknown = unknownHost(req, knownHosts);
+    if (unknown) return unknown;
     const refused = config.auth === "builtin" ? await gateCheck(req, "owner", { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async () => false }) : undefined;
     if (refused) return refused;
     return (await callerApp(req)) === null ? undefined : new Response(JSON.stringify({ ok: false, error: refusal }), { status: 403, headers: { "content-type": "application/json" } });
@@ -1354,7 +1359,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Each module types its own table; the merged one is a plain record, hence the cast.
   // A name this space does not know, without a credential, is refused (DNS rebinding; src/space/auth/hosts.ts).
   const served = guardHosts(guardBrowserWrites(gateRoutes(routes, policies, { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)) })), policies, {
-    rules: hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}), ...(config.router.mesh ? { mesh: config.router.mesh.domain } : {}) }),
+    rules: knownHosts,
     hasCredential: async (req) => {
       const t = bearer(req);
       if (!t) return false;

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { MANIFEST_FILE } from "../manifest/manifest.ts";
@@ -62,7 +63,7 @@ export function linkManifest(app: LinkApp): string {
 /** Write `apps/<name>/space.yaml`; refuses to touch an existing directory. */
 export async function createLinkApp(ws: Workspace, app: LinkApp): Promise<string> {
   const dir = join(ws.apps, app.name);
-  if (await exists(dir)) throw new Error(`app "${app.name}" already exists`);
+  if (existsSync(dir)) throw new Error(`app "${app.name}" already exists`);
   await mkdir(dir, { recursive: true });
   await Bun.write(join(dir, MANIFEST_FILE), linkManifest(app));
   return dir;
@@ -106,14 +107,4 @@ export async function resolveLinkWithAgent(link: string, opts: { bin?: string[];
     /* plain text answer */
   }
   return parseLinkAnswer(text);
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    const { stat } = await import("node:fs/promises");
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
 }

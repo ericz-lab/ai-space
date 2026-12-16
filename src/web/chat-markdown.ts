@@ -1,7 +1,8 @@
 // Escape before emitting markup. User-supplied HTML and non-HTTP links stay inert.
 const escape = (s: string) => s.replace(/[&<>"\x00]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "\x00": "" })[c]!);
 export const BARE_URL = /https?:\/\/[^\s<>　-〿一-鿿＀-￯]+/g;
-export const trimUrl = (u: string) => u.replace(/[),.;:!?'"*]+$/, "");
+// Trailing punctuation, and `&gt;` `&lt;` `&quot;` whole when the text was escaped first (`<https://…>`).
+export const trimUrl = (u: string) => u.replace(/(?:[),.;:!?'"*]|&(?:gt|lt|quot);)+$/, "");
 /**
  * Where a picture the reply names by its path on the agent's machine is fetched from
  * (`/api/agents/:app/:agent/sessions/:sid/image?path=`), or null when it cannot be: the

@@ -1,4 +1,5 @@
-import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { extractArchive, hashFile } from "./archive.ts";
 import { listSnapshots, readSidecar } from "./catalog.ts";
@@ -72,23 +73,43 @@ export async function restoreSnapshot(deps: BackupDeps, opts: RestoreOptions): P
     }
 
     const dataDir = join(deps.ws.data, opts.app);
-    if (!(await exists(dataDir))) throw new Error(`${dataDir} does not exist; this workspace has no app ${opts.app} (use --to for an inspection copy)`);
+    if (!existsSync(dataDir)) throw new Error(`${dataDir} does not exist; this workspace has no app ${opts.app} (use --to for an inspection copy)`);
     if (opts.stopService) await opts.stopService(opts.app);
     else if (!opts.stopped) throw new Error("stop the app first and pass --stopped, or configure SPACE_SERVICE_STOP");
+    // Unpacked next to the live directory, which stays untouched until the copy is complete: a full
+    // disk or any other failure here leaves the app's data as it was.
+    const restoring = `${dataDir}.restoring`;
+    await rm(restoring, { recursive: true, force: true });
+    let files: number;
+    try {
+      files = await materialize(unpacked, restoring);
+      // The generated env is not in the snapshot; keep the current one until the next sync rewrites it.
+      const env = join(dataDir, "space.env");
+      if (existsSync(env)) {
+        await Bun.write(join(restoring, "space.env"), Bun.file(env));
+        await chmod(join(restoring, "space.env"), 0o600);
+      }
+    } catch (e) {
+      await rm(restoring, { recursive: true, force: true });
+      throw e;
+    }
     const asideDir = `${dataDir}.pre-restore-${stamp(now)}`;
     await rename(dataDir, asideDir);
-    await mkdir(dataDir, { recursive: true });
-    const files = await materialize(unpacked, dataDir);
+    try {
+      await rename(restoring, dataDir);
+    } catch (e) {
+      // Never leave the app without a data directory: the current one goes back.
+      await rename(asideDir, dataDir).catch(() => {});
+      await rm(restoring, { recursive: true, force: true });
+      throw e;
+    }
     // A snapshot without blob entries (blobs are opt-in) says nothing about the blob store: the current
     // one moves back instead of staying behind in the aside directory, where the app would not find it.
     const asideBlobs = join(asideDir, STAGE_BLOBS);
-    if (!manifest.entries.some((e) => e.kind === "blob") && (await exists(asideBlobs))) {
+    if (!manifest.entries.some((e) => e.kind === "blob") && existsSync(asideBlobs)) {
       await rm(join(dataDir, STAGE_BLOBS), { recursive: true, force: true });
       await rename(asideBlobs, join(dataDir, STAGE_BLOBS));
     }
-    // The generated env is not in the snapshot; keep the current one until the next sync rewrites it.
-    const env = join(asideDir, "space.env");
-    if (await exists(env)) await Bun.write(join(dataDir, "space.env"), Bun.file(env));
     return { key: ref.key, dir: dataDir, files, asideDir, manifest };
   } finally {
     await rm(work, { recursive: true, force: true });
@@ -104,7 +125,7 @@ export async function materialize(unpacked: string, destDir: string): Promise<nu
   await mkdir(destDir, { recursive: true });
   let count = 0;
   const copyTree = async (from: string, to: string) => {
-    if (!(await exists(from))) return;
+    if (!existsSync(from)) return;
     for (const name of await readdir(from)) {
       const src = join(from, name);
       const dest = join(to, name);
@@ -121,7 +142,7 @@ export async function materialize(unpacked: string, destDir: string): Promise<nu
   await copyTree(join(unpacked, STAGE_BLOBS), join(destDir, STAGE_BLOBS));
   for (const name of ["space.yaml", MANIFEST_NAME]) {
     const src = join(unpacked, name);
-    if (await exists(src)) {
+    if (existsSync(src)) {
       await mkdir(join(destDir, SNAPSHOT_META_DIR), { recursive: true });
       await Bun.write(join(destDir, SNAPSHOT_META_DIR, name), Bun.file(src));
       count++;
@@ -137,13 +158,4 @@ export function normalizeStamp(s: string): string {
   const d = new Date(t);
   if (Number.isNaN(d.getTime())) throw new Error(`not a snapshot time: ${s}`);
   return stamp(d);
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
 }

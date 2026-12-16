@@ -256,11 +256,11 @@ Snapshots are compressed with zstd, named `<prefix>/<app>/<yyyy-mm-ddThh-mm-ssZ>
 
 Backups are ordinary scheduler tasks. When `SPACE_BACKUP_URL` is configured, the backup module registers a `command` task named `backup` for every app by default unless the manifest sets `backup: false`; an optional top-level `backup:` section overrides the schedule and retention. ai-space backs up its own database on `SPACE_BACKUP_SCHEDULE` (default `0 3 * * *`).
 
-Retention is expressed as counts, not days, so a machine that was off for a week does not delete everything on the first run back: keep the last `daily` snapshots, the last `weekly` (first of each ISO week) and the last `monthly`. Prune runs after every successful upload and only deletes objects that the `backups` table lists; unknown objects in the prefix are left alone.
+Retention is expressed as counts, not days, so a machine that was off for a week does not delete everything on the first run back: keep the last `daily` snapshots, the last `weekly` (first of each ISO week) and the last `monthly`, plus the newest snapshot that passed verification, so a new snapshot that fills every slot never stands alone before it has been verified. Prune runs after every successful upload and only deletes objects that the `backups` table lists; unknown objects in the prefix are left alone.
 
 ### Verification and restore
 
-A snapshot that was never opened is not a backup. Once a week the `backup-verify` task downloads the newest snapshot of each app into staging, opens the SQLite copy and runs `PRAGMA integrity_check` (or `pg_restore --list` for PostgreSQL), checks the tar listing against the manifest inside the archive, and records the result. A failed verification marks the snapshot in the table and the task fails, which surfaces in the scheduler's task list.
+A snapshot that was never opened is not a backup. Once a week the `backup-verify` task downloads the newest snapshot of each app into staging, opens the SQLite copy and runs `PRAGMA integrity_check` (or `pg_restore --list` for PostgreSQL), checks the tar listing against the manifest inside the archive, and records the result. A snapshot whose hash, listing or database check fails is marked failed in the table, and the task fails, which surfaces in the scheduler's task list; it is recorded ok only when every check that applies to it ran and passed. A snapshot that is only too old, or that this host lacks a tool to check (`pg_restore` not on `PATH`), fails the task and keeps the verdict it had.
 
 Restore is a CLI command, not an API route, because it replaces live data:
 
@@ -269,7 +269,7 @@ bun src/index.ts restore <app> [--at 2026-09-01T03-00-00Z] --to <dir>
 bun src/index.ts restore <app> [--at 2026-09-01T03-00-00Z] --in-place [--stopped]
 ```
 
-With `--in-place` it stops the app when `SPACE_SERVICE_STOP` is set (otherwise stop the app yourself and pass `--stopped`), moves the current data aside as `<app>.pre-restore-<stamp>`, unpacks the snapshot, and leaves starting the unit to the operator. With `--to` it only unpacks, which is the path for inspecting old data or migrating to another machine. See [backup.md](backup.md#restore) for full details.
+With `--in-place` it stops the app when `SPACE_SERVICE_STOP` is set (otherwise stop the app yourself and pass `--stopped`), unpacks the snapshot next to the current data, then moves the current data aside as `<app>.pre-restore-<stamp>` and the copy into its place (an unpack that fails leaves the data untouched), and leaves starting the unit to the operator. With `--to` it only unpacks, which is the path for inspecting old data or migrating to another machine. See [backup.md](backup.md#restore) for full details.
 
 ## Registering storage in `space.yaml`
 

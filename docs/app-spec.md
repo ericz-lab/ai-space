@@ -673,7 +673,7 @@ Each key takes one command or a list (at most 10), run in order by `/bin/sh -c` 
 
 The bare repository of an app deployed by push is `<workspace>/repos/<app>.git` (ai-space's own is `repos/ai-space.git`, [install.md](install.md)): `git init --bare` there, the hook template as its `hooks/post-receive`, and a `deploy` remote in `<workspace>/app-src/<app>` pointing at it. That is where the Fix Engineer's deploy looks for it ([feedback.md](feedback.md)). A workspace made before this kept them at `~/<app>.git`; moving one is `mv`, the path in its hook, and the URL of every remote that names it (on this machine and on the ones that push to it). An app whose `apps/<app>` is a clone needs no bare repository at all.
 
-A failure in steps 2 and 3 puts the previous tree back and runs its install again, so the files match the process that keeps running, and exits 1 without touching the service. The build runs in the live directory while the old process keeps serving, so the host needs memory for both; a Bun app that runs TypeScript directly has no `build` and only `check`s.
+A failure in steps 2 and 3 puts the previous tree back and runs its install and build again, so the files match the process that keeps running, and exits 1 without touching the service. The build runs in the live directory while the old process keeps serving, so the host needs memory for both; a Bun app that runs TypeScript directly has no `build` and only `check`s.
 
 ### `notify`
 
@@ -765,7 +765,7 @@ Environment, always:
 | `SPACE_APP_TOKEN` | Per-app bearer token for the Space API; identifies the app on `POST /api/notify`, `POST /api/events`, `GET /api/events/stream`, `POST /api/call/*`, `POST /api/model/run`, `/api/speech/*`, `/api/agents/*`, the `/api/chat/*` routes, and app-readable read endpoints (`GET /api/apps`, `/api/services`, `/api/peers`, `/api/checks`, `/api/space/uptime`). Written to `space.env`. |
 | `PORT` | For services, and for the app's http and command tasks: the declared `service.port`. |
 | `SPACE_AGENT_ID` | For an agent's chat turn: the agent's id, `<app>/<agent>`. A command the agent runs can record it next to the runtime's own session id, so that an app allowed to reach that agent can continue the conversation later. |
-| `SPACE_TRIGGER` | For task runs: `schedule`, `manual` or `event`. With events, `SPACE_EVENT` (the latest) and `SPACE_EVENTS` (all) as JSON. |
+| `SPACE_TRIGGER` | For task runs: `schedule`, `manual` or `event`. With events, `SPACE_EVENT` (the latest) and `SPACE_EVENTS` (all, or past 100 KB the newest that fit, with `SPACE_EVENTS_TRUNCATED` counting the rest; [scheduler.md](scheduler.md#what-a-run-sees)) as JSON. |
 
 Environment, when declared: `DATABASE_URL` (or `DATABASE_URL_<NAME>` for several), `BLOB_URL`, `S3_*`.
 

@@ -1,5 +1,6 @@
 import { chmod, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
+import { lastLine, type Runner, spawnCollect } from "../services/manager.ts";
 
 /**
  * The Caddy backend: the file on disk and the running instance. ai-space
@@ -7,9 +8,6 @@ import { dirname } from "node:path";
  * only writes the configuration and asks the instance to load it through
  * the admin socket. The shell runner is injected so tests use a fake.
  */
-
-export type RunResult = { code: number; stdout: string; stderr: string };
-export type Runner = (cmd: string[]) => Promise<RunResult>;
 
 export type CaddyOptions = {
   /** The binary; `caddy` on PATH by default. */
@@ -55,19 +53,5 @@ export class CaddyBackend {
   /** True when the binary runs. */
   async installed(): Promise<boolean> {
     return (await this.run([this.opts.bin, "version"])).code === 0;
-  }
-}
-
-function lastLine(text: string): string {
-  return text.trim().split("\n").at(-1)?.trim() ?? "";
-}
-
-async function spawnCollect(cmd: string[]): Promise<RunResult> {
-  try {
-    const proc = Bun.spawn(cmd, { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: process.env });
-    const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-    return { code, stdout, stderr };
-  } catch (e) {
-    return { code: 127, stdout: "", stderr: (e as Error).message };
   }
 }

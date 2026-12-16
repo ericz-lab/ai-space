@@ -17,8 +17,8 @@ import { hostShell } from "../host-tools.ts";
  *   .git      the directory is a clone (its origin usually the bare repository); `reset --hard`
  *   neither   no revision: the commands run on what is there (an rsync deploy); nothing to restore
  *
- * On a failure after the checkout, the previous tree goes back and its install runs again, so the
- * files on disk match the process still running.
+ * On a failure after the checkout, the previous tree goes back and its install and build run again,
+ * so the files on disk match the process still running.
  */
 
 export type DeployStep = "checkout" | "manifest" | "install" | "check" | "build";
@@ -99,10 +99,14 @@ export async function prepareDeploy(opts: PrepareOptions): Promise<PrepareResult
       return { ...base, restored: false };
     }
     const old = await loadManifest(dir).catch(() => undefined);
-    for (const cmd of installCommands(old?.deploy, hasBunLock(dir))) {
-      if ((await shell(cmd, dir)) !== 0) {
-        log(`install of the restored tree failed: ${cmd}`);
-        return { ...base, restored: false };
+    // Its build too: untracked output (dist/) still holds what the failed build wrote.
+    const redo: [string, string[]][] = [["install", installCommands(old?.deploy, hasBunLock(dir))], ["build", old?.deploy?.build ?? []]];
+    for (const [name, commands] of redo) {
+      for (const cmd of commands) {
+        if ((await shell(cmd, dir)) !== 0) {
+          log(`${name} of the restored tree failed: ${cmd}`);
+          return { ...base, restored: false };
+        }
       }
     }
     return { ...base, restored: true };

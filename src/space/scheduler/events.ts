@@ -68,17 +68,34 @@ export function eventPayload(e: SpaceEvent): EventPayload {
   return { name: e.name, app: e.app, at: new Date(e.at).toISOString(), data: e.data, ...(e.peer ? { peer: e.peer } : {}) };
 }
 
+/** Most bytes of JSON `SPACE_EVENTS` carries: Linux refuses to start a process with one environment string over 128 KiB. */
+export const MAX_EVENTS_ENV_BYTES = 100 * 1024;
+/** The kernel's limit on one environment string (MAX_ARG_STRLEN), less room for the name. */
+const ENV_STRING_LIMIT = 128 * 1024 - 64;
+
 /**
  * Environment for command and agent targets: `SPACE_TRIGGER`, and when events were
  * delivered, `SPACE_EVENT` (the latest one) and `SPACE_EVENTS` (all of them) as JSON.
+ * Past `MAX_EVENTS_ENV_BYTES`, `SPACE_EVENTS` keeps the newest events that fit and
+ * `SPACE_EVENTS_TRUNCATED` says how many were left out; when not even the latest fits,
+ * `SPACE_EVENTS` is left out, and so is `SPACE_EVENT` if it is past the kernel's limit.
  */
 export function eventEnv(trigger: string, events: SpaceEvent[]): Record<string, string> {
   const env: Record<string, string> = { SPACE_TRIGGER: trigger };
-  if (events.length) {
-    const payloads = events.map(eventPayload);
-    env.SPACE_EVENTS = JSON.stringify(payloads);
-    env.SPACE_EVENT = JSON.stringify(payloads[payloads.length - 1]);
+  if (!events.length) return env;
+  const json = events.map((e) => JSON.stringify(eventPayload(e)));
+  const latest = json[json.length - 1]!;
+  let bytes = 2; // the brackets
+  let first = json.length;
+  while (first > 0) {
+    const size = Buffer.byteLength(json[first - 1]!) + (first < json.length ? 1 : 0);
+    if (bytes + size > MAX_EVENTS_ENV_BYTES) break;
+    bytes += size;
+    first--;
   }
+  if (first < json.length) env.SPACE_EVENTS = `[${json.slice(first).join(",")}]`;
+  if (first > 0) env.SPACE_EVENTS_TRUNCATED = String(first);
+  if (Buffer.byteLength(latest) <= ENV_STRING_LIMIT) env.SPACE_EVENT = latest;
   return env;
 }
 

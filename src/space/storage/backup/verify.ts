@@ -11,8 +11,11 @@ import { type SnapshotManifest, sidecarKey } from "./types.ts";
 /**
  * A snapshot that was never opened is not a backup. Verification downloads
  * the newest snapshot of an app, checks the hash, unpacks it, opens every
- * database copy and compares the listing with the manifest inside. The result
- * goes into the index and back into the sidecar.
+ * database copy and compares the listing with the manifest inside. The
+ * snapshot's own verdict (hash, listing, database checks) goes into the index
+ * and back into the sidecar: failed on a defect, ok only when every check ran
+ * and passed. Its age and a host that cannot run a check fail the run without
+ * changing the snapshot's verdict.
  */
 
 export type VerifyResult = {
@@ -47,48 +50,64 @@ export async function verifyApp(deps: BackupDeps, app: string, opts: VerifyOptio
   const work = join(stagingRoot(deps.ws), "verify", app);
   await rm(work, { recursive: true, force: true });
   let sidecar: SnapshotManifest | undefined;
+  /** Defects of the snapshot itself, also in `result.errors`; only these mark it failed. */
+  const defects: string[] = [];
+  const defect = (message: string) => (defects.push(message), result.errors.push(message));
+  let downloaded = false;
+  /** A check this host could not run: without a defect there is no verdict to record. */
+  let unchecked = false;
   try {
     sidecar = await readSidecar(deps.target, newest.key);
     if (!sidecar) throw new Error("sidecar missing");
     const archivePath = join(work, "snapshot.tar.zst");
     await deps.target.get(newest.key, archivePath);
+    downloaded = true;
     const { bytes, sha256 } = await hashFile(archivePath);
-    if (sidecar.archive && sidecar.archive.sha256 !== sha256) result.errors.push(`archive sha256 ${sha256.slice(0, 12)}… differs from the sidecar's ${sidecar.archive.sha256.slice(0, 12)}…`);
+    if (sidecar.archive && sidecar.archive.sha256 !== sha256) defect(`archive sha256 ${sha256.slice(0, 12)}… differs from the sidecar's ${sidecar.archive.sha256.slice(0, 12)}…`);
     else result.checks.push(`sha256 ok (${bytes} bytes)`);
 
     const dir = join(work, "unpacked");
     await extractArchive(archivePath, dir);
     const listed = new Set(await listArchive(archivePath));
     const expected = new Set(sidecar.entries.map((e) => e.path));
-    for (const p of expected) if (!listed.has(p)) result.errors.push(`missing from archive: ${p}`);
-    for (const p of listed) if (!expected.has(p) && p !== MANIFEST_NAME) result.errors.push(`not in manifest: ${p}`);
+    for (const p of expected) if (!listed.has(p)) defect(`missing from archive: ${p}`);
+    for (const p of listed) if (!expected.has(p) && p !== MANIFEST_NAME) defect(`not in manifest: ${p}`);
     if (![...expected].some((p) => !listed.has(p))) result.checks.push(`${expected.size} entries listed`);
 
     for (const e of sidecar.entries) {
       const path = join(dir, e.path);
       if (e.kind === "sqlite") {
         const problem = integrityCheck(path);
-        if (problem) result.errors.push(`${e.path}: ${problem}`);
+        if (problem) defect(`${e.path}: ${problem}`);
         else result.checks.push(`${e.path}: integrity ok`);
       } else if (e.kind === "postgres") {
+        // A host without pg_restore says nothing about the dump: the run fails, the snapshot keeps its verdict.
+        if (!Bun.which("pg_restore")) {
+          result.errors.push(`${e.path}: pg_restore is not on PATH`);
+          unchecked = true;
+          continue;
+        }
         const problem = await pgRestoreList(path);
-        if (problem) result.errors.push(`${e.path}: ${problem}`);
+        if (problem) defect(`${e.path}: ${problem}`);
         else result.checks.push(`${e.path}: pg_restore --list ok`);
       } else {
         const { sha256 } = await hashFile(path);
-        if (sha256 !== e.sha256) result.errors.push(`${e.path}: sha256 differs from the manifest`);
+        if (sha256 !== e.sha256) defect(`${e.path}: sha256 differs from the manifest`);
       }
     }
   } catch (e) {
-    result.errors.push((e as Error).message ?? String(e));
+    // Before the download (the target unreachable) nothing about the snapshot is known.
+    const message = (e as Error).message ?? String(e);
+    if (downloaded) defect(message);
+    else result.errors.push(message);
   } finally {
     await rm(work, { recursive: true, force: true });
   }
 
   result.ok = result.errors.length === 0;
-  const verify = { at: now.toISOString(), ok: result.ok, ...(result.ok ? {} : { error: result.errors.join("; ") }) };
-  if (sidecar) {
-    if (!(await deps.store.get(newest.key))) await deps.store.index({ ...sidecar, key: newest.key });
+  const verify = { at: now.toISOString(), ok: defects.length === 0, ...(defects.length ? { error: defects.join("; ") } : {}) };
+  if (sidecar) if (!(await deps.store.get(newest.key))) await deps.store.index({ ...sidecar, key: newest.key });
+  if (sidecar && downloaded && (defects.length > 0 || !unchecked)) {
     await deps.store.setVerify(newest.key, { at: now.getTime(), ok: verify.ok, error: verify.error });
     await deps.target.putText(sidecarKey(newest.key), JSON.stringify({ ...sidecar, key: newest.key, verify }, null, 2))
       // The index above has the result; only another machine reading the target misses it.
@@ -125,7 +144,6 @@ export function integrityCheck(path: string): string | undefined {
 }
 
 async function pgRestoreList(path: string): Promise<string | undefined> {
-  if (!Bun.which("pg_restore")) return "pg_restore is not on PATH";
   const proc = Bun.spawn(["pg_restore", "--list", path], { stdout: "ignore", stderr: "pipe" });
   const stderr = await new Response(proc.stderr).text();
   return (await proc.exited) === 0 ? undefined : stderr.trim();

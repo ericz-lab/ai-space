@@ -77,6 +77,14 @@ test("bare work tree: a failing check puts the previous tree back and says so", 
   expect(await Bun.file(join(dir, "added")).exists()).toBe(false);
 });
 
+test("bare work tree: a failing build is replaced by the previous tree's build output", async () => {
+  const { src, one } = await source({ manifest: manifest("deploy: { build: echo half > out.txt && exit 1 }") });
+  const { bare, dir } = await bareAt(src, one);
+  const r = await prepareDeploy({ app: "a", dir, rev: "main", gitDir: bare });
+  expect(r).toMatchObject({ ok: false, step: "build", restored: true });
+  expect((await Bun.file(join(dir, "out.txt")).text()).trim()).toBe("built");
+});
+
 test("clone: an invalid manifest is a failure before any command runs, HEAD goes back", async () => {
   const { src, one } = await source({ manifest: "name: a\ndeploy: { prebuild: x }\n" });
   const dir = join(root, "apps", "a");
@@ -87,8 +95,8 @@ test("clone: an invalid manifest is a failure before any command runs, HEAD goes
   expect(r).toMatchObject({ ok: false, step: "manifest", previous: one, restored: true });
   expect((r as { error: string }).error).toContain('deploy has unknown key "prebuild"');
   expect(await git(dir, "rev-parse", "HEAD")).toBe(one);
-  // The restore reinstalls the old tree; it has no bun.lock and declares no install.
-  expect(ran).toEqual([]);
+  // The restore rebuilds the old tree; it has no bun.lock and declares no install.
+  expect(ran).toEqual(["echo built > out.txt"]);
 });
 
 test("without a revision the commands run on what is there; a failure has nothing to restore", async () => {

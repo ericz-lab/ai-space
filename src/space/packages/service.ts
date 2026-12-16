@@ -6,7 +6,7 @@ import { fieldsOrNull, mapping, text } from "../decode.ts";
 import type { Counterpart, RemoteCatalogue } from "./catalogue.ts";
 import { peerLabel, type Connection, type Connections } from "./connections.ts";
 import { holdResponse, upgradeToChannelSocket } from "./gateway.ts";
-import type { AppCounterparts, PackageLinks } from "./links.ts";
+import { isOffline, type AppCounterparts, type PackageLinks } from "./links.ts";
 import type { Counterparts } from "./manifest.ts";
 
 /**
@@ -188,7 +188,7 @@ export class ServiceClient {
     let response: Response;
     try { response = await this.opts.links.request(c.id, meta, null, AbortSignal.timeout(10_000)); }
     catch (e) {
-      const offline = (e as Error).message === "remote Space is offline";
+      const offline = isOffline(e);
       return json(502, { ok: false, error: offline ? "the other Space is offline" : NOT_SUPPORTED });
     }
     let answer: Record<string, unknown> | null = null;

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { GATEWAY_AUTH, GATEWAY_KINDS, GATEWAY_MODEL_PATTERN, GATEWAY_NAME_PATTERN, GATEWAY_TIERS, type GatewayAuth, type GatewayConfig, type GatewayKind, type GatewayProvider, type GatewayTier, type GatewayTiers } from "./types.ts";
-import { isFields } from "../decode.ts";
+import { isFields, optionalTrimmed as optionalString } from "../decode.ts";
 
 /**
  * The built-in model gateway's configuration: `<workspace>/gateway.yaml` (docs/model-gateway.md#configuration).
@@ -302,10 +302,4 @@ function baseUrl(v: unknown, ctx: string): string | undefined {
   }
   if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname || u.search || u.hash || u.username || u.password) throw new Error(`${ctx} must be an http(s) URL without a query, fragment or credentials`);
   return s.replace(/\/+$/, "");
-}
-
-function optionalString(v: unknown, ctx: string): string | undefined {
-  if (v === undefined || v === null) return undefined;
-  if (typeof v !== "string") throw new Error(`${ctx} must be a string`);
-  return v.trim() || undefined;
 }

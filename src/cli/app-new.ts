@@ -1,4 +1,5 @@
-import { cp, mkdir, readdir, rename, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { cp, mkdir, readdir, rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { SPACE_ROOT } from "../space/paths.ts";
 import { readWorkspaceEnv, resolveHome, workspacePaths } from "../space/workspace.ts";
@@ -39,15 +40,15 @@ export type NewAppResult = { dir: string; files: string[]; committed: boolean; r
 export async function createApp(opts: NewAppOptions): Promise<NewAppResult> {
   if (!NAME_RE.test(opts.name)) throw new UsageError("NAME must be lowercase letters, digits, dots, dashes or underscores, starting with a letter or digit");
   const dir = resolve(opts.dir);
-  if (await exists(dir)) throw new UsageError(`${dir} already exists`);
+  if (existsSync(dir)) throw new UsageError(`${dir} already exists`);
   const templateDir = opts.templateDir ?? TEMPLATE_DIR;
-  if (!(await exists(templateDir))) throw new Error(`template not found at ${templateDir}`);
+  if (!existsSync(templateDir)) throw new Error(`template not found at ${templateDir}`);
   const exec = opts.exec ?? spawn;
   const log = opts.log ?? (() => {});
 
   await mkdir(dir, { recursive: true });
   await cp(templateDir, dir, { recursive: true });
-  for (const [from, to] of Object.entries(RENAMES)) if (await exists(join(dir, from))) await rename(join(dir, from), join(dir, to));
+  for (const [from, to] of Object.entries(RENAMES)) if (existsSync(join(dir, from))) await rename(join(dir, from), join(dir, to));
   const files = await walk(dir);
   for (const file of files) {
     const path = join(dir, file);
@@ -134,15 +135,6 @@ async function walk(root: string, rel = ""): Promise<string[]> {
 
 function whichOnPath(cmd: string): string | undefined {
   return Bun.which(cmd) ?? undefined;
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function spawn(cmd: string[], cwd: string, env?: Record<string, string>): Promise<{ code: number; out: string; err: string }> {

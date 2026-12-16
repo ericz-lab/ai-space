@@ -48,3 +48,8 @@ test("a picture on the web is shown as written; other schemes stay text", () => 
   expect(mdHtml("![x](javascript:alert(1))")).not.toContain("<img");
   expect(mdHtml('![a" onerror="x](https://e.com/a.png)')).toContain('alt="a&quot; onerror=&quot;x"');
 });
+
+test("a bare URL in angle brackets or quotes links without the escaped closer", () => {
+  expect(mdHtml("<https://x.com/a>")).toBe('<p>&lt;<a href="https://x.com/a" target="_blank" rel="noopener noreferrer">https://x.com/a</a>&gt;</p>');
+  expect(mdHtml('"https://x.com/a"')).toBe('<p>&quot;<a href="https://x.com/a" target="_blank" rel="noopener noreferrer">https://x.com/a</a>&quot;</p>');
+});
