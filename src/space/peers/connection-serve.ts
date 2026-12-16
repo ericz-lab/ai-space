@@ -1,4 +1,4 @@
-import type { Connection } from "../packages/connections.ts";
+import { peerLabel, type Connection } from "../packages/connections.ts";
 import { mapping } from "../decode.ts";
 import type { LinkHandler } from "../packages/links.ts";
 import { attachmentResponse } from "../packages/socket.ts";
@@ -17,7 +17,9 @@ import type { PeerRoutes } from "./serve.ts";
  *
  * Only `/api/peer/*` is reachable: no other route of this Space (its operator API, its connections) and
  * nothing on another connection. Of the caller's headers only those the routes read pass (`PASS_HEADERS`);
- * of the answer's only those a hub uses come back (`ANSWER_HEADERS`), never a cookie. A `socket` request is
+ * of the answer's only those a hub uses come back (`ANSWER_HEADERS`), never a cookie. `x-space-caller` is not taken
+ * as sent: it becomes `<the connection's label>/<the app it names>`, so a bus call runs as the other Space's app
+ * (docs/events.md), never as `space` or an app of this Space. A `socket` request is
  * a route that upgrades (the terminal's socket, an app socket through the proxy): its handler runs against a
  * socket made of the stream's frames (packages/socket.ts `attachmentResponse`).
  */
@@ -58,7 +60,12 @@ export function createConnectionPeerServe(opts: ConnectionPeerServeOptions): Lin
     for (const pair of Array.isArray(m.headers) ? m.headers.slice(0, 64) : []) {
       if (!Array.isArray(pair) || typeof pair[0] !== "string" || typeof pair[1] !== "string") continue;
       const name = pair[0].toLowerCase();
-      if (PASS_HEADERS.includes(name) && pair[1].length <= 4096) headers.set(name, pair[1]);
+      if (!PASS_HEADERS.includes(name) || pair[1].length > 4096) continue;
+      if (name !== "x-space-caller") headers.set(name, pair[1]);
+      else {
+        const app = pair[1].split("/").map((p) => p.trim()).filter(Boolean).pop();
+        if (app) headers.set(name, `${peerLabel(connection)}/${app}`);
+      }
     }
     if (socket) { headers.set("upgrade", "websocket"); headers.set("connection", "Upgrade"); }
     const req = Object.assign(new Request(url, { method, headers, signal, ...(method === "GET" || method === "HEAD" || socket ? {} : { body }) }), { params: route.params });
