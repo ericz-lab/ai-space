@@ -20,10 +20,10 @@ const state = (over: Partial<SettingsState> = {}): SettingsState => ({
   pick: noop,
   ...over,
 });
-const render = (s: SettingsState, lang: "en" | "zh" = "en") =>
+const render = (s: SettingsState, lang: "en" | "zh" = "en", directByHost?: boolean) =>
   renderToStaticMarkup(
     <LangContext.Provider value={lang}>
-    <Settings state={s} open onClose={noop} onLang={noop} prefs={{}} onTogglePref={noop} pet="claude" onPet={noop} hiddenWidgets={["w"]} onShowHiddenWidgets={noop} directOpen={false} onDirectOpen={noop} meshOpen={false} onMeshOpen={noop} onModelSaved={noop} onPackagesChange={noop} nameOf={(_k, key) => key} />
+    <Settings state={s} open onClose={noop} onLang={noop} prefs={{}} onTogglePref={noop} pet="claude" onPet={noop} hiddenWidgets={["w"]} onShowHiddenWidgets={noop} directOpen={false} onDirectOpen={noop} {...(directByHost === undefined ? {} : { directByHost })} meshOpen={false} onMeshOpen={noop} onModelSaved={noop} onPackagesChange={noop} nameOf={(_k, key) => key} />
     </LangContext.Provider>,
   );
 const title = (s: SettingsSection) => `<h3 class="setpage-title">${translate("en", SECTION_LABEL[s])}</h3>`;
@@ -47,6 +47,13 @@ test("General holds the panel's own switches and the hidden widgets' row", () =>
   const html = render(state());
   for (const k of ["settings.hover", "settings.pet", "settings.widgets", "settings.directOpen", "settings.meshOpen", "settings.language", "settings.voiceLanguage"] as const) expect(html).toContain(translate("en", k));
   expect(html).toContain(translate("en", "settings.hiddenWidgets", { n: 1 }));
+});
+
+test("a host that checks the direct origin itself hides that switch and its note; the mesh one stays", () => {
+  const html = render(state(), "en", true);
+  expect(html).not.toContain(translate("en", "settings.directOpen"));
+  expect(html).not.toContain(translate("en", "settings.directOpenHelp"));
+  expect(html).toContain(translate("en", "settings.meshOpen"));
 });
 
 test("a sub-page replaces the section with a back row named after it", () => {

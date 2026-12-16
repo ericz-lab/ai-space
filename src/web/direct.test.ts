@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { KV } from "./storage.ts";
-import { DIRECT_KEY, type DirectApp, MESH_KEY, appHref, directLinks, loadDirectOpen, loadMeshOpen, meshLinks, probeAllowed, probeSpace, probeTargets, saveDirectOpen, saveMeshOpen } from "./direct.ts";
+import { DIRECT_KEY, type DirectApp, MESH_KEY, PROBE_TTL_MS, appHref, directLinks, dueSpaces, fetchNear, hostConfirmed, hostDirect, loadDirectOpen, loadMeshOpen, meshLinks, probeAllowed, probePlan, probeSpace, probeTargets, saveDirectOpen, saveMeshOpen } from "./direct.ts";
 
 const memory = (): KV & { data: Map<string, string> } => {
   const data = new Map<string, string>();
@@ -179,5 +179,70 @@ describe("the mesh road", () => {
     const direct = directLinks(meshApps, local);
     expect(href(direct("/_space/connections/c-1/apps/draw"))).toBe("/_space/connections/c-1/apps/draw?local=1");
     expect(meshLinks(meshApps, new Set(["hub"]))("/_space/apps/sketch?local=1")).toBe("/_space/apps/sketch?local=1");
+  });
+});
+
+// A Space known to the hub only through a connection: its catalogue's direct origin gives its tiles a direct site.
+describe("a connected Space's direct site", () => {
+  const shared: DirectApp[] = [
+    { url: "/_space/connections/c-1/apps/draw", connection: "c-1", spaceId: "m", peer: "mac", direct: { url: "https://draw-0123456789abcdef.lan.example.com:8443", space: "m" } },
+    { url: "/_space/connections/c-1/apps/notes", connection: "c-1", spaceId: "m", peer: "mac", direct: { url: "https://notes-0123456789abcdef.lan.example.com:8443", space: "m" } },
+    { url: "/_space/apps/sketch" },
+  ];
+  test("is a probe target, and once confirmed its entries get local=1 with no origin mapping", () => {
+    expect([...probeTargets(shared)]).toEqual([["m", "https://draw-0123456789abcdef.lan.example.com:8443"]]);
+    const href = directLinks(shared, new Set(["m"]));
+    expect(href("/_space/connections/c-1/apps/draw")).toBe("/_space/connections/c-1/apps/draw?local=1");
+    expect(href("/_space/apps/sketch")).toBe("/_space/apps/sketch");
+    expect(href("https://draw-0123456789abcdef.example.com/")).toBe("https://draw-0123456789abcdef.example.com/");
+  });
+});
+
+describe("who answers for a road", () => {
+  const targets = ["m", "hub"];
+  test("a host's check answers the direct road always, whatever the switch and the page", () => {
+    for (const on of [true, false]) for (const allowed of [true, false]) expect(probePlan({ road: "direct", host: true, on, allowed, targets, near: undefined })).toEqual({ via: "host" });
+    // The mesh road is the panel's own still.
+    expect(probePlan({ road: "mesh", host: true, on: true, allowed: true, targets, near: undefined })).toEqual({ via: "probe", spaces: targets, needNear: false });
+    expect(probePlan({ road: "mesh", host: true, on: false, allowed: true, targets, near: new Set(["m"]) })).toEqual({ via: "probe", spaces: [], needNear: false });
+  });
+  test("the switch on: every Space, and the near set is never asked for", () => {
+    expect(probePlan({ road: "direct", host: false, on: true, allowed: true, targets, near: undefined })).toEqual({ via: "probe", spaces: targets, needNear: false });
+  });
+  test("the switch off: the Spaces the hub names as near, asked for once it would decide something", () => {
+    expect(probePlan({ road: "direct", host: false, on: false, allowed: true, targets, near: undefined })).toEqual({ via: "probe", spaces: [], needNear: true });
+    expect(probePlan({ road: "direct", host: false, on: false, allowed: true, targets, near: new Set(["m", "elsewhere"]) })).toEqual({ via: "probe", spaces: ["m"], needNear: false });
+    expect(probePlan({ road: "direct", host: false, on: false, allowed: true, targets, near: new Set() })).toEqual({ via: "probe", spaces: [], needNear: false });
+    // No target, or a page that may not probe: nothing, and no near read.
+    expect(probePlan({ road: "direct", host: false, on: false, allowed: true, targets: [], near: undefined })).toEqual({ via: "probe", spaces: [], needNear: false });
+    for (const on of [true, false]) expect(probePlan({ road: "direct", host: false, on, allowed: false, targets, near: new Set(["m"]) })).toEqual({ via: "probe", spaces: [], needNear: false });
+  });
+  test("a Space is asked again only after the hold", () => {
+    const now = 10 * PROBE_TTL_MS;
+    const probes = new Map([["m", { at: now - 1000 }], ["hub", { at: now - PROBE_TTL_MS }]]);
+    expect(dueSpaces({ via: "host" }, ["m", "hub", "new"], probes, now)).toEqual(["hub", "new"]);
+    expect(dueSpaces({ via: "probe", spaces: ["m"], needNear: false }, ["m", "hub"], probes, now)).toEqual([]);
+  });
+});
+
+describe("the host's check and the near set", () => {
+  const asked = [{ space: "m", url: "https://a.lan.example.com:8443" }, { space: "hub", url: "https://b.lan.example.com:8443" }];
+  test("a host offers a check only with a confirm function", () => {
+    const confirm = async () => [];
+    expect(hostDirect({ __panelHost: { direct: { confirm } } })?.confirm).toBe(confirm);
+    for (const w of [undefined, {}, { __panelHost: {} }, { __panelHost: { direct: {} } }, { __panelHost: { direct: { confirm: 1 } } }]) expect(hostDirect(w as never)).toBeUndefined();
+  });
+  test("the host's answer counts only for Spaces it was asked about; a rejection or a malformed answer is none", async () => {
+    let got: unknown;
+    const host = (answer: () => Promise<unknown>) => ({ confirm: (t: { space: string; url: string }[]) => { got = t; return answer() as Promise<string[]>; } });
+    expect([...await hostConfirmed(host(async () => ["m", "other", 3]), asked)]).toEqual(["m"]);
+    expect(got).toEqual(asked);
+    for (const bad of [async () => { throw new Error("no"); }, async () => "m", async () => null, async () => ({ m: true })]) expect((await hostConfirmed(host(bad), asked)).size).toBe(0);
+    expect((await hostConfirmed({ confirm: () => { throw new Error("sync"); } }, asked)).size).toBe(0);
+  });
+  test("the near set is the hub's answer; an older hub (404), a failure or a bad body is empty", async () => {
+    const answer = (r: Response | Error) => (async (url: string | URL | Request) => { expect(String(url)).toBe("/api/direct/near"); if (r instanceof Error) throw r; return r; }) as typeof fetch;
+    expect([...await fetchNear(answer(Response.json({ spaces: ["m", 4, "hub"] })))]).toEqual(["m", "hub"]);
+    for (const r of [new Response("Not found", { status: 404 }), new Error("offline"), Response.json({ spaces: "m" }), new Response("<html>")]) expect((await fetchNear(answer(r))).size).toBe(0);
   });
 });

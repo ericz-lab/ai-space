@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { isFields } from "../space/decode.ts";
 import { withLang, type Lang } from "./i18n.ts";
 import { type KV, browserStorage } from "./storage.ts";
 import { withAccent } from "./theme.ts";
@@ -11,7 +12,10 @@ import { withAccent } from "./theme.ts";
  * machine this browser runs on, and its app links go to the direct origin instead of out through the
  * tunnel and back. A shared package of that Space opens with `?local=1`, so its owner issues the
  * ticket on its own direct origin. Off by default: the probe makes Chromium ask once for access to
- * the local network, which must not surprise a viewer on another device.
+ * the local network, which must not surprise a viewer on another device. Without the opt-in the panel
+ * still probes a Space the hub names as near (`GET /api/direct/near`: it dials the hub from this
+ * browser's network address, docs/router.md#the-near-hint), and inside a host that offers
+ * `__panelHost.direct` (the desktop client) the host answers instead of a probe, always.
  *
  * The mesh road (docs/router.md#the-mesh-origin) works the same way, with its own opt-in: a Space with the mesh origin up
  * gives its packages a `mesh` site, a name that resolves to that machine's mesh address and so reaches it only from a device
@@ -177,14 +181,75 @@ export function appHref(url: string, opts: { lang: Lang; accent: string; direct?
   return withAccent(withLang(opts.direct ? opts.direct(url) : url, opts.lang), opts.accent);
 }
 
+/** What the panel host offers for the direct road (settings-host.ts `PanelHostDirect`), if anything. */
+export type HostDirect = { confirm(targets: { space: string; url: string }[]): Promise<string[]> };
+/** The host's direct check of this page, when it offers one. */
+export function hostDirect(w: { __panelHost?: { direct?: unknown } } | undefined = typeof window === "undefined" ? undefined : window): HostDirect | undefined {
+  try {
+    const d = w?.__panelHost?.direct as { confirm?: unknown } | undefined;
+    return d && typeof d.confirm === "function" ? (d as HostDirect) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The Spaces the host confirmed among `targets`: its answer's ids that were asked; a rejection or a malformed answer is none. */
+export async function hostConfirmed(host: HostDirect, targets: { space: string; url: string }[]): Promise<Set<string>> {
+  try {
+    const raw: unknown = await host.confirm(targets.map((t) => ({ ...t })));
+    if (!Array.isArray(raw)) return new Set();
+    const asked = new Set(targets.map((t) => t.space));
+    return new Set(raw.filter((s): s is string => typeof s === "string" && asked.has(s)));
+  } catch {
+    return new Set();
+  }
+}
+
+/** The ids of `GET /api/direct/near`'s answer; any failure (an older hub has no such route) is none. */
+export async function fetchNear(fetchImpl: typeof fetch = fetch): Promise<Set<string>> {
+  try {
+    const r = await fetchImpl("/api/direct/near", { cache: "no-store", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+    if (!r.ok) return new Set();
+    const body: unknown = await r.json();
+    return new Set(isFields(body) && Array.isArray(body.spaces) ? body.spaces.filter((s): s is string => typeof s === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * Who answers for a road now. `host`: the host confirms every target (the direct road with a host's check, whatever `on` and
+ * `allowed` say). `probe`: the panel probes `spaces`: every target when `on`, else, on the direct road, those in `near`; none
+ * where the page may not probe. `needNear`: the near set is not known (or is old) and would decide something: the direct road,
+ * no host, the switch off, a page that may probe and at least one target.
+ */
+export type ProbePlan = { via: "host" } | { via: "probe"; spaces: string[]; needNear: boolean };
+export function probePlan(o: { road: Road; host: boolean; on: boolean; allowed: boolean; targets: string[]; near: ReadonlySet<string> | undefined }): ProbePlan {
+  if (o.road === "direct" && o.host) return { via: "host" };
+  if (!o.allowed) return { via: "probe", spaces: [], needNear: false };
+  if (o.on) return { via: "probe", spaces: o.targets, needNear: false };
+  if (o.road !== "direct") return { via: "probe", spaces: [], needNear: false };
+  return { via: "probe", spaces: o.near ? o.targets.filter((s) => o.near!.has(s)) : [], needNear: !o.near && o.targets.length > 0 };
+}
+
+/** The spaces of `plan` whose last answer is older than `PROBE_TTL_MS` (or that were never asked), at `now`. */
+export function dueSpaces(plan: ProbePlan, targets: string[], probes: ReadonlyMap<string, { at: number }>, now: number): string[] {
+  const active = plan.via === "host" ? targets : plan.spaces;
+  return active.filter((s) => now - (probes.get(s)?.at ?? -Infinity) >= PROBE_TTL_MS);
+}
+
 type Probe = { ok: boolean; at: number };
 /** Per road and Space, for this tab: the last answer and when. */
 const probed: Record<Road, Map<string, Probe>> = { direct: new Map(), mesh: new Map() };
+/** The hub's near set for this tab, and when it was read; `loading` while a read is out. */
+const nearHeld: { spaces?: Set<string>; at: number; loading?: Promise<void> } = { at: -Infinity };
+const freshNear = (now: number): ReadonlySet<string> | undefined => (nearHeld.spaces && now - nearHeld.at < PROBE_TTL_MS ? nearHeld.spaces : undefined);
 
 /**
- * The Spaces confirmed as this browser's machine (`road` direct) or reachable over the mesh (`mesh`), as state: probes run
- * when `on`, the page may probe and the app list names a Space not asked within `PROBE_TTL_MS`, and again when the tab
- * becomes visible after that.
+ * The Spaces confirmed as this browser's machine (`road` direct) or reachable over the mesh (`mesh`), as state. Inside a host
+ * that offers a direct check, the host answers for the direct road. Otherwise probes run where the page may probe, for every
+ * Space when `on`, and on the direct road without it for the Spaces the hub names as near (read once per `PROBE_TTL_MS`);
+ * each Space is asked again after `PROBE_TTL_MS`, when the app list changes or the tab becomes visible (`probePlan`).
  */
 export function useDirectSpaces(apps: DirectApp[], on: boolean, fetchImpl: typeof fetch = fetch, road: Road = "direct"): ReadonlySet<string> {
   const probes = probed[road];
@@ -192,21 +257,40 @@ export function useDirectSpaces(apps: DirectApp[], on: boolean, fetchImpl: typeo
   const key = [...targets].map(([s, u]) => `${s} ${u}`).join("\n");
   const [confirmed, setConfirmed] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
-    const allowed = on && typeof location !== "undefined" && probeAllowed(location);
+    const host = road === "direct" ? hostDirect() : undefined;
+    const allowed = typeof location !== "undefined" && probeAllowed(location);
+    const spaces = [...targets.keys()];
+    const plan = () => probePlan({ road, host: !!host, on, allowed, targets: spaces, near: freshNear(Date.now()) });
     let live = true;
     const publish = () => {
       if (!live) return;
-      const next = allowed ? [...targets.keys()].filter((s) => probes.get(s)?.ok) : [];
+      const p = plan();
+      const next = (p.via === "host" ? spaces : p.spaces).filter((s) => probes.get(s)?.ok);
       setConfirmed((cur) => (cur.size === next.length && next.every((s) => cur.has(s)) ? cur : new Set(next)));
     };
     const run = () => {
-      if (!allowed) return publish();
+      const p = plan();
+      if (p.via === "probe" && p.needNear) {
+        nearHeld.loading ??= fetchNear(fetchImpl).then((near) => {
+          nearHeld.spaces = near;
+          nearHeld.at = Date.now();
+          nearHeld.loading = undefined;
+        });
+        void nearHeld.loading.then(() => { if (live) run(); });
+      }
       const now = Date.now();
-      const due = [...targets].filter(([s]) => now - (probes.get(s)?.at ?? -Infinity) >= PROBE_TTL_MS);
+      const due = dueSpaces(p, spaces, probes, now);
       publish();
-      for (const [space, url] of due) {
-        probes.set(space, { ok: probes.get(space)?.ok ?? false, at: now });
-        void probeSpace(space, url, fetchImpl, road).then((ok) => {
+      for (const space of due) probes.set(space, { ok: probes.get(space)?.ok ?? false, at: now });
+      if (host) {
+        if (due.length) void hostConfirmed(host, due.map((space) => ({ space, url: targets.get(space)! }))).then((ok) => {
+          for (const space of due) probes.set(space, { ok: ok.has(space), at: Date.now() });
+          publish();
+        });
+        return;
+      }
+      for (const space of due) {
+        void probeSpace(space, targets.get(space)!, fetchImpl, road).then((ok) => {
           probes.set(space, { ok, at: Date.now() });
           publish();
         });
