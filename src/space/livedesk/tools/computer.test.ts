@@ -351,14 +351,213 @@ describe("computer in the background", () => {
     ctx.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
     const tool = computerTool([], FAST, { target: {} });
     const r = await tool.run({ commands: "click 100 100", app: "Chrome" }, ctx);
-    expect(r).toMatchObject({ ok: true, app: "Chrome", mode: "background" });
-    // Chromium drops clicks posted to its web content: the model is told so.
-    expect(String((r as { warning: string }).warning)).toContain("Chromium or Electron");
+    // Chromium drops clicks posted to its web content: a click to it starts at the private rung.
+    expect(r).toMatchObject({ ok: true, app: "Chrome", mode: "background", rung: "private" });
+    expect(ctx.host.clickCalls).toEqual([{ road: "private", pid: 400, x: 0.1, y: 0.1 }]);
     expect(ctx.host.opened).toEqual(["Chrome"]);
     ctx.host.sent = [];
     await tool.run({ commands: "key enter" }, ctx);
     expect(target(ctx)).toEqual([400]);
     expect(ctx.host.opened).toEqual(["Chrome"]);
+  });
+
+  test("the accessibility rung: a native control pressed, no event sent, the rung and the element in the result", async () => {
+    const ctx = bg();
+    ctx.host.press = { role: "button", name: "Save", action: "press", hit: 'statictext "Save"' };
+    const r = (await computerTool([], FAST).run({ commands: "click 500 200" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, ran: 1, mode: "background", app: "TextEdit", rung: "accessibility", clicks: [{ line: 1, rung: "accessibility", pressed: 'button "Save"', action: "press" }] });
+    expect(String(r.check)).toContain('pressed button "Save" by accessibility (no event, no pointer moved)');
+    // A press may report success and do nothing: the next rung is named.
+    expect(String(r.check)).toContain('from: "private"');
+    expect(r.warning).toBeUndefined();
+    expect(ctx.host.pressCalls).toEqual([{ pid: 300, x: 0.5, y: 0.2 }]);
+    expect(ctx.host.clickCalls).toEqual([]);
+    expect(ctx.host.sent).toEqual([]);
+    expect(ctx.modes).toEqual(["background"]);
+    expect(ctx.effects).toEqual([]);
+    expect(ctx.shown.map((e) => [e.phase, e.kind, e.label])).toEqual([
+      ["start", "click", "click"],
+      ["done", "click", 'press button "Save"'],
+    ]);
+    expect(ctx.shown[1]).toMatchObject({ at: { x: 0.5, y: 0.2 } });
+    expect(ctx.screenshots).toBe(1);
+  });
+
+  test("the event rung: nothing pressable at a native app's point, the click goes by pid; no accessibility, not even asked", async () => {
+    const native = bg();
+    const n = (await computerTool([], FAST).run({ commands: "click 500 200" }, native)) as Record<string, unknown>;
+    expect(n).toMatchObject({ ok: true, rung: "event", clicks: [{ line: 1, rung: "event", why: expect.stringContaining("nothing there can be pressed") }] });
+    expect(native.host.sent.filter((i) => i.type === "pointer" && i.buttons === 1)).toHaveLength(1);
+    expect(native.host.sent.every((i) => i.target?.pid === 300)).toBe(true);
+    expect(native.host.clickCalls).toEqual([]);
+    expect(n.warning).toBeUndefined();
+    expect(String(n.check)).toContain("sent to TextEdit alone as events");
+    expect(String(n.check)).toContain('from: "private"');
+    const blind = bg();
+    blind.host.ax = false;
+    expect(await computerTool([], FAST).run({ commands: "click 500 200" }, blind)).toMatchObject({ ok: true, clicks: [{ rung: "event" }] });
+    expect(blind.host.pressCalls).toEqual([]);
+  });
+
+  test("the private rung: a Chromium app starts there, not pressed, no event; with both later rungs off it falls back to events and warns", async () => {
+    const ctx = bg();
+    ctx.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+    const r = (await computerTool([], FAST).run({ commands: "click 500 200", app: "Chrome" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, rung: "private", clicks: [{ line: 1, rung: "private" }] });
+    expect(String(r.check)).toContain("through the private route to Chrome alone (no pointer moved)");
+    expect(String(r.check)).toContain('from: "borrow"');
+    expect(ctx.host.pressCalls).toEqual([]);
+    expect(ctx.host.sent).toEqual([]);
+    expect(r.warning).toBeUndefined();
+    expect(ctx.shown.map((e) => [e.phase, e.label])).toEqual([
+      ["start", "click"],
+      ["done", "click"],
+    ]);
+    // Not on this macOS: the borrowed pointer clicks instead.
+    const old = bg();
+    old.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+    old.host.clicked.private = new AxError("UNSUPPORTED", "the private input route is not on this macOS (missing SLEventPostToPid)");
+    const o = (await computerTool([], FAST).run({ commands: "click 500 200", app: "Chrome" }, old)) as Record<string, unknown>;
+    expect(o).toMatchObject({ rung: "borrow", clicks: [{ rung: "borrow", why: expect.stringContaining("missing SLEventPostToPid") }] });
+    expect(old.host.clickCalls.map((c) => c.road)).toEqual(["private", "borrow"]);
+    // Both off: events by pid, with the warning that they most likely did not take.
+    const off = bg();
+    off.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+    const f = (await computerTool([], FAST, { ladder: { private: false, borrow: false } }).run({ commands: "click 500 200", app: "Chrome" }, off)) as Record<string, unknown>;
+    const why = String((f.clicks as { why: string }[])[0]!.why);
+    expect(why).toContain("SPACE_LIVEDESK_PRIVATE_INPUT=0");
+    expect(why).toContain("SPACE_LIVEDESK_BORROW_POINTER=0");
+    expect(f).toMatchObject({ rung: "event", clicks: [{ rung: "event" }] });
+    expect(off.host.clickCalls).toEqual([]);
+    expect(off.host.sent.filter((i) => i.type === "pointer" && i.buttons === 1)).toHaveLength(1);
+    expect(String(f.warning)).toContain("most likely did not take");
+    expect(String(f.warning)).toContain('ui_snapshot with app "Chrome"');
+  });
+
+  test("web content in another app is located, not pressed: the click goes to the element's centre by the private rung", async () => {
+    const ctx = bg();
+    ctx.host.press = { role: "link", name: "Show 70 posts", action: "locate", web: true, box: [0.4, 0.2, 0.2, 0.04], hit: 'statictext "Show 70 posts"' };
+    const r = (await computerTool([], FAST).run({ commands: "click 450 205" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, rung: "private", clicks: [{ line: 1, rung: "private", element: 'link "Show 70 posts"', why: expect.stringContaining("web content") }] });
+    expect(ctx.host.clickCalls).toEqual([{ road: "private", pid: 300, x: 0.5, y: expect.closeTo(0.22, 5) }]);
+    expect(String(r.check)).toContain('clicked on link "Show 70 posts" through the private route');
+    expect(ctx.host.sent).toEqual([]);
+  });
+
+  test("the borrow rung: from borrow skips the rest; a busy person or a covered window stops the batch with nothing clicked", async () => {
+    const ctx = bg();
+    const r = (await computerTool([], FAST).run({ commands: "click 500 200\nkey enter", from: "borrow" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, ran: 2, rung: "borrow", clicks: [{ line: 1, rung: "borrow" }] });
+    expect(String(r.check)).toContain("with the person's pointer, borrowed while they were not using it and put back");
+    // After borrowing there is no further rung to name.
+    expect(String(r.check)).not.toContain("from:");
+    expect(ctx.host.pressCalls).toEqual([]);
+    expect(ctx.host.clickCalls.map((c) => c.road)).toEqual(["borrow"]);
+    const moved = bg();
+    moved.host.clicked.borrow = { rung: "borrow", restored: false };
+    const m = (await computerTool([], FAST).run({ commands: "click 500 200", from: "borrow" }, moved)) as Record<string, unknown>;
+    expect(String(m.check)).toContain("they moved it meanwhile, so it was left there");
+    const busy = bg();
+    busy.host.clicked.borrow = new AxError("BUSY", "the person is using the pointer or the keyboard right now, so it was not borrowed");
+    const b = (await computerTool([], FAST).run({ commands: "click 500 200\nkey enter", from: "borrow" }, busy)) as Record<string, unknown>;
+    expect(b).toMatchObject({ ok: false, line: 1, ran: 0 });
+    expect(String(b.error)).toContain("the person is using the pointer");
+    expect(String(b.error)).toContain('from: "borrow"');
+    expect(busy.host.sent).toEqual([]);
+    const covered = bg();
+    covered.host.clicked.borrow = new AxError("COVERED", "the pointer was not borrowed: the app is not in front, and a click would bring it forward; desk activate it first");
+    const c = (await computerTool([], FAST).run({ commands: "click 500 200", from: "borrow" }, covered)) as Record<string, unknown>;
+    expect(String(c.error)).toContain("desk activate");
+    expect(covered.host.sent).toEqual([]);
+    // from private: the accessibility rung is skipped.
+    const priv = bg();
+    expect(await computerTool([], FAST).run({ commands: "click 500 200", from: "private" }, priv)).toMatchObject({ rung: "private" });
+    expect(priv.host.pressCalls).toEqual([]);
+    expect(await computerTool([], FAST).run({ commands: "click 500 200", from: "sideways" }, priv)).toMatchObject({ ok: false, error: '"from" is "private" or "borrow", not "sideways"' });
+  });
+
+  test("a click by name goes to the centre of the element of that name near the point; none near: refused once, then the point as given", async () => {
+    const ctx = bg();
+    ctx.host.press = { role: "link", name: "Show 70 posts", action: "press" };
+    ctx.host.found = { role: "link", name: "Show 70 posts", box: [0.4, 0.2, 0.2, 0.04], distance: 12 };
+    const r = (await computerTool([], FAST).run({ commands: 'click 470 175 "Show 70 posts"' }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, clicks: [{ line: 1, rung: "accessibility", element: 'link "Show 70 posts"' }] });
+    expect(ctx.host.findCalls).toEqual([{ pid: 300, x: 0.47, y: 0.175, name: "Show 70 posts" }]);
+    expect(ctx.host.pressCalls).toEqual([{ pid: 300, x: 0.5, y: expect.closeTo(0.22, 5) }]);
+    expect(ctx.shown[0]).toMatchObject({ label: "click Show 70 posts" });
+    // Nothing of that name near: refused once with what is there, nothing sent; the same line again goes.
+    const miss = bg();
+    miss.host.found = new AxError("NOT_FOUND", 'no element named "Post" near there; the point is on group "Canvas"');
+    const m = (await computerTool([], FAST).run({ commands: 'click 300 300 "Post"' }, miss)) as Record<string, unknown>;
+    expect(m).toMatchObject({ ok: false, line: 1, ran: 0 });
+    expect(String(m.error)).toContain('the point is on group "Canvas"');
+    expect(String(m.error)).toContain("Nothing was clicked");
+    expect(miss.host.pressCalls).toEqual([]);
+    expect(miss.host.sent).toEqual([]);
+    const tool = computerTool([], FAST);
+    await tool.run({ commands: 'click 300 300 "Post"' }, miss);
+    const again = (await tool.run({ commands: 'click 300 300 "Post"' }, miss)) as Record<string, unknown>;
+    expect(again).toMatchObject({ ok: true, notes: [expect.stringContaining("clicked at the point given, as it was sent again")] });
+    expect(miss.host.pressCalls).toEqual([{ pid: 300, x: 0.3, y: 0.3 }]);
+    // The lookup failing otherwise is no refusal: the point as given, with a note.
+    const slow = bg();
+    slow.host.found = new AxError("TIMEOUT", "the accessibility call timed out");
+    expect(await computerTool([], FAST).run({ commands: 'double 300 300 "Post"' }, slow)).toMatchObject({ ok: true, notes: [expect.stringContaining("could not be looked up")] });
+  });
+
+  test("click lines with a name parse; a bad name is a parse error", () => {
+    expect(parseCommands('click 470 175 "Show 70 posts"\nright 1 2 "a \\"b\\""\ndouble 3 4')).toMatchObject({
+      ok: true,
+      lines: [
+        { op: "click", at: { x: 0.47, y: 0.175 }, name: "Show 70 posts" },
+        { op: "right", name: 'a "b"' },
+        { op: "double", at: { x: 0.003, y: 0.004 } },
+      ],
+    });
+    expect((parseCommands("double 3 4") as { lines: object[] }).lines[0]).not.toHaveProperty("name");
+    expect(parseCommands('click 1 2 "unclosed')).toMatchObject({ ok: false, error: expect.stringContaining("the name must be a JSON string") });
+    expect(parseCommands('click 1 2 ""')).toMatchObject({ ok: false, error: "click: the name is empty" });
+    expect(parseCommands('click 1 "x"')).toMatchObject({ ok: false, error: "click: expected 2 numbers, got 1" });
+    expect(parseCommands('move 1 2 "x"')).toMatchObject({ ok: false });
+  });
+
+  test("pressed and posted in one batch; double, right, drag never go by accessibility; a text field is focused", async () => {
+    const ctx = bg();
+    ctx.host.press = (_pid, x) => {
+      if (x < 0.5) return { role: "textfield", name: "Search", action: "focus" };
+      throw new AxError("NOT_FOUND", "nothing there can be pressed by accessibility: the point is on group \"Canvas\"");
+    };
+    const r = (await computerTool([], FAST).run({ commands: 'click 100 100\ntype "cats\\n"\nclick 900 900\ndouble 100 100\nright 100 100\ndrag 100 100 200 200' }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, ran: 6, rung: "event", clicks: [{ line: 1, rung: "accessibility", action: "focus", pressed: 'textfield "Search"' }, { line: 3, rung: "event" }] });
+    expect(String(r.check)).toContain('focused textfield "Search" by accessibility');
+    expect(String(r.check)).toContain("the rest was sent to TextEdit alone as events");
+    expect(ctx.host.pressCalls.map((c) => c.x)).toEqual([0.1, 0.9]);
+    // The first press of a button is the posted click at 900 900: the first click went by accessibility,
+    // and the glide to it starts from there (the assistant's pointer was left where it pressed).
+    expect(ctx.host.sent.find((i) => i.type === "pointer" && i.buttons === 1)).toMatchObject({ x: 0.9, y: 0.9 });
+    expect(ctx.host.sent.find((i) => i.type === "pointer")).toMatchObject({ x: 0.2, y: 0.2 });
+  });
+
+  test("a disabled control, or an app that does not answer the press, ends the batch with no click sent", async () => {
+    const ctx = bg();
+    ctx.host.press = new AxError("FAILED", 'the button "Send" there is disabled: nothing was pressed');
+    const r = (await computerTool([], FAST).run({ commands: "click 500 500\nkey enter" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: false, line: 1, ran: 0 });
+    expect(String(r.error)).toContain("disabled");
+    expect(String(r.error)).toContain("permission problem unless a result says NO_PERMISSION");
+    expect(ctx.host.sent).toEqual([]);
+    const slow = bg();
+    slow.host.press = new AxError("TIMEOUT", "the app did not answer in time");
+    const t = (await computerTool([], FAST).run({ commands: "click 500 500" }, slow)) as Record<string, unknown>;
+    expect(String(t.error)).toContain("it may still have happened, so no click was sent");
+    expect(slow.host.sent).toEqual([]);
+    // Cut off while pressing: Cancelled, as anywhere else.
+    const cut = bg();
+    cut.host.press = () => {
+      cut.controller.abort();
+      throw new Cancelled();
+    };
+    await expect(computerTool([], FAST).run({ commands: "click 500 500" }, cut)).rejects.toBeInstanceOf(Cancelled);
   });
 
   test("a click where another app's window is on top sends nothing", async () => {

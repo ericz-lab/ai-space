@@ -28,8 +28,11 @@
  * `front` is Notes, pid 501; `open` finds Notes (running) or launches "TextEdit" (pid 502, one window,
  * `launched` the first time), anything else NOT_FOUND; `at` is Notes's window (number 7) over the left
  * half of the screen, TextEdit's (8) over the right half once it was opened, nothing below y 0.05 (the
- * menu bar's strip); `post` is only logged. `ready.desk` lists the system-level actions (none with
- * `--view-only`); `desk` hides "Notes" for `show_desktop` (`hidden: ["Notes"]`, then nothing to hide), and
+ * menu bar's strip); `press_at` on Notes (pid 501) presses Save where its box is (0.1, 0.1, 0.05 by
+ * 0.02) and focuses the Title field in its box, anything else NOT_FOUND with what was hit (`release`
+ * answers `released: 0`); `find_named` finds Notes' Save (distance 4), anything else NOT_FOUND; `click`
+ * answers either road for Notes (private: window 1, borrow: restored after 30 ms), COVERED for another
+ * pid; `post` is only logged. `ready.desk` lists the system-level actions (none with `--view-only`); `desk` hides "Notes" for `show_desktop` (`hidden: ["Notes"]`, then nothing to hide), and
  * for an app action answers Notes (the default) or TextEdit with `changed` (a `hide` of a hidden app, an
  * `activate` of the app in front: false), anything else NOT_FOUND. FAKE_HELPER_AX_ERROR
  * (a code) fails every `ax` with it. FAKE_HELPER_SILENT ("snap,ax") leaves those unanswered.
@@ -149,6 +152,23 @@ const axAnswer = (m: Record<string, unknown>): Record<string, unknown> => {
     if (x >= 0.5 && textEditOpen) return { type: "ax", id, ok: true, at: { window: 8, pid: 502, app: "TextEdit", title: "Untitled" } };
     return { type: "ax", id, ok: true, at: x < 0.5 ? { window: 7, pid: 501, app: "Notes", title: "Shopping list" } : null };
   }
+  if (m.op === "press_at") {
+    const [x, y] = [Number(m.x), Number(m.y)];
+    const inside = (b: number[]) => x >= b[0]! && x <= b[0]! + b[2]! && y >= b[1]! && y <= b[1]! + b[3]!;
+    if (m.pid === 501 && inside(box(0.1, 0.1, 0.05, 0.02))) return { type: "ax", id, ok: true, pressed: { role: "button", name: "Save", action: "press", box: box(0.1, 0.1, 0.05, 0.02) } };
+    if (m.pid === 501 && inside(box(0.2, 0.2, 0.3, 0.03))) return { type: "ax", id, ok: true, pressed: { role: "textfield", name: "Title", action: "focus", hit: "statictext" } };
+    return { type: "ax", id, ok: false, code: "NOT_FOUND", message: "nothing there can be pressed by accessibility: the point is on group" };
+  }
+  if (m.op === "find_named") {
+    if (m.pid === 501 && String(m.name).toLowerCase() === "save") return { type: "ax", id, ok: true, found: { role: "button", name: "Save", box: box(0.1, 0.1, 0.05, 0.02), distance: 4 } };
+    return { type: "ax", id, ok: false, code: "NOT_FOUND", message: `no element named "${String(m.name)}" near there; the point is on group` };
+  }
+  if (m.op === "click") {
+    if (m.road !== "private" && m.road !== "borrow") return { type: "ax", id, ok: false, code: "UNSUPPORTED", message: `unknown road ${String(m.road)}` };
+    if (m.pid !== 501) return { type: "ax", id, ok: false, code: "COVERED", message: "the app has no window at that point" };
+    return { type: "ax", id, ok: true, clicked: m.road === "private" ? { rung: "private", window: 1, focus: true } : { rung: "borrow", restored: true, ms: 30 } };
+  }
+  if (m.op === "release") return { type: "ax", id, ok: true, released: 0 };
   if (m.op === "desk") {
     const action = String(m.action ?? "");
     if (!DESK.includes(action)) return { type: "ax", id, ok: false, code: "UNSUPPORTED", message: `unknown desk action ${action}` };

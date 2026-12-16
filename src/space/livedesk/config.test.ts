@@ -5,7 +5,7 @@ import { livedeskPrompt } from "./prompt.ts";
 describe("loadLivedeskConfig", () => {
   test("defaults: off, 2m idle, 30m max, the built-in deny list", () => {
     const { config, warnings } = loadLivedeskConfig({});
-    expect(config).toEqual({ enabled: false, model: "", idleMs: 120_000, maxMs: 1_800_000, denyApps: [...BUILTIN_DENY_APPS], viewOnly: false, foreground: false, fake: false });
+    expect(config).toEqual({ enabled: false, model: "", idleMs: 120_000, maxMs: 1_800_000, denyApps: [...BUILTIN_DENY_APPS], viewOnly: false, foreground: false, privateInput: true, borrowPointer: true, fake: false });
     expect(warnings).toEqual([]);
   });
 
@@ -61,6 +61,17 @@ describe("livedeskPrompt", () => {
     expect(f).toContain("unless the background cannot do the step");
     expect(f).toContain("computer with foreground: true, which takes the person's pointer, and say so first");
     expect(p).not.toContain("call desk");
+  });
+
+  test("a browser: the page is in the tree, a click presses by accessibility, ui_snapshot + ui_act tried before the person is asked to click", () => {
+    const p = livedeskPrompt({ viewOnly: false, tools: ["open_app", "computer", "ui_snapshot", "ui_act"] });
+    for (const s of ["In a browser", "the page is in the tree too", "a computer click there goes through the browser's own route", "try ui_snapshot and ui_act once before you say you cannot do it", "Never ask the person to click something themself before you tried that"]) expect(p).toContain(s);
+    expect(p.indexOf("In a browser")).toBeLessThan(p.indexOf("Only when the tree does not show what you need"));
+    // Without the tree there is nothing to point it at.
+    expect(livedeskPrompt({ viewOnly: false, tools: ["computer"] })).not.toContain("In a browser");
+    // A click names what it clicks, and a retry goes by the rung the result names.
+    const c = livedeskPrompt({ viewOnly: false, tools: ["computer"] });
+    for (const s of ['click x y "name"', "Always give the name of what you click", "send it once more with the from the result names"]) expect(c).toContain(s);
   });
 
   test("desk: asked-for system actions first, never as keys; failures said as the result says them", () => {

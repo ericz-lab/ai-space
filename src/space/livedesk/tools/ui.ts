@@ -61,6 +61,11 @@ export function axAdvice(code: AxErrorCode, action: string): string {
       return `the app did not answer in time (the action may still have happened): take a screenshot to see the state, then try computer. ${NO_GUESS}`;
     case "FAILED":
       return `the action did not go through: take a screenshot to see the state, then try computer. ${NO_GUESS}`;
+    // The click ladder's codes; no ui_act answers them, but every code has its advice.
+    case "BUSY":
+      return `the person is using the pointer right now: wait a moment, then try again. ${NO_GUESS}`;
+    case "COVERED":
+      return `the app's window is not on top there: bring it forward with desk activate first. ${NO_GUESS}`;
   }
 }
 
@@ -121,7 +126,7 @@ export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
     decl: {
       name: "ui_snapshot",
       description:
-        'Read the accessibility tree of the frontmost app (or the named one): one element a line, with a ref like @s3:e7 for those you can act on, its actions in [..], its value after =. Cheaper and more exact than pixels; use the refs with ui_act. When it says it was cut, call ui_snapshot with root=<ref> of the part you need (a ref with no [..] is only for root). Example: ui_snapshot({"app":"Safari"})',
+        'Read the accessibility tree of the frontmost app (or the named one): one element a line, with a ref like @s3:e7 for those you can act on, its actions in [..], its value after =. Cheaper and more exact than pixels; use the refs with ui_act. The page of a browser or an Electron app is in it too (the part on screen). When it says it was cut, call ui_snapshot with root=<ref> of the part you need (a ref with no [..] is only for root). Example: ui_snapshot({"app":"Safari"})',
       parameters: {
         type: "object",
         properties: {

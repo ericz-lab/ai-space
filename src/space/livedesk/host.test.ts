@@ -271,6 +271,58 @@ describe("openDeskHost over the fake helper", () => {
     ]);
   });
 
+  test("axPressAt: the helper's press_at, its answer checked; NOT_FOUND passed on; needs Accessibility; none in view only", async () => {
+    const { h, log } = await open();
+    expect(await h.axPressAt(501, 0.12, 0.11)).toEqual({ role: "button", name: "Save", action: "press", box: [0.1, 0.1, 0.05, 0.02] });
+    expect(await h.axPressAt(501, 0.3, 0.21)).toEqual({ role: "textfield", name: "Title", action: "focus", hit: "statictext" });
+    const miss = await h.axPressAt(501, 0.3, 0.9).catch((x: unknown) => x);
+    expect(miss).toBeInstanceOf(AxError);
+    expect((miss as AxError).code).toBe("NOT_FOUND");
+    expect((miss as AxError).message).toContain("group");
+    expect(((await h.axPressAt(0, 0.1, 0.1).catch((x: unknown) => x)) as AxError).code).toBe("NOT_FOUND");
+    // Fractions are clamped before they go.
+    await h.axPressAt(501, 2, -1).catch(() => {});
+    const ax = sent(log).filter((l) => l.op === "press_at").map(({ id: _id, ...rest }) => rest);
+    expect(ax).toEqual([
+      { type: "ax", op: "press_at", pid: 501, x: 0.12, y: 0.11 },
+      { type: "ax", op: "press_at", pid: 501, x: 0.3, y: 0.21 },
+      { type: "ax", op: "press_at", pid: 501, x: 0.3, y: 0.9 },
+      { type: "ax", op: "press_at", pid: 501, x: 1, y: 0 },
+    ]);
+    h.close();
+    const n = await open({ FAKE_HELPER_NO_AX: "1" });
+    expect(((await n.h.axPressAt(501, 0.12, 0.11).catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
+    n.h.close();
+    const v = await open({}, { viewOnly: true });
+    expect(((await v.h.axPressAt(501, 0.12, 0.11).catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
+  });
+
+  test("axFindNamed and clickBy: the helper's find_named and click, answers checked; click needs no Accessibility; none in view only", async () => {
+    const { h, log } = await open();
+    expect(await h.axFindNamed(501, 0.11, 0.1, "Save")).toEqual({ role: "button", name: "Save", box: [0.1, 0.1, 0.05, 0.02], distance: 4 });
+    const miss = (await h.axFindNamed(501, 0.5, 0.5, "Nope").catch((x: unknown) => x)) as AxError;
+    expect(miss.code).toBe("NOT_FOUND");
+    expect(miss.message).toContain("the point is on group");
+    expect(await h.clickBy("private", 501, 0.12, 0.11)).toEqual({ rung: "private", window: 1, focus: true });
+    expect(await h.clickBy("borrow", 501, 2, -1)).toEqual({ rung: "borrow", restored: true, ms: 30 });
+    expect(((await h.clickBy("private", 777, 0.1, 0.1).catch((x: unknown) => x)) as AxError).code).toBe("COVERED");
+    const ax = sent(log).filter((l) => l.op === "find_named" || l.op === "click").map(({ id: _id, ...rest }) => rest);
+    expect(ax).toEqual([
+      { type: "ax", op: "find_named", pid: 501, x: 0.11, y: 0.1, name: "Save" },
+      { type: "ax", op: "find_named", pid: 501, x: 0.5, y: 0.5, name: "Nope" },
+      { type: "ax", op: "click", road: "private", pid: 501, x: 0.12, y: 0.11 },
+      { type: "ax", op: "click", road: "borrow", pid: 501, x: 1, y: 0 },
+      { type: "ax", op: "click", road: "private", pid: 777, x: 0.1, y: 0.1 },
+    ]);
+    h.close();
+    const n = await open({ FAKE_HELPER_NO_AX: "1" });
+    expect(((await n.h.axFindNamed(501, 0.1, 0.1, "Save").catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
+    expect(await n.h.clickBy("borrow", 501, 0.1, 0.1)).toMatchObject({ rung: "borrow" });
+    n.h.close();
+    const v = await open({}, { viewOnly: true });
+    expect(((await v.h.clickBy("private", 501, 0.1, 0.1).catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
+  });
+
   test("front, open and at need no Accessibility; focused by pid does", async () => {
     const { h } = await open({ FAKE_HELPER_NO_AX: "1" });
     expect(h.ax).toBe(false);
@@ -494,6 +546,28 @@ describe("FakeDeskHost", () => {
     const none = new FakeDeskHost({ targetedInput: false });
     expect(() => none.send({ type: "key", code: "Enter", key: "Enter", down: true, target: { pid: 200 } })).toThrow("no targeted input");
     expect(new FakeDeskHost({ viewOnly: true }).targetedInput).toBe(false);
+  });
+  test("axPressAt on the fake: the node whose box holds the point is pressed or focused, recorded; nothing else NOT_FOUND", async () => {
+    const f = new FakeDeskHost();
+    expect(await f.axPressAt(100, 0.12, 0.11)).toEqual({ role: "button", name: "Save", action: "press", box: [0.1, 0.1, 0.05, 0.02] });
+    expect(await f.axPressAt(100, 0.3, 0.21)).toMatchObject({ role: "textField", name: "Title", action: "focus" });
+    expect(((await f.axPressAt(100, 0.9, 0.9).catch((x: unknown) => x)) as AxError).code).toBe("NOT_FOUND");
+    expect(f.log.filter((r) => r.kind === "press")).toHaveLength(3);
+    expect(f.inputs).toEqual([]);
+    expect(((await new FakeDeskHost({ ax: false }).axPressAt(100, 0.12, 0.11).catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
+  });
+  test("axFindNamed and clickBy on the fake: the node of that name near the point; a click only recorded", async () => {
+    const f = new FakeDeskHost();
+    expect(await f.axFindNamed(100, 0.12, 0.2, "save")).toEqual({ role: "button", name: "Save", box: [0.1, 0.1, 0.05, 0.02], distance: 80 });
+    expect(((await f.axFindNamed(100, 0.9, 0.9, "Save").catch((x: unknown) => x)) as AxError).code).toBe("NOT_FOUND");
+    expect(await f.clickBy("private", 100, 0.12, 0.11)).toEqual({ rung: "private", focus: true });
+    expect(await f.clickBy("borrow", 100, 0.12, 0.11)).toMatchObject({ rung: "borrow", restored: true });
+    expect(f.log.filter((r) => r.kind === "click")).toEqual([
+      { kind: "click", road: "private", pid: 100, x: 0.12, y: 0.11 },
+      { kind: "click", road: "borrow", pid: 100, x: 0.12, y: 0.11 },
+    ]);
+    expect(f.inputs).toEqual([]);
+    expect(((await new FakeDeskHost({ viewOnly: true }).clickBy("borrow", 100, 0.1, 0.1).catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
   });
   test("desk: only the fake apps' state changes, recorded; a hidden app has no window at a point", async () => {
     const f = new FakeDeskHost();

@@ -137,6 +137,19 @@ class FakeHost implements LiveHost {
   async axFocusedIn() {
     return null;
   }
+  pressed: number[] = [];
+  async axPressAt(pid: number) {
+    this.pressed.push(pid);
+    return { role: "button", name: "Save", action: "press" as const };
+  }
+  async axFindNamed(_pid: number, x: number, y: number, name: string) {
+    return { role: "button", name, box: [x, y, 0.01, 0.01] as [number, number, number, number], distance: 0 };
+  }
+  clicks: string[] = [];
+  async clickBy(road: "private" | "borrow", pid: number) {
+    this.clicks.push(`${road} ${pid}`);
+    return { rung: road };
+  }
   deskActions = ["show_desktop", "hide"] as const;
   desks: string[] = [];
   async desk(action: string, o?: { app?: string }) {
@@ -508,7 +521,7 @@ describe("background work (docs/livedesk.md#two-pointers)", () => {
     // wrapper leaves out fails below (the background members were once dropped that way).
     const MEMBERS = {
       width: true, height: true, input: true, ax: true, targetedInput: true, onFrame: true, onUserInput: true, screenshot: true, send: true,
-      frontmostApp: true, openApp: true, windowAt: true, axFocusedIn: true, axSnapshot: true, axAct: true, axFocused: true, deskActions: true, desk: true, close: true,
+      frontmostApp: true, openApp: true, windowAt: true, axFocusedIn: true, axPressAt: true, axFindNamed: true, clickBy: true, axSnapshot: true, axAct: true, axFocused: true, deskActions: true, desk: true, close: true,
     } satisfies Record<keyof DeskHost, true>;
     const a = handTool("a");
     const s = setup({ tools: [a.tool] });
@@ -521,6 +534,12 @@ describe("background work (docs/livedesk.md#two-pointers)", () => {
     expect(await h.openApp("TextEdit")).toMatchObject({ app: "TextEdit", pid: 200 });
     expect(await h.windowAt(0.5, 0.5)).toMatchObject({ pid: 200 });
     expect(await h.axFocusedIn(200)).toBeNull();
+    expect(await h.axPressAt(200, 0.5, 0.5)).toMatchObject({ role: "button", action: "press" });
+    expect(s.host.pressed).toEqual([200]);
+    expect(await h.axFindNamed(200, 0.5, 0.5, "Save")).toMatchObject({ name: "Save", distance: 0 });
+    expect(await h.clickBy("private", 200, 0.5, 0.5)).toEqual({ rung: "private" });
+    expect(await h.clickBy("borrow", 200, 0.5, 0.5)).toEqual({ rung: "borrow" });
+    expect(s.host.clicks).toEqual(["private 200", "borrow 200"]);
     expect(s.host.opened).toEqual(["TextEdit"]);
     expect(h.deskActions).toContain("show_desktop");
     expect(await h.desk("hide", { app: "TextEdit" })).toMatchObject({ app: "TextEdit", pid: 200, changed: true });

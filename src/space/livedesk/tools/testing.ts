@@ -1,5 +1,5 @@
 /** A fake `DeskHost` and `ToolContext` for the tools' tests (not the shared fake_host.ts). */
-import { AxError, type ActionEvent, type AxAction, type AxActed, type AxFocused, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskOp, type DeskPlace, type DeskInput, type Effect, type FrontApp, type InputMode, type NoteEvent, type OpenedApp, type ToolContext, type WindowAt } from "../types.ts";
+import { AxError, type ActionEvent, type AxAction, type AxActed, type AxFocused, type AxFound, type AxPressed, type Clicked, type ClickRoad, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskOp, type DeskPlace, type DeskInput, type Effect, type FrontApp, type InputMode, type NoteEvent, type OpenedApp, type ToolContext, type WindowAt } from "../types.ts";
 
 export class FakeHost implements DeskHost {
   width = 1000;
@@ -36,6 +36,15 @@ export class FakeHost implements DeskHost {
   deskCalls: { action: DeskOp; app?: string; place?: DeskPlace }[] = [];
   /** What `desk` answers, or the error it throws; default: the named app (or the one in front), changed. */
   deskResult: ((action: DeskOp, o: { app?: string; place?: DeskPlace }) => DeskDone) | Error | null = null;
+  /** What `axPressAt` answers, or the error it throws; default NOT_FOUND (nothing pressable: the click goes by pid). */
+  press: AxPressed | Error | ((pid: number, x: number, y: number) => AxPressed) = new AxError("NOT_FOUND", "nothing there can be pressed by accessibility: the point is on group");
+  pressCalls: { pid: number; x: number; y: number }[] = [];
+  /** What `axFindNamed` answers, or the error it throws; default NOT_FOUND (the click goes to the point given). */
+  found: AxFound | Error | ((pid: number, x: number, y: number, name: string) => AxFound) = new AxError("NOT_FOUND", "no element of that name near there; the point is on group");
+  findCalls: { pid: number; x: number; y: number; name: string }[] = [];
+  /** What `clickBy` answers for each road, or the error it throws; default the rung itself. */
+  clicked: Partial<Record<ClickRoad, Clicked | Error>> = {};
+  clickCalls: { road: ClickRoad; pid: number; x: number; y: number }[] = [];
   /** Called after each `send`, e.g. to abort mid-run. */
   onSend?: (i: DeskInput, n: number) => void;
 
@@ -66,6 +75,22 @@ export class FakeHost implements DeskHost {
     this.focusedInCalls.push(pid);
     if (this.focused instanceof Error) throw this.focused;
     return this.focused;
+  }
+  async axFindNamed(pid: number, x: number, y: number, name: string) {
+    this.findCalls.push({ pid, x, y, name });
+    if (this.found instanceof Error) throw this.found;
+    return typeof this.found === "function" ? this.found(pid, x, y, name) : this.found;
+  }
+  async clickBy(road: ClickRoad, pid: number, x: number, y: number): Promise<Clicked> {
+    this.clickCalls.push({ road, pid, x, y });
+    const c = this.clicked[road];
+    if (c instanceof Error) throw c;
+    return c ?? { rung: road };
+  }
+  async axPressAt(pid: number, x: number, y: number) {
+    this.pressCalls.push({ pid, x, y });
+    if (this.press instanceof Error) throw this.press;
+    return typeof this.press === "function" ? this.press(pid, x, y) : this.press;
   }
   async axSnapshot(o?: AxSnapshotOptions) {
     this.snapCalls.push(o ?? {});

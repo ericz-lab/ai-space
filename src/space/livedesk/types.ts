@@ -104,7 +104,8 @@ export type AxSnapshot = { id: string; app: string; window?: string; /** false: 
 /** The element with the keyboard focus, as `DeskHost.axFocused` reads it; `secure`: a password field (macOS `AXSecureTextField`, AT-SPI `password text`). */
 export type AxFocused = { role: string; secure: boolean; name?: string };
 
-export type AxErrorCode = "STALE_REF" | "NO_PERMISSION" | "UNSUPPORTED" | "NOT_FOUND" | "FAILED" | "TIMEOUT";
+/** BUSY: the person is using the pointer or keys (the borrow rung); COVERED: the target's window is not on top at the point, or its app is behind (the borrow rung). */
+export type AxErrorCode = "STALE_REF" | "NO_PERMISSION" | "UNSUPPORTED" | "NOT_FOUND" | "FAILED" | "TIMEOUT" | "BUSY" | "COVERED";
 
 export class AxError extends Error {
   constructor(
@@ -148,6 +149,32 @@ export type OpenedApp = {
   /** How many of its windows are on screen (0: none open, or all minimised or hidden). */
   windows: number;
 };
+
+/**
+ * What `DeskHost.axPressAt` pressed (docs/livedesk.md#two-pointers): a click by accessibility, no event
+ * sent. `role` and `name` as a snapshot words them (never a password field's value); `action` is what was
+ * done: `press` (`AXPress`), `focus` (a text field's `AXFocused`), `pick` (a menu item's `AXPick`), or
+ * `locate`: nothing, the element is inside a web area (`web`), where Chromium answers `AXPress` with success
+ * and runs no click handler, so the click goes to its centre by the event rungs; `hit`, when the element is
+ * an ancestor of the one at the point (a link around its text), says what was hit.
+ */
+export type AxPressed = { role: string; name?: string; action: "press" | "focus" | "pick" | "locate"; box?: [number, number, number, number]; hit?: string; web?: true };
+
+/** The element `DeskHost.axFindNamed` found by its name: as a snapshot words it, `distance` in points from the point given (0: it holds it). */
+export type AxFound = { role: string; name?: string; box?: [number, number, number, number]; web?: true; distance: number };
+
+/**
+ * The click delivery ladder (docs/livedesk.md#two-pointers), in its order: `accessibility` (`axPressAt`,
+ * native controls), `event` (input by pid, `send` with a target), `private` (SkyLight's post to the pid,
+ * a private macOS interface), `borrow` (the real pointer for one click while the person is not using it).
+ */
+export const CLICK_RUNGS = ["accessibility", "event", "private", "borrow"] as const;
+export type ClickRung = (typeof CLICK_RUNGS)[number];
+/** The rungs `DeskHost.clickBy` delivers. */
+export type ClickRoad = "private" | "borrow";
+
+/** What `DeskHost.clickBy` sent: `focus`, the private rung's focus-without-raise records went; `restored`, the borrowed pointer was put back; `ms`, how long it was borrowed. */
+export type Clicked = { rung: ClickRoad; window?: number; focus?: boolean; restored?: boolean; ms?: number };
 
 /** The topmost window at a point of the captured display, any app's (`DeskHost.windowAt`). */
 export type WindowAt = { window: number; pid: number; app: string; title?: string };
@@ -220,6 +247,28 @@ export interface DeskHost {
   windowAt(x: number, y: number): Promise<WindowAt | null>;
   /** As `axFocused`, for the focused element of one app (by pid), which need not be the app in front. */
   axFocusedIn(pid: number): Promise<AxFocused | null>;
+  /**
+   * A click at a point (fractions of the captured display) on app `pid`'s element there, by accessibility
+   * (the helper's `ax` `press_at`): the element hit or the nearest ancestor that still holds the point is
+   * pressed, a text field focused; no event is sent and no pointer moves. Throws `AxError`: NOT_FOUND when
+   * nothing there can be pressed (a canvas, a custom view: send the click by pid instead), FAILED for a
+   * disabled control, TIMEOUT when the app did not answer (the press may have happened), UNSUPPORTED when
+   * `ax` is false or the helper has no such op.
+   */
+  axPressAt(pid: number, x: number, y: number): Promise<AxPressed>;
+  /**
+   * The visible element of app `pid` named `name` (exactly, else one whose name contains it) nearest to a
+   * point (fractions of the captured display), its web area included (the helper's `ax` `find_named`).
+   * Throws `AxError`: NOT_FOUND, naming what is at the point, when none lies near; UNSUPPORTED without `ax`.
+   */
+  axFindNamed(pid: number, x: number, y: number, name: string): Promise<AxFound>;
+  /**
+   * One left click at a point onto app `pid`'s window there by a later rung of the ladder (the helper's
+   * `ax` `click`); whether it took only the screen tells. Throws `AxError`: UNSUPPORTED (the rung is off or
+   * not on this system: try the next), COVERED (the window is not on top there or its app is behind:
+   * `desk activate` first), BUSY (the person is using the pointer).
+   */
+  clickBy(road: ClickRoad, pid: number, x: number, y: number): Promise<Clicked>;
   axSnapshot(o?: AxSnapshotOptions): Promise<AxSnapshot>;
   /** Resolves with what it read back, when the host reads anything back (an older helper answers nothing). */
   axAct(ref: string, action: AxAction, value?: string): Promise<AxActed | void>;

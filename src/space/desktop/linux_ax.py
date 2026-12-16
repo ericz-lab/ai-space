@@ -454,10 +454,13 @@ class AxService:
         op = msg.get("op")
         if self.factory is None:
             return self._reply(ticket, fail("UNSUPPORTED", "AT-SPI (gir1.2-atspi-2.0) is not available to the system Python"))
-        if op in ("open", "at", "desk") or (op == "focused" and msg.get("pid") is not None):
+        if op in ("open", "at", "desk", "press_at", "release", "find_named", "click") or (op == "focused" and msg.get("pid") is not None):
             # Live Desk's background acting (docs/livedesk.md#two-pointers) is macOS only: no app is
-            # launched unseen, no window is looked up by point, no app's own focus is asked here. Nor are
-            # the system-level desk actions done (no wmctrl or compositor API is relied on): `ready` offers none.
+            # launched unseen, no window is looked up by point, no app's own focus is asked here, and no
+            # element is pressed, found by name or clicked by a later rung of the click ladder (`press_at`,
+            # `find_named`, `click`: `computer` runs in the background only where `targetedInput` is, which
+            # this helper never says). Nor are the system-level desk actions done
+            # (no wmctrl or compositor API is relied on): `ready` offers none.
             return self._reply(ticket, fail("UNSUPPORTED", "%s is not available on Linux" % ("focused by pid" if op == "focused" else "desk %s" % clean(str(msg.get("action")), 40) if op == "desk" else op)))
         if op not in ("snapshot", "act", "front", "focused"):
             return self._reply(ticket, fail("UNSUPPORTED", "unknown ax op %s" % clean(str(op), 40)))

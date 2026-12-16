@@ -1497,6 +1497,26 @@ class InputGate {
         return w;
       },
       axFocusedIn: (pid) => host.axFocusedIn(pid),
+      // A click by accessibility goes to one app and moves no pointer: background work, as `axAct`.
+      axPressAt: async (pid, x, y) => {
+        await this.wait(signal);
+        if (signal.aborted) throw cancelled();
+        acted();
+        const p = await host.axPressAt(pid, x, y);
+        hooks.targeted?.(pid);
+        return p;
+      },
+      axFindNamed: (pid, x, y, name) => host.axFindNamed(pid, x, y, name),
+      // The ladder's later rungs: the private one moves no pointer; the borrowed one does, for one click,
+      // only while the person is not using it (the helper checks), and its events are marked as ours.
+      clickBy: async (road, pid, x, y) => {
+        await this.wait(signal);
+        if (signal.aborted) throw cancelled();
+        acted();
+        const c = await host.clickBy(road, pid, x, y);
+        hooks.targeted?.(pid);
+        return c;
+      },
       axSnapshot: (o) => host.axSnapshot(o),
       axFocused: () => host.axFocused(),
       axAct: async (ref, action, value) => {

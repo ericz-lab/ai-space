@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { type HelperHandle, type HelperOptions, type HostProbe, probeHost, startHelper } from "../desktop/helper.ts";
 import { NO_SCREEN_LOCK, type ScreenLock, screenLockFor } from "../desktop/screen-lock.ts";
-import { AX_ACTIONS, type AxAction, type AxActed, AxError, type AxErrorCode, type AxFocused, type AxNode, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
+import { AX_ACTIONS, type AxAction, type AxActed, AxError, type AxErrorCode, type AxFocused, type AxFound, type AxNode, type AxPressed, type Clicked, type ClickRoad, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
 
 /**
  * Live Desk's view of this machine's desktop (docs/livedesk.md#reading-the-screen-three-layers), over
@@ -24,6 +24,11 @@ export const FRAME_GAP_MS = 1000;
 export const FRAME_REFRESH_MS = 10_000;
 export const SNAP_TIMEOUT_MS = 5000;
 export const AX_TIMEOUT_MS = 6000;
+/**
+ * A call that may first ask a Chromium or Electron app for its web tree (the helper waits up to 2.5 s for
+ * it, once per app) before its own work: `snapshot` (4 s at most), `press_at`, `focused` by pid.
+ */
+export const AX_WEB_TIMEOUT_MS = 9000;
 /** `open`: the helper waits up to 8 s for the launch and 3 s for a first window. */
 export const OPEN_TIMEOUT_MS = 13_000;
 /** `desk`: an activation falls back to LaunchServices and waits for the app to come forward; a quit waits up to 3 s. */
@@ -340,8 +345,46 @@ class HelperDeskHost implements LiveDeskHost {
   }
 
   async axFocusedIn(pid: number): Promise<AxFocused | null> {
-    const e = await this.axRequest({ op: "focused", pid });
+    const e = await this.axRequest({ op: "focused", pid }, true, this.webTimeout());
     return axFocusedOf(e.focused);
+  }
+
+  async axPressAt(pid: number, x: number, y: number): Promise<AxPressed> {
+    if (this.opts.viewOnly) throw new AxError("UNSUPPORTED", "view only: actions are off (SPACE_LIVEDESK_VIEW_ONLY)");
+    if (!Number.isSafeInteger(pid) || pid <= 0) throw new AxError("NOT_FOUND", `not a process id: ${pid}`);
+    const e = await this.axRequest({ op: "press_at", pid, x: frac(x), y: frac(y) }, true, this.webTimeout());
+    const pressed = axPressedOf(e.pressed);
+    if (!pressed) throw new AxError("FAILED", "the helper's press_at answer is malformed");
+    return pressed;
+  }
+
+  async axFindNamed(pid: number, x: number, y: number, name: string): Promise<AxFound> {
+    if (!Number.isSafeInteger(pid) || pid <= 0) throw new AxError("NOT_FOUND", `not a process id: ${pid}`);
+    const e = await this.axRequest({ op: "find_named", pid, x: frac(x), y: frac(y), name: name.slice(0, 200) }, true, this.webTimeout());
+    const found = axFoundOf(e.found);
+    if (!found) throw new AxError("FAILED", "the helper's find_named answer is malformed");
+    return found;
+  }
+
+  async clickBy(road: ClickRoad, pid: number, x: number, y: number): Promise<Clicked> {
+    if (this.opts.viewOnly) throw new AxError("UNSUPPORTED", "view only: no input (SPACE_LIVEDESK_VIEW_ONLY)");
+    if (!Number.isSafeInteger(pid) || pid <= 0) throw new AxError("NOT_FOUND", `not a process id: ${pid}`);
+    // Input, not the tree: no Accessibility grant is needed to say a window is covered.
+    const e = await this.axRequest({ op: "click", road, pid, x: frac(x), y: frac(y) }, false);
+    const c = e.clicked as Record<string, unknown> | undefined;
+    if (!c || c.rung !== road) throw new AxError("FAILED", "the helper's click answer is malformed");
+    return {
+      rung: road,
+      ...(typeof c.window === "number" && Number.isSafeInteger(c.window) ? { window: c.window } : {}),
+      ...(typeof c.focus === "boolean" ? { focus: c.focus } : {}),
+      ...(typeof c.restored === "boolean" ? { restored: c.restored } : {}),
+      ...(typeof c.ms === "number" && Number.isFinite(c.ms) ? { ms: c.ms } : {}),
+    };
+  }
+
+  /** The tests' short timeout stands for both; the real one leaves room for the web tree's wait. */
+  private webTimeout(): number {
+    return this.opts.axTimeoutMs ?? AX_WEB_TIMEOUT_MS;
   }
 
   async axSnapshot(o: AxSnapshotOptions = {}): Promise<AxSnapshot> {
@@ -351,7 +394,7 @@ class HelperDeskHost implements LiveDeskHost {
       interactive: o.interactive !== false,
       ...(o.root ? { root: o.root } : {}),
       maxNodes: Math.max(1, Math.min(5000, Math.round(o.maxNodes ?? 400))),
-    });
+    }, true, this.webTimeout());
     const snap = axSnapshotOf(e.snapshot);
     if (!snap) throw new AxError("FAILED", "the helper's snapshot is malformed");
     return snap;
@@ -497,7 +540,7 @@ export class FrameGate {
   }
 }
 
-const AX_CODES: readonly AxErrorCode[] = ["STALE_REF", "NO_PERMISSION", "UNSUPPORTED", "NOT_FOUND", "FAILED", "TIMEOUT"];
+const AX_CODES: readonly AxErrorCode[] = ["STALE_REF", "NO_PERMISSION", "UNSUPPORTED", "NOT_FOUND", "FAILED", "TIMEOUT", "BUSY", "COVERED"];
 const axCode = (v: unknown): AxErrorCode => (AX_CODES.includes(v as AxErrorCode) ? (v as AxErrorCode) : "FAILED");
 
 const MAX_DEPTH = 64;
@@ -542,6 +585,42 @@ function deskDoneOf(e: Record<string, unknown>): DeskDone {
     changed: e.changed === true,
     ...(typeof e.detail === "string" && e.detail ? { detail: e.detail.slice(0, 300) } : {}),
     ...(hidden ? { hidden } : {}),
+  };
+}
+
+const PRESS_ACTIONS: readonly AxPressed["action"][] = ["press", "focus", "pick", "locate"];
+
+const boxOf = (v: unknown) => (Array.isArray(v) && v.length === 4 && v.every((n) => typeof n === "number" && Number.isFinite(n)) ? (v as [number, number, number, number]) : undefined);
+
+/** The helper's `find_named` answer: role and distance required. */
+function axFoundOf(raw: unknown): AxFound | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.role !== "string" || typeof r.distance !== "number" || !Number.isFinite(r.distance)) return undefined;
+  const box = boxOf(r.box);
+  return {
+    role: r.role.slice(0, 64),
+    distance: r.distance,
+    ...(typeof r.name === "string" && r.name ? { name: r.name.slice(0, 120) } : {}),
+    ...(box ? { box } : {}),
+    ...(r.web === true ? { web: true as const } : {}),
+  };
+}
+
+/** The helper's `press_at` answer: role and action required, the rest when well formed. */
+function axPressedOf(raw: unknown): AxPressed | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const action = PRESS_ACTIONS.find((a) => a === r.action);
+  if (typeof r.role !== "string" || !action) return undefined;
+  const box = boxOf(r.box);
+  return {
+    role: r.role.slice(0, 64),
+    action,
+    ...(r.web === true ? { web: true as const } : {}),
+    ...(typeof r.name === "string" && r.name ? { name: r.name.slice(0, 120) } : {}),
+    ...(box ? { box } : {}),
+    ...(typeof r.hit === "string" && r.hit ? { hit: r.hit.slice(0, 120) } : {}),
   };
 }
 

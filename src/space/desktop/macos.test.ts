@@ -730,6 +730,96 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     }
   }, 300_000);
 
+  // docs/livedesk.md#two-pointers: the click ladder in a fake Chromium browser whose web content is in the
+  // tree only once it was asked for: `press_at` presses a native control and only locates a web element,
+  // `find_named` finds an element by its name near a point, `click` answers for the private and borrow
+  // rungs without posting anything. No real app is hit-tested, pressed or clicked.
+  test.concurrent("press_at, find_named, click: native pressed, web located, a canvas NOT_FOUND; by name near a point; the rungs; the web tree asked for and released", async () => {
+    const s = session(await binary(), scratch, ["--fake-ax", "--test-input"], { maxWidth: 640, fps: 5 });
+    // Test Browser's window is 1000,100 800x700 of 1920x1080: fractions of those points.
+    const at = (x: number, y: number) => ({ x: x / 1920, y: y / 1080 });
+    const press = (x: number, y: number, pid = 4244) => ask(s, "ax", { op: "press_at", pid, ...at(x, y) });
+    try {
+      await until(() => s.events.find((e) => e.type === "ready"), "ready");
+      expect(await ask(s, "ax", { op: "at", ...at(1200, 300) })).toMatchObject({ ok: true, at: { pid: 4244, app: "Test Browser" } });
+      // In the page nothing is pressed (Chromium's AXPress reports success and runs no click handler): the
+      // element is located, the link around its text.
+      expect(await press(1200, 212)).toMatchObject({ ok: true, pressed: { role: "link", name: "Show 70 posts", action: "locate", web: true, hit: 'statictext "Show 70 posts"', box: [1100 / 1920, 200 / 1080, 300 / 1920, 30 / 1080].map((v) => Math.round(v * 10000) / 10000) } });
+      expect(await press(1030, 435)).toMatchObject({ ok: true, pressed: { role: "button", name: "Like", action: "locate", web: true } });
+      expect(await press(1300, 520)).toMatchObject({ ok: true, pressed: { role: "textfield", name: "Post text", action: "locate" } });
+      // Located, not focused.
+      expect(await ask(s, "ax", { op: "focused", pid: 4244 })).toMatchObject({ ok: true, focused: null });
+      const secret = await press(1300, 575);
+      expect(secret).toMatchObject({ ok: true, pressed: { role: "securetextfield", name: "Password", action: "locate" } });
+      expect(JSON.stringify(secret)).not.toContain("hunter2");
+      const canvas = await press(1300, 700);
+      expect(canvas).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      expect(String(canvas.message)).toContain('group "Canvas"');
+      expect(await press(1600, 515)).toMatchObject({ ok: false, code: "FAILED" });
+      // The browser's own toolbar is native: pressed.
+      expect(await press(1020, 120)).toMatchObject({ ok: true, pressed: { role: "button", name: "Back", action: "press" } });
+      expect(await press(1300, 120)).toMatchObject({ ok: true, pressed: { role: "textfield", action: "focus" } });
+      // Test App: its Save button, and nothing of Test Browser's at Test App's points.
+      expect(await press(140, 135, 4242)).toMatchObject({ ok: true, pressed: { role: "button", name: "Save" } });
+      expect(await press(1200, 212, 4242)).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      expect(await press(1200, 212, 0)).toMatchObject({ ok: false, code: "NOT_FOUND" });
+
+      // The snapshot of the browser holds the page: links and buttons with refs, nothing below the fold,
+      // no element listed only for Chromium's show-menu.
+      const snap = await ask(s, "ax", { op: "snapshot", app: "Test Browser" });
+      const nodes = flat((snap.snapshot as { tree: Node }).tree);
+      const web = nodes.find((n) => n.role === "webarea");
+      expect(web).toBeDefined();
+      expect(flat(web!).map((n) => [n.role, n.name])).toEqual([
+        ["webarea", "Home / X"],
+        ["link", "Show 70 posts"],
+        ["button", "Like"],
+        ["textfield", "Post text"],
+        ["button", "Disabled post"],
+        ["securetextfield", "Password"],
+      ]);
+      expect(nodes.find((n) => n.name === "Show 70 posts")).toMatchObject({ actions: ["press", "showMenu", "scrollTo"], ref: expect.any(String) });
+
+      // Released: the page is gone from the tree until it is asked for again.
+      expect(await ask(s, "ax", { op: "release" })).toMatchObject({ ok: true, released: 1 });
+      expect(await ask(s, "ax", { op: "release" })).toMatchObject({ ok: true, released: 0 });
+      expect(await press(1200, 212)).toMatchObject({ ok: true, pressed: { name: "Show 70 posts" } });
+
+      // By name near a point: the link (not its text) though the point is a little off; case and quotes do not matter.
+      const find = (x: number, y: number, name: string, pid = 4244) => ask(s, "ax", { op: "find_named", pid, name, ...at(x, y) });
+      expect(await find(1180, 240, "show 70 Posts")).toMatchObject({ ok: true, found: { role: "link", name: "Show 70 posts", web: true, distance: 10 } });
+      expect(await find(1200, 300, '"Like"')).toMatchObject({ ok: true, found: { role: "button", name: "Like" } });
+      expect(await find(1020, 120, "Back")).toMatchObject({ ok: true, found: { role: "button", name: "Back", distance: 0 } });
+      expect((await find(1020, 120, "Back")).found).not.toHaveProperty("web");
+      // Too far, or no such name: refused, saying what is at the point (and where the far one is).
+      const far = await find(1300, 700, "Show 70 posts");
+      expect(far).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      expect(String(far.message)).toContain('the point is on group "Canvas"');
+      expect(String(far.message)).toContain("elsewhere, at 651 199");
+      const none = await find(1300, 700, "Post a reply");
+      expect(String(none.message)).toContain('no element named "Post a reply" near there');
+      expect(String(none.message)).not.toContain("elsewhere");
+      // Below the fold: not on the screenshot.
+      expect(await find(1200, 790, "Far below")).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      expect(JSON.stringify(await find(1300, 575, "Password"))).not.toContain("hunter2");
+
+      // The rungs: answered, nothing posted. The private one onto the window at the point; the borrowed
+      // pointer only onto the app in front whose window is on top there.
+      const click = (x: number, y: number, road: string, pid = 4244) => ask(s, "ax", { op: "click", pid, road, ...at(x, y) });
+      expect(await click(1200, 212, "private")).toMatchObject({ ok: true, clicked: { rung: "private", window: 3 } });
+      expect(await click(1200, 212, "borrow")).toMatchObject({ ok: true, clicked: { rung: "borrow", restored: true } });
+      const covered = await click(1200, 212, "borrow", 4242);
+      expect(covered).toMatchObject({ ok: false, code: "COVERED" });
+      expect(String(covered.message)).toContain("Test Browser's window is on top there");
+      expect(await click(1200, 212, "private", 4242)).toMatchObject({ ok: false, code: "COVERED" });
+      expect(await click(1200, 212, "sideways")).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+      expect(s.events.filter((e) => e.type === "posted")).toEqual([]);
+      expect(s.events.filter((e) => e.type === "error")).toEqual([]);
+    } finally {
+      s.h.kill();
+    }
+  }, 300_000);
+
   // docs/livedesk.md#two-pointers ("by request"): system-level actions. Only the fake apps' state changes
   // (--fake-ax): no app on this Mac is hidden, activated, moved or quit; the plain test pattern offers none.
   test.concurrent("desk: ready.desk; each action on the fake apps, read back; window actions need the grant; none without fake apps", async () => {
@@ -740,7 +830,7 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     try {
       const ready = await until(() => s.events.find((e) => e.type === "ready"), "ready");
       expect(ready.desk).toEqual(["show_desktop", "activate", "hide", "unhide", "minimize", "unminimize", "fullscreen", "exit_fullscreen", "place", "close_window", "quit"]);
-      expect(await desk(s, "show_desktop")).toMatchObject({ ok: true, changed: true, hidden: ["Test App", "Slow App"] });
+      expect(await desk(s, "show_desktop")).toMatchObject({ ok: true, changed: true, hidden: ["Test App", "Slow App", "Test Browser"] });
       expect(await desk(s, "show_desktop")).toMatchObject({ ok: true, changed: false, hidden: [] });
       expect(await desk(s, "unhide", { app: "test app" })).toMatchObject({ ok: true, front: { app: "Test App", bundle: "dev.ai-space.test-app" }, pid: 4242, changed: true });
       expect(await desk(s, "activate", { app: "dev.ai-space.slow-app" })).toMatchObject({ ok: true, pid: 4243, changed: true });
@@ -777,7 +867,7 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     }
   }, 300_000);
 
-  test.concurrent("ax: a slow app runs into the deadline while frames keep coming; no grant answers NO_PERMISSION", async () => {
+  test.concurrent("ax: a slow app runs into the deadline while frames keep coming (cut, complete: false); no grant answers NO_PERMISSION", async () => {
     const s = session(await binary(), scratch, ["--fake-ax"], { maxWidth: 640, fps: 10 });
     const denied = session(await binary(), scratch, ["--fake-ax-denied"], { maxWidth: 640, fps: 5 });
     try {
@@ -790,7 +880,12 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
       await Bun.sleep(2000);
       // The capture does not wait for the accessibility tree.
       expect(s.frames.length - mark).toBeGreaterThanOrEqual(10);
-      expect(await pending).toMatchObject({ ok: false, code: "TIMEOUT" });
+      // Cut at the deadline, not lost: what was read is answered, the rest is for root.
+      const late = await pending;
+      expect(late).toMatchObject({ ok: true, snapshot: { complete: false } });
+      const lateWin = (late.snapshot as { tree: Node }).tree.children![0]!;
+      expect(lateWin.ref).toBeDefined();
+      expect(lateWin.children!.length).toBeLessThan(12);
       expect(Date.now() - started).toBeLessThan(6000);
       // The queue is free again.
       expect(await ask(s, "ax", { op: "front" })).toMatchObject({ ok: true });

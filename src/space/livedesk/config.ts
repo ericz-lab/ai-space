@@ -10,6 +10,8 @@ import { isOn } from "../terminal/config.ts";
  *   SPACE_LIVEDESK_DENY_APPS=        comma separated app names or bundle ids, added to the built-in list
  *   SPACE_LIVEDESK_VIEW_ONLY=0       1 = it watches and talks, never acts
  *   SPACE_LIVEDESK_FOREGROUND=0      1 = it may take the person's pointer and keyboard when the background cannot do a step
+ *   SPACE_LIVEDESK_PRIVATE_INPUT=1   0 = a background click never takes the private macOS route (SkyLight's post to one app)
+ *   SPACE_LIVEDESK_BORROW_POINTER=1  0 = a background click never borrows the idle pointer for one click
  *   SPACE_LIVEDESK_FAKE=0            1 = a dry run: a scripted model and a desk that records only (fake_model.ts); turns Live Desk on
  *
  * Parsed the way desktop/config.ts parses its own: a bad value is replaced by the default with a warning,
@@ -32,6 +34,13 @@ export type LivedeskConfig = {
    * background (accessibility actions, input sent to one app), never taking the person's pointer or focus.
    */
   foreground: boolean;
+  /**
+   * The click ladder's later rungs (docs/livedesk.md#two-pointers), each on unless set to 0: the private
+   * route (SkyLight's post to one app's pid, a private macOS interface that an update may break) and
+   * borrowing the person's pointer for one click while they are not using it.
+   */
+  privateInput: boolean;
+  borrowPointer: boolean;
   /** The dry run (docs/livedesk.md#trying-it-without-a-model): no model, no key, no screen touched. */
   fake: boolean;
 };
@@ -84,6 +93,9 @@ export function parseDuration(raw: string): number | undefined {
   return Math.round(m[2] === "m" ? n * 60_000 : m[2] === "h" ? n * 3_600_000 : n * 1000);
 }
 
+/** A switch that is on unless set off. */
+const isOff = (raw: string | undefined) => /^(0|false|no|off)$/i.test((raw ?? "").trim());
+
 export function loadLivedeskConfig(env: Record<string, string | undefined> = process.env): LivedeskLoad {
   const warnings: string[] = [];
 
@@ -124,7 +136,7 @@ export function loadLivedeskConfig(env: Record<string, string | undefined> = pro
 
   return {
     // The dry run is a way to see Live Desk at all: it needs no second switch.
-    config: { enabled: isOn(env.SPACE_LIVEDESK) || fake, model, idleMs, maxMs, denyApps, viewOnly: isOn(env.SPACE_LIVEDESK_VIEW_ONLY), foreground: isOn(env.SPACE_LIVEDESK_FOREGROUND), fake },
+    config: { enabled: isOn(env.SPACE_LIVEDESK) || fake, model, idleMs, maxMs, denyApps, viewOnly: isOn(env.SPACE_LIVEDESK_VIEW_ONLY), foreground: isOn(env.SPACE_LIVEDESK_FOREGROUND), privateInput: !isOff(env.SPACE_LIVEDESK_PRIVATE_INPUT), borrowPointer: !isOff(env.SPACE_LIVEDESK_BORROW_POINTER), fake },
     warnings,
   };
 }

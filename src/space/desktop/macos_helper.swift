@@ -105,6 +105,8 @@ func diag(_ s: String) {
 let finishLock = NSLock()
 var finishing = false
 var releaseInput: (() -> Void)?
+/// Live Desk's web trees: the accessibility switches it turned on in Chromium and Electron apps are turned off again.
+var releaseAx: (() -> Void)?
 
 /// Ends the process: an `error` event first when there is one, held keys and buttons released.
 func finish(_ code: Int32, error: String? = nil) -> Never {
@@ -117,6 +119,7 @@ func finish(_ code: Int32, error: String? = nil) -> Never {
   finishing = true
   finishLock.unlock()
   releaseInput?()
+  releaseAx?()
   if let error { event(["type": "error", "error": error]) }
   exit(code)
 }
@@ -1859,7 +1862,7 @@ struct AxFail: Error {
 let axMessagingTimeout: Float = 1.5
 /// A whole snapshot takes at most about this long, then answers TIMEOUT.
 let axDeadline = 4.0
-let axMaxDepth = 40
+let axMaxDepth = 60
 let axTextMax = 200
 
 /// An AXError as the wire's code.
@@ -2057,6 +2060,10 @@ final class FakeAx: AxSource {
   var selected = false
   var kids: [FakeAx]
   var dead = false
+  /// The fake app it belongs to (for `focused` by pid).
+  var pid: pid_t = 4242
+  /// A web area of a Chromium app: its children are there only once the app was asked for its web tree (`axEnhance`).
+  var webGated = false
   /// Microseconds each read takes (an app that answers slowly).
   var slow: UInt32 = 0
   var onPress: (() -> Void)?
@@ -2094,7 +2101,7 @@ final class FakeAx: AxSource {
     a.frame = frame
     a.focused = focused
     a.enabled = enabled
-    a.children = kids.filter { !$0.dead }
+    a.children = webGated && !fakeEnhanced.contains(pid) ? [] : kids.filter { !$0.dead }
     a.actions = wireActions(axActions, valueSettable: valueSettable, focusSettable: focusSettable, selectSettable: selectSettable)
     return a
   }
@@ -2118,6 +2125,7 @@ final class FakeAx: AxSource {
     } else if attribute == kAXFocusedAttribute {
       focused = true
       fakeFocused = self
+      fakeFocusedPid = pid
     } else if attribute == kAXSelectedAttribute {
       guard selectSettable else { return AxFail("UNSUPPORTED", "the element cannot be selected") }
       selected = true
@@ -2130,9 +2138,14 @@ final class FakeAx: AxSource {
 
 /// The fake element with the keyboard focus (the last one `focus` was acted on), for `ax` `focused`.
 var fakeFocused: FakeAx?
+var fakeFocusedPid: pid_t = 4242
+/// The fake apps whose web tree was asked for (`axEnhance`), until `release`.
+var fakeEnhanced = Set<pid_t>()
 
-/// The fake apps: "Test App" (a window with the controls the tests need, and a menu bar) and "Slow App"
-/// (every element takes 0.4 s, so a snapshot runs past the deadline).
+/// The fake apps: "Test App" (a window with the controls the tests need, and a menu bar), "Slow App"
+/// (every element takes 0.4 s, so a snapshot runs past the deadline) and "Test Browser" (a Chromium
+/// browser's bundle id, pid 4244: its window at 1000,100 800x700 holds a toolbar and a web area whose
+/// content is there only once the web tree was asked for, as in Chrome).
 struct FakeApp {
   let name: String
   let bundle: String
@@ -2182,15 +2195,59 @@ let fakeApps: [FakeApp] = {
     kAXWindowRole, "Slow", frame: r(0, 0, 400, 400),
     kids: (1...12).map { FakeAx(kAXButtonRole, "Button \($0)", frame: r(10, Double($0) * 30, 80, 24), actions: [kAXPressAction]) })
   for k in slowWindow.kids { k.slow = 400_000 }
+  let showPosts = FakeAx(
+    "AXLink", "Show 70 posts", frame: r(1100, 200, 300, 30), actions: [kAXPressAction, kAXShowMenuAction, "AXScrollToVisible"],
+    kids: [FakeAx(kAXStaticTextRole, value: "Show 70 posts", frame: r(1150, 205, 200, 20), actions: [kAXShowMenuAction, "AXScrollToVisible"])])
+  let web = FakeAx(
+    "AXWebArea", "Home / X", frame: r(1000, 140, 800, 660), actions: [kAXShowMenuAction, "AXScrollToVisible"],
+    kids: [
+      showPosts,
+      FakeAx(
+        kAXGroupRole, frame: r(1000, 260, 800, 200), actions: [kAXShowMenuAction, "AXScrollToVisible"],
+        kids: [
+          FakeAx(kAXStaticTextRole, value: "The first post", frame: r(1010, 270, 500, 20), actions: [kAXShowMenuAction]),
+          FakeAx(
+            kAXButtonRole, "Like", frame: r(1010, 420, 40, 30), actions: [kAXPressAction, kAXShowMenuAction],
+            kids: [FakeAx(kAXImageRole, frame: r(1015, 425, 30, 20), actions: [kAXShowMenuAction])]),
+        ]),
+      FakeAx(kAXTextFieldRole, "Post text", value: "", frame: r(1100, 500, 400, 40), actions: [kAXShowMenuAction], valueSettable: true, focusSettable: true),
+      FakeAx(kAXButtonRole, "Disabled post", frame: r(1550, 500, 100, 30), actions: [kAXPressAction], enabled: false),
+      FakeAx(
+        kAXTextFieldRole, "Password", subrole: kAXSecureTextFieldSubrole, value: "hunter2", frame: r(1100, 560, 400, 30),
+        actions: [kAXShowMenuAction], valueSettable: true, focusSettable: true),
+      FakeAx(kAXGroupRole, "Canvas", frame: r(1100, 620, 400, 150), actions: [kAXShowMenuAction]),
+      // Below the fold: outside the captured display, left out of an interactive snapshot.
+      FakeAx("AXLink", "Far below", frame: r(1100, 1500, 300, 30), actions: [kAXPressAction]),
+    ])
+  web.webGated = true
+  let browser = FakeAx(
+    kAXWindowRole, "Home / X - Test Browser", frame: r(1000, 100, 800, 700),
+    kids: [
+      FakeAx(
+        kAXToolbarRole, frame: r(1000, 100, 800, 40),
+        kids: [
+          FakeAx(kAXButtonRole, "Back", frame: r(1010, 110, 30, 20), actions: [kAXPressAction]),
+          FakeAx(kAXTextFieldRole, "Address and search bar", value: "x.com", frame: r(1060, 110, 600, 20), valueSettable: true, focusSettable: true),
+        ]),
+      web,
+    ])
+  func own(_ n: FakeAx, _ pid: pid_t) {
+    n.pid = pid
+    for k in n.kids { own(k, pid) }
+  }
+  own(browser, 4244)
   return [
     FakeApp(name: "Test App", bundle: "dev.ai-space.test-app", pid: 4242, window: window, menuBar: menuBar),
     FakeApp(name: "Slow App", bundle: "dev.ai-space.slow-app", pid: 4243, window: slowWindow, menuBar: nil),
+    FakeApp(name: "Test Browser", bundle: "com.google.Chrome", pid: 4244, window: browser, menuBar: nil),
   ]
 }()
 
 /// What a snapshot starts from: the app, its focused window and its menu bar.
 struct AxTarget {
   let app: String
+  /// Its process (none for a fake app without one).
+  let pid: pid_t?
   let bundle: String?
   let window: AxSource?
   let windowTitle: String?
@@ -2320,7 +2377,7 @@ func axTarget(_ named: String?) throws -> AxTarget {
   if opts.testPattern && opts.fakeAx {
     let app = want.isEmpty ? fakeApps[0] : fakeApps.first { $0.name.lowercased() == want || $0.bundle.lowercased() == want }
     guard let app else { throw AxFail("NOT_FOUND", "no running app named \(named ?? "")") }
-    return AxTarget(app: app.name, bundle: app.bundle, window: app.window, windowTitle: app.window.name, menuBar: app.menuBar)
+    return AxTarget(app: app.name, pid: app.pid, bundle: app.bundle, window: app.window, windowTitle: app.window.name, menuBar: app.menuBar)
   }
   var pid: pid_t = 0
   if !want.isEmpty {
@@ -2333,6 +2390,8 @@ func axTarget(_ named: String?) throws -> AxTarget {
   } else {
     pid = try frontmost().app.pid
   }
+  // A Chromium or Electron app builds its web content's tree only when asked (axEnhance).
+  axEnhance(pid)
   let app = RealAx(AXUIElementCreateApplication(pid))
   let running = NSRunningApplication(processIdentifier: pid)
   let name = running?.localizedName ?? (app.attribute(kAXTitleAttribute) as? String) ?? "pid \(pid)"
@@ -2345,7 +2404,7 @@ func axTarget(_ named: String?) throws -> AxTarget {
     ?? (app.attribute(kAXWindowsAttribute) as? [AXUIElement])?.first.map { RealAx($0) }
   let title = window.flatMap { clipText($0.attribute(kAXTitleAttribute) as? String) }
   return AxTarget(
-    app: name, bundle: running?.bundleIdentifier, window: window, windowTitle: title, menuBar: element(app.attribute(kAXMenuBarAttribute)))
+    app: name, pid: pid, bundle: running?.bundleIdentifier, window: window, windowTitle: title, menuBar: element(app.attribute(kAXMenuBarAttribute)))
 }
 
 /// The area `box` is a fraction of, in global points: the captured display or window.
@@ -2383,6 +2442,8 @@ final class AxBuilt {
   /// Gets a ref without an action, to be passed as `root`: the menu bar, a root, a container whose
   /// children were cut by `maxNodes`.
   var refAlways = false
+  /// A web area or inside one (AxWalker's web rules).
+  var web = false
 
   init(src: AxSource?, roleKey: String, role: String) {
     self.src = src
@@ -2398,7 +2459,15 @@ final class AxBuilt {
   }
 }
 
-/// Walks the tree depth first under the deadline and the node budget.
+/// Actions every element of a web page offers in Chromium (and its show-menu and scroll-to are no reason
+/// to list an element): inside a web area only another action makes a node one to act on.
+let webBaseActions: Set<String> = ["scrollTo", "showMenu"]
+
+/// Walks the tree depth first under the deadline and the node budget. Past the deadline the walk stops as
+/// at the budget (`cut`, the containers left unread keep a ref for `root`); only a root that could not be
+/// read at all answers TIMEOUT. Inside a web area (`AXWebArea`, a browser's or an Electron app's page) an
+/// interactive walk skips what lies wholly outside the captured display (below the fold: a timeline is
+/// thousands of nodes) and does not count Chromium's show-menu and scroll-to as actions.
 final class AxWalker {
   let deadline: Double
   let interactive: Bool
@@ -2406,6 +2475,8 @@ final class AxWalker {
   let region: CGRect
   var count = 0
   var cut = false
+  /// The deadline, not the budget, cut it.
+  var late = false
 
   init(interactive: Bool, maxNodes: Int) {
     deadline = ProcessInfo.processInfo.systemUptime + axDeadline
@@ -2416,9 +2487,11 @@ final class AxWalker {
 
   /// The node and what is kept below it; nil when the filter drops it. `force`: a root, always kept
   /// as itself.
-  func build(_ s: AxSource, depth: Int, force: Bool = false) throws -> AxBuilt? {
+  func build(_ s: AxSource, depth: Int, force: Bool = false, inWeb: Bool = false) throws -> AxBuilt? {
     if ProcessInfo.processInfo.systemUptime > deadline {
-      throw AxFail("TIMEOUT", "reading the accessibility tree took longer than \(Int(axDeadline)) s; pass root to read a part")
+      if count == 0 { throw AxFail("TIMEOUT", "reading the accessibility tree took longer than \(Int(axDeadline)) s; pass root to read a part") }
+      cut = true
+      late = true
     }
     if cut && !force { return nil }
     let a: AxAttrs
@@ -2429,7 +2502,13 @@ final class AxWalker {
       if force || f.code == "NO_PERMISSION" { throw f }
       return nil
     }
+    let web = inWeb || a.role == "AXWebArea"
+    // Below the fold of a page: nothing to act on where the screen shows it.
+    if web && interactive && !force && a.role != "AXWebArea", let f = a.frame, f.width > 0 || f.height > 0, f.intersection(region).isNull {
+      return nil
+    }
     let b = AxBuilt(src: s, roleKey: a.roleKey, role: AxBuilt.wireRole(a))
+    b.web = web
     b.name = a.name
     b.value = a.value
     b.numeric = a.numeric
@@ -2445,10 +2524,11 @@ final class AxWalker {
           b.refAlways = true
           break
         }
-        if let k = try build(c, depth: depth + 1) { b.children.append(k) }
+        if let k = try build(c, depth: depth + 1, inWeb: web) { b.children.append(k) }
       }
     }
-    if interactive && !force && !b.actions.contains(where: { $0 != "scrollTo" }) {
+    let ignored: Set<String> = web ? webBaseActions : ["scrollTo"]
+    if interactive && !force && !b.actions.contains(where: { !ignored.contains($0) }) {
       // Not something to act on: kept only as the way to what is, and a nameless one-child chain
       // collapses (unless it was cut: its ref is the way to the rest).
       if b.children.isEmpty { return nil }
@@ -2468,6 +2548,8 @@ struct AxRef {
   let numeric: Bool
   let app: String
   let window: String?
+  /// A web area or inside one: a snapshot with it as `root` reads it with the web rules.
+  var web = false
 }
 
 /// The ref maps of the last four snapshots, oldest first; only `axQueue` touches them.
@@ -2489,7 +2571,7 @@ func axJson(_ b: AxBuilt, _ sid: String, _ refs: inout [String: AxRef], _ n: ino
     n += 1
     let ref = "@\(sid):e\(n)"
     o["ref"] = ref
-    refs[ref] = AxRef(src: src, roleKey: b.roleKey, actions: b.actions, secure: b.secure, numeric: b.numeric, app: app, window: window)
+    refs[ref] = AxRef(src: src, roleKey: b.roleKey, actions: b.actions, secure: b.secure, numeric: b.numeric, app: app, window: window, web: b.web)
     if !b.actions.isEmpty { o["actions"] = b.actions }
   }
   if let box = b.box { o["box"] = box }
@@ -2504,18 +2586,22 @@ func axJson(_ b: AxBuilt, _ sid: String, _ refs: inout [String: AxRef], _ n: ino
 func axSnapshot(_ m: [String: Any]) throws -> [String: Any] {
   let interactive = m["interactive"] as? Bool ?? true
   let maxNodes = min(max((m["maxNodes"] as? NSNumber)?.intValue ?? 400, 1), 5000)
-  let walker = AxWalker(interactive: interactive, maxNodes: maxNodes)
+  // Made once the app is known: the wait for a web tree (axEnhance) does not count against the deadline.
+  var walker = AxWalker(interactive: interactive, maxNodes: maxNodes)
   let tree: AxBuilt
   let app: String
   let window: String?
   if let root = m["root"] as? String, !root.isEmpty {
     guard let entry = axLookup(root) else { throw AxFail("STALE_REF", "\(root) is not a ref of the last four snapshots") }
     guard (try? entry.src.liveRole()) == entry.roleKey else { throw AxFail("STALE_REF", "\(root) is gone or changed") }
-    guard let b = try walker.build(entry.src, depth: 0, force: true) else { throw AxFail("STALE_REF", "\(root) is gone") }
+    // A part of a page (a ref below a web area) is still a page: read with the web rules.
+    guard let b = try walker.build(entry.src, depth: 0, force: true, inWeb: entry.web) else { throw AxFail("STALE_REF", "\(root) is gone") }
     b.refAlways = true
     (tree, app, window) = (b, entry.app, entry.window)
   } else {
     let t = try axTarget(m["app"] as? String)
+    if opts.testPattern, let pid = t.pid { axEnhance(pid) }
+    walker = AxWalker(interactive: interactive, maxNodes: maxNodes)
     let top = AxBuilt(src: nil, roleKey: "AXApplication/", role: "application")
     top.name = t.app
     if let w = t.window, let b = try walker.build(w, depth: 1, force: true) { top.children.append(b) }
@@ -2591,11 +2677,13 @@ func axFocused(pid: pid_t? = nil) throws -> Any {
   var subrole: String?
   var name: String?
   if opts.testPattern && opts.fakeAx {
-    if let pid, pid != fakeApps[0].pid { return NSNull() }
+    if let pid, pid != fakeFocusedPid { return NSNull() }
     guard let f = fakeFocused, !f.dead else { return NSNull() }
     (role, subrole, name) = (f.role, f.subrole, f.name)
   } else if let pid {
-    // One app's own focused element (Live Desk types into it in the background), not the system's.
+    // One app's own focused element (Live Desk types into it in the background), not the system's: a
+    // field in a page is in the tree only once a Chromium or Electron app was asked for it.
+    axEnhance(pid)
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, axMessagingTimeout)
     var v: CFTypeRef?
@@ -2635,6 +2723,628 @@ func axFocused(pid: pid_t? = nil) throws -> Any {
   var out: [String: Any] = ["role": AxBuilt.wireRole(a), "secure": a.secure]
   if let name { out["name"] = name }
   return out
+}
+
+// Web content in the tree, and a click by accessibility (docs/livedesk.md#two-pointers).
+
+/// Chromium browsers by bundle id (a prefix: Chrome's beta and canary channels too). Their web content
+/// has no accessibility tree until an assistive app asks for one with `AXEnhancedUserInterface` (what
+/// VoiceOver sets); Chrome does not honour `AXManualAccessibility` (chrome_browser_application_mac.mm).
+let chromiumBundles = [
+  "com.google.chrome", "org.chromium.", "com.microsoft.edgemac", "com.brave.browser", "com.vivaldi.vivaldi",
+  "company.thebrowser.browser", "com.operasoftware.opera",
+]
+
+/// Which switch asks an app for its web tree: Chromium browsers `AXEnhancedUserInterface`; Electron apps
+/// (an `Electron Framework` in the bundle) `AXManualAccessibility`, which Electron added because the
+/// other one upsets window managers; nil for every other app (its tree is there anyway).
+func webTreeSwitch(_ pid: pid_t) -> String? {
+  guard let app = fresh(pid) else { return nil }
+  let bundle = app.bundleIdentifier?.lowercased() ?? ""
+  if chromiumBundles.contains(where: { bundle.hasPrefix($0) }) { return "AXEnhancedUserInterface" }
+  if let url = app.bundleURL,
+    FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
+  {
+    return "AXManualAccessibility"
+  }
+  return nil
+}
+
+/// The switches turned on, per pid (an empty list: looked at, nothing to turn on), so each is turned on
+/// once and off again at `release` or the helper's end. A switch that was already on (VoiceOver running)
+/// is left as it was and not turned off.
+final class AxWebTrees {
+  let lock = NSLock()
+  var on: [pid_t: [String]] = [:]
+
+  func seen(_ pid: pid_t) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return on[pid] != nil
+  }
+
+  func note(_ pid: pid_t, _ switches: [String]) {
+    lock.lock()
+    on[pid] = switches
+    lock.unlock()
+  }
+
+  /// Turns every switch off again; how many apps had one.
+  func release() -> Int {
+    lock.lock()
+    let all = on
+    on = [:]
+    lock.unlock()
+    var n = 0
+    for (pid, switches) in all where !switches.isEmpty {
+      n += 1
+      // The app may be gone: a dead pid answers at once.
+      let app = AXUIElementCreateApplication(pid)
+      AXUIElementSetMessagingTimeout(app, 0.5)
+      for s in switches { AXUIElementSetAttributeValue(app, s as CFString, kCFBooleanFalse) }
+    }
+    return n
+  }
+
+  /// The switch turned on for this app, if one is (for `desk place`, which turns it off around a move).
+  func switchOn(_ pid: pid_t) -> String? {
+    lock.lock()
+    defer { lock.unlock() }
+    return on[pid]?.first
+  }
+}
+let axWebTrees = AxWebTrees()
+
+/// Chrome waits two seconds for its switch to settle before it builds the tree; a little more to read it.
+let axWebWait = 2.5
+
+/// Whether the app's focused (or first) window holds a web area that has content now: a bounded walk.
+func webTreeReady(_ pid: pid_t) -> Bool {
+  let app = RealAx(AXUIElementCreateApplication(pid))
+  guard let w = (app.attribute(kAXFocusedWindowAttribute) ?? (app.attribute(kAXWindowsAttribute) as? [AXUIElement])?.first),
+    CFGetTypeID(w) == AXUIElementGetTypeID()
+  else { return false }
+  var queue: [(AXUIElement, Int)] = [(w as! AXUIElement, 0)]
+  var seen = 0
+  while !queue.isEmpty && seen < 300 {
+    let (el, depth) = queue.removeFirst()
+    seen += 1
+    let e = RealAx(el)
+    let kids = e.attribute(kAXChildrenAttribute) as? [AXUIElement] ?? []
+    if e.attribute(kAXRoleAttribute) as? String == "AXWebArea" { return !kids.isEmpty }
+    if depth < 12 { queue.append(contentsOf: kids.map { ($0, depth + 1) }) }
+  }
+  return false
+}
+
+/// Asks a Chromium or Electron app for its web content's tree, once per pid while the helper runs: sets
+/// its switch on the app's element and waits up to `axWebWait` for a web area with content. Every other
+/// app is only noted. Needs the grant (an untrusted call would make macOS prompt): without it, nothing.
+func axEnhance(_ pid: pid_t) {
+  if opts.testPattern {
+    // The fake apps by the same rule: only a Chromium bundle id has a switch.
+    if opts.fakeAx, let b = fakeApps.first(where: { $0.pid == pid })?.bundle.lowercased(), chromiumBundles.contains(where: { b.hasPrefix($0) }) {
+      fakeEnhanced.insert(pid)
+    }
+    return
+  }
+  guard pid > 0, pid != getpid(), axTrusted(), !axWebTrees.seen(pid) else { return }
+  guard let attr = webTreeSwitch(pid) else {
+    axWebTrees.note(pid, [])
+    return
+  }
+  let app = AXUIElementCreateApplication(pid)
+  AXUIElementSetMessagingTimeout(app, axMessagingTimeout)
+  if axBool(app, attr) == true {
+    // Already on (VoiceOver, or another assistive app): not ours to turn off.
+    axWebTrees.note(pid, [])
+    return
+  }
+  let e = AXUIElementSetAttributeValue(app, attr as CFString, kCFBooleanTrue)
+  // An older Electron answered an error although it took the value (electron/electron#38102): kept either way.
+  axWebTrees.note(pid, [attr])
+  if e == .apiDisabled { return }
+  let until = ProcessInfo.processInfo.systemUptime + axWebWait
+  while !webTreeReady(pid) && ProcessInfo.processInfo.systemUptime < until { usleep(250_000) }
+}
+
+/// How far up from the element hit `press_at` looks for one to press.
+let axPressLevels = 6
+
+/// Containers that are never what a click means: the walk up stops at them.
+let axPressStop: Set<String> = [
+  kAXApplicationRole, kAXWindowRole, "AXWebArea", kAXScrollAreaRole, kAXSplitGroupRole, kAXSheetRole, kAXDrawerRole,
+  kAXMenuBarRole, kAXLayoutAreaRole, kAXBrowserRole,
+]
+/// Where a click means putting the caret in: `AXFocused` instead of a press.
+let axTextRoles: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXSearchField"]
+
+/// The element at a point of the fake apps, deepest first (their frames stand in for the hit test).
+func fakeChain(_ pid: pid_t, _ p: CGPoint) -> [AxSource] {
+  guard let app = fakeApps.first(where: { $0.pid == pid }) else { return [] }
+  // A node without a frame is gone through when something below it holds the point.
+  func path(_ n: FakeAx) -> [AxSource]? {
+    guard let a = try? n.read() else { return nil }
+    if let f = a.frame, !f.contains(p) { return nil }
+    for k in a.children.reversed() {
+      if let k = k as? FakeAx, let below = path(k) { return below + [n] }
+    }
+    return a.frame == nil ? nil : [n]
+  }
+  return path(app.window) ?? []
+}
+
+/// How far up `realChain` reads, to find a web area around the element hit.
+let axChainMax = 40
+
+/// The element of app `pid` at `p` (global points), then its ancestors up to `axChainMax`, deepest first.
+func realChain(_ pid: pid_t, _ p: CGPoint) throws -> [AxSource] {
+  let app = AXUIElementCreateApplication(pid)
+  AXUIElementSetMessagingTimeout(app, axMessagingTimeout)
+  var hit: AXUIElement?
+  let e = AXUIElementCopyElementAtPosition(app, Float(p.x), Float(p.y), &hit)
+  if e == .noValue || e == .attributeUnsupported || e == .invalidUIElement { return [] }
+  if let f = axFail(e) { throw f }
+  guard let hit else { return [] }
+  var owner: pid_t = 0
+  // The hit test of an app's element stays within that app; checked all the same.
+  guard AXUIElementGetPid(hit, &owner) == .success, owner == pid else { return [] }
+  var chain: [AxSource] = [RealAx(hit)]
+  var el = hit
+  // Up to the window: whether the element is inside a web area decides how it is clicked (axPressAt).
+  while chain.count < axChainMax {
+    var v: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, kAXParentAttribute as CFString, &v) == .success, let v, CFGetTypeID(v) == AXUIElementGetTypeID() else { break }
+    el = v as! AXUIElement
+    AXUIElementSetMessagingTimeout(el, axMessagingTimeout)
+    chain.append(RealAx(el))
+  }
+  return chain
+}
+
+/// A few words for an element: its role and its name (or a text's value), never a secure field's value.
+func pressedJson(_ a: AxAttrs, _ action: String, _ region: CGRect) -> [String: Any] {
+  var out: [String: Any] = ["role": AxBuilt.wireRole(a), "action": action]
+  if let n = a.name ?? (a.secure ? nil : a.value) { out["name"] = String(n.prefix(80)) }
+  if let b = axBox(a.frame, region) { out["box"] = b }
+  return out
+}
+
+/// `ax` `press_at` {x, y, pid}: a click by accessibility, with no event at all. The element of app `pid`
+/// at that point of the captured display (fractions; `AXUIElementCopyElementAtPosition` on the app's own
+/// element), or the nearest of its ancestors that still contains the point, up to `axPressLevels` and not
+/// past a window, a web area or a scroll area: `AXPress` when it offers it, `AXFocused` for a text field,
+/// `AXPick` for a menu item. A Chromium or Electron app is asked for its web tree first (`axEnhance`).
+/// Inside a web area nothing is performed: the element is answered with `action: "locate"` and `web: true`,
+/// for the click to go to its centre by the event rungs (docs/livedesk.md#two-pointers, the ladder).
+/// Answers `{pressed: {role, name?, action, box?, hit?, web?}}`; NOT_FOUND with what was hit when nothing
+/// there can be pressed (a canvas, a game, a custom view), FAILED for a disabled control.
+func axPressAt(_ m: [String: Any]) throws -> [String: Any] {
+  if opts.viewOnly { throw AxFail("UNSUPPORTED", "view only: actions are off (--view-only)") }
+  guard let pid = (m["pid"] as? NSNumber)?.int32Value, pid > 0, pid != getpid() else { throw AxFail("NOT_FOUND", "which app? (pid)") }
+  let region = axRegion()
+  let fx = min(max((m["x"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+  let fy = min(max((m["y"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+  let p = CGPoint(x: region.minX + fx * region.width, y: region.minY + fy * region.height)
+  axEnhance(pid)
+  let chain = opts.testPattern ? (opts.fakeAx ? fakeChain(pid, p) : []) : try realChain(pid, p)
+  guard let first = chain.first, let hit = try? first.read() else { throw AxFail("NOT_FOUND", "no element of that app is at that point") }
+  let what = { (a: AxAttrs) in "\(AxBuilt.wireRole(a))\((a.name ?? a.value).map { " \"\(String($0.prefix(60)))\"" } ?? "")" }
+  // Web content (OPENDIVE's finding: Chromium answers AXPress on a page's button with success and runs no
+  // click handler): nothing is pressed there, the element is only located, for the event rungs to click.
+  let inWeb = chain.contains { ((try? $0.liveRole()) ?? "").hasPrefix("AXWebArea/") }
+  for (i, s) in chain.prefix(axPressLevels).enumerated() {
+    guard let a = i == 0 ? hit : try? s.read() else { break }
+    if axPressStop.contains(a.role) { break }
+    // An ancestor that no longer holds the point is another part of the screen.
+    if i > 0, let f = a.frame, f.width > 0, f.height > 0, !f.contains(p) { break }
+    var action: String?
+    var fail: AxFail?
+    if inWeb {
+      let ignored = webBaseActions.union(["setValue"])
+      let text = axTextRoles.contains(a.role) && a.actions.contains("focus")
+      guard text || a.actions.contains(where: { !ignored.contains($0) }) else { continue }
+      if a.enabled == false { throw AxFail("FAILED", "the \(what(a)) there is disabled: nothing was clicked") }
+      var out = pressedJson(a, "locate", region)
+      out["web"] = true
+      if i > 0 { out["hit"] = what(hit) }
+      return ["pressed": out]
+    }
+    if a.actions.contains("press") {
+      if a.enabled == false { throw AxFail("FAILED", "the \(what(a)) there is disabled: nothing was pressed") }
+      action = "press"
+      fail = s.perform(kAXPressAction)
+    } else if axTextRoles.contains(a.role) && a.actions.contains("focus") {
+      action = "focus"
+      fail = s.set(kAXFocusedAttribute, kCFBooleanTrue)
+    } else if a.role == kAXMenuItemRole && a.actions.contains("select") {
+      action = "pick"
+      fail = s.perform(kAXPickAction)
+    }
+    guard let action else { continue }
+    if let fail {
+      // The press may have happened (a modal sheet it opened keeps the app busy).
+      if fail.code == "TIMEOUT" { throw AxFail("TIMEOUT", "the app did not answer in time (the press may still have happened)") }
+      throw fail
+    }
+    var out = pressedJson(a, action, region)
+    if i > 0 { out["hit"] = what(hit) }
+    return ["pressed": out]
+  }
+  throw AxFail("NOT_FOUND", "nothing there can be pressed by accessibility: the point is on \(what(hit))")
+}
+
+// Finding an element by its name near a point (`ax` `find_named`, docs/desktop.md#live-desk-commands):
+// the model says what it means to click, and the click goes to that element's centre, not to where the
+// model's eye put it (freefall's and Rikinshah's rule).
+
+/// How far from the given point a named element may lie, in points: the model's eye is off by a little, not by a screen.
+let axNamedReach: CGFloat = 240
+/// The most elements `find_named` reads.
+let axNamedMaxNodes = 4000
+
+/// A name as compared: lower case, white space folded, quotes and a trailing ellipsis left out.
+func axNorm(_ s: String) -> String {
+  s.lowercased().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    .trimmingCharacters(in: CharacterSet(charactersIn: "\"'\u{201C}\u{201D}\u{2018}\u{2019}.:\u{2026} "))
+}
+
+/// The distance from `p` to the nearest point of `f` (0 inside it).
+func axDistance(_ p: CGPoint, _ f: CGRect) -> CGFloat {
+  let dx = max(f.minX - p.x, 0, p.x - f.maxX)
+  let dy = max(f.minY - p.y, 0, p.y - f.maxY)
+  return (dx * dx + dy * dy).squareRoot()
+}
+
+/// A point as the model's grid (0 to 1000 of the captured display).
+func axGrid(_ p: CGPoint, _ region: CGRect) -> String {
+  "\(Int(((p.x - region.minX) / region.width * 1000).rounded())) \(Int(((p.y - region.minY) / region.height * 1000).rounded()))"
+}
+
+/// What is at `p` of app `pid`, in a few words (`button "Save"`), for a refusal; nil when nothing is.
+func axWhatAt(_ pid: pid_t, _ p: CGPoint) -> String? {
+  let chain = opts.testPattern ? (opts.fakeAx ? fakeChain(pid, p) : []) : ((try? realChain(pid, p)) ?? [])
+  guard let a = try? chain.first?.read() else { return nil }
+  return "\(AxBuilt.wireRole(a))\((a.name ?? (a.secure ? nil : a.value)).map { " \"\(String($0.prefix(60)))\"" } ?? "")"
+}
+
+/// `ax` `find_named` {pid, x, y, name}: the visible element of app `pid` whose name is `name` (exactly,
+/// else one that contains it), the web area of a browser or an Electron app included, nearest to the
+/// point (fractions of the captured display); one that can be acted on wins over a text with the same
+/// words. Answers `{found: {role, name, box, web?, distance}}` (distance in points); NOT_FOUND, naming
+/// what is at the point and where a far match is, when none lies within `axNamedReach`.
+func axFindNamed(_ m: [String: Any]) throws -> [String: Any] {
+  guard let pid = (m["pid"] as? NSNumber)?.int32Value, pid > 0, pid != getpid() else { throw AxFail("NOT_FOUND", "which app? (pid)") }
+  let want = axNorm(m["name"] as? String ?? "")
+  guard !want.isEmpty else { throw AxFail("NOT_FOUND", "which name?") }
+  let region = axRegion()
+  let fx = min(max((m["x"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+  let fy = min(max((m["y"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+  let p = CGPoint(x: region.minX + fx * region.width, y: region.minY + fy * region.height)
+  axEnhance(pid)
+  var roots: [AxSource] = []
+  if opts.testPattern {
+    if opts.fakeAx, let app = fakeApps.first(where: { $0.pid == pid }) { roots = [app.window] }
+  } else {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, axMessagingTimeout)
+    var v: CFTypeRef?
+    if AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &v) == .success, let ws = v as? [AXUIElement] {
+      let all = ws.prefix(8).map { RealAx($0) }
+      // The window under the point first: the one the model looked at.
+      let under = all.filter { (try? $0.read().frame?.contains(p)) == true }
+      roots = under.isEmpty ? Array(all.prefix(3)) : under
+    }
+  }
+  guard !roots.isEmpty else { throw AxFail("NOT_FOUND", "the app has no window to look in") }
+  let deadline = ProcessInfo.processInfo.systemUptime + axDeadline
+  var queue: [(AxSource, Int, Bool)] = roots.map { ($0, 0, false) }
+  var read = 0
+  // (exact, can be acted on, distance, attrs, web)
+  var best: (Int, Bool, CGFloat, AxAttrs, Bool)?
+  var head = 0
+  while head < queue.count, read < axNamedMaxNodes, ProcessInfo.processInfo.systemUptime < deadline {
+    let (s, depth, inWeb) = queue[head]
+    head += 1
+    guard let a = try? s.read() else { continue }
+    read += 1
+    let web = inWeb || a.role == "AXWebArea"
+    // Below the fold of a page: not what the screenshot shows.
+    if web, a.role != "AXWebArea", let f = a.frame, f.width > 0 || f.height > 0, f.intersection(region).isNull { continue }
+    if let n = a.name ?? (a.secure ? nil : a.value), let f = a.frame, f.width > 0, f.height > 0, !f.intersection(region).isNull {
+      let have = axNorm(n)
+      let tier = have == want ? 2 : have.contains(want) ? 1 : 0
+      if tier > 0 {
+        let ignored: Set<String> = web ? webBaseActions : ["scrollTo"]
+        let acts = a.actions.contains(where: { !ignored.contains($0) })
+        let d = axDistance(p, f)
+        let better: Bool = {
+          guard let b = best else { return true }
+          if tier != b.0 { return tier > b.0 }
+          if acts != b.1 { return acts }
+          return d < b.2
+        }()
+        if better { best = (tier, acts, d, a, web) }
+      }
+    }
+    if depth < axMaxDepth { for c in a.children { queue.append((c, depth + 1, web)) } }
+  }
+  let said = m["name"] as? String ?? ""
+  guard let b = best, b.2 <= axNamedReach else {
+    let at = axWhatAt(pid, p).map { "the point is on \($0)" } ?? "nothing of the app is at the point"
+    var msg = "no element named \"\(String(said.prefix(80)))\" near there; \(at)"
+    if let far = best, let f = far.3.frame { msg += "; one named so is elsewhere, at \(axGrid(CGPoint(x: f.midX, y: f.midY), region))" }
+    throw AxFail("NOT_FOUND", msg)
+  }
+  var out = pressedJson(b.3, "locate", region)
+  out.removeValue(forKey: "action")
+  if b.4 { out["web"] = true }
+  out["distance"] = Int(b.2.rounded())
+  return ["found": out]
+}
+
+// The click delivery ladder's own rungs (docs/livedesk.md#two-pointers): `ax` `click` {pid, x, y, road}.
+// The accessibility rung is `press_at`, the plain event rung is `post`; these are the two after them.
+
+/// The private route can be compiled out here; Live Desk's own switch is SPACE_LIVEDESK_PRIVATE_INPUT.
+let privateInputBuilt = true
+
+/// SkyLight's private functions the private rung uses, looked up at run time (no link-time dependency):
+/// a macOS update may remove or change any of them, and a missing one turns the rung off (UNSUPPORTED).
+/// The recipe is cua-driver's (github.com/trycua/cua, libs/cua-driver/rust/crates/platform-macos/src/input/
+/// skylight.rs and mouse.rs `chromium_click_route_plan`), the focus records yabai's
+/// (`window_manager_focus_window_without_raise`).
+final class SkyLight {
+  typealias PostToPid = @convention(c) (pid_t, CGEvent) -> Void
+  typealias SetIntField = @convention(c) (CGEvent, UInt32, Int64) -> Void
+  typealias SetWindowLocation = @convention(c) (CGEvent, CGPoint) -> Void
+  typealias PostRecord = @convention(c) (UnsafeRawPointer, UnsafePointer<UInt8>) -> Int32
+  typealias MainConnection = @convention(c) () -> UInt32
+  typealias WindowOwner = @convention(c) (UInt32, UInt32, UnsafeMutablePointer<UInt32>) -> Int32
+  typealias ConnectionPSN = @convention(c) (UInt32, UnsafeMutableRawPointer) -> Int32
+
+  let postToPid: PostToPid
+  let setIntField: SetIntField
+  let setWindowLocation: SetWindowLocation
+  /// The focus records are optional: without them the click still goes.
+  let postRecord: PostRecord?
+  let mainConnection: MainConnection?
+  let windowOwner: WindowOwner?
+  let connectionPSN: ConnectionPSN?
+
+  /// The functions, or the names of the ones missing.
+  static let loaded: Result<SkyLight, AxFail> = {
+    _ = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY | RTLD_GLOBAL)
+    let any = UnsafeMutableRawPointer(bitPattern: -2)  // RTLD_DEFAULT
+    var missing: [String] = []
+    func sym<T>(_ name: String, _: T.Type, required: Bool = true) -> T? {
+      guard let p = dlsym(any, name) else {
+        if required { missing.append(name) }
+        return nil
+      }
+      return unsafeBitCast(p, to: T.self)
+    }
+    let post = sym("SLEventPostToPid", PostToPid.self)
+    let field = sym("SLEventSetIntegerValueField", SetIntField.self)
+    let loc = sym("CGEventSetWindowLocation", SetWindowLocation.self)
+    guard let post, let field, let loc else {
+      return .failure(AxFail("UNSUPPORTED", "the private input route is not on this macOS (missing \(missing.joined(separator: ", ")))"))
+    }
+    return .success(
+      SkyLight(
+        postToPid: post, setIntField: field, setWindowLocation: loc, postRecord: sym("SLPSPostEventRecordTo", PostRecord.self, required: false),
+        mainConnection: sym("SLSMainConnectionID", MainConnection.self, required: false),
+        windowOwner: sym("SLSGetWindowOwner", WindowOwner.self, required: false),
+        connectionPSN: sym("SLSGetConnectionPSN", ConnectionPSN.self, required: false)))
+  }()
+
+  init(
+    postToPid: @escaping PostToPid, setIntField: @escaping SetIntField, setWindowLocation: @escaping SetWindowLocation,
+    postRecord: PostRecord?, mainConnection: MainConnection?, windowOwner: WindowOwner?, connectionPSN: ConnectionPSN?
+  ) {
+    self.postToPid = postToPid
+    self.setIntField = setIntField
+    self.setWindowLocation = setWindowLocation
+    self.postRecord = postRecord
+    self.mainConnection = mainConnection
+    self.windowOwner = windowOwner
+    self.connectionPSN = connectionPSN
+  }
+
+  /// The process serial number of the process that owns window `wid` (8 bytes), nil when it cannot be told.
+  func psn(of wid: UInt32) -> [UInt8]? {
+    guard let mainConnection, let windowOwner, let connectionPSN else { return nil }
+    var owner: UInt32 = 0
+    guard windowOwner(mainConnection(), wid, &owner) == 0, owner != 0 else { return nil }
+    var psn = [UInt8](repeating: 0, count: 8)
+    guard psn.withUnsafeMutableBytes({ connectionPSN(owner, $0.baseAddress!) }) == 0 else { return nil }
+    return psn
+  }
+
+  /// AppKit's application-activated (true) or -deactivated record for window `wid`, posted to its process
+  /// only: the app's AppKit counts itself active (or not) while the window server's front app, the window
+  /// order and the person's key focus stay as they are. 248 bytes: [0x04] = 0xf8, [0x08] = 0x0d
+  /// (NSEventTypeAppKitDefined), the window id little-endian at 0x3c, the subtype at 0x8a (1 activated, 2 deactivated).
+  func focusRecord(_ psn: [UInt8], _ wid: UInt32, activated: Bool) -> Bool {
+    guard let postRecord else { return false }
+    var r = [UInt8](repeating: 0, count: 0xF8)
+    r[0x04] = 0xF8
+    r[0x08] = 0x0D
+    withUnsafeBytes(of: wid.littleEndian) { for (i, b) in $0.enumerated() { r[0x3C + i] = b } }
+    r[0x8A] = activated ? 0x01 : 0x02
+    return psn.withUnsafeBytes { p in r.withUnsafeBufferPointer { postRecord(p.baseAddress!, $0.baseAddress!) } } == 0
+  }
+}
+
+/// One mouse event of the private click: where, and the fields cua-driver measured Chromium to want.
+struct PrivateStep {
+  let type: CGEventType
+  /// Off screen for the decoy pair.
+  let decoy: Bool
+  let number: Int64
+  let clickState: Int64
+  let pauseUs: UInt32
+}
+
+/// A move to the point, a decoy press and release at (-1, -1) outside every window (Chromium drops it,
+/// but its user-activation gate counts it), then the press and release at the point.
+let privateSteps: [PrivateStep] = [
+  PrivateStep(type: .mouseMoved, decoy: false, number: 2, clickState: 0, pauseUs: 15_000),
+  PrivateStep(type: .leftMouseDown, decoy: true, number: 1, clickState: 1, pauseUs: 1_000),
+  PrivateStep(type: .leftMouseUp, decoy: true, number: 2, clickState: 1, pauseUs: 100_000),
+  PrivateStep(type: .leftMouseDown, decoy: false, number: 3, clickState: 1, pauseUs: 1_000),
+  PrivateStep(type: .leftMouseUp, decoy: false, number: 3, clickState: 1, pauseUs: 0),
+]
+
+/// The private rung: a left click at `p` posted to `pid` through SkyLight's `SLEventPostToPid`, which takes
+/// the system's activity path that the public `CGEvent.postToPid` skips (Chromium's renderer drops what
+/// comes by the public one), framed by the focus-without-raise records. No pointer moves, no window comes forward.
+func privateClick(_ pid: pid_t, _ p: CGPoint, _ win: ListedWindow) throws -> [String: Any] {
+  let sl: SkyLight
+  switch SkyLight.loaded {
+  case .success(let s): sl = s
+  case .failure(let f): throw f
+  }
+  var out: [String: Any] = ["rung": "private", "window": Int(win.id)]
+  if opts.testPattern {
+    // Nothing is posted here: the tests see what would have gone.
+    out["focus"] = sl.postRecord != nil
+    return out
+  }
+  let local = CGPoint(x: p.x - win.bounds.minX, y: p.y - win.bounds.minY)
+  let source = CGEventSource(stateID: .hidSystemState)
+  source?.userData = injectedMark
+  let group = Int64(DispatchTime.now().uptimeNanoseconds & 0x7fff_ffff)
+  let psn = sl.psn(of: win.id)
+  let focused = psn.map { sl.focusRecord($0, win.id, activated: true) } ?? false
+  defer { if focused, let psn { _ = sl.focusRecord(psn, win.id, activated: false) } }
+  for s in privateSteps {
+    let at = s.decoy ? CGPoint(x: -1, y: -1) : p
+    guard let e = CGEvent(mouseEventSource: source, mouseType: s.type, mouseCursorPosition: at, mouseButton: .left) else {
+      throw AxFail("FAILED", "a mouse event could not be made")
+    }
+    sl.setIntField(e, 0, s.number)
+    sl.setIntField(e, 1, s.clickState)
+    sl.setIntField(e, 3, 0)  // the left button
+    sl.setIntField(e, 7, 3)  // the subtype a real click carries
+    sl.setIntField(e, 40, Int64(pid))  // the target pid Chromium checks
+    sl.setIntField(e, 51, Int64(win.id))  // the window number
+    sl.setIntField(e, 91, Int64(win.id))  // kCGMouseEventWindowUnderMousePointer
+    sl.setIntField(e, 92, Int64(win.id))  // …ThatCanHandleThisEvent
+    sl.setIntField(e, 58, group)  // one gesture
+    sl.setWindowLocation(e, s.decoy ? CGPoint(x: -1, y: -1) : local)
+    sl.postToPid(pid, e)
+    if s.pauseUs > 0 { usleep(s.pauseUs) }
+  }
+  out["focus"] = focused
+  return out
+}
+
+/// How long the person's pointer and keys must have rested before the pointer is borrowed.
+let borrowIdle = 0.6
+/// When the last borrowed click ended (uptime), so its own events do not count as the person's.
+var borrowedAt = 0.0
+
+/// The borrow rung: the real pointer, for one click, while the person is not using it. Only when their
+/// pointer and keys have rested `borrowIdle` and no button or modifier is down, and only onto the app in
+/// front whose window is on top at the point (a click there brings nothing forward: else `desk activate`
+/// first, never a silent raise). The pointer is put back where it was unless the person moved it meanwhile.
+/// The events carry `injectedMark`, so the watch of the person's input skips them.
+func borrowClick(_ pid: pid_t, _ p: CGPoint, _ region: CGRect) throws -> [String: Any] {
+  let top: (pid: pid_t, app: String)?
+  let front: pid_t?
+  if opts.testPattern {
+    let at = axAt(["x": (p.x - region.minX) / region.width, "y": (p.y - region.minY) / region.height]) as? [String: Any]
+    top = (at?["pid"] as? Int).map { (pid_t($0), at?["app"] as? String ?? "") }
+    front = top?.pid
+  } else {
+    top = listedWindows().first(where: { $0.layer == 0 && $0.bounds.contains(p) }).map {
+      ($0.pid, NSRunningApplication(processIdentifier: $0.pid)?.localizedName ?? $0.owner ?? "pid \($0.pid)")
+    }
+    front = windowListFront()?.pid
+  }
+  guard let top, top.pid == pid else {
+    let there = top.map { "\($0.app)'s window is on top there" } ?? "no window is there"
+    throw AxFail("COVERED", "the pointer was not borrowed: \(there); bring the app forward first (desk activate), a click would not reach it")
+  }
+  guard front == pid else {
+    throw AxFail("COVERED", "the pointer was not borrowed: the app is not in front, and a click would bring it forward; desk activate it first")
+  }
+  var out: [String: Any] = ["rung": "borrow"]
+  if opts.testPattern {
+    out["restored"] = true
+    out["ms"] = 0
+    return out
+  }
+  let now = ProcessInfo.processInfo.systemUptime
+  let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .scrollWheel, .keyDown, .flagsChanged]
+  let idle = types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 0
+  // Our own last click is the latest event when nothing came after it.
+  let ours = borrowedAt > 0 && idle + 0.05 >= now - borrowedAt
+  let person = userInputWatch.lastPerson > 0 ? now - userInputWatch.lastPerson : Double.infinity
+  if (!ours && idle < borrowIdle) || person < borrowIdle {
+    throw AxFail("BUSY", "the person is using the pointer or the keyboard right now, so it was not borrowed")
+  }
+  let down = [CGMouseButton.left, .right, .center].contains { CGEventSource.buttonState(.hidSystemState, button: $0) }
+  let mods: CGEventFlags = [.maskCommand, .maskShift, .maskControl, .maskAlternate]
+  if down || !CGEventSource.flagsState(.hidSystemState).intersection(mods).isEmpty {
+    throw AxFail("BUSY", "a mouse button or a modifier key is held down, so the pointer was not borrowed")
+  }
+  let start = now
+  let saved = CGEvent(source: nil)?.location
+  let source = CGEventSource(stateID: .privateState)
+  source?.userData = injectedMark
+  for (type, pause) in [(CGEventType.leftMouseDown, UInt32(12_000)), (.leftMouseUp, 0)] {
+    guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left) else {
+      throw AxFail("FAILED", "a mouse event could not be made")
+    }
+    e.setIntegerValueField(.mouseEventClickState, value: 1)
+    e.post(tap: .cghidEventTap)
+    if pause > 0 { usleep(pause) }
+  }
+  usleep(8_000)
+  var restored = false
+  if let saved, let at = CGEvent(source: nil)?.location, abs(at.x - p.x) < 1, abs(at.y - p.y) < 1 {
+    CGWarpMouseCursorPosition(saved)
+    CGAssociateMouseAndMouseCursorPosition(1)
+    restored = true
+  }
+  borrowedAt = ProcessInfo.processInfo.systemUptime
+  out["restored"] = restored
+  out["ms"] = Int(((borrowedAt - start) * 1000).rounded())
+  return out
+}
+
+/// `ax` `click` {pid, x, y, road: "private" | "borrow"}: one left click at a point (fractions of the
+/// captured display) onto app `pid`'s window there, by that road. Answers `{clicked: {rung, …}}`; whether
+/// it took the helper cannot know (the session's screen check says). UNSUPPORTED: the road is off or not on
+/// this system; COVERED: the window is not on top there (borrow) or not there at all; BUSY: the person is
+/// using the pointer (borrow).
+func axClick(_ m: [String: Any]) throws -> [String: Any] {
+  if opts.viewOnly { throw AxFail("UNSUPPORTED", "view only: no input (--view-only)") }
+  guard input != nil || (opts.testPattern && opts.testInput) else { throw AxFail("UNSUPPORTED", "input is not allowed to this helper") }
+  guard let pid = (m["pid"] as? NSNumber)?.int32Value, pid > 0, pid != getpid() else { throw AxFail("NOT_FOUND", "which app? (pid)") }
+  let region = axRegion()
+  let fx = min(max((m["x"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+  let fy = min(max((m["y"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+  let p = CGPoint(x: region.minX + min(fx * region.width, region.width - 1), y: region.minY + min(fy * region.height, region.height - 1))
+  switch m["road"] as? String {
+  case "private":
+    guard privateInputBuilt else { throw AxFail("UNSUPPORTED", "the private input route is compiled out of this helper") }
+    let win: ListedWindow?
+    if opts.testPattern {
+      let at = axAt(["x": fx, "y": fy]) as? [String: Any]
+      win = (at?["pid"] as? Int) == Int(pid) ? ListedWindow(id: UInt32(at?["window"] as? Int ?? 0), pid: pid, owner: nil, title: nil, bounds: region, layer: 0, sharing: 1) : nil
+    } else {
+      win = listedWindows().first { $0.pid == pid && $0.layer == 0 && $0.bounds.contains(p) }
+    }
+    guard let win else { throw AxFail("COVERED", "the app has no window at that point") }
+    return ["clicked": try privateClick(pid, p, win)]
+  case "borrow":
+    return ["clicked": try borrowClick(pid, p, region)]
+  default:
+    throw AxFail("UNSUPPORTED", "unknown road \(m["road"] as? String ?? "")")
+  }
 }
 
 // Opening an app without bringing it forward, and the window at a point (docs/livedesk.md#two-pointers).
@@ -2740,9 +3450,10 @@ func axAt(_ m: [String: Any]) -> Any {
   let fy = min(max((m["y"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
   let p = CGPoint(x: region.minX + fx * region.width, y: region.minY + fy * region.height)
   if opts.testPattern && opts.fakeAx {
-    let app = fakeApps[0]
-    guard let f = try? app.window.read().frame, f.contains(p) else { return NSNull() }
-    var out: [String: Any] = ["window": 1, "pid": Int(app.pid), "app": app.name]
+    // Test App's window, and Test Browser's beside it (Slow App's lies under Test App's and is never on top).
+    guard let (i, app) = [0, 2].map({ ($0, fakeApps[$0]) }).first(where: { (try? $0.1.window.read().frame?.contains(p)) == true })
+    else { return NSNull() }
+    var out: [String: Any] = ["window": i + 1, "pid": Int(app.pid), "app": app.name]
     if let t = app.window.name { out["title"] = t }
     return out
   }
@@ -2787,6 +3498,10 @@ func waitFor(_ seconds: Double, _ ok: () -> Bool) -> Bool {
 
 /// The app as LaunchServices sees it now: this process runs no run loop, so its own copies go stale.
 func fresh(_ pid: pid_t) -> NSRunningApplication? { NSRunningApplication(processIdentifier: pid) }
+
+/// Hidden as read back: LaunchServices says so, or none of its windows is on screen any more (what the
+/// person sees, from the window server, needing no grant).
+func hiddenNow(_ pid: pid_t) -> Bool { fresh(pid)?.isHidden == true || appWindows(pid).isEmpty }
 
 /// The AI Space client draws Live Desk's overlay: show_desktop never hides it (nor the dev client, Electron).
 func isSpaceClient(_ a: NSRunningApplication) -> Bool {
@@ -2990,12 +3705,15 @@ func axDesk(_ m: [String: Any]) throws -> [String: Any] {
     let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
     var asked: [(pid: pid_t, name: String)] = []
     for pid in onScreenApps() {
-      guard let a = fresh(pid), a.activationPolicy == .regular, pid != finder?.processIdentifier, !isSpaceClient(a), !a.isHidden else { continue }
-      if a.hide() { asked.append((pid, a.localizedName ?? "pid \(pid)")) }
+      guard let a = fresh(pid), a.activationPolicy == .regular, pid != finder?.processIdentifier, !isSpaceClient(a) else { continue }
+      // hide()'s answer is not what happened: from this process (no run loop) it answered false for an app
+      // that did hide (checked 2026-12-16 with a stand-in app of our own). So every app asked is read back.
+      _ = a.hide()
+      asked.append((pid, a.localizedName ?? "pid \(pid)"))
     }
-    _ = waitFor(1.5) { asked.allSatisfy { fresh($0.pid)?.isHidden != false } }
-    let hidden = asked.filter { fresh($0.pid)?.isHidden != false }.map { $0.name }
-    let stayed = asked.filter { fresh($0.pid)?.isHidden == false }.map { $0.name }
+    _ = waitFor(1.5) { asked.allSatisfy { hiddenNow($0.pid) } }
+    let hidden = asked.filter { hiddenNow($0.pid) }.map { $0.name }
+    let stayed = asked.filter { !hiddenNow($0.pid) }.map { $0.name }
     // The desktop takes the keyboard focus, as the Dock's Show Desktop gives it.
     _ = finder?.activate(options: [])
     var notes: [String] = []
@@ -3093,7 +3811,14 @@ func axDesk(_ m: [String: Any]) throws -> [String: Any] {
       changed = false
       break
     }
-    if let f = axSetFrame(w, r) { throw f }
+    // With AXEnhancedUserInterface on (Live Desk asked a Chromium browser for its web tree), Chrome animates
+    // a window moved by accessibility and the frame read back is a step of that animation: off around it.
+    let app = AXUIElementCreateApplication(pid)
+    let web = axWebTrees.switchOn(pid) == "AXEnhancedUserInterface"
+    if web { AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanFalse) }
+    let moved = axSetFrame(w, r)
+    if web { AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) }
+    if let f = moved { throw f }
     let now = axFrame(w) ?? frame
     if sameFrame(now, frame) { throw AxFail("FAILED", "\(name)'s window did not move (it may not be resizable)") }
     if !sameFrame(now, r) { detail = "the app kept a size of its own: the window is \(Int(now.width))x\(Int(now.height)) at \(Int(now.minX)),\(Int(now.minY))" }
@@ -3139,6 +3864,10 @@ func axHandle(_ m: [String: Any]) {
     case "at":
       event(["type": "ax", "id": id, "ok": true, "at": axAt(m)])
       return
+    case "click":
+      // The ladder's private and borrow rungs: input, not the tree (a covered window needs no grant to be told).
+      event(["type": "ax", "id": id, "ok": true, "clicked": try axClick(m)["clicked"]!])
+      return
     case "desk":
       // Each action says whether it needs the grant (the window actions do).
       var out = try axDesk(m)
@@ -3165,6 +3894,21 @@ func axHandle(_ m: [String: Any]) {
     case "focused":
       let pid = (m["pid"] as? NSNumber)?.int32Value
       event(["type": "ax", "id": id, "ok": true, "focused": try axFocused(pid: pid.flatMap { $0 > 0 ? $0 : nil })])
+    case "press_at":
+      var out = try axPressAt(m)
+      out["type"] = "ax"
+      out["id"] = id
+      out["ok"] = true
+      event(out)
+    case "find_named":
+      event(["type": "ax", "id": id, "ok": true, "found": try axFindNamed(m)["found"]!])
+    case "release":
+      var n = axWebTrees.release()
+      if opts.testPattern {
+        n = fakeEnhanced.count
+        fakeEnhanced.removeAll()
+      }
+      event(["type": "ax", "id": id, "ok": true, "released": n])
     default:
       throw AxFail("UNSUPPORTED", "unknown op \(m["op"] as? String ?? "")")
     }
@@ -3186,6 +3930,8 @@ final class UserInputWatch {
   var tap: CFMachPort?
   var on = false
   var last = 0.0
+  /// When the person's own input was last seen (uptime; 0: not while the watch was on), for the borrow rung.
+  var lastPerson = 0.0
 
   /// Creates the tap, disabled, when this process may listen without a prompt; false when it cannot.
   func prepare() -> Bool {
@@ -3239,6 +3985,7 @@ final class UserInputWatch {
     }
     let now = ProcessInfo.processInfo.systemUptime
     lock.lock()
+    lastPerson = now
     // At most 4 a second: one says the person is there, more say nothing new.
     let due = now - last >= 0.25
     if due { last = now }
@@ -3326,6 +4073,7 @@ if !opts.viewOnly && !opts.testPattern {
     diag("no Accessibility permission for \(grantee): view only")
   }
 }
+releaseAx = { _ = axWebTrees.release() }
 if let inp = input {
   releaseInput = {
     inp.queue.sync {

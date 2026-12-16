@@ -6,6 +6,8 @@
  * their pointer and keyboard when the background cannot do a step (docs/livedesk.md#two-pointers).
  * `open_app` and `computer` share the session's target app. `desk` (system-level actions the person asks
  * for: show the desktop, switch to, hide or minimise an app) needs no such leave: it is the request itself.
+ * `privateInput` and `borrowPointer` (SPACE_LIVEDESK_PRIVATE_INPUT, SPACE_LIVEDESK_BORROW_POINTER, default
+ * on): the click ladder's later rungs.
  */
 import type { Tool } from "../types.ts";
 import { computerTool, HUMAN } from "./computer.ts";
@@ -17,12 +19,12 @@ import { type DeskTarget, openAppTool } from "./open.ts";
 import { screenshotTool } from "./screenshot.ts";
 import { uiTools } from "./ui.ts";
 
-export function buildTools(opts: { viewOnly: boolean; denyApps: string[]; foreground?: boolean; delegate?: (task: string, signal: AbortSignal) => Promise<string> }): Tool[] {
+export function buildTools(opts: { viewOnly: boolean; denyApps: string[]; foreground?: boolean; privateInput?: boolean; borrowPointer?: boolean; delegate?: (task: string, signal: AbortSignal) => Promise<string> }): Tool[] {
   const ui = uiTools(opts.denyApps);
   const notes = noteTools();
   const target: DeskTarget = {};
   const tools: Tool[] = [];
-  if (!opts.viewOnly) tools.push(openAppTool(opts.denyApps, target), computerTool(opts.denyApps, HUMAN, { foreground: opts.foreground === true, target }));
+  if (!opts.viewOnly) tools.push(openAppTool(opts.denyApps, target), computerTool(opts.denyApps, HUMAN, { foreground: opts.foreground === true, target, ladder: { private: opts.privateInput !== false, borrow: opts.borrowPointer !== false } }));
   tools.push(ui.snapshot);
   if (!opts.viewOnly) tools.push(ui.act, deskTool(opts.denyApps));
   tools.push(screenshotTool, notes.note, notes.clear, confirmTool);
