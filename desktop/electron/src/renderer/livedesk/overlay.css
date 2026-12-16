@@ -11,9 +11,24 @@ body { user-select: none; -webkit-user-select: none; cursor: default; pointer-ev
   color: var(--text);
   font: 500 14px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
 }
-/* A developer screenshot shows the overlay over a stand-in desktop, so its edges can be judged. */
-:root[data-shot] .ld-stage { background: linear-gradient(135deg, #5b6c8f, #9aa7c2 55%, #c8b6a6); }
-:root[data-shot][data-theme="dark"] .ld-stage { background: linear-gradient(135deg, #141824, #2a3142 55%, #3b3340); }
+/* A developer screenshot shows the overlay over a stand-in desktop, so its edges can be judged.
+   It holds a light window (left) and a dark one (right, over the bottom centre), so captions and
+   cards are judged over both, and a grid every tenth of the screen, so a place given as fractions
+   can be checked where it is drawn (dev/livedesk-shots.ts). */
+:root[data-shot] .ld-stage { isolation: isolate; background: linear-gradient(135deg, #5b6c8f, #9aa7c2 55%, #c8b6a6); }
+:root[data-shot] .ld-stage::before, :root[data-shot] .ld-stage::after { content: ""; position: absolute; inset: 0; z-index: -1; }
+:root[data-shot] .ld-stage::before {
+  background:
+    linear-gradient(#f2f2f4, #f2f2f4) 6vw 10vh / 46vw 4vh no-repeat,
+    repeating-linear-gradient(#fff 0 3.2vh, #e9e9ee 3.2vh calc(3.2vh + 1px)) 6vw 14vh / 46vw 74vh no-repeat,
+    linear-gradient(#26272c, #26272c) 48vw 32vh / 46vw 4vh no-repeat,
+    repeating-linear-gradient(#1b1c20 0 3.2vh, #2c2d33 3.2vh calc(3.2vh + 1px)) 48vw 36vh / 46vw 58vh no-repeat;
+}
+:root[data-shot] .ld-stage::after {
+  background:
+    repeating-linear-gradient(to right, rgba(255, 0, 110, 0.35) 0 1px, transparent 1px 10vw),
+    repeating-linear-gradient(to bottom, rgba(255, 0, 110, 0.35) 0 1px, transparent 1px 10vh);
+}
 
 /* What every card shares: the panel's surface, its hairline, a soft shadow. */
 .ld-pill, .ld-notice, .ld-captions p, .ld-note, .ld-confirm, .ld-label {
@@ -40,12 +55,13 @@ body { user-select: none; -webkit-user-select: none; cursor: default; pointer-ev
 .ld-pill.state-acting { --tint: var(--warning); }
 .ld-pill.state-paused, .ld-pill.state-connecting, .ld-pill.state-ended { --tint: var(--muted); }
 .ld-notice { padding: 8px 14px; border-radius: 14px; font-size: 13px; text-align: center; animation: ld-in 0.18s ease both; }
+.ld-notice small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
 .ld-notice.tone-warn { border-color: color-mix(in srgb, var(--warning) 55%, var(--hairline)); }
 
 /* ------------------------------------------------ captions, bottom centre (over the Dock's height) */
 
 .ld-captions { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); width: min(900px, 86vw); display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.ld-captions p { margin: 0; padding: 10px 18px; border-radius: 18px; text-align: center; word-break: break-word; animation: ld-in 0.18s ease both; }
+.ld-captions p { margin: 0; padding: 10px 18px; border-radius: 18px; text-align: center; word-break: break-word; text-wrap: balance; animation: ld-in 0.18s ease both; }
 .ld-user { font-size: 14px; color: var(--muted); max-width: 80%; }
 .ld-said {
   font-size: 22px; line-height: 1.35; letter-spacing: -0.01em;
@@ -64,6 +80,8 @@ body { user-select: none; -webkit-user-select: none; cursor: default; pointer-ev
 .ld-pointer svg { position: absolute; left: -4px; top: -2px; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.35)); }
 .ld-pointer.idle { opacity: 0.45; transition: left 0.42s, top 0.42s, opacity 0.6s ease 1s; }
 .ld-label { position: absolute; left: 22px; top: 22px; padding: 4px 10px; border-radius: 10px; font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--text); }
+/* Near the right edge the label goes on the pointer's left, and under a box to its right end. */
+.ld-pointer.flip .ld-label { left: auto; right: 4px; }
 .ld-label-free { left: 50%; top: 92px; transform: translateX(-50%); }
 .ld-ring {
   position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%;
@@ -80,7 +98,7 @@ body { user-select: none; -webkit-user-select: none; cursor: default; pointer-ev
 
 .ld-note {
   position: absolute; max-width: 320px; padding: 10px 14px; border-radius: 14px;
-  font-size: 15px; line-height: 1.45; white-space: pre-wrap; word-break: break-word;
+  font-size: 15px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; text-wrap: pretty;
   border-left: 3px solid var(--warning); animation: ld-in 0.18s ease both;
 }
 .ld-caret { display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: -0.12em; background: var(--text); animation: ld-blink 0.8s steps(2) infinite; }
@@ -92,7 +110,10 @@ body { user-select: none; -webkit-user-select: none; cursor: default; pointer-ev
   padding: 18px 22px 16px; border-radius: 24px; text-align: center;
   border-color: color-mix(in srgb, var(--warning) 60%, var(--hairline)); animation: ld-pop 0.2s ease both;
 }
-.ld-question { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; }
+.ld-question { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; text-wrap: balance; }
+/* The question's Chinese breaks at spaces and punctuation, not inside a word ("全日|空"); a run with neither still wraps.
+   Not captions and notes: there it leaves lines too ragged. */
+.ld-question { word-break: keep-all; overflow-wrap: anywhere; }
 .ld-say { margin: 6px 0 12px; font-size: 13px; color: var(--muted); }
 .ld-keys { display: flex; justify-content: center; gap: 16px; }
 .ld-key { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }

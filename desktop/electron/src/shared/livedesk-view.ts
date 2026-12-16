@@ -42,7 +42,8 @@ export type DeskView = {
   ring: { x: number; y: number; at: number } | null;
   notes: DeskNote[];
   confirm: { id: string; question: string; since: number } | null;
-  notice: { text: string; tone: "info" | "warn"; at: number } | null;
+  /** `code`: the Server's error code, which the page says in the client's language (`text` is then its detail). */
+  notice: { text: string; tone: "info" | "warn"; at: number; code?: string } | null;
   ended: { reason: string; at: number } | null;
 };
 
@@ -131,7 +132,8 @@ export function reduceDesk(v: DeskView, m: DeskInput, now: number): DeskView {
       // Only the question it names: a newer one may already be on the card.
       return v.confirm && v.confirm.id !== m.id ? v : { ...v, confirm: null };
     case "ready":
-      return { ...v, ended: null };
+      // The session is up: "starting…" has said what it had to.
+      return { ...v, ended: null, notice: v.notice?.tone === "info" ? null : v.notice };
     case "state": {
       if (m.state === "ended") return { ...v, state: m.state, actions: [], confirm: null, ended: { reason: m.reason ?? "", at: now } };
       // Speaking over the model ends its line where it was.
@@ -160,9 +162,10 @@ export function reduceDesk(v: DeskView, m: DeskInput, now: number): DeskView {
     case "confirm":
       return { ...v, confirm: { id: m.id, question: m.question, since: now } };
     case "error":
-      return { ...v, notice: { text: m.message || m.code, tone: "warn", at: now } };
+      return { ...v, notice: { text: m.message, tone: "warn", at: now, code: m.code } };
     case "closed":
-      return { ...v, state: "ended", actions: [], confirm: null, assistant: endCaption(v.assistant, now), user: endCaption(v.user, now), ended: { reason: m.reason, at: now } };
+      // Nothing is being done any more: no pointer is left standing on the screen.
+      return { ...v, state: "ended", actions: [], pointer: null, ring: null, confirm: null, assistant: endCaption(v.assistant, now), user: endCaption(v.user, now), ended: { reason: m.reason, at: now } };
   }
 }
 
@@ -172,6 +175,44 @@ export function animating(v: DeskView, now: number, reduced = false): boolean {
   if (!reduced && v.notes.some((n) => !noteDone(n, now))) return true;
   if (v.ring && now - v.ring.at < 1000) return true;
   return confirmShown(v, now) || noticeShown(v, now);
+}
+
+// ---------------------------------------------------------------- the Server's words, in the client's
+
+/**
+ * The verbs of an action's label as the Server writes them (src/space/livedesk/tools/computer.ts
+ * `label`, tools/ui.ts: the accessibility action and the element's name), each a template of the
+ * client's language with `{rest}` for what follows.
+ */
+export const ACTION_VERBS = ["click", "double-click", "right-click", "move", "drag", "scroll down", "scroll up", "scroll", "type", "key", "wait", "press", "focus", "setValue", "showMenu", "increment", "decrement", "scrollTo"] as const;
+/** `type one`: "type 1 character", which a language may say apart from the others. */
+export type ActionVerb = (typeof ACTION_VERBS)[number] | "type one";
+
+/** An action's label in the client's language: its verb from `verbs`; a label of another shape as it is. */
+export function actionText(label: string, verbs: Partial<Record<ActionVerb, string>>): string {
+  // The longest verb first: "scroll down" before "scroll".
+  const verb = [...ACTION_VERBS].sort((a, b) => b.length - a.length).find((x) => label === x || label.startsWith(`${x} `));
+  if (!verb) return label;
+  let rest = label.slice(verb.length).trim();
+  // "type 12 characters", "wait 500 ms": the number alone; a label of another shape stays as it is.
+  if (verb === "type" || verb === "wait") {
+    const n = (verb === "type" ? /^(\d+) characters?$/ : /^(\d+) ms$/).exec(rest)?.[1];
+    if (!n) return label;
+    rest = n;
+  }
+  const template = verbs[verb === "type" && rest === "1" ? "type one" : verb];
+  if (!template) return label;
+  // Nothing after the verb: its quotes go with it.
+  return (rest ? template.replace("{rest}", rest) : template.replace(/[“"]?\{rest\}[”"]?/, "")).replace(/\s+/g, " ").trim();
+}
+
+/** The Server's reasons for an end (src/space/livedesk/session.ts, host.ts) that the page says in its own words; "" says none. */
+export const CLOSED_REASONS = ["stop", "client left", "closed", "idle", "max", "screen locked"] as const;
+
+/** The end's reason as the pill says it: a known one in the client's words ("" for none), another as the Server gave it. */
+export function closedText(reason: string, reasons: Partial<Record<(typeof CLOSED_REASONS)[number], string>>): string {
+  const known = (CLOSED_REASONS as readonly string[]).includes(reason) ? reasons[reason as (typeof CLOSED_REASONS)[number]] : undefined;
+  return known ?? reason;
 }
 
 // ---------------------------------------------------------------- the page's messages
@@ -188,6 +229,12 @@ export type DeskWords = {
   noKey: string;
   closed: string;
   closedReason: string;
+  /** The verbs of action labels (`actionText`). */
+  verbs: Partial<Record<ActionVerb, string>>;
+  /** The Server's reasons for an end (`closedText`). */
+  reasons: Partial<Record<(typeof CLOSED_REASONS)[number], string>>;
+  /** The Server's error codes, said in the client's language (its message is the detail). */
+  errors: Partial<Record<Extract<ServerMessage, { type: "error" }>["code"], string>>;
 };
 
 /** What the main process sends the page (src/main/livedesk-overlay.ts): its words and look, then each input. */

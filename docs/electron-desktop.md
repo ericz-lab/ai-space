@@ -1170,7 +1170,14 @@ the client's language (English or Chinese, `src/shared/strings/livedesk.ts`):
   same stays); `notes.clear` removes them;
 - **the confirm card**: the question, "say yes or no" and the two keys;
 - **notices**: errors, the Space being another machine, Live Desk off there, the microphone
-  refused.
+  refused. "Starting…" goes when `ready` comes.
+
+What the Server writes in English is said in the client's language: an action's verb (`click`,
+`type 12 characters`, `press Save`: "点击", "输入 12 个字符", "点按“Save”"; `actionText`), the
+reasons an end has (`idle`, `max`, `screen locked`; `stop` and `client left` say none;
+`closedText`), and an error's code, with the Server's own message under it. An element's label
+goes under its box (above it at the bottom of the screen), so it covers neither the box nor the
+pointer; near the right edge it keeps inside the screen.
 
 With reduced motion nothing glides, pulses or types out (notes show whole); fades stay.
 
@@ -1180,8 +1187,8 @@ The logic is unit-tested (`src/main/livedesk.test.ts`: the session against a scr
 `src/shared/livedesk.test.ts`: the hotkey, the messages, the display, the view, the notes' typing,
 the jitter buffer and the worklet's source). Not yet run on a machine:
 
-- the overlay's look in both themes and languages, over a full-screen app, and that it never takes
-  the focus or a click;
+- the overlay over a real full-screen app, and that it never takes the focus or a click (its look in
+  both themes and languages is drawn by `bun run livedesk-shots`);
 - the microphone and the speaker together: that echo cancellation keeps the model from hearing
   itself through the speakers, and that playback has no gaps;
 - whether the helper's frames leave the overlay out on macOS (above), and the Linux overlay seen
@@ -1605,6 +1612,16 @@ no fixture for.
   socket's `start`, `Origin` and cookie, the notes. Nothing is pasted, no microphone or screen is
   read, and every `--screenshot` run keeps the key hook off. `bun run voice --shots` saves every
   overlay state in light, dark and Chinese to `dist/shots/voice`.
+- **Live Desk's overlay** (`bun run livedesk-shots` in `desktop/electron`, `dev/livedesk-shots.ts`).
+  A scripted session of the Server's own messages (ready, listening, captions streaming, acting,
+  a pointer move, a click and its ring, element boxes, typing, a note typing out and replaced, a
+  confirm, paused, an error, closed) goes through the client's session (`src/main/livedesk.ts`,
+  `src/main/drive/livedesk-shots.ts`) to the overlay's page, and a PNG is saved after each step at
+  1440x900, in light and dark, English and Chinese, into `dist/shots/livedesk`
+  (`livedesk-<nn>-<step>-<theme>[-zh].png`). The page draws a stand-in desktop behind: a light
+  window, a dark one, and a grid every tenth of the screen to check places given as fractions.
+  Hidden runs with `AI_SPACE_DEV_DRIVE=1` and a throwaway `--user-data`: no Space is called, no
+  microphone opened, no sound played, no shortcut registered.
 - **The self-test** (`bun dev/lifecycle.ts`) is a visible run of about twenty seconds with
   `--selftest`. It checks the window's life (close hides, the Dock's `activate` and the tray's Open
   bring it back), the tray's menu and icon, the application menu's shortcuts and a click on its

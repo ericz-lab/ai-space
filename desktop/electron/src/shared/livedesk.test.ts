@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { parseFlags, windowless } from "./flags.ts";
 import { confirmKeys, DEFAULT_LIVEDESK_SHORTCUT, HotkeyRules, LIVEDESK_SHORTCUTS, liveDeskAccelerator, liveDeskShortcutText, parseLiveDeskSettings, parseServerMessage, parseStatus, pickDisplay } from "./livedesk.ts";
 import { PcmJitter, speakerProcessor } from "./livedesk-audio.ts";
-import { CAPTION_HOLD_MS, captionShown, commonPrefix, confirmShown, CONFIRM_MS, type DeskInput, type DeskView, emptyDesk, isClick, noteShown, reduceDesk, replaceNote } from "./livedesk-view.ts";
+import { actionText, CAPTION_HOLD_MS, captionShown, closedText, commonPrefix, confirmShown, CONFIRM_MS, type DeskInput, type DeskView, emptyDesk, isClick, noteShown, reduceDesk, replaceNote } from "./livedesk-view.ts";
 import { ORDER_SHORTCUTS, orderAccelerator } from "./quick-order.ts";
 import { SHORTCUTS, shortcutAccelerator } from "./quick-chat.ts";
 import { en, zh } from "./strings/livedesk.ts";
@@ -194,6 +194,44 @@ describe("the overlay's view", () => {
       [0, { type: "notice", text: "another machine", tone: "warn" }],
     ]);
     expect(idle).toMatchObject({ state: "ended", ended: null, notice: { text: "another machine" } });
+    // No pointer is left standing once it ended.
+    const after = run([
+      [0, { type: "action", id: "a", phase: "start", kind: "click", label: "click", at: { x: 0.5, y: 0.5 } }],
+      [5, { type: "closed", reason: "stop" }],
+    ]);
+    expect(after).toMatchObject({ pointer: null, ring: null });
+  });
+  test("ready ends the starting word; an error keeps its code for the page's words", () => {
+    let v = run([
+      [0, { type: "notice", text: "Starting…", tone: "info" }],
+      [5, { type: "ready", id: "s", model: "m", input: true, ax: true, screen: { width: 10, height: 10 }, audio: { sampleRate: 24000 } }],
+    ]);
+    expect(v.notice).toBeNull();
+    v = run([[0, { type: "notice", text: "the microphone", tone: "warn" }], [5, { type: "ready", id: "s", model: "m", input: true, ax: true, screen: { width: 10, height: 10 }, audio: { sampleRate: 24000 } }]]);
+    expect(v.notice?.text).toBe("the microphone");
+    v = reduceDesk(v, { type: "error", code: "busy", message: "a session is open" }, 10);
+    expect(v.notice).toMatchObject({ text: "a session is open", code: "busy", tone: "warn" });
+  });
+  test("the Server's action labels and end reasons in the client's words", () => {
+    const words = (k: keyof typeof zh) => zh[k];
+    const verbs = { click: words("liveDeskDoClick"), "scroll down": words("liveDeskDoScrollDown"), scroll: words("liveDeskDoScroll"), type: words("liveDeskDoType"), "type one": words("liveDeskDoTypeOne"), wait: words("liveDeskDoWait"), press: words("liveDeskDoPress"), key: words("liveDeskDoKey") };
+    expect(actionText("click", verbs)).toBe("点击");
+    expect(actionText("scroll down", verbs)).toBe("向下滚动");
+    expect(actionText("type 12 characters", verbs)).toBe("输入 12 个字符");
+    expect(actionText("type 1 character", verbs)).toBe("输入 1 个字符");
+    expect(actionText("wait 500 ms", verbs)).toBe("等待 500 毫秒");
+    expect(actionText("press 保存", verbs)).toBe("点按“保存”");
+    expect(actionText("press", verbs)).toBe("点按");
+    expect(actionText("key ⌘ S", verbs)).toBe("按键 ⌘ S");
+    // Another shape, or a verb with no words: as the Server wrote it.
+    expect(actionText("typewriter", verbs)).toBe("typewriter");
+    expect(actionText("drag", verbs)).toBe("drag");
+    expect(actionText("type the address", verbs)).toBe("type the address");
+    expect(actionText("type 3 characters", { type: en.liveDeskDoType })).toBe("type 3 characters");
+    const reasons = { stop: "", idle: zh.liveDeskReasonIdle };
+    expect(closedText("stop", reasons)).toBe("");
+    expect(closedText("idle", reasons)).toBe("一段时间没有动静");
+    expect(closedText("helper exited (1)", reasons)).toBe("helper exited (1)");
   });
 });
 

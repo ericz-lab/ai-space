@@ -15,7 +15,8 @@
  *   src/main/livedesk-overlay.ts with its page src/renderer/livedesk/; the rules
  *   src/shared/livedesk.ts and livedesk-view.ts.
  *
- * Every hidden `--screenshot` run registers no shortcut and opens no overlay.
+ * Every hidden `--screenshot` run registers no shortcut and opens no overlay, except the developer
+ * drive's pictures of it (`--livedesk-shots=<dir>`, src/main/drive/livedesk-shots.ts).
  */
 import { app, globalShortcut } from "electron";
 import { join } from "node:path";
@@ -25,6 +26,8 @@ import { confirmKeys, LIVEDESK_SHORTCUTS, LIVEDESK_SOCKET, LIVEDESK_STATUS, live
 import type { DeskWords } from "../../shared/livedesk-view.ts";
 import { isLocalSpace } from "../../shared/preview.ts";
 import type { Feature } from "../ctx.ts";
+import { liveDeskShots } from "../drive/livedesk-shots.ts";
+import { devDrive } from "../drive/selftest-hooks.ts";
 import { LiveDesk, type LiveDeskKey } from "../livedesk.ts";
 import { LiveDeskOverlay } from "../livedesk-overlay.ts";
 import { sessionCookies } from "../protocol.ts";
@@ -44,7 +47,10 @@ export const liveDeskFeature: Feature = {
 
     let bound: string | null = null;
     let registered = false;
-    const hintKey = () => (registered ? liveDeskShortcutText(settings().shortcut, platform) : "");
+    // The developer drive's pictures of the overlay (dev/livedesk-shots.ts): a hidden run only.
+    const shots = quiet && devDrive() ? process.argv.find((a) => a.startsWith("--livedesk-shots="))?.slice(17) : undefined;
+    // A picture shows the hint a person sees: the shortcut as if bound (a hidden run binds none).
+    const hintKey = () => (registered || shots ? liveDeskShortcutText(settings().shortcut, platform) : "");
     const words = (): DeskWords => ({
       states: {
         connecting: t("liveDeskConnecting"),
@@ -64,6 +70,36 @@ export const liveDeskFeature: Feature = {
       noKey: keys.noText,
       closed: t("liveDeskClosed"),
       closedReason: t("liveDeskClosedReason", { reason: "{reason}" }),
+      verbs: {
+        click: t("liveDeskDoClick"),
+        "double-click": t("liveDeskDoDoubleClick"),
+        "right-click": t("liveDeskDoRightClick"),
+        move: t("liveDeskDoMove"),
+        drag: t("liveDeskDoDrag"),
+        "scroll down": t("liveDeskDoScrollDown"),
+        "scroll up": t("liveDeskDoScrollUp"),
+        scroll: t("liveDeskDoScroll"),
+        type: t("liveDeskDoType"),
+        "type one": t("liveDeskDoTypeOne"),
+        key: t("liveDeskDoKey"),
+        wait: t("liveDeskDoWait"),
+        press: t("liveDeskDoPress"),
+        focus: t("liveDeskDoFocus"),
+        setValue: t("liveDeskDoSetValue"),
+        showMenu: t("liveDeskDoShowMenu"),
+        increment: t("liveDeskDoIncrement"),
+        decrement: t("liveDeskDoDecrement"),
+        scrollTo: t("liveDeskDoScrollTo"),
+      },
+      reasons: { stop: "", "client left": "", closed: "", idle: t("liveDeskReasonIdle"), max: t("liveDeskReasonMax"), "screen locked": t("liveDeskReasonLocked") },
+      errors: {
+        unavailable: t("liveDeskErrorUnavailable"),
+        busy: t("liveDeskErrorBusy"),
+        no_model: t("liveDeskErrorNoModel"),
+        no_host: t("liveDeskErrorNoHost"),
+        local_only: t("liveDeskErrorLocalOnly"),
+        invalid_request: t("liveDeskErrorInvalid"),
+      },
     });
     const overlay = new LiveDeskOverlay({ distDir: join(app.getAppPath(), "dist"), platform, quiet, log: ctx.log, words });
 
@@ -171,6 +207,7 @@ export const liveDeskFeature: Feature = {
     });
 
     bindShortcut();
+    if (shots) void liveDeskShots({ overlay, dir: shots, say: t, zh: ctx.i18n.lang() === "zh", theme: ctx.flags.theme ?? "light", out: (l) => console.log(`[livedesk] ${l}`) });
     if (ctx.flags.liveDesk && !quiet) setTimeout(() => desk.press(), 1500);
   },
 };

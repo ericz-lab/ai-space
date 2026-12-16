@@ -15,6 +15,7 @@
     "package": "bun build.ts && bun package.ts",
     "shots": "bun dev/screenshots.ts",
     "ornament-shots": "bun dev/ornament-shots.ts",
+    "livedesk-shots": "bun dev/livedesk-shots.ts",
     "fake-space": "bun dev/fake-space.ts",
     "voice": "bun dev/voice-drive.ts",
     "desktop-selftest": "bun dev/desktop-selftest.ts",

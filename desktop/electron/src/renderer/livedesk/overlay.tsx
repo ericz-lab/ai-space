@@ -16,7 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { captureProcessor } from "../../../../../src/web/voice.ts";
 import { speakerProcessor } from "../../shared/livedesk-audio.ts";
-import { animating, captionShown, confirmShown, type DeskInput, type DeskPush, type DeskView, type DeskWords, emptyDesk, noteShown, noticeShown, reduceDesk } from "../../shared/livedesk-view.ts";
+import { actionText, animating, captionShown, closedText, confirmShown, type DeskInput, type DeskPush, type DeskView, type DeskWords, emptyDesk, noteShown, noticeShown, reduceDesk } from "../../shared/livedesk-view.ts";
 import "../../../../../src/web/styles.css";
 import "./overlay.css";
 
@@ -130,8 +130,12 @@ api.onSpeaker((pcm) => {
   else if (s.waiting.length < 200) s.waiting.push(b);
 });
 
+/** A developer screenshot run (dev/livedesk-shots.ts): no sound is made. */
+let shotRun = false;
+
 /** What an input does to the audio, beside what it draws. */
 function audioOf(m: DeskInput): void {
+  if (shotRun) return;
   if (m.type === "ready") startSpeaker(m.audio.sampleRate);
   else if (m.type === "flush" || m.type === "reset" || m.type === "idle") flushSpeaker();
   else if (m.type === "closed") {
@@ -157,7 +161,10 @@ const fill = (template: string, reason: string) => template.replace("{reason}", 
 
 function Pill({ v, w, now }: { v: DeskView; w: DeskWords; now: number }) {
   const ended = v.state === "ended";
-  const label = ended ? (v.ended?.reason ? fill(w.closedReason, v.ended.reason) : w.closed) : w.states[v.state];
+  const reason = v.ended ? closedText(v.ended.reason, w.reasons) : "";
+  const label = ended ? (reason ? fill(w.closedReason, reason) : w.closed) : w.states[v.state];
+  // An error of the Server: its code in the client's words, its own message (English) as the detail.
+  const said = v.notice?.code ? w.errors[v.notice.code as keyof DeskWords["errors"]] : undefined;
   const hint = ended ? "" : v.state === "acting" ? `${w.esc} · ${w.hint}` : w.hint;
   // Ended with no session behind it: a notice alone (the Space is another machine, Live Desk is off there).
   const pill = !ended || !!v.ended;
@@ -170,7 +177,12 @@ function Pill({ v, w, now }: { v: DeskView; w: DeskWords; now: number }) {
           {hint && <small>{hint}</small>}
         </div>
       )}
-      {noticeShown(v, now) && v.notice && <div className={`ld-notice tone-${v.notice.tone}`}>{v.notice.text}</div>}
+      {noticeShown(v, now) && v.notice && (
+        <div className={`ld-notice tone-${v.notice.tone}`}>
+          {said ?? (v.notice.text || v.notice.code)}
+          {said && v.notice.text && <small>{v.notice.text}</small>}
+        </div>
+      )}
     </div>
   );
 }
@@ -187,20 +199,28 @@ function Captions({ v, now }: { v: DeskView; now: number }) {
   );
 }
 
-function Actions({ v }: { v: DeskView }) {
+function Actions({ v, w }: { v: DeskView; w: DeskWords }) {
   const last = v.actions[v.actions.length - 1];
+  const label = last ? actionText(last.label, w.verbs) : "";
+  // An element's label goes under its box, where it covers neither the box nor the pointer in it.
+  const under = last?.box;
   return (
     <>
       {v.actions.map((a) =>
         a.box ? <div key={`box-${a.id}`} className="ld-box" style={{ left: `${a.box.x * 100}%`, top: `${a.box.y * 100}%`, width: `${a.box.w * 100}%`, height: `${a.box.h * 100}%` }} /> : null,
       )}
       {v.pointer && (
-        <div className={`ld-pointer${v.actions.length ? "" : " idle"}`} style={{ left: `${v.pointer.x * 100}%`, top: `${v.pointer.y * 100}%` }}>
+        <div className={`ld-pointer${v.actions.length ? "" : " idle"}${v.pointer.x > 0.8 ? " flip" : ""}`} style={{ left: `${v.pointer.x * 100}%`, top: `${v.pointer.y * 100}%` }}>
           <Cursor />
-          {last && <span className="ld-label">{last.label}</span>}
+          {last && !under && <span className="ld-label">{label}</span>}
         </div>
       )}
-      {!v.pointer && last && <div className="ld-label ld-label-free">{last.label}</div>}
+      {under && (
+        <div className="ld-label" style={{ ...(under.x + under.w > 0.8 ? { right: `${(1 - under.x - under.w) * 100}%`, left: "auto" } : { left: `${under.x * 100}%` }), ...(under.y + under.h > 0.92 ? { top: "auto", bottom: `calc(${(1 - under.y) * 100}% + 10px)` } : { top: `calc(${(under.y + under.h) * 100}% + 10px)` }) }}>
+          {label}
+        </div>
+      )}
+      {!v.pointer && last && !under && <div className="ld-label ld-label-free">{label}</div>}
       {v.ring && <span key={v.ring.at} className="ld-ring" style={{ left: `${v.ring.x * 100}%`, top: `${v.ring.y * 100}%` }} />}
     </>
   );
@@ -267,6 +287,7 @@ function Overlay() {
         root.style.colorScheme = m.dark ? "dark" : "light";
         root.dataset.platform = m.platform;
         root.toggleAttribute("data-shot", !!m.shot);
+        shotRun = !!m.shot;
         setHello(m);
         return;
       }
@@ -282,7 +303,7 @@ function Overlay() {
   return (
     <div className="ld-stage">
       <Notes v={view} now={now} />
-      <Actions v={view} />
+      <Actions v={view} w={w} />
       <Confirm v={view} w={w} now={now} />
       <Captions v={view} now={now} />
       <Pill v={view} w={w} now={now} />
