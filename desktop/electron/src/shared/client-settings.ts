@@ -18,7 +18,7 @@ import type { SpaceState } from "../core/check.ts";
  * `desk-pet` is not among them: its rows are under the pet row of the Space's General
  * (`PET_SLOT`), and the client's language and appearance are the Space's own controls.
  */
-export const CLIENT_SECTIONS = ["connections", "local-space", "quick-chat", "quick-order", "voice", "floating-ball", "downloads", "notifications", "general", "desk-pet"] as const;
+export const CLIENT_SECTIONS = ["connections", "local-space", "quick-chat", "quick-order", "voice", "live-desk", "floating-ball", "downloads", "notifications", "general", "desk-pet"] as const;
 export type ClientSection = (typeof CLIENT_SECTIONS)[number];
 
 /** The group's id in the Settings page's navigation; its one item is `client:desktop`, a part of it `client:<section>`. */
@@ -111,6 +111,8 @@ export const SETTINGS_TAB_CHANNELS: ReadonlySet<string> = new Set([
   "voice.targets",
   "voice.permission",
   "voice.portal",
+  "liveDesk.setShortcut",
+  "liveDesk.toggle",
   "floatingBall.set",
   "deskPet.set",
 ]);

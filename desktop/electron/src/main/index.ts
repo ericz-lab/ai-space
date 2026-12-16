@@ -47,7 +47,7 @@ import { SocketBridge, trustSystemCertificates } from "./ws-bridge.ts";
 declare const __VERSION__: string;
 
 const flags = parseFlags(process.argv);
-// `--dictate`, `--quick-chat` or `--quick-order` alone starts as `--hidden` does: the window is made but not shown.
+// `--dictate`, `--livedesk`, `--quick-chat` or `--quick-order` alone starts as `--hidden` does: the window is made but not shown.
 if (windowless(process.argv)) flags.hidden = true;
 const platform = asPlatform(process.platform);
 const drawn = flags.platform ?? platform;
@@ -872,7 +872,7 @@ app.on("second-instance", (_e, argv) => {
   }
   if (asked.quickChat) runCommand("quickChat.open");
   if (asked.quickOrder) runCommand("quickOrder.open");
-  // `--dictate` alone is voice's (features/voice.ts toggles a recording), `--quick-chat` alone opens
+  // `--dictate` alone is voice's (features/voice.ts toggles a recording), `--livedesk` Live Desk's, `--quick-chat` alone opens
   // only Quick Chat, `--quick-order` only Quick Order's box: the window stays as it is.
   if (!link && !asked.route && !asked.open && !windowless(argv)) showWindow();
   for (const l of secondListeners) l(argv);

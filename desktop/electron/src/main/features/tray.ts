@@ -4,12 +4,14 @@
  * "N working"), up to three running turns (each opens its conversation as the panel's chat page in a
  * tab) and up to four unread threads (each opens its link, else the Inbox's tab, and is marked read), the
  * Inbox (its tab) with its count; this computer's Space's status line (Settings at its section); then Quick
- * Chat and Screenshot Order… with their shortcuts, Open, Settings, Quit. The unread count
+ * Chat, Screenshot Order… and Start Live Desk (Stop Live Desk while it runs) with their shortcuts,
+ * Open, Settings, Quit. The unread count
  * of every Space stands beside the icon on macOS and in the tooltip; the icon carries a dot while an
  * agent works anywhere.
  */
 import { join } from "node:path";
 import { app } from "electron";
+import type { LiveDeskState } from "../../shared/livedesk.ts";
 import type { LocalSpaceView } from "../../shared/local-space.ts";
 import { clickTarget, markBody } from "../../shared/notifications.ts";
 import { chatHref } from "../../../../../src/web/panel-link.ts";
@@ -61,6 +63,7 @@ export const trayFeature: Feature = {
       inbox: (id) => ctx.nav.perform(builtinPage("inbox"), id),
       quickChat: () => ctx.commands.run("quickChat.open"),
       quickOrder: () => ctx.commands.run("quickOrder.open"),
+      liveDesk: () => ctx.commands.run("liveDesk.toggle"),
       startLocal: () => ctx.commands.run("localSpace.start"),
       localSettings: () => ctx.nav.settings("local-space"),
       preferences: () => ctx.commands.run("preferences"),
@@ -76,7 +79,8 @@ export const trayFeature: Feature = {
       const qc = ctx.state.get().features["quick-chat"] as QuickChatState;
       const qo = ctx.state.get().features["quick-order"] as QuickChatState;
       const shortcutOf = (s: QuickChatState) => (s ? (s.accelerator && s.registered ? { accelerator: s.accelerator } : {}) : null);
-      const m = trayModel(ctx, shortcutOf(qc), ctx.state.get().features["local-space"] as LocalSpaceView | undefined, shortcutOf(qo));
+      const ld = ctx.state.get().features.livedesk as LiveDeskState | undefined;
+      const m = trayModel(ctx, shortcutOf(qc), ctx.state.get().features["local-space"] as LocalSpaceView | undefined, shortcutOf(qo), ld ? { running: ld.running, ...(ld.accelerator && ld.registered ? { accelerator: ld.accelerator } : {}) } : null);
       const key = JSON.stringify(m);
       if (key === last && tray.shown) return;
       last = key;

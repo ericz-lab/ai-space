@@ -2,7 +2,8 @@
  * The tray's menu as data (src/main/tray.ts shows it), for the macOS menu bar and the Windows
  * notification area: each saved Space with its state (Sign In, Offline, "N working"), up to
  * three running turns (each opens its conversation) and up to four unread threads (each opens its
- * link or the Inbox) with the Inbox and its count; then Quick Chat, Open, Settings, Quit. Beside
+ * link or the Inbox) with the Inbox and its count; then Quick Chat, Screenshot Order, Live Desk
+ * (Start, or Stop while it runs), Open, Settings, Quit. Beside
  * the macOS icon stands the unread count of the Space on show, as its Inbox tile has it. No
  * Electron here.
  */
@@ -43,6 +44,8 @@ export type TrayModel = {
   quickChat: { label: string; accelerator?: string } | null;
   /** Quick Order's Screenshot Order… with its shortcut (src/main/features/quick-order.ts). */
   quickOrder: { label: string; accelerator?: string } | null;
+  /** Live Desk's Start (with its shortcut) or Stop while a session runs (src/main/features/livedesk.ts). */
+  liveDesk: { label: string; accelerator?: string } | null;
   /** This computer's Space: its status line, and Start while the client's own Server is stopped; absent with none here. */
   local?: { status: string; start?: string };
   open: string;
@@ -59,6 +62,7 @@ export type TrayActions = {
   inbox: (spaceId: string) => void;
   quickChat: () => void;
   quickOrder: () => void;
+  liveDesk: () => void;
   startLocal: () => void;
   /** This computer's Space's status line: Settings at its section. */
   localSettings: () => void;
@@ -88,7 +92,13 @@ export function traySpace(t: (key: Key, vars?: Vars) => string, sp: Pick<Space, 
   };
 }
 
-export function trayModel(ctx: { brand: string; i18n: Pick<Ctx["i18n"], "t">; connections: { all(): { id: string }[] }; spaces: { selected(): Pick<Space, "conn"> | undefined; get(id: string): Pick<Space, "conn" | "monitor"> | undefined } }, quickChat: { accelerator?: string } | null = null, local?: LocalSpaceView, quickOrder: { accelerator?: string } | null = null): TrayModel {
+export function trayModel(
+  ctx: { brand: string; i18n: Pick<Ctx["i18n"], "t">; connections: { all(): { id: string }[] }; spaces: { selected(): Pick<Space, "conn"> | undefined; get(id: string): Pick<Space, "conn" | "monitor"> | undefined } },
+  quickChat: { accelerator?: string } | null = null,
+  local?: LocalSpaceView,
+  quickOrder: { accelerator?: string } | null = null,
+  liveDesk: { accelerator?: string; running: boolean } | null = null,
+): TrayModel {
   const t = ctx.i18n.t;
   const sel = ctx.spaces.selected();
   const spaces = ctx.connections
@@ -107,6 +117,7 @@ export function trayModel(ctx: { brand: string; i18n: Pick<Ctx["i18n"], "t">; co
     spaces: spaces.map((sp) => traySpace(t, sp, sp.conn.id === sel?.conn.id)),
     quickChat: quickChat ? { label: t("quickChat"), ...(quickChat.accelerator ? { accelerator: quickChat.accelerator } : {}) } : null,
     quickOrder: quickOrder ? { label: t("quickOrderMenu"), ...(quickOrder.accelerator ? { accelerator: quickOrder.accelerator } : {}) } : null,
+    liveDesk: liveDesk ? (liveDesk.running ? { label: t("liveDeskStop") } : { label: t("liveDeskStart"), ...(liveDesk.accelerator ? { accelerator: liveDesk.accelerator } : {}) }) : null,
     ...(line ? { local: { status: t(LOCAL_STATUS[line.status]), ...(line.start ? { start: t("localTrayStart") } : {}) } } : {}),
     open: t("trayOpen", { brand: ctx.brand }),
     preferences: t("preferences"),
@@ -145,6 +156,7 @@ export function trayTemplate(m: TrayModel, a: TrayActions): MenuItemConstructorO
   }
   if (m.quickChat) items.push({ label: m.quickChat.label, ...(m.quickChat.accelerator ? { accelerator: m.quickChat.accelerator, registerAccelerator: false } : {}), click: a.quickChat });
   if (m.quickOrder) items.push({ label: m.quickOrder.label, ...(m.quickOrder.accelerator ? { accelerator: m.quickOrder.accelerator, registerAccelerator: false } : {}), click: a.quickOrder });
+  if (m.liveDesk) items.push({ label: m.liveDesk.label, ...(m.liveDesk.accelerator ? { accelerator: m.liveDesk.accelerator, registerAccelerator: false } : {}), click: a.liveDesk });
   items.push({ label: m.open, click: a.open }, { type: "separator" }, { label: m.preferences, click: a.preferences }, { type: "separator" }, { label: m.quit, click: a.quit });
   return items;
 }

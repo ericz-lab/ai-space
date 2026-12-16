@@ -31,6 +31,7 @@ import { DeskPetPrefs, FloatingBallPrefs, IconBall, IconPet } from "./OrnamentPr
 import { QuickChatIcon, QuickChatPrefs } from "./QuickChatPrefs.tsx";
 import { QuickOrderIcon, QuickOrderPrefs } from "./QuickOrderPrefs.tsx";
 import { IconVoice, VoicePrefs } from "./Voice.tsx";
+import { LiveDeskIcon, LiveDeskPrefs } from "./LiveDeskPrefs.tsx";
 import { RemoteForm } from "./Welcome.tsx";
 import "./client-settings.css";
 
@@ -43,6 +44,7 @@ export const SECTIONS: ClientSectionEntry[] = [
   { id: "quick-chat", label: "quickChatSection", icon: <QuickChatIcon />, render: () => <QuickChatPrefs /> },
   { id: "quick-order", label: "quickOrder", icon: <QuickOrderIcon />, render: () => <QuickOrderPrefs /> },
   { id: "voice", label: "voiceSection", icon: <IconVoice />, render: () => <VoicePrefs /> },
+  { id: "live-desk", label: "liveDesk", icon: <LiveDeskIcon />, render: () => <LiveDeskPrefs /> },
   { id: "floating-ball", label: "floatingBall", icon: <IconBall />, render: () => <FloatingBallPrefs /> },
   { id: "downloads", label: "downloadsSection", icon: <DownloadsIcon />, render: () => <DownloadsPrefs /> },
   { id: "notifications", label: "notificationsSection", icon: <NotificationsIcon />, render: () => <NotificationsPrefs /> },

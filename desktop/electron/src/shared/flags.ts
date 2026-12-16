@@ -43,7 +43,8 @@
  *                          denied, sending, kept, failed, no-orders; the stand-in screen, never the real one),
  *                          or of its screenshot editor with sample marks (editor)
  *
- * Not developer flags: `--dictate` toggles voice input and `--note` a spoken note (features/voice.ts).
+ * Not developer flags: `--dictate` toggles voice input and `--note` a spoken note (features/voice.ts);
+ * `--livedesk` is Live Desk's shortcut (features/livedesk.ts: start, interrupt, twice to end).
  * Asked alone, at the first launch or a second one, they, `--quick-chat` and `--quick-order` leave the main window as
  * it is (`windowless`).
  */
@@ -73,6 +74,7 @@ export type Flags = {
   selftest: boolean;
   dictate: boolean;
   note: boolean;
+  liveDesk: boolean;
   quickChat: boolean;
   quickChatShot?: string;
   quickOrder: boolean;
@@ -119,6 +121,7 @@ export function parseFlags(argv: readonly string[]): Flags {
     selftest: has("selftest"),
     dictate: has("dictate"),
     note: has("note"),
+    liveDesk: has("livedesk"),
     quickChat: has("quick-chat"),
     ...(/^[a-z-]{1,32}$/.test(value("quick-chat-shot") ?? "") ? { quickChatShot: value("quick-chat-shot") } : {}),
     quickOrder: has("quick-order"),
@@ -128,11 +131,11 @@ export function parseFlags(argv: readonly string[]): Flags {
 
 /**
  * A launch that asks only for what has a window of its own or none, `--dictate` (voice input),
- * `--note` (a spoken note), `--quick-chat` or `--quick-order`, with no `aispace://` link, `--route` or `--open` beside it: it shows no main
+ * `--note` (a spoken note), `--livedesk` (Live Desk), `--quick-chat` or `--quick-order`, with no `aispace://` link, `--route` or `--open` beside it: it shows no main
  * window (at the first launch the window is made hidden), so dictated words go into the app in
  * front and Quick Chat and Quick Order open alone.
  */
 export function windowless(argv: readonly string[]): boolean {
   const f = parseFlags(argv);
-  return (f.dictate || f.note || f.quickChat || f.quickOrder) && !f.route && !f.open && !argv.some((a) => /^aispace:/i.test(a));
+  return (f.dictate || f.note || f.liveDesk || f.quickChat || f.quickOrder) && !f.route && !f.open && !argv.some((a) => /^aispace:/i.test(a));
 }

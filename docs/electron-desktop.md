@@ -568,7 +568,8 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
 
   Then come this computer's Space's status line (and Start while the client's own Server is
   stopped; [This computer's Space](#settings--this-computers-space)), Quick Chat and Screenshot
-  Order… ([Quick Order](#quick-order)), each with its shortcut, Open, Settings and Quit. The title (macOS)
+  Order… ([Quick Order](#quick-order)) and Start Live Desk (Stop Live Desk while it runs,
+  [Live Desk](#live-desk)), each with its shortcut, Open, Settings and Quit. The title (macOS)
   carries the unread count of the Space on show, the number its Inbox tile has (quiet apps' feeds
   left out, [notify.md](notify.md#inbox)), so another Space's backlog does not fill the menu bar; the
   tooltip carries the unread count of every Space. The macOS icon is a template image whose mark
@@ -604,7 +605,7 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   - `chat?agent=&text=` opens Quick Chat with that agent. The text goes into the field without
     being sent (at most 20,000 characters).
 - **Second launch.** A second launch hands over its `aispace://` link, `--route`, `--open`,
-  `--quick-chat`, `--quick-order`, `--dictate` and `--note` to the running client, then exits. With none
+  `--quick-chat`, `--quick-order`, `--dictate`, `--note` and `--livedesk` to the running client, then exits. With none
   of them the window is shown.
 - **`--quick-chat`** opens [Quick Chat](#quick-chat) only: asked alone it shows no main window, at
   the first launch (the window is made hidden) and from a second launch.
@@ -613,6 +614,8 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
 - **`--dictate`** toggles voice input ([Voice in any app](#voice-in-any-app)). Asked alone it shows
   no window, at the first launch (the window is made hidden) and from a second launch, so the words
   go into the app in front; beside a link, `--route` or `--open` those still show it.
+- **`--livedesk`** is a press of [Live Desk](#live-desk)'s shortcut (start; while it runs interrupt,
+  twice to end), windowless the same way.
 - **Close** is Cmd/Ctrl+W (on macOS in the Window menu): it hides the window.
 - **Quit** ends the client only. The Space, its apps and its runs go on (stopping this computer's
   Space is Settings' Stop, [This computer's Space](#this-computers-space)), and a run whose
@@ -638,6 +641,7 @@ kept in `desktop-settings.json`.
 - **Quick Chat**: the global shortcut ([Quick Chat](#quick-chat)).
 - **Quick Order**: the global shortcut of the screenshot order ([Quick Order](#quick-order)).
 - **Voice**: see [Voice in any app](#voice-in-any-app).
+- **Live Desk**: its global shortcut and Start/Stop ([Live Desk](#live-desk)).
 - **Floating Ball** ([On the desktop](#on-the-desktop)).
 - **Downloads**: the folder, a save dialog for each file, the list opened at each start
   ([Downloads](#downloads)).
@@ -1057,6 +1061,132 @@ It shows:
   - Windows: the microphone switch.
   - Every OS: the key hook's state.
 - **Try it**: records and shows what was heard, without pasting.
+
+## Live Desk
+
+Talk with an assistant that hears you, watches this screen, speaks back and works on the screen
+while you keep talking ([livedesk.md](livedesk.md) is the design and the Server's side). The client
+is the microphone, the speaker, the overlay and the keys: `src/main/features/livedesk.ts`, the
+session `src/main/livedesk.ts`, the overlay `src/main/livedesk-overlay.ts` with its page
+`src/renderer/livedesk/` and its preload `src/preload/livedesk-overlay.ts`; the rules
+`src/shared/livedesk.ts`, `livedesk-view.ts` and `livedesk-audio.ts`. The socket's messages are the
+Server's own types (`src/space/livedesk/types.ts`, imported as types; what comes in is decoded,
+and a message this client does not know is skipped).
+
+### Start, interrupt, end
+
+- **The shortcut** (Settings › Live Desk): ⌃⌘J by default on macOS, Ctrl+Alt+J elsewhere; ⌃⌘K,
+  ⇧⌘J (Ctrl+Alt+K, Ctrl+Shift+J) or Off. None is Quick Chat's, Quick Order's or a menu's, and voice
+  input holds a lone modifier, which a chord with a letter cancels, so the two never meet. Ctrl+Alt+L
+  is not offered: KDE and older Ubuntu lock the screen with it. Settings says when another app holds
+  it, and on Wayland, where apps get no shortcut, to bind `--livedesk` instead.
+- **A press** starts. While a session runs a press interrupts (what is being said and done stops,
+  the speaker is emptied at once), and a second press within 1.5 s ends it. The press that started
+  does not count towards that double (`HotkeyRules`). `--livedesk` (also from a second launch) is
+  the same press, so a desktop's own shortcut bound to it works the same.
+- **The tray's** Start Live Desk starts; while a session runs the item is Stop Live Desk and ends it
+  at once. Settings › Live Desk has the same button.
+- **Esc** interrupts while the state is `acting`. It is a global shortcut only then: registered when
+  the state turns `acting`, released as soon as it is anything else and at the end, so Esc is never
+  taken from the app in front otherwise.
+- **A confirm** (the model asks before sending, paying, deleting) is answered aloud, or with ⌃⌘Y /
+  ⌃⌘N (Ctrl+Shift+Y / Ctrl+Shift+N elsewhere: not Ctrl+Alt, which is AltGr on some layouts and types
+  characters there). Those two are registered only while the card is shown. The card goes on the
+  Server's `confirm.done` for its id (answered here or aloud, the Server's 30 s, an interrupt, the
+  end), when it is answered here, when an action starts, and after 31 s as a backstop for a
+  `confirm.done` that never came. Not when the state turns `acting`: the confirm itself runs in the
+  serial lane, so the state is `acting` while it waits.
+- **The end**: the Server's `closed` (its reason shown), the socket lost, a `stop` not answered
+  within 2 s, the microphone refused. The overlay says why for a few seconds, then hides; every
+  key is let go.
+
+### Which Space
+
+Live Desk drives this computer's screen, so it runs only with this computer's Space: the Space on
+show must have an address on loopback (`isLocalSpace`). With another machine's Space on show the
+overlay says so and nothing starts. Then:
+
+1. `GET /api/livedesk/status` (`LivedeskStatus` in `src/space/livedesk/types.ts`): `on` says
+   whether Live Desk is on there; when it is, a non-empty `missing` (no realtime model, no capture)
+   is said and nothing opens. A 404 is a Server older than the client; a sign-in or no answer is
+   said as voice input says it.
+2. `WS /api/livedesk/live`, opened as voice input's socket ([Voice in any app](#voice-in-any-app):
+   the session's cookies, the Space's origin, the client's user agent, `src/main/space-socket.ts`).
+3. `start` with the voice language (Settings › General › Voice language, or Settings › Voice when
+   standalone; "detect" sends none).
+
+### The microphone and the speaker
+
+Both live in the overlay's page, so the browser's echo cancellation hears what the speaker plays:
+the model's voice comes out of this machine, and a microphone that heard it would interrupt the
+model with its own words.
+
+- **The microphone**: `getUserMedia` with echo cancellation, noise suppression and auto gain on,
+  at 16 kHz mono through the web panel's own capture worklet (`captureProcessor` of
+  `src/web/voice.ts`, as the voice overlay), 1600 samples (100 ms) of PCM16 a binary frame. Frames
+  before `ready` are dropped (no model hears them yet). The overlay's session (`livedesk-overlay`,
+  in memory) grants the microphone to that page only, after the system's permission.
+- **The speaker**: an `AudioContext` at `ready.audio.sampleRate` and an AudioWorklet
+  (`space-speaker`) around `PcmJitter`: it waits for 80 ms of speech before it plays (or for 80 ms
+  with nothing new: the end of a short line is not held back), gives silence when it runs dry and
+  waits again, keeps an odd byte for the next piece, holds at most 30 s (the oldest dropped), and
+  `flush` (the Server's, or an interrupt here) empties it at once. The worklet's source is built
+  from `PcmJitter.toString()`, so the tested class is the one that plays.
+
+### The overlay
+
+One window over the whole display (its bounds, not its work area): transparent, frameless, at the
+screen-saver level (over full-screen apps and the menu bar), on every Space and desktop, never
+focused, out of the Dock, the taskbar and Alt+Tab (`type: "panel"` on macOS, `"toolbar"` on
+Windows, `"notification"` on Linux, as the voice overlay), and `setIgnoreMouseEvents(true)`: every
+click and move goes to the app under it, everywhere. It opens over the display under the pointer;
+once `ready` comes it moves to the captured display: `ready.display` when the helper gave it and
+it is one of Electron's displays (the same id on macOS), else the display of `ready.screen`'s size
+(in pixels or points, else of that shape), since the Server's places are fractions of that display.
+
+It is left out of screen capture with `setContentProtection(true)`, so the model, which watches the
+screen, never reads its own captions:
+
+| System | What it does | So |
+| --- | --- | --- |
+| macOS | `NSWindowSharingNone` | left out of screenshots and recordings that honour the window's sharing type. ScreenCaptureKit in macOS 15 and later has been reported to capture such windows anyway; whether the desktop helper's frames and `snap` leave it out is to be checked on a machine |
+| Windows | `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` (Windows 10 2004 and later; older ones capture it black) | left out; Live Desk has no desktop helper on Windows yet |
+| Linux | nothing: Electron's `setContentProtection` is macOS and Windows only | the overlay is in the helper's frames and screenshots, and the model can read it |
+
+It draws, in the web panel's tokens and both themes (as the voice overlay), every word already in
+the client's language (English or Chinese, `src/shared/strings/livedesk.ts`):
+
+- **the state pill** at the top: connecting, listening, thinking, speaking, working on the screen,
+  paused, ended (with the reason), and the shortcut's hint ("⌃⌘ J interrupts · twice ends"; Esc
+  while acting);
+- **captions** at the bottom centre: the model's line streaming in, the person's last line smaller
+  above it; the person speaking ends the model's line; each fades 4 s after its `final`. A
+  caption carries the whole line so far and replaces it;
+- **actions**: a drawn pointer that glides to `at` from where the last one stood, a ring where it
+  lands when its `kind` is `click` (or an `element` press), a box outline for `box`,
+  the label beside the pointer; each removed on done, cancelled or failed;
+- **notes**: cards at their `x`/`y` (top right, stacked, without them) that type out at about 30
+  characters a second; a note replaced types only what was added (what was shown and is still the
+  same stays); `notes.clear` removes them;
+- **the confirm card**: the question, "say yes or no" and the two keys;
+- **notices**: errors, the Space being another machine, Live Desk off there, the microphone
+  refused.
+
+With reduced motion nothing glides, pulses or types out (notes show whole); fades stay.
+
+### Not checked yet
+
+The logic is unit-tested (`src/main/livedesk.test.ts`: the session against a scripted socket;
+`src/shared/livedesk.test.ts`: the hotkey, the messages, the display, the view, the notes' typing,
+the jitter buffer and the worklet's source). Not yet run on a machine:
+
+- the overlay's look in both themes and languages, over a full-screen app, and that it never takes
+  the focus or a click;
+- the microphone and the speaker together: that echo cancellation keeps the model from hearing
+  itself through the speakers, and that playback has no gaps;
+- whether the helper's frames leave the overlay out on macOS (above), and the Linux overlay seen
+  by the model;
+- Esc and the confirm keys as global shortcuts while another app is in front.
 
 ## On the desktop
 

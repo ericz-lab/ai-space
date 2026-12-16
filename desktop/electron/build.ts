@@ -21,6 +21,9 @@
  *   voice-overlay.cjs, renderer/voice/
  *                             the voice overlay's bridge and page (src/preload/voice-overlay.ts,
  *                             src/renderer/voice/), loaded from disk in a session of its own
+ *   livedesk-overlay.cjs, renderer/livedesk/
+ *                             Live Desk's overlay: its bridge and page (src/preload/livedesk-overlay.ts,
+ *                             src/renderer/livedesk/), loaded from disk in a session of its own
  *   quick-order-preload.cjs, renderer/quick-order/
  *                             Quick Order's box: its bridge and page (src/preload/quick-order.ts,
  *                             src/renderer/quick-order/), loaded from disk in a session of its own
@@ -86,6 +89,10 @@ export async function buildElectron(opts: { minify?: boolean } = {}): Promise<st
   await rename(DIST, "voice-overlay.js", "voice-overlay.cjs");
   await bundle(join(src, "renderer", "voice", "overlay.tsx"), join(DIST, "renderer", "voice"), "overlay", { ...o, target: "browser", format: "iife" });
   await cp(join(src, "renderer", "voice", "overlay.html"), join(DIST, "renderer", "voice", "overlay.html"));
+  await bundle(join(src, "preload", "livedesk-overlay.ts"), DIST, "livedesk-overlay", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
+  await rename(DIST, "livedesk-overlay.js", "livedesk-overlay.cjs");
+  await bundle(join(src, "renderer", "livedesk", "overlay.tsx"), join(DIST, "renderer", "livedesk"), "overlay", { ...o, target: "browser", format: "iife" });
+  await cp(join(src, "renderer", "livedesk", "overlay.html"), join(DIST, "renderer", "livedesk", "overlay.html"));
   await bundle(join(src, "preload", "quick-order.ts"), DIST, "quick-order-preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
   await rename(DIST, "quick-order-preload.js", "quick-order-preload.cjs");
   await bundle(join(src, "renderer", "quick-order", "index.tsx"), join(DIST, "renderer", "quick-order"), "index", { ...o, target: "browser", format: "iife" });
