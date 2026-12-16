@@ -362,7 +362,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
         />
         {drawer && <button type="button" className="develop-scrim" aria-label={t("develop.closeDrawer")} onClick={() => setDrawer(false)} />}
         <main className={`develop-main${cliMode ? " cli-mode" : ""}`} inert={drawer || undefined}>
-          <header className={`develop-head${session ? "" : " empty"}`}>
+          <header className={`develop-head${session ? "" : " no-session"}`}>
             <IconButton icon="history" label={t("develop.sessions")} className="develop-drawer-btn" onClick={() => setDrawer(true)} />
             {sideHidden && <IconButton icon="side" label={t("develop.sideShow")} className="develop-side-show" onClick={() => hideSide(false)} />}
             <div className="develop-head-title">

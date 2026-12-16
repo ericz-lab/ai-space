@@ -4406,7 +4406,7 @@ button.develop-sb-item:focus-visible { outline: 2px solid var(--focus); outline-
   .develop-main { margin: 6px 6px 6px 0; border: 1px solid var(--hairline); border-radius: 12px; overflow: hidden; }
   .develop-body.side-hidden .develop-main { margin-left: 6px; }
   .develop-panels { border-left: 0; }
-  .develop-head.empty { border-bottom-color: transparent; }
+  .develop-head.no-session { border-bottom-color: transparent; }
 }
 @container develop (max-width: 1100px) {
   .develop-body.has-panels .develop-panels { border-radius: 12px 0 0 12px; }
