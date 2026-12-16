@@ -60,7 +60,7 @@ What an app hands over. Everything is plain JSON.
 | `url` | string? | One link, rendered as the last line or as the title link where the channel supports it. |
 | `image` | object? | `{ url }` or `{ data: base64, type: "image/png" }`, at most 5 MB. Sent as a photo with the text as caption; falls back to text when the channel cannot or the upload fails. |
 | `channels` | string[]? | Channel names. Default: the app's manifest default, otherwise `["default"]`. |
-| `key` | string? | Dedup key. A second notification with the same `app` and `key` inside `window` is recorded as `deduped` and not sent. |
+| `key` | string? | Dedup key. A second notification with the same `app` and `key` inside `window` is recorded as `deduped` and not sent, if the first one was sent or is still queued (a skipped or failed one holds nothing back). |
 | `window` | duration? | Dedup window for `key`. Default `10m`. |
 | `wait` | boolean? | `true` makes the API call return only after delivery is attempted. Default `false` (202 immediately). |
 | `reply` | object? | Where a reply from the inbox goes: `{ "topic": 12 }` (an Orders topic) or `{ "agent": "<app>/<agent>", "session": "<id>" }` (a chat session of one of the sender's own agents). See [Replying from the inbox](#replying-from-the-inbox). |

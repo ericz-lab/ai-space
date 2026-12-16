@@ -48,6 +48,15 @@ describe("selectRetained", () => {
     expect(drop).toEqual(["app/d2"]);
     expect(selectRetained([{ key: "only", at: t0, failed: true }], { daily: 1, weekly: 0, monthly: 0 }).keep).toEqual(["only"]);
   });
+
+  test("the default keep never leaves only the new, unverified snapshot", () => {
+    // Monday 2027-02-01 is the first of its ISO week and its month: daily, weekly and monthly all pick it.
+    const fresh = { key: "app/new", at: Date.UTC(2027, 1, 1, 3) };
+    const older = { key: "app/old", at: Date.UTC(2027, 0, 31, 3), verified: true };
+    const keep = { daily: 1, weekly: 1, monthly: 1 };
+    expect(selectRetained([older, fresh], keep)).toEqual({ keep: ["app/new", "app/old"], drop: [] });
+    expect(selectRetained([{ ...older, verified: false }, fresh], keep)).toEqual({ keep: ["app/new"], drop: ["app/old"] });
+  });
 });
 
 describe("periods", () => {

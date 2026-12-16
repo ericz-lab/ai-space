@@ -19,7 +19,7 @@ import {
   type SpeechServerAddress,
   type SpeechServerSpec,
 } from "./types.ts";
-import { isFields } from "../decode.ts";
+import { isFields, optionalTrimmed as optionalString } from "../decode.ts";
 
 /**
  * Which speech providers a space has (docs/speech.md#configuration): the `speech:` section of
@@ -466,10 +466,4 @@ export async function loadSpeech(workspaceHome: string, env: Record<string, stri
   if (!(await file.exists())) return { config: builtinSpeech(), source: "builtin", warnings: [] };
   const { config, warnings, source } = parseProvidersYaml(await file.text(), env);
   return { config, source, warnings };
-}
-
-function optionalString(v: unknown, ctx: string): string | undefined {
-  if (v === undefined || v === null) return undefined;
-  if (typeof v !== "string") throw new Error(`${ctx} must be a string`);
-  return v.trim() || undefined;
 }

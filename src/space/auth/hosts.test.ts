@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Policy } from "./gate.ts";
 import { personsClient } from "./caller.ts";
-import { fromLoopback, guardHosts, hostAllowed, hostName, hostRules, localViewer } from "./hosts.ts";
+import { fromLoopback, guardHosts, hostAllowed, hostName, hostRules, localViewer, unknownHost } from "./hosts.ts";
 
 const rules = hostRules({ panelHost: "space.example.com", domain: "apps.example.net", allowed: "box.tail1234.ts.net, *.lan.example.org" });
 
@@ -64,6 +64,22 @@ describe("guardHosts", () => {
   test("public and self routes are not checked", async () => {
     expect(guarded["/healthz"]).toBe(ok);
     expect(guarded["/api/peer/snapshot"].GET).toBe(ok);
+  });
+});
+
+describe("unknownHost", () => {
+  const req = (host: string, headers: Record<string, string> = {}) => new Request(`http://${host}/api/delegations`, { headers: { host, ...headers } });
+
+  test("a self route's owner without a token is refused for an unknown name (a rebinding page), as guardHosts refuses", async () => {
+    const r = unknownHost(req("evil.test:8700"), rules);
+    expect(r?.status).toBe(421);
+    expect((await r!.json()).error).toContain('host "evil.test"');
+  });
+
+  test("a known name, or any request with a token (the route checks it), passes", () => {
+    expect(unknownHost(req("127.0.0.1:8700"), rules)).toBeUndefined();
+    expect(unknownHost(req("space.example.com"), rules)).toBeUndefined();
+    expect(unknownHost(req("evil.test:8700", { authorization: "Bearer srt_x" }), rules)).toBeUndefined();
   });
 });
 

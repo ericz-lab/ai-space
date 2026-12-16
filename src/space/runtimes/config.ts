@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { magpieAddress, validGatewayUrl } from "./magpie.ts";
 import { FALLBACK_MODEL_PATTERN, MACHINE_NAME_PATTERN, MODEL_TIERS, RUNTIME_KINDS, RUNTIME_NAME_PATTERN, SSH_HOST_PATTERN, type MachineSpec, type ModelTier, type RuntimeKind, type RuntimeSpec, type RuntimesConfig, type TierModels } from "./types.ts";
-import { isFields } from "../decode.ts";
+import { isFields, optionalTrimmed as optionalString } from "../decode.ts";
 
 /**
  * Which runtimes a space has: `<workspace>/runtimes.yaml`, or, when the file
@@ -254,12 +254,6 @@ export async function loadRuntimes(workspaceHome: string, env: Record<string, st
   if (!(await file.exists())) return { config: runtimesFromEnv(env), source: "env", warnings: [] };
   const { config, warnings } = parseRuntimesYaml(await file.text(), env);
   return { config, source: "file", warnings };
-}
-
-function optionalString(v: unknown, ctx: string): string | undefined {
-  if (v === undefined || v === null) return undefined;
-  if (typeof v !== "string") throw new Error(`${ctx} must be a string`);
-  return v.trim() || undefined;
 }
 
 /** A command as one string (split on whitespace) or a list of words. */

@@ -562,6 +562,33 @@ describe("shutdown", () => {
     expect(after.state.consecutiveErrors).toBe(0);
   });
 
+  test("a run the drain aborts keeps its slot, so the task is due again at boot; a plain error still backs off", async () => {
+    const h = harness({
+      runner: (_task, ctx) =>
+        new Promise((resolve) => {
+          ctx.signal.addEventListener("abort", () => resolve({ status: "error", error: "timed out" }));
+        }),
+    });
+    h.s.syncManifest(h.manifest([mt("daily", { schedule: { kind: "cron", expr: "0 3 * * *", tz: "UTC" } })]));
+    const task = h.store.findTask("demo", "daily")!;
+    const slot = Date.parse("2026-09-04T03:00:00Z");
+    task.state.nextRunAt = slot;
+    h.store.saveState(task.id, task.state, h.at());
+    h.advance(slot + 7 * 60_000 - h.at()); // 03:07
+    await h.s.start();
+    expect(h.s.running()).toHaveLength(1);
+    await h.s.drain(10);
+    expect(h.store.getTask(task.id)!.state.nextRunAt).toBe(slot);
+
+    const failing = harness({ runner: async () => ({ status: "error", error: "boom" }) });
+    failing.s.syncManifest(failing.manifest([mt("often", { schedule: every(10_000) })]));
+    const t2 = failing.store.findTask("demo", "often")!;
+    failing.s.runNow(t2.id);
+    await failing.s.idle();
+    expect(failing.store.getTask(t2.id)!.state.nextRunAt).toBe(failing.at() + 30_000);
+    expect(failing.store.getTask(t2.id)!.state.consecutiveErrors).toBe(1);
+  });
+
   test("a run ending during the drain does not start the tasks that came due meanwhile", async () => {
     const h = harness({
       maxConcurrency: 1,

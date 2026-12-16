@@ -68,3 +68,23 @@ describe("a peer's icons and avatars arrive whole or not at all", () => {
     expect((await get(routes, ICON, { peer: "nobody", app: "x" }, "/api/peers/nobody/apps/x/icon")).status).toBe(404);
   });
 });
+
+// Bun matches the route on the raw path but resolves dot segments in req.url (verified on Bun 1.3).
+describe("a path whose dot segments leave the route is not forwarded", () => {
+  test("the app proxy, a forwarded route and a picture refuse an escaped path", async () => {
+    const { routes, seen } = routesAnswering(() => Response.json({ ok: true }));
+    const up = "/%2e%2e".repeat(7);
+    for (const [key, params, path] of [
+      ["/api/peers/:peer/apps/:app/proxy/*", { peer: "box", app: "a" }, `/api/peers/box/apps/a/proxy/api${up}/api/peer/terminal`],
+      ["/api/peers/:peer/apps/:app/proxy/*", { peer: "box", app: "a" }, "/api/peers/box/apps/a/proxy/api/%2e%2e/%2e%2e/%2e%2e/%2e%2e/agents/space/assistant/sessions"],
+      ["/api/peers/:peer/apps/:app/proxy/*", { peer: "box", app: "a" }, "/api/peers/box/apps/a/proxy/board"],
+      ["/api/peers/:peer/tasks/:id/runs", { peer: "box", id: ".." }, "/api/peers/box/tasks/%2e%2e/runs"],
+      [ICON, { peer: "box", app: ".." }, "/api/peers/box/apps/%2e%2e/icon"],
+    ] as const) {
+      expect((await get(routes, key, params, path)).status).toBe(404);
+    }
+    expect(seen).toEqual([]);
+    expect((await get(routes, "/api/peers/:peer/apps/:app/proxy/*", { peer: "box", app: "a" }, "/api/peers/box/apps/a/proxy/api/latest?n=1")).status).toBe(200);
+    expect(seen).toEqual(["/api/peer/apps/a/proxy/api/latest?n=1"]);
+  });
+});

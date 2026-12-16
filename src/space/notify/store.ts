@@ -156,13 +156,13 @@ export class NotifyStore {
     return rows.map(rowToNotification);
   }
 
-  /** Most recent notification of an app with this key that was actually accepted (not itself deduped). */
+  /** Most recent notification of an app with this key that went out or is still going: one only skipped, failed or deduped holds nothing back. */
   lastWithKey(app: string, key: string, since: number): Notification | undefined {
     const row = this.db
       .query<NotificationRow, [string, string, number]>(
         `SELECT n.* FROM notifications n
          WHERE n.app = ? AND n.key = ? AND n.created_at >= ?
-           AND EXISTS (SELECT 1 FROM deliveries d WHERE d.notification_id = n.id AND d.status != 'deduped')
+           AND EXISTS (SELECT 1 FROM deliveries d WHERE d.notification_id = n.id AND d.status IN ('queued', 'sent'))
          ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1`,
       )
       .get(app, key, since);

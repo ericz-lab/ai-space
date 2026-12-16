@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { deployRepo } from "../workspace.ts";
@@ -53,7 +54,6 @@ export type DeployOptions = {
 };
 
 const isDir = (path: string) => stat(path).then((s) => s.isDirectory(), () => false);
-const exists = (path: string) => stat(path).then(() => true, () => false);
 
 export async function deployFromOrigin(home: string, app: string, opts: DeployOptions = {}): Promise<{ ok: boolean; log: string }> {
   const { repo, gitDir = deployRepo(home, app), run = gitRunner, space = spaceRunner(home) } = opts;
@@ -79,7 +79,7 @@ export async function deployFromOrigin(home: string, app: string, opts: DeployOp
   if (branch !== "main") return fail(`app-src/${app} is on ${branch || "no branch"}, not main`);
   if ((await step(["status", "--porcelain"])).out.trim()) return fail(`app-src/${app} has local changes`);
   const hasRemote = (await step(["remote", "get-url", "deploy"])).code === 0;
-  if (!hasRemote && !(await exists(join(live, ".git")))) return fail(`app-src/${app} has no deploy remote, and apps/${app} is not a git clone to deploy into`);
+  if (!hasRemote && !existsSync(join(live, ".git"))) return fail(`app-src/${app} has no deploy remote, and apps/${app} is not a git clone to deploy into`);
   if ((await step(["pull", "--ff-only", "origin", "main"])).code !== 0) return fail("origin/main does not fast-forward this checkout");
   if (hasRemote) {
     // The deploy remote's hook runs the manifest's install and checks before the service restarts.

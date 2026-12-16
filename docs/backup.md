@@ -123,8 +123,9 @@ Retention is counted, not dated, so a machine that was off for a week does not t
 - the newest `daily` snapshots,
 - the first snapshot of each of the newest `weekly` ISO weeks,
 - the first snapshot of each of the newest `monthly` months,
+- the newest snapshot that passed verification,
 
-and deletes the rest, archive and sidecar together. One snapshot can satisfy more than one slot, so the default keeps at most 3 snapshots per app: the newest, the first of this week and the first of this month. A restore can therefore go back to the start of the month at most. Every snapshot is a full copy, so an app costs its size times that count in the bucket; an app that needs more history sets a larger `keep`. A snapshot that failed verification never fills a slot and is dropped, unless it is the only one left. When a run cannot find the app's manifest while some `space.yaml` in the workspace fails to parse (it may be this app's, half-edited), the snapshot is taken with the default spec but nothing is pruned, so a temporarily broken file never costs snapshots the app's own `keep` would have held.
+and deletes the rest, archive and sidecar together. One snapshot can satisfy more than one slot, so the default keeps at most 3 snapshots per app: the newest, the first of this week and the first of this month. A restore can therefore go back to the start of the month at most. Every snapshot is a full copy, so an app costs its size times that count in the bucket; an app that needs more history sets a larger `keep`. A snapshot that failed verification never fills a slot and is dropped, unless it is the only one left. The newest verified snapshot is kept because a new snapshot can fill every slot alone (with the default counts, the first run of a week that is also the first of a month) before any verification has opened it. When a run cannot find the app's manifest while some `space.yaml` in the workspace fails to parse (it may be this app's, half-edited), the snapshot is taken with the default spec but nothing is pruned, so a temporarily broken file never costs snapshots the app's own `keep` would have held.
 
 The task is a `command` target, so the scheduler's timeout (`SPACE_BACKUP_TIMEOUT_MIN`, default 30), backoff and concurrency limit apply. An app whose snapshot is large, or a machine with a slow upload, sets its own `backup.timeout` (between `1m` and `24h`) rather than raising the workspace value for every app; giving it a `schedule` away from the default hour also keeps its upload from sharing the line with the others. A backup that overruns is killed; the next run removes what it left in staging. `SPACE_NOTIFY_TASKS` alerts after three failures in a row, as for every task.
 
@@ -132,11 +133,11 @@ The task is a `command` target, so the scheduler's timeout (`SPACE_BACKUP_TIMEOU
 
 `backup-verify` runs weekly (`SPACE_BACKUP_VERIFY_SCHEDULE`, default `0 5 * * 1`), owned by `space`. For `space` and every app with a data directory whose manifest does not opt out, it:
 
-1. Reads the newest sidecar. Fails the app when there is none, or when the snapshot is older than `SPACE_BACKUP_MAX_AGE_HOURS` (default 48).
+1. Reads the newest sidecar. Fails the app when there is none, or when the snapshot is older than `SPACE_BACKUP_MAX_AGE_HOURS` (default 48); a snapshot that is only old is still checked, and its age is not held against it.
 2. Downloads the archive and checks its sha256 against the sidecar.
 3. Unpacks it and compares the listing with the manifest inside: nothing missing, nothing extra.
 4. Opens each SQLite copy and runs `PRAGMA integrity_check`; runs `pg_restore --list` on each postgres dump; re-hashes every other file.
-5. Records the result in the `backups` table and rewrites the sidecar with a `verify` field.
+5. Records the snapshot's verdict in the `backups` table and rewrites the sidecar with a `verify` field: failed when a check found a defect, ok only when every check that applies ran and passed. When the host kept a check from running (the download failed, `pg_restore` is not on `PATH`) and nothing was found, the app fails but the stored verdict is left as it was.
 
 An app whose `backup` task the person disabled (`space task disable <id>`; `space task show` says `enabled no`) has no fresh snapshot on purpose, so verifying every app skips it and prints `skip <app>  its backup task is disabled; not verified`, counted in the last line (`3/3 apps verified, 1 skipped`); it does not fail the run. An app named on the command line (`backup-verify <app>`) is verified whatever its task says.
 
@@ -158,8 +159,8 @@ bun src/index.ts restore <app> [--at <time>] --in-place [--stopped]
 `--in-place` replaces `<workspace>/data/<app>/`:
 
 1. Stops the app through `SPACE_SERVICE_STOP` when that is configured; otherwise the operator stops it and passes `--stopped`.
-2. Moves the current directory to `<workspace>/data/<app>.pre-restore-<stamp>/`, which ai-space never deletes.
-3. Unpacks, and keeps the current `space.env` (it is regenerated on the next sync anyway). When the snapshot holds no blobs (they are opt-in), the current `blobs/` directory is moved back from the aside directory into the restored one, so a filesystem blob store is not left behind.
+2. Unpacks into `<workspace>/data/<app>.restoring/` next to the current directory and copies the current `space.env` in (mode 0600; it is regenerated on the next sync anyway). A failure here (a full disk: the archive, the unpacked copy and the live data exist at once) removes `.restoring` and leaves the data directory untouched.
+3. Moves the current directory to `<workspace>/data/<app>.pre-restore-<stamp>/`, which ai-space never deletes, and the restored copy into its place; if that second move fails, the current directory is moved back. When the snapshot holds no blobs (they are opt-in), the current `blobs/` directory is moved back from the aside directory into the restored one, so a filesystem blob store is not left behind.
 4. Prints the start step. Starting is the operator's, because ai-space does not own the unit.
 
 Under `SPACE_SUPERVISOR=space`, `SPACE_SERVICE_STOP` is disallowed, so `--in-place` uses `space app stop <app>`, then `restore <app> --in-place --stopped`, then `space app start <app>`.
@@ -218,14 +219,15 @@ How it hooks into what exists:
 - Every task's command is the absolute bun binary and entry file (`process.execPath`, `import.meta.path`), run in the ai-space checkout with `SPACE_HOME` pinned, so the subprocess finds the same workspace the scheduler uses.
 - `setup` checks for `tar` and `zstd` and mentions the default target in its S3 section.
 
-Tests: `spec`, `retention` and `tasks` are unit-tested, and `target` retries against a fake endpoint that drops connections; `backup.test.ts` runs the whole pipeline on a temporary workspace with a live WAL database against a `FileTarget`, including verification of a tampered archive, prune after a failed verification, `--to` on a fresh workspace, and `--in-place`.
+Tests: `spec`, `retention` and `tasks` are unit-tested, and `target` retries against a fake endpoint that drops connections; `backup.test.ts` runs the whole pipeline on a temporary workspace with a live WAL database against a `FileTarget`, including verification of a tampered archive, of a stale but intact snapshot and of a check the host cannot run, prune after a failed verification and after a prune that fails, an archive whose sidecar upload failed, `--to` on a fresh workspace, and `--in-place`, also one whose unpack fails.
 
 ## Failure modes considered
 
 | Situation | Behaviour |
 | --- | --- |
 | Disk full | `VACUUM INTO` or the copy fails inside staging; nothing uploaded, live data untouched, task fails. |
-| Upload interrupted | No sidecar, so nothing lists it; the error row and the task failure are visible. A stray archive without a sidecar is never touched. |
+| Upload interrupted | No sidecar, so nothing lists it; the error row and the task failure are visible. When the archive went up but its sidecar did not, the run deletes the archive again (best effort, logged when that fails too). A stray archive without a sidecar that this run did not write is never touched. |
+| Prune fails after an upload | A key without delete permission, say: logged, the run and its row stay ok, and the old snapshots wait for the next prune. |
 | Two backups of one app at once | The scheduler never runs one task concurrently with itself; the CLI takes a lock file and exits with a message. A lock from a dead process is ignored. |
 | `space.db` locked by the running ai-space | The read side never blocks under WAL; the index write waits `busy_timeout`, then the run fails, but the object and sidecar are already in the target and verification indexes them later. |
 | App writes to a `.db` that is not in WAL mode | `VACUUM INTO` waits for the writer's transaction to end, up to `busy_timeout`; a long transaction fails the snapshot, which the task reports. |

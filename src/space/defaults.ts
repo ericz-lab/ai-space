@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { hostShell, whichUsable } from "./host-tools.ts";
 import { portOf } from "./port.ts";
@@ -107,7 +107,7 @@ export async function cloneDefaultApps(ws: Workspace, apps: DefaultApp[], opts: 
   const noGit = !opts.run && !whichUsable("git");
   for (const app of apps) {
     const dir = join(ws.apps, app.name);
-    if (await exists(dir)) {
+    if (existsSync(dir)) {
       reports.push({ name: app.name, status: "present" });
       continue;
     }
@@ -130,12 +130,12 @@ export async function installDefaultApps(ws: Workspace, apps: DefaultApp[], opts
   const reports: InstallReport[] = [];
   for (const app of apps) {
     const dir = join(ws.apps, app.name);
-    if (!(await exists(dir))) {
+    if (!existsSync(dir)) {
       reports.push({ name: app.name, status: "absent" });
       continue;
     }
     const installer = join(dir, "deploy", "install.sh");
-    if (!(await exists(installer))) {
+    if (!existsSync(installer)) {
       reports.push({ name: app.name, status: "no-installer" });
       continue;
     }
@@ -156,13 +156,4 @@ async function runCommand(cmd: string[], cwd: string, env: Record<string, string
   const proc = Bun.spawn(cmd, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { code, output: (err + out).slice(-2000) };
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
 }
