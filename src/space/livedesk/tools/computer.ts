@@ -29,8 +29,9 @@
  *      decoy click, which Chromium's renderer takes; a Chromium or Electron app starts here.
  *   4. `borrow`: the person's real pointer for one click while they are not using it, put back after.
  * A rung that cannot run here (off, not on this macOS) passes to the next; one that delivered ends the
- * click, as the helper cannot know whether it took: the screenshot says, and the model may send the same
- * click again from a later rung (`from`). A click line may carry the name of what it clicks
+ * click, as the helper cannot know whether it took: the session's `screen` field in the result says
+ * (docs/livedesk.md#did-the-screen-change), and after no visible change the model may send the same click
+ * again from a later rung (`from`). A click line may carry the name of what it clicks
  * (`click 470 175 "Show 70 posts"`): the element of that name nearest the point is clicked at its centre,
  * and when none is near the click is refused once, saying what is at the point.
  * System shortcuts (`SYSTEM_CHORDS`: Spotlight, the app switcher, Mission Control, Show Desktop…) are
@@ -534,7 +535,7 @@ class Runner {
 
 const DESCRIPTION = `Mouse and keyboard input for one app, in the background: it goes to that app alone (app, else the app open_app opened, else the app in front), the person's own pointer does not move and their keyboard stays theirs. One command a line, run in order; coordinates are on a 0 to 1000 grid of the whole screen as the screenshot shows it (0 0 top left, 1000 1000 bottom right), and a pointer line must land on that app's own window where it is visible.
 Commands: click x y "name" | double x y "name" | right x y "name" | move x y | drag x1 y1 x2 y2 | scroll x y dx dy (pixels, dy > 0 scrolls down) | type "text" (a JSON string: \\n is Enter, \\" a quote) | key cmd+shift+s (modifiers cmd ctrl alt shift; keys enter tab esc space backspace delete up down left right home end pageup pagedown f1-f12 or one character; several chords separated by spaces) | wait ms (at most 5000).
-Always give the name of what you click as the screen shows it, a JSON string after the point (click 470 175 "Show 70 posts"): the click goes to the centre of the element of that name nearest the point, and is refused once when none is near; leave it out only for what has no name (a spot on a canvas). A click is delivered one way at a time and the result says which (rung): a native button by accessibility, a browser's page by the browser's own route, else as a mouse event; when the screenshot shows it did not take, the result names the next way to try with from. System shortcuts (cmd+space, cmd+tab, ctrl+arrows, F11, cmd+shift+4…) are the system's, not the app's: they are refused; to show the desktop or switch, hide or minimise apps use desk. Prefer ui_act when the element has a ref. A sharp screenshot follows the batch: check that it took effect (some apps ignore input they get in the background). Example:
+Always give the name of what you click as the screen shows it, a JSON string after the point (click 470 175 "Show 70 posts"): the click goes to the centre of the element of that name nearest the point, and is refused once when none is near; leave it out only for what has no name (a spot on a canvas). A click is delivered one way at a time and the result says which (rung): a native button by accessibility, a browser's page by the browser's own route, else as a mouse event; when the result says screen: no visible change, it names the next way to try with from. System shortcuts (cmd+space, cmd+tab, ctrl+arrows, F11, cmd+shift+4…) are the system's, not the app's: they are refused; to show the desktop or switch, hide or minimise apps use desk. Prefer ui_act when the element has a ref. The result says whether the screen changed, and a sharp screenshot follows the batch (some apps ignore input they get in the background). Example:
 click 500 40 "Address and search bar"
 type "weather in Seoul\\n"
 wait 800`;
@@ -723,10 +724,10 @@ function backgroundResult(app: App, lines: Line[], clicks: ClickTrace[], ran: nu
   }).filter(Boolean);
   const last = clicks[clicks.length - 1];
   const next = last ? NEXT_RUNG[last.rung] : undefined;
-  const retry = next ? ` If a click did not take, send the same click again with from: "${next}" (the next way of delivering it), once.` : "";
+  const retry = next ? ` If screen says no visible change, send the same click again with from: "${next}" (the next way of delivering it), once.` : "";
   const check = evented.length
-    ? `${said.length ? `${said.join("; ")}; the rest was ` : ""}sent to ${app.app} alone as events; whether it took shows only on the screenshot: an app that ignores input it gets in the background shows no change.${retry} Then use ui_snapshot and ui_act, or tell the person plainly that it did not take. ${NO_GUESS}`
-    : `${said.join("; ")}. What it did shows on the screenshot that follows: look before you say it is done.${retry}`;
+    ? `${said.length ? `${said.join("; ")}; the rest was ` : ""}sent to ${app.app} alone as events; whether it took shows in this result's screen (else on the screenshot): an app that ignores input it gets in the background shows no change.${retry} Then use ui_snapshot and ui_act, or tell the person plainly that it did not take. ${NO_GUESS}`
+    : `${said.join("; ")}. Whether it took shows in this result's screen (else on the screenshot): look before you say it is done.${retry}`;
   // Clicks posted to a Chromium or Electron app's pid: known not to reach its web content.
   const postedClicks = evented.some((l) => l.op === "click" || l.op === "double" || l.op === "right" || l.op === "drag");
   return {

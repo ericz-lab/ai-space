@@ -333,7 +333,7 @@ export const SCREEN_UNCHANGED = "no visible change";
 export const WHERE_WORDS = { around: "around the action point", elsewhere: "elsewhere on the screen, not around the action point" } as const;
 
 export function unchangedNote(limitMs: number): string {
-  return `Nothing on the screen changed within ${(limitMs / 1000).toFixed(1)} s of this action, so it most likely did not take. Do not send it again as it was: when this result names another way (a later rung), take that; else try ui_snapshot and ui_act, or tell the person what is in the way. ${NO_GUESS}`;
+  return `Nothing on the screen changed within ${(limitMs / 1000).toFixed(1)} s of this action, so it most likely did not take. Do not send it again as it was: when this result names another way (from: a later rung of the click ladder), send the same step once more with that; else try ui_snapshot and ui_act, or tell the person what is in the way. ${NO_GUESS}`;
 }
 
 export const PROVED_NOTE = "nothing visible changed, but the tool's own read-back shows it took";

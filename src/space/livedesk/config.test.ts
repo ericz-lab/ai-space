@@ -42,7 +42,7 @@ describe("livedeskPrompt", () => {
 
   test("tells the model the loop: results come back, it goes on by itself, says one line per batch, stops", () => {
     const p = livedeskPrompt({ viewOnly: false, tools: ["computer", "ui_snapshot", "ui_act", "screenshot"] });
-    for (const s of ["fresh sharp screenshot, then the action's result", "carry on with the next step yourself", "one short sentence before a batch", "task is done, stop and say so", "fails twice", "not something to retry, stop"]) expect(p).toContain(s);
+    for (const s of ["fresh sharp screenshot, then the action's result", "carry on with the next step yourself", "one short sentence before a batch", "task is done, stop and say so", "fails twice", "not something to retry, stop", "screen: changed or no visible change", "never send it again as it was", "skipped was not run", "refused as a repeat", "in the same turn as its call"]) expect(p).toContain(s);
     // Reading the screen comes back to it in view-only mode too.
     const v = livedeskPrompt({ viewOnly: true, tools: ["ui_snapshot", "screenshot"] });
     expect(v).toContain("When you call ui_snapshot or screenshot, what it returns comes back to you");
@@ -71,7 +71,7 @@ describe("livedeskPrompt", () => {
     expect(livedeskPrompt({ viewOnly: false, tools: ["computer"] })).not.toContain("In a browser");
     // A click names what it clicks, and a retry goes by the rung the result names.
     const c = livedeskPrompt({ viewOnly: false, tools: ["computer"] });
-    for (const s of ['click x y "name"', "Always give the name of what you click", "send it once more with the from the result names"]) expect(c).toContain(s);
+    for (const s of ['click x y "name"', "Always give the name of what you click", "when the result says no visible change, send it once more with the from the result names"]) expect(c).toContain(s);
   });
 
   test("desk: asked-for system actions first, never as keys; failures said as the result says them", () => {
