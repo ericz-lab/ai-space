@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { apiCost } from "./anthropic-api.ts";
 import { ClaudeLive, addDirArgs, claudeLiveFingerprint } from "./claude-live.ts";
 import { claudeCliArgs, claudeConversation } from "./cli-handoff.ts";
 import { LivePool } from "./live.ts";
@@ -112,7 +113,8 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
       const r = route();
       if ("error" in r) return { ok: false, error: r.error, backend };
       const outcome = await runCompletion(cliArgs(r.bin, input, stream), input, input.prompt + filesNote(input.files ?? [], (f) => f.path), "local", signal, onDelta, r.env(process.env));
-      return r.run ? servedFromTrace(outcome, deps.gateway!, r.run) : outcome;
+      if (r.run) return servedFromTrace(outcome, deps.gateway!, r.run);
+      return spec.magpie ? { ...outcome, costUsd: magpieCost(input.model, outcome.usage) } : outcome;
     },
 
     async runAgent(run) {
@@ -128,7 +130,7 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
       // Through the built-in gateway the CLI prices another vendor's model at Claude's list prices:
       // the gateway's own figure, at each answering model's price, is kept instead.
       const trace = r.run ? deps.gateway!.trace(r.run) : undefined;
-      const costUsd = r.run ? trace?.costUsd : parsed.costUsd;
+      const costUsd = r.run ? trace?.costUsd : spec.magpie ? magpieCost(run.model, parsed.usage) : parsed.costUsd;
       const basis = trace?.priceBasis ? { priceBasis: trace.priceBasis } : {};
       if (parsed.error !== undefined) return { ok: false, error: parsed.error, output, usage: parsed.usage, costUsd, ...basis, timedOut: false, backend: "local" };
       return { ok: true, output, text: parsed.text, usage: parsed.usage, costUsd, ...basis, timedOut: false, backend: "local" };
@@ -184,6 +186,15 @@ export function servedFromTrace(outcome: CompleteOutcome, link: GatewayLink, run
   return gatewayFigures(rest as CompleteOutcome, trace);
 }
 
+/**
+ * What a run through magpie cost: the CLI's own figure prices another vendor's model at Claude's
+ * list prices, so the call is priced like an API call instead, at the list price of the model it
+ * names, else left without one (docs/model-gateway.md#magpie).
+ */
+function magpieCost(model: string | undefined, usage: Usage | undefined): number | undefined {
+  return model && usage ? apiCost(model, usage) : undefined;
+}
+
 // ---------------------------------------------------------------- complete
 
 /** The output format flags: one json envelope, or the event stream with partial messages when the caller wants deltas. */
@@ -227,6 +238,18 @@ async function readFiles(files: CompleteFile[]): Promise<FileBlob[]> {
 const SAFE_ARG = /^[A-Za-z0-9._:/@,()*-]+$/;
 
 /**
+ * The words that bound a CLI over ssh by the call's deadline: killing the local ssh sends the remote
+ * side no hangup (no tty), so the CLI would run, and bill, to its end. `find` looks for `timeout`
+ * (`gtimeout` on a Mac with coreutils) on the remote; `prefix` goes before the CLI's words and,
+ * unquoted, expands to nothing on a host with neither, which then runs the CLI unbounded as before.
+ * `VAR=value` words before it still reach the CLI through `timeout`. Nothing for no deadline.
+ */
+export function remoteDeadline(timeoutMs: number): { find: string; prefix: string } {
+  if (!(timeoutMs > 0)) return { find: "", prefix: "" };
+  return { find: "t=$(command -v timeout || command -v gtimeout || true); ", prefix: `\${t:+$t --signal=TERM --kill-after=5s ${Math.ceil(timeoutMs / 1000)}s}` };
+}
+
+/**
  * The same command as one shell string for `ssh <host> bash -lc '…'`. Every
  * bare word is checked against SAFE_ARG; the system prompt, which is free
  * text, travels base64-encoded and is decoded by the remote shell, so no byte
@@ -241,16 +264,17 @@ export function remoteCommand(bin: string[], input: CompleteInput, stream = fals
   if (bad) return { bad };
   const system = Buffer.from(input.system, "utf8").toString("base64");
   const env = input.thinking === undefined ? [] : [`MAX_THINKING_TOKENS=${Math.trunc(input.thinking)}`];
-  const parts = [...env, ...words, ...(input.mode === "full" && !tools ? [] : ["--tools", `"${tools ?? ""}"`, ...(tools ? ["--allowedTools", `"${tools}"`] : [])]), ...(input.system ? ["--system-prompt", `"$(printf %s ${system} | base64 -d)"`] : [])];
+  const limit = remoteDeadline(input.timeoutMs);
+  const parts = [...env, ...(limit.prefix ? [limit.prefix] : []), ...words, ...(input.mode === "full" && !tools ? [] : ["--tools", `"${tools ?? ""}"`, ...(tools ? ["--allowedTools", `"${tools}"`] : [])]), ...(input.system ? ["--system-prompt", `"$(printf %s ${system} | base64 -d)"`] : [])];
   // The prompt is spooled to a file before the CLI starts: the CLI gives up on stdin after 3 s,
   // and a prompt of a few hundred KB can take longer than that to cross a slow ssh link.
-  if (!blobs.length) return { command: `f=$(mktemp) && cat > "$f" && ${parts.join(" ")} < "$f"; rc=$?; rm -f "$f"; exit $rc` };
+  if (!blobs.length) return { command: `${limit.find}f=$(mktemp) && cat > "$f" && ${parts.join(" ")} < "$f"; rc=$?; rm -f "$f"; exit $rc` };
   // With files, stdin is one tar archive of the prompt and every file; the directory name is
   // chosen here so the prompt can name the paths, and `mkdir` without -p refuses a reused one.
   const dir = `/tmp/sc-${randomBytes(8).toString("hex")}`;
   const prompt = new TextEncoder().encode(input.prompt + filesNote(blobs.map((b) => ({ name: b.name, path: `${dir}/${b.name}` })), (f) => f.path));
   return {
-    command: `dir=${dir}; mkdir "$dir" && tar -xf - -C "$dir" && ${parts.join(" ")} < "$dir/prompt"; rc=$?; rm -rf "$dir"; exit $rc`,
+    command: `${limit.find}dir=${dir}; mkdir "$dir" && tar -xf - -C "$dir" && ${parts.join(" ")} < "$dir/prompt"; rc=$?; rm -rf "$dir"; exit $rc`,
     spool: { dir, archive: ustar([{ name: "prompt", bytes: prompt }, ...blobs]) },
   };
 }

@@ -130,6 +130,23 @@ describe("complete", () => {
     expect(() => createDeepseekHarness(spec({ sshHost: "box; rm" }))).toThrow(/not a host name/);
     expect(() => createDeepseekHarness(spec({ sshHost: "-oProxyCommand=x" }))).toThrow(/not a host name/);
   });
+
+  test("over ssh the remote dsh is bounded by the call's timeout, since killing ssh does not reach it", async () => {
+    // A stand-in ssh on PATH that keeps the remote command it was handed.
+    const dir = await mkdtemp(join(tmpdir(), "dsh-ssh-"));
+    const log = join(dir, "remote.txt");
+    await writeFile(join(dir, "ssh"), `#!/bin/sh\nfor a; do last="$a"; done\nprintf %s "$last" > ${JSON.stringify(log)}\n`, { mode: 0o755 });
+    const path = process.env.PATH;
+    process.env.PATH = `${dir}:${path}`;
+    try {
+      await createDeepseekHarness(spec({ sshHost: "box", bin: ["/opt/dsh"], home: "/srv/dsh" })).complete(input({ timeoutMs: 90_500 }));
+      expect(await Bun.file(log).text()).toContain(`&& DSH_HOME="/srv/dsh" \${t:+$t --signal=TERM --kill-after=5s 91s} /opt/dsh --profile headless --patch "$f" --json -; s=$?; rm -f "$f"; exit $s`);
+      expect(await Bun.file(log).text()).toStartWith("bash -lc 't=$(command -v timeout || command -v gtimeout || true); f=$(mktemp)");
+    } finally {
+      process.env.PATH = path;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("agent runs", () => {
