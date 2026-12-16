@@ -128,7 +128,7 @@ On start the scripted model says a line (a caption, and a short tone as its "spe
 
 ## Not checked against the real thing yet
 
-- A real Gemini Live session: the adapter is tested against a scripted socket built from Google's pages, never against the vendor.
+- A whole session against the vendor (the session core, the helper and the client together). The adapter alone was run against Gemini Live on 2026-12-15 with a free-tier key, on `gemini-4-live` and `gemini-3.8-live`: the `x-goog-api-key` header, the setup (`parametersJsonSchema`, `NON_BLOCKING`, session resumption, both transcriptions) and a tool call were accepted, and a socket opened in about a second; the model read a flight number off `realtimeInput.video` frames and a price off a `sendImage` picture; spoken Chinese came back as a `user` transcript; with a tool left unanswered it answered a new question, then reported the tool's `when_idle` result afterwards. Also seen: it does not keep talking by itself while a tool runs (it ends its turn and waits to be spoken to), and `gemini-3.8-live` sent `interrupted` when text arrived mid-turn.
 - The macOS accessibility walk, `act`, `focused` and the input watch against real apps (the helper's tests use a stand-in tree; the real path answered `NO_PERMISSION` without the grant).
 - A real Linux desktop: `linux_ax.py` is tested with fake accessibles on a machine without AT-SPI.
 - The overlay's look and its audio (microphone, echo cancellation, the speaker) in a running client; the dry run is the way to see them.
