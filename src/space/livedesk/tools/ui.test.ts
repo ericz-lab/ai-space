@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { AxError, type AxSnapshot } from "../types.ts";
 import { FakeCtx } from "./testing.ts";
-import { snapshotText, uiTools } from "./ui.ts";
+import { READ_ONLY, snapshotText, uiTools } from "./ui.ts";
 
 const SNAP: AxSnapshot = {
   id: "s3",
@@ -57,7 +57,9 @@ describe("ui_snapshot", () => {
     ctx.host.snap = SNAP;
     const { snapshot } = uiTools([]);
     const r = await snapshot.run({ app: "TextEdit", root: "@s2:e5" }, ctx);
-    expect(r).toEqual({ ok: true, complete: false, tree: snapshotText(SNAP) });
+    expect(r).toEqual({ ok: true, read: READ_ONLY, complete: false, tree: snapshotText(SNAP) });
+    // A read: it says so, and the session counts it as no change (its declared effect).
+    expect(snapshot.effect).toBe("none");
     expect(ctx.host.snapCalls).toEqual([{ app: "TextEdit", root: "@s2:e5", interactive: true }]);
   });
 
@@ -92,7 +94,9 @@ describe("ui_act", () => {
     ctx.host.snap = SNAP;
     const { snapshot, act } = uiTools([]);
     await snapshot.run({}, ctx);
-    expect(await act.run({ ref: "@s3:e1", action: "press" }, ctx)).toEqual({ ok: true });
+    expect(await act.run({ ref: "@s3:e1", action: "press" }, ctx)).toMatchObject({ ok: true, check: expect.stringContaining("sharp screenshot") });
+    expect(act.effect).toBe("screen");
+    expect(ctx.effects).toEqual([]);
     expect(ctx.host.acts).toEqual([{ ref: "@s3:e1", action: "press" }]);
     expect(ctx.shown[0]).toEqual({ phase: "start", kind: "element", label: "press Save", at: { x: 0.15000000000000002, y: 0.22 }, box: { x: 0.1, y: 0.2, w: 0.1, h: 0.04 } });
     expect(ctx.screenshots).toBe(1);
@@ -143,13 +147,33 @@ describe("ui_act", () => {
     await snapshot.run({ app: "TextEdit" }, ctx);
     // The person moved on to another app; the ref is TextEdit's, so TextEdit is what the deny list is asked about.
     ctx.host.front = { app: "Passwords", bundle: "com.apple.Passwords" };
-    expect(await act.run({ ref: "@s3:e1", action: "press" }, ctx)).toEqual({ ok: true });
+    expect(await act.run({ ref: "@s3:e1", action: "press" }, ctx)).toMatchObject({ ok: true });
     expect(ctx.modes).toEqual(["background"]);
     // select, confirm and raise are actions of the one list.
     expect(await act.run({ ref: "@s3:e3", action: "confirm" }, ctx)).toEqual({ ok: true });
-    expect(await act.run({ ref: "@s3:e1", action: "raise" }, ctx)).toEqual({ ok: true });
+    expect(await act.run({ ref: "@s3:e1", action: "raise" }, ctx)).toMatchObject({ ok: true, changed: expect.stringContaining("nothing") });
     expect(await act.run({ ref: "@s3:e1", action: "select" }, ctx)).toEqual({ ok: true });
     expect(ctx.host.acts.map((a) => a.action)).toEqual(["press", "confirm", "raise", "select"]);
+  });
+
+  test("setValue says what was read back: equal, different, or nothing to read; focus changes nothing", async () => {
+    const ctx = new FakeCtx();
+    ctx.host.snap = SNAP;
+    const { snapshot, act } = uiTools([]);
+    await snapshot.run({}, ctx);
+    ctx.host.acted = { readBack: { length: 5, equals: true } };
+    const same = await act.run({ ref: "@s3:e3", action: "setValue", value: "hello" }, ctx);
+    expect(same).toMatchObject({ ok: true, readBack: { length: 5, equals: true }, check: expect.stringContaining("exactly the text you set (5 characters)") });
+    ctx.host.acted = { readBack: { length: 40, equals: false } };
+    const other = await act.run({ ref: "@s3:e3", action: "setValue", value: "hello" }, ctx);
+    expect(other).toMatchObject({ ok: true, readBack: { length: 40, equals: false }, check: expect.stringContaining("not exactly the 5 you set") });
+    // Never the text itself.
+    expect(JSON.stringify(other)).not.toContain("hello");
+    ctx.host.acted = undefined;
+    expect(await act.run({ ref: "@s3:e3", action: "setValue", value: "hello" }, ctx)).toMatchObject({ ok: true, check: expect.stringContaining("could not be read back") });
+    expect(ctx.effects).toEqual([]);
+    await act.run({ ref: "@s3:e3", action: "focus" }, ctx);
+    expect(ctx.effects).toEqual(["none"]);
   });
 
   test("bad arguments", async () => {

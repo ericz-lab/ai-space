@@ -163,6 +163,9 @@ export function reduceDesk(v: DeskView, m: DeskInput, now: number): DeskView {
       return { ...v, confirm: { id: m.id, question: m.question, since: now } };
     case "error":
       return { ...v, notice: { text: m.message, tone: "warn", at: now, code: m.code } };
+    case "check":
+      // The Server caught the model ending a turn with nothing changed (docs/livedesk.md#the-claim-check): the page says it in its words.
+      return { ...v, notice: { text: m.text, tone: "warn", at: now, code: "check" } };
     case "closed":
       // Nothing is being done any more: no pointer is left standing on the screen.
       return { ...v, state: "ended", actions: [], pointer: null, ring: null, confirm: null, assistant: endCaption(v.assistant, now), user: endCaption(v.user, now), ended: { reason: m.reason, at: now } };
@@ -233,6 +236,8 @@ export type DeskWords = {
   verbs: Partial<Record<ActionVerb, string>>;
   /** The Server's reasons for an end (`closedText`). */
   reasons: Partial<Record<(typeof CLOSED_REASONS)[number], string>>;
+  /** The Server's claim check (`check`): it asked the model to check a turn that changed nothing. */
+  check: string;
   /** The Server's error codes, said in the client's language (its message is the detail). */
   errors: Partial<Record<Extract<ServerMessage, { type: "error" }>["code"], string>>;
 };

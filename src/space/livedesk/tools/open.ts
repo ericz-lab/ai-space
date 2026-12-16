@@ -27,6 +27,8 @@ export function openAppTool(denyApps: string[], target: DeskTarget): Tool {
     },
     scheduling: "when_idle",
     lane: "serial",
+    // Launching an app is a change, but not the one a task asks for; one found running is a read (ctx.effect).
+    effect: "opened",
     async run(args, ctx: ToolContext) {
       let name: string;
       try {
@@ -52,6 +54,8 @@ export function openAppTool(denyApps: string[], target: DeskTarget): Tool {
       ctx.show({ phase: "done", kind: "element", label });
       // A name that is not on the list can still be a listed app's (a bundle id, another language's name).
       if (isDenied(opened, denyApps)) return { ok: false, error: offLimits(opened.app) };
+      // Found running: nothing was launched and nothing changed.
+      if (!opened.launched) ctx.effect?.("none");
       target.current = { app: opened.app, ...(opened.bundle ? { bundle: opened.bundle } : {}), pid: opened.pid };
       if (!ctx.signal.aborted) ctx.wantScreenshot();
       ctx.log(`open_app: ${opened.app} (pid ${opened.pid}${opened.launched ? ", launched" : ""}, ${opened.windows} windows)`);

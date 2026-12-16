@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { type HelperHandle, type HelperOptions, type HostProbe, probeHost, startHelper } from "../desktop/helper.ts";
 import { NO_SCREEN_LOCK, type ScreenLock, screenLockFor } from "../desktop/screen-lock.ts";
-import { AX_ACTIONS, type AxAction, AxError, type AxErrorCode, type AxFocused, type AxNode, type AxSnapshot, type AxSnapshotOptions, type DeskHost, type DeskInput, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
+import { AX_ACTIONS, type AxAction, type AxActed, AxError, type AxErrorCode, type AxFocused, type AxNode, type AxSnapshot, type AxSnapshotOptions, type DeskHost, type DeskInput, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
 
 /**
  * Live Desk's view of this machine's desktop (docs/livedesk.md#reading-the-screen-three-layers), over
@@ -351,9 +351,10 @@ class HelperDeskHost implements LiveDeskHost {
     return snap;
   }
 
-  async axAct(ref: string, action: AxAction, value?: string): Promise<void> {
+  async axAct(ref: string, action: AxAction, value?: string): Promise<AxActed> {
     if (this.opts.viewOnly) throw new Error("view only: actions are off (SPACE_LIVEDESK_VIEW_ONLY)");
-    await this.axRequest({ op: "act", ref, action, ...(value !== undefined ? { value } : {}) });
+    const e = await this.axRequest({ op: "act", ref, action, ...(value !== undefined ? { value } : {}) });
+    return axActedOf(e.readBack);
   }
 
   async axFocused(): Promise<AxFocused | null> {
@@ -512,6 +513,14 @@ function windowAtOf(raw: unknown): WindowAt | null {
   const pid = pidOf(r.pid);
   if (typeof r.window !== "number" || !Number.isSafeInteger(r.window) || !pid || typeof r.app !== "string") throw new AxError("FAILED", "the helper's at answer is malformed");
   return { window: r.window, pid, app: r.app.slice(0, 200), ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, 200) } : {}) };
+}
+
+/** The helper's read-back after `setValue` (its length and whether it equals the text asked); anything malformed is left out, not fatal: the action went through. */
+function axActedOf(raw: unknown): AxActed {
+  if (!raw || typeof raw !== "object") return {};
+  const r = raw as Record<string, unknown>;
+  if (typeof r.length !== "number" || !Number.isSafeInteger(r.length) || r.length < 0 || typeof r.equals !== "boolean") return {};
+  return { readBack: { length: r.length, equals: r.equals } };
 }
 
 /** The helper's `focused` answer: null for nothing focused; anything else malformed is FAILED. */

@@ -22,6 +22,7 @@ export function delegateTool(delegate: (task: string, signal: AbortSignal) => Pr
     },
     scheduling: "when_idle",
     lane: "background",
+    effect: "work",
     async run(args, ctx) {
       let task: string;
       try {

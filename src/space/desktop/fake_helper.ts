@@ -158,6 +158,8 @@ const axAnswer = (m: Record<string, unknown>): Record<string, unknown> => {
     const ref = typeof m.ref === "string" ? m.ref : "";
     const live = /^@(s\d+):e[12]$/.exec(ref);
     if (!live || !snapshots.includes(live[1]!)) return { type: "ax", id, ok: false, code: "STALE_REF", message: `no ref ${ref}` };
+    // A helper that reads the value back after setValue (Live Desk's claim check): its length and whether it took.
+    if (m.action === "setValue" && typeof m.value === "string") return { type: "ax", id, ok: true, readBack: { length: m.value.length, equals: true } };
     return { type: "ax", id, ok: true };
   }
   return { type: "ax", id, ok: false, code: "UNSUPPORTED", message: `no op ${String(m.op)}` };

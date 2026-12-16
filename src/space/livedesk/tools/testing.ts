@@ -1,5 +1,5 @@
 /** A fake `DeskHost` and `ToolContext` for the tools' tests (not the shared fake_host.ts). */
-import { AxError, type ActionEvent, type AxAction, type AxFocused, type AxSnapshot, type AxSnapshotOptions, type DeskHost, type DeskInput, type FrontApp, type InputMode, type NoteEvent, type OpenedApp, type ToolContext, type WindowAt } from "../types.ts";
+import { AxError, type ActionEvent, type AxAction, type AxActed, type AxFocused, type AxSnapshot, type AxSnapshotOptions, type DeskHost, type DeskInput, type Effect, type FrontApp, type InputMode, type NoteEvent, type OpenedApp, type ToolContext, type WindowAt } from "../types.ts";
 
 export class FakeHost implements DeskHost {
   width = 1000;
@@ -26,6 +26,8 @@ export class FakeHost implements DeskHost {
   snapCalls: AxSnapshotOptions[] = [];
   acts: { ref: string; action: AxAction; value?: string }[] = [];
   actError: Error | null = null;
+  /** What `axAct` answers (a helper's read-back after setValue); nothing by default. */
+  acted: AxActed | undefined;
   /** What `axFocused` answers, or the error it throws. */
   focused: AxFocused | null | Error = null;
   focusedCalls = 0;
@@ -67,6 +69,7 @@ export class FakeHost implements DeskHost {
   async axAct(ref: string, action: AxAction, value?: string) {
     if (this.actError) throw this.actError;
     this.acts.push({ ref, action, ...(value !== undefined ? { value } : {}) });
+    return this.acted;
   }
   async axFocused() {
     this.focusedCalls++;
@@ -87,6 +90,7 @@ export class FakeCtx implements ToolContext {
   answer = true;
   questions: string[] = [];
   modes: InputMode[] = [];
+  effects: Effect[] = [];
   constructor(public host: FakeHost = new FakeHost()) {}
   show(a: Omit<ActionEvent, "type" | "id">) {
     this.shown.push(a);
@@ -109,5 +113,8 @@ export class FakeCtx implements ToolContext {
   }
   inputMode(mode: InputMode) {
     this.modes.push(mode);
+  }
+  effect(e: Effect) {
+    this.effects.push(e);
   }
 }

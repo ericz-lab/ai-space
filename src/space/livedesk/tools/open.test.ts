@@ -17,6 +17,8 @@ describe("open_app", () => {
     expect(String((r as { next: string }).next)).toContain('ui_snapshot with app "TextEdit"');
     expect(target.current).toEqual({ app: "TextEdit", bundle: "com.apple.TextEdit", pid: 300 });
     expect(ctx.modes).toEqual(["background"]);
+    // Found running: nothing launched, so the run changed nothing (the claim check's ledger).
+    expect(ctx.effects).toEqual(["none"]);
     expect(ctx.screenshots).toBe(1);
     expect(ctx.shown.map((s) => [s.phase, s.label])).toEqual([
       ["start", "open TextEdit"],
@@ -32,6 +34,8 @@ describe("open_app", () => {
     ctx.host.apps = [{ app: "TextEdit", pid: 300, launched: true, windows: 0 }];
     const r = await openAppTool([], {}).run({ name: "textedit" }, ctx);
     expect(r).toMatchObject({ ok: true, launched: true, windows: 0 });
+    // Launched: the tool's own effect stands.
+    expect(ctx.effects).toEqual([]);
     expect(String((r as { next: string }).next)).toContain("no window on screen");
   });
 

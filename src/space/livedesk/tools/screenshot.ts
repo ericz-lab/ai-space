@@ -13,6 +13,7 @@ export const screenshotTool: Tool = {
   },
   scheduling: "when_idle",
   lane: "serial",
+  effect: "none",
   async run(_args, ctx) {
     ctx.wantScreenshot();
     return { ok: true };

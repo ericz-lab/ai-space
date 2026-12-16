@@ -525,6 +525,8 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
     },
     scheduling: "when_idle",
     lane: "serial",
+    // Lines that only move or wait say `none` (ctx.effect).
+    effect: "screen",
     async run(args, ctx: ToolContext) {
       const src = args.commands;
       if (typeof src !== "string") return { ok: false, error: '"commands" must be a string of command lines', line: 0 };
@@ -551,6 +553,8 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
       }
       if (ctx.signal.aborted) throw new Cancelled();
       ctx.inputMode?.(mode);
+      // Only moves and waits: the assistant's pointer went somewhere, nothing in the app changed.
+      if (!parsed.lines.some((l) => l.op !== "move" && l.op !== "wait")) ctx.effect?.("none");
 
       const r = new Runner(ctx.host, ctx.signal, timing, pointer, app ? { pid: app.pid } : undefined);
       let ran = 0;

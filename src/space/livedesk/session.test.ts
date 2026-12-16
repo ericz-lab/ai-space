@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { type Clock, CONFIRM_TIMEOUT_MS, FRAMES_HOLD_MAX_MS, FRAMES_RESUME_MS, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, NUDGE_AFTER_MS, NUDGE_LINE, QUIET_CAP_MS, RESUME_AFTER_MS, SETTLE_MAX_MS, SETTLE_MS, SHARP_WIDTH, type SessionRow, type SharpVia, SHOT_TIMEOUT_MS, spokenAnswer } from "./session.ts";
+import { CHECK_AFTER_MS, CHECK_NOTICE, checkLine, type Clock, CONFIRM_TIMEOUT_MS, FRAMES_HOLD_MAX_MS, FRAMES_RESUME_MS, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, NUDGE_AFTER_MS, NUDGE_LINE, QUIET_CAP_MS, RESUME_AFTER_MS, SETTLE_MAX_MS, SETTLE_MS, SHARP_WIDTH, type SessionRow, type SharpVia, SHOT_TIMEOUT_MS, spokenAnswer } from "./session.ts";
 import type { TraceSink } from "./trace.ts";
 import { screenshotTool } from "./tools/screenshot.ts";
-import { Cancelled, type AxSnapshot, type DeskHost, type DeskInput, type RealtimeAdapter, type RealtimeEvent, type RealtimeOpen, type RealtimeSession, type Scheduling, type ServerMessage, type Tool, type ToolContext } from "./types.ts";
+import { Cancelled, type AxSnapshot, type DeskHost, type DeskInput, type Effect, type RealtimeAdapter, type RealtimeEvent, type RealtimeOpen, type RealtimeSession, type Scheduling, type ServerMessage, type Tool, type ToolContext } from "./types.ts";
 
 // ───────────── fakes ─────────────
 
@@ -173,12 +173,13 @@ class FakeSocket {
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 /** A tool whose runs the test drives by hand. */
-function handTool(name: string, lane: "serial" | "background" = "serial", scheduling: Scheduling = "silent") {
+function handTool(name: string, lane: "serial" | "background" = "serial", scheduling: Scheduling = "silent", effect: Effect = "screen") {
   const runs: { args: Record<string, unknown>; ctx: ToolContext; finish: (v: unknown) => void; fail: (e: Error) => void }[] = [];
   const tool: Tool = {
     decl: { name, description: name, parameters: { type: "object" } },
     lane,
     scheduling,
+    effect,
     run: (args, ctx) =>
       new Promise((resolve, reject) => {
         runs.push({ args, ctx, finish: resolve, fail: reject });
@@ -272,7 +273,7 @@ describe("opening", () => {
 
 describe("the event loop never waits for a tool", () => {
   test("a tool that never resolves does not stop captions and audio", async () => {
-    const hang: Tool = { decl: { name: "hang", description: "", parameters: {} }, lane: "serial", scheduling: "silent", run: () => new Promise(() => {}) };
+    const hang: Tool = { decl: { name: "hang", description: "", parameters: {} }, lane: "serial", scheduling: "silent", effect: "screen", run: () => new Promise(() => {}) };
     const s = setup({ tools: [hang] });
     await s.start();
     s.call("1", "hang");
@@ -580,6 +581,7 @@ describe("background work (docs/livedesk.md#two-pointers)", () => {
       decl: { name: "open_app", description: "", parameters: {} },
       lane: "serial",
       scheduling: "when_idle",
+      effect: "opened",
       run: async (_args, ctx) => {
         ctx.inputMode?.("background");
         const o = await ctx.host.openApp("TextEdit");
@@ -638,7 +640,7 @@ describe("background work (docs/livedesk.md#two-pointers)", () => {
 
 describe("confirm", () => {
   test("the client's answer reaches the tool", async () => {
-    const asks: Tool = { decl: { name: "ask", description: "", parameters: {} }, lane: "serial", scheduling: "interrupt", run: async (args, ctx) => ({ allowed: await ctx.confirm(String(args.q)) }) };
+    const asks: Tool = { decl: { name: "ask", description: "", parameters: {} }, lane: "serial", scheduling: "interrupt", effect: "none", run: async (args, ctx) => ({ allowed: await ctx.confirm(String(args.q)) }) };
     const s = setup({ tools: [asks] });
     await s.start();
     s.call("1", "ask", { q: "Send it?" });
@@ -651,7 +653,7 @@ describe("confirm", () => {
   });
 
   test("no answer in 30 s is a no", async () => {
-    const asks: Tool = { decl: { name: "ask", description: "", parameters: {} }, lane: "serial", scheduling: "interrupt", run: async (_a, ctx) => ({ allowed: await ctx.confirm("Pay?") }) };
+    const asks: Tool = { decl: { name: "ask", description: "", parameters: {} }, lane: "serial", scheduling: "interrupt", effect: "none", run: async (_a, ctx) => ({ allowed: await ctx.confirm("Pay?") }) };
     const s = setup({ tools: [asks] });
     await s.start();
     s.call("1", "ask");
@@ -664,7 +666,7 @@ describe("confirm", () => {
   test("the client's interrupt answers no, and the card is told", async () => {
     let answer: boolean | undefined;
     const asks: Tool = {
-      decl: { name: "ask", description: "", parameters: {} }, lane: "serial", scheduling: "interrupt",
+      decl: { name: "ask", description: "", parameters: {} }, lane: "serial", scheduling: "interrupt", effect: "none",
       run: async (_a, ctx) => {
         answer = await ctx.confirm("Delete?");
         return answer;
@@ -683,7 +685,7 @@ describe("confirm", () => {
   const asking = () => {
     const answers: boolean[] = [];
     const asks: Tool = {
-      decl: { name: "ask", description: "", parameters: {} }, lane: "serial", scheduling: "interrupt",
+      decl: { name: "ask", description: "", parameters: {} }, lane: "serial", scheduling: "interrupt", effect: "none",
       run: async (_a, ctx) => {
         const a = await ctx.confirm("Send it?");
         answers.push(a);
@@ -800,7 +802,7 @@ describe("the end", () => {
   });
 
   test("a running tool is not idleness", async () => {
-    const hang: Tool = { decl: { name: "hang", description: "", parameters: {} }, lane: "background", scheduling: "when_idle", run: () => new Promise(() => {}) };
+    const hang: Tool = { decl: { name: "hang", description: "", parameters: {} }, lane: "background", scheduling: "when_idle", effect: "work", run: () => new Promise(() => {}) };
     const s = setup({ tools: [hang], idleMs: 60_000 });
     await s.start();
     s.call("1", "hang");
@@ -1289,6 +1291,237 @@ describe("the nudge", () => {
     await tick();
     s.clock.advance(NUDGE_AFTER_MS);
     expect(nudges(s)).toBe(1);
+  });
+});
+
+describe("the claim check (docs/livedesk.md#the-claim-check)", () => {
+  const checks = (s: ReturnType<typeof setup>) => s.adapter.last.sent.filter((m) => m.kind === "text" && m.text.startsWith("Check by the session"));
+  const desk = () => {
+    const open = handTool("open_app", "serial", "when_idle", "opened");
+    const snap = handTool("ui_snapshot", "serial", "when_idle", "none");
+    const act = handTool("ui_act", "serial", "when_idle", "screen");
+    return { open, snap, act, tools: [open.tool, snap.tool, act.tool] };
+  };
+  /** One model turn that calls a tool, which then ends with `result` (the run may say its own effect first). */
+  const run = async (s: ReturnType<typeof setup>, t: ReturnType<typeof handTool>, id: string, result: unknown, effect?: "none") => {
+    s.call(id, t.tool.decl.name);
+    s.adapter.last.emit({ type: "turnComplete" });
+    await tick();
+    if (effect) t.runs.at(-1)!.ctx.effect?.(effect);
+    t.runs.at(-1)!.finish(result);
+    await tick();
+  };
+  const say = (s: ReturnType<typeof setup>, text: string) => {
+    s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    s.adapter.last.emit({ type: "transcript", role: "assistant", text, final: true });
+    s.adapter.last.emit({ type: "turnComplete" });
+  };
+  const typed = (s: ReturnType<typeof setup>, text: string) => s.session.handleText(JSON.stringify({ type: "text", text }));
+
+  test("the run of 2026-12-16: open_app (found running) and ui_snapshot, then a spoken \"done\": one correction; it acts, then no second", async () => {
+    const d = desk();
+    const s = setup({ tools: d.tools, idleMs: 0 });
+    await s.start();
+    typed(s, "In TextEdit create a new blank document and type this line: Live Desk 第二次测试. Tell me when done.");
+    await run(s, d.open, "1", { ok: true, app: "TextEdit", launched: false }, "none");
+    await run(s, d.snap, "2", { ok: true, tree: "…" });
+    say(s, "I created a new blank document and typed the text you asked for; please check.");
+    s.clock.advance(CHECK_AFTER_MS - 1);
+    expect(checks(s)).toHaveLength(0);
+    s.clock.advance(1);
+    expect(checks(s)).toHaveLength(1);
+    const line = checks(s)[0]!;
+    expect(line.kind === "text" && line.text).toBe(
+      checkLine([
+        { name: "open_app", outcome: "ok", effect: "none" },
+        { name: "ui_snapshot", outcome: "ok", effect: "none" },
+      ]),
+    );
+    expect(line.kind === "text" && line.text).toContain("open_app (found it running, launched nothing), ui_snapshot (changed nothing); successful changes: none");
+    expect(s.socket.of("check")).toEqual([{ type: "check", text: CHECK_NOTICE }]);
+    expect(s.session.trace.events.find((e) => e.ev === "claim.check")).toMatchObject({ by: "text", changes: 0, runs: [{ name: "open_app", outcome: "ok", effect: "none" }, { name: "ui_snapshot", outcome: "ok", effect: "none" }] });
+    // It corrects itself and acts: a change, then "done" again. No second check.
+    say(s, "Sorry, I have not done it yet. Doing it now.");
+    await run(s, d.act, "3", { ok: true, readBack: { length: 20, equals: true } });
+    say(s, "Done: the line is in the new document.");
+    s.clock.advance(CHECK_AFTER_MS * 3);
+    expect(checks(s)).toHaveLength(1);
+  });
+
+  test("a question answered from a snapshot gets the facts once, worded to leave an answer alone; one answered from the view alone gets nothing", async () => {
+    const d = desk();
+    const s = setup({ tools: d.tools, idleMs: 0 });
+    await s.start();
+    typed(s, "What is on my screen?");
+    say(s, "TextEdit with a short document.");
+    s.clock.advance(CHECK_AFTER_MS * 2);
+    expect(checks(s)).toHaveLength(0);
+    typed(s, "What buttons does the toolbar have?");
+    await run(s, d.snap, "1", { ok: true, tree: "…" });
+    say(s, "Bold, Italic and Underline.");
+    s.clock.advance(CHECK_AFTER_MS);
+    expect(checks(s)).toHaveLength(1);
+    const line = checks(s)[0]!;
+    expect(line.kind === "text" && line.text).toContain("If the person only asked a question");
+    // It answers the check, and nothing more comes.
+    say(s, "That was only a question; nothing needed changing.");
+    s.clock.advance(CHECK_AFTER_MS * 3);
+    expect(checks(s)).toHaveLength(1);
+  });
+
+  test("an effect that failed does not count, nor one cut off, nor a note or a launch", async () => {
+    for (const end of ["answer", "throw", "cancel", "note", "launch"] as const) {
+      const d = desk();
+      const note = handTool("note", "serial", "silent", "overlay");
+      const s = setup({ tools: [...d.tools, note.tool], idleMs: 0 });
+      await s.start();
+      typed(s, "Type hello in TextEdit");
+      if (end === "answer") await run(s, d.act, "1", { ok: false, code: "STALE_REF", error: "gone" });
+      else if (end === "throw") {
+        s.call("1", "ui_act");
+        s.adapter.last.emit({ type: "turnComplete" });
+        await tick();
+        d.act.runs[0]!.fail(new Error("helper gone"));
+        await tick();
+      } else if (end === "cancel") {
+        s.call("1", "ui_act");
+        s.adapter.last.emit({ type: "turnComplete" });
+        await tick();
+        s.adapter.last.emit({ type: "toolCancel", ids: ["1"] });
+        await tick();
+        // A withdrawn call is no run: something else must have run for the check to have anything to say.
+        await run(s, d.snap, "2", { ok: true, tree: "…" });
+      } else if (end === "note") await run(s, note, "1", { ok: true, id: "n1" });
+      else await run(s, d.open, "1", { ok: true, launched: true });
+      say(s, "Done.");
+      s.clock.advance(CHECK_AFTER_MS);
+      expect(checks(s)).toHaveLength(1);
+      if (end === "answer" || end === "throw") expect((checks(s)[0] as { text: string }).text).toContain("ui_act (failed)");
+      if (end === "launch") expect((checks(s)[0] as { text: string }).text).toContain("open_app (launched the app, changed nothing in it)");
+      if (end === "note") expect((checks(s)[0] as { text: string }).text).toContain("note (wrote on the overlay only)");
+    }
+  });
+
+  test("one per request; a new request (typed or a final spoken line) starts a new ledger", async () => {
+    const d = desk();
+    const s = setup({ tools: d.tools, idleMs: 0 });
+    await s.start();
+    typed(s, "Make it bold");
+    await run(s, d.snap, "1", { ok: true });
+    say(s, "Done.");
+    s.clock.advance(CHECK_AFTER_MS);
+    await run(s, d.snap, "2", { ok: true });
+    say(s, "Done, really.");
+    s.clock.advance(CHECK_AFTER_MS);
+    expect(checks(s)).toHaveLength(1);
+    // The person speaks a new request: a fresh ledger, checked again.
+    s.adapter.last.emit({ type: "transcript", role: "user", text: "Now make it italic", final: true });
+    await run(s, d.snap, "3", { ok: true });
+    say(s, "Done.");
+    s.clock.advance(CHECK_AFTER_MS);
+    expect(checks(s)).toHaveLength(2);
+    expect(s.session.trace.events.filter((e) => e.ev === "task").map((e) => e.by)).toEqual(["text", "speech"]);
+    // A change in the request before it counts only for that one: a new request with reads only is checked.
+    typed(s, "Type x");
+    await run(s, d.act, "4", { ok: true });
+    say(s, "Typed.");
+    typed(s, "And is it there?");
+    await run(s, d.snap, "5", { ok: true });
+    say(s, "Yes, it is there.");
+    s.clock.advance(CHECK_AFTER_MS);
+    expect(checks(s)).toHaveLength(3);
+  });
+
+  test("not while work is queued or held, a question is open, actions are paused, or the model goes on", async () => {
+    const d = desk();
+    const asks: Tool = { decl: { name: "confirm", description: "", parameters: {} }, lane: "serial", scheduling: "interrupt", effect: "none", run: async (_a, ctx) => ({ allowed: await ctx.confirm("Send?") }) };
+    const s = setup({ tools: [...d.tools, asks], idleMs: 0 });
+    await s.start();
+    typed(s, "Send it");
+    await run(s, d.snap, "1", { ok: true });
+    // A tool still running.
+    s.call("2", "ui_snapshot");
+    await tick();
+    say(s, "Done.");
+    s.clock.advance(CHECK_AFTER_MS * 2);
+    expect(checks(s)).toHaveLength(0);
+    d.snap.runs.at(-1)!.finish({ ok: true });
+    await tick();
+    // A question open.
+    s.call("3", "confirm");
+    await tick();
+    say(s, "Shall I send it?");
+    s.clock.advance(CHECK_AFTER_MS * 2);
+    expect(checks(s)).toHaveLength(0);
+    s.session.handleText(JSON.stringify({ type: "confirm", id: s.socket.of("confirm")[0]!.id, allow: false }));
+    await tick();
+    // Paused by the person.
+    s.session.handleText(JSON.stringify({ type: "pause", paused: true }));
+    say(s, "Done.");
+    s.clock.advance(CHECK_AFTER_MS * 2);
+    expect(checks(s)).toHaveLength(0);
+    s.session.handleText(JSON.stringify({ type: "pause", paused: false }));
+    await tick();
+    await tick();
+    // The model speaks again, or calls, within CHECK_AFTER_MS: the turn was not its last.
+    say(s, "Opening the document now.");
+    s.clock.advance(CHECK_AFTER_MS - 1);
+    s.call("4", "ui_snapshot");
+    s.adapter.last.emit({ type: "turnComplete" });
+    await tick();
+    d.snap.runs.at(-1)!.finish({ ok: true });
+    await tick();
+    s.clock.advance(CHECK_AFTER_MS * 2);
+    expect(checks(s)).toHaveLength(0);
+    // A turn that called a tool does not arm it; quiet after a spoken one with nothing pending does.
+    say(s, "Done.");
+    s.clock.advance(CHECK_AFTER_MS);
+    expect(checks(s)).toHaveLength(1);
+  });
+
+  test("results that went out while the turn was under way: the model takes another turn, so no check", async () => {
+    const d = desk();
+    const s = setup({ tools: d.tools, idleMs: 0 });
+    await s.start();
+    typed(s, "Fix the title");
+    s.call("1", "ui_snapshot");
+    s.adapter.last.emit({ type: "turnComplete" });
+    await tick();
+    s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    d.snap.runs[0]!.finish({ ok: true });
+    await tick();
+    s.adapter.last.emit({ type: "transcript", role: "assistant", text: "Reading it now.", final: true });
+    s.adapter.last.emit({ type: "turnComplete" });
+    s.clock.advance(CHECK_AFTER_MS * 2);
+    expect(checks(s)).toHaveLength(0);
+  });
+
+  test("a spoken yes that answers an open question is no new request", async () => {
+    const d = desk();
+    const asks: Tool = { decl: { name: "confirm", description: "", parameters: {} }, lane: "serial", scheduling: "interrupt", effect: "none", run: async (_a, ctx) => ({ allowed: await ctx.confirm("Send?") }) };
+    const s = setup({ tools: [...d.tools, asks], idleMs: 0 });
+    await s.start();
+    typed(s, "Send it");
+    s.call("1", "confirm");
+    s.adapter.last.emit({ type: "turnComplete" });
+    await tick();
+    s.adapter.last.emit({ type: "transcript", role: "user", text: "Yes.", final: true });
+    await tick();
+    expect(s.session.trace.events.filter((e) => e.ev === "task").map((e) => e.by)).toEqual(["text"]);
+    s.adapter.last.emit({ type: "transcript", role: "user", text: "And then close it", final: true });
+    expect(s.session.trace.events.filter((e) => e.ev === "task").map((e) => e.by)).toEqual(["text", "speech"]);
+  });
+
+  test("view only: never", async () => {
+    const d = desk();
+    const s = setup({ tools: d.tools, idleMs: 0 });
+    (s.session as unknown as { opts: { config: { viewOnly: boolean } } }).opts.config.viewOnly = true;
+    await s.start();
+    typed(s, "Type hello");
+    await run(s, d.snap, "1", { ok: true });
+    say(s, "Done.");
+    s.clock.advance(CHECK_AFTER_MS * 2);
+    expect(checks(s)).toHaveLength(0);
   });
 });
 

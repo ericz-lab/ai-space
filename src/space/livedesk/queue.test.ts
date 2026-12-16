@@ -3,7 +3,7 @@ import { ActionQueue, type Job, type Outcome } from "./queue.ts";
 import { Cancelled, type Tool } from "./types.ts";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
-const tool = (name: string, lane: "serial" | "background" = "serial"): Tool => ({ decl: { name, description: "", parameters: {} }, lane, scheduling: "silent", run: async () => null });
+const tool = (name: string, lane: "serial" | "background" = "serial"): Tool => ({ decl: { name, description: "", parameters: {} }, lane, scheduling: "silent", effect: "screen", run: async () => null });
 
 function make() {
   const started: string[] = [];

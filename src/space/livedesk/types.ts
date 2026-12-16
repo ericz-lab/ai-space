@@ -92,6 +92,13 @@ export type AxNode = {
 export const AX_ACTIONS = ["press", "focus", "setValue", "showMenu", "increment", "decrement", "scrollTo", "select", "confirm", "raise"] as const;
 export type AxAction = (typeof AX_ACTIONS)[number];
 
+/**
+ * What an element action read back (`DeskHost.axAct`), when the host could: after `setValue`, the
+ * element's value as read again, as its length and whether it is exactly the text asked for (never the
+ * text, and never anything of a password field, whose value is never set).
+ */
+export type AxActed = { readBack?: { length: number; equals: boolean } };
+
 export type AxSnapshot = { id: string; app: string; window?: string; /** false: cut at `maxNodes`; the containers cut carry a ref for `root`. */ complete: boolean; refCount: number; tree: AxNode };
 
 /** The element with the keyboard focus, as `DeskHost.axFocused` reads it; `secure`: a password field (macOS `AXSecureTextField`, AT-SPI `password text`). */
@@ -180,7 +187,8 @@ export interface DeskHost {
   /** As `axFocused`, for the focused element of one app (by pid), which need not be the app in front. */
   axFocusedIn(pid: number): Promise<AxFocused | null>;
   axSnapshot(o?: AxSnapshotOptions): Promise<AxSnapshot>;
-  axAct(ref: string, action: AxAction, value?: string): Promise<void>;
+  /** Resolves with what it read back, when the host reads anything back (an older helper answers nothing). */
+  axAct(ref: string, action: AxAction, value?: string): Promise<AxActed | void>;
   /**
    * The focused element now, without a snapshot (no ref is made, none is dropped): null when nothing has
    * the focus. Throws `AxError` as `axSnapshot` does (UNSUPPORTED when `ax` is false).
@@ -220,7 +228,21 @@ export interface ToolContext {
    * until the tool says otherwise. Optional for contexts that do not care (a tool calls it with `?.`).
    */
   inputMode?(mode: InputMode): void;
+  /**
+   * What this run changed, when it differs from the tool's `effect` (docs/livedesk.md#the-claim-check):
+   * `open_app` that found the app running launched nothing (`none`), `ui_act` focus changes no content,
+   * `computer` lines that only move or wait change nothing. Optional, as `inputMode`.
+   */
+  effect?(effect: Effect): void;
 }
+
+/**
+ * What a successful run of a tool changed, for the session's claim check (docs/livedesk.md#the-claim-check):
+ * `none` a read or a question (`ui_snapshot`, `screenshot`, `confirm`); `opened` an app was launched;
+ * `screen` input or an element action that can change an app's content; `overlay` a note on the overlay;
+ * `work` work handed to an AI runtime. Only `screen` and `work` count as having done what the person asked.
+ */
+export type Effect = "none" | "opened" | "screen" | "overlay" | "work";
 
 export type InputMode = "background" | "foreground";
 
@@ -243,6 +265,8 @@ export interface Tool {
    * `background`: starts at once beside the queue (slow work that does not touch the screen).
    */
   lane: "serial" | "background";
+  /** What a successful run changes, unless the run says otherwise (`ToolContext.effect`). Declared by each tool, never guessed from its name. */
+  effect: Effect;
   run(args: Record<string, unknown>, ctx: ToolContext): Promise<unknown>;
 }
 
@@ -291,6 +315,12 @@ export type ServerMessage =
   | { type: "confirm"; id: string; question: string }
   /** The question `id` is settled, however: the card goes (`answer`: from the client or said aloud). */
   | { type: "confirm.done"; id: string; allow: boolean; reason: "answer" | "timeout" | "interrupt" | "ended" }
+  /**
+   * The session checked the model's finished turn against what was done (docs/livedesk.md#the-claim-check):
+   * since the person's last request nothing in an app was changed, so the model was asked to check and
+   * correct itself. `text`: the same in English, for a client without words of its own.
+   */
+  | { type: "check"; text: string }
   /** Drop the speech still queued for the speaker (the person spoke over it). */
   | { type: "flush" }
   | { type: "error"; code: "invalid_request" | "local_only" | "no_model" | "no_host" | "unavailable" | "busy"; message: string }

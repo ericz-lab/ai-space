@@ -211,6 +211,11 @@ describe("the overlay's view", () => {
     expect(v.notice?.text).toBe("the microphone");
     v = reduceDesk(v, { type: "error", code: "busy", message: "a session is open" }, 10);
     expect(v.notice).toMatchObject({ text: "a session is open", code: "busy", tone: "warn" });
+    // The Server's claim check: a notice the page says in its own words.
+    const check = parseServerMessage('{"type":"check","text":"It ended its turn with nothing changed"}');
+    expect(check).toEqual({ type: "check", text: "It ended its turn with nothing changed" });
+    v = reduceDesk(v, check!, 20);
+    expect(v.notice).toMatchObject({ code: "check", tone: "warn", at: 20 });
   });
   test("the Server's action labels and end reasons in the client's words", () => {
     const words = (k: keyof typeof zh) => zh[k];

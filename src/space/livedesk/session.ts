@@ -2,7 +2,7 @@ import { boolean, decode, object, oneOf, optional, refine, string, tagged, text 
 import { livedeskPrompt } from "./prompt.ts";
 import { ActionQueue, type CancelReason, type Job, type Outcome } from "./queue.ts";
 import { redact, SessionTrace, TRACE_TYPED_CHARS, type TraceSink, traceResult } from "./trace.ts";
-import type { ActionEvent, ClientMessage, DeskHost, DeskInput, InputMode, OpenedApp, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, Tool, ToolCall, ToolContext } from "./types.ts";
+import type { ActionEvent, ClientMessage, DeskHost, DeskInput, Effect, InputMode, OpenedApp, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, Tool, ToolCall, ToolContext } from "./types.ts";
 
 /**
  * One Live Desk session (docs/livedesk.md#shape): one client socket, one RealtimeSession, one DeskHost.
@@ -212,6 +212,56 @@ export const FRAMES_HOLD_MAX_MS = 30_000;
  * model to stop and ask the person how to go on. A real task of many steps then costs the person one word.
  */
 export const MAX_UNATTENDED_CALLS = 25;
+/**
+ * The claim check (docs/livedesk.md#the-claim-check): a spoken turn that ended with nothing changed since the
+ * person's request is checked once the model has been quiet this long. The model has been seen to speak one
+ * turn ("now I will create the document") and call its next tool seconds later in a turn of its own (4.5 s
+ * and 19 s in the run of 2026-12-16), so the check waits a little, and says "if you were about to do it, go
+ * on" for the case it still came early.
+ */
+export const CHECK_AFTER_MS = 4000;
+/** What the overlay says when the session checked the model (`check`); the client has its own words. */
+export const CHECK_NOTICE = "It ended its turn with nothing changed since your request; it was asked to check.";
+
+/** One run of a tool in the person's current request: what it did, as the tool itself declared it. */
+export type LedgerRun = { name: string; outcome: "ok" | "failed" | "refused" | "cancelled"; effect: Effect };
+
+/** What counts as having done what the person asked: a change in an app, or work handed off. Opening an app, a note on the overlay and reads do not. */
+export const isChange = (r: LedgerRun) => r.outcome === "ok" && (r.effect === "screen" || r.effect === "work");
+
+/** The ledger as words for the model: each run with what it did, at most 12 (the rest counted). */
+export function ledgerText(runs: LedgerRun[]): string {
+  const what = (r: LedgerRun) => {
+    if (r.outcome !== "ok") return r.outcome;
+    switch (r.effect) {
+      case "none":
+        return r.name === "open_app" ? "found it running, launched nothing" : "changed nothing";
+      case "opened":
+        return "launched the app, changed nothing in it";
+      case "overlay":
+        return "wrote on the overlay only";
+      case "screen":
+        return "changed the screen";
+      case "work":
+        return "handed off work";
+    }
+  };
+  const shown = runs.slice(0, 12).map((r) => `${r.name} (${what(r)})`);
+  if (runs.length > 12) shown.push(`${runs.length - 12} more`);
+  return shown.join(", ");
+}
+
+/** The correction sent to the model (`sendText`): facts, not a verdict, so a question the model answered is not harmed. */
+export function checkLine(runs: LedgerRun[]): string {
+  return [
+    `Check by the session (not the person): since the person's last request nothing in any app was changed. Tools run: ${ledgerText(runs)}; successful changes: none.`,
+    "If the request needed a change, make it now with the tools, and say it is done only after a tool result shows the change; content that was already there is not your work. If you told the person it is done, first correct yourself in one sentence.",
+    "If you were about to do it, go on. If the person only asked a question, or only asked to open an app or to write a note, say nothing more.",
+  ].join(" ");
+}
+
+/** The person's current request (`LiveSession.task`): every tool run since, and whether it was checked. */
+type Task = { by: "text" | "speech"; at: number; runs: LedgerRun[]; checked: boolean };
 
 export class LiveSession {
   private readonly clock: Clock;
@@ -294,6 +344,15 @@ export class LiveSession {
   private readonly targeted = new Map<string, Map<number, number>>();
   /** App names by pid, as the host named them (openApp, frontmostApp, windowAt), for the trace. */
   private readonly appOfPid = new Map<number, string>();
+  /** The person's current request and the ledger of its tool runs (docs/livedesk.md#the-claim-check). */
+  private task: Task | undefined;
+  /** The request each call was made in: a run counts for that one, also when it ends after a newer one. */
+  private readonly taskOf = new Map<string, Task>();
+  /** Each running call's effect: the tool's declaration until the run says otherwise (`ToolContext.effect`). */
+  private readonly effects = new Map<string, Effect>();
+  /** The model's turn so far: it spoke, it called a tool, results went out after it began. */
+  private turn = { begun: false, spoke: false, called: false, resultsAfter: false };
+  private checkTimer: unknown;
 
   constructor(private readonly opts: SessionOptions) {
     this.clock = opts.clock ?? realClock;
@@ -306,6 +365,7 @@ export class LiveSession {
       run: (job, signal) => {
         this.toolStarted.set(job.call.id, this.clock.now());
         this.modes.set(job.call.id, "foreground");
+        this.effects.set(job.call.id, job.tool.effect);
         if (job.tool.lane === "serial") this.serialCall = job.call.id;
         this.trace.add("tool.start", { id: job.call.id, name: job.call.name, lane: job.tool.lane });
         return job.tool.run(job.call.args, this.context(job, signal));
@@ -352,6 +412,7 @@ export class LiveSession {
       case "text":
         if (!this.rt) return;
         this.rt.sendText(msg.text);
+        this.newTask("text");
         this.typedChars += msg.text.length;
         this.unattended = 0;
         this.cancelNudge();
@@ -470,6 +531,9 @@ export class LiveSession {
       case "audio":
         this.opts.socket.send(e.pcm);
         this.speaking = true;
+        this.turn.begun = true;
+        this.turn.spoke = true;
+        this.cancelCheck();
         this.cancelNudge();
         this.clock.clearTimeout(this.quietTimer);
         this.quietTimer = this.clock.setTimeout(() => this.quiet(), QUIET_MS);
@@ -485,26 +549,37 @@ export class LiveSession {
           // The person may speak of what is on the screen now.
           this.releaseFrames();
         }
-        // The model speaking, or the person: either way it is not stuck.
+        if (e.role === "assistant" && e.text) {
+          this.turn.begun = true;
+          this.turn.spoke = true;
+        }
+        // The model speaking, or the person: either way it is not stuck, and not done.
         this.cancelNudge();
-        if (e.role === "user" && e.final) this.heardAnswer(e.text);
+        this.cancelCheck();
+        // The person's final line is a new request, unless it answered an open question.
+        if (e.role === "user" && e.final && !this.heardAnswer(e.text)) this.newTask("speech");
         this.touch();
         return this.updateState();
       case "toolCall":
         this.touch();
         this.cancelNudge();
+        this.cancelCheck();
+        this.turn.begun = true;
+        this.turn.called = true;
         this.nudgedSinceCall = false;
         if (e.calls.some((c) => this.tools.get(c.name)?.lane === "serial")) this.holdFrames();
         for (const call of e.calls) {
           const tool = this.tools.get(call.name);
           if (!tool) {
-            this.rt?.sendToolResult(call, { error: `there is no tool named ${call.name}` }, "when_idle");
+            this.task?.runs.push({ name: call.name, outcome: "refused", effect: "none" });
+            this.sendResult(call, { error: `there is no tool named ${call.name}` }, "when_idle");
             continue;
           }
           if (tool.lane === "serial" && ++this.unattended > MAX_UNATTENDED_CALLS) {
+            this.task?.runs.push({ name: call.name, outcome: "refused", effect: "none" });
             this.log(`${call.name} not run: ${MAX_UNATTENDED_CALLS} actions in a row without the person`);
             this.trace.add("tool.refused", { id: call.id, name: call.name, why: "unattended" });
-            this.rt?.sendToolResult(
+            this.sendResult(
               call,
               { error: `Not run: you have made ${MAX_UNATTENDED_CALLS} actions in a row without hearing from the person. Stop here, say in a sentence what you have done and where you are, and ask the person how to go on.` },
               "when_idle",
@@ -512,6 +587,7 @@ export class LiveSession {
             continue;
           }
           this.callGen.set(call.id, gen);
+          if (this.task) this.taskOf.set(call.id, this.task);
           this.queue.enqueue({ call, tool });
         }
         return this.updateState();
@@ -523,16 +599,23 @@ export class LiveSession {
         this.speaking = false;
         this.endAudioSpan("interrupted");
         this.cancelNudge();
+        this.cancelCheck();
+        this.turn = { begun: false, spoke: false, called: false, resultsAfter: false };
         // A question is open: the person speaking over the model is most likely answering it, and nothing
         // acts while it waits (the confirm holds the serial lane), so the question stays for their words.
         if (!this.confirms.size) this.clearActions();
         return this.updateState();
-      case "turnComplete":
+      case "turnComplete": {
         this.speaking = false;
         this.thinking = false;
         this.endAudioSpan("turnComplete");
         this.flushShots();
+        const turn = this.turn;
+        this.turn = { begun: false, spoke: false, called: false, resultsAfter: false };
+        // A spoken turn with no call, after the last results: the model may think it is done.
+        if (turn.spoke && !turn.called && !turn.resultsAfter) this.armCheck();
         return this.updateState();
+      }
       case "usage": {
         // Per turn, as the Gemini adapter reports them: summed.
         const u = (this.usage ??= { inputTokens: 0, outputTokens: 0 });
@@ -620,6 +703,9 @@ export class LiveSession {
         this.modes.set(id, mode);
         this.trace.add("tool.mode", { id, mode });
       },
+      effect: (e) => {
+        if (!this.ended && this.effects.has(id)) this.effects.set(id, e);
+      },
     };
   }
 
@@ -637,7 +723,14 @@ export class LiveSession {
     if (this.serialCall === call.id) this.serialCall = undefined;
     const targeted = this.targeted.get(call.id);
     this.targeted.delete(call.id);
+    const effect = this.effects.get(call.id) ?? tool.effect;
+    this.effects.delete(call.id);
+    const task = this.taskOf.get(call.id);
+    this.taskOf.delete(call.id);
     if (this.ended) return;
+    // The ledger: a call the model withdrew itself is not a run; a result that says it failed is a failure.
+    if (task && !(outcome.kind === "cancelled" && outcome.reason === "withdrawn"))
+      task.runs.push({ name: call.name, outcome: outcome.kind === "cancelled" ? "cancelled" : outcome.kind === "failed" || saysFailed(outcome.result) ? "failed" : "ok", effect });
     this.trace.add("tool.end", {
       id: call.id,
       name: call.name,
@@ -647,6 +740,7 @@ export class LiveSession {
       outcome: outcome.kind,
       ...(outcome.kind === "ok" ? { result: traceResult(outcome.result) } : outcome.kind === "failed" ? { error: traceResult(outcome.error) } : { reason: outcome.reason }),
       ...(wanted ? { held: true } : {}),
+      ...(effect !== "none" ? { effect } : {}),
     });
     this.touch();
     // The overlay's card for the call ends whatever the tool said last.
@@ -660,7 +754,7 @@ export class LiveSession {
     const ref = { id: call.id, name: call.name };
     if (outcome.kind === "cancelled") {
       // The model withdrew those itself and expects no answer; the others it is told were cut off.
-      if (outcome.reason !== "withdrawn") rt.sendToolResult(ref, { cancelled: true, reason: cancelWhy(outcome.reason) }, "silent");
+      if (outcome.reason !== "withdrawn") this.sendResult(ref, { cancelled: true, reason: cancelWhy(outcome.reason) }, "silent");
       return;
     }
     this.answered = true;
@@ -674,7 +768,7 @@ export class LiveSession {
     }
     // The model goes on from this answer: it must have seen the screen after the action first.
     if (wanted) this.heldResults.push({ ref, ...answer, gen });
-    else rt.sendToolResult(ref, answer.result, answer.scheduling);
+    else this.sendResult(ref, answer.result, answer.scheduling);
   }
 
   /** After a batch of serial tools: one sharp screenshot, if any of them asked, carrying their held answers. */
@@ -825,7 +919,7 @@ export class LiveSession {
     const sent: string[] = [];
     for (const h of results) {
       if (h.gen !== this.gen || !this.rt) continue;
-      this.rt.sendToolResult(h.ref, note ? withNote(h.result, note) : h.result, h.scheduling);
+      this.sendResult(h.ref, note ? withNote(h.result, note) : h.result, h.scheduling);
       sent.push(h.ref.id);
     }
     if (!sent.length) return;
@@ -881,6 +975,56 @@ export class LiveSession {
       this.log("the model went quiet after a batch's results: nudged");
       this.rt.sendText(NUDGE_LINE);
     }, NUDGE_AFTER_MS);
+  }
+
+  /** Every tool result goes out here: one sent while the model's turn is under way makes it take another. */
+  private sendResult(ref: Pick<ToolCall, "id" | "name">, result: unknown, scheduling: Scheduling): void {
+    if (!this.rt) return;
+    if (this.turn.begun && scheduling !== "silent") this.turn.resultsAfter = true;
+    this.rt.sendToolResult(ref, result, scheduling);
+  }
+
+  /** The person asked for something (a typed line, a final spoken line that did not answer a question): a new ledger. */
+  private newTask(by: Task["by"]): void {
+    this.cancelCheck();
+    this.task = { by, at: this.clock.now(), runs: [], checked: false };
+    this.trace.add("task", { by });
+  }
+
+  /**
+   * The claim check (docs/livedesk.md#the-claim-check). The model ended a spoken turn without a call: if it
+   * stays quiet for CHECK_AFTER_MS, nothing is pending, and the person's request so far ran tools but changed
+   * nothing in an app, it is told the facts once per request. It cannot tell a claim of "done" from an answer
+   * to a question (it does not read the words), so the line is worded to leave an answer alone.
+   */
+  private armCheck(): void {
+    if (this.opts.config.viewOnly || !this.task || this.task.checked) return;
+    this.cancelCheck();
+    this.checkTimer = this.clock.setTimeout(() => {
+      this.checkTimer = undefined;
+      this.checkClaim();
+    }, CHECK_AFTER_MS);
+  }
+
+  private cancelCheck(): void {
+    if (this.checkTimer === undefined) return;
+    this.clock.clearTimeout(this.checkTimer);
+    this.checkTimer = undefined;
+  }
+
+  private checkClaim(): void {
+    const task = this.task;
+    if (this.ended || !this.rt || !task || task.checked || !task.runs.length) return;
+    // Work still going on, a question open, a pause, the model talking: not the end of anything.
+    if (this.queue.serialBusy || this.queue.backgroundBusy || this.shots.length || this.heldResults.length || this.confirms.size || this.autoPaused || this.manualPaused || this.speaking) return;
+    if (task.runs.some(isChange)) return;
+    task.checked = true;
+    this.trace.add("claim.check", { by: task.by, sinceMs: this.clock.now() - task.at, runs: task.runs.map((r) => ({ name: r.name, outcome: r.outcome, effect: r.effect })), changes: 0 });
+    this.log(`claim check: the model ended its turn with nothing changed (${ledgerText(task.runs)})`);
+    this.rt.sendText(checkLine(task.runs));
+    this.send({ type: "check", text: CHECK_NOTICE });
+    this.thinking = true;
+    this.updateState();
   }
 
   private cancelNudge(): void {
@@ -962,14 +1106,15 @@ export class LiveSession {
   }
 
   /** The person's final line while a question is open: an unambiguous yes or no settles it (`spokenAnswer`). */
-  private heardAnswer(line: string): void {
-    if (!this.confirms.size) return;
+  private heardAnswer(line: string): boolean {
+    if (!this.confirms.size) return false;
     const allow = spokenAnswer(line);
-    if (allow === null) return;
+    if (allow === null) return false;
     // One question at a time (the confirm runs in the serial lane): the open one.
     const open = [...this.confirms.values()].at(-1);
     this.log(`confirm answered aloud: ${allow ? "yes" : "no"}`);
     open?.finish(allow, "answer");
+    return true;
   }
 
   // ───────────── interrupts and pauses ─────────────
@@ -981,6 +1126,7 @@ export class LiveSession {
     this.speaking = false;
     this.endAudioSpan("interrupt");
     this.cancelNudge();
+    this.cancelCheck();
     this.clearActions();
     this.rt?.sendText(line);
     this.touch();
@@ -1002,7 +1148,7 @@ export class LiveSession {
     if (held.length) this.trace.add("results.cancelled", { ids: held.map((h) => h.ref.id), reason });
     this.heldResults = [];
     this.shotLabels = [];
-    for (const h of held) if (h.gen === this.gen) this.rt?.sendToolResult(h.ref, { cancelled: true, reason: cancelWhy(reason) }, "silent");
+    for (const h of held) if (h.gen === this.gen) this.sendResult(h.ref, { cancelled: true, reason: cancelWhy(reason) }, "silent");
     this.queue.clearSerial(reason);
     this.releaseFrames();
   }
@@ -1030,6 +1176,7 @@ export class LiveSession {
   private hold(by: "input" | "manual"): void {
     this.trace.add("pause", { by });
     this.cancelNudge();
+    this.cancelCheck();
     if (by === "manual") {
       this.manualPaused = true;
       this.autoPaused = false;
@@ -1113,7 +1260,7 @@ export class LiveSession {
   /** Every end: the model and the host closed, `closed` sent, one ledger row (once the model was asked). */
   end(reason: string, ok: boolean, code = 1000): void {
     if (this.ended) return;
-    for (const t of [this.startTimer, this.idleTimer, this.maxTimer, this.resumeTimer, this.quietTimer, this.nudgeTimer, this.framesTimer]) this.clock.clearTimeout(t);
+    for (const t of [this.startTimer, this.idleTimer, this.maxTimer, this.resumeTimer, this.quietTimer, this.nudgeTimer, this.framesTimer, this.checkTimer]) this.clock.clearTimeout(t);
     for (const s of this.shots) this.clock.clearTimeout(s.timer);
     this.shots = [];
     this.heldResults = [];
@@ -1185,6 +1332,13 @@ function clientFields(m: ClientMessage): Record<string, unknown> {
 
 function cancelWhy(reason: CancelReason): string {
   return reason === "interrupted" ? "the person interrupted" : reason === "declined" ? "the person said no to the confirm before it" : reason === "withdrawn" ? "the call was withdrawn" : "the session is ending";
+}
+
+/** A tool's answer that says it did not work (`ok: false`, or an `error`): tools answer most failures instead of throwing. */
+function saysFailed(result: unknown): boolean {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return false;
+  const r = result as Record<string, unknown>;
+  return r.ok === false || (r.error !== undefined && r.ok !== true);
 }
 
 /** A held answer sent without its screenshot: the note says so, inside the answer. */

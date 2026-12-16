@@ -160,6 +160,7 @@ const serverMessage: Decoder<ServerMessage> = tagged("type", {
   "notes.clear": object({ type: oneOf(["notes.clear"]) }),
   confirm: object({ type: oneOf(["confirm"]), id: string, question: string }),
   "confirm.done": object({ type: oneOf(["confirm.done"]), id: string, allow: boolean, reason: oneOf(["answer", "timeout", "interrupt", "ended"]) }),
+  check: object({ type: oneOf(["check"]), text: string }),
   flush: object({ type: oneOf(["flush"]) }),
   error: object({ type: oneOf(["error"]), code: oneOf(errorCodes), message: string }),
   closed: object({ type: oneOf(["closed"]), reason: string }),

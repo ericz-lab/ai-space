@@ -6,7 +6,7 @@
  * the JSON tree. The two tools share the nodes of the last four snapshots (the host keeps as many), so
  * `ui_act` can show the element's box on the overlay and refuse to type into a password field.
  */
-import { AX_ACTIONS, AxError, type AxAction, type AxErrorCode, type AxNode, type AxSnapshot, Cancelled, type Tool, type ToolContext } from "../types.ts";
+import { AX_ACTIONS, type AxActed, AxError, type AxAction, type AxErrorCode, type AxNode, type AxSnapshot, Cancelled, type Tool, type ToolContext } from "../types.ts";
 import { argResult, optStr, str } from "./args.ts";
 import { checkFront, isDenied, isSecureRole, offLimits, secureRefusal } from "./guard.ts";
 
@@ -69,6 +69,27 @@ function axFailure(e: unknown, action: string) {
   return { ok: false, code: "FAILED", error: e instanceof Error ? e.message : String(e), next: axAdvice("FAILED", action) };
 }
 
+/** Actions that change no content: the keyboard focus, the view, a window's order (docs/livedesk.md#the-claim-check). */
+const NO_CHANGE: ReadonlySet<AxAction> = new Set(["focus", "scrollTo", "raise"]);
+
+/** Said in every snapshot's result: the model in the run of 2026-12-16 took a document that looked right for its own work. */
+export const READ_ONLY = "this is a read: nothing was changed. Content already there (a document, a line that looks like what was asked) is not your work";
+
+/** What an `ok` element action tells the model, so it has less to assume (the evidence is the read-back and the screenshot). */
+export function actedResult(action: AxAction, value: string | undefined, acted: AxActed | void): Record<string, unknown> {
+  if (action === "setValue") {
+    const back = acted?.readBack;
+    if (!back) return { ok: true, check: "the value could not be read back: look at the sharp screenshot that follows before you say it took" };
+    const asked = value?.length ?? 0;
+    return back.equals
+      ? { ok: true, readBack: back, check: `read back: the element now holds exactly the text you set (${back.length} characters)` }
+      : { ok: true, readBack: back, check: `read back: the element now holds ${back.length} characters, not exactly the ${asked} you set. Look at the screenshot; do not say it is done before it shows the text` };
+  }
+  if (action === "press") return { ok: true, check: "the press was delivered; what it did shows on the sharp screenshot that follows: look before you say anything is done" };
+  if (NO_CHANGE.has(action)) return { ok: true, changed: `nothing in the content: ${action} only moves the focus, the view or a window` };
+  return { ok: true };
+}
+
 const notAvailable = { ok: false, code: "UNSUPPORTED", error: "the accessibility tree is not available here", next: "use screenshot and computer instead" };
 
 /** Both tools, sharing the nodes of the last snapshots. */
@@ -110,6 +131,7 @@ export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
     },
     scheduling: "when_idle",
     lane: "serial",
+    effect: "none",
     async run(args, ctx: ToolContext) {
       let app: string | undefined;
       let root: string | undefined;
@@ -131,7 +153,7 @@ export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
         const snap = await ctx.host.axSnapshot({ ...(app ? { app } : {}), ...(root ? { root } : {}), interactive: true });
         if (isDenied({ app: snap.app }, denyApps)) return { ok: false, error: offLimits(snap.app) };
         remember(snap);
-        return { ok: true, complete: snap.complete, tree: snapshotText(snap) };
+        return { ok: true, read: READ_ONLY, complete: snap.complete, tree: snapshotText(snap) };
       } catch (e) {
         return axFailure(e, "snapshot");
       }
@@ -155,6 +177,8 @@ export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
     },
     scheduling: "when_idle",
     lane: "serial",
+    // Focus, scrollTo and raise say `none` (ctx.effect).
+    effect: "screen",
     async run(args, ctx: ToolContext) {
       let ref: string;
       let action: AxAction;
@@ -185,11 +209,12 @@ export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
       const b = node?.box;
       const place = b ? { at: { x: b[0] + b[2] / 2, y: b[1] + b[3] / 2 }, box: { x: b[0], y: b[1], w: b[2], h: b[3] } } : {};
       ctx.inputMode?.("background");
+      if (NO_CHANGE.has(action)) ctx.effect?.("none");
       ctx.show({ phase: "start", kind: "element", label, ...place });
       try {
-        await ctx.host.axAct(ref, action, value);
+        const acted = await ctx.host.axAct(ref, action, value);
         ctx.show({ phase: "done", kind: "element", label, ...place });
-        return { ok: true };
+        return actedResult(action, value, acted);
       } catch (e) {
         ctx.show({ phase: e instanceof Cancelled ? "cancelled" : "failed", kind: "element", label, ...place });
         const r = axFailure(e, action);

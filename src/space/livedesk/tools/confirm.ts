@@ -20,6 +20,8 @@ export const confirmTool: Tool = {
   },
   scheduling: "interrupt",
   lane: "serial",
+  // A question changes nothing.
+  effect: "none",
   async run(args, ctx) {
     let question: string;
     try {

@@ -291,7 +291,8 @@ describe("openDeskHost over the fake helper", () => {
     expect(snap.id).toBe("s1");
     expect(snap.refCount).toBe(2);
     expect(snap.tree.children?.[0]).toEqual({ role: "button", name: "Save", ref: "@s1:e1", actions: ["press"], box: [0.1, 0.1, 0.05, 0.02], enabled: true });
-    await h.axAct("@s1:e2", "setValue", "eggs");
+    // The read-back, when the helper gives one (its length and whether it took, never the text); none for a press.
+    expect(await h.axAct("@s1:e2", "setValue", "eggs")).toEqual({ readBack: { length: 4, equals: true } });
     const s2 = await h.axSnapshot({ app: "Safari", root: "@s1:e1", interactive: false, maxNodes: 50 });
     expect(s2.app).toBe("Safari");
     const ax = sent(log).filter((l) => l.type === "ax");

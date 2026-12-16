@@ -123,6 +123,19 @@ describe("computer", () => {
     expect(ctx.host.sent).toEqual([]);
   });
 
+  test("only moves and waits change nothing; a click, a key or text are changes", async () => {
+    const tool = fg([]);
+    expect(tool.effect).toBe("screen");
+    const moves = new FakeCtx();
+    await tool.run({ commands: "move 10 10\nwait 0\nmove 20 20" }, moves);
+    expect(moves.effects).toEqual(["none"]);
+    for (const commands of ["click 5 5", "key cmd+s", 'type "x"', "scroll 5 5 0 100", "move 1 1\ndrag 1 1 2 2"]) {
+      const ctx = new FakeCtx();
+      await tool.run({ commands }, ctx);
+      expect(ctx.effects).toEqual([]);
+    }
+  });
+
   test("a click: move, press, release", async () => {
     const ctx = new FakeCtx();
     const r = await fg([]).run({ commands: "click 500 250" }, ctx);

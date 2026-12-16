@@ -26,6 +26,8 @@ export function noteTools(): { note: Tool; clear: Tool } {
     },
     scheduling: "silent",
     lane: "serial",
+    // The overlay only: no app is changed, so a note alone does not count as a task done.
+    effect: "overlay",
     async run(args, ctx) {
       try {
         const text = str(args, "text", 500);
@@ -47,6 +49,8 @@ export function noteTools(): { note: Tool; clear: Tool } {
     },
     scheduling: "silent",
     lane: "serial",
+    // The overlay only: no app is changed, so a note alone does not count as a task done.
+    effect: "overlay",
     async run(_args, ctx) {
       ctx.clearNotes();
       return { ok: true };
