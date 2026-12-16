@@ -11,11 +11,13 @@ import { addMissingColumns } from "../sqlite.ts";
  * every scope, present and future, unlike the same scopes ticked one by one. `alias` is the name this
  * Space gives the other one as a peer (its `<name>/` prefix and the key of what is kept about it); unset,
  * the name the other Space last gave itself (`remoteName`, learned from its catalogue) or the start of its id.
+ * `sameApp` lets the other Space's copy of an app that declares `counterparts` reach this Space's copy, on its declared
+ * paths, with no app grant (docs/cross-machine.md#apps-that-find-themselves); off by default.
  */
 export type Connection = IncomingConnection | OutgoingConnection;
 type ConnectionCommon = {
   id: string; remoteSpaceId: SpaceId;
-  apps: string[]; enabled: boolean; scopes: PeerScope[]; fullTrust: boolean; alias: string | null; remoteName: string | null;
+  apps: string[]; enabled: boolean; scopes: PeerScope[]; fullTrust: boolean; alias: string | null; remoteName: string | null; sameApp: boolean;
 };
 /** The other Space dials this one, with the token this one issued; there is no endpoint to dial here. */
 export type IncomingConnection = ConnectionCommon & { direction: "incoming"; url: null; tokenEnv: null; headersEnv: null; fallback: null };
@@ -36,10 +38,10 @@ export type OutgoingConnection = ConnectionCommon & {
 };
 type Row = {
   id: string; remoteSpaceId: SpaceId; direction: string; url: string | null; tokenEnv: string | null; headersEnv: string | null; fallback: string | null;
-  apps: string; enabled: number; scopes: string; fullTrust: number; alias: string | null; remoteName: string | null; token_hash: string | null;
+  apps: string; enabled: number; scopes: string; fullTrust: number; alias: string | null; remoteName: string | null; sameApp: number; token_hash: string | null;
 };
 /**
- * What a change did: `grants` changed only the app list or the scopes (`revoked` names the apps taken off,
+ * What a change did: `grants` changed only the app list, the scopes or the same-app switch (`revoked` names the apps taken off,
  * `revokedScopes` the scopes no longer granted, full trust included), so the channel stays up; `label`
  * changed only the name (`alias`, `remoteName`); `fallback` changed only the fallback endpoint, so a channel on
  * the endpoint stays and one on the old fallback reconnects (links.ts); `reset` (create, enable or disable, rotation, removal)
@@ -64,6 +66,8 @@ export class Connections {
     )`);
     // Added with peer scopes; a table from before gets them with nothing granted.
     addMissingColumns(db, "package_connections", { scopes: "TEXT NOT NULL DEFAULT '[]'", fullTrust: "INTEGER NOT NULL DEFAULT 0", alias: "TEXT", remoteName: "TEXT", headersEnv: "TEXT", fallback: "TEXT" });
+    // Added with counterparts (docs/cross-machine.md#apps-that-find-themselves): off for every connection from before.
+    addMissingColumns(db, "package_connections", { sameApp: "INTEGER NOT NULL DEFAULT 0" });
   }
 
   list(): Connection[] { return (this.db.query("SELECT * FROM package_connections ORDER BY id").all() as Row[]).map(view); }
@@ -78,13 +82,14 @@ export class Connections {
    * (mesh/status.ts `isMeshHost`); an outgoing endpoint there may be plain HTTP (`connectionUrl`).
    */
   create(raw: unknown, opts: { meshHost?: (hostname: string) => boolean } = {}): { connection: Connection; token?: string } {
-    const d = mapping(raw, "connection", ["remoteSpaceId", "direction", "url", "fallback", "tokenEnv", "headersEnv", "apps", "scopes", "fullTrust", "alias"]);
+    const d = mapping(raw, "connection", ["remoteSpaceId", "direction", "url", "fallback", "tokenEnv", "headersEnv", "apps", "scopes", "fullTrust", "alias", "sameApp"]);
     const remoteSpaceId = spaceId(text(d.remoteSpaceId, "remoteSpaceId", 36), "remoteSpaceId");
     if (remoteSpaceId === this.spaceId) throw new Error("cannot connect a Space to itself");
     if (d.direction !== "incoming" && d.direction !== "outgoing") throw new Error("direction must be incoming or outgoing");
     const apps = appNames(d.apps ?? []);
     const scopes = parseScopes(d.scopes ?? []);
     const fullTrust = flag(d.fullTrust ?? false, "fullTrust");
+    const sameApp = flag(d.sameApp ?? false, "sameApp");
     const alias = aliasOf(d.alias ?? null);
     let url: string | null = null, fallback: string | null = null, tokenEnv: string | null = null, headersEnv: string | null = null;
     if (d.direction === "outgoing") {
@@ -95,24 +100,25 @@ export class Connections {
     } else if (d.url !== undefined || d.fallback !== undefined || d.tokenEnv !== undefined || d.headersEnv !== undefined) throw new Error("incoming connections do not take url, fallback, tokenEnv or headersEnv");
     const id = crypto.randomUUID();
     const token = d.direction === "incoming" ? randomBytes(32).toString("base64url") : undefined;
-    this.db.query("INSERT INTO package_connections(id,remoteSpaceId,direction,url,fallback,tokenEnv,headersEnv,token_hash,apps,scopes,fullTrust,alias) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run(id, remoteSpaceId, d.direction, url, fallback, tokenEnv, headersEnv, token ? digest(token) : null, JSON.stringify(apps), JSON.stringify(scopes), fullTrust ? 1 : 0, alias);
+    this.db.query("INSERT INTO package_connections(id,remoteSpaceId,direction,url,fallback,tokenEnv,headersEnv,token_hash,apps,scopes,fullTrust,alias,sameApp) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").run(id, remoteSpaceId, d.direction, url, fallback, tokenEnv, headersEnv, token ? digest(token) : null, JSON.stringify(apps), JSON.stringify(scopes), fullTrust ? 1 : 0, alias, sameApp ? 1 : 0);
     this.changed(id);
     return { connection: this.get(id)!, ...(token ? { token } : {}) };
   }
 
   /**
-   * Change what this Space grants (`apps`, `scopes`, `fullTrust`), the connection's `alias` (null clears it),
+   * Change what this Space grants (`apps`, `scopes`, `fullTrust`, `sameApp`), the connection's `alias` (null clears it),
    * an outgoing connection's `fallback` (null clears it) or `enabled`, all or nothing. Only enabling or disabling
    * resets the channel; a narrower grant ends just the streams that needed what was taken away.
    */
   update(id: string, raw: unknown): Connection {
     const before = this.get(id);
     if (!before) throw new Error("connection not found");
-    const d = mapping(raw, "connection patch", ["apps", "enabled", "scopes", "fullTrust", "alias", "fallback"]);
+    const d = mapping(raw, "connection patch", ["apps", "enabled", "scopes", "fullTrust", "alias", "fallback", "sameApp"]);
     const apps = d.apps === undefined ? undefined : appNames(d.apps);
     const scopes = d.scopes === undefined ? undefined : parseScopes(d.scopes);
     const fullTrust = d.fullTrust === undefined ? undefined : flag(d.fullTrust, "fullTrust");
     const alias = d.alias === undefined ? undefined : aliasOf(d.alias);
+    const sameApp = d.sameApp === undefined ? undefined : flag(d.sameApp, "sameApp");
     if (d.fallback !== undefined && before.direction !== "outgoing") throw new Error("only an outgoing connection takes a fallback endpoint");
     const fallback = d.fallback === undefined || before.direction !== "outgoing" ? undefined : fallbackOf(d.fallback, before.url);
     if (d.enabled !== undefined && typeof d.enabled !== "boolean") throw new Error("enabled must be a boolean");
@@ -121,6 +127,7 @@ export class Connections {
       if (scopes) this.db.query("UPDATE package_connections SET scopes=? WHERE id=?").run(JSON.stringify(scopes), id);
       if (fullTrust !== undefined) this.db.query("UPDATE package_connections SET fullTrust=? WHERE id=?").run(fullTrust ? 1 : 0, id);
       if (alias !== undefined) this.db.query("UPDATE package_connections SET alias=? WHERE id=?").run(alias, id);
+      if (sameApp !== undefined) this.db.query("UPDATE package_connections SET sameApp=? WHERE id=?").run(sameApp ? 1 : 0, id);
       if (fallback !== undefined) this.db.query("UPDATE package_connections SET fallback=? WHERE id=?").run(fallback, id);
       if (d.enabled !== undefined) this.db.query("UPDATE package_connections SET enabled=? WHERE id=?").run(d.enabled ? 1 : 0, id);
     })();
@@ -130,7 +137,7 @@ export class Connections {
       const granted = new Set(grantedScopes(after));
       const revokedScopes = grantedScopes(before).filter((s) => !granted.has(s));
       // Any patch but a rename or a fallback alone reports its grants, as one that changed nothing always has.
-      if (apps || scopes || fullTrust !== undefined || (alias === undefined && fallback === undefined)) this.changed(id, { kind: "grants", revoked: before.apps.filter((a) => !after.apps.includes(a)), revokedScopes });
+      if (apps || scopes || fullTrust !== undefined || sameApp !== undefined || (alias === undefined && fallback === undefined)) this.changed(id, { kind: "grants", revoked: before.apps.filter((a) => !after.apps.includes(a)), revokedScopes });
       if (after.alias !== before.alias) this.changed(id, { kind: "label" });
       if (after.fallback !== before.fallback) this.changed(id, { kind: "fallback" });
     }
@@ -248,8 +255,8 @@ function fallbackOf(raw: unknown, url: string): string | null {
   return origin;
 }
 function digest(token: string): string { return createHash("sha256").update(token).digest("hex"); }
-function view({ token_hash: _secret, apps, enabled, scopes, fullTrust, direction, url, tokenEnv, headersEnv, fallback, ...row }: Row): Connection {
-  const common = { ...row, apps: JSON.parse(apps), enabled: Boolean(enabled), scopes: parseScopes(JSON.parse(scopes)), fullTrust: Boolean(fullTrust), alias: row.alias ?? null, remoteName: row.remoteName ?? null };
+function view({ token_hash: _secret, apps, enabled, scopes, fullTrust, sameApp, direction, url, tokenEnv, headersEnv, fallback, ...row }: Row): Connection {
+  const common = { ...row, apps: JSON.parse(apps), enabled: Boolean(enabled), scopes: parseScopes(JSON.parse(scopes)), fullTrust: Boolean(fullTrust), alias: row.alias ?? null, remoteName: row.remoteName ?? null, sameApp: Boolean(sameApp) };
   if (direction === "incoming") return { ...common, direction, url: null, tokenEnv: null, headersEnv: null, fallback: null };
   // create() writes an outgoing row with both; one without is not a connection this Space can dial.
   if (direction !== "outgoing" || !url || !tokenEnv) throw new Error(`connection ${row.id} is stored without its direction, endpoint or token variable`);

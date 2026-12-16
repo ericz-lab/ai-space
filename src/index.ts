@@ -79,6 +79,7 @@ import { Connections, peerLabel } from "./space/packages/connections.ts";
 import { PackageLinks, createConnectionRoutes } from "./space/packages/links.ts";
 import { RemoteCatalogue, sharedIcon, sharedIconResponse, sourceSharedApps } from "./space/packages/catalogue.ts";
 import { PackageGateway, createPackageOpenRoutes } from "./space/packages/gateway.ts";
+import { ServiceClient, ServiceTokens, createCounterpartRoutes, createServiceForwardRoutes, watchCounterparts, type LocalCounterparts } from "./space/packages/service.ts";
 import { runPackageTask } from "./space/packages/tasks.ts";
 import { loadAppEnv } from "./space/scheduler/targets.ts";
 import { PackageLifecycle } from "./space/packages/lifecycle.ts";
@@ -180,6 +181,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   let packageGateway: PackageGateway;
   // The local mesh client (docs/mesh.md): read only, cached; a connection may dial a node it reports over plain HTTP.
   const mesh = new MeshReader({ env });
+  // A package's `counterparts` and the publisher of its signature (docs/cross-machine.md#apps-that-find-themselves).
+  const localCounterparts = (app: string): LocalCounterparts | undefined => {
+    const a = packageRuntime.get(app);
+    return a?.manifest.counterparts ? { ...a.manifest.counterparts, ...(a.publisher ? { publisher: a.publisher } : {}) } : undefined;
+  };
   const packageLinks = new PackageLinks(packageConnections, {
     env,
     mesh,
@@ -192,7 +198,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     apps: () => [...packageStore.installed().filter((o) => packageRuntime.get(o.app)).map((o) => {
       const app = packageRuntime.get(o.app)!;
       const icon = sharedIcon(app);
-      return { app: o.app, title: app.manifest.title ?? o.app, version: o.version, page: !!app.manifest.launch, ...(icon.text ? { icon: icon.text } : {}), ...(icon.file ? { iconFile: true } : {}) };
+      const counterparts = app.manifest.counterparts && app.publisher ? { counterparts: { protocol: app.manifest.counterparts.protocol, publisher: app.publisher } } : {};
+      return { app: o.app, title: app.manifest.title ?? o.app, version: o.version, page: !!app.manifest.launch, ...(icon.text ? { icon: icon.text } : {}), ...(icon.file ? { iconFile: true } : {}), ...counterparts };
     }), ...sourceSharedApps(registry.list().map((e) => e.manifest), isPackage)],
     icon: (app) => sharedIconResponse(packageRuntime.get(app)),
   });
@@ -205,6 +212,10 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   packageLinks.refresh();
   const packageCatalogue = new RemoteCatalogue(packageLinks);
   setTimeout(() => void packageCatalogue.refresh(), 8000).unref();
+  // Service tokens (docs/cross-machine.md#service-tokens): this Space as the owner of an app, and as the Space an app asks.
+  const serviceTokens = new ServiceTokens({ connections: packageConnections, local: localCounterparts, forward: (meta, body, signal, extra) => packageGateway.local(meta, body, signal, false, extra) });
+  packageLinks.service = serviceTokens;
+  const serviceClient = new ServiceClient({ links: packageLinks, catalogue: packageCatalogue, local: localCounterparts, apiUrl: `http://${config.host}:${config.port}` });
   const backups = await openBackups(config);
   // No target means backups are off: no task is registered, so none fails or shows as stale.
   const backupsOn = Boolean(config.backupUrl);
@@ -713,6 +724,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const team = new TeamStore(store.db);
   /** An event of ai-space itself (docs/events.md#events-of-ai-space-itself), published as the app `space`. */
   const publishSpace = (name: string, data: Record<string, unknown>) => scheduler.publish({ app: SPACE_APP, name, data });
+  // `space/counterparts.changed` when an app's copies on connected Spaces change (docs/events.md#events-of-ai-space-itself).
+  const stopCounterparts = watchCounterparts({ catalogue: packageCatalogue, client: serviceClient, apps: () => packageStore.installed().map((o) => o.app).filter((app) => localCounterparts(app)), publish: (data) => publishSpace("counterparts.changed", data) });
   // Run tokens: a Director turn's SPACE_RUN_TOKEN, the only credential the delegation routes take from an agent.
   const runTokens = new RunTokens(agentRuns);
   const callerApp = (req: Request) => callerAppOf(req, { operatorToken: config.apiToken, hubToken: config.hubToken, isDevice: (t) => Boolean(auth.verifyDevice(t)), appForToken: (t) => storage.appForToken(t) });
@@ -1177,6 +1190,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createAppCatalogRoutes(appCatalog, config.apiToken)],
       ["owner", createPackagePanelRoutes({ installer: packageInstaller, token: config.apiToken, trustedKeys: packageTrustKeys, runtime: packageRuntime, lifecycle: packageLifecycle, activate: activatePackage, gateway: packageGateway, links: packageLinks, localViewer: isLocalViewer })],
       ["owner", createConnectionRoutes({ links: packageLinks, token: config.apiToken })],
+      // Counterparts and service tokens for apps (docs/cross-machine.md#service-tokens); a request under a token checks the token itself.
+      ["app", createCounterpartRoutes({ client: serviceClient, callerApp })],
+      ["self", createServiceForwardRoutes(serviceClient)],
       // The private network as the local client sees it, for Settings › Status and `space mesh status` (docs/mesh.md).
       ["owner", createMeshRoutes({ mesh, connections: () => packageConnections.list(), token: config.apiToken })],
       ["owner", createPackageOpenRoutes(packageGateway, config.apiToken, isLocalViewer)],
@@ -1397,6 +1413,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     desktop.stop();
     router.stop();
     connectionPeers.close();
+    stopCounterparts();
+    serviceClient.close();
+    serviceTokens.close();
     packageCatalogue.close();
     packageLinks.close();
     packageGateway.close();

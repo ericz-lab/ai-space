@@ -58,8 +58,19 @@ test("connection scopes, full trust and the alias are set and shown", async () =
   const listed = await runCli(["connection", "ls"], (t) => t.scripted.reply({ status: 200, body: { spaceId: "me", connections: [row, { ...row, id: "c2", fullTrust: true, peer: { name: "x", state: "no-panel", reason: "no panel scope", granted: { scopes: [], fullTrust: false } } }] } }));
   expect(listed.code).toBe(0);
   const text = listed.out.join("\n");
-  expect(text).toMatch(/c1\s+outgoing\s+\S+\s+hub\s+up\s+-\s+-\s+panel\s+yes \(full trust\)/);
-  expect(text).toMatch(/c2\s+.*full trust\s+no: no panel scope/);
+  expect(text).toMatch(/c1\s+outgoing\s+\S+\s+hub\s+up\s+-\s+-\s+panel\s+off\s+yes \(full trust\)/);
+  expect(text).toMatch(/c2\s+.*full trust\s+off\s+no: no panel scope/);
+});
+
+test("connection same-app switches what the other Space's copies may reach, and ls shows it", async () => {
+  expect((await runCli(["connection", "same-app", "c1", "on"])).calls[0]).toMatchObject({ method: "PATCH", url: expect.stringMatching(/\/api\/connections\/c1$/), body: { sameApp: true } });
+  const off = await runCli(["connection", "same-app", "c1", "off"]);
+  expect(off.calls[0]?.body).toEqual({ sameApp: false });
+  expect(off.out.join("\n")).toContain("no longer lets");
+  expect((await runCli(["connection", "same-app", "c1", "maybe"])).calls).toHaveLength(0);
+  const row = { id: "c1", remoteSpaceId: "0d8ce940-9bc8-4082-bab2-0ccb7e5dbd87", direction: "incoming", enabled: true, connected: true, apps: [], scopes: [], fullTrust: false, alias: null, remoteName: "box", sameApp: true };
+  const listed = await runCli(["connection", "ls"], (t) => t.scripted.reply({ status: 200, body: { spaceId: "me", connections: [row] } }));
+  expect(listed.out.join("\n")).toMatch(/SAME-APP[\s\S]*c1\s+incoming\s+\S+\s+box\s+up\s+-\s+-\s+-\s+on\s+-/);
 });
 
 test("install and upgrade take a catalog app by name and a package file by path", async () => {

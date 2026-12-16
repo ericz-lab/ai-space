@@ -208,8 +208,11 @@ export class PackageGateway {
     return url;
   }
 
-  /** The owning Space calls this only after its connection's local app grant was checked. */
-  async local(meta: unknown, body: ReadableStream<Uint8Array> | null, signal: AbortSignal, trustedHeaders = false): Promise<Response> {
+  /**
+   * The owning Space calls this only after its connection's local app grant (or a service token, service.ts) was checked.
+   * `extra`: headers the platform sets after the request's own were filtered (a service token's `X-Space-Caller-*`).
+   */
+  async local(meta: unknown, body: ReadableStream<Uint8Array> | null, signal: AbortSignal, trustedHeaders = false, extra: [string, string][] = []): Promise<Response> {
     const m = mapping(meta, "app request", ["operation", "app", "path", "method", "headers"]);
     const app = text(m.app, "app", 64);
     const path = requestPath(m.path);
@@ -217,7 +220,7 @@ export class PackageGateway {
     if (!METHODS.includes(method)) return new Response("Method not allowed", { status: 405 });
     const service = this.sourceService(app, path);
     if (service instanceof Response) return service;
-    if (m.operation === "socket") return this.localSocket(app, path, m.headers, body, signal, service);
+    if (m.operation === "socket") return this.localSocket(app, path, m.headers, body, signal, service, extra);
     if (m.operation !== "fetch") return new Response("Unknown operation", { status: 400 });
     const installed = this.runtime.get(app);
     if (!installed?.manifest.launch && !service) return new Response("Application not found", { status: 404 });
@@ -236,6 +239,7 @@ export class PackageGateway {
     try {
       const origin = `http://127.0.0.1:${lease.port}`;
       const headers = trustedHeaders ? new Headers(m.headers as HeadersInit) : appHeaders(m.headers);
+      for (const [name, value] of extra) headers.set(name, value);
       headers.set("origin", origin);
       const response = await fetch(origin + path, { method, headers, body: method === "GET" || method === "HEAD" ? null : body, redirect: "manual", signal: controller.signal, decompress: false });
       const output = new Headers(response.headers);
@@ -268,10 +272,12 @@ export class PackageGateway {
     return { port, release: () => {} };
   }
 
-  private async localSocket(app: string, path: string, rawHeaders: unknown, body: ReadableStream<Uint8Array> | null, signal: AbortSignal, service?: { port: number; release: () => void }): Promise<Response> {
+  private async localSocket(app: string, path: string, rawHeaders: unknown, body: ReadableStream<Uint8Array> | null, signal: AbortSignal, service?: { port: number; release: () => void }, extra: [string, string][] = []): Promise<Response> {
     if (!service && this.runtime.get(app)?.manifest.launch?.kind !== "process") return new Response("Application has no socket service", { status: 404 });
     const lease = service ?? await this.runtime.acquire(app);
-    const headers = appHeaders(rawHeaders); headers.set("origin", `http://127.0.0.1:${lease.port}`);
+    const headers = appHeaders(rawHeaders);
+    for (const [name, value] of extra) headers.set(name, value);
+    headers.set("origin", `http://127.0.0.1:${lease.port}`);
     return processSocket(`ws://127.0.0.1:${lease.port}${path}`, headers, body, signal, lease.release);
   }
 

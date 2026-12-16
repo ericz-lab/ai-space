@@ -7,6 +7,8 @@ import { UsageError, type Ctx, type Noun } from "./types.ts";
 type Row = {
   id: string; remoteSpaceId: string; direction: string; enabled: boolean; connected: boolean; error?: string;
   apps: string[]; scopes: string[]; fullTrust: boolean; alias: string | null; remoteName: string | null;
+  /** Whether the other Space's copies of this Space's apps may reach them (docs/cross-machine.md#apps-that-find-themselves). */
+  sameApp?: boolean;
   peer?: { name: string; state: string; reason?: string; granted: { scopes: string[]; fullTrust: boolean } };
   /** Set when an outgoing connection's endpoint is a node of the mesh (docs/mesh.md#connections-over-the-mesh). */
   mesh?: { node: string; path?: string };
@@ -39,6 +41,7 @@ const ls = async (ctx: Ctx, argv: string[]) => {
     { title: "via", get: viaText },
     { title: "apps here", get: (c) => c.apps.join(",") || "-" },
     { title: "scopes here", get: (c) => scopeText(c) },
+    { title: "same-app", get: (c) => (c.sameApp ? "on" : "off") },
     { title: "peer", get: (c) => (c.peer ? (c.peer.state === "peer" ? `yes (${scopeText(c.peer.granted)})` : `no: ${c.peer.reason ?? c.peer.state}`) : "-") },
   ], "no connections");
   return 0;
@@ -93,6 +96,13 @@ const fallback = async (ctx: Ctx, argv: string[]) => {
   noMore(positional, flags.clear ? 1 : 2);
   return change(ctx, id, { fallback: url }, url === null ? `connection ${id} fallback cleared` : `connection ${id} falls back to ${url}`);
 };
+/** `same-app ID on|off`: whether the other Space's copy of an app that declares `counterparts` may reach this one's, on its paths, with no app grant. */
+const sameApp = async (ctx: Ctx, argv: string[]) => {
+  const { positional } = parseArgs(argv, {});
+  const id = need(positional, 0, "CONNECTION_ID"), value = need(positional, 1, "on|off"); noMore(positional, 2);
+  if (value !== "on" && value !== "off") throw new UsageError("same-app takes on or off");
+  return change(ctx, id, { sameApp: value === "on" }, value === "on" ? `connection ${id} lets the other Space's copies of this machine's apps reach them` : `connection ${id} no longer lets the other Space's copies reach this machine's apps`);
+};
 const enabled = (value: boolean) => async (ctx: Ctx, argv: string[]) => {
   const { positional } = parseArgs(argv, {}); const id = need(positional, 0, "CONNECTION_ID"); noMore(positional, 1);
   return change(ctx, id, { enabled: value }, `connection ${id} ${value ? "enabled" : "disabled"}`);
@@ -121,6 +131,7 @@ export const connectionNoun: Noun = { name: "connection", summary: "package Hub 
   grant: { usage: "CONNECTION_ID --apps APP,...", summary: "replace this machine's shared-app list: packages, or spec-1 apps with a service (API only); empty revokes all", run: grant },
   scopes: { usage: `CONNECTION_ID [--scopes ${PEER_SCOPES.join(",")}] [--full-trust on|off [--yes]]`, summary: "replace what the other Space may do through this one's peer API; empty grants none", run: scopes },
   alias: { usage: "CONNECTION_ID NAME | CONNECTION_ID --clear", summary: "the peer name the other Space goes by here (default: its SPACE_NAME)", run: alias },
+  "same-app": { usage: "CONNECTION_ID on|off", summary: "let the other Space's copy of an app that declares counterparts reach this machine's copy, on its declared paths, with no app grant", run: sameApp },
   fallback: { usage: "CONNECTION_ID HTTPS_URL | CONNECTION_ID --clear", summary: "an outgoing connection's public origin, dialed when its endpoint fails to connect", run: fallback },
   enable: { usage: "CONNECTION_ID", summary: "enable reconnection with existing grants", run: enabled(true) },
   disable: { usage: "CONNECTION_ID", summary: "disconnect and abort current remote work", run: enabled(false) },
