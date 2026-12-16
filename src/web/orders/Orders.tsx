@@ -301,8 +301,11 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
       })
       .catch((e) => setErr(String((e as Error).message || e)));
 
+  // A focus is acted on once: the window opened again (a host's tab back in front) stays where it was.
+  const focusDone = useRef<number | null>(null);
   useEffect(() => {
-    if (!open || !focus) return;
+    if (!open || !focus || focus.at === focusDone.current) return;
+    focusDone.current = focus.at;
     if (focus.group) void openGroup(focus.group, focus.at);
     else if (focus.order) void openOrder(focus.order, focus.at);
   }, [open, focus?.at]);

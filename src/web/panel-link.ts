@@ -9,10 +9,12 @@ import { BUILTINS } from "./screens.ts";
  * once the page is up, so a desktop client can show the Inbox, the Terminal, Settings, the App Store or a chat
  * without a native copy of them. `#chat=<app>/<agent>&text=…` opens that agent's chat with the
  * text in its message field. The text is a draft: it is never sent, so a link from anywhere cannot
- * make an agent act. `#order=<id>` opens the Orders window on that order's topic (docs/orders.md):
- * the link a capture answers with; `#group=<id>` opens it on that group (a group's notification).
- * `#develop=<id>` opens the Develop page on that session (docs/develop.md). The panel clears the
- * fragment once it is read.
+ * make an agent act. `#order=<id>` opens Orders on that order's topic (docs/orders.md): the link
+ * a capture answers with; `#group=<id>` opens it on that group (a group's notification); `#orders`
+ * (also `#orders=<topic>`, an Inbox thread's) opens it as it is. Where pages are tabs (a browser, a
+ * host) these lead to the Orders page, `orderPageHref`, on that order or group; in the phone app
+ * they open the Orders window over the page. `#develop=<id>` opens the Develop page on that session
+ * (docs/develop.md). The panel clears the fragment once it is read.
  */
 export type PanelLink =
   | { open: "chat"; agent: string | null; text: string }
@@ -49,6 +51,18 @@ export const pageSection = (search: string) => {
   const s = new URLSearchParams(search).get("section");
   return isSectionName(s) ? s : null;
 };
+/** The order or group an Orders page opens on (`/?page=orders&order=12`, `&group=3`); null for any other page, and for one that names none or a malformed one. */
+export function pageOrder(search: string): { order: number } | { group: number } | null {
+  if (parsePanelPage(search) !== "orders") return null;
+  const q = new URLSearchParams(search);
+  for (const key of ["order", "group"] as const) {
+    const id = Number(q.get(key) || NaN);
+    if (Number.isInteger(id) && id > 0) return key === "order" ? { order: id } : { group: id };
+  }
+  return null;
+}
+/** The Orders page's address, on an order or a group when one is named. */
+export const orderPageHref = (to: { order?: number; group?: number }) => (to.order ? `/?page=orders&order=${to.order}` : to.group ? `/?page=orders&group=${to.group}` : pageHref("orders"));
 /** The session a chat page resumes; null when it names none. */
 export const pageSession = (search: string) => (parsePanelPage(search) === "chat" ? new URLSearchParams(search).get("session")?.trim() || null : null);
 /** The page this tab was opened as; null in the launcher, and outside a browser. */
@@ -83,6 +97,8 @@ export function parsePanelLink(hash: string): PanelLink | null {
     if (!section) return { open: "settings" };
     return isSectionName(section) ? { open: "settings", section } : null;
   }
+  // An Inbox thread's `#orders=<topic>` opens Orders as `#orders` does; the topic is not opened.
+  if (first === "orders") return { open: "orders" };
   const name = WINDOWS.find((w) => w === first);
   return name && !params.get(name) ? { open: name } : null;
 }

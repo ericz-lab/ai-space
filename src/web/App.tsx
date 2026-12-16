@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { type CatalogChange, CatalogWelcome } from "./AppCatalog.tsx";
 import { AddForm, UninstallForm } from "./AppForms.tsx";
 import Chat, { type Ask, type Draft } from "./Chat.tsx";
-import { PAGE, chatHref, linkedAgent, pageAgent, pageHref, pageSession, type PageLink, type PanelLink, parsePageLink, parsePanelLink } from "./panel-link.ts";
+import { PAGE, chatHref, linkedAgent, orderPageHref, pageAgent, pageHref, pageOrder, pageSession, type PageLink, type PanelLink, parsePageLink, parsePanelLink } from "./panel-link.ts";
 import { type HostPage, type HostPageLink, hostPageSection, openHostPage, pageAddress, parseHostPageLink, reloadHostPage } from "./host-pages.ts";
 import { PageContext } from "./page-context.ts";
 import Pet, { BUILTIN, DEFAULT_PET } from "./Pet.tsx";
@@ -186,8 +186,11 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   const openShortcuts = () => setPanel("shortcuts");
   // The session a link (`#develop=<id>`) names, for the Develop page to open.
   const [developFocus, setDevelopFocus] = useState<{ session?: number; at: number } | null>(null);
-  // The order a link (`#order=<id>`) names, for the Orders window to open its topic.
-  const [orderFocus, setOrderFocus] = useState<{ order?: number; group?: number; at: number } | null>(null);
+  // The order or group to open Orders on: a link's (`#order=<id>`), a host's Orders page's, or this tab's address on an Orders page.
+  const [orderFocus, setOrderFocus] = useState<{ order?: number; group?: number; at: number } | null>(() => {
+    const o = PAGE === "orders" ? pageOrder(location.search) : null;
+    return o ? { ...o, at: Date.now() } : null;
+  });
   /** The App Store as a tile opens it: a page in a new tab, over the page in the phone app. */
   const showStore = () => {
     recordOpen("builtin", "store", "panel");
@@ -213,11 +216,15 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     setHostPages((cur) => openHostPage(cur, search, key, chatAgent.id).pages);
     const section = hostPageSection(search);
     if (section) pickSection(section);
+    const order = pageOrder(search);
+    if (order) setOrderFocus({ ...order, at: Date.now() });
     setPanel(null);
     setFront(r.id);
   };
   const hostClose = (id: string) => {
     setHostPages((cur) => cur.filter((p) => p.id !== id));
+    // Orders opened again later starts where it would without a link.
+    if (id === "builtin:orders") setOrderFocus(null);
     setFront((f) => (f === id ? null : f));
   };
   const hostReload = (id: string) => {
@@ -337,8 +344,9 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       const l = parsePanelLink(hash);
       if (!l) return;
       history.replaceState(history.state, "", location.pathname + location.search);
-      // A window over the launcher (as in a browser), so the launcher comes to the front.
-      if (HOST_NAV) setFront(null);
+      // A window over the launcher (as in a browser), so the launcher comes to the front; Orders is
+      // a host page (the link effect), which comes to the front itself.
+      if (HOST_NAV && l.open !== "orders") setFront(null);
       setLink(l);
     };
     read();
@@ -349,6 +357,14 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     if (!link) return;
     if (link.open !== "chat") {
       setLink(null);
+      // Where pages are tabs, Orders is a page: a host's, else this tab becomes it (a notification's
+      // link already has a tab of its own; a new one would meet a popup blocker).
+      if (link.open === "orders" && PAGES_IN_TABS && PAGE !== "orders") {
+        const href = orderPageHref(link);
+        if (HOST_NAV) hostOpen(href.slice(1));
+        else location.replace(href);
+        return;
+      }
       if (link.open === "orders" && (link.order || link.group)) setOrderFocus({ ...(link.order ? { order: link.order } : { group: link.group }), at: Date.now() });
       if (link.open === "settings" && link.section) pickSection(link.section);
       if (link.open === "develop" && link.session) setDevelopFocus({ session: link.session, at: Date.now() });
@@ -800,7 +816,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       case "inbox":
         return <Inbox open={shown} onClose={onClose} onSummary={setInbox} />;
       case "orders":
-        return <Orders open={shown} onClose={onClose} focus={null} />;
+        return <Orders open={shown} onClose={onClose} focus={orderFocus} />;
       case "pages":
         return <Pages open={shown} onClose={onClose} />;
       case "develop":
@@ -1211,7 +1227,8 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       {/* Mounted only while open: a screen session must not outlive the window. */}
       {desktopLinger && <Desktop open={panel === "desktop"} onClose={close} />}
       <Inbox open={panel === "inbox"} onClose={close} onSummary={setInbox} />
-      <Orders open={panel === "orders"} onClose={close} focus={orderFocus} />
+      {/* Inside a host the focus is its Orders page's (hostOpen). */}
+      <Orders open={panel === "orders"} onClose={close} focus={HOST_NAV ? null : orderFocus} />
       {/* Mounted only while open: its frame loads W-Pages' page when it mounts. */}
       {pagesLinger && <Pages open={panel === "pages"} onClose={close} />}
       {/* Mounted only while open: it reads its projects and follows a turn while it shows. */}

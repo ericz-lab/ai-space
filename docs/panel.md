@@ -31,7 +31,7 @@ The tables below list what the panel knows about. It does not lay all of it out 
 | Services (in Settings) | every registered manifest with a `service` | One row per service: icon, title, loopback port, health. |
 | Language (in Settings) | the browser's preferences | English or Chinese for everything the panel owns; the browser's language is the default. Apps' titles and descriptions follow when their manifest has an `i18n:` section. Design in [i18n.md](i18n.md). |
 | Desk pet (in Settings) | the browser's preferences | A sprite walking along the bottom edge. Off by a switch; a menu under it picks among the pets bundled with the panel (`BUILTIN` in `src/web/Pet.tsx`, the choice kept as `petBuiltin`). At present that is Claude alone, and it is the default: a 3D model of the mascot, built and posed in Blender by `src/web/pets/claude.py` and rendered into `public/pet-claude.webp` by `bun src/web/pets/claude.ts`; it scuttles sideways, sleeps, looks around, hops, and spins on a click. It shows the [Space's mood](app-spec.md#space-mood) (`/api/pets/mood`, read every 30 seconds while the page is visible, or with the agent tiles' rings when those read it sooner): it stays in the corner hopping while an agent waits for you, looks on while agents work, spins once when a turn is done, sleeps when the Space has been quiet for two hours, says so in its bubble, and a click opens that agent's chat or the inbox. The desktop (Electron) and iPhone clients draw the same sheet with the same table. Its feet are drawn for the pet's width and speed in `Pet.tsx`, so change those together with `claude.py` and re-render. When apps declare [pets](app-spec.md#pets) the menu offers them too; that choice (`<app>/<name>`) is kept in the same preferences, the page reads the pet's mood through `/api/pets/:app/:name/mood` on its `refresh` while visible, rests in the mood's animation, roams or (for `stay`) walks to the bottom-right corner and waits there, shows its line in a bubble and opens its link on a click. An app pet that is gone falls back to the bundled default pet (`claude`). |
-| Orders (built in; a [page of its own](#built-in-pages)) | the orders the operator gave, their topics, delegations and scheduled orders ([orders.md](orders.md#the-command-desk-page-as-built)) | A built-in tile like Inbox: an agent command desk. On the left three views (Topics, Board, Scheduled), New order, a search, and the topics grouped needs you / working / ended (today, earlier) as two-line rows with a state glyph, unread in bold, the lead when not the Director, and their running delegations nested. A topic opens in the centre with a title bar (state, lead, plan, elapsed), its conversation (never blank), the running turn's steps, approvals, questions and Stop, and the composer: attach, To / Mode / Model / Effort / Permission pills with menus opening upward, `/` commands and `@` members, Enter to steer and Alt+Enter to queue while a turn runs, queued orders as chips. New order is a hero with the team and example orders. Board: the team strip and Needs you / Working / Done (24 h) columns of cards with live lines and Stop. Scheduled: a proposal from one line in the person's words, a form with presets, the list with switch, Run now, Edit, Delete. The right rail has folding cards (Agents, Orders, Topic). Settings: the look-back days, where "needs you" is notified, and the Team. Keys: Ctrl/⌘+K, Alt+N, Alt+A, Alt+↑/↓, Alt+1/2/3, `/`, `?`. `#order=<id>` opens an order's topic and lands on its pending approval or question. |
+| Orders (built in; a [page of its own](#built-in-pages)) | the orders the operator gave, their topics, delegations and scheduled orders ([orders.md](orders.md#the-command-desk-page-as-built)) | A built-in tile like Inbox: an agent command desk. On the left three views (Topics, Board, Scheduled), New order, a search, and the topics grouped needs you / working / ended (today, earlier) as two-line rows with a state glyph, unread in bold, the lead when not the Director, and their running delegations nested. A topic opens in the centre with a title bar (state, lead, plan, elapsed), its conversation (never blank), the running turn's steps, approvals, questions and Stop, and the composer: attach, To / Mode / Model / Effort / Permission pills with menus opening upward, `/` commands and `@` members, Enter to steer and Alt+Enter to queue while a turn runs, queued orders as chips. New order is a hero with the team and example orders. Board: the team strip and Needs you / Working / Done (24 h) columns of cards with live lines and Stop. Scheduled: a proposal from one line in the person's words, a form with presets, the list with switch, Run now, Edit, Delete. The right rail has folding cards (Agents, Orders, Topic). Settings: the look-back days, where "needs you" is notified, and the Team. Keys: Ctrl/⌘+K, Alt+N, Alt+A, Alt+↑/↓, Alt+1/2/3, `/`, `?`. `#order=<id>` (and the page's `/?page=orders&order=<id>`) opens an order's topic on the Orders page and lands on its pending approval or question. |
 | Develop (built in, after Orders; a [page of its own](#built-in-pages)) | directories of this machine added as projects, and sessions with the Developer agent in them ([develop.md](develop.md)) | A built-in tile: the sessions on the left (pinned first, then each project with its sessions, newest first; a state glyph, the title bold while unread, the branch), the open session's conversation with approvals and questions answered in place and a message box (pictures, model, effort, permission ask / edit / plan / full, Enter to add to a running turn, Alt+Enter to queue), and a right panel of tabs (Changes, Files, Terminal, Pull request; placeholders in this version). "Add project" opens a directory picker; a project's "New session" works on its checkout or a new worktree. On a phone the sessions are a drawer and the panel a sheet. `#develop=<id>` opens a session. |
 | W-Pages (built in, after Orders; a [page of its own](#built-in-pages)) | the pages published on this machine ([pages.md](pages.md#the-page)) | A large window framing W-Pages' own view (`/pages/`, `src/web/pages/`) with the panel's language, scheme and accent: the pages as cards with a live thumbnail, one page in a browser-like frame with comment mode, pins and comment cards whose messages go back to the conversation that published it, the versions with rollback, and each kind's viewer. The published pages open on the pages listener (`127.0.0.1:8703` by default), another origin. |
 | Terminal (a built-in tile next to Settings; a [page of its own](#built-in-pages)) | this machine, and every peer whose snapshot says `terminal: true` | A machine picker, one tab per session, xterm.js over a WebSocket to a pseudo-terminal running the operator's shell in the workspace root. Off unless the machine sets `SPACE_TERMINAL_ENABLED=1`; every session is opened with a same-origin check and a one-time ticket, optionally a passphrase; sessions close when idle. Design and trust boundary in [terminal.md](terminal.md). |
@@ -193,7 +193,7 @@ conversation; the earlier one is under Recent sessions). The button is not shown
 itself, nor in the phone app.
 
 What else still opens as a floating panel over the launcher: the tasks list, a window asked for by
-a [panel link](#panel-links), and every window in the phone app, which has no tabs.
+a [panel link](#panel-links) (but Orders' links, which lead to its page), and every window in the phone app, which has no tabs.
 
 ### Windows
 
@@ -241,14 +241,16 @@ root while one is in front), and its windows read what they show as from `usePag
 - **What opens one.** A tile, a library entry or the command box's row of a built-in, a link or
   `window.open` of `/?page=…` on the panel's origin (a widget's row, a page's own link), the chat's
   "Open in a new tab": the page opens at once, in the same frame, with no request of its own but
-  its data. The host asks by fragment: `#page=settings[&section=<key>]`,
-  `#page=chat&agent=<id>&session=<sid>`, `#page=<name>`; `#screen`, `#screen=<n>` and `#library`
+  its data; `#orders`, `#order=<id>` and `#group=<id>` ([panel links](#panel-links)) open the Orders
+  page. The host asks by fragment: `#page=settings[&section=<key>]`,
+  `#page=orders[&order=<id>|&group=<id>]`, `#page=chat&agent=<id>&session=<sid>`, `#page=<name>`; `#screen`, `#screen=<n>` and `#library`
   bring the screens back; `#page-close=<id>` unmounts a page and `#page-reload=<id>` mounts it
   afresh (`<id>` is `builtin:<name>` or `chat:<agent>`, encoded). The fragment is read from the
   `hashchange` event's own URL, so two set back to back both count.
 - **One per built-in** (one per agent for a chat). Opened again it comes to the front as it is; an
-  address that says more (a shortcut to run, another session) mounts it afresh there, and a Settings
-  section moves it to that section.
+  address that says more (a shortcut to run, another session) mounts it afresh there, a Settings
+  section moves it to that section, and an order or a group moves Orders to it (what its box holds
+  is kept).
 - **Kept while open.** Pages not in front stay mounted but out of the layout (`display: none`),
   with their windows' `open` off, so their polls stop as a closed window's do and Escape is theirs
   only in front: a Terminal keeps its sessions, a chat its stream, Settings its section and scroll.
@@ -263,9 +265,14 @@ A link can open one of the panel's windows once the page is up, through the addr
 (`src/web/panel-link.ts`): `#inbox`, `#terminal`, `#desktop`, `#settings`, `#shortcuts`, `#store`, `#orders`, `#develop`, `#pages`,
 `#develop=<id>` for the Develop page on one session ([develop.md](develop.md#the-page)),
 `#settings=<section>` for Settings at that section (`#settings=models`, `#settings=client:voice`;
-[a host's own sections](#a-hosts-own-settings-sections)), `#order=<id>` for one order (the Orders window opened on its topic; the link an order's capture
-answers with), and `#chat=<app>/<agent>&text=…` for an agent's chat (`#chat` alone opens the chat on the agent it
-shows). The agent is found by its id, else by app and name on the machine chosen last for it, the
+[a host's own sections](#a-hosts-own-settings-sections)), `#order=<id>` for one order (Orders opened on its topic; the link an order's capture
+answers with), `#group=<id>` for one group (a group's notification), and `#chat=<app>/<agent>&text=…` for an agent's chat (`#chat` alone opens the chat on the agent it
+shows). Orders is a [page of its own](#built-in-pages) where pages are tabs: `#orders` (also
+`#orders=<topic>`, an Inbox thread's link, which opens no topic), `#order=<id>` and `#group=<id>`
+turn the tab that reads them into the Orders page, `/?page=orders[&order=<id>|&group=<id>]`
+(`location.replace`, no new tab), or, on the Orders page itself, open that order there; inside a
+host they open the host's Orders page; in the phone app they open the Orders window over the page.
+The agent is found by its id, else by app and name on the machine chosen last for it, the
 local one by default; an agent the Space does not have leaves the chat on the agent it shows. The
 text goes into the message field after whatever is there and is never sent, so a link from any
 page cannot make an agent act; it is capped at 20,000 characters. The panel removes the fragment
@@ -276,6 +283,8 @@ its Inbox, Chat, Terminal and Settings entries this way
 
 The Settings page also takes its section in its address, `/?page=settings&section=<key>`: read
 once when the page loads, then dropped from the address, so a reload shows the section shown last.
+The Orders page takes an order or a group, `/?page=orders&order=<id>` or `&group=<id>`: opened when
+the page loads; the address keeps it, so a reload opens it again.
 
 Tiles carry what they open as `data-entry` (`builtin:settings`, `app:notes`, `agent:<id>`), so a
 test or a host finds one without its name in any language.

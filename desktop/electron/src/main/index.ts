@@ -421,7 +421,8 @@ function pageIcon(sp: Space, page: string): string {
 
 /**
  * A link leaving a page, or one that came from outside: a built-in's page (`/?page=…`) as its tab,
- * the panel for a link into it (an Orders notification's `/#order=12`), its app's tab, another page
+ * the Orders tab for a link to an order (an Orders notification's `/#order=12`), the panel for any
+ * other link into it (`/#inbox`), its app's tab, another page
  * of the Space in a tab, or the browser (src/shared/open.ts `routeUrl`).
  */
 function openUrl(url: string, connId = selected): void {
