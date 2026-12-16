@@ -392,7 +392,7 @@ describe.skipIf(NO_ARCHIVE)("restore", () => {
 });
 
 describe.skipIf(NO_ARCHIVE)("api", () => {
-  test("overview marks apps without a fresh snapshot stale, retired ones not, and runs a backup on POST", async () => {
+  test("overview marks apps without a fresh snapshot stale, retired or disabled ones not, and runs a backup on POST", async () => {
     const dataDir = await seedApp("keep");
     await runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec(undefined) });
     // Two apps with old snapshots and no future: one left the workspace (task orphaned), one opted out (no task).
@@ -404,9 +404,16 @@ describe.skipIf(NO_ARCHIVE)("api", () => {
       target: deps.target,
       token: "t",
       maxAgeMs: 48 * 3600_000,
-      taskFor: (app) => (app === "keep" || app === "hive" ? { id: `${app}:backup`, nextRunAt: 1, enabled: true } : app === "left" ? { id: "left:backup", enabled: false, orphaned: true } : undefined),
+      taskFor: (app) =>
+        app === "keep" || app === "hive"
+          ? { id: `${app}:backup`, nextRunAt: 1, enabled: true }
+          : app === "left"
+            ? { id: "left:backup", enabled: false, orphaned: true }
+            : app === "paused"
+              ? { id: "paused:backup", nextRunAt: 1, enabled: false, orphaned: false }
+              : undefined,
       runNow: (id) => (ran.push(id), true),
-      apps: () => ["hive", "keep", "space"],
+      apps: () => ["hive", "keep", "paused", "space"],
       now: () => Date.UTC(2026, 8, 8),
     });
     const call = async (path: string, method = "GET", headers: Record<string, string> = {}) => {
@@ -423,6 +430,8 @@ describe.skipIf(NO_ARCHIVE)("api", () => {
     expect(byApp.left).toMatchObject({ stale: false, retired: true, taskId: "left:backup", enabled: false, count: 1 });
     expect(byApp.optout).toMatchObject({ stale: false, retired: true, count: 1 });
     expect(byApp.optout?.taskId).toBeUndefined();
+    // The person disabled the task (`space task disable`): no snapshot on purpose, like an opt-out; backup-verify skips it too.
+    expect(byApp.paused).toMatchObject({ stale: false, retired: true, taskId: "paused:backup", enabled: false, count: 0 });
 
     expect((await call("/api/apps/keep/backups")).body).toMatchObject({ app: "keep", taskId: "keep:backup" });
     expect((await call("/api/apps/keep/backups", "POST")).status).toBe(401);

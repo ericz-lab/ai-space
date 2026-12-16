@@ -7,7 +7,7 @@ stdout:
   APP    SNAPSHOTS  LAST OK           STATE            VERIFIED          NEXT      ERROR
   notes          7  1h ago 2.3 MB     fresh            ok 26h ago        in 15h
   board          2  3d 8h ago 900 B   STALE            FAILED 3d 8h ago  in 15h    pg_dump: connection refused xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-  lab            0  never             STALE                              disabled
+  lab            0  never             retired                            disabled
   old            3  16d 16h ago 10 B  retired
   fresh          1  1m ago 0 B        last run failed
 exit 0
@@ -170,4 +170,21 @@ exit 0
 $ space backup restore notes --at 2020-01-01 --to <home>/restored-2
 stderr:
   [backup] no snapshot of notes at 2020-01-01T00-00-00Z; have 2026-03-01T12-00-00Z
+exit 1
+
+## verify: every app, one backup task disabled
+$ space backup verify
+stdout:
+  ok   notes 2026-03-01T12-00-00Z  age 0 h, sha256 ok (<n> bytes), 2 entries listed
+  skip space  its backup task is disabled; not verified
+  1/1 apps verified, 1 skipped
+exit 0
+
+## verify: the disabled app named
+$ space backup verify space
+stdout:
+  FAIL space
+  0/1 apps verified
+stderr:
+       space: no snapshot in the target
 exit 1

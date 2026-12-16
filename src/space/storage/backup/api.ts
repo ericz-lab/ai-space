@@ -7,8 +7,8 @@ import { error as routeError, json as routeJson, type Handler } from "../../http
  * HTTP surface for backups, merged into the Space API routes.
  *
  *   GET  /api/backups                `enabled` (false: no target, backups are off), then every app: last snapshot, last ok, last verified, next run; `stale` when the
- *                                    last good snapshot is older than the limit, `retired` when no task will ever
- *                                    refresh it (the app left the workspace, or opted out) and its snapshots are history
+ *                                    last good snapshot is older than the limit, `retired` when no task will
+ *                                    refresh it (the app left the workspace, opted out, or its task is disabled) and its snapshots are history
  *   GET  /api/apps/:app/backups      one app's snapshots, newest first
  *   POST /api/apps/:app/backups      run the app's backup task now
  *
@@ -36,7 +36,7 @@ type Routes = Record<string, Handler | Partial<Record<"GET" | "POST", Handler>>>
 export type BackupView = BackupSummary & {
   /** The last good snapshot is older than the limit, and a task should have refreshed it. Never true for a retired app. */
   stale: boolean;
-  /** No backup task will run again: the app left the workspace (task orphaned) or opted out. The snapshots stay as history. */
+  /** No backup task will run: the app left the workspace (task orphaned), opted out, or the person disabled its task. The snapshots stay as history. */
   retired: boolean;
   taskId?: string;
   nextRunAt?: number;
@@ -63,7 +63,8 @@ export function createBackupRoutes(opts: BackupApiOptions): Routes {
     return [...apps].sort().map((app) => {
       const s = byApp.get(app) ?? { app, count: 0 };
       const task = opts.taskFor(app);
-      const retired = !task || task.orphaned === true;
+      // A disabled task is the person's choice, as `backup-verify` treats it: nothing should have refreshed the snapshot.
+      const retired = !task || task.orphaned === true || !task.enabled;
       return {
         ...s,
         stale: !retired && (s.lastOkAt === undefined || now - s.lastOkAt > opts.maxAgeMs),

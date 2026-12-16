@@ -1,5 +1,8 @@
 import { openStorage } from "../space/config.ts";
+import { Store } from "../space/scheduler/store.ts";
+import { effectiveEnabled } from "../space/scheduler/types.ts";
 import { backupCli } from "../space/storage/backup/index.ts";
+import { BACKUP_TASK } from "../space/storage/backup/tasks.ts";
 import { discoverApps } from "../space/workspace.ts";
 import { noMore, parseArgs } from "./args.ts";
 import { ago, bytes, until } from "./output.ts";
@@ -49,7 +52,7 @@ const ls = async (ctx: Ctx, argv: string[]) => {
     { title: "last ok", get: (b) => (b.lastOkAt ? `${ago(new Date(b.lastOkAt).toISOString(), now)} ${bytes(b.lastOkBytes)}` : "never") },
     { title: "state", get: (b) => (b.retired ? "retired" : b.stale ? "STALE" : b.lastStatus === "error" ? "last run failed" : "fresh") },
     { title: "verified", get: (b) => (b.lastVerifiedAt ? `${b.lastVerifyOk ? "ok" : "FAILED"} ${ago(new Date(b.lastVerifiedAt).toISOString(), now)}` : "") },
-    { title: "next", get: (b) => (b.retired ? "" : b.enabled === false ? "disabled" : b.nextRunAt ? until(new Date(b.nextRunAt).toISOString(), now) : "") },
+    { title: "next", get: (b) => (b.enabled === false ? "disabled" : b.retired ? "" : b.nextRunAt ? until(new Date(b.nextRunAt).toISOString(), now) : "") },
     { title: "error", get: (b) => (b.lastError ?? "").slice(0, 60) },
   ]);
   return 0;
@@ -70,9 +73,20 @@ async function cliContext(ctx: Ctx, ws: Awaited<ReturnType<Ctx["workspace"]>>["w
     serviceStop: config.serviceStop,
     appDirs: async () => [...(await discoverApps(ws)), ...config.extraAppDirs],
     storage: await openStorage(ws, config, () => {}),
+    disabledBackups: () => disabledBackups(config.dbPath),
     out: ctx.io.out,
     err: ctx.io.err,
   };
+}
+
+/** Apps whose `backup` task in the scheduler is disabled (`space task disable`), not orphaned: the `enabled no` of `space task show`. */
+function disabledBackups(dbPath: string): Set<string> {
+  const store = new Store(dbPath);
+  try {
+    return new Set(store.listTasks().filter((t) => t.name === BACKUP_TASK && !t.orphaned && !effectiveEnabled(t)).map((t) => t.app));
+  } finally {
+    store.close();
+  }
 }
 
 export const backupNoun: Noun = {
