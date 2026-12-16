@@ -1,4 +1,4 @@
-import { readdir } from "node:fs/promises";
+import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { inside } from "./paths.ts";
 
@@ -192,6 +192,11 @@ export class FileIndex {
    * The best matches of `query` in `cwd`, each checked to lie inside `roots` (the session's) once
    * resolved; one that does not (a symlink out of the project) is left out.
    */
+  /** The lines of the files of `cwd` that hold `query` (Files' search; `grepFiles`). */
+  async grep(cwd: string, roots: string[], query: string): Promise<GrepResult> {
+    return grepFiles(await this.list(cwd), cwd, roots, query);
+  }
+
   async search(cwd: string, roots: string[], query: string): Promise<FileSearch> {
     const list = await this.list(cwd);
     const ranked = rankPaths(list.entries, query.slice(0, SEARCH_LIMITS.query), SEARCH_LIMITS.results * 2);
@@ -202,4 +207,89 @@ export class FileIndex {
     }
     return { files, source: list.source, truncated: list.truncated };
   }
+}
+
+// ---- Search in the files' text (docs/develop.md#taken-from-orca: Orca's Explorer search)
+
+/** The bounds of a text search. */
+export const GREP_LIMITS = {
+  /** Matching lines answered. */
+  matches: 200,
+  /** Matching lines kept per file. */
+  perFile: 20,
+  /** A file larger than this is not read. */
+  fileBytes: 1_000_000,
+  /** How long a search may read. */
+  ms: 3_000,
+  /** A line is cut to this many characters around the match. */
+  line: 240,
+  /** The shortest query. */
+  minQuery: 2,
+} as const;
+
+export type GrepMatch = { path: string; line: number; text: string };
+export type GrepResult = { matches: GrepMatch[]; files: number; truncated: boolean };
+
+/** A line cut to `GREP_LIMITS.line` characters, keeping the match in view. */
+export function clipLine(text: string, at: number, length: number): string {
+  const max = GREP_LIMITS.line;
+  const line = text.replace(/\t/g, "  ");
+  if (line.length <= max) return line;
+  const start = Math.max(0, Math.min(at - Math.floor((max - length) / 2), line.length - max));
+  return `${start > 0 ? "…" : ""}${line.slice(start, start + max)}${start + max < line.length ? "…" : ""}`;
+}
+
+/** The lines of `text` that hold `query` (case-insensitive), at most `perFile`. */
+export function matchLines(text: string, query: string, perFile: number = GREP_LIMITS.perFile): { line: number; text: string }[] {
+  const q = query.toLowerCase();
+  const out: { line: number; text: string }[] = [];
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length && out.length < perFile; i++) {
+    const at = lines[i]!.toLowerCase().indexOf(q);
+    if (at >= 0) out.push({ line: i + 1, text: clipLine(lines[i]!, at, q.length) });
+  }
+  return out;
+}
+
+async function readText(path: string): Promise<string | null> {
+  const st = await stat(path).catch(() => null);
+  if (!st?.isFile() || st.size > GREP_LIMITS.fileBytes) return null;
+  const f = await open(path, "r");
+  try {
+    const buf = await f.readFile();
+    // A NUL in the first 8 KB: binary, not searched.
+    if (buf.subarray(0, 8192).includes(0)) return null;
+    return buf.toString("utf8");
+  } finally {
+    await f.close();
+  }
+}
+
+/**
+ * The files of `cwd` (the same list as `@`: git's, else the walk's) whose text holds `query`, read
+ * one by one within the bounds; every file resolved inside `roots` first.
+ */
+export async function grepFiles(list: FileList, cwd: string, roots: string[], query: string, now: () => number = Date.now): Promise<GrepResult> {
+  const q = query.slice(0, SEARCH_LIMITS.query);
+  const started = now();
+  const matches: GrepMatch[] = [];
+  let files = 0;
+  let truncated = list.truncated;
+  for (const e of list.entries) {
+    if (e.dir) continue;
+    if (matches.length >= GREP_LIMITS.matches || now() - started > GREP_LIMITS.ms) {
+      truncated = true;
+      break;
+    }
+    const full = join(cwd, e.path);
+    if (!(await inside(roots, full))) continue;
+    const text = await readText(full).catch(() => null);
+    if (text === null) continue;
+    files++;
+    for (const m of matchLines(text, q)) {
+      if (matches.length >= GREP_LIMITS.matches) break;
+      matches.push({ path: e.path, ...m });
+    }
+  }
+  return { matches, files, truncated };
 }

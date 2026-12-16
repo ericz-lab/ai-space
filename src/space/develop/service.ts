@@ -19,7 +19,12 @@ export type SessionState = "working" | "needs-you" | "done" | "failed" | "idle";
 
 /** The worktrees service as this one needs it (worktrees/service.ts). */
 export type WorktreePort = {
-  add(repo: string, name?: string): Promise<{ id: number; path: string; branch: string }>;
+  /** A new worktree of `repo`, its branch `name`, from `base` (a branch, `origin/<branch>`, a commit; default: the default branch). */
+  add(repo: string, name?: string, base?: string): Promise<{ id: number; path: string; branch: string }>;
+  /** The branch of pull request `n` of `repo`'s GitHub repository, as `<remote>/<branch>`; refused for a fork's. */
+  prBase?(repo: string, n: number): Promise<string>;
+  /** The branches of `repo` (local, then remote-tracking), most recent commit first. */
+  branches?(repo: string): Promise<string[]>;
   get(id: number): { path: string; branch: string; removedAt: number | null } | undefined;
   /** Make a removed worktree again on its branch (usage and status: "Recreate worktree"). */
   restore?(id: number): Promise<unknown>;
@@ -244,14 +249,21 @@ export class DevelopService {
   }
 
   /** A new session on a project's checkout, or on a new worktree of it (a git repository's). */
-  async createSession(input: { projectId: number; mode: "checkout" | "worktree"; branch?: string; title?: string; model?: string | null; permission?: Permission; effort?: string | null }): Promise<DevelopSession> {
+  async createSession(input: { projectId: number; mode: "checkout" | "worktree"; branch?: string; base?: string; title?: string; model?: string | null; permission?: Permission; effort?: string | null }): Promise<DevelopSession> {
     const p = this.project(input.projectId);
     if (!(await isDir(p.path))) throw new DevelopError(409, `the project's directory ${p.path} is gone`);
     let cwd = p.path;
     let worktreeId: number | null = null;
     if (input.mode === "worktree") {
       try {
-        const w = await this.opts.worktrees.add(p.path, input.branch);
+        // A start point (Orca's "create from"): a branch as given, or `#<n>` for a pull request's branch.
+        const pr = input.base ? /^#?(\d{1,9})$/.exec(input.base.trim()) : null;
+        let base = input.base?.trim() || undefined;
+        if (pr) {
+          if (!this.opts.worktrees.prBase) throw new DevelopError(400, "a pull request cannot be a start point on this Space");
+          base = await this.opts.worktrees.prBase(p.path, Number(pr[1]));
+        }
+        const w = await this.opts.worktrees.add(p.path, input.branch, base);
         cwd = w.path;
         worktreeId = w.id;
       } catch (e) {
@@ -373,6 +385,17 @@ export class DevelopService {
   /** The session that continues a runtime session (a search hit's). */
   sessionOfSid(sid: string): DevelopSession | undefined {
     return this.store.sessionOfRun("", sid);
+  }
+
+  /** The project's branches, for the new-session dialog's start point; none outside a git repository. */
+  async branches(projectId: number): Promise<string[]> {
+    const p = this.project(projectId);
+    if (!this.opts.worktrees.branches) return [];
+    try {
+      return await this.opts.worktrees.branches(p.path);
+    } catch {
+      return [];
+    }
   }
 
   /** A worktree session whose directory was removed: make the worktree again on its branch, at the same path. */

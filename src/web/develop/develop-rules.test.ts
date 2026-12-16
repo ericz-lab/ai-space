@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { type ProjectView, type SessionView, permissionMode } from "./develop-api.ts";
-import { clampSide, crumbs, developKey, isRunning, linkedSession, neighbourSession, nextNeedsYou, rowModel, SIDE_WIDTH, sessionPath, snapshotOf, showsUnread, sidebarGroups, STATE_GLYPH, whereOf } from "./develop-rules.ts";
+import { clampSide, crumbs, paletteRows, placesOf, sideSort, sidebarOrder, developKey, isRunning, linkedSession, neighbourSession, nextNeedsYou, rowModel, SIDE_WIDTH, sessionPath, snapshotOf, showsUnread, sidebarGroups, STATE_GLYPH, whereOf } from "./develop-rules.ts";
 
 const project = (id: number, name: string, pinned = false): ProjectView => ({ id, path: `/code/${name}`, name, pinned, createdAt: "2026-12-01T00:00:00.000Z", missing: false, sessions: 0 });
 const session = (id: number, projectId: number, at: string, over: Partial<SessionView> = {}): SessionView => ({
@@ -129,4 +129,60 @@ test("moving between sessions wraps; the next one that needs you", () => {
   expect(nextNeedsYou(order, 9)).toBe(2);
   expect(nextNeedsYou(order, null)).toBe(2);
   expect(nextNeedsYou([{ id: 1, state: "idle" }], 1)).toBeNull();
+});
+
+test("the sessions that need attention first, each kind newest first", () => {
+  const projects = [project(1, "shop")];
+  const sessions = [
+    session(1, 1, "2026-12-01T05:00:00.000Z"),
+    session(2, 1, "2026-12-01T01:00:00.000Z", { state: "needs-you" }),
+    session(3, 1, "2026-12-01T03:00:00.000Z", { state: "working" }),
+    session(4, 1, "2026-12-01T04:00:00.000Z", { state: "failed" }),
+    session(5, 1, "2026-12-01T02:00:00.000Z", { state: "needs-you" }),
+  ];
+  expect(sidebarGroups(projects, sessions).projects[0]!.sessions.map((s) => s.id)).toEqual([1, 4, 3, 5, 2]);
+  expect(sidebarGroups(projects, sessions, false, "attention").projects[0]!.sessions.map((s) => s.id)).toEqual([5, 2, 3, 4, 1]);
+  expect(sideSort("attention")).toBe("attention");
+  expect(sideSort("x")).toBe("recent");
+  expect(sideSort(null)).toBe("recent");
+});
+
+test("a project's sessions under their checkout and their worktrees, checkout first", () => {
+  const list = [
+    session(1, 1, "2026-12-01T05:00:00.000Z", { kind: "worktree", worktreeId: 7, branch: "promo", cwd: "/code-promo" }),
+    session(2, 1, "2026-12-01T04:00:00.000Z"),
+    session(3, 1, "2026-12-01T03:00:00.000Z", { kind: "worktree", worktreeId: 8, branch: "vat", cwd: "/code-vat" }),
+    session(4, 1, "2026-12-01T02:00:00.000Z", { kind: "worktree", worktreeId: 7, branch: "promo", cwd: "/code-promo" }),
+    session(5, 1, "2026-12-01T01:00:00.000Z"),
+  ];
+  const places = placesOf(list);
+  expect(places.map((p) => [p.key, p.kind, p.branch, p.sessions.map((s) => s.id)])).toEqual([
+    ["checkout", "checkout", null, [2, 5]],
+    ["w:7", "worktree", "promo", [1, 4]],
+    ["w:8", "worktree", "vat", [3]],
+  ]);
+  expect(placesOf([])).toEqual([]);
+  // The keys' order follows what the sidebar draws: pinned, then each project's places.
+  const g = sidebarGroups([project(1, "shop")], [...list, session(6, 1, "2026-12-01T00:00:00.000Z", { pinned: true })]);
+  expect(sidebarOrder(g).map((s) => s.id)).toEqual([6, 2, 5, 1, 4, 3]);
+});
+
+test("the palette: matching sessions, waiting first; New session in a named project, else in the start project", () => {
+  const shop = project(1, "shop");
+  const api = project(2, "api");
+  const list = [
+    session(1, 1, "2026-12-01T05:00:00.000Z", { title: "Fix rounding", projectName: "shop" }),
+    session(2, 1, "2026-12-01T01:00:00.000Z", { title: "Promo codes", projectName: "shop", kind: "worktree", branch: "promo", state: "needs-you" }),
+    session(3, 2, "2026-12-01T03:00:00.000Z", { title: "Rate limiter", projectName: "api" }),
+    session(4, 2, "2026-12-01T04:00:00.000Z", { title: "Old rate work", projectName: "api", archived: true }),
+  ];
+  const ids = (rows: ReturnType<typeof paletteRows>) => rows.map((r) => (r.kind === "session" ? r.session.id : `new:${r.project.name}`));
+  expect(ids(paletteRows("", list, [shop, api], shop))).toEqual([2, 1, 3]);
+  expect(ids(paletteRows("shop", list, [shop, api], shop))).toEqual([2, 1, "new:shop"]);
+  expect(ids(paletteRows("PROMO", list, [shop, api], shop))).toEqual([2]);
+  expect(ids(paletteRows("rate api", list, [shop, api], shop))).toEqual([3]);
+  // An archived one only when nothing else matches it.
+  expect(ids(paletteRows("old", list, [shop, api], shop))).toEqual([4]);
+  expect(ids(paletteRows("nothing here", list, [shop, api], api))).toEqual(["new:api"]);
+  expect(ids(paletteRows("nothing", list, [shop, api], null))).toEqual([]);
 });

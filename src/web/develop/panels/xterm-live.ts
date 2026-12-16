@@ -154,6 +154,15 @@ export function xtermLives(hostClass: string) {
      * Put a session's live into `box` while it shows, fitted to it; `first` runs on the first frame
      * (to connect). Returns the effect's cleanup.
      */
+    /** Close and forget one live (a terminal the person closed): its socket, its screen. */
+    drop(session: number) {
+      const l = lives.get(session);
+      if (!l) return;
+      lives.delete(session);
+      l.ws?.close();
+      l.host.remove();
+      l.term.dispose();
+    },
     attach(session: number, box: HTMLDivElement, tick: () => void, first: (l: Live) => void) {
       const l = kit.liveFor(session);
       l.seen.add(tick);

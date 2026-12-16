@@ -92,7 +92,7 @@ function storedWidth(): number {
   return n > 0 ? n : PANEL_WIDTH.initial;
 }
 
-export default function DevelopPanels({ session, tab, onTab, onClose, request = null, api, onSend }: { session: SessionView | null; tab: PanelTab; onTab: (tab: PanelTab) => void; onClose: () => void; request?: PanelRequest | null; api?: PanelsApi; onSend?: (text: string) => Promise<string | null> }) {
+export default function DevelopPanels({ session, tab, onTab, onClose, request = null, api, onSend, wide = false, onWide }: { session: SessionView | null; tab: PanelTab; onTab: (tab: PanelTab) => void; onClose: () => void; request?: PanelRequest | null; api?: PanelsApi; onSend?: (text: string) => Promise<string | null>; /** Expanded over the conversation (a wide page; Orca opens a diff in the centre). */ wide?: boolean; onWide?: (on: boolean) => void }) {
   const { t } = useLang();
   const strip = useRef<HTMLDivElement>(null);
   const aside = useRef<HTMLElement>(null);
@@ -162,6 +162,7 @@ export default function DevelopPanels({ session, tab, onTab, onClose, request = 
           </button>
         ))}
         </div>
+        {onWide && <IconButton icon="popout" label={t(wide ? "develop.panelsNarrow" : "develop.panelsWide")} pressed={wide} className="develop-panels-wide" onClick={() => onWide(!wide)} />}
         <IconButton icon="close" label={t("develop.panelsClose")} className="develop-panels-x" onClick={onClose} />
       </div>
       <div className="develop-tabbody" role="tabpanel" id="develop-tabpanel" aria-labelledby={`develop-tab-${current.id}`}>

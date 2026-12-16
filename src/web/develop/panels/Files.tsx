@@ -3,7 +3,8 @@ import { Glyph } from "../../Glyph.tsx";
 import { type PanelProps, peekRequest, takeRequest } from "../DevelopPanels.tsx";
 import { useLang } from "../../i18n.ts";
 import { IconButton } from "../../Window.tsx";
-import { type FileView, type TreeListing, loadFile, loadTree, rawUrl } from "./api.ts";
+import { type FileView, type TreeListing, grepFiles, loadFile, loadTree, rawUrl } from "./api.ts";
+import type { GrepResult } from "../../../space/develop/files-search.ts";
 import { changedMarks, sizeWords } from "./rules.ts";
 import { stored } from "../../storage.ts";
 
@@ -24,6 +25,21 @@ export default function FilesPanel({ session, facts, request }: PanelProps) {
   const [dirs, setDirs] = useState<Record<string, TreeListing | "loading" | { error: string }>>({});
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [file, setFile] = useState<{ path: string; line?: number } | null>(first ? { path: first.path, ...(first.line !== undefined ? { line: first.line } : {}) } : null);
+
+  // Search in the files' text (Orca's Explorer search): the box over the tree, the hits in its place.
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<GrepResult | { error: string } | "searching" | null>(null);
+  const asked = useRef(0);
+  useEffect(() => {
+    const text = query.trim();
+    if (text.length < 2) return void setFound(null);
+    const n = ++asked.current;
+    setFound("searching");
+    const timer = setTimeout(() => {
+      grepFiles(session.id, text).then((r) => n === asked.current && setFound(r), (e: Error) => n === asked.current && setFound({ error: e.message }));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [query, session.id]);
 
   const read = (path: string) => {
     setDirs((d) => ({ ...d, [path]: "loading" }));
@@ -89,12 +105,47 @@ export default function FilesPanel({ session, facts, request }: PanelProps) {
     );
   };
 
+  const searching = query.trim().length >= 2;
   return (
     <div className="dp-files-tab" data-tab="files">
       <p className="develop-panel-where dp-pad-x" title={session.cwd}>{session.cwd}</p>
-      <ul className="dp-tree" aria-label={t("develop.tab.files")}>
-        {level("", 0)}
-      </ul>
+      <div className="dp-grep" role="search">
+        <input type="search" value={query} placeholder={t("develop.p.grep")} aria-label={t("develop.p.grep")} spellCheck={false} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Escape" && query && (e.stopPropagation(), setQuery(""))} />
+      </div>
+      {searching ? <GrepHits t={t} found={found} onOpen={(path, line) => setFile({ path, line })} /> : (
+        <ul className="dp-tree" aria-label={t("develop.tab.files")}>
+          {level("", 0)}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** The search's hits by file, each line a button that opens the file at it. */
+function GrepHits({ t, found, onOpen }: { t: T; found: GrepResult | { error: string } | "searching" | null; onOpen: (path: string, line: number) => void }) {
+  if (!found || found === "searching") return <p className="develop-quiet dp-pad" role="status">{t("develop.p.grepping")}</p>;
+  if ("error" in found) return <p className="develop-err dp-pad-x" role="alert">{found.error}</p>;
+  if (!found.matches.length) return <p className="develop-quiet dp-pad" role="status">{t("develop.p.grepNone", { n: found.files })}</p>;
+  const byFile = new Map<string, GrepResult["matches"]>();
+  for (const m of found.matches) byFile.set(m.path, [...(byFile.get(m.path) ?? []), m]);
+  return (
+    <div className="dp-grep-hits">
+      <p className="develop-quiet dp-small dp-pad-x" role="status">{t(found.truncated ? "develop.p.grepCut" : "develop.p.grepCount", { n: found.matches.length, files: byFile.size })}</p>
+      {[...byFile].map(([path, lines]) => (
+        <section key={path} className="dp-grep-file">
+          <h4 title={path}>{path}</h4>
+          <ul>
+            {lines.map((m) => (
+              <li key={m.line}>
+                <button type="button" onClick={() => onOpen(m.path, m.line)}>
+                  <span className="dp-grep-no">{m.line}</span>
+                  <code>{m.text}</code>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
     </div>
   );
 }

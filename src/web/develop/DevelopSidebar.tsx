@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { type ModelChoice } from "../api.ts";
 import { Glyph } from "../Glyph.tsx";
-import { type DirListing, type LimitView, PERMISSIONS, type Permission, type ProjectView, type RuntimeFeatures, type SessionView, addProject, createSession, listDirs } from "./develop-api.ts";
+import { type DirListing, type LimitView, PERMISSIONS, type Permission, type ProjectView, type RuntimeFeatures, type SessionView, addProject, createSession, listDirs, loadBranches } from "./develop-api.ts";
 import { type SessionChoice, type Where, choiceBody, choiceKey, decodeChoice, encodeChoice, fitChoice, modelGroups, runtimeOf } from "./develop-new-session.ts";
-import { PERMISSION_KEYS, STATE_GLYPH, STATE_KEYS, crumbs, rowModel, showsUnread, sidebarGroups, whereOf } from "./develop-rules.ts";
+import { PERMISSION_KEYS, STATE_GLYPH, STATE_KEYS, type SideSort, crumbs, placesOf, rowModel, showsUnread, sidebarGroups, whereOf } from "./develop-rules.ts";
 import { useLang } from "../i18n.ts";
 import { reasonKey } from "../model-choices.tsx";
 import { EFFORT_KEY, EFFORTS } from "../run-options.ts";
@@ -147,7 +147,7 @@ function RuntimeMark({ runtime }: { runtime: string }) {
   return <span className="develop-rt" title={runtime} aria-hidden>{runtime.slice(0, 1).toUpperCase()}</span>;
 }
 
-function SessionRow({ s, openId, onOpen, onPatch, onRename, onPoints, models = [], defaultRuntime = "" }: { s: SessionView; openId: number | null; onOpen: (id: number) => void; onPatch: (id: number, patch: Patch) => void; onRename: (r: Rename) => void; onPoints?: (id: number) => void; models?: ModelChoice[]; defaultRuntime?: string }) {
+function SessionRow({ s, openId, onOpen, onPatch, onRename, onPoints, models = [], defaultRuntime = "", where: showWhere = true }: { s: SessionView; openId: number | null; onOpen: (id: number) => void; onPatch: (id: number, patch: Patch) => void; onRename: (r: Rename) => void; onPoints?: (id: number) => void; models?: ModelChoice[]; defaultRuntime?: string; /** Say where it works (a pinned row; under its place the place says it). */ where?: boolean }) {
   const { lang, t } = useLang();
   const where = whereOf(s);
   const title = s.title || t("develop.untitled");
@@ -179,7 +179,7 @@ function SessionRow({ s, openId, onOpen, onPatch, onRename, onPoints, models = [
             <span className="develop-row-sub">
               {/* An archived session shown with the others, dimmed and tagged */}
               {s.archived && <span className="develop-tag">{t("develop.archivedTag")}</span>}
-              <span className="develop-row-where">{where.kind === "branch" ? <><Glyph name="branch" size={11} /> {where.branch}</> : t("develop.checkout")}</span>
+              {showWhere && <span className="develop-row-where">{where.kind === "branch" ? <><Glyph name="branch" size={11} /> {where.branch}</> : t("develop.checkout")}</span>}
               {ran.model && (
                 <span className="develop-row-model" title={ran.runtime}>
                   <RuntimeMark runtime={ran.runtime} />
@@ -208,7 +208,7 @@ function SessionRow({ s, openId, onOpen, onPatch, onRename, onPoints, models = [
  * The sidebar's view options behind its head's sliders button (as Orca keeps them out of the list):
  * when the page notifies, and whether archived sessions show. Escape or a press outside closes it.
  */
-function ViewOptions({ archived, onArchived }: { archived: boolean; onArchived: (on: boolean) => void }) {
+function ViewOptions({ archived, onArchived, sort, onSort }: { archived: boolean; onArchived: (on: boolean) => void; sort: SideSort; onSort: (s: SideSort) => void }) {
   const { t } = useLang();
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
@@ -232,6 +232,13 @@ function ViewOptions({ archived, onArchived }: { archived: boolean; onArchived: 
       <IconButton icon="sliders" label={t("develop.viewOptions")} pressed={open} buttonRef={button} className="develop-head-icon" onClick={() => setOpen(!open)} />
       {open && (
         <div className="develop-viewopts" role="group" aria-label={t("develop.viewOptions")}>
+          <label className="develop-notify">
+            <span>{t("develop.sort")}</span>
+            <select value={sort} onChange={(e) => onSort(e.target.value === "attention" ? "attention" : "recent")}>
+              <option value="recent">{t("develop.sort.recent")}</option>
+              <option value="attention">{t("develop.sort.attention")}</option>
+            </select>
+          </label>
           <NotifyChoice />
           <label className="develop-viewopts-check">
             <input type="checkbox" checked={archived} onChange={(e) => onArchived(e.target.checked)} /> {t("develop.showArchived")}
@@ -267,7 +274,7 @@ export function NewSessionStart({ projects, start, onPick, onNew, onNewWorktree 
   );
 }
 
-export default function DevelopSidebar({ projects, sessions, openId, archived, onArchived, onOpen, onPatch, onProject, onRemoveProject, onNewSession, onAddProject, limits = [], onOpenAt, onRestorePoints, start = null, onStart, models = [], defaultRuntime = "", onHide, searchRef, resizer }: {
+export default function DevelopSidebar({ projects, sessions, openId, archived, onArchived, onOpen, onPatch, onProject, onRemoveProject, onNewSession, onAddProject, limits = [], onOpenAt, onRestorePoints, start = null, onStart, models = [], defaultRuntime = "", onHide, searchRef, resizer, sort = "recent", onSort }: {
   projects: ProjectView[] | null;
   sessions: SessionView[];
   openId: number | null;
@@ -296,19 +303,22 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
   searchRef?: React.RefObject<HTMLInputElement | null>;
   /** The handle at the right edge that drags the width (the page holds the width). */
   resizer?: React.ReactNode;
+  /** The order of the rows, from the view options (the page keeps it, for its keys). */
+  sort?: SideSort;
+  onSort?: (s: SideSort) => void;
 }) {
   const { t } = useLang();
   const [renaming, setRenaming] = useState<Rename | null>(null);
   const [filter, setFilter] = useState<SideFilter>("all");
   if (!projects) return <nav className="develop-side"><Loading /></nav>;
   const waiting = needsYou(sessions);
-  const g = sidebarGroups(projects, filterSessions(sessions, filter), archived);
+  const g = sidebarGroups(projects, filterSessions(sessions, filter), archived, sort);
   return (
     <nav className="develop-side" aria-label={t("develop.sessions")}>
       <div className="develop-side-head">
         <h2>{t("develop.title")}</h2>
         <div className="develop-head-icons">
-          <ViewOptions archived={archived} onArchived={onArchived} />
+          <ViewOptions archived={archived} onArchived={onArchived} sort={sort} onSort={onSort ?? (() => {})} />
           <IconButton icon="folderAdd" label={t("develop.addProject")} className="develop-head-icon develop-add-project" onClick={onAddProject} />
           {onHide && <IconButton icon="side" label={t("develop.sideHide")} className="develop-head-icon develop-side-hide" onClick={onHide} />}
         </div>
@@ -346,7 +356,19 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
               />
             </h3>
             {p.missing && <p className="develop-quiet develop-gone">{t("develop.projectGone")}</p>}
-            {list.length ? <ul>{list.map((s) => <SessionRow key={s.id} s={s} openId={openId} onOpen={onOpen} onPatch={onPatch} onRename={setRenaming} onPoints={onRestorePoints} models={models} defaultRuntime={defaultRuntime} />)}</ul> : null}
+            {/* Under the project, its checkout and each worktree with their sessions (as Orca's worktree cards) */}
+            {list.length ? (
+              <ul className="develop-places">
+                {placesOf(list).map((place) => (
+                  <li key={place.key} className={`develop-place ${place.kind}`}>
+                    <p className="develop-place-head" title={place.sessions[0]?.cwd}>
+                      {place.kind === "worktree" ? <><Glyph name="branch" size={11} /> <span className="develop-place-name">{place.branch ?? t("develop.worktree")}</span></> : <span className="develop-place-name">{t("develop.checkout")}</span>}
+                    </p>
+                    <ul>{place.sessions.map((s) => <SessionRow key={s.id} s={s} openId={openId} onOpen={onOpen} onPatch={onPatch} onRename={setRenaming} onPoints={onRestorePoints} models={models} defaultRuntime={defaultRuntime} where={false} />)}</ul>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </section>
         ))}
       </div>
@@ -469,6 +491,12 @@ export function NewSession({ project, onMade, onCancel, models = [], defaultMode
 }) {
   const { t } = useLang();
   const [branch, setBranch] = useState("");
+  // Orca's "create from": the branch or pull request the worktree starts from; empty is the default branch.
+  const [base, setBase] = useState("");
+  const [branches, setBranches] = useState<string[]>([]);
+  useEffect(() => {
+    loadBranches(project.id).then((d) => setBranches(d.branches), () => setBranches([]));
+  }, [project.id]);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [choice, setChoice] = useState<SessionChoice>(() => {
@@ -483,7 +511,7 @@ export function NewSession({ project, onMade, onCancel, models = [], defaultMode
     setBusy(true);
     setErr("");
     try {
-      const made = (await createSession({ project: project.id, mode, ...(mode === "worktree" && branch.trim() ? { branch: branch.trim() } : {}), ...choiceBody(sent) })).session;
+      const made = (await createSession({ project: project.id, mode, ...(mode === "worktree" && branch.trim() ? { branch: branch.trim() } : {}), ...(mode === "worktree" && base.trim() ? { base: base.trim() } : {}), ...choiceBody(sent) })).session;
       stored.set(choiceKey(project.id), encodeChoice(choice));
       onMade(made);
     } catch (e) {
@@ -510,6 +538,14 @@ export function NewSession({ project, onMade, onCancel, models = [], defaultMode
         <div className="field">
           <label htmlFor="develop-branch">{t("develop.branch")}</label>
           <input id="develop-branch" value={branch} placeholder={t("develop.branchAuto")} spellCheck={false} onChange={(e) => setBranch(e.target.value)} />
+        </div>
+      )}
+      {mode === "worktree" && (
+        <div className="field">
+          <label htmlFor="develop-base">{t("develop.base")}</label>
+          <input id="develop-base" value={base} list="develop-base-list" placeholder={t("develop.baseDefault")} spellCheck={false} autoComplete="off" aria-describedby="develop-base-hint" onChange={(e) => setBase(e.target.value)} />
+          <datalist id="develop-base-list">{branches.map((b) => <option key={b} value={b} />)}</datalist>
+          <small id="develop-base-hint" className="develop-quiet">{t("develop.baseHint")}</small>
         </div>
       )}
       {/* The dialog's third step, the model (docs/develop.md#what-the-other-apps-show); effort and permission under More */}

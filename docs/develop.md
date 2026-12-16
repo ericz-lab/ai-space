@@ -175,9 +175,11 @@ another site's page are refused before (`guardBrowserWrites`).
 | `DELETE /api/develop/projects/:id` | forget it and its sessions → `{ sessions }` |
 | `GET /api/develop/dirs?path=` | `{ path, parent, git, entries: [{ name, hidden, git }], truncated }` (the home directory without `path`) |
 | `GET /api/develop/sessions?project=&archived=1` | `{ sessions }` newest first |
-| `POST /api/develop/sessions` | `{ project, mode: "checkout" \| "worktree", branch?, title?, model?, permission?, effort? }` → 201 `{ session }` |
+| `POST /api/develop/sessions` | `{ project, mode: "checkout" \| "worktree", branch?, base?, title?, model?, permission?, effort? }` → 201 `{ session }`; `base` (a new worktree only, else 400) is where its branch starts: a branch, `origin/<branch>`, or `#<n>` for a pull request of the repository (its head branch through `gh`; a fork's is refused) |
+| `GET /api/develop/projects/:id/branches` | `{ branches }`: the repository's local branches, then its remote ones, newest commit first, at most 100 (New session's Start from) |
 | `GET`/`PATCH`/`DELETE /api/develop/sessions/:id` | one session; `{ title?, pinned?, archived?, read?, model?, permission?, effort? }`; forget its row (its directory and transcript stay) |
 | `GET /api/develop/sessions/:id/files?q=` | `{ files: [{ path, dir }], source: "git" \| "walk", truncated }`: `@` search in the session's directory ([Composer](#composer)); 409 when the directory is gone |
+| `GET /api/develop/sessions/:id/grep?q=` | `{ matches: [{ path, line, text }], files, truncated }`: the lines of the session's files that hold `q` (two characters or more, case-insensitive; Files' search): at most 200 lines, 20 a file, files over 1 MB or with a NUL byte skipped, three seconds of reading; 409 when the directory is gone |
 | `GET /api/develop/sessions/:id/commands` | `{ skills: [{ name, description, file }], runtimes: { <name>: { kind, plan, effort, steer, fork } } }`: the project's skills and what each runtime's chat can do |
 | `POST /api/develop/sessions/:id/worktree` | make a removed worktree again on its branch → `{ session }`; 409 not a worktree session, or its directory is there |
 | `GET /api/develop/summary` | `{ summary: { needsYou, working, failed, done } }`, what the tile's badge reads |
@@ -1574,6 +1576,19 @@ style book's. A comparison listed 21 differences; they are built in three steps.
 | 19 | the centre floats as a rounded card on the sidebar's frame; the model in muted mono | on a page wider than a phone the centre is a 12 px card on the panel's colour, the sidebar and the panels lie on the frame without their borders |
 | 20 | keys for everything | the page's own, below ([Keys](#keys)) |
 
+### Step 2: the medium items
+
+| # | Orca | Here now |
+| --- | --- | --- |
+| 1 | no title bar over the centre: the session is a tab with its agent's state | the centre's head is one line of 44 px: the session's title is a tab with its state glyph, the project and branch beside it in small type, then Chat / CLI and the panels button. A phone keeps the title over the project and branch |
+| 5 | project → worktree card (name, branch, "primary") → its sessions indented | under each project the sessions are grouped by where they work: the checkout first, then each worktree under its branch (`placesOf`); a row under its place no longer repeats where it works. Pinned sessions stay in their own group above |
+| 9 | group and sort the sidebar, "needs attention" first among them | the view options add Order: Recent first, or Needs attention first (waiting for the person, then working, then failed, then the rest, newest first within each; `attentionFirst`), kept in this browser (`space.develop.sort`); Alt ↑ ↓ and Alt 1–9 follow it. Grouping by status or pull request was not taken |
+| 11 | a new worktree starts from a branch, a pull request or an issue | New session's New worktree has Start from: a branch (the repository's branches are offered), `origin/<branch>`, or `#<n>` for a pull request, whose head branch is fetched through `gh` (a fork's pull request is refused). Empty is the default branch, as before. Issues, and making several at once, were not taken |
+| 16 | the diff opens wide, side by side | Changes has Side by side (old lines left, new right, a hunk's deletions beside its additions; `splitRows`), kept in this browser (`space.develop.diffSplit`); comments work on either side. The panels' expand button lays them over the conversation on a page wider than 1100 px, and back. The file tree beside the diff was not taken |
+| 17 | several terminals a worktree | the Terminal panel has up to four shells a session, as tabs (+ opens one, × closes all but the first); each keeps its own process while the page is open, like the first |
+| 18 | search in the files | Files has a search box: the lines that hold the words, grouped by file, a click opens the file at that line (`GET …/grep`). Editing files was not taken |
+| 21 | the jump palette (⌘K): sessions, "needs you" first | ⌘/Ctrl K opens a box over the page: the sessions whose title, project or branch hold the words (waiting ones first), then what was said in the conversations (the sidebar search's route), then New session in a project the words name (or the one kept from last time when nothing matched). ↑ ↓ Enter Escape |
+
 ### Keys
 
 While the page shows, outside a dialog over it (`developKey` in `develop-rules.ts`; Orders uses the same
@@ -1581,7 +1596,7 @@ letters where the two share an action):
 
 | Keys | Does |
 | --- | --- |
-| ⌘/Ctrl K | focus the session search (opens the sidebar or the phone's drawer first) |
+| ⌘/Ctrl K | the jump palette (Step 2, item 21) |
 | Alt N | New session in the project kept from last time |
 | Alt A | the next session that needs you |
 | Alt ↑ / Alt ↓ | the previous or next session, in the sidebar's order (pinned first), wrapping |

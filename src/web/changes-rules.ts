@@ -71,3 +71,28 @@ export const STATUS_LETTER: Record<DiffFile["status"], string> = { added: "A", m
 
 /** An id for a file's section, safe in a URL fragment and an element id. */
 export const fileAnchor = (worktree: number, path: string) => `chg-${worktree}-${Array.from(new TextEncoder().encode(path), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+
+/**
+ * A hunk's lines side by side (the Develop page's split view, as Orca's diff viewer has one): an
+ * unchanged line on both sides; a run of removed lines beside the run of added lines that follows
+ * it, paired in order, the longer run's rest alone on its side. Each side is the line's index in the
+ * hunk, so a tap and a comment still name the same line as in the unified view.
+ */
+export type SplitRow = { left: number | null; right: number | null };
+export function splitRows(lines: Pick<DiffLine, "kind">[]): SplitRow[] {
+  const rows: SplitRow[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (lines[i]!.kind === "context") {
+      rows.push({ left: i, right: i });
+      i++;
+      continue;
+    }
+    const dels: number[] = [];
+    const adds: number[] = [];
+    while (i < lines.length && lines[i]!.kind === "del") dels.push(i++);
+    while (i < lines.length && lines[i]!.kind === "add") adds.push(i++);
+    for (let k = 0; k < Math.max(dels.length, adds.length); k++) rows.push({ left: dels[k] ?? null, right: adds[k] ?? null });
+  }
+  return rows;
+}

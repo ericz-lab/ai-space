@@ -7,7 +7,7 @@ import { RunRegistry } from "../agents/runs.ts";
 import { removeTemp } from "../testing.ts";
 import { createDevelopRoutes } from "./api.ts";
 import { oneLine, projectSkills } from "./commands.ts";
-import { FileIndex, listFiles, rankPaths, subsequence, tier, walkFiles, withDirs, wordPrefix } from "./files-search.ts";
+import { FileIndex, GREP_LIMITS, clipLine, listFiles, matchLines, rankPaths, subsequence, tier, walkFiles, withDirs, wordPrefix } from "./files-search.ts";
 import { DevelopService } from "./service.ts";
 import { DevelopStore } from "./store.ts";
 
@@ -84,6 +84,24 @@ describe("ranking", () => {
   });
 });
 
+describe("text search", () => {
+  test("lines that hold the query, any case, at most so many per file", () => {
+    expect(matchLines("one\nTwo two\nthree", "two")).toEqual([{ line: 2, text: "Two two" }]);
+    expect(matchLines("a\r\nab\r\nabc", "ab")).toEqual([{ line: 2, text: "ab" }, { line: 3, text: "abc" }]);
+    expect(matchLines("x\nx\nx", "x", 2).map((m) => m.line)).toEqual([1, 2]);
+    expect(matchLines("nothing", "zz")).toEqual([]);
+  });
+  test("a long line is cut around the match", () => {
+    const long = `${"a".repeat(500)}NEEDLE${"b".repeat(500)}`;
+    const cut = clipLine(long, 500, 6);
+    expect(cut).toContain("NEEDLE");
+    expect(cut.startsWith("…")).toBe(true);
+    expect(cut.endsWith("…")).toBe(true);
+    expect(cut.length).toBeLessThanOrEqual(GREP_LIMITS.line + 2);
+    expect(clipLine("short\tline", 0, 5)).toBe("short  line");
+  });
+});
+
 describe("listing and the routes", () => {
   let root = "";
   let repo = "";
@@ -117,6 +135,9 @@ describe("listing and the routes", () => {
     await writeFile(join(repo, ".claude", "skills", "release", "SKILL.md"), "---\nname: release\ndescription: \"Cut a release:\n tag and notes\"\n---\nSteps\n");
     await writeFile(join(repo, ".claude", "skills", "odd", "SKILL.md"), "no frontmatter\n");
     for (let i = 0; i < 300; i++) await writeFile(join(repo, "src", `gen${i}.ts`), "x\n");
+    // For the text search: a line to find, and a binary file that holds the same words.
+    await writeFile(join(repo, "src", "limiter.ts"), "const a = 1;\nexport const RATE_LIMIT = 5; // Rate limit per minute\n");
+    await writeFile(join(repo, "src", "blob.bin"), Buffer.from("rate limit\0\x01\x02"));
     await git(repo, "init", "-q");
     await git(repo, "add", ".");
     await git(repo, "commit", "-q", "-m", "one");
@@ -181,6 +202,21 @@ describe("listing and the routes", () => {
     const small = await walkFiles(plain, { entries: 2, depth: 12, ms: 2_000 });
     expect(small).toEqual({ entries: [{ path: "notes", dir: true }, { path: "notes/2026", dir: true }], truncated: true });
     expect((await walkFiles(plain, { entries: 100, depth: 1, ms: 2_000 })).truncated).toBe(true);
+  });
+
+  test("GET …/grep finds the files' lines, not a binary file's nor a link's out of the session", async () => {
+    type Grep = { matches: { path: string; line: number; text: string }[]; files: number; truncated: boolean; error?: string };
+    const r = await get<Grep>(`/api/develop/sessions/${ids.repo}/grep?q=rate%20LIMIT`);
+    expect(r.status).toBe(200);
+    expect(r.body.matches).toEqual([{ path: "src/limiter.ts", line: 2, text: "export const RATE_LIMIT = 5; // Rate limit per minute" }]);
+    expect(r.body.files).toBeGreaterThan(300);
+    expect((await get<Grep>(`/api/develop/sessions/${ids.repo}/grep?q=not%20yours`)).body.matches).toEqual([]);
+    expect((await get<Grep>(`/api/develop/sessions/${ids.repo}/grep?q=a`)).status).toBe(400);
+    expect((await get<Grep>(`/api/develop/sessions/${ids.repo}/grep?q=a%00b`)).status).toBe(400);
+    expect((await get<Grep>(`/api/develop/sessions/${ids.gone}/grep?q=rate`)).status).toBe(409);
+    caller = "some-app";
+    expect((await get<Grep>(`/api/develop/sessions/${ids.repo}/grep?q=rate`)).status).toBe(403);
+    caller = null;
   });
 
   test("GET …/files ranks the session's files", async () => {
