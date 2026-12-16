@@ -164,7 +164,9 @@ export class ModelService {
     if (!this.namesGateway(model)) return undefined;
     const kinds = this.gateway!.kindsOf(model)!;
     if (!kinds.includes(purpose)) {
-      const what = kinds.includes("image") ? "a picture model (send it to /api/model/image)" : kinds.includes("text") ? "a text model (send it to /api/model/run)" : `a ${kinds.join("/")} model (the speech service uses it)`;
+      // What else uses a model of its kinds: speech (asr, tts) the speech service, realtime Live Desk.
+      const users = [kinds.some((k) => k === "asr" || k === "tts") ? "the speech service" : "", kinds.includes("realtime") ? "Live Desk (docs/livedesk.md)" : ""].filter(Boolean);
+      const what = kinds.includes("image") ? "a picture model (send it to /api/model/image)" : kinds.includes("text") ? "a text model (send it to /api/model/run)" : `a ${kinds.join("/")} model${users.length ? ` (${users.join(" and ")} ${users.length > 1 ? "use" : "uses"} it)` : ""}`;
       throw new Error(`${model} is ${what}, not a ${purpose === "image" ? "picture" : "text"} model of the model gateway`);
     }
     return model;
@@ -517,6 +519,8 @@ export class ModelService {
     usage?: Usage;
     costUsd?: number;
     priceBasis?: PriceBasis;
+    /** Default `task` (a scheduled task's run); `run` for a call the Server made itself (a Live Desk session). */
+    origin?: Origin;
   }): ModelCall {
     if (entry.runtime) this.health?.note("", entry.runtime, entry.ok ? undefined : entry.error);
     return this.store.add({
@@ -525,7 +529,7 @@ export class ModelService {
       model: entry.model,
       runtime: entry.runtime,
       backend: entry.backend,
-      origin: "task",
+      origin: entry.origin ?? "task",
       status: entry.ok ? "ok" : "error",
       error: entry.ok ? undefined : entry.error,
       startedAt: entry.startedAt,

@@ -1,13 +1,13 @@
 import { classifyFailure, REST_KINDS, REST_MS, restFor, type FailureKind } from "../model/failure.ts";
 import { retryAfterSeconds } from "../runtimes/anthropic-api.ts";
-import { splitModelId } from "./config.ts";
+import { REALTIME_AUTH, realtimeProtocolOf, splitModelId } from "./config.ts";
 import { carriesThinking, downstreamHeaders, errorText, readUsage, tapMessagesStream, upstreamHeaders } from "./forward.ts";
 import { GatewayTokens } from "./tokens.ts";
 import { costOf, pricedAnswer, type Price, type PriceBook } from "../prices/index.ts";
 import { TraceStore } from "./trace.ts";
-import { forwardsOf, kindOf } from "./kinds.ts";
+import { forwardsOf, kindOf, realtimeServes } from "./kinds.ts";
 import type { Usage } from "../runtimes/types.ts";
-import type { GatewayBase, GatewayConfig, GatewayKind, GatewayLink, GatewayProvider, GatewayTiers } from "./types.ts";
+import type { GatewayBase, GatewayConfig, GatewayKind, GatewayLink, GatewayProvider, GatewayTiers, RealtimeTarget } from "./types.ts";
 
 const NO_USAGE: Usage = { inputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0 };
 
@@ -78,6 +78,8 @@ export type GatewayView = {
   /** Speech models (`provider/model`) on a provider that serves them: transcription and speech. */
   asrModels: string[];
   ttsModels: string[];
+  /** Realtime models (`provider/model`) on a provider with a realtime socket: what Live Desk can use. */
+  realtimeModels: string[];
   tiers: GatewayTiers;
 };
 
@@ -205,7 +207,7 @@ export class ModelGateway {
     const problem = this.problem();
     const list = this.models().data;
     const models = list.map((m) => String(m.id));
-    if (!this.config) return { configured: false, ...(problem ? { problem } : {}), providers: [], groups: {}, models, imageModels: [], textModels: [], asrModels: [], ttsModels: [], tiers: {} };
+    if (!this.config) return { configured: false, ...(problem ? { problem } : {}), providers: [], groups: {}, models, imageModels: [], textModels: [], asrModels: [], ttsModels: [], realtimeModels: [], tiers: {} };
     const config = this.config;
     const now = this.now();
     const providers = config.providers.map((p): GatewayProviderView => {
@@ -224,12 +226,12 @@ export class ModelGateway {
     const is = (kind: GatewayKind) => (id: string) => {
       const split = splitModelId(id);
       const p = split && config.providers.find((x) => x.name === split.provider);
-      return Boolean(p && kindOf(p, split!.model) === kind && forwardsOf(p)[kind] === true);
+      return Boolean(p && kindOf(p, split!.model) === kind && (kind === "realtime" ? realtimeServes(p) : forwardsOf(p)[kind]) === true);
     };
     const ofKind = (kind: GatewayKind, groups: boolean) => models.filter((id) => (config.groups[id] ? groups && config.groups[id]!.some(is(kind)) : is(kind)(id)));
     return {
       configured: true, ...(problem ? { problem } : {}), providers, groups: { ...config.groups }, models,
-      imageModels: ofKind("image", true), textModels: ofKind("text", true), asrModels: ofKind("asr", false), ttsModels: ofKind("tts", false),
+      imageModels: ofKind("image", true), textModels: ofKind("text", true), asrModels: ofKind("asr", false), ttsModels: ofKind("tts", false), realtimeModels: ofKind("realtime", false),
       tiers: { ...this.tierTable },
     };
   }
@@ -259,10 +261,59 @@ export class ModelGateway {
         if (seen.has(id)) continue;
         seen.add(id);
         // `kind` says what the model is for (text, asr, tts, image); magpie's reader takes only `kind: "group"` as a group.
-        data.push({ id, object: "model", owned_by: p.name, bases: (["messages", "openai"] as const).filter((b) => p[b]), kind: kindOf(p, id.slice(p.name.length + 1)) });
+        data.push({ id, object: "model", owned_by: p.name, bases: (["messages", "openai", "realtime"] as const).filter((b) => p[b]), kind: kindOf(p, id.slice(p.name.length + 1)) });
       }
     }
     return { object: "list", data };
+  }
+
+  /**
+   * Where to open a realtime session of `id` (`provider/model`, or a group: its first member that
+   * can take one), with the key in the headers (docs/model-gateway.md#realtime). Nothing is
+   * forwarded: the caller inside the Server opens the socket, so the key stays in the Server.
+   * Unlike `problem()`, this does not need the gateway to listen: no request goes through it.
+   * No failover once a socket is open; a group's next member is tried only here, for a member that
+   * is off, resting or has no realtime base.
+   */
+  realtime(id: string): RealtimeTarget | { error: string } {
+    const config = this.config;
+    if (!config) return { error: this.error ?? "no gateway.yaml in the workspace: the built-in model gateway is off" };
+    const members = config.groups[id] ?? (splitModelId(id) ? [id] : undefined);
+    if (!members) return { error: `unknown model ${id}: name it provider/model or a group of gateway.yaml` };
+    const why: string[] = [];
+    const now = this.now();
+    const usable: RealtimeTarget[] = [];
+    for (const member of members) {
+      const { provider: name, model } = splitModelId(member)!;
+      const p = config.providers.find((x) => x.name === name);
+      if (!p) why.push(`${member}: no provider ${name} in gateway.yaml`);
+      else if (config.off[name]) why.push(`${member}: provider ${name} is off (${config.off[name]})`);
+      else if (!p.realtime) why.push(`${member}: provider ${name} has no realtime base`);
+      else if (kindOf(p, model) !== "realtime") why.push(`${member} is a ${kindOf(p, model)} model, not realtime (set kinds: { ${model}: realtime } in gateway.yaml)`);
+      else {
+        const protocol = realtimeProtocolOf(p);
+        usable.push({ id: member, provider: name, model, protocol, url: p.realtime, headers: p.apiKey ? { [REALTIME_AUTH[protocol].header]: p.apiKey } : {} });
+      }
+    }
+    // A resting provider goes last, as for a forwarded request; it is not dropped.
+    const first = usable.find((t) => !this.resting(t.provider, now)) ?? usable[0];
+    return first ?? { error: `no provider can take a realtime session of ${id}: ${why.join("; ")}` };
+  }
+
+  /** The realtime models a session can use now, in gateway.yaml's order (the first is the default). */
+  realtimeModels(): string[] {
+    const config = this.config;
+    if (!config) return [];
+    return config.providers.filter((p) => !config.off[p.name] && p.realtime).flatMap((p) => p.models.filter((m) => kindOf(p, m) === "realtime").map((m) => `${p.name}/${m}`));
+  }
+
+  /**
+   * A realtime session failed on credit, quota, rate or transport (failure.ts): its provider rests
+   * as after a forwarded request, so the next `realtime(group)` tries another member first.
+   */
+  realtimeFailed(provider: string, message: string): void {
+    const failure = classifyFailure(message, this.now());
+    this.rest(provider, failure.kind, failure.resetsAt);
   }
 
   /**

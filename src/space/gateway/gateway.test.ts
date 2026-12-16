@@ -79,7 +79,7 @@ describe("gateway.yaml", () => {
     expect(parseGatewayYaml("providers:\n  a: { messages: 'http://x', disabled: true }\n", {}).config.off).toEqual({ a: "turned off" });
     bad("providers:\n  a: { messages: 'https://x' }\nextra: 1\n", /unknown key "extra"/);
     bad("providers:\n  a: { messages: 'https://x', apiKey: sk }\n", /unknown key "apiKey"/);
-    bad("providers:\n  a: { apiKeyEnv: K }\n", /needs a messages or an openai base/);
+    bad("providers:\n  a: { apiKeyEnv: K }\n", /needs a messages, an openai or a realtime base/);
     bad("providers:\n  a: { messages: 'ftp://x' }\n", /http\(s\) URL/);
     bad("providers:\n  a: { messages: 'https://x/?k=1' }\n", /without a query/);
     bad("providers:\n  a: { preset: nope }\n", /preset must be one of/);

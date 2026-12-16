@@ -46,6 +46,8 @@ export const VENDORS: Record<string, VendorInfo> = {
   "ark-coding": { label: "Volcengine Ark (Coding Plan)", list: () => undefined, defaults: ["ark-code-latest", "doubao-seed-2.1-pro", "doubao-seed-2.1-lite", "deepseek-v4-pro", "kimi-k3.1-pro", "glm-5.3"], source: "https://docs.volcengine.com/docs/ark/coding-plan-personal-ai-claude-code?lang=zh" },
   "ark-plan": { label: "Volcengine Ark (Agent Plan)", list: () => undefined, defaults: ["doubao-seed-2.1-pro", "doubao-seed-2.1-lite", "deepseek-v4-pro", "kimi-k3.1-pro", "glm-5.4", "glm-5.3"], source: "https://ark.volcengine.com/region:cn-beijing/docs/agent-plan-personal-plan-overview" },
   // Its plain list leaves out speech, transcription and image-only models; each has a list of its own (checked 2026-11-24).
+  // Its model list (GET /v1beta/models) is not in the OpenAI or Anthropic shape, so the Live API's documented ids are offered (kinds.ts).
+  gemini: { label: "Google Gemini (Live API)", list: () => undefined, defaults: ["gemini-4-live", "gemini-3.8-live", "gemini-3.1-flash-live-preview"], source: "https://aistudio.google.com/docs/live-api/capabilities" },
   openrouter: { label: "OpenRouter", list: (b) => (b.openai ? { url: `${b.openai}/models`, auth: "bearer", byKind: [{ url: `${b.openai}/models?output_modalities=transcription`, kind: "asr" }, { url: `${b.openai}/models?output_modalities=speech`, kind: "tts" }, { url: `${b.openai}/models?output_modalities=image`, kind: "image" }] } : undefined), defaults: [], source: "https://openrouter.ai/docs/api/api-reference/models/list-all-models-and-their-properties.md" },
 };
 
@@ -61,12 +63,13 @@ export function customList(b: { messages?: string; openai?: string; auth: Gatewa
 }
 
 /** The presets as the page offers them. */
-export function presetList(): { name: string; label: string; messages?: string; openai?: string; auth: GatewayAuth; hasList: boolean; defaults: string[]; sites?: Record<GatewaySite, { messages?: string; openai?: string }>; openaiOffer?: (typeof OPENAI_OFFERS)[string] }[] {
+export function presetList(): { name: string; label: string; messages?: string; openai?: string; realtime?: string; auth: GatewayAuth; hasList: boolean; defaults: string[]; sites?: Record<GatewaySite, { messages?: string; openai?: string }>; openaiOffer?: (typeof OPENAI_OFFERS)[string] }[] {
   return Object.entries(GATEWAY_PRESETS).map(([name, p]) => ({
     name,
     label: VENDORS[name]?.label ?? name,
     ...(p.messages ? { messages: p.messages } : {}),
     ...(p.openai ? { openai: p.openai } : {}),
+    ...(p.realtime ? { realtime: p.realtime } : {}),
     auth: p.auth ?? "bearer",
     hasList: Boolean(VENDORS[name]?.list({ messages: p.messages, openai: p.openai })),
     defaults: VENDORS[name]?.defaults ?? [],

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { GATEWAY_AUTH, GATEWAY_KINDS, GATEWAY_MODEL_PATTERN, GATEWAY_NAME_PATTERN, GATEWAY_TIERS, type GatewayAuth, type GatewayConfig, type GatewayKind, type GatewayProvider, type GatewayTier, type GatewayTiers } from "./types.ts";
+import { GATEWAY_AUTH, GATEWAY_KINDS, GATEWAY_MODEL_PATTERN, GATEWAY_NAME_PATTERN, GATEWAY_TIERS, type GatewayAuth, type GatewayConfig, type GatewayKind, type GatewayProvider, type GatewayTier, type GatewayTiers, type RealtimeProtocol } from "./types.ts";
 import { isFields } from "../decode.ts";
 
 /**
@@ -20,6 +20,9 @@ import { isFields } from "../decode.ts";
  *     intermediate: deepseek/deepseek-chat
  *     image: openai/gpt-image-1           # pictures: a provider with an openai base
  *
+ *   A realtime socket (Live Desk) is a third kind of base: `realtime: wss://…`, or `preset: gemini`,
+ *   with models of kind realtime (docs/model-gateway.md#realtime).
+ *
  * A file of its own, not a key of runtimes.yaml or providers.yaml: both parsers refuse an unknown
  * key, so an older ai-space would lose its runtimes or its speech on a rollback. No file: no
  * built-in gateway, and nothing changes. A provider whose key variable is empty stays listed, off,
@@ -33,7 +36,7 @@ export const GATEWAY_FILE = "gateway.yaml";
  * lists the pages). Only the bases: the key always comes from `apiKeyEnv`. A vendor not here is
  * written out with its URL.
  */
-export const GATEWAY_PRESETS: Record<string, Pick<GatewayProvider, "messages" | "openai" | "auth">> = {
+export const GATEWAY_PRESETS: Record<string, Pick<GatewayProvider, "messages" | "openai" | "realtime" | "auth">> = {
   anthropic: { messages: "https://api.anthropic.com", auth: "x-api-key" },
   deepseek: { messages: "https://api.deepseek.com/anthropic", auth: "bearer" },
   zai: { messages: "https://api.z.ai/api/anthropic", auth: "bearer" },
@@ -50,7 +53,22 @@ export const GATEWAY_PRESETS: Record<string, Pick<GatewayProvider, "messages" | 
   "ark-plan": { messages: "https://ark.cn-beijing.volces.com/api/plan", auth: "bearer" },
   // OpenRouter: Messages at /api/v1/messages, and an OpenAI-style base with audio (checked 2026-11-24).
   openrouter: { messages: "https://openrouter.ai/api", openai: "https://openrouter.ai/api/v1", auth: "bearer" },
+  // Google's Gemini API: the Live API's socket only (checked 2026-12-15 on aistudio.google.com/docs/live-api/get-started-websocket).
+  // `auth` is unused here: the key travels as the realtime protocol says (REALTIME_AUTH).
+  gemini: { realtime: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent", auth: "bearer" },
 };
+
+/**
+ * Which protocol a provider's realtime socket speaks, and how the key travels on it. Only Gemini
+ * Live is built, so a custom `realtime:` base is taken as Gemini Live too. Google's page shows the
+ * key as `?key=`; its own SDKs send the `x-goog-api-key` header, which keeps the key out of the URL
+ * (and so out of any log line that names the address).
+ */
+export const REALTIME_AUTH: Record<RealtimeProtocol, { header: string }> = { gemini: { header: "x-goog-api-key" } };
+
+export function realtimeProtocolOf(_p: Pick<GatewayProvider, "preset">): RealtimeProtocol {
+  return "gemini";
+}
 
 /**
  * The vendors with a China and an international site: one account works on one site only, so a key
@@ -106,13 +124,14 @@ function parseProvider(name: string, raw: unknown, env: Record<string, string | 
   const ctx = `${GATEWAY_FILE}: provider ${name}`;
   if (!GATEWAY_NAME_PATTERN.test(name)) throw new Error(`${GATEWAY_FILE}: invalid provider name "${name}" (lowercase letters, digits and -)`);
   if (!isFields(raw)) throw new Error(`${ctx} must be a mapping`);
-  for (const key of Object.keys(raw)) if (!["preset", "messages", "openai", "auth", "apiKeyEnv", "models", "disabled", "kinds"].includes(key)) throw new Error(`${ctx} has unknown key "${key}"`);
+  for (const key of Object.keys(raw)) if (!["preset", "messages", "openai", "realtime", "auth", "apiKeyEnv", "models", "disabled", "kinds"].includes(key)) throw new Error(`${ctx} has unknown key "${key}"`);
   const presetName = optionalString(raw.preset, `${ctx}: preset`);
   const preset = presetName === undefined ? undefined : GATEWAY_PRESETS[presetName];
   if (presetName !== undefined && !preset) throw new Error(`${ctx}: preset must be one of ${Object.keys(GATEWAY_PRESETS).join(", ")}`);
   const messages = baseUrl(raw.messages, `${ctx}: messages`) ?? preset?.messages;
   const openai = baseUrl(raw.openai, `${ctx}: openai`) ?? preset?.openai;
-  if (!messages && !openai) throw new Error(`${ctx} needs a messages or an openai base (or a preset)`);
+  const realtime = socketUrl(raw.realtime, `${ctx}: realtime`) ?? preset?.realtime;
+  if (!messages && !openai && !realtime) throw new Error(`${ctx} needs a messages, an openai or a realtime base (or a preset)`);
   const auth = optionalString(raw.auth, `${ctx}: auth`) ?? preset?.auth ?? "bearer";
   if (!(GATEWAY_AUTH as readonly string[]).includes(auth)) throw new Error(`${ctx}: auth must be x-api-key or bearer`);
   const apiKeyEnv = optionalString(raw.apiKeyEnv, `${ctx}: apiKeyEnv`);
@@ -129,7 +148,7 @@ function parseProvider(name: string, raw: unknown, env: Record<string, string | 
     name, auth: auth as GatewayAuth, models,
     ...(raw.disabled === true ? { disabled: true } : {}),
     ...(kinds ? { kinds } : {}),
-    ...(messages ? { messages } : {}), ...(openai ? { openai } : {}),
+    ...(messages ? { messages } : {}), ...(openai ? { openai } : {}), ...(realtime ? { realtime } : {}),
     ...(apiKeyEnv ? { apiKeyEnv } : {}), ...(apiKey ? { apiKey } : {}), ...(presetName ? { preset: presetName } : {}),
   };
 }
@@ -301,6 +320,23 @@ function baseUrl(v: unknown, ctx: string): string | undefined {
     throw new Error(`${ctx} must be an http(s) URL`);
   }
   if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname || u.search || u.hash || u.username || u.password) throw new Error(`${ctx} must be an http(s) URL without a query, fragment or credentials`);
+  return s.replace(/\/+$/, "");
+}
+
+/**
+ * A realtime socket's address: ws(s), a host, a path, no query, fragment or credentials (the key is
+ * added by the protocol, never written here). `ws:` is for a local stand-in.
+ */
+function socketUrl(v: unknown, ctx: string): string | undefined {
+  const s = optionalString(v, ctx);
+  if (s === undefined) return undefined;
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    throw new Error(`${ctx} must be a wss URL`);
+  }
+  if ((u.protocol !== "wss:" && u.protocol !== "ws:") || !u.hostname || u.search || u.hash || u.username || u.password) throw new Error(`${ctx} must be a wss URL without a query, fragment or credentials`);
   return s.replace(/\/+$/, "");
 }
 

@@ -24,10 +24,11 @@ export const GATEWAY_NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 
 /**
  * What a provider's model is for (docs/model-gateway.md#kinds): text (Messages, the tiers),
- * speech to text (`asr`), text to speech (`tts`) or pictures (`image`). Stored per provider in
- * `kinds:`; a model without an entry is text, unless a documented rule of its vendor says otherwise.
+ * speech to text (`asr`), text to speech (`tts`), pictures (`image`) or a realtime voice session
+ * on a standing socket (`realtime`, Live Desk). Stored per provider in `kinds:`; a model without an
+ * entry is text, unless a documented rule of its vendor says otherwise.
  */
-export const GATEWAY_KINDS = ["text", "asr", "tts", "image"] as const;
+export const GATEWAY_KINDS = ["text", "asr", "tts", "image", "realtime"] as const;
 export type GatewayKind = (typeof GATEWAY_KINDS)[number];
 
 /** The model part of `provider/model`: what the provider calls it, passed on as is. */
@@ -39,6 +40,12 @@ export type GatewayProvider = {
   messages?: string;
   /** OpenAI-style base: `{openai}/audio/speech`, `{openai}/images/generations`, … */
   openai?: string;
+  /**
+   * The vendor's realtime socket (`wss://…`), for models of kind `realtime`
+   * (docs/model-gateway.md#realtime). Never forwarded: a caller inside the Server opens it itself
+   * with what `ModelGateway.realtime` hands it, so the key does not leave the Server.
+   */
+  realtime?: string;
   /** How the key travels on the `messages` base. */
   auth: GatewayAuth;
   apiKeyEnv?: string;
@@ -92,6 +99,26 @@ export type GatewayTrace = {
   /** The last failure, when the last request failed. */
   error?: string;
   updatedAt: number;
+};
+
+/** The wire protocols of a realtime socket the Server can speak (one adapter each, src/space/livedesk/). */
+export const REALTIME_PROTOCOLS = ["gemini"] as const;
+export type RealtimeProtocol = (typeof REALTIME_PROTOCOLS)[number];
+
+/**
+ * What a caller inside the Server needs to open a vendor's realtime socket for one model
+ * (docs/model-gateway.md#realtime): the address, the headers that carry the key, and which
+ * protocol it speaks. Held in memory for the one connection; never sent to a client or logged.
+ */
+export type RealtimeTarget = {
+  /** `provider/model` as the gateway names it. */
+  id: string;
+  provider: string;
+  /** What the vendor calls the model, sent in the protocol's own setup. */
+  model: string;
+  protocol: RealtimeProtocol;
+  url: string;
+  headers: Record<string, string>;
 };
 
 /** A token issued for one run: `run` is what the trace is kept under. */
