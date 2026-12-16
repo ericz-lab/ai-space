@@ -18,6 +18,7 @@ import { AX_ACTIONS, type AxActed, AxError, type AxAction, type AxErrorCode, typ
 import { argResult, optStr, str } from "./args.ts";
 import { deliver, isChromium, isChromiumName, type Ladder, landsOn } from "./computer.ts";
 import { checkFront, isDenied, isSecureRole, NO_GUESS, offLimits, secureRefusal } from "./guard.ts";
+import { type DeskTarget, setTarget, targetOf } from "./open.ts";
 
 const ACTIONS: readonly AxAction[] = AX_ACTIONS;
 const KEEP = 4;
@@ -112,8 +113,9 @@ export function actedResult(action: AxAction, value: string | undefined, acted: 
 const notAvailable = { ok: false, code: "UNSUPPORTED", error: "the accessibility tree is not available here", next: "use screenshot and computer instead" };
 
 /** Both tools, sharing the nodes of the last snapshots. */
-export function uiTools(denyApps: string[], o: { ladder?: Partial<Ladder> } = {}): { snapshot: Tool; act: Tool } {
+export function uiTools(denyApps: string[], o: { ladder?: Partial<Ladder>; target?: DeskTarget } = {}): { snapshot: Tool; act: Tool } {
   const ladder: Ladder = { private: o.ladder?.private !== false, borrow: o.ladder?.borrow !== false };
+  const target = o.target ?? {};
   /** Per snapshot: its app (and process) and its refs' nodes. */
   const snaps = new Map<string, { app: string; pid?: number; refs: Map<string, AxNode> }>();
 
@@ -162,6 +164,10 @@ export function uiTools(denyApps: string[], o: { ladder?: Partial<Ladder> } = {}
         return argResult(e);
       }
       if (!ctx.host.ax) return notAvailable;
+      // No app named: the request's target, when it has one (docs/livedesk.md#two-pointers), not whatever is in front.
+      const cur = targetOf(target, ctx.request);
+      const named = app;
+      if (!app && !root && cur) app = cur.bundle ?? cur.app;
       // A denied app's tree is not read either: a password manager's lists are what it guards.
       if (app && isDenied({ app }, denyApps)) return { ok: false, error: offLimits(app) };
       if (!app) {
@@ -175,9 +181,12 @@ export function uiTools(denyApps: string[], o: { ladder?: Partial<Ladder> } = {}
         const snap = await ctx.host.axSnapshot({ ...(app ? { app } : {}), ...(root ? { root } : {}), interactive: true, ...(web ? { maxNodes: WEB_MAX_NODES } : {}) });
         if (isDenied({ app: snap.app }, denyApps)) return { ok: false, error: offLimits(snap.app) };
         remember(snap);
+        // The app named is the request's target from now on (its bundle kept when it is the same process).
+        if (named && snap.pid) setTarget(target, ctx.request, { app: snap.app, pid: snap.pid, ...(cur?.pid === snap.pid && cur.bundle ? { bundle: cur.bundle } : {}) });
         return {
           ok: true,
           read: READ_ONLY,
+          ...(!named && cur ? { app: `${cur.app}, the app this request is about (no app named)` } : {}),
           complete: snap.complete,
           ...(web ? { note: `a browser's snapshot: its page's part on screen, at most ${WEB_MAX_NODES} elements. To click on the page, computer click x y "name" from the screenshot is faster` } : {}),
           tree: snapshotText(snap),

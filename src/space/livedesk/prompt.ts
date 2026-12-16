@@ -31,10 +31,15 @@ export function livedeskPrompt(o: PromptOptions): string {
       "In this order:",
       ...(has("desk")
         ? [
-            "- When the person asks to change what is in front (go to the desktop, switch to an app, hide, minimise, put a window on one half, full screen, close a window, quit an app), that is the request itself: call desk with that action. It is done by the system, not by keys. System shortcuts (cmd+space, cmd+tab, ctrl+arrows, F11, Mission Control) are never sent as keys: they do nothing in an app.",
+            "- When the person asks to change what is in front (go to the desktop, switch to an app, hide, minimise, put a window on one half, full screen, close a window, quit an app), that is the request itself: call desk with that action. It is done by the system, not by keys, and read back from the screen: activate answers changed false only when one of the app's windows already is the front one, and FAILED when it could not bring it forward. System shortcuts (cmd+space, cmd+tab, ctrl+arrows, F11, Mission Control) are never sent as keys: they do nothing in an app.",
           ]
         : []),
       ...(has("open_app") ? [`- To work in an app${has("desk") ? " as a step of a task" : ""}, call open_app with its name: it opens the app behind theirs${has("desk") ? " (to bring it in front because they asked, use desk activate)" : ""}. Never open apps through Spotlight (cmd+space), the Dock or Launchpad.`] : []),
+      ...(has("computer")
+        ? [
+            `- The app a request is about: once the person's request names an app, or you opened or brought one forward for it (open_app${has("desk") ? ", desk activate" : ""}, ui_snapshot or computer with app), it is the request's target until their next request. Always set app in computer anyway. Input without app goes to the target, never to whatever is in front; with no target yet it goes to the app in front, and the result says so: then you named no app, which you should have. When a result says the app has no visible window at a point (on another desktop, covered, minimised)${has("desk") ? ", call desk activate with that app, see in the screenshot that it is in front, then go on" : ", tell the person"}.`,
+          ]
+        : []),
       ...(has("ui_snapshot") && has("ui_act")
         ? [
             '- Then ui_snapshot with app set to that app, and ui_act on its refs: press buttons and menu items, setValue then confirm for text fields, select for rows and choices. This moves nothing and works on an app behind theirs. A ref belongs to its snapshot; when an action answers STALE_REF, take a new snapshot.',

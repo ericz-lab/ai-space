@@ -3,15 +3,39 @@
  * bringing it forward, so the person keeps the app they work in and their keyboard focus. Never
  * Spotlight, never the Dock: those take the person's keyboard and pointer.
  *
- * The app it opened becomes the session's target app (`DeskTarget`): `computer` sends its input there by
+ * The app it opened becomes the request's target app (`DeskTarget`): `computer` sends its input there by
  * pid unless told another app, and the model reads it with `ui_snapshot(app=...)` while it stays behind.
  */
 import { AxError, Cancelled, type OpenedApp, type Tool, type ToolContext } from "../types.ts";
 import { argResult, str } from "./args.ts";
 import { isDenied, offLimits } from "./guard.ts";
 
-/** The app the assistant works in, shared by the tools of one session. */
-export type DeskTarget = { current?: { app: string; bundle?: string; pid: number } };
+/** An app input goes to. */
+export type TargetApp = { app: string; bundle?: string; pid: number };
+
+/**
+ * The request's target (docs/livedesk.md#two-pointers): the app the person's current request named, or that
+ * was opened or brought forward for it (`open_app`, `desk activate`, `ui_snapshot` or `computer` with an
+ * app). `computer` and `ui_snapshot` without an app go there, never silently to whatever is in front (on
+ * 2026-12-16 a scroll with no app went to the person's own app). Shared by the tools of one session, kept
+ * for one request (`ToolContext.request`): the next instruction of the person starts with none.
+ */
+export type DeskTarget = { current?: TargetApp; request?: number };
+
+/** The target of this run's request; one set in an earlier request is dropped. */
+export function targetOf(target: DeskTarget, request: number | undefined): TargetApp | undefined {
+  if (target.request !== request) {
+    target.current = undefined;
+    target.request = request;
+  }
+  return target.current;
+}
+
+/** This app is the target of this run's request from now on. */
+export function setTarget(target: DeskTarget, request: number | undefined, app: TargetApp): void {
+  target.current = { app: app.app, ...(app.bundle ? { bundle: app.bundle } : {}), pid: app.pid };
+  target.request = request;
+}
 
 export function openAppTool(denyApps: string[], target: DeskTarget): Tool {
   return {
@@ -56,7 +80,7 @@ export function openAppTool(denyApps: string[], target: DeskTarget): Tool {
       if (isDenied(opened, denyApps)) return { ok: false, error: offLimits(opened.app) };
       // Found running: nothing was launched and nothing changed.
       if (!opened.launched) ctx.effect?.("none");
-      target.current = { app: opened.app, ...(opened.bundle ? { bundle: opened.bundle } : {}), pid: opened.pid };
+      setTarget(target, ctx.request, opened);
       if (!ctx.signal.aborted) ctx.wantScreenshot();
       ctx.log(`open_app: ${opened.app} (pid ${opened.pid}${opened.launched ? ", launched" : ""}, ${opened.windows} windows, ${opened.onScreen ?? opened.windows} on screen)`);
       const onScreen = opened.onScreen ?? opened.windows;

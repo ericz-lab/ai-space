@@ -281,6 +281,8 @@ export const MAX_UNATTENDED_CALLS = 25;
  * on" for the case it still came early.
  */
 export const CHECK_AFTER_MS = 4000;
+/** The same, after the results of calls the model spoke of in their own turn (`claim.early`): its next call may take that long. */
+export const EARLY_CHECK_AFTER_MS = 10_000;
 /** What the overlay says when the session checked the model (`check`); the client has its own words. */
 export const CHECK_NOTICE = "It ended its turn with nothing changed since your request; it was asked to check.";
 /** The same, when things changed but its last action changed nothing visible, was not run or failed. */
@@ -360,11 +362,12 @@ export function doubtLine(runs: LedgerRun[], doubt: { name: string; what: string
  * fact), so the check is armed again once their results went out. `recent`: the request's last actions,
  * with the screen before each, for the repeat guard.
  */
-type Task = { by: "text" | "speech"; at: number; runs: LedgerRun[]; checked: boolean; early: boolean; recent: { key: CallKey; before: Gray; mask?: Uint8Array }[] };
+type Task = { /** Counts the person's requests: `ToolContext.request`. */ seq: number; by: "text" | "speech"; at: number; runs: LedgerRun[]; checked: boolean; early: boolean; /** The early turn's results went out: a call now clears `early`. */ earlyOut?: boolean; recent: { key: CallKey; before: Gray; mask?: Uint8Array }[] };
 
 /** The model's turn so far: it spoke, it called a tool (one that acts), it spoke after the call, results went out after it began. */
-type Turn = { begun: boolean; spoke: boolean; called: boolean; calledActing: boolean; spokeAfterCall: boolean; resultsAfter: boolean };
-const freshTurn = (): Turn => ({ begun: false, spoke: false, called: false, calledActing: false, spokeAfterCall: false, resultsAfter: false });
+/** `spokeBeforeCall`: its speech began before its first call (the announcement the prompt asks for), whenever its audio or transcript ends. */
+type Turn = { begun: boolean; spoke: boolean; called: boolean; calledActing: boolean; spokeBeforeCall: boolean; spokeAfterCall: boolean; resultsAfter: boolean };
+const freshTurn = (): Turn => ({ begun: false, spoke: false, called: false, calledActing: false, spokeBeforeCall: false, spokeAfterCall: false, resultsAfter: false });
 
 export class LiveSession {
   private readonly clock: Clock;
@@ -451,6 +454,7 @@ export class LiveSession {
   private readonly appOfPid = new Map<number, string>();
   /** The person's current request and the ledger of its tool runs (docs/livedesk.md#the-claim-check). */
   private task: Task | undefined;
+  private taskSeq = 0;
   /** The request each call was made in: a run counts for that one, also when it ends after a newer one. */
   private readonly taskOf = new Map<string, Task>();
   /** Each running call's effect: the tool's declaration until the run says otherwise (`ToolContext.effect`). */
@@ -661,7 +665,8 @@ export class LiveSession {
         this.speaking = true;
         this.turn.begun = true;
         this.turn.spoke = true;
-        if (this.turn.called && !this.turn.resultsAfter) this.turn.spokeAfterCall = true;
+        if (!this.turn.called) this.turn.spokeBeforeCall = true;
+        else if (!this.turn.resultsAfter) this.turn.spokeAfterCall = true;
         this.cancelCheck();
         this.cancelNudge();
         this.clock.clearTimeout(this.quietTimer);
@@ -697,6 +702,12 @@ export class LiveSession {
         this.turn.begun = true;
         this.turn.called = true;
         if (e.calls.some((c) => this.tools.get(c.name)?.effect === "screen")) this.turn.calledActing = true;
+        // A call after a turn marked early: the model goes on working, so what it said then is no claim to check.
+        if (this.task?.early && this.task.earlyOut) {
+          this.task.early = false;
+          this.task.earlyOut = false;
+          this.trace.add("claim.early.cleared");
+        }
         this.nudgedSinceCall = false;
         if (e.calls.some((c) => this.tools.get(c.name)?.lane === "serial")) this.holdFrames();
         this.batchSeq++;
@@ -747,10 +758,16 @@ export class LiveSession {
         this.turn = freshTurn();
         // A spoken turn with no call, after the last results: the model may think it is done.
         if (turn.spoke && !turn.called && !turn.resultsAfter) this.armCheck();
-        // It spoke after calls that act, before their results: a "done" before the fact is checked once they went out.
-        if (turn.calledActing && turn.spokeAfterCall && this.task && !this.task.checked && !this.opts.config.viewOnly) {
+        // It spoke after calls that act, before their results: a "done" before the fact is checked once they went
+        // out. Speech that began before the calls is the announcement (its transcript comes after them, 2026-12-16).
+        if (turn.calledActing && turn.spokeAfterCall && !turn.spokeBeforeCall && this.task && !this.task.checked && !this.opts.config.viewOnly) {
           this.task.early = true;
           this.trace.add("claim.early");
+          // Its results went out while the turn was still under way: the wait starts now.
+          if (turn.resultsAfter && !this.queue.serialBusy && !this.heldResults.length) {
+            this.task.earlyOut = true;
+            this.armCheck(EARLY_CHECK_AFTER_MS);
+          }
         }
         return this.updateState();
       }
@@ -799,7 +816,9 @@ export class LiveSession {
     if (!host) throw new Error("no desktop host");
     const id = job.call.id;
     const seen = this.seen.get(id);
+    const request = this.taskOf.get(id)?.seq;
     return {
+      ...(request !== undefined ? { request } : {}),
       host: this.gate.wrap(host, signal, {
         acted: () => {
           this.actedInBatch = true;
@@ -1381,8 +1400,12 @@ export class LiveSession {
     if (!sent.length) return;
     this.trace.add("results.sent", { ids: sent, ...(note ? { note } : {}) });
     this.armNudge();
-    // The model spoke of these actions before their results: if it now goes quiet, the check looks.
-    if (this.task?.early && !this.task.checked) this.armCheck();
+    // The model spoke of these actions before their results: if it now stays quiet, the check looks, later
+    // than after a spoken turn, as its next call commonly comes 2 to 10 s after results (docs/livedesk.md#speed).
+    if (this.task?.early && !this.task.checked) {
+      this.task.earlyOut = true;
+      this.armCheck(EARLY_CHECK_AFTER_MS);
+    }
   }
 
   /** The model called a tool: it is working, and the changing frames slow it down (`FRAMES_WHILE_WORKING`). */
@@ -1445,7 +1468,7 @@ export class LiveSession {
   /** The person asked for something (a typed line, a final spoken line that did not answer a question): a new ledger. */
   private newTask(by: Task["by"]): void {
     this.cancelCheck();
-    this.task = { by, at: this.clock.now(), runs: [], checked: false, early: false, recent: [] };
+    this.task = { seq: ++this.taskSeq, by, at: this.clock.now(), runs: [], checked: false, early: false, recent: [] };
     this.trace.add("task", { by });
   }
 
@@ -1455,13 +1478,13 @@ export class LiveSession {
    * nothing in an app, it is told the facts once per request. It cannot tell a claim of "done" from an answer
    * to a question (it does not read the words), so the line is worded to leave an answer alone.
    */
-  private armCheck(): void {
+  private armCheck(afterMs = CHECK_AFTER_MS): void {
     if (this.opts.config.viewOnly || !this.task || this.task.checked) return;
     this.cancelCheck();
     this.checkTimer = this.clock.setTimeout(() => {
       this.checkTimer = undefined;
       this.checkClaim();
-    }, CHECK_AFTER_MS);
+    }, afterMs);
   }
 
   private cancelCheck(): void {

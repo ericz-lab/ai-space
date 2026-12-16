@@ -133,6 +133,8 @@ export class FakeCtx implements ToolContext {
   questions: string[] = [];
   modes: InputMode[] = [];
   effects: Effect[] = [];
+  /** The person's request the run belongs to (`ToolContext.request`): set it to start a new one. */
+  request?: number;
   constructor(public host: FakeHost = new FakeHost()) {}
   show(a: Omit<ActionEvent, "type" | "id">) {
     this.shown.push(a);

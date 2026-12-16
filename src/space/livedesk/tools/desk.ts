@@ -14,6 +14,7 @@
 import { AxError, Cancelled, DESK_ACTIONS, DESK_PLACES, type DeskDone, type DeskOp, type DeskPlace, type Tool, type ToolContext } from "../types.ts";
 import { argResult, optStr, str } from "./args.ts";
 import { isDenied, NO_GUESS, offLimits } from "./guard.ts";
+import { type DeskTarget, setTarget } from "./open.ts";
 
 /** Actions that need an app named: there is no "the app in front" to bring to the front. */
 const NEEDS_APP: ReadonlySet<DeskOp> = new Set(["activate", "unhide"]);
@@ -47,7 +48,7 @@ function failure(e: unknown) {
 /** The question asked before closing or quitting, when the model gave none in the person's language. */
 const question = (action: DeskOp, app: string) => (action === "quit" ? `Quit ${app}? Unsaved work may be lost.` : `Close ${app}'s front window?`);
 
-export function deskTool(denyApps: string[]): Tool {
+export function deskTool(denyApps: string[], target: DeskTarget = {}): Tool {
   return {
     decl: {
       name: "desk",
@@ -132,6 +133,9 @@ export function deskTool(denyApps: string[]): Tool {
         if (!ctx.signal.aborted) ctx.wantScreenshot();
       }
       ctx.show({ phase: "done", kind: "element", label });
+      // The app brought forward is what this request is about: computer and ui_snapshot without an app go there.
+      if (action === "activate" && done.pid && done.app && !isDenied({ app: done.app, ...(done.bundle ? { bundle: done.bundle } : {}) }, denyApps))
+        setTarget(target, ctx.request, { app: done.app, pid: done.pid, ...(done.bundle ? { bundle: done.bundle } : {}) });
       if (!done.changed) ctx.effect?.("none");
       ctx.log(`desk: ${action}${done.app ? ` ${done.app}` : ""}${done.changed ? "" : " (already so)"}`);
       return {
@@ -143,7 +147,9 @@ export function deskTool(denyApps: string[]): Tool {
         ...(done.detail ? { detail: done.detail } : {}),
         check: done.changed
           ? `done by the system. Look at the screenshot that follows before you say so${done.hidden?.length ? `; desk unhide with one of these apps brings it back` : ""}`
-          : "it was already so: nothing changed. Say that in a few words",
+          : action === "activate"
+            ? "it was already in front (checked on the screen: one of its windows is the front one). Look at the screenshot that follows"
+            : "it was already so: nothing changed. Say that in a few words",
       };
     },
   };

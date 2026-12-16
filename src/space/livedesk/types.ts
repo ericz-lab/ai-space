@@ -315,6 +315,11 @@ export interface DeskHost {
 /** What a tool may show on the person's screen and ask of them, given to every run. */
 export interface ToolContext {
   host: DeskHost;
+  /**
+   * The person's request this run belongs to (a number that grows with each of their instructions), absent
+   * before the first. The app a request named is its target (tools/open.ts `DeskTarget`) and only for it.
+   */
+  request?: number;
   /** Aborted when the person interrupts: a tool stops at the next step and throws `Cancelled`. */
   signal: AbortSignal;
   /** Shown on the overlay while the tool runs. */

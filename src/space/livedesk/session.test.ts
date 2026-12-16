@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CHECK_AFTER_MS, CHECK_DOUBT_NOTICE, CHECK_NOTICE, checkLine, type Clock, CONFIRM_TIMEOUT_MS, doubtLine, FRAMES_HOLD_MAX_MS, FRAMES_RESUME_MS, isChange, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, NUDGE_AFTER_MS, NUDGE_LINE, QUIET_CAP_MS, RESUME_AFTER_MS, SETTLE_MAX_MS, SETTLE_MS, SHARP_WIDTH, type SessionOptions, type SessionRow, type SharpVia, SHOT_TIMEOUT_MS, spokenAnswer } from "./session.ts";
+import { CHECK_AFTER_MS, CHECK_DOUBT_NOTICE, EARLY_CHECK_AFTER_MS, CHECK_NOTICE, checkLine, type Clock, CONFIRM_TIMEOUT_MS, doubtLine, FRAMES_HOLD_MAX_MS, FRAMES_RESUME_MS, isChange, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, NUDGE_AFTER_MS, NUDGE_LINE, QUIET_CAP_MS, RESUME_AFTER_MS, SETTLE_MAX_MS, SETTLE_MS, SHARP_WIDTH, type SessionOptions, type SessionRow, type SharpVia, SHOT_TIMEOUT_MS, spokenAnswer } from "./session.ts";
 import { EVIDENCE_POLL_MS, EVIDENCE_SNAP_CAP_MS, EVIDENCE_WIDTH, LATE_NOTE, PROVED_NOTE, SETTLE_TABLE } from "./evidence.ts";
 import type { TraceSink } from "./trace.ts";
 import { screenshotTool } from "./tools/screenshot.ts";
@@ -2021,11 +2021,58 @@ describe("evidence: did the screen change (docs/livedesk.md#did-the-screen-chang
     act.runs[0]!.finish({ ok: true });
     await pass(d.s, SETTLE_TABLE.click.limitMs + 100);
     expect(result(d.s, "1")).toMatchObject({ screen: "no visible change" });
-    // It goes quiet after the results.
+    // It goes quiet after the results: not checked at the spoken turn's wait, but at the longer one.
     d.s.clock.advance(CHECK_AFTER_MS);
+    expect(d.s.adapter.last.sent.filter((m) => m.kind === "text" && m.text.startsWith("Check by the session"))).toHaveLength(0);
+    d.s.clock.advance(EARLY_CHECK_AFTER_MS - CHECK_AFTER_MS);
     const checks = d.s.adapter.last.sent.filter((m) => m.kind === "text" && m.text.startsWith("Check by the session")) as { text: string }[];
     expect(checks).toHaveLength(1);
     expect(checks[0]!.text).toContain("You spoke in the same turn as your calls, before their results came back");
+  });
+
+  test("an announcement begun before the calls is no done before the fact, even when its words come after them; a call after an early turn clears it", async () => {
+    const act = handTool("computer", "serial", "when_idle");
+    const d = desk({ tools: [act.tool] });
+    await d.s.start();
+    typed(d.s, "Bring Chrome to the front and scroll");
+    // Seen on 2026-12-16: the audio of "I'll switch Chrome to the front" began before the call, its transcript came after the results.
+    d.s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    d.s.call("1", "computer", { commands: "click 500 500" });
+    d.s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    d.s.adapter.last.emit({ type: "transcript", role: "assistant", text: "I'll switch Chrome to the front.", final: true });
+    d.s.adapter.last.emit({ type: "turnComplete" });
+    await tick();
+    expect(d.s.session.trace.events.some((e) => e.ev === "claim.early")).toBe(false);
+    click(act.runs[0]!);
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish({ ok: true });
+    await pass(d.s, SETTLE_TABLE.click.limitMs + 100);
+    // Its next call speaks after it, before its result: marked; the results go out; it goes on with another call.
+    d.s.call("2", "computer", { commands: "scroll 500 500 0 500" });
+    d.s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    d.s.adapter.last.emit({ type: "transcript", role: "assistant", text: "Scrolling down.", final: true });
+    d.s.adapter.last.emit({ type: "turnComplete" });
+    await tick();
+    expect(d.s.session.trace.events.some((e) => e.ev === "claim.early")).toBe(true);
+    await pass(d.s, 20);
+    click(act.runs[1]!);
+    act.runs[1]!.ctx.wantScreenshot();
+    act.runs[1]!.finish({ ok: true });
+    await pass(d.s, SETTLE_TABLE.click.limitMs + 100);
+    d.s.clock.advance(CHECK_AFTER_MS);
+    d.s.call("3", "computer", { commands: "click 300 300" });
+    expect(d.s.session.trace.events.some((e) => e.ev === "claim.early.cleared")).toBe(true);
+    await pass(d.s, 20);
+    click(act.runs[2]!, 0.3, 0.3);
+    act.runs[2]!.finish({ ok: true });
+    await pass(d.s, SETTLE_TABLE.click.limitMs + 100);
+    d.s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    d.s.adapter.last.emit({ type: "transcript", role: "assistant", text: "Done.", final: true });
+    d.s.adapter.last.emit({ type: "turnComplete" });
+    d.s.clock.advance(EARLY_CHECK_AFTER_MS * 2);
+    // Whatever the check says of the last click, it no longer says the model spoke before its results.
+    const checks = d.s.adapter.last.sent.filter((m) => m.kind === "text" && m.text.startsWith("Check by the session")) as { text: string }[];
+    expect(checks.every((c) => !c.text.includes("You spoke in the same turn as your calls"))).toBe(true);
   });
 
   test("keys sent by pid to an app behind the one in front: no visible change is no evidence, nothing is skipped", async () => {

@@ -235,6 +235,8 @@ describe("ui_act", () => {
     expect(String(v.check)).toContain("reads back late");
     // A native app's snapshot keeps the default size.
     ctx.host.front = { app: "TextEdit", bundle: "com.apple.TextEdit", pid: 300 };
+    // A new request of the person: the browser named in the last one is no longer the target.
+    ctx.request = 2;
     await snapshot.run({}, ctx);
     expect(ctx.host.snapCalls.at(-1)).toEqual({ interactive: true });
   });

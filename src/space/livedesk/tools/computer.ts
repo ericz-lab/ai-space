@@ -49,7 +49,7 @@
 import { AxError, Cancelled, type ActionKind, type AxFound, type AxPressed, type ClickRung, type DeskHost, type DeskInput, type DeskOp, type InputMode, type InputTarget, type RoadInput, type Tool, type ToolContext } from "../types.ts";
 import { argResult, optStr, sleep } from "./args.ts";
 import { checkFocus, checkFocusIn, checkFront, isDenied, NO_GUESS, offLimits } from "./guard.ts";
-import type { DeskTarget } from "./open.ts";
+import { type DeskTarget, setTarget, targetOf } from "./open.ts";
 
 export type KeySpec = { code: string; key: string };
 export type Chord = { mods: KeySpec[]; key: KeySpec; text: string };
@@ -539,7 +539,7 @@ class Runner {
   }
 }
 
-const DESCRIPTION = `Mouse and keyboard input for one app, in the background: it goes to that app alone (app, else the app open_app opened, else the app in front), the person's own pointer does not move and their keyboard stays theirs. One command a line, run in order; coordinates are on a 0 to 1000 grid of the whole screen as the screenshot shows it (0 0 top left, 1000 1000 bottom right), and a pointer line must land on that app's own window where it is visible.
+const DESCRIPTION = `Mouse and keyboard input for one app, in the background: it goes to that app alone (app; else the app this request already named, opened or activated; only when there is none, the app in front, and the result says so), the person's own pointer does not move and their keyboard stays theirs. One command a line, run in order; coordinates are on a 0 to 1000 grid of the whole screen as the screenshot shows it (0 0 top left, 1000 1000 bottom right), and a pointer line must land on that app's own window where it is visible.
 Commands: click x y "name" | double x y "name" | right x y "name" | move x y | drag x1 y1 x2 y2 | scroll x y dx dy (pixels, dy > 0 scrolls down) | type "text" (a JSON string: \\n is Enter, \\" a quote) | key cmd+shift+s (modifiers cmd ctrl alt shift; keys enter tab esc space backspace delete up down left right home end pageup pagedown f1-f12 or one character; several chords separated by spaces) | wait ms (at most 5000).
 Always give the name of what you click as the screen shows it, a JSON string after the point (click 470 175 "Show 70 posts"): the click goes to the centre of the element of that name nearest the point, and is refused once when none is near; leave it out only for what has no name (a spot on a canvas). In a browser or an Electron app, click straight from the screenshot this way (no ui_snapshot first) and scroll with scroll x y dx dy at the place to scroll. Each pointer line is delivered one way at a time and the result says which (rung): a native button by accessibility, a browser's page by the browser's own route, else as a mouse event; when the result says screen: no visible change, it names the next way to try with from. A hover (move) does not reach a browser's page in the background. System shortcuts (cmd+space, cmd+tab, ctrl+arrows, F11, cmd+shift+4…) are the system's, not the app's: they are refused; to show the desktop or switch, hide or minimise apps use desk. In a native app prefer ui_act when the element has a ref. The result says whether the screen changed, and a sharp screenshot follows the batch (some apps ignore input they get in the background). Example:
 click 500 40 "Address and search bar"
@@ -702,7 +702,10 @@ async function byName(host: DeskHost, app: App, p: Point, name: string, refused:
     const key = `${app.pid} ${grid(p)} ${name.toLowerCase()}`;
     if (refused.has(key)) return { at: p, note: `no element named ${JSON.stringify(name)} is near there; clicked at the point given, as it was sent again` };
     refused.add(key);
-    return { refuse: `${errText(e)}. Nothing was clicked. Look at the screenshot again and give the name the screen shows at the point you mean; the same line sent again clicks the point as given` };
+    // The model went quiet after a refusal that named the far match's point (2026-12-16): the line to send is spelled out.
+    const far = /elsewhere, at (\d+) (\d+)/.exec(errText(e));
+    const resend = far ? ` If that is the one you mean, send the batch again from this line with the point ${far[1]} ${far[2]} and the same name.` : "";
+    return { refuse: `${errText(e)}. Nothing was clicked, nor the lines after it.${resend} Else look at the screenshot again and give the name the screen shows at the point you mean; the same line sent again clicks the point as given` };
   }
 }
 
@@ -711,13 +714,17 @@ const grid = (p: Point) => `${Math.round(p.x * 1000)} ${Math.round(p.y * 1000)}`
 
 export type App = { app: string; bundle?: string; pid: number };
 
-/** Which app background input goes to; a string is the error for the model. */
-async function targetApp(host: DeskHost, named: string | undefined, target: DeskTarget, denyApps: string[]): Promise<App | string> {
-  let app: App | undefined;
+/**
+ * Which app background input goes to (docs/livedesk.md#two-pointers): the app named, which becomes the
+ * request's target; else the request's target; else, when the request has named none yet, the app in
+ * front, which the result then names (`front`). A string is the error for the model.
+ */
+async function targetApp(host: DeskHost, named: string | undefined, target: DeskTarget, request: number | undefined, denyApps: string[]): Promise<(App & { front?: true }) | string> {
+  let app: (App & { front?: true }) | undefined;
+  const cur = targetOf(target, request);
   if (named) {
     if (isDenied({ app: named }, denyApps)) return offLimits(named);
     const want = named.toLowerCase();
-    const cur = target.current;
     if (cur && (cur.app.toLowerCase() === want || cur.bundle?.toLowerCase() === want)) app = cur;
     else {
       try {
@@ -726,15 +733,15 @@ async function targetApp(host: DeskHost, named: string | undefined, target: Desk
       } catch (e) {
         return `${named} could not be found: ${e instanceof Error ? e.message : String(e)}`;
       }
-      target.current = app;
+      if (!isDenied(app, denyApps)) setTarget(target, request, app);
     }
-  } else if (target.current) {
-    app = target.current;
+  } else if (cur) {
+    app = cur;
   } else {
     try {
       const f = await host.frontmostApp();
       if (!f.pid) return 'the app in front did not say its process: name the app (app: "TextEdit") or call open_app first';
-      app = { app: f.app, ...(f.bundle ? { bundle: f.bundle } : {}), pid: f.pid };
+      app = { app: f.app, ...(f.bundle ? { bundle: f.bundle } : {}), pid: f.pid, front: true };
     } catch (e) {
       return `the system could not tell which app is in front (${e instanceof Error ? e.message : String(e)}): name the app (app: "TextEdit") or call open_app first`;
     }
@@ -752,11 +759,15 @@ export async function landsOn(host: DeskHost, app: App, p: Point): Promise<strin
   }
   if (w && w.pid === app.pid) return null;
   const there = w ? `${w.app}'s window is on top there` : "no window is there";
-  return `${app.app} has no visible window at ${grid(p)} (${there}), so nothing was sent: input in the background lands only on the app's own window where the screen shows it. Use ui_act on that app, or ask the person to bring its window up`;
+  return `${app.app} has no visible window at ${grid(p)} (${there}), so nothing was sent: input in the background lands only on the app's own window where the screen shows it, and its window may be on another desktop, covered or minimised. Bring it forward with desk activate ${JSON.stringify(app.app)} first, then look at the screenshot; or use ui_act on that app`;
 }
 
+/** Said first in a result whose input went to the app in front because the request had named no app. */
+export const frontNamed = (app: string) =>
+  `to ${app}, the app in front: no app was named in this request. If the person meant another app, this went to the wrong one: say so, and name the app (computer with app, open_app or desk activate) from now on`;
+
 /** What a background batch tells the model: which rung each click took, and what to look at. */
-function backgroundResult(app: App, lines: Line[], clicks: ClickTrace[], ran: number, mode: InputMode, notes: string[]): Record<string, unknown> {
+function backgroundResult(app: App & { front?: true }, lines: Line[], clicks: ClickTrace[], ran: number, mode: InputMode, notes: string[]): Record<string, unknown> {
   const delivered = (l: Line) => clicks.some((c) => c.line === l.line && c.rung !== "event");
   // Lines that went as events by pid: everything but moves, waits and the clicks a rung other than events delivered.
   const evented = lines.filter((l) => l.op !== "move" && l.op !== "wait" && !delivered(l));
@@ -782,6 +793,7 @@ function backgroundResult(app: App, lines: Line[], clicks: ClickTrace[], ran: nu
     ran,
     mode,
     app: app.app,
+    ...(app.front ? { sentTo: frontNamed(app.app) } : {}),
     ...(last ? { rung: last.rung } : {}),
     ...(clicks.length ? { clicks } : {}),
     check,
@@ -797,7 +809,7 @@ function backgroundResult(app: App, lines: Line[], clicks: ClickTrace[], ran: nu
 /**
  * The tool, with the pointer's last position kept across its runs (so the next move glides from there).
  * `foreground`: the person allowed taking their pointer and keyboard (SPACE_LIVEDESK_FOREGROUND), on the
- * model's explicit ask, or always on a machine with no background input. `target`: the session's target
+ * model's explicit ask, or always on a machine with no background input. `target`: the request's target
  * app, shared with `open_app`. `ladder`: which of the click ladder's later rungs may run (default both).
  */
 export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { foreground?: boolean; target?: DeskTarget; ladder?: Partial<Ladder> } = {}): Tool {
@@ -815,7 +827,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
         type: "object",
         properties: {
           commands: { type: "string", description: "The command lines, separated by newlines." },
-          app: { type: "string", description: "The app the input is for (its name or bundle id); default the app open_app opened, else the app in front." },
+          app: { type: "string", description: "The app the input is for (its name or bundle id); default the app this request named, opened or activated (open_app, desk activate, ui_snapshot with app), else the app in front. Always give it." },
           from: { type: "string", enum: ["private", "borrow"], description: 'Background clicks only: start the click at a later way of delivering it, when the result said so because the last one did not take ("private", then "borrow"). Default: the first that fits the app.' },
           ...(allowed ? { foreground: { type: "boolean", description: "Use the real pointer and keyboard (the person allowed it). Default false: the background." } } : {}),
         },
@@ -848,7 +860,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
       if (asked && !allowed) return { ok: false, error: foregroundRefused, line: first };
       if (!asked && !background && !allowed) return { ok: false, error: noBackground, line: first };
       const mode: InputMode = asked || !background ? "foreground" : "background";
-      let app: App | undefined;
+      let app: (App & { front?: true }) | undefined;
       if (mode === "background") {
         // A system shortcut posted to one app does nothing, yet would answer ok: refused before anything is sent.
         for (const l of parsed.lines) {
@@ -858,7 +870,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
             if (sys) return systemRefusal(c, sys, l.line);
           }
         }
-        const t = await targetApp(ctx.host, named, target, denyApps);
+        const t = await targetApp(ctx.host, named, target, ctx.request, denyApps);
         if (typeof t === "string") return { ok: false, error: t, line: first };
         app = t;
       }
@@ -871,7 +883,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
       const clicks: ClickTrace[] = [];
       const notes: string[] = [];
       // A Chromium or Electron app: events by pid do not reach its page, and its page is no place to press.
-      const chromium = !!app && isChromium(app.bundle);
+      const chromium = !!app && (isChromium(app.bundle) || (!app.bundle && isChromiumName(app.app)));
       const start = from ?? (chromium ? "private" : "accessibility");
       let hoverNoted = false;
       let ran = 0;
@@ -887,7 +899,11 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
             // A click that names what it clicks goes to that element's centre, not where the eye put it.
             if ((l.op === "click" || l.op === "double" || l.op === "right") && l.name) {
               const b = await byName(ctx.host, app, l.at, l.name, refused);
-              if ("refuse" in b) return { ok: false, error: b.refuse, line: l.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };
+              if ("refuse" in b) {
+                // Nothing of that name is visible: most often because the app's window is not on screen there at all.
+                const miss = await landsOn(ctx.host, app, l.at);
+                return { ok: false, error: miss ?? b.refuse, line: l.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };
+              }
               if (b.note) notes.push(`line ${l.line}: ${b.note}`);
               if (b.found) element = pressedWords(b.found);
               l = { ...l, at: b.at };

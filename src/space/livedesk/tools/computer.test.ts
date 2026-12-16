@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { AxError, Cancelled } from "../types.ts";
 import { computerTool, HUMAN, parseCommands, SYSTEM_CHORDS, systemChord, type Chord, type Timing } from "./computer.ts";
+import { deskTool } from "./desk.ts";
+import { type DeskTarget, openAppTool } from "./open.ts";
 import { FakeCtx } from "./testing.ts";
+import { uiTools } from "./ui.ts";
 
 const FAST: Timing = { steps: 4, stepMs: 0, pressMs: 0, lineMs: 0 };
 /** The real pointer and keyboard, as the person allowed it (SPACE_LIVEDESK_FOREGROUND): the fake host has no targeted input. */
@@ -359,6 +362,69 @@ describe("computer in the background", () => {
     await tool.run({ commands: "key enter" }, ctx);
     expect(target(ctx)).toEqual([400]);
     expect(ctx.host.opened).toEqual(["Chrome"]);
+  });
+
+  // docs/livedesk.md#two-pointers: on 2026-12-16 a scroll with no app went to the person's own app in front.
+  test("the request's target: the app activated for the request gets input without app, never the app in front; a new request starts over", async () => {
+    const ctx = bg();
+    ctx.request = 1;
+    const target: DeskTarget = {};
+    const computer = computerTool([], FAST, { target });
+    const desk = deskTool([], target);
+    // The person works in TextEdit (in front); the request named Chrome, and desk activate brought it up.
+    expect(await desk.run({ action: "activate", app: "Chrome" }, ctx)).toMatchObject({ ok: true, app: "Chrome" });
+    ctx.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+    const r = (await computer.run({ commands: "scroll 500 500 0 500" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, app: "Chrome" });
+    expect(r.sentTo).toBeUndefined();
+    expect(ctx.host.clickCalls.every((c) => c.pid === 400)).toBe(true);
+    expect(ctx.host.sent.every((i) => i.target?.pid === 400)).toBe(true);
+    // Chrome's window is not on screen at the point (another desktop): refused, nothing sent, desk activate named.
+    ctx.host.windowAtFn = () => ({ window: 3000, pid: 300, app: "TextEdit" });
+    const calls = ctx.host.clickCalls.length;
+    const sent = ctx.host.sent.length;
+    const miss = (await computer.run({ commands: 'click 500 500 "LD-BRAVO"' }, ctx)) as Record<string, unknown>;
+    expect(miss).toMatchObject({ ok: false, app: "Chrome" });
+    expect(String(miss.error)).toContain("TextEdit's window is on top there");
+    expect(String(miss.error)).toContain('desk activate "Chrome" first');
+    expect(ctx.host.clickCalls).toHaveLength(calls);
+    expect(ctx.host.sent).toHaveLength(sent);
+    // Keys go to the target by pid, also while it is behind.
+    ctx.host.sent = [];
+    expect(await computer.run({ commands: "key enter" }, ctx)).toMatchObject({ ok: true, app: "Chrome" });
+    expect([...new Set(ctx.host.sent.map((i) => i.target?.pid))]).toEqual([400]);
+    // A new request that names no app: the app in front, named in the result.
+    ctx.request = 2;
+    ctx.host.sent = [];
+    const front = (await computer.run({ commands: "key enter" }, ctx)) as Record<string, unknown>;
+    expect(front).toMatchObject({ ok: true, app: "TextEdit" });
+    expect(String(front.sentTo)).toContain("to TextEdit, the app in front: no app was named in this request");
+    expect([...new Set(ctx.host.sent.map((i) => i.target?.pid))]).toEqual([300]);
+  });
+
+  test("the request's target is set by open_app, ui_snapshot with app and computer with app; ui_snapshot without app reads it", async () => {
+    const ctx = bg();
+    ctx.request = 7;
+    const target: DeskTarget = {};
+    const computer = computerTool([], FAST, { target });
+    const ui = uiTools([], { target });
+    await openAppTool([], target).run({ name: "Chrome" }, ctx);
+    expect(target.current).toMatchObject({ app: "Chrome", pid: 400 });
+    // A snapshot without app reads the target, not the app in front.
+    ctx.host.snap = { id: "s1", app: "Chrome", pid: 400, complete: true, refCount: 0, tree: { role: "AXWindow" } };
+    const s = (await ui.snapshot.run({}, ctx)) as Record<string, unknown>;
+    expect(ctx.host.snapCalls.at(-1)).toMatchObject({ app: "com.google.Chrome" });
+    expect(String(s.app)).toContain("Chrome, the app this request is about");
+    // A snapshot that names an app makes it the target.
+    ctx.host.snap = { id: "s2", app: "TextEdit", pid: 300, complete: true, refCount: 0, tree: { role: "AXWindow" } };
+    await ui.snapshot.run({ app: "TextEdit" }, ctx);
+    expect(target.current).toMatchObject({ app: "TextEdit", pid: 300 });
+    // computer with app does too, and a denied app never becomes it.
+    await computer.run({ commands: "key enter", app: "Chrome" }, ctx);
+    expect(target.current).toMatchObject({ app: "Chrome", pid: 400 });
+    const denied = await computerTool(["1Password"], FAST, { target }).run({ commands: "key enter", app: "com.1password.1password" }, ctx);
+    expect(denied).toMatchObject({ ok: false });
+    expect(target.current).toMatchObject({ app: "Chrome", pid: 400 });
   });
 
   test("the accessibility rung: a native control pressed, no event sent, the rung and the element in the result", async () => {
