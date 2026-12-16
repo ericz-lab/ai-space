@@ -39,4 +39,13 @@ describe("livedeskPrompt", () => {
     expect(v).not.toContain("computer takes");
     expect(v).not.toContain("delegate");
   });
+
+  test("tells the model the loop: results come back, it goes on by itself, says one line per batch, stops", () => {
+    const p = livedeskPrompt({ viewOnly: false, tools: ["computer", "ui_snapshot", "ui_act", "screenshot"] });
+    for (const s of ["fresh sharp screenshot, then the action's result", "carry on with the next step yourself", "one short sentence before a batch", "task is done, stop and say so", "fails twice"]) expect(p).toContain(s);
+    // Reading the screen comes back to it in view-only mode too.
+    const v = livedeskPrompt({ viewOnly: true, tools: ["ui_snapshot", "screenshot"] });
+    expect(v).toContain("When you call ui_snapshot or screenshot, what it returns comes back to you");
+    expect(v).not.toContain("next step yourself");
+  });
 });

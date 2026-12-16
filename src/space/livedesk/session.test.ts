@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { type Clock, CONFIRM_TIMEOUT_MS, type LiveHost, LiveSession, RESUME_AFTER_MS, type SessionRow, spokenAnswer } from "./session.ts";
+import { type Clock, CONFIRM_TIMEOUT_MS, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, RESUME_AFTER_MS, type SessionRow, spokenAnswer } from "./session.ts";
+import { screenshotTool } from "./tools/screenshot.ts";
 import { Cancelled, type AxSnapshot, type DeskInput, type RealtimeAdapter, type RealtimeEvent, type RealtimeOpen, type RealtimeSession, type Scheduling, type ServerMessage, type Tool, type ToolContext } from "./types.ts";
 
 // ───────────── fakes ─────────────
@@ -100,8 +101,12 @@ class FakeHost implements LiveHost {
   onClosed(cb: (r?: string) => void) {
     this.closedCb = cb;
   }
+  /** "fail": the screenshot rejects; "hang": it never settles. */
+  shotMode: "ok" | "fail" | "hang" = "ok";
   async screenshot() {
     this.shots++;
+    if (this.shotMode === "fail") throw new Error("capture failed");
+    if (this.shotMode === "hang") await new Promise(() => {});
     return { jpeg: new Uint8Array([1, 2, 3]), width: 1920, height: 1080 };
   }
   send(i: DeskInput) {
@@ -710,5 +715,210 @@ describe("the end", () => {
     s.adapter.last.emit({ type: "error", message: "socket dropped", retryable: true });
     expect(s.adapter.sessions).toHaveLength(1);
     expect(s.session.isEnded).toBe(true);
+  });
+});
+
+describe("results that wait for the screenshot", () => {
+  /** What went up to the model, in order, as short strings. */
+  const trail = (s: ReturnType<typeof setup>) =>
+    s.adapter.last.sent.flatMap((m) => (m.kind === "image" ? [`image ${m.text}`] : m.kind === "result" ? [`result ${m.id} ${m.scheduling}`] : []));
+
+  test("the batch's screenshot goes up first, then the held results in call order; others at once", async () => {
+    const act = handTool("act", "serial", "when_idle");
+    const mark = handTool("mark");
+    const s = setup({ tools: [act.tool, mark.tool] });
+    await s.start();
+    s.adapter.last.emit({ type: "toolCall", calls: [{ id: "1", name: "act", args: {} }, { id: "2", name: "mark", args: {} }, { id: "3", name: "act", args: {} }] });
+    await tick();
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish({ ok: true, ran: 1 });
+    await tick();
+    // Held: the model must not go on before it saw the screen.
+    expect(trail(s)).toEqual([]);
+    mark.runs[0]!.finish(null);
+    await tick();
+    expect(trail(s)).toEqual(["result 2 silent"]);
+    act.runs[1]!.ctx.wantScreenshot();
+    act.runs[1]!.fail(new Error("no such button"));
+    await tick();
+    await tick();
+    expect(s.host.shots).toBe(1);
+    expect(trail(s)).toEqual(["result 2 silent", "image screen after: act, act", "result 1 when_idle", "result 3 when_idle"]);
+    expect(s.adapter.last.results().find((r) => r.id === "3")?.result).toEqual({ error: "no such button" });
+  });
+
+  test("screenshot() alone: the image, then its result", async () => {
+    const s = setup({ tools: [screenshotTool] });
+    await s.start();
+    s.call("1", "screenshot");
+    await tick();
+    await tick();
+    await tick();
+    expect(trail(s)).toEqual(["image screen after: screenshot", "result 1 when_idle"]);
+  });
+
+  test("while the model speaks, the image and its results wait together", async () => {
+    const act = handTool("act", "serial", "when_idle");
+    const s = setup({ tools: [act.tool] });
+    await s.start();
+    s.call("1", "act");
+    await tick();
+    s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish(null);
+    await tick();
+    await tick();
+    expect(trail(s)).toEqual([]);
+    s.adapter.last.emit({ type: "turnComplete" });
+    expect(trail(s)).toEqual(["image screen after: act", "result 1 when_idle"]);
+  });
+
+  test("a screenshot that fails lets the results go with a note", async () => {
+    const act = handTool("act", "serial", "when_idle");
+    const s = setup({ tools: [act.tool] });
+    await s.start();
+    s.host.shotMode = "fail";
+    s.adapter.last.emit({ type: "toolCall", calls: [{ id: "1", name: "act", args: {} }, { id: "2", name: "act", args: {} }] });
+    await tick();
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish({ ok: true });
+    await tick();
+    act.runs[1]!.ctx.wantScreenshot();
+    act.runs[1]!.finish("clicked");
+    await tick();
+    await tick();
+    expect(trail(s)).toEqual(["result 1 when_idle", "result 2 when_idle"]);
+    const [r1, r2] = s.adapter.last.results();
+    expect(r1!.result).toMatchObject({ ok: true, screenshot: expect.stringContaining("no screenshot could be taken (capture failed)") });
+    expect(r2!.result).toMatchObject({ result: "clicked", screenshot: expect.stringContaining("no screenshot could be taken") });
+  });
+
+  test("an interrupt while results are held answers them cancelled, silent, and sends no screenshot", async () => {
+    const act = handTool("act", "serial", "when_idle");
+    const s = setup({ tools: [act.tool] });
+    await s.start();
+    // Held behind a screenshot waiting for the model to be quiet.
+    s.call("1", "act");
+    await tick();
+    s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish(null);
+    await tick();
+    await tick();
+    // And one in a batch still running.
+    s.adapter.last.emit({ type: "toolCall", calls: [{ id: "2", name: "act", args: {} }, { id: "3", name: "act", args: {} }] });
+    await tick();
+    act.runs[1]!.ctx.wantScreenshot();
+    act.runs[1]!.finish(null);
+    await tick();
+    s.adapter.last.emit({ type: "interrupted" });
+    s.adapter.last.emit({ type: "turnComplete" });
+    s.clock.advance(1_000);
+    await tick();
+    expect(trail(s)).toEqual(["result 1 silent", "result 2 silent", "result 3 silent"]);
+    expect(s.adapter.last.results().map((r) => r.result)).toEqual([0, 1, 2].map(() => ({ cancelled: true, reason: "the person interrupted" })));
+  });
+
+  test("an interrupt while the screenshot is being taken: it is dropped when it comes", async () => {
+    type Shot = Awaited<ReturnType<FakeHost["screenshot"]>>;
+    let resolve: (v: Shot) => void = () => {};
+    const act = handTool("act", "serial", "when_idle");
+    const s = setup({ tools: [act.tool] });
+    await s.start();
+    s.host.screenshot = () => new Promise<Shot>((r) => (resolve = r));
+    s.call("1", "act");
+    await tick();
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish(null);
+    await tick();
+    s.session.handleText(JSON.stringify({ type: "interrupt" }));
+    resolve({ jpeg: new Uint8Array([1, 2, 3]), width: 1, height: 1 });
+    await tick();
+    expect(trail(s)).toEqual(["result 1 silent"]);
+  });
+
+  test("a held call the model withdraws is dropped unanswered", async () => {
+    const act = handTool("act", "serial", "when_idle");
+    const s = setup({ tools: [act.tool] });
+    await s.start();
+    s.adapter.last.emit({ type: "toolCall", calls: [{ id: "1", name: "act", args: {} }, { id: "2", name: "act", args: {} }] });
+    await tick();
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish(null);
+    await tick();
+    s.adapter.last.emit({ type: "toolCancel", ids: ["1", "2"] });
+    await tick();
+    await tick();
+    // The batch ended with the withdrawal: its screenshot still goes, with nothing behind it.
+    expect(trail(s)).toEqual(["image screen after: act"]);
+  });
+
+  test("held results do not stop captions and audio (a screenshot that never comes)", async () => {
+    const act = handTool("act", "serial", "when_idle");
+    const s = setup({ tools: [act.tool] });
+    await s.start();
+    s.host.shotMode = "hang";
+    s.call("1", "act");
+    await tick();
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish(null);
+    await tick();
+    await tick();
+    s.adapter.last.emit({ type: "transcript", role: "assistant", text: "looking", final: true });
+    s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    s.adapter.last.emit({ type: "transcript", role: "user", text: "and now?", final: true });
+    s.session.handleBinary(new Uint8Array(320));
+    expect(s.socket.of("caption").map((c) => c.text)).toEqual(["looking", "and now?"]);
+    expect(s.socket.binary).toEqual([480]);
+    expect(s.adapter.last.sent.some((m) => m.kind === "audio")).toBe(true);
+    expect(trail(s)).toEqual([]);
+    // The next call still runs.
+    s.call("2", "act");
+    await tick();
+    expect(act.runs).toHaveLength(2);
+  });
+});
+
+describe("the runaway guard", () => {
+  test(`after ${MAX_UNATTENDED_CALLS} serial calls without the person, the next is not run; their word resets it`, async () => {
+    const act = handTool("act", "serial", "when_idle");
+    const bg = handTool("bg", "background", "when_idle");
+    const s = setup({ tools: [act.tool, bg.tool] });
+    await s.start();
+    for (let i = 1; i <= MAX_UNATTENDED_CALLS; i++) {
+      s.call(`${i}`, "act");
+      await tick();
+      act.runs.at(-1)!.finish(null);
+      await tick();
+    }
+    // Background work does not count.
+    s.call("bg1", "bg");
+    expect(act.runs).toHaveLength(MAX_UNATTENDED_CALLS);
+    s.call("x", "act");
+    await tick();
+    expect(act.runs).toHaveLength(MAX_UNATTENDED_CALLS);
+    const refused = s.adapter.last.results().find((r) => r.id === "x")!;
+    expect(refused.scheduling).toBe("when_idle");
+    expect((refused.result as { error: string }).error).toContain("ask the person how to go on");
+    // The person speaks: the chain starts again.
+    s.adapter.last.emit({ type: "transcript", role: "user", text: "keep going", final: true });
+    s.call("y", "act");
+    await tick();
+    expect(act.runs).toHaveLength(MAX_UNATTENDED_CALLS + 1);
+    act.runs.at(-1)!.finish(null);
+    await tick();
+    // A typed line or a confirm answer resets it too.
+    for (const reset of [JSON.stringify({ type: "text", text: "go on" }), JSON.stringify({ type: "confirm", id: "c9", allow: true })]) {
+      // One call ("y", then "after") already counts.
+      for (let i = 0; i < MAX_UNATTENDED_CALLS - 1; i++) s.call(`r${i}`, "act");
+      expect(s.adapter.last.results().some((r) => r.id.startsWith("r") && JSON.stringify(r.result).includes("Not run"))).toBe(false);
+      s.call("over", "act");
+      expect(s.adapter.last.results().at(-1)?.id).toBe("over");
+      s.session.handleText(reset);
+      s.call("after", "act");
+      expect(s.adapter.last.results().at(-1)?.id).toBe("over");
+      s.adapter.last.emit({ type: "interrupted" });
+      await tick();
+    }
   });
 });

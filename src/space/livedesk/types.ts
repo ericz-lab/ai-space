@@ -151,7 +151,11 @@ export interface ToolContext {
    * said aloud), false on an interrupt, at the end, or after 30 s. A no drops the serial calls queued behind it.
    */
   confirm(question: string): Promise<boolean>;
-  /** A sharp screenshot is sent to the model after this tool ends (the session core does it once per batch). */
+  /**
+   * A sharp screenshot is sent to the model after this tool ends (the session core does it once per
+   * batch), and this tool's result is held until that screenshot went up, so the model sees the screen
+   * before the result that lets it go on.
+   */
   wantScreenshot(): void;
   log(line: string): void;
 }
@@ -164,7 +168,11 @@ export class Cancelled extends Error {
 
 export interface Tool {
   decl: ToolDecl;
-  /** How its result is scheduled; default `silent` for screen actions, `when_idle` for slow work. */
+  /**
+   * How its result is scheduled. `when_idle` for what the model must go on from (a screen action, a
+   * reading of the screen, slow work): a `silent` result does not give it another turn, so it would wait
+   * mute for the person to speak. `silent` only for what it needs no answer to (a note on the overlay).
+   */
   scheduling: Scheduling;
   /**
    * `serial`: runs in the action queue, one at a time, in order (anything that touches the screen).

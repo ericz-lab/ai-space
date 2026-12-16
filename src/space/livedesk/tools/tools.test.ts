@@ -134,3 +134,21 @@ describe("buildTools", () => {
     }
   });
 });
+
+describe("scheduling", () => {
+  test("what the model goes on from is when_idle; notes silent; confirm interrupts", () => {
+    const tools = buildTools({ viewOnly: false, denyApps: [], delegate: async () => "" });
+    const by = Object.fromEntries(tools.map((t) => [t.decl.name, t.scheduling]));
+    // A silent result gives the model no turn: it would wait mute for the person to speak (2026-12-15).
+    expect(by).toEqual({
+      computer: "when_idle",
+      ui_snapshot: "when_idle",
+      ui_act: "when_idle",
+      screenshot: "when_idle",
+      note: "silent",
+      clear_notes: "silent",
+      confirm: "interrupt",
+      delegate: "when_idle",
+    });
+  });
+});

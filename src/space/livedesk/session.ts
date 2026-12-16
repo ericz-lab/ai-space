@@ -1,7 +1,7 @@
 import { boolean, decode, object, oneOf, optional, refine, string, tagged, text } from "../decode.ts";
 import { livedeskPrompt } from "./prompt.ts";
-import { ActionQueue, type Job, type Outcome } from "./queue.ts";
-import type { ActionEvent, ClientMessage, DeskHost, DeskInput, RealtimeAdapter, RealtimeEvent, RealtimeSession, ServerMessage, SessionState, Tool, ToolContext } from "./types.ts";
+import { ActionQueue, type CancelReason, type Job, type Outcome } from "./queue.ts";
+import type { ActionEvent, ClientMessage, DeskHost, DeskInput, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, Tool, ToolCall, ToolContext } from "./types.ts";
 
 /**
  * One Live Desk session (docs/livedesk.md#shape): one client socket, one RealtimeSession, one DeskHost.
@@ -9,7 +9,8 @@ import type { ActionEvent, ClientMessage, DeskHost, DeskInput, RealtimeAdapter, 
  * The rule that matters most (docs/livedesk.md, condition 3): the handler of model events never awaits a
  * tool. A `toolCall` only enqueues into the action queue (queue.ts); results go back to the model as each
  * tool ends, with the tool's scheduling, and the conversation (audio, captions, interruptions) goes on
- * meanwhile.
+ * meanwhile. The result of a tool that asked for a screenshot is held until the batch's screenshot went
+ * up, so the model sees the screen before the result that makes it go on (docs/livedesk.md#tools).
  */
 
 /** The host as host.ts opens it: a DeskHost that also says when it went away (a locked screen, the helper exited). */
@@ -92,6 +93,13 @@ export const CLOSE_CODES: Record<string, number> = { invalid_request: 4400, loca
 
 type ConfirmReason = Extract<ServerMessage, { type: "confirm.done" }>["reason"];
 type Pending = { finish: (allow: boolean, reason: ConfirmReason) => void };
+/** A tool's answer held until its batch's screenshot went up (`wantScreenshot`). */
+type HeldResult = { ref: Pick<ToolCall, "id" | "name">; result: unknown; scheduling: Scheduling; gen: number };
+/**
+ * A sharp screenshot on its way to the model, with the results it carries: being taken (no `jpeg` yet),
+ * waiting for the model to be quiet, or `failed` (the results then go with a note).
+ */
+type Shot = { line: string; gen: number; results: HeldResult[]; jpeg?: Uint8Array; failed?: string };
 /** What the overlay last showed of a running call, to close its card when the tool did not. */
 type Shown = { id: string; label: string; kind: ActionEvent["kind"]; phase: ActionEvent["phase"]; at?: ActionEvent["at"]; box?: ActionEvent["box"] };
 
@@ -124,6 +132,13 @@ const MIC_BYTES_PER_SECOND = 16_000 * 2;
  * it has been this long without speech, or its turn completed.
  */
 export const QUIET_MS = 300;
+/**
+ * The runaway guard: screen actions answer `when_idle`, so each one makes the model go on, and a model
+ * stuck in a loop would act on the screen without end. After this many serial tool calls with no word
+ * from the person (speech, a typed line, a confirm answer), the next call is not run: its answer tells the
+ * model to stop and ask the person how to go on. A real task of many steps then costs the person one word.
+ */
+export const MAX_UNATTENDED_CALLS = 25;
 
 export class LiveSession {
   private readonly clock: Clock;
@@ -140,6 +155,10 @@ export class LiveSession {
   private readonly wantShot = new Set<string>();
   /** Labels of the batch's finished tools that asked for a screenshot. */
   private shotLabels: string[] = [];
+  /** Their answers, in call order, held for the batch's screenshot. */
+  private heldResults: HeldResult[] = [];
+  /** Serial calls since the person last spoke, typed or answered a confirm (`MAX_UNATTENDED_CALLS`). */
+  private unattended = 0;
   private readonly confirms = new Map<string, Pending>();
   private confirmSeq = 0;
 
@@ -161,8 +180,8 @@ export class LiveSession {
   private micBytes = 0;
   private typedChars = 0;
   private modelError: string | undefined;
-  /** Screenshots waiting for the model to be quiet, in order. */
-  private heldImages: { jpeg: Uint8Array; line: string; gen: number }[] = [];
+  /** Screenshots not sent yet, in the order they were asked for; each goes out in turn. */
+  private shots: Shot[] = [];
   private quietTimer: unknown;
   private actionSeq = 0;
   private language = "";
@@ -218,6 +237,7 @@ export class LiveSession {
         if (!this.rt) return;
         this.rt.sendText(msg.text);
         this.typedChars += msg.text.length;
+        this.unattended = 0;
         this.thinking = true;
         this.touch();
         return this.updateState();
@@ -225,6 +245,7 @@ export class LiveSession {
         return this.interrupt("The person stopped you: what you were saying and doing was cut off. Wait for what they say next.");
       case "confirm": {
         this.touch();
+        this.unattended = 0;
         this.confirms.get(msg.id)?.finish(msg.allow, "answer");
         return;
       }
@@ -329,7 +350,10 @@ export class LiveSession {
       case "transcript":
         // The whole line so far, as the adapter gives it (types.ts): the client replaces its line.
         this.send({ type: "caption", role: e.role, text: e.text, final: e.final });
-        if (e.role === "user") this.thinking = true;
+        if (e.role === "user") {
+          this.thinking = true;
+          this.unattended = 0;
+        }
         if (e.role === "user" && e.final) this.heardAnswer(e.text);
         this.touch();
         return this.updateState();
@@ -341,11 +365,21 @@ export class LiveSession {
             this.rt?.sendToolResult(call, { error: `there is no tool named ${call.name}` }, "when_idle");
             continue;
           }
+          if (tool.lane === "serial" && ++this.unattended > MAX_UNATTENDED_CALLS) {
+            this.log(`${call.name} not run: ${MAX_UNATTENDED_CALLS} actions in a row without the person`);
+            this.rt?.sendToolResult(
+              call,
+              { error: `Not run: you have made ${MAX_UNATTENDED_CALLS} actions in a row without hearing from the person. Stop here, say in a sentence what you have done and where you are, and ask the person how to go on.` },
+              "when_idle",
+            );
+            continue;
+          }
           this.callGen.set(call.id, gen);
           this.queue.enqueue({ call, tool });
         }
         return this.updateState();
       case "toolCancel":
+        this.withdrawHeld(e.ids);
         return this.queue.cancel(e.ids);
       case "interrupted":
         this.send({ type: "flush" });
@@ -357,7 +391,7 @@ export class LiveSession {
       case "turnComplete":
         this.speaking = false;
         this.thinking = false;
-        this.flushImages();
+        this.flushShots();
         return this.updateState();
       case "usage": {
         // Per turn, as the Gemini adapter reports them: summed.
@@ -446,41 +480,59 @@ export class LiveSession {
     const rt = this.rt;
     if (!rt || gen !== this.gen) return;
     const ref = { id: call.id, name: call.name };
-    if (outcome.kind === "ok") {
-      this.answered = true;
-      rt.sendToolResult(ref, outcome.result === undefined ? { ok: true } : outcome.result, tool.scheduling);
-    } else if (outcome.kind === "failed") {
-      this.answered = true;
+    if (outcome.kind === "cancelled") {
+      // The model withdrew those itself and expects no answer; the others it is told were cut off.
+      if (outcome.reason !== "withdrawn") rt.sendToolResult(ref, { cancelled: true, reason: cancelWhy(outcome.reason) }, "silent");
+      return;
+    }
+    this.answered = true;
+    let answer: { result: unknown; scheduling: Scheduling };
+    if (outcome.kind === "ok") answer = { result: outcome.result === undefined ? { ok: true } : outcome.result, scheduling: tool.scheduling };
+    else {
       this.log(`${call.name} failed: ${outcome.error}`);
       // A silent failure would leave the model believing it worked: it is told when it stops talking.
-      rt.sendToolResult(ref, { error: outcome.error }, tool.scheduling === "silent" ? "when_idle" : tool.scheduling);
-    } else if (outcome.reason !== "withdrawn") {
-      // The model withdrew those itself and expects no answer; the others it is told were cut off.
-      const why = outcome.reason === "interrupted" ? "the person interrupted" : outcome.reason === "declined" ? "the person said no to the confirm before it" : "the session is ending";
-      rt.sendToolResult(ref, { cancelled: true, reason: why }, "silent");
+      answer = { result: { error: outcome.error }, scheduling: tool.scheduling === "silent" ? "when_idle" : tool.scheduling };
     }
+    // The model goes on from this answer: it must have seen the screen after the action first.
+    if (wanted) this.heldResults.push({ ref, ...answer, gen });
+    else rt.sendToolResult(ref, answer.result, answer.scheduling);
   }
 
-  /** After a batch of serial tools: one sharp screenshot, if any of them asked. */
+  /** After a batch of serial tools: one sharp screenshot, if any of them asked, carrying their held answers. */
   private batchEnded(): void {
     this.updateState();
-    if (!this.shotLabels.length) return;
+    if (!this.shotLabels.length && !this.heldResults.length) return;
     const labels = this.shotLabels;
+    const results = this.heldResults;
     this.shotLabels = [];
-    this.sendScreenshot(`screen after: ${labels.join(", ")}`);
+    this.heldResults = [];
+    this.sendScreenshot(`screen after: ${labels.join(", ")}`, results);
   }
 
-  private sendScreenshot(line: string): void {
+  /**
+   * Takes a sharp screenshot on a detached promise (the event loop never waits for it) and queues it; it
+   * goes up when the model is quiet, then the results it carries. A screenshot that cannot be taken still
+   * lets the results go, with a note saying so.
+   */
+  private sendScreenshot(line: string, results: HeldResult[] = []): void {
+    if (this.ended) return;
+    const shot: Shot = { line, gen: this.gen, results };
+    this.shots.push(shot);
     const host = this.host;
-    if (!host || this.ended) return;
-    const gen = this.gen;
+    if (!host) {
+      shot.failed = "the desktop host is gone";
+      return this.flushShots();
+    }
     void host.screenshot().then(
       (s) => {
-        if (this.ended || gen !== this.gen) return;
-        this.heldImages.push({ jpeg: s.jpeg, line, gen });
-        if (!this.speaking) this.flushImages();
+        shot.jpeg = s.jpeg;
+        this.flushShots();
       },
-      (e: unknown) => this.log(`screenshot failed: ${e instanceof Error ? e.message : String(e)}`),
+      (e: unknown) => {
+        shot.failed = e instanceof Error ? e.message : String(e);
+        this.log(`screenshot failed: ${shot.failed}`);
+        this.flushShots();
+      },
     );
   }
 
@@ -488,14 +540,47 @@ export class LiveSession {
   private quiet(): void {
     if (this.ended) return;
     this.speaking = false;
-    this.flushImages();
+    this.flushShots();
     this.updateState();
   }
 
-  private flushImages(): void {
-    const held = this.heldImages;
-    this.heldImages = [];
-    for (const i of held) if (i.gen === this.gen) this.rt?.sendImage(i.jpeg, i.line);
+  /**
+   * Sends the screenshots that are ready, in order, each followed by the results it carries: an image is a
+   * client turn that cuts the model off, so it goes only while the model is not speaking. One still being
+   * taken holds the ones behind it, so results keep their order.
+   */
+  private flushShots(): void {
+    while (!this.ended && this.shots.length) {
+      const shot = this.shots[0]!;
+      if (shot.gen !== this.gen) {
+        // An older connection's: its calls are gone with it.
+        this.shots.shift();
+        continue;
+      }
+      if (shot.failed !== undefined) {
+        this.shots.shift();
+        this.sendHeld(shot.results, `no screenshot could be taken (${shot.failed}): look at the live view, or call screenshot`);
+        continue;
+      }
+      if (!shot.jpeg || this.speaking) return;
+      this.shots.shift();
+      this.rt?.sendImage(shot.jpeg, shot.line);
+      this.sendHeld(shot.results);
+    }
+  }
+
+  private sendHeld(results: HeldResult[], note?: string): void {
+    for (const h of results) {
+      if (h.gen !== this.gen || !this.rt) continue;
+      this.rt.sendToolResult(h.ref, note ? withNote(h.result, note) : h.result, h.scheduling);
+    }
+  }
+
+  /** The model withdrew calls whose answers are held: they are dropped unanswered, as the queue drops its own. */
+  private withdrawHeld(ids: string[]): void {
+    const set = new Set(ids);
+    this.heldResults = this.heldResults.filter((h) => !set.has(h.ref.id));
+    for (const s of this.shots) s.results = s.results.filter((h) => !set.has(h.ref.id));
   }
 
   /**
@@ -556,7 +641,12 @@ export class LiveSession {
     this.manualPaused = false;
     this.gate.drop();
     this.queue.resume();
+    // Answers held for a screenshot are cut off too, before the calls behind them; their screenshots are not sent.
+    const held = [...this.shots.flatMap((s) => s.results), ...this.heldResults];
+    this.shots = this.shots.filter((s) => !s.results.length);
+    this.heldResults = [];
     this.shotLabels = [];
+    for (const h of held) if (h.gen === this.gen) this.rt?.sendToolResult(h.ref, { cancelled: true, reason: cancelWhy(reason) }, "silent");
     this.queue.clearSerial(reason);
   }
 
@@ -657,7 +747,8 @@ export class LiveSession {
   end(reason: string, ok: boolean, code = 1000): void {
     if (this.ended) return;
     for (const t of [this.startTimer, this.idleTimer, this.maxTimer, this.resumeTimer, this.quietTimer]) this.clock.clearTimeout(t);
-    this.heldImages = [];
+    this.shots = [];
+    this.heldResults = [];
     // Before the queue stops: its abort would settle the question as an interrupt.
     for (const p of [...this.confirms.values()]) p.finish(false, "ended");
     this.queue.stop();
@@ -706,6 +797,16 @@ export class LiveSession {
     }
     this.opts.onEnd?.(row);
   }
+}
+
+function cancelWhy(reason: CancelReason): string {
+  return reason === "interrupted" ? "the person interrupted" : reason === "declined" ? "the person said no to the confirm before it" : reason === "withdrawn" ? "the call was withdrawn" : "the session is ending";
+}
+
+/** A held answer sent without its screenshot: the note says so, inside the answer. */
+function withNote(result: unknown, note: string): unknown {
+  if (result && typeof result === "object" && !Array.isArray(result)) return { ...result, screenshot: note };
+  return { result, screenshot: note };
 }
 
 /**

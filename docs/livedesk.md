@@ -12,7 +12,7 @@ Three conditions, each checked in the tests of the part that owns it:
 
 1. **Continuous input.** Audio goes up as recorded; the screen goes up as low-rate frames whenever the picture changes, not once per step.
 2. **Native audio.** No speech-to-text step in front of the model, no text-to-speech behind it.
-3. **Nothing blocks.** The session's event loop never awaits a tool. Tools run in an action queue beside it; results go back `silent` or `when_idle`.
+3. **Nothing blocks.** The session's event loop never awaits a tool. Tools run in an action queue beside it; each result goes back when its tool ends, mostly `when_idle` ([Tools](#tools)).
 
 ## Shape
 
@@ -38,7 +38,7 @@ The contract between the parts is `src/space/livedesk/types.ts`. Nothing else is
 | Sharp | one JPEG screenshot at up to 1920 px | after each batch of actions, or when the model asks; sent only while the model is not speaking | coordinates from low-rate frames miss small targets |
 | Structure | the accessibility tree of the frontmost app | when the model asks (`ui_snapshot`) | exact targets without guessing pixels; acting through it moves no pointer |
 
-The sharp screenshot goes up as a client turn with a line of text (`sendImage`), and on Google's Live API a client turn cuts off what the model is generating. So a screenshot taken while the model speaks waits in the session core until there has been no speech for 300 ms (`QUIET_MS`) or its turn completed, then goes; an older connection's waiting pictures are dropped. The low-rate frames go as realtime input, which does not cut anything off, so they are never held.
+The sharp screenshot goes up as a client turn with a line of text (`sendImage`), and on Google's Live API a client turn cuts off what the model is generating. So a screenshot taken while the model speaks waits in the session core until there has been no speech for 300 ms (`QUIET_MS`) or its turn completed, then goes; an older connection's waiting pictures are dropped. The low-rate frames go as realtime input, which does not cut anything off, so they are never held. The screenshot is a client turn with `turnComplete: false`, so it never makes the model answer by itself: what makes it go on is the tool result sent right after it ([Tools](#tools)).
 
 ### The accessibility tree
 
@@ -55,13 +55,19 @@ Follows the snapshot → ref → act → snapshot again loop of [agent-desktop](
 
 | Tool | Lane | Result | What |
 | --- | --- | --- | --- |
-| `computer(commands)` | serial | silent, then a sharp screenshot | lines on a 0 to 1000 grid: `click x y`, `double x y`, `right x y`, `move x y`, `drag x1 y1 x2 y2`, `scroll x y dx dy`, `type "text"`, `key cmd+s`, `wait ms` |
-| `ui_snapshot(app?, root?)` | serial | silent | the accessibility tree, as compact text |
-| `ui_act(ref, action, value?)` | serial | silent, then a sharp screenshot | act on a ref |
-| `screenshot()` | serial | silent | a sharp screenshot now |
+| `computer(commands)` | serial | a sharp screenshot, then the result when idle | lines on a 0 to 1000 grid: `click x y`, `double x y`, `right x y`, `move x y`, `drag x1 y1 x2 y2`, `scroll x y dx dy`, `type "text"`, `key cmd+s`, `wait ms` |
+| `ui_snapshot(app?, root?)` | serial | when idle | the accessibility tree, as compact text |
+| `ui_act(ref, action, value?)` | serial | a sharp screenshot, then the result when idle | act on a ref |
+| `screenshot()` | serial | the sharp screenshot, then the result when idle | a sharp screenshot now |
 | `note(text, x?, y?, id?)` / `clear_notes()` | serial | silent | writes on the overlay, typed out letter by letter |
 | `confirm(question)` | serial | interrupt | asks the person before something that cannot be undone; answered with the card's keys or aloud |
 | `delegate(task)` | background | when idle | hands slow work to an AI runtime; the conversation goes on |
+
+How results are scheduled decides whether the model goes on. A `silent` result is added to the conversation but gives the model no turn, so after a silent `ui_snapshot` it waits mute until the person speaks again, and a task of more than one step stalls after the first. So everything the model goes on from is `when_idle`: what it asked to read (`ui_snapshot`, `screenshot`) and every action (`computer`, `ui_act`), whose outcome it must see before the next step. Only notes stay `silent`. A failure is never silent. A call cut off (the person spoke over it) is answered `cancelled`, silent: the person speaks next.
+
+The order matters for tools that ask for a screenshot (`computer`, `ui_act`, `screenshot`): the model must have the sharp screenshot before the result that makes it go on, or it plans the next step on a stale view. So the session core holds those tools' results until the batch has ended and its one screenshot was taken and sent (still only while the model is not speaking), then sends them in call order. Results of other tools go out as each ends. A screenshot that cannot be taken (the capture failed, the host is gone) lets the held results go anyway, each with a note that no screenshot could be taken. An interrupt while results are held answers them `cancelled` and sends no screenshot; a held call the model withdraws is dropped unanswered. None of this is awaited by the event loop.
+
+Since every action makes the model go on, one unattended chain is capped: after 25 serial tool calls with no word from the person (`MAX_UNATTENDED_CALLS`; speech, a typed line or a confirm answer reset it), the next call is not run, and its result tells the model to stop, say where it is and ask the person how to go on. The prompt asks the model to say one short sentence before a batch of actions, carry on after each result without being asked, and stop when the task is done or the same step failed twice.
 
 ## Interrupts and safety
 
@@ -128,7 +134,7 @@ On start the scripted model says a line (a caption, and a short tone as its "spe
 
 ## Not checked against the real thing yet
 
-- A whole session against the vendor (the session core, the helper and the client together). The adapter alone was run against Gemini Live on 2026-12-15 with a free-tier key, on `gemini-4-live` and `gemini-3.8-live`: the `x-goog-api-key` header, the setup (`parametersJsonSchema`, `NON_BLOCKING`, session resumption, both transcriptions) and a tool call were accepted, and a socket opened in about a second; the model read a flight number off `realtimeInput.video` frames and a price off a `sendImage` picture; spoken Chinese came back as a `user` transcript; with a tool left unanswered it answered a new question, then reported the tool's `when_idle` result afterwards. Also seen: it does not keep talking by itself while a tool runs (it ends its turn and waits to be spoken to), and `gemini-3.8-live` sent `interrupted` when text arrived mid-turn.
+- A whole session against the vendor with actions. On 2026-12-15 a whole session ran against `gemini-4-live` on macOS in view-only mode through the real helper: ready in 1.6 s, a spoken Chinese question was transcribed, and the model answered from the live frames of the real screen. That run is also what showed that `silent` results leave the model mute: asked to call `ui_snapshot` and name three buttons, it called the tool, the session went from acting to listening, and the model said nothing more until spoken to. The `when_idle` scheduling above is the fix; it has not been run against the vendor yet. Before that, the adapter alone was run against Gemini Live on 2026-12-15 with a free-tier key, on `gemini-4-live` and `gemini-3.8-live`: the `x-goog-api-key` header, the setup (`parametersJsonSchema`, `NON_BLOCKING`, session resumption, both transcriptions) and a tool call were accepted, and a socket opened in about a second; the model read a flight number off `realtimeInput.video` frames and a price off a `sendImage` picture; spoken Chinese came back as a `user` transcript; with a tool left unanswered it answered a new question, then reported the tool's `when_idle` result afterwards. Also seen: it does not keep talking by itself while a tool runs (it ends its turn and waits to be spoken to), and `gemini-3.8-live` sent `interrupted` when text arrived mid-turn.
 - The macOS accessibility walk, `act`, `focused` and the input watch against real apps (the helper's tests use a stand-in tree; the real path answered `NO_PERMISSION` without the grant).
 - A real Linux desktop: `linux_ax.py` is tested with fake accessibles on a machine without AT-SPI.
 - The overlay's look and its audio (microphone, echo cancellation, the speaker) in a running client; the dry run is the way to see them.

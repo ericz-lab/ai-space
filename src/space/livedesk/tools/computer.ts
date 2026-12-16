@@ -436,7 +436,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN): Tool {
         required: ["commands"],
       },
     },
-    scheduling: "silent",
+    scheduling: "when_idle",
     lane: "serial",
     async run(args, ctx: ToolContext) {
       const src = args.commands;

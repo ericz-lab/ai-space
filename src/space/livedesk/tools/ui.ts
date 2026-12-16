@@ -107,7 +107,7 @@ export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
         },
       },
     },
-    scheduling: "silent",
+    scheduling: "when_idle",
     lane: "serial",
     async run(args, ctx: ToolContext) {
       let app: string | undefined;
@@ -152,7 +152,7 @@ export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
         required: ["ref", "action"],
       },
     },
-    scheduling: "silent",
+    scheduling: "when_idle",
     lane: "serial",
     async run(args, ctx: ToolContext) {
       let ref: string;

@@ -11,7 +11,7 @@ export const screenshotTool: Tool = {
       "Get a sharp screenshot of the whole screen now, for small text or exact positions the live view blurs. Actions already send one after they run. Example: screenshot({})",
     parameters: { type: "object", properties: {} },
   },
-  scheduling: "silent",
+  scheduling: "when_idle",
   lane: "serial",
   async run(_args, ctx) {
     ctx.wantScreenshot();

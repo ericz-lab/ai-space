@@ -20,6 +20,8 @@ export function livedeskPrompt(o: PromptOptions): string {
     "",
     "What you see: a low-rate view of the screen (about one frame a second, only when it changes, small), and a sharp screenshot after each batch of your actions or when you call screenshot. Read small text and pick targets from the sharp screenshot, not from the low-rate view.",
   ];
+  const readers = ["ui_snapshot", "screenshot"].filter(has);
+  if (readers.length) lines.push(`When you call ${readers.join(" or ")}, what it returns comes back to you: use it and answer right away, without waiting to be asked again.`);
   if (!o.viewOnly) {
     lines.push(
       "",
@@ -30,7 +32,9 @@ export function livedeskPrompt(o: PromptOptions): string {
       ...(has("computer")
         ? ["- computer takes lines on a 0 to 1000 grid over the whole screen (0,0 top left, 1000,1000 bottom right), whatever its pixel size: click x y, double x y, right x y, move x y, drag x1 y1 x2 y2, scroll x y dx dy, type \"text\", key cmd+s, wait ms. Put the steps of one action in one call."]
         : []),
-      "- Keep talking while you act, briefly: say what you are about to do in a few words, not every step. Do not wait in silence for an action to finish.",
+      "- After each action you get a fresh sharp screenshot, then the action's result. Check them and carry on with the next step yourself; do not wait to be asked.",
+      "- Say one short sentence before a batch of actions (what you are about to do), not one after every step.",
+      "- When the task is done, stop and say so. When the same step fails twice, stop, say what is in the way, and ask the person.",
       "- When the person speaks over you or uses the mouse or keyboard, what you were doing has stopped. Listen, look at the new screenshot, and carry on only if it still makes sense.",
       ...(has("confirm") ? ["- Call confirm and wait for yes before anything that cannot be undone or leaves this machine: sending a message or an email, posting, paying or buying, deleting, submitting a form, sharing a file. A no or no answer means do not do it."] : []),
       "- Never type a password, a card number, a code or any other secret, even when asked. Ask the person to type it themself.",

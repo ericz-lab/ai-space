@@ -82,7 +82,8 @@ export class ActionQueue {
       if (bg) this.abort(bg, "withdrawn");
     }
     if (this.running && set.has(this.running.job.call.id)) this.abort(this.running, "withdrawn");
-    else if (dropped.length) this.afterSerial(false);
+    // The batch may have run tools before these (their answers can wait on its end, session.ts): it ended.
+    else if (dropped.length) this.afterSerial(true);
   }
 
   /** The person spoke over it: the running serial tool is aborted, the waiting ones dropped, each cancelled. */
