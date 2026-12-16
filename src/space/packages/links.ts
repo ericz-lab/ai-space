@@ -8,8 +8,18 @@ import { meshNode, type MeshPath, type MeshStatus } from "../mesh/status.ts";
 import { Connections, grantedScopes, loopbackHost, type Connection, type OutgoingConnection } from "./connections.ts";
 import { decode, mapping, object, unknown } from "../decode.ts";
 
-/** `icon` is a short text icon (an emoji); `iconFile` says the `icon` operation returns an image. */
-export type SharedApp = { app: string; title: string; version: string; page?: boolean; icon?: string; iconFile?: boolean };
+/**
+ * `icon` is a short text icon (an emoji); `iconFile` says the `icon` operation returns an image. `counterparts`: the app
+ * declares `counterparts` and its package is signed, by the key `publisher` (docs/cross-machine.md#apps-that-find-themselves).
+ */
+export type SharedApp = { app: string; title: string; version: string; page?: boolean; icon?: string; iconFile?: boolean; counterparts?: AppCounterparts };
+/** What a catalogue says of an app open to its copies elsewhere: its `counterparts.protocol` and its publisher's key id. */
+export type AppCounterparts = { protocol: number; publisher: string };
+/** The owning side of service tokens (service.ts `ServiceTokens`): the `service` operation, and a request that carries a token. */
+export type ServiceHandler = {
+  issue(connection: Connection, meta: Record<string, unknown>): Response | Promise<Response>;
+  request(connection: Connection, meta: Record<string, unknown>, body: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<Response>;
+};
 export type LinkHandler = (connection: Connection, meta: unknown, body: ReadableStream<Uint8Array>, signal: AbortSignal) => Promise<Response>;
 /** Which of an outgoing connection's endpoints its channel is on: its `url`, or its `fallback` (docs/mesh.md#connections-over-the-mesh). */
 export type ConnectionVia = "endpoint" | "fallback";
@@ -54,16 +64,18 @@ const SOCKET_BUFFER_LIMIT = 12 * 1024 ** 2;
 
 /**
  * Who a stream belongs to, for the channel's per-kind cap and for ending the streams of a revoked grant:
- * an app operation is its app's, a `peer` operation its route's scope (peers/scopes.ts).
+ * an app operation is its app's, a `peer` operation its route's scope (peers/scopes.ts). A request under a service
+ * token is `service:<app>`, apart from the app's grant: its tokens end it (service.ts), not a change of the app list.
  */
 export function streamKind(meta: unknown): string | undefined {
-  const m = meta as { operation?: unknown; app?: unknown; method?: unknown; path?: unknown } | null;
+  const m = meta as { operation?: unknown; app?: unknown; method?: unknown; path?: unknown; service?: unknown } | null;
   if (!m || typeof m !== "object") return undefined;
   if (m.operation === "peer") {
     const route = typeof m.path === "string" ? peerRouteOf(typeof m.method === "string" ? m.method : "GET", m.path.split("?")[0]!) : undefined;
     return route ? `scope:${route.scope}` : undefined;
   }
-  return typeof m.app === "string" ? `app:${m.app}` : undefined;
+  if (typeof m.app !== "string") return undefined;
+  return m.service !== undefined || m.operation === "service" ? `service:${m.app}` : `app:${m.app}`;
 }
 
 /** Peer-initiated channels carry requests in both directions; each owner checks its own grant. */
@@ -82,6 +94,8 @@ export class PackageLinks {
   peer?: LinkHandler;
   /** How a connection shows as a peer on this Space (peers/connection-peers.ts `status`), for the connection list; unset, nothing. */
   peerState?: (id: string) => unknown;
+  /** Service tokens (service.ts): the `service` operation and requests that carry a token. Unset, both are refused as an older version does. */
+  service?: ServiceHandler;
   constructor(readonly connections: Connections, private readonly options: {
     env: Record<string, string | undefined>;
     apps: () => SharedApp[];
@@ -151,6 +165,9 @@ export class PackageLinks {
     const node = meshNode(this.options.mesh?.cached(), new URL(c.url).hostname);
     return node ? { node: node.name, ...(node.path ? { path: node.path } : {}) } : undefined;
   }
+
+  /** Whether the connection's channel is up now. */
+  connected(id: string): boolean { return !!this.live.get(id)?.channel; }
 
   /** Which endpoint an outgoing connection's channel is on while it is up; undefined while down, or for an incoming one. */
   viaOf(id: string): ConnectionVia | undefined {
@@ -360,14 +377,26 @@ export class PackageLinks {
     if (!c?.enabled) return Response.json({ error: "connection revoked" }, { status: 403 });
     // `local`: an `open` for a viewer whose browser runs on this machine; `road`: one whose browser reaches it by another road,
     // of which only `mesh` means anything (gateway.ts `openFor`). An older Space refuses both keys.
-    const m = mapping(meta, "request", ["operation", "app", "path", "method", "headers", "socket", "local", "road"]);
+    // `caller`, `protocol`, `publisher`: a `service` operation's; `service`: the token a request under one carries (service.ts).
+    // An older Space refuses these keys too.
+    const m = mapping(meta, "request", ["operation", "app", "path", "method", "headers", "socket", "local", "road", "caller", "protocol", "publisher", "service"]);
     // What this Space shares with the other: its apps, what it lets the other do through `peer` (none, some scopes, or full
-    // trust), and its mesh origin while it has one.
+    // trust), its mesh origin while it has one, and, with the same-app switch on, the apps open to their copies there that
+    // are not on the grant (`counterparts`: listed for those copies only, never as a tile).
     if (m.operation === "catalogue") {
       const meshOrigin = this.options.meshOrigin?.();
-      return Response.json({ spaceId: this.connections.spaceId, ...(this.options.name ? { name: this.options.name } : {}), apps: this.options.apps().filter((a) => this.connections.allows(id, a.app)), peer: { scopes: grantedScopes(c), fullTrust: c.fullTrust }, ...(meshOrigin ? { meshOrigin } : {}) });
+      const all = this.options.apps();
+      const counterparts = c.sameApp ? all.filter((a) => a.counterparts && !this.connections.allows(id, a.app)).map((a) => ({ app: a.app, version: a.version, ...a.counterparts })) : [];
+      return Response.json({ spaceId: this.connections.spaceId, ...(this.options.name ? { name: this.options.name } : {}), apps: all.filter((a) => this.connections.allows(id, a.app)), peer: { scopes: grantedScopes(c), fullTrust: c.fullTrust }, ...(meshOrigin ? { meshOrigin } : {}), ...(counterparts.length ? { counterparts } : {}) });
     }
     if (m.operation === "peer") return this.peer ? this.peer(c, m, body, signal) : Response.json({ ok: false, error: "peer API not available" }, { status: 404 });
+    // A service token is asked for and used apart from the app grant: the token handler checks the switch or the grant itself.
+    if (m.operation === "service" || m.service !== undefined) {
+      if (!this.service) return Response.json({ error: "operation not allowed" }, { status: 403 });
+      if (m.operation === "service") return this.service.issue(c, m);
+      if (m.operation !== "fetch" && m.operation !== "socket") return Response.json({ error: "operation not allowed" }, { status: 403 });
+      return this.service.request(c, m, body, signal);
+    }
     if (typeof m.app !== "string" || !this.connections.allows(id, m.app)) return Response.json({ error: "application access denied" }, { status: 403 });
     if (m.operation !== "icon" && m.operation !== "fetch" && m.operation !== "socket" && !(m.operation === "open" && this.options.open)) return Response.json({ error: "operation not allowed" }, { status: 403 });
     // Only locally owned apps are dispatched. No forwarding to another connection or admin API.

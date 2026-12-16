@@ -20,6 +20,7 @@ export const SPACE_PUBLISHES: EventPublication[] = [
   { name: "worktree.created", description: "A worktree was made for a piece of work: { id, repo, path, branch, base, baseSha, topic?, delegation?, agent? }." },
   { name: "worktree.removed", description: "A worktree was removed (its branch stays): { id, repo, path, branch, topic?, delegation?, forced }." },
   { name: "worktree.pr", description: "A worktree's pull request was found, changed state or its checks changed: { id, repo, branch, topic?, number, url, title, state: open | draft | merged | closed, checks: passing | failing | pending | none, passing, failing, pending, was: { state, checks } | null }." },
+  { name: "counterparts.changed", description: "The copies of an installed app on connected Spaces changed (one appeared or went, its version, protocol or online state changed): { app }; the app reads GET /api/app/counterparts again and consumes it with filter { app: <its name> }." },
 ];
 
 /** The built-in capture target: an order for the Director (docs/orders.md#the-capture-target). */

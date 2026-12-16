@@ -8,17 +8,27 @@ import { PEER_SCOPES, type PeerScope } from "../peers/scopes.ts";
 import { peerLabel } from "./connections.ts";
 import { spaceId as spaceIdOf } from "./contract.ts";
 import { originLabel } from "./gateway.ts";
-import type { PackageLinks, SharedApp } from "./links.ts";
+import type { AppCounterparts, PackageLinks, SharedApp } from "./links.ts";
 import type { RuntimeApp } from "./runtime.ts";
 
 /** Another Space's `catalogue` answer: an object; each field is checked where it is read, an app at a time. */
-const catalogueAnswer = object({ spaceId: unknown, name: unknown, apps: unknown, peer: unknown, meshOrigin: unknown });
+const catalogueAnswer = object({ spaceId: unknown, name: unknown, apps: unknown, peer: unknown, meshOrigin: unknown, counterparts: unknown });
 
 type Icon = { version: string; type: string; bytes: Uint8Array };
 /** What the other Space lets this one do through its `/api/peer/*` (connections.ts `grantedScopes`), from its catalogue. */
 export type RemotePeerGrant = { scopes: PeerScope[]; fullTrust: boolean };
-/** `mesh`: the other Space's mesh origin (`https://<domain>:<port>`), when its catalogue names one (`meshOrigin`). */
-type Entry = { name?: string; spaceId: string; apps: SharedApp[]; ok: boolean; icons: Map<string, Icon>; peer: RemotePeerGrant; mesh?: string };
+/**
+ * `mesh`: the other Space's mesh origin (`https://<domain>:<port>`), when its catalogue names one (`meshOrigin`).
+ * `counterparts`: its apps open to their copies here, granted or by its same-app switch; `at`: when it last answered.
+ */
+type Entry = { name?: string; spaceId: string; apps: SharedApp[]; ok: boolean; icons: Map<string, Icon>; peer: RemotePeerGrant; mesh?: string; counterparts: Map<string, RemoteCounterpart>; at: number };
+type RemoteCounterpart = AppCounterparts & { version: string };
+/**
+ * A copy of an app on a connected Space (`GET /api/app/counterparts`, docs/cross-machine.md#apps-that-find-themselves):
+ * `name` is the label the connection goes by here; `online` is false while the channel is down or the catalogue stale;
+ * `asOf` is when that catalogue was read. `road` is always `channel` for now.
+ */
+export type Counterpart = { space: string; name: string; connection: string; version: string; protocol: number; online: boolean; asOf: string; road: "channel" };
 
 /** How a package's manifest icon travels to a connected Space: a short text as it is, an image file by request. */
 export function sharedIcon(app: RuntimeApp): { text?: string; file?: { path: string; type: string } } {
@@ -95,6 +105,21 @@ export class RemoteCatalogue {
     return [...this.entries].map(([connection, e]) => ({ connection, spaceId: e.spaceId, label: this.label(connection, e), grant: e.peer, ok: e.ok }));
   }
 
+  /**
+   * The copies of `app` on connected Spaces, by their last catalogues: those with the same `protocol` and `publisher` as
+   * the local package. Nothing for a local app that is unsigned or declares no counterparts (`local` undefined).
+   */
+  counterparts(app: string, local: AppCounterparts | undefined): Counterpart[] {
+    if (!local) return [];
+    const out: Counterpart[] = [];
+    for (const [connection, e] of this.entries) {
+      const there = e.counterparts.get(app);
+      if (!there || there.protocol !== local.protocol || there.publisher !== local.publisher) continue;
+      out.push({ space: e.spaceId, name: this.label(connection, e), connection, version: there.version, protocol: there.protocol, online: e.ok && this.links.connected(connection), asOf: new Date(e.at).toISOString(), road: "channel" });
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name) || a.space.localeCompare(b.space));
+  }
+
   /** One tile per shared app that has a page; ids are `<label>/<app>`, like a peer's. */
   views(hidden: Set<string>): AppView[] {
     const out: AppView[] = [];
@@ -155,7 +180,19 @@ export class RemoteCatalogue {
         const data = decodeValue(await response.json(), catalogueAnswer, "catalogue");
         // The connection is bound to one Space identity; an answer from another is not its catalogue.
         if (data.spaceId !== c.remoteSpaceId || !Array.isArray(data.apps)) throw new Error("catalogue does not match the connection");
-        const apps = data.apps.filter(isSharedApp).slice(0, 1000);
+        const apps = data.apps.filter(isSharedApp).slice(0, 1000).map(({ counterparts: raw, ...a }): SharedApp => {
+          const counterparts = appCounterparts(raw);
+          return counterparts ? { ...a, counterparts } : a;
+        });
+        // Granted apps carry theirs; the same-app switch lists the others apart, never as tiles.
+        const counterparts = new Map<string, RemoteCounterpart>();
+        for (const a of apps) if (a.counterparts) counterparts.set(a.app, { ...a.counterparts, version: a.version });
+        for (const raw of Array.isArray(data.counterparts) ? data.counterparts.slice(0, 1000) : []) {
+          const r = raw as { app?: unknown; version?: unknown } | null;
+          const info = appCounterparts(raw);
+          if (!info || typeof r?.app !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(r.app) || typeof r.version !== "string" || r.version.length > 100 || counterparts.has(r.app)) continue;
+          counterparts.set(r.app, { ...info, version: r.version });
+        }
         const name = typeof data.name === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(data.name) ? data.name : undefined;
         const icons = new Map<string, Icon>();
         const known = this.entries.get(c.id)?.icons;
@@ -168,7 +205,7 @@ export class RemoteCatalogue {
         }
         const mesh = meshOrigin(data.meshOrigin);
         if (this.links.connections.get(c.id)?.enabled) {
-          this.entries.set(c.id, { spaceId: c.remoteSpaceId, apps, ok: true, icons, peer: peerGrant(data.peer), ...(name ? { name } : {}), ...(mesh ? { mesh } : {}) });
+          this.entries.set(c.id, { spaceId: c.remoteSpaceId, apps, ok: true, icons, peer: peerGrant(data.peer), counterparts, at: Date.now(), ...(name ? { name } : {}), ...(mesh ? { mesh } : {}) });
           this.links.connections.setRemoteName(c.id, name);
         }
       } catch {
@@ -206,6 +243,13 @@ function meshSite(origin: string, space: string, app: string): string | undefine
     const u = new URL(origin); u.hostname = `${originLabel(spaceIdOf(space, "spaceId"), app)}.${u.hostname}`;
     return u.origin;
   } catch { return undefined; }
+}
+
+/** An app's `counterparts` in a catalogue: a positive integer protocol and a key id; anything else (an older Space sends none) is none. */
+function appCounterparts(raw: unknown): AppCounterparts | undefined {
+  const c = raw as { protocol?: unknown; publisher?: unknown } | null;
+  if (!c || typeof c !== "object" || !Number.isSafeInteger(c.protocol) || (c.protocol as number) < 1 || typeof c.publisher !== "string" || !/^[0-9a-f]{64}$/.test(c.publisher)) return undefined;
+  return { protocol: c.protocol as number, publisher: c.publisher };
 }
 
 /** The `peer` part of a catalogue: known scope names only; an older Space without it grants nothing. */
