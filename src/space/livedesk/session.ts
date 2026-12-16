@@ -1,8 +1,40 @@
 import { boolean, decode, object, oneOf, optional, refine, string, tagged, text } from "../decode.ts";
+import {
+  type Box,
+  type CallKey,
+  callKey,
+  compare,
+  decodeGray,
+  EVIDENCE,
+  EVIDENCE_FAILS_MAX,
+  EVIDENCE_NOISE_PROBE,
+  EVIDENCE_POLL_MS,
+  EVIDENCE_SNAP_CAP_MS,
+  EVIDENCE_WIDTH,
+  EvidenceError,
+  type Gray,
+  hiddenNote,
+  LATE_NOTE,
+  noiseMask,
+  PROVED_NOTE,
+  pointerBox,
+  provedByTool,
+  REPEAT_LOOKBACK,
+  REPEAT_RESULT,
+  SCREEN_CHANGED,
+  SCREEN_UNCHANGED,
+  SETTLE_TABLE,
+  SKIPPED_RESULT,
+  sameCall,
+  settleKindOf,
+  unchangedNote,
+  unionMask,
+  WHERE_WORDS,
+} from "./evidence.ts";
 import { livedeskPrompt } from "./prompt.ts";
 import { ActionQueue, type CancelReason, type Job, type Outcome } from "./queue.ts";
 import { redact, SessionTrace, TRACE_TYPED_CHARS, type TraceSink, traceResult } from "./trace.ts";
-import type { ActionEvent, ClientMessage, DeskHost, DeskInput, Effect, InputMode, OpenedApp, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, Tool, ToolCall, ToolContext } from "./types.ts";
+import type { ActionEvent, AxSnapshot, ClientMessage, DeskHost, DeskInput, Effect, FrontApp, InputMode, OpenedApp, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, Tool, ToolCall, ToolContext } from "./types.ts";
 
 /**
  * One Live Desk session (docs/livedesk.md#shape): one client socket, one RealtimeSession, one DeskHost.
@@ -70,6 +102,11 @@ export type SessionOptions = {
   trace?: TraceSink;
   /** How the sharp screenshot goes up, and how wide; default `SHARP_VIA`, `SHARP_WIDTH`. */
   sharp?: { via?: SharpVia; width?: number };
+  /**
+   * Whether the screen changed after each action (docs/livedesk.md#did-the-screen-change): on by `EVIDENCE`,
+   * `false` turns it off for this session; `decode` reads a picture as luminance (tests give their own).
+   */
+  evidence?: false | { decode?: (jpeg: Uint8Array, size?: { w: number; h: number }) => Promise<Gray> };
 };
 
 /** A confirm question nobody answered is a no (types.ts `ToolContext.confirm`). */
@@ -100,7 +137,25 @@ export const CLOSE_CODES: Record<string, number> = { invalid_request: 4400, loca
 type ConfirmReason = Extract<ServerMessage, { type: "confirm.done" }>["reason"];
 type Pending = { finish: (allow: boolean, reason: ConfirmReason) => void };
 /** A tool's answer held until its batch's screenshot went up (`wantScreenshot`). */
-type HeldResult = { ref: Pick<ToolCall, "id" | "name">; result: unknown; scheduling: Scheduling; gen: number };
+type HeldResult = { ref: Pick<ToolCall, "id" | "name">; result: unknown; scheduling: Scheduling; gen: number; /** It said "no visible change": the sharp screenshot is checked once more before it goes. */ late?: { ev: CallEvidence; run?: LedgerRun } };
+/** What the evidence of one call found (docs/livedesk.md#did-the-screen-change). */
+type CallEvidence = {
+  changed: boolean;
+  where?: "around" | "elsewhere";
+  /** The app the input went to is behind the one in front: a change there may not show. */
+  hidden?: string;
+  /** The tool showed its own effect (`provedByTool`). */
+  proved: boolean;
+  /** No visible change, the target in front, not proved, a screen effect: the guards act on it. */
+  conclusive: boolean;
+  limitMs: number;
+  before: Gray;
+  mask?: Uint8Array;
+  at?: { x: number; y: number };
+  ignore?: Box[];
+};
+/** What a running call did through its host, for the evidence. */
+type Seen = { acted: boolean; at?: { x: number; y: number }; pointer: boolean; realPointer?: { x: number; y: number }; typedTo: Set<number>; refs: string[]; lastKey: boolean };
 /**
  * A sharp screenshot on its way to the model, with the results it carries: being taken (no `jpeg` yet),
  * waiting for the model to be quiet, or `failed` (the results then go with a note).
@@ -222,12 +277,32 @@ export const MAX_UNATTENDED_CALLS = 25;
 export const CHECK_AFTER_MS = 4000;
 /** What the overlay says when the session checked the model (`check`); the client has its own words. */
 export const CHECK_NOTICE = "It ended its turn with nothing changed since your request; it was asked to check.";
+/** The same, when things changed but its last action changed nothing visible, was not run or failed. */
+export const CHECK_DOUBT_NOTICE = "Its last action showed no effect on the screen; it was asked to check.";
 
-/** One run of a tool in the person's current request: what it did, as the tool itself declared it. */
-export type LedgerRun = { name: string; outcome: "ok" | "failed" | "refused" | "cancelled"; effect: Effect };
+/**
+ * One run of a tool in the person's current request: what it did, as the tool itself declared it. `acts`: the
+ * tool is one that changes an app (declared `screen`). `screen`: what the evidence saw, when it could tell
+ * (docs/livedesk.md#did-the-screen-change); `proved`: the tool showed its own effect (a read-back, `changed`).
+ */
+export type LedgerRun = { name: string; outcome: "ok" | "failed" | "refused" | "cancelled"; effect: Effect; acts?: boolean; screen?: "changed" | "unchanged"; proved?: boolean };
 
-/** What counts as having done what the person asked: a change in an app, or work handed off. Opening an app, a note on the overlay and reads do not. */
-export const isChange = (r: LedgerRun) => r.outcome === "ok" && (r.effect === "screen" || r.effect === "work");
+/**
+ * What counts as having done what the person asked: a change in an app, or work handed off. Opening an app, a
+ * note on the overlay and reads do not; nor does input after which nothing visible changed, unless the tool
+ * proved its effect itself. Input the evidence could not judge counts.
+ */
+export const isChange = (r: LedgerRun) => r.outcome === "ok" && (r.effect === "work" || (r.effect === "screen" && (r.screen !== "unchanged" || r.proved === true)));
+
+/** The request's last action leaves its effect unproven: it changed nothing visible, was not run, or failed. */
+export function doubtOf(runs: LedgerRun[]): { name: string; what: string } | undefined {
+  const last = runs.findLast((r) => r.acts);
+  if (!last) return undefined;
+  if (last.outcome === "refused") return { name: last.name, what: "was not run" };
+  if (last.outcome === "failed") return { name: last.name, what: "failed" };
+  if (last.outcome === "ok" && last.effect === "screen" && last.screen === "unchanged" && !last.proved) return { name: last.name, what: "changed nothing visible on the screen" };
+  return undefined;
+}
 
 /** The ledger as words for the model: each run with what it did, at most 12 (the rest counted). */
 export function ledgerText(runs: LedgerRun[]): string {
@@ -241,7 +316,7 @@ export function ledgerText(runs: LedgerRun[]): string {
       case "overlay":
         return "wrote on the overlay only";
       case "screen":
-        return "changed the screen";
+        return r.screen === "unchanged" ? (r.proved ? "nothing visible changed, but read back as done" : "sent, but nothing visible changed") : "changed the screen";
       case "work":
         return "handed off work";
     }
@@ -252,16 +327,38 @@ export function ledgerText(runs: LedgerRun[]): string {
 }
 
 /** The correction sent to the model (`sendText`): facts, not a verdict, so a question the model answered is not harmed. */
-export function checkLine(runs: LedgerRun[]): string {
+export function checkLine(runs: LedgerRun[], o: { early?: boolean } = {}): string {
   return [
     `Check by the session (not the person): since the person's last request nothing in any app was changed. Tools run: ${ledgerText(runs)}; successful changes: none.`,
+    ...(o.early ? [EARLY_LINE] : []),
     "If the request needed a change, make it now with the tools, and say it is done only after a tool result shows the change; content that was already there is not your work. If you told the person it is done, first correct yourself in one sentence.",
     "If you were about to do it, go on. If the person only asked a question, or only asked to open an app or to write a note, say nothing more.",
   ].join(" ");
 }
 
-/** The person's current request (`LiveSession.task`): every tool run since, and whether it was checked. */
-type Task = { by: "text" | "speech"; at: number; runs: LedgerRun[]; checked: boolean };
+const EARLY_LINE = "You spoke in the same turn as your calls, before their results came back: what you said then was not a result.";
+
+/** The correction when things changed, but the request's last action left its effect unproven (`doubtOf`). */
+export function doubtLine(runs: LedgerRun[], doubt: { name: string; what: string }, o: { early?: boolean } = {}): string {
+  return [
+    `Check by the session (not the person): your last action, ${doubt.name}, ${doubt.what}. Tools run: ${ledgerText(runs)}.`,
+    ...(o.early ? [EARLY_LINE] : []),
+    "It is not done until a tool result or the sharp screenshot shows the change: try another way now (ui_snapshot, then ui_act), or tell the person plainly what is in the way, without guessing at a reason. If you told the person it is done, first correct yourself in one sentence.",
+    "If you were about to do it, go on. If the person only asked a question, say nothing more.",
+  ].join(" ");
+}
+
+/**
+ * The person's current request (`LiveSession.task`): every tool run since, and whether it was checked.
+ * `early`: the model spoke in the same turn as acting calls, before their results (a "done" before the
+ * fact), so the check is armed again once their results went out. `recent`: the request's last actions,
+ * with the screen before each, for the repeat guard.
+ */
+type Task = { by: "text" | "speech"; at: number; runs: LedgerRun[]; checked: boolean; early: boolean; recent: { key: CallKey; before: Gray; mask?: Uint8Array }[] };
+
+/** The model's turn so far: it spoke, it called a tool (one that acts), it spoke after the call, results went out after it began. */
+type Turn = { begun: boolean; spoke: boolean; called: boolean; calledActing: boolean; spokeAfterCall: boolean; resultsAfter: boolean };
+const freshTurn = (): Turn => ({ begun: false, spoke: false, called: false, calledActing: false, spokeAfterCall: false, resultsAfter: false });
 
 export class LiveSession {
   private readonly clock: Clock;
@@ -350,9 +447,26 @@ export class LiveSession {
   private readonly taskOf = new Map<string, Task>();
   /** Each running call's effect: the tool's declaration until the run says otherwise (`ToolContext.effect`). */
   private readonly effects = new Map<string, Effect>();
-  /** The model's turn so far: it spoke, it called a tool, results went out after it began. */
-  private turn = { begun: false, spoke: false, called: false, resultsAfter: false };
+  private turn: Turn = freshTurn();
   private checkTimer: unknown;
+
+  /** The evidence (docs/livedesk.md#did-the-screen-change): how pictures are read, and why it stopped, when it did. */
+  private readonly decodePicture: ((jpeg: Uint8Array, size?: { w: number; h: number }) => Promise<Gray>) | undefined;
+  private evidenceOff: string | undefined;
+  private evidenceFails = 0;
+  /** Per call: what the evidence found, what it did through the host. */
+  private readonly evid = new Map<string, CallEvidence>();
+  private readonly seen = new Map<string, Seen>();
+  /** Each call's model batch (one `toolCall` event), and the batch whose rest is skipped: a step of it changed nothing visible. */
+  private batchSeq = 0;
+  private readonly batchOf = new Map<string, number>();
+  private skipBatch: number | undefined;
+  /** Calls answered without running: skipped (the step before changed nothing) or a repeat on the same screen. */
+  private readonly notRun = new Set<string>();
+  /** Snapshot ids to their app, for the app of a `ui_act` ref. */
+  private readonly snapshotApp = new Map<string, string>();
+  /** Input went out after the last call whose evidence settled: the batch's screenshot still waits for the screen. */
+  private actedSinceEvidence = false;
 
   constructor(private readonly opts: SessionOptions) {
     this.clock = opts.clock ?? realClock;
@@ -360,6 +474,7 @@ export class LiveSession {
     this.trace = new SessionTrace(() => this.clock.now(), opts.trace);
     this.via = opts.sharp?.via ?? SHARP_VIA;
     this.sharpWidth = opts.sharp?.width ?? SHARP_WIDTH;
+    this.decodePicture = !EVIDENCE || opts.evidence === false || opts.config.viewOnly ? undefined : (opts.evidence?.decode ?? decodeGray);
     for (const t of opts.tools) this.tools.set(t.decl.name, t);
     this.queue = new ActionQueue({
       run: (job, signal) => {
@@ -368,7 +483,12 @@ export class LiveSession {
         this.effects.set(job.call.id, job.tool.effect);
         if (job.tool.lane === "serial") this.serialCall = job.call.id;
         this.trace.add("tool.start", { id: job.call.id, name: job.call.name, lane: job.tool.lane });
-        return job.tool.run(job.call.args, this.context(job, signal));
+        const skip = this.skipped(job);
+        if (skip) return Promise.resolve(skip);
+        this.seen.set(job.call.id, { acted: false, pointer: false, typedTo: new Set(), refs: [], lastKey: false });
+        const ctx = this.context(job, signal);
+        if (this.evidenceOn && job.tool.lane === "serial" && (job.tool.effect === "screen" || job.tool.effect === "opened")) return this.runWithEvidence(job, signal, ctx);
+        return job.tool.run(job.call.args, ctx);
       },
       done: (job, outcome) => this.toolDone(job, outcome),
       serialIdle: () => this.batchEnded(),
@@ -533,6 +653,7 @@ export class LiveSession {
         this.speaking = true;
         this.turn.begun = true;
         this.turn.spoke = true;
+        if (this.turn.called && !this.turn.resultsAfter) this.turn.spokeAfterCall = true;
         this.cancelCheck();
         this.cancelNudge();
         this.clock.clearTimeout(this.quietTimer);
@@ -552,6 +673,7 @@ export class LiveSession {
         if (e.role === "assistant" && e.text) {
           this.turn.begun = true;
           this.turn.spoke = true;
+          if (this.turn.called && !this.turn.resultsAfter) this.turn.spokeAfterCall = true;
         }
         // The model speaking, or the person: either way it is not stuck, and not done.
         this.cancelNudge();
@@ -566,9 +688,12 @@ export class LiveSession {
         this.cancelCheck();
         this.turn.begun = true;
         this.turn.called = true;
+        if (e.calls.some((c) => this.tools.get(c.name)?.effect === "screen")) this.turn.calledActing = true;
         this.nudgedSinceCall = false;
         if (e.calls.some((c) => this.tools.get(c.name)?.lane === "serial")) this.holdFrames();
+        this.batchSeq++;
         for (const call of e.calls) {
+          this.batchOf.set(call.id, this.batchSeq);
           const tool = this.tools.get(call.name);
           if (!tool) {
             this.task?.runs.push({ name: call.name, outcome: "refused", effect: "none" });
@@ -600,7 +725,7 @@ export class LiveSession {
         this.endAudioSpan("interrupted");
         this.cancelNudge();
         this.cancelCheck();
-        this.turn = { begun: false, spoke: false, called: false, resultsAfter: false };
+        this.turn = freshTurn();
         // A question is open: the person speaking over the model is most likely answering it, and nothing
         // acts while it waits (the confirm holds the serial lane), so the question stays for their words.
         if (!this.confirms.size) this.clearActions();
@@ -611,9 +736,14 @@ export class LiveSession {
         this.endAudioSpan("turnComplete");
         this.flushShots();
         const turn = this.turn;
-        this.turn = { begun: false, spoke: false, called: false, resultsAfter: false };
+        this.turn = freshTurn();
         // A spoken turn with no call, after the last results: the model may think it is done.
         if (turn.spoke && !turn.called && !turn.resultsAfter) this.armCheck();
+        // It spoke after calls that act, before their results: a "done" before the fact is checked once they went out.
+        if (turn.calledActing && turn.spokeAfterCall && this.task && !this.task.checked && !this.opts.config.viewOnly) {
+          this.task.early = true;
+          this.trace.add("claim.early");
+        }
         return this.updateState();
       }
       case "usage": {
@@ -660,10 +790,29 @@ export class LiveSession {
     const host = this.host;
     if (!host) throw new Error("no desktop host");
     const id = job.call.id;
+    const seen = this.seen.get(id);
     return {
       host: this.gate.wrap(host, signal, {
         acted: () => {
           this.actedInBatch = true;
+          this.actedSinceEvidence = true;
+          if (seen) seen.acted = true;
+        },
+        input: (i) => {
+          if (!seen) return;
+          seen.lastKey = (i.type === "key" || i.type === "text") && i.target !== undefined;
+          if (i.type === "pointer" || i.type === "wheel") {
+            if (i.target) seen.pointer = true;
+            else seen.realPointer = { x: i.x, y: i.y };
+          }
+        },
+        snapshot: (s) => {
+          this.snapshotApp.set(s.id, s.app);
+          // The host keeps the last four snapshots; a few more names cost nothing.
+          if (this.snapshotApp.size > 16) this.snapshotApp.delete(this.snapshotApp.keys().next().value ?? "");
+        },
+        acting: (ref) => {
+          seen?.refs.push(ref);
         },
         opened: (o) => {
           this.appOfPid.set(o.pid, o.app);
@@ -676,11 +825,18 @@ export class LiveSession {
           const byPid = this.targeted.get(id) ?? new Map<number, number>();
           this.targeted.set(id, byPid);
           byPid.set(pid, (byPid.get(pid) ?? 0) + 1);
+          // Keys and text by pid may go to an app behind the person's; a click by pid (or by accessibility at a point) only where its window shows.
+          if (seen) {
+            if (seen.lastKey) seen.typedTo.add(pid);
+            else seen.pointer = true;
+            seen.lastKey = false;
+          }
         },
       }),
       signal,
       show: (a) => {
         if (this.ended || signal.aborted) return;
+        if (a.at && seen) seen.at = a.at;
         // Each start is a card of its own; its end reuses the start's id (docs/livedesk.md#tools).
         const prev = this.shown.get(id);
         const actionId = a.phase === "start" || !prev ? `${id}.${++this.actionSeq}` : prev.id;
@@ -727,10 +883,26 @@ export class LiveSession {
     this.effects.delete(call.id);
     const task = this.taskOf.get(call.id);
     this.taskOf.delete(call.id);
+    const ev = this.evid.get(call.id);
+    this.evid.delete(call.id);
+    this.seen.delete(call.id);
+    this.batchOf.delete(call.id);
+    const notRun = this.notRun.delete(call.id);
     if (this.ended) return;
     // The ledger: a call the model withdrew itself is not a run; a result that says it failed is a failure.
-    if (task && !(outcome.kind === "cancelled" && outcome.reason === "withdrawn"))
-      task.runs.push({ name: call.name, outcome: outcome.kind === "cancelled" ? "cancelled" : outcome.kind === "failed" || saysFailed(outcome.result) ? "failed" : "ok", effect });
+    let run: LedgerRun | undefined;
+    if (task && !(outcome.kind === "cancelled" && outcome.reason === "withdrawn")) {
+      run = {
+        name: call.name,
+        outcome: notRun ? "refused" : outcome.kind === "cancelled" ? "cancelled" : outcome.kind === "failed" || saysFailed(outcome.result) ? "failed" : "ok",
+        effect,
+        ...(tool.effect === "screen" ? { acts: true } : {}),
+        // What the evidence saw, when it could tell: a change behind the app in front may not show.
+        ...(ev && !ev.hidden ? { screen: ev.changed ? ("changed" as const) : ("unchanged" as const) } : {}),
+        ...(ev?.proved ? { proved: true } : {}),
+      };
+      task.runs.push(run);
+    }
     this.trace.add("tool.end", {
       id: call.id,
       name: call.name,
@@ -748,7 +920,7 @@ export class LiveSession {
       const phase = outcome.kind === "ok" ? "done" : outcome.kind === "failed" ? "failed" : "cancelled";
       this.send({ type: "action", id: shown.id, phase, kind: shown.kind, label: shown.label, ...(shown.at ? { at: shown.at } : {}), ...(shown.box ? { box: shown.box } : {}) });
     }
-    if (outcome.kind !== "cancelled" && wanted) this.shotLabels.push(shown?.label ?? call.name);
+    if (outcome.kind !== "cancelled" && wanted && !notRun) this.shotLabels.push(shown?.label ?? call.name);
     const rt = this.rt;
     if (!rt || gen !== this.gen) return;
     const ref = { id: call.id, name: call.name };
@@ -766,9 +938,264 @@ export class LiveSession {
       // A silent failure would leave the model believing it worked: it is told when it stops talking.
       answer = { result: { error: outcome.error }, scheduling: tool.scheduling === "silent" ? "when_idle" : tool.scheduling };
     }
+    // Whether the screen changed, said in the answer itself (docs/livedesk.md#did-the-screen-change).
+    if (ev && outcome.kind === "ok") answer.result = withScreen(answer.result, ev);
+    const late = ev?.conclusive && outcome.kind === "ok" ? { ev, ...(run ? { run } : {}) } : undefined;
     // The model goes on from this answer: it must have seen the screen after the action first.
-    if (wanted) this.heldResults.push({ ref, ...answer, gen });
+    if (wanted) this.heldResults.push({ ref, ...answer, gen, ...(late ? { late } : {}) });
     else this.sendResult(ref, answer.result, answer.scheduling);
+  }
+
+  // ───────────── evidence: did the screen change (docs/livedesk.md#did-the-screen-change) ─────────────
+
+  private get evidenceOn(): boolean {
+    return this.decodePicture !== undefined && this.evidenceOff === undefined;
+  }
+
+  /**
+   * A call of a model batch in which a step changed nothing visible (or was a refused repeat): the steps after
+   * it were planned on a screen that is not there, so those that act or ask are answered without running.
+   * Reads still run. The answer is held like the others, so the order of results stays.
+   */
+  private skipped(job: Job): unknown {
+    const { call, tool } = job;
+    if (this.skipBatch === undefined || this.batchOf.get(call.id) !== this.skipBatch || tool.lane !== "serial") return undefined;
+    if (tool.effect === "none" && call.name !== "confirm") return undefined;
+    this.notRun.add(call.id);
+    this.effects.set(call.id, "none");
+    this.wantShot.add(call.id);
+    this.trace.add("evidence.skip", { id: call.id, name: call.name });
+    return SKIPPED_RESULT;
+  }
+
+  /**
+   * A serial call that may change the screen, with evidence around it (never on the event loop: this runs in
+   * the queue). Before: one small picture, and a second a moment later whose differences are animation
+   * (`EVIDENCE_NOISE_PROBE`); the app in front. A repeat of an action of this request on a screen that has
+   * not changed since it ran is refused. After the tool, if it acted: small pictures every `EVIDENCE_POLL_MS`
+   * until the screen changed and held still, or the kind's limit passed (`SETTLE_TABLE`). What was found goes
+   * into the call's answer (`withScreen`), the ledger and the trace (`evidence`). No picture, no evidence:
+   * the call runs as it would without.
+   */
+  private async runWithEvidence(job: Job, signal: AbortSignal, ctx: ToolContext): Promise<unknown> {
+    const { call, tool } = job;
+    const id = call.id;
+    const t0 = this.clock.now();
+    const front = this.frontNow();
+    const before = await this.evidencePicture(signal);
+    const second = before && EVIDENCE_NOISE_PROBE ? await this.evidencePicture(signal) : undefined;
+    const mask = before && second ? noiseMask(before, second) : undefined;
+    const beforeMs = this.clock.now() - t0;
+    if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("cancelled");
+    const task = this.taskOf.get(id);
+    const key = tool.effect === "screen" ? callKey(call, (ref) => this.appOfRef(ref)) : undefined;
+    if (before && key && task) {
+      const last = task.recent.findLast((r) => sameCall(r.key, key));
+      if (last && !compare(last.before, before, unionMask(last.mask, mask) ? { mask: unionMask(last.mask, mask) } : {}).changed) {
+        this.notRun.add(id);
+        this.effects.set(id, "none");
+        this.wantShot.add(id);
+        this.skipBatch = this.batchOf.get(id);
+        this.trace.add("evidence.repeat", { id, name: call.name, beforeMs });
+        this.log(`${call.name} not run: the same action on the same screen changed nothing before`);
+        return REPEAT_RESULT;
+      }
+    }
+    const result = await tool.run(call.args, ctx);
+    if (signal.aborted || !before) return result;
+    if (key && task) {
+      task.recent.push({ key, before, ...(mask ? { mask } : {}) });
+      if (task.recent.length > REPEAT_LOOKBACK) task.recent.shift();
+    }
+    const seen = this.seen.get(id);
+    // Nothing sent, or only moves and waits: nothing to wait for.
+    if (!seen?.acted || this.effects.get(id) === "none") return result;
+    const { quietMs, limitMs } = SETTLE_TABLE[settleKindOf(call)];
+    const ignore = this.modes.get(id) === "foreground" && seen.realPointer ? [pointerBox(seen.realPointer)] : undefined;
+    const how = { ...(seen.at ? { at: seen.at } : {}), ...(mask ? { mask } : {}), ...(ignore ? { ignore } : {}) };
+    const t1 = this.clock.now();
+    const s = await this.settleScreen(before, how, quietMs, limitMs, signal);
+    if (signal.aborted) return result;
+    if (!s) {
+      this.trace.add("evidence", { id, name: call.name, screen: "not measured", beforeMs, ...(this.evidenceOff ? { off: this.evidenceOff } : {}) });
+      return result;
+    }
+    this.actedSinceEvidence = false;
+    const hidden = s.changed ? undefined : this.hiddenTarget(seen, await front);
+    const proved = provedByTool(result);
+    const conclusive = !s.changed && !hidden && !proved && this.effects.get(id) === "screen";
+    this.evid.set(id, { changed: s.changed, ...(s.where ? { where: s.where } : {}), ...(hidden ? { hidden } : {}), proved, conclusive, limitMs, before, ...how });
+    if (conclusive) this.skipBatch = this.batchOf.get(id);
+    this.trace.add("evidence", {
+      id,
+      name: call.name,
+      screen: s.changed ? SCREEN_CHANGED : SCREEN_UNCHANGED,
+      ...(s.where ? { where: s.where } : {}),
+      ...(hidden ? { hidden } : {}),
+      ...(proved ? { proved: true } : {}),
+      ...(conclusive ? { guards: true } : {}),
+      beforeMs,
+      settleMs: this.clock.now() - t1,
+      polls: s.polls,
+      still: s.still,
+      px: s.px,
+    });
+    return result;
+  }
+
+  /**
+   * Until the screen changed from `before` and then held still for `quietMs` (compared poll to poll), or
+   * `limitMs` passed. Undefined when a picture could not be had (or the call was cut off).
+   */
+  private async settleScreen(
+    before: Gray,
+    how: { at?: { x: number; y: number }; mask?: Uint8Array; ignore?: Box[] },
+    quietMs: number,
+    limitMs: number,
+    signal: AbortSignal,
+  ): Promise<{ changed: boolean; where?: "around" | "elsewhere"; polls: number; still: boolean; px: number } | undefined> {
+    const t0 = this.clock.now();
+    const still = { ...(how.mask ? { mask: how.mask } : {}), ...(how.ignore ? { ignore: how.ignore } : {}) };
+    let last = before;
+    let changed = false;
+    let stillSince = 0;
+    let polls = 0;
+    for (;;) {
+      await this.sleep(EVIDENCE_POLL_MS, signal);
+      if (signal.aborted || this.ended) return undefined;
+      const asked = this.clock.now();
+      const fp = await this.evidencePicture(signal);
+      if (!fp) return undefined;
+      polls++;
+      const now = this.clock.now();
+      if (!changed) {
+        if (compare(before, fp, how).changed) {
+          changed = true;
+          stillSince = asked;
+        }
+      } else if (compare(last, fp, still).changed) stillSince = asked;
+      last = fp;
+      const held = changed && now - stillSince >= quietMs;
+      if (held || now - t0 >= limitMs) {
+        // The last picture against the first: a change that went back (a flash) is no change.
+        const d = compare(before, last, how);
+        return { changed: changed && d.changed, ...(d.where ? { where: d.where } : {}), polls, still: held, px: d.px };
+      }
+    }
+  }
+
+  /** One small picture of the screen as luminance; undefined when there is none (after `EVIDENCE_FAILS_MAX` in a row, or a picture that cannot be read, the evidence stops for the session). */
+  private async evidencePicture(signal: AbortSignal): Promise<Gray | undefined> {
+    const host = this.host;
+    const decode = this.decodePicture;
+    if (!host || !decode || this.evidenceOff !== undefined || signal.aborted) return undefined;
+    try {
+      const shot = await this.capped(host.screenshot(EVIDENCE_WIDTH), EVIDENCE_SNAP_CAP_MS);
+      if (!shot) throw new Error(`no picture within ${EVIDENCE_SNAP_CAP_MS} ms`);
+      const g = await decode(shot.jpeg);
+      this.evidenceFails = 0;
+      return g;
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      if (e instanceof EvidenceError || ++this.evidenceFails >= EVIDENCE_FAILS_MAX) {
+        this.evidenceOff = why;
+        this.trace.add("evidence.off", { error: why });
+        this.log(`no evidence of the screen from now on: ${why}`);
+      }
+      return undefined;
+    }
+  }
+
+  /** The app in front now, at most `EVIDENCE_SNAP_CAP_MS` (an `ax` request queued behind a slow one gives up: no app known). */
+  private frontNow(): Promise<FrontApp | undefined> {
+    const host = this.host;
+    if (!host) return Promise.resolve(undefined);
+    return this.capped(
+      host.frontmostApp().catch(() => undefined),
+      EVIDENCE_SNAP_CAP_MS,
+    );
+  }
+
+  /**
+   * The app a call's input went to, when it is not the one in front and the input was keys, text or an
+   * element action (pointer input goes only where its window shows, `computer` checks that): its change may
+   * not show on the screen. Undefined when it was in front, or the app in front is not known.
+   */
+  private hiddenTarget(seen: Seen, front: FrontApp | undefined): string | undefined {
+    if (!front || seen.pointer) return undefined;
+    const apps = new Set<string>();
+    for (const pid of seen.typedTo) {
+      const app = this.appOfPid.get(pid);
+      if (front.pid !== undefined ? pid === front.pid : app === front.app) continue;
+      apps.add(app ?? `the app with pid ${pid}`);
+    }
+    for (const ref of seen.refs) {
+      const app = this.appOfRef(ref);
+      if (app && app.toLowerCase() !== front.app.toLowerCase()) apps.add(app);
+    }
+    return apps.size ? [...apps].join(", ") : undefined;
+  }
+
+  /** The app of a ref `@<snapshot id>:e<n>`, from the snapshots seen through the tools' host. */
+  private appOfRef(ref: string): string | undefined {
+    const snap = /^@?([^:]+):/.exec(ref)?.[1];
+    return snap ? this.snapshotApp.get(snap) : undefined;
+  }
+
+  /**
+   * The results that said "no visible change", against the sharp screenshot taken after the batch: a change
+   * that came after the settle's limit (a slow app) still counts, and their answers say so.
+   */
+  private async lateCheck(late: HeldResult[], jpeg: Uint8Array): Promise<void> {
+    const decode = this.decodePicture;
+    const first = late[0]?.late?.ev.before;
+    if (!decode || !first) return;
+    const g = await this.capped(decode(jpeg, { w: first.w, h: first.h }), EVIDENCE_SNAP_CAP_MS);
+    if (!g) return;
+    for (const h of late) {
+      if (!h.late) continue;
+      const { ev, run } = h.late;
+      const d = compare(ev.before, g, { ...(ev.at ? { at: ev.at } : {}), ...(ev.mask ? { mask: ev.mask } : {}), ...(ev.ignore ? { ignore: ev.ignore } : {}) });
+      if (!d.comparable || !d.changed) continue;
+      ev.changed = true;
+      if (d.where) ev.where = d.where;
+      ev.conclusive = false;
+      if (run) run.screen = "changed";
+      h.result = withScreen(h.result, ev, LATE_NOTE);
+      this.trace.add("evidence.late", { id: h.ref.id, px: d.px });
+    }
+  }
+
+  /** `p`, or undefined when it has not settled within `ms` (by the session's clock) or failed. */
+  private capped<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+    return new Promise((resolve, reject) => {
+      const t = this.clock.setTimeout(() => resolve(undefined), ms);
+      p.then(
+        (v) => {
+          this.clock.clearTimeout(t);
+          resolve(v);
+        },
+        (e: unknown) => {
+          this.clock.clearTimeout(t);
+          reject(e);
+        },
+      );
+    });
+  }
+
+  private sleep(ms: number, signal: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      if (signal.aborted) return resolve();
+      const stop = () => {
+        this.clock.clearTimeout(t);
+        resolve();
+      };
+      const t = this.clock.setTimeout(() => {
+        signal.removeEventListener("abort", stop);
+        resolve();
+      }, ms);
+      signal.addEventListener("abort", stop, { once: true });
+    });
   }
 
   /** After a batch of serial tools: one sharp screenshot, if any of them asked, carrying their held answers. */
@@ -776,9 +1203,12 @@ export class LiveSession {
     this.updateState();
     const acted = this.actedInBatch;
     const answered = this.answeredInBatch;
+    // The evidence already waited for the screen after the batch's last action: no second wait.
+    const unsettled = acted && this.actedSinceEvidence;
     this.actedInBatch = false;
     this.answeredInBatch = false;
-    this.trace.add("batch.end", { acted, held: this.heldResults.length });
+    this.actedSinceEvidence = false;
+    this.trace.add("batch.end", { acted, held: this.heldResults.length, ...(acted && !unsettled ? { settled: "evidence" } : {}) });
     if (!this.shotLabels.length && !this.heldResults.length) {
       // Its results went out as each tool ended: the model goes on from them, or is nudged.
       if (answered) this.armNudge();
@@ -788,7 +1218,7 @@ export class LiveSession {
     const results = this.heldResults;
     this.shotLabels = [];
     this.heldResults = [];
-    this.sendScreenshot(`screen after: ${labels.join(", ")}`, results, acted);
+    this.sendScreenshot(`screen after: ${labels.join(", ") || "skipped steps"}`, results, unsettled);
   }
 
   /**
@@ -842,10 +1272,16 @@ export class LiveSession {
           return;
         }
         this.clock.clearTimeout(shot.timer);
-        shot.jpeg = s.jpeg;
-        shot.readyAt = this.clock.now();
-        this.trace.add("shot.taken", { ms: shot.readyAt - at, bytes: s.jpeg.byteLength, width: s.width, height: s.height });
-        this.flushShots();
+        const ready = () => {
+          shot.jpeg = s.jpeg;
+          shot.readyAt = this.clock.now();
+          this.flushShots();
+        };
+        this.trace.add("shot.taken", { ms: this.clock.now() - at, bytes: s.jpeg.byteLength, width: s.width, height: s.height });
+        // Results that say "no visible change" are checked once more against this later picture (a slow app).
+        const late = shot.results.filter((h) => h.late);
+        if (!late.length) return ready();
+        void this.lateCheck(late, s.jpeg).then(ready, ready);
       },
       (e: unknown) => {
         if (shot.failed !== undefined) return;
@@ -925,6 +1361,8 @@ export class LiveSession {
     if (!sent.length) return;
     this.trace.add("results.sent", { ids: sent, ...(note ? { note } : {}) });
     this.armNudge();
+    // The model spoke of these actions before their results: if it now goes quiet, the check looks.
+    if (this.task?.early && !this.task.checked) this.armCheck();
   }
 
   /** The model called a tool: it is working, and the changing frames slow it down (`FRAMES_WHILE_WORKING`). */
@@ -987,7 +1425,7 @@ export class LiveSession {
   /** The person asked for something (a typed line, a final spoken line that did not answer a question): a new ledger. */
   private newTask(by: Task["by"]): void {
     this.cancelCheck();
-    this.task = { by, at: this.clock.now(), runs: [], checked: false };
+    this.task = { by, at: this.clock.now(), runs: [], checked: false, early: false, recent: [] };
     this.trace.add("task", { by });
   }
 
@@ -1017,12 +1455,22 @@ export class LiveSession {
     if (this.ended || !this.rt || !task || task.checked || !task.runs.length) return;
     // Work still going on, a question open, a pause, the model talking: not the end of anything.
     if (this.queue.serialBusy || this.queue.backgroundBusy || this.shots.length || this.heldResults.length || this.confirms.size || this.autoPaused || this.manualPaused || this.speaking) return;
-    if (task.runs.some(isChange)) return;
+    const changes = task.runs.filter(isChange).length;
+    // Changes were made, but the last action left its effect unproven: the facts once too.
+    const doubt = doubtOf(task.runs);
+    if (changes && !doubt) return;
     task.checked = true;
-    this.trace.add("claim.check", { by: task.by, sinceMs: this.clock.now() - task.at, runs: task.runs.map((r) => ({ name: r.name, outcome: r.outcome, effect: r.effect })), changes: 0 });
-    this.log(`claim check: the model ended its turn with nothing changed (${ledgerText(task.runs)})`);
-    this.rt.sendText(checkLine(task.runs));
-    this.send({ type: "check", text: CHECK_NOTICE });
+    this.trace.add("claim.check", {
+      by: task.by,
+      sinceMs: this.clock.now() - task.at,
+      runs: task.runs.map((r) => ({ name: r.name, outcome: r.outcome, effect: r.effect, ...(r.screen ? { screen: r.screen } : {}), ...(r.proved ? { proved: true } : {}) })),
+      changes,
+      ...(doubt ? { doubt: `${doubt.name} ${doubt.what}` } : {}),
+      ...(task.early ? { early: true } : {}),
+    });
+    this.log(changes ? `claim check: the last action ${doubt?.name} ${doubt?.what}` : `claim check: the model ended its turn with nothing changed (${ledgerText(task.runs)})`);
+    this.rt.sendText(changes && doubt ? doubtLine(task.runs, doubt, { early: task.early }) : checkLine(task.runs, { early: task.early }));
+    this.send({ type: "check", text: changes && doubt ? CHECK_DOUBT_NOTICE : CHECK_NOTICE });
     this.thinking = true;
     this.updateState();
   }
@@ -1347,8 +1795,26 @@ function withNote(result: unknown, note: string): unknown {
   return { result, screenshot: note };
 }
 
+/**
+ * What the evidence found, in the answer itself (docs/livedesk.md#did-the-screen-change): `screen` is
+ * "changed" or "no visible change", `changedWhere` with an action point, `screenNote` what to make of it.
+ */
+function withScreen(result: unknown, ev: CallEvidence, note?: string): unknown {
+  const base: Record<string, unknown> = result && typeof result === "object" && !Array.isArray(result) ? { ...(result as Record<string, unknown>) } : { result };
+  delete base.screenNote;
+  delete base.changedWhere;
+  const screenNote = note ?? (ev.changed ? undefined : ev.proved ? PROVED_NOTE : ev.hidden ? hiddenNote(ev.hidden) : ev.conclusive ? unchangedNote(ev.limitMs) : undefined);
+  return { ...base, screen: ev.changed ? SCREEN_CHANGED : SCREEN_UNCHANGED, ...(ev.changed && ev.where ? { changedWhere: WHERE_WORDS[ev.where] } : {}), ...(screenNote ? { screenNote } : {}) };
+}
+
 /** What the session hears from a tool's wrapped host (`InputGate.wrap`). */
 type WrapHooks = {
+  /** Input the tool sent (before it goes out), for the evidence: where the pointer went, whether keys went by pid. */
+  input?: (input: DeskInput) => void;
+  /** A snapshot the tool read (the app its refs belong to). */
+  snapshot?: (s: AxSnapshot) => void;
+  /** An element action on this ref. */
+  acting?: (ref: string) => void;
   /** The tool sent input, acted on an element or opened an app: the screen may still be changing. */
   acted?: () => void;
   /** `openApp` answered. */
@@ -1472,6 +1938,7 @@ class InputGate {
           return;
         }
         acted();
+        hooks.input?.(input);
         const held = input.target ? this.holdsBackground() : this.held;
         if (held) this.buffer.push({ host, input });
         else host.send(input);
@@ -1517,12 +1984,17 @@ class InputGate {
         hooks.targeted?.(pid);
         return c;
       },
-      axSnapshot: (o) => host.axSnapshot(o),
+      axSnapshot: async (o) => {
+        const s = await host.axSnapshot(o);
+        hooks.snapshot?.(s);
+        return s;
+      },
       axFocused: () => host.axFocused(),
       axAct: async (ref, action, value) => {
         await this.wait(signal);
         if (signal.aborted) throw cancelled();
         acted();
+        hooks.acting?.(ref);
         return host.axAct(ref, action, value);
       },
       get deskActions() {

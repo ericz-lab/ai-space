@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { CHECK_AFTER_MS, CHECK_NOTICE, checkLine, type Clock, CONFIRM_TIMEOUT_MS, FRAMES_HOLD_MAX_MS, FRAMES_RESUME_MS, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, NUDGE_AFTER_MS, NUDGE_LINE, QUIET_CAP_MS, RESUME_AFTER_MS, SETTLE_MAX_MS, SETTLE_MS, SHARP_WIDTH, type SessionRow, type SharpVia, SHOT_TIMEOUT_MS, spokenAnswer } from "./session.ts";
+import { CHECK_AFTER_MS, CHECK_DOUBT_NOTICE, CHECK_NOTICE, checkLine, type Clock, CONFIRM_TIMEOUT_MS, doubtLine, FRAMES_HOLD_MAX_MS, FRAMES_RESUME_MS, isChange, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, NUDGE_AFTER_MS, NUDGE_LINE, QUIET_CAP_MS, RESUME_AFTER_MS, SETTLE_MAX_MS, SETTLE_MS, SHARP_WIDTH, type SessionOptions, type SessionRow, type SharpVia, SHOT_TIMEOUT_MS, spokenAnswer } from "./session.ts";
+import { EVIDENCE_POLL_MS, EVIDENCE_SNAP_CAP_MS, EVIDENCE_WIDTH, LATE_NOTE, PROVED_NOTE, SETTLE_TABLE } from "./evidence.ts";
 import type { TraceSink } from "./trace.ts";
 import { screenshotTool } from "./tools/screenshot.ts";
 import { Cancelled, type AxSnapshot, type DeskHost, type DeskInput, type Effect, type RealtimeAdapter, type RealtimeEvent, type RealtimeOpen, type RealtimeSession, type Scheduling, type ServerMessage, type Tool, type ToolContext } from "./types.ts";
@@ -208,8 +209,12 @@ function handTool(name: string, lane: "serial" | "background" = "serial", schedu
   return { tool, runs };
 }
 
-/** `via` defaults to the client turn here: most tests below were written for it; "the sharp screenshot as a video frame" covers the other. */
-function setup(o: { tools?: Tool[]; idleMs?: number; maxMs?: number; via?: SharpVia; trace?: TraceSink; foreground?: boolean } = {}) {
+/**
+ * `via` defaults to the client turn here: most tests below were written for it; "the sharp screenshot as a
+ * video frame" covers the other. The evidence (did the screen change) is off unless a test turns it on: the
+ * tests before it count the host's screenshots, and the evidence takes small ones of its own.
+ */
+function setup(o: { tools?: Tool[]; idleMs?: number; maxMs?: number; via?: SharpVia; trace?: TraceSink; foreground?: boolean; evidence?: SessionOptions["evidence"] } = {}) {
   const clock = new FakeClock();
   const adapter = new FakeAdapter();
   const host = new FakeHost();
@@ -228,6 +233,7 @@ function setup(o: { tools?: Tool[]; idleMs?: number; maxMs?: number; via?: Sharp
     record: (r) => rows.push(r),
     onEnd: () => ends++,
     sharp: { via: o.via ?? "turn" },
+    evidence: o.evidence ?? false,
     ...(o.trace ? { trace: o.trace } : {}),
   });
   const start = async () => {
@@ -1687,5 +1693,389 @@ describe("the trace", () => {
     const ev = s.session.trace.events;
     expect(ev.filter((e) => e.ev === "model.audio.start")).toHaveLength(1);
     expect(ev.find((e) => e.ev === "model.audio.end")).toMatchObject({ chunks: 3, bytes: 1440, by: "quiet" });
+  });
+});
+
+describe("evidence: did the screen change (docs/livedesk.md#did-the-screen-change)", () => {
+  const W = 480;
+  const H = 300;
+  /** A screen the test paints; the host's pictures are its pixels, read back as they are (no JPEG in between). */
+  const desk = (o: { tools: Tool[]; foreground?: boolean }) => {
+    const px = new Uint8Array(W * H).fill(200);
+    const s = setup({ tools: o.tools, via: "video", idleMs: 0, evidence: { decode: async (b) => ({ w: W, h: H, px: b }) }, ...(o.foreground ? { foreground: true } : {}) });
+    const sizes: (number | undefined)[] = [];
+    /** Runs before each picture: an animation, a slow app. */
+    let before: ((maxWidth?: number) => void) | undefined;
+    s.host.screenshot = async (maxWidth?: number) => {
+      sizes.push(maxWidth);
+      before?.(maxWidth);
+      return { jpeg: px.slice(), width: W, height: H };
+    };
+    const paint = (x0: number, y0: number, x1: number, y1: number, v: number) => {
+      for (let y = y0; y < y1; y++) px.fill(v, y * W + x0, y * W + x1);
+    };
+    return { s, px, paint, sizes, onPicture: (f: (maxWidth?: number) => void) => (before = f) };
+  };
+  /** Time passes by the session's clock, the queue's promises settling in between. */
+  const pass = async (s: ReturnType<typeof setup>, ms: number) => {
+    for (let t = 0; t < ms; t += 10) {
+      s.clock.advance(10);
+      await tick();
+    }
+  };
+  /** A click by pid at (500, 500) on the grid, through the tool's host, shown on the overlay. */
+  const click = (run: ReturnType<typeof handTool>["runs"][number], x = 0.5, y = 0.5) => {
+    run.ctx.show({ phase: "start", kind: "click", label: "click", at: { x, y } });
+    run.ctx.host.send({ type: "pointer", x, y, buttons: 1, target: { pid: 200 } });
+    run.ctx.host.send({ type: "pointer", x, y, buttons: 0, target: { pid: 200 } });
+  };
+  const result = (s: ReturnType<typeof setup>, id: string) => s.adapter.last.results().find((r) => r.id === id)?.result as Record<string, unknown> | undefined;
+  const evidence = (s: ReturnType<typeof setup>) => s.session.trace.events.filter((e) => e.ev === "evidence");
+  const typed = (s: ReturnType<typeof setup>, text: string) => s.session.handleText(JSON.stringify({ type: "text", text }));
+
+  test("a change around the action point: said in the result; done once it held still, with no second wait for the batch", async () => {
+    const act = handTool("computer", "serial", "when_idle");
+    const d = desk({ tools: [act.tool] });
+    await d.s.start();
+    d.s.call("1", "computer", { commands: "click 500 500" });
+    await tick();
+    expect(act.runs).toHaveLength(1);
+    // Two small pictures before it ran: the screen, and a moment later (what differs is animation).
+    expect(d.sizes).toEqual([EVIDENCE_WIDTH, EVIDENCE_WIDTH]);
+    click(act.runs[0]!);
+    d.paint(230, 140, 250, 160, 0);
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish({ ok: true });
+    await pass(d.s, 600);
+    const r = result(d.s, "1")!;
+    expect(r).toMatchObject({ ok: true, screen: "changed", changedWhere: "around the action point" });
+    expect(r.screenNote).toBeUndefined();
+    // Changed at the first look, then still for SETTLE_TABLE.click.quietMs: well under the old SETTLE_MS without a frame.
+    const ev = evidence(d.s)[0]!;
+    expect(ev).toMatchObject({ id: "1", screen: "changed", where: "around", still: true });
+    expect(Number(ev.settleMs)).toBeLessThanOrEqual(SETTLE_TABLE.click.quietMs + 2 * EVIDENCE_POLL_MS);
+    expect(Number(ev.settleMs)).toBeLessThan(SETTLE_MS);
+    // The sharp screenshot and the result right after it: no second wait.
+    const sent = d.s.session.trace.events.find((e) => e.ev === "results.sent")!;
+    expect(sent.t - ev.t).toBeLessThanOrEqual(10);
+    expect(d.s.session.trace.events.find((e) => e.ev === "batch.end")).toMatchObject({ acted: true, settled: "evidence" });
+    expect(d.s.session.trace.events.find((e) => e.ev === "shot.settled")).toBeUndefined();
+    // The sharp screenshot is still the 1280 px one.
+    expect(d.sizes.at(-1)).toBe(SHARP_WIDTH);
+  });
+
+  test("a change elsewhere on the screen (a dialog opened) is a change, and says where", async () => {
+    const act = handTool("computer", "serial", "when_idle");
+    const d = desk({ tools: [act.tool] });
+    await d.s.start();
+    d.s.call("1", "computer", { commands: "click 100 100" });
+    await tick();
+    click(act.runs[0]!, 0.1, 0.1);
+    d.paint(300, 200, 420, 280, 30);
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish({ ok: true });
+    await pass(d.s, 600);
+    expect(result(d.s, "1")).toMatchObject({ screen: "changed", changedWhere: "elsewhere on the screen, not around the action point" });
+  });
+
+  test("no visible change: said with what to do; the rest of the batch is skipped, its reads still run; the claim check doubts it", async () => {
+    const act = handTool("computer", "serial", "when_idle");
+    const save = handTool("ui_act", "serial", "when_idle");
+    const read = handTool("ui_snapshot", "serial", "when_idle", "none");
+    const d = desk({ tools: [act.tool, save.tool, read.tool] });
+    await d.s.start();
+    typed(d.s, "Click Save");
+    d.s.adapter.last.emit({
+      type: "toolCall",
+      calls: [
+        { id: "1", name: "computer", args: { commands: "click 500 500" } },
+        { id: "2", name: "ui_act", args: { ref: "@s1:e2", action: "press" } },
+        { id: "3", name: "ui_snapshot", args: {} },
+      ],
+    });
+    d.s.adapter.last.emit({ type: "turnComplete" });
+    await tick();
+    click(act.runs[0]!);
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish({ ok: true });
+    await pass(d.s, SETTLE_TABLE.click.limitMs + 100);
+    // The press planned after it never ran; the snapshot did.
+    expect(save.runs).toHaveLength(0);
+    expect(read.runs).toHaveLength(1);
+    read.runs[0]!.finish({ ok: true, tree: "…" });
+    await pass(d.s, 50);
+    const r1 = result(d.s, "1")!;
+    expect(r1).toMatchObject({ ok: true, screen: "no visible change" });
+    expect(String(r1.screenNote)).toContain("most likely did not take");
+    expect(result(d.s, "2")).toMatchObject({ ok: false, skipped: true });
+    expect(String(result(d.s, "2")!.error)).toContain("the step before changed nothing visible");
+    expect(evidence(d.s)[0]).toMatchObject({ screen: "no visible change", guards: true, still: false });
+    expect(d.s.session.trace.events.some((e) => e.ev === "evidence.skip" && e.id === "2")).toBe(true);
+    // The read's answer went at once; the held ones after the screenshot, in call order.
+    expect(d.s.adapter.last.results().map((x) => x.id)).toEqual(["3", "1", "2"]);
+    // It says it is done: the facts once, nothing changed.
+    d.s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    d.s.adapter.last.emit({ type: "transcript", role: "assistant", text: "Saved.", final: true });
+    d.s.adapter.last.emit({ type: "turnComplete" });
+    d.s.clock.advance(CHECK_AFTER_MS);
+    const checks = d.s.adapter.last.sent.filter((m) => m.kind === "text" && m.text.startsWith("Check by the session"));
+    expect(checks).toHaveLength(1);
+    expect((checks[0] as { text: string }).text).toContain("computer (sent, but nothing visible changed)");
+    expect((checks[0] as { text: string }).text).toContain("ui_act (refused)");
+  });
+
+  test("animation that goes on by itself (a spinner) is no change; a real change beside it is", async () => {
+    for (const real of [false, true]) {
+      const act = handTool("computer", "serial", "when_idle");
+      const d = desk({ tools: [act.tool] });
+      let frame = 0;
+      // A spinner in the corner turns between any two pictures.
+      d.onPicture(() => d.paint(440, 10, 470, 40, ++frame % 2 ? 0 : 255));
+      await d.s.start();
+      d.s.call("1", "computer", { commands: "click 200 200" });
+      await tick();
+      click(act.runs[0]!, 0.2, 0.2);
+      if (real) d.paint(80, 50, 110, 70, 0);
+      act.runs[0]!.ctx.wantScreenshot();
+      act.runs[0]!.finish({ ok: true });
+      await pass(d.s, SETTLE_TABLE.click.limitMs + 100);
+      expect(result(d.s, "1")).toMatchObject({ screen: real ? "changed" : "no visible change" });
+    }
+  });
+
+  test("the repeat guard: the same click on a screen unchanged since it ran is not run; a Next button that keeps changing the screen is", async () => {
+    const act = handTool("computer", "serial", "when_idle");
+    const d = desk({ tools: [act.tool] });
+    await d.s.start();
+    typed(d.s, "Go through the wizard");
+    const step = async (id: string, commands: string) => {
+      d.s.call(id, "computer", { commands });
+      await tick();
+      return act.runs.at(-1)!;
+    };
+    // Next, three times: each changes the page, so each runs.
+    for (let i = 0; i < 3; i++) {
+      const before = act.runs.length;
+      const run = await step(`n${i}`, "click 900 950");
+      expect(act.runs.length).toBe(before + 1);
+      click(run, 0.9, 0.95);
+      d.paint(0, 0, 200, 100, 10 + i * 60);
+      run.ctx.wantScreenshot();
+      run.finish({ ok: true });
+      await pass(d.s, 500);
+      expect(result(d.s, `n${i}`)).toMatchObject({ screen: "changed" });
+    }
+    // A click that did nothing, then the same click a few points off on the same screen: not run.
+    const run = await step("a", "click 500 500");
+    click(run);
+    run.ctx.wantScreenshot();
+    run.finish({ ok: true });
+    await pass(d.s, SETTLE_TABLE.click.limitMs + 100);
+    expect(result(d.s, "a")).toMatchObject({ screen: "no visible change" });
+    const count = act.runs.length;
+    d.s.call("b", "computer", { commands: "click 504 497" });
+    await pass(d.s, 100);
+    expect(act.runs.length).toBe(count);
+    expect(result(d.s, "b")).toMatchObject({ ok: false, refused: "repeat" });
+    expect(String(result(d.s, "b")!.error)).toContain("the same action on the same screen was just tried and changed nothing");
+    expect(d.s.session.trace.events.some((e) => e.ev === "evidence.repeat" && e.id === "b")).toBe(true);
+    // Another click, or the same one once the screen changed, runs.
+    d.s.call("c", "computer", { commands: "click 300 500" });
+    await tick();
+    expect(act.runs.length).toBe(count + 1);
+    act.runs.at(-1)!.finish({ ok: true });
+    await pass(d.s, 100);
+    d.paint(400, 250, 480, 300, 0);
+    d.s.call("d", "computer", { commands: "click 500 500" });
+    await tick();
+    expect(act.runs.length).toBe(count + 2);
+  });
+
+  test("doubt: things changed, then the last action changed nothing visible; a spoken done gets the facts once", async () => {
+    const act = handTool("computer", "serial", "when_idle");
+    const d = desk({ tools: [act.tool] });
+    await d.s.start();
+    typed(d.s, "Make the title bold");
+    const one = async (id: string, x: number, change: boolean) => {
+      d.s.call(id, "computer", { commands: `click ${x * 1000} 500` });
+      d.s.adapter.last.emit({ type: "turnComplete" });
+      await tick();
+      const run = act.runs.at(-1)!;
+      click(run, x, 0.5);
+      if (change) d.paint(Math.round(x * W) - 5, 145, Math.round(x * W) + 5, 155, 0);
+      run.ctx.wantScreenshot();
+      run.finish({ ok: true });
+      await pass(d.s, SETTLE_TABLE.click.limitMs + 100);
+    };
+    await one("1", 0.2, true);
+    await one("2", 0.7, false);
+    const say = (text: string) => {
+      d.s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+      d.s.adapter.last.emit({ type: "transcript", role: "assistant", text, final: true });
+      d.s.adapter.last.emit({ type: "turnComplete" });
+    };
+    say("The title is bold now.");
+    d.s.clock.advance(CHECK_AFTER_MS);
+    const checks = () => d.s.adapter.last.sent.filter((m) => m.kind === "text" && m.text.startsWith("Check by the session")) as { text: string }[];
+    expect(checks()).toHaveLength(1);
+    expect(checks()[0]!.text).toBe(
+      doubtLine(
+        [
+          { name: "computer", outcome: "ok", effect: "screen", acts: true, screen: "changed" },
+          { name: "computer", outcome: "ok", effect: "screen", acts: true, screen: "unchanged" },
+        ],
+        { name: "computer", what: "changed nothing visible on the screen" },
+      ),
+    );
+    expect(d.s.socket.of("check")).toEqual([{ type: "check", text: CHECK_DOUBT_NOTICE }]);
+    expect(d.s.session.trace.events.find((e) => e.ev === "claim.check")).toMatchObject({ changes: 1, doubt: "computer changed nothing visible on the screen" });
+    say("Sorry, that last click did not take.");
+    d.s.clock.advance(CHECK_AFTER_MS * 3);
+    expect(checks()).toHaveLength(1);
+  });
+
+  test("proof by the tool itself counts without a change on the screen: a setValue read back equal", async () => {
+    const set = handTool("ui_act", "serial", "when_idle");
+    const next = handTool("computer", "serial", "when_idle");
+    const d = desk({ tools: [set.tool, next.tool] });
+    await d.s.start();
+    typed(d.s, "Fill in the name");
+    d.s.adapter.last.emit({
+      type: "toolCall",
+      calls: [
+        { id: "1", name: "ui_act", args: { ref: "@s1:e4", action: "setValue", value: "Ada" } },
+        { id: "2", name: "computer", args: { commands: "key enter" } },
+      ],
+    });
+    d.s.adapter.last.emit({ type: "turnComplete" });
+    await tick();
+    const run = set.runs[0]!;
+    await run.ctx.host.axAct("@s1:e4", "setValue", "Ada");
+    run.ctx.wantScreenshot();
+    run.finish({ ok: true, readBack: { length: 3, equals: true } });
+    await pass(d.s, SETTLE_TABLE.setValue.limitMs + 100);
+    // Not skipped: the tool proved it.
+    expect(next.runs).toHaveLength(1);
+    next.runs[0]!.ctx.host.send({ type: "key", code: "Enter", key: "Enter", down: true, target: { pid: 200 } });
+    next.runs[0]!.ctx.host.send({ type: "key", code: "Enter", key: "Enter", down: false, target: { pid: 200 } });
+    d.paint(0, 0, 100, 50, 0);
+    next.runs[0]!.ctx.wantScreenshot();
+    next.runs[0]!.finish({ ok: true });
+    await pass(d.s, SETTLE_TABLE.enter.limitMs + 100);
+    expect(result(d.s, "1")).toMatchObject({ screen: "no visible change", screenNote: PROVED_NOTE });
+    expect(result(d.s, "2")).toMatchObject({ screen: "changed" });
+    d.s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    d.s.adapter.last.emit({ type: "transcript", role: "assistant", text: "Done.", final: true });
+    d.s.adapter.last.emit({ type: "turnComplete" });
+    d.s.clock.advance(CHECK_AFTER_MS * 2);
+    expect(d.s.adapter.last.sent.filter((m) => m.kind === "text" && m.text.startsWith("Check by the session"))).toHaveLength(0);
+    // Alone, the proved setValue counts as a change in the ledger.
+    expect(isChange({ name: "ui_act", outcome: "ok", effect: "screen", acts: true, screen: "unchanged", proved: true })).toBe(true);
+    expect(isChange({ name: "ui_act", outcome: "ok", effect: "screen", acts: true, screen: "unchanged" })).toBe(false);
+  });
+
+  test("a done said in the same turn as the calls, before their results: checked once they went out", async () => {
+    const act = handTool("computer", "serial", "when_idle");
+    const d = desk({ tools: [act.tool] });
+    await d.s.start();
+    typed(d.s, "Send it");
+    d.s.call("1", "computer", { commands: "click 500 500" });
+    // The model speaks after its call, in the same turn: "done" before any result.
+    d.s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    d.s.adapter.last.emit({ type: "transcript", role: "assistant", text: "Done, it is sent.", final: true });
+    d.s.adapter.last.emit({ type: "turnComplete" });
+    await tick();
+    expect(d.s.session.trace.events.some((e) => e.ev === "claim.early")).toBe(true);
+    click(act.runs[0]!);
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish({ ok: true });
+    await pass(d.s, SETTLE_TABLE.click.limitMs + 100);
+    expect(result(d.s, "1")).toMatchObject({ screen: "no visible change" });
+    // It goes quiet after the results.
+    d.s.clock.advance(CHECK_AFTER_MS);
+    const checks = d.s.adapter.last.sent.filter((m) => m.kind === "text" && m.text.startsWith("Check by the session")) as { text: string }[];
+    expect(checks).toHaveLength(1);
+    expect(checks[0]!.text).toContain("You spoke in the same turn as your calls, before their results came back");
+  });
+
+  test("keys sent by pid to an app behind the one in front: no visible change is no evidence, nothing is skipped", async () => {
+    const act = handTool("computer", "serial", "when_idle");
+    const after = handTool("ui_act", "serial", "when_idle");
+    const d = desk({ tools: [act.tool, after.tool] });
+    d.s.host.frontmostApp = async () => ({ app: "Safari", pid: 100 });
+    await d.s.start();
+    typed(d.s, "Type hello in TextEdit");
+    d.s.adapter.last.emit({
+      type: "toolCall",
+      calls: [
+        { id: "1", name: "computer", args: { commands: 'type "hello"', app: "TextEdit" } },
+        { id: "2", name: "ui_act", args: { ref: "@s1:e1", action: "press" } },
+      ],
+    });
+    await tick();
+    act.runs[0]!.ctx.host.send({ type: "text", text: "hello", target: { pid: 200 } });
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish({ ok: true });
+    await pass(d.s, SETTLE_TABLE.type.limitMs + 100);
+    // Not skipped: what was typed behind may well have taken.
+    expect(after.runs).toHaveLength(1);
+    after.runs[0]!.finish({ ok: true });
+    await pass(d.s, SETTLE_TABLE.click.limitMs + 100);
+    expect(result(d.s, "1")).toMatchObject({ screen: "no visible change" });
+    expect(String(result(d.s, "1")!.screenNote)).toContain("is behind the app in front");
+    expect(evidence(d.s)[0]).toMatchObject({ hidden: "the app with pid 200" });
+    expect(evidence(d.s)[0]!.guards).toBeUndefined();
+  });
+
+  test("a change that came after the limit (a slow app) shows on the sharp screenshot: the result says changed", async () => {
+    const act = handTool("computer", "serial", "when_idle");
+    const d = desk({ tools: [act.tool] });
+    // The app draws only when the sharp screenshot is taken.
+    d.onPicture((w) => {
+      if (w === SHARP_WIDTH) d.paint(200, 100, 280, 200, 0);
+    });
+    await d.s.start();
+    d.s.call("1", "computer", { commands: "click 500 500" });
+    await tick();
+    click(act.runs[0]!);
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish({ ok: true });
+    await pass(d.s, SETTLE_TABLE.click.limitMs + 100);
+    expect(result(d.s, "1")).toMatchObject({ screen: "changed", screenNote: LATE_NOTE });
+    expect(d.s.session.trace.events.some((e) => e.ev === "evidence.late")).toBe(true);
+  });
+
+  test("a picture that never comes: the tool still runs after the cap, captions flow, and the batch settles as before", async () => {
+    const act = handTool("computer", "serial", "when_idle");
+    const d = desk({ tools: [act.tool] });
+    await d.s.start();
+    d.s.host.screenshot = () => new Promise(() => {});
+    d.s.call("1", "computer", { commands: "click 500 500" });
+    await tick();
+    d.s.adapter.last.emit({ type: "transcript", role: "assistant", text: "Clicking", final: true });
+    expect(d.s.socket.of("caption").map((c) => c.text)).toEqual(["Clicking"]);
+    expect(act.runs).toHaveLength(0);
+    await pass(d.s, EVIDENCE_SNAP_CAP_MS + 20);
+    expect(act.runs).toHaveLength(1);
+    expect(d.s.session.trace.events.some((e) => e.ev === "evidence")).toBe(false);
+  });
+
+  test("pictures that cannot be read turn the evidence off for the session; the tool runs", async () => {
+    const act = handTool("computer", "serial", "when_idle");
+    const s = setup({ tools: [act.tool], via: "video", evidence: {} });
+    await s.start();
+    s.call("1", "computer", { commands: "click 500 500" });
+    await tick();
+    await tick();
+    expect(act.runs).toHaveLength(1);
+    expect(s.session.trace.events.find((e) => e.ev === "evidence.off")).toMatchObject({ error: "not a JPEG or PNG" });
+    const shots = s.host.shots;
+    act.runs[0]!.finish({ ok: true });
+    await tick();
+    s.call("2", "computer", { commands: "click 500 500" });
+    await tick();
+    expect(act.runs).toHaveLength(2);
+    // No more evidence pictures.
+    expect(s.host.shots).toBe(shots);
   });
 });
