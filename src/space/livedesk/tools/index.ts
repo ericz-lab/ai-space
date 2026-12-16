@@ -8,6 +8,11 @@
  * for: show the desktop, switch to, hide or minimise an app) needs no such leave: it is the request itself.
  * `privateInput` and `borrowPointer` (SPACE_LIVEDESK_PRIVATE_INPUT, SPACE_LIVEDESK_BORROW_POINTER, default
  * on): the click ladder's later rungs.
+ *
+ * `operator` (docs/livedesk.md#the-operator): the voice model hands screen work to the Operator with `operate`
+ * and keeps only `desk` (instant system actions the person asks for), `screenshot`, notes, `confirm` and
+ * `delegate`; the Operator gets the tools that act (`open_app`, `computer`, `ui_snapshot`, `ui_act`, `desk`,
+ * `screenshot`, `confirm`), sharing the request's target with the voice's `desk`.
  */
 import type { Tool } from "../types.ts";
 import { computerTool, HUMAN } from "./computer.ts";
@@ -16,20 +21,26 @@ import { delegateTool } from "./delegate.ts";
 import { deskTool } from "./desk.ts";
 import { noteTools } from "./note.ts";
 import { type DeskTarget, openAppTool } from "./open.ts";
+import { operateTool, stopOperatingTool } from "./operate.ts";
 import { screenshotTool } from "./screenshot.ts";
 import { uiTools } from "./ui.ts";
 
-export function buildTools(opts: { viewOnly: boolean; denyApps: string[]; foreground?: boolean; privateInput?: boolean; borrowPointer?: boolean; delegate?: (task: string, signal: AbortSignal) => Promise<string> }): Tool[] {
+export function buildTools(opts: { viewOnly: boolean; denyApps: string[]; foreground?: boolean; privateInput?: boolean; borrowPointer?: boolean; operator?: boolean; delegate?: (task: string, signal: AbortSignal) => Promise<string> }): { voice: Tool[]; operator: Tool[] } {
   const ladder = { private: opts.privateInput !== false, borrow: opts.borrowPointer !== false };
   // The request's target app, shared by the tools that name, open, activate or read an app and those that act on it.
   const target: DeskTarget = {};
   const ui = uiTools(opts.denyApps, { ladder, target });
   const notes = noteTools();
+  const desk = deskTool(opts.denyApps, target);
+  const delegate = opts.delegate ? [delegateTool(opts.delegate)] : [];
+  if (opts.operator && !opts.viewOnly) {
+    const operator = [openAppTool(opts.denyApps, target), computerTool(opts.denyApps, HUMAN, { foreground: opts.foreground === true, target, ladder }), ui.snapshot, ui.act, desk, screenshotTool, confirmTool];
+    return { voice: [operateTool(), stopOperatingTool, desk, screenshotTool, notes.note, notes.clear, confirmTool, ...delegate], operator };
+  }
   const tools: Tool[] = [];
   if (!opts.viewOnly) tools.push(openAppTool(opts.denyApps, target), computerTool(opts.denyApps, HUMAN, { foreground: opts.foreground === true, target, ladder }));
   tools.push(ui.snapshot);
-  if (!opts.viewOnly) tools.push(ui.act, deskTool(opts.denyApps, target));
-  tools.push(screenshotTool, notes.note, notes.clear, confirmTool);
-  if (opts.delegate) tools.push(delegateTool(opts.delegate));
-  return tools;
+  if (!opts.viewOnly) tools.push(ui.act, desk);
+  tools.push(screenshotTool, notes.note, notes.clear, confirmTool, ...delegate);
+  return { voice: tools, operator: [] };
 }

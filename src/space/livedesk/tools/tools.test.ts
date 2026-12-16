@@ -119,7 +119,7 @@ describe("delegate", () => {
 });
 
 describe("buildTools", () => {
-  const names = (o: Parameters<typeof buildTools>[0]) => buildTools(o).map((t) => t.decl.name);
+  const names = (o: Parameters<typeof buildTools>[0]) => buildTools(o).voice.map((t) => t.decl.name);
 
   test("all tools, view-only, without delegate", () => {
     expect(names({ viewOnly: false, denyApps: [], delegate: async () => "" })).toEqual(["open_app", "computer", "ui_snapshot", "ui_act", "desk", "screenshot", "note", "clear_notes", "confirm", "delegate"]);
@@ -127,7 +127,7 @@ describe("buildTools", () => {
   });
 
   test("foreground only when the person allowed it: computer then offers it", () => {
-    const computer = (foreground?: boolean) => buildTools({ viewOnly: false, denyApps: [], ...(foreground !== undefined ? { foreground } : {}) }).find((t) => t.decl.name === "computer")!;
+    const computer = (foreground?: boolean) => buildTools({ viewOnly: false, denyApps: [], ...(foreground !== undefined ? { foreground } : {}) }).voice.find((t) => t.decl.name === "computer")!;
     const props = (t: ReturnType<typeof computer>) => Object.keys(t.decl.parameters.properties as object);
     expect(props(computer())).toEqual(["commands", "app", "from"]);
     expect(props(computer(false))).toEqual(["commands", "app", "from"]);
@@ -136,8 +136,19 @@ describe("buildTools", () => {
     expect(computer(true).decl.description).toContain("foreground: true uses the real pointer");
   });
 
+  test("operator mode: the voice hands the screen to operate and keeps desk; the Operator gets the tools that act", () => {
+    const set = buildTools({ viewOnly: false, denyApps: [], operator: true, delegate: async () => "" });
+    expect(set.voice.map((t) => t.decl.name)).toEqual(["operate", "stop_operating", "desk", "screenshot", "note", "clear_notes", "confirm", "delegate"]);
+    expect(set.operator.map((t) => t.decl.name)).toEqual(["open_app", "computer", "ui_snapshot", "ui_act", "desk", "screenshot", "confirm"]);
+    // One desk tool, one target: what the voice brought forward is the Operator's target too.
+    expect(set.voice.find((t) => t.decl.name === "desk")).toBe(set.operator.find((t) => t.decl.name === "desk")!);
+    for (const name of ["operate", "stop_operating"]) expect(set.voice.find((t) => t.decl.name === name)!.lane).toBe("background");
+    // View only: nothing acts, so no Operator either.
+    expect(buildTools({ viewOnly: true, denyApps: [], operator: true }).voice.map((t) => t.decl.name)).toEqual(["ui_snapshot", "screenshot", "note", "clear_notes", "confirm"]);
+  });
+
   test("every declaration has a description with an example and an object schema", () => {
-    for (const t of buildTools({ viewOnly: false, denyApps: [], delegate: async () => "" })) {
+    for (const t of buildTools({ viewOnly: false, denyApps: [], delegate: async () => "" }).voice) {
       expect(t.decl.description).toContain("Example");
       expect(t.decl.parameters.type).toBe("object");
       expect(t.lane === "background").toBe(t.decl.name === "delegate");
@@ -147,7 +158,7 @@ describe("buildTools", () => {
 
 describe("scheduling", () => {
   test("what the model goes on from is when_idle; notes silent; confirm interrupts", () => {
-    const tools = buildTools({ viewOnly: false, denyApps: [], delegate: async () => "" });
+    const tools = buildTools({ viewOnly: false, denyApps: [], delegate: async () => "" }).voice;
     const by = Object.fromEntries(tools.map((t) => [t.decl.name, t.scheduling]));
     // A silent result gives the model no turn: it would wait mute for the person to speak (2026-12-15).
     expect(by).toEqual({

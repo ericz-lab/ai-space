@@ -1,4 +1,4 @@
-import type { RealtimeAdapter, RealtimeEvent, RealtimeOpen, RealtimeSession, Scheduling, ToolCall } from "./types.ts";
+import { Cancelled, type OperatorMessage, type OperatorModel, type OperatorReply, type RealtimeAdapter, type RealtimeEvent, type RealtimeOpen, type RealtimeSession, type Scheduling, type ToolCall, type ToolDecl } from "./types.ts";
 
 /**
  * The dry run's model (docs/livedesk.md#trying-it-without-a-model, `SPACE_LIVEDESK_FAKE=1`): a scripted
@@ -9,7 +9,8 @@ import type { RealtimeAdapter, RealtimeEvent, RealtimeOpen, RealtimeSession, Sch
  * On start it says a line (a caption and a short tone as its "speech"), then calls `note`, a `computer`
  * batch of `move` lines only, and `ui_snapshot` (each only when the session declared it), then ends its
  * turn. A typed message gets its words back as a caption. Microphone audio and frames are counted, not
- * heard.
+ * heard. In operator mode (docs/livedesk.md#the-operator) it hands the moves to `operate` instead, and
+ * `FakeOperatorModel` plays the Operator.
  */
 
 /** The model name a dry run reports and writes in the log. */
@@ -92,8 +93,9 @@ class FakeModelSession implements RealtimeSession {
         if (this.declared.has(name)) calls.push({ id: `fake${++this.seq}`, name, args });
       };
       call("note", { text: "Dry run: nothing on this screen is touched", x: 500, y: 120 });
+      call("operate", { task: "Dry run: move the pointer around the screen", app: "Finder" });
       // Moves only: the fake desk records them, and nothing would click even on a real one.
-      call("computer", { commands: "move 300 300\nmove 700 300\nmove 700 700\nmove 300 700\nmove 500 500" });
+      if (!this.declared.has("operate")) call("computer", { commands: "move 300 300\nmove 700 300\nmove 700 700\nmove 300 700\nmove 500 500" });
       call("ui_snapshot", {});
       if (calls.length) this.emit({ type: "toolCall", calls });
       this.later(() => this.emit({ type: "turnComplete" }), 2);
@@ -130,3 +132,50 @@ class FakeModelSession implements RealtimeSession {
     this.opts.log?.(`fake model closed (${reason ?? "no reason"}), ${Math.round(this.micBytes / 32_000)} s of microphone heard`);
   }
 }
+
+/** The dry run's Operator model, as the status names it. */
+export const FAKE_OPERATOR = "fake/operator";
+
+/** One scripted answer: the step number (from 1), the request; a call, several, or words alone. */
+export type OperatorScript = (n: number, req: { messages: OperatorMessage[]; tools: ToolDecl[] }) => Omit<OperatorReply, "ms"> | Promise<Omit<OperatorReply, "ms">>;
+
+/**
+ * A scripted Operator model (docs/livedesk.md#the-operator): no vendor, no key. The dry run's script moves
+ * the pointer twice and finishes with needs_person (a move changes nothing, so a done would be refused); tests
+ * give their own. `delayMs` before each answer; an abort ends the wait with `Cancelled`.
+ */
+export class FakeOperatorModel implements OperatorModel {
+  readonly model = FAKE_OPERATOR;
+  readonly requests: { messages: OperatorMessage[]; tools: ToolDecl[] }[] = [];
+  finished: Parameters<NonNullable<OperatorModel["finish"]>>[0] | undefined;
+
+  constructor(
+    private readonly script: OperatorScript = dryRunScript,
+    private readonly delayMs = 0,
+  ) {}
+
+  async step(req: { messages: OperatorMessage[]; tools: ToolDecl[]; signal: AbortSignal }): Promise<OperatorReply> {
+    this.requests.push({ messages: req.messages, tools: req.tools });
+    if (req.signal.aborted) throw new Cancelled();
+    if (this.delayMs) {
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(resolve, this.delayMs);
+        req.signal.addEventListener("abort", () => (clearTimeout(t), reject(new Cancelled())), { once: true });
+      });
+    }
+    const out = await this.script(this.requests.length, req);
+    if (req.signal.aborted) throw new Cancelled();
+    return { ...out, ms: this.delayMs };
+  }
+
+  finish(run: Parameters<NonNullable<OperatorModel["finish"]>>[0]): void {
+    this.finished = run;
+  }
+}
+
+const dryRunScript: OperatorScript = (n) => {
+  const call = (name: string, args: Record<string, unknown>): Omit<OperatorReply, "ms"> => ({ calls: [{ id: `fop${n}`, name, args }] });
+  if (n === 1) return call("computer", { commands: "move 350 400" });
+  if (n === 2) return call("computer", { commands: "move 650 400" });
+  return call("finish", { outcome: "needs_person", summary: "Dry run: the Operator only moved its pointer; no model is behind it." });
+};

@@ -4,9 +4,27 @@
 
 The assistant today is turn based: the person speaks or types, a model answers, tools run one after another while everything waits. Working at a computer is not like that. The person wants to keep talking while the assistant works, correct it halfway, and see what it is doing on the screen itself.
 
-## Decision: one realtime model on a standing connection
+## Decision: a voice model on a standing connection, an Operator that acts
 
-One realtime multimodal model (Gemini Live first) takes the microphone's audio and the screen's pictures as they come, speaks back in audio, and calls tools **without waiting for them**. The person can speak over it at any time; what it was saying and doing is dropped.
+Since 2026-12-16 two models share the work ([The Operator](#the-operator)). The voice model listens, talks and hands each task on the screen to the **Operator**, a separate vision and text model that does it one step at a time and reports back. The voice model never waits for it. With no Operator model configured (or `SPACE_LIVEDESK_OPERATOR=0`) the voice model acts itself, as below: single-model mode.
+
+```
+person ── speech ──► voice model (gemini-4-live, realtime socket)        Operator (a chat model with pictures and tools,
+       ◄── speech ──    tools: operate, stop_operating, desk,              through the gateway's chat/completions)
+                        screenshot, note, confirm, delegate                 each step: sharp screenshot + task + last result
+                            │ operate(task, app) ── "started" at once ──►  ──► ONE tool call: open_app, computer,
+                            │                                               ui_snapshot, ui_act, desk, screenshot,
+                            │                                               confirm, or finish(done|failed|needs_person)
+                            │                                                        │
+                            │                     overlay ◄── operator step ─────────┤ runs in the session's serial lane:
+                            │                                                        │ evidence, repeat guard, target,
+                            │ ◄── report when idle: outcome, summary, ──────────────┘ click ladder, deny list, trace
+                            │     what changed (from the ledger)
+                            ▼
+                    says it to the person; the claim check holds its words to the report
+```
+
+The voice model (Gemini Live first) takes the microphone's audio and the screen's pictures as they come, speaks back in audio, and calls tools **without waiting for them**. The person can speak over it at any time; what it was saying and doing is dropped.
 
 Three conditions, each checked in the tests of the part that owns it:
 
@@ -29,6 +47,47 @@ client (Electron)                         Server on the same machine            
 ```
 
 The contract between the parts is `src/space/livedesk/types.ts`. Nothing else is shared.
+
+## The Operator
+
+The single model had to listen, talk, plan and click in one realtime turn, and the runs of 2026-12-16 showed what that costs: it said "done" before results came back or with nothing changed ([The claim check](#the-claim-check)), and its gaps between steps grew with the session ([Speed](#speed)). A realtime voice model is good at the conversation; a chat model that sees one sharp screenshot per step and must answer with exactly one tool call is better at the clicking. So the two are split.
+
+**The voice model's side.** Its tools in operator mode are `operate(task, app?, replace?)`, `stop_operating()`, `desk` (instant system actions: bring an app forward, show the desktop), `screenshot`, `note` / `clear_notes`, `confirm` and `delegate`. `operate` is a background-lane tool like `delegate`: the Gemini call is `NON_BLOCKING`, so the conversation goes on while it runs, and its one result, the Operator's report, comes back `when_idle` once the run ends. Progress goes to the overlay (`operator` messages: `started`, each `step`, `done` with the outcome), not to the voice. One run at a time: a second `operate` is refused unless it says `replace: true`, which stops the first (its report says it was replaced). The prompt tells the voice model to hand every task on the screen to `operate`, to say what it is doing in one sentence, to report the outcome truthfully from the report, and to never claim a result before the report came back (`operateLines` in prompt.ts).
+
+**The Operator's loop** (`OperatorRun` in operator.ts). Each step it gets: its short system prompt (`operatorPrompt`), the task, the history of its calls with their results (text only), and a final user message with the step number, the last result (with the session's `screen: changed` or `no visible change`) and a fresh 1280 px screenshot of the whole screen (only the newest picture is sent). It must answer with one tool call (`tool_choice: required`); coordinates are on the same 0 to 1000 grid as `computer`. Its tools: `open_app`, `computer`, `ui_snapshot`, `ui_act`, `desk`, `screenshot`, `confirm` and `finish(outcome, summary)`; not `note` or `delegate`.
+
+- Every call runs as a tool run of the session (`op<n>` ids) through the serial lane, so the evidence ([Did the screen change](#did-the-screen-change)), the repeat guard, the request's target app, the click ladder, the deny list, the password-field check and the trace all apply as for the voice model's own calls. Its result goes to the Operator, never to the voice. An extra call in the same answer is answered "not run: one action per step"; an unknown tool gets an error result; an answer with no call is told to call one (three in a row end the run as failed).
+- `finish(done)` is checked against the ledger: when no step of the run changed anything, it is refused once with the facts and the Operator goes on; a second `done` is taken, and the report then says nothing changed (the voice model sees that).
+- Limits: 25 steps (`OPERATOR_MAX_STEPS`), 5 minutes a run (`OPERATOR_WALL_MS`), 45 s a model request (`OPERATOR_REQUEST_MS`), four actions in a row that changed nothing visible (`OPERATOR_STUCK_STEPS`) end it as failed. A rate limit or "high demand" answer (429, 503) is waited out once, for what `retry-after` says or 5 and 2 s, at most 20 s.
+- The report: `outcome` (`done`, `failed`, `needs_person`, `stopped`), the Operator's one-sentence `summary`, `changed` (the steps that changed something, typed text redacted to its length), the step count and the seconds. The claim check works on it: while a run goes, a spoken "done" gets the facts once (the Operator is still working on the task); after a report that is not `done`, a turn that claims otherwise is told the report's outcome and summary.
+- Stopping: the hotkey or Esc, the end of the session, a reconnect, `stop_operating`, `replace`, or a plain spoken stop word ("stop", "cancel", "停", "别动", "算了"…, the whole line) stop the run at once: the running step is aborted, queued steps are dropped, the report says `stopped`. The person speaking over the voice model (its `interrupted` event) does not stop the Operator: they may only be talking to the voice.
+- `confirm` from the Operator shows the card, and the voice model is told the question and asked to put it to the person aloud; their spoken yes or no answers it as before.
+- Its usage: one gateway grant per run; the run's tokens, cost and price basis go into the ledger as one row (app `livedesk`, tag `operator`).
+
+**The model.** Configured by `SPACE_LIVEDESK_OPERATOR_MODEL=<provider>/<model>`, a text model of the built-in gateway on a provider with an `openai` base; the call is the gateway's OpenAI Chat Completions passthrough ([model-gateway.md](model-gateway.md)), so the code knows no vendor. For Gemini that base is its OpenAI-compatible endpoint (the `gemini` preset has it since 2026-12-16), which takes `image_url` data URIs, `tools`, `tool_choice` and `reasoning_effort`; Gemini 3's thought signatures ride in `extra_content` of the tool calls, and the Operator sends each assistant message back as it came. The status route reports `operator: {on, model}`, or `{on: false, note}` saying what is missing; a set but unusable model is in `missing` and refuses a session.
+
+Gemini also has a native Computer Use tool (`{"type": "computer_use", "environment": "desktop"}`, on gemini-4 and gemini-3.x flash models, coordinates on a 0 to 999 grid), but only through its Interactions API, not the OpenAI-compatible one. It was not used: plain function calling keeps the Operator vendor neutral and its tools the session's own. Worth a test later.
+
+**Measured on 2026-12-16** (free-tier key, the test Server's gateway, the Operator alone against the real helper and Chrome's local test page; driver: a real `LiveSession` whose voice is a stand-in that calls `operate` once).
+
+One request of a 1268-token screenshot with the tools and `tool_choice: required`, before choosing:
+
+| Model | `reasoning_effort` | Answer |
+| --- | --- | --- |
+| `gemini-3.5-flash-lite` | default | 200 in 8.8 s |
+| `gemini-3.5-flash-lite` | `minimal` | 200 in 2.9 s, a right call (`click 470 467 "good button"`) |
+| `gemini-4-hydrogen` | default | 503 "high demand" after 250 s |
+| `gemini-4-hydrogen`, `gemini-3.8-flash` | `minimal` | 400: thinking level MINIMAL is not supported |
+| `gemini-3.8-flash` | default | 200 in 172 s |
+
+So the Operator ran on `gemini-3.5-flash-lite` with `SPACE_LIVEDESK_OPERATOR_EFFORT=minimal` (paid price $0.30 / $2.50 per million tokens in / out). Two runs of the task "click LD-BRAVO twice, scroll the bordered area down, type hello into LD-INPUT", 28 steps in all:
+
+- Model time a step: 2.9 to 10 s, median about 4.1 s (`modelMs` of `operator.step`). About 5,000 input tokens and 30 output tokens a step (the run of 18 steps: 100,870 in, 520 out; about 3 cents at the paid price).
+- Tool time: a click or scroll by pid 0.7 to 1.2 s, of which the settle 0.4 to 0.8 s and the pictures before it 50 to 90 ms; `desk activate` 2.3 to 3.3 s (its settle 1.8 to 2.6 s); a refused step (the window covered, no element of that name) about 60 ms.
+- Neither run finished the task, and the reason was not the model: the person was working at the Mac meanwhile. Input by pid lands only where Chrome's window is on top, so the Operator brought Chrome forward with `desk activate`, and within the 3 to 6 s of its next model request the person's own app (Claude, Telegram, AI Space) was in front again: of 15 `computer` steps, 8 were refused because another app's window covered the point, with nothing sent, and 5 were sent. `desk activate` also brings Chrome's front window, which in the second run was the person's own X window, not the test page's; there the Operator's clicks named elements of X's page that the click ladder did not find, so nothing was sent to it. The first run ended with `needs_person` ("Chrome is hidden behind other windows"), the second as `failed` after four steps in a row that changed nothing. No input went to any other app (the trace's `targets`: pid 724, Chrome, every time).
+- What it did right: one action a step, names on its clicks, `desk activate` after each "no visible window" result, the click ladder's `from: "borrow"` after a scroll that did not take, `finish` with an honest outcome.
+
+Not yet run: the task finished end to end, the voice model in front of the Operator (`act.ts`), a quiet screen. The open problems are in [Not checked](#not-checked-against-the-real-thing-yet).
 
 ## Reading the screen: three layers
 
@@ -197,6 +256,9 @@ What delivery by pid (rung 2) is known to do (from others' reports; only the Chr
 | `note(text, x?, y?, id?)` / `clear_notes()` | serial | silent | writes on the overlay, typed out letter by letter |
 | `confirm(question)` | serial | interrupt | asks the person before something that cannot be undone; answered with the card's keys or aloud |
 | `delegate(task)` | background | when idle | hands slow work to an AI runtime; the conversation goes on |
+| `operate(task, app?, replace?)` | background | when idle (the report) | operator mode only: hands a task on the screen to the Operator ([The Operator](#the-operator)); its steps run in the serial lane |
+| `stop_operating()` | background | silent | operator mode only: stops the Operator's run at once |
+| `finish(outcome, summary)` | (the Operator's) | | the Operator's last call: `done`, `failed` or `needs_person` with one sentence |
 
 How results are scheduled decides whether the model goes on. A `silent` result is added to the conversation but gives the model no turn, so after a silent `ui_snapshot` it waits mute until the person speaks again, and a task of more than one step stalls after the first. So everything the model goes on from is `when_idle`: what it asked to read (`ui_snapshot`, `screenshot`) and every action (`computer`, `ui_act`), whose outcome it must see before the next step. Only notes stay `silent`. A failure is never silent. A call cut off (the person spoke over it) is answered `cancelled`, silent: the person speaks next.
 
@@ -273,6 +335,9 @@ SPACE_LIVEDESK_VIEW_ONLY=0       # 1 = it watches and talks, never acts
 SPACE_LIVEDESK_FOREGROUND=0      # 1 = it may take the person's pointer and keyboard when the background cannot do a step
 SPACE_LIVEDESK_PRIVATE_INPUT=1   # 0 = a background click never takes the private macOS route (the click ladder's rung 3)
 SPACE_LIVEDESK_BORROW_POINTER=1  # 0 = a background click never borrows the idle pointer for one click (rung 4)
+SPACE_LIVEDESK_OPERATOR_MODEL=   # provider/model of a gateway text model with pictures and tools on an openai base: the Operator; empty = single-model mode
+SPACE_LIVEDESK_OPERATOR=1        # 0 = single-model mode even with an Operator model set
+SPACE_LIVEDESK_OPERATOR_EFFORT=  # none, minimal, low, medium or high: sent as reasoning_effort; empty = the model's default
 SPACE_LIVEDESK_FAKE=0            # 1 = the dry run below (turns Live Desk on by itself)
 SPACE_LIVEDESK_TRACE=0           # 1 = each session's trace to <data dir>/livedesk/trace/<session id>.jsonl, the newest 20 kept
 ```
@@ -285,7 +350,7 @@ Durations take `90s`, `2m`, `1h` or plain seconds. A bad value (a model that is 
 
 `SPACE_LIVEDESK_FAKE=1` runs a dry run: no model key, no vendor, no Screen Recording or Accessibility grant, and nothing on the screen is touched. The session core, the action queue, the tools, the socket and the client's overlay are the real ones; behind them are a scripted model (`fake_model.ts`) and a desk that only records (`FakeDeskHost` in `fake_host.ts`: it never injects input and never reads the real screen).
 
-On start the scripted model says a line (a caption, and a short tone as its "speech" for the overlay's speaker), writes a note, moves the pointer through a few `move` lines in the default background mode (sent by pid to the fake desk's app in front, as on a real Mac; moves only: nothing clicks or types, and the fake desk would not pass them on anyway), takes a `ui_snapshot` of the fake tree, and ends its turn. A typed message comes back as a caption ("You said: …"). Microphone audio is counted, not heard. A dry run writes no ledger row. The status reports the model as `fake/dry-run`.
+On start the scripted model says a line (a caption, and a short tone as its "speech" for the overlay's speaker), writes a note, hands a task to the scripted Operator (`FakeOperatorModel`: the dry run is in operator mode), which moves the pointer through two `move` lines in the default background mode (sent by pid to the fake desk's app in front, as on a real Mac; moves only: nothing clicks or types, and the fake desk would not pass them on anyway) and finishes with `needs_person`, takes a `ui_snapshot` of the fake tree, and ends its turn. A typed message comes back as a caption ("You said: …"). Microphone audio is counted, not heard. A dry run writes no ledger row. The status reports the model as `fake/dry-run`.
 
 ## Per system
 
@@ -306,7 +371,8 @@ On start the scripted model says a line (a caption, and a short tone as its "spe
 - `src/space/livedesk/types.ts`: the contract.
 - `src/space/livedesk/index.ts`: what the Server boots (`createLivedesk`: the configuration, the model, the host, the tools, the ledger; the dry run).
 - `src/space/livedesk/model.ts`: which realtime model and which adapter. `gemini.ts`: the Gemini Live adapter. `src/space/gateway/`: the `realtime` kind and where its socket and key come from.
-- `src/space/livedesk/prompt.ts`: the model's system prompt and the delegated task's.
+- `src/space/livedesk/prompt.ts`: the voice model's system prompt, the Operator's and the delegated task's.
+- `src/space/livedesk/operator.ts`: the Operator's loop (`OperatorRun`) and its model through the gateway (`gatewayOperatorModel`); `tools/operate.ts`: `operate` and `stop_operating`.
 - `src/space/livedesk/host.ts`: `DeskHost` over the desktop helper. `src/space/desktop/macos_helper.swift`, `linux_helper.py` with `linux_ax.py` (the tree over AT-SPI): `snap`, `ax`, `watchInput`.
 - `src/space/livedesk/session.ts`, `queue.ts`, `api.ts`, `config.ts`: the session core, the action queue, the routes and the configuration. `trace.ts`: the session's trace. `evidence.ts`: whether the screen changed after an action (the pictures, the comparison, the settle table, the repeat guard, the words of `screen`).
 - `src/space/livedesk/tools/`: the tools; `open.ts` is `open_app` and the request's target app, `desk.ts` is `desk`, `computer.ts` holds the table of system shortcuts it refuses.
@@ -321,6 +387,8 @@ On start the scripted model says a line (a caption, and a short tone as its "spe
 - More `desk` actions: Mission Control and Spotlight (only through private APIs or the person's configurable shortcuts), the lock screen, volume and brightness, undoing `show_desktop` in one step (today `unhide` per app, from the list it answers), `desk` on Linux.
 
 ## Not checked against the real thing yet
+
+- The Operator ([The Operator](#the-operator)): a whole task finished on the real screen, and a session with the voice model handing it over. The runs of 2026-12-16 were cut short by the person's own work: the Operator cannot keep a window in front while the person uses the Mac, and `desk activate` raises the app's front window, not the one the task is about. Not decided: raising a named window, reading browsers through `ui_snapshot` / `ui_act` (which act behind other windows), or waiting for the person to be idle.
 
 - A whole session against the vendor with actions. On 2026-12-15 a whole session ran against `gemini-4-live` on macOS in view-only mode through the real helper: ready in 1.6 s, a spoken Chinese question was transcribed, and the model answered from the live frames of the real screen. That run is also what showed that `silent` results leave the model mute: asked to call `ui_snapshot` and name three buttons, it called the tool, the session went from acting to listening, and the model said nothing more until spoken to. The `when_idle` scheduling above is the fix; it has not been run against the vendor yet. Before that, the adapter alone was run against Gemini Live on 2026-12-15 with a free-tier key, on `gemini-4-live` and `gemini-3.8-live`: the `x-goog-api-key` header, the setup (`parametersJsonSchema`, `NON_BLOCKING`, session resumption, both transcriptions) and a tool call were accepted, and a socket opened in about a second; the model read a flight number off `realtimeInput.video` frames and a price off a `sendImage` picture; spoken Chinese came back as a `user` transcript; with a tool left unanswered it answered a new question, then reported the tool's `when_idle` result afterwards. Also seen: it does not keep talking by itself while a tool runs (it ends its turn and waits to be spoken to), and `gemini-3.8-live` sent `interrupted` when text arrived mid-turn.
 - Acting in the background against real apps: `open_app` (`NSWorkspace.openApplication` from a helper with no run loop of its own, whether a launched app's first window comes up in front of the person's), delivery by pid to native apps (keys, text, clicks, scrolls, the window fields; to Chrome it was run, see the click ladder), `windowAt` with the real overlay on screen, `select`, `confirm` and `raise`, and whether events posted to a pid pass the input watch's tap.

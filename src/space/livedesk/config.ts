@@ -12,6 +12,9 @@ import { isOn } from "../terminal/config.ts";
  *   SPACE_LIVEDESK_FOREGROUND=0      1 = it may take the person's pointer and keyboard when the background cannot do a step
  *   SPACE_LIVEDESK_PRIVATE_INPUT=1   0 = a background click never takes the private macOS route (SkyLight's post to one app)
  *   SPACE_LIVEDESK_BORROW_POINTER=1  0 = a background click never borrows the idle pointer for one click
+ *   SPACE_LIVEDESK_OPERATOR_MODEL=   provider/model of a gateway chat model with vision and tools on an openai base: the Operator
+ *   SPACE_LIVEDESK_OPERATOR=         0 = the voice model acts on the screen itself (single-model mode); default on when an Operator model is set
+ *   SPACE_LIVEDESK_OPERATOR_EFFORT=  the Operator's reasoning_effort (minimal, low, medium, high); empty = the model's default
  *   SPACE_LIVEDESK_FAKE=0            1 = a dry run: a scripted model and a desk that records only (fake_model.ts); turns Live Desk on
  *
  * Parsed the way desktop/config.ts parses its own: a bad value is replaced by the default with a warning,
@@ -43,6 +46,14 @@ export type LivedeskConfig = {
   borrowPointer: boolean;
   /** The dry run (docs/livedesk.md#trying-it-without-a-model): no model, no key, no screen touched. */
   fake: boolean;
+  /**
+   * The Operator (docs/livedesk.md#the-operator): `provider/model` of the vision model that acts on the screen
+   * for the voice model, empty when none is set; `operator` false when SPACE_LIVEDESK_OPERATOR=0 keeps the old
+   * single-model mode although one is set; `operatorEffort` its reasoning effort, empty for the model's default.
+   */
+  operatorModel: string;
+  operator: boolean;
+  operatorEffort: string;
 };
 
 export type LivedeskLoad = { config: LivedeskConfig; warnings: string[] };
@@ -85,6 +96,9 @@ const MAX_MAX_MS = 4 * 3_600_000;
 /** `provider/model`, as the gateway names its models. */
 const MODEL_PATTERN = /^[A-Za-z0-9][\w.-]*\/[\w.:@-]+$/;
 
+/** OpenAI's `reasoning_effort` values (Gemini maps them to its thinking levels; not every model takes every one). */
+const EFFORTS = ["none", "minimal", "low", "medium", "high"];
+
 /** `90s`, `2m`, `1h`, or plain seconds; undefined when it is none of them. */
 export function parseDuration(raw: string): number | undefined {
   const m = raw.trim().match(/^(\d+(?:\.\d+)?)\s*(s|m|h)?$/);
@@ -124,6 +138,17 @@ export function loadLivedeskConfig(env: Record<string, string | undefined> = pro
 
   const fake = isOn(env.SPACE_LIVEDESK_FAKE);
 
+  let operatorModel = env.SPACE_LIVEDESK_OPERATOR_MODEL?.trim() ?? "";
+  if (operatorModel && !MODEL_PATTERN.test(operatorModel)) {
+    warnings.push(`SPACE_LIVEDESK_OPERATOR_MODEL "${operatorModel}" is not provider/model; no Operator`);
+    operatorModel = "";
+  }
+  let operatorEffort = env.SPACE_LIVEDESK_OPERATOR_EFFORT?.trim().toLowerCase() ?? "";
+  if (operatorEffort && !EFFORTS.includes(operatorEffort)) {
+    warnings.push(`SPACE_LIVEDESK_OPERATOR_EFFORT "${operatorEffort}" is not one of ${EFFORTS.join(", ")}; using the model's default`);
+    operatorEffort = "";
+  }
+
   // The operator's list only adds: the built-in one cannot be emptied from the .env.
   const own = (env.SPACE_LIVEDESK_DENY_APPS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   const seen = new Set<string>();
@@ -136,7 +161,7 @@ export function loadLivedeskConfig(env: Record<string, string | undefined> = pro
 
   return {
     // The dry run is a way to see Live Desk at all: it needs no second switch.
-    config: { enabled: isOn(env.SPACE_LIVEDESK) || fake, model, idleMs, maxMs, denyApps, viewOnly: isOn(env.SPACE_LIVEDESK_VIEW_ONLY), foreground: isOn(env.SPACE_LIVEDESK_FOREGROUND), privateInput: !isOff(env.SPACE_LIVEDESK_PRIVATE_INPUT), borrowPointer: !isOff(env.SPACE_LIVEDESK_BORROW_POINTER), fake },
+    config: { enabled: isOn(env.SPACE_LIVEDESK) || fake, model, idleMs, maxMs, denyApps, viewOnly: isOn(env.SPACE_LIVEDESK_VIEW_ONLY), foreground: isOn(env.SPACE_LIVEDESK_FOREGROUND), privateInput: !isOff(env.SPACE_LIVEDESK_PRIVATE_INPUT), borrowPointer: !isOff(env.SPACE_LIVEDESK_BORROW_POINTER), fake, operatorModel, operator: !isOff(env.SPACE_LIVEDESK_OPERATOR), operatorEffort },
     warnings,
   };
 }

@@ -352,6 +352,54 @@ export interface ToolContext {
    * `computer` lines that only move or wait change nothing. Optional, as `inputMode`.
    */
   effect?(effect: Effect): void;
+  /**
+   * Starts an Operator run (docs/livedesk.md#the-operator) and resolves with its report when it ends; only the
+   * voice model's `operate` has it, and only in operator mode. Rejects when a run is going and `replace` is not
+   * true, or there is no Operator.
+   */
+  operate?(o: { task: string; app?: string; replace?: boolean }): Promise<OperatorReport>;
+  /** Stops the Operator run going now (its report then comes back to `operate`); the task it was on, or undefined when none runs. */
+  stopOperating?(why: string): string | undefined;
+}
+
+// ───────────────────────────── the Operator ─────────────────────────────
+
+/**
+ * How an Operator run ended (docs/livedesk.md#the-operator): `done` (its `finish(done)` was accepted against
+ * the evidence ledger), `failed` (it could not: its own `finish(failed)`, a limit, the model failing),
+ * `needs_person` (a step only the person can do: a password, a choice, a page it cannot reach), `stopped`
+ * (the person, the voice model or a newer run stopped it).
+ */
+export const OPERATOR_OUTCOMES = ["done", "failed", "needs_person", "stopped"] as const;
+export type OperatorOutcome = (typeof OPERATOR_OUTCOMES)[number];
+
+/** What an Operator run reports back to the voice model, as `operate`'s result. */
+export type OperatorReport = {
+  outcome: OperatorOutcome;
+  /** One sentence: the Operator's own words, or the session's when a limit ended it. */
+  summary: string;
+  /** The steps after which the screen changed (or the tool proved its effect), from the evidence ledger, in order. */
+  changed: string[];
+  steps: number;
+  ms: number;
+};
+
+/** One message of an Operator's conversation (OpenAI Chat's shape, which the gateway forwards as it is). */
+export type OperatorMessage =
+  | { role: "system" | "user"; content: string | ({ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } })[] }
+  | { role: "assistant"; content: string | null; tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[] }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+/** What one Operator model request answered: its tool calls (the loop runs the first), any words, what it cost. */
+export type OperatorReply = { calls: ToolCall[]; text?: string; usage?: { inputTokens: number; outputTokens: number }; ms: number };
+
+/** The Operator's model: plain request and response, vision and tools (operator.ts `gatewayOperatorModel`, fake_model.ts `FakeOperatorModel`). */
+export interface OperatorModel {
+  /** `provider/model` as the gateway names it. */
+  readonly model: string;
+  step(req: { messages: OperatorMessage[]; tools: ToolDecl[]; signal: AbortSignal }): Promise<OperatorReply>;
+  /** The run is over (called once): the model writes its one ledger row for all the run's requests. */
+  finish?(run: { ok: boolean; error?: string; startedAt: number; durationMs: number; steps: number }): void;
 }
 
 /**
@@ -439,6 +487,11 @@ export type ServerMessage =
    * correct itself. `text`: the same in English, for a client without words of its own.
    */
   | { type: "check"; text: string }
+  /**
+   * The Operator's progress (docs/livedesk.md#the-operator): `started` with the task, `step` with what it does
+   * now (its step number), `done` with how it ended (`outcome`) and its summary. `text`: the Server's words, in English.
+   */
+  | { type: "operator"; phase: "started" | "step" | "done"; text: string; step?: number; outcome?: OperatorOutcome }
   /** Drop the speech still queued for the speaker (the person spoke over it). */
   | { type: "flush" }
   | { type: "error"; code: "invalid_request" | "local_only" | "no_model" | "no_host" | "unavailable" | "busy"; message: string }
@@ -453,6 +506,11 @@ export type LivedeskStatus = {
   on: boolean;
   /** The realtime model a session would use. */
   model?: string;
+  /**
+   * The Operator (docs/livedesk.md#the-operator): `on` when the voice model hands screen work to it, its model,
+   * and `note` saying why the session runs in single-model mode when it is off.
+   */
+  operator: { on: boolean; model?: string; note?: string };
   viewOnly: boolean;
   /** A session is open now. */
   active: boolean;

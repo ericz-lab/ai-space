@@ -10,7 +10,8 @@ import type { LivedeskConfig } from "./config.ts";
 import { DELEGATE_SYSTEM } from "./prompt.ts";
 import { type Clock, CLOSE_CODES, type LiveHost, LiveSession, type SessionRow } from "./session.ts";
 import type { TraceSink } from "./trace.ts";
-import type { LivedeskStatus, RealtimeAdapter, ServerMessage, Tool } from "./types.ts";
+import type { OperatorRow } from "./operator.ts";
+import type { LivedeskStatus, OperatorModel, RealtimeAdapter, ServerMessage, Tool } from "./types.ts";
 
 /**
  * Live Desk's routes (docs/livedesk.md#shape) and the one session they allow at a time.
@@ -27,6 +28,8 @@ import type { LivedeskStatus, RealtimeAdapter, ServerMessage, Tool } from "./typ
 /** The ledger's app and tag of a session row, and the tag of a task `delegate` hands over (under the app `space`). */
 const LIVEDESK_APP = "livedesk";
 const LIVEDESK_TAG = "live";
+/** An Operator run's row (docs/livedesk.md#the-operator). */
+const OPERATOR_TAG = "operator";
 export const LIVEDESK_DELEGATE_TAG = "livedesk-delegate";
 /** A delegated task gives up after this long; the conversation never waited for it. */
 const DELEGATE_TIMEOUT_MS = 15 * 60_000;
@@ -41,13 +44,22 @@ export type LiveAttachment = WsAttachment & { abandon(): void };
 /** `provider`: told `modelFailed` when the model failed a session (the gateway rests it). */
 export type RealtimeChoice = { adapter: RealtimeAdapter; model: string; provider?: string } | { error: string };
 
+/**
+ * The Operator (docs/livedesk.md#the-operator): its model and a maker of one per run; `off` with the reason
+ * the session runs in single-model mode (none configured, or switched off); `error` when one is configured
+ * but cannot be used (a session is then refused: the person asked for it).
+ */
+export type OperatorChoice = { model: string; make: () => OperatorModel } | { off: string } | { error: string };
+
 export type LivedeskServiceOptions = {
   config: LivedeskConfig;
   /** Read again for every status and every session: the gateway's models change while the Server runs. */
   resolveModel: () => RealtimeChoice;
   openHost: () => Promise<LiveHost>;
-  /** The tools of one session (tools/index.ts `buildTools`). */
-  tools: () => Tool[];
+  /** The tools of one session (tools/index.ts `buildTools`): the voice model's, and the Operator's in operator mode. */
+  tools: (operator: boolean) => { voice: Tool[]; operator: Tool[] };
+  /** Read again for every status and every session, as the realtime model is. Absent: single-model mode. */
+  resolveOperator?: () => OperatorChoice;
   /** What the host lacks for a session, in words (the desktop helper's probe); empty = nothing. */
   probe?: () => Promise<string[]>;
   /** One ledger row per session (`ledgerRow`). */
@@ -86,8 +98,16 @@ export class LivedeskService {
     if (!c.enabled) missing.push("Live Desk is off (SPACE_LIVEDESK=1 turns it on)");
     const model = this.opts.resolveModel();
     if ("error" in model) missing.push(model.error);
+    const op = this.operatorChoice();
+    if ("error" in op) missing.push(op.error);
     if (c.enabled) missing.push(...(await this.hostMissing()));
-    return { ok: true, on: c.enabled, ...("model" in model ? { model: model.model } : {}), viewOnly: c.viewOnly, active: this.taken, idleMs: c.idleMs, maxMs: c.maxMs, missing };
+    const operator = "make" in op ? { on: true, model: op.model } : { on: false, ...("off" in op ? { note: op.off } : {}) };
+    return { ok: true, on: c.enabled, ...("model" in model ? { model: model.model } : {}), operator, viewOnly: c.viewOnly, active: this.taken, idleMs: c.idleMs, maxMs: c.maxMs, missing };
+  }
+
+  private operatorChoice(): OperatorChoice {
+    if (this.opts.config.viewOnly) return { off: "view only: nothing acts on the screen" };
+    return this.opts.resolveOperator?.() ?? { off: "no Operator: the voice model acts on the screen itself (single-model mode)" };
   }
 
   private async hostMissing(): Promise<string[]> {
@@ -113,6 +133,9 @@ export class LivedeskService {
     if (this.taken) return refusal("busy", "a Live Desk session is already open on this machine");
     const model = this.opts.resolveModel();
     if ("error" in model) return refusal("no_model", model.error);
+    const op = this.operatorChoice();
+    if ("error" in op) return refusal("no_model", op.error);
+    const tools = this.opts.tools("make" in op);
     this.taken = true;
     const id = `ld${Date.now().toString(36)}${(++this.seq).toString(36)}`;
     let ws: ServerWebSocket<WsData> | undefined;
@@ -130,7 +153,8 @@ export class LivedeskService {
       model: model.model,
       adapter: model.adapter,
       openHost: this.opts.openHost,
-      tools: this.opts.tools(),
+      tools: tools.voice,
+      ...("make" in op ? { operator: { tools: tools.operator, model: op.make } } : {}),
       config: c,
       ...(trace ? { trace } : {}),
       ...(this.opts.clock ? { clock: this.opts.clock } : {}),
@@ -230,6 +254,28 @@ export function ledgerRow(model: Pick<ModelService, "recordExternal">, priceOf?:
       ...(costUsd !== undefined ? { costUsd } : {}),
       // The gateway's priced form (docs/model-gateway.md#prices): a price that changes later costs the row again.
       priceBasis: [answer],
+    });
+  };
+}
+
+/** One Operator run's row through the model ledger: app `livedesk`, tag `operator`, the gateway's tokens and cost for all its requests. */
+export function operatorLedgerRow(model: Pick<ModelService, "recordExternal">): (row: OperatorRow) => void {
+  return (row) => {
+    model.recordExternal({
+      app: LIVEDESK_APP,
+      tag: OPERATOR_TAG,
+      model: row.model,
+      backend: "gateway",
+      origin: "run",
+      ok: row.ok,
+      ...(row.error ? { error: row.error } : {}),
+      startedAt: row.startedAt,
+      durationMs: row.durationMs,
+      promptChars: row.promptChars,
+      outputChars: row.outputChars,
+      ...(row.usage ? { usage: row.usage } : {}),
+      ...(row.costUsd !== undefined ? { costUsd: row.costUsd } : {}),
+      ...(row.priceBasis ? { priceBasis: row.priceBasis } : {}),
     });
   };
 }

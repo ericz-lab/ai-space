@@ -33,7 +33,7 @@ test("a whole dry run in the default background mode: caption, speech, a note, p
     adapter: new FakeModel({ stepMs: 0, log: (l) => logs.push(l) }),
     openHost: async () => host,
     // The defaults, as SPACE_LIVEDESK_FAKE=1 builds them: the background (docs/livedesk.md#two-pointers).
-    tools: buildTools({ viewOnly: false, denyApps: [] }),
+    tools: buildTools({ viewOnly: false, denyApps: [] }).voice,
     config: { idleMs: 0, maxMs: 60_000, viewOnly: false },
   });
   const of = <T extends ServerMessage["type"]>(t: T) => messages.filter((m): m is Extract<ServerMessage, { type: T }> => m.type === t);

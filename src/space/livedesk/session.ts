@@ -33,10 +33,11 @@ import {
   unionMask,
   WHERE_WORDS,
 } from "./evidence.ts";
-import { livedeskPrompt } from "./prompt.ts";
+import { OperatorRun, type OperatorStep } from "./operator.ts";
+import { livedeskPrompt, operatorPrompt } from "./prompt.ts";
 import { ActionQueue, type CancelReason, type Job, type Outcome } from "./queue.ts";
 import { redact, SessionTrace, TRACE_TYPED_CHARS, type TraceSink, traceResult } from "./trace.ts";
-import type { ActionEvent, AxSnapshot, ClickRung, ClientMessage, DeskHost, DeskInput, Effect, FrontApp, InputMode, OpenedApp, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, Tool, ToolCall, ToolContext } from "./types.ts";
+import type { ActionEvent, AxSnapshot, ClickRung, ClientMessage, DeskHost, DeskInput, Effect, FrontApp, InputMode, OpenedApp, OperatorModel, OperatorReport, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, Tool, ToolCall, ToolContext } from "./types.ts";
 
 /**
  * One Live Desk session (docs/livedesk.md#shape): one client socket, one RealtimeSession, one DeskHost.
@@ -109,6 +110,12 @@ export type SessionOptions = {
    * `false` turns it off for this session; `decode` reads a picture as luminance (tests give their own).
    */
   evidence?: false | { decode?: (jpeg: Uint8Array, size?: { w: number; h: number }) => Promise<Gray> };
+  /**
+   * Operator mode (docs/livedesk.md#the-operator): the voice model's `operate` starts a run of the Operator, whose
+   * tools these are and whose model `model()` makes for each run (one ledger row per run); its steps run through
+   * this session's serial lane. Absent: the voice model acts itself (single-model mode).
+   */
+  operator?: { tools: Tool[]; model: () => OperatorModel; limits?: ConstructorParameters<typeof OperatorRun>[2]["limits"] };
 };
 
 /** A confirm question nobody answered is a no (types.ts `ToolContext.confirm`). */
@@ -191,6 +198,13 @@ type Shown = { id: string; label: string; kind: ActionEvent["kind"]; phase: Acti
  */
 const SPOKEN_YES = new Set(["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "go ahead", "do it", "yes please", "yes do it", "confirm", "confirmed", "correct", "是", "是的", "好", "好的", "可以", "行", "对", "确认", "没问题"]);
 const SPOKEN_NO = new Set(["no", "nope", "nah", "no thanks", "don't", "do not", "dont", "cancel", "stop", "wait", "不", "不要", "不用", "不行", "不可以", "别", "取消", "停", "算了"]);
+
+/** The person's whole final line, said while the Operator works and no question is open, that stops it at once. */
+const SPOKEN_STOP = new Set(["stop", "stop it", "stop that", "stop now", "cancel", "cancel it", "停", "停下", "停止", "停一下", "别动", "取消", "算了", "不要了"]);
+
+export function spokenStop(line: string): boolean {
+  return SPOKEN_STOP.has(line.toLowerCase().replace(/[\p{P}\p{S}]+/gu, " ").replace(/\s+/g, " ").trim());
+}
 
 /** true, false, or null when the line is not an unambiguous yes or no. */
 export function spokenAnswer(line: string): boolean | null {
@@ -356,6 +370,20 @@ export function doubtLine(runs: LedgerRun[], doubt: { name: string; what: string
   ].join(" ");
 }
 
+/** While the Operator works: the voice model ended a spoken turn, and it may have said "done" (once per run). */
+export function operatorBusyLine(o: { task: string; steps: number; current?: string }): string {
+  return `Check by the session (not the person): the Operator is still working on "${o.task.slice(0, 200)}" (${o.steps} step${o.steps === 1 ? "" : "s"} so far${o.current ? `, now: ${o.current}` : ""}); nothing is reported done yet. Do not tell the person it is done: its report comes back as the result of operate. If you already said only that it is working, say nothing more.`;
+}
+
+/** The Operator's run ended without doing the task (or changed nothing): the voice model is told the report's facts once. */
+export function operatorReportLine(r: OperatorReport): string {
+  return [
+    `Check by the session (not the person): the Operator's report for this request is ${r.outcome}: ${r.summary} Changed on the screen: ${r.changed.length ? r.changed.join("; ") : "nothing"}.`,
+    r.outcome === "done" ? "Nothing changed, so it is not done." : "So it is not done.",
+    "Tell the person that in one sentence, without guessing at a reason; if you told them it is done, first correct yourself. If you already told them exactly that, say nothing more.",
+  ].join(" ");
+}
+
 /**
  * The person's current request (`LiveSession.task`): every tool run since, and whether it was checked.
  * `early`: the model spoke in the same turn as acting calls, before their results (a "done" before the
@@ -479,6 +507,16 @@ export class LiveSession {
   private readonly snapshotApp = new Map<string, string>();
   /** Input went out after the last call whose evidence settled: the batch's screenshot still waits for the screen. */
   private actedSinceEvidence = false;
+  /** The Operator's run going now (docs/livedesk.md#the-operator), and whether the voice was told it is still going. */
+  private operatorRun: OperatorRun | undefined;
+  private operatorTold = false;
+  /** The last run's report, for the voice's claim check. */
+  private lastReport: OperatorReport | undefined;
+  /** The Operator's steps in the serial lane, by call id: how each one's outcome reaches its run. */
+  private readonly opSteps = new Map<string, (s: OperatorStep) => void>();
+  private opSeq = 0;
+  /** The evidence's times per call (`beforeMs`, `settleMs`), for the Operator's step timings. */
+  private readonly evidenceMs = new Map<string, { beforeMs: number; settleMs?: number }>();
 
   constructor(private readonly opts: SessionOptions) {
     this.clock = opts.clock ?? realClock;
@@ -691,6 +729,8 @@ export class LiveSession {
         // The model speaking, or the person: either way it is not stuck, and not done.
         this.cancelNudge();
         this.cancelCheck();
+        // A plain "stop" while the Operator works stops it at once, before the voice model has heard it.
+        if (e.role === "user" && e.final && this.operatorRun && !this.confirms.size && spokenStop(e.text)) this.stopOperator("the person said stop");
         // The person's final line is a new request, unless it answered an open question.
         if (e.role === "user" && e.final && !this.heardAnswer(e.text)) this.newTask("speech");
         this.touch();
@@ -747,7 +787,9 @@ export class LiveSession {
         this.turn = freshTurn();
         // A question is open: the person speaking over the model is most likely answering it, and nothing
         // acts while it waits (the confirm holds the serial lane), so the question stays for their words.
-        if (!this.confirms.size) this.clearActions();
+        // The Operator's steps go on: speaking over the voice is not stopping the task (Esc, the hotkey,
+        // "stop" or stop_operating are).
+        if (!this.confirms.size) this.clearActions("interrupted", { keepOperator: true });
         return this.updateState();
       case "turnComplete": {
         this.speaking = false;
@@ -883,7 +925,13 @@ export class LiveSession {
       clearNotes: () => {
         if (!this.ended) this.send({ type: "notes.clear" });
       },
-      confirm: (question) => this.confirm(question, signal),
+      confirm: (question) => {
+        // The Operator's question is asked aloud by the voice: it is told the words, the card shows them.
+        if (this.opSteps.has(id)) this.relayConfirm(question);
+        return this.confirm(question, signal);
+      },
+      operate: (o) => this.startOperator(o, id, signal),
+      stopOperating: (why) => this.stopOperator(why),
       wantScreenshot: () => {
         this.wantShot.add(id);
       },
@@ -924,10 +972,17 @@ export class LiveSession {
     this.seen.delete(call.id);
     this.batchOf.delete(call.id);
     const notRun = this.notRun.delete(call.id);
-    if (this.ended) return;
+    const opStep = this.opSteps.get(call.id);
+    this.opSteps.delete(call.id);
+    const ms = this.evidenceMs.get(call.id);
+    this.evidenceMs.delete(call.id);
+    if (this.ended) {
+      opStep?.({ outcome: { kind: "cancelled", reason: "stopped" }, changed: false, toolMs: 0 });
+      return;
+    }
     // The ledger: a call the model withdrew itself is not a run; a result that says it failed is a failure.
     let run: LedgerRun | undefined;
-    if (task && !(outcome.kind === "cancelled" && outcome.reason === "withdrawn")) {
+    if ((task || opStep) && !(outcome.kind === "cancelled" && outcome.reason === "withdrawn")) {
       run = {
         name: call.name,
         outcome: notRun ? "refused" : outcome.kind === "cancelled" ? "cancelled" : outcome.kind === "failed" || saysFailed(outcome.result) ? "failed" : "ok",
@@ -937,7 +992,7 @@ export class LiveSession {
         ...(ev && !ev.hidden ? { screen: ev.changed ? ("changed" as const) : ("unchanged" as const) } : {}),
         ...(ev?.proved ? { proved: true } : {}),
       };
-      task.runs.push(run);
+      task?.runs.push(run);
     }
     this.trace.add("tool.end", {
       id: call.id,
@@ -956,6 +1011,22 @@ export class LiveSession {
     if (shown?.phase === "start") {
       const phase = outcome.kind === "ok" ? "done" : outcome.kind === "failed" ? "failed" : "cancelled";
       this.send({ type: "action", id: shown.id, phase, kind: shown.kind, label: shown.label, ...(shown.at ? { at: shown.at } : {}), ...(shown.box ? { box: shown.box } : {}) });
+    }
+    // The Operator's step: its answer goes to its run (which takes its own screenshot next), not to the voice.
+    if (opStep) {
+      this.answered = true;
+      let result: unknown = outcome.kind === "ok" ? (outcome.result === undefined ? { ok: true } : outcome.result) : undefined;
+      if (ev && outcome.kind === "ok") result = withScreen(result, ev);
+      opStep({
+        outcome,
+        ...(result !== undefined ? { result } : {}),
+        changed: run ? isChange(run) && run.effect !== "work" : false,
+        ...(notRun ? { notRun: true } : {}),
+        toolMs: began !== undefined ? this.clock.now() - began : 0,
+        ...(ms ? ms : {}),
+        ...(shown?.label ? { label: shown.label } : {}),
+      });
+      return;
     }
     if (outcome.kind !== "cancelled" && wanted && !notRun) this.shotLabels.push(shown?.label ?? call.name);
     const rt = this.rt;
@@ -1023,6 +1094,7 @@ export class LiveSession {
     const second = before && EVIDENCE_NOISE_PROBE ? await this.evidencePicture(signal) : undefined;
     const mask = before && second ? noiseMask(before, second) : undefined;
     const beforeMs = this.clock.now() - t0;
+    this.evidenceMs.set(id, { beforeMs });
     if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("cancelled");
     const task = this.taskOf.get(id);
     const key = tool.effect === "screen" ? callKey(call, (ref) => this.appOfRef(ref)) : undefined;
@@ -1058,6 +1130,7 @@ export class LiveSession {
       return result;
     }
     this.actedSinceEvidence = false;
+    this.evidenceMs.set(id, { beforeMs, settleMs: this.clock.now() - t1 });
     const hidden = s.changed ? undefined : this.hiddenTarget(seen, await front);
     const proved = provedByTool(result);
     const conclusive = !s.changed && !hidden && !proved && this.effects.get(id) === "screen";
@@ -1495,7 +1568,18 @@ export class LiveSession {
 
   private checkClaim(): void {
     const task = this.task;
-    if (this.ended || !this.rt || !task || task.checked || !task.runs.length) return;
+    if (this.ended || !this.rt) return;
+    // The Operator still works: a spoken turn now is no result; once per run, the voice is told so.
+    const op = this.operatorRun;
+    if (op) {
+      if (this.operatorTold || this.speaking || this.confirms.size) return;
+      this.operatorTold = true;
+      this.trace.add("claim.check", { operator: "running", steps: op.stepsDone });
+      this.log("claim check: the voice ended a turn while the Operator works");
+      this.rt.sendText(operatorBusyLine({ task: op.task, steps: op.stepsDone, ...(op.current ? { current: op.current } : {}) }));
+      return;
+    }
+    if (!task || task.checked || !task.runs.length) return;
     // Work still going on, a question open, a pause, the model talking: not the end of anything.
     if (this.queue.serialBusy || this.queue.backgroundBusy || this.shots.length || this.heldResults.length || this.confirms.size || this.autoPaused || this.manualPaused || this.speaking) return;
     const changes = task.runs.filter(isChange).length;
@@ -1512,7 +1596,9 @@ export class LiveSession {
       ...(task.early ? { early: true } : {}),
     });
     this.log(changes ? `claim check: the last action ${doubt?.name} ${doubt?.what}` : `claim check: the model ended its turn with nothing changed (${ledgerText(task.runs)})`);
-    this.rt.sendText(changes && doubt ? doubtLine(task.runs, doubt, { early: task.early }) : checkLine(task.runs, { early: task.early }));
+    // In operator mode the facts are the Operator's report, and the way on is operate, not the screen tools.
+    const report = this.lastReport && task.runs.findLast((r) => r.acts)?.name === "operate" ? this.lastReport : undefined;
+    this.rt.sendText(report ? operatorReportLine(report) : changes && doubt ? doubtLine(task.runs, doubt, { early: task.early }) : checkLine(task.runs, { early: task.early }));
     this.send({ type: "check", text: changes && doubt ? CHECK_DOUBT_NOTICE : CHECK_NOTICE });
     this.thinking = true;
     this.updateState();
@@ -1608,6 +1694,109 @@ export class LiveSession {
     return true;
   }
 
+  // ───────────── the Operator (docs/livedesk.md#the-operator) ─────────────
+
+  /**
+   * `operate`: a run of the Operator for the request the call was made in. One at a time: a second is refused
+   * unless it replaces the first, which is stopped (its own report then says so). The run goes on a detached
+   * promise; its steps go through the serial lane (`operatorAct`).
+   */
+  private startOperator(o: { task: string; app?: string; replace?: boolean }, callId: string, signal: AbortSignal): Promise<OperatorReport> {
+    const op = this.opts.operator;
+    if (!op) return Promise.reject(new Error("there is no Operator in this session"));
+    if (this.ended || signal.aborted) return Promise.reject(new Error("the session is ending"));
+    const running = this.operatorRun;
+    if (running) {
+      if (!o.replace) return Promise.reject(new Error(`the Operator is still on another task: "${running.task.slice(0, 200)}" (${running.stepsDone} steps so far). Call operate with replace: true to stop it and start this one, or stop_operating to stop it.`));
+      running.stop("replaced by a new task");
+    }
+    const task = this.taskOf.get(callId) ?? this.task;
+    const names = op.tools.map((t) => t.decl.name);
+    const run: OperatorRun = new OperatorRun(o.task, o.app, {
+      model: op.model(),
+      tools: op.tools,
+      system: operatorPrompt({ tools: names, foreground: this.opts.config.foreground === true }),
+      screenshot: (sig) => this.operatorShot(sig),
+      act: (call, tool, sig) => this.operatorAct(task, call, tool, sig),
+      status: (phase, text, extra) => {
+        if (!this.ended && this.operatorRun === run) this.send({ type: "operator", phase, text: text.slice(0, 300), ...(extra?.step !== undefined ? { step: extra.step } : {}), ...(extra?.outcome ? { outcome: extra.outcome } : {}) });
+      },
+      trace: (type, fields) => this.trace.add(type, fields),
+      now: () => this.clock.now(),
+      ...(op.limits ? { limits: op.limits } : {}),
+    });
+    this.operatorRun = run;
+    this.operatorTold = false;
+    signal.addEventListener("abort", () => run.stop(this.ended ? "the session ended" : "cancelled"), { once: true });
+    this.touch();
+    this.updateState();
+    return run.run().then(
+      (report) => {
+        if (this.operatorRun === run) {
+          this.operatorRun = undefined;
+          this.lastReport = report;
+        }
+        this.touch();
+        this.updateState();
+        return report;
+      },
+      (e: unknown) => {
+        if (this.operatorRun === run) this.operatorRun = undefined;
+        this.updateState();
+        throw e;
+      },
+    );
+  }
+
+  /** Stops the run going now; the task it was on, or undefined when none runs. */
+  private stopOperator(why: string): string | undefined {
+    const run = this.operatorRun;
+    if (!run || run.stopped) return undefined;
+    this.trace.add("operator.stop", { why });
+    this.log(`operator stopped: ${why}`);
+    run.stop(why);
+    return run.task;
+  }
+
+  /** The Operator's question goes to the voice model, which asks it aloud; the spoken yes or no settles it (`heardAnswer`). */
+  private relayConfirm(question: string): void {
+    this.trace.add("operator.confirm");
+    this.rt?.sendText(`The Operator asks the person before it goes on: "${question.slice(0, 300)}" Ask them this aloud now, in their language, and wait: their spoken yes or no answers it.`);
+  }
+
+  /** One sharp screenshot for the Operator's next step, at most `SHOT_TIMEOUT_MS`. */
+  private async operatorShot(signal: AbortSignal): Promise<Uint8Array | undefined> {
+    const host = this.host;
+    if (!host || signal.aborted || this.ended) return undefined;
+    const t0 = this.clock.now();
+    const s = await this.capped(host.screenshot(this.sharpWidth), SHOT_TIMEOUT_MS).catch(() => undefined);
+    this.trace.add("operator.shot", { ms: this.clock.now() - t0, ...(s ? { bytes: s.jpeg.byteLength } : { failed: true }) });
+    return s?.jpeg;
+  }
+
+  /**
+   * One step of the Operator, through the serial lane as a call of its own (its id the session's, not the
+   * model's), so the evidence, the settle, the repeat guard, the target, the ladder and the trace apply; the
+   * request is the one `operate` was called in. Stopping the run withdraws it.
+   */
+  private operatorAct(task: Task | undefined, call: ToolCall, tool: Tool, signal: AbortSignal): Promise<OperatorStep> {
+    const id = `op${++this.opSeq}`;
+    return new Promise((resolve) => {
+      if (this.ended || signal.aborted) return resolve({ outcome: { kind: "cancelled", reason: "stopped" }, changed: false, toolMs: 0 });
+      const onAbort = () => this.queue.cancel([id]);
+      this.opSteps.set(id, (s) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(s);
+      });
+      signal.addEventListener("abort", onAbort, { once: true });
+      this.batchOf.set(id, ++this.batchSeq);
+      this.callGen.set(id, this.gen);
+      if (task) this.taskOf.set(id, task);
+      this.trace.add("operator.call", { id, name: call.name, args: redact(call.args) });
+      this.queue.enqueue({ call: { id, name: call.name, args: call.args }, tool });
+    });
+  }
+
   // ───────────── interrupts and pauses ─────────────
 
   /** The person spoke over it or pressed the hotkey: speech flushed, actions cleared, the model told. */
@@ -1624,7 +1813,9 @@ export class LiveSession {
     this.updateState();
   }
 
-  private clearActions(reason: "interrupted" | "stopped" = "interrupted"): void {
+  /** `keepOperator`: the Operator's run and its steps go on (the person only spoke over the voice model). */
+  private clearActions(reason: "interrupted" | "stopped" = "interrupted", o: { keepOperator?: boolean } = {}): void {
+    if (!o.keepOperator) this.stopOperator(reason === "stopped" ? "the session stopped it" : "the person interrupted");
     for (const p of [...this.confirms.values()]) p.finish(false, "interrupt");
     // A pause has nothing left to hold once the lane is cleared.
     this.clock.clearTimeout(this.resumeTimer);
@@ -1640,7 +1831,7 @@ export class LiveSession {
     this.heldResults = [];
     this.shotLabels = [];
     for (const h of held) if (h.gen === this.gen) this.sendResult(h.ref, { cancelled: true, reason: cancelWhy(reason) }, "silent");
-    this.queue.clearSerial(reason);
+    this.queue.clearSerial(reason, o.keepOperator ? (j) => this.opSteps.has(j.call.id) : undefined);
     this.releaseFrames();
   }
 
@@ -1700,6 +1891,7 @@ export class LiveSession {
     if (this.autoPaused || this.manualPaused) return "paused";
     if (this.queue.serialBusy) return "acting";
     if (this.speaking) return "speaking";
+    if (this.operatorRun) return "acting";
     if (this.thinking) return "thinking";
     return "listening";
   }

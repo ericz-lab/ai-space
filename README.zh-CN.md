@@ -63,7 +63,7 @@
 - 🛠️ **服务托管。** ai-space 可以把每个 app 的服务作为 systemd 用户单元（macOS 上是 LaunchAgent）运行，并与 manifest 保持一致。→ [supervision](docs/supervision.md)
 - 🖥️ **面板。** App 启动器、agent 聊天、widget、任务历史、收件箱，支持中英文；统计每个 app 和 agent 的打开次数与使用时长。→ [panel](docs/panel.md) · [usage](docs/usage.md)
 - 💻 **桌面应用。** Mac、Windows 和 Linux 共用一个客户端：窗口里就是 web 面板，上方一栏用来切换 Space 和 app 标签页；还有托盘或菜单栏图标、收件箱通知、可在任何应用上方打开的快速对话、在任何应用里语音输入，以及悬浮球；首次启动时有两个入口：连接本机 AI Space（本机没有时先安装应用自带的服务端，只显示一个进度条；之后在设置里启动、停止、更新和卸载），或者连接远程 AI Space。→ [桌面客户端](docs/electron-desktop.md)
-- 🗣️ **Live Desk**（默认关闭）。和一个实时模型对话：它看着这台电脑的屏幕，开口回答，并在你继续说话时操作屏幕上的应用；不可撤销的操作前先问你，随时可以打断。支持 macOS 和 Linux。→ [Live Desk](docs/livedesk.md)
+- 🗣️ **Live Desk**（默认关闭）。和一个实时语音模型对话：它看着这台电脑的屏幕，开口回答，并把屏幕上的任务交给第二个模型 Operator，由它在你继续说话时一步一步操作应用；不可撤销的操作前先问你，随时可以打断。支持 macOS 和 Linux。→ [Live Desk](docs/livedesk.md)
 - 🌐 **Peers。** 多台机器共用一个面板。→ [peers](docs/peers.md)
 - ⌨️ **Web 终端**（默认关闭），以及覆盖全部 API 能力的 **`space` 命令行**。→ [terminal](docs/terminal.md) · [cli](docs/cli.md)
 

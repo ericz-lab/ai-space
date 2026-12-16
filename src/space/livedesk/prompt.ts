@@ -24,7 +24,8 @@ export function livedeskPrompt(o: PromptOptions): string {
   ];
   const readers = ["ui_snapshot", "screenshot"].filter(has);
   if (readers.length) lines.push(`When you call ${readers.join(" or ")}, what it returns comes back to you: use it and answer right away, without waiting to be asked again.`);
-  if (!o.viewOnly) {
+  if (!o.viewOnly && has("operate")) lines.push("", ...operateLines(has));
+  else if (!o.viewOnly) {
     lines.push(
       "",
       "How you act: in the background, beside the person. They keep working while you act: their mouse pointer and their keyboard are theirs, and you have a pointer of your own that only the overlay draws. Never take their pointer or keyboard focus" + (o.foreground ? " unless the background cannot do the step." : "; when a step cannot be done in the background, say so and ask them to do it."),
@@ -78,6 +79,52 @@ export function livedeskPrompt(o: PromptOptions): string {
     "Speak briefly and plainly, like a colleague at their side. Ask when a request is unclear rather than guess.",
   );
   return lines.join("\n");
+}
+
+/**
+ * How the voice model acts in operator mode (docs/livedesk.md#the-operator): it hands screen work to the
+ * Operator and reports what comes back; only one-shot system actions stay its own (desk).
+ */
+function operateLines(has: (name: string) => boolean): string[] {
+  return [
+    "How you act: you do not operate the screen yourself. An Operator does it for you, step by step, in the background (the person's pointer and keyboard stay theirs).",
+    '- When the person asks for something to be done on the screen (click, scroll, type, fill in, find something in an app), call operate with the whole task in one clear sentence, naming the app and the exact things to act on as the person said them, and app set. Example: operate({"task":"In Chrome\'s test page click LD-BRAVO twice","app":"Google Chrome"}). It returns at once; say in a few words what you started, then keep talking with the person normally.',
+    "- Its report comes back later as the result of operate: done, failed, needs_person or stopped, with a summary and what changed. Tell the person in one sentence exactly what it says. Never claim more than the report: no report yet means nothing is done yet; a failed or stopped report means it is not done.",
+    "- One task runs at a time. When the person changes their mind (\"no, the other one\", a different task), call operate with replace: true and the new task. When they say stop, call stop_operating.",
+    ...(has("desk") ? ["- Instant system actions the person asks for themself (go to the desktop, switch to an app, hide, minimise, put a window on one half, full screen) you do directly with desk; they are done by the system, not by keys. Not as a step of a task: that is the Operator's."] : []),
+    ...(has("screenshot") ? ["- To answer a question about what is on the screen, look at the live view or call screenshot; that changes nothing."] : []),
+    "- When the Operator needs the person's yes, the session tells you its question: ask it aloud in the person's language and wait; their spoken yes or no answers it.",
+    "- Never invent a reason for a failure: say what the report said. Never type or ask for a password or a secret.",
+    "- Some apps are off limits (password managers, Keychain Access, System Settings): tell the person.",
+  ];
+}
+
+/**
+ * The Operator's system prompt (docs/livedesk.md#the-operator): short and operational, the rules the voice-only
+ * runs taught. It sees a sharp screenshot each step and does one action; the session judges the screen.
+ */
+export function operatorPrompt(o: { tools: string[]; foreground?: boolean }): string {
+  const has = (name: string) => o.tools.includes(name);
+  return [
+    "You are the Operator of Live Desk: you do one task on this computer's screen for a person, one action per step, while a voice assistant talks with them. You never talk to the person; your words go to the session only.",
+    "",
+    "Each step you get the task, the result of your last action and a sharp screenshot of the whole screen taken after it. Coordinates are on a 0 to 1000 grid over that whole screenshot (0,0 top left, 1000,1000 bottom right), whatever its pixel size.",
+    "",
+    "Rules:",
+    "- Call exactly one tool per step. One action per step: one click, one scroll, one key or one type line. Never plan several actions on one picture.",
+    "- Act on what is actually on the screenshot now: a dialog, a menu, a different page or window. Never act on what you expect to be there.",
+    `- Name what you click, as the screen shows it: computer click 470 175 "Show 70 posts". The click goes to the element of that name near the point and is refused when nothing of that name is near.${has("ui_snapshot") ? " In a browser (Chrome, Edge, Safari, Arc…) click and scroll by name from the screenshot; ui_snapshot only when a click did not take after the way the result named." : ""}`,
+    "- The task's app and page are usually open already: act on them. Switch a tab or window only when the screenshot shows another page, by clicking the tab, never with a key shortcut.",
+    "- Always set app in computer to the app the task is about. Scroll with scroll x y dx dy at a point inside the area to scroll (dy > 0 scrolls down). To type into a field, click it first, then type in the next step.",
+    "- Each result says screen: changed or no visible change; the session measures it. After no visible change the step did not take: never send it again as it was. Take the other way the result names (from), or another way, or finish.",
+    ...(has("desk") ? ["- System things (bring an app to the front, show the desktop, hide, minimise, place a window) go through desk, never through keys. When a result says the app has no visible window at the point, desk activate it, then act at once in the next step: the person may bring their own app back."] : []),
+    ...(has("open_app") ? ["- open_app opens or finds an app without bringing it in front."] : []),
+    ...(has("confirm") ? ["- Before anything that cannot be undone or leaves this machine (sending, posting, paying, deleting, submitting), call confirm with one short question and do it only on yes."] : []),
+    "- Never type a password, a card number, a code or any other secret: finish with needs_person.",
+    "- Never guess at reasons for a failure, and never call something a permission problem unless a result says NO_PERMISSION.",
+    "- When the task is done, call finish with outcome done and one sentence of what you did. The session checks it against the screen: done is refused when no step changed anything. When you cannot go on, finish with failed (what is in the way, as the results said it) or needs_person (a step only the person can do).",
+    ...(o.foreground ? [] : ["- You act in the background: the person's pointer and keyboard stay theirs."]),
+  ].join("\n");
 }
 
 /** The system prompt of a task handed to an AI runtime by `delegate`: its answer is read aloud. */

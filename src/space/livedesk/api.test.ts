@@ -34,7 +34,7 @@ function serve(o: { on?: boolean; local?: boolean; model?: RealtimeChoice; missi
     config: loadLivedeskConfig({ SPACE_LIVEDESK: o.on === false ? "0" : "1" }).config,
     resolveModel: () => o.model ?? { adapter, model: "gem/live" },
     openHost: async () => host(),
-    tools: () => [],
+    tools: () => ({ voice: [], operator: [] }),
     probe: async () => o.missing ?? [],
     record: (r) => rows.push(r),
     log: () => {},
@@ -160,7 +160,7 @@ describe("a failed model", () => {
       config: loadLivedeskConfig({ SPACE_LIVEDESK: "1" }).config,
       resolveModel: () => ({ adapter: bad, model: "gem/live", provider: "gem" }),
       openHost: async () => host(),
-      tools: () => [],
+      tools: () => ({ voice: [], operator: [] }),
       modelFailed: (p, m) => failed.push(`${p}: ${m}`),
       log: () => {},
     });

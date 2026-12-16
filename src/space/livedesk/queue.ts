@@ -86,12 +86,15 @@ export class ActionQueue {
     else if (dropped.length) this.afterSerial(true);
   }
 
-  /** The person spoke over it: the running serial tool is aborted, the waiting ones dropped, each cancelled. */
-  clearSerial(reason: CancelReason = "interrupted"): void {
+  /**
+   * The person spoke over it: the running serial tool is aborted, the waiting ones dropped, each cancelled.
+   * `keep`: jobs that stay (the Operator's steps, when the person only spoke over the voice model).
+   */
+  clearSerial(reason: CancelReason = "interrupted", keep?: (job: Job) => boolean): void {
     const had = this.serialBusy;
-    const dropped = this.waiting;
-    this.waiting = [];
-    const run = this.running;
+    const dropped = keep ? this.waiting.filter((j) => !keep(j)) : this.waiting;
+    this.waiting = keep ? this.waiting.filter(keep) : [];
+    const run = this.running && !keep?.(this.running.job) ? this.running : undefined;
     if (run) {
       run.settled = true;
       this.running = undefined;

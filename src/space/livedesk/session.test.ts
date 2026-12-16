@@ -3,6 +3,9 @@ import { CHECK_AFTER_MS, CHECK_DOUBT_NOTICE, EARLY_CHECK_AFTER_MS, CHECK_NOTICE,
 import { EVIDENCE_POLL_MS, EVIDENCE_SNAP_CAP_MS, EVIDENCE_WIDTH, LATE_NOTE, PROVED_NOTE, SETTLE_TABLE } from "./evidence.ts";
 import type { TraceSink } from "./trace.ts";
 import { screenshotTool } from "./tools/screenshot.ts";
+import { confirmTool } from "./tools/confirm.ts";
+import { operateTool, stopOperatingTool } from "./tools/operate.ts";
+import { FakeOperatorModel, type OperatorScript } from "./fake_model.ts";
 import { Cancelled, type AxSnapshot, type DeskHost, type DeskInput, type Effect, type RealtimeAdapter, type RealtimeEvent, type RealtimeOpen, type RealtimeSession, type Scheduling, type ServerMessage, type Tool, type ToolContext } from "./types.ts";
 
 // ───────────── fakes ─────────────
@@ -214,7 +217,7 @@ function handTool(name: string, lane: "serial" | "background" = "serial", schedu
  * video frame" covers the other. The evidence (did the screen change) is off unless a test turns it on: the
  * tests before it count the host's screenshots, and the evidence takes small ones of its own.
  */
-function setup(o: { tools?: Tool[]; idleMs?: number; maxMs?: number; via?: SharpVia; trace?: TraceSink; foreground?: boolean; evidence?: SessionOptions["evidence"] } = {}) {
+function setup(o: { tools?: Tool[]; idleMs?: number; maxMs?: number; via?: SharpVia; trace?: TraceSink; foreground?: boolean; evidence?: SessionOptions["evidence"]; operator?: SessionOptions["operator"] } = {}) {
   const clock = new FakeClock();
   const adapter = new FakeAdapter();
   const host = new FakeHost();
@@ -235,6 +238,7 @@ function setup(o: { tools?: Tool[]; idleMs?: number; maxMs?: number; via?: Sharp
     sharp: { via: o.via ?? "turn" },
     evidence: o.evidence ?? false,
     ...(o.trace ? { trace: o.trace } : {}),
+    ...(o.operator ? { operator: o.operator } : {}),
   });
   const start = async () => {
     session.handleText(JSON.stringify({ type: "start", language: "en" }));
@@ -2174,5 +2178,185 @@ describe("evidence: did the screen change (docs/livedesk.md#did-the-screen-chang
     expect(act.runs).toHaveLength(2);
     // No more evidence pictures.
     expect(s.host.shots).toBe(shots);
+  });
+});
+
+describe("the Operator (docs/livedesk.md#the-operator)", () => {
+  const flush = async (n = 12) => {
+    for (let i = 0; i < n; i++) await tick();
+  };
+  type Reply = Awaited<ReturnType<OperatorScript>>;
+  const call = (name: string, args: Record<string, unknown> = {}): Reply => ({ calls: [{ id: `m-${name}`, name, args }] });
+  /** A voice session with the real operate tools, and an Operator whose model plays `script` and whose tools the test drives. */
+  const op = (script: OperatorScript, o: { limits?: NonNullable<SessionOptions["operator"]>["limits"]; extra?: Tool[] } = {}) => {
+    const act = handTool("computer", "serial", "when_idle", "screen");
+    const models: FakeOperatorModel[] = [];
+    const s = setup({
+      tools: [operateTool(), stopOperatingTool, confirmTool],
+      operator: {
+        tools: [act.tool, confirmTool, ...(o.extra ?? [])],
+        model: () => {
+          const m = new FakeOperatorModel(script);
+          models.push(m);
+          return m;
+        },
+        ...(o.limits ? { limits: o.limits } : {}),
+      },
+    });
+    const report = () => s.adapter.last.results().filter((r) => r.scheduling === "when_idle").map((r) => r.result as Record<string, unknown>);
+    return { s, act, models, report };
+  };
+
+  test("operate returns at once; each step runs through the serial lane; finish(done) after a change is the report, when_idle", async () => {
+    const t = op((n) => (n === 1 ? call("computer", { commands: 'click 500 500 "OK"' }) : call("finish", { outcome: "done", summary: "Clicked OK." })));
+    await t.s.start();
+    t.s.call("v1", "operate", { task: "click OK", app: "TextEdit" });
+    await flush();
+    // The voice is not waiting: its audio still goes up while the step runs.
+    expect(t.act.runs.length).toBe(1);
+    t.s.session.handleBinary(new Uint8Array(3200));
+    expect(t.s.adapter.last.sent.some((m) => m.kind === "audio")).toBe(true);
+    expect(t.s.socket.states().at(-1)).toBe("acting");
+    expect(t.s.adapter.last.results()).toEqual([]);
+    t.act.runs[0]!.finish({ ok: true });
+    await flush();
+    const r = t.report();
+    expect(r).toEqual([expect.objectContaining({ ok: true, outcome: "done", summary: "Clicked OK.", steps: 1, changed: ['computer click 500 500 "OK"'] })]);
+    expect(t.s.socket.of("operator").map((m) => m.phase)).toEqual(["started", "step", "done"]);
+    // The step's own answer went to the Operator, not to the voice; the Operator saw a screenshot each step.
+    expect(t.models[0]!.requests.length).toBe(2);
+    const last = t.models[0]!.requests[1]!.messages.at(-1)!;
+    expect(JSON.stringify(last)).toContain("data:image/jpeg;base64,");
+    expect(t.models[0]!.finished).toMatchObject({ ok: true, steps: 1 });
+    // The step is in the trace as a tool run of its own, and the run's timings.
+    const types = t.s.session.trace.events.map((e) => e.ev);
+    expect(types).toContain("operator.start");
+    expect(types).toContain("operator.step");
+    expect(types).toContain("operator.end");
+  });
+
+  test("finish(done) with nothing changed is refused once with the facts; a second is taken as it is, changed nothing", async () => {
+    const t = op(() => call("finish", { outcome: "done", summary: "Done." }));
+    await t.s.start();
+    t.s.call("v1", "operate", { task: "click OK" });
+    await flush();
+    expect(t.models[0]!.requests.length).toBe(2);
+    expect(JSON.stringify(t.models[0]!.requests[1]!.messages)).toContain("Refused by the session: no step of this run changed anything");
+    expect(t.report()).toEqual([expect.objectContaining({ outcome: "done", changed: "nothing on the screen changed" })]);
+  });
+
+  test("the hotkey (client interrupt) stops the run at once: the step is aborted, the report says stopped", async () => {
+    const t = op(() => call("computer", { commands: 'click 1 1 "A"' }));
+    await t.s.start();
+    t.s.call("v1", "operate", { task: "click A" });
+    await flush();
+    const step = t.act.runs[0]!;
+    t.s.session.handleText(JSON.stringify({ type: "interrupt" }));
+    await flush();
+    expect(step.ctx.signal.aborted).toBe(true);
+    expect(t.report()).toEqual([expect.objectContaining({ ok: false, outcome: "stopped", steps: 1 })]);
+    expect(t.models[0]!.finished).toMatchObject({ ok: false });
+  });
+
+  test("the person speaking over the voice does not stop the Operator; a plain spoken stop does", async () => {
+    const t = op(() => call("computer", { commands: 'click 1 1 "A"' }));
+    await t.s.start();
+    t.s.call("v1", "operate", { task: "click A" });
+    await flush();
+    t.s.adapter.last.emit({ type: "interrupted" });
+    await flush();
+    expect(t.act.runs[0]!.ctx.signal.aborted).toBe(false);
+    t.s.adapter.last.emit({ type: "transcript", role: "user", text: "Stop!", final: true });
+    await flush();
+    expect(t.act.runs[0]!.ctx.signal.aborted).toBe(true);
+    expect(t.report()).toEqual([expect.objectContaining({ outcome: "stopped", summary: expect.stringContaining("the person said stop") })]);
+  });
+
+  test("one run at a time: a second operate is refused unless it replaces the first; stop_operating stops it", async () => {
+    const t = op(() => call("computer", { commands: 'click 1 1 "A"' }));
+    await t.s.start();
+    t.s.call("v1", "operate", { task: "click A" });
+    await flush();
+    t.s.call("v2", "operate", { task: "click B" });
+    await flush();
+    expect(t.report()).toEqual([expect.objectContaining({ error: expect.stringContaining("replace: true") })]);
+    t.s.call("v3", "operate", { task: "click B", replace: true });
+    await flush();
+    const results = t.s.adapter.last.results();
+    expect(results.find((r) => r.id === "v1")!.result).toMatchObject({ outcome: "stopped", summary: expect.stringContaining("replaced") });
+    expect(t.models.length).toBe(2);
+    t.s.call("v4", "stop_operating");
+    await flush();
+    expect(t.s.adapter.last.results().find((r) => r.id === "v3")!.result).toMatchObject({ outcome: "stopped" });
+    expect(t.s.adapter.last.results().find((r) => r.id === "v4")).toMatchObject({ scheduling: "silent", result: { ok: true, stopped: "click B" } });
+    t.s.call("v5", "stop_operating");
+    await flush();
+    expect(t.s.adapter.last.results().find((r) => r.id === "v5")).toMatchObject({ scheduling: "when_idle", result: { error: "no Operator task is running" } });
+  });
+
+  test("the Operator's confirm is asked aloud by the voice; the spoken yes answers it", async () => {
+    const t = op((n) => (n === 1 ? call("confirm", { question: "Send it now?" }) : call("finish", { outcome: "needs_person", summary: "Asked." })));
+    await t.s.start();
+    t.s.call("v1", "operate", { task: "send it" });
+    await flush();
+    expect(t.s.socket.of("confirm")).toEqual([expect.objectContaining({ question: "Send it now?" })]);
+    expect(t.s.adapter.last.sent.some((m) => m.kind === "text" && m.text.includes('The Operator asks the person before it goes on: "Send it now?"'))).toBe(true);
+    t.s.adapter.last.emit({ type: "transcript", role: "user", text: "yes", final: true });
+    await flush();
+    expect(t.s.socket.of("confirm.done")).toEqual([expect.objectContaining({ allow: true, reason: "answer" })]);
+    expect(JSON.stringify(t.models[0]!.requests[1]!.messages)).toContain('{\\"allowed\\":true}');
+    expect(t.report()).toEqual([expect.objectContaining({ outcome: "needs_person" })]);
+  });
+
+  test("limits: the step cap and actions that change nothing end the run as failed", async () => {
+    const t = op(() => call("computer", { commands: 'click 1 1 "A"' }), { limits: { steps: 2 } });
+    await t.s.start();
+    t.s.call("v1", "operate", { task: "click A" });
+    for (let i = 0; i < 2; i++) {
+      await flush();
+      t.act.runs.at(-1)!.finish({ ok: true });
+    }
+    await flush();
+    expect(t.report()).toEqual([expect.objectContaining({ outcome: "failed", summary: "Stopped at the limit of 2 steps without finishing.", steps: 2 })]);
+  });
+
+  test("an unknown tool or a call without a tool is answered to the Operator, not run", async () => {
+    const t = op((n) => (n === 1 ? call("ui_act", {}) : n === 2 ? { calls: [], text: "thinking" } : call("finish", { outcome: "failed", summary: "No." })));
+    await t.s.start();
+    t.s.call("v1", "operate", { task: "x" });
+    await flush();
+    const sent = JSON.stringify(t.models[0]!.requests[2]!.messages);
+    expect(sent).toContain("there is no tool named ui_act");
+    expect(sent).toContain("Call exactly one tool");
+    expect(t.report()).toEqual([expect.objectContaining({ outcome: "failed", steps: 0 })]);
+  });
+
+  test("the claim check: a spoken turn while it works gets the facts once; a failed report is told once after the voice's turn", async () => {
+    let fail = false;
+    const t = op((n) => (fail ? call("finish", { outcome: "failed", summary: "The page did not load." }) : call("computer", { commands: `click ${n} 1 "A"` })));
+    await t.s.start();
+    t.s.session.handleText(JSON.stringify({ type: "text", text: "click A" }));
+    t.s.call("v1", "operate", { task: "click A" });
+    t.s.adapter.last.emit({ type: "turnComplete" });
+    await flush();
+    const say = () => {
+      t.s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+      t.s.adapter.last.emit({ type: "transcript", role: "assistant", text: "Done!", final: true });
+      t.s.adapter.last.emit({ type: "turnComplete" });
+    };
+    const checks = () => t.s.adapter.last.sent.filter((m): m is Extract<Sent, { kind: "text" }> => m.kind === "text" && m.text.startsWith("Check by the session"));
+    say();
+    t.s.clock.advance(CHECK_AFTER_MS + 400);
+    expect(checks().map((c) => c.text)).toEqual([expect.stringContaining("the Operator is still working on \"click A\"")]);
+    say();
+    t.s.clock.advance(CHECK_AFTER_MS + 400);
+    expect(checks().length).toBe(1);
+    fail = true;
+    t.act.runs[0]!.finish({ ok: true });
+    await flush();
+    expect(t.report().at(-1)).toMatchObject({ ok: false, outcome: "failed" });
+    say();
+    t.s.clock.advance(CHECK_AFTER_MS + 400);
+    expect(checks().at(-1)!.text).toContain("the Operator's report for this request is failed: The page did not load.");
   });
 });
