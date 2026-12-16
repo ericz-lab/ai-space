@@ -32,7 +32,9 @@ test("a whole dry run: caption, speech, a note, pointer moves only, a snapshot, 
     model: FAKE_MODEL,
     adapter: new FakeModel({ stepMs: 0, log: (l) => logs.push(l) }),
     openHost: async () => host,
-    tools: buildTools({ viewOnly: false, denyApps: [] }),
+    // Foreground allowed: the session core does not hand its tools the host's background members yet
+    // (docs/livedesk.md#two-pointers), and the fake desk injects nothing either way.
+    tools: buildTools({ viewOnly: false, denyApps: [], foreground: true }),
     config: { idleMs: 0, maxMs: 60_000, viewOnly: false },
   });
   const of = <T extends ServerMessage["type"]>(t: T) => messages.filter((m): m is Extract<ServerMessage, { type: T }> => m.type === t);

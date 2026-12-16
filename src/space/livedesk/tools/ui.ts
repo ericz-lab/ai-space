@@ -6,11 +6,11 @@
  * the JSON tree. The two tools share the nodes of the last four snapshots (the host keeps as many), so
  * `ui_act` can show the element's box on the overlay and refuse to type into a password field.
  */
-import { AxError, type AxAction, type AxErrorCode, type AxNode, type AxSnapshot, Cancelled, type Tool, type ToolContext } from "../types.ts";
+import { AX_ACTIONS, AxError, type AxAction, type AxErrorCode, type AxNode, type AxSnapshot, Cancelled, type Tool, type ToolContext } from "../types.ts";
 import { argResult, optStr, str } from "./args.ts";
 import { checkFront, isDenied, isSecureRole, offLimits, secureRefusal } from "./guard.ts";
 
-const ACTIONS: AxAction[] = ["press", "focus", "setValue", "showMenu", "increment", "decrement", "scrollTo"];
+const ACTIONS: readonly AxAction[] = AX_ACTIONS;
 const KEEP = 4;
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -73,7 +73,8 @@ const notAvailable = { ok: false, code: "UNSUPPORTED", error: "the accessibility
 
 /** Both tools, sharing the nodes of the last snapshots. */
 export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
-  const snaps = new Map<string, Map<string, AxNode>>();
+  /** Per snapshot: its app and its refs' nodes. */
+  const snaps = new Map<string, { app: string; refs: Map<string, AxNode> }>();
 
   const remember = (snap: AxSnapshot) => {
     const refs = new Map<string, AxNode>();
@@ -83,13 +84,13 @@ export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
     };
     walk(snap.tree);
     snaps.delete(snap.id);
-    snaps.set(snap.id, refs);
+    snaps.set(snap.id, { app: snap.app, refs });
     while (snaps.size > KEEP) snaps.delete(snaps.keys().next().value as string);
   };
-  const lookup = (ref: string): AxNode | undefined => {
-    for (const refs of snaps.values()) {
-      const n = refs.get(ref);
-      if (n) return n;
+  const lookup = (ref: string): { app: string; node: AxNode } | undefined => {
+    for (const s of snaps.values()) {
+      const node = s.refs.get(ref);
+      if (node) return { app: s.app, node };
     }
     return undefined;
   };
@@ -141,7 +142,7 @@ export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
     decl: {
       name: "ui_act",
       description:
-        'Act on an element from the last ui_snapshot by its ref, without moving the pointer: press, focus, setValue (with value), showMenu, increment, decrement, scrollTo. A sharp screenshot follows. Example: ui_act({"ref":"@s3:e7","action":"press"})',
+        'Act on an element from the last ui_snapshot by its ref, in the background: no pointer moves and the app is not brought forward, so the person keeps working. Actions: press, focus, setValue (with value), showMenu, increment, decrement, scrollTo, select (a row, a cell, a menu or pop-up choice), confirm (what Return does in a field, after setValue), raise (a window, without activating its app); use one from its [..] list. A sharp screenshot follows. Example: ui_act({"ref":"@s3:e7","action":"press"})',
       parameters: {
         type: "object",
         properties: {
@@ -170,9 +171,11 @@ export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
         return argResult(e);
       }
       if (!ctx.host.ax) return notAvailable;
-      const denied = await checkFront(ctx.host, denyApps);
+      const found = lookup(ref);
+      const node = found?.node;
+      // The ref's own app (it may be one behind the person's); the app in front for a ref the tool never saw.
+      const denied = found ? (isDenied({ app: found.app }, denyApps) ? offLimits(found.app) : null) : await checkFront(ctx.host, denyApps);
       if (denied) return { ok: false, error: denied };
-      const node = lookup(ref);
       if (action === "setValue" && node && isSecureRole(node.role)) return { ok: false, error: secureRefusal };
       if (node && !node.actions?.length) return { ok: false, code: "UNSUPPORTED", error: `${ref} has nothing to act on: it marks a part of the tree that was cut`, next: `call ui_snapshot with root=${ref} to read that part` };
       if (ctx.signal.aborted) throw new Cancelled();
@@ -181,6 +184,7 @@ export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
       const label = what ? `${action} ${what}` : action;
       const b = node?.box;
       const place = b ? { at: { x: b[0] + b[2] / 2, y: b[1] + b[3] / 2 }, box: { x: b[0], y: b[1], w: b[2], h: b[3] } } : {};
+      ctx.inputMode?.("background");
       ctx.show({ phase: "start", kind: "element", label, ...place });
       try {
         await ctx.host.axAct(ref, action, value);

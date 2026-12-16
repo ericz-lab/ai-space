@@ -10,10 +10,18 @@
  *
  * Keys go out as DOM `KeyboardEvent.code` / `key` pairs, the same values the desktop viewer sends and
  * the helpers map (`keycodes` in src/space/desktop/macos_helper.swift, linux_helper.py).
+ *
+ * Two pointers (docs/livedesk.md#two-pointers): by default every line goes to one app by its pid (the
+ * `app` argument, else the app `open_app` opened, else the app in front), so the person's pointer stays
+ * where it is and their keyboard focus with the app they use; the overlay draws the assistant's own
+ * pointer. A pointer line must land on that app's own window as the screen shows it, or nothing is sent.
+ * The real pointer and keyboard (foreground) only when the person allowed it (SPACE_LIVEDESK_FOREGROUND)
+ * and the model asks for it, or the machine has no background input at all.
  */
-import { type ActionKind, Cancelled, type DeskHost, type DeskInput, type Tool, type ToolContext } from "../types.ts";
-import { sleep } from "./args.ts";
-import { checkFocus, checkFront } from "./guard.ts";
+import { Cancelled, type ActionKind, type DeskHost, type DeskInput, type InputMode, type InputTarget, type Tool, type ToolContext } from "../types.ts";
+import { argResult, optStr, sleep } from "./args.ts";
+import { checkFocus, checkFocusIn, checkFront, isDenied, offLimits } from "./guard.ts";
+import type { DeskTarget } from "./open.ts";
 
 export type KeySpec = { code: string; key: string };
 export type Chord = { mods: KeySpec[]; key: KeySpec; text: string };
@@ -304,7 +312,13 @@ class Runner {
     private signal: AbortSignal,
     private t: Timing,
     private pointer: { last: Point | null },
+    /** Background: every input goes to this app alone. */
+    private target?: InputTarget,
   ) {}
+
+  private out(i: DeskInput) {
+    this.host.send(this.target ? { ...i, target: this.target } : i);
+  }
 
   private step() {
     if (this.signal.aborted) throw new Cancelled();
@@ -314,7 +328,7 @@ class Runner {
   }
   private send(i: DeskInput) {
     this.step();
-    this.host.send(i);
+    this.out(i);
   }
   private pointerAt(p: Point, buttons: number) {
     this.send({ type: "pointer", x: p.x, y: p.y, buttons });
@@ -405,9 +419,9 @@ class Runner {
     const last = this.pointer.last;
     if (this.buttons !== 0 && last) {
       this.buttons = 0;
-      this.host.send({ type: "pointer", x: last.x, y: last.y, buttons: 0 });
+      this.out({ type: "pointer", x: last.x, y: last.y, buttons: 0 });
     }
-    for (const k of this.held.reverse()) this.host.send({ type: "key", code: k.code, key: k.key, down: false });
+    for (const k of this.held.reverse()) this.out({ type: "key", code: k.code, key: k.key, down: false });
     this.held = [];
   }
 
@@ -416,23 +430,98 @@ class Runner {
   }
 }
 
-const DESCRIPTION = `Use the mouse and keyboard on the screen. One command a line, run in order; coordinates are on a 0 to 1000 grid of the whole screen (0 0 top left, 1000 1000 bottom right).
+const DESCRIPTION = `Mouse and keyboard input for one app, in the background: it goes to that app alone (app, else the app open_app opened, else the app in front), the person's own pointer does not move and their keyboard stays theirs. One command a line, run in order; coordinates are on a 0 to 1000 grid of the whole screen as the screenshot shows it (0 0 top left, 1000 1000 bottom right), and a pointer line must land on that app's own window where it is visible.
 Commands: click x y | double x y | right x y | move x y | drag x1 y1 x2 y2 | scroll x y dx dy (pixels, dy > 0 scrolls down) | type "text" (a JSON string: \\n is Enter, \\" a quote) | key cmd+shift+s (modifiers cmd ctrl alt shift; keys enter tab esc space backspace delete up down left right home end pageup pagedown f1-f12 or one character; several chords separated by spaces) | wait ms (at most 5000).
-Prefer ui_act when the element has a ref. A sharp screenshot follows the batch. Example:
+Prefer ui_act when the element has a ref. A sharp screenshot follows the batch: check that it took effect (some apps ignore input they get in the background). Example:
 click 500 40
 type "weather in Seoul\\n"
 wait 800`;
 
-/** The tool, with the pointer's last position kept across its runs (so the next move glides from there). */
-export function computerTool(denyApps: string[], timing: Timing = HUMAN): Tool {
+/** With the person's leave (SPACE_LIVEDESK_FOREGROUND), the model may ask for the real pointer and keyboard. */
+const FOREGROUND_NOTE = `
+foreground: true uses the real pointer and keyboard instead (the person allowed it): the pointer moves and the app comes forward. Only when the background could not do it.`;
+
+/** Chromium and Electron apps known to drop clicks posted to them in the background (their web content does). */
+const CHROMIUM_BUNDLES = ["com.google.chrome", "org.chromium.chromium", "com.microsoft.edgemac", "com.brave.browser", "com.vivaldi.vivaldi", "company.thebrowser.browser", "com.operasoftware.opera", "com.tinyspeck.slackmacgap", "com.microsoft.vscode", "com.hnc.discord", "notion.id", "com.electron."];
+const isChromium = (bundle?: string) => !!bundle && CHROMIUM_BUNDLES.some((b) => bundle.toLowerCase().startsWith(b));
+
+const foregroundRefused =
+  "taking the person's pointer and keyboard is not allowed here (SPACE_LIVEDESK_FOREGROUND is off). Do it in the background (ui_act, or computer without foreground), or ask the person to do this step or to allow taking the pointer";
+const noBackground =
+  "this machine cannot send input to one app in the background, and taking the person's pointer and keyboard is not allowed (SPACE_LIVEDESK_FOREGROUND is off). Use ui_snapshot and ui_act, or tell the person what to do";
+
+/** The grid point of a fraction, as the model wrote it. */
+const grid = (p: Point) => `${Math.round(p.x * 1000)} ${Math.round(p.y * 1000)}`;
+
+type App = { app: string; bundle?: string; pid: number };
+
+/** Which app background input goes to; a string is the error for the model. */
+async function targetApp(host: DeskHost, named: string | undefined, target: DeskTarget, denyApps: string[]): Promise<App | string> {
+  let app: App | undefined;
+  if (named) {
+    if (isDenied({ app: named }, denyApps)) return offLimits(named);
+    const want = named.toLowerCase();
+    const cur = target.current;
+    if (cur && (cur.app.toLowerCase() === want || cur.bundle?.toLowerCase() === want)) app = cur;
+    else {
+      if (!host.openApp) return `${named} cannot be found here without the person: ask them to bring it up`;
+      try {
+        const o = await host.openApp(named);
+        app = { app: o.app, ...(o.bundle ? { bundle: o.bundle } : {}), pid: o.pid };
+      } catch (e) {
+        return `${named} could not be found: ${e instanceof Error ? e.message : String(e)}`;
+      }
+      target.current = app;
+    }
+  } else if (target.current) {
+    app = target.current;
+  } else {
+    try {
+      const f = await host.frontmostApp();
+      if (!f.pid) return 'the app in front did not say its process: name the app (app: "TextEdit") or call open_app first';
+      app = { app: f.app, ...(f.bundle ? { bundle: f.bundle } : {}), pid: f.pid };
+    } catch (e) {
+      return `the system could not tell which app is in front (${e instanceof Error ? e.message : String(e)}): name the app (app: "TextEdit") or call open_app first`;
+    }
+  }
+  return isDenied(app, denyApps) ? offLimits(app.app) : app;
+}
+
+/** Null when a pointer line at `p` lands on the target's own window, else the error for the model. */
+async function landsOn(host: DeskHost, app: App, p: Point): Promise<string | null> {
+  if (!host.windowAt) return "the window under the pointer cannot be told here, so nothing was sent in the background";
+  let w: Awaited<ReturnType<NonNullable<DeskHost["windowAt"]>>>;
+  try {
+    w = await host.windowAt(p.x, p.y);
+  } catch (e) {
+    return `the window at ${grid(p)} could not be told (${e instanceof Error ? e.message : String(e)}), so nothing was sent`;
+  }
+  if (w && w.pid === app.pid) return null;
+  const there = w ? `${w.app}'s window is on top there` : "no window is there";
+  return `${app.app} has no visible window at ${grid(p)} (${there}), so nothing was sent: input in the background lands only on the app's own window where the screen shows it. Use ui_act on that app, or ask the person to bring its window up`;
+}
+
+/**
+ * The tool, with the pointer's last position kept across its runs (so the next move glides from there).
+ * `foreground`: the person allowed taking their pointer and keyboard (SPACE_LIVEDESK_FOREGROUND), on the
+ * model's explicit ask, or always on a machine with no background input. `target`: the session's target
+ * app, shared with `open_app`.
+ */
+export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { foreground?: boolean; target?: DeskTarget } = {}): Tool {
   const pointer: { last: Point | null } = { last: null };
+  const target = o.target ?? {};
+  const allowed = o.foreground === true;
   return {
     decl: {
       name: "computer",
-      description: DESCRIPTION,
+      description: DESCRIPTION + (allowed ? FOREGROUND_NOTE : ""),
       parameters: {
         type: "object",
-        properties: { commands: { type: "string", description: "The command lines, separated by newlines." } },
+        properties: {
+          commands: { type: "string", description: "The command lines, separated by newlines." },
+          app: { type: "string", description: "The app the input is for (its name or bundle id); default the app open_app opened, else the app in front." },
+          ...(allowed ? { foreground: { type: "boolean", description: "Use the real pointer and keyboard (the person allowed it). Default false: the background." } } : {}),
+        },
         required: ["commands"],
       },
     },
@@ -443,9 +532,29 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN): Tool {
       if (typeof src !== "string") return { ok: false, error: '"commands" must be a string of command lines', line: 0 };
       const parsed = parseCommands(src);
       if (!parsed.ok) return parsed;
-      if (!ctx.host.input) return { ok: false, error: "input is not allowed on this machine; tell the person what to do instead", line: parsed.lines[0]?.line ?? 1 };
+      const first = parsed.lines[0]?.line ?? 1;
+      if (!ctx.host.input) return { ok: false, error: "input is not allowed on this machine; tell the person what to do instead", line: first };
+      let named: string | undefined;
+      try {
+        named = optStr(args, "app", 200)?.trim() || undefined;
+      } catch (e) {
+        return { ...argResult(e), line: first };
+      }
+      const asked = args.foreground === true || args.foreground === "true";
+      const background = ctx.host.targetedInput === true;
+      if (asked && !allowed) return { ok: false, error: foregroundRefused, line: first };
+      if (!asked && !background && !allowed) return { ok: false, error: noBackground, line: first };
+      const mode: InputMode = asked || !background ? "foreground" : "background";
+      let app: App | undefined;
+      if (mode === "background") {
+        const t = await targetApp(ctx.host, named, target, denyApps);
+        if (typeof t === "string") return { ok: false, error: t, line: first };
+        app = t;
+      }
+      if (ctx.signal.aborted) throw new Cancelled();
+      ctx.inputMode?.(mode);
 
-      const r = new Runner(ctx.host, ctx.signal, timing, pointer);
+      const r = new Runner(ctx.host, ctx.signal, timing, pointer, app ? { pid: app.pid } : undefined);
       let ran = 0;
       let current: Line | undefined;
       try {
@@ -453,14 +562,27 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN): Tool {
           current = l;
           if (ctx.signal.aborted) throw new Cancelled();
           if (i > 0) await r.pause();
-          // Checked before every line that sends input: a click may have brought a denied app forward.
-          if (l.op !== "wait") {
-            const denied = await checkFront(ctx.host, denyApps);
-            if (denied) return { ok: false, error: denied, line: l.line, ran };
-          }
-          if (l.op === "type") {
-            const refused = await checkFocus(ctx.host);
-            if (refused) return { ok: false, error: refused, line: l.line, ran };
+          if (app) {
+            // Background: the target was checked against the deny list once; each pointer line must land on its window.
+            const points = l.op === "drag" ? [l.from, l.to] : "at" in l ? [l.at] : [];
+            for (const p of points) {
+              const miss = await landsOn(ctx.host, app, p);
+              if (miss) return { ok: false, error: miss, line: l.line, ran, mode, app: app.app };
+            }
+            if (l.op === "type") {
+              const refused = await checkFocusIn(ctx.host, app.pid);
+              if (refused) return { ok: false, error: refused, line: l.line, ran, mode, app: app.app };
+            }
+          } else {
+            // Checked before every line that sends input: a click may have brought a denied app forward.
+            if (l.op !== "wait") {
+              const denied = await checkFront(ctx.host, denyApps);
+              if (denied) return { ok: false, error: denied, line: l.line, ran };
+            }
+            if (l.op === "type") {
+              const refused = await checkFocus(ctx.host);
+              if (refused) return { ok: false, error: refused, line: l.line, ran };
+            }
           }
           if (ctx.signal.aborted) throw new Cancelled();
           const at = l.op === "drag" ? l.from : "at" in l ? l.at : undefined;
@@ -469,7 +591,17 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN): Tool {
           ctx.show({ phase: "done", kind: kindOf(l), label: label(l), ...(at ? { at } : {}) });
           ran++;
         }
-        return { ok: true, ran };
+        if (!app) return { ok: true, ran, mode };
+        return {
+          ok: true,
+          ran,
+          mode,
+          app: app.app,
+          check: `sent to ${app.app} alone. Look at the screenshot: an app that ignores input it gets in the background shows no change; then use ui_act, or ask the person`,
+          ...(isChromium(app.bundle) && parsed.lines.some((l) => l.op === "click" || l.op === "double" || l.op === "right" || l.op === "drag")
+            ? { warning: `${app.app} is a Chromium or Electron app: its web content is known to ignore clicks sent in the background. Keys usually work; prefer ui_act` }
+            : {}),
+        };
       } catch (e) {
         if (current) ctx.show({ phase: e instanceof Cancelled ? "cancelled" : "failed", kind: kindOf(current), label: label(current) });
         if (e instanceof Cancelled) throw e;
@@ -477,7 +609,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN): Tool {
       } finally {
         r.release();
         if (!ctx.signal.aborted) ctx.wantScreenshot();
-        ctx.log(`computer: ${ran}/${parsed.lines.length} lines`);
+        ctx.log(`computer: ${ran}/${parsed.lines.length} lines, ${mode}${app ? ` to ${app.app}` : ""}`);
       }
     },
   };

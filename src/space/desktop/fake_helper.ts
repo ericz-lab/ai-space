@@ -18,13 +18,17 @@
  * `{"type":"cursor","local":true}` answers a `cursor` event (an arrow, its image the first time only), a
  * `cursorAt`, and a `cursor` event with a bad id that ai-space must drop.
  *
- * Live Desk's commands (docs/livedesk.md, src/space/livedesk/host.ts): its `ready` says `ax`, `snap` and
- * `watchInput` (FAKE_HELPER_NO_AX: no `ax`). `snap` answers a small "JPEG" at min(maxWidth, the
+ * Live Desk's commands (docs/livedesk.md, src/space/livedesk/host.ts): its `ready` says `ax`, `snap`,
+ * `watchInput` and `targetedInput` (FAKE_HELPER_NO_AX: no `ax`; FAKE_HELPER_NO_TARGETED: no `targetedInput`). `snap` answers a small "JPEG" at min(maxWidth, the
  * source's width) (FAKE_HELPER_SNAP_ERROR: an error instead). `ax`: `front` is Notes; `snapshot` is a
  * window with a Save button (`@s<n>:e1`) and a text field (`@s<n>:e2`), ids s1, s2… and the refs of
  * the last four kept; with `maxNodes` under 3 it is cut: Save only, and the window gets the ref
  * `@s<n>:e3` with no actions (for `root`, which answers the whole window); `act` on e1 or e2 of those
- * answers ok, any other STALE_REF; `focused` is the text field; FAKE_HELPER_AX_ERROR
+ * answers ok, any other STALE_REF; `focused` is the text field (by pid: only Notes's, pid 501, has one);
+ * `front` is Notes, pid 501; `open` finds Notes (running) or launches "TextEdit" (pid 502, one window,
+ * `launched` the first time), anything else NOT_FOUND; `at` is Notes's window (number 7) over the left
+ * half of the screen, TextEdit's (8) over the right half once it was opened, nothing below y 0.05 (the
+ * menu bar's strip); `post` is only logged. FAKE_HELPER_AX_ERROR
  * (a code) fails every `ax` with it. FAKE_HELPER_SILENT ("snap,ax") leaves those unanswered.
  * `watchInput` on sends `userInput` pointer, then key. FAKE_HELPER_CHANGE_MS: the picture's bytes
  * change that often (otherwise every picture is the same); FAKE_HELPER_EXIT_MS: it exits that long after
@@ -98,7 +102,7 @@ const firstArg = arg("--window") !== undefined ? { window: Number(arg("--window"
 const first = choose(firstArg);
 const [firstW, firstH] = picture(first.size);
 if (log) appendFileSync(log, JSON.stringify({ type: "args", args }) + "\n");
-event({ type: "ready", mode, width: firstW, height: firstH, encoder: encoder ?? null, modes: encoder ? ["video", "pictures"] : ["pictures"], input: !args.includes("--view-only"), source: "fake", sourceWidth: first.size[0], sourceHeight: first.size[1], ...first.target, ...(first.reason ? { sourceReason: first.reason } : {}), ...(process.env.FAKE_HELPER_CURSOR ? { cursor: true } : {}), ax: !process.env.FAKE_HELPER_NO_AX, snap: true, watchInput: true, args });
+event({ type: "ready", mode, width: firstW, height: firstH, encoder: encoder ?? null, modes: encoder ? ["video", "pictures"] : ["pictures"], input: !args.includes("--view-only"), source: "fake", sourceWidth: first.size[0], sourceHeight: first.size[1], ...first.target, ...(first.reason ? { sourceReason: first.reason } : {}), ...(process.env.FAKE_HELPER_CURSOR ? { cursor: true } : {}), ax: !process.env.FAKE_HELPER_NO_AX, snap: true, watchInput: true, targetedInput: !process.env.FAKE_HELPER_NO_TARGETED && !args.includes("--view-only"), args });
 if (process.env.FAKE_HELPER_EXIT_MS) {
   setTimeout(() => {
     process.stderr.write("the display went away\n");
@@ -111,14 +115,33 @@ const silent = (process.env.FAKE_HELPER_SILENT ?? "").split(",");
 /** The ref maps of the last four snapshots, as the real helpers keep them. */
 const snapshots: string[] = [];
 let snapshotSeq = 0;
+/** "TextEdit" was opened (`open`): it has a window from then on. */
+let textEditOpen = false;
 /** A node's box as fractions of the display (a call, so prices/one-place.test.ts does not take it for a price row). */
 const box = (x: number, y: number, w: number, h: number): number[] => [x, y, w, h];
 const axAnswer = (m: Record<string, unknown>): Record<string, unknown> => {
   const id = m.id;
   const code = process.env.FAKE_HELPER_AX_ERROR;
   if (code) return { type: "ax", id, ok: false, code, message: `fake ${code}` };
-  if (m.op === "front") return { type: "ax", id, ok: true, front: { app: "Notes", bundle: "com.apple.Notes", window: "Shopping list" } };
-  if (m.op === "focused") return { type: "ax", id, ok: true, focused: { role: "textField", secure: false, name: "Title" } };
+  if (m.op === "front") return { type: "ax", id, ok: true, front: { app: "Notes", bundle: "com.apple.Notes", window: "Shopping list", pid: 501 } };
+  if (m.op === "focused") return { type: "ax", id, ok: true, focused: m.pid === undefined || m.pid === 501 ? { role: "textField", secure: false, name: "Title" } : null };
+  if (m.op === "open") {
+    const app = String(m.app ?? "").toLowerCase();
+    if (app === "notes" || app === "com.apple.notes") return { type: "ax", id, ok: true, front: { app: "Notes", bundle: "com.apple.Notes", window: "Shopping list" }, pid: 501, launched: false, windows: 1 };
+    if (app === "textedit" || app === "com.apple.textedit") {
+      const launched = !textEditOpen;
+      textEditOpen = true;
+      return { type: "ax", id, ok: true, front: { app: "TextEdit", bundle: "com.apple.TextEdit", window: "Untitled" }, pid: 502, launched, windows: 1 };
+    }
+    return { type: "ax", id, ok: false, code: "NOT_FOUND", message: `no app named ${String(m.app)}` };
+  }
+  if (m.op === "at") {
+    const x = Number(m.x);
+    const y = Number(m.y);
+    if (!(y >= 0.05)) return { type: "ax", id, ok: true, at: null };
+    if (x >= 0.5 && textEditOpen) return { type: "ax", id, ok: true, at: { window: 8, pid: 502, app: "TextEdit", title: "Untitled" } };
+    return { type: "ax", id, ok: true, at: x < 0.5 ? { window: 7, pid: 501, app: "Notes", title: "Shopping list" } : null };
+  }
   if (m.op === "snapshot") {
     const root = typeof m.root === "string" ? /^@(s\d+):e[123]$/.exec(m.root) : null;
     if (typeof m.root === "string" && (!root || !snapshots.includes(root[1]!))) return { type: "ax", id, ok: false, code: "STALE_REF", message: `no ref ${m.root}` };

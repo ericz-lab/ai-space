@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { type HelperHandle, type HelperOptions, type HostProbe, probeHost, startHelper } from "../desktop/helper.ts";
 import { NO_SCREEN_LOCK, type ScreenLock, screenLockFor } from "../desktop/screen-lock.ts";
-import { type AxAction, AxError, type AxErrorCode, type AxFocused, type AxNode, type AxSnapshot, type AxSnapshotOptions, type DeskHost, type DeskInput } from "./types.ts";
+import { AX_ACTIONS, type AxAction, AxError, type AxErrorCode, type AxFocused, type AxNode, type AxSnapshot, type AxSnapshotOptions, type DeskHost, type DeskInput, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
 
 /**
  * Live Desk's view of this machine's desktop (docs/livedesk.md#reading-the-screen-three-layers), over
@@ -9,7 +9,8 @@ import { type AxAction, AxError, type AxErrorCode, type AxFocused, type AxNode, 
  * pictures mode at about one frame a second and 1024 px wide, the pointer drawn into the picture so the
  * model sees where it is. On the same helper: `snap` for the sharp screenshot, `ax` for the
  * accessibility tree, `watchInput` for the person's own mouse and keyboard, and the desktop's input
- * messages for `send`.
+ * messages for `send`; input with a target goes as the helper's `post` instead, to one app by pid, never
+ * through the real pointer (docs/livedesk.md#two-pointers).
  *
  * A locked screen ends it, as it ends a desktop session (docs/desktop.md#a-locked-screen), and so does
  * the helper's exit: both reach `onClosed` with the reason.
@@ -22,6 +23,8 @@ export const FRAME_GAP_MS = 1000;
 export const FRAME_REFRESH_MS = 10_000;
 export const SNAP_TIMEOUT_MS = 5000;
 export const AX_TIMEOUT_MS = 6000;
+/** `open`: the helper waits up to 8 s for the launch and 3 s for a first window. */
+export const OPEN_TIMEOUT_MS = 13_000;
 /** How long the helper may take to say `ready` (the macOS helper re-executes itself first). */
 export const READY_TIMEOUT_MS = 20_000;
 /** How often the screen lock is read while the host is open. */
@@ -75,6 +78,11 @@ export interface LiveDeskHost extends DeskHost {
   readonly pid?: number;
   /** The captured display's id as the helper's `ready` says it (macOS: the CGDirectDisplayID); none when it does not. */
   readonly display?: number;
+  // The background members, always there on a host (DeskHost has them optional for its wrappers).
+  readonly targetedInput: boolean;
+  openApp(name: string): Promise<OpenedApp>;
+  windowAt(x: number, y: number): Promise<WindowAt | null>;
+  axFocusedIn(pid: number): Promise<AxFocused | null>;
 }
 
 export async function openDeskHost(opts: DeskHostOptions): Promise<LiveDeskHost> {
@@ -96,6 +104,7 @@ class HelperDeskHost implements LiveDeskHost {
   height = 0;
   input = false;
   ax = false;
+  targetedInput = false;
   closed = false;
   display: number | undefined;
   readonly started: Promise<void>;
@@ -114,6 +123,8 @@ class HelperDeskHost implements LiveDeskHost {
   private seq = 0;
   /** The buttons held by the last pointer message, kept when a wheel moves the pointer first. */
   private buttons = 0;
+  /** The same, per target pid, for the input posted to one app. */
+  private targetButtons = new Map<number, number>();
   private lockTimer: ReturnType<typeof setInterval> | undefined;
   private settle: { resolve(): void; reject(e: Error): void } | undefined;
 
@@ -182,6 +193,7 @@ class HelperDeskHost implements LiveDeskHost {
         }
         this.input = e.input === true && this.opts.viewOnly !== true;
         this.ax = e.ax === true;
+        this.targetedInput = this.input && e.targetedInput === true;
         // A display's id (a window's capture has none): the client covers that display (`ready.display`).
         this.display = typeof e.display === "number" && Number.isSafeInteger(e.display) && e.display >= 0 ? e.display : undefined;
         this.snap = e.snap === true;
@@ -246,6 +258,7 @@ class HelperDeskHost implements LiveDeskHost {
     if (this.opts.viewOnly) throw new Error("view only: input is off (SPACE_LIVEDESK_VIEW_ONLY)");
     if (!this.input) throw new Error("input cannot be injected on this machine (Accessibility not granted?)");
     if (this.closed) throw new Error(`the desk host has ended: ${this.reason}`);
+    if (input.target) return this.post(input, input.target.pid);
     // The helper's pointer message is already on the 0 to 1 grid of the picture (docs/desktop.md#the-socket).
     switch (input.type) {
       case "pointer":
@@ -268,12 +281,66 @@ class HelperDeskHost implements LiveDeskHost {
     }
   }
 
-  async frontmostApp(): Promise<{ app: string; bundle?: string; window?: string }> {
-    const e = await this.axRequest({ op: "front" });
+  /**
+   * Input for one app (the helper's `post`): the same messages, wrapped with the pid, so a helper that
+   * does not know `post` ignores it instead of moving the real pointer. A wheel carries its point (there
+   * is no pointer of the app's own to scroll at).
+   */
+  private post(input: DeskInput, pid: number): void {
+    if (!this.targetedInput) throw new Error("input cannot be sent to one app in the background on this machine (no targeted input)");
+    if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error(`not a process id: ${pid}`);
+    let body: Record<string, unknown>;
+    switch (input.type) {
+      case "pointer": {
+        const buttons = int(input.buttons) & 7;
+        this.targetButtons.set(pid, buttons);
+        body = { type: "pointer", x: frac(input.x), y: frac(input.y), buttons };
+        break;
+      }
+      case "wheel":
+        body = { type: "wheel", x: frac(input.x), y: frac(input.y), dx: clamp(fin(input.dx), -5000, 5000), dy: clamp(fin(input.dy), -5000, 5000), buttons: this.targetButtons.get(pid) ?? 0 };
+        break;
+      case "key":
+        body = { type: "key", code: String(input.code).slice(0, 32), key: String(input.key).slice(0, 8), down: input.down === true };
+        break;
+      case "text": {
+        const text = cleanText(input.text);
+        if (!text) return;
+        body = { type: "text", text };
+        break;
+      }
+    }
+    this.helper.send({ type: "post", pid, input: body });
+  }
+
+  async frontmostApp(): Promise<FrontApp> {
+    const e = await this.axRequest({ op: "front" }, false);
     const f = e.front;
     if (!f || typeof f !== "object" || typeof (f as Record<string, unknown>).app !== "string") throw new AxError("FAILED", "the helper's answer is malformed");
     const r = f as Record<string, unknown>;
-    return { app: String(r.app), ...(typeof r.bundle === "string" ? { bundle: r.bundle } : {}), ...(typeof r.window === "string" ? { window: r.window } : {}) };
+    const pid = pidOf(r.pid);
+    return { app: String(r.app), ...(typeof r.bundle === "string" ? { bundle: r.bundle } : {}), ...(typeof r.window === "string" ? { window: r.window } : {}), ...(pid ? { pid } : {}) };
+  }
+
+  async openApp(name: string): Promise<OpenedApp> {
+    if (this.opts.viewOnly) throw new AxError("UNSUPPORTED", "view only: no app is opened (SPACE_LIVEDESK_VIEW_ONLY)");
+    const app = String(name).trim().slice(0, 200);
+    if (!app) throw new AxError("NOT_FOUND", "which app?");
+    // Launching can take a while (a cold start); the answer waits a little for its first window too.
+    const e = await this.axRequest({ op: "open", app }, false, OPEN_TIMEOUT_MS);
+    const opened = openedOf(e);
+    if (!opened) throw new AxError("FAILED", "the helper's open answer is malformed");
+    return opened;
+  }
+
+  async windowAt(x: number, y: number): Promise<WindowAt | null> {
+    const e = await this.axRequest({ op: "at", x: frac(x), y: frac(y) }, false);
+    return windowAtOf(e.at);
+  }
+
+  async axFocusedIn(pid: number): Promise<AxFocused | null> {
+    const e = await this.axRequest({ op: "focused", pid });
+    return axFocusedOf(e.focused);
   }
 
   async axSnapshot(o: AxSnapshotOptions = {}): Promise<AxSnapshot> {
@@ -303,9 +370,10 @@ class HelperDeskHost implements LiveDeskHost {
     this.end(REASON_CLOSED);
   }
 
-  private async axRequest(body: Record<string, unknown>): Promise<Record<string, unknown>> {
-    if (!this.ax) throw new AxError("UNSUPPORTED", "the accessibility tree cannot be read on this machine");
-    const e = await this.request("ax", body, this.opts.axTimeoutMs ?? AX_TIMEOUT_MS, () => new AxError("TIMEOUT", "the accessibility call timed out"));
+  /** `needsAx`: false for the ops the helper answers without the Accessibility grant (`front`, `open`, `at`). */
+  private async axRequest(body: Record<string, unknown>, needsAx = true, timeoutMs = this.opts.axTimeoutMs ?? AX_TIMEOUT_MS): Promise<Record<string, unknown>> {
+    if (needsAx && !this.ax) throw new AxError("UNSUPPORTED", "the accessibility tree cannot be read on this machine");
+    const e = await this.request("ax", body, timeoutMs, () => new AxError("TIMEOUT", "the accessibility call timed out"));
     if (e.ok === true) return e;
     throw new AxError(axCode(e.code), typeof e.message === "string" ? e.message.slice(0, 300) : "the accessibility call failed");
   }
@@ -421,8 +489,35 @@ export class FrameGate {
 const AX_CODES: readonly AxErrorCode[] = ["STALE_REF", "NO_PERMISSION", "UNSUPPORTED", "NOT_FOUND", "FAILED", "TIMEOUT"];
 const axCode = (v: unknown): AxErrorCode => (AX_CODES.includes(v as AxErrorCode) ? (v as AxErrorCode) : "FAILED");
 
-const AX_ACTIONS: readonly AxAction[] = ["press", "focus", "setValue", "showMenu", "increment", "decrement", "scrollTo"];
 const MAX_DEPTH = 64;
+
+const pidOf = (v: unknown): number | undefined => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined);
+
+/** The helper's `open` answer: the app (as `front` names it), its pid, whether it was launched, its windows. */
+function openedOf(e: Record<string, unknown>): OpenedApp | undefined {
+  const f = e.front;
+  const pid = pidOf(e.pid);
+  if (!f || typeof f !== "object" || typeof (f as Record<string, unknown>).app !== "string" || !pid) return undefined;
+  const r = f as Record<string, unknown>;
+  return {
+    app: String(r.app).slice(0, 200),
+    ...(typeof r.bundle === "string" ? { bundle: r.bundle.slice(0, 200) } : {}),
+    pid,
+    ...(typeof r.window === "string" && r.window ? { window: r.window.slice(0, 200) } : {}),
+    launched: e.launched === true,
+    windows: typeof e.windows === "number" && Number.isFinite(e.windows) ? Math.max(0, Math.round(e.windows)) : 0,
+  };
+}
+
+/** The helper's `at` answer: null for no window there; anything else malformed is FAILED. */
+function windowAtOf(raw: unknown): WindowAt | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== "object") throw new AxError("FAILED", "the helper's at answer is malformed");
+  const r = raw as Record<string, unknown>;
+  const pid = pidOf(r.pid);
+  if (typeof r.window !== "number" || !Number.isSafeInteger(r.window) || !pid || typeof r.app !== "string") throw new AxError("FAILED", "the helper's at answer is malformed");
+  return { window: r.window, pid, app: r.app.slice(0, 200), ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, 200) } : {}) };
+}
 
 /** The helper's `focused` answer: null for nothing focused; anything else malformed is FAILED. */
 export function axFocusedOf(raw: unknown): AxFocused | null {

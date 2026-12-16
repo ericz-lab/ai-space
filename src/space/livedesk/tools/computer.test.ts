@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { Cancelled } from "../types.ts";
-import { computerTool, parseCommands, type Timing } from "./computer.ts";
+import { computerTool, HUMAN, parseCommands, type Timing } from "./computer.ts";
 import { FakeCtx } from "./testing.ts";
 
 const FAST: Timing = { steps: 4, stepMs: 0, pressMs: 0, lineMs: 0 };
+/** The real pointer and keyboard, as the person allowed it (SPACE_LIVEDESK_FOREGROUND): the fake host has no targeted input. */
+const fg = (deny: string[], t: Timing = FAST) => computerTool(deny, t, { foreground: true });
 
 function parsedOk(src: string) {
   const p = parseCommands(src);
@@ -116,15 +118,15 @@ describe("parseCommands", () => {
 describe("computer", () => {
   test("a bad line runs nothing", async () => {
     const ctx = new FakeCtx();
-    const r = await computerTool([], FAST).run({ commands: "click 1 1\nbogus" }, ctx);
+    const r = await fg([]).run({ commands: "click 1 1\nbogus" }, ctx);
     expect(r).toMatchObject({ ok: false, line: 2 });
     expect(ctx.host.sent).toEqual([]);
   });
 
   test("a click: move, press, release", async () => {
     const ctx = new FakeCtx();
-    const r = await computerTool([], FAST).run({ commands: "click 500 250" }, ctx);
-    expect(r).toEqual({ ok: true, ran: 1 });
+    const r = await fg([]).run({ commands: "click 500 250" }, ctx);
+    expect(r).toEqual({ ok: true, ran: 1, mode: "foreground" });
     expect(ctx.host.sent).toEqual([
       { type: "pointer", x: 0.5, y: 0.25, buttons: 0 },
       { type: "pointer", x: 0.5, y: 0.25, buttons: 1 },
@@ -139,7 +141,7 @@ describe("computer", () => {
 
   test("the pointer glides from where it was in a few steps", async () => {
     const ctx = new FakeCtx();
-    const tool = computerTool([], FAST);
+    const tool = fg([]);
     await tool.run({ commands: "move 0 0" }, ctx);
     ctx.host.sent = [];
     await tool.run({ commands: "move 1000 1000" }, ctx);
@@ -151,7 +153,7 @@ describe("computer", () => {
 
   test("a drag holds the button through the glide", async () => {
     const ctx = new FakeCtx();
-    await computerTool([], FAST).run({ commands: "drag 100 100 900 500" }, ctx);
+    await fg([]).run({ commands: "drag 100 100 900 500" }, ctx);
     const s = ctx.host.sent;
     expect(s[0]).toEqual({ type: "pointer", x: 0.1, y: 0.1, buttons: 0 });
     expect(s[1]).toEqual({ type: "pointer", x: 0.1, y: 0.1, buttons: 1 });
@@ -163,13 +165,13 @@ describe("computer", () => {
 
   test("double and right clicks", async () => {
     const ctx = new FakeCtx();
-    await computerTool([], FAST).run({ commands: "double 10 10\nright 10 10" }, ctx);
+    await fg([]).run({ commands: "double 10 10\nright 10 10" }, ctx);
     expect(ctx.host.sent.map((i) => (i.type === "pointer" ? i.buttons : -1))).toEqual([0, 1, 0, 1, 0, 0, 2, 0]);
   });
 
   test("a key chord: modifiers down, key, then up in reverse", async () => {
     const ctx = new FakeCtx();
-    await computerTool([], FAST).run({ commands: "key cmd+shift+s" }, ctx);
+    await fg([]).run({ commands: "key cmd+shift+s" }, ctx);
     expect(ctx.host.sent).toEqual([
       { type: "key", code: "MetaLeft", key: "Meta", down: true },
       { type: "key", code: "ShiftLeft", key: "Shift", down: true },
@@ -182,7 +184,7 @@ describe("computer", () => {
 
   test("type sends the text; the overlay label never shows it", async () => {
     const ctx = new FakeCtx();
-    await computerTool([], FAST).run({ commands: 'type "secret plan"' }, ctx);
+    await fg([]).run({ commands: 'type "secret plan"' }, ctx);
     expect(ctx.host.sent).toEqual([{ type: "text", text: "secret plan" }]);
     expect(ctx.shown.map((s) => s.label)).toEqual(["type 11 characters", "type 11 characters"]);
     expect(JSON.stringify(ctx.shown)).not.toContain("secret");
@@ -190,7 +192,7 @@ describe("computer", () => {
 
   test("scroll moves there, then wheels in chunks", async () => {
     const ctx = new FakeCtx();
-    await computerTool([], FAST).run({ commands: "scroll 500 500 0 900" }, ctx);
+    await fg([]).run({ commands: "scroll 500 500 0 900" }, ctx);
     expect(ctx.host.sent).toEqual([
       { type: "pointer", x: 0.5, y: 0.5, buttons: 0 },
       { type: "wheel", x: 0.5, y: 0.5, dx: 0, dy: 300 },
@@ -204,7 +206,7 @@ describe("computer", () => {
     ctx.host.onSend = (_i, n) => {
       if (n === 2) ctx.controller.abort();
     };
-    await expect(computerTool([], FAST).run({ commands: "drag 100 100 900 500\nclick 1 1" }, ctx)).rejects.toBeInstanceOf(Cancelled);
+    await expect(fg([]).run({ commands: "drag 100 100 900 500\nclick 1 1" }, ctx)).rejects.toBeInstanceOf(Cancelled);
     expect(ctx.host.sent).toEqual([
       { type: "pointer", x: 0.1, y: 0.1, buttons: 0 },
       { type: "pointer", x: 0.1, y: 0.1, buttons: 1 },
@@ -219,7 +221,7 @@ describe("computer", () => {
     ctx.host.onSend = (_i, n) => {
       if (n === 2) ctx.controller.abort();
     };
-    await expect(computerTool([], FAST).run({ commands: "key cmd+shift+s" }, ctx)).rejects.toBeInstanceOf(Cancelled);
+    await expect(fg([]).run({ commands: "key cmd+shift+s" }, ctx)).rejects.toBeInstanceOf(Cancelled);
     expect(ctx.host.sent).toEqual([
       { type: "key", code: "MetaLeft", key: "Meta", down: true },
       { type: "key", code: "ShiftLeft", key: "Shift", down: true },
@@ -232,14 +234,14 @@ describe("computer", () => {
     const ctx = new FakeCtx();
     setTimeout(() => ctx.controller.abort(), 20);
     const t = Date.now();
-    await expect(computerTool([], FAST).run({ commands: "wait 5000" }, ctx)).rejects.toBeInstanceOf(Cancelled);
+    await expect(fg([]).run({ commands: "wait 5000" }, ctx)).rejects.toBeInstanceOf(Cancelled);
     expect(Date.now() - t).toBeLessThan(1000);
   });
 
   test("a denied app in front gets no input", async () => {
     const ctx = new FakeCtx();
     ctx.host.front = { app: "1Password 7", bundle: "com.agilebits.onepassword7" };
-    const r = await computerTool(["COM.AGILEBITS.ONEPASSWORD7"], FAST).run({ commands: "click 1 1" }, ctx);
+    const r = await fg(["COM.AGILEBITS.ONEPASSWORD7"]).run({ commands: "click 1 1" }, ctx);
     expect(r).toMatchObject({ ok: false, line: 1, error: "1Password 7 is off limits; ask the person to do this step" });
     expect(ctx.host.sent).toEqual([]);
   });
@@ -249,7 +251,7 @@ describe("computer", () => {
     ctx.host.onSend = (_i, n) => {
       if (n === 3) ctx.host.front = { app: "Keychain Access" };
     };
-    const r = await computerTool(["keychain access"], FAST).run({ commands: "click 1 1\nkey enter" }, ctx);
+    const r = await fg(["keychain access"]).run({ commands: "click 1 1\nkey enter" }, ctx);
     expect(r).toMatchObject({ ok: false, line: 2, ran: 1 });
     expect(ctx.host.sent).toHaveLength(3);
     expect(ctx.screenshots).toBe(1);
@@ -258,7 +260,7 @@ describe("computer", () => {
   test("not knowing the front app sends nothing, and the model is told not to retry", async () => {
     const ctx = new FakeCtx();
     ctx.host.frontFails = true;
-    const r = await computerTool([], FAST).run({ commands: "key enter" }, ctx);
+    const r = await fg([]).run({ commands: "key enter" }, ctx);
     expect(r).toMatchObject({ ok: false, line: 1 });
     expect((r as { error: string }).error).toBe(
       "the system could not tell which app is in front (helper gone), so nothing was sent. This is not something to retry: stop and tell the person",
@@ -269,7 +271,7 @@ describe("computer", () => {
   test("type into a password field is refused", async () => {
     const ctx = new FakeCtx();
     ctx.host.focused = { role: "securetextfield", secure: true };
-    const r = await computerTool([], FAST).run({ commands: 'click 1 1\ntype "hunter2"' }, ctx);
+    const r = await fg([]).run({ commands: 'click 1 1\ntype "hunter2"' }, ctx);
     expect(r).toMatchObject({ ok: false, line: 2, ran: 1 });
     expect(String((r as { error: string }).error)).toContain("password field");
     expect(ctx.host.sent.some((i) => i.type === "text")).toBe(false);
@@ -281,25 +283,145 @@ describe("computer", () => {
   test("type into a plain field goes through", async () => {
     const ctx = new FakeCtx();
     ctx.host.focused = { role: "textfield", secure: false };
-    expect(await computerTool([], FAST).run({ commands: 'type "x"' }, ctx)).toEqual({ ok: true, ran: 1 });
+    expect(await fg([]).run({ commands: 'type "x"' }, ctx)).toEqual({ ok: true, ran: 1, mode: "foreground" });
   });
 
   test("no input permission", async () => {
     const ctx = new FakeCtx();
     ctx.host.input = false;
-    const r = await computerTool([], FAST).run({ commands: "click 1 1" }, ctx);
+    const r = await fg([]).run({ commands: "click 1 1" }, ctx);
     expect(r).toMatchObject({ ok: false });
     expect(ctx.host.sent).toEqual([]);
   });
 
   test("human timing takes a little time", async () => {
     const ctx = new FakeCtx();
-    const tool = computerTool([]);
+    const tool = fg([], HUMAN);
     await tool.run({ commands: "move 0 0" }, ctx);
     const t = Date.now();
     await tool.run({ commands: "click 500 500" }, ctx);
     const ms = Date.now() - t;
     expect(ms).toBeGreaterThanOrEqual(120);
     expect(ms).toBeLessThan(600);
+  });
+});
+
+// docs/livedesk.md#two-pointers: by default input goes to one app by pid, never through the real pointer.
+describe("computer in the background", () => {
+  const bg = () => {
+    const ctx = new FakeCtx();
+    ctx.host.targetedInput = true;
+    return ctx;
+  };
+  const target = (ctx: FakeCtx) => [...new Set(ctx.host.sent.map((i) => i.target?.pid))];
+
+  test("the default: every input of the batch goes to the app in front by its pid, and the run says background", async () => {
+    const ctx = bg();
+    const r = await computerTool([], FAST).run({ commands: 'click 500 500\ntype "hi"\nkey cmd+s\nscroll 500 500 0 300' }, ctx);
+    expect(r).toMatchObject({ ok: true, ran: 4, mode: "background", app: "TextEdit" });
+    expect(String((r as { check: string }).check)).toContain("sent to TextEdit alone");
+    expect(target(ctx)).toEqual([300]);
+    expect(ctx.modes).toEqual(["background"]);
+    // Each pointer line asked which window is there; the type line asked TextEdit's own focus, not the system's.
+    expect(ctx.host.windowAtCalls).toEqual([
+      { x: 0.5, y: 0.5 },
+      { x: 0.5, y: 0.5 },
+    ]);
+    expect(ctx.host.focusedInCalls).toEqual([300]);
+    expect(ctx.host.focusedCalls).toBe(0);
+    // The overlay still draws the assistant's pointer where it clicks.
+    expect(ctx.shown[0]).toMatchObject({ phase: "start", kind: "click", at: { x: 0.5, y: 0.5 } });
+  });
+
+  test("app: named, found without bringing it forward, and kept as the target for the next call", async () => {
+    const ctx = bg();
+    ctx.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+    const tool = computerTool([], FAST, { target: {} });
+    const r = await tool.run({ commands: "click 100 100", app: "Chrome" }, ctx);
+    expect(r).toMatchObject({ ok: true, app: "Chrome", mode: "background" });
+    // Chromium drops clicks posted to its web content: the model is told so.
+    expect(String((r as { warning: string }).warning)).toContain("Chromium or Electron");
+    expect(ctx.host.opened).toEqual(["Chrome"]);
+    ctx.host.sent = [];
+    await tool.run({ commands: "key enter" }, ctx);
+    expect(target(ctx)).toEqual([400]);
+    expect(ctx.host.opened).toEqual(["Chrome"]);
+  });
+
+  test("a click where another app's window is on top sends nothing", async () => {
+    const ctx = bg();
+    ctx.host.windowAtFn = (x) => (x < 0.5 ? { window: 1, pid: 300, app: "TextEdit" } : { window: 2, pid: 999, app: "Finder" });
+    const r = await computerTool([], FAST).run({ commands: "click 100 100\nclick 900 100" }, ctx);
+    expect(r).toMatchObject({ ok: false, line: 2, ran: 1, mode: "background" });
+    expect(String((r as { error: string }).error)).toContain("TextEdit has no visible window at 900 100 (Finder's window is on top there)");
+    expect(ctx.host.sent.every((i) => i.target?.pid === 300)).toBe(true);
+    const drag = bg();
+    drag.host.windowAtFn = (x) => (x < 0.5 ? { window: 1, pid: 300, app: "TextEdit" } : null);
+    const d = await computerTool([], FAST).run({ commands: "drag 100 100 900 900" }, drag);
+    expect(String((d as { error: string }).error)).toContain("no window is there");
+    expect(drag.host.sent).toEqual([]);
+  });
+
+  test("a denied target gets nothing, named or opened", async () => {
+    const ctx = bg();
+    expect(await computerTool(["1password"], FAST).run({ commands: "key enter", app: "1Password" }, ctx)).toMatchObject({ ok: false, error: "1Password is off limits; ask the person to do this step" });
+    // By bundle id: the name the model used is not on the list.
+    expect(await computerTool(["com.1password.1password"], FAST).run({ commands: "key enter", app: "1Password" }, ctx)).toMatchObject({ ok: false, error: "1Password is off limits; ask the person to do this step" });
+    ctx.host.front = { app: "Keychain Access", pid: 77 };
+    expect(await computerTool(["keychain access"], FAST).run({ commands: "key enter" }, ctx)).toMatchObject({ ok: false });
+    expect(ctx.host.sent).toEqual([]);
+  });
+
+  test("typing in the background into the target's password field is refused; a host that cannot ask fails closed", async () => {
+    const ctx = bg();
+    ctx.host.focused = { role: "securetextfield", secure: true };
+    const r = await computerTool([], FAST).run({ commands: 'type "hunter2"' }, ctx);
+    expect(String((r as { error: string }).error)).toContain("password field");
+    expect(ctx.host.sent).toEqual([]);
+    const blind = bg();
+    (blind.host as { axFocusedIn?: unknown }).axFocusedIn = undefined;
+    const b = await computerTool([], FAST).run({ commands: 'type "x"' }, blind);
+    expect(String((b as { error: string }).error)).toContain("cannot be told here whether the focused field");
+    expect(blind.host.sent).toEqual([]);
+  });
+
+  test("the real pointer: refused unless the person allowed it, then only on the model's ask", async () => {
+    const ctx = bg();
+    const r = await computerTool([], FAST).run({ commands: "click 1 1", foreground: true }, ctx);
+    expect(String((r as { error: string }).error)).toContain("SPACE_LIVEDESK_FOREGROUND is off");
+    expect(ctx.host.sent).toEqual([]);
+    const allowed = computerTool([], FAST, { foreground: true });
+    expect(await allowed.run({ commands: "click 1 1" }, ctx)).toMatchObject({ ok: true, mode: "background" });
+    ctx.host.sent = [];
+    expect(await allowed.run({ commands: "click 1 1", foreground: true }, ctx)).toMatchObject({ ok: true, mode: "foreground" });
+    expect(ctx.host.sent.length).toBeGreaterThan(0);
+    expect(ctx.host.sent.some((i) => i.target)).toBe(false);
+    expect(ctx.modes).toEqual(["background", "foreground"]);
+  });
+
+  test("no background input here and no leave for the foreground: nothing is sent, the model is told why", async () => {
+    const ctx = new FakeCtx();
+    const r = await computerTool([], FAST).run({ commands: "click 1 1" }, ctx);
+    expect(String((r as { error: string }).error)).toContain("cannot send input to one app in the background");
+    expect(ctx.host.sent).toEqual([]);
+    expect(ctx.modes).toEqual([]);
+  });
+
+  test("the app in front without a pid: the model is asked to name the app", async () => {
+    const ctx = bg();
+    ctx.host.front = { app: "TextEdit" };
+    const r = await computerTool([], FAST).run({ commands: "key enter" }, ctx);
+    expect(String((r as { error: string }).error)).toContain("name the app");
+    expect(ctx.host.sent).toEqual([]);
+  });
+
+  test("cancelled mid-drag in the background: the release goes to the same app", async () => {
+    const ctx = bg();
+    ctx.host.onSend = (i) => {
+      if (i.type === "pointer" && i.buttons === 1) ctx.controller.abort();
+    };
+    await expect(computerTool([], FAST).run({ commands: "drag 100 100 900 900" }, ctx)).rejects.toBeInstanceOf(Cancelled);
+    const last = ctx.host.sent.at(-1);
+    expect(last).toMatchObject({ type: "pointer", buttons: 0, target: { pid: 300 } });
   });
 });

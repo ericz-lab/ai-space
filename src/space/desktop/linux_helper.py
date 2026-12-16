@@ -32,7 +32,9 @@ Live Desk (docs/livedesk.md) adds, beside the stream and whatever its mode or pa
   {"type":"ax","id","op",...}: the accessibility tree over AT-SPI (linux_ax.py), answered by "ax" events
   {"type":"watchInput","on"}: ignored; `ready` says "watchInput": false (no source on Linux sees the
     person's own input without a new privilege: the portal gives none, and XInput2 would need python-xlib)
-  `ready` says "snap": true, "ax" (AT-SPI there) and "watchInput".
+  {"type":"post","pid","input"}: ignored; `ready` says "targetedInput": false (input for one app that
+    leaves the pointer alone is macOS only; the portal's and XTEST's input is the session's own pointer)
+  `ready` says "snap": true, "ax" (AT-SPI there), "watchInput" and "targetedInput".
 
 Run by the system Python (PyGObject and GStreamer come from the distribution, never from a virtualenv).
 """
@@ -699,7 +701,7 @@ def main():
     ax = linux_ax.AxService(linux_ax.AtspiAdapter if ax_ok else None, event, view_only=a.view_only, screen=ax_screen)
 
     inp = Input(portal, a.view_only) if portal else None
-    event({"type": "ready", "ax": ax_ok, "snap": True, "watchInput": False, "mode": mode, "width": width, "height": height, "encoder": encoder or None, "modes": (["video"] if vsink else []) + ["pictures"], "input": bool(inp and not inp.view_only), "source": "virtual" if a.source == "mutter" else "portal" if portal else "x11", "sourceWidth": int(size[0]), "sourceHeight": int(size[1])})
+    event({"type": "ready", "ax": ax_ok, "snap": True, "watchInput": False, "targetedInput": False, "mode": mode, "width": width, "height": height, "encoder": encoder or None, "modes": (["video"] if vsink else []) + ["pictures"], "input": bool(inp and not inp.view_only), "source": "virtual" if a.source == "mutter" else "portal" if portal else "x11", "sourceWidth": int(size[0]), "sourceHeight": int(size[1])})
 
     hold = pipe.get_by_name("hold")
     pending = b""
@@ -746,6 +748,8 @@ def main():
                 ax.handle(m)
             elif t == "watchInput":
                 pass  # `ready` said watchInput: false (the docstring says why)
+            elif t == "post":
+                pass  # `ready` said targetedInput: false: never the session's pointer instead
             elif t == "quit":
                 quit_all()
                 return False

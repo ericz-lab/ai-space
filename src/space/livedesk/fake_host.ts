@@ -1,5 +1,5 @@
 import type { LiveDeskHost } from "./host.ts";
-import { type AxAction, AxError, type AxErrorCode, type AxFocused, type AxNode, type AxSnapshot, type AxSnapshotOptions, type DeskInput } from "./types.ts";
+import { type AxAction, AxError, type AxErrorCode, type AxFocused, type AxNode, type AxSnapshot, type AxSnapshotOptions, type DeskInput, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
 
 /**
  * A `DeskHost` with no screen behind it: for the other parts' tests and for a dry run of a session
@@ -7,7 +7,9 @@ import { type AxAction, AxError, type AxErrorCode, type AxFocused, type AxNode, 
  * scripted; every input and every action is recorded, in order, in `log`. Refs follow the real rule
  * (docs/livedesk.md#the-accessibility-tree): `@<snapshot id>:e<n>`, valid for the last four snapshots,
  * anything else STALE_REF; a snapshot past `maxNodes` is cut, and a node listed whose children were cut
- * gets a ref with no actions (for `root`). Nothing here touches the real screen, mouse or keyboard: the
+ * gets a ref with no actions (for `root`). Apps and their windows are scripted too (`apps`): `openApp`
+ * finds one by name or bundle id and only marks it open, `windowAt` answers the topmost window of an open
+ * app at a point, and input with a target is recorded like any other (docs/livedesk.md#two-pointers). Nothing here touches the real screen, mouse or keyboard: the
  * dry run (`SPACE_LIVEDESK_FAKE`, docs/livedesk.md#trying-it-without-a-model) injects no input.
  */
 
@@ -28,11 +30,21 @@ export type FakeDeskHostOptions = {
   display?: number;
   /** Every ax call fails with this code, or the one the function gives (undefined: it succeeds). */
   axError?: AxErrorCode | ((call: FakeAxCall) => AxErrorCode | undefined);
+  /** Input for one app (`targetedInput`); default true. */
+  targetedInput?: boolean;
+  /**
+   * The apps `openApp` and `windowAt` know, topmost window first; default the frontmost app (pid 100, open,
+   * its window over the whole screen) and TextEdit (pid 200, not running, a window on the right half once opened).
+   */
+  apps?: FakeApp[];
 };
 
-export type FakeAxCall = { op: "front" } | { op: "focused" } | { op: "snapshot"; options: AxSnapshotOptions } | { op: "act"; ref: string; action: AxAction; value?: string };
+/** An app of the fake desk: `box` is its one window, as fractions of the screen. */
+export type FakeApp = { app: string; bundle?: string; pid: number; window?: string; box: [number, number, number, number]; open: boolean };
 
-export type FakeHostRecord = { kind: "input"; input: DeskInput } | { kind: "act"; ref: string; action: AxAction; value?: string } | { kind: "screenshot"; maxWidth: number } | { kind: "snapshot"; options: AxSnapshotOptions } | { kind: "focused" };
+export type FakeAxCall = { op: "front" } | { op: "focused"; pid?: number } | { op: "open"; app: string } | { op: "at"; x: number; y: number } | { op: "snapshot"; options: AxSnapshotOptions } | { op: "act"; ref: string; action: AxAction; value?: string };
+
+export type FakeHostRecord = { kind: "input"; input: DeskInput } | { kind: "act"; ref: string; action: AxAction; value?: string } | { kind: "screenshot"; maxWidth: number } | { kind: "snapshot"; options: AxSnapshotOptions } | { kind: "focused"; pid?: number } | { kind: "open"; app: string };
 
 const DEFAULT_TREE: AxNode = {
   role: "window",
@@ -49,7 +61,10 @@ export class FakeDeskHost implements LiveDeskHost {
   readonly height: number;
   readonly input: boolean;
   readonly ax: boolean;
+  readonly targetedInput: boolean;
   readonly display: number | undefined;
+  /** The apps, topmost window first; `openApp` sets `open`. */
+  readonly apps: FakeApp[];
   closed = false;
   closeReason = "";
   /** Everything asked of the host, in order. */
@@ -58,7 +73,7 @@ export class FakeDeskHost implements LiveDeskHost {
   readonly inputs: DeskInput[] = [];
   /** The accessibility actions taken, in order. */
   readonly actions: { ref: string; action: AxAction; value?: string }[] = [];
-  frontmost: { app: string; bundle?: string; window?: string };
+  frontmost: FrontApp;
 
   private frameCbs: ((jpeg: Uint8Array) => void)[] = [];
   private userCbs: ((kind: "pointer" | "key") => void)[] = [];
@@ -72,7 +87,14 @@ export class FakeDeskHost implements LiveDeskHost {
     this.input = (o.input ?? true) && !o.viewOnly;
     this.ax = o.ax ?? true;
     this.display = o.display;
-    this.frontmost = o.frontmost ?? { app: "Notes", bundle: "com.apple.Notes", window: "Untitled" };
+    this.targetedInput = this.input && (o.targetedInput ?? true);
+    this.frontmost = o.frontmost ?? { app: "Notes", bundle: "com.apple.Notes", window: "Untitled", pid: 100 };
+    this.apps = (
+      o.apps ?? [
+        { app: this.frontmost.app, ...(this.frontmost.bundle ? { bundle: this.frontmost.bundle } : {}), pid: this.frontmost.pid ?? 100, ...(this.frontmost.window ? { window: this.frontmost.window } : {}), box: [0, 0, 1, 1], open: true },
+        { app: "TextEdit", bundle: "com.apple.TextEdit", pid: 200, window: "Untitled", box: [0.5, 0, 0.5, 1], open: false },
+      ]
+    ).map((a) => ({ ...a }));
   }
 
   // ── scripting ──
@@ -120,14 +142,39 @@ export class FakeDeskHost implements LiveDeskHost {
   send(input: DeskInput): void {
     if (this.o.viewOnly) throw new Error("view only: input is off (SPACE_LIVEDESK_VIEW_ONLY)");
     if (!this.input) throw new Error("input cannot be injected on this machine");
+    if (input.target && !this.targetedInput) throw new Error("input cannot be sent to one app in the background on this machine (no targeted input)");
     this.alive();
     this.inputs.push(input);
     this.log.push({ kind: "input", input });
   }
 
-  async frontmostApp(): Promise<{ app: string; bundle?: string; window?: string }> {
-    this.axCheck({ op: "front" });
+  async frontmostApp(): Promise<FrontApp> {
+    this.axCheck({ op: "front" }, false);
     return { ...this.frontmost };
+  }
+
+  async openApp(name: string): Promise<OpenedApp> {
+    if (this.o.viewOnly) throw new AxError("UNSUPPORTED", "view only: no app is opened (SPACE_LIVEDESK_VIEW_ONLY)");
+    this.axCheck({ op: "open", app: name }, false);
+    this.log.push({ kind: "open", app: name });
+    const want = name.trim().toLowerCase();
+    const a = this.apps.find((x) => x.app.toLowerCase() === want || x.bundle?.toLowerCase() === want);
+    if (!a) throw new AxError("NOT_FOUND", `no app named ${name}`);
+    const launched = !a.open;
+    a.open = true;
+    return { app: a.app, ...(a.bundle ? { bundle: a.bundle } : {}), pid: a.pid, ...(a.window ? { window: a.window } : {}), launched, windows: 1 };
+  }
+
+  async windowAt(x: number, y: number): Promise<WindowAt | null> {
+    this.axCheck({ op: "at", x, y }, false);
+    const a = this.apps.find((w) => w.open && x >= w.box[0] && x <= w.box[0] + w.box[2] && y >= w.box[1] && y <= w.box[1] + w.box[3]);
+    return a ? { window: a.pid * 10, pid: a.pid, app: a.app, ...(a.window ? { title: a.window } : {}) } : null;
+  }
+
+  async axFocusedIn(pid: number): Promise<AxFocused | null> {
+    this.axCheck({ op: "focused", pid });
+    this.log.push({ kind: "focused", pid });
+    return this.focusedNow();
   }
 
   async axSnapshot(options: AxSnapshotOptions = {}): Promise<AxSnapshot> {
@@ -181,6 +228,10 @@ export class FakeDeskHost implements LiveDeskHost {
   async axFocused(): Promise<AxFocused | null> {
     this.axCheck({ op: "focused" });
     this.log.push({ kind: "focused" });
+    return this.focusedNow();
+  }
+
+  private focusedNow(): AxFocused | null {
     if (this.o.focused !== undefined) return this.o.focused;
     const base = typeof this.o.tree === "function" ? this.o.tree({}) : (this.o.tree ?? DEFAULT_TREE);
     const find = (n: AxNode): AxNode | undefined => (n.focused ? n : (n.children ?? []).map(find).find((f) => f !== undefined));
@@ -196,9 +247,10 @@ export class FakeDeskHost implements LiveDeskHost {
     if (this.closed) throw new Error(`the desk host has ended: ${this.closeReason}`);
   }
 
-  private axCheck(call: FakeAxCall): void {
+  /** `needsAx`: false for what needs no Accessibility grant (`front`, `open`, `at`), as on the real helper. */
+  private axCheck(call: FakeAxCall, needsAx = true): void {
     if (this.closed) throw new AxError("FAILED", `the desk host has ended: ${this.closeReason}`);
-    if (!this.ax) throw new AxError("UNSUPPORTED", "the accessibility tree cannot be read on this machine");
+    if (needsAx && !this.ax) throw new AxError("UNSUPPORTED", "the accessibility tree cannot be read on this machine");
     const code = typeof this.o.axError === "function" ? this.o.axError(call) : this.o.axError;
     if (code) throw new AxError(code, `fake ${code}`);
   }

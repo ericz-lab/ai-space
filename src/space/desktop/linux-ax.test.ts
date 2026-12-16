@@ -165,6 +165,9 @@ svc.handle({"type": "ax", "id": "a3", "op": "teleport"})
 svc.handle({"type": "ax", "op": "front"})
 svc.handle({"type": "ax", "id": "a4", "op": "snapshot"})
 svc.handle({"type": "ax", "id": "a7", "op": "focused"})
+svc.handle({"type": "ax", "id": "a8", "op": "open", "app": "gedit"})
+svc.handle({"type": "ax", "id": "a9", "op": "at", "x": 0.5, "y": 0.5})
+svc.handle({"type": "ax", "id": "a10", "op": "focused", "pid": 42})
 time.sleep(0.3)
 fake.hang = 0.6
 svc.handle({"type": "ax", "id": "a5", "op": "snapshot"})
@@ -305,7 +308,7 @@ describe.skipIf(!HAVE_PYTHON)("Linux accessibility tree (linux_ax.py with fakes)
     expect(run().boxes).toEqual([[0.25, 0.25, 0.5, 0.5], [0.9, 0.9, 0.1, 0.1], null, null, null, null]);
   });
 
-  test("the worker answers every id once: view only, unknown ops, a hung app, no AT-SPI", () => {
+  test("the worker answers every id once: view only, unknown ops, background ops, a hung app, no AT-SPI", () => {
     const o = run();
     const svc = o.service as { id: string; ok: boolean; code?: string }[];
     expect(svc.filter((e) => e.id === "a2")).toEqual([{ id: "a2", ok: false, code: "NO_PERMISSION" }]);
@@ -317,6 +320,8 @@ describe.skipIf(!HAVE_PYTHON)("Linux accessibility tree (linux_ax.py with fakes)
     expect(svc.filter((e) => e.id === "a5")).toEqual([{ id: "a5", ok: false, code: "TIMEOUT" }]);
     expect(svc.filter((e) => e.id === "a6")).toEqual([{ id: "a6", ok: false, code: "UNSUPPORTED" }]);
     expect(svc.filter((e) => e.id === "a7")).toEqual([{ id: "a7", ok: true }]);
-    expect(svc).toHaveLength(7);
+    // Background acting is macOS only (docs/livedesk.md#two-pointers): said so, not taken for the system's focus.
+    for (const id of ["a8", "a9", "a10"]) expect(svc.filter((e) => e.id === id)).toEqual([{ id, ok: false, code: "UNSUPPORTED" }]);
+    expect(svc).toHaveLength(10);
   });
 });

@@ -82,7 +82,15 @@ export type AxNode = {
   children?: AxNode[];
 };
 
-export type AxAction = "press" | "focus" | "setValue" | "showMenu" | "increment" | "decrement" | "scrollTo";
+/**
+ * What `ui_act` can do to an element, the one list (the host checks the helper's answers against it, the
+ * tool offers it to the model): macOS `AXPress`, a settable `AXFocused` / `AXValue`, `AXShowMenu`,
+ * `AXIncrement`, `AXDecrement`, `AXScrollToVisible`; `select` sets a row's or cell's `AXSelected` (or
+ * performs `AXPick`), `confirm` is `AXConfirm` (what Return does in a field), `raise` is a window's
+ * `AXRaise` (its app is not activated). Linux offers the first seven only.
+ */
+export const AX_ACTIONS = ["press", "focus", "setValue", "showMenu", "increment", "decrement", "scrollTo", "select", "confirm", "raise"] as const;
+export type AxAction = (typeof AX_ACTIONS)[number];
 
 export type AxSnapshot = { id: string; app: string; window?: string; /** false: cut at `maxNodes`; the containers cut carry a ref for `root`. */ complete: boolean; refCount: number; tree: AxNode };
 
@@ -102,12 +110,40 @@ export class AxError extends Error {
 
 export type AxSnapshotOptions = { /** An app's name; default the frontmost. */ app?: string; /** Only nodes that can be acted on, with the containers that lead to them (default true). */ interactive?: boolean; /** Start below this ref. */ root?: string; /** Default 400. */ maxNodes?: number };
 
+/**
+ * Where input goes (docs/livedesk.md#two-pointers): absent, the system's own pointer and keyboard focus,
+ * which are the person's (foreground); with a target, straight to that app's process (macOS
+ * `CGEvent.postToPid`), the real pointer left where it is and the keyboard focus with the app the person
+ * uses (background). Only a host whose `targetedInput` is true takes a target.
+ */
+export type InputTarget = { pid: number };
+
 /** Input on the 0 to 1 fraction grid of the captured display. */
-export type DeskInput =
+export type DeskInput = (
   | { type: "pointer"; x: number; y: number; buttons: number }
   | { type: "wheel"; x: number; y: number; dx: number; dy: number }
   | { type: "key"; code: string; key: string; down: boolean }
-  | { type: "text"; text: string };
+  | { type: "text"; text: string }
+) & { target?: InputTarget };
+
+/** The app in front, as `DeskHost.frontmostApp` says it; `pid` when the helper gives it. */
+export type FrontApp = { app: string; bundle?: string; window?: string; pid?: number };
+
+/** An app `DeskHost.openApp` found running or launched, without bringing it forward. */
+export type OpenedApp = {
+  app: string;
+  bundle?: string;
+  pid: number;
+  /** Its frontmost window's title, when it has one on screen. */
+  window?: string;
+  /** It was not running: it was launched now. */
+  launched: boolean;
+  /** How many of its windows are on screen (0: none open, or all minimised or hidden). */
+  windows: number;
+};
+
+/** The topmost window at a point of the captured display, any app's (`DeskHost.windowAt`). */
+export type WindowAt = { window: number; pid: number; app: string; title?: string };
 
 /** What the session core needs from this machine's desktop; the desktop helper behind it. */
 export interface DeskHost {
@@ -117,14 +153,31 @@ export interface DeskHost {
   readonly input: boolean;
   /** The accessibility tree can be read. */
   readonly ax: boolean;
+  /**
+   * Input with a `target` can be delivered to one app without moving the real pointer (macOS: the helper's
+   * `post`). Optional, like the members below that go with it: a host (or a wrapper of one) without them
+   * has no background input, and the tools say so instead of taking the person's pointer.
+   */
+  readonly targetedInput?: boolean;
   /** Low-rate frames of the screen (JPEG), sent only when the picture changed. */
   onFrame(cb: (jpeg: Uint8Array) => void): void;
   /** The person used the mouse or the keyboard themself (not input this host injected). */
   onUserInput(cb: (kind: "pointer" | "key") => void): void;
   /** A sharp screenshot now. */
   screenshot(maxWidth?: number): Promise<{ jpeg: Uint8Array; width: number; height: number }>;
+  /** Throws when `input.target` is set and `targetedInput` is not true: targeted input never falls back to the real pointer. */
   send(input: DeskInput): void;
-  frontmostApp(): Promise<{ app: string; bundle?: string; window?: string }>;
+  frontmostApp(): Promise<FrontApp>;
+  /**
+   * Finds the app running by name or bundle id, or launches it, never activating it (macOS
+   * `NSWorkspace.openApplication` with `activates = false`): the person keeps the app they work in.
+   * Throws `AxError` (NOT_FOUND: no such app; UNSUPPORTED: not on this system). Needs no Accessibility.
+   */
+  openApp?(name: string): Promise<OpenedApp>;
+  /** The topmost window at a point (fractions of the captured display), null when none is there; needs no Accessibility. */
+  windowAt?(x: number, y: number): Promise<WindowAt | null>;
+  /** As `axFocused`, for the focused element of one app (by pid), which need not be the app in front. */
+  axFocusedIn?(pid: number): Promise<AxFocused | null>;
   axSnapshot(o?: AxSnapshotOptions): Promise<AxSnapshot>;
   axAct(ref: string, action: AxAction, value?: string): Promise<void>;
   /**
@@ -158,7 +211,16 @@ export interface ToolContext {
    */
   wantScreenshot(): void;
   log(line: string): void;
+  /**
+   * The tool says how it touches the screen in this run, before its first input or action
+   * (docs/livedesk.md#two-pointers): `background` (accessibility actions, input sent to one app by pid)
+   * leaves the person's pointer and keyboard focus alone, so their own input need not pause it;
+   * `foreground` uses the real pointer and keyboard. Optional: the session core may not listen.
+   */
+  inputMode?(mode: InputMode): void;
 }
+
+export type InputMode = "background" | "foreground";
 
 export class Cancelled extends Error {
   constructor() {

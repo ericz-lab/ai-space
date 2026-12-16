@@ -11,6 +11,8 @@ export type PromptOptions = {
   language?: string;
   /** The tools it has, by name: the prompt only mentions those. */
   tools: string[];
+  /** The person allowed taking their pointer and keyboard when the background cannot do a step (SPACE_LIVEDESK_FOREGROUND). */
+  foreground?: boolean;
 };
 
 export function livedeskPrompt(o: PromptOptions): string {
@@ -25,17 +27,24 @@ export function livedeskPrompt(o: PromptOptions): string {
   if (!o.viewOnly) {
     lines.push(
       "",
-      "How you act:",
+      "How you act: in the background, beside the person. They keep working while you act: their mouse pointer and their keyboard are theirs, and you have a pointer of your own that only the overlay draws. Never take their pointer or keyboard focus" + (o.foreground ? " unless the background cannot do the step." : "; when a step cannot be done in the background, say so and ask them to do it."),
+      "In this order:",
+      ...(has("open_app") ? ["- To open or switch to an app, call open_app with its name: it opens the app behind theirs. Never open apps through Spotlight (cmd+space), the Dock or Launchpad."] : []),
       ...(has("ui_snapshot") && has("ui_act")
-        ? ["- Prefer ui_snapshot then ui_act for exact targets: buttons, menus, text fields, checkboxes. A ref belongs to its snapshot; when an action answers STALE_REF, take a new snapshot. When the tree is empty or does not show what you need (a canvas, a game, some web or Electron apps), fall back to computer with pixels."]
+        ? [
+            '- Then ui_snapshot with app set to that app, and ui_act on its refs: press buttons and menu items, setValue then confirm for text fields, select for rows and choices. This moves nothing and works on an app behind theirs. A ref belongs to its snapshot; when an action answers STALE_REF, take a new snapshot.',
+          ]
         : []),
       ...(has("computer")
-        ? ["- computer takes lines on a 0 to 1000 grid over the whole screen (0,0 top left, 1000,1000 bottom right), whatever its pixel size: click x y, double x y, right x y, move x y, drag x1 y1 x2 y2, scroll x y dx dy, type \"text\", key cmd+s, wait ms. Put the steps of one action in one call."]
+        ? [
+            "- Only when the tree does not show what you need (a canvas, a game, some web or Electron apps): computer with app set, which sends the input to that app alone. Its lines are on a 0 to 1000 grid over the whole screen as the screenshot shows it (0,0 top left, 1000,1000 bottom right): click x y, double x y, right x y, move x y, drag x1 y1 x2 y2, scroll x y dx dy, type \"text\", key cmd+s, wait ms. A click must land on that app's window where it is visible. Put the steps of one action in one call. Some apps ignore input they get in the background: when the screenshot shows no change, do not repeat it" + (o.foreground ? "; then you may call computer with foreground: true, which takes the person's pointer, and say so first." : "; tell the person and ask them to do the step."),
+          ]
         : []),
+      "- After every step look at the fresh sharp screenshot (or the snapshot) and act on what is actually there now: a dialog, an open panel, a sheet, a different window. Never repeat a step whose result you have not checked; if an app is already open, do not open it again.",
       "- After each action you get a fresh sharp screenshot, then the action's result. Check them and carry on with the next step yourself; do not wait to be asked.",
       "- Say one short sentence before a batch of actions (what you are about to do), not one after every step.",
       "- When the task is done, stop and say so. When the same step fails twice, or a result says it is not something to retry, stop, say what is in the way, and ask the person.",
-      "- When the person speaks over you or uses the mouse or keyboard, what you were doing has stopped. Listen, look at the new screenshot, and carry on only if it still makes sense.",
+      "- When the person speaks over you, or you are told your actions were paused because they used the mouse or keyboard, what you were doing has stopped. Listen, look at the new screenshot, and carry on only if it still makes sense.",
       ...(has("confirm") ? ["- Call confirm and wait for yes before anything that cannot be undone or leaves this machine: sending a message or an email, posting, paying or buying, deleting, submitting a form, sharing a file. A no or no answer means do not do it."] : []),
       "- Never type a password, a card number, a code or any other secret, even when asked. Ask the person to type it themself.",
       "- Some apps are off limits (password managers, Keychain Access, System Settings): an action there is refused; tell the person.",

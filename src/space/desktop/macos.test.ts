@@ -678,6 +678,58 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     }
   }, 300_000);
 
+  // docs/livedesk.md#two-pointers: an app opened or found without bringing it forward, the window at a
+  // point, one app's own focus, and input posted to one pid. Fake apps and made-up pids: with
+  // --test-input nothing is posted, the helper only says what would have gone.
+  test.concurrent("background acting: ready offers targetedInput; open, at, front's pid, focused by pid, post; select and confirm", async () => {
+    const s = session(await binary(), scratch, ["--fake-ax", "--test-input"], { maxWidth: 640, fps: 5 });
+    const plain = session(await binary(), scratch, ["--fake-ax"], { maxWidth: 640, fps: 5 });
+    try {
+      const ready = await until(() => s.events.find((e) => e.type === "ready"), "ready");
+      expect(ready.targetedInput).toBe(true);
+      expect((await until(() => plain.events.find((e) => e.type === "ready"), "ready")).targetedInput).toBe(false);
+
+      expect(await ask(s, "ax", { op: "front" })).toMatchObject({ ok: true, front: { app: "Test App", pid: 4242 } });
+      expect(await ask(s, "ax", { op: "open", app: "test app" })).toMatchObject({ ok: true, front: { app: "Test App", bundle: "dev.ai-space.test-app", window: "Notes" }, pid: 4242, launched: false, windows: 1 });
+      expect(await ask(s, "ax", { op: "open", app: "dev.ai-space.slow-app" })).toMatchObject({ ok: true, pid: 4243 });
+      expect(await ask(s, "ax", { op: "open", app: "Nope" })).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      expect(await ask(s, "ax", { op: "open", app: "" })).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      // Test App's window is 100,100 800x600 of 1920x1080.
+      expect(await ask(s, "ax", { op: "at", x: 0.25, y: 0.25 })).toMatchObject({ ok: true, at: { pid: 4242, app: "Test App", title: "Notes" } });
+      expect(await ask(s, "ax", { op: "at", x: 0.9, y: 0.9 })).toMatchObject({ ok: true, at: null });
+
+      const a = await ask(s, "ax", { op: "snapshot" });
+      const nodes = flat((a.snapshot as { tree: Node }).tree);
+      const byName = Object.fromEntries(nodes.filter((n) => n.name).map((n) => [n.name!, n]));
+      expect(byName["Row 1"]).toMatchObject({ role: "row", actions: ["press", "select"] });
+      expect(byName["Off screen"]!.actions).toEqual(["press", "confirm"]);
+      const act = (ref: string | undefined, action: string) => ask(s, "ax", { op: "act", ref, action });
+      expect(await act(byName["Row 1"]!.ref, "select")).toMatchObject({ ok: true });
+      expect(await act(byName["Off screen"]!.ref, "confirm")).toMatchObject({ ok: true });
+      expect(await act(byName.Save!.ref, "select")).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+      expect(await act(byName.Save!.ref, "raise")).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+
+      // One app's own focus: Test App's is the field focused last; another pid's is nothing here.
+      expect(await act(byName.Title!.ref, "focus")).toMatchObject({ ok: true });
+      expect(await ask(s, "ax", { op: "focused", pid: 4242 })).toMatchObject({ ok: true, focused: { role: "textfield", name: "Title" } });
+      expect(await ask(s, "ax", { op: "focused", pid: 4243 })).toMatchObject({ ok: true, focused: null });
+
+      const cursorAt = s.events.filter((e) => e.type === "cursorAt").length;
+      s.h.send({ type: "post", pid: 4242, input: { type: "pointer", x: 0.25, y: 0.25, buttons: 1 } });
+      const posted = await until(() => s.events.find((e) => e.type === "posted"), "posted");
+      expect(posted).toEqual({ type: "posted", pid: 4242, input: { type: "pointer", x: 0.25, y: 0.25, buttons: 1 } });
+      // The helper without input posts nothing and says nothing.
+      plain.h.send({ type: "post", pid: 4242, input: { type: "key", code: "Enter", key: "Enter", down: true } });
+      await Bun.sleep(300);
+      expect(plain.events.filter((e) => e.type === "posted")).toEqual([]);
+      expect(s.events.filter((e) => e.type === "cursorAt").length).toBe(cursorAt);
+      expect([...s.events, ...plain.events].filter((e) => e.type === "error")).toEqual([]);
+    } finally {
+      s.h.kill();
+      plain.h.kill();
+    }
+  }, 300_000);
+
   test.concurrent("ax: a slow app runs into the deadline while frames keep coming; no grant answers NO_PERMISSION", async () => {
     const s = session(await binary(), scratch, ["--fake-ax"], { maxWidth: 640, fps: 10 });
     const denied = session(await binary(), scratch, ["--fake-ax-denied"], { maxWidth: 640, fps: 5 });

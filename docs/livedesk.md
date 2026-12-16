@@ -36,7 +36,7 @@ The contract between the parts is `src/space/livedesk/types.ts`. Nothing else is
 | --- | --- | --- | --- |
 | Continuous | JPEG frames, at most one a second, only when the picture changed, about 1024 px wide | always | the model keeps watching |
 | Sharp | one JPEG screenshot at up to 1920 px | after each batch of actions, or when the model asks; sent only while the model is not speaking | coordinates from low-rate frames miss small targets |
-| Structure | the accessibility tree of the frontmost app | when the model asks (`ui_snapshot`) | exact targets without guessing pixels; acting through it moves no pointer |
+| Structure | the accessibility tree of the frontmost app, or of a named one behind it | when the model asks (`ui_snapshot`) | exact targets without guessing pixels; acting through it moves no pointer |
 
 The sharp screenshot goes up as a client turn with a line of text (`sendImage`), and on Google's Live API a client turn cuts off what the model is generating. So a screenshot taken while the model speaks waits in the session core until there has been no speech for 300 ms (`QUIET_MS`) or its turn completed, then goes; an older connection's waiting pictures are dropped. The low-rate frames go as realtime input, which does not cut anything off, so they are never held. The screenshot is a client turn with `turnComplete: false`, so it never makes the model answer by itself: what makes it go on is the tool result sent right after it ([Tools](#tools)).
 
@@ -51,13 +51,36 @@ Follows the snapshot → ref → act → snapshot again loop of [agent-desktop](
 - An app whose tree is empty or useless (a canvas, many Electron apps before they are asked) falls back to the sharp screenshot and `computer`.
 - macOS: `AXUIElement` in the desktop helper, which already holds the Accessibility grant for input. Linux: AT-SPI over the session bus. Windows has no desktop helper yet, so no Live Desk.
 
+## Two pointers
+
+The person keeps working while Live Desk acts. Their mouse pointer and their keyboard focus stay theirs; the assistant has a pointer of its own, which only the overlay draws (from `ActionEvent.at`). The first real run (2026-12-15) did the opposite: the model opened TextEdit with cmd+space, typed into Spotlight and pressed Return through the HID event tap, taking the person's keyboard, and any click would have moved their pointer. The owner's rule since: "there must be two pointers; it must not take my mouse".
+
+**Background** is the default. It means: nothing goes through the system's own pointer or keyboard focus. In order of preference, as the prompt tells the model:
+
+1. `open_app(name)` opens or finds an app without activating it (macOS `NSWorkspace.openApplication` with `activates = false`; an app already running is only looked up). Never Spotlight, the Dock or Launchpad. The app becomes the session's target app.
+2. `ui_snapshot(app=…)` reads that app's tree while it stays behind the person's, and `ui_act` acts on its refs (`AXPress`, `AXValue`, `AXFocused`, `AXSelected` or `AXPick`, `AXConfirm`, `AXRaise`…): no pointer moves, no app is activated.
+3. `computer(commands, app?)` for what the tree cannot do: every line goes to that one app's process (`CGEvent.postToPid`), its location set on the event and the window it is for in the event's window fields (`kCGMouseEventWindowUnderMousePointer`, `…ThatCanHandleThisEvent`), but the cursor is not warped and nothing is posted at the HID tap. The target is `app`, else the app `open_app` opened, else the app in front. Coordinates are still the 0 to 1000 grid of the screen as the screenshots show it. Before each pointer line the window at that point is asked (`DeskHost.windowAt`): it must be one of the target's own windows, visible there (not minimised, not covered by another app's window, the menu bar or the Dock), or nothing is sent and the model is told why. Text is typed only after the target's own focused element (`axFocusedIn`, not the system's) was checked not to be a password field; a host that cannot ask fails closed. The deny list is checked against the target app.
+4. When none of these can do a step, the model says so and asks the person.
+
+**Foreground** (today's HID input: the real pointer moves, the app comes forward) only with the person's leave, `SPACE_LIVEDESK_FOREGROUND=1`, and then only when the model asks with `computer(..., foreground: true)`, or on a machine with no background input at all (Linux). Without the leave, `foreground: true` is refused with a result that tells the model to stay in the background or ask the person; nothing silently takes the mouse.
+
+Each run tells the session core how it touches the screen (`ToolContext.inputMode`: `background` or `foreground`), so that the person's own mouse and keyboard pause only foreground actions; background ones need no pause, since they do not share the person's pointer or focus.
+
+What delivery by pid is known to do (from others' reports; none of it was run against a real app here):
+
+- Keys and text posted to a pid reach most AppKit apps that are not in front. Some apps route keys only to their key window and ignore them while inactive; a dialog or sheet of a background app may ignore posted events (an [Apple forum thread](https://developer.apple.com/forums/thread/724835) on Logic Pro got no answer).
+- Clicks posted to a pid work in many native apps but not all: some discard a click unless their window is key or main ([bridge.surf](https://bridge.surf/blog/macos-can-support-two-cursors-at-the-same-time) primes the window with an `appKitDefined` activation event first; that is not done here). Apple's own stance is that a synthetic click is not meant to reach a window covered by another app's, which is why the window at the point is checked first.
+- Chromium and Electron drop clicks posted by pid to their web content: the renderer treats them as untrusted ([Cua's write-up](https://cua.ai/blog/inside-macos-window-internals)). Their keys work. The private SkyLight `SLEventPostToPid` gets past that, but it is private API and not used here. `computer` warns when the target is a known Chromium or Electron app, and the prompt sends the model to `ui_act` there.
+- So a background click that the app ignored shows no change on the screenshot; the result says so (`check`), and the model is told not to repeat it but to use `ui_act` or ask the person.
+
 ## Tools
 
 | Tool | Lane | Result | What |
 | --- | --- | --- | --- |
-| `computer(commands)` | serial | a sharp screenshot, then the result when idle | lines on a 0 to 1000 grid: `click x y`, `double x y`, `right x y`, `move x y`, `drag x1 y1 x2 y2`, `scroll x y dx dy`, `type "text"`, `key cmd+s`, `wait ms` |
+| `open_app(name)` | serial | a sharp screenshot, then the result when idle | opens or finds an app without bringing it forward; it becomes the target app. Says whether it was launched, how many windows it has, and what to read next |
+| `computer(commands, app?, foreground?)` | serial | a sharp screenshot, then the result when idle | lines on a 0 to 1000 grid: `click x y`, `double x y`, `right x y`, `move x y`, `drag x1 y1 x2 y2`, `scroll x y dx dy`, `type "text"`, `key cmd+s`, `wait ms`; in the background to one app ([Two pointers](#two-pointers)); `foreground` only offered when the person allowed it |
 | `ui_snapshot(app?, root?)` | serial | when idle | the accessibility tree, as compact text |
-| `ui_act(ref, action, value?)` | serial | a sharp screenshot, then the result when idle | act on a ref |
+| `ui_act(ref, action, value?)` | serial | a sharp screenshot, then the result when idle | act on a ref: `press`, `focus`, `setValue`, `showMenu`, `increment`, `decrement`, `scrollTo`, `select`, `confirm`, `raise` (`AxAction` in types.ts is the one list) |
 | `screenshot()` | serial | the sharp screenshot, then the result when idle | a sharp screenshot now |
 | `note(text, x?, y?, id?)` / `clear_notes()` | serial | silent | writes on the overlay, typed out letter by letter |
 | `confirm(question)` | serial | interrupt | asks the person before something that cannot be undone; answered with the card's keys or aloud |
@@ -72,9 +95,9 @@ Since every action makes the model go on, one unattended chain is capped: after 
 ## Interrupts and safety
 
 - The person speaks: the model says `interrupted`; queued speech is flushed, the serial lane is cleared, the running tool is aborted.
-- The person moves the mouse or types: actions pause, and resume when the person says so or after they have been idle for 3 s and the model is told what changed.
+- The person moves the mouse or types: foreground actions pause, and resume when the person says so or after they have been idle for 3 s and the model is told what changed. Background actions do not share the person's pointer or focus ([Two pointers](#two-pointers)); that they go on is the session core's decision on `ToolContext.inputMode`.
 - The hotkey (and Esc while it acts): the same as speaking over it; a second press ends the session.
-- Before each batch the frontmost app is checked against `SPACE_LIVEDESK_DENY_APPS` (password managers, Keychain Access, System Settings by default): a denied app gets no input and no accessibility action. When the host cannot tell which app is in front, nothing is sent and the result tells the model that this is not something to retry, but to stop and tell the person.
+- Before each batch the frontmost app (in the background: the target app, or the app a ref belongs to) is checked against `SPACE_LIVEDESK_DENY_APPS` (password managers, Keychain Access, System Settings by default): a denied app gets no input and no accessibility action. When the host cannot tell which app is in front, nothing is sent and the result tells the model that this is not something to retry, but to stop and tell the person.
 - Text is never typed into a password field: before each `type` line the focused element is asked (`axFocused`). A password field (macOS `AXSecureTextField`, AT-SPI `password text`) is refused. A host without accessibility cannot be asked, so typing goes on there (the deny list still applies); a host that reads accessibility but now answers `NO_PERMISSION` (the grant was taken away) is refused, since a password field can no longer be told. Any other failure (an app that does not answer) lets it through.
 - The model is told to `confirm` before sending, paying, deleting or anything that leaves the machine; the overlay shows the question. It is answered with the card's keys, or aloud: while a question is open, a final line of the person's that is, whole and without its punctuation, a plain yes or no in English or Chinese ("yes", "go ahead", "好的", "no", "cancel", "不要"…) settles it; anything else leaves it open. The person speaking over the model while a question is open does not cancel it (they are most likely answering it). No answer in 30 s is a no. A no drops the screen actions queued behind the question. The client is told how it ended (`confirm.done`: answer, timeout, interrupt, ended).
 - The overlay is left out of the capture (`setContentProtection`) on macOS, so the model does not read its own captions; Linux has no such protection ([Per system](#per-system)).
@@ -92,6 +115,7 @@ SPACE_LIVEDESK_IDLE=2m           # no speech and no action this long ends a sess
 SPACE_LIVEDESK_MAX=30m           # no session runs longer; 1m to 4h
 SPACE_LIVEDESK_DENY_APPS=        # comma separated app names or bundle ids; only adds to the built-in list
 SPACE_LIVEDESK_VIEW_ONLY=0       # 1 = it watches and talks, never acts
+SPACE_LIVEDESK_FOREGROUND=0      # 1 = it may take the person's pointer and keyboard when the background cannot do a step
 SPACE_LIVEDESK_FAKE=0            # 1 = the dry run below (turns Live Desk on by itself)
 ```
 
@@ -110,6 +134,8 @@ On start the scripted model says a line (a caption, and a short tone as its "spe
 | Everything above | yes | yes, with the limits below | not built (no desktop helper) |
 | Needs | Screen Recording, Accessibility (input, the tree, the input watch) and, in the client, the Microphone. The helper's grants are its own identity, "AI Space Screen" ([docs/desktop.md](desktop.md#the-helpers-own-identity-on-macos)), not the Server's or the client's | the portal's screen-sharing dialog on Wayland ([docs/desktop.md](desktop.md#permissions)); AT-SPI for the tree (`gir1.2-atspi-2.0` for the system Python); Qt and Electron apps may need accessibility switched on (`QT_ACCESSIBILITY=1`, Chromium's `--force-renderer-accessibility`) before their tree says anything | |
 | The person's own input pauses actions | yes (a listen-only event tap) | no: Wayland gives no way to see other programs' input, so `watchInput` is false | |
+| Acting in the background ([Two pointers](#two-pointers)) | `open_app`, `ui_act`, and `computer` by pid (`ready.targetedInput`) | `ui_act` only (AT-SPI actions move no pointer); `open_app`, the window at a point and targeted input answer `UNSUPPORTED` (`targetedInput: false`), so `computer` runs only with `SPACE_LIVEDESK_FOREGROUND=1`, on the session's real pointer | |
+| `ui_act` actions | all ten | the first seven (`select`, `confirm`, `raise` are not offered) | |
 | Element boxes on the overlay | yes | on X11 only (on Wayland AT-SPI's coordinates are not the stream's) | |
 | The deny list matches | app names and bundle ids | program names only (AT-SPI has no bundle ids) | |
 | The overlay left out of the capture | `setContentProtection` (whether ScreenCaptureKit honours it is to be checked) | no: Electron has no content protection on Linux, so the model sees its own captions and cards in the frames and screenshots. Unsolved | |
@@ -122,7 +148,7 @@ On start the scripted model says a line (a caption, and a short tone as its "spe
 - `src/space/livedesk/prompt.ts`: the model's system prompt and the delegated task's.
 - `src/space/livedesk/host.ts`: `DeskHost` over the desktop helper. `src/space/desktop/macos_helper.swift`, `linux_helper.py` with `linux_ax.py` (the tree over AT-SPI): `snap`, `ax`, `watchInput`.
 - `src/space/livedesk/session.ts`, `queue.ts`, `api.ts`, `config.ts`: the session core, the action queue, the routes and the configuration.
-- `src/space/livedesk/tools/`: the tools.
+- `src/space/livedesk/tools/`: the tools; `open.ts` is `open_app` and the session's target app.
 - `src/space/livedesk/fake_model.ts`, `fake_host.ts`: the dry run's model and desk (also the tests' stand-ins).
 - The client (docs/electron-desktop.md#live-desk): `desktop/electron/src/main/features/livedesk.ts` (the shortcut, the tray, the keys), `src/main/livedesk.ts` (the session), `src/main/livedesk-overlay.ts` with `src/preload/livedesk-overlay.ts` and `src/renderer/livedesk/` (the overlay, microphone and speaker), `src/shared/livedesk.ts`, `livedesk-view.ts`, `livedesk-audio.ts` (the rules, the overlay's reducer, the speaker's jitter buffer).
 
@@ -135,6 +161,7 @@ On start the scripted model says a line (a caption, and a short tone as its "spe
 ## Not checked against the real thing yet
 
 - A whole session against the vendor with actions. On 2026-12-15 a whole session ran against `gemini-4-live` on macOS in view-only mode through the real helper: ready in 1.6 s, a spoken Chinese question was transcribed, and the model answered from the live frames of the real screen. That run is also what showed that `silent` results leave the model mute: asked to call `ui_snapshot` and name three buttons, it called the tool, the session went from acting to listening, and the model said nothing more until spoken to. The `when_idle` scheduling above is the fix; it has not been run against the vendor yet. Before that, the adapter alone was run against Gemini Live on 2026-12-15 with a free-tier key, on `gemini-4-live` and `gemini-3.8-live`: the `x-goog-api-key` header, the setup (`parametersJsonSchema`, `NON_BLOCKING`, session resumption, both transcriptions) and a tool call were accepted, and a socket opened in about a second; the model read a flight number off `realtimeInput.video` frames and a price off a `sendImage` picture; spoken Chinese came back as a `user` transcript; with a tool left unanswered it answered a new question, then reported the tool's `when_idle` result afterwards. Also seen: it does not keep talking by itself while a tool runs (it ends its turn and waits to be spoken to), and `gemini-3.8-live` sent `interrupted` when text arrived mid-turn.
+- Acting in the background against real apps: `open_app` (`NSWorkspace.openApplication` from a helper with no run loop of its own, whether a launched app's first window comes up in front of the person's), delivery by pid (keys, text, clicks, scrolls, the window fields), `windowAt` with the real overlay on screen, `select`, `confirm` and `raise`, and whether events posted to a pid pass the input watch's tap. Everything here was tested against the helper's fake apps and the fake helper; no event was posted to a real app.
 - The macOS accessibility walk, `act`, `focused` and the input watch against real apps (the helper's tests use a stand-in tree; the real path answered `NO_PERMISSION` without the grant).
 - A real Linux desktop: `linux_ax.py` is tested with fake accessibles on a machine without AT-SPI.
 - The overlay's look and its audio (microphone, echo cancellation, the speaker) in a running client; the dry run is the way to see them.

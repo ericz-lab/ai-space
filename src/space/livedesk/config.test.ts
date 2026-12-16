@@ -5,14 +5,14 @@ import { livedeskPrompt } from "./prompt.ts";
 describe("loadLivedeskConfig", () => {
   test("defaults: off, 2m idle, 30m max, the built-in deny list", () => {
     const { config, warnings } = loadLivedeskConfig({});
-    expect(config).toEqual({ enabled: false, model: "", idleMs: 120_000, maxMs: 1_800_000, denyApps: [...BUILTIN_DENY_APPS], viewOnly: false, fake: false });
+    expect(config).toEqual({ enabled: false, model: "", idleMs: 120_000, maxMs: 1_800_000, denyApps: [...BUILTIN_DENY_APPS], viewOnly: false, foreground: false, fake: false });
     expect(warnings).toEqual([]);
   });
 
   test("values as set", () => {
-    const { config, warnings } = loadLivedeskConfig({ SPACE_LIVEDESK: "1", SPACE_LIVEDESK_MODEL: "gem/gemini-live-2.5-flash", SPACE_LIVEDESK_IDLE: "90s", SPACE_LIVEDESK_MAX: "1h", SPACE_LIVEDESK_DENY_APPS: "Signal, com.tinyspeck.slackmacgap,keychain access", SPACE_LIVEDESK_VIEW_ONLY: "true" });
+    const { config, warnings } = loadLivedeskConfig({ SPACE_LIVEDESK: "1", SPACE_LIVEDESK_MODEL: "gem/gemini-live-2.5-flash", SPACE_LIVEDESK_IDLE: "90s", SPACE_LIVEDESK_MAX: "1h", SPACE_LIVEDESK_DENY_APPS: "Signal, com.tinyspeck.slackmacgap,keychain access", SPACE_LIVEDESK_VIEW_ONLY: "true", SPACE_LIVEDESK_FOREGROUND: "1" });
     expect(warnings).toEqual([]);
-    expect(config).toMatchObject({ enabled: true, model: "gem/gemini-live-2.5-flash", idleMs: 90_000, maxMs: 3_600_000, viewOnly: true });
+    expect(config).toMatchObject({ enabled: true, model: "gem/gemini-live-2.5-flash", idleMs: 90_000, maxMs: 3_600_000, viewOnly: true, foreground: true });
     expect(config.denyApps.slice(-2)).toEqual(["Signal", "com.tinyspeck.slackmacgap"]);
     expect(config.denyApps).toContain("Keychain Access");
     expect(config.denyApps.filter((a) => a.toLowerCase() === "keychain access")).toHaveLength(1);
@@ -47,5 +47,18 @@ describe("livedeskPrompt", () => {
     const v = livedeskPrompt({ viewOnly: true, tools: ["ui_snapshot", "screenshot"] });
     expect(v).toContain("When you call ui_snapshot or screenshot, what it returns comes back to you");
     expect(v).not.toContain("next step yourself");
+  });
+
+  test("two pointers: open_app, then the tree, then background computer; never the person's pointer unless allowed", () => {
+    const tools = ["open_app", "computer", "ui_snapshot", "ui_act", "screenshot"];
+    const p = livedeskPrompt({ viewOnly: false, tools });
+    const order = ["call open_app", "Then ui_snapshot with app set", "Only when the tree does not show what you need"].map((s) => p.indexOf(s));
+    expect(order.every((i) => i > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    for (const s of ["Never open apps through Spotlight", "Never take their pointer or keyboard focus; when a step cannot be done in the background, say so and ask them", "ask them to do the step", "Never repeat a step whose result you have not checked", "an open panel"]) expect(p).toContain(s);
+    expect(p).not.toContain("foreground: true");
+    const f = livedeskPrompt({ viewOnly: false, tools, foreground: true });
+    expect(f).toContain("unless the background cannot do the step");
+    expect(f).toContain("computer with foreground: true, which takes the person's pointer, and say so first");
   });
 });

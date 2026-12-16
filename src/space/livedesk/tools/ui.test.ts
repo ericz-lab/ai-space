@@ -136,6 +136,22 @@ describe("ui_act", () => {
     expect(ctx.host.acts).toEqual([]);
   });
 
+  test("a ref of an app behind the person's acts in the background, whatever app is in front", async () => {
+    const ctx = new FakeCtx();
+    ctx.host.snap = SNAP;
+    const { snapshot, act } = uiTools(["com.apple.passwords"]);
+    await snapshot.run({ app: "TextEdit" }, ctx);
+    // The person moved on to another app; the ref is TextEdit's, so TextEdit is what the deny list is asked about.
+    ctx.host.front = { app: "Passwords", bundle: "com.apple.Passwords" };
+    expect(await act.run({ ref: "@s3:e1", action: "press" }, ctx)).toEqual({ ok: true });
+    expect(ctx.modes).toEqual(["background"]);
+    // select, confirm and raise are actions of the one list.
+    expect(await act.run({ ref: "@s3:e3", action: "confirm" }, ctx)).toEqual({ ok: true });
+    expect(await act.run({ ref: "@s3:e1", action: "raise" }, ctx)).toEqual({ ok: true });
+    expect(await act.run({ ref: "@s3:e1", action: "select" }, ctx)).toEqual({ ok: true });
+    expect(ctx.host.acts.map((a) => a.action)).toEqual(["press", "confirm", "raise", "select"]);
+  });
+
   test("bad arguments", async () => {
     const ctx = new FakeCtx();
     const { act } = uiTools([]);

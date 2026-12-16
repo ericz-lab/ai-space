@@ -7,7 +7,8 @@
 // frame only when the screen changes, so a still screen sends nothing. Video: VideoToolbox H.264 (no
 // frame reordering, real time, one keyframe at the start and then only on request), its AVCC samples
 // rewritten as Annex B access units with SPS and PPS in front of every keyframe. Pictures: JPEG through
-// ImageIO at most 5 per second. Input: CGEvent posted at the HID tap.
+// ImageIO at most 5 per second. Input: CGEvent posted at the HID tap, or for Live Desk's `post` to one
+// app's process (CGEvent.postToPid), which moves no pointer.
 //
 // Its own TCC identity: macos.ts builds this file into "AI Space Screen.app" (bundle id
 // dev.ai-space.screen). On start the helper re-executes itself in place (posix_spawn with
@@ -24,7 +25,8 @@
 //           {"type":"error","error":...}, {"type":"closed","reason":...})
 // stdin: JSON lines: pointer {x,y,buttons}, wheel {dx,dy}, key {code,key,down}, text {text},
 //   mode {mode}, bitrate {kbps}, fps {fps}, source {display} or {window}, sources, cursor {local}, hold,
-//   go, keyframe, quit; and Live Desk's snap {id,maxWidth}, ax {id,op,...} (snapshot, act, front, focused), watchInput {on}
+//   go, keyframe, quit; and Live Desk's snap {id,maxWidth}, ax {id,op,...} (snapshot, act, front, focused,
+//   open, at), post {pid,input}, watchInput {on}
 //   (docs/desktop.md#live-desk-commands). Anything else is ignored.
 //
 // Flags: --token-file (accepted, unused), --mode video|pictures, --encoder (ignored), --max-width N,
@@ -1096,9 +1098,16 @@ func raiseWindow(_ id: UInt32) {
   usleep(60_000)
 }
 
+/// Input: at the HID tap (the system's pointer and keyboard focus, the person's), or, with a `target`,
+/// posted to that one process (`CGEvent.postToPid`, Live Desk's `post`): the event carries its location
+/// and the window it is for, but the real cursor is not warped and no app is activated or raised
+/// (docs/livedesk.md#two-pointers). A targeted pointer event that is not over one of the target's
+/// windows is dropped (a release still goes), and targeted text is dropped when the target's focused
+/// element is a secure text field.
 final class Input {
-  let queue = DispatchQueue(label: "space.desktop.input")
-  let source = CGEventSource(stateID: .hidSystemState)
+  let queue: DispatchQueue
+  let source: CGEventSource?
+  let target: pid_t?
   var buttons = 0
   var held: [String: (CGEventFlags, UInt64)] = [:]
   var capsLock = false
@@ -1106,8 +1115,14 @@ final class Input {
   var clicks: [Int: (time: TimeInterval, point: CGPoint, count: Int)] = [:]
   /// The target generation whose window was last brought to the front.
   var raised = -1
+  /// The target's window under the last pointer event (its window number), for the event's window fields.
+  var window: UInt32 = 0
 
-  init() {
+  init(target: pid_t? = nil, queue: DispatchQueue = DispatchQueue(label: "space.desktop.input")) {
+    self.target = target
+    self.queue = queue
+    // Its own state for an app's input: the person's held keys do not leak in, ours do not leak out.
+    source = CGEventSource(stateID: target == nil ? .hidSystemState : .privateState)
     // Marks what this helper posts, so the watch of the person's own input skips it.
     source?.userData = injectedMark
   }
@@ -1126,13 +1141,19 @@ final class Input {
     case "key": key(m)
     case "text":
       front()
+      if let t = target, targetSecureFocus(t) {
+        diag("post: text dropped, the target's focused element is a secure text field")
+        return
+      }
       text(m["text"] as? String ?? "")
     default: break
     }
   }
 
   /// A window target: its app comes to the front on the first click or key after the switch, so keys go to it.
+  /// Never for input posted to one app: that is the point of it.
   func front() {
+    if target != nil { return }
     let (t, gen) = readTarget()
     guard case .window(let id) = t, raised != gen else { return }
     raised = gen
@@ -1153,13 +1174,26 @@ final class Input {
     (4, .center, .otherMouseDown, .otherMouseUp, .otherMouseDragged),
   ]
 
-  func post(_ e: CGEvent?) { e?.post(tap: .cghidEventTap) }
+  func post(_ e: CGEvent?) {
+    guard let e else { return }
+    if let t = target {
+      e.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(t))
+      e.postToPid(t)
+    } else {
+      e.post(tap: .cghidEventTap)
+    }
+  }
 
   func mouse(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton, clickState: Int? = nil) {
     guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button) else { return }
     e.flags = flags
     if button == .center { e.setIntegerValueField(.mouseEventButtonNumber, value: 2) }
     if let c = clickState { e.setIntegerValueField(.mouseEventClickState, value: Int64(c)) }
+    if target != nil && window != 0 {
+      // Which window it is for: AppKit routes a posted mouse event by these, not by the window server's hit test.
+      e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window))
+      e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window))
+    }
     post(e)
   }
 
@@ -1167,6 +1201,13 @@ final class Input {
     let next = ((m["buttons"] as? NSNumber)?.intValue ?? 0) & 7
     if next & ~buttons != 0 { front() }
     let p = point(m)
+    if let t = target {
+      // Only onto the target's own window; letting go of a button always goes, so nothing stays down.
+      let w = windowOf(t, at: p)
+      if w == nil && next & ~buttons != 0 { return }
+      if w == nil && next == buttons { return }
+      window = w ?? window
+    }
     if p != lastPoint || next == buttons {
       // A drag carries the button that is down (the first of left, right, middle).
       if let (_, b, _, _, drag) = Input.buttonBits.first(where: { buttons & $0.0 != 0 }) {
@@ -1200,6 +1241,14 @@ final class Input {
     if dx == 0 && dy == 0 { return }
     guard let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: -dy, wheel2: -dx, wheel3: 0) else { return }
     e.flags = flags
+    if let t = target {
+      // There is no pointer of the app's own: the wheel scrolls at its point, over the target's window only.
+      let p = point(m)
+      guard let w = windowOf(t, at: p) else { return }
+      e.location = p
+      e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(w))
+      e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(w))
+    }
     post(e)
   }
 
@@ -1285,6 +1334,79 @@ final class Input {
       }
     }
   }
+}
+
+/// Live Desk's `post`: one `Input` per target pid, all on the one input queue (so the HID input and
+/// every app's keep their order), at most 8 (the oldest lets go of what it holds and is dropped).
+var targetedInputs: [(pid: pid_t, input: Input)] = []
+
+func targetedInput(_ pid: pid_t, _ queue: DispatchQueue) -> Input {
+  if let i = targetedInputs.firstIndex(where: { $0.pid == pid }) {
+    let entry = targetedInputs.remove(at: i)
+    targetedInputs.append(entry)
+    return entry.input
+  }
+  if targetedInputs.count >= 8 { targetedInputs.removeFirst().input.releaseAll() }
+  let inp = Input(target: pid, queue: queue)
+  targetedInputs.append((pid, inp))
+  return inp
+}
+
+/// `post` {pid, input}: the input message (`pointer`, `wheel`, `key`, `text`) for that process only.
+func postTo(_ m: [String: Any], on queue: DispatchQueue) {
+  guard let pid = (m["pid"] as? NSNumber)?.int32Value, pid > 0, pid != getpid(), let inner = m["input"] as? [String: Any] else { return }
+  queue.async { targetedInput(pid, queue).handle(inner) }
+}
+
+/// The on-screen windows, front to back, as the window server lists them: not this helper's, not nearly
+/// transparent ones. Needs no grant (titles need Screen Recording).
+struct ListedWindow {
+  let id: UInt32
+  let pid: pid_t
+  let owner: String?
+  let title: String?
+  let bounds: CGRect
+  let layer: Int
+  let sharing: Int
+}
+
+func listedWindows() -> [ListedWindow] {
+  guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+  else { return [] }
+  let me = getpid()
+  var out: [ListedWindow] = []
+  for w in list {
+    guard let id = (w[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+      let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != me,
+      let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b)
+    else { continue }
+    if let a = w[kCGWindowAlpha as String] as? NSNumber, a.doubleValue < 0.05 { continue }
+    out.append(
+      ListedWindow(
+        id: id, pid: pid, owner: w[kCGWindowOwnerName as String] as? String, title: clipText(w[kCGWindowName as String] as? String),
+        bounds: r, layer: (w[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0,
+        sharing: (w[kCGWindowSharingState as String] as? NSNumber)?.intValue ?? 1))
+  }
+  // As in windowListFront: a window no capture shows (Live Desk's overlay) is not one the person sees.
+  if out.contains(where: { $0.sharing != 0 }) { out.removeAll { $0.sharing == 0 } }
+  return out
+}
+
+/// The target's frontmost window that contains `p` (global points), whatever lies over it.
+func windowOf(_ pid: pid_t, at p: CGPoint) -> UInt32? {
+  listedWindows().first { $0.pid == pid && $0.bounds.contains(p) }?.id
+}
+
+/// Whether the focused element of the app `pid` is a secure text field (false when it cannot be told).
+func targetSecureFocus(_ pid: pid_t) -> Bool {
+  guard AXIsProcessTrusted() else { return false }
+  let app = AXUIElementCreateApplication(pid)
+  AXUIElementSetMessagingTimeout(app, axMessagingTimeout)
+  var v: CFTypeRef?
+  guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &v) == .success, let v,
+    CFGetTypeID(v) == AXUIElementGetTypeID()
+  else { return false }
+  return RealAx(v as! AXUIElement).attribute(kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole
 }
 
 // MARK: - sources
@@ -1780,7 +1902,7 @@ struct AxAttrs {
 }
 
 /// AX action names and settable attributes as the wire's actions, in a fixed order.
-func wireActions(_ axNames: [String], valueSettable: Bool, focusSettable: Bool) -> [String] {
+func wireActions(_ axNames: [String], valueSettable: Bool, focusSettable: Bool, selectSettable: Bool = false) -> [String] {
   var out: [String] = []
   if axNames.contains(kAXPressAction) { out.append("press") }
   if focusSettable { out.append("focus") }
@@ -1789,13 +1911,19 @@ func wireActions(_ axNames: [String], valueSettable: Bool, focusSettable: Bool) 
   if axNames.contains(kAXIncrementAction) { out.append("increment") }
   if axNames.contains(kAXDecrementAction) { out.append("decrement") }
   if axNames.contains("AXScrollToVisible") { out.append("scrollTo") }
+  if selectSettable || axNames.contains(kAXPickAction) { out.append("select") }
+  if axNames.contains(kAXConfirmAction) { out.append("confirm") }
+  if axNames.contains(kAXRaiseAction) { out.append("raise") }
   return out
 }
+
+/// Roles whose `AXSelected` is worth asking about (a row of a table or an outline, a cell): `select`.
+let selectRoles: Set<String> = [kAXRowRole, kAXCellRole]
 
 /// The wire's action as the AX action it performs (focus and setValue set attributes instead).
 let axActionNames: [String: String] = [
   "press": kAXPressAction, "showMenu": kAXShowMenuAction, "increment": kAXIncrementAction,
-  "decrement": kAXDecrementAction, "scrollTo": "AXScrollToVisible",
+  "decrement": kAXDecrementAction, "scrollTo": "AXScrollToVisible", "confirm": kAXConfirmAction, "raise": kAXRaiseAction,
 ]
 
 /// An element of the tree: the real AXUIElement, or the fake one the tests drive.
@@ -1886,7 +2014,8 @@ final class RealAx: AxSource {
     let actions = AXUIElementCopyActionNames(el, &names) == .success ? (names as? [String] ?? []) : []
     let valueSettable = (hasValue || a.secure) && settable(kAXValueAttribute)
     let focusSettable = (!actions.isEmpty || valueSettable || focusRoles.contains(a.role)) && settable(kAXFocusedAttribute)
-    a.actions = wireActions(actions, valueSettable: valueSettable, focusSettable: focusSettable)
+    let selectSettable = selectRoles.contains(a.role) && settable(kAXSelectedAttribute)
+    a.actions = wireActions(actions, valueSettable: valueSettable, focusSettable: focusSettable, selectSettable: selectSettable)
     return a
   }
 
@@ -1915,6 +2044,8 @@ final class FakeAx: AxSource {
   var axActions: [String]
   var valueSettable: Bool
   var focusSettable: Bool
+  var selectSettable = false
+  var selected = false
   var kids: [FakeAx]
   var dead = false
   /// Microseconds each read takes (an app that answers slowly).
@@ -1955,7 +2086,7 @@ final class FakeAx: AxSource {
     a.focused = focused
     a.enabled = enabled
     a.children = kids.filter { !$0.dead }
-    a.actions = wireActions(axActions, valueSettable: valueSettable, focusSettable: focusSettable)
+    a.actions = wireActions(axActions, valueSettable: valueSettable, focusSettable: focusSettable, selectSettable: selectSettable)
     return a
   }
 
@@ -1978,6 +2109,9 @@ final class FakeAx: AxSource {
     } else if attribute == kAXFocusedAttribute {
       focused = true
       fakeFocused = self
+    } else if attribute == kAXSelectedAttribute {
+      guard selectSettable else { return AxFail("UNSUPPORTED", "the element cannot be selected") }
+      selected = true
     }
     return nil
   }
@@ -1991,12 +2125,16 @@ var fakeFocused: FakeAx?
 struct FakeApp {
   let name: String
   let bundle: String
+  /// A made-up process id (`open`, `at`, `focused` by pid); nothing is ever posted to it.
+  let pid: pid_t
   let window: FakeAx
   let menuBar: FakeAx?
 }
 
 let fakeApps: [FakeApp] = {
   let r = { (x: Double, y: Double, w: Double, h: Double) in CGRect(x: x, y: y, width: w, height: h) }
+  let row1 = FakeAx(kAXRowRole, "Row 1", frame: r(120, 430, 200, 24), actions: [kAXPressAction])
+  row1.selectSettable = true
   let row2 = FakeAx(kAXButtonRole, "Row 2", frame: r(120, 460, 200, 24), actions: [kAXPressAction])
   let delete = FakeAx(kAXButtonRole, "Delete row 2", frame: r(340, 460, 120, 24), actions: [kAXPressAction])
   delete.onPress = { row2.dead = true }
@@ -2018,8 +2156,8 @@ let fakeApps: [FakeApp] = {
       FakeAx(kAXStaticTextRole, value: "Just a label", frame: r(120, 300, 200, 20)),
       FakeAx(
         kAXGroupRole, "Rows", frame: r(100, 400, 800, 100),
-        kids: [FakeAx(kAXButtonRole, "Row 1", frame: r(120, 430, 200, 24), actions: [kAXPressAction]), row2, delete]),
-      FakeAx(kAXButtonRole, "Off screen", frame: r(3000, 3000, 50, 50), actions: [kAXPressAction]),
+        kids: [row1, row2, delete]),
+      FakeAx(kAXButtonRole, "Off screen", frame: r(3000, 3000, 50, 50), actions: [kAXPressAction, kAXConfirmAction]),
       FakeAx(kAXButtonRole, "Disabled", frame: r(120, 520, 80, 24), actions: [kAXPressAction], enabled: false),
     ])
   let menuBar = FakeAx(
@@ -2034,8 +2172,8 @@ let fakeApps: [FakeApp] = {
     kids: (1...12).map { FakeAx(kAXButtonRole, "Button \($0)", frame: r(10, Double($0) * 30, 80, 24), actions: [kAXPressAction]) })
   for k in slowWindow.kids { k.slow = 400_000 }
   return [
-    FakeApp(name: "Test App", bundle: "dev.ai-space.test-app", window: window, menuBar: menuBar),
-    FakeApp(name: "Slow App", bundle: "dev.ai-space.slow-app", window: slowWindow, menuBar: nil),
+    FakeApp(name: "Test App", bundle: "dev.ai-space.test-app", pid: 4242, window: window, menuBar: menuBar),
+    FakeApp(name: "Slow App", bundle: "dev.ai-space.slow-app", pid: 4243, window: slowWindow, menuBar: nil),
   ]
 }()
 
@@ -2140,12 +2278,12 @@ func frontmost() throws -> (app: FrontApp, axSlow: Bool) {
 func axFront() throws -> [String: Any] {
   if opts.testPattern && opts.fakeAx {
     let app = fakeApps[0]
-    var out: [String: Any] = ["app": app.name, "bundle": app.bundle]
+    var out: [String: Any] = ["app": app.name, "bundle": app.bundle, "pid": Int(app.pid)]
     if !opts.fakeAxDenied, let w = app.window.name { out["window"] = w }
     return out
   }
   let (f, slow) = try frontmost()
-  var out: [String: Any] = ["app": f.name]
+  var out: [String: Any] = ["app": f.name, "pid": Int(f.pid)]
   if let b = f.bundle { out["bundle"] = b }
   var title: String?
   if axTrusted() && !slow {
@@ -2395,7 +2533,7 @@ func axAct(_ m: [String: Any]) throws {
   let ref = m["ref"] as? String ?? ""
   guard let entry = axLookup(ref) else { throw AxFail("STALE_REF", "\(ref) is not a ref of the last four snapshots") }
   let action = m["action"] as? String ?? ""
-  guard action == "focus" || action == "setValue" || axActionNames[action] != nil else {
+  guard action == "focus" || action == "setValue" || action == "select" || axActionNames[action] != nil else {
     throw AxFail("UNSUPPORTED", "unknown action \(action)")
   }
   let live: String
@@ -2415,6 +2553,10 @@ func axAct(_ m: [String: Any]) throws {
     fail = entry.src.set(kAXValueAttribute, value)
   case "focus":
     fail = entry.src.set(kAXFocusedAttribute, kCFBooleanTrue)
+  case "select":
+    // A row's or a cell's AXSelected; what offers AXPick instead (a menu item, a pop-up's choice) picks.
+    fail = entry.src.set(kAXSelectedAttribute, kCFBooleanTrue)
+    if fail?.code == "UNSUPPORTED" { fail = entry.src.perform(kAXPickAction) }
   default:
     fail = entry.src.perform(axActionNames[action]!)
   }
@@ -2428,13 +2570,27 @@ func axAct(_ m: [String: Any]) throws {
 /// `ax` `focused`: the element with the keyboard focus, system wide (AXFocusedUIElement): its role,
 /// whether it is a secure text field, its name; NSNull when nothing has the focus. Cheap, and it makes
 /// no snapshot: no ref is given out and the last four snapshots' refs stay as they were.
-func axFocused() throws -> Any {
+func axFocused(pid: pid_t? = nil) throws -> Any {
   var role = "AXUnknown"
   var subrole: String?
   var name: String?
   if opts.testPattern && opts.fakeAx {
+    if let pid, pid != fakeApps[0].pid { return NSNull() }
     guard let f = fakeFocused, !f.dead else { return NSNull() }
     (role, subrole, name) = (f.role, f.subrole, f.name)
+  } else if let pid {
+    // One app's own focused element (Live Desk types into it in the background), not the system's.
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, axMessagingTimeout)
+    var v: CFTypeRef?
+    let e = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &v)
+    if e == .noValue || e == .attributeUnsupported || e == .invalidUIElement { return NSNull() }
+    if let f = axFail(e) { throw f }
+    guard let v, CFGetTypeID(v) == AXUIElementGetTypeID() else { return NSNull() }
+    let el = RealAx(v as! AXUIElement)
+    role = el.attribute(kAXRoleAttribute) as? String ?? "AXUnknown"
+    subrole = el.attribute(kAXSubroleAttribute) as? String
+    name = clipText(el.attribute(kAXTitleAttribute) as? String) ?? clipText(el.attribute(kAXDescriptionAttribute) as? String)
   } else {
     let system = AXUIElementCreateSystemWide()
     AXUIElementSetMessagingTimeout(system, axMessagingTimeout)
@@ -2465,13 +2621,137 @@ func axFocused() throws -> Any {
   return out
 }
 
+// Opening an app without bringing it forward, and the window at a point (docs/livedesk.md#two-pointers).
+
+/// Where apps are looked for by name (LaunchServices has no public lookup by name).
+let appDirs: [String] = [
+  "/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
+  "/System/Library/CoreServices", NSHomeDirectory() + "/Applications",
+]
+
+/// An app's bundle by bundle id, else by its file name or its localized name in `appDirs`.
+func appURL(_ name: String) -> URL? {
+  let want = name.lowercased()
+  if name.contains("."), let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier: name) { return u }
+  let fm = FileManager.default
+  var bundles: [URL] = []
+  for d in appDirs {
+    for f in (try? fm.contentsOfDirectory(atPath: d)) ?? [] where f.hasSuffix(".app") {
+      let u = URL(fileURLWithPath: d).appendingPathComponent(f)
+      if f.dropLast(4).lowercased() == want { return u }
+      bundles.append(u)
+    }
+  }
+  // "文本编辑" is TextEdit: the name the Finder shows.
+  return bundles.first { fm.displayName(atPath: $0.path).lowercased().replacingOccurrences(of: ".app", with: "") == want }
+}
+
+/// The running app by name or bundle id (the newest LaunchServices knows).
+func runningApp(_ name: String) -> NSRunningApplication? {
+  let want = name.lowercased()
+  return NSWorkspace.shared.runningApplications.first {
+    $0.activationPolicy != .prohibited && ($0.localizedName?.lowercased() == want || $0.bundleIdentifier?.lowercased() == want)
+  }
+}
+
+/// The app's ordinary windows on screen, front to back.
+func appWindows(_ pid: pid_t) -> [ListedWindow] { listedWindows().filter { $0.pid == pid && $0.layer == 0 } }
+
+/// `ax` `open` {app}: the running app with that name or bundle id, else launched with `activates = false`,
+/// so the person's app stays in front and keeps the keyboard. Answers `front` as `front` does, `pid`,
+/// `launched` and `windows` (how many of its windows are on screen; a launch waits up to 3 s for one).
+func axOpen(_ named: String) throws -> [String: Any] {
+  let name = named.trimmingCharacters(in: .whitespacesAndNewlines)
+  guard !name.isEmpty, name.count <= 200 else { throw AxFail("NOT_FOUND", "which app?") }
+  if opts.testPattern && opts.fakeAx {
+    guard let app = fakeApps.first(where: { $0.name.lowercased() == name.lowercased() || $0.bundle.lowercased() == name.lowercased() })
+    else { throw AxFail("NOT_FOUND", "no app named \(name)") }
+    var front: [String: Any] = ["app": app.name, "bundle": app.bundle]
+    if let w = app.window.name { front["window"] = w }
+    return ["front": front, "pid": Int(app.pid), "launched": false, "windows": 1]
+  }
+  var app = runningApp(name)
+  let launched = app == nil
+  if app == nil {
+    guard let url = appURL(name) else { throw AxFail("NOT_FOUND", "no app named \(name) in /Applications, /System/Applications or ~/Applications") }
+    let cfg = NSWorkspace.OpenConfiguration()
+    cfg.activates = false
+    cfg.addsToRecentItems = false
+    cfg.promptsUserIfNeeded = false
+    final class Box: @unchecked Sendable {
+      var app: NSRunningApplication?
+      var error: Error?
+    }
+    let box = Box()
+    let done = DispatchSemaphore(value: 0)
+    // The completion comes on a queue of NSWorkspace's own; this waits on axQueue, never the main one.
+    NSWorkspace.shared.openApplication(at: url, configuration: cfg) { a, e in
+      box.app = a
+      box.error = e
+      done.signal()
+    }
+    if done.wait(timeout: .now() + 8) == .timedOut { throw AxFail("TIMEOUT", "\(name) did not finish launching in 8 s") }
+    if let e = box.error { throw AxFail("FAILED", "\(name) could not be opened: \(e.localizedDescription)") }
+    app = box.app
+  }
+  guard let app else { throw AxFail("FAILED", "\(name) could not be opened") }
+  var windows = appWindows(app.processIdentifier)
+  if launched {
+    let until = ProcessInfo.processInfo.systemUptime + 3
+    while windows.isEmpty && ProcessInfo.processInfo.systemUptime < until {
+      usleep(100_000)
+      windows = appWindows(app.processIdentifier)
+    }
+  }
+  var front: [String: Any] = ["app": app.localizedName ?? name]
+  if let b = app.bundleIdentifier { front["bundle"] = b }
+  if let t = windows.first?.title { front["window"] = t }
+  return ["front": front, "pid": Int(app.processIdentifier), "launched": launched, "windows": windows.count]
+}
+
+/// `ax` `at` {x, y}: the topmost window at that point of the captured display (fractions), any layer,
+/// any app's: `{window, pid, app, title?}`, or NSNull when none is there.
+func axAt(_ m: [String: Any]) -> Any {
+  let region = axRegion()
+  let fx = min(max((m["x"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+  let fy = min(max((m["y"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+  let p = CGPoint(x: region.minX + fx * region.width, y: region.minY + fy * region.height)
+  if opts.testPattern && opts.fakeAx {
+    let app = fakeApps[0]
+    guard let f = try? app.window.read().frame, f.contains(p) else { return NSNull() }
+    var out: [String: Any] = ["window": 1, "pid": Int(app.pid), "app": app.name]
+    if let t = app.window.name { out["title"] = t }
+    return out
+  }
+  guard let w = listedWindows().first(where: { $0.bounds.contains(p) }) else { return NSNull() }
+  var out: [String: Any] = [
+    "window": Int(w.id), "pid": Int(w.pid),
+    "app": NSRunningApplication(processIdentifier: w.pid)?.localizedName ?? w.owner ?? "pid \(w.pid)",
+  ]
+  if let t = w.title { out["title"] = t }
+  return out
+}
+
 func axHandle(_ m: [String: Any]) {
   guard let id = m["id"] as? String else { return }
   do {
-    // The app in front needs no grant (the window list).
-    if m["op"] as? String == "front" {
+    // The app in front, opening an app and the window at a point need no grant (the window list, LaunchServices).
+    switch m["op"] as? String {
+    case "front":
       event(["type": "ax", "id": id, "ok": true, "front": try axFront()])
       return
+    case "open":
+      if opts.viewOnly { throw AxFail("UNSUPPORTED", "view only: no app is opened (--view-only)") }
+      var out = try axOpen(m["app"] as? String ?? "")
+      out["type"] = "ax"
+      out["id"] = id
+      out["ok"] = true
+      event(out)
+      return
+    case "at":
+      event(["type": "ax", "id": id, "ok": true, "at": axAt(m)])
+      return
+    default: break
     }
     // Never a prompt from here: without the grant, the answer says so.
     guard axTrusted() else {
@@ -2484,7 +2764,8 @@ func axHandle(_ m: [String: Any]) {
       try axAct(m)
       event(["type": "ax", "id": id, "ok": true])
     case "focused":
-      event(["type": "ax", "id": id, "ok": true, "focused": try axFocused()])
+      let pid = (m["pid"] as? NSNumber)?.int32Value
+      event(["type": "ax", "id": id, "ok": true, "focused": try axFocused(pid: pid.flatMap { $0 > 0 ? $0 : nil })])
     default:
       throw AxFail("UNSUPPORTED", "unknown op \(m["op"] as? String ?? "")")
     }
@@ -2646,7 +2927,14 @@ if !opts.viewOnly && !opts.testPattern {
     diag("no Accessibility permission for \(grantee): view only")
   }
 }
-if let inp = input { releaseInput = { inp.queue.sync { inp.releaseAll() } } }
+if let inp = input {
+  releaseInput = {
+    inp.queue.sync {
+      inp.releaseAll()
+      for t in targetedInputs { t.input.releaseAll() }
+    }
+  }
+}
 
 // The first source: the one asked for when the test pattern has it, else the main display. The real
 // screen's size is settled by ScreenSource once it has looked the target up.
@@ -2682,6 +2970,8 @@ func announce(_ reason: String?) {
     "cursor": true,
     // Live Desk's commands (docs/desktop.md#live-desk-commands).
     "snap": true, "ax": axTrusted(), "watchInput": userInputWatch.prepare(),
+    // Input posted to one app by pid (`post`), which moves no pointer: wherever input is.
+    "targetedInput": input != nil || (opts.testPattern && opts.testInput),
   ]
   ready.merge(pipeline.target.json) { a, _ in a }
   if let reason { ready["sourceReason"] = reason }
@@ -2708,6 +2998,16 @@ func startStdin() {
         axQueue.async { axHandle(m) }
       case "watchInput":
         userInputWatch.set(m["on"] as? Bool == true)
+      case "post":
+        if let inp = input {
+          postTo(m, on: inp.queue)
+        } else if opts.testPattern && opts.testInput {
+          // Nothing is posted here: the tests see what would have gone, and the drawn cursor stays.
+          var e: [String: Any] = ["type": "posted"]
+          if let pid = m["pid"] as? NSNumber { e["pid"] = pid }
+          if let i = m["input"] as? [String: Any] { e["input"] = i }
+          event(e)
+        }
       case "pointer", "wheel", "key", "text":
         if let inp = input {
           inp.queue.async { inp.handle(m) }

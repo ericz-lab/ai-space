@@ -209,9 +209,84 @@ describe("openDeskHost over the fake helper", () => {
     ]);
   });
 
+  // docs/livedesk.md#two-pointers: input for one app goes as `post`, never as the real pointer's messages.
+  test("send with a target: wrapped in post with the pid, a wheel with its point, nothing as the real pointer", async () => {
+    const { h, log } = await open();
+    expect(h.targetedInput).toBe(true);
+    const target = { pid: 502 };
+    h.send({ type: "pointer", x: 0.6, y: 0.5, buttons: 1, target });
+    h.send({ type: "wheel", x: 0.7, y: 0.5, dx: 0, dy: 120, target });
+    h.send({ type: "pointer", x: 0.6, y: 0.5, buttons: 0, target });
+    h.send({ type: "key", code: "Enter", key: "Enter", down: true, target });
+    h.send({ type: "text", text: "a\r\nb", target });
+    h.send({ type: "text", text: "\u0001", target });
+    await until(() => sent(log).length >= 5);
+    expect(sent(log)).toEqual([
+      { type: "post", pid: 502, input: { type: "pointer", x: 0.6, y: 0.5, buttons: 1 } },
+      { type: "post", pid: 502, input: { type: "wheel", x: 0.7, y: 0.5, dx: 0, dy: 120, buttons: 1 } },
+      { type: "post", pid: 502, input: { type: "pointer", x: 0.6, y: 0.5, buttons: 0 } },
+      { type: "post", pid: 502, input: { type: "key", code: "Enter", key: "Enter", down: true } },
+      { type: "post", pid: 502, input: { type: "text", text: "a\nb" } },
+    ]);
+    expect(() => h.send({ type: "key", code: "Enter", key: "Enter", down: true, target: { pid: 0 } })).toThrow("not a process id");
+  });
+
+  test("a helper without targeted input: a target is refused, never sent as the real pointer", async () => {
+    const { h, log } = await open({ FAKE_HELPER_NO_TARGETED: "1" });
+    expect(h.targetedInput).toBe(false);
+    expect(() => h.send({ type: "pointer", x: 0.5, y: 0.5, buttons: 1, target: { pid: 501 } })).toThrow("no targeted input");
+    await Bun.sleep(50);
+    expect(sent(log)).toEqual([]);
+    h.close();
+    const v = await open({}, { viewOnly: true });
+    expect(v.h.targetedInput).toBe(false);
+  });
+
+  test("openApp, windowAt and axFocusedIn: the helper's open, at and focused by pid", async () => {
+    const { h, log } = await open();
+    expect(await h.openApp("TextEdit")).toEqual({ app: "TextEdit", bundle: "com.apple.TextEdit", pid: 502, window: "Untitled", launched: true, windows: 1 });
+    expect(await h.openApp("textedit")).toMatchObject({ launched: false });
+    expect(await h.openApp("Notes")).toMatchObject({ app: "Notes", pid: 501, launched: false });
+    const e = await h.openApp("Nope").catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(AxError);
+    expect((e as AxError).code).toBe("NOT_FOUND");
+    expect(await h.windowAt(0.75, 0.5)).toEqual({ window: 8, pid: 502, app: "TextEdit", title: "Untitled" });
+    expect(await h.windowAt(0.25, 0.5)).toMatchObject({ pid: 501 });
+    expect(await h.windowAt(0.5, 0.01)).toBeNull();
+    expect(await h.axFocusedIn(501)).toEqual({ role: "textField", secure: false, name: "Title" });
+    expect(await h.axFocusedIn(502)).toBeNull();
+    const ax = sent(log).filter((l) => l.type === "ax").map(({ id: _id, ...rest }) => rest);
+    expect(ax.slice(0, 4)).toEqual([
+      { type: "ax", op: "open", app: "TextEdit" },
+      { type: "ax", op: "open", app: "textedit" },
+      { type: "ax", op: "open", app: "Notes" },
+      { type: "ax", op: "open", app: "Nope" },
+    ]);
+    expect(ax.slice(4)).toEqual([
+      { type: "ax", op: "at", x: 0.75, y: 0.5 },
+      { type: "ax", op: "at", x: 0.25, y: 0.5 },
+      { type: "ax", op: "at", x: 0.5, y: 0.01 },
+      { type: "ax", op: "focused", pid: 501 },
+      { type: "ax", op: "focused", pid: 502 },
+    ]);
+  });
+
+  test("front, open and at need no Accessibility; focused by pid does", async () => {
+    const { h } = await open({ FAKE_HELPER_NO_AX: "1" });
+    expect(h.ax).toBe(false);
+    expect(await h.frontmostApp()).toMatchObject({ app: "Notes", pid: 501 });
+    expect(await h.openApp("Notes")).toMatchObject({ pid: 501 });
+    expect(await h.windowAt(0.25, 0.5)).toMatchObject({ pid: 501 });
+    const e = await h.axFocusedIn(501).catch((x: unknown) => x);
+    expect((e as AxError).code).toBe("UNSUPPORTED");
+    h.close();
+    const v = await open({}, { viewOnly: true });
+    expect(((await v.h.openApp("Notes").catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
+  });
+
   test("ax: front, snapshot, act", async () => {
     const { h, log } = await open();
-    expect(await h.frontmostApp()).toEqual({ app: "Notes", bundle: "com.apple.Notes", window: "Shopping list" });
+    expect(await h.frontmostApp()).toEqual({ app: "Notes", bundle: "com.apple.Notes", window: "Shopping list", pid: 501 });
     const snap = await h.axSnapshot();
     expect(snap.id).toBe("s1");
     expect(snap.refCount).toBe(2);
@@ -371,5 +446,24 @@ describe("FakeDeskHost", () => {
     const v = new FakeDeskHost({ viewOnly: true, axError: (c) => (c.op === "front" ? "NO_PERMISSION" : undefined) });
     expect(() => v.send({ type: "text", text: "x" })).toThrow("view only");
     expect(((await v.frontmostApp().catch((x: unknown) => x)) as AxError).code).toBe("NO_PERMISSION");
+  });
+  test("apps behind the person's: openApp marks one open, windowAt answers the topmost open window, a target is recorded", async () => {
+    const f = new FakeDeskHost();
+    expect(f.targetedInput).toBe(true);
+    expect(await f.frontmostApp()).toMatchObject({ app: "Notes", pid: 100 });
+    expect(await f.windowAt(0.75, 0.5)).toMatchObject({ pid: 100 });
+    expect(await f.openApp("textedit")).toEqual({ app: "TextEdit", bundle: "com.apple.TextEdit", pid: 200, window: "Untitled", launched: true, windows: 1 });
+    expect(await f.openApp("com.apple.TextEdit")).toMatchObject({ launched: false });
+    expect(((await f.openApp("Nope").catch((x: unknown) => x)) as AxError).code).toBe("NOT_FOUND");
+    // Notes is listed first, so it stays on top where both are.
+    expect(await f.windowAt(0.75, 0.5)).toMatchObject({ pid: 100 });
+    const two = new FakeDeskHost({ apps: [{ app: "TextEdit", pid: 200, box: [0.5, 0, 0.5, 1], open: true }] });
+    expect(await two.windowAt(0.25, 0.5)).toBeNull();
+    f.send({ type: "key", code: "Enter", key: "Enter", down: true, target: { pid: 200 } });
+    expect(f.inputs.at(-1)).toMatchObject({ target: { pid: 200 } });
+    expect(await f.axFocusedIn(200)).toBeNull();
+    const none = new FakeDeskHost({ targetedInput: false });
+    expect(() => none.send({ type: "key", code: "Enter", key: "Enter", down: true, target: { pid: 200 } })).toThrow("no targeted input");
+    expect(new FakeDeskHost({ viewOnly: true }).targetedInput).toBe(false);
   });
 });

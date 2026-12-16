@@ -9,6 +9,7 @@ import { isOn } from "../terminal/config.ts";
  *   SPACE_LIVEDESK_MAX=30m           no session runs longer (a realtime session costs by the minute)
  *   SPACE_LIVEDESK_DENY_APPS=        comma separated app names or bundle ids, added to the built-in list
  *   SPACE_LIVEDESK_VIEW_ONLY=0       1 = it watches and talks, never acts
+ *   SPACE_LIVEDESK_FOREGROUND=0      1 = it may take the person's pointer and keyboard when the background cannot do a step
  *   SPACE_LIVEDESK_FAKE=0            1 = a dry run: a scripted model and a desk that records only (fake_model.ts); turns Live Desk on
  *
  * Parsed the way desktop/config.ts parses its own: a bad value is replaced by the default with a warning,
@@ -25,6 +26,12 @@ export type LivedeskConfig = {
   /** The built-in list, then the operator's own, without repeats. */
   denyApps: string[];
   viewOnly: boolean;
+  /**
+   * The person allowed the assistant to use the real pointer and keyboard (docs/livedesk.md#two-pointers):
+   * on the model's explicit ask, or on a machine with no background input. Off: it acts only in the
+   * background (accessibility actions, input sent to one app), never taking the person's pointer or focus.
+   */
+  foreground: boolean;
   /** The dry run (docs/livedesk.md#trying-it-without-a-model): no model, no key, no screen touched. */
   fake: boolean;
 };
@@ -117,7 +124,7 @@ export function loadLivedeskConfig(env: Record<string, string | undefined> = pro
 
   return {
     // The dry run is a way to see Live Desk at all: it needs no second switch.
-    config: { enabled: isOn(env.SPACE_LIVEDESK) || fake, model, idleMs, maxMs, denyApps, viewOnly: isOn(env.SPACE_LIVEDESK_VIEW_ONLY), fake },
+    config: { enabled: isOn(env.SPACE_LIVEDESK) || fake, model, idleMs, maxMs, denyApps, viewOnly: isOn(env.SPACE_LIVEDESK_VIEW_ONLY), foreground: isOn(env.SPACE_LIVEDESK_FOREGROUND), fake },
     warnings,
   };
 }

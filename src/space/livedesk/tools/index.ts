@@ -1,20 +1,26 @@
 /**
  * The tools Live Desk declares to the model (docs/livedesk.md#tools). View-only sessions get none that
  * change the screen; `delegate` only when an AI runtime is there to take the work.
+ *
+ * `foreground` (SPACE_LIVEDESK_FOREGROUND, default false): the person allowed the assistant to take
+ * their pointer and keyboard when the background cannot do a step (docs/livedesk.md#two-pointers).
+ * `open_app` and `computer` share the session's target app.
  */
 import type { Tool } from "../types.ts";
-import { computerTool } from "./computer.ts";
+import { computerTool, HUMAN } from "./computer.ts";
 import { confirmTool } from "./confirm.ts";
 import { delegateTool } from "./delegate.ts";
 import { noteTools } from "./note.ts";
+import { type DeskTarget, openAppTool } from "./open.ts";
 import { screenshotTool } from "./screenshot.ts";
 import { uiTools } from "./ui.ts";
 
-export function buildTools(opts: { viewOnly: boolean; denyApps: string[]; delegate?: (task: string, signal: AbortSignal) => Promise<string> }): Tool[] {
+export function buildTools(opts: { viewOnly: boolean; denyApps: string[]; foreground?: boolean; delegate?: (task: string, signal: AbortSignal) => Promise<string> }): Tool[] {
   const ui = uiTools(opts.denyApps);
   const notes = noteTools();
+  const target: DeskTarget = {};
   const tools: Tool[] = [];
-  if (!opts.viewOnly) tools.push(computerTool(opts.denyApps));
+  if (!opts.viewOnly) tools.push(openAppTool(opts.denyApps, target), computerTool(opts.denyApps, HUMAN, { foreground: opts.foreground === true, target }));
   tools.push(ui.snapshot);
   if (!opts.viewOnly) tools.push(ui.act);
   tools.push(screenshotTool, notes.note, notes.clear, confirmTool);

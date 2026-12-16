@@ -86,7 +86,7 @@ Platform services, one doc each:
 - `auth.md` (built-in sign-in: modes, sessions, the access policy of every route)
 - `terminal.md` (the web terminal and its trust boundary)
 - `desktop.md` (another machine's screen as a video stream: the host helper, pacing, the viewer)
-- `livedesk.md` (Live Desk: one realtime model that hears the person, watches this screen, speaks and acts on it at once; the three layers of reading the screen, the tools, interrupts and safety, the dry run, what each system can do)
+- `livedesk.md` (Live Desk: one realtime model that hears the person, watches this screen, speaks and acts on it at once; the three layers of reading the screen, two pointers (acting in the background), the tools, interrupts and safety, the dry run, what each system can do)
 - `orders.md` (a spoken order handled by a built-in Director, one agent delegating to another, also on another machine, with stop and added messages, and the old path's import, retiring which is still a proposal; topics from GitHub issues, goals, races, and the background of the development capabilities built with worktrees, sessions, inbox replies, budgets and memory)
 - `worktrees.md` (the git worktree of a piece of work, made and recorded by the platform: its changes and comments, its pull request, races)
 - `sessions.md` (chat sessions: fork and full-text search)
@@ -440,7 +440,7 @@ Live Desk (docs/livedesk.md): one realtime model that hears the person, watches 
 - `host.ts` (`DeskHost` over the desktop helper: the frame gate, `snap`, `ax`, `watchInput`, input; the helpers' side is `src/space/desktop/macos_helper.swift`, `linux_helper.py` and `linux_ax.py`)
 - `session.ts` (one session: the event loop that never awaits a tool, interrupts, pauses, confirms answered by key or aloud, the held screenshot, the ledger row), `queue.ts` (the serial and background lanes)
 - `api.ts` (`GET /api/livedesk/status`, `WS /api/livedesk/live`, one session at a time, local only; the ledger row, `delegate` through the model service)
-- `tools/` (`computer`, `ui_snapshot`/`ui_act`, `screenshot`, `note`/`clear_notes`, `confirm`, `delegate`; `guard.ts` the deny list and the password-field check)
+- `tools/` (`open_app` with the session's target app in `open.ts`, `computer` (in the background by pid unless foreground is allowed), `ui_snapshot`/`ui_act`, `screenshot`, `note`/`clear_notes`, `confirm`, `delegate`; `guard.ts` the deny list and the password-field checks)
 - `fake_model.ts`, `fake_host.ts` (the dry run's scripted model and recording desk, also the tests' stand-ins), with a test beside each file.
 
 The client's side is in `desktop/electron/` (docs/electron-desktop.md#live-desk): `desktop/electron/src/main/features/livedesk.ts`, `desktop/electron/src/main/livedesk.ts`, `desktop/electron/src/main/livedesk-overlay.ts`, `desktop/electron/src/renderer/livedesk/` and `desktop/electron/src/shared/livedesk.ts` with `livedesk-view.ts` and `livedesk-audio.ts`.

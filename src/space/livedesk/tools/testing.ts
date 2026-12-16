@@ -1,13 +1,26 @@
 /** A fake `DeskHost` and `ToolContext` for the tools' tests (not the shared fake_host.ts). */
-import type { ActionEvent, AxAction, AxFocused, AxSnapshot, AxSnapshotOptions, DeskHost, DeskInput, NoteEvent, ToolContext } from "../types.ts";
+import { AxError, type ActionEvent, type AxAction, type AxFocused, type AxSnapshot, type AxSnapshotOptions, type DeskHost, type DeskInput, type FrontApp, type InputMode, type NoteEvent, type OpenedApp, type ToolContext, type WindowAt } from "../types.ts";
 
 export class FakeHost implements DeskHost {
   width = 1000;
   height = 800;
   input = true;
   ax = true;
+  /** Off by default: the tests of the foreground path run on a host without background input. */
+  targetedInput = false;
   sent: DeskInput[] = [];
-  front: { app: string; bundle?: string; window?: string } = { app: "TextEdit", bundle: "com.apple.TextEdit" };
+  front: FrontApp = { app: "TextEdit", bundle: "com.apple.TextEdit", pid: 300 };
+  /** The apps `openApp` finds, by name or bundle id. */
+  apps: OpenedApp[] = [
+    { app: "TextEdit", bundle: "com.apple.TextEdit", pid: 300, window: "Untitled", launched: false, windows: 1 },
+    { app: "Chrome", bundle: "com.google.Chrome", pid: 400, launched: false, windows: 1 },
+    { app: "1Password", bundle: "com.1password.1password", pid: 500, launched: false, windows: 1 },
+  ];
+  opened: string[] = [];
+  /** What `windowAt` answers, by point (fractions); default TextEdit's window everywhere. */
+  windowAtFn: (x: number, y: number) => WindowAt | null = () => ({ window: 3000, pid: 300, app: "TextEdit" });
+  windowAtCalls: { x: number; y: number }[] = [];
+  focusedInCalls: number[] = [];
   frontFails = false;
   snap: AxSnapshot | ((o?: AxSnapshotOptions) => AxSnapshot) = { id: "s1", app: "TextEdit", complete: true, refCount: 0, tree: { role: "AXWindow" } };
   snapCalls: AxSnapshotOptions[] = [];
@@ -31,6 +44,21 @@ export class FakeHost implements DeskHost {
   async frontmostApp() {
     if (this.frontFails) throw new Error("helper gone");
     return this.front;
+  }
+  async openApp(name: string) {
+    this.opened.push(name);
+    const a = this.apps.find((x) => x.app.toLowerCase() === name.toLowerCase() || x.bundle?.toLowerCase() === name.toLowerCase());
+    if (!a) throw new AxError("NOT_FOUND", `no app named ${name}`);
+    return a;
+  }
+  async windowAt(x: number, y: number) {
+    this.windowAtCalls.push({ x, y });
+    return this.windowAtFn(x, y);
+  }
+  async axFocusedIn(pid: number) {
+    this.focusedInCalls.push(pid);
+    if (this.focused instanceof Error) throw this.focused;
+    return this.focused;
   }
   async axSnapshot(o?: AxSnapshotOptions) {
     this.snapCalls.push(o ?? {});
@@ -58,6 +86,7 @@ export class FakeCtx implements ToolContext {
   logs: string[] = [];
   answer = true;
   questions: string[] = [];
+  modes: InputMode[] = [];
   constructor(public host: FakeHost = new FakeHost()) {}
   show(a: Omit<ActionEvent, "type" | "id">) {
     this.shown.push(a);
@@ -77,5 +106,8 @@ export class FakeCtx implements ToolContext {
   }
   log(line: string) {
     this.logs.push(line);
+  }
+  inputMode(mode: InputMode) {
+    this.modes.push(mode);
   }
 }

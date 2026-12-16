@@ -122,8 +122,18 @@ describe("buildTools", () => {
   const names = (o: Parameters<typeof buildTools>[0]) => buildTools(o).map((t) => t.decl.name);
 
   test("all tools, view-only, without delegate", () => {
-    expect(names({ viewOnly: false, denyApps: [], delegate: async () => "" })).toEqual(["computer", "ui_snapshot", "ui_act", "screenshot", "note", "clear_notes", "confirm", "delegate"]);
+    expect(names({ viewOnly: false, denyApps: [], delegate: async () => "" })).toEqual(["open_app", "computer", "ui_snapshot", "ui_act", "screenshot", "note", "clear_notes", "confirm", "delegate"]);
     expect(names({ viewOnly: true, denyApps: [] })).toEqual(["ui_snapshot", "screenshot", "note", "clear_notes", "confirm"]);
+  });
+
+  test("foreground only when the person allowed it: computer then offers it", () => {
+    const computer = (foreground?: boolean) => buildTools({ viewOnly: false, denyApps: [], ...(foreground !== undefined ? { foreground } : {}) }).find((t) => t.decl.name === "computer")!;
+    const props = (t: ReturnType<typeof computer>) => Object.keys(t.decl.parameters.properties as object);
+    expect(props(computer())).toEqual(["commands", "app"]);
+    expect(props(computer(false))).toEqual(["commands", "app"]);
+    expect(props(computer(true))).toEqual(["commands", "app", "foreground"]);
+    expect(computer().decl.description).not.toContain("foreground: true");
+    expect(computer(true).decl.description).toContain("foreground: true uses the real pointer");
   });
 
   test("every declaration has a description with an example and an object schema", () => {
@@ -141,6 +151,7 @@ describe("scheduling", () => {
     const by = Object.fromEntries(tools.map((t) => [t.decl.name, t.scheduling]));
     // A silent result gives the model no turn: it would wait mute for the person to speak (2026-12-15).
     expect(by).toEqual({
+      open_app: "when_idle",
       computer: "when_idle",
       ui_snapshot: "when_idle",
       ui_act: "when_idle",

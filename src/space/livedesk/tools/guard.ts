@@ -67,3 +67,22 @@ export async function checkFocus(host: DeskHost): Promise<string | null> {
     return e instanceof AxError && e.code === "NO_PERMISSION" ? focusUnknown : null;
   }
 }
+
+/** The model is told this when the target app's focused field cannot be asked at all. */
+const focusInUnknown = "it cannot be told here whether the focused field of that app is a password field, so nothing was typed in the background. Use ui_act setValue on the field, or ask the person to type it";
+
+/**
+ * As `checkFocus`, for text typed into one app in the background: that app's own focused element (it
+ * need not be the app in front, whose focus is the person's). A host that reads accessibility but cannot
+ * ask one app (`axFocusedIn` missing) fails closed.
+ */
+export async function checkFocusIn(host: DeskHost, pid: number): Promise<string | null> {
+  if (!host.ax) return null;
+  if (!host.axFocusedIn) return focusInUnknown;
+  try {
+    const f = await host.axFocusedIn(pid);
+    return f && (f.secure || isSecureRole(f.role)) ? secureRefusal : null;
+  } catch (e) {
+    return e instanceof AxError && e.code === "NO_PERMISSION" ? focusUnknown : null;
+  }
+}
