@@ -147,9 +147,9 @@ class FakeHost implements LiveHost {
     return { role: "button", name, box: [x, y, 0.01, 0.01] as [number, number, number, number], distance: 0 };
   }
   clicks: string[] = [];
-  async clickBy(road: "private" | "borrow", pid: number) {
+  async inputBy(road: "private" | "borrow", pid: number) {
     this.clicks.push(`${road} ${pid}`);
-    return { rung: road };
+    return { rung: road, ms: 42 };
   }
   deskActions = ["show_desktop", "hide"] as const;
   desks: string[] = [];
@@ -527,7 +527,7 @@ describe("background work (docs/livedesk.md#two-pointers)", () => {
     // wrapper leaves out fails below (the background members were once dropped that way).
     const MEMBERS = {
       width: true, height: true, input: true, ax: true, targetedInput: true, onFrame: true, onUserInput: true, screenshot: true, send: true,
-      frontmostApp: true, openApp: true, windowAt: true, axFocusedIn: true, axPressAt: true, axFindNamed: true, clickBy: true, axSnapshot: true, axAct: true, axFocused: true, deskActions: true, desk: true, close: true,
+      frontmostApp: true, openApp: true, windowAt: true, axFocusedIn: true, axPressAt: true, axFindNamed: true, inputBy: true, axSnapshot: true, axAct: true, axFocused: true, deskActions: true, desk: true, close: true,
     } satisfies Record<keyof DeskHost, true>;
     const a = handTool("a");
     const s = setup({ tools: [a.tool] });
@@ -543,8 +543,8 @@ describe("background work (docs/livedesk.md#two-pointers)", () => {
     expect(await h.axPressAt(200, 0.5, 0.5)).toMatchObject({ role: "button", action: "press" });
     expect(s.host.pressed).toEqual([200]);
     expect(await h.axFindNamed(200, 0.5, 0.5, "Save")).toMatchObject({ name: "Save", distance: 0 });
-    expect(await h.clickBy("private", 200, 0.5, 0.5)).toEqual({ rung: "private" });
-    expect(await h.clickBy("borrow", 200, 0.5, 0.5)).toEqual({ rung: "borrow" });
+    expect(await h.inputBy("private", 200, { kind: "click", x: 0.5, y: 0.5 })).toEqual({ rung: "private", ms: 42 });
+    expect(await h.inputBy("borrow", 200, { kind: "click", x: 0.5, y: 0.5 })).toEqual({ rung: "borrow", ms: 42 });
     expect(s.host.clicks).toEqual(["private 200", "borrow 200"]);
     expect(s.host.opened).toEqual(["TextEdit"]);
     expect(h.deskActions).toContain("show_desktop");
@@ -1762,6 +1762,36 @@ describe("evidence: did the screen change (docs/livedesk.md#did-the-screen-chang
     expect(d.s.session.trace.events.find((e) => e.ev === "shot.settled")).toBeUndefined();
     // The sharp screenshot is still the 1280 px one.
     expect(d.sizes.at(-1)).toBe(SHARP_WIDTH);
+  });
+
+  test("a few pixels elsewhere after a scroll are no change (the 28 of 2026-12-16); a share is said with a change; the trace has the rung and its ms", async () => {
+    const act = handTool("computer", "serial", "when_idle");
+    const d = desk({ tools: [act.tool] });
+    await d.s.start();
+    d.s.call("1", "computer", { commands: "scroll 100 900 0 300" });
+    await tick();
+    const run = act.runs[0]!;
+    run.ctx.show({ phase: "start", kind: "scroll", label: "scroll down", at: { x: 0.1, y: 0.9 } });
+    await run.ctx.host.inputBy("private", 200, { kind: "scroll", x: 0.1, y: 0.9, dx: 0, dy: 300 });
+    d.paint(400, 20, 407, 24, 0);
+    run.ctx.wantScreenshot();
+    run.finish({ ok: true });
+    await pass(d.s, 2000);
+    expect(result(d.s, "1")).toMatchObject({ screen: "no visible change" });
+    expect(evidence(d.s)[0]).toMatchObject({ px: 28 });
+    const end = d.s.session.trace.events.find((e) => e.ev === "tool.end")!;
+    expect(end.rungs).toEqual([{ rung: "private", kind: "scroll", ms: 42 }]);
+    // A real scroll there: a change around its point, with its share of the screen.
+    d.s.call("2", "computer", { commands: "scroll 500 500 0 300" });
+    await tick();
+    const r2 = act.runs[1]!;
+    r2.ctx.show({ phase: "start", kind: "scroll", label: "scroll down", at: { x: 0.5, y: 0.5 } });
+    await r2.ctx.host.inputBy("private", 200, { kind: "scroll", x: 0.5, y: 0.5, dx: 0, dy: 300 });
+    d.paint(200, 100, 280, 200, 0);
+    r2.ctx.wantScreenshot();
+    r2.finish({ ok: true });
+    await pass(d.s, 2000);
+    expect(result(d.s, "2")).toMatchObject({ screen: "changed", changedWhere: "around the action point", changedShare: expect.stringMatching(/% of the screen$/) });
   });
 
   test("a change elsewhere on the screen (a dialog opened) is a change, and says where", async () => {

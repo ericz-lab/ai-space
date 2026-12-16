@@ -18,18 +18,24 @@
  * The real pointer and keyboard (foreground) only when the person allowed it (SPACE_LIVEDESK_FOREGROUND)
  * and the model asks for it, or the machine has no background input at all.
  *
- * A plain `click x y` in the background goes down the click delivery ladder (docs/livedesk.md#two-pointers),
- * one rung per click, and the result says which rung (`rung`):
- *   1. `accessibility` (`DeskHost.axPressAt`): a native control at the point, or its nearest ancestor that
- *      can be pressed, is pressed (a text field focused), and no event is sent at all. Inside a web area
- *      nothing is pressed (Chromium answers AXPress with success and runs no click handler): the element is
- *      only located, and the click goes to its centre by rung 3.
- *   2. `event`: the click posted to the app's pid, where nothing can be pressed (a canvas, a custom view).
- *   3. `private` (`DeskHost.clickBy`): SkyLight's private post to the pid with focus-without-raise and a
- *      decoy click, which Chromium's renderer takes; a Chromium or Electron app starts here.
- *   4. `borrow`: the person's real pointer for one click while they are not using it, put back after.
+ * In the background every pointer line (click, double, right, drag, scroll) goes down the delivery ladder
+ * (docs/livedesk.md#the-click-ladder), one rung per line, and the result says which rung (`rung`, and each
+ * line's in `clicks` with how long it took):
+ *   1. `accessibility` (`DeskHost.axPressAt`), plain clicks only: a native control at the point, or its
+ *      nearest ancestor that can be pressed, is pressed (a text field focused), and no event is sent at
+ *      all. Inside a web area the element is only located, and the click goes to its centre by rung 3.
+ *   2. `event`: the input posted to the app's pid, where nothing can be pressed (a canvas, a custom view);
+ *      a native app's double, right, drag, scroll, keys and text start here.
+ *   3. `private` (`DeskHost.inputBy`): SkyLight's private post to the pid with focus-without-raise (and a
+ *      decoy click before a click or a drag), which Chromium's renderer takes; a Chromium or Electron app's
+ *      pointer lines start here (measured 2026-12-16: events by pid reach none of them).
+ *   4. `borrow`: the person's real pointer for one line while they are not using it, put back after; no
+ *      keys and no hover.
+ * Keys and text go by pid (`event`) everywhere, Chromium too (measured: its page takes them); `from:
+ * "private"` sends them by the private rung instead. A hover (`move`) reaches no Chromium page in the
+ * background by any rung (measured), so it is not sent there and the result says so.
  * A rung that cannot run here (off, not on this macOS) passes to the next; one that delivered ends the
- * click, as the helper cannot know whether it took: the session's `screen` field in the result says
+ * line, as the helper cannot know whether it took: the session's `screen` field in the result says
  * (docs/livedesk.md#did-the-screen-change), and after no visible change the model may send the same click
  * again from a later rung (`from`). A click line may carry the name of what it clicks
  * (`click 470 175 "Show 70 posts"`): the element of that name nearest the point is clicked at its centre,
@@ -40,7 +46,7 @@
  * it when there is one (docs/livedesk.md#two-pointers). Media, volume and brightness keys have no name
  * here at all (`SYSTEM_KEYS`): the parser says they are not supported.
  */
-import { AxError, Cancelled, type ActionKind, type AxFound, type AxPressed, type ClickRung, type DeskHost, type DeskInput, type DeskOp, type InputMode, type InputTarget, type Tool, type ToolContext } from "../types.ts";
+import { AxError, Cancelled, type ActionKind, type AxFound, type AxPressed, type ClickRung, type DeskHost, type DeskInput, type DeskOp, type InputMode, type InputTarget, type RoadInput, type Tool, type ToolContext } from "../types.ts";
 import { argResult, optStr, sleep } from "./args.ts";
 import { checkFocus, checkFocusIn, checkFront, isDenied, NO_GUESS, offLimits } from "./guard.ts";
 import type { DeskTarget } from "./open.ts";
@@ -535,7 +541,7 @@ class Runner {
 
 const DESCRIPTION = `Mouse and keyboard input for one app, in the background: it goes to that app alone (app, else the app open_app opened, else the app in front), the person's own pointer does not move and their keyboard stays theirs. One command a line, run in order; coordinates are on a 0 to 1000 grid of the whole screen as the screenshot shows it (0 0 top left, 1000 1000 bottom right), and a pointer line must land on that app's own window where it is visible.
 Commands: click x y "name" | double x y "name" | right x y "name" | move x y | drag x1 y1 x2 y2 | scroll x y dx dy (pixels, dy > 0 scrolls down) | type "text" (a JSON string: \\n is Enter, \\" a quote) | key cmd+shift+s (modifiers cmd ctrl alt shift; keys enter tab esc space backspace delete up down left right home end pageup pagedown f1-f12 or one character; several chords separated by spaces) | wait ms (at most 5000).
-Always give the name of what you click as the screen shows it, a JSON string after the point (click 470 175 "Show 70 posts"): the click goes to the centre of the element of that name nearest the point, and is refused once when none is near; leave it out only for what has no name (a spot on a canvas). A click is delivered one way at a time and the result says which (rung): a native button by accessibility, a browser's page by the browser's own route, else as a mouse event; when the result says screen: no visible change, it names the next way to try with from. System shortcuts (cmd+space, cmd+tab, ctrl+arrows, F11, cmd+shift+4…) are the system's, not the app's: they are refused; to show the desktop or switch, hide or minimise apps use desk. Prefer ui_act when the element has a ref. The result says whether the screen changed, and a sharp screenshot follows the batch (some apps ignore input they get in the background). Example:
+Always give the name of what you click as the screen shows it, a JSON string after the point (click 470 175 "Show 70 posts"): the click goes to the centre of the element of that name nearest the point, and is refused once when none is near; leave it out only for what has no name (a spot on a canvas). In a browser or an Electron app, click straight from the screenshot this way (no ui_snapshot first) and scroll with scroll x y dx dy at the place to scroll. Each pointer line is delivered one way at a time and the result says which (rung): a native button by accessibility, a browser's page by the browser's own route, else as a mouse event; when the result says screen: no visible change, it names the next way to try with from. A hover (move) does not reach a browser's page in the background. System shortcuts (cmd+space, cmd+tab, ctrl+arrows, F11, cmd+shift+4…) are the system's, not the app's: they are refused; to show the desktop or switch, hide or minimise apps use desk. In a native app prefer ui_act when the element has a ref. The result says whether the screen changed, and a sharp screenshot follows the batch (some apps ignore input they get in the background). Example:
 click 500 40 "Address and search bar"
 type "weather in Seoul\\n"
 wait 800`;
@@ -544,9 +550,12 @@ wait 800`;
 const FOREGROUND_NOTE = `
 foreground: true uses the real pointer and keyboard instead (the person allowed it): the pointer moves and the app comes forward. Only when the background could not do it.`;
 
-/** Chromium and Electron apps known to drop clicks posted to them in the background (their web content does). */
+/** Chromium and Electron apps known to drop clicks posted to them in the background (their web content does); by bundle id, then by name. */
 const CHROMIUM_BUNDLES = ["com.google.chrome", "org.chromium.chromium", "com.microsoft.edgemac", "com.brave.browser", "com.vivaldi.vivaldi", "company.thebrowser.browser", "com.operasoftware.opera", "com.tinyspeck.slackmacgap", "com.microsoft.vscode", "com.hnc.discord", "notion.id", "com.electron."];
-const isChromium = (bundle?: string) => !!bundle && CHROMIUM_BUNDLES.some((b) => bundle.toLowerCase().startsWith(b));
+export const isChromium = (bundle?: string) => !!bundle && CHROMIUM_BUNDLES.some((b) => bundle.toLowerCase().startsWith(b));
+const CHROMIUM_NAMES = ["google chrome", "chrome", "chromium", "microsoft edge", "brave browser", "vivaldi", "arc", "opera", "slack", "visual studio code", "code", "discord", "notion", "cursor"];
+/** An app's name or bundle id is a Chromium or Electron app's. */
+export const isChromiumName = (name: string) => isChromium(name) || CHROMIUM_NAMES.includes(name.trim().toLowerCase().replace(/\.app$/, ""));
 
 const foregroundRefused =
   "taking the person's pointer and keyboard is not allowed here (SPACE_LIVEDESK_FOREGROUND is off). Do it in the background (ui_act, or computer without foreground), or ask the person to do this step or to allow taking the pointer";
@@ -562,7 +571,11 @@ export type Ladder = { private: boolean; borrow: boolean };
 /** How one click line went: the rung that delivered it, what it pressed or clicked, and why earlier rungs were passed. */
 type ClickTrace = {
   line: number;
+  /** The line's command, when it is not a plain click. */
+  op?: Exclude<Command["op"], "click" | "wait">;
   rung: ClickRung;
+  /** How long the rung took, as the helper measured it. */
+  ms?: number;
   /** The accessibility rung: what was pressed (or focused). */
   pressed?: string;
   action?: AxPressed["action"];
@@ -574,8 +587,35 @@ type ClickTrace = {
   why?: string;
 };
 
-/** The rung after `r`, for a click that did not take; none after borrowing the pointer. */
+/** The rung after `r`, for a line that did not take; none after borrowing the pointer (and none for keys after private). */
 const NEXT_RUNG: Partial<Record<ClickRung, "private" | "borrow">> = { accessibility: "private", event: "private", private: "borrow" };
+
+/** Pointer lines the ladder's later rungs carry. */
+type LadderOp = "click" | "double" | "right" | "drag" | "scroll";
+const LADDER_OPS: ReadonlySet<string> = new Set<LadderOp>(["click", "double", "right", "drag", "scroll"]);
+
+/** A line as the later rungs carry it (`DeskHost.inputBy`); none for a move or a wait. */
+export function roadInputOf(l: Command): RoadInput | undefined {
+  switch (l.op) {
+    case "click":
+      return { kind: "click", x: l.at.x, y: l.at.y };
+    case "double":
+      return { kind: "click", x: l.at.x, y: l.at.y, count: 2 };
+    case "right":
+      return { kind: "click", x: l.at.x, y: l.at.y, button: "right" };
+    case "drag":
+      return { kind: "drag", x: l.from.x, y: l.from.y, x2: l.to.x, y2: l.to.y };
+    case "scroll":
+      return { kind: "scroll", x: l.at.x, y: l.at.y, dx: l.dx, dy: l.dy };
+    case "key":
+      return { kind: "keys", keys: l.chords.map((c) => ({ code: c.key.code, key: c.key.key, mods: c.mods.map((m) => m.code) })) };
+    case "type":
+      // As text, each character by its own payload (a page takes it, and no input method of the person's catches it); Enter and Tab as keys.
+      return { kind: "keys", keys: [...l.text].map((ch) => (ch === "\n" ? { code: "Enter", key: "Enter", mods: [] } : ch === "\t" ? { code: "Tab", key: "Tab", mods: [] } : { code: "", key: ch, mods: [] })) };
+    default:
+      return undefined;
+  }
+}
 
 const centre = (box: [number, number, number, number]): Point => ({ x: box[0] + box[2] / 2, y: box[1] + box[3] / 2 });
 
@@ -599,18 +639,21 @@ async function pressAt(host: DeskHost, app: App, p: Point): Promise<{ pressed: A
   }
 }
 
-/** What one click line comes to: delivered by a rung (`event`: the caller posts it), or the batch stops. */
-type Delivery = { trace: Omit<ClickTrace, "line">; at: Point } | { stop: string };
+/** What one ladder line comes to: delivered by a rung (`event`: the caller posts it), or the batch stops. */
+type Delivery = { trace: Omit<ClickTrace, "line" | "op">; at: Point } | { stop: string };
 
 /**
- * One click down the ladder from `start`, at `p` (already moved to the named element's centre). A rung
- * that delivers ends it; one that cannot run here passes to the next and says why in `why`.
+ * One line down the ladder from `start`, at `p` (a click already moved to the named element's centre). A
+ * rung that delivers ends it; one that cannot run here passes to the next and says why in `why`. Only a
+ * plain click has the accessibility rung; any other line starting there goes as events by pid.
  */
-async function deliverClick(host: DeskHost, app: App, p: Point, start: "accessibility" | "private" | "borrow", ladder: Ladder): Promise<Delivery> {
+export async function deliver(host: DeskHost, app: App, p: Point, input: RoadInput, start: "accessibility" | "private" | "borrow", ladder: Ladder): Promise<Delivery> {
   const passed: string[] = [];
   let at = p;
   let element: string | undefined;
+  const plain = input.kind === "click" && !input.button && !input.count;
   if (start === "accessibility") {
+    if (!plain) return { trace: { rung: "event" }, at };
     const r = await pressAt(host, app, p);
     if ("stop" in r) return r;
     if ("post" in r) return { trace: { rung: "event", why: r.post.slice(0, 200) }, at };
@@ -620,6 +663,7 @@ async function deliverClick(host: DeskHost, app: App, p: Point, start: "accessib
     if (r.pressed.box) at = centre(r.pressed.box);
     passed.push(`${element} is web content, which a press by accessibility does not click`);
   }
+  const moved: RoadInput = "x" in input ? { ...input, x: at.x, y: at.y } : input;
   for (const road of ["private", "borrow"] as const) {
     if (road === "private" && start === "borrow") continue;
     if (!ladder[road]) {
@@ -627,14 +671,15 @@ async function deliverClick(host: DeskHost, app: App, p: Point, start: "accessib
       continue;
     }
     try {
-      const c = await host.clickBy(road, app.pid, at.x, at.y);
-      return { trace: { rung: road, ...(element ? { element } : {}), ...(c.restored !== undefined ? { restored: c.restored } : {}), ...(passed.length ? { why: passed.join("; ").slice(0, 300) } : {}) }, at };
+      const c = await host.inputBy(road, app.pid, moved);
+      return { trace: { rung: road, ...(c.ms !== undefined ? { ms: c.ms } : {}), ...(element ? { element } : {}), ...(c.restored !== undefined ? { restored: c.restored } : {}), ...(passed.length ? { why: passed.join("; ").slice(0, 300) } : {}) }, at };
     } catch (e) {
       if (e instanceof Cancelled) throw e;
       const code = e instanceof AxError ? e.code : "FAILED";
-      if (code === "TIMEOUT") return { stop: `${app.app} did not answer the click in time at ${grid(at)}; it may still have happened, so nothing was sent after it. Look at the screenshot before anything else` };
-      if (road === "borrow" && code === "BUSY") return { stop: `nothing was clicked at ${grid(at)}: ${errText(e)}. Wait until the person stops, then send the click again with from: "borrow", or use ui_snapshot and ui_act` };
-      if (road === "borrow" && code === "COVERED") return { stop: `nothing was clicked at ${grid(at)}: ${errText(e)}` };
+      const what = input.kind === "keys" ? "nothing was typed" : `nothing was sent at ${grid(at)}`;
+      if (code === "TIMEOUT") return { stop: `${app.app} did not answer in time at ${grid(at)}; it may still have happened, so nothing was sent after it. Look at the screenshot before anything else` };
+      if (road === "borrow" && code === "BUSY") return { stop: `${what}: ${errText(e)}. Wait until the person stops, then send the line again with from: "borrow", or use ui_snapshot and ui_act` };
+      if (code === "COVERED") return { stop: `${what}: ${errText(e)}` };
       passed.push(`${road}: ${errText(e)}`);
     }
   }
@@ -664,7 +709,7 @@ async function byName(host: DeskHost, app: App, p: Point, name: string, refused:
 /** The grid point of a fraction, as the model wrote it. */
 const grid = (p: Point) => `${Math.round(p.x * 1000)} ${Math.round(p.y * 1000)}`;
 
-type App = { app: string; bundle?: string; pid: number };
+export type App = { app: string; bundle?: string; pid: number };
 
 /** Which app background input goes to; a string is the error for the model. */
 async function targetApp(host: DeskHost, named: string | undefined, target: DeskTarget, denyApps: string[]): Promise<App | string> {
@@ -698,7 +743,7 @@ async function targetApp(host: DeskHost, named: string | undefined, target: Desk
 }
 
 /** Null when a pointer line at `p` lands on the target's own window, else the error for the model. */
-async function landsOn(host: DeskHost, app: App, p: Point): Promise<string | null> {
+export async function landsOn(host: DeskHost, app: App, p: Point): Promise<string | null> {
   let w: Awaited<ReturnType<DeskHost["windowAt"]>>;
   try {
     w = await host.windowAt(p.x, p.y);
@@ -712,24 +757,26 @@ async function landsOn(host: DeskHost, app: App, p: Point): Promise<string | nul
 
 /** What a background batch tells the model: which rung each click took, and what to look at. */
 function backgroundResult(app: App, lines: Line[], clicks: ClickTrace[], ran: number, mode: InputMode, notes: string[]): Record<string, unknown> {
-  const delivered = (l: Line) => l.op === "click" && clicks.some((c) => c.line === l.line && c.rung !== "event");
+  const delivered = (l: Line) => clicks.some((c) => c.line === l.line && c.rung !== "event");
   // Lines that went as events by pid: everything but moves, waits and the clicks a rung other than events delivered.
   const evented = lines.filter((l) => l.op !== "move" && l.op !== "wait" && !delivered(l));
+  const verb = (c: ClickTrace) => (c.op === "double" ? "double-clicked" : c.op === "right" ? "right-clicked" : c.op === "drag" ? "dragged" : c.op === "scroll" ? "scrolled" : c.op === "type" ? "typed" : c.op === "key" ? "pressed the keys" : "clicked");
   const said = clicks.map((c) => {
     if (c.rung === "accessibility") return `${c.action === "focus" ? "focused" : "pressed"} ${c.pressed} by accessibility (no event, no pointer moved)`;
     const what = c.element ? ` on ${c.element}` : "";
-    if (c.rung === "private") return `clicked${what} through the private route to ${app.app} alone (no pointer moved)`;
-    if (c.rung === "borrow") return `clicked${what} with the person's pointer, borrowed while they were not using it${c.restored === false ? " (they moved it meanwhile, so it was left there)" : " and put back"}`;
+    if (c.rung === "private") return `${verb(c)}${what} through the private route to ${app.app} alone (no pointer moved)`;
+    if (c.rung === "borrow") return `${verb(c)}${what} with the person's pointer, borrowed while they were not using it${c.restored === false ? " (they moved it meanwhile, so it was left there)" : " and put back"}`;
     return "";
   }).filter(Boolean);
   const last = clicks[clicks.length - 1];
   const next = last ? NEXT_RUNG[last.rung] : undefined;
-  const retry = next ? ` If screen says no visible change, send the same click again with from: "${next}" (the next way of delivering it), once.` : "";
+  const keysLast = last?.op === "type" || last?.op === "key";
+  const retry = next && !(keysLast && next === "borrow") ? ` If screen says no visible change, send the same line again with from: "${next}" (the next way of delivering it), once.` : "";
   const check = evented.length
     ? `${said.length ? `${said.join("; ")}; the rest was ` : ""}sent to ${app.app} alone as events; whether it took shows in this result's screen (else on the screenshot): an app that ignores input it gets in the background shows no change.${retry} Then use ui_snapshot and ui_act, or tell the person plainly that it did not take. ${NO_GUESS}`
     : `${said.join("; ")}. Whether it took shows in this result's screen (else on the screenshot): look before you say it is done.${retry}`;
-  // Clicks posted to a Chromium or Electron app's pid: known not to reach its web content.
-  const postedClicks = evented.some((l) => l.op === "click" || l.op === "double" || l.op === "right" || l.op === "drag");
+  // Pointer lines posted to a Chromium or Electron app's pid: known not to reach its web content.
+  const postedClicks = evented.some((l) => LADDER_OPS.has(l.op));
   return {
     ok: true,
     ran,
@@ -824,7 +871,9 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
       const clicks: ClickTrace[] = [];
       const notes: string[] = [];
       // A Chromium or Electron app: events by pid do not reach its page, and its page is no place to press.
-      const start = from ?? (app && isChromium(app.bundle) ? "private" : "accessibility");
+      const chromium = !!app && isChromium(app.bundle);
+      const start = from ?? (chromium ? "private" : "accessibility");
+      let hoverNoted = false;
       let ran = 0;
       let current: Line | undefined;
       try {
@@ -866,24 +915,52 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
           }
           if (ctx.signal.aborted) throw new Cancelled();
           const at = l.op === "drag" ? l.from : "at" in l ? l.at : undefined;
-          if (app && l.op === "click") {
-            // A plain click: down the ladder, one rung delivers it (docs/livedesk.md#two-pointers).
-            ctx.show({ phase: "start", kind: "click", label: label(l), at: l.at });
-            const d = await deliverClick(ctx.host, app, l.at, start, ladder);
+          if (app && l.op === "move" && chromium) {
+            // Measured 2026-12-16: no rung makes a Chromium page see a hover in the background; nothing is sent.
+            pointer.last = l.at;
+            ctx.show({ phase: "done", kind: "pointer", label: label(l), at: l.at });
+            if (!hoverNoted) notes.push(`line ${l.line}: a hover does not reach ${app.app}'s page in the background, so the move only showed your pointer; what opens on hover will not open. Click instead, or ask the person`);
+            hoverNoted = true;
+            ran++;
+            continue;
+          }
+          // Keys and text by the private rung only when asked (the borrowed pointer carries none: they go by pid then).
+          const keysByRoad = (l.op === "type" || l.op === "key") && from === "private";
+          // A native app's double, right, drag and scroll go by pid first (from moves them up the ladder).
+          if (app && ((LADDER_OPS.has(l.op) && (l.op === "click" || start !== "accessibility")) || keysByRoad)) {
+            // Down the ladder, one rung delivers the line (docs/livedesk.md#the-click-ladder).
+            const input = roadInputOf(l) as RoadInput;
+            const p = "x" in input ? { x: input.x, y: input.y } : (pointer.last ?? { x: 0.5, y: 0.5 });
+            const kind = kindOf(l);
+            ctx.show({ phase: "start", kind, label: label(l), ...("x" in input ? { at: p } : {}) });
+            const d = await deliver(ctx.host, app, p, input, start, ladder);
             if ("stop" in d) {
-              ctx.show({ phase: "failed", kind: "click", label: label(l), at: l.at });
+              ctx.show({ phase: "failed", kind, label: label(l), ...("x" in input ? { at: p } : {}) });
               return { ok: false, error: `${d.stop}. ${NO_GUESS}`, line: l.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };
             }
-            const trace: ClickTrace = { line: l.line, ...d.trace, ...(element && !d.trace.element ? { element } : {}) };
+            const trace: ClickTrace = { line: l.line, ...(l.op !== "click" ? { op: l.op as NonNullable<ClickTrace["op"]> } : {}), ...d.trace, ...(element && !d.trace.element ? { element } : {}) };
+            // A Chromium page takes no pointer event by pid (measured): one that no later rung could carry is refused, not sent blindly.
+            if (trace.rung === "event" && chromium && LADDER_OPS.has(l.op)) {
+              ctx.show({ phase: "failed", kind, label: label(l), at: p });
+              return {
+                ok: false,
+                error: `${label(l)} could not be delivered to ${app.app}'s page in the background (${trace.why ?? "no later rung here"}), and as an event by pid it does not reach a Chromium page, so nothing was sent. Use ui_snapshot and ui_act on the element, or ask the person. ${NO_GUESS}`,
+                line: l.line,
+                ran,
+                mode,
+                app: app.app,
+                ...(clicks.length ? { clicks } : {}),
+              };
+            }
             clicks.push(trace);
             if (trace.rung !== "event") {
-              pointer.last = d.at;
+              if ("x" in input) pointer.last = l.op === "drag" ? l.to : d.at;
               const words = trace.pressed ?? trace.element;
-              ctx.show({ phase: "done", kind: "click", label: trace.rung === "accessibility" ? `${trace.action === "focus" ? "focus" : "press"} ${words?.slice(0, 40) ?? ""}`.trim() : label(l), at: d.at });
+              ctx.show({ phase: "done", kind, label: trace.rung === "accessibility" ? `${trace.action === "focus" ? "focus" : "press"} ${words?.slice(0, 40) ?? ""}`.trim() : label(l), ...("x" in input ? { at: d.at } : {}) });
               ran++;
               continue;
             }
-            l = { ...l, at: d.at };
+            if (l.op === "click" || l.op === "double" || l.op === "right") l = { ...l, at: d.at };
           } else ctx.show({ phase: "start", kind: kindOf(l), label: label(l), ...(at ? { at } : {}) });
           await r.run(l);
           ctx.show({ phase: "done", kind: kindOf(l), label: label(l), ...("at" in l ? { at: l.at } : at ? { at } : {}) });

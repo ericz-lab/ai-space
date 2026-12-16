@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { type HelperHandle, type HelperOptions, type HostProbe, probeHost, startHelper } from "../desktop/helper.ts";
 import { NO_SCREEN_LOCK, type ScreenLock, screenLockFor } from "../desktop/screen-lock.ts";
-import { AX_ACTIONS, type AxAction, type AxActed, AxError, type AxErrorCode, type AxFocused, type AxFound, type AxNode, type AxPressed, type Clicked, type ClickRoad, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
+import { AX_ACTIONS, type AxAction, type AxActed, AxError, type AxErrorCode, type AxFocused, type AxFound, type AxNode, type AxPressed, type Clicked, type ClickRoad, type RoadInput, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
 
 /**
  * Live Desk's view of this machine's desktop (docs/livedesk.md#reading-the-screen-three-layers), over
@@ -366,11 +366,16 @@ class HelperDeskHost implements LiveDeskHost {
     return found;
   }
 
-  async clickBy(road: ClickRoad, pid: number, x: number, y: number): Promise<Clicked> {
+  async inputBy(road: ClickRoad, pid: number, input: RoadInput): Promise<Clicked> {
     if (this.opts.viewOnly) throw new AxError("UNSUPPORTED", "view only: no input (SPACE_LIVEDESK_VIEW_ONLY)");
     if (!Number.isSafeInteger(pid) || pid <= 0) throw new AxError("NOT_FOUND", `not a process id: ${pid}`);
-    // Input, not the tree: no Accessibility grant is needed to say a window is covered.
-    const e = await this.axRequest({ op: "click", road, pid, x: frac(x), y: frac(y) }, false);
+    // A plain left click goes as the helper's oldest `click` (x, y alone); anything else names itself in `input`.
+    const at = "x" in input ? { x: frac(input.x), y: frac(input.y) } : {};
+    const plain = input.kind === "click" && (input.button ?? "left") === "left" && (input.count ?? 1) === 1;
+    const body = plain ? {} : { input: roadBody(input) };
+    // Typing waits for each key (16 ms a character); input, not the tree: no Accessibility grant is needed to say a window is covered.
+    const timeout = input.kind === "keys" ? AX_TIMEOUT_MS + input.keys.length * 25 : undefined;
+    const e = await this.axRequest({ op: "click", road, pid, ...at, ...body }, false, timeout);
     const c = e.clicked as Record<string, unknown> | undefined;
     if (!c || c.rung !== road) throw new AxError("FAILED", "the helper's click answer is malformed");
     return {
@@ -547,6 +552,8 @@ const MAX_DEPTH = 64;
 
 const pidOf = (v: unknown): number | undefined => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined);
 
+const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.round(v)) : 0);
+
 /** The helper's `open` answer: the app (as `front` names it), its pid, whether it was launched, its windows. */
 function openedOf(e: Record<string, unknown>): OpenedApp | undefined {
   const f = e.front;
@@ -559,8 +566,26 @@ function openedOf(e: Record<string, unknown>): OpenedApp | undefined {
     pid,
     ...(typeof r.window === "string" && r.window ? { window: r.window.slice(0, 200) } : {}),
     launched: e.launched === true,
-    windows: typeof e.windows === "number" && Number.isFinite(e.windows) ? Math.max(0, Math.round(e.windows)) : 0,
+    windows: count(e.windows),
+    ...(typeof e.onScreen === "number" && Number.isFinite(e.onScreen) ? { onScreen: count(e.onScreen) } : {}),
+    ...(e.hidden === true ? { hidden: true as const } : {}),
   };
+}
+
+/** A `RoadInput` as the helper reads it (`input` of `ax` `click`): the second point of a drag on the grid as fractions, keys clipped. */
+function roadBody(i: RoadInput): Record<string, unknown> {
+  switch (i.kind) {
+    case "click":
+      return { kind: "click", button: i.button === "right" ? "right" : "left", count: i.count === 2 ? 2 : 1 };
+    case "move":
+      return { kind: "move" };
+    case "scroll":
+      return { kind: "scroll", dx: clamp(fin(i.dx), -5000, 5000), dy: clamp(fin(i.dy), -5000, 5000) };
+    case "drag":
+      return { kind: "drag", x2: frac(i.x2), y2: frac(i.y2) };
+    case "keys":
+      return { kind: "keys", keys: i.keys.slice(0, 2000).map((k) => ({ code: String(k.code).slice(0, 32), key: String(k.key).slice(0, 8), mods: k.mods.slice(0, 4).map((m) => String(m).slice(0, 32)) })) };
+  }
 }
 
 /** The helper's `at` answer: null for no window there; anything else malformed is FAILED. */
@@ -651,6 +676,7 @@ export function axSnapshotOf(raw: unknown): AxSnapshot | undefined {
     id: r.id,
     app: r.app,
     ...(typeof r.window === "string" ? { window: r.window } : {}),
+    ...(typeof r.pid === "number" && Number.isSafeInteger(r.pid) && r.pid > 0 ? { pid: r.pid } : {}),
     complete: r.complete !== false,
     refCount: typeof r.refCount === "number" && Number.isFinite(r.refCount) ? Math.max(0, Math.round(r.refCount)) : 0,
     tree,
@@ -674,6 +700,7 @@ function axNodeOf(raw: unknown, depth: number): AxNode | undefined {
   }
   if (typeof r.focused === "boolean") n.focused = r.focused;
   if (typeof r.enabled === "boolean") n.enabled = r.enabled;
+  if (r.web === true) n.web = true;
   if (Array.isArray(r.children)) {
     const kids = r.children.map((c) => axNodeOf(c, depth + 1)).filter((c): c is AxNode => c !== undefined);
     if (kids.length) n.children = kids;

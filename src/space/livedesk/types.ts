@@ -79,6 +79,8 @@ export type AxNode = {
   box?: [number, number, number, number];
   focused?: boolean;
   enabled?: boolean;
+  /** An element of a web page (inside a Chromium or WebKit web area) that can be acted on. */
+  web?: true;
   children?: AxNode[];
 };
 
@@ -99,7 +101,7 @@ export type AxAction = (typeof AX_ACTIONS)[number];
  */
 export type AxActed = { readBack?: { length: number; equals: boolean } };
 
-export type AxSnapshot = { id: string; app: string; window?: string; /** false: cut at `maxNodes`; the containers cut carry a ref for `root`. */ complete: boolean; refCount: number; tree: AxNode };
+export type AxSnapshot = { id: string; app: string; window?: string; /** The app's process, when the helper says it. */ pid?: number; /** false: cut at `maxNodes`; the containers cut carry a ref for `root`. */ complete: boolean; refCount: number; tree: AxNode };
 
 /** The element with the keyboard focus, as `DeskHost.axFocused` reads it; `secure`: a password field (macOS `AXSecureTextField`, AT-SPI `password text`). */
 export type AxFocused = { role: string; secure: boolean; name?: string };
@@ -146,8 +148,12 @@ export type OpenedApp = {
   window?: string;
   /** It was not running: it was launched now. */
   launched: boolean;
-  /** How many of its windows are on screen (0: none open, or all minimised or hidden). */
+  /** How many windows it has, on this desktop (Space) or another, minimised ones too (0: none open). */
   windows: number;
+  /** How many of them the screen shows now; when the helper does not say, take `windows`. */
+  onScreen?: number;
+  /** The app is hidden. */
+  hidden?: true;
 };
 
 /**
@@ -170,10 +176,24 @@ export type AxFound = { role: string; name?: string; box?: [number, number, numb
  */
 export const CLICK_RUNGS = ["accessibility", "event", "private", "borrow"] as const;
 export type ClickRung = (typeof CLICK_RUNGS)[number];
-/** The rungs `DeskHost.clickBy` delivers. */
+/** The rungs `DeskHost.inputBy` delivers. */
 export type ClickRoad = "private" | "borrow";
 
-/** What `DeskHost.clickBy` sent: `focus`, the private rung's focus-without-raise records went; `restored`, the borrowed pointer was put back; `ms`, how long it was borrowed. */
+/**
+ * What one `DeskHost.inputBy` carries, points as fractions of the captured display: a click (left or
+ * right, one or two), a move (hover), a scroll (pixels, dy > 0 scrolls down), a drag, or keys (chords as
+ * `DeskInput` keys name them: a `code` and its `key`, the modifiers' codes; a `code` of "" types `key` as
+ * text). The borrow rung carries no keys and no move (the keyboard focus is the person's; a hover would
+ * keep the pointer there).
+ */
+export type RoadInput =
+  | { kind: "click"; x: number; y: number; button?: "left" | "right"; count?: 1 | 2 }
+  | { kind: "move"; x: number; y: number }
+  | { kind: "scroll"; x: number; y: number; dx: number; dy: number }
+  | { kind: "drag"; x: number; y: number; x2: number; y2: number }
+  | { kind: "keys"; keys: { code: string; key: string; mods: string[] }[] };
+
+/** What `DeskHost.inputBy` sent: `focus`, the private rung's focus-without-raise records went; `restored`, the borrowed pointer was put back; `ms`, how long it took. */
 export type Clicked = { rung: ClickRoad; window?: number; focus?: boolean; restored?: boolean; ms?: number };
 
 /** The topmost window at a point of the captured display, any app's (`DeskHost.windowAt`). */
@@ -263,12 +283,13 @@ export interface DeskHost {
    */
   axFindNamed(pid: number, x: number, y: number, name: string): Promise<AxFound>;
   /**
-   * One left click at a point onto app `pid`'s window there by a later rung of the ladder (the helper's
-   * `ax` `click`); whether it took only the screen tells. Throws `AxError`: UNSUPPORTED (the rung is off or
-   * not on this system: try the next), COVERED (the window is not on top there or its app is behind:
-   * `desk activate` first), BUSY (the person is using the pointer).
+   * One input (`RoadInput`: a click, a hover, a scroll, a drag, keys) onto app `pid`'s window by a later
+   * rung of the ladder (the helper's `ax` `click`); whether it took only the screen tells. Throws `AxError`:
+   * UNSUPPORTED (the rung is off, not on this system, or cannot carry that input: try the next), COVERED
+   * (the window is not on top there or its app is behind: `desk activate` first), BUSY (the person is
+   * using the pointer).
    */
-  clickBy(road: ClickRoad, pid: number, x: number, y: number): Promise<Clicked>;
+  inputBy(road: ClickRoad, pid: number, input: RoadInput): Promise<Clicked>;
   axSnapshot(o?: AxSnapshotOptions): Promise<AxSnapshot>;
   /** Resolves with what it read back, when the host reads anything back (an older helper answers nothing). */
   axAct(ref: string, action: AxAction, value?: string): Promise<AxActed | void>;

@@ -1,5 +1,5 @@
 import type { LiveDeskHost } from "./host.ts";
-import { type AxAction, AxError, type AxErrorCode, type AxFocused, type AxFound, type AxNode, type AxPressed, type AxSnapshot, type Clicked, type ClickRoad, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
+import { type AxAction, AxError, type AxErrorCode, type AxFocused, type AxFound, type AxNode, type AxPressed, type AxSnapshot, type Clicked, type ClickRoad, type RoadInput, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
 
 /**
  * A `DeskHost` with no screen behind it: for the other parts' tests and for a dry run of a session
@@ -13,7 +13,7 @@ import { type AxAction, AxError, type AxErrorCode, type AxFocused, type AxFound,
  * `axPressAt` presses the deepest node of the tree whose box holds the point and that offers `press`
  * (or focuses one that offers `focus`), NOT_FOUND when none does; it is recorded and changes nothing.
  * `axFindNamed` answers the tree's node of that name (case aside) nearest the point, NOT_FOUND when none
- * lies within 0.15 of the screen; `clickBy` answers its rung and only records the click.
+ * lies within 0.15 of the screen; `inputBy` answers its rung and only records the input.
  * System-level actions (`desk`) only change the fake apps' state (`hidden`, `minimized`; `activate`
  * makes an app the frontmost) and are recorded. Nothing here touches the real screen, mouse or keyboard: the
  * dry run (`SPACE_LIVEDESK_FAKE`, docs/livedesk.md#trying-it-without-a-model) injects no input.
@@ -52,7 +52,7 @@ export type FakeApp = { app: string; bundle?: string; pid: number; window?: stri
 
 export type FakeAxCall = { op: "front" } | { op: "focused"; pid?: number } | { op: "press_at"; pid: number; x: number; y: number } | { op: "find_named"; pid: number; x: number; y: number; name: string } | { op: "click"; road: ClickRoad; pid: number; x: number; y: number } | { op: "open"; app: string } | { op: "at"; x: number; y: number } | { op: "snapshot"; options: AxSnapshotOptions } | { op: "act"; ref: string; action: AxAction; value?: string } | { op: "desk"; action: DeskOp; app?: string };
 
-export type FakeHostRecord = { kind: "input"; input: DeskInput } | { kind: "act"; ref: string; action: AxAction; value?: string } | { kind: "screenshot"; maxWidth: number } | { kind: "snapshot"; options: AxSnapshotOptions } | { kind: "focused"; pid?: number } | { kind: "press"; pid: number; x: number; y: number } | { kind: "click"; road: ClickRoad; pid: number; x: number; y: number } | { kind: "open"; app: string } | { kind: "desk"; action: DeskOp; app?: string; place?: DeskPlace };
+export type FakeHostRecord = { kind: "input"; input: DeskInput } | { kind: "act"; ref: string; action: AxAction; value?: string } | { kind: "screenshot"; maxWidth: number } | { kind: "snapshot"; options: AxSnapshotOptions } | { kind: "focused"; pid?: number } | { kind: "press"; pid: number; x: number; y: number } | { kind: "click"; road: ClickRoad; pid: number; x: number; y: number; input?: RoadInput } | { kind: "open"; app: string } | { kind: "desk"; action: DeskOp; app?: string; place?: DeskPlace };
 
 const DEFAULT_TREE: AxNode = {
   role: "window",
@@ -215,10 +215,13 @@ export class FakeDeskHost implements LiveDeskHost {
     return { role: best.n.role, ...(best.n.name ? { name: best.n.name } : {}), box: best.n.box!, distance: Math.round(best.d * 1000) };
   }
 
-  async clickBy(road: ClickRoad, pid: number, x: number, y: number): Promise<Clicked> {
+  async inputBy(road: ClickRoad, pid: number, input: RoadInput): Promise<Clicked> {
     if (this.o.viewOnly) throw new AxError("UNSUPPORTED", "view only: no input (SPACE_LIVEDESK_VIEW_ONLY)");
+    if (road === "borrow" && (input.kind === "keys" || input.kind === "move")) throw new AxError("UNSUPPORTED", `the borrowed pointer carries no ${input.kind === "keys" ? "keys" : "hover"}`);
+    const x = "x" in input ? input.x : 0;
+    const y = "y" in input ? input.y : 0;
     this.axCheck({ op: "click", road, pid, x, y }, false);
-    this.log.push({ kind: "click", road, pid, x, y });
+    this.log.push({ kind: "click", road, pid, x, y, ...(input.kind !== "click" || input.button === "right" || input.count === 2 ? { input } : {}) });
     return road === "private" ? { rung: road, focus: true } : { rung: road, restored: true, ms: 30 };
   }
 

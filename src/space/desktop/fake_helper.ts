@@ -166,6 +166,9 @@ const axAnswer = (m: Record<string, unknown>): Record<string, unknown> => {
   if (m.op === "click") {
     if (m.road !== "private" && m.road !== "borrow") return { type: "ax", id, ok: false, code: "UNSUPPORTED", message: `unknown road ${String(m.road)}` };
     if (m.pid !== 501) return { type: "ax", id, ok: false, code: "COVERED", message: "the app has no window at that point" };
+    // As the real helper: the borrowed pointer carries no keys and no hover.
+    const kind = (m.input as { kind?: unknown } | undefined)?.kind;
+    if (m.road === "borrow" && (kind === "keys" || kind === "move")) return { type: "ax", id, ok: false, code: "UNSUPPORTED", message: `the borrowed pointer carries no ${kind === "keys" ? "keys" : "hover"}` };
     return { type: "ax", id, ok: true, clicked: m.road === "private" ? { rung: "private", window: 1, focus: true } : { rung: "borrow", restored: true, ms: 30 } };
   }
   if (m.op === "release") return { type: "ax", id, ok: true, released: 0 };

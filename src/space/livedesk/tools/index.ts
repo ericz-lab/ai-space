@@ -20,11 +20,12 @@ import { screenshotTool } from "./screenshot.ts";
 import { uiTools } from "./ui.ts";
 
 export function buildTools(opts: { viewOnly: boolean; denyApps: string[]; foreground?: boolean; privateInput?: boolean; borrowPointer?: boolean; delegate?: (task: string, signal: AbortSignal) => Promise<string> }): Tool[] {
-  const ui = uiTools(opts.denyApps);
+  const ladder = { private: opts.privateInput !== false, borrow: opts.borrowPointer !== false };
+  const ui = uiTools(opts.denyApps, { ladder });
   const notes = noteTools();
   const target: DeskTarget = {};
   const tools: Tool[] = [];
-  if (!opts.viewOnly) tools.push(openAppTool(opts.denyApps, target), computerTool(opts.denyApps, HUMAN, { foreground: opts.foreground === true, target, ladder: { private: opts.privateInput !== false, borrow: opts.borrowPointer !== false } }));
+  if (!opts.viewOnly) tools.push(openAppTool(opts.denyApps, target), computerTool(opts.denyApps, HUMAN, { foreground: opts.foreground === true, target, ladder }));
   tools.push(ui.snapshot);
   if (!opts.viewOnly) tools.push(ui.act, deskTool(opts.denyApps));
   tools.push(screenshotTool, notes.note, notes.clear, confirmTool);

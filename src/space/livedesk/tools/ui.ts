@@ -5,13 +5,24 @@
  * The snapshot goes to the model as indented text, one node a line, which costs far fewer tokens than
  * the JSON tree. The two tools share the nodes of the last four snapshots (the host keeps as many), so
  * `ui_act` can show the element's box on the overlay and refuse to type into a password field.
+ *
+ * A Chromium or Electron app's snapshot is the cheap one (`WEB_MAX_NODES`): only what of the page is on
+ * screen, only what can be acted on, cut with `complete: false` past it; in a browser the screenshot and
+ * `computer click x y "name"` are the faster road. A press (or showMenu) on a page's element is a click at
+ * its centre by the click ladder (docs/livedesk.md#the-click-ladder), as a person's click is, not
+ * `AXPress`: Chromium answers that with a click event alone, which a page that listens for pointer or
+ * mouse events misses. Where the ladder cannot click (the element is covered, the later rungs off) the
+ * press goes by accessibility after all, and the result says which.
  */
 import { AX_ACTIONS, type AxActed, AxError, type AxAction, type AxErrorCode, type AxNode, type AxSnapshot, Cancelled, type Tool, type ToolContext } from "../types.ts";
 import { argResult, optStr, str } from "./args.ts";
+import { deliver, isChromium, isChromiumName, type Ladder, landsOn } from "./computer.ts";
 import { checkFront, isDenied, isSecureRole, NO_GUESS, offLimits, secureRefusal } from "./guard.ts";
 
 const ACTIONS: readonly AxAction[] = AX_ACTIONS;
 const KEEP = 4;
+/** A Chromium or Electron app's snapshot: at most this many nodes (its page's part on screen, interactive only). */
+export const WEB_MAX_NODES = 150;
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const q = (s: string) => JSON.stringify(clip(s.replace(/\s+/g, " ").trim(), 80));
@@ -82,11 +93,13 @@ const NO_CHANGE: ReadonlySet<AxAction> = new Set(["focus", "scrollTo", "raise"])
 export const READ_ONLY = "this is a read: nothing was changed. Content already there (a document, a line that looks like what was asked) is not your work";
 
 /** What an `ok` element action tells the model, so it has less to assume (the evidence is the read-back and the screenshot). */
-export function actedResult(action: AxAction, value: string | undefined, acted: AxActed | void): Record<string, unknown> {
+export function actedResult(action: AxAction, value: string | undefined, acted: AxActed | void, web = false): Record<string, unknown> {
   if (action === "setValue") {
     const back = acted?.readBack;
     if (!back) return { ok: true, check: "the value could not be read back: look at the sharp screenshot that follows before you say it took" };
     const asked = value?.length ?? 0;
+    // Measured 2026-12-16: Chrome takes the value and fires the page's input event, but its tree reads back the old value for a moment.
+    if (web && !back.equals) return { ok: true, readBack: back, check: `a page's field reads back late (the tree still held ${back.length} characters): look at the screenshot for the ${asked} you set before you say it is done` };
     return back.equals
       ? { ok: true, readBack: back, check: `read back: the element now holds exactly the text you set (${back.length} characters)` }
       : { ok: true, readBack: back, check: `read back: the element now holds ${back.length} characters, not exactly the ${asked} you set. Look at the screenshot; do not say it is done before it shows the text` };
@@ -99,9 +112,10 @@ export function actedResult(action: AxAction, value: string | undefined, acted: 
 const notAvailable = { ok: false, code: "UNSUPPORTED", error: "the accessibility tree is not available here", next: "use screenshot and computer instead" };
 
 /** Both tools, sharing the nodes of the last snapshots. */
-export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
-  /** Per snapshot: its app and its refs' nodes. */
-  const snaps = new Map<string, { app: string; refs: Map<string, AxNode> }>();
+export function uiTools(denyApps: string[], o: { ladder?: Partial<Ladder> } = {}): { snapshot: Tool; act: Tool } {
+  const ladder: Ladder = { private: o.ladder?.private !== false, borrow: o.ladder?.borrow !== false };
+  /** Per snapshot: its app (and process) and its refs' nodes. */
+  const snaps = new Map<string, { app: string; pid?: number; refs: Map<string, AxNode> }>();
 
   const remember = (snap: AxSnapshot) => {
     const refs = new Map<string, AxNode>();
@@ -111,13 +125,13 @@ export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
     };
     walk(snap.tree);
     snaps.delete(snap.id);
-    snaps.set(snap.id, { app: snap.app, refs });
+    snaps.set(snap.id, { app: snap.app, ...(snap.pid ? { pid: snap.pid } : {}), refs });
     while (snaps.size > KEEP) snaps.delete(snaps.keys().next().value as string);
   };
-  const lookup = (ref: string): { app: string; node: AxNode } | undefined => {
+  const lookup = (ref: string): { app: string; pid?: number; node: AxNode } | undefined => {
     for (const s of snaps.values()) {
       const node = s.refs.get(ref);
-      if (node) return { app: s.app, node };
+      if (node) return { app: s.app, ...(s.pid ? { pid: s.pid } : {}), node };
     }
     return undefined;
   };
@@ -126,7 +140,7 @@ export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
     decl: {
       name: "ui_snapshot",
       description:
-        'Read the accessibility tree of the frontmost app (or the named one): one element a line, with a ref like @s3:e7 for those you can act on, its actions in [..], its value after =. Cheaper and more exact than pixels; use the refs with ui_act. The page of a browser or an Electron app is in it too (the part on screen). When it says it was cut, call ui_snapshot with root=<ref> of the part you need (a ref with no [..] is only for root). Example: ui_snapshot({"app":"Safari"})',
+        'Read the accessibility tree of the frontmost app (or the named one): one element a line, with a ref like @s3:e7 for those you can act on, its actions in [..], its value after =. Cheaper and more exact than pixels; use the refs with ui_act. The page of a browser or an Electron app is in it too, cut to its part on screen and about 150 elements; in a browser you rarely need it: click with computer click x y "name" straight from the screenshot and scroll with computer scroll. When it says it was cut, call ui_snapshot with root=<ref> of the part you need (a ref with no [..] is only for root). Example: ui_snapshot({"app":"Safari"})',
       parameters: {
         type: "object",
         properties: {
@@ -155,11 +169,19 @@ export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
         if (denied) return { ok: false, error: denied };
       }
       if (ctx.signal.aborted) throw new Cancelled();
+      // A browser's whole tree is thousands of nodes the model pays for: its page cut to what is on screen and acted on.
+      const web = !root && (app ? isChromiumName(app) : isChromium((await ctx.host.frontmostApp().catch(() => undefined))?.bundle));
       try {
-        const snap = await ctx.host.axSnapshot({ ...(app ? { app } : {}), ...(root ? { root } : {}), interactive: true });
+        const snap = await ctx.host.axSnapshot({ ...(app ? { app } : {}), ...(root ? { root } : {}), interactive: true, ...(web ? { maxNodes: WEB_MAX_NODES } : {}) });
         if (isDenied({ app: snap.app }, denyApps)) return { ok: false, error: offLimits(snap.app) };
         remember(snap);
-        return { ok: true, read: READ_ONLY, complete: snap.complete, tree: snapshotText(snap) };
+        return {
+          ok: true,
+          read: READ_ONLY,
+          complete: snap.complete,
+          ...(web ? { note: `a browser's snapshot: its page's part on screen, at most ${WEB_MAX_NODES} elements. To click on the page, computer click x y "name" from the screenshot is faster` } : {}),
+          tree: snapshotText(snap),
+        };
       } catch (e) {
         return axFailure(e, "snapshot");
       }
@@ -217,10 +239,43 @@ export function uiTools(denyApps: string[]): { snapshot: Tool; act: Tool } {
       ctx.inputMode?.("background");
       if (NO_CHANGE.has(action)) ctx.effect?.("none");
       ctx.show({ phase: "start", kind: "element", label, ...place });
+      // A page's element: pressed as a person clicks it, at its centre down the ladder; AXPress only where that cannot be.
+      let byAx: string | undefined;
+      if ((action === "press" || action === "showMenu") && node?.web && b && found?.pid && ctx.host.targetedInput && ctx.host.input) {
+        const app = { app: found.app, pid: found.pid };
+        const at = { x: b[0] + b[2] / 2, y: b[1] + b[3] / 2 };
+        const miss = await landsOn(ctx.host, app, at);
+        if (miss) byAx = `its centre is not visible on ${found.app}'s window (${miss.split(" (")[1]?.split(")")[0] ?? "covered"})`;
+        else {
+          try {
+            const d = await deliver(ctx.host, app, at, { kind: "click", x: at.x, y: at.y, ...(action === "showMenu" ? { button: "right" as const } : {}) }, "private", ladder);
+            if ("stop" in d) {
+              ctx.show({ phase: "failed", kind: "element", label, ...place });
+              return { ok: false, code: "FAILED", error: d.stop, next: axAdvice("FAILED", action) };
+            }
+            if (d.trace.rung !== "event") {
+              ctx.show({ phase: "done", kind: "element", label, ...place });
+              const how = d.trace.rung === "private" ? "through the private route (no pointer moved)" : `with the person's pointer, borrowed while they were not using it${d.trace.restored === false ? "" : " and put back"}`;
+              return {
+                ok: true,
+                rung: d.trace.rung,
+                ...(d.trace.ms !== undefined ? { ms: d.trace.ms } : {}),
+                clicked: [Math.round(at.x * 1000), Math.round(at.y * 1000)],
+                check: `a page's element: ${action === "showMenu" ? "right-clicked" : "clicked"} at its centre ${how}, not pressed by accessibility. What it did shows on the sharp screenshot that follows: look before you say anything is done`,
+              };
+            }
+            byAx = d.trace.why ?? "the later rungs could not click";
+          } catch (e) {
+            ctx.show({ phase: e instanceof Cancelled ? "cancelled" : "failed", kind: "element", label, ...place });
+            throw e;
+          }
+        }
+      }
       try {
         const acted = await ctx.host.axAct(ref, action, value);
         ctx.show({ phase: "done", kind: "element", label, ...place });
-        return actedResult(action, value, acted);
+        const r = actedResult(action, value, acted, node?.web === true);
+        return byAx ? { ...r, rung: "accessibility", note: `pressed by accessibility, as it could not be clicked: ${byAx.slice(0, 200)}` } : r;
       } catch (e) {
         ctx.show({ phase: e instanceof Cancelled ? "cancelled" : "failed", kind: "element", label, ...place });
         const r = axFailure(e, action);

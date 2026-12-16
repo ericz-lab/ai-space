@@ -27,6 +27,8 @@ import {
   SKIPPED_RESULT,
   sameCall,
   settleKindOf,
+  shareWords,
+  isScrollCall,
   unchangedNote,
   unionMask,
   WHERE_WORDS,
@@ -34,7 +36,7 @@ import {
 import { livedeskPrompt } from "./prompt.ts";
 import { ActionQueue, type CancelReason, type Job, type Outcome } from "./queue.ts";
 import { redact, SessionTrace, TRACE_TYPED_CHARS, type TraceSink, traceResult } from "./trace.ts";
-import type { ActionEvent, AxSnapshot, ClientMessage, DeskHost, DeskInput, Effect, FrontApp, InputMode, OpenedApp, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, Tool, ToolCall, ToolContext } from "./types.ts";
+import type { ActionEvent, AxSnapshot, ClickRung, ClientMessage, DeskHost, DeskInput, Effect, FrontApp, InputMode, OpenedApp, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, Tool, ToolCall, ToolContext } from "./types.ts";
 
 /**
  * One Live Desk session (docs/livedesk.md#shape): one client socket, one RealtimeSession, one DeskHost.
@@ -153,6 +155,10 @@ type CallEvidence = {
   mask?: Uint8Array;
   at?: { x: number; y: number };
   ignore?: Box[];
+  /** A scroll: judged by `SCROLL_REGION_MIN_PX` around its point. */
+  scroll?: boolean;
+  /** The changed pixels' share of the picture. */
+  share?: number;
 };
 /** What a running call did through its host, for the evidence. */
 type Seen = { acted: boolean; at?: { x: number; y: number }; pointer: boolean; realPointer?: { x: number; y: number }; typedTo: Set<number>; refs: string[]; lastKey: boolean };
@@ -439,6 +445,8 @@ export class LiveSession {
   private serialCall: string | undefined;
   /** Per running call: input sent to one app in the background, counted by pid (for the trace; no text). */
   private readonly targeted = new Map<string, Map<number, number>>();
+  /** Per running call: the ladder rungs that delivered its input, for the trace (`rungs` on `tool.end`). */
+  private readonly rungs = new Map<string, { rung: ClickRung; kind: string; ms?: number }[]>();
   /** App names by pid, as the host named them (openApp, frontmostApp, windowAt), for the trace. */
   private readonly appOfPid = new Map<number, string>();
   /** The person's current request and the ledger of its tool runs (docs/livedesk.md#the-claim-check). */
@@ -821,6 +829,13 @@ export class LiveSession {
         named: (pid, app) => {
           this.appOfPid.set(pid, app);
         },
+        rung: (r) => {
+          const list = this.rungs.get(id) ?? [];
+          this.rungs.set(id, list);
+          if (list.length < 50) list.push({ rung: r.rung, kind: r.kind, ...(r.ms !== undefined ? { ms: r.ms } : {}) });
+          // Keys by a rung go to one app as typed input; anything else is pointer input where its window shows.
+          if (seen && r.keys) seen.lastKey = true;
+        },
         targeted: (pid) => {
           const byPid = this.targeted.get(id) ?? new Map<number, number>();
           this.targeted.set(id, byPid);
@@ -879,6 +894,8 @@ export class LiveSession {
     if (this.serialCall === call.id) this.serialCall = undefined;
     const targeted = this.targeted.get(call.id);
     this.targeted.delete(call.id);
+    const rungs = this.rungs.get(call.id);
+    this.rungs.delete(call.id);
     const effect = this.effects.get(call.id) ?? tool.effect;
     this.effects.delete(call.id);
     const task = this.taskOf.get(call.id);
@@ -909,6 +926,7 @@ export class LiveSession {
       ...(began !== undefined ? { ms: this.clock.now() - began } : {}),
       mode,
       ...(targeted ? { targets: [...targeted].map(([pid, inputs]) => ({ pid, ...(this.appOfPid.has(pid) ? { app: this.appOfPid.get(pid) } : {}), inputs })) } : {}),
+      ...(rungs ? { rungs } : {}),
       outcome: outcome.kind,
       ...(outcome.kind === "ok" ? { result: traceResult(outcome.result) } : outcome.kind === "failed" ? { error: traceResult(outcome.error) } : { reason: outcome.reason }),
       ...(wanted ? { held: true } : {}),
@@ -1012,7 +1030,7 @@ export class LiveSession {
     if (!seen?.acted || this.effects.get(id) === "none") return result;
     const { quietMs, limitMs } = SETTLE_TABLE[settleKindOf(call)];
     const ignore = this.modes.get(id) === "foreground" && seen.realPointer ? [pointerBox(seen.realPointer)] : undefined;
-    const how = { ...(seen.at ? { at: seen.at } : {}), ...(mask ? { mask } : {}), ...(ignore ? { ignore } : {}) };
+    const how = { ...(seen.at ? { at: seen.at } : {}), ...(mask ? { mask } : {}), ...(ignore ? { ignore } : {}), ...(isScrollCall(call) ? { scroll: true } : {}) };
     const t1 = this.clock.now();
     const s = await this.settleScreen(before, how, quietMs, limitMs, signal);
     if (signal.aborted) return result;
@@ -1024,7 +1042,7 @@ export class LiveSession {
     const hidden = s.changed ? undefined : this.hiddenTarget(seen, await front);
     const proved = provedByTool(result);
     const conclusive = !s.changed && !hidden && !proved && this.effects.get(id) === "screen";
-    this.evid.set(id, { changed: s.changed, ...(s.where ? { where: s.where } : {}), ...(hidden ? { hidden } : {}), proved, conclusive, limitMs, before, ...how });
+    this.evid.set(id, { changed: s.changed, ...(s.where ? { where: s.where } : {}), ...(hidden ? { hidden } : {}), proved, conclusive, limitMs, before, share: s.share, ...how });
     if (conclusive) this.skipBatch = this.batchOf.get(id);
     this.trace.add("evidence", {
       id,
@@ -1039,6 +1057,7 @@ export class LiveSession {
       polls: s.polls,
       still: s.still,
       px: s.px,
+      share: Math.round(s.share * 10000) / 10000,
     });
     return result;
   }
@@ -1049,11 +1068,11 @@ export class LiveSession {
    */
   private async settleScreen(
     before: Gray,
-    how: { at?: { x: number; y: number }; mask?: Uint8Array; ignore?: Box[] },
+    how: { at?: { x: number; y: number }; mask?: Uint8Array; ignore?: Box[]; scroll?: boolean },
     quietMs: number,
     limitMs: number,
     signal: AbortSignal,
-  ): Promise<{ changed: boolean; where?: "around" | "elsewhere"; polls: number; still: boolean; px: number } | undefined> {
+  ): Promise<{ changed: boolean; where?: "around" | "elsewhere"; polls: number; still: boolean; px: number; share: number } | undefined> {
     const t0 = this.clock.now();
     const still = { ...(how.mask ? { mask: how.mask } : {}), ...(how.ignore ? { ignore: how.ignore } : {}) };
     let last = before;
@@ -1079,7 +1098,7 @@ export class LiveSession {
       if (held || now - t0 >= limitMs) {
         // The last picture against the first: a change that went back (a flash) is no change.
         const d = compare(before, last, how);
-        return { changed: changed && d.changed, ...(d.where ? { where: d.where } : {}), polls, still: held, px: d.px };
+        return { changed: changed && d.changed, ...(d.where ? { where: d.where } : {}), polls, still: held, px: d.px, share: d.share };
       }
     }
   }
@@ -1155,9 +1174,10 @@ export class LiveSession {
     for (const h of late) {
       if (!h.late) continue;
       const { ev, run } = h.late;
-      const d = compare(ev.before, g, { ...(ev.at ? { at: ev.at } : {}), ...(ev.mask ? { mask: ev.mask } : {}), ...(ev.ignore ? { ignore: ev.ignore } : {}) });
+      const d = compare(ev.before, g, { ...(ev.at ? { at: ev.at } : {}), ...(ev.mask ? { mask: ev.mask } : {}), ...(ev.ignore ? { ignore: ev.ignore } : {}), ...(ev.scroll ? { scroll: true } : {}) });
       if (!d.comparable || !d.changed) continue;
       ev.changed = true;
+      ev.share = d.share;
       if (d.where) ev.where = d.where;
       ev.conclusive = false;
       if (run) run.screen = "changed";
@@ -1803,8 +1823,9 @@ function withScreen(result: unknown, ev: CallEvidence, note?: string): unknown {
   const base: Record<string, unknown> = result && typeof result === "object" && !Array.isArray(result) ? { ...(result as Record<string, unknown>) } : { result };
   delete base.screenNote;
   delete base.changedWhere;
+  delete base.changedShare;
   const screenNote = note ?? (ev.changed ? undefined : ev.proved ? PROVED_NOTE : ev.hidden ? hiddenNote(ev.hidden) : ev.conclusive ? unchangedNote(ev.limitMs) : undefined);
-  return { ...base, screen: ev.changed ? SCREEN_CHANGED : SCREEN_UNCHANGED, ...(ev.changed && ev.where ? { changedWhere: WHERE_WORDS[ev.where] } : {}), ...(screenNote ? { screenNote } : {}) };
+  return { ...base, screen: ev.changed ? SCREEN_CHANGED : SCREEN_UNCHANGED, ...(ev.changed && ev.where ? { changedWhere: WHERE_WORDS[ev.where] } : {}), ...(ev.changed && ev.share !== undefined ? { changedShare: shareWords(ev.share) } : {}), ...(screenNote ? { screenNote } : {}) };
 }
 
 /** What the session hears from a tool's wrapped host (`InputGate.wrap`). */
@@ -1823,6 +1844,8 @@ type WrapHooks = {
   named?: (pid: number, app: string) => void;
   /** Input with a target went to this pid. */
   targeted?: (pid: number) => void;
+  /** A rung of the click ladder delivered input (docs/livedesk.md#the-click-ladder): which, what, how long. */
+  rung?: (r: { rung: ClickRung; kind: string; ms?: number; keys: boolean }) => void;
 };
 
 /**
@@ -1969,18 +1992,21 @@ class InputGate {
         await this.wait(signal);
         if (signal.aborted) throw cancelled();
         acted();
+        const t0 = performance.now();
         const p = await host.axPressAt(pid, x, y);
         hooks.targeted?.(pid);
+        if (p.action !== "locate") hooks.rung?.({ rung: "accessibility", kind: p.action, ms: Math.round(performance.now() - t0), keys: false });
         return p;
       },
       axFindNamed: (pid, x, y, name) => host.axFindNamed(pid, x, y, name),
       // The ladder's later rungs: the private one moves no pointer; the borrowed one does, for one click,
       // only while the person is not using it (the helper checks), and its events are marked as ours.
-      clickBy: async (road, pid, x, y) => {
+      inputBy: async (road, pid, input) => {
         await this.wait(signal);
         if (signal.aborted) throw cancelled();
         acted();
-        const c = await host.clickBy(road, pid, x, y);
+        const c = await host.inputBy(road, pid, input);
+        hooks.rung?.({ rung: road, kind: input.kind === "click" && (input.button === "right" || input.count === 2) ? (input.button === "right" ? "right" : "double") : input.kind, ...(c.ms !== undefined ? { ms: c.ms } : {}), keys: input.kind === "keys" });
         hooks.targeted?.(pid);
         return c;
       },

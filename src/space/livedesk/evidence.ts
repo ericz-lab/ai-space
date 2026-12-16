@@ -25,10 +25,26 @@ export const EVIDENCE_NOISE_PROBE = true;
 export const EVIDENCE_FAILS_MAX = 3;
 /** A pixel changed when its luminance moved more than this (JPEG's own ringing stays below). */
 export const PIXEL_NOISE = 24;
-/** The screen changed when at least this many pixels changed anywhere (a clock's digit stays below; the person's pointer moving does not: that reads as a change). */
+/**
+ * With no action point (keys, text), the screen changed when at least this many pixels changed anywhere (a
+ * clock's digit stays below; the person's pointer moving does not: that reads as a change).
+ */
 export const SCREEN_MIN_PX = 12;
 /** Or this many around the action point (a checkbox ticked, a button turning blue). */
 export const REGION_MIN_PX = 3;
+/**
+ * With an action point, a change elsewhere counts only when it is at least this share of the picture (and
+ * `SCREEN_MIN_PX`): 0.1 %, 149 pixels at 480 x 310. In the voice session of 2026-12-16 a scroll that did
+ * nothing on an animating page (X) read as changed by 28 pixels elsewhere; on the test page on 2026-12-16 a
+ * scroll of an inner box changed 709 (0.48 %), of the page 3643 (2.4 %), a menu or dialog is thousands.
+ */
+export const ELSEWHERE_MIN_SHARE = 0.001;
+/**
+ * A scroll moves the content under its point: at least this many pixels around it (of the 51 x 51 there).
+ * Measured on 2026-12-16: 405 for an inner box, 431 for the page; a spinner in the corner of the area is
+ * masked anyway.
+ */
+export const SCROLL_REGION_MIN_PX = 40;
 /** The area around the action point: this many evidence pixels each way (about 90 points at 480 px on a 1728 point wide screen). */
 export const REGION_HALF_PX = 25;
 /** Animation is masked in cells of this many pixels, and one cell around each. */
@@ -196,14 +212,18 @@ export type Diff = {
   regionPx: number;
   /** With an action point: whether the change is around it. */
   where?: "around" | "elsewhere";
+  /** `px` as a share of the picture (0 to 1). */
+  share: number;
 };
 
 /**
- * Whether the screen changed from `a` to `b`: `SCREEN_MIN_PX` changed pixels anywhere, or `REGION_MIN_PX`
- * around `at` (fractions of the screen), leaving out `mask` (noiseMask) and the `ignore` boxes.
+ * Whether the screen changed from `a` to `b`, leaving out `mask` (noiseMask) and the `ignore` boxes: with
+ * an action point `at` (fractions of the screen), `REGION_MIN_PX` changed pixels around it
+ * (`SCROLL_REGION_MIN_PX` for a scroll), or `ELSEWHERE_MIN_SHARE` of the picture anywhere; with none,
+ * `SCREEN_MIN_PX` anywhere.
  */
-export function compare(a: Gray, b: Gray, o: { at?: { x: number; y: number }; mask?: Uint8Array; ignore?: Box[] } = {}): Diff {
-  if (a.w !== b.w || a.h !== b.h) return { comparable: false, changed: true, px: 0, regionPx: 0 };
+export function compare(a: Gray, b: Gray, o: { at?: { x: number; y: number }; mask?: Uint8Array; ignore?: Box[]; scroll?: boolean } = {}): Diff {
+  if (a.w !== b.w || a.h !== b.h) return { comparable: false, changed: true, px: 0, regionPx: 0, share: 0 };
   const cw = Math.ceil(a.w / MASK_CELL_PX);
   const boxes = (o.ignore ?? []).map(([x0, y0, x1, y1]) => [Math.floor(x0 * a.w), Math.floor(y0 * a.h), Math.ceil(x1 * a.w), Math.ceil(y1 * a.h)] as const);
   const rx = o.at ? Math.round(o.at.x * a.w) : -1;
@@ -221,9 +241,11 @@ export function compare(a: Gray, b: Gray, o: { at?: { x: number; y: number }; ma
       if (o.at && Math.abs(x - rx) <= REGION_HALF_PX && Math.abs(y - ry) <= REGION_HALF_PX) regionPx++;
     }
   }
-  const around = regionPx >= REGION_MIN_PX;
-  const changed = around || px >= SCREEN_MIN_PX;
-  return { comparable: true, changed, px, regionPx, ...(o.at && changed ? { where: around ? "around" : "elsewhere" } : {}) };
+  const around = regionPx >= (o.scroll ? SCROLL_REGION_MIN_PX : REGION_MIN_PX);
+  const share = px / (a.w * a.h);
+  const elsewhere = px >= SCREEN_MIN_PX && (!o.at || share >= ELSEWHERE_MIN_SHARE);
+  const changed = around || elsewhere;
+  return { comparable: true, changed, px, regionPx, share, ...(o.at && changed ? { where: around ? "around" : "elsewhere" } : {}) };
 }
 
 /** Two masks as one (either may be absent). */
@@ -264,6 +286,19 @@ export function settleKindOf(call: Pick<ToolCall, "name" | "args">): SettleKind 
     return slowest(kinds);
   }
   return "click";
+}
+
+/** A `computer` call whose pointer lines are all scrolls: its change is judged as a scroll's (`SCROLL_REGION_MIN_PX`). */
+export function isScrollCall(call: Pick<ToolCall, "name" | "args">): boolean {
+  if (call.name !== "computer" || typeof call.args.commands !== "string") return false;
+  const ops = call.args.commands.split("\n").map((l) => l.trim().toLowerCase().split(/\s+/)[0] ?? "").filter((op) => POINTER_OPS.has(op));
+  return ops.length > 0 && ops.every((op) => op === "scroll");
+}
+
+/** A share of the picture in words for the result: "0.48% of the screen". */
+export function shareWords(share: number): string {
+  const pct = share * 100;
+  return `${pct.toFixed(pct >= 10 ? 0 : pct >= 1 ? 1 : 2)}% of the screen`;
 }
 
 // ───────────── the repeat guard ─────────────

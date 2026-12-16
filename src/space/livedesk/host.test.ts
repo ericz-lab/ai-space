@@ -297,15 +297,15 @@ describe("openDeskHost over the fake helper", () => {
     expect(((await v.h.axPressAt(501, 0.12, 0.11).catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
   });
 
-  test("axFindNamed and clickBy: the helper's find_named and click, answers checked; click needs no Accessibility; none in view only", async () => {
+  test("axFindNamed and inputBy: the helper's find_named and click, answers checked; click needs no Accessibility; none in view only", async () => {
     const { h, log } = await open();
     expect(await h.axFindNamed(501, 0.11, 0.1, "Save")).toEqual({ role: "button", name: "Save", box: [0.1, 0.1, 0.05, 0.02], distance: 4 });
     const miss = (await h.axFindNamed(501, 0.5, 0.5, "Nope").catch((x: unknown) => x)) as AxError;
     expect(miss.code).toBe("NOT_FOUND");
     expect(miss.message).toContain("the point is on group");
-    expect(await h.clickBy("private", 501, 0.12, 0.11)).toEqual({ rung: "private", window: 1, focus: true });
-    expect(await h.clickBy("borrow", 501, 2, -1)).toEqual({ rung: "borrow", restored: true, ms: 30 });
-    expect(((await h.clickBy("private", 777, 0.1, 0.1).catch((x: unknown) => x)) as AxError).code).toBe("COVERED");
+    expect(await h.inputBy("private", 501, { kind: "click", x: 0.12, y: 0.11 })).toEqual({ rung: "private", window: 1, focus: true });
+    expect(await h.inputBy("borrow", 501, { kind: "click", x: 2, y: -1 })).toEqual({ rung: "borrow", restored: true, ms: 30 });
+    expect(((await h.inputBy("private", 777, { kind: "click", x: 0.1, y: 0.1 }).catch((x: unknown) => x)) as AxError).code).toBe("COVERED");
     const ax = sent(log).filter((l) => l.op === "find_named" || l.op === "click").map(({ id: _id, ...rest }) => rest);
     expect(ax).toEqual([
       { type: "ax", op: "find_named", pid: 501, x: 0.11, y: 0.1, name: "Save" },
@@ -317,10 +317,31 @@ describe("openDeskHost over the fake helper", () => {
     h.close();
     const n = await open({ FAKE_HELPER_NO_AX: "1" });
     expect(((await n.h.axFindNamed(501, 0.1, 0.1, "Save").catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
-    expect(await n.h.clickBy("borrow", 501, 0.1, 0.1)).toMatchObject({ rung: "borrow" });
+    expect(await n.h.inputBy("borrow", 501, { kind: "click", x: 0.1, y: 0.1 })).toMatchObject({ rung: "borrow" });
     n.h.close();
     const v = await open({}, { viewOnly: true });
-    expect(((await v.h.clickBy("private", 501, 0.1, 0.1).catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
+    expect(((await v.h.inputBy("private", 501, { kind: "click", x: 0.1, y: 0.1 }).catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
+  });
+
+  test("inputBy: anything but a plain left click names itself in input, clamped; the borrowed pointer refuses keys", async () => {
+    const { h, log } = await open();
+    await h.inputBy("private", 501, { kind: "click", x: 0.2, y: 0.3, button: "right" });
+    await h.inputBy("private", 501, { kind: "click", x: 0.2, y: 0.3, count: 2 });
+    await h.inputBy("private", 501, { kind: "scroll", x: 0.2, y: 0.3, dx: 0, dy: 9000 });
+    await h.inputBy("borrow", 501, { kind: "drag", x: 0.2, y: 0.3, x2: 1.5, y2: 0.4 });
+    await h.inputBy("private", 501, { kind: "keys", keys: [{ code: "KeyA", key: "a", mods: ["MetaLeft"] }] });
+    const keys = (await h.inputBy("borrow", 501, { kind: "keys", keys: [{ code: "KeyA", key: "a", mods: [] }] }).catch((x: unknown) => x)) as AxError;
+    expect(keys.code).toBe("UNSUPPORTED");
+    const ax = sent(log).filter((l) => l.op === "click").map(({ id: _id, type: _t, op: _o, ...rest }) => rest);
+    expect(ax).toEqual([
+      { road: "private", pid: 501, x: 0.2, y: 0.3, input: { kind: "click", button: "right", count: 1 } },
+      { road: "private", pid: 501, x: 0.2, y: 0.3, input: { kind: "click", button: "left", count: 2 } },
+      { road: "private", pid: 501, x: 0.2, y: 0.3, input: { kind: "scroll", dx: 0, dy: 5000 } },
+      { road: "borrow", pid: 501, x: 0.2, y: 0.3, input: { kind: "drag", x2: 1, y2: 0.4 } },
+      { road: "private", pid: 501, input: { kind: "keys", keys: [{ code: "KeyA", key: "a", mods: ["MetaLeft"] }] } },
+      { road: "borrow", pid: 501, input: { kind: "keys", keys: [{ code: "KeyA", key: "a", mods: [] }] } },
+    ]);
+    h.close();
   });
 
   test("front, open and at need no Accessibility; focused by pid does", async () => {
@@ -556,18 +577,18 @@ describe("FakeDeskHost", () => {
     expect(f.inputs).toEqual([]);
     expect(((await new FakeDeskHost({ ax: false }).axPressAt(100, 0.12, 0.11).catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
   });
-  test("axFindNamed and clickBy on the fake: the node of that name near the point; a click only recorded", async () => {
+  test("axFindNamed and inputBy on the fake: the node of that name near the point; a click only recorded", async () => {
     const f = new FakeDeskHost();
     expect(await f.axFindNamed(100, 0.12, 0.2, "save")).toEqual({ role: "button", name: "Save", box: [0.1, 0.1, 0.05, 0.02], distance: 80 });
     expect(((await f.axFindNamed(100, 0.9, 0.9, "Save").catch((x: unknown) => x)) as AxError).code).toBe("NOT_FOUND");
-    expect(await f.clickBy("private", 100, 0.12, 0.11)).toEqual({ rung: "private", focus: true });
-    expect(await f.clickBy("borrow", 100, 0.12, 0.11)).toMatchObject({ rung: "borrow", restored: true });
+    expect(await f.inputBy("private", 100, { kind: "click", x: 0.12, y: 0.11 })).toEqual({ rung: "private", focus: true });
+    expect(await f.inputBy("borrow", 100, { kind: "click", x: 0.12, y: 0.11 })).toMatchObject({ rung: "borrow", restored: true });
     expect(f.log.filter((r) => r.kind === "click")).toEqual([
       { kind: "click", road: "private", pid: 100, x: 0.12, y: 0.11 },
       { kind: "click", road: "borrow", pid: 100, x: 0.12, y: 0.11 },
     ]);
     expect(f.inputs).toEqual([]);
-    expect(((await new FakeDeskHost({ viewOnly: true }).clickBy("borrow", 100, 0.1, 0.1).catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
+    expect(((await new FakeDeskHost({ viewOnly: true }).inputBy("borrow", 100, { kind: "click", x: 0.1, y: 0.1 }).catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
   });
   test("desk: only the fake apps' state changes, recorded; a hidden app has no window at a point", async () => {
     const f = new FakeDeskHost();

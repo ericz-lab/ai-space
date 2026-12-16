@@ -17,7 +17,7 @@ const host = (): LiveHost => ({
   openApp: async () => ({ app: "x", pid: 1, launched: false, windows: 1 }), windowAt: async () => null, axFocusedIn: async () => null,
   axPressAt: async () => ({ role: "button", action: "press" }),
   axFindNamed: async () => ({ role: "button", distance: 0 }),
-  clickBy: async (road) => ({ rung: road }),
+  inputBy: async (road) => ({ rung: road }),
   deskActions: [], desk: async () => ({ changed: false }),
 });
 

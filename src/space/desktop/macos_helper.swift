@@ -1373,10 +1373,28 @@ struct ListedWindow {
   let sharing: Int
 }
 
+/// The bounds of the active displays, in global points.
+func displayBounds() -> [CGRect] {
+  var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+  var count: UInt32 = 0
+  guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return [CGDisplayBounds(CGMainDisplayID())] }
+  return ids.prefix(Int(count)).map { CGDisplayBounds($0) }
+}
+
+/// A window above the apps' layer that spans a whole display: a system layer, transparent where it draws
+/// nothing. What the window list reported on macOS 27 (2026-12-16) with the Finder in front: the Dock's
+/// own window at layer 20 (kCGDockWindowLevel) over the whole display (the Dock draws its bar inside it),
+/// Notification Center's at layer 21 the same; Live Desk's overlay comes out by its sharing state. The
+/// menu bar (Window Server, layer 24) is only its strip and still covers it.
+func isSystemLayer(_ layer: Int, _ r: CGRect, _ displays: [CGRect]) -> Bool {
+  layer != 0 && displays.contains { r.minX <= $0.minX + 1 && r.minY <= $0.minY + 1 && r.maxX >= $0.maxX - 1 && r.maxY >= $0.maxY - 1 }
+}
+
 func listedWindows() -> [ListedWindow] {
   guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
   else { return [] }
   let me = getpid()
+  let displays = displayBounds()
   var out: [ListedWindow] = []
   for w in list {
     guard let id = (w[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
@@ -1384,6 +1402,9 @@ func listedWindows() -> [ListedWindow] {
       let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b)
     else { continue }
     if let a = w[kCGWindowAlpha as String] as? NSNumber, a.doubleValue < 0.05 { continue }
+    let layer = (w[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+    // Below the apps (the desktop, the wallpaper) or a system layer over a whole display: not a window on top.
+    if layer < 0 || isSystemLayer(layer, r, displays) { continue }
     out.append(
       ListedWindow(
         id: id, pid: pid, owner: w[kCGWindowOwnerName as String] as? String, title: clipText(w[kCGWindowName as String] as? String),
@@ -1393,6 +1414,33 @@ func listedWindows() -> [ListedWindow] {
   // As in windowListFront: a window no capture shows (Live Desk's overlay) is not one the person sees.
   if out.contains(where: { $0.sharing != 0 }) { out.removeAll { $0.sharing == 0 } }
   return out
+}
+
+/// The Dock's bar at `p`, as a window: the Dock draws it inside its whole-display window (left out of
+/// `listedWindows`), so the bar is where the screen's visible area (NSScreen's, the Dock and the menu bar
+/// left out) is not, below the menu bar, while the Dock has a window on screen. Nil elsewhere.
+func dockWindowAt(_ p: CGPoint) -> ListedWindow? {
+  guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return nil }
+  let dockLevel = Int(CGWindowLevelForKey(.dockWindow))
+  for w in list where (w[kCGWindowLayer as String] as? NSNumber)?.intValue == dockLevel {
+    guard let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+      fresh(pid)?.bundleIdentifier == "com.apple.dock",
+      let id = (w[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+      let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b), r.contains(p)
+    else { continue }
+    let area = visibleArea(CGRect(x: p.x, y: p.y, width: 1, height: 1))
+    if area.contains(p) || p.y < area.minY { return nil }
+    return ListedWindow(id: id, pid: pid, owner: "Dock", title: nil, bounds: r, layer: dockLevel, sharing: 1)
+  }
+  return nil
+}
+
+/// The window on top at `p` (global points) as the person sees it: the first listed one there, or the
+/// Dock's bar when it lies over that window.
+func topWindowAt(_ p: CGPoint) -> ListedWindow? {
+  let w = listedWindows().first { $0.bounds.contains(p) }
+  if let w, w.layer >= Int(CGWindowLevelForKey(.dockWindow)) { return w }
+  return dockWindowAt(p) ?? w
 }
 
 /// The target's frontmost window that contains `p` (global points), whatever lies over it.
@@ -2550,6 +2598,8 @@ struct AxRef {
   let window: String?
   /// A web area or inside one: a snapshot with it as `root` reads it with the web rules.
   var web = false
+  /// The app's process, when the snapshot knew it (a `root` snapshot keeps its parent's).
+  var pid: pid_t? = nil
 }
 
 /// The ref maps of the last four snapshots, oldest first; only `axQueue` touches them.
@@ -2563,7 +2613,7 @@ func axLookup(_ ref: String) -> AxRef? {
   return axSnapshots.first { $0.id == sid }?.refs[ref]
 }
 
-func axJson(_ b: AxBuilt, _ sid: String, _ refs: inout [String: AxRef], _ n: inout Int, app: String, window: String?) -> [String: Any] {
+func axJson(_ b: AxBuilt, _ sid: String, _ refs: inout [String: AxRef], _ n: inout Int, app: String, window: String?, pid: pid_t?) -> [String: Any] {
   var o: [String: Any] = ["role": b.role]
   if let name = b.name { o["name"] = name }
   if let value = b.value { o["value"] = value }
@@ -2571,13 +2621,15 @@ func axJson(_ b: AxBuilt, _ sid: String, _ refs: inout [String: AxRef], _ n: ino
     n += 1
     let ref = "@\(sid):e\(n)"
     o["ref"] = ref
-    refs[ref] = AxRef(src: src, roleKey: b.roleKey, actions: b.actions, secure: b.secure, numeric: b.numeric, app: app, window: window, web: b.web)
+    refs[ref] = AxRef(src: src, roleKey: b.roleKey, actions: b.actions, secure: b.secure, numeric: b.numeric, app: app, window: window, web: b.web, pid: pid)
     if !b.actions.isEmpty { o["actions"] = b.actions }
+    // A page's element: a press goes to its centre by the click ladder (AXPress fires only a click there).
+    if b.web && !b.actions.isEmpty && b.role != "webarea" { o["web"] = true }
   }
   if let box = b.box { o["box"] = box }
   if b.focused { o["focused"] = true }
   if !b.enabled { o["enabled"] = false }
-  if !b.children.isEmpty { o["children"] = b.children.map { axJson($0, sid, &refs, &n, app: app, window: window) } }
+  if !b.children.isEmpty { o["children"] = b.children.map { axJson($0, sid, &refs, &n, app: app, window: window, pid: pid) } }
   return o
 }
 
@@ -2591,13 +2643,14 @@ func axSnapshot(_ m: [String: Any]) throws -> [String: Any] {
   let tree: AxBuilt
   let app: String
   let window: String?
+  var pid: pid_t? = nil
   if let root = m["root"] as? String, !root.isEmpty {
     guard let entry = axLookup(root) else { throw AxFail("STALE_REF", "\(root) is not a ref of the last four snapshots") }
     guard (try? entry.src.liveRole()) == entry.roleKey else { throw AxFail("STALE_REF", "\(root) is gone or changed") }
     // A part of a page (a ref below a web area) is still a page: read with the web rules.
     guard let b = try walker.build(entry.src, depth: 0, force: true, inWeb: entry.web) else { throw AxFail("STALE_REF", "\(root) is gone") }
     b.refAlways = true
-    (tree, app, window) = (b, entry.app, entry.window)
+    (tree, app, window, pid) = (b, entry.app, entry.window, entry.pid)
   } else {
     let t = try axTarget(m["app"] as? String)
     if opts.testPattern, let pid = t.pid { axEnhance(pid) }
@@ -2610,17 +2663,18 @@ func axSnapshot(_ m: [String: Any]) throws -> [String: Any] {
       node.refAlways = true
       top.children.append(node)
     }
-    (tree, app, window) = (top, t.app, t.windowTitle)
+    (tree, app, window, pid) = (top, t.app, t.windowTitle, t.pid)
   }
   axSeq += 1
   let sid = "s\(axSeq)"
   var refs: [String: AxRef] = [:]
   var n = 0
-  let json = axJson(tree, sid, &refs, &n, app: app, window: window)
+  let json = axJson(tree, sid, &refs, &n, app: app, window: window, pid: pid)
   axSnapshots.append((sid, refs))
   if axSnapshots.count > 4 { axSnapshots.removeFirst(axSnapshots.count - 4) }
   var snap: [String: Any] = ["id": sid, "app": app, "complete": !walker.cut, "refCount": n, "tree": json]
   if let window { snap["window"] = window }
+  if let pid, pid > 0 { snap["pid"] = Int(pid) }
   return snap
 }
 
@@ -3036,7 +3090,9 @@ func axFindNamed(_ m: [String: Any]) throws -> [String: Any] {
       roots = under.isEmpty ? Array(all.prefix(3)) : under
     }
   }
-  guard !roots.isEmpty else { throw AxFail("NOT_FOUND", "the app has no window to look in") }
+  guard !roots.isEmpty else {
+    throw AxFail("NOT_FOUND", opts.testPattern ? "the app has no window to look in" : offScreenWhy(pid).map { "nothing was looked for: \($0)" } ?? "the app has no window open to look in")
+  }
   let deadline = ProcessInfo.processInfo.systemUptime + axDeadline
   var queue: [(AxSource, Int, Bool)] = roots.map { ($0, 0, false) }
   var read = 0
@@ -3102,6 +3158,8 @@ final class SkyLight {
   typealias MainConnection = @convention(c) () -> UInt32
   typealias WindowOwner = @convention(c) (UInt32, UInt32, UnsafeMutablePointer<UInt32>) -> Int32
   typealias ConnectionPSN = @convention(c) (UInt32, UnsafeMutableRawPointer) -> Int32
+  typealias SetAuth = @convention(c) (UnsafeMutableRawPointer, UnsafeMutableRawPointer) -> Void
+  typealias AuthFactory = @convention(c) (UnsafeMutableRawPointer, OpaquePointer, UnsafeMutableRawPointer, Int32, UInt32) -> UnsafeMutableRawPointer?
 
   let postToPid: PostToPid
   let setIntField: SetIntField
@@ -3111,6 +3169,11 @@ final class SkyLight {
   let mainConnection: MainConnection?
   let windowOwner: WindowOwner?
   let connectionPSN: ConnectionPSN?
+  /// Keys only (cua-driver's skylight.rs): since macOS 14 the window server lets a synthetic key reach a
+  /// Chromium app only with an `SLSEventAuthenticationMessage` attached (`SLEventSetAuthenticationMessage`,
+  /// made by `+messageWithEventRecord:pid:version:`, which macOS 15 added). Optional: keys go without it.
+  let setAuth: SetAuth?
+  let authFactory: AuthFactory?
 
   /// The functions, or the names of the ones missing.
   static let loaded: Result<SkyLight, AxFail> = {
@@ -3135,13 +3198,18 @@ final class SkyLight {
         postToPid: post, setIntField: field, setWindowLocation: loc, postRecord: sym("SLPSPostEventRecordTo", PostRecord.self, required: false),
         mainConnection: sym("SLSMainConnectionID", MainConnection.self, required: false),
         windowOwner: sym("SLSGetWindowOwner", WindowOwner.self, required: false),
-        connectionPSN: sym("SLSGetConnectionPSN", ConnectionPSN.self, required: false)))
+        connectionPSN: sym("SLSGetConnectionPSN", ConnectionPSN.self, required: false),
+        setAuth: sym("SLEventSetAuthenticationMessage", SetAuth.self, required: false),
+        authFactory: sym("objc_msgSend", AuthFactory.self, required: false)))
   }()
 
   init(
     postToPid: @escaping PostToPid, setIntField: @escaping SetIntField, setWindowLocation: @escaping SetWindowLocation,
-    postRecord: PostRecord?, mainConnection: MainConnection?, windowOwner: WindowOwner?, connectionPSN: ConnectionPSN?
+    postRecord: PostRecord?, mainConnection: MainConnection?, windowOwner: WindowOwner?, connectionPSN: ConnectionPSN?,
+    setAuth: SetAuth?, authFactory: AuthFactory?
   ) {
+    self.setAuth = setAuth
+    self.authFactory = authFactory
     self.postToPid = postToPid
     self.setIntField = setIntField
     self.setWindowLocation = setWindowLocation
@@ -3174,101 +3242,256 @@ final class SkyLight {
     r[0x8A] = activated ? 0x01 : 0x02
     return psn.withUnsafeBytes { p in r.withUnsafeBufferPointer { postRecord(p.baseAddress!, $0.baseAddress!) } } == 0
   }
+
+  /// Attaches the authentication message to a key event for `pid`; false when it cannot be made here.
+  /// The event's record pointer is read from the CGEvent object as cua-driver does (offset 24, else 32 or 16).
+  func authenticate(_ e: CGEvent, _ pid: pid_t) -> Bool {
+    let sel = NSSelectorFromString("messageWithEventRecord:pid:version:")
+    guard let setAuth, let authFactory, let cls = NSClassFromString("SLSEventAuthenticationMessage"), (cls as AnyObject).responds(to: sel) else { return false }
+    let ep = Unmanaged.passUnretained(e).toOpaque()
+    guard let record = [24, 32, 16].lazy.compactMap({ ep.load(fromByteOffset: $0, as: UnsafeMutableRawPointer?.self) }).first else { return false }
+    let me = Unmanaged.passUnretained(cls as AnyObject).toOpaque()
+    guard let msg = authFactory(me, unsafeBitCast(sel, to: OpaquePointer.self), record, pid, 0) else { return false }
+    setAuth(ep, msg)
+    return true
+  }
 }
 
-/// One mouse event of the private click: where, and the fields cua-driver measured Chromium to want.
-struct PrivateStep {
-  let type: CGEventType
-  /// Off screen for the decoy pair.
-  let decoy: Bool
-  let number: Int64
-  let clickState: Int64
-  let pauseUs: UInt32
+/// What one `ax` `click` carries (docs/livedesk.md#the-click-ladder): a click (left or right, one or two),
+/// a move (hover), a scroll, a drag, or keys (chords; text comes as one chord a character).
+enum RoadInput {
+  case click(CGPoint, button: CGMouseButton, count: Int)
+  case move(CGPoint)
+  case scroll(CGPoint, dx: Int32, dy: Int32)
+  case drag(CGPoint, CGPoint)
+  case keys([(code: String, key: String, mods: [String])])
+
+  /// The point the window must be at; none for keys.
+  var at: CGPoint? {
+    switch self {
+    case .click(let p, _, _), .move(let p), .scroll(let p, _, _), .drag(let p, _): return p
+    case .keys: return nil
+    }
+  }
+
+  var kind: String {
+    switch self {
+    case .click: return "click"
+    case .move: return "move"
+    case .scroll: return "scroll"
+    case .drag: return "drag"
+    case .keys: return "keys"
+    }
+  }
+
+  /// The message's `input` (absent: a left click at x, y, as before), its points on the captured display.
+  static func of(_ m: [String: Any], _ region: CGRect) throws -> RoadInput {
+    func pt(_ xk: String, _ yk: String, _ from: [String: Any]) -> CGPoint {
+      let fx = min(max((from[xk] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+      let fy = min(max((from[yk] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+      return CGPoint(x: region.minX + min(fx * region.width, region.width - 1), y: region.minY + min(fy * region.height, region.height - 1))
+    }
+    let p = pt("x", "y", m)
+    guard let i = m["input"] as? [String: Any] else { return .click(p, button: .left, count: 1) }
+    let n = { (k: String) in (i[k] as? NSNumber)?.doubleValue ?? 0 }
+    switch i["kind"] as? String {
+    case "click":
+      return .click(p, button: i["button"] as? String == "right" ? .right : .left, count: min(max(Int(n("count")), 1), 2))
+    case "move": return .move(p)
+    case "scroll":
+      return .scroll(p, dx: Int32(max(-5000, min(5000, n("dx"))).rounded()), dy: Int32(max(-5000, min(5000, n("dy"))).rounded()))
+    case "drag": return .drag(p, pt("x2", "y2", i))
+    case "keys":
+      let raw = (i["keys"] as? [[String: Any]] ?? []).prefix(2000)
+      return .keys(raw.map { (String(($0["code"] as? String ?? "").prefix(32)), String(($0["key"] as? String ?? "").prefix(8)), ($0["mods"] as? [String] ?? []).prefix(4).map { String($0) }) })
+    default: throw AxFail("UNSUPPORTED", "unknown input \(i["kind"] as? String ?? "")")
+    }
+  }
 }
 
-/// A move to the point, a decoy press and release at (-1, -1) outside every window (Chromium drops it,
-/// but its user-activation gate counts it), then the press and release at the point.
-let privateSteps: [PrivateStep] = [
-  PrivateStep(type: .mouseMoved, decoy: false, number: 2, clickState: 0, pauseUs: 15_000),
-  PrivateStep(type: .leftMouseDown, decoy: true, number: 1, clickState: 1, pauseUs: 1_000),
-  PrivateStep(type: .leftMouseUp, decoy: true, number: 2, clickState: 1, pauseUs: 100_000),
-  PrivateStep(type: .leftMouseDown, decoy: false, number: 3, clickState: 1, pauseUs: 1_000),
-  PrivateStep(type: .leftMouseUp, decoy: false, number: 3, clickState: 1, pauseUs: 0),
-]
+/// The private rung (docs/livedesk.md#the-click-ladder): input posted to `pid` through SkyLight's
+/// `SLEventPostToPid`, which takes the system's activity path that the public `CGEvent.postToPid` skips
+/// (Chromium's renderer drops what comes by the public one), framed by the focus-without-raise records.
+/// No pointer moves, no window comes forward. The recipes are cua-driver's (mouse.rs
+/// `chromium_click_route_plan`, `right_click_at_xy_inner`, `scroll_wheel_at_xy`; keyboard.rs): a move to the
+/// point first (it primes the window's hit test); a left click's decoy press and release at (-1, -1)
+/// outside every window (Chromium drops it, but its user-activation gate counts it) 100 ms before the
+/// pair at the point (a double click: two pairs, click states 1 and 2, 80 ms apart); a right click
+/// without the decoy, button number 1; every mouse event carries the window in fields 51, 91 and 92, the
+/// pid in 40, one gesture id in 58 and the window-local point; keys carry the authentication message.
+final class PrivateRoad {
+  let sl: SkyLight
+  let pid: pid_t
+  let win: ListedWindow?
+  let source: CGEventSource?
+  let group = Int64(DispatchTime.now().uptimeNanoseconds & 0x7fff_ffff)
+  var number: Int64 = 1
 
-/// The private rung: a left click at `p` posted to `pid` through SkyLight's `SLEventPostToPid`, which takes
-/// the system's activity path that the public `CGEvent.postToPid` skips (Chromium's renderer drops what
-/// comes by the public one), framed by the focus-without-raise records. No pointer moves, no window comes forward.
-func privateClick(_ pid: pid_t, _ p: CGPoint, _ win: ListedWindow) throws -> [String: Any] {
+  init(_ sl: SkyLight, _ pid: pid_t, _ win: ListedWindow?) {
+    self.sl = sl
+    self.pid = pid
+    self.win = win
+    source = CGEventSource(stateID: .hidSystemState)
+    source?.userData = injectedMark
+  }
+
+  func stamp(_ e: CGEvent, _ at: CGPoint?) {
+    sl.setIntField(e, 40, Int64(pid))  // the target pid Chromium checks
+    if let win {
+      sl.setIntField(e, 51, Int64(win.id))  // the window number
+      sl.setIntField(e, 91, Int64(win.id))  // kCGMouseEventWindowUnderMousePointer
+      sl.setIntField(e, 92, Int64(win.id))  // …ThatCanHandleThisEvent
+      sl.setWindowLocation(e, at.map { CGPoint(x: $0.x - win.bounds.minX, y: $0.y - win.bounds.minY) } ?? CGPoint(x: -1, y: -1))
+    }
+  }
+
+  /// One mouse event; `at` nil is the decoy point (-1, -1).
+  func mouse(_ type: CGEventType, _ at: CGPoint?, _ button: CGMouseButton = .left, clickState: Int64 = 0, subtype: Int64 = 3, pauseUs: UInt32 = 0) throws {
+    guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at ?? CGPoint(x: -1, y: -1), mouseButton: button) else {
+      throw AxFail("FAILED", "a mouse event could not be made")
+    }
+    sl.setIntField(e, 0, number)
+    number += 1
+    sl.setIntField(e, 1, clickState)
+    sl.setIntField(e, 3, Int64(button.rawValue))  // 0 left, 1 right: Chromium reads the button from here
+    sl.setIntField(e, 7, subtype)  // 3: the subtype a real click carries; 0 for moves of a drag
+    sl.setIntField(e, 58, group)  // one gesture
+    stamp(e, at)
+    sl.postToPid(pid, e)
+    if pauseUs > 0 { usleep(pauseUs) }
+  }
+
+  func run(_ input: RoadInput) throws {
+    switch input {
+    case .click(let p, let button, let count):
+      try mouse(.mouseMoved, p, pauseUs: 15_000)
+      if button == .right {
+        try mouse(.rightMouseDown, p, .right, clickState: 1, pauseUs: 1_000)
+        try mouse(.rightMouseUp, p, .right, clickState: 1)
+        return
+      }
+      try mouse(.leftMouseDown, nil, clickState: 1, pauseUs: 1_000)
+      try mouse(.leftMouseUp, nil, clickState: 1, pauseUs: 100_000)
+      for i in 1...count {
+        try mouse(.leftMouseDown, p, clickState: Int64(i), pauseUs: 1_000)
+        try mouse(.leftMouseUp, p, clickState: Int64(i), pauseUs: i < count ? 80_000 : 0)
+      }
+    case .move(let p):
+      try mouse(.mouseMoved, p)
+    case .scroll(let p, let dx, let dy):
+      try mouse(.mouseMoved, p, subtype: 0, pauseUs: 15_000)
+      // In steps of at most 120 pixels, as a wheel's notches come; the browser's dy > 0 scrolls down, a wheel's value > 0 up.
+      let steps = max(1, Int((Double(max(abs(dx), abs(dy))) / 120).rounded(.up)))
+      for i in 0..<steps {
+        let sy = Int32((Double(dy) * Double(i + 1) / Double(steps)).rounded()) - Int32((Double(dy) * Double(i) / Double(steps)).rounded())
+        let sx = Int32((Double(dx) * Double(i + 1) / Double(steps)).rounded()) - Int32((Double(dx) * Double(i) / Double(steps)).rounded())
+        guard let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: -sy, wheel2: -sx, wheel3: 0) else {
+          throw AxFail("FAILED", "a wheel event could not be made")
+        }
+        e.location = p
+        stamp(e, p)
+        sl.postToPid(pid, e)
+        usleep(16_000)
+      }
+    case .drag(let a, let b):
+      try mouse(.mouseMoved, a, pauseUs: 15_000)
+      try mouse(.leftMouseDown, nil, clickState: 1, pauseUs: 1_000)
+      try mouse(.leftMouseUp, nil, clickState: 1, pauseUs: 100_000)
+      try mouse(.leftMouseDown, a, clickState: 1, pauseUs: 50_000)
+      for i in 1...8 {
+        let k = CGFloat(i) / 8
+        try mouse(.leftMouseDragged, CGPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k), clickState: 1, pauseUs: 16_000)
+      }
+      try mouse(.leftMouseUp, b, clickState: 1)
+    case .keys(let chords):
+      for c in chords {
+        var flags = CGEventFlags(rawValue: 0x100)
+        for m in c.mods { if let (f, d) = modifierKeys[m] { flags.insert(f); flags.insert(CGEventFlags(rawValue: d)) } }
+        if fnKeys.contains(c.code) { flags.insert(.maskSecondaryFn) }
+        if arrowKeys.contains(c.code) { flags.formUnion([.maskSecondaryFn, .maskNumericPad]) }
+        let kc = keycodes[c.code]
+        if kc == nil && c.key.count != 1 { continue }
+        for down in [true, false] {
+          guard let e = CGEvent(keyboardEventSource: source, virtualKey: kc ?? 0, keyDown: down) else { throw AxFail("FAILED", "a key event could not be made") }
+          if kc == nil {
+            // A character with no key here (another script's): its text on key code 0, as typed text goes.
+            let units = Array(c.key.utf16)
+            units.withUnsafeBufferPointer { e.keyboardSetUnicodeString(stringLength: units.count, unicodeString: $0.baseAddress) }
+          }
+          e.flags = flags
+          _ = sl.authenticate(e, pid)
+          sl.postToPid(pid, e)
+          usleep(8_000)
+        }
+      }
+    }
+  }
+}
+
+func privateInput(_ pid: pid_t, _ input: RoadInput, _ win: ListedWindow?) throws -> [String: Any] {
   let sl: SkyLight
   switch SkyLight.loaded {
   case .success(let s): sl = s
   case .failure(let f): throw f
   }
-  var out: [String: Any] = ["rung": "private", "window": Int(win.id)]
+  var out: [String: Any] = ["rung": "private"]
+  if let win { out["window"] = Int(win.id) }
+  if case .keys = input { out["auth"] = sl.setAuth != nil && NSClassFromString("SLSEventAuthenticationMessage") != nil }
   if opts.testPattern {
     // Nothing is posted here: the tests see what would have gone.
-    out["focus"] = sl.postRecord != nil
+    out["focus"] = sl.postRecord != nil && win != nil
     return out
   }
-  let local = CGPoint(x: p.x - win.bounds.minX, y: p.y - win.bounds.minY)
-  let source = CGEventSource(stateID: .hidSystemState)
-  source?.userData = injectedMark
-  let group = Int64(DispatchTime.now().uptimeNanoseconds & 0x7fff_ffff)
-  let psn = sl.psn(of: win.id)
-  let focused = psn.map { sl.focusRecord($0, win.id, activated: true) } ?? false
-  defer { if focused, let psn { _ = sl.focusRecord(psn, win.id, activated: false) } }
-  for s in privateSteps {
-    let at = s.decoy ? CGPoint(x: -1, y: -1) : p
-    guard let e = CGEvent(mouseEventSource: source, mouseType: s.type, mouseCursorPosition: at, mouseButton: .left) else {
-      throw AxFail("FAILED", "a mouse event could not be made")
-    }
-    sl.setIntField(e, 0, s.number)
-    sl.setIntField(e, 1, s.clickState)
-    sl.setIntField(e, 3, 0)  // the left button
-    sl.setIntField(e, 7, 3)  // the subtype a real click carries
-    sl.setIntField(e, 40, Int64(pid))  // the target pid Chromium checks
-    sl.setIntField(e, 51, Int64(win.id))  // the window number
-    sl.setIntField(e, 91, Int64(win.id))  // kCGMouseEventWindowUnderMousePointer
-    sl.setIntField(e, 92, Int64(win.id))  // …ThatCanHandleThisEvent
-    sl.setIntField(e, 58, group)  // one gesture
-    sl.setWindowLocation(e, s.decoy ? CGPoint(x: -1, y: -1) : local)
-    sl.postToPid(pid, e)
-    if s.pauseUs > 0 { usleep(s.pauseUs) }
-  }
+  let start = ProcessInfo.processInfo.systemUptime
+  let psn = win.flatMap { sl.psn(of: $0.id) }
+  let focused = win.flatMap { w in psn.map { sl.focusRecord($0, w.id, activated: true) } } ?? false
+  defer { if focused, let psn, let win { _ = sl.focusRecord(psn, win.id, activated: false) } }
+  try PrivateRoad(sl, pid, win).run(input)
   out["focus"] = focused
+  out["ms"] = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
   return out
 }
 
 /// How long the person's pointer and keys must have rested before the pointer is borrowed.
 let borrowIdle = 0.6
-/// When the last borrowed click ended (uptime), so its own events do not count as the person's.
+/// When the last borrowed input ended (uptime), so its own events do not count as the person's.
 var borrowedAt = 0.0
 
-/// The borrow rung: the real pointer, for one click, while the person is not using it. Only when their
-/// pointer and keys have rested `borrowIdle` and no button or modifier is down, and only onto the app in
-/// front whose window is on top at the point (a click there brings nothing forward: else `desk activate`
-/// first, never a silent raise). The pointer is put back where it was unless the person moved it meanwhile.
-/// The events carry `injectedMark`, so the watch of the person's input skips them.
-func borrowClick(_ pid: pid_t, _ p: CGPoint, _ region: CGRect) throws -> [String: Any] {
-  let top: (pid: pid_t, app: String)?
-  let front: pid_t?
+/// The app whose window is on top at `p` as the borrow rung sees it, and the app in front.
+func borrowTop(_ p: CGPoint, _ region: CGRect) -> (top: (pid: pid_t, app: String)?, front: pid_t?) {
   if opts.testPattern {
     let at = axAt(["x": (p.x - region.minX) / region.width, "y": (p.y - region.minY) / region.height]) as? [String: Any]
-    top = (at?["pid"] as? Int).map { (pid_t($0), at?["app"] as? String ?? "") }
-    front = top?.pid
-  } else {
-    top = listedWindows().first(where: { $0.layer == 0 && $0.bounds.contains(p) }).map {
-      ($0.pid, NSRunningApplication(processIdentifier: $0.pid)?.localizedName ?? $0.owner ?? "pid \($0.pid)")
+    let top = (at?["pid"] as? Int).map { (pid: pid_t($0), app: at?["app"] as? String ?? "") }
+    return (top, top?.pid)
+  }
+  let top = topWindowAt(p).map { (pid: $0.pid, app: fresh($0.pid)?.localizedName ?? $0.owner ?? "pid \($0.pid)") }
+  return (top, windowListFront()?.pid)
+}
+
+/// The borrow rung: the real pointer, for one click, scroll or drag, while the person is not using it.
+/// Only when their pointer and keys have rested `borrowIdle` and no button or modifier is down, and only
+/// onto the app in front whose window is on top at the point (and at a drag's end): input there brings
+/// nothing forward; else `desk activate` first, never a silent raise. The pointer is put back where it
+/// was unless the person moved it meanwhile. The events carry `injectedMark`, so the watch of the
+/// person's input skips them. Keys are never borrowed (the keyboard focus is the person's), nor a hover
+/// (the pointer would have to stay).
+func borrowInput(_ pid: pid_t, _ input: RoadInput, _ region: CGRect) throws -> [String: Any] {
+  switch input {
+  case .keys: throw AxFail("UNSUPPORTED", "keys cannot be borrowed: the keyboard focus is the person's")
+  case .move: throw AxFail("UNSUPPORTED", "a hover cannot be borrowed: the pointer would have to stay there")
+  default: break
+  }
+  var points = [input.at!]
+  if case .drag(_, let b) = input { points.append(b) }
+  for p in points {
+    let (top, front) = borrowTop(p, region)
+    guard let top, top.pid == pid else {
+      let there = top.map { "\($0.app)'s window is on top there" } ?? "no window is there"
+      throw AxFail("COVERED", "the pointer was not borrowed: \(there); bring the app forward first (desk activate), input would not reach it")
     }
-    front = windowListFront()?.pid
-  }
-  guard let top, top.pid == pid else {
-    let there = top.map { "\($0.app)'s window is on top there" } ?? "no window is there"
-    throw AxFail("COVERED", "the pointer was not borrowed: \(there); bring the app forward first (desk activate), a click would not reach it")
-  }
-  guard front == pid else {
-    throw AxFail("COVERED", "the pointer was not borrowed: the app is not in front, and a click would bring it forward; desk activate it first")
+    guard front == pid else {
+      throw AxFail("COVERED", "the pointer was not borrowed: the app is not in front, and a click would bring it forward; desk activate it first")
+    }
   }
   var out: [String: Any] = ["rung": "borrow"]
   if opts.testPattern {
@@ -3279,7 +3502,7 @@ func borrowClick(_ pid: pid_t, _ p: CGPoint, _ region: CGRect) throws -> [String
   let now = ProcessInfo.processInfo.systemUptime
   let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .scrollWheel, .keyDown, .flagsChanged]
   let idle = types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 0
-  // Our own last click is the latest event when nothing came after it.
+  // Our own last borrowed input is the latest event when nothing came after it.
   let ours = borrowedAt > 0 && idle + 0.05 >= now - borrowedAt
   let person = userInputWatch.lastPerson > 0 ? now - userInputWatch.lastPerson : Double.infinity
   if (!ours && idle < borrowIdle) || person < borrowIdle {
@@ -3294,17 +3517,49 @@ func borrowClick(_ pid: pid_t, _ p: CGPoint, _ region: CGRect) throws -> [String
   let saved = CGEvent(source: nil)?.location
   let source = CGEventSource(stateID: .privateState)
   source?.userData = injectedMark
-  for (type, pause) in [(CGEventType.leftMouseDown, UInt32(12_000)), (.leftMouseUp, 0)] {
-    guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left) else {
+  func post(_ type: CGEventType, _ p: CGPoint, _ button: CGMouseButton = .left, state: Int64 = 1, pauseUs: UInt32 = 0) throws {
+    guard let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button) else {
       throw AxFail("FAILED", "a mouse event could not be made")
     }
-    e.setIntegerValueField(.mouseEventClickState, value: 1)
+    e.setIntegerValueField(.mouseEventClickState, value: state)
     e.post(tap: .cghidEventTap)
-    if pause > 0 { usleep(pause) }
+    if pauseUs > 0 { usleep(pauseUs) }
+  }
+  var last = input.at!
+  switch input {
+  case .click(let p, let button, let count):
+    let (dn, up): (CGEventType, CGEventType) = button == .right ? (.rightMouseDown, .rightMouseUp) : (.leftMouseDown, .leftMouseUp)
+    for i in 1...count {
+      try post(dn, p, button, state: Int64(i), pauseUs: 12_000)
+      try post(up, p, button, state: Int64(i), pauseUs: i < count ? 60_000 : 0)
+    }
+  case .scroll(let p, let dx, let dy):
+    // The wheel scrolls where the pointer is: there for the wheel, then back.
+    CGWarpMouseCursorPosition(p)
+    let steps = max(1, Int((Double(max(abs(dx), abs(dy))) / 120).rounded(.up)))
+    for i in 0..<steps {
+      let sy = Int32((Double(dy) * Double(i + 1) / Double(steps)).rounded()) - Int32((Double(dy) * Double(i) / Double(steps)).rounded())
+      let sx = Int32((Double(dx) * Double(i + 1) / Double(steps)).rounded()) - Int32((Double(dx) * Double(i) / Double(steps)).rounded())
+      guard let e = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: -sy, wheel2: -sx, wheel3: 0) else {
+        throw AxFail("FAILED", "a wheel event could not be made")
+      }
+      e.location = p
+      e.post(tap: .cghidEventTap)
+      usleep(8_000)
+    }
+  case .drag(let a, let b):
+    try post(.leftMouseDown, a, pauseUs: 40_000)
+    for i in 1...8 {
+      let k = CGFloat(i) / 8
+      try post(.leftMouseDragged, CGPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k), pauseUs: 12_000)
+    }
+    try post(.leftMouseUp, b)
+    last = b
+  default: break
   }
   usleep(8_000)
   var restored = false
-  if let saved, let at = CGEvent(source: nil)?.location, abs(at.x - p.x) < 1, abs(at.y - p.y) < 1 {
+  if let saved, let at = CGEvent(source: nil)?.location, abs(at.x - last.x) < 1, abs(at.y - last.y) < 1 {
     CGWarpMouseCursorPosition(saved)
     CGAssociateMouseAndMouseCursorPosition(1)
     restored = true
@@ -3315,33 +3570,41 @@ func borrowClick(_ pid: pid_t, _ p: CGPoint, _ region: CGRect) throws -> [String
   return out
 }
 
-/// `ax` `click` {pid, x, y, road: "private" | "borrow"}: one left click at a point (fractions of the
-/// captured display) onto app `pid`'s window there, by that road. Answers `{clicked: {rung, …}}`; whether
-/// it took the helper cannot know (the session's screen check says). UNSUPPORTED: the road is off or not on
-/// this system; COVERED: the window is not on top there (borrow) or not there at all; BUSY: the person is
-/// using the pointer (borrow).
+/// `ax` `click` {pid, x, y, road: "private" | "borrow", input?}: one input at a point (fractions of the
+/// captured display) onto app `pid`'s window there, by that road: a left click without `input`, else
+/// `input` {kind: click (button, count) | move | scroll (dx, dy) | drag (x2, y2) | keys (keys: [{code,
+/// key, mods}])}. Answers `{clicked: {rung, window?, focus?, restored?, ms?}}`; whether it took the helper
+/// cannot know (the session's screen check says). UNSUPPORTED: the road is off, not on this system, or
+/// cannot carry that input; COVERED: the window is not on top there (borrow) or not there at all; BUSY:
+/// the person is using the pointer (borrow).
 func axClick(_ m: [String: Any]) throws -> [String: Any] {
   if opts.viewOnly { throw AxFail("UNSUPPORTED", "view only: no input (--view-only)") }
   guard input != nil || (opts.testPattern && opts.testInput) else { throw AxFail("UNSUPPORTED", "input is not allowed to this helper") }
   guard let pid = (m["pid"] as? NSNumber)?.int32Value, pid > 0, pid != getpid() else { throw AxFail("NOT_FOUND", "which app? (pid)") }
   let region = axRegion()
-  let fx = min(max((m["x"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
-  let fy = min(max((m["y"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
-  let p = CGPoint(x: region.minX + min(fx * region.width, region.width - 1), y: region.minY + min(fy * region.height, region.height - 1))
+  let what = try RoadInput.of(m, region)
   switch m["road"] as? String {
   case "private":
     guard privateInputBuilt else { throw AxFail("UNSUPPORTED", "the private input route is compiled out of this helper") }
-    let win: ListedWindow?
+    var win: ListedWindow?
     if opts.testPattern {
+      let fx = (m["x"] as? NSNumber)?.doubleValue ?? 0
+      let fy = (m["y"] as? NSNumber)?.doubleValue ?? 0
       let at = axAt(["x": fx, "y": fy]) as? [String: Any]
       win = (at?["pid"] as? Int) == Int(pid) ? ListedWindow(id: UInt32(at?["window"] as? Int ?? 0), pid: pid, owner: nil, title: nil, bounds: region, layer: 0, sharing: 1) : nil
-    } else {
+    } else if let p = what.at {
       win = listedWindows().first { $0.pid == pid && $0.layer == 0 && $0.bounds.contains(p) }
+    } else {
+      // Keys go to the app's front window on screen.
+      win = appWindows(pid).first
     }
-    guard let win else { throw AxFail("COVERED", "the app has no window at that point") }
-    return ["clicked": try privateClick(pid, p, win)]
+    if win == nil, what.at != nil {
+      let why = opts.testPattern ? nil : offScreenWhy(pid)
+      throw AxFail("COVERED", why.map { "the app has no window here: \($0)" } ?? "the app has no window at that point")
+    }
+    return ["clicked": try privateInput(pid, what, win)]
   case "borrow":
-    return ["clicked": try borrowClick(pid, p, region)]
+    return ["clicked": try borrowInput(pid, what, region)]
   default:
     throw AxFail("UNSUPPORTED", "unknown road \(m["road"] as? String ?? "")")
   }
@@ -3383,6 +3646,34 @@ func runningApp(_ name: String) -> NSRunningApplication? {
 /// The app's ordinary windows on screen, front to back.
 func appWindows(_ pid: pid_t) -> [ListedWindow] { listedWindows().filter { $0.pid == pid && $0.layer == 0 } }
 
+/// All of the app's windows, on this desktop (Space) or not, and how many of them are on screen. The
+/// window list, not accessibility: AXWindows lists only the windows of the current Space, so an app whose
+/// windows are on another desktop (the person's front app in a full-screen Space) looked windowless
+/// (2026-12-16). Chrome draws one window as several (its toolbar, its page), untitled but for one, so when
+/// any window of the app has a title (Screen Recording gives titles) only titled ones count; at least
+/// 100 x 100 points, not nearly transparent.
+func allAppWindows(_ pid: pid_t) -> (count: Int, onScreen: Int) {
+  guard let list = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return (0, 0) }
+  var ws: [(titled: Bool, on: Bool)] = []
+  for w in list {
+    guard (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid, (w[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+      let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b), r.width >= 100, r.height >= 100
+    else { continue }
+    if let a = w[kCGWindowAlpha as String] as? NSNumber, a.doubleValue < 0.05 { continue }
+    ws.append((clipText(w[kCGWindowName as String] as? String) != nil, (w[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true))
+  }
+  if ws.contains(where: { $0.titled }) { ws.removeAll { !$0.titled } }
+  return (ws.count, ws.filter { $0.on }.count)
+}
+
+/// Why an app with windows has none to act on here, in words for the model; nil when it has some on screen or none at all.
+func offScreenWhy(_ pid: pid_t) -> String? {
+  let (count, on) = allAppWindows(pid)
+  if fresh(pid)?.isHidden == true { return "the app is hidden; desk unhide or desk activate it first" }
+  guard count > 0, on == 0 else { return nil }
+  return "its \(count == 1 ? "window is" : "\(count) windows are") on another desktop (Space) or minimised, none on this screen; desk activate it first"
+}
+
 /// Opens the app's bundle through LaunchServices (`NSWorkspace.openApplication`, as `open -a` does), the
 /// running one included, waiting up to 8 s on axQueue (the completion comes on a queue of NSWorkspace's
 /// own, never the main one). `activates`: false for `open` (the person keeps their app in front), true
@@ -3419,7 +3710,7 @@ func axOpen(_ named: String) throws -> [String: Any] {
     else { throw AxFail("NOT_FOUND", "no app named \(name)") }
     var front: [String: Any] = ["app": app.name, "bundle": app.bundle]
     if let w = app.window.name { front["window"] = w }
-    return ["front": front, "pid": Int(app.pid), "launched": false, "windows": 1]
+    return ["front": front, "pid": Int(app.pid), "launched": false, "windows": 1, "onScreen": 1]
   }
   var app = runningApp(name)
   let launched = app == nil
@@ -3439,7 +3730,13 @@ func axOpen(_ named: String) throws -> [String: Any] {
   var front: [String: Any] = ["app": app.localizedName ?? name]
   if let b = app.bundleIdentifier { front["bundle"] = b }
   if let t = windows.first?.title { front["window"] = t }
-  return ["front": front, "pid": Int(app.processIdentifier), "launched": launched, "windows": windows.count]
+  // `windows`: all of them, on this desktop or another; `onScreen`: those the screen shows now.
+  let all = allAppWindows(app.processIdentifier)
+  var out: [String: Any] = [
+    "front": front, "pid": Int(app.processIdentifier), "launched": launched, "windows": all.count, "onScreen": all.onScreen,
+  ]
+  if fresh(app.processIdentifier)?.isHidden == true { out["hidden"] = true }
+  return out
 }
 
 /// `ax` `at` {x, y}: the topmost window at that point of the captured display (fractions), any layer,
@@ -3457,7 +3754,7 @@ func axAt(_ m: [String: Any]) -> Any {
     if let t = app.window.name { out["title"] = t }
     return out
   }
-  guard let w = listedWindows().first(where: { $0.bounds.contains(p) }) else { return NSNull() }
+  guard let w = topWindowAt(p) else { return NSNull() }
   var out: [String: Any] = [
     "window": Int(w.id), "pid": Int(w.pid),
     "app": NSRunningApplication(processIdentifier: w.pid)?.localizedName ?? w.owner ?? "pid \(w.pid)",

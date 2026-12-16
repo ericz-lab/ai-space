@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { AxError, type AxSnapshot } from "../types.ts";
 import { FakeCtx } from "./testing.ts";
-import { READ_ONLY, snapshotText, uiTools } from "./ui.ts";
+import { READ_ONLY, snapshotText, uiTools, WEB_MAX_NODES } from "./ui.ts";
 
 const SNAP: AxSnapshot = {
   id: "s3",
@@ -195,5 +195,47 @@ describe("ui_act", () => {
     await act.run({ ref: "@s1:e1", action: "press" }, ctx);
     await act.run({ ref: "@s2:e1", action: "press" }, ctx);
     expect(ctx.shown.filter((s) => s.phase === "start").map((s) => s.label)).toEqual(["press", "press B2"]);
+  });
+
+  test("a page's element in a browser: press and showMenu click its centre down the ladder, not by accessibility", async () => {
+    const page: AxSnapshot = {
+      id: "s7",
+      app: "Google Chrome",
+      pid: 400,
+      complete: false,
+      refCount: 2,
+      tree: { role: "AXWindow", children: [{ role: "AXLink", name: "Show 70 posts", ref: "@s7:e1", actions: ["press"], box: [0.4, 0.2, 0.2, 0.04], web: true }, { role: "AXTextField", name: "Search", ref: "@s7:e2", actions: ["setValue"], web: true }] },
+    };
+    const ctx = new FakeCtx();
+    ctx.host.targetedInput = true;
+    ctx.host.snap = page;
+    ctx.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Google Chrome" });
+    ctx.host.clicked.private = { rung: "private", focus: true, ms: 128 };
+    const { snapshot, act } = uiTools([]);
+    // The cheap snapshot: at most WEB_MAX_NODES, and the note that the screenshot is the faster road.
+    const s = (await snapshot.run({ app: "Google Chrome" }, ctx)) as Record<string, unknown>;
+    expect(ctx.host.snapCalls.at(-1)).toEqual({ app: "Google Chrome", interactive: true, maxNodes: WEB_MAX_NODES });
+    expect(String(s.note)).toContain('computer click x y "name"');
+    const r = (await act.run({ ref: "@s7:e1", action: "press" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, rung: "private", ms: 128, clicked: [500, 220] });
+    expect(String(r.check)).toContain("not pressed by accessibility");
+    expect(ctx.host.clickCalls).toEqual([{ road: "private", pid: 400, x: 0.5, y: expect.closeTo(0.22, 5) }]);
+    expect(ctx.host.acts).toEqual([]);
+    await act.run({ ref: "@s7:e1", action: "showMenu" }, ctx);
+    expect(ctx.host.clickCalls[1]?.input).toMatchObject({ kind: "click", button: "right" });
+    // Covered there: pressed by accessibility after all, and the result says so.
+    ctx.host.windowAtFn = () => ({ window: 1, pid: 1, app: "Finder" });
+    const c = (await act.run({ ref: "@s7:e1", action: "press" }, ctx)) as Record<string, unknown>;
+    expect(c).toMatchObject({ ok: true, rung: "accessibility" });
+    expect(String(c.note)).toContain("Finder's window is on top there");
+    expect(ctx.host.acts).toEqual([{ ref: "@s7:e1", action: "press" }]);
+    // A page's field reads back late: not called a mismatch.
+    ctx.host.acted = { readBack: { length: 0, equals: false } };
+    const v = (await act.run({ ref: "@s7:e2", action: "setValue", value: "cats" }, ctx)) as Record<string, unknown>;
+    expect(String(v.check)).toContain("reads back late");
+    // A native app's snapshot keeps the default size.
+    ctx.host.front = { app: "TextEdit", bundle: "com.apple.TextEdit", pid: 300 };
+    await snapshot.run({}, ctx);
+    expect(ctx.host.snapCalls.at(-1)).toEqual({ interactive: true });
   });
 });

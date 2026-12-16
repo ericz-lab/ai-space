@@ -36,7 +36,19 @@ describe("open_app", () => {
     expect(r).toMatchObject({ ok: true, launched: true, windows: 0 });
     // Launched: the tool's own effect stands.
     expect(ctx.effects).toEqual([]);
-    expect(String((r as { next: string }).next)).toContain("no window on screen");
+    expect(String((r as { next: string }).next)).toContain("no window open");
+  });
+
+  test("windows on another desktop or of a hidden app: desk activate or unhide first (Chrome said 0 windows, 2026-12-16)", async () => {
+    const ctx = new FakeCtx();
+    ctx.host.apps = [{ app: "Google Chrome", pid: 724, launched: false, windows: 3, onScreen: 0 }];
+    const r = (await openAppTool([], {}).run({ name: "Google Chrome" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, windows: 3, onScreen: 0 });
+    expect(String(r.next)).toContain('on another desktop (Space) or minimised, none on this screen: use desk with action "activate"');
+    ctx.host.apps = [{ app: "Notes", pid: 501, launched: false, windows: 1, onScreen: 0, hidden: true }];
+    const h = (await openAppTool([], {}).run({ name: "Notes" }, ctx)) as Record<string, unknown>;
+    expect(h).toMatchObject({ hidden: true });
+    expect(String(h.next)).toContain('desk with action "unhide"');
   });
 
   test("denied by name before anything opens, or by the bundle id it turns out to have", async () => {

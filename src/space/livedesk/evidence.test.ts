@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { callKey, compare, decodeGray, EvidenceError, type Gray, grayOfPng, noiseMask, PIXEL_NOISE, pointerBox, provedByTool, REGION_MIN_PX, SCREEN_MIN_PX, sameCall, settleKindOf, unionMask } from "./evidence.ts";
+import { callKey, compare, decodeGray, ELSEWHERE_MIN_SHARE, EvidenceError, type Gray, grayOfPng, isScrollCall, noiseMask, PIXEL_NOISE, pointerBox, provedByTool, REGION_MIN_PX, SCREEN_MIN_PX, SCROLL_REGION_MIN_PX, sameCall, settleKindOf, shareWords, unionMask } from "./evidence.ts";
 
 /** A zlib stream (PNG's IDAT): `Bun.deflateSync` writes raw deflate, so the header and the Adler-32 are added here. */
 function zlib(raw: Uint8Array<ArrayBuffer>): Uint8Array {
@@ -124,9 +124,36 @@ describe("comparing two pictures", () => {
     expect(compare(a, tick).changed).toBe(false);
     expect(4).toBeGreaterThanOrEqual(REGION_MIN_PX);
     // A dialog elsewhere.
-    const dialog = painted(a, 300, 200, 310, 210, 0);
-    expect(compare(a, dialog, { at: { x: 0.1, y: 0.1 } })).toMatchObject({ changed: true, where: "elsewhere", px: 100 });
+    const dialog = painted(a, 300, 200, 320, 220, 0);
+    expect(compare(a, dialog, { at: { x: 0.1, y: 0.1 } })).toMatchObject({ changed: true, where: "elsewhere", px: 400, share: 400 / (480 * 300) });
+    expect(400 / (480 * 300)).toBeGreaterThanOrEqual(ELSEWHERE_MIN_SHARE);
+    // With no action point (keys), the same counts by pixels alone.
+    expect(compare(a, painted(a, 300, 200, 310, 210, 0)).changed).toBe(true);
     expect(100).toBeGreaterThanOrEqual(SCREEN_MIN_PX);
+  });
+
+  test("a few pixels elsewhere are not a change of an action with a point: the 28 of a scroll that did nothing (2026-12-16)", () => {
+    // 28 pixels far from the point (an animation the noise probe missed): under 0.1 % of the picture.
+    const blip = painted(a, 400, 20, 407, 24, 0);
+    expect(compare(a, blip, { at: { x: 0.1, y: 0.9 } })).toMatchObject({ changed: false, px: 28 });
+    // The measured scroll of an inner box: 405 pixels around its point, 709 in all (0.48 %): a change, around.
+    const scrolled = painted(painted(a, 20, 120, 40, 140, 0), 20, 141, 37, 160, 0);
+    expect(compare(a, scrolled, { at: { x: 30 / 480, y: 140 / 300 }, scroll: true })).toMatchObject({ changed: true, where: "around" });
+    // A scroll is judged by more around its point than a click: a caret's blink there is not a scroll.
+    const caret = painted(a, 30, 140, 32, 150, 0);
+    expect(compare(a, caret, { at: { x: 30 / 480, y: 140 / 300 } }).changed).toBe(true);
+    expect(compare(a, caret, { at: { x: 30 / 480, y: 140 / 300 }, scroll: true }).changed).toBe(false);
+    expect(20).toBeLessThan(SCROLL_REGION_MIN_PX);
+    expect(shareWords(0.0048)).toBe("0.48% of the screen");
+    expect(shareWords(0.024)).toBe("2.4% of the screen");
+    expect(shareWords(0.35)).toBe("35% of the screen");
+  });
+
+  test("a call of scrolls only is judged as a scroll", () => {
+    expect(isScrollCall({ name: "computer", args: { commands: "scroll 500 500 0 300\nwait 200" } })).toBe(true);
+    expect(isScrollCall({ name: "computer", args: { commands: "scroll 500 500 0 300\nclick 1 1" } })).toBe(false);
+    expect(isScrollCall({ name: "computer", args: { commands: "wait 200" } })).toBe(false);
+    expect(isScrollCall({ name: "ui_act", args: { commands: "scroll 1 1 0 1" } })).toBe(false);
   });
 
   test("pictures of another size cannot be compared (the display changed): counted as a change", () => {

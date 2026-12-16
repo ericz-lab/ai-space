@@ -1,5 +1,5 @@
 /** A fake `DeskHost` and `ToolContext` for the tools' tests (not the shared fake_host.ts). */
-import { AxError, type ActionEvent, type AxAction, type AxActed, type AxFocused, type AxFound, type AxPressed, type Clicked, type ClickRoad, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskOp, type DeskPlace, type DeskInput, type Effect, type FrontApp, type InputMode, type NoteEvent, type OpenedApp, type ToolContext, type WindowAt } from "../types.ts";
+import { AxError, type ActionEvent, type AxAction, type AxActed, type AxFocused, type AxFound, type AxPressed, type Clicked, type ClickRoad, type RoadInput, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskOp, type DeskPlace, type DeskInput, type Effect, type FrontApp, type InputMode, type NoteEvent, type OpenedApp, type ToolContext, type WindowAt } from "../types.ts";
 
 export class FakeHost implements DeskHost {
   width = 1000;
@@ -42,9 +42,10 @@ export class FakeHost implements DeskHost {
   /** What `axFindNamed` answers, or the error it throws; default NOT_FOUND (the click goes to the point given). */
   found: AxFound | Error | ((pid: number, x: number, y: number, name: string) => AxFound) = new AxError("NOT_FOUND", "no element of that name near there; the point is on group");
   findCalls: { pid: number; x: number; y: number; name: string }[] = [];
-  /** What `clickBy` answers for each road, or the error it throws; default the rung itself. */
-  clicked: Partial<Record<ClickRoad, Clicked | Error>> = {};
-  clickCalls: { road: ClickRoad; pid: number; x: number; y: number }[] = [];
+  /** What `inputBy` answers for each road, or the error it throws (or a function of the input); default the rung itself. */
+  clicked: Partial<Record<ClickRoad, Clicked | Error | ((i: RoadInput) => Clicked | Error)>> = {};
+  /** Each `inputBy`: a plain left click as its point; anything else with its `input` too. */
+  clickCalls: { road: ClickRoad; pid: number; x?: number; y?: number; input?: RoadInput }[] = [];
   /** Called after each `send`, e.g. to abort mid-run. */
   onSend?: (i: DeskInput, n: number) => void;
 
@@ -81,9 +82,11 @@ export class FakeHost implements DeskHost {
     if (this.found instanceof Error) throw this.found;
     return typeof this.found === "function" ? this.found(pid, x, y, name) : this.found;
   }
-  async clickBy(road: ClickRoad, pid: number, x: number, y: number): Promise<Clicked> {
-    this.clickCalls.push({ road, pid, x, y });
-    const c = this.clicked[road];
+  async inputBy(road: ClickRoad, pid: number, input: RoadInput): Promise<Clicked> {
+    const plain = input.kind === "click" && (input.button ?? "left") === "left" && (input.count ?? 1) === 1;
+    this.clickCalls.push(plain ? { road, pid, x: input.x, y: input.y } : { road, pid, ...("x" in input ? { x: input.x, y: input.y } : {}), input });
+    const got = this.clicked[road];
+    const c = typeof got === "function" ? got(input) : got;
     if (c instanceof Error) throw c;
     return c ?? { rung: road };
   }

@@ -52,7 +52,7 @@ describe("livedeskPrompt", () => {
   test("two pointers: open_app, then the tree, then background computer; never the person's pointer unless allowed", () => {
     const tools = ["open_app", "computer", "ui_snapshot", "ui_act", "screenshot"];
     const p = livedeskPrompt({ viewOnly: false, tools });
-    const order = ["call open_app", "Then ui_snapshot with app set", "Only when the tree does not show what you need"].map((s) => p.indexOf(s));
+    const order = ["call open_app", "Then ui_snapshot with app set", "In other apps, only when the tree does not show what you need"].map((s) => p.indexOf(s));
     expect(order.every((i) => i > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     for (const s of ["Never open apps through Spotlight", "Never take their pointer or keyboard focus; when a step cannot be done in the background, say so and ask them", "ask them to do the step", "Never repeat a step whose result you have not checked", "an open panel"]) expect(p).toContain(s);
@@ -63,21 +63,24 @@ describe("livedeskPrompt", () => {
     expect(p).not.toContain("call desk");
   });
 
-  test("a browser: the page is in the tree, a click presses by accessibility, ui_snapshot + ui_act tried before the person is asked to click", () => {
+  test("a browser: work from the screenshot with computer click and scroll, no ui_snapshot first; the tree only after a click did not take", () => {
     const p = livedeskPrompt({ viewOnly: false, tools: ["open_app", "computer", "ui_snapshot", "ui_act"] });
-    for (const s of ["In a browser", "the page is in the tree too", "a computer click there goes through the browser's own route", "try ui_snapshot and ui_act once before you say you cannot do it", "Never ask the person to click something themself before you tried that"]) expect(p).toContain(s);
-    expect(p.indexOf("In a browser")).toBeLessThan(p.indexOf("Only when the tree does not show what you need"));
-    // Without the tree there is nothing to point it at.
-    expect(livedeskPrompt({ viewOnly: false, tools: ["computer"] })).not.toContain("In a browser");
-    // A click names what it clicks, and a retry goes by the rung the result names.
+    for (const s of ["In a browser", "work from the screenshot, with no ui_snapshot first", 'computer click x y "name"', "scroll with computer scroll x y dx dy", "the person's pointer does not move", "A hover does not reach the page", "try ui_snapshot with app set", "before you say you cannot do it", "Never ask the person to click something themself before you tried that"]) expect(p).toContain(s);
+    expect(p.indexOf("In a browser")).toBeLessThan(p.indexOf("In other apps, only when the tree does not show what you need"));
+    // With computer alone the browser line stays, without the tree's fallback.
     const c = livedeskPrompt({ viewOnly: false, tools: ["computer"] });
+    expect(c).toContain("In a browser");
+    expect(c).not.toContain("try ui_snapshot");
+    // Without computer the page is still in the tree.
+    expect(livedeskPrompt({ viewOnly: false, tools: ["ui_snapshot", "ui_act"] })).toContain("the page is in the tree too");
+    // A click names what it clicks, and a retry goes by the rung the result names.
     for (const s of ['click x y "name"', "Always give the name of what you click", "when the result says no visible change, send it once more with the from the result names"]) expect(c).toContain(s);
   });
 
   test("desk: asked-for system actions first, never as keys; failures said as the result says them", () => {
     const tools = ["desk", "open_app", "computer", "ui_snapshot", "ui_act", "screenshot"];
     const p = livedeskPrompt({ viewOnly: false, tools });
-    const order = ["call desk with that action", "call open_app", "Then ui_snapshot with app set", "Only when the tree does not show what you need"].map((s) => p.indexOf(s));
+    const order = ["call desk with that action", "call open_app", "Then ui_snapshot with app set", "In other apps, only when the tree does not show what you need"].map((s) => p.indexOf(s));
     expect(order.every((i) => i > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     for (const s of ["go to the desktop, switch to an app", "never sent as keys", "use desk activate", "Never invent a reason for a failure", "unless a result says NO_PERMISSION"]) expect(p).toContain(s);

@@ -420,18 +420,61 @@ describe("computer in the background", () => {
     const o = (await computerTool([], FAST).run({ commands: "click 500 200", app: "Chrome" }, old)) as Record<string, unknown>;
     expect(o).toMatchObject({ rung: "borrow", clicks: [{ rung: "borrow", why: expect.stringContaining("missing SLEventPostToPid") }] });
     expect(old.host.clickCalls.map((c) => c.road)).toEqual(["private", "borrow"]);
-    // Both off: events by pid, with the warning that they most likely did not take.
+    // Both off: refused with the reason, nothing sent (events by pid do not reach a Chromium page).
     const off = bg();
     off.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
     const f = (await computerTool([], FAST, { ladder: { private: false, borrow: false } }).run({ commands: "click 500 200", app: "Chrome" }, off)) as Record<string, unknown>;
-    const why = String((f.clicks as { why: string }[])[0]!.why);
-    expect(why).toContain("SPACE_LIVEDESK_PRIVATE_INPUT=0");
-    expect(why).toContain("SPACE_LIVEDESK_BORROW_POINTER=0");
-    expect(f).toMatchObject({ rung: "event", clicks: [{ rung: "event" }] });
+    expect(f).toMatchObject({ ok: false, line: 1, ran: 0 });
+    expect(String(f.error)).toContain("SPACE_LIVEDESK_PRIVATE_INPUT=0");
+    expect(String(f.error)).toContain("SPACE_LIVEDESK_BORROW_POINTER=0");
+    expect(String(f.error)).toContain("nothing was sent");
     expect(off.host.clickCalls).toEqual([]);
-    expect(off.host.sent.filter((i) => i.type === "pointer" && i.buttons === 1)).toHaveLength(1);
-    expect(String(f.warning)).toContain("most likely did not take");
-    expect(String(f.warning)).toContain('ui_snapshot with app "Chrome"');
+    expect(off.host.sent).toEqual([]);
+  });
+
+  test("a Chromium app: double, right, drag and scroll go by the private rung; a hover is not sent; keys and text go by pid", async () => {
+    const ctx = bg();
+    ctx.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+    ctx.host.clicked.private = { rung: "private", focus: true, ms: 110 };
+    const r = (await computerTool([], FAST).run({ commands: 'double 300 300\nright 300 300\ndrag 100 400 300 400\nscroll 100 500 0 600\nmove 400 400\ntype "hi"\nkey enter', app: "Chrome" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, ran: 7, clicks: [{ line: 1, op: "double", rung: "private", ms: 110 }, { line: 2, op: "right", rung: "private" }, { line: 3, op: "drag", rung: "private" }, { line: 4, op: "scroll", rung: "private" }] });
+    expect(ctx.host.clickCalls.map((c) => c.input)).toEqual([
+      { kind: "click", x: 0.3, y: 0.3, count: 2 },
+      { kind: "click", x: 0.3, y: 0.3, button: "right" },
+      { kind: "drag", x: 0.1, y: 0.4, x2: 0.3, y2: 0.4 },
+      { kind: "scroll", x: 0.1, y: 0.5, dx: 0, dy: 600 },
+    ]);
+    // Nothing of the pointer by pid: only the text and the keys.
+    expect(ctx.host.sent.map((i) => i.type)).toEqual(["text", "key", "key"]);
+    expect(String((r.notes as string[])[0])).toContain("a hover does not reach Chrome's page in the background");
+    expect(String(r.check)).toContain("double-clicked through the private route");
+    expect(String(r.check)).toContain("scrolled through the private route");
+    // A covered window stops the batch, nothing sent after.
+    const cov = bg();
+    cov.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+    cov.host.clicked.private = new AxError("COVERED", "the app has no window at that point");
+    const c = (await computerTool([], FAST).run({ commands: "scroll 100 500 0 600\nclick 1 1", app: "Chrome" }, cov)) as Record<string, unknown>;
+    expect(c).toMatchObject({ ok: false, line: 1, ran: 0 });
+    expect(String(c.error)).toContain("nothing was sent at 100 500");
+    expect(cov.host.clickCalls).toHaveLength(1);
+  });
+
+  test("from private: a native app's scroll and text go by the private rung; from borrow, keys still go by pid", async () => {
+    const ctx = bg();
+    const r = (await computerTool([], FAST).run({ commands: 'scroll 100 100 0 -300\ntype "a\\nb"\nkey cmd+a', from: "private" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, ran: 3, rung: "private", clicks: [{ op: "scroll" }, { op: "type" }, { op: "key" }] });
+    expect(ctx.host.clickCalls.map((c) => c.input)).toEqual([
+      { kind: "scroll", x: 0.1, y: 0.1, dx: 0, dy: -300 },
+      { kind: "keys", keys: [{ code: "", key: "a", mods: [] }, { code: "Enter", key: "Enter", mods: [] }, { code: "", key: "b", mods: [] }] },
+      { kind: "keys", keys: [{ code: "KeyA", key: "a", mods: ["MetaLeft"] }] },
+    ]);
+    expect(ctx.host.sent).toEqual([]);
+    expect(String(r.check)).not.toContain('from: "borrow"');
+    const b = bg();
+    const k = (await computerTool([], FAST).run({ commands: "key enter", from: "borrow" }, b)) as Record<string, unknown>;
+    expect(k).toMatchObject({ ok: true, ran: 1 });
+    expect(b.host.clickCalls).toEqual([]);
+    expect(b.host.sent.map((i) => i.type)).toEqual(["key", "key"]);
   });
 
   test("web content in another app is located, not pressed: the click goes to the element's centre by the private rung", async () => {

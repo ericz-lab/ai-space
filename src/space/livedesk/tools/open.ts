@@ -58,16 +58,23 @@ export function openAppTool(denyApps: string[], target: DeskTarget): Tool {
       if (!opened.launched) ctx.effect?.("none");
       target.current = { app: opened.app, ...(opened.bundle ? { bundle: opened.bundle } : {}), pid: opened.pid };
       if (!ctx.signal.aborted) ctx.wantScreenshot();
-      ctx.log(`open_app: ${opened.app} (pid ${opened.pid}${opened.launched ? ", launched" : ""}, ${opened.windows} windows)`);
-      const next =
-        opened.windows > 0
-          ? `call ui_snapshot with app "${opened.app}" and look at what it shows (a document, a dialog, an open panel) before the next step`
-          : `it has no window on screen: call ui_snapshot with app "${opened.app}", then read its menus with root=<the menubar's ref> (File > New, for example)`;
+      ctx.log(`open_app: ${opened.app} (pid ${opened.pid}${opened.launched ? ", launched" : ""}, ${opened.windows} windows, ${opened.onScreen ?? opened.windows} on screen)`);
+      const onScreen = opened.onScreen ?? opened.windows;
+      // Windows on another desktop (Space), minimised or of a hidden app are not on this screen: no input reaches them (2026-12-16, Chrome said "0 windows").
+      const next = opened.hidden
+        ? `the app is hidden: its ${opened.windows} window${opened.windows === 1 ? "" : "s"} show only after desk with action "unhide" (or "activate") and app "${opened.app}"`
+        : opened.windows > 0 && onScreen === 0
+          ? `its ${opened.windows} window${opened.windows === 1 ? " is" : "s are"} on another desktop (Space) or minimised, none on this screen: use desk with action "activate" and app "${opened.app}" first, then look at the screenshot`
+          : opened.windows > 0
+            ? `call ui_snapshot with app "${opened.app}" and look at what it shows (a document, a dialog, an open panel) before the next step`
+            : `it has no window open: call ui_snapshot with app "${opened.app}", then read its menus with root=<the menubar's ref> (File > New, for example)`;
       return {
         ok: true,
         app: opened.app,
         launched: opened.launched,
         windows: opened.windows,
+        ...(opened.onScreen !== undefined && opened.onScreen !== opened.windows ? { onScreen: opened.onScreen } : {}),
+        ...(opened.hidden ? { hidden: true } : {}),
         ...(opened.window ? { window: opened.window } : {}),
         background: "it stays behind the person's app; input for it goes to it alone",
         next,
