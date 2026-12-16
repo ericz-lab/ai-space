@@ -11,7 +11,7 @@ import { PERMISSION_MODES, type PermissionMode, RUNTIME_NAME_PATTERN } from "../
 import { parseTriggers } from "../scheduler/events.ts";
 import { assertSchedule, parseDuration } from "../scheduler/schedule.ts";
 import { assertTaskModel, DEFAULT_TIMEOUT_MS, type EventTrigger, TASK_NOTIFY_EVENTS, type Schedule, type Target, type TaskNotify, type TaskNotifyEvent } from "../scheduler/types.ts";
-import { isFields } from "../decode.ts";
+import { isFields, optionalNonEmpty as optionalString } from "../decode.ts";
 
 /**
  * App manifest (`space.yaml`) parsing.
@@ -508,12 +508,6 @@ export function parsePermissionMode(v: unknown, what: string): PermissionMode | 
 }
 
 // ---------------------------------------------------------------- helpers
-
-function optionalString(v: unknown, what: string): string | undefined {
-  if (v === undefined || v === null) return undefined;
-  if (typeof v !== "string" || !v.trim()) throw new Error(`${what} must be a non-empty string`);
-  return v.trim();
-}
 
 function stringList(v: unknown, what: string): string[] {
   if (v === undefined) return [];

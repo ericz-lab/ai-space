@@ -4,7 +4,7 @@ import { parseDuration } from "../scheduler/schedule.ts";
 import type { EventTrigger } from "../scheduler/types.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { CAPTURE_KINDS, type Capability, type CaptureKind, type CaptureSpec, DEFAULT_CALL_TIMEOUT_MS, type EventConsumption, type EventPublication, type EventsSpec, HTTP_METHODS, type HttpMethod, MAX_CALL_TIMEOUT_MS } from "./types.ts";
-import { isFields } from "../decode.ts";
+import { isFields, optionalNonEmpty as optionalString } from "../decode.ts";
 
 /**
  * The `events:` and `provides:` sections of space.yaml.
@@ -152,12 +152,6 @@ function parseHttp(raw: unknown, ctx: string): { method: HttpMethod; path: strin
   if (!(HTTP_METHODS as readonly string[]).includes(method)) throw new Error(`${ctx}: unsupported method ${method}`);
   if (typeof raw.path !== "string" || !raw.path.startsWith("/")) throw new Error(`${ctx}: path must start with / (on the app's own service)`);
   return { method: method as HttpMethod, path: raw.path };
-}
-
-function optionalString(v: unknown, what: string): string | undefined {
-  if (v === undefined || v === null) return undefined;
-  if (typeof v !== "string" || !v.trim()) throw new Error(`${what} must be a non-empty string`);
-  return v.trim();
 }
 
 /** `capture: { kinds: [image | text, …], title, i18n?: { zh: { title } } }` on a capability. */
