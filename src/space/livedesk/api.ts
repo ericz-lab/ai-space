@@ -9,6 +9,7 @@ import type { WsAttachment, WsData } from "../terminal/service.ts";
 import type { LivedeskConfig } from "./config.ts";
 import { DELEGATE_SYSTEM } from "./prompt.ts";
 import { type Clock, CLOSE_CODES, type LiveHost, LiveSession, type SessionRow } from "./session.ts";
+import type { TraceSink } from "./trace.ts";
 import type { LivedeskStatus, RealtimeAdapter, ServerMessage, Tool } from "./types.ts";
 
 /**
@@ -55,6 +56,8 @@ export type LivedeskServiceOptions = {
   modelFailed?: (provider: string, message: string) => void;
   clock?: Clock;
   log?: (line: string) => void;
+  /** A session's trace file (`SPACE_LIVEDESK_TRACE`, trace.ts `traceFiles`); none = the trace stays in memory. */
+  trace?: (id: string) => TraceSink | undefined;
 };
 
 export class LivedeskService {
@@ -113,6 +116,7 @@ export class LivedeskService {
     this.taken = true;
     const id = `ld${Date.now().toString(36)}${(++this.seq).toString(36)}`;
     let ws: ServerWebSocket<WsData> | undefined;
+    const trace = this.opts.trace?.(id);
     const session = new LiveSession({
       id,
       socket: {
@@ -128,6 +132,7 @@ export class LivedeskService {
       openHost: this.opts.openHost,
       tools: this.opts.tools(),
       config: c,
+      ...(trace ? { trace } : {}),
       ...(this.opts.clock ? { clock: this.opts.clock } : {}),
       ...(this.opts.record ? { record: this.opts.record } : {}),
       log: (l) => this.log(`${id}: ${l}`),

@@ -27,6 +27,14 @@ export const SETUP_TIMEOUT_MS = 15_000;
 export const OUTPUT_SAMPLE_RATE = 24_000;
 /** Messages held while a resumed socket opens (text, images, tool results; audio and frames are dropped). */
 export const MAX_HELD = 200;
+/**
+ * `turnComplete` of the image's client turn. false: the picture is added and no reply is asked for, but the
+ * reference says the server then "awaits additional messages before starting generation", an open client
+ * turn that may hold back the reply a `WHEN_IDLE` tool response should start. true: the picture alone
+ * starts the model's turn (and, on 3.8/3.1/2.5, "unconditionally interrupts generation"). Kept false, the
+ * meaning the contract gives `sendImage` (never starts a reply by itself); flip it to compare on the real model.
+ */
+export const IMAGE_TURN_COMPLETE: boolean = false;
 /** Resumptions one session may make: each connection lasts about ten minutes, a session at most 30 (docs/livedesk.md). */
 export const MAX_RESUMES = 10;
 
@@ -213,15 +221,15 @@ class Session implements RealtimeSession {
   }
 
   /**
-   * A client content turn with `turnComplete: false`: added to the conversation, no reply asked
-   * for. Not the realtime video stream, which the model reads at low detail. The API reference says
-   * client content interrupts what the model is generating, so the session core should send it
-   * between turns (after a batch of actions), not while the model speaks.
+   * A client content turn (`IMAGE_TURN_COMPLETE`): added to the conversation in order. The API reference
+   * says client content interrupts what the model is generating, so the session core sends it between
+   * turns (after a batch of actions), not while the model speaks. The session's default sends the sharp
+   * screenshot as a video frame instead (session.ts `SHARP_VIA`).
    */
   sendImage(jpeg: Uint8Array, text?: string): void {
     const parts: Fields[] = [{ inlineData: { mimeType: "image/jpeg", data: b64(jpeg) } }];
     if (text) parts.push({ text });
-    this.send({ clientContent: { turns: [{ role: "user", parts }], turnComplete: false } }, true);
+    this.send({ clientContent: { turns: [{ role: "user", parts }], turnComplete: IMAGE_TURN_COMPLETE } }, true);
   }
 
   sendText(text: string): void {

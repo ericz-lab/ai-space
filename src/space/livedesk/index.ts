@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { probeHost } from "../desktop/helper.ts";
 import type { ModelService } from "../model/service.ts";
 import { createLivedeskRoutes, delegateThrough, ledgerRow, LivedeskService } from "./api.ts";
@@ -8,6 +9,7 @@ import { openDeskHost } from "./host.ts";
 import { type RealtimeSource, resolveRealtime } from "./model.ts";
 import type { Price } from "../prices/price.ts";
 import { buildTools } from "./tools/index.ts";
+import { traceFiles } from "./trace.ts";
 
 export { LIVEDESK_DELEGATE_TAG } from "./api.ts";
 
@@ -19,6 +21,9 @@ export { LIVEDESK_DELEGATE_TAG } from "./api.ts";
  * `SPACE_LIVEDESK_FAKE=1` is the dry run (docs/livedesk.md#trying-it-without-a-model): the scripted model of
  * fake_model.ts and a `FakeDeskHost` that only records, so nothing on this screen is touched, no key is
  * needed, no permission asked and no ledger row written.
+ *
+ * `SPACE_LIVEDESK_TRACE=1` writes each session's trace (trace.ts) to `<data dir>/livedesk/trace/<session id>.jsonl`,
+ * the newest 20 kept. Read here rather than in config.ts: it is a debug switch of the session core alone.
  */
 export function createLivedesk(opts: {
   env: Record<string, string | undefined>;
@@ -37,6 +42,7 @@ export function createLivedesk(opts: {
   for (const w of warnings) console.warn(`[livedesk] ${w}`);
   const delegate = delegateThrough(opts.model, opts.delegateModel);
   const fake = config.fake;
+  const trace = opts.env.SPACE_LIVEDESK_TRACE === "1" ? traceFiles(join(opts.dataDir, "livedesk", "trace"), log) : undefined;
   const service = new LivedeskService({
     config,
     resolveModel: fake ? () => ({ adapter: new FakeModel({ log }), model: FAKE_MODEL }) : () => resolveRealtime(opts.gateway, config.model, { log }),
@@ -49,8 +55,9 @@ export function createLivedesk(opts: {
     },
     ...(fake ? {} : { record: ledgerRow(opts.model, (served) => opts.gateway?.priceOf(served)) }),
     modelFailed: (provider, message) => opts.gateway?.realtimeFailed(provider, message),
+    ...(trace ? { trace } : {}),
     log,
   });
-  if (config.enabled) log(`on${fake ? ", a dry run (SPACE_LIVEDESK_FAKE: no model, the screen untouched)" : ""}${config.viewOnly ? ", view only" : ""}; idle ${config.idleMs / 1000} s, max ${config.maxMs / 60_000} min`);
+  if (config.enabled) log(`on${fake ? ", a dry run (SPACE_LIVEDESK_FAKE: no model, the screen untouched)" : ""}${config.viewOnly ? ", view only" : ""}${trace ? ", traced" : ""}; idle ${config.idleMs / 1000} s, max ${config.maxMs / 60_000} min`);
   return { service, routes: createLivedeskRoutes({ service, localViewer: opts.localViewer }) };
 }

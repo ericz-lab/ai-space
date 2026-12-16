@@ -1,6 +1,7 @@
 import { boolean, decode, object, oneOf, optional, refine, string, tagged, text } from "../decode.ts";
 import { livedeskPrompt } from "./prompt.ts";
 import { ActionQueue, type CancelReason, type Job, type Outcome } from "./queue.ts";
+import { redact, SessionTrace, TRACE_TYPED_CHARS, type TraceSink, traceResult } from "./trace.ts";
 import type { ActionEvent, ClientMessage, DeskHost, DeskInput, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, Tool, ToolCall, ToolContext } from "./types.ts";
 
 /**
@@ -64,6 +65,10 @@ export type SessionOptions = {
   log?: (line: string) => void;
   /** Told once, after the session closed both sides. */
   onEnd?: (row: SessionRow) => void;
+  /** Where the trace's lines go (`SPACE_LIVEDESK_TRACE`); it is kept in memory either way (`LiveSession.trace`). */
+  trace?: TraceSink;
+  /** How the sharp screenshot goes up, and how wide; default `SHARP_VIA`, `SHARP_WIDTH`. */
+  sharp?: { via?: SharpVia; width?: number };
 };
 
 /** A confirm question nobody answered is a no (types.ts `ToolContext.confirm`). */
@@ -99,7 +104,20 @@ type HeldResult = { ref: Pick<ToolCall, "id" | "name">; result: unknown; schedul
  * A sharp screenshot on its way to the model, with the results it carries: being taken (no `jpeg` yet),
  * waiting for the model to be quiet, or `failed` (the results then go with a note).
  */
-type Shot = { line: string; gen: number; results: HeldResult[]; jpeg?: Uint8Array; failed?: string };
+type Shot = {
+  line: string;
+  gen: number;
+  results: HeldResult[];
+  jpeg?: Uint8Array;
+  failed?: string;
+  /** When it was asked for, when the picture came (the quiet cap counts from there). */
+  askedAt: number;
+  readyAt?: number;
+  /** The settle, the screenshot's timeout or the quiet cap. */
+  timer?: unknown;
+  /** The wait for quiet was traced. */
+  waitTraced?: boolean;
+};
 /** What the overlay last showed of a running call, to close its card when the tool did not. */
 type Shown = { id: string; label: string; kind: ActionEvent["kind"]; phase: ActionEvent["phase"]; at?: ActionEvent["at"]; box?: ActionEvent["box"] };
 
@@ -132,6 +150,46 @@ const MIC_BYTES_PER_SECOND = 16_000 * 2;
  * it has been this long without speech, or its turn completed.
  */
 export const QUIET_MS = 300;
+/**
+ * How the sharp screenshot reaches the model:
+ *
+ * - `video`: as one full-size frame of the realtime video stream (`sendFrame`), right before the held
+ *   results. Realtime input never cuts the model off, so it needs no wait for quiet, and it opens no client
+ *   turn. Google's reference says a `clientContent` turn with `turnComplete: false` makes the server "await
+ *   additional messages before starting generation", which is a likely reason the `when_idle` results after
+ *   it did not make the model go on for 18 to 35 s in the run of 2026-12-15. The model read a flight number
+ *   off such frames at 1280 px. The cost: realtime input is not ordered against the tool response, so the
+ *   frame may be read a moment after the result (each result says the frame was sent).
+ * - `turn`: as a client turn with a line of text (`sendImage`), after the model has been quiet (`QUIET_MS`,
+ *   at most `QUIET_CAP_MS`). Ordered before the results, but it cuts the model's speech and leaves a turn open.
+ *
+ * Switch here to compare the two on the real model.
+ */
+export type SharpVia = "video" | "turn";
+export const SHARP_VIA: SharpVia = "video";
+/**
+ * The sharp screenshot's width. A 3456x2234 screen at 1920 px is a JPEG of several hundred kilobytes (base64
+ * on the wire), and the model resamples every picture to its own token budget (`mediaResolution`) anyway;
+ * at 1280 px menu and button text stays readable (the run read a flight number at that width) and the picture
+ * is about half the bytes. The host's JPEG quality is the helper's own (host.ts takes no quality).
+ */
+export const SHARP_WIDTH = 1280;
+/** A screenshot not taken by then lets its held results go, with the "no screenshot" note (host.ts has its own 5 s). */
+export const SHOT_TIMEOUT_MS = 3000;
+/** In `turn` mode a ready screenshot waits for the model to be quiet at most this long, then goes anyway. */
+export const QUIET_CAP_MS = 1500;
+/**
+ * After a batch that acted on the screen, the screenshot waits for the screen to settle (an app launching or
+ * coming to the front draws for a while after the last key): until no low-rate frame has come for this long.
+ * The host sends a frame only when the picture changed (identical frames never arrive), at most one a second,
+ * so "no new frame" is the only sign of a still screen there is.
+ */
+export const SETTLE_MS = 800;
+/** The settle never waits longer than this from the batch's end. */
+export const SETTLE_MAX_MS = 1500;
+/** The model neither spoke nor called a tool this long after a batch's results went out: it is nudged, once per batch. */
+export const NUDGE_AFTER_MS = 20_000;
+export const NUDGE_LINE = "If the task is done, say so in one sentence; otherwise carry on.";
 /**
  * The runaway guard: screen actions answer `when_idle`, so each one makes the model go on, and a model
  * stuck in a loop would act on the screen without end. After this many serial tool calls with no word
@@ -190,13 +248,34 @@ export class LiveSession {
   private idleTimer: unknown;
   private maxTimer: unknown;
   private resumeTimer: unknown;
+  private nudgeTimer: unknown;
+
+  /** The session's trace (trace.ts): in memory always, in a file when a sink was given. */
+  readonly trace: SessionTrace;
+  private readonly via: SharpVia;
+  private readonly sharpWidth: number;
+  /** A serial tool of the batch sent input or acted on an element: the screen may still be changing. */
+  private actedInBatch = false;
+  /** A serial tool of the batch was answered (not cancelled): the model has something to go on from. */
+  private answeredInBatch = false;
+  private lastFrameAt = 0;
+  /** The model's speech as one span in the trace: its first chunk, chunks, bytes. */
+  private audioSpan: { at: number; chunks: number; bytes: number } | undefined;
+  private readonly toolStarted = new Map<string, number>();
 
   constructor(private readonly opts: SessionOptions) {
     this.clock = opts.clock ?? realClock;
     this.log = opts.log ?? (() => {});
+    this.trace = new SessionTrace(() => this.clock.now(), opts.trace);
+    this.via = opts.sharp?.via ?? SHARP_VIA;
+    this.sharpWidth = opts.sharp?.width ?? SHARP_WIDTH;
     for (const t of opts.tools) this.tools.set(t.decl.name, t);
     this.queue = new ActionQueue({
-      run: (job, signal) => job.tool.run(job.call.args, this.context(job, signal)),
+      run: (job, signal) => {
+        this.toolStarted.set(job.call.id, this.clock.now());
+        this.trace.add("tool.start", { id: job.call.id, name: job.call.name });
+        return job.tool.run(job.call.args, this.context(job, signal));
+      },
       done: (job, outcome) => this.toolDone(job, outcome),
       serialIdle: () => this.batchEnded(),
       changed: () => this.updateState(),
@@ -222,9 +301,12 @@ export class LiveSession {
       if (!this.started) return this.refuse("invalid_request", (e as Error).message);
       return this.send({ type: "error", code: "invalid_request", message: (e as Error).message });
     }
+    this.trace.add("client", clientFields(msg));
     if (!this.started) {
       if (msg.type !== "start") return this.refuse("invalid_request", "the first message must be start");
       this.started = true;
+      this.trace.restart();
+      this.trace.add("start", { language: msg.language ?? "" });
       this.clock.clearTimeout(this.startTimer);
       this.language = msg.language ?? "";
       void this.begin();
@@ -238,6 +320,7 @@ export class LiveSession {
         this.rt.sendText(msg.text);
         this.typedChars += msg.text.length;
         this.unattended = 0;
+        this.cancelNudge();
         this.thinking = true;
         this.touch();
         return this.updateState();
@@ -286,7 +369,11 @@ export class LiveSession {
     const host = this.host;
     host.onClosed((reason) => this.end(reason ? `screen closed: ${reason}` : "screen closed", true));
     host.onFrame((jpeg) => {
-      if (this.ready) this.rt?.sendFrame(jpeg);
+      // A frame means the picture changed (the host drops identical ones): the settle counts from the last.
+      this.lastFrameAt = this.clock.now();
+      if (!this.ready || !this.rt) return;
+      this.rt.sendFrame(jpeg);
+      this.trace.frame(jpeg.byteLength);
     });
     host.onUserInput(() => this.personUsedInput());
     if (!(await this.openModel())) return;
@@ -336,12 +423,14 @@ export class LiveSession {
   /** Never awaits: everything slow happens in the queue or on a detached promise. */
   private modelEvent(gen: number, e: RealtimeEvent): void {
     if (this.ended || gen !== this.gen) return;
+    this.traceModel(e);
     switch (e.type) {
       case "ready":
         return this.log(`model ready: ${e.model}`);
       case "audio":
         this.opts.socket.send(e.pcm);
         this.speaking = true;
+        this.cancelNudge();
         this.clock.clearTimeout(this.quietTimer);
         this.quietTimer = this.clock.setTimeout(() => this.quiet(), QUIET_MS);
         this.thinking = false;
@@ -354,11 +443,14 @@ export class LiveSession {
           this.thinking = true;
           this.unattended = 0;
         }
+        // The model speaking, or the person: either way it is not stuck.
+        this.cancelNudge();
         if (e.role === "user" && e.final) this.heardAnswer(e.text);
         this.touch();
         return this.updateState();
       case "toolCall":
         this.touch();
+        this.cancelNudge();
         for (const call of e.calls) {
           const tool = this.tools.get(call.name);
           if (!tool) {
@@ -367,6 +459,7 @@ export class LiveSession {
           }
           if (tool.lane === "serial" && ++this.unattended > MAX_UNATTENDED_CALLS) {
             this.log(`${call.name} not run: ${MAX_UNATTENDED_CALLS} actions in a row without the person`);
+            this.trace.add("tool.refused", { id: call.id, name: call.name, why: "unattended" });
             this.rt?.sendToolResult(
               call,
               { error: `Not run: you have made ${MAX_UNATTENDED_CALLS} actions in a row without hearing from the person. Stop here, say in a sentence what you have done and where you are, and ask the person how to go on.` },
@@ -384,6 +477,8 @@ export class LiveSession {
       case "interrupted":
         this.send({ type: "flush" });
         this.speaking = false;
+        this.endAudioSpan("interrupted");
+        this.cancelNudge();
         // A question is open: the person speaking over the model is most likely answering it, and nothing
         // acts while it waits (the confirm holds the serial lane), so the question stays for their words.
         if (!this.confirms.size) this.clearActions();
@@ -391,6 +486,7 @@ export class LiveSession {
       case "turnComplete":
         this.speaking = false;
         this.thinking = false;
+        this.endAudioSpan("turnComplete");
         this.flushShots();
         return this.updateState();
       case "usage": {
@@ -438,7 +534,9 @@ export class LiveSession {
     if (!host) throw new Error("no desktop host");
     const id = job.call.id;
     return {
-      host: this.gate.wrap(host, signal),
+      host: this.gate.wrap(host, signal, () => {
+        this.actedInBatch = true;
+      }),
       signal,
       show: (a) => {
         if (this.ended || signal.aborted) return;
@@ -469,7 +567,17 @@ export class LiveSession {
     const wanted = this.wantShot.delete(call.id);
     const gen = this.callGen.get(call.id);
     this.callGen.delete(call.id);
+    const began = this.toolStarted.get(call.id);
+    this.toolStarted.delete(call.id);
     if (this.ended) return;
+    this.trace.add("tool.end", {
+      id: call.id,
+      name: call.name,
+      ...(began !== undefined ? { ms: this.clock.now() - began } : {}),
+      outcome: outcome.kind,
+      ...(outcome.kind === "ok" ? { result: traceResult(outcome.result) } : outcome.kind === "failed" ? { error: traceResult(outcome.error) } : { reason: outcome.reason }),
+      ...(wanted ? { held: true } : {}),
+    });
     this.touch();
     // The overlay's card for the call ends whatever the tool said last.
     if (shown?.phase === "start") {
@@ -486,6 +594,7 @@ export class LiveSession {
       return;
     }
     this.answered = true;
+    if (tool.lane === "serial") this.answeredInBatch = true;
     let answer: { result: unknown; scheduling: Scheduling };
     if (outcome.kind === "ok") answer = { result: outcome.result === undefined ? { ok: true } : outcome.result, scheduling: tool.scheduling };
     else {
@@ -501,35 +610,84 @@ export class LiveSession {
   /** After a batch of serial tools: one sharp screenshot, if any of them asked, carrying their held answers. */
   private batchEnded(): void {
     this.updateState();
-    if (!this.shotLabels.length && !this.heldResults.length) return;
+    const acted = this.actedInBatch;
+    const answered = this.answeredInBatch;
+    this.actedInBatch = false;
+    this.answeredInBatch = false;
+    this.trace.add("batch.end", { acted, held: this.heldResults.length });
+    if (!this.shotLabels.length && !this.heldResults.length) {
+      // Its results went out as each tool ended: the model goes on from them, or is nudged.
+      if (answered) this.armNudge();
+      return;
+    }
     const labels = this.shotLabels;
     const results = this.heldResults;
     this.shotLabels = [];
     this.heldResults = [];
-    this.sendScreenshot(`screen after: ${labels.join(", ")}`, results);
+    this.sendScreenshot(`screen after: ${labels.join(", ")}`, results, acted);
   }
 
   /**
-   * Takes a sharp screenshot on a detached promise (the event loop never waits for it) and queues it; it
-   * goes up when the model is quiet, then the results it carries. A screenshot that cannot be taken still
-   * lets the results go, with a note saying so.
+   * Queues a sharp screenshot and takes it on a detached promise (the event loop never waits for it); after
+   * actions, once the screen settled (`SETTLE_MS`). It goes up (`SHARP_VIA`), then the results it carries. A
+   * screenshot that cannot be taken, or is not taken within `SHOT_TIMEOUT_MS`, still lets the results go,
+   * with a note saying so.
    */
-  private sendScreenshot(line: string, results: HeldResult[] = []): void {
+  private sendScreenshot(line: string, results: HeldResult[] = [], settle = false): void {
     if (this.ended) return;
-    const shot: Shot = { line, gen: this.gen, results };
+    const shot: Shot = { line, gen: this.gen, results, askedAt: this.clock.now() };
     this.shots.push(shot);
+    this.trace.add("shot.requested", { line, results: results.map((r) => r.ref.id), settle });
+    if (settle) this.settle(shot);
+    else this.take(shot);
+  }
+
+  /** Until no frame has come for SETTLE_MS (a frame = the picture changed), at most SETTLE_MAX_MS. */
+  private settle(shot: Shot): void {
+    if (this.ended || !this.shots.includes(shot)) return;
+    const now = this.clock.now();
+    const last = Math.max(shot.askedAt, this.lastFrameAt);
+    const due = Math.min(shot.askedAt + SETTLE_MAX_MS, last + SETTLE_MS);
+    if (now >= due) {
+      this.trace.add("shot.settled", { ms: now - shot.askedAt, still: now - last >= SETTLE_MS });
+      return this.take(shot);
+    }
+    shot.timer = this.clock.setTimeout(() => this.settle(shot), due - now);
+  }
+
+  private take(shot: Shot): void {
+    if (this.ended || !this.shots.includes(shot)) return;
     const host = this.host;
     if (!host) {
       shot.failed = "the desktop host is gone";
       return this.flushShots();
     }
-    void host.screenshot().then(
+    const at = this.clock.now();
+    shot.timer = this.clock.setTimeout(() => {
+      if (shot.jpeg || shot.failed !== undefined) return;
+      shot.failed = `it took longer than ${SHOT_TIMEOUT_MS / 1000} s`;
+      this.trace.add("shot.failed", { ms: this.clock.now() - at, error: shot.failed });
+      this.log(`screenshot failed: ${shot.failed}`);
+      this.flushShots();
+    }, SHOT_TIMEOUT_MS);
+    void host.screenshot(this.sharpWidth).then(
       (s) => {
+        if (shot.failed !== undefined) {
+          // Timed out: its results already went with the note.
+          this.trace.add("shot.late", { ms: this.clock.now() - at });
+          return;
+        }
+        this.clock.clearTimeout(shot.timer);
         shot.jpeg = s.jpeg;
+        shot.readyAt = this.clock.now();
+        this.trace.add("shot.taken", { ms: shot.readyAt - at, bytes: s.jpeg.byteLength, width: s.width, height: s.height });
         this.flushShots();
       },
       (e: unknown) => {
+        if (shot.failed !== undefined) return;
+        this.clock.clearTimeout(shot.timer);
         shot.failed = e instanceof Error ? e.message : String(e);
+        this.trace.add("shot.failed", { ms: this.clock.now() - at, error: shot.failed });
         this.log(`screenshot failed: ${shot.failed}`);
         this.flushShots();
       },
@@ -540,40 +698,130 @@ export class LiveSession {
   private quiet(): void {
     if (this.ended) return;
     this.speaking = false;
+    this.endAudioSpan("quiet");
     this.flushShots();
     this.updateState();
   }
 
   /**
-   * Sends the screenshots that are ready, in order, each followed by the results it carries: an image is a
-   * client turn that cuts the model off, so it goes only while the model is not speaking. One still being
-   * taken holds the ones behind it, so results keep their order.
+   * Sends the screenshots that are ready, in order, each followed by the results it carries. As a video
+   * frame it goes at once; as a client turn (which cuts the model off) only while the model is not
+   * speaking, or once it has waited QUIET_CAP_MS. One still settling or being taken holds the ones behind
+   * it, so results keep their order.
    */
   private flushShots(): void {
     while (!this.ended && this.shots.length) {
       const shot = this.shots[0]!;
       if (shot.gen !== this.gen) {
         // An older connection's: its calls are gone with it.
-        this.shots.shift();
+        this.dropShot();
         continue;
       }
       if (shot.failed !== undefined) {
-        this.shots.shift();
+        this.dropShot();
         this.sendHeld(shot.results, `no screenshot could be taken (${shot.failed}): look at the live view, or call screenshot`);
         continue;
       }
-      if (!shot.jpeg || this.speaking) return;
-      this.shots.shift();
-      this.rt?.sendImage(shot.jpeg, shot.line);
-      this.sendHeld(shot.results);
+      if (!shot.jpeg || shot.readyAt === undefined) return;
+      const waited = this.clock.now() - shot.readyAt;
+      if (this.via === "turn" && this.speaking && waited < QUIET_CAP_MS) {
+        if (!shot.waitTraced) {
+          shot.waitTraced = true;
+          this.trace.add("shot.wait", { for: "quiet" });
+          // The cap: a model that keeps talking does not hold the results for ever.
+          shot.timer = this.clock.setTimeout(() => this.flushShots(), QUIET_CAP_MS - waited);
+        }
+        return;
+      }
+      this.dropShot();
+      this.trace.add("shot.sent", { via: this.via, bytes: shot.jpeg.byteLength, waitedMs: waited, sinceAskedMs: this.clock.now() - shot.askedAt, ...(this.speaking ? { overSpeech: true } : {}) });
+      if (this.via === "video") {
+        this.rt?.sendFrame(shot.jpeg);
+        this.sendHeld(shot.results, "a sharp screenshot taken after this went up just before it, as the latest video frame");
+      } else {
+        this.rt?.sendImage(shot.jpeg, shot.line);
+        this.sendHeld(shot.results);
+      }
     }
   }
 
+  /** The first screenshot leaves the queue, its timer with it. */
+  private dropShot(): void {
+    const shot = this.shots.shift();
+    if (shot) this.clock.clearTimeout(shot.timer);
+  }
+
   private sendHeld(results: HeldResult[], note?: string): void {
+    const sent: string[] = [];
     for (const h of results) {
       if (h.gen !== this.gen || !this.rt) continue;
       this.rt.sendToolResult(h.ref, note ? withNote(h.result, note) : h.result, h.scheduling);
+      sent.push(h.ref.id);
     }
+    if (!sent.length) return;
+    this.trace.add("results.sent", { ids: sent, ...(note ? { note } : {}) });
+    this.armNudge();
+  }
+
+  /**
+   * A batch's results went out: if the model neither speaks nor calls a tool for NUDGE_AFTER_MS while the
+   * person is silent, it is asked once whether it is done (it has been seen to stop without saying so).
+   * Armed once per batch; speech, a call, the person's words, an interrupt or a pause call it off.
+   */
+  private armNudge(): void {
+    this.clock.clearTimeout(this.nudgeTimer);
+    this.nudgeTimer = this.clock.setTimeout(() => {
+      this.nudgeTimer = undefined;
+      if (this.ended || !this.rt) return;
+      if (this.queue.serialBusy || this.shots.length || this.confirms.size || this.autoPaused || this.manualPaused || this.speaking) return;
+      this.trace.add("nudge", { afterMs: NUDGE_AFTER_MS });
+      this.log("the model went quiet after a batch's results: nudged");
+      this.rt.sendText(NUDGE_LINE);
+    }, NUDGE_AFTER_MS);
+  }
+
+  private cancelNudge(): void {
+    if (this.nudgeTimer === undefined) return;
+    this.clock.clearTimeout(this.nudgeTimer);
+    this.nudgeTimer = undefined;
+  }
+
+  /** The model's events in the trace (audio as spans: `endAudioSpan`). */
+  private traceModel(e: RealtimeEvent): void {
+    switch (e.type) {
+      case "audio":
+        if (!this.audioSpan) {
+          this.audioSpan = { at: this.clock.now(), chunks: 0, bytes: 0 };
+          this.trace.add("model.audio.start");
+        }
+        this.audioSpan.chunks++;
+        this.audioSpan.bytes += e.pcm.byteLength;
+        return;
+      case "transcript":
+        if (e.final) this.trace.add("model.transcript", { role: e.role, text: e.text });
+        return;
+      case "toolCall":
+        return this.trace.add("model.toolCall", { calls: e.calls.map((c) => ({ id: c.id, name: c.name, args: redact(c.args) })) });
+      case "toolCancel":
+        return this.trace.add("model.toolCancel", { ids: e.ids });
+      case "usage":
+        return this.trace.add("model.usage", { inputTokens: e.inputTokens ?? 0, outputTokens: e.outputTokens ?? 0 });
+      case "error":
+        return this.trace.add("model.error", { message: e.message, retryable: e.retryable });
+      case "closed":
+        return this.trace.add("model.closed", { reason: e.reason });
+      case "ready":
+        return this.trace.add("model.ready", { model: e.model });
+      default:
+        return this.trace.add(`model.${e.type}`);
+    }
+  }
+
+  private endAudioSpan(why: string): void {
+    const a = this.audioSpan;
+    if (!a) return;
+    this.audioSpan = undefined;
+    this.trace.add("model.audio.end", { ms: this.clock.now() - a.at, chunks: a.chunks, bytes: a.bytes, by: why });
   }
 
   /** The model withdrew calls whose answers are held: they are dropped unanswered, as the queue drops its own. */
@@ -625,8 +873,11 @@ export class LiveSession {
 
   /** The person spoke over it or pressed the hotkey: speech flushed, actions cleared, the model told. */
   private interrupt(line: string): void {
+    this.trace.add("interrupt", { by: "client" });
     this.send({ type: "flush" });
     this.speaking = false;
+    this.endAudioSpan("interrupt");
+    this.cancelNudge();
     this.clearActions();
     this.rt?.sendText(line);
     this.touch();
@@ -643,7 +894,9 @@ export class LiveSession {
     this.queue.resume();
     // Answers held for a screenshot are cut off too, before the calls behind them; their screenshots are not sent.
     const held = [...this.shots.flatMap((s) => s.results), ...this.heldResults];
+    for (const s of this.shots) if (s.results.length) this.clock.clearTimeout(s.timer);
     this.shots = this.shots.filter((s) => !s.results.length);
+    if (held.length) this.trace.add("results.cancelled", { ids: held.map((h) => h.ref.id), reason });
     this.heldResults = [];
     this.shotLabels = [];
     for (const h of held) if (h.gen === this.gen) this.rt?.sendToolResult(h.ref, { cancelled: true, reason: cancelWhy(reason) }, "silent");
@@ -665,6 +918,8 @@ export class LiveSession {
   }
 
   private hold(by: "input" | "manual"): void {
+    this.trace.add("pause", { by });
+    this.cancelNudge();
     if (by === "manual") {
       this.manualPaused = true;
       this.autoPaused = false;
@@ -677,6 +932,7 @@ export class LiveSession {
 
   private resumeActions(line: string): void {
     if (this.ended) return;
+    this.trace.add("resume");
     this.clock.clearTimeout(this.resumeTimer);
     this.autoPaused = false;
     this.manualPaused = false;
@@ -705,6 +961,7 @@ export class LiveSession {
     const s = this.derive();
     if (s === this.state) return;
     this.state = s;
+    this.trace.add("state", { state: s });
     this.send({ type: "state", state: s, ...(reason ? { reason } : {}) });
   }
 
@@ -746,7 +1003,8 @@ export class LiveSession {
   /** Every end: the model and the host closed, `closed` sent, one ledger row (once the model was asked). */
   end(reason: string, ok: boolean, code = 1000): void {
     if (this.ended) return;
-    for (const t of [this.startTimer, this.idleTimer, this.maxTimer, this.resumeTimer, this.quietTimer]) this.clock.clearTimeout(t);
+    for (const t of [this.startTimer, this.idleTimer, this.maxTimer, this.resumeTimer, this.quietTimer, this.nudgeTimer]) this.clock.clearTimeout(t);
+    for (const s of this.shots) this.clock.clearTimeout(s.timer);
     this.shots = [];
     this.heldResults = [];
     // Before the queue stops: its abort would settle the question as an interrupt.
@@ -795,7 +1053,23 @@ export class LiveSession {
         this.log(`ledger row not written: ${(e as Error).message}`);
       }
     }
+    this.endAudioSpan("end");
+    this.trace.end({ reason, ok, durationMs: row.durationMs });
     this.opts.onEnd?.(row);
+  }
+}
+
+/** A client message for the trace: its type and what it carries, the typed line cut (trace.ts). */
+function clientFields(m: ClientMessage): Record<string, unknown> {
+  switch (m.type) {
+    case "text":
+      return { type: m.type, chars: m.text.length, text: m.text.slice(0, TRACE_TYPED_CHARS) };
+    case "confirm":
+      return { type: m.type, id: m.id, allow: m.allow };
+    case "pause":
+      return { type: m.type, paused: m.paused };
+    default:
+      return { type: m.type };
   }
 }
 
@@ -867,7 +1141,7 @@ class InputGate {
    * releases of what it holds down go out (a tool lets go of its keys and buttons on the way out), so an
    * interrupt never leaves a modifier or a button stuck down; nothing else does.
    */
-  wrap(host: DeskHost, signal: AbortSignal): DeskHost {
+  wrap(host: DeskHost, signal: AbortSignal, acted: () => void = () => {}): DeskHost {
     const keys = new Set<string>();
     let buttons = 0;
     return {
@@ -903,6 +1177,7 @@ class InputGate {
           }
           return;
         }
+        acted();
         if (this.held) this.buffer.push({ host, input });
         else host.send(input);
       },
@@ -912,6 +1187,7 @@ class InputGate {
       axAct: async (ref, action, value) => {
         await this.wait(signal);
         if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("cancelled");
+        acted();
         return host.axAct(ref, action, value);
       },
       // The session owns the host: a tool closing it would end the session from under itself.

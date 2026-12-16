@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { type Clock, CONFIRM_TIMEOUT_MS, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, RESUME_AFTER_MS, type SessionRow, spokenAnswer } from "./session.ts";
+import { type Clock, CONFIRM_TIMEOUT_MS, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, NUDGE_AFTER_MS, NUDGE_LINE, QUIET_CAP_MS, RESUME_AFTER_MS, SETTLE_MAX_MS, SETTLE_MS, SHARP_WIDTH, type SessionRow, type SharpVia, SHOT_TIMEOUT_MS, spokenAnswer } from "./session.ts";
+import type { TraceSink } from "./trace.ts";
 import { screenshotTool } from "./tools/screenshot.ts";
 import { Cancelled, type AxSnapshot, type DeskInput, type RealtimeAdapter, type RealtimeEvent, type RealtimeOpen, type RealtimeSession, type Scheduling, type ServerMessage, type Tool, type ToolContext } from "./types.ts";
 
@@ -103,8 +104,10 @@ class FakeHost implements LiveHost {
   }
   /** "fail": the screenshot rejects; "hang": it never settles. */
   shotMode: "ok" | "fail" | "hang" = "ok";
-  async screenshot() {
+  widths: (number | undefined)[] = [];
+  async screenshot(maxWidth?: number) {
     this.shots++;
+    this.widths.push(maxWidth);
     if (this.shotMode === "fail") throw new Error("capture failed");
     if (this.shotMode === "hang") await new Promise(() => {});
     return { jpeg: new Uint8Array([1, 2, 3]), width: 1920, height: 1080 };
@@ -173,7 +176,8 @@ function handTool(name: string, lane: "serial" | "background" = "serial", schedu
   return { tool, runs };
 }
 
-function setup(o: { tools?: Tool[]; idleMs?: number; maxMs?: number } = {}) {
+/** `via` defaults to the client turn here: most tests below were written for it; "the sharp screenshot as a video frame" covers the other. */
+function setup(o: { tools?: Tool[]; idleMs?: number; maxMs?: number; via?: SharpVia; trace?: TraceSink } = {}) {
   const clock = new FakeClock();
   const adapter = new FakeAdapter();
   const host = new FakeHost();
@@ -191,6 +195,8 @@ function setup(o: { tools?: Tool[]; idleMs?: number; maxMs?: number } = {}) {
     clock,
     record: (r) => rows.push(r),
     onEnd: () => ends++,
+    sharp: { via: o.via ?? "turn" },
+    ...(o.trace ? { trace: o.trace } : {}),
   });
   const start = async () => {
     session.handleText(JSON.stringify({ type: "start", language: "en" }));
@@ -920,5 +926,253 @@ describe("the runaway guard", () => {
       s.adapter.last.emit({ type: "interrupted" });
       await tick();
     }
+  });
+});
+
+describe("the sharp screenshot as a video frame", () => {
+  /** The screenshot's frame is 3 bytes (FakeHost), a low-rate frame 10. */
+  const trail = (s: ReturnType<typeof setup>) =>
+    s.adapter.last.sent.flatMap((m) => (m.kind === "frame" && m.bytes === 3 ? ["shot"] : m.kind === "image" ? [`image ${m.text}`] : m.kind === "result" ? [`result ${m.id}`] : []));
+
+  test("goes up at once, also while the model speaks, then the held results with a note; at SHARP_WIDTH", async () => {
+    const act = handTool("act", "serial", "when_idle");
+    const s = setup({ tools: [act.tool], via: "video" });
+    await s.start();
+    s.call("1", "act");
+    await tick();
+    s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish({ ok: true });
+    await tick();
+    await tick();
+    expect(trail(s)).toEqual(["shot", "result 1"]);
+    expect(s.host.widths).toEqual([SHARP_WIDTH]);
+    expect(s.adapter.last.results()[0]!.result).toMatchObject({ ok: true, screenshot: expect.stringContaining("latest video frame") });
+    expect(s.session.trace.events.find((e) => e.ev === "shot.sent")).toMatchObject({ via: "video", bytes: 3, overSpeech: true });
+  });
+});
+
+describe("waits that end", () => {
+  const trail = (s: ReturnType<typeof setup>) =>
+    s.adapter.last.sent.flatMap((m) => (m.kind === "image" ? ["image"] : m.kind === "frame" && m.bytes === 3 ? ["shot"] : m.kind === "result" ? [`result ${m.id}`] : []));
+
+  test("turn: a model that keeps talking holds the image at most QUIET_CAP_MS", async () => {
+    const act = handTool("act", "serial", "when_idle");
+    const s = setup({ tools: [act.tool], via: "turn" });
+    await s.start();
+    s.call("1", "act");
+    await tick();
+    const speak = () => s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    speak();
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish(null);
+    await tick();
+    await tick();
+    for (let t = 0; t < QUIET_CAP_MS - 200; t += 200) {
+      s.clock.advance(200);
+      speak();
+    }
+    expect(trail(s)).toEqual([]);
+    s.clock.advance(200);
+    expect(trail(s)).toEqual(["image", "result 1"]);
+    expect(s.session.trace.events.find((e) => e.ev === "shot.sent")).toMatchObject({ via: "turn", waitedMs: QUIET_CAP_MS, overSpeech: true });
+  });
+
+  test("a screenshot not taken within SHOT_TIMEOUT_MS lets the results go with the note; the late one is dropped", async () => {
+    type Shot = Awaited<ReturnType<FakeHost["screenshot"]>>;
+    let resolve: (v: Shot) => void = () => {};
+    const act = handTool("act", "serial", "when_idle");
+    const s = setup({ tools: [act.tool], via: "video" });
+    await s.start();
+    s.host.screenshot = () => new Promise<Shot>((r) => (resolve = r));
+    s.call("1", "act");
+    await tick();
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish({ ok: true });
+    await tick();
+    s.clock.advance(SHOT_TIMEOUT_MS - 1);
+    expect(trail(s)).toEqual([]);
+    s.clock.advance(1);
+    expect(trail(s)).toEqual(["result 1"]);
+    expect(s.adapter.last.results()[0]!.result).toMatchObject({ screenshot: expect.stringContaining("no screenshot could be taken (it took longer than 3 s)") });
+    resolve({ jpeg: new Uint8Array([1, 2, 3]), width: 1, height: 1 });
+    await tick();
+    expect(trail(s)).toEqual(["result 1"]);
+    expect(s.session.trace.events.some((e) => e.ev === "shot.late")).toBe(true);
+  });
+
+  test("after input the screenshot waits for the screen to settle: SETTLE_MS without a frame, at most SETTLE_MAX_MS", async () => {
+    const act = handTool("act", "serial", "when_idle");
+    const s = setup({ tools: [act.tool], via: "video" });
+    await s.start();
+    const batch = async (id: string) => {
+      s.call(id, "act");
+      await tick();
+      const run = act.runs.at(-1)!;
+      run.ctx.host.send({ type: "key", code: "Enter", key: "Enter", down: true });
+      run.ctx.wantScreenshot();
+      run.finish(null);
+      await tick();
+    };
+    // A still screen: SETTLE_MS.
+    await batch("1");
+    s.clock.advance(SETTLE_MS - 1);
+    expect(s.host.shots).toBe(0);
+    s.clock.advance(1);
+    await tick();
+    expect(s.host.shots).toBe(1);
+    expect(trail(s)).toEqual(["shot", "result 1"]);
+    // A frame in the window (the app still drawing) moves it on.
+    await batch("2");
+    s.clock.advance(500);
+    s.host.pushFrame();
+    s.clock.advance(SETTLE_MS - 1);
+    expect(s.host.shots).toBe(1);
+    s.clock.advance(1);
+    await tick();
+    expect(s.host.shots).toBe(2);
+    // Frames that keep coming: SETTLE_MAX_MS at most.
+    await batch("3");
+    for (let i = 0; i < 3; i++) {
+      s.clock.advance(400);
+      s.host.pushFrame();
+    }
+    s.clock.advance(SETTLE_MAX_MS - 1200 - 1);
+    expect(s.host.shots).toBe(2);
+    s.clock.advance(1);
+    await tick();
+    expect(s.host.shots).toBe(3);
+    expect(s.session.trace.events.filter((e) => e.ev === "shot.settled").map((e) => e.ms)).toEqual([SETTLE_MS, 500 + SETTLE_MS, SETTLE_MAX_MS]);
+  });
+
+  test("screenshot() alone (no input) is taken at once", async () => {
+    const s = setup({ tools: [screenshotTool], via: "video" });
+    await s.start();
+    s.call("1", "screenshot");
+    await tick();
+    await tick();
+    await tick();
+    expect(trail(s)).toEqual(["shot", "result 1"]);
+  });
+});
+
+describe("the nudge", () => {
+  const nudges = (s: ReturnType<typeof setup>) => s.adapter.last.sent.filter((m) => m.kind === "text" && m.text === NUDGE_LINE).length;
+  const batch = async (s: ReturnType<typeof setup>, act: ReturnType<typeof handTool>, id: string) => {
+    s.call(id, "act");
+    await tick();
+    act.runs.at(-1)!.ctx.wantScreenshot();
+    act.runs.at(-1)!.finish(null);
+    await tick();
+    await tick();
+  };
+
+  test("a model silent for NUDGE_AFTER_MS after a batch's results is nudged once", async () => {
+    const act = handTool("act", "serial", "when_idle");
+    const s = setup({ tools: [act.tool], via: "video", idleMs: 0 });
+    await s.start();
+    await batch(s, act, "1");
+    s.clock.advance(NUDGE_AFTER_MS - 1);
+    expect(nudges(s)).toBe(0);
+    s.clock.advance(1);
+    expect(nudges(s)).toBe(1);
+    s.clock.advance(NUDGE_AFTER_MS * 3);
+    expect(nudges(s)).toBe(1);
+    expect(s.session.trace.events.filter((e) => e.ev === "nudge")).toHaveLength(1);
+    // The next batch may be nudged again.
+    await batch(s, act, "2");
+    s.clock.advance(NUDGE_AFTER_MS);
+    expect(nudges(s)).toBe(2);
+  });
+
+  test("speech, a call or the person's words call it off", async () => {
+    const act = handTool("act", "serial", "when_idle");
+    const s = setup({ tools: [act.tool], via: "video", idleMs: 0 });
+    await s.start();
+    const offs: (() => void)[] = [
+      () => s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 }),
+      () => s.adapter.last.emit({ type: "transcript", role: "user", text: "wait", final: false }),
+      () => s.session.handleText(JSON.stringify({ type: "text", text: "stop there" })),
+    ];
+    let n = 1;
+    for (const off of offs) {
+      await batch(s, act, `${n++}`);
+      s.clock.advance(5_000);
+      off();
+      s.clock.advance(NUDGE_AFTER_MS * 2);
+    }
+    expect(nudges(s)).toBe(0);
+  });
+
+  test("results that went out as each tool ended also arm it", async () => {
+    const read = handTool("read", "serial", "when_idle");
+    const s = setup({ tools: [read.tool], idleMs: 0 });
+    await s.start();
+    s.call("1", "read");
+    await tick();
+    read.runs[0]!.finish("tree");
+    await tick();
+    s.clock.advance(NUDGE_AFTER_MS);
+    expect(nudges(s)).toBe(1);
+  });
+});
+
+describe("the trace", () => {
+  test("client, model, tools, the screenshot and the end; typed text redacted; frames per second; a sink gets JSON lines", async () => {
+    const lines: string[] = [];
+    let closed = 0;
+    const act = handTool("computer", "serial", "when_idle");
+    const s = setup({ tools: [act.tool], via: "video", trace: { write: (l) => lines.push(l), close: () => closed++ } });
+    await s.start();
+    s.session.handleText(JSON.stringify({ type: "text", text: "x".repeat(200) }));
+    s.host.pushFrame();
+    s.host.pushFrame();
+    s.clock.advance(1000);
+    s.host.pushFrame();
+    s.adapter.last.emit({ type: "toolCall", calls: [{ id: "1", name: "computer", args: { commands: 'key cmd+space\ntype "my secret"\nkey enter' } }] });
+    s.adapter.last.emit({ type: "transcript", role: "assistant", text: "Opening it", final: true });
+    await tick();
+    s.clock.advance(250);
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish({ ok: true, ran: 3, typed: 'type "my secret"' });
+    await tick();
+    await tick();
+    s.session.handleText(JSON.stringify({ type: "stop" }));
+    const ev = s.session.trace.events;
+    const names = ev.map((e) => e.ev);
+    for (const n of ["start", "client", "state", "frames", "model.toolCall", "model.transcript", "tool.start", "tool.end", "batch.end", "shot.requested", "shot.taken", "shot.sent", "results.sent", "end"]) expect(names).toContain(n);
+    expect(ev.find((e) => e.ev === "client" && e.type === "text")).toMatchObject({ chars: 200, text: "x".repeat(80) });
+    expect(ev.filter((e) => e.ev === "frames").map((e) => [e.t, e.count, e.bytes])).toEqual([
+      [0, 2, 20],
+      [1000, 1, 10],
+    ]);
+    const call = ev.find((e) => e.ev === "model.toolCall")!;
+    expect(JSON.stringify(call)).not.toContain("my secret");
+    expect(JSON.stringify(call)).toContain("type <9 chars>");
+    const end = ev.find((e) => e.ev === "tool.end")!;
+    expect(end).toMatchObject({ name: "computer", ms: 250, outcome: "ok", held: true });
+    expect(String(end.result)).not.toContain("my secret");
+    expect(ev.find((e) => e.ev === "shot.taken")).toMatchObject({ bytes: 3, width: 1920 });
+    expect(ev.at(-1)).toMatchObject({ ev: "end", reason: "stop", ok: true });
+    // Times count from the start, and grow.
+    expect(ev.every((e, i) => i === 0 || e.t >= 0)).toBe(true);
+    expect(lines.length).toBe(ev.length);
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ ev: "end" });
+    expect(closed).toBe(1);
+    // No audio bytes, nowhere.
+    expect(lines.join("")).not.toContain("pcm");
+  });
+
+  test("model audio is one span: its start, then chunks and bytes when it went quiet", async () => {
+    const s = setup();
+    await s.start();
+    for (let i = 0; i < 3; i++) {
+      s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+      s.clock.advance(100);
+    }
+    s.clock.advance(300);
+    const ev = s.session.trace.events;
+    expect(ev.filter((e) => e.ev === "model.audio.start")).toHaveLength(1);
+    expect(ev.find((e) => e.ev === "model.audio.end")).toMatchObject({ chunks: 3, bytes: 1440, by: "quiet" });
   });
 });

@@ -24,6 +24,7 @@ afterEach(() => {
 
 function serve(o: { on?: boolean; local?: boolean; model?: RealtimeChoice; missing?: string[] } = {}) {
   const rows: SessionRow[] = [];
+  const traces: { id: string; lines: string[]; closed: boolean }[] = [];
   const service = new LivedeskService({
     config: loadLivedeskConfig({ SPACE_LIVEDESK: o.on === false ? "0" : "1" }).config,
     resolveModel: () => o.model ?? { adapter, model: "gem/live" },
@@ -32,9 +33,14 @@ function serve(o: { on?: boolean; local?: boolean; model?: RealtimeChoice; missi
     probe: async () => o.missing ?? [],
     record: (r) => rows.push(r),
     log: () => {},
+    trace: (id) => {
+      const t = { id, lines: [] as string[], closed: false };
+      traces.push(t);
+      return { write: (l) => t.lines.push(l), close: () => (t.closed = true) };
+    },
   });
   server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createLivedeskRoutes({ service, localViewer: () => o.local !== false }) as never, websocket: terminalWebSocket, fetch: () => new Response("404", { status: 404 }) });
-  return { service, rows, url: `ws://127.0.0.1:${server.port}/api/livedesk/live`, http: `http://127.0.0.1:${server.port}` };
+  return { service, rows, traces, url: `ws://127.0.0.1:${server.port}/api/livedesk/live`, http: `http://127.0.0.1:${server.port}` };
 }
 
 /** Opens the socket and collects its JSON events until it closes or `until` matches. */
@@ -85,6 +91,11 @@ describe("WS /api/livedesk/live", () => {
     expect(s.service.busy).toBe(false);
     expect(s.rows).toHaveLength(1);
     expect(s.rows[0]!.reason).toBe("client left");
+    // Its trace went to the sink named for the session, and was closed with its end.
+    expect(s.traces).toHaveLength(1);
+    expect(s.traces[0]!.id).toMatch(/^ld/);
+    expect(s.traces[0]!.closed).toBe(true);
+    expect(JSON.parse(s.traces[0]!.lines.at(-1)!)).toMatchObject({ ev: "end", reason: "client left" });
   });
 
   test("not from this machine: local_only", async () => {
