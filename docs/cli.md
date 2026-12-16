@@ -95,7 +95,8 @@ Rules:
 | `space app supervise APP [space\|operator]` | hand the app from the operator's unit to the space's (or back), waiting for health and rolling back on failure; exit 1 when rolled back ([supervision.md](supervision.md#hand-over)) | `POST /api/apps/:app/service` `{ action: "supervise" }` |
 | `space app hide APP` / `unhide` | the panel's hidden flag | `PATCH /api/apps/:app` |
 | `space app uninstall APP [--yes] [--force]` | stop, remove, forget; asks unless `--yes`; refuses while a task of the app runs unless `--force` | `DELETE /api/apps/:app` |
-| `space app env APP` | `export` lines of the provisioned variables | disk (`storage.envFor`) |
+| `space app env APP` | `export` lines of the provisioned variables; stderr warns they are the installed app's data | disk (`storage.envFor`) |
+| `space app env APP --dev [--data DIR]` | the same for a dev server: data, databases and blobs in a scratch `DIR` | disk (`storage.devEnvFor`) |
 | `space app new NAME [--dir D] [--title T] [--port N] [--no-github]` | the `new-app` command of [app-spec.md](app-spec.md): the `space-app` template filled in, `git init`, first commit, a private repository under `SPACE_GITHUB_OWNER` when set and `gh` is on PATH (otherwise a warning, and the app stays local) | disk (`app-new.ts`) |
 | `space task ls [--app APP] [--failing] [--all]` | task, schedule, enabled, last run, next run (`--all`: orphaned tasks too) | `GET /api/tasks` |
 | `space task show TASK` | effective view, state, last runs | `GET /api/tasks/:id`, `/runs?limit=5` |

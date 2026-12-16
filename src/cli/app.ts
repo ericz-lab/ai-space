@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { openStorage } from "../space/config.ts";
 import { parseArgs, need, noMore } from "./args.ts";
 import { confirm, progress } from "./common.ts";
@@ -275,14 +277,23 @@ const supervise = async (ctx: Ctx, argv: string[]) => {
 };
 
 const env = async (ctx: Ctx, argv: string[]) => {
-  const { positional } = parseArgs(argv, {});
+  const { flags, positional } = parseArgs(argv, { dev: { kind: "bool" }, data: { kind: "value" } });
   const name = need(positional, 0, "APP");
   noMore(positional, 1);
+  if (flags.data && !flags.dev) throw new UsageError("--data goes with --dev");
   const { ws, config } = await ctx.workspace();
   const storage = await openStorage(ws, config, () => {});
   let vars: Record<string, string>;
   try {
-    vars = await storage.envFor(name);
+    if (flags.dev) {
+      const dir = resolve(flags.data ?? join(tmpdir(), `space-dev-${name}`));
+      if (dir === resolve(ws.data) || dir.startsWith(`${resolve(ws.data)}/`)) throw new UsageError(`--data ${dir} is inside the installed apps' data (${ws.data}); give a scratch directory`);
+      vars = await storage.devEnvFor(name, dir);
+      ctx.io.err(`space: ${name}: development variables; SPACE_APP_DATA_DIR, databases and blobs are in ${dir}, not the installed app's data`);
+    } else {
+      vars = await storage.envFor(name);
+      ctx.io.err(`space: ${name}: these are the INSTALLED app's data paths (${storage.appDataDir(name)}); for a dev server use \`space app env ${name} --dev\``);
+    }
   } finally {
     await storage.close();
   }
@@ -325,7 +336,7 @@ export const appNoun: Noun = {
     hide: { usage: "APP", summary: "hide the app on the panel", run: hidden(true) },
     unhide: { usage: "APP", summary: "show the app on the panel again", run: hidden(false) },
     uninstall: { usage: "APP [--yes] [--force]", summary: "stop, take out of the workspace, forget (data kept; --force: even with a task running)", run: uninstall },
-    env: { usage: "APP", summary: "the variables storage provisioned, as export lines (eval \"$(space app env APP)\")", run: env },
+    env: { usage: "APP [--dev [--data DIR]]", summary: "the variables storage provisioned, as export lines (eval \"$(space app env APP)\"); --dev points data, databases and blobs at a scratch DIR for a dev server", run: env },
     new: { usage: "NAME [--dir DIR] [--title T] [--port N] [--no-github]", summary: "a new app from the template: git init, first commit, private GitHub repository when GitHub is set up", run: (ctx, argv) => newApp(ctx, argv) },
   },
 };

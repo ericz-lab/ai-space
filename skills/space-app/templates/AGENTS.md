@@ -43,14 +43,15 @@ icon.svg               panel icon, 64x64 viewBox
 
 ```bash
 bun install
-PORT=8710 bun src/index.ts
+eval "$(space app env my-app --dev)"   # token + API; data, databases, blobs in a scratch dir
+PORT=8711 bun src/index.ts             # a dev copy beside the installed one on 8710
 bun test
 DEPLOY_HOST=<host> ./deploy.sh
 ```
 
 ## Environment variables
 
-See `.env.example`. Provided by ai-space: `PORT`, `SPACE_APP`, `SPACE_APP_DIR`, `SPACE_APP_DATA_DIR`, `SPACE_API_URL`, `SPACE_APP_TOKEN`, plus `DATABASE_URL` / `BLOB_URL` when declared.
+See `.env.example`. Provided by ai-space: `PORT`, `SPACE_APP`, `SPACE_APP_DIR`, `SPACE_APP_DATA_DIR`, `SPACE_API_URL`, `SPACE_APP_TOKEN`, plus `DATABASE_URL` / `BLOB_URL` when declared. A dev server takes them from `space app env my-app --dev`, never from the plain form or `space.env`: those are the installed app's real data.
 
 ## Deployment
 

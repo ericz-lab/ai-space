@@ -149,4 +149,7 @@ test("env", async () => {
   await g.run("env: an app without storage", ["app", "env", "notes"], undefined, env);
   await g.run("env --json", ["app", "env", "notes", "--json"], undefined, env);
   await g.run("env: APP is required", ["app", "env"], undefined, env);
+  await g.run("env --dev: data in a scratch directory", ["app", "env", "notes", "--dev", "--data", join(home, "scratch")], undefined, env);
+  await g.run("env --dev: refuses the installed data", ["app", "env", "notes", "--dev", "--data", join(home, "space", "data", "notes")], undefined, env);
+  await g.run("env --data: only with --dev", ["app", "env", "notes", "--data", join(home, "scratch")], undefined, env);
 });

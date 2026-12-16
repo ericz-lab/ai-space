@@ -769,6 +769,8 @@ Environment, always:
 
 Environment, when declared: `DATABASE_URL` (or `DATABASE_URL_<NAME>` for several), `BLOB_URL`, `S3_*`.
 
+A development copy of an app (its source run by hand on a spare port) takes these from `space app env <app> --dev [--data <dir>]`: the app's token and API URL, with `SPACE_APP_DATA_DIR`, every database and the blob store in a scratch directory ([storage.md](storage.md)). The plain `space app env <app>` and `space.env` hold the installed app's real data paths; a dev server started from them reads and writes the person's data.
+
 API, for apps and their agents:
 
 | Route | Purpose |

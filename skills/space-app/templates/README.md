@@ -16,7 +16,7 @@ PORT=8710 bun src/index.ts
 curl -s http://127.0.0.1:8710/healthz
 ```
 
-Inside an ai-space workspace the provisioned variables (`DATABASE_URL`, `BLOB_URL`, ...) come from `<workspace>/data/my-app/space.env`. For local development against the same values: `eval "$(bun <ai-space>/src/index.ts env my-app)"`.
+Inside an ai-space workspace the provisioned variables (`DATABASE_URL`, `BLOB_URL`, ...) come from `<workspace>/data/my-app/space.env`. For a development copy use `eval "$(space app env my-app --dev)"`: it keeps the app's token and API URL but points `SPACE_APP_DATA_DIR`, every `DATABASE_URL*` and `BLOB_URL` at a scratch directory (`--data <dir>` to choose it), so the dev server never opens the installed app's data. The plain `space app env my-app` prints the installed app's real paths; use it only to operate on that data on purpose.
 
 ## Deploy
 
