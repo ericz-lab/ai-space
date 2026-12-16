@@ -7,7 +7,8 @@ import { describe, expect, test } from "bun:test";
 import { parseFlags, windowless } from "./flags.ts";
 import { confirmKeys, DEFAULT_LIVEDESK_SHORTCUT, HotkeyRules, LIVEDESK_SHORTCUTS, liveDeskAccelerator, liveDeskShortcutText, parseLiveDeskSettings, parseServerMessage, parseStatus, pickDisplay } from "./livedesk.ts";
 import { PcmJitter, speakerProcessor } from "./livedesk-audio.ts";
-import { actionText, CAPTION_HOLD_MS, captionShown, closedText, commonPrefix, confirmShown, CONFIRM_MS, type DeskInput, type DeskView, emptyDesk, isClick, noteShown, reduceDesk, replaceNote } from "./livedesk-view.ts";
+import { AX_ACTIONS } from "../../../../src/space/livedesk/types.ts";
+import { ACTION_VERBS, actionText, CAPTION_HOLD_MS, captionShown, closedText, commonPrefix, confirmShown, CONFIRM_MS, type DeskInput, type DeskView, emptyDesk, isClick, noteShown, reduceDesk, replaceNote } from "./livedesk-view.ts";
 import { ORDER_SHORTCUTS, orderAccelerator } from "./quick-order.ts";
 import { SHORTCUTS, shortcutAccelerator } from "./quick-chat.ts";
 import { en, zh } from "./strings/livedesk.ts";
@@ -233,6 +234,13 @@ describe("the overlay's view", () => {
     expect(actionText("drag", verbs)).toBe("drag");
     expect(actionText("type the address", verbs)).toBe("type the address");
     expect(actionText("type 3 characters", { type: en.liveDeskDoType })).toBe("type 3 characters");
+    // The background tools' labels (ui_act's newer actions, open_app's `open <app>`).
+    const background = { select: words("liveDeskDoSelect"), confirm: words("liveDeskDoConfirm"), raise: words("liveDeskDoRaise"), open: words("liveDeskDoOpen") };
+    expect(actionText("select 日期", background)).toBe("选中“日期”");
+    expect(actionText("raise TextEdit", background)).toBe("把“TextEdit”移到最前");
+    expect(actionText("open TextEdit", background)).toBe("打开 TextEdit");
+    // Every element action the Server can send has a verb here.
+    for (const a of AX_ACTIONS) expect((ACTION_VERBS as readonly string[]).includes(a)).toBe(true);
     const reasons = { stop: "", idle: zh.liveDeskReasonIdle };
     expect(closedText("stop", reasons)).toBe("");
     expect(closedText("idle", reasons)).toBe("一段时间没有动静");

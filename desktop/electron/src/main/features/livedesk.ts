@@ -90,6 +90,10 @@ export const liveDeskFeature: Feature = {
         increment: t("liveDeskDoIncrement"),
         decrement: t("liveDeskDoDecrement"),
         scrollTo: t("liveDeskDoScrollTo"),
+        select: t("liveDeskDoSelect"),
+        confirm: t("liveDeskDoConfirm"),
+        raise: t("liveDeskDoRaise"),
+        open: t("liveDeskDoOpen"),
       },
       check: t("liveDeskCheck"),
       reasons: { stop: "", "client left": "", closed: "", idle: t("liveDeskReasonIdle"), max: t("liveDeskReasonMax"), "screen locked": t("liveDeskReasonLocked") },
@@ -181,8 +185,10 @@ export const liveDeskFeature: Feature = {
         } catch (e) {
           ctx.log(`livedesk: shortcut: ${(e as Error).message}`);
         }
-        if (registered) bound = accelerator;
-        else ctx.log(`livedesk: ${accelerator} is held by another app`);
+        if (registered) {
+          bound = accelerator;
+          ctx.log(`livedesk: shortcut ${accelerator} registered`);
+        } else ctx.log(`livedesk: ${accelerator} is held by another app`);
       }
       publish();
     };
