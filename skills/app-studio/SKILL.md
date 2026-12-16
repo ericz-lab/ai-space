@@ -39,9 +39,14 @@ The contract is docs/app-studio.md of ai-space. In short:
   next to this skill in ai-space's `skills/` (in the workspace: `.claude/skills/app-fix/`):
   `bun <this skill's dir>/../app-fix/verify-app.ts http://127.0.0.1:4791/ --out /tmp/<name>-check`.
   It screenshots 375 and 1440 px, zh and en, light and dark (add `--path` for every page) and reports
-  errors, failed requests, overflow, full-bleed, language, theme, input font size and Enter while an
-  input method composes. A new or changed app is not done until the run is clean or you explain
-  each remaining finding; look at the screenshots too. A page with a message box also passes the
+  errors, failed requests, overflow, full-bleed (also cards on a wall), language, theme, contrast,
+  cut-off fields and buttons, raw Markdown, 12-hour times and US dates in Chinese, raw time zone
+  names, the template's placeholder copy and icon, native date inputs and `alert`/`confirm`/`prompt`,
+  the language order (?lang beats the saved choice, a reload keeps the switch), input font size and
+  Enter while an input method composes. After `space app build`, check the installed app too:
+  `bun <this skill's dir>/../app-fix/verify-app.ts --app <name> --out /tmp/<name>-installed`. A new or
+  changed app is not done until a full (not `partial`) run is clean or you explain each remaining
+  finding; look at the screenshots too. A page with a message box also passes the
   rest of docs/app-spec.md#pages-with-a-message-box, which the checker lists under `notChecked`:
   Enter sends and Shift+Enter adds a line, the model can be picked from the space's options, files
   can be attached, the answer keeps the content's language. Say which passed and what you saw.
