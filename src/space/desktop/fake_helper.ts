@@ -17,6 +17,18 @@
  * The cursor (docs/desktop.md#the-cursor): with FAKE_HELPER_CURSOR its `ready` says `cursor`, and
  * `{"type":"cursor","local":true}` answers a `cursor` event (an arrow, its image the first time only), a
  * `cursorAt`, and a `cursor` event with a bad id that ai-space must drop.
+ *
+ * Live Desk's commands (docs/livedesk.md, src/space/livedesk/host.ts): its `ready` says `ax`, `snap` and
+ * `watchInput` (FAKE_HELPER_NO_AX: no `ax`). `snap` answers a small "JPEG" at min(maxWidth, the
+ * source's width) (FAKE_HELPER_SNAP_ERROR: an error instead). `ax`: `front` is Notes; `snapshot` is a
+ * window with a Save button (`@s<n>:e1`) and a text field (`@s<n>:e2`), ids s1, s2… and the refs of
+ * the last four kept; with `maxNodes` under 3 it is cut: Save only, and the window gets the ref
+ * `@s<n>:e3` with no actions (for `root`, which answers the whole window); `act` on e1 or e2 of those
+ * answers ok, any other STALE_REF; `focused` is the text field; FAKE_HELPER_AX_ERROR
+ * (a code) fails every `ax` with it. FAKE_HELPER_SILENT ("snap,ax") leaves those unanswered.
+ * `watchInput` on sends `userInput` pointer, then key. FAKE_HELPER_CHANGE_MS: the picture's bytes
+ * change that often (otherwise every picture is the same); FAKE_HELPER_EXIT_MS: it exits that long after
+ * starting, with a line on stderr.
  */
 import { appendFileSync } from "node:fs";
 
@@ -86,7 +98,47 @@ const firstArg = arg("--window") !== undefined ? { window: Number(arg("--window"
 const first = choose(firstArg);
 const [firstW, firstH] = picture(first.size);
 if (log) appendFileSync(log, JSON.stringify({ type: "args", args }) + "\n");
-event({ type: "ready", mode, width: firstW, height: firstH, encoder: encoder ?? null, modes: encoder ? ["video", "pictures"] : ["pictures"], input: !args.includes("--view-only"), source: "fake", sourceWidth: first.size[0], sourceHeight: first.size[1], ...first.target, ...(first.reason ? { sourceReason: first.reason } : {}), ...(process.env.FAKE_HELPER_CURSOR ? { cursor: true } : {}), args });
+event({ type: "ready", mode, width: firstW, height: firstH, encoder: encoder ?? null, modes: encoder ? ["video", "pictures"] : ["pictures"], input: !args.includes("--view-only"), source: "fake", sourceWidth: first.size[0], sourceHeight: first.size[1], ...first.target, ...(first.reason ? { sourceReason: first.reason } : {}), ...(process.env.FAKE_HELPER_CURSOR ? { cursor: true } : {}), ax: !process.env.FAKE_HELPER_NO_AX, snap: true, watchInput: true, args });
+if (process.env.FAKE_HELPER_EXIT_MS) {
+  setTimeout(() => {
+    process.stderr.write("the display went away\n");
+    process.exit(3);
+  }, Number(process.env.FAKE_HELPER_EXIT_MS));
+}
+const started = Date.now();
+const changeMs = Number(process.env.FAKE_HELPER_CHANGE_MS ?? 0);
+const silent = (process.env.FAKE_HELPER_SILENT ?? "").split(",");
+/** The ref maps of the last four snapshots, as the real helpers keep them. */
+const snapshots: string[] = [];
+let snapshotSeq = 0;
+/** A node's box as fractions of the display (a call, so prices/one-place.test.ts does not take it for a price row). */
+const box = (x: number, y: number, w: number, h: number): number[] => [x, y, w, h];
+const axAnswer = (m: Record<string, unknown>): Record<string, unknown> => {
+  const id = m.id;
+  const code = process.env.FAKE_HELPER_AX_ERROR;
+  if (code) return { type: "ax", id, ok: false, code, message: `fake ${code}` };
+  if (m.op === "front") return { type: "ax", id, ok: true, front: { app: "Notes", bundle: "com.apple.Notes", window: "Shopping list" } };
+  if (m.op === "focused") return { type: "ax", id, ok: true, focused: { role: "textField", secure: false, name: "Title" } };
+  if (m.op === "snapshot") {
+    const root = typeof m.root === "string" ? /^@(s\d+):e[123]$/.exec(m.root) : null;
+    if (typeof m.root === "string" && (!root || !snapshots.includes(root[1]!))) return { type: "ax", id, ok: false, code: "STALE_REF", message: `no ref ${m.root}` };
+    const sid = `s${++snapshotSeq}`;
+    snapshots.push(sid);
+    if (snapshots.length > 4) snapshots.shift();
+    const cut = !root && typeof m.maxNodes === "number" && m.maxNodes < 3;
+    const save = { role: "button", name: "Save", ref: `@${sid}:e1`, actions: ["press"], box: box(0.1, 0.1, 0.05, 0.02), enabled: true };
+    const title = { role: "textField", name: "Title", value: "milk", ref: `@${sid}:e2`, actions: ["focus", "setValue"], box: box(0.2, 0.2, 0.3, 0.03), focused: true };
+    const tree = cut ? { role: "window", name: "Shopping list", ref: `@${sid}:e3`, children: [save] } : { role: "window", name: "Shopping list", children: [save, title] };
+    return { type: "ax", id, ok: true, snapshot: { id: sid, app: typeof m.app === "string" ? m.app : "Notes", window: "Shopping list", complete: !cut, refCount: 2, tree } };
+  }
+  if (m.op === "act") {
+    const ref = typeof m.ref === "string" ? m.ref : "";
+    const live = /^@(s\d+):e[12]$/.exec(ref);
+    if (!live || !snapshots.includes(live[1]!)) return { type: "ax", id, ok: false, code: "STALE_REF", message: `no ref ${ref}` };
+    return { type: "ax", id, ok: true };
+  }
+  return { type: "ax", id, ok: false, code: "UNSUPPORTED", message: `no op ${String(m.op)}` };
+};
 /** A 1×1 transparent PNG stands in for the arrow's image. */
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==";
 let cursorSent = false;
@@ -107,6 +159,8 @@ setInterval(() => {
   const isKey = branch === 2 || key;
   key = false;
   const body = new Uint8Array(10 + size);
+  // FAKE_HELPER_CHANGE_MS: which picture this is, so the bytes differ only when the "screen" changed.
+  if (branch === 2 && changeMs > 0) body.fill(Math.floor((now - started) / changeMs) % 256, 10);
   const v = new DataView(body.buffer);
   v.setUint8(0, branch);
   v.setUint8(1, isKey ? 1 : 0);
@@ -147,6 +201,20 @@ process.stdin.on("data", (d) => {
       cursorSent = true;
       event({ type: "cursorAt", x: 0.25, y: 0.5 });
       event({ type: "cursor", id: "not hex!", width: 14, height: 22, hotX: 1, hotY: 1 });
+    } else if (m.type === "snap" && !silent.includes("snap")) {
+      const want = Number((m as { maxWidth?: unknown }).maxWidth) || 1920;
+      const w = Math.min(want, sourceWidth!);
+      const h = Math.round((sourceHeight! * w) / sourceWidth!);
+      const id = (m as { id?: unknown }).id;
+      if (process.env.FAKE_HELPER_SNAP_ERROR) event({ type: "snap", id, error: process.env.FAKE_HELPER_SNAP_ERROR });
+      else event({ type: "snap", id, width: w, height: h, jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xe0, w & 255, h & 255, 0xff, 0xd9]).toString("base64") });
+    } else if (m.type === "ax" && !silent.includes("ax")) {
+      event(axAnswer(m as Record<string, unknown>));
+    } else if (m.type === "watchInput" && (m as { on?: unknown }).on === true) {
+      setTimeout(() => {
+        event({ type: "userInput", kind: "pointer" });
+        event({ type: "userInput", kind: "key" });
+      }, 30);
     } else if (m.type === "quit") process.exit(0);
   }
 });

@@ -26,21 +26,37 @@ stdin: JSON lines: {"type":"pointer","x":0..1,"y":0..1,"buttons":n}, {"type":"wh
   target), {"type":"fps","fps":n} (the most frames per second from now on: the viewer's page hidden, or
   back to the session's own), {"type":"quit"}; any other type is ignored
 
+Live Desk (docs/livedesk.md) adds, beside the stream and whatever its mode or pacing:
+  {"type":"snap","id","maxWidth"}: one sharp JPEG of the screen as it is, answered by the event
+    {"type":"snap","id","width","height","jpeg":base64} or {"type":"snap","id","error"}
+  {"type":"ax","id","op",...}: the accessibility tree over AT-SPI (linux_ax.py), answered by "ax" events
+  {"type":"watchInput","on"}: ignored; `ready` says "watchInput": false (no source on Linux sees the
+    person's own input without a new privilege: the portal gives none, and XInput2 would need python-xlib)
+  `ready` says "snap": true, "ax" (AT-SPI there) and "watchInput".
+
 Run by the system Python (PyGObject and GStreamer come from the distribution, never from a virtualenv).
 """
 
 import argparse
+import base64
 import json
 import os
+import queue
 import secrets
 import struct
 import sys
+import threading
 import time
 
 import gi
 
 gi.require_version("Gst", "1.0")
 from gi.repository import Gio, GLib, Gst  # noqa: E402
+
+# linux_ax.py lies beside this file; the system Python puts this file's directory first on its path
+# unless told not to (PYTHONSAFEPATH), so say it.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import linux_ax  # noqa: E402
 
 PORTAL = "org.freedesktop.portal.Desktop"
 PORTAL_PATH = "/org/freedesktop/portal/desktop"
@@ -62,12 +78,15 @@ MUTTER_CALL_MS = 5000
 STREAM_TIMEOUT_S = 10
 
 OUT = sys.stdout.buffer
+# Records come from the appsinks' streaming threads, the snap worker and the ax worker: one at a time.
+OUT_LOCK = threading.Lock()
 
 
 def record(kind, payload):
-    OUT.write(struct.pack(">BI", kind, len(payload)))
-    OUT.write(payload)
-    OUT.flush()
+    with OUT_LOCK:
+        OUT.write(struct.pack(">BI", kind, len(payload)))
+        OUT.write(payload)
+        OUT.flush()
 
 
 def event(obj):
@@ -462,6 +481,92 @@ def set_bitrate(pipe, encoder, kbps):
     enc.set_property("bitrate", kbps * 1000 if encoder == "openh264enc" else kbps)
 
 
+SNAP_QUALITY = 90
+SNAP_TIMEOUT_S = 3
+
+
+class Snapper:
+    """`snap`: the newest raw frame, taken before the `hold` valve (so neither the mode's valves nor the
+    pacing nor the frame-rate probes change it), scaled to the asked width and encoded once to a JPEG in
+    a small pipeline of its own, on a worker thread: neither the main loop nor a streaming thread waits
+    for it. A damage-driven capture sends no frame while the screen is still, so the newest frame is
+    kept (one buffer reference; pipewiresrc's always-copy means it holds back nothing of PipeWire's)."""
+
+    def __init__(self, pad):
+        self.latest = None
+        self.q = queue.Queue()
+        pad.add_probe(Gst.PadProbeType.BUFFER, self._probe)
+        threading.Thread(target=self._run, name="snap", daemon=True).start()
+
+    def _probe(self, pad, info):
+        # One assignment, atomic under the GIL: the worker reads a whole pair or the previous one.
+        self.latest = (info.get_buffer(), pad.get_current_caps())
+        return Gst.PadProbeReturn.OK
+
+    def size(self):
+        """The captured screen's own size in pixels, from the newest frame's caps; None before one."""
+        latest = self.latest
+        if not latest or latest[1] is None:
+            return None
+        s = latest[1].get_structure(0)
+        okw, w = s.get_int("width")
+        okh, h = s.get_int("height")
+        return (w, h) if okw and okh and w > 0 and h > 0 else None
+
+    def request(self, m):
+        rid = m.get("id")
+        if not isinstance(rid, str) or not rid or len(rid) > 64:
+            return
+        try:
+            max_width = int(m.get("maxWidth") or 1920)
+        except (TypeError, ValueError):
+            max_width = 1920
+        self.q.put((rid, max(64, min(max_width, 16384))))
+
+    def _run(self):
+        while True:
+            rid, max_width = self.q.get()
+            try:
+                w, h, jpeg = self._encode(max_width)
+                event({"type": "snap", "id": rid, "width": w, "height": h, "jpeg": base64.b64encode(jpeg).decode("ascii")})
+            except Exception as e:  # every request is answered, whatever went wrong; the worker lives on
+                event({"type": "snap", "id": rid, "error": str(getattr(e, "message", e))[:200] or e.__class__.__name__})
+
+    def _encode(self, max_width):
+        latest = self.latest
+        size = self.size()
+        if not latest or not size:
+            raise RuntimeError("no picture yet")
+        buf, caps = latest
+        w, h = scaled(size, max_width)
+        pipe = Gst.parse_launch(
+            "appsrc name=src format=time ! videoconvert ! videoscale"
+            f" ! video/x-raw,format=I420,width={w},height={h},pixel-aspect-ratio=1/1"
+            f" ! jpegenc quality={SNAP_QUALITY} ! appsink name=sink sync=false max-buffers=1"
+        )
+        src, sink = pipe.get_by_name("src"), pipe.get_by_name("sink")
+        src.set_property("caps", caps)
+        try:
+            if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+                raise RuntimeError("cannot start the screenshot encoder")
+            src.emit("push-buffer", buf)
+            src.emit("end-of-stream")
+            sample = sink.emit("try-pull-sample", SNAP_TIMEOUT_S * Gst.SECOND)
+            if sample is None:
+                raise RuntimeError("the screenshot encoder gave no picture")
+            out = sample.get_buffer()
+            ok, info = out.map(Gst.MapFlags.READ)
+            if not ok:
+                raise RuntimeError("cannot read the screenshot")
+            try:
+                data = bytes(info.data)
+            finally:
+                out.unmap(info)
+        finally:
+            pipe.set_state(Gst.State.NULL)
+        return w, h, data
+
+
 def closed(reason):
     event({"type": "closed", "reason": reason})
     os._exit(0)
@@ -574,12 +679,27 @@ def main():
     bus.add_signal_watch()
     bus.connect("message", on_bus)
 
+    # Before the pipeline plays, so the first frame is already there for a snap.
+    snapper = Snapper(pipe.get_by_name("hold").get_static_pad("sink"))
+
     mode = set_mode(a.mode)
     if pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
         fail("cannot start the capture pipeline")
 
+    ax_ok = linux_ax.available()
+    x11 = portal is None
+
+    def ax_screen():
+        # AT-SPI's screen coordinates are the X root window's, which ximagesrc captures whole. On Wayland
+        # (the portal, the virtual screen) they are not the stream's (often window-relative or zero), so
+        # no node gets a box there.
+        size = snapper.size() if x11 else None
+        return (0, 0, size[0], size[1]) if size else None
+
+    ax = linux_ax.AxService(linux_ax.AtspiAdapter if ax_ok else None, event, view_only=a.view_only, screen=ax_screen)
+
     inp = Input(portal, a.view_only) if portal else None
-    event({"type": "ready", "mode": mode, "width": width, "height": height, "encoder": encoder or None, "modes": (["video"] if vsink else []) + ["pictures"], "input": bool(inp and not inp.view_only), "source": "virtual" if a.source == "mutter" else "portal" if portal else "x11", "sourceWidth": int(size[0]), "sourceHeight": int(size[1])})
+    event({"type": "ready", "ax": ax_ok, "snap": True, "watchInput": False, "mode": mode, "width": width, "height": height, "encoder": encoder or None, "modes": (["video"] if vsink else []) + ["pictures"], "input": bool(inp and not inp.view_only), "source": "virtual" if a.source == "mutter" else "portal" if portal else "x11", "sourceWidth": int(size[0]), "sourceHeight": int(size[1])})
 
     hold = pipe.get_by_name("hold")
     pending = b""
@@ -620,6 +740,12 @@ def main():
             elif t == "mode":
                 mode = set_mode(m.get("mode"))
                 event({"type": "mode", "mode": mode})
+            elif t == "snap":
+                snapper.request(m)
+            elif t == "ax":
+                ax.handle(m)
+            elif t == "watchInput":
+                pass  # `ready` said watchInput: false (the docstring says why)
             elif t == "quit":
                 quit_all()
                 return False
@@ -631,6 +757,7 @@ def main():
         return True
 
     def quit_all():
+        ax.stop()
         pipe.set_state(Gst.State.NULL)
         if portal:
             portal.close()

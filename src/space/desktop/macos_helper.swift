@@ -20,10 +20,12 @@
 //           time in milliseconds (float64, big-endian), the encoded data
 //   kind 2, event: JSON ({"type":"ready",...}, {"type":"mode",...}, {"type":"source",...},
 //           {"type":"sources",...}, {"type":"cursor",...}, {"type":"cursorAt",...},
+//           {"type":"snap",...}, {"type":"ax",...}, {"type":"userInput","kind":...},
 //           {"type":"error","error":...}, {"type":"closed","reason":...})
 // stdin: JSON lines: pointer {x,y,buttons}, wheel {dx,dy}, key {code,key,down}, text {text},
 //   mode {mode}, bitrate {kbps}, fps {fps}, source {display} or {window}, sources, cursor {local}, hold,
-//   go, keyframe, quit. Anything else is ignored.
+//   go, keyframe, quit; and Live Desk's snap {id,maxWidth}, ax {id,op,...} (snapshot, act, front, focused), watchInput {on}
+//   (docs/desktop.md#live-desk-commands). Anything else is ignored.
 //
 // Flags: --token-file (accepted, unused), --mode video|pictures, --encoder (ignored), --max-width N,
 // --fps N, --bitrate KBPS, --view-only, --pictures-max-width N (pictures only: the JPEG is scaled to
@@ -31,7 +33,9 @@
 // instead of the screen, no permission needed, no input injected; a drawn cursor stands in for the
 // system's), --test-input (with --test-pattern: say input is on and move that cursor by the pointer
 // messages, injecting nothing), --fake-sources (with
-// --test-pattern: two displays and two windows to switch between); --probe (one JSON line with the
+// --test-pattern: two displays and two windows to switch between), --fake-ax (with --test-pattern: a
+// stand-in accessibility tree instead of the real apps'), --fake-ax-denied (the same, as if the
+// Accessibility grant were missing); --probe (one JSON line with the
 // permission answers and the main display, no prompts); --list-sources (one JSON line: the displays
 // and windows, no prompts); --request-permissions (ask macOS for what is missing, then exit).
 //
@@ -180,6 +184,8 @@ struct Options {
   var probe = false
   var listSources = false
   var requestPermissions = false
+  var fakeAx = false
+  var fakeAxDenied = false
   var target: Target?
 }
 
@@ -213,6 +219,10 @@ func parseArgs() -> Options {
     case "--test-pattern": o.testPattern = true
     case "--fake-sources": o.fakeSources = true
     case "--test-input": o.testInput = true
+    case "--fake-ax": o.fakeAx = true
+    case "--fake-ax-denied":
+      o.fakeAx = true
+      o.fakeAxDenied = true
     case "--probe": o.probe = true
     case "--list-sources": o.listSources = true
     case "--request-permissions": o.requestPermissions = true
@@ -581,14 +591,23 @@ let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(
 func jpeg(_ pb: CVPixelBuffer, quality: Double = 0.7, maxWidth: Int? = nil) -> Data? {
   CVPixelBufferLockBaseAddress(pb, .readOnly)
   defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+  guard let image = pixelImage(pb) else { return nil }
+  return encodeJpeg(image, quality: quality, maxWidth: maxWidth)
+}
+
+/// A BGRA picture as a CGImage; the caller holds the buffer's base address locked while it uses it.
+func pixelImage(_ pb: CVPixelBuffer) -> CGImage? {
   guard let base = CVPixelBufferGetBaseAddress(pb) else { return nil }
   let info = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-  guard
-    let ctx = CGContext(
-      data: base, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), bitsPerComponent: 8,
-      bytesPerRow: CVPixelBufferGetBytesPerRow(pb), space: srgb, bitmapInfo: info),
-    var image = ctx.makeImage()
-  else { return nil }
+  return CGContext(
+    data: base, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), bitsPerComponent: 8,
+    bytesPerRow: CVPixelBufferGetBytesPerRow(pb), space: srgb, bitmapInfo: info)?.makeImage()
+}
+
+/// An image as JPEG, scaled down to at most `maxWidth` pixels wide when given.
+func encodeJpeg(_ source: CGImage, quality: Double, maxWidth: Int? = nil) -> Data? {
+  let info = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+  var image = source
   if let mw = maxWidth, image.width > mw {
     let (w, h) = scaled(image.width, image.height, mw)
     guard let small = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: srgb, bitmapInfo: info)
@@ -1088,6 +1107,11 @@ final class Input {
   /// The target generation whose window was last brought to the front.
   var raised = -1
 
+  init() {
+    // Marks what this helper posts, so the watch of the person's own input skips it.
+    source?.userData = injectedMark
+  }
+
   var flags: CGEventFlags {
     var f = CGEventFlags(rawValue: 0x100)  // NX_NONCOALSESCEDMASK, as the hardware sends
     for (_, (flag, device)) in held { f.insert(flag); f.insert(CGEventFlags(rawValue: device)) }
@@ -1338,6 +1362,7 @@ final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, CaptureSou
         finish(2, error: "cannot read the screen: \(error.localizedDescription)")
       }
       self.stream = stream
+      setSnapFilter(filter, w, h)
       self.pipeline.work.async {
         // The new size before the first picture of it arrives.
         if first {
@@ -1590,6 +1615,850 @@ final class TestPattern: CaptureSource {
   }
 }
 
+// MARK: - Live Desk: the sharp screenshot, the accessibility tree, the person's own input
+
+// docs/livedesk.md#reading-the-screen-three-layers and docs/desktop.md#live-desk-commands. None of this
+// runs on the capture's queue (`pipeline.work`) or the input queue: `snap` encodes on `snapQueue`, `ax`
+// runs on `axQueue` (an app that does not answer blocks only the next `ax`), the input watch has a
+// thread and a run loop of its own. So frames keep flowing whatever these do.
+
+let snapQueue = DispatchQueue(label: "space.desktop.snap")
+let axQueue = DispatchQueue(label: "space.desktop.ax")
+
+/// A snap's JPEG at most this big (base64 adds a third): ai-space ends a helper whose record passes 16 MB.
+let maxSnapBytes = 9_000_000
+
+/// The real screen's current filter and its size in pixels (set by ScreenSource), for `snap`.
+let snapLock = NSLock()
+var snapFilter: (filter: SCContentFilter, width: Int, height: Int)?
+
+func setSnapFilter(_ f: SCContentFilter, _ w: Int, _ h: Int) {
+  snapLock.lock()
+  snapFilter = (f, w, h)
+  snapLock.unlock()
+}
+
+func readSnapFilter() -> (filter: SCContentFilter, width: Int, height: Int)? {
+  snapLock.lock()
+  defer { snapLock.unlock() }
+  return snapFilter
+}
+
+/// The `snap` answer for an image already at its size.
+func snapReply(_ id: String, _ image: CGImage) {
+  var quality = 0.85
+  var out = encodeJpeg(image, quality: quality)
+  // A huge display at full width: less quality rather than a record ai-space refuses.
+  while let o = out, o.count > maxSnapBytes, quality > 0.4 {
+    quality -= 0.2
+    out = encodeJpeg(image, quality: quality)
+  }
+  guard let o = out, o.count <= maxSnapBytes else {
+    event(["type": "snap", "id": id, "error": "the picture could not be encoded small enough"])
+    return
+  }
+  event(["type": "snap", "id": id, "width": image.width, "height": image.height, "jpeg": o.base64EncodedString()])
+}
+
+/// `snap`: one sharp JPEG of what is being captured, at most `maxWidth` wide, whatever the stream's mode,
+/// pacing or hold. The real screen is grabbed anew at the source's own pixels (ScreenCaptureKit's
+/// screenshot, macOS 14 and later); the test pattern, or an older macOS, gives the newest picture of the
+/// stream (at most the stream's width).
+func snap(_ m: [String: Any]) {
+  guard let id = m["id"] as? String else { return }
+  let maxWidth = min(max((m["maxWidth"] as? NSNumber)?.intValue ?? 1920, 64), 16384)
+  if !opts.testPattern, #available(macOS 14.0, *), let (filter, w, h) = readSnapFilter() {
+    let cfg = SCStreamConfiguration()
+    let (sw, sh) = scaled(w, h, maxWidth)
+    cfg.width = sw
+    cfg.height = sh
+    cfg.pixelFormat = kCVPixelFormatType_32BGRA
+    cfg.colorSpaceName = CGColorSpace.sRGB
+    cfg.showsCursor = true
+    SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) { image, error in
+      snapQueue.async {
+        if let image {
+          snapReply(id, scaledImage(image, maxWidth))
+        } else {
+          diag("the screenshot failed (\(error?.localizedDescription ?? "unknown")): the stream's picture instead")
+          snapFromStream(id, maxWidth)
+        }
+      }
+    }
+    return
+  }
+  snapFromStream(id, maxWidth)
+}
+
+/// An image no wider than `maxWidth` (the screenshot may come back at the display's own size).
+func scaledImage(_ image: CGImage, _ maxWidth: Int) -> CGImage {
+  guard image.width > maxWidth else { return image }
+  let (w, h) = scaled(image.width, image.height, maxWidth)
+  let info = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+  guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: srgb, bitmapInfo: info)
+  else { return image }
+  ctx.interpolationQuality = .high
+  ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+  return ctx.makeImage() ?? image
+}
+
+/// The stream's newest picture (kept while held too), encoded on `snapQueue`.
+func snapFromStream(_ id: String, _ maxWidth: Int) {
+  pipeline.work.async {
+    let latest = pipeline.latest
+    snapQueue.async {
+      guard let pb = latest else {
+        event(["type": "snap", "id": id, "error": "no picture yet"])
+        return
+      }
+      CVPixelBufferLockBaseAddress(pb, .readOnly)
+      defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+      guard let image = pixelImage(pb) else {
+        event(["type": "snap", "id": id, "error": "the picture could not be read"])
+        return
+      }
+      snapReply(id, scaledImage(image, maxWidth))
+    }
+  }
+}
+
+// The accessibility tree (docs/livedesk.md#the-accessibility-tree).
+
+struct AxFail: Error {
+  let code: String
+  let message: String
+  init(_ code: String, _ message: String) {
+    self.code = code
+    self.message = message
+  }
+}
+
+/// Every call to one app waits at most this long (AXUIElementSetMessagingTimeout, set per element).
+let axMessagingTimeout: Float = 1.5
+/// A whole snapshot takes at most about this long, then answers TIMEOUT.
+let axDeadline = 4.0
+let axMaxDepth = 40
+let axTextMax = 200
+
+/// An AXError as the wire's code.
+func axFail(_ e: AXError) -> AxFail? {
+  switch e {
+  case .success: return nil
+  case .apiDisabled: return AxFail("NO_PERMISSION", "Accessibility is not granted to \(identity == "helper" ? "AI Space Screen" : "bun")")
+  case .invalidUIElement: return AxFail("STALE_REF", "the element is gone")
+  case .cannotComplete: return AxFail("TIMEOUT", "the app did not answer in time")
+  case .actionUnsupported, .attributeUnsupported, .notImplemented, .parameterizedAttributeUnsupported:
+    return AxFail("UNSUPPORTED", "the element does not support that (AXError \(e.rawValue))")
+  default: return AxFail("FAILED", "AXError \(e.rawValue)")
+  }
+}
+
+func clipText(_ s: String?) -> String? {
+  guard let s else { return nil }
+  let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+  return t.isEmpty ? nil : String(t.prefix(axTextMax))
+}
+
+/// What one element says about itself, already in the wire's terms.
+struct AxAttrs {
+  var role = "AXUnknown"
+  var subrole: String?
+  var name: String?
+  /// Strings and numbers only, never a secure text field's.
+  var value: String?
+  var numeric = false
+  var frame: CGRect?
+  var focused: Bool?
+  var enabled: Bool?
+  /// AxAction names.
+  var actions: [String] = []
+  var children: [AxSource] = []
+
+  var secure: Bool { subrole == kAXSecureTextFieldSubrole }
+  /// What a ref's element must still be when it is acted on.
+  var roleKey: String { role + "/" + (subrole ?? "") }
+}
+
+/// AX action names and settable attributes as the wire's actions, in a fixed order.
+func wireActions(_ axNames: [String], valueSettable: Bool, focusSettable: Bool) -> [String] {
+  var out: [String] = []
+  if axNames.contains(kAXPressAction) { out.append("press") }
+  if focusSettable { out.append("focus") }
+  if valueSettable { out.append("setValue") }
+  if axNames.contains(kAXShowMenuAction) { out.append("showMenu") }
+  if axNames.contains(kAXIncrementAction) { out.append("increment") }
+  if axNames.contains(kAXDecrementAction) { out.append("decrement") }
+  if axNames.contains("AXScrollToVisible") { out.append("scrollTo") }
+  return out
+}
+
+/// The wire's action as the AX action it performs (focus and setValue set attributes instead).
+let axActionNames: [String: String] = [
+  "press": kAXPressAction, "showMenu": kAXShowMenuAction, "increment": kAXIncrementAction,
+  "decrement": kAXDecrementAction, "scrollTo": "AXScrollToVisible",
+]
+
+/// An element of the tree: the real AXUIElement, or the fake one the tests drive.
+protocol AxSource: AnyObject {
+  func read() throws -> AxAttrs
+  /// The role and subrole now (`AxAttrs.roleKey`); throws STALE_REF when the element is gone.
+  func liveRole() throws -> String
+  func perform(_ axAction: String) -> AxFail?
+  func set(_ attribute: String, _ value: CFTypeRef) -> AxFail?
+}
+
+/// Roles whose focus is worth offering even without an action.
+let focusRoles: Set<String> = [
+  kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, kAXListRole, kAXTableRole, kAXOutlineRole, "AXWebArea",
+  "AXSearchField",
+]
+
+final class RealAx: AxSource {
+  static let names = [
+    kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
+    kAXTitleUIElementAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXFocusedAttribute, kAXEnabledAttribute,
+    kAXChildrenAttribute,
+  ] as CFArray
+
+  let el: AXUIElement
+
+  init(_ el: AXUIElement) {
+    self.el = el
+    AXUIElementSetMessagingTimeout(el, axMessagingTimeout)
+  }
+
+  static func isAxError(_ x: AnyObject) -> Bool {
+    CFGetTypeID(x) == AXValueGetTypeID() && AXValueGetType(x as! AXValue) == .axError
+  }
+
+  func attribute(_ name: String) -> AnyObject? {
+    var v: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success, let v else { return nil }
+    return v
+  }
+
+  func settable(_ name: String) -> Bool {
+    var b: DarwinBoolean = false
+    return AXUIElementIsAttributeSettable(el, name as CFString, &b) == .success && b.boolValue
+  }
+
+  func read() throws -> AxAttrs {
+    // One round trip for the attributes, two or three more for the actions and what can be set.
+    var raw: CFArray?
+    if let f = axFail(AXUIElementCopyMultipleAttributeValues(el, RealAx.names, AXCopyMultipleAttributeOptions(rawValue: 0), &raw)) {
+      throw f
+    }
+    let vals = (raw as? [AnyObject]) ?? []
+    func v(_ i: Int) -> AnyObject? {
+      guard i < vals.count else { return nil }
+      let x = vals[i]
+      if x is NSNull || RealAx.isAxError(x) { return nil }
+      return x
+    }
+    var a = AxAttrs()
+    a.role = v(0) as? String ?? "AXUnknown"
+    a.subrole = v(1) as? String
+    a.name = clipText(v(2) as? String) ?? clipText(v(3) as? String)
+    if a.name == nil, let t = v(5), CFGetTypeID(t) == AXUIElementGetTypeID() {
+      let label = RealAx(t as! AXUIElement)
+      a.name = clipText(label.attribute(kAXValueAttribute) as? String) ?? clipText(label.attribute(kAXTitleAttribute) as? String)
+    }
+    let hasValue = v(4) != nil
+    if !a.secure, let value = v(4) {
+      if CFGetTypeID(value) == CFStringGetTypeID() {
+        a.value = clipText(value as? String)
+      } else if CFGetTypeID(value) == CFNumberGetTypeID(), let n = value as? NSNumber {
+        a.value = n.stringValue
+        a.numeric = true
+      }
+    }
+    if let p = v(6), let s = v(7), CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() {
+      var pt = CGPoint.zero
+      var sz = CGSize.zero
+      if AXValueGetValue(p as! AXValue, .cgPoint, &pt), AXValueGetValue(s as! AXValue, .cgSize, &sz) {
+        a.frame = CGRect(origin: pt, size: sz)
+      }
+    }
+    a.focused = v(8) as? Bool
+    a.enabled = v(9) as? Bool
+    if let kids = v(10) as? [AXUIElement] { a.children = kids.map { RealAx($0) } }
+    var names: CFArray?
+    let actions = AXUIElementCopyActionNames(el, &names) == .success ? (names as? [String] ?? []) : []
+    let valueSettable = (hasValue || a.secure) && settable(kAXValueAttribute)
+    let focusSettable = (!actions.isEmpty || valueSettable || focusRoles.contains(a.role)) && settable(kAXFocusedAttribute)
+    a.actions = wireActions(actions, valueSettable: valueSettable, focusSettable: focusSettable)
+    return a
+  }
+
+  func liveRole() throws -> String {
+    var v: CFTypeRef?
+    let e = AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &v)
+    if let f = axFail(e) { throw f.code == "UNSUPPORTED" ? AxFail("STALE_REF", "the element is gone") : f }
+    return ((v as? String) ?? "AXUnknown") + "/" + ((attribute(kAXSubroleAttribute) as? String) ?? "")
+  }
+
+  func perform(_ axAction: String) -> AxFail? { axFail(AXUIElementPerformAction(el, axAction as CFString)) }
+
+  func set(_ attribute: String, _ value: CFTypeRef) -> AxFail? { axFail(AXUIElementSetAttributeValue(el, attribute as CFString, value)) }
+}
+
+/// A stand-in tree for the tests (`--test-pattern --fake-ax`): no app is read or touched.
+final class FakeAx: AxSource {
+  let role: String
+  var subrole: String?
+  var name: String?
+  var value: String?
+  var numeric = false
+  var frame: CGRect?
+  var focused: Bool?
+  var enabled: Bool?
+  var axActions: [String]
+  var valueSettable: Bool
+  var focusSettable: Bool
+  var kids: [FakeAx]
+  var dead = false
+  /// Microseconds each read takes (an app that answers slowly).
+  var slow: UInt32 = 0
+  var onPress: (() -> Void)?
+
+  init(
+    _ role: String, _ name: String? = nil, subrole: String? = nil, value: String? = nil, numeric: Bool = false,
+    frame: CGRect? = nil, actions: [String] = [], valueSettable: Bool = false, focusSettable: Bool = false,
+    enabled: Bool? = nil, focused: Bool? = nil, kids: [FakeAx] = []
+  ) {
+    self.role = role
+    self.name = name
+    self.subrole = subrole
+    self.value = value
+    self.numeric = numeric
+    self.frame = frame
+    self.axActions = actions
+    self.valueSettable = valueSettable
+    self.focusSettable = focusSettable
+    self.enabled = enabled
+    self.focused = focused
+    self.kids = kids
+  }
+
+  func read() throws -> AxAttrs {
+    if slow > 0 { usleep(slow) }
+    if dead { throw AxFail("STALE_REF", "the element is gone") }
+    var a = AxAttrs()
+    a.role = role
+    a.subrole = subrole
+    a.name = name
+    if !a.secure {
+      a.value = value
+      a.numeric = numeric
+    }
+    a.frame = frame
+    a.focused = focused
+    a.enabled = enabled
+    a.children = kids.filter { !$0.dead }
+    a.actions = wireActions(axActions, valueSettable: valueSettable, focusSettable: focusSettable)
+    return a
+  }
+
+  func liveRole() throws -> String {
+    if dead { throw AxFail("STALE_REF", "the element is gone") }
+    return role + "/" + (subrole ?? "")
+  }
+
+  func perform(_ axAction: String) -> AxFail? {
+    if dead { return AxFail("STALE_REF", "the element is gone") }
+    guard axActions.contains(axAction) else { return AxFail("UNSUPPORTED", "the element does not support that") }
+    if axAction == kAXPressAction { onPress?() }
+    return nil
+  }
+
+  func set(_ attribute: String, _ value: CFTypeRef) -> AxFail? {
+    if dead { return AxFail("STALE_REF", "the element is gone") }
+    if attribute == kAXValueAttribute {
+      if let s = value as? String { self.value = s } else if let n = value as? NSNumber { self.value = n.stringValue }
+    } else if attribute == kAXFocusedAttribute {
+      focused = true
+      fakeFocused = self
+    }
+    return nil
+  }
+}
+
+/// The fake element with the keyboard focus (the last one `focus` was acted on), for `ax` `focused`.
+var fakeFocused: FakeAx?
+
+/// The fake apps: "Test App" (a window with the controls the tests need, and a menu bar) and "Slow App"
+/// (every element takes 0.4 s, so a snapshot runs past the deadline).
+struct FakeApp {
+  let name: String
+  let bundle: String
+  let window: FakeAx
+  let menuBar: FakeAx?
+}
+
+let fakeApps: [FakeApp] = {
+  let r = { (x: Double, y: Double, w: Double, h: Double) in CGRect(x: x, y: y, width: w, height: h) }
+  let row2 = FakeAx(kAXButtonRole, "Row 2", frame: r(120, 460, 200, 24), actions: [kAXPressAction])
+  let delete = FakeAx(kAXButtonRole, "Delete row 2", frame: r(340, 460, 120, 24), actions: [kAXPressAction])
+  delete.onPress = { row2.dead = true }
+  let window = FakeAx(
+    kAXWindowRole, "Notes", frame: r(100, 100, 800, 600), focused: true,
+    kids: [
+      FakeAx(
+        kAXGroupRole, frame: r(100, 100, 800, 60),
+        kids: [
+          FakeAx(kAXGroupRole, kids: [FakeAx(kAXButtonRole, "Save", frame: r(120, 120, 80, 30), actions: [kAXPressAction])])
+        ]),
+      FakeAx(kAXTextFieldRole, "Title", value: "Hello", frame: r(120, 180, 300, 24), valueSettable: true, focusSettable: true),
+      FakeAx(
+        kAXTextFieldRole, "Password", subrole: kAXSecureTextFieldSubrole, value: "hunter2", frame: r(120, 220, 300, 24),
+        valueSettable: true, focusSettable: true),
+      FakeAx(
+        kAXSliderRole, "Volume", value: "5", numeric: true, frame: r(120, 260, 200, 20),
+        actions: [kAXIncrementAction, kAXDecrementAction], valueSettable: true),
+      FakeAx(kAXStaticTextRole, value: "Just a label", frame: r(120, 300, 200, 20)),
+      FakeAx(
+        kAXGroupRole, "Rows", frame: r(100, 400, 800, 100),
+        kids: [FakeAx(kAXButtonRole, "Row 1", frame: r(120, 430, 200, 24), actions: [kAXPressAction]), row2, delete]),
+      FakeAx(kAXButtonRole, "Off screen", frame: r(3000, 3000, 50, 50), actions: [kAXPressAction]),
+      FakeAx(kAXButtonRole, "Disabled", frame: r(120, 520, 80, 24), actions: [kAXPressAction], enabled: false),
+    ])
+  let menuBar = FakeAx(
+    kAXMenuBarRole, frame: r(0, 0, 1920, 24),
+    kids: [
+      FakeAx(
+        kAXMenuBarItemRole, "File", frame: r(40, 0, 40, 24), actions: [kAXPressAction],
+        kids: [FakeAx(kAXMenuRole, kids: [FakeAx(kAXMenuItemRole, "New", actions: [kAXPressAction])])])
+    ])
+  let slowWindow = FakeAx(
+    kAXWindowRole, "Slow", frame: r(0, 0, 400, 400),
+    kids: (1...12).map { FakeAx(kAXButtonRole, "Button \($0)", frame: r(10, Double($0) * 30, 80, 24), actions: [kAXPressAction]) })
+  for k in slowWindow.kids { k.slow = 400_000 }
+  return [
+    FakeApp(name: "Test App", bundle: "dev.ai-space.test-app", window: window, menuBar: menuBar),
+    FakeApp(name: "Slow App", bundle: "dev.ai-space.slow-app", window: slowWindow, menuBar: nil),
+  ]
+}()
+
+/// What a snapshot starts from: the app, its focused window and its menu bar.
+struct AxTarget {
+  let app: String
+  let bundle: String?
+  let window: AxSource?
+  let windowTitle: String?
+  let menuBar: AxSource?
+}
+
+func axTrusted() -> Bool {
+  if opts.testPattern && opts.fakeAx { return !opts.fakeAxDenied }
+  return AXIsProcessTrusted()
+}
+
+/// The frontmost app (the one with the keyboard focus), or the running app with this name or bundle id.
+func axTarget(_ named: String?) throws -> AxTarget {
+  let want = named?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
+  if opts.testPattern && opts.fakeAx {
+    let app = want.isEmpty ? fakeApps[0] : fakeApps.first { $0.name.lowercased() == want || $0.bundle.lowercased() == want }
+    guard let app else { throw AxFail("NOT_FOUND", "no running app named \(named ?? "")") }
+    return AxTarget(app: app.name, bundle: app.bundle, window: app.window, windowTitle: app.window.name, menuBar: app.menuBar)
+  }
+  var pid: pid_t = 0
+  if !want.isEmpty {
+    guard
+      let r = NSWorkspace.shared.runningApplications.first(where: {
+        $0.localizedName?.lowercased() == want || $0.bundleIdentifier?.lowercased() == want
+      })
+    else { throw AxFail("NOT_FOUND", "no running app named \(named ?? "")") }
+    pid = r.processIdentifier
+  } else {
+    // The system-wide element, not NSWorkspace: this process runs no run loop, so NSWorkspace's idea of
+    // the frontmost app would go stale.
+    var v: CFTypeRef?
+    let e = AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &v)
+    if let f = axFail(e) {
+      if f.code == "NO_PERMISSION" || f.code == "TIMEOUT" { throw f }
+      throw AxFail("NOT_FOUND", "no app has the focus")
+    }
+    guard let v, CFGetTypeID(v) == AXUIElementGetTypeID(), AXUIElementGetPid(v as! AXUIElement, &pid) == .success else {
+      throw AxFail("NOT_FOUND", "no app has the focus")
+    }
+  }
+  let app = RealAx(AXUIElementCreateApplication(pid))
+  let running = NSRunningApplication(processIdentifier: pid)
+  let name = running?.localizedName ?? (app.attribute(kAXTitleAttribute) as? String) ?? "pid \(pid)"
+  func element(_ x: AnyObject?) -> RealAx? {
+    guard let x, CFGetTypeID(x) == AXUIElementGetTypeID() else { return nil }
+    return RealAx(x as! AXUIElement)
+  }
+  let window =
+    element(app.attribute(kAXFocusedWindowAttribute)) ?? element(app.attribute(kAXMainWindowAttribute))
+    ?? (app.attribute(kAXWindowsAttribute) as? [AXUIElement])?.first.map { RealAx($0) }
+  let title = window.flatMap { clipText($0.attribute(kAXTitleAttribute) as? String) }
+  return AxTarget(
+    app: name, bundle: running?.bundleIdentifier, window: window, windowTitle: title, menuBar: element(app.attribute(kAXMenuBarAttribute)))
+}
+
+/// The area `box` is a fraction of, in global points: the captured display or window.
+func axRegion() -> CGRect {
+  if opts.testPattern { return opts.fakeAx ? CGRect(x: 0, y: 0, width: 1920, height: 1080) : CGDisplayBounds(CGMainDisplayID()) }
+  return captureRegion(readTarget().0)
+}
+
+/// [x, y, w, h] as fractions of `region`, the part inside it only; nil when none of it is.
+func axBox(_ f: CGRect?, _ region: CGRect) -> [Double]? {
+  guard let f, region.width > 0, region.height > 0 else { return nil }
+  let i = f.intersection(region)
+  guard !i.isNull, i.width > 0, i.height > 0 else { return nil }
+  let r = { (v: Double) in (v * 10000).rounded() / 10000 }
+  return [
+    r((i.minX - region.minX) / region.width), r((i.minY - region.minY) / region.height), r(i.width / region.width),
+    r(i.height / region.height),
+  ]
+}
+
+/// A node as built, before refs are given out.
+final class AxBuilt {
+  let src: AxSource?
+  let roleKey: String
+  let role: String
+  var name: String?
+  var value: String?
+  var numeric = false
+  var secure = false
+  var actions: [String] = []
+  var box: [Double]?
+  var focused = false
+  var enabled = true
+  var children: [AxBuilt] = []
+  /// Gets a ref without an action, to be passed as `root`: the menu bar, a root, a container whose
+  /// children were cut by `maxNodes`.
+  var refAlways = false
+
+  init(src: AxSource?, roleKey: String, role: String) {
+    self.src = src
+    self.roleKey = roleKey
+    self.role = role
+  }
+
+  /// "AXButton" as "button"; a secure text field says so.
+  static func wireRole(_ a: AxAttrs) -> String {
+    if a.secure { return "securetextfield" }
+    let r = a.role.hasPrefix("AX") ? String(a.role.dropFirst(2)) : a.role
+    return r.lowercased()
+  }
+}
+
+/// Walks the tree depth first under the deadline and the node budget.
+final class AxWalker {
+  let deadline: Double
+  let interactive: Bool
+  let maxNodes: Int
+  let region: CGRect
+  var count = 0
+  var cut = false
+
+  init(interactive: Bool, maxNodes: Int) {
+    deadline = ProcessInfo.processInfo.systemUptime + axDeadline
+    self.interactive = interactive
+    self.maxNodes = maxNodes
+    region = axRegion()
+  }
+
+  /// The node and what is kept below it; nil when the filter drops it. `force`: a root, always kept
+  /// as itself.
+  func build(_ s: AxSource, depth: Int, force: Bool = false) throws -> AxBuilt? {
+    if ProcessInfo.processInfo.systemUptime > deadline {
+      throw AxFail("TIMEOUT", "reading the accessibility tree took longer than \(Int(axDeadline)) s; pass root to read a part")
+    }
+    if cut && !force { return nil }
+    let a: AxAttrs
+    do {
+      a = try s.read()
+    } catch let f as AxFail {
+      // A child that went away or does not answer is left out; a root, or no permission, is the answer.
+      if force || f.code == "NO_PERMISSION" { throw f }
+      return nil
+    }
+    let b = AxBuilt(src: s, roleKey: a.roleKey, role: AxBuilt.wireRole(a))
+    b.name = a.name
+    b.value = a.value
+    b.numeric = a.numeric
+    b.secure = a.secure
+    b.actions = a.actions
+    b.box = axBox(a.frame, region)
+    b.focused = a.focused == true
+    b.enabled = a.enabled != false
+    if depth < axMaxDepth {
+      for c in a.children {
+        // Children left unread: the node keeps a ref, so the model can read the rest with `root`.
+        if cut {
+          b.refAlways = true
+          break
+        }
+        if let k = try build(c, depth: depth + 1) { b.children.append(k) }
+      }
+    }
+    if interactive && !force && !b.actions.contains(where: { $0 != "scrollTo" }) {
+      // Not something to act on: kept only as the way to what is, and a nameless one-child chain
+      // collapses (unless it was cut: its ref is the way to the rest).
+      if b.children.isEmpty { return nil }
+      if b.name == nil && b.children.count == 1 && !b.refAlways { return b.children[0] }
+    }
+    count += 1
+    if count >= maxNodes { cut = true }
+    return b
+  }
+}
+
+struct AxRef {
+  let src: AxSource
+  let roleKey: String
+  let actions: [String]
+  let secure: Bool
+  let numeric: Bool
+  let app: String
+  let window: String?
+}
+
+/// The ref maps of the last four snapshots, oldest first; only `axQueue` touches them.
+var axSnapshots: [(id: String, refs: [String: AxRef])] = []
+var axSeq = 0
+
+func axLookup(_ ref: String) -> AxRef? {
+  // "@s3:e7": the snapshot "s3".
+  guard ref.hasPrefix("@"), let colon = ref.firstIndex(of: ":") else { return nil }
+  let sid = String(ref[ref.index(after: ref.startIndex)..<colon])
+  return axSnapshots.first { $0.id == sid }?.refs[ref]
+}
+
+func axJson(_ b: AxBuilt, _ sid: String, _ refs: inout [String: AxRef], _ n: inout Int, app: String, window: String?) -> [String: Any] {
+  var o: [String: Any] = ["role": b.role]
+  if let name = b.name { o["name"] = name }
+  if let value = b.value { o["value"] = value }
+  if (!b.actions.isEmpty || b.refAlways), let src = b.src {
+    n += 1
+    let ref = "@\(sid):e\(n)"
+    o["ref"] = ref
+    refs[ref] = AxRef(src: src, roleKey: b.roleKey, actions: b.actions, secure: b.secure, numeric: b.numeric, app: app, window: window)
+    if !b.actions.isEmpty { o["actions"] = b.actions }
+  }
+  if let box = b.box { o["box"] = box }
+  if b.focused { o["focused"] = true }
+  if !b.enabled { o["enabled"] = false }
+  if !b.children.isEmpty { o["children"] = b.children.map { axJson($0, sid, &refs, &n, app: app, window: window) } }
+  return o
+}
+
+/// `ax` `snapshot`: the app's node, its focused window's tree, and its menu bar as one node with a ref
+/// (pass it as `root` to read the menus); or, with `root`, the tree below that ref.
+func axSnapshot(_ m: [String: Any]) throws -> [String: Any] {
+  let interactive = m["interactive"] as? Bool ?? true
+  let maxNodes = min(max((m["maxNodes"] as? NSNumber)?.intValue ?? 400, 1), 5000)
+  let walker = AxWalker(interactive: interactive, maxNodes: maxNodes)
+  let tree: AxBuilt
+  let app: String
+  let window: String?
+  if let root = m["root"] as? String, !root.isEmpty {
+    guard let entry = axLookup(root) else { throw AxFail("STALE_REF", "\(root) is not a ref of the last four snapshots") }
+    guard (try? entry.src.liveRole()) == entry.roleKey else { throw AxFail("STALE_REF", "\(root) is gone or changed") }
+    guard let b = try walker.build(entry.src, depth: 0, force: true) else { throw AxFail("STALE_REF", "\(root) is gone") }
+    b.refAlways = true
+    (tree, app, window) = (b, entry.app, entry.window)
+  } else {
+    let t = try axTarget(m["app"] as? String)
+    let top = AxBuilt(src: nil, roleKey: "AXApplication/", role: "application")
+    top.name = t.app
+    if let w = t.window, let b = try walker.build(w, depth: 1, force: true) { top.children.append(b) }
+    if let mb = t.menuBar, let key = try? mb.liveRole() {
+      let node = AxBuilt(src: mb, roleKey: key, role: "menubar")
+      node.refAlways = true
+      top.children.append(node)
+    }
+    (tree, app, window) = (top, t.app, t.windowTitle)
+  }
+  axSeq += 1
+  let sid = "s\(axSeq)"
+  var refs: [String: AxRef] = [:]
+  var n = 0
+  let json = axJson(tree, sid, &refs, &n, app: app, window: window)
+  axSnapshots.append((sid, refs))
+  if axSnapshots.count > 4 { axSnapshots.removeFirst(axSnapshots.count - 4) }
+  var snap: [String: Any] = ["id": sid, "app": app, "complete": !walker.cut, "refCount": n, "tree": json]
+  if let window { snap["window"] = window }
+  return snap
+}
+
+/// `ax` `act`: the accessibility action itself; no pointer moves, no window comes forward.
+func axAct(_ m: [String: Any]) throws {
+  if opts.viewOnly { throw AxFail("UNSUPPORTED", "view only: actions are off (--view-only)") }
+  let ref = m["ref"] as? String ?? ""
+  guard let entry = axLookup(ref) else { throw AxFail("STALE_REF", "\(ref) is not a ref of the last four snapshots") }
+  let action = m["action"] as? String ?? ""
+  guard action == "focus" || action == "setValue" || axActionNames[action] != nil else {
+    throw AxFail("UNSUPPORTED", "unknown action \(action)")
+  }
+  let live: String
+  do {
+    live = try entry.src.liveRole()
+  } catch let f as AxFail {
+    throw f.code == "TIMEOUT" || f.code == "NO_PERMISSION" ? f : AxFail("STALE_REF", "\(ref) is gone")
+  }
+  guard live == entry.roleKey else { throw AxFail("STALE_REF", "\(ref) changed (it is no longer what the snapshot saw)") }
+  guard entry.actions.contains(action) else { throw AxFail("UNSUPPORTED", "\(ref) does not offer \(action)") }
+  var fail: AxFail?
+  switch action {
+  case "setValue":
+    if entry.secure { throw AxFail("UNSUPPORTED", "a secure text field's value is never set") }
+    guard let text = m["value"] as? String else { throw AxFail("FAILED", "setValue needs a value") }
+    let value: CFTypeRef = entry.numeric ? (Double(text).map { NSNumber(value: $0) } ?? text as NSString) : text as NSString
+    fail = entry.src.set(kAXValueAttribute, value)
+  case "focus":
+    fail = entry.src.set(kAXFocusedAttribute, kCFBooleanTrue)
+  default:
+    fail = entry.src.perform(axActionNames[action]!)
+  }
+  if let fail {
+    // An app busy with what the action opened (a modal sheet) may not answer although it acted.
+    if fail.code == "TIMEOUT" { throw AxFail("TIMEOUT", "the app did not answer in time (the action may still have happened)") }
+    throw fail
+  }
+}
+
+/// `ax` `focused`: the element with the keyboard focus, system wide (AXFocusedUIElement): its role,
+/// whether it is a secure text field, its name; NSNull when nothing has the focus. Cheap, and it makes
+/// no snapshot: no ref is given out and the last four snapshots' refs stay as they were.
+func axFocused() throws -> Any {
+  var role = "AXUnknown"
+  var subrole: String?
+  var name: String?
+  if opts.testPattern && opts.fakeAx {
+    guard let f = fakeFocused, !f.dead else { return NSNull() }
+    (role, subrole, name) = (f.role, f.subrole, f.name)
+  } else {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, axMessagingTimeout)
+    var v: CFTypeRef?
+    let e = AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &v)
+    if e == .noValue || e == .attributeUnsupported || e == .invalidUIElement { return NSNull() }
+    if let f = axFail(e) { throw f }
+    guard let v, CFGetTypeID(v) == AXUIElementGetTypeID() else { return NSNull() }
+    let el = RealAx(v as! AXUIElement)
+    role = el.attribute(kAXRoleAttribute) as? String ?? "AXUnknown"
+    subrole = el.attribute(kAXSubroleAttribute) as? String
+    name = clipText(el.attribute(kAXTitleAttribute) as? String) ?? clipText(el.attribute(kAXDescriptionAttribute) as? String)
+  }
+  var a = AxAttrs()
+  a.role = role
+  a.subrole = subrole
+  var out: [String: Any] = ["role": AxBuilt.wireRole(a), "secure": a.secure]
+  if let name { out["name"] = name }
+  return out
+}
+
+func axHandle(_ m: [String: Any]) {
+  guard let id = m["id"] as? String else { return }
+  do {
+    // Never a prompt from here: without the grant, the answer says so.
+    guard axTrusted() else {
+      throw AxFail("NO_PERMISSION", "Accessibility is not granted to \(identity == "helper" ? "AI Space Screen" : "bun")")
+    }
+    switch m["op"] as? String {
+    case "snapshot":
+      event(["type": "ax", "id": id, "ok": true, "snapshot": try axSnapshot(m)])
+    case "act":
+      try axAct(m)
+      event(["type": "ax", "id": id, "ok": true])
+    case "front":
+      let t = try axTarget(nil)
+      var front: [String: Any] = ["app": t.app]
+      if let b = t.bundle { front["bundle"] = b }
+      if let w = t.windowTitle { front["window"] = w }
+      event(["type": "ax", "id": id, "ok": true, "front": front])
+    case "focused":
+      event(["type": "ax", "id": id, "ok": true, "focused": try axFocused()])
+    default:
+      throw AxFail("UNSUPPORTED", "unknown op \(m["op"] as? String ?? "")")
+    }
+  } catch let f as AxFail {
+    event(["type": "ax", "id": id, "ok": false, "code": f.code, "message": f.message])
+  } catch {
+    event(["type": "ax", "id": id, "ok": false, "code": "FAILED", "message": error.localizedDescription])
+  }
+}
+
+// The person's own mouse and keyboard (docs/livedesk.md#interrupts-and-safety).
+
+/// Stamped on every event the helper posts (CGEventSource user data), so the watch knows them.
+let injectedMark: Int64 = 0x5350_4143_4544  // "SPACED"
+
+/// A listen-only tap at the session level on its own thread and run loop; off until `watchInput`.
+final class UserInputWatch {
+  let lock = NSLock()
+  var tap: CFMachPort?
+  var on = false
+  var last = 0.0
+
+  /// Creates the tap, disabled, when this process may listen without a prompt; false when it cannot.
+  func prepare() -> Bool {
+    guard CGPreflightListenEventAccess() || AXIsProcessTrusted() else { return false }
+    let types: [CGEventType] = [
+      .mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .rightMouseDragged,
+      .otherMouseDragged, .scrollWheel, .keyDown,
+    ]
+    let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
+    guard
+      let t = CGEvent.tapCreate(
+        tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly, eventsOfInterest: mask,
+        callback: { _, type, e, _ in
+          userInputWatch.seen(type, e)
+          return Unmanaged.passUnretained(e)
+        }, userInfo: nil)
+    else { return false }
+    CGEvent.tapEnable(tap: t, enable: false)
+    tap = t
+    let thread = Thread {
+      let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, t, 0)
+      CFRunLoopAddSource(CFRunLoopGetCurrent(), src, .commonModes)
+      CFRunLoopRun()
+    }
+    thread.name = "space.desktop.watch"
+    thread.start()
+    return true
+  }
+
+  func set(_ value: Bool) {
+    lock.lock()
+    on = value
+    let t = tap
+    lock.unlock()
+    if let t { CGEvent.tapEnable(tap: t, enable: value) }
+  }
+
+  func seen(_ type: CGEventType, _ e: CGEvent) {
+    lock.lock()
+    let enabled = on
+    let t = tap
+    lock.unlock()
+    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+      if enabled, let t { CGEvent.tapEnable(tap: t, enable: true) }
+      return
+    }
+    guard enabled else { return }
+    // What the helper posted itself (the viewer's or the model's input) is not the person's.
+    if e.getIntegerValueField(.eventSourceUserData) == injectedMark || e.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) {
+      return
+    }
+    let now = ProcessInfo.processInfo.systemUptime
+    lock.lock()
+    // At most 4 a second: one says the person is there, more say nothing new.
+    let due = now - last >= 0.25
+    if due { last = now }
+    lock.unlock()
+    if due { event(["type": "userInput", "kind": type == .keyDown ? "key" : "pointer"]) }
+  }
+}
+
+let userInputWatch = UserInputWatch()
+
 // MARK: - main
 
 signal(SIGPIPE, SIG_IGN)
@@ -1701,6 +2570,8 @@ func announce(_ reason: String?) {
     "profile": pipeline.encoder?.profile ?? NSNull(),
     // The cursor's shape and position as events, for a viewer that draws it itself (`cursor`).
     "cursor": true,
+    // Live Desk's commands (docs/desktop.md#live-desk-commands).
+    "snap": true, "ax": axTrusted(), "watchInput": userInputWatch.prepare(),
   ]
   ready.merge(pipeline.target.json) { a, _ in a }
   if let reason { ready["sourceReason"] = reason }
@@ -1721,6 +2592,12 @@ func startStdin() {
       switch type {
       case "quit":
         finish(0)
+      case "snap":
+        snap(m)
+      case "ax":
+        axQueue.async { axHandle(m) }
+      case "watchInput":
+        userInputWatch.set(m["on"] as? Bool == true)
       case "pointer", "wheel", "key", "text":
         if let inp = input {
           inp.queue.async { inp.handle(m) }

@@ -510,6 +510,215 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     }
   }, 300_000);
 
+  // Live Desk's commands (docs/desktop.md#live-desk-commands). The accessibility tree here is the fake
+  // one (--fake-ax): no app on this Mac is read or acted on, and nothing is injected.
+
+  /** Sends a command with an id and waits for the event of the same type and id. */
+  const ask = async (s: ReturnType<typeof session>, type: string, body: Record<string, unknown>, ms = 8000) => {
+    const id = `${type}${Math.random().toString(36).slice(2, 8)}`;
+    s.h.send({ type, id, ...body });
+    return until(() => s.events.find((e) => e.type === type && e.id === id), `${type} ${JSON.stringify(body)}`, ms);
+  };
+
+  type Node = { role: string; name?: string; value?: string; ref?: string; actions?: string[]; box?: number[]; focused?: boolean; enabled?: boolean; children?: Node[] };
+  const flat = (n: Node): Node[] => [n, ...(n.children ?? []).flatMap(flat)];
+
+  test.concurrent("ready offers snap, ax and watchInput; snap is sharp, scaled, and comes while the stream is held", async () => {
+    const s = session(await binary(), scratch, ["--fake-ax"], { maxWidth: 1280, fps: 10 });
+    const { events, h } = s;
+    try {
+      const ready = await until(() => events.find((e) => e.type === "ready"), "ready");
+      expect(ready).toMatchObject({ snap: true, ax: true });
+      expect(typeof ready.watchInput).toBe("boolean");
+      await until(() => s.frames.length >= 2, "the first frames");
+      h.send({ type: "hold" });
+      await Bun.sleep(200);
+      const small = await ask(s, "snap", { maxWidth: 640 });
+      expect(small).toMatchObject({ width: 640, height: 360 });
+      const jpeg = Buffer.from(String(small.jpeg), "base64");
+      expect(jpegSize(jpeg)).toEqual({ width: 640, height: 360 });
+      // The test pattern's picture is the stream's (1280 wide): never scaled up.
+      const big = await ask(s, "snap", { maxWidth: 4000 });
+      expect(big).toMatchObject({ width: 1280, height: 720 });
+      // A snap without an id is not answered; nothing went wrong.
+      h.send({ type: "snap", maxWidth: 800 });
+      await Bun.sleep(300);
+      expect(events.filter((e) => e.type === "snap" && e.id === undefined)).toEqual([]);
+      // The person's input is watched only when asked; the helper's own (none here) never counts.
+      h.send({ type: "watchInput", on: true });
+      await Bun.sleep(1200);
+      h.send({ type: "watchInput", on: false });
+      const seen = events.filter((e) => e.type === "userInput");
+      if (!ready.watchInput) expect(seen).toEqual([]);
+      // At most 4 a second, whoever is at this Mac.
+      expect(seen.length).toBeLessThanOrEqual(6);
+      for (const e of seen) expect(["pointer", "key"]).toContain(String(e.kind));
+      expect(events.filter((e) => e.type === "error")).toEqual([]);
+      expect(s.exit).toBeUndefined();
+    } finally {
+      h.kill();
+    }
+  }, 300_000);
+
+  test.concurrent("ax snapshot: the interactive tree, refs in order, boxes as fractions, no secret, the menu bar by root, maxNodes", async () => {
+    const s = session(await binary(), scratch, ["--fake-ax"], { maxWidth: 640, fps: 5 });
+    try {
+      await until(() => s.events.find((e) => e.type === "ready"), "ready");
+      const front = await ask(s, "ax", { op: "front" });
+      expect(front).toMatchObject({ ok: true, front: { app: "Test App", bundle: "dev.ai-space.test-app", window: "Notes" } });
+
+      const a = await ask(s, "ax", { op: "snapshot" });
+      expect(a.ok).toBe(true);
+      const snap = a.snapshot as { id: string; app: string; window: string; complete: boolean; refCount: number; tree: Node };
+      const sid = snap.id;
+      expect(sid).toMatch(/^s\d+$/);
+      expect(snap).toMatchObject({ app: "Test App", window: "Notes", complete: true });
+      const tree = snap.tree;
+      expect(tree).toMatchObject({ role: "application", name: "Test App" });
+      const [win, menubar] = tree.children!;
+      expect(win).toMatchObject({ role: "window", name: "Notes", focused: true, box: [0.0521, 0.0926, 0.4167, 0.5556] });
+      // Two nameless groups around Save collapse; the label (nothing to act on) is left out.
+      expect(win!.children!.map((n) => [n.role, n.name])).toEqual([
+        ["button", "Save"],
+        ["textfield", "Title"],
+        ["securetextfield", "Password"],
+        ["slider", "Volume"],
+        ["group", "Rows"],
+        ["button", "Off screen"],
+        ["button", "Disabled"],
+      ]);
+      const byName = Object.fromEntries(flat(tree).filter((n) => n.name).map((n) => [n.name!, n]));
+      expect(byName.Save).toEqual({ role: "button", name: "Save", ref: `@${sid}:e1`, actions: ["press"], box: [0.0625, 0.1111, 0.0417, 0.0278] });
+      expect(byName.Title).toMatchObject({ value: "Hello", actions: ["focus", "setValue"] });
+      expect(byName.Password!.value).toBeUndefined();
+      expect(byName.Volume).toMatchObject({ value: "5", actions: ["setValue", "increment", "decrement"] });
+      expect(byName["Off screen"]!.box).toBeUndefined();
+      expect(byName.Disabled!.enabled).toBe(false);
+      expect(byName.Save!.enabled).toBeUndefined();
+      // Refs in document order, one per node that can be acted on, the menu bar's last.
+      const refs = flat(tree).flatMap((n) => (n.ref ? [n.ref] : []));
+      expect(refs).toEqual(Array.from({ length: refs.length }, (_, i) => `@${sid}:e${i + 1}`));
+      expect(snap.refCount).toBe(refs.length);
+      expect(menubar).toEqual({ role: "menubar", ref: refs.at(-1) });
+
+      const menus = await ask(s, "ax", { op: "snapshot", root: menubar!.ref });
+      const mtree = (menus.snapshot as { tree: Node }).tree;
+      expect(mtree.role).toBe("menubar");
+      expect(mtree.ref).toBeDefined();
+      // File's nameless menu collapses into its one item.
+      expect(mtree.children).toMatchObject([{ role: "menubaritem", name: "File", actions: ["press"], children: [{ role: "menuitem", name: "New" }] }]);
+
+      const all = await ask(s, "ax", { op: "snapshot", interactive: false });
+      const allNodes = flat((all.snapshot as { tree: Node }).tree);
+      expect(allNodes.find((n) => n.role === "statictext")).toMatchObject({ value: "Just a label" });
+      expect(allNodes.filter((n) => n.role === "group").length).toBe(3);
+
+      const cut = await ask(s, "ax", { op: "snapshot", maxNodes: 3 });
+      const cutSnap = cut.snapshot as { complete: boolean; tree: Node };
+      expect(cutSnap.complete).toBe(false);
+      // The window's children were cut: it gets a ref with no actions, for root.
+      const cutWin = cutSnap.tree.children![0]!;
+      expect(cutWin.role).toBe("window");
+      expect(cutWin.ref).toBeDefined();
+      expect(cutWin.actions).toBeUndefined();
+      const rest = await ask(s, "ax", { op: "snapshot", root: cutWin.ref });
+      expect((rest.snapshot as { tree: Node }).tree.role).toBe("window");
+
+      expect(await ask(s, "ax", { op: "snapshot", app: "Nope" })).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      expect(await ask(s, "ax", { op: "bogus" })).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+      expect(s.events.filter((e) => e.type === "error")).toEqual([]);
+    } finally {
+      s.h.kill();
+    }
+  }, 300_000);
+
+  test.concurrent("ax act: actions on refs, a secure field refused, a gone element and an old snapshot STALE_REF", async () => {
+    const s = session(await binary(), scratch, ["--fake-ax"], { maxWidth: 640, fps: 5 });
+    const snapshot = async () => {
+      const a = await ask(s, "ax", { op: "snapshot" });
+      const nodes = flat((a.snapshot as { tree: Node }).tree);
+      return Object.fromEntries(nodes.filter((n) => n.name && n.ref).map((n) => [n.name!, n.ref!]));
+    };
+    const act = (ref: string | undefined, action: string, value?: string) => ask(s, "ax", { op: "act", ref, action, ...(value !== undefined ? { value } : {}) });
+    try {
+      await until(() => s.events.find((e) => e.type === "ready"), "ready");
+      const first = await snapshot();
+      // focused: nothing yet (the fake's focus is the last element focused); then the secure field, no snapshot made.
+      expect(await ask(s, "ax", { op: "focused" })).toMatchObject({ ok: true, focused: null });
+      expect(await act(first.Password, "focus")).toMatchObject({ ok: true });
+      expect(await ask(s, "ax", { op: "focused" })).toMatchObject({ ok: true, focused: { role: "securetextfield", secure: true, name: "Password" } });
+      expect(await act(first.Save, "press")).toEqual(expect.objectContaining({ ok: true }));
+      expect(await act(first.Title, "setValue", "World")).toMatchObject({ ok: true });
+      expect(await act(first.Title, "focus")).toMatchObject({ ok: true });
+      expect(await act(first.Volume, "increment")).toMatchObject({ ok: true });
+      expect(await act(first.Volume, "setValue", "7")).toMatchObject({ ok: true });
+      expect(await act(first.Password, "setValue", "x")).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+      expect(await act(first.Save, "increment")).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+      expect(await act(first.Save, "fly")).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+      expect(await act(first.Title, "setValue")).toMatchObject({ ok: false, code: "FAILED" });
+      const again = await ask(s, "ax", { op: "snapshot" });
+      const nodes = flat((again.snapshot as { tree: Node }).tree);
+      expect(nodes.find((n) => n.name === "Title")).toMatchObject({ value: "World", focused: true });
+      expect(nodes.find((n) => n.name === "Volume")).toMatchObject({ value: "7" });
+
+      // Row 2 goes away when "Delete row 2" is pressed: its ref is stale, and it is not in the next snapshot.
+      expect(await act(first["Delete row 2"], "press")).toMatchObject({ ok: true });
+      expect(await act(first["Row 2"], "press")).toMatchObject({ ok: false, code: "STALE_REF" });
+      expect((await snapshot())["Row 2"]).toBeUndefined();
+      expect(await act("@s999:e1", "press")).toMatchObject({ ok: false, code: "STALE_REF" });
+      expect(await act(undefined, "press")).toMatchObject({ ok: false, code: "STALE_REF" });
+
+      // Four snapshots later the first one's refs are forgotten (again + 1 above, 2 more here).
+      await snapshot();
+      await snapshot();
+      expect(await act(first.Save, "press")).toMatchObject({ ok: false, code: "STALE_REF" });
+      expect(s.events.filter((e) => e.type === "error")).toEqual([]);
+    } finally {
+      s.h.kill();
+    }
+  }, 300_000);
+
+  test.concurrent("ax: a slow app runs into the deadline while frames keep coming; no grant answers NO_PERMISSION", async () => {
+    const s = session(await binary(), scratch, ["--fake-ax"], { maxWidth: 640, fps: 10 });
+    const denied = session(await binary(), scratch, ["--fake-ax-denied"], { maxWidth: 640, fps: 5 });
+    try {
+      await until(() => s.events.find((e) => e.type === "ready"), "ready");
+      await until(() => s.frames.length >= 2, "the first frames");
+      const started = Date.now();
+      const pending = ask(s, "ax", { op: "snapshot", app: "Slow App" }, 10_000);
+      await Bun.sleep(500);
+      const mark = s.frames.length;
+      await Bun.sleep(2000);
+      // The capture does not wait for the accessibility tree.
+      expect(s.frames.length - mark).toBeGreaterThanOrEqual(10);
+      expect(await pending).toMatchObject({ ok: false, code: "TIMEOUT" });
+      expect(Date.now() - started).toBeLessThan(6000);
+      // The queue is free again.
+      expect(await ask(s, "ax", { op: "front" })).toMatchObject({ ok: true });
+
+      const ready = await until(() => denied.events.find((e) => e.type === "ready"), "ready without the grant");
+      expect(ready.ax).toBe(false);
+      for (const op of ["snapshot", "front", "act", "focused"]) {
+        expect(await ask(denied, "ax", { op, ref: "@s1:e1", action: "press" })).toMatchObject({ ok: false, code: "NO_PERMISSION" });
+      }
+    } finally {
+      s.h.kill();
+      denied.h.kill();
+    }
+  }, 300_000);
+
+  test.concurrent("ax front on this Mac, read only: an answer when the helper has Accessibility, else NO_PERMISSION", async () => {
+    const s = session(await binary(), scratch, [], { maxWidth: 640, fps: 5 });
+    try {
+      const ready = await until(() => s.events.find((e) => e.type === "ready"), "ready");
+      const front = await ask(s, "ax", { op: "front" });
+      if (ready.ax) expect(front).toMatchObject({ ok: true, front: { app: expect.any(String) } });
+      else expect(front).toMatchObject({ ok: false, code: "NO_PERMISSION" });
+    } finally {
+      s.h.kill();
+    }
+  }, 300_000);
+
   test.concurrent("sources: the list, a switch to a window and back, a window that closes, an unknown id", async () => {
     const listed = Bun.spawnSync([await binary(), "--test-pattern", "--fake-sources", "--list-sources"]);
     const list = JSON.parse(listed.stdout.toString().trim()) as Record<string, unknown>;
