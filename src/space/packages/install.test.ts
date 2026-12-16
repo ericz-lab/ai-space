@@ -11,6 +11,7 @@ import { createPackageRoutes } from "./api.ts";
 import { PackageInstaller } from "./install.ts";
 import { packApplication, readPackageFile } from "./pack.ts";
 import { PackageStore } from "./store.ts";
+import { keyIdOf } from "./publishers.ts";
 import { removeTemp } from "../testing.ts";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -97,4 +98,12 @@ test("a host trusted signature installs without an unsigned override", async () 
   const bytes = await readPackageFile(signed.path);
   await expect(s.installer.install(bytes, { allowUnsigned: true })).rejects.toThrow(/signature/);
   expect((await s.installer.install(bytes, { trustedKeys: [publicKey] })).state).toBe("installed");
+  // The receipt keeps the publisher's key id, which counterparts compare (docs/cross-machine.md#apps-that-find-themselves).
+  expect((await s.installer.load("demo")).publisher).toBe(keyIdOf(publicKey));
+});
+
+test("an unsigned package has no publisher", async () => {
+  const s = await setup();
+  await s.installer.install(s.bytes, { allowUnsigned: true });
+  expect((await s.installer.load("demo")).publisher).toBeUndefined();
 });

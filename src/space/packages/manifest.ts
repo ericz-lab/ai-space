@@ -18,7 +18,16 @@ export type PackageManifest = Omit<Manifest, "spec" | "service" | "url" | "deplo
   launch?: AppLaunch;
   /** How a source checkout becomes this package on a developer's machine; never run at install. */
   build?: SourceBuild;
+  /** What the app opens to its copies on connected Spaces (docs/cross-machine.md#apps-that-find-themselves). */
+  counterparts?: Counterparts;
 };
+
+/**
+ * `counterparts:`: the app's copies on connected Spaces may call it, under one `protocol` (a positive integer the
+ * app raises when its copies can no longer talk to each other) and on `paths` only: each an absolute path, matched
+ * exactly, or ending in `/*` for that path and everything under it.
+ */
+export type Counterparts = { protocol: number; paths: string[] };
 
 /**
  * `build:`: the commands `space app build` and `space app release` run in a scratch copy of the
@@ -31,7 +40,7 @@ export type SourceBuild = { install: string[]; run: string[]; include: string[];
 const COMMON = ["name", "title", "description", "icon", "status", "repo", "i18n", "agents", "widgets", "skills", "tasks", "storage", "notify", "backup", "events", "provides", "model", "speech", "assistant", "checks"];
 
 export function parsePackageManifest(yaml: string): PackageManifest {
-  const doc = mapping(Bun.YAML.parse(yaml), "manifest", ["spec", "version", "requires", "offline", "launch", "build", ...COMMON]);
+  const doc = mapping(Bun.YAML.parse(yaml), "manifest", ["spec", "version", "requires", "offline", "launch", "build", "counterparts", ...COMMON]);
   if (doc.spec !== 2) throw new Error("package manifest must use spec: 2; legacy checkouts must be explicitly migrated");
   const name = text(doc.name, "name", 64);
   if (!/^[a-z0-9][a-z0-9._-]*$/.test(name) || name === "." || name === "..") throw new Error("invalid package app name");
@@ -43,6 +52,7 @@ export function parsePackageManifest(yaml: string): PackageManifest {
   if (offline.features.some((f) => offline.online.includes(f))) throw new Error("a feature cannot be both offline and online");
   const launch = doc.launch === undefined ? undefined : parseLaunch(doc.launch);
   const build = doc.build === undefined ? undefined : parseBuild(doc.build);
+  const counterparts = doc.counterparts === undefined ? undefined : parseCounterparts(doc.counterparts);
   if (launch?.kind === "process" && launch.runtime === "bun" && !requires.bun) throw new Error("a bun launch requires requires.bun");
   if (launch?.kind !== "process" && doc.checks !== undefined) throw new Error("checks require a process launch");
 
@@ -71,7 +81,7 @@ export function parsePackageManifest(yaml: string): PackageManifest {
     if (task.schedule.kind === "cron" && !task.schedule.tz) throw new Error(`task ${task.name} requires an explicit timezone`);
     if (task.schedule.kind === "at" && !/(Z|[+-]\d{2}:\d{2})$/i.test(task.schedule.at)) throw new Error(`task ${task.name} requires an offset-bearing at timestamp`);
   }
-  return { ...rest, spec: 2, version, requires, offline, ...(launch ? { launch } : {}), ...(build ? { build } : {}) };
+  return { ...rest, spec: 2, version, requires, offline, ...(launch ? { launch } : {}), ...(build ? { build } : {}), ...(counterparts ? { counterparts } : {}) };
 }
 
 export function assertPackageCompatibility(manifest: PackageManifest, bunVersion?: string): void {
@@ -103,6 +113,23 @@ function parseLaunch(raw: unknown): AppLaunch {
   if (l.args !== undefined && (!Array.isArray(l.args) || l.args.length > 100)) throw new Error("launch.args must be a list of at most 100 arguments");
   const args = ((l.args ?? []) as unknown[]).map((arg, i) => text(arg, `launch.args[${i}]`, 4096));
   return { kind, runtime, entry, args, mode, idleTimeoutMs, health };
+}
+
+function parseCounterparts(raw: unknown): Counterparts {
+  const c = mapping(raw, "counterparts", ["protocol", "paths"]);
+  const protocol = integer(c.protocol, "counterparts.protocol", 1, 1_000_000);
+  if (!Array.isArray(c.paths) || !c.paths.length || c.paths.length > 100) throw new Error("counterparts.paths must list 1 to 100 paths");
+  const paths = c.paths.map((p, i) => counterpartPath(p, `counterparts.paths[${i}]`));
+  if (new Set(paths).size !== paths.length) throw new Error("counterparts.paths contains duplicates");
+  return { protocol, paths };
+}
+
+/** An absolute path without query, fragment, dot segments or encoded characters; `*` only as a last `/*`. */
+function counterpartPath(raw: unknown, where: string): string {
+  const path = text(raw, where, 1024);
+  const base = path.endsWith("/*") ? path.slice(0, -1) : path;
+  if (!/^\/[A-Za-z0-9/_.~-]*$/.test(base) || base.includes("//") || base.split("/").some((s) => s === "." || s === "..")) throw new Error(`${where} must be an absolute path, exact or ending in /* (no query, fragment, dot segments or encoded characters)`);
+  return path;
 }
 
 function parseBuild(raw: unknown): SourceBuild {

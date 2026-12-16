@@ -99,6 +99,19 @@ describe("application contract", () => {
     }
   });
 
+  test("counterparts declare a protocol and the paths open to the app's copies elsewhere", () => {
+    expect(parsePackageManifest(app({ counterparts: { protocol: 1, paths: ["/api/remote", "/api/sync/*"] } })).counterparts).toEqual({ protocol: 1, paths: ["/api/remote", "/api/sync/*"] });
+    expect(parsePackageManifest(app()).counterparts).toBeUndefined();
+    for (const counterparts of [
+      { protocol: 0, paths: ["/api/x"] }, { protocol: "1", paths: ["/api/x"] }, { protocol: 1.5, paths: ["/api/x"] }, { paths: ["/api/x"] },
+      { protocol: 1, paths: [] }, { protocol: 1 }, { protocol: 1, paths: "/api/x" }, { protocol: 1, paths: ["api/x"] }, { protocol: 1, paths: ["/api/x?y=1"] },
+      { protocol: 1, paths: ["/api/*/x"] }, { protocol: 1, paths: ["/api/x*"] }, { protocol: 1, paths: ["/api/../x"] }, { protocol: 1, paths: ["//x"] },
+      { protocol: 1, paths: ["/api/%2e%2e"] }, { protocol: 1, paths: ["/a", "/a"] }, { protocol: 1, paths: ["/a"], open: true }, "yes",
+    ]) expect(() => parsePackageManifest(app({ counterparts }))).toThrow(/counterparts/);
+    // A spec-1 manifest does not know the section.
+    expect(() => parseManifest("name: old\ncounterparts: { protocol: 1, paths: [/api/x] }", "/apps/old")).toThrow(/counterparts/);
+  });
+
   test("a speech section carries local-only as in a plain manifest", () => {
     expect(parsePackageManifest(app({ speech: { "local-only": true } })).speech).toEqual({ localOnly: true });
     expect(parsePackageManifest(app()).speech).toBeUndefined();

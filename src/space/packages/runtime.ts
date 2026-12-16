@@ -4,7 +4,8 @@ import { freePort } from "../free-port.ts";
 import type { PackageManifest } from "./manifest.ts";
 import type { PackageIndex } from "./contract.ts";
 
-export type RuntimeApp = { manifest: PackageManifest; dir: string; index: PackageIndex };
+/** `publisher`: the key id (packages/publishers.ts `keyIdOf`) of the verified signature it was installed with; unset for an unsigned package. */
+export type RuntimeApp = { manifest: PackageManifest; dir: string; index: PackageIndex; publisher?: string };
 type Child = { exited: Promise<number>; exitCode: number | null; stop: () => Promise<void>; pid?: number };
 /**
  * `on-demand` and `background` are what a manifest may declare: a child process of the Space.

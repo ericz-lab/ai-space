@@ -54,7 +54,7 @@ export class PackageInstaller {
     const receiptPath = join(dir, RECEIPT);
     const stat = await lstat(receiptPath);
     if (!stat.isFile() || stat.size > 32 * 1024 ** 2) throw new Error("invalid installation receipt");
-    const receipt = await Bun.file(receiptPath).json() as { id?: string; digest?: string; index?: unknown };
+    const receipt = await Bun.file(receiptPath).json() as { id?: string; digest?: string; index?: unknown; publisher?: unknown };
     if (receipt.id !== operation.id || receipt.digest !== operation.digest) throw new Error("installation receipt does not match the journal");
     const index = parsePackageIndex(receipt.index);
     for (const f of index.files) {
@@ -68,7 +68,9 @@ export class PackageInstaller {
     if (manifest.app !== operation.app || manifest.version !== operation.version) throw new Error("installed manifest does not match the journal");
     assertTarget(index.target, this.host);
     assertPackageCompatibility(manifest, this.host.bun);
-    return { dir, index, manifest: { ...manifest, dir } };
+    // The key a verified signature named at install (an older receipt has none: the package counts as unsigned).
+    const publisher = typeof receipt.publisher === "string" && /^[0-9a-f]{64}$/.test(receipt.publisher) ? receipt.publisher : undefined;
+    return { dir, index, manifest: { ...manifest, dir }, ...(publisher ? { publisher } : {}) };
   }
 
   private async performInstall(bytes: Uint8Array, options: InstallOptions): Promise<InstallOperation> {
@@ -103,9 +105,11 @@ export class PackageInstaller {
         const handle = await open(path, "wx", f.executable ? 0o755 : 0o644);
         try { await handle.writeFile(f.bytes); await handle.sync(); } finally { await handle.close(); }
       }
-      // The receipt commits the exact operation and archive hash; it is not an app-owned file.
+      // The receipt commits the exact operation and archive hash, and the publisher key of a verified signature
+      // (docs/cross-machine.md#apps-that-find-themselves); it is not an app-owned file.
+      const publisher = inspected.signature.status === "verified" ? { publisher: inspected.signature.keyId } : {};
       const receipt = await open(join(stage, RECEIPT), "wx", 0o600);
-      try { await receipt.writeFile(JSON.stringify({ id: operation.id, digest: operation.digest, index: inspected.index })); await receipt.sync(); } finally { await receipt.close(); }
+      try { await receipt.writeFile(JSON.stringify({ id: operation.id, digest: operation.digest, index: inspected.index, ...publisher })); await receipt.sync(); } finally { await receipt.close(); }
       // The destination is reserved atomically, so the rename never replaces another existing tree.
       await renameToAbsent(stage, destination);
       published = true;
