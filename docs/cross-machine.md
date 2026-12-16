@@ -1,6 +1,6 @@
 # Across machines: one way in for every app
 
-Status: proposal, rollout step 1 built. It decides how apps are reached from another machine once apps are packages (spec 2), and in which order the older paths are retired. Each part below says whether it exists today. Built: the [mesh road](#the-mesh-road) for a person opening a package (the router's mesh site, its probe, `road` in the `open` operation, the panel's setting; [router.md](router.md#the-mesh-origin)); its measurements are not taken yet. Proposed: everything else, from [service tokens](#service-tokens) on. It builds on [app-packages.md](app-packages.md) (connections, the gateway, direct open), [mesh.md](mesh.md) (the private network), [peers.md](peers.md) (one panel over several machines) and [router.md](router.md) (the direct origin).
+Status: proposal, rollout steps 1 to 3 built in part. It decides how apps are reached from another machine once apps are packages (spec 2), and in which order the older paths are retired. Each part below says whether it exists today. Built: the [mesh road](#the-mesh-road) for a person opening a package (the router's mesh site, its probe, `road` in the `open` operation, the panel's setting; [router.md](router.md#the-mesh-origin)), its measurements not taken yet; [service tokens](#service-tokens) and [counterparts](#apps-that-find-themselves) on the channel road only. Proposed: everything else, from [apps with no page](#apps-with-no-page) on, and the mesh and public roads for service tokens. It builds on [app-packages.md](app-packages.md) (connections, the gateway, direct open), [mesh.md](mesh.md) (the private network), [peers.md](peers.md) (one panel over several machines) and [router.md](router.md) (the direct origin).
 
 Three decisions are already made and are not open here:
 
@@ -38,7 +38,7 @@ Three layers, each with one job:
 | --- | --- | --- | --- |
 | Network | the [mesh](mesh.md), with the public wildcard as a second road | a machine or a device can reach another machine | between Spaces: yes. From a device's browser to a gateway: yes, the [mesh road](#the-mesh-road) |
 | Connection | one authenticated channel per pair of Spaces | identity, grants, the catalogue, tickets and tokens, and the platform's own small calls | yes |
-| Gateway | one app entrance per machine, one origin per app | every byte of an app's page and API | yes, the mesh road included; service tokens and counterparts are new |
+| Gateway | one app entrance per machine, one origin per app | every byte of an app's page and API | yes, the mesh road included; service tokens and counterparts reach it over the channel |
 
 ```
    accessing machine                                          owning machine
@@ -66,7 +66,7 @@ Rules:
 | What | Path | Credential |
 | --- | --- | --- |
 | A person opens an app of another machine | browser to the owner's gateway, by the best [road](#the-roads) | a 30-second ticket, then a session (exists) |
-| An app calls the same app on another machine | the app to the owner's gateway | a [service token](#service-tokens) (new) |
+| An app calls the same app on another machine | the app to its own Space, then the channel to the owner's gateway (for now) | a [service token](#service-tokens) (built, channel road only) |
 | An app calls a capability of another app there | a bus call ([events.md](events.md)) | source apps only, over the legacy peer channel. A package's capabilities are not listed to another machine and a call to one is refused (403), so a package cannot be called this way |
 | An app uses another machine's runtime | the local Space forwards the model call on the channel ([model-machines.md](model-machines.md)) | the `model` scope (exists) |
 | A chat with an agent of another machine | the channel, to the machine the app lives on | the `agents` scope (exists) |
@@ -96,7 +96,7 @@ Built for a browser on the operator's devices ([router.md](router.md#the-mesh-or
 - **A real certificate.** A DNS-01 wildcard for that name, as for `SPACE_DIRECT_DOMAIN`, so the page is a secure context (cookies marked `Secure`, the microphone, the clipboard).
 - **A site on the tailnet address.** The router's Caddy gains one site bound to the machine's tailnet address, with that certificate, forwarding every name under the wildcard to `127.0.0.1:<SPACE_PACKAGE_PORT>` with `Host` kept. It follows the address as the [second listener](mesh.md#a-second-listener) does, read every 30 seconds, and is rendered only for an address that is one of the machine's interfaces, so Caddy is never handed one it cannot bind. A machine whose mesh client has no interface of its own (a userspace client) has no mesh road.
 - **Settings**, on the owner, all unset by default: `SPACE_MESH_DOMAIN`, `SPACE_MESH_PORT` (default 8443), `SPACE_MESH_CERT`, `SPACE_MESH_KEY`. A missing or bad value turns the road off with a warning; nothing else is affected.
-- **The policy** ([mesh.md](mesh.md#policy)) needs nothing for a browser: the operator's own devices already reach every port. It gains one line with [service tokens](#service-tokens): `tag:space` to `tag:space` on the mesh port.
+- **The policy** ([mesh.md](mesh.md#policy)) needs nothing for a browser: the operator's own devices already reach every port. It gains one line when [service tokens](#service-tokens) take the mesh road: `tag:space` to `tag:space` on the mesh port.
 
 Sessions on this road follow the gateway's rules unchanged: a ticket on the app's origin, a host-only session, the grant checked on every request, each origin with its own sessions and storage.
 
@@ -126,13 +126,14 @@ One bound sits under every road: the gateway itself. On Bun 1.3.0 `fetch` and `B
 
 ## Service tokens
 
-New. A program has no browser to carry a session, and the app proxy gives it GET only. A service token is the program's ticket.
+Built, on the channel road only (`src/space/packages/service.ts`). A program has no browser to carry a session, and the app proxy gives it GET only. A service token is the program's ticket.
 
-- **Asking.** An app asks its own Space: `POST /api/service-tokens` with `{ space, app }` and its `SPACE_APP_TOKEN`. The Space sends `{ operation: "service", app, caller }` on the connection to that Space and answers `{ url, token, expiresAt, road }`. Only this request crosses the channel.
-- **Who may ask.** The operator, or an app asking for the app of the same name ([counterparts](#apps-that-find-themselves)). A different app on another machine has no way in yet: bus calls across machines reach source apps only (see [What travels where](#what-travels-where)), and that path is deleted with the legacy channel. Whether one is needed is an [open question](#open-questions).
-- **What the owner checks.** An enabled connection, the app on its grant or the connection's same-app switch on, and the path under what the app opened to its counterparts. The token is bound to the connection, the app and the calling app, lasts 10 minutes, and dies with the grant, as a session does.
-- **Using it.** The caller sends its requests to `url` with the token in `X-Space-Service`: every method, uploads, SSE and WebSocket. The gateway removes that header and adds `X-Space-Caller-Space` and `X-Space-Caller-App`, which the app may trust because only the gateway sets them. The caller's own `Authorization` and cookies are not sent on.
-- **The road.** The mesh when both machines are on it, else the owner's public origin, else `url` is the caller's own Space and the requests go over the channel (the existing `fetch` and `socket` operations), with the same methods and the channel's limits. `road` says which, so an app can tell a person why a transfer is slow.
+- **Asking.** An app asks its own Space: `POST /api/service-tokens` with `{ space, app? }` and its `SPACE_APP_TOKEN` as a bearer. `space` is the other Space's id or the name its connection goes by here (`name` in [the counterparts list](#apps-that-find-themselves)); `app` defaults to the caller's own name. The Space sends `{ operation: "service", app, caller, protocol?, publisher? }` on the connection to that Space (`protocol` and `publisher` are its own copy's, when it is a signed package that declares `counterparts`) and answers `{ ok: true, url, token, expiresAt, road: "channel" }`. Only this request crosses the channel before the app's own.
+- **Who may ask.** The operator (its token; `app` is then required and `caller` is `space`), or an app asking for the app of the same name: another name is a 403. A different app on another machine has no way in yet: bus calls across machines reach source apps only (see [What travels where](#what-travels-where)), and that path is deleted with the legacy channel. Whether one is needed is an [open question](#open-questions).
+- **What the owner checks.** An enabled connection; the app installed there as a package that declares `counterparts`; and either the app on the connection's grant, or the connection's same-app switch on with `caller` equal to `app` and `protocol` and `publisher` equal to its own copy's. A refusal is a 403 (404 for an app without counterparts) that the asking Space passes to the app. The token is bound to the connection, the app and the calling app, lasts 10 minutes (`expiresAt`), and is checked again on every request: disabling, removing or rotating the connection drops all of its tokens, and a change of its grant or its switch drops those it no longer allows, ending their requests and sockets in flight.
+- **Using it.** The app sends `METHOD ${url}${path}` with the token in `X-Space-Service`: every method, JSON and multipart bodies, streamed answers, and a WebSocket upgrade. `url` is `${SPACE_API_URL}/api/service/<connection id>/<app>`, on the app's own Space. That Space checks the token is one it got for that connection and app, keeps `X-Space-Service`, `Authorization`, cookies and every `X-Space-*` header, and forwards the rest with the existing `fetch` operation (`socket` for an upgrade), the token in its `service` key. The owner checks the token and the path against the app's `counterparts.paths` (403 `{ ok: false, error }` outside them, whether the switch or the grant allowed the token), removes every `X-Space-Caller-*` header the request brought along with any cookie and authorization, and sets `X-Space-Caller-Space` (the asking Space's id), `X-Space-Caller-App` (the calling app, `space` for the operator) and `X-Space-Caller-Name` (the name the owner gives that connection: its alias, else the other Space's own name, else the first eight characters of its id). The app may trust them because only the platform sets them. The request reaches the app's process through the gateway's local path, which starts an on-demand app as for any request. Status, headers and body come back as the app answered. An expired or dropped token is a 401 `{ ok: false, error }`; the app asks for a new one.
+- **An older Space.** One that does not know the operation refuses its keys; the asking Space answers 502 `the other Space does not support service tokens`. An offline one is a 502 `the other Space is offline`. `CHANNEL_PROTOCOL` is unchanged.
+- **The road.** `road` is always `channel` for now: the requests go to the app's own Space and over the connection, with the [channel's limits](app-packages.md#channel-limits) (512 KiB per stream per round trip). A stream under a token counts as `service:<app>`, apart from the app's grant streams. The direct roads wait: the owner's public gateway may sit behind an access layer a program cannot pass, and the [tailnet policy](mesh.md#policy) has no machine-to-machine line for the mesh port yet. When they come, the mesh will be tried first, then the owner's public origin, then the channel, and `road` will say which, so an app can tell a person why a transfer is slow.
 
 ## Apps with no page
 
@@ -152,20 +153,20 @@ launch:
 
 ## Apps that find themselves
 
-An app installed on several machines often wants its other copies: the usage app reads each machine's rows, a to-do app would show every machine's list. Today each such app filters `GET /api/apps?all=1` for its own name and reads through the GET-only proxy ([peers.md](peers.md#an-apps-own-api)). With packages the platform does it once.
-
-New in the manifest:
+Built (`src/space/packages/service.ts`, `catalogue.ts`). An app installed on several machines often wants its other copies: the usage app reads each machine's rows, a to-do app shows every machine's list. A source app filters `GET /api/apps?all=1` for its own name and reads through the GET-only proxy ([peers.md](peers.md#an-apps-own-api)). A package declares it instead:
 
 ```yaml
 counterparts:
   protocol: 1
-  paths: [/api/sync/*]
+  paths: [/api/remote, /api/sync/*]
 ```
 
-- **Finding.** The catalogue a Space sends gains, per app, its `counterparts.protocol` and its publisher's key fingerprint. `GET /api/app/counterparts` (the app's own token) lists the same app on connected Spaces: the Space's id and name, the version, online or stale, the road. A change is an event on the bus, so an app does not poll.
-- **Being the same app.** The same name, the same publisher key and the same `protocol`. A name alone is not enough: anyone can pack an app called `ai-todo`. An unsigned package has no counterparts.
-- **Allowing it.** A switch per connection, off by default: same-app access. With it on, an app that declares `counterparts` is open to its counterpart on that Space, on `paths` only, without a grant per app. It opens no page to the other Space's operator; that stays an app grant.
-- **Talking.** A [service token](#service-tokens), so every method works and the data takes the best road.
+`protocol` is a positive integer the app raises when its copies can no longer talk to each other. `paths` is a non-empty list of absolute paths, each matched exactly, or ending in `/*` for that path and everything under it; no query, fragment, dot segment or encoded character. A spec-1 manifest does not take the section.
+
+- **Finding.** Each app of the `catalogue` answer that declares `counterparts` and was installed from a verified signature carries `counterparts: { protocol, publisher }`, `publisher` being the key id of that signature (the lowercase SHA-256 of the publisher's public key, as `package.sig` names it), which the installer now keeps in the installation receipt. A package installed before this has no publisher until its next upgrade or reinstall. `GET /api/app/counterparts` (the app's own token; the operator adds `?app=`) answers `{ ok: true, counterparts: [{ space, name, connection, version, protocol, online, asOf, road }] }`: the same app on every enabled connection whose last catalogue carries it, `name` the name the connection goes by here (its alias, else the other Space's own name, else the first eight characters of its id), `online` false while the channel is down or the catalogue stale, `asOf` when that catalogue was read, `road` `channel`. A change is the event `space/counterparts.changed` with `{ app }` ([events.md](events.md#counterpartschanged)), so an app does not poll.
+- **Being the same app.** The same name, the same publisher key and the same `protocol`. A name alone is not enough: anyone can pack an app called `ai-todo`. An unsigned package, or one without the section, has no counterparts (an empty list).
+- **Allowing it.** A switch per connection, off by default: same-app access (`sameApp`, `space connection same-app ID on|off`, the panel's connection settings). It says what this Space lets the other Space's copies reach here. With it on, an app that declares `counterparts` is open to its counterpart on that Space, on `paths` only, without a grant per app, and the catalogue lists it in a separate top-level `counterparts: [{ app, version, protocol, publisher }]`, not in `apps`: it opens no tile and no page to the other Space's operator; that stays an app grant. An app on the grant is listed in `apps` with its `counterparts`, and its copies there reach it too, on `paths` as well.
+- **Talking.** A [service token](#service-tokens), so every method works.
 - **Reach.** The catalogue covers connected Spaces. With every peer connected to one hub, the hub's copy sees them all and a peer's copy sees the hub's. That is enough for an app that gathers. Peers whose copies must talk to each other connect to each other ([mesh.md](mesh.md#peer-to-peer)); connections are not made automatically.
 
 What the copies do with each other (show every machine's data side by side, or keep one copy in step) is the app's own design, behind `paths`.
@@ -227,8 +228,8 @@ Stage 7 deletes how spec-1 apps are reached from another machine, and nothing el
 ## Rollout
 
 1. **The mesh road.** The site on the tailnet address, the probe, `road` in the `open` operation (built). Measure a large upload and a download on the mesh, direct and relayed, against the public road and the channel (not done yet).
-2. **Service tokens and `page: false`.** The `service` operation, the gateway's header check, the app-facing route.
-3. **Counterparts.** The manifest section, the catalogue fields, the connection switch, the event. The usage app moves first, since it already does this by hand. ai-todo follows: as a package its view of another machine's todos (a bus call to the `ops` capability of the ai-todo there) does not work, tested on 2026-12-14, and it was decided on 2026-12-15 not to open the bus to packages but to wait for this step and move that feature onto counterparts and service tokens.
+2. **Service tokens and `page: false`.** The `service` operation, the gateway's header check, the app-facing route: built, on the channel road only (the mesh and public roads, and `page: false`, are not).
+3. **Counterparts.** The manifest section, the catalogue fields, the connection switch, the event: built. The usage app moves first, since it already does this by hand. ai-todo follows: as a package its view of another machine's todos (a bus call to the `ops` capability of the ai-todo there) does not work, tested on 2026-12-14, and it was decided on 2026-12-15 not to open the bus to packages but to wait for this step and move that feature onto counterparts and service tokens.
 4. **The gaps** under [Retiring the spec-1 paths](#retiring-the-spec-1-paths).
 5. **The stages**, in their order, each when its gate is met.
 
@@ -239,6 +240,6 @@ Steps 1 to 3 only add; old and new run side by side. Nothing is deleted before s
 - **The probe and the browser.** A public page fetching a name that resolves to a tailnet address may meet the browser's private-network prompt, as the direct origin's probe does on loopback. Whether `100.64.0.0/10` is treated that way in each browser has to be tested before the setting is on by default.
 - **Certificates per machine.** One DNS-01 wildcard per machine is simple and repeats work on every machine. The alternative is one wildcard with a record per app label served by the mesh's own DNS; it depends on every client taking that DNS.
 - **A relayed pair.** A pair that never connects directly moves everything through the hub's relay. Whether the public road should win over a relayed mesh road for large transfers needs the numbers from step 1.
-- **The token's lifetime.** Ten minutes with renewal by the local Space keeps a revoked grant short-lived; a long transfer started under a token should finish, as a session's request does. Whether a stream is cut when its token would have expired is to be decided with the first implementation.
+- **The token's lifetime.** Ten minutes keeps a revoked grant short-lived. As built, expiry is checked when a request starts: a stream started under a token runs on past `expiresAt` and ends only when the token is dropped (its grant or switch gone, the connection reset). The app asks for a new token itself; the local Space does not renew it. Whether the Space should renew it for the app is open.
 - **A fixed address for a package.** A package's origin carries its id, and a session starts from the panel. A short name that signs a browser in and forwards it would let a person bookmark an app; it is not part of this design.
 - **One app calling a different app on another machine.** Source apps do this with a bus call over the legacy channel; packages cannot, and counterparts cover only the app of the same name. If a real case appears, the choice is between a capability a package declares and the connection grants, and a service token issued to a named other app.

@@ -195,6 +195,10 @@ A delegation interrupted by a restart publishes its `delegation.ended` at the ne
 
 `space/inbox.action` `{ app, action, thread, notification, key? }`: the person pressed, in the panel's inbox, a button an app declared on its notification without reply text ([notify.md](notify.md#replying-from-the-inbox)). `app` is the app that sent the notification, `action` the button's `id`, `key` the notification's key when it had one. The app consumes it with a filter on itself: `consumes: [{ event: space/inbox.action, filter: { app: my-app }, http: { method: POST, path: /api/inbox-action } }]`. A press is published once; pressing again publishes again.
 
+### counterparts.changed
+
+`space/counterparts.changed` `{ app }`: the list `GET /api/app/counterparts` gives an installed package changed ([cross-machine.md](cross-machine.md#apps-that-find-themselves)): a copy on a connected Space appeared or went, or its version, protocol, name or online state changed. It is checked after every catalogue round (every 30 seconds) and every change of a connection; a round that only moves `asOf` publishes nothing, nor does the first look after a start. One event per app; the app reads the list again rather than polling it: `consumes: [{ event: space/counterparts.changed, filter: { app: my-app }, http: { method: POST, path: /api/counterparts-changed } }]`.
+
 ### worktree.created, worktree.removed, worktree.pr
 
 Worktrees ([worktrees.md](worktrees.md#events)): the git worktree of a piece of work, made by `space worktree add` (an agent's turn or the person) and removed by `space worktree rm` or the panel.
