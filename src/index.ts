@@ -83,7 +83,7 @@ import { ServiceClient, ServiceTokens, createCounterpartRoutes, createServiceFor
 import { runPackageTask } from "./space/packages/tasks.ts";
 import { loadAppEnv } from "./space/scheduler/targets.ts";
 import { PackageLifecycle } from "./space/packages/lifecycle.ts";
-import { createPackagePanelRoutes } from "./space/packages/panel.ts";
+import { ENTRY_HINTS, createPackagePanelRoutes } from "./space/packages/panel.ts";
 import { type Config, backupTaskDefaults, openBackups, openStorage } from "./space/config.ts";
 import { SHARED_SKILLS } from "./space/paths.ts";
 import { run } from "./cli/main.ts";
@@ -558,7 +558,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     if (backup && manifest.tasks.some((t) => t.name === BACKUP_TASK)) throw new Error(`task name "${BACKUP_TASK}" is reserved for ai-space's backup task; rename it, or set backup: false to bring your own`);
     // An app with an assistant opens on its direct origin for a viewer at this machine, through the panel's open entry.
     const localOpen = localOpenFor(manifest, localUrl, handoff);
-    await registry.set(manifest.spec === 2 && packageRuntime.get(manifest.app)?.manifest.launch ? { ...manifest, url: `/_space/apps/${encodeURIComponent(manifest.app)}` } : manifest, { localUrl, ...(localOpen ? { localOpen } : {}) });
+    await registry.set(manifest.spec === 2 && packageRuntime.get(manifest.app)?.manifest.launch ? { ...manifest, url: `/_space/apps/${encodeURIComponent(manifest.app)}?${ENTRY_HINTS}` } : manifest, { localUrl, ...(localOpen ? { localOpen } : {}) });
     // After storage, so the unit's environment has the app's space.env. Never throws: a unit that
     // fails is recorded and shows on the Services list, the rest of the app still registers.
     if (manifest.spec !== 2) await supervisor.apply(manifest);
