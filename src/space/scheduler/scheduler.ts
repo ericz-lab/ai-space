@@ -409,7 +409,10 @@ export class Scheduler {
     const schedule = effectiveSchedule(task);
     const natural = effectiveEnabled(task) ? nextRunAt(schedule, endedAt) : undefined;
     const backoff = interrupted ? 0 : ERROR_BACKOFF_MS[Math.min(s.consecutiveErrors - 1, ERROR_BACKOFF_MS.length - 1)] ?? 0;
-    if (result.status === "error" && natural !== undefined) {
+    if (interrupted) {
+      // Like a crash: the slot this run was serving stays (launch does not advance it), so the task is due again at boot.
+      s.nextRunAt = effectiveEnabled(task) ? (before.nextRunAt ?? natural) : undefined;
+    } else if (result.status === "error" && natural !== undefined) {
       s.nextRunAt = Math.max(natural, endedAt + backoff);
     } else {
       s.nextRunAt = natural;

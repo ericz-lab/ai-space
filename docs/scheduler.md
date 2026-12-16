@@ -130,7 +130,7 @@ Tasks are one of three ways an app can consume an event; the other two (`http` a
 | Target | Payload |
 | --- | --- |
 | `http` | `event` (the latest) and `events` (all, oldest first) merged into the JSON body; a string body is sent as is. The header `x-space-trigger: schedule \| manual \| event` is on every request. |
-| `command` | `SPACE_TRIGGER`, and with events `SPACE_EVENT` (the latest) and `SPACE_EVENTS` (all) as JSON. |
+| `command` | `SPACE_TRIGGER`, and with events `SPACE_EVENT` (the latest) and `SPACE_EVENTS` (all) as JSON. Linux will not start a process with one variable over 128 KiB, so `SPACE_EVENTS` holds at most 100 KB: past that it keeps the newest events that fit and `SPACE_EVENTS_TRUNCATED` gives the number left out (when not even the latest fits, `SPACE_EVENTS` is absent, and `SPACE_EVENT` too past the kernel's limit). An agent's prompt section still lists every event. |
 | `agent` | The same variables, and the prompt ends with an `## Events` section listing them as JSON. |
 
 Each event is `{ name, app, at, data }`.
@@ -233,7 +233,8 @@ is therefore a drain, not a stop:
    because a command task in flight may still be calling back into the space.
 3. Whatever is still going then is aborted: the run lands in the history as an `interrupted: …`
    failure (not a timeout, and without counting toward the error backoff) and the model call in
-   the ledger as interrupted. Nothing disappears silently.
+   the ledger as interrupted. The task keeps the slot the run was serving, so, as after a crash,
+   it is due again and runs at the next start. Nothing disappears silently.
 
 Two unit settings have to agree with this, and `deploy/ai-space.service` sets both:
 
