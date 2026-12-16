@@ -15,7 +15,7 @@ const until = async (ok: () => boolean, ms = 5000) => {
   if (!ok()) throw new Error("timed out");
 };
 
-test("a whole dry run: caption, speech, a note, pointer moves only, a snapshot, an echo, the end", async () => {
+test("a whole dry run in the default background mode: caption, speech, a note, pointer moves to one app only, a snapshot, an echo, the end", async () => {
   const host = new FakeDeskHost();
   const messages: ServerMessage[] = [];
   let audio = 0;
@@ -32,9 +32,8 @@ test("a whole dry run: caption, speech, a note, pointer moves only, a snapshot, 
     model: FAKE_MODEL,
     adapter: new FakeModel({ stepMs: 0, log: (l) => logs.push(l) }),
     openHost: async () => host,
-    // Foreground allowed: the session core does not hand its tools the host's background members yet
-    // (docs/livedesk.md#two-pointers), and the fake desk injects nothing either way.
-    tools: buildTools({ viewOnly: false, denyApps: [], foreground: true }),
+    // The defaults, as SPACE_LIVEDESK_FAKE=1 builds them: the background (docs/livedesk.md#two-pointers).
+    tools: buildTools({ viewOnly: false, denyApps: [] }),
     config: { idleMs: 0, maxMs: 60_000, viewOnly: false },
   });
   const of = <T extends ServerMessage["type"]>(t: T) => messages.filter((m): m is Extract<ServerMessage, { type: T }> => m.type === t);
@@ -45,9 +44,12 @@ test("a whole dry run: caption, speech, a note, pointer moves only, a snapshot, 
   expect(of("caption").filter((c) => c.final).map((c) => c.text)).toEqual([FAKE_GREETING]);
   expect(audio).toBe(tone().reduce((n, p) => n + p.byteLength, 0));
   expect(of("note")[0]).toMatchObject({ text: expect.stringContaining("Dry run"), x: 0.5, y: 0.12 });
-  // Every input the desk got is a pointer move with no button: nothing clicks, nothing is typed.
+  // Every input the desk got is a pointer move with no button, sent to the app in front by pid (the
+  // background): nothing clicks, nothing is typed, the real pointer would not move.
   expect(host.inputs.length).toBeGreaterThan(0);
-  expect(host.inputs.every((i) => i.type === "pointer" && i.buttons === 0)).toBe(true);
+  expect(host.inputs.every((i) => i.type === "pointer" && i.buttons === 0 && i.target?.pid === 100)).toBe(true);
+  expect(logs.find((l) => l.includes("computer answered"))).toContain('"mode":"background"');
+  expect(session.trace.events.find((e) => e.ev === "tool.end" && e.name === "computer")).toMatchObject({ mode: "background", targets: [{ pid: 100, app: "Notes" }] });
   expect(of("action").every((a) => a.kind === "pointer")).toBe(true);
   expect(host.log.some((r) => r.kind === "snapshot")).toBe(true);
 

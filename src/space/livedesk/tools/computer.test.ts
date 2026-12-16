@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Cancelled } from "../types.ts";
+import { AxError, Cancelled } from "../types.ts";
 import { computerTool, HUMAN, parseCommands, type Timing } from "./computer.ts";
 import { FakeCtx } from "./testing.ts";
 
@@ -379,7 +379,9 @@ describe("computer in the background", () => {
     expect(String((r as { error: string }).error)).toContain("password field");
     expect(ctx.host.sent).toEqual([]);
     const blind = bg();
-    (blind.host as { axFocusedIn?: unknown }).axFocusedIn = undefined;
+    blind.host.axFocusedIn = async () => {
+      throw new AxError("UNSUPPORTED", "not on this system");
+    };
     const b = await computerTool([], FAST).run({ commands: 'type "x"' }, blind);
     expect(String((b as { error: string }).error)).toContain("cannot be told here whether the focused field");
     expect(blind.host.sent).toEqual([]);

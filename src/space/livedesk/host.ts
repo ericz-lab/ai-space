@@ -78,11 +78,6 @@ export interface LiveDeskHost extends DeskHost {
   readonly pid?: number;
   /** The captured display's id as the helper's `ready` says it (macOS: the CGDirectDisplayID); none when it does not. */
   readonly display?: number;
-  // The background members, always there on a host (DeskHost has them optional for its wrappers).
-  readonly targetedInput: boolean;
-  openApp(name: string): Promise<OpenedApp>;
-  windowAt(x: number, y: number): Promise<WindowAt | null>;
-  axFocusedIn(pid: number): Promise<AxFocused | null>;
 }
 
 export async function openDeskHost(opts: DeskHostOptions): Promise<LiveDeskHost> {

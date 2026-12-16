@@ -155,10 +155,11 @@ export interface DeskHost {
   readonly ax: boolean;
   /**
    * Input with a `target` can be delivered to one app without moving the real pointer (macOS: the helper's
-   * `post`). Optional, like the members below that go with it: a host (or a wrapper of one) without them
-   * has no background input, and the tools say so instead of taking the person's pointer.
+   * `post`). false: no background input, and the tools say so instead of taking the person's pointer. Every
+   * member here is required, also of the session's wrapper (session.ts `InputGate.wrap`): an optional one
+   * was once left out of the wrapper and the tools silently lost the background.
    */
-  readonly targetedInput?: boolean;
+  readonly targetedInput: boolean;
   /** Low-rate frames of the screen (JPEG), sent only when the picture changed. */
   onFrame(cb: (jpeg: Uint8Array) => void): void;
   /** The person used the mouse or the keyboard themself (not input this host injected). */
@@ -173,11 +174,11 @@ export interface DeskHost {
    * `NSWorkspace.openApplication` with `activates = false`): the person keeps the app they work in.
    * Throws `AxError` (NOT_FOUND: no such app; UNSUPPORTED: not on this system). Needs no Accessibility.
    */
-  openApp?(name: string): Promise<OpenedApp>;
+  openApp(name: string): Promise<OpenedApp>;
   /** The topmost window at a point (fractions of the captured display), null when none is there; needs no Accessibility. */
-  windowAt?(x: number, y: number): Promise<WindowAt | null>;
+  windowAt(x: number, y: number): Promise<WindowAt | null>;
   /** As `axFocused`, for the focused element of one app (by pid), which need not be the app in front. */
-  axFocusedIn?(pid: number): Promise<AxFocused | null>;
+  axFocusedIn(pid: number): Promise<AxFocused | null>;
   axSnapshot(o?: AxSnapshotOptions): Promise<AxSnapshot>;
   axAct(ref: string, action: AxAction, value?: string): Promise<void>;
   /**
@@ -214,8 +215,9 @@ export interface ToolContext {
   /**
    * The tool says how it touches the screen in this run, before its first input or action
    * (docs/livedesk.md#two-pointers): `background` (accessibility actions, input sent to one app by pid)
-   * leaves the person's pointer and keyboard focus alone, so their own input need not pause it;
-   * `foreground` uses the real pointer and keyboard. Optional: the session core may not listen.
+   * leaves the person's pointer and keyboard focus alone, so their own input does not pause it;
+   * `foreground` uses the real pointer and keyboard. The session core keeps it per run, `foreground`
+   * until the tool says otherwise. Optional for contexts that do not care (a tool calls it with `?.`).
    */
   inputMode?(mode: InputMode): void;
 }

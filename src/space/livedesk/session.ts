@@ -2,7 +2,7 @@ import { boolean, decode, object, oneOf, optional, refine, string, tagged, text 
 import { livedeskPrompt } from "./prompt.ts";
 import { ActionQueue, type CancelReason, type Job, type Outcome } from "./queue.ts";
 import { redact, SessionTrace, TRACE_TYPED_CHARS, type TraceSink, traceResult } from "./trace.ts";
-import type { ActionEvent, ClientMessage, DeskHost, DeskInput, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, Tool, ToolCall, ToolContext } from "./types.ts";
+import type { ActionEvent, ClientMessage, DeskHost, DeskInput, InputMode, OpenedApp, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, Tool, ToolCall, ToolContext } from "./types.ts";
 
 /**
  * One Live Desk session (docs/livedesk.md#shape): one client socket, one RealtimeSession, one DeskHost.
@@ -59,7 +59,8 @@ export type SessionOptions = {
   adapter: RealtimeAdapter;
   openHost: () => Promise<LiveHost>;
   tools: Tool[];
-  config: { idleMs: number; maxMs: number; viewOnly: boolean };
+  /** `foreground`: the person allowed taking their pointer when the background cannot do a step (SPACE_LIVEDESK_FOREGROUND), for the prompt. */
+  config: { idleMs: number; maxMs: number; viewOnly: boolean; foreground?: boolean };
   clock?: Clock;
   record?: (row: SessionRow) => void;
   log?: (line: string) => void;
@@ -262,6 +263,16 @@ export class LiveSession {
   /** The model's speech as one span in the trace: its first chunk, chunks, bytes. */
   private audioSpan: { at: number; chunks: number; bytes: number } | undefined;
   private readonly toolStarted = new Map<string, number>();
+  /**
+   * How each running call touches the screen (`ToolContext.inputMode`), `foreground` until the tool says
+   * otherwise; and the serial call running now, whose mode decides whether the person's input pauses it.
+   */
+  private readonly modes = new Map<string, InputMode>();
+  private serialCall: string | undefined;
+  /** Per running call: input sent to one app in the background, counted by pid (for the trace; no text). */
+  private readonly targeted = new Map<string, Map<number, number>>();
+  /** App names by pid, as the host named them (openApp, frontmostApp, windowAt), for the trace. */
+  private readonly appOfPid = new Map<number, string>();
 
   constructor(private readonly opts: SessionOptions) {
     this.clock = opts.clock ?? realClock;
@@ -273,7 +284,9 @@ export class LiveSession {
     this.queue = new ActionQueue({
       run: (job, signal) => {
         this.toolStarted.set(job.call.id, this.clock.now());
-        this.trace.add("tool.start", { id: job.call.id, name: job.call.name });
+        this.modes.set(job.call.id, "foreground");
+        if (job.tool.lane === "serial") this.serialCall = job.call.id;
+        this.trace.add("tool.start", { id: job.call.id, name: job.call.name, lane: job.tool.lane });
         return job.tool.run(job.call.args, this.context(job, signal));
       },
       done: (job, outcome) => this.toolDone(job, outcome),
@@ -400,7 +413,7 @@ export class LiveSession {
     try {
       const rt = await this.opts.adapter.open({
         model: this.opts.model,
-        system: livedeskPrompt({ viewOnly: this.opts.config.viewOnly, language: this.language, tools: [...this.tools.keys()] }),
+        system: livedeskPrompt({ viewOnly: this.opts.config.viewOnly, language: this.language, tools: [...this.tools.keys()], foreground: this.opts.config.foreground === true }),
         tools: this.opts.tools.map((t) => t.decl),
         ...(this.language ? { language: this.language } : {}),
         onEvent: (e) => this.modelEvent(gen, e),
@@ -534,8 +547,22 @@ export class LiveSession {
     if (!host) throw new Error("no desktop host");
     const id = job.call.id;
     return {
-      host: this.gate.wrap(host, signal, () => {
-        this.actedInBatch = true;
+      host: this.gate.wrap(host, signal, {
+        acted: () => {
+          this.actedInBatch = true;
+        },
+        opened: (o) => {
+          this.appOfPid.set(o.pid, o.app);
+          this.trace.add("app.opened", { id, app: o.app, pid: o.pid, launched: o.launched, windows: o.windows });
+        },
+        named: (pid, app) => {
+          this.appOfPid.set(pid, app);
+        },
+        targeted: (pid) => {
+          const byPid = this.targeted.get(id) ?? new Map<number, number>();
+          this.targeted.set(id, byPid);
+          byPid.set(pid, (byPid.get(pid) ?? 0) + 1);
+        },
       }),
       signal,
       show: (a) => {
@@ -557,6 +584,11 @@ export class LiveSession {
         this.wantShot.add(id);
       },
       log: (line) => this.log(`${job.call.name}: ${line}`),
+      inputMode: (mode) => {
+        if (this.ended || this.modes.get(id) === mode) return;
+        this.modes.set(id, mode);
+        this.trace.add("tool.mode", { id, mode });
+      },
     };
   }
 
@@ -569,11 +601,18 @@ export class LiveSession {
     this.callGen.delete(call.id);
     const began = this.toolStarted.get(call.id);
     this.toolStarted.delete(call.id);
+    const mode = this.modes.get(call.id) ?? "foreground";
+    this.modes.delete(call.id);
+    if (this.serialCall === call.id) this.serialCall = undefined;
+    const targeted = this.targeted.get(call.id);
+    this.targeted.delete(call.id);
     if (this.ended) return;
     this.trace.add("tool.end", {
       id: call.id,
       name: call.name,
       ...(began !== undefined ? { ms: this.clock.now() - began } : {}),
+      mode,
+      ...(targeted ? { targets: [...targeted].map(([pid, inputs]) => ({ pid, ...(this.appOfPid.has(pid) ? { app: this.appOfPid.get(pid) } : {}), inputs })) } : {}),
       outcome: outcome.kind,
       ...(outcome.kind === "ok" ? { result: traceResult(outcome.result) } : outcome.kind === "failed" ? { error: traceResult(outcome.error) } : { reason: outcome.reason }),
       ...(wanted ? { held: true } : {}),
@@ -903,12 +942,18 @@ export class LiveSession {
     this.queue.clearSerial(reason);
   }
 
-  /** The person's own mouse or keyboard (the helper never reports what it injected). */
+  /**
+   * The person's own mouse or keyboard (the helper never reports what it injected). It pauses foreground
+   * work only: a serial call that said it works in the background (`ToolContext.inputMode`) leaves the
+   * person's pointer and keyboard focus alone, so both go on side by side (docs/livedesk.md#two-pointers).
+   * Esc, the hotkey and speaking over the model still stop background work (`interrupt`, `clearActions`).
+   */
   private personUsedInput(): void {
     if (this.ended) return;
     this.touch();
     // Nothing is acting: their use of their own machine is not news.
     if (!this.queue.serialBusy || this.manualPaused) return;
+    if (!this.autoPaused && this.serialCall !== undefined && this.modes.get(this.serialCall) === "background") return;
     if (!this.autoPaused) this.hold("input");
     this.clock.clearTimeout(this.resumeTimer);
     this.resumeTimer = this.clock.setTimeout(
@@ -926,7 +971,7 @@ export class LiveSession {
       this.clock.clearTimeout(this.resumeTimer);
     } else this.autoPaused = true;
     this.queue.pause();
-    this.gate.hold();
+    this.gate.hold(by);
     this.updateState();
   }
 
@@ -1083,19 +1128,41 @@ function withNote(result: unknown, note: string): unknown {
   return { result, screenshot: note };
 }
 
+/** What the session hears from a tool's wrapped host (`InputGate.wrap`). */
+type WrapHooks = {
+  /** The tool sent input, acted on an element or opened an app: the screen may still be changing. */
+  acted?: () => void;
+  /** `openApp` answered. */
+  opened?: (o: OpenedApp) => void;
+  /** The host named the app of a pid (frontmostApp, windowAt). */
+  named?: (pid: number, app: string) => void;
+  /** Input with a target went to this pid. */
+  targeted?: (pid: number) => void;
+};
+
 /**
- * The person's own input pauses actions (docs/livedesk.md#interrupts-and-safety): the next tool does not
- * start (the queue holds it) and the running one is held at its next input. What it sends while held is
- * kept in order and goes out on resume; an `axAct` waits. Dropped (on an interrupt or the end), only the
- * releases go out, so no key or button stays down.
+ * The person's own input pauses foreground actions (docs/livedesk.md#interrupts-and-safety): the next tool
+ * does not start (the queue holds it) and the running one is held at its next input. What it sends while
+ * held is kept in order and goes out on resume; an `axAct` waits. Dropped (on an interrupt or the end),
+ * only the releases go out, so no key or button stays down.
+ *
+ * Background work (docs/livedesk.md#two-pointers) is not held by the person's input: input with a
+ * `target` and `axAct` pass a hold `by: "input"`. A pause the person asked for (`by: "manual"`) holds them too.
  */
 class InputGate {
   private held = false;
+  private by: "input" | "manual" = "input";
   private buffer: { host: DeskHost; input: DeskInput }[] = [];
   private waiters: { go: () => void; stop: () => void }[] = [];
 
-  hold(): void {
+  hold(by: "input" | "manual"): void {
     this.held = true;
+    this.by = by;
+  }
+
+  /** Whether background work (targeted input, an element action) waits now: only for a manual pause. */
+  private holdsBackground(): boolean {
+    return this.held && this.by === "manual";
   }
 
   release(): void {
@@ -1121,7 +1188,7 @@ class InputGate {
   }
 
   private wait(signal: AbortSignal): Promise<void> {
-    if (!this.held) return Promise.resolve();
+    if (!this.holdsBackground()) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const stop = () => {
         signal.removeEventListener("abort", stop);
@@ -1140,10 +1207,15 @@ class InputGate {
    * The host a tool sees: the same host, its input through the gate. Once its run was aborted only the
    * releases of what it holds down go out (a tool lets go of its keys and buttons on the way out), so an
    * interrupt never leaves a modifier or a button stuck down; nothing else does.
+   *
+   * Every DeskHost member is passed on (they are all required: leaving one out is a type error, and
+   * session.test.ts checks the list).
    */
-  wrap(host: DeskHost, signal: AbortSignal, acted: () => void = () => {}): DeskHost {
+  wrap(host: DeskHost, signal: AbortSignal, hooks: WrapHooks = {}): DeskHost {
     const keys = new Set<string>();
     let buttons = 0;
+    const acted = () => hooks.acted?.();
+    const cancelled = () => (signal.reason instanceof Error ? signal.reason : new Error("cancelled"));
     return {
       get width() {
         return host.width;
@@ -1156,6 +1228,9 @@ class InputGate {
       },
       get ax() {
         return host.ax;
+      },
+      get targetedInput() {
+        return host.targetedInput;
       },
       onFrame: (cb) => host.onFrame(cb),
       onUserInput: (cb) => host.onUserInput(cb),
@@ -1178,15 +1253,36 @@ class InputGate {
           return;
         }
         acted();
-        if (this.held) this.buffer.push({ host, input });
+        const held = input.target ? this.holdsBackground() : this.held;
+        if (held) this.buffer.push({ host, input });
         else host.send(input);
+        if (input.target) hooks.targeted?.(input.target.pid);
       },
-      frontmostApp: () => host.frontmostApp(),
+      frontmostApp: async () => {
+        const f = await host.frontmostApp();
+        if (f.pid !== undefined) hooks.named?.(f.pid, f.app);
+        return f;
+      },
+      // Opening an app never activates it: background work, the gate's manual pause aside.
+      openApp: async (name) => {
+        await this.wait(signal);
+        if (signal.aborted) throw cancelled();
+        const o = await host.openApp(name);
+        acted();
+        hooks.opened?.(o);
+        return o;
+      },
+      windowAt: async (x, y) => {
+        const w = await host.windowAt(x, y);
+        if (w) hooks.named?.(w.pid, w.app);
+        return w;
+      },
+      axFocusedIn: (pid) => host.axFocusedIn(pid),
       axSnapshot: (o) => host.axSnapshot(o),
       axFocused: () => host.axFocused(),
       axAct: async (ref, action, value) => {
         await this.wait(signal);
-        if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("cancelled");
+        if (signal.aborted) throw cancelled();
         acted();
         return host.axAct(ref, action, value);
       },

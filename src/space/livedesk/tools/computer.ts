@@ -464,7 +464,6 @@ async function targetApp(host: DeskHost, named: string | undefined, target: Desk
     const cur = target.current;
     if (cur && (cur.app.toLowerCase() === want || cur.bundle?.toLowerCase() === want)) app = cur;
     else {
-      if (!host.openApp) return `${named} cannot be found here without the person: ask them to bring it up`;
       try {
         const o = await host.openApp(named);
         app = { app: o.app, ...(o.bundle ? { bundle: o.bundle } : {}), pid: o.pid };
@@ -489,8 +488,7 @@ async function targetApp(host: DeskHost, named: string | undefined, target: Desk
 
 /** Null when a pointer line at `p` lands on the target's own window, else the error for the model. */
 async function landsOn(host: DeskHost, app: App, p: Point): Promise<string | null> {
-  if (!host.windowAt) return "the window under the pointer cannot be told here, so nothing was sent in the background";
-  let w: Awaited<ReturnType<NonNullable<DeskHost["windowAt"]>>>;
+  let w: Awaited<ReturnType<DeskHost["windowAt"]>>;
   try {
     w = await host.windowAt(p.x, p.y);
   } catch (e) {

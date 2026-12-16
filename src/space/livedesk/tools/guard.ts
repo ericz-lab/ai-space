@@ -74,15 +74,15 @@ const focusInUnknown = "it cannot be told here whether the focused field of that
 /**
  * As `checkFocus`, for text typed into one app in the background: that app's own focused element (it
  * need not be the app in front, whose focus is the person's). A host that reads accessibility but cannot
- * ask one app (`axFocusedIn` missing) fails closed.
+ * ask one app (`axFocusedIn` answers UNSUPPORTED) fails closed.
  */
 export async function checkFocusIn(host: DeskHost, pid: number): Promise<string | null> {
   if (!host.ax) return null;
-  if (!host.axFocusedIn) return focusInUnknown;
   try {
     const f = await host.axFocusedIn(pid);
     return f && (f.secure || isSecureRole(f.role)) ? secureRefusal : null;
   } catch (e) {
-    return e instanceof AxError && e.code === "NO_PERMISSION" ? focusUnknown : null;
+    if (!(e instanceof AxError)) return null;
+    return e.code === "NO_PERMISSION" ? focusUnknown : e.code === "UNSUPPORTED" ? focusInUnknown : null;
   }
 }

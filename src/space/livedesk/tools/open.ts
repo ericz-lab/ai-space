@@ -35,7 +35,6 @@ export function openAppTool(denyApps: string[], target: DeskTarget): Tool {
         return argResult(e);
       }
       if (isDenied({ app: name }, denyApps)) return { ok: false, error: offLimits(name) };
-      if (!ctx.host.openApp) return { ok: false, code: "UNSUPPORTED", error: "opening an app in the background is not available on this machine", next: "ask the person to open it" };
       if (ctx.signal.aborted) throw new Cancelled();
       ctx.inputMode?.("background");
       const label = `open ${name.slice(0, 40)}`;

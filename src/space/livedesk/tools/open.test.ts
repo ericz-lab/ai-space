@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Cancelled } from "../types.ts";
+import { AxError, Cancelled } from "../types.ts";
 import { computerTool, type Timing } from "./computer.ts";
 import { type DeskTarget, openAppTool } from "./open.ts";
 import { FakeCtx } from "./testing.ts";
@@ -52,7 +52,9 @@ describe("open_app", () => {
     expect(ctx.shown.at(-1)).toMatchObject({ phase: "failed" });
     expect(await openAppTool([], {}).run({}, ctx)).toMatchObject({ ok: false, error: '"name" must be a non-empty string' });
     const linux = new FakeCtx();
-    (linux.host as { openApp?: unknown }).openApp = undefined;
+    linux.host.openApp = async () => {
+      throw new AxError("UNSUPPORTED", "not on this system");
+    };
     expect(await openAppTool([], {}).run({ name: "gedit" }, linux)).toMatchObject({ ok: false, code: "UNSUPPORTED" });
     const cut = new FakeCtx();
     cut.controller.abort();

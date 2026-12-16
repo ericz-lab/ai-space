@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { type Clock, CONFIRM_TIMEOUT_MS, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, NUDGE_AFTER_MS, NUDGE_LINE, QUIET_CAP_MS, RESUME_AFTER_MS, SETTLE_MAX_MS, SETTLE_MS, SHARP_WIDTH, type SessionRow, type SharpVia, SHOT_TIMEOUT_MS, spokenAnswer } from "./session.ts";
 import type { TraceSink } from "./trace.ts";
 import { screenshotTool } from "./tools/screenshot.ts";
-import { Cancelled, type AxSnapshot, type DeskInput, type RealtimeAdapter, type RealtimeEvent, type RealtimeOpen, type RealtimeSession, type Scheduling, type ServerMessage, type Tool, type ToolContext } from "./types.ts";
+import { Cancelled, type AxSnapshot, type DeskHost, type DeskInput, type RealtimeAdapter, type RealtimeEvent, type RealtimeOpen, type RealtimeSession, type Scheduling, type ServerMessage, type Tool, type ToolContext } from "./types.ts";
 
 // ───────────── fakes ─────────────
 
@@ -86,6 +86,7 @@ class FakeHost implements LiveHost {
   height = 1080;
   input = true;
   ax = true;
+  targetedInput = true;
   display = 7;
   closes = 0;
   shots = 0;
@@ -123,6 +124,17 @@ class FakeHost implements LiveHost {
   }
   async axAct() {}
   async axFocused() {
+    return null;
+  }
+  opened: string[] = [];
+  async openApp(name: string) {
+    this.opened.push(name);
+    return { app: name, pid: 200, launched: true, windows: 1 };
+  }
+  async windowAt() {
+    return { window: 1, pid: 200, app: "TextEdit" };
+  }
+  async axFocusedIn() {
     return null;
   }
   close() {
@@ -177,7 +189,7 @@ function handTool(name: string, lane: "serial" | "background" = "serial", schedu
 }
 
 /** `via` defaults to the client turn here: most tests below were written for it; "the sharp screenshot as a video frame" covers the other. */
-function setup(o: { tools?: Tool[]; idleMs?: number; maxMs?: number; via?: SharpVia; trace?: TraceSink } = {}) {
+function setup(o: { tools?: Tool[]; idleMs?: number; maxMs?: number; via?: SharpVia; trace?: TraceSink; foreground?: boolean } = {}) {
   const clock = new FakeClock();
   const adapter = new FakeAdapter();
   const host = new FakeHost();
@@ -191,7 +203,7 @@ function setup(o: { tools?: Tool[]; idleMs?: number; maxMs?: number; via?: Sharp
     adapter,
     openHost: async () => host,
     tools: o.tools ?? [],
-    config: { idleMs: o.idleMs ?? 120_000, maxMs: o.maxMs ?? 1_800_000, viewOnly: false },
+    config: { idleMs: o.idleMs ?? 120_000, maxMs: o.maxMs ?? 1_800_000, viewOnly: false, ...(o.foreground ? { foreground: true } : {}) },
     clock,
     record: (r) => rows.push(r),
     onEnd: () => ends++,
@@ -480,6 +492,147 @@ describe("pauses", () => {
     s.session.handleText(JSON.stringify({ type: "pause", paused: false }));
     await tick();
     expect(a.runs).toHaveLength(1);
+  });
+});
+
+describe("background work (docs/livedesk.md#two-pointers)", () => {
+  test("the wrapped host a tool gets has every DeskHost member, passed through", async () => {
+    // Listed against the interface: a member added to DeskHost and not here is a type error, and one the
+    // wrapper leaves out fails below (the background members were once dropped that way).
+    const MEMBERS = {
+      width: true, height: true, input: true, ax: true, targetedInput: true, onFrame: true, onUserInput: true, screenshot: true, send: true,
+      frontmostApp: true, openApp: true, windowAt: true, axFocusedIn: true, axSnapshot: true, axAct: true, axFocused: true, close: true,
+    } satisfies Record<keyof DeskHost, true>;
+    const a = handTool("a");
+    const s = setup({ tools: [a.tool] });
+    await s.start();
+    s.call("1", "a");
+    await tick();
+    const h = a.runs[0]!.ctx.host;
+    for (const k of Object.keys(MEMBERS) as (keyof DeskHost)[]) expect(h[k] === undefined ? k : "").toBe("");
+    expect(h.targetedInput).toBe(true);
+    expect(await h.openApp("TextEdit")).toMatchObject({ app: "TextEdit", pid: 200 });
+    expect(await h.windowAt(0.5, 0.5)).toMatchObject({ pid: 200 });
+    expect(await h.axFocusedIn(200)).toBeNull();
+    expect(s.host.opened).toEqual(["TextEdit"]);
+  });
+
+  test("the person's input does not pause a call that works in the background; it still pauses a foreground one", async () => {
+    const a = handTool("a");
+    const s = setup({ tools: [a.tool] });
+    await s.start();
+    s.adapter.last.emit({ type: "toolCall", calls: [{ id: "1", name: "a", args: {} }, { id: "2", name: "a", args: {} }] });
+    await tick();
+    const run = a.runs[0]!;
+    run.ctx.inputMode?.("background");
+    s.host.personTyped();
+    expect(s.socket.states()).not.toContain("paused");
+    // Targeted input and element actions go out at once, beside the person's own.
+    run.ctx.host.send({ type: "key", code: "KeyA", key: "a", down: true, target: { pid: 200 } });
+    run.ctx.host.send({ type: "key", code: "KeyA", key: "a", down: false, target: { pid: 200 } });
+    await run.ctx.host.axAct("@s1:e1", "press");
+    expect(s.host.inputs).toHaveLength(2);
+    run.finish(null);
+    await tick();
+    // The next call starts in the foreground (until it says otherwise): the person's input holds it.
+    expect(a.runs).toHaveLength(2);
+    s.host.personTyped();
+    expect(s.socket.states().at(-1)).toBe("paused");
+    a.runs[1]!.ctx.host.send({ type: "pointer", x: 0.1, y: 0.1, buttons: 0 });
+    expect(s.host.inputs).toHaveLength(2);
+    s.clock.advance(RESUME_AFTER_MS);
+    await tick();
+    expect(s.host.inputs).toHaveLength(3);
+  });
+
+  test("a pause the person asks for holds background work too; Esc stops it", async () => {
+    const a = handTool("a");
+    const s = setup({ tools: [a.tool] });
+    await s.start();
+    s.call("1", "a");
+    await tick();
+    const run = a.runs[0]!;
+    run.ctx.inputMode?.("background");
+    s.session.handleText(JSON.stringify({ type: "pause", paused: true }));
+    run.ctx.host.send({ type: "key", code: "KeyA", key: "a", down: true, target: { pid: 200 } });
+    let acted = false;
+    const act = run.ctx.host.axAct("@s1:e1", "press").then(() => {
+      acted = true;
+    });
+    await tick();
+    expect(s.host.inputs).toHaveLength(0);
+    expect(acted).toBe(false);
+    s.session.handleText(JSON.stringify({ type: "pause", paused: false }));
+    await act;
+    expect(s.host.inputs).toHaveLength(1);
+    expect(acted).toBe(true);
+    // The interrupt (Esc, the hotkey) aborts the background call as any other: only releases go out after it.
+    s.session.handleText(JSON.stringify({ type: "interrupt" }));
+    await tick();
+    expect(run.ctx.signal.aborted).toBe(true);
+    run.ctx.host.send({ type: "key", code: "KeyB", key: "b", down: true, target: { pid: 200 } });
+    run.ctx.host.send({ type: "key", code: "KeyA", key: "a", down: false, target: { pid: 200 } });
+    expect(s.host.inputs.map((i) => (i.type === "key" ? `${i.key}${i.down ? "+" : "-"}` : i.type))).toEqual(["a+", "a-"]);
+  });
+
+  test("open_app counts as acting: the screenshot after it waits for the screen to settle", async () => {
+    const opener: Tool = {
+      decl: { name: "open_app", description: "", parameters: {} },
+      lane: "serial",
+      scheduling: "when_idle",
+      run: async (_args, ctx) => {
+        ctx.inputMode?.("background");
+        const o = await ctx.host.openApp("TextEdit");
+        ctx.wantScreenshot();
+        return { ok: true, app: o.app };
+      },
+    };
+    const s = setup({ tools: [opener], via: "video" });
+    await s.start();
+    s.call("1", "open_app");
+    await tick();
+    await tick();
+    expect(s.host.shots).toBe(0);
+    s.clock.advance(SETTLE_MS);
+    await tick();
+    expect(s.host.shots).toBe(1);
+    expect(s.session.trace.events.find((e) => e.ev === "batch.end")).toMatchObject({ acted: true });
+  });
+
+  test("the trace has each run's mode, what open_app opened, and the pid and app of targeted input, never its text", async () => {
+    const a = handTool("computer");
+    const s = setup({ tools: [a.tool] });
+    await s.start();
+    s.call("1", "computer");
+    await tick();
+    const run = a.runs[0]!;
+    run.ctx.inputMode?.("background");
+    await run.ctx.host.openApp("TextEdit");
+    run.ctx.host.send({ type: "text", text: "my secret", target: { pid: 200 } });
+    run.ctx.host.send({ type: "key", code: "Enter", key: "Enter", down: true, target: { pid: 200 } });
+    run.finish({ ok: true });
+    await tick();
+    s.call("2", "computer");
+    await tick();
+    a.runs[1]!.finish({ ok: true });
+    await tick();
+    const ev = s.session.trace.events;
+    expect(ev.find((e) => e.ev === "tool.mode")).toMatchObject({ id: "1", mode: "background" });
+    expect(ev.find((e) => e.ev === "app.opened")).toMatchObject({ id: "1", app: "TextEdit", pid: 200, launched: true, windows: 1 });
+    const ends = ev.filter((e) => e.ev === "tool.end");
+    expect(ends[0]).toMatchObject({ id: "1", mode: "background", targets: [{ pid: 200, app: "TextEdit", inputs: 2 }] });
+    expect(ends[1]).toMatchObject({ id: "2", mode: "foreground" });
+    expect(ends[1]!.targets).toBeUndefined();
+    expect(JSON.stringify(ev)).not.toContain("my secret");
+  });
+
+  test("the prompt says whether the person allowed taking the pointer", async () => {
+    const s = setup();
+    await s.start();
+    expect(s.adapter.last.o.system).toContain("say so and ask them to do it");
+    const allowed = setup({ foreground: true });
+    await allowed.start();
+    expect(allowed.adapter.last.o.system).toContain("unless the background cannot do the step");
   });
 });
 
