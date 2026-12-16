@@ -20,8 +20,10 @@ GitHub and without a coding tool outside the product.
    in `app-src/NAME/` (its `AGENTS.md` says how), then run `space app build NAME`. The assistant
    runs in the workspace with the user's chosen permissions, through whichever agent runtime the
    Space has; the `app-studio` skill gives it the rules, and has it check the pages with
-   `verify-app` ([app-spec.md](app-spec.md#app-pages)) before the build: the app is not done until
-   the run is clean or each remaining finding is explained.
+   `verify-app` ([app-spec.md](app-spec.md#app-pages)) before the build, and the installed app after it
+   (`verify-app.ts --app NAME`, through `space app open`): the app is not done until a full run (all
+   eight width, language and theme combinations, not `partial`) is clean or each remaining finding is
+   explained. Among what it reports are the template's icon and placeholder copy still in place.
 3. **Change it later.** Ask the assistant again, or edit the files any other way (the web terminal,
    an editor on the machine), then `space app build NAME`.
 

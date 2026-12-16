@@ -168,7 +168,7 @@ The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (
 
 Shared skills apps reference as `space:<name>`; one directory per skill with a `SKILL.md`.
 
-`app-fix/` is the Fix Engineer's procedure, with `scope.ts`, the check it runs before every commit, `verify-app.ts`, the screenshots of an app's pages it takes as proof, and `cdp.ts`, the DevTools client both it and `control-space` use.
+`app-fix/` is the Fix Engineer's procedure, with `scope.ts`, the check it runs before every commit, `verify-app.ts`, the screenshots of an app's pages it takes as proof (its in-page probes in `app-fix/page-probes.ts`), and `cdp.ts`, the DevTools client both it and `control-space` use.
 
 `app-icons/` makes an icon pack for the panel in a style the operator describes (`scripts/icons.ts`: tiles, preview, install).
 

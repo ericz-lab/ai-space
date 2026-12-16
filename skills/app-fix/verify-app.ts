@@ -3,16 +3,23 @@
  * verify-app: screenshots an app page across widths, languages and themes in headless Chrome and
  * reports, as JSON, what a person would otherwise have to spot by eye (skills/app-fix/SKILL.md).
  * Needs only Bun and a Chrome/Chromium binary; imports nothing outside this folder.
+ *
+ * Every check is mechanical and kept quiet on purpose: a finding a person has to explain away on
+ * every run is worse than no check. The in-page probes are in page-probes.ts; what they return is
+ * judged here by pure functions (tested in verify-app.test.ts).
  */
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Cdp, type CdpEvent, findChrome, launch } from "./cdp.ts";
+import { colourResolver, dialogRecorder, fieldProbe, iconProbe, imeProbe, inputProbe, langState, pageProbe, pressLangSwitch, scriptProbe, seedLang, textProbe } from "./page-probes.ts";
 
 export const HELP = `verify-app: screenshot an app page across a matrix and report problems.
 
   bun verify-app.ts <url> [--path /p ...] [--widths 375,1440] [--langs zh,en] [--themes light,dark]
                     [--out <dir>] [--label before|after|<name>] [--json]
+  bun verify-app.ts --app <name> [--mesh] [--space <space command>] [--path /p ...] [...]
+  bun verify-app.ts --open-cmd '<command that prints a one-use URL>' [--path /p ...] [...]
   bun verify-app.ts compare <before-dir> <after-dir> [--json]
 
 Each combination of path x width x language x theme gets a fresh browser profile, is loaded, waited
@@ -20,9 +27,17 @@ on (network idle and no layout change for 500 ms, at most 15 s), screenshotted f
 <out>/<label>/<path>-<width>-<lang>-<theme>.png and checked for: console errors and uncaught
 exceptions, failed requests (4xx/5xx/network), horizontal overflow (with the widest offending
 elements), full-bleed (body margin, a framed or letterboxed app), <html lang> not following the
-language, a page background that does not follow the theme, and - once per path and width - inputs
-under 16 px on a phone width (iOS zooms) and Enter during input-method composition sending.
-<out>/<label>/report.json has everything, "notChecked" lists the rules this tool does not check.
+language, a page background that does not follow the theme, text below 3:1 contrast (sampled),
+field values and button labels cut off by their box, raw Markdown shown as text, 12-hour times and
+US dates in a Chinese page, raw IANA time zone names, the package template's placeholder copy, and
+calls to alert/confirm/prompt while it loads. Once per path and width: inputs under 16 px on a phone
+width (iOS zooms), Enter during input-method composition sending, and the language order (a ?lang
+hint beats the saved choice; after the 中 / EN switch a reload keeps the switched language; a page
+with no switch is a finding). Once per path: native date and time inputs, and alert/confirm/prompt
+calls in the page's own scripts. Once per run: the template's icon, or no icon at all.
+<out>/<label>/report.json has everything; "notChecked" lists the rules this tool does not check,
+"coverage" which combinations ran ("partial": true when not all of 375 and 1440 x zh and en x
+light and dark ran: not a full acceptance run).
 
 How language and theme are set (docs/app-spec.md#app-pages, the package template's <head> script):
   - the ?lang=<lang> and ?theme=<light|dark> hints the panel and embed widgets pass, added to the URL;
@@ -31,7 +46,16 @@ How language and theme are set (docs/app-spec.md#app-pages, the package template
     acceptLanguage. Each combination starts with empty localStorage, so no saved choice interferes.
 Widths take an optional height: 390x844. Under 768 px the page is emulated as a touch phone at 2x.
 Requests to /_space/* (the platform's scripts, 404 without the router) and /favicon.ico are not
-counted as failures; they are listed under "ignored".
+counted as failures; they are listed under "ignored". alert/confirm/prompt are answered at once
+(nothing, false, null) so a page that calls one does not stall the run.
+
+An installed package app (docs/app-packages.md#application-entry-gateway) opens only through a
+one-use ticket, which becomes a session cookie. --app <name> runs \`space app open <name>\` once
+(--mesh adds --mesh, --space names another space command, e.g. a workspace's bin/space), opens the
+ticket in its own profile and copies the session cookie into every combination's profile, so each
+one still starts with empty storage. --open-cmd runs any shell command that prints such a URL (on
+another machine: --open-cmd 'ssh host space app open notes'). A ticket URL given as <url> works too,
+for 30 seconds. Paths are on the app's origin; the default is /.
 
 compare reads both report.json files and lists, per combination, the findings that disappeared,
 the new ones, and whether the screenshot bytes changed.
@@ -46,15 +70,23 @@ export const NOT_CHECKED = [
   "message box rule 2: the model can be picked from the space's options",
   "message box rule 3: files can be attached",
   "message box rule 4: the answer keeps the content's language",
-  "every visible string switches with the 中 / EN switch (only <html lang> is checked; look at the screenshots)",
+  "every visible string switches with the 中 / EN switch (only <html lang>, the ?lang hint beating the saved choice and a reload keeping the switch are checked; look at the screenshots)",
   "the theme button cycles system -> light -> dark and the choice survives a reload",
   "no light flash before the first paint in the dark theme",
-  "colour contrast",
+  "colour contrast beyond the sample (at most 400 text elements per combination, against 3:1; text over images or gradients is skipped)",
+  "dates, times and numbers in other formats of the wrong language (only 12-hour times and US dates in a Chinese page, and raw time zone names, are looked for)",
+  "dialogs and date pickers that appear only after an interaction (alert/confirm/prompt are found in the page's own scripts; other pickers are not)",
+  "an icon that is not the template's but is still a placeholder",
   "a real input method on a real phone (composition is simulated with synthetic events)",
 ];
 
+/** The full acceptance matrix (docs/app-spec.md#app-pages): a run with less is partial. */
+export const FULL_MATRIX = { widths: [375, 1440], langs: ["zh", "en"], themes: ["light", "dark"] } as const;
+
 export type Size = { w: number; h: number };
-export type RunArgs = { cmd: "run"; url: string; paths: string[]; widths: Size[]; langs: string[]; themes: ("light" | "dark")[]; out?: string; label: string; json: boolean };
+/** How the page is reached: a URL as given, or a one-use ticket (from `space app open`, a command, or the URL itself). */
+export type Target = { kind: "url" } | { kind: "ticket"; url: string } | { kind: "app"; app: string; mesh: boolean; space: string } | { kind: "cmd"; cmd: string };
+export type RunArgs = { cmd: "run"; url: string; target?: Target; paths: string[]; widths: Size[]; langs: string[]; themes: ("light" | "dark")[]; out?: string; label: string; json: boolean };
 export type CompareArgs = { cmd: "compare"; before: string; after: string; json: boolean };
 export type Args = RunArgs | CompareArgs | { cmd: "help" };
 
@@ -68,15 +100,20 @@ const list = (v: string | undefined, flag: string): string[] => {
   return items;
 };
 
+/** The package gateway's ticket path (src/space/packages/gateway.ts): a URL on it is a one-use entry, not a page. */
+export const TICKET_PATH = "/_space/package-session";
+
 export function parseArgs(argv: string[]): Args {
   if (argv.includes("--help") || argv.includes("-h")) return { cmd: "help" };
   const json = argv.includes("--json");
-  const rest = argv.filter((a) => a !== "--json");
+  const mesh = argv.includes("--mesh");
+  const rest = argv.filter((a) => a !== "--json" && a !== "--mesh");
   if (rest[0] === "compare") {
     if (rest.length !== 3) throw new UsageError("usage: bun verify-app.ts compare <before-dir> <after-dir> [--json]");
     return { cmd: "compare", before: rest[1]!, after: rest[2]!, json };
   }
   let url: string | undefined;
+  let app: string | undefined, openCmd: string | undefined, space: string | undefined;
   const paths: string[] = [];
   const out: Partial<RunArgs> = {};
   for (let i = 0; i < rest.length; i++) {
@@ -112,22 +149,19 @@ export function parseArgs(argv: string[]): Args {
       const l = v();
       if (!/^[A-Za-z0-9._-]{1,40}$/.test(l) || l.startsWith(".")) throw new UsageError(`--label: ${l} must be letters, digits, . _ - (at most 40)`);
       out.label = l;
-    } else if (a.startsWith("--")) throw new UsageError(`unknown option ${a} (bun verify-app.ts --help)`);
+    } else if (a === "--app") {
+      app = v();
+      if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(app)) throw new UsageError(`--app: ${app} is not an app name`);
+    } else if (a === "--open-cmd") openCmd = v();
+    else if (a === "--space") space = v();
+    else if (a.startsWith("--")) throw new UsageError(`unknown option ${a} (bun verify-app.ts --help)`);
     else if (url) throw new UsageError(`one URL only; got ${url} and ${a}`);
     else url = a;
   }
-  if (!url) throw new UsageError("give the page's URL, e.g. bun verify-app.ts http://127.0.0.1:3000/ (bun verify-app.ts --help)");
-  let u: URL;
-  try {
-    u = new URL(url);
-  } catch {
-    throw new UsageError(`not a URL: ${url}`);
-  }
-  if (u.protocol !== "http:" && u.protocol !== "https:") throw new UsageError(`only http(s) URLs: ${url}`);
-  return {
-    cmd: "run",
-    url: u.href,
-    paths: paths.length ? paths : [u.pathname + u.search],
+  if ([url, app, openCmd].filter(Boolean).length > 1) throw new UsageError("give one of <url>, --app or --open-cmd");
+  if (mesh && !app) throw new UsageError("--mesh goes with --app");
+  if (space && !app) throw new UsageError("--space goes with --app");
+  const rest2 = {
     widths: out.widths ?? [{ w: 375, h: 812 }, { w: 1440, h: 900 }],
     langs: out.langs ?? ["zh", "en"],
     themes: out.themes ?? ["light", "dark"],
@@ -135,6 +169,25 @@ export function parseArgs(argv: string[]): Args {
     label: out.label ?? "check",
     json,
   };
+  // The origin of a ticket target is known only once the ticket is opened; `url` is filled in then.
+  if (app) return { cmd: "run", url: "", target: { kind: "app", app, mesh, space: space ?? "space" }, paths: paths.length ? paths : ["/"], ...rest2 };
+  if (openCmd) return { cmd: "run", url: "", target: { kind: "cmd", cmd: openCmd }, paths: paths.length ? paths : ["/"], ...rest2 };
+  if (!url) throw new UsageError("give the page's URL, e.g. bun verify-app.ts http://127.0.0.1:3000/, or --app <name> (bun verify-app.ts --help)");
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new UsageError(`not a URL: ${url}`);
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") throw new UsageError(`only http(s) URLs: ${url}`);
+  if (u.pathname === TICKET_PATH) return { cmd: "run", url: u.origin + "/", target: { kind: "ticket", url: u.href }, paths: paths.length ? paths : ["/"], ...rest2 };
+  return { cmd: "run", url: u.href, paths: paths.length ? paths : [u.pathname + u.search], ...rest2 };
+}
+
+/** The ticket URL in a command's output: its last line that is an http(s) URL. */
+export function ticketFromOutput(output: string): string | undefined {
+  const lines = output.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^https?:\/\/\S+$/.test(l));
+  return lines.at(-1);
 }
 
 /** A file-name-safe name for a page path: "/" is "root", "/notes/12?x=1" is "notes-12". */
@@ -151,10 +204,13 @@ export function comboUrl(base: string, path: string, lang: string, theme: string
   return u.href;
 }
 
-export type FindingKind = "console" | "exception" | "request" | "overflow" | "full-bleed" | "lang" | "theme" | "input-zoom" | "ime-enter";
+export type FindingKind =
+  | "console" | "exception" | "request" | "overflow" | "full-bleed" | "lang" | "theme" | "input-zoom" | "ime-enter"
+  | "icon" | "native-date" | "native-dialog" | "lang-order" | "lang-switch" | "locale-format" | "raw-markdown" | "clipped" | "contrast" | "template-copy";
 export type Finding = { kind: FindingKind; key: string; message: string; detail?: unknown };
 export type Combo = { path: string; width: number; height: number; lang: string; theme: string; url: string; screenshot: string; bytes: number; settled: boolean; findings: Finding[] };
-export type Report = { tool: "verify-app"; version: 1; ok: boolean; label: string; url: string; startedAt: string; chrome: string; dir: string; results: Combo[]; ignored: string[]; notChecked: string[] };
+export type Coverage = { widths: number[]; langs: string[]; themes: string[]; combinations: number; missing: string[] };
+export type Report = { tool: "verify-app"; version: 2; ok: boolean; partial: boolean; coverage: Coverage; label: string; url: string; startedAt: string; chrome: string; dir: string; results: Combo[]; ignored: string[]; notChecked: string[] };
 
 export const comboKey = (c: Pick<Combo, "path" | "width" | "lang" | "theme">) => `${slugPath(c.path)}-${c.width}-${c.lang}-${c.theme}`;
 
@@ -176,8 +232,306 @@ export function ignoredRequest(url: string, status: number): string | undefined 
   return undefined;
 }
 
-export function shapeReport(meta: Omit<Report, "tool" | "version" | "ok" | "notChecked">): Report {
-  return { tool: "verify-app", version: 1, ok: meta.results.every((r) => r.findings.length === 0), ...meta, notChecked: NOT_CHECKED };
+/** Which of the full matrix ran: widths, languages and themes seen in the results, and what is missing from it. */
+export function coverageOf(results: Pick<Combo, "width" | "lang" | "theme">[]): Coverage {
+  const uniq = <T,>(xs: T[]) => [...new Set(xs)];
+  const widths = uniq(results.map((r) => r.width)).sort((a, b) => a - b);
+  const langs = uniq(results.map((r) => r.lang.split("-")[0]!.toLowerCase()));
+  const themes = uniq(results.map((r) => r.theme));
+  const missing: string[] = [];
+  for (const w of FULL_MATRIX.widths)
+    for (const l of FULL_MATRIX.langs)
+      for (const t of FULL_MATRIX.themes) if (!results.some((r) => r.width === w && r.lang.split("-")[0]!.toLowerCase() === l && r.theme === t)) missing.push(`${w}-${l}-${t}`);
+  return { widths, langs, themes, combinations: results.length, missing };
+}
+
+export function shapeReport(meta: Omit<Report, "tool" | "version" | "ok" | "notChecked" | "partial" | "coverage">): Report {
+  const coverage = coverageOf(meta.results);
+  return { tool: "verify-app", version: 2, ok: meta.results.every((r) => r.findings.length === 0), partial: coverage.missing.length > 0, coverage, ...meta, notChecked: NOT_CHECKED };
+}
+
+// ---------------------------------------------------------------- judging what the page returned
+
+/**
+ * The template icons shipped in ai-space, as SHA-256 of `normaliseSvg` of the file. Both templates
+ * (skills/space-app/package-template/icon.svg, skills/space-app/templates/icon.svg) have had the same
+ * one since they were added (fb3e054c, 71279d8f). When a template icon changes, add the new hash and
+ * keep the old ones (apps made earlier still carry them); verify-app.test.ts fails until then. To
+ * refresh: `git log --format=%h -- skills/space-app/package-template/icon.svg skills/space-app/templates/icon.svg`,
+ * then hash each version with `templateIconHash` (the test prints the hash it misses).
+ */
+export const TEMPLATE_ICONS: Record<string, string> = {
+  "7f9bcce0ebe1d7ed117fdd8ff86d8e0bc56036e1968781a74529ca32324eeb8d": "the package and spec-1 templates' icon (indigo square, white ring), since fb3e054c",
+};
+
+/** An SVG with its layout whitespace taken out, so a re-indented copy of the template icon still matches. */
+export function normaliseSvg(text: string): string {
+  return text.replace(/^﻿/, "").replace(/<\?xml[^>]*\?>/, "").replace(/\s+/g, " ").replace(/>\s+</g, "><").replace(/\s*\/>/g, "/>").trim();
+}
+
+export function templateIconHash(text: string): string {
+  return new Bun.CryptoHasher("sha256").update(normaliseSvg(text)).digest("hex");
+}
+
+export type IconSeen = { declared: { href: string; text: string | null }[]; served: { href: string; text: string } | null; bunBundle: boolean };
+
+/**
+ * The icon finding of a run, if any: an icon the page declares (or its /icon.svg) is a template's,
+ * or the page declares none while it is built like the package template, whose index.html declares
+ * one (a Bun HTML-import bundle, or an installed package). The spec-1 template declares no icon, so
+ * a page not built that way is not asked for one.
+ */
+export function judgeIcon(seen: IconSeen, packageApp: boolean): Finding | undefined {
+  const all = [...seen.declared.filter((d) => d.text !== null).map((d) => ({ href: d.href, text: d.text! })), ...(seen.served ? [seen.served] : [])];
+  for (const i of all) {
+    const known = TEMPLATE_ICONS[templateIconHash(i.text)];
+    if (known) return { kind: "icon", key: "icon:template", message: `the app's icon is still the template's (${stable(i.href)}: ${known}): draw one for this app in icon.svg`, detail: { href: i.href } };
+  }
+  if (!seen.declared.length && (seen.bunBundle || packageApp)) return { kind: "icon", key: "icon:none", message: 'the page declares no icon (<link rel="icon">); the package template\'s index.html links ../icon.svg, which is also the tile' };
+  return undefined;
+}
+
+/**
+ * `src` with the contents of strings, template text, comments and regular expression literals
+ * blanked to spaces (same length, so offsets still point into the source), leaving code to search.
+ * A lexer of the usual heuristic kind: `/` starts a regular expression after an operator, an
+ * opening bracket, a comma or a keyword, and is a division otherwise.
+ */
+export function codeOnly(src: string): string {
+  const out = src.split("");
+  const blank = (from: number, to: number) => {
+    for (let k = from; k < to && k < out.length; k++) if (out[k] !== "\n") out[k] = " ";
+  };
+  const stack: number[] = []; // brace depth inside each open template `${`
+  let i = 0, prev = "", prevWord = "";
+  const regexAfter = /[(,=:[!&|?{};+\-*%<>~^]/;
+  const regexWords = new Set(["return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw", "yield", "await", "instanceof"]);
+  const template = (start: number): number => {
+    // From just after a backtick (or a closing `}` of `${`): to the closing backtick, or into `${`.
+    let j = start;
+    while (j < src.length) {
+      const c = src[j]!;
+      if (c === "\\") { j += 2; continue; }
+      if (c === "`") { blank(start, j); return j + 1; }
+      if (c === "$" && src[j + 1] === "{") { blank(start, j); stack.push(0); return j + 2; }
+      j++;
+    }
+    blank(start, j);
+    return j;
+  };
+  while (i < src.length) {
+    const c = src[i]!;
+    if (c === "/" && src[i + 1] === "/") {
+      const e = src.indexOf("\n", i);
+      const end = e === -1 ? src.length : e;
+      blank(i, end);
+      i = end;
+      continue;
+    }
+    if (c === "/" && src[i + 1] === "*") {
+      const e = src.indexOf("*/", i + 2);
+      const end = e === -1 ? src.length : e + 2;
+      blank(i, end);
+      i = end;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      let j = i + 1;
+      while (j < src.length && src[j] !== c && src[j] !== "\n") j += src[j] === "\\" ? 2 : 1;
+      blank(i + 1, j);
+      i = j + 1;
+      prev = c;
+      prevWord = "";
+      continue;
+    }
+    if (c === "`") {
+      i = template(i + 1);
+      prev = "`";
+      prevWord = "";
+      continue;
+    }
+    if (c === "/" && (prev === "" || regexAfter.test(prev) || regexWords.has(prevWord))) {
+      let j = i + 1, cls = false;
+      while (j < src.length && src[j] !== "\n") {
+        const d = src[j]!;
+        if (d === "\\") { j += 2; continue; }
+        if (d === "[") cls = true;
+        else if (d === "]") cls = false;
+        else if (d === "/" && !cls) break;
+        j++;
+      }
+      blank(i + 1, j);
+      i = j + 1;
+      while (i < src.length && /[a-z]/i.test(src[i]!)) i++;
+      prev = "/";
+      prevWord = "";
+      continue;
+    }
+    if (stack.length) {
+      if (c === "{") stack[stack.length - 1]!++;
+      else if (c === "}") {
+        if (stack[stack.length - 1] === 0) {
+          stack.pop();
+          i = template(i + 1);
+          prev = "`";
+          prevWord = "";
+          continue;
+        }
+        stack[stack.length - 1]!--;
+      }
+    }
+    if (/[A-Za-z0-9_$]/.test(c)) {
+      let j = i;
+      while (j < src.length && /[A-Za-z0-9_$]/.test(src[j]!)) j++;
+      prevWord = src.slice(i, j);
+      prev = "a";
+      i = j;
+      continue;
+    }
+    if (!/\s/.test(c)) {
+      prev = c;
+      prevWord = "";
+    }
+    i++;
+  }
+  return out.join("");
+}
+
+/**
+ * Calls of the browser's native dialogs in a script: `alert(`, `confirm(`, `prompt(`, bare or on
+ * `window.` / `globalThis.` / `self.`. Not a method of something else (`x.confirm(`), not a
+ * definition (`function confirm(`, `confirm(a) {`), not text in a string or a comment.
+ */
+export function findDialogCalls(src: string): { fn: string; line: number }[] {
+  const code = codeOnly(src);
+  const found: { fn: string; line: number }[] = [];
+  const re = /(?<![\w$.])(?:(?:window|globalThis|self)\s*\.\s*)?(alert|confirm|prompt)\s*\(/g;
+  for (let m = re.exec(code); m; m = re.exec(code)) {
+    const before = code.slice(Math.max(0, m.index - 30), m.index);
+    if (/\bfunction\s*\*?\s*$/.test(before) || /\b(get|set|async|static)\s+$/.test(before)) continue;
+    // A method or function definition: the parameter list is followed by a body.
+    let depth = 1, j = m.index + m[0].length;
+    while (j < code.length && depth) {
+      if (code[j] === "(") depth++;
+      else if (code[j] === ")") depth--;
+      j++;
+    }
+    const after = code.slice(j, j + 40).trimStart();
+    if (after.startsWith("{") || after.startsWith("=>")) continue;
+    found.push({ fn: m[1]!, line: code.slice(0, m.index).split("\n").length });
+  }
+  return found;
+}
+
+/** One element's own text, or a field's value, as the page shows it (page-probes.ts textProbe). */
+export type TextSeen = { selector: string; text: string; field: boolean; inSelect: boolean; code: boolean; editable: boolean };
+
+const TWELVE_HOUR = /\b\d{1,2}:\d{2}(?::\d{2})?\s?(?:AM|PM|am|pm|a\.m\.|p\.m\.)(?![A-Za-z])/;
+const US_DATE = /\b\d{1,2}\/\d{1,2}\/\d{4}\b/;
+const IANA_ZONE = /\b(?:Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific)\/[A-Z][A-Za-z_]+(?:\/[A-Z][A-Za-z_]+)?/;
+
+/**
+ * Formats of the wrong language: in a Chinese page, 12-hour times (08:42 AM) and US dates
+ * (12/15/2026), what `toLocaleString()` without the page's language gives in an English browser;
+ * in any page, a raw IANA zone name (Asia/Shanghai) outside a <select> or <datalist>, where a
+ * person sees an identifier instead of a place. Code blocks and editable text are people's own.
+ */
+export function wrongFormats(texts: TextSeen[], lang: string): { what: string; selector: string; sample: string }[] {
+  const zh = /^zh/i.test(lang);
+  const out: { what: string; selector: string; sample: string }[] = [];
+  for (const t of texts) {
+    if (t.code || t.editable) continue;
+    if (zh) {
+      const h = TWELVE_HOUR.exec(t.text);
+      if (h) out.push({ what: "a 12-hour time", selector: t.selector, sample: h[0] });
+      const d = US_DATE.exec(t.text);
+      if (d) out.push({ what: "a US-style date", selector: t.selector, sample: d[0] });
+    }
+    if (!t.inSelect) {
+      const z = IANA_ZONE.exec(t.text);
+      if (z) out.push({ what: "a raw time zone name", selector: t.selector, sample: z[0] });
+    }
+  }
+  return out;
+}
+
+/** Markdown syntax in one text: heading lines, task-list items and **bold** runs. */
+export function markdownHits(text: string): number {
+  const headings = text.match(/^[ \t]{0,3}#{1,6}[ \t]+\S/gm)?.length ?? 0;
+  const tasks = text.match(/^[ \t]*[-*+][ \t]+\[[ xX]\][ \t]/gm)?.length ?? 0;
+  const bold = text.match(/\*\*[^*\n]{1,80}\*\*/g)?.length ?? 0;
+  return headings + tasks + bold;
+}
+
+/** Elements that show Markdown as plain text: at least two hits in one element, so a lone "#1" or "**" stays quiet. */
+export function rawMarkdown(texts: TextSeen[]): { selector: string; hits: number; sample: string }[] {
+  return texts.filter((t) => !t.field && !t.code && !t.editable).map((t) => ({ selector: t.selector, hits: markdownHits(t.text), sample: t.text.trim().slice(0, 80) })).filter((x) => x.hits >= 2);
+}
+
+/**
+ * Copy only the package template has, after `space app create` filled in the title: its placeholder
+ * paragraph in both languages and its sample API answer. verify-app.test.ts checks each one is still
+ * in the template, so a template change that drops one shows up there.
+ */
+export const TEMPLATE_COPY = [" is running. Server time: ", " 已在运行。服务器时间:", "Hello from "];
+
+export function templateCopy(texts: TextSeen[]): { selector: string; sample: string }[] {
+  const out: { selector: string; sample: string }[] = [];
+  for (const t of texts) {
+    if (t.field || t.editable) continue;
+    const hit = TEMPLATE_COPY.find((s) => (s === "Hello from " ? /^Hello from \S/.test(t.text.trim()) : t.text.includes(s)));
+    if (hit) out.push({ selector: t.selector, sample: t.text.trim().slice(0, 80) });
+  }
+  return out;
+}
+
+export type Rgba = [number, number, number, number];
+
+/** `top` painted over `bottom` (both 0..255 with alpha 0..1). */
+export function over(top: Rgba, bottom: Rgba): Rgba {
+  const a = top[3] + bottom[3] * (1 - top[3]);
+  if (a <= 0) return [0, 0, 0, 0];
+  const ch = (i: number) => (top[i]! * top[3] + bottom[i]! * bottom[3] * (1 - top[3])) / a;
+  return [ch(0), ch(1), ch(2), a];
+}
+
+/** WCAG relative luminance of an sRGB colour. */
+export function relativeLuminance([r, g, b]: Rgba): number {
+  const lin = (v: number) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+export function contrastRatio(fg: Rgba, bg: Rgba): number {
+  const a = relativeLuminance(fg), b = relativeLuminance(bg);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+/** One sampled text element: its colour (opacity already applied to alpha) and the opaque background behind it. */
+export type ContrastSample = { selector: string; text: string; fg: Rgba; bg: Rgba };
+
+/** Text under 3:1 against what is behind it, worst first, at most five. */
+export function lowContrast(samples: ContrastSample[], min = 3): { selector: string; text: string; ratio: number; fg: string; bg: string }[] {
+  const hex = (c: Rgba) => `#${c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+  return samples
+    .map((s) => {
+      const fg = over(s.fg, s.bg);
+      return { selector: s.selector, text: s.text, ratio: Math.round(contrastRatio(fg, s.bg) * 100) / 100, fg: hex(fg), bg: hex(s.bg) };
+    })
+    .filter((x) => x.ratio < min)
+    .sort((a, b) => a.ratio - b.ratio)
+    .slice(0, 5);
+}
+
+/** A key in localStorage that holds a language choice: `my-app.lang`, `lang`, `x:language`, `app_locale`. */
+export const isLangKey = (key: string) => /(^|[._:-])(lang|language|locale)$/i.test(key);
+
+/** A saved language value with the language swapped for `to`, in whatever form it was saved (`en`, `"en"`, `en-US`). */
+export function swapLang(value: string, to: "zh" | "en"): string {
+  const re = /\b(zh|en)(-[A-Za-z]{2,4})?\b/i;
+  return re.test(value) ? value.replace(re, to) : to;
 }
 
 export type CompareResult = {
@@ -193,7 +547,7 @@ export type CompareResult = {
 };
 
 /** Findings that disappeared and appeared per combination; `changed` says whether a combination's screenshot bytes differ. */
-export function compareReports(before: Report, after: Report, changed: (b: Combo, a: Combo) => boolean): CompareResult {
+export function compareReports(before: Pick<Report, "dir" | "results">, after: Pick<Report, "dir" | "results" | "ok">, changed: (b: Combo, a: Combo) => boolean): CompareResult {
   const bMap = new Map(before.results.map((c) => [comboKey(c), c]));
   const aMap = new Map(after.results.map((c) => [comboKey(c), c]));
   const combos: CompareResult["combos"] = [];
@@ -224,199 +578,91 @@ export function compareReports(before: Report, after: Report, changed: (b: Combo
   return { ok: r.findingsNew === 0 && r.findingsRemaining === 0 && after.ok, ...r };
 }
 
-// ---------------------------------------------------------------- in the page
+// ---------------------------------------------------------------- a browser tab
 
-/** Runs in the page: overflow, full-bleed, lang, theme. Plain JS once serialised; keep it self-contained. */
-function pageProbe(want: { lang: string; theme: string }) {
-  const sel = (el: Element): string => {
-    const parts: string[] = [];
-    let e: Element | null = el;
-    for (let i = 0; i < 4 && e && e !== document.documentElement; i++) {
-      let s = e.tagName.toLowerCase();
-      if (e.id) {
-        parts.unshift(`${s}#${CSS.escape(e.id)}`);
-        break;
-      }
-      s += [...e.classList].slice(0, 2).map((c) => `.${CSS.escape(c)}`).join("");
-      const p: Element | null = e.parentElement;
-      if (p) {
-        const same = [...p.children].filter((c) => c.tagName === e!.tagName);
-        if (same.length > 1) s += `:nth-of-type(${same.indexOf(e) + 1})`;
-      }
-      parts.unshift(s);
-      e = p;
-    }
-    return parts.join(" > ");
-  };
-  const rgba = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
-  const opaque = (c: string) => {
-    const v = rgba(c);
-    return v.length >= 3 && (v.length < 4 || v[3]! > 0.5);
-  };
-  const bgOf = (el: Element | null): string => {
-    for (let e = el; e; e = e.parentElement) {
-      const c = getComputedStyle(e).backgroundColor;
-      if (opaque(c)) return c;
-    }
-    // Below the content the point is on <html>, which shows the body's background (CSS propagates it to the canvas).
-    for (const e of [document.body, document.documentElement]) {
-      const c = e ? getComputedStyle(e).backgroundColor : "";
-      if (opaque(c)) return c;
-    }
-    return matchMedia("(prefers-color-scheme: dark)").matches && getComputedStyle(document.documentElement).colorScheme.includes("dark") ? "rgb(18, 18, 18)" : "rgb(255, 255, 255)";
-  };
-  const lum = (c: string) => {
-    const [r, g, b] = rgba(c).map((x) => x / 255);
-    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
-  };
-  const vw = document.documentElement.clientWidth;
-  const vh = window.innerHeight;
-  const body = document.body;
-  const out = { overflow: null as null | { scrollWidth: number; viewport: number; offenders: { selector: string; left: number; right: number }[] }, fullBleed: [] as string[], lang: "", theme: "" };
-
-  const scrollWidth = Math.max(document.documentElement.scrollWidth, body?.scrollWidth ?? 0);
-  if (scrollWidth > vw + 1 && body) {
-    const offenders: { selector: string; left: number; right: number }[] = [];
-    const outside = (r: DOMRect) => r.right > vw + 1 || r.left < -1;
-    const clipped = (el: Element) => {
-      for (let e = el.parentElement; e && e !== body; e = e.parentElement) {
-        const cs = getComputedStyle(e);
-        if (cs.overflowX !== "visible" || cs.position === "fixed") return true;
-      }
-      return getComputedStyle(el).position === "fixed";
-    };
-    const all = body.querySelectorAll("*");
-    for (let i = 0; i < all.length && i < 5000; i++) {
-      const el = all[i]!;
-      const r = el.getBoundingClientRect();
-      if (!r.width || !r.height || !outside(r) || clipped(el)) continue;
-      const pr = el.parentElement?.getBoundingClientRect();
-      if (pr && el.parentElement !== body && outside(pr)) continue; // the parent already sticks out: report the parent
-      offenders.push({ selector: sel(el), left: Math.round(r.left), right: Math.round(r.right) });
-    }
-    offenders.sort((a, b) => b.right - b.left - (a.right - a.left));
-    out.overflow = { scrollWidth, viewport: vw, offenders: offenders.slice(0, 5) };
-  }
-
-  if (body) {
-    const m = getComputedStyle(body);
-    const margins = [m.marginTop, m.marginRight, m.marginBottom, m.marginLeft].map((x) => parseFloat(x) || 0);
-    if (margins.some((x) => x > 0)) out.fullBleed.push(`body has a margin (${margins.join(" ")} px): the page does not reach the window's edges`);
-    const pageBg = bgOf(body);
-    let level: Element[] = [...body.children];
-    for (let depth = 0; depth < 4 && level.length && out.fullBleed.length < 2; depth++) {
-      const next: Element[] = [];
-      for (const el of level) {
-        const r = el.getBoundingClientRect();
-        const cs = getComputedStyle(el);
-        if (cs.position === "fixed" || cs.display === "none") continue;
-        next.push(...el.children);
-        if (r.width < vw * 0.6 || r.height < vh * 0.5) continue;
-        const gapL = Math.round(r.left), gapR = Math.round(vw - r.right);
-        if (gapL < 2 && gapR < 2) continue;
-        const framed = parseFloat(cs.borderTopLeftRadius) > 0 || cs.boxShadow !== "none" || parseFloat(cs.borderLeftWidth) > 0 || parseFloat(cs.borderRightWidth) > 0 || (opaque(cs.backgroundColor) && cs.backgroundColor !== pageBg);
-        if (framed) {
-          out.fullBleed.push(`${sel(el)} frames the app: ${gapL} px left and ${gapR} px right of it show the page around it`);
-          next.length = 0;
-          break;
-        }
-      }
-      level = next;
-    }
-  }
-
-  const htmlLang = document.documentElement.lang || "";
-  const base = want.lang.split("-")[0]!.toLowerCase();
-  if (!htmlLang) out.lang = `<html lang> is empty; ${want.lang} was asked for`;
-  else if (!htmlLang.toLowerCase().startsWith(base)) out.lang = `<html lang="${htmlLang}"> while ${want.lang} was asked for: the page did not take the language`;
-
-  const center = document.elementFromPoint(vw / 2, Math.min(vh / 2, 400));
-  const bg = bgOf(center ?? body);
-  const l = lum(bg);
-  if (want.theme === "dark" && l > 0.6) out.theme = `the page's background is light (${bg}) in the dark theme`;
-  if (want.theme === "light" && l < 0.25) out.theme = `the page's background is dark (${bg}) in the light theme`;
-  return out;
-}
-
-/** Runs in the page: visible text inputs, with their font size; marks the first three for the IME probe. */
-function inputProbe() {
-  const fields = [...document.querySelectorAll<HTMLElement>("input, textarea, select, [contenteditable=''], [contenteditable='true']")].filter((el) => {
-    if (el instanceof HTMLInputElement && /^(hidden|checkbox|radio|button|submit|reset|range|color|file|image)$/.test(el.type)) return false;
-    const r = el.getBoundingClientRect();
-    const cs = getComputedStyle(el);
-    return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && !(el as HTMLInputElement).disabled;
-  });
-  const sel = (el: Element) => el.tagName.toLowerCase() + (el.id ? `#${el.id}` : [...el.classList].slice(0, 2).map((c) => `.${c}`).join("")) + ((el as HTMLInputElement).name ? `[name="${(el as HTMLInputElement).name}"]` : "");
-  const small = fields.filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16).slice(0, 5).map((el) => ({ selector: sel(el), fontSize: getComputedStyle(el).fontSize }));
-  const typed = fields.filter((el) => !(el instanceof HTMLSelectElement)).slice(0, 3);
-  typed.forEach((el, i) => el.setAttribute("data-verify-app-ime", String(i)));
-  return { small, ime: typed.map(sel) };
-}
-
-/** Runs in the page: Enter during composition in field `i`; the caller blocks and counts network requests meanwhile. */
-async function imeProbe(i: number) {
-  const el = document.querySelector<HTMLElement>(`[data-verify-app-ime="${i}"]`);
-  if (!el) return null;
-  const w = window as unknown as { __vaSends?: number; __vaSubmits?: number };
-  if (w.__vaSends === undefined) {
-    w.__vaSends = 0;
-    w.__vaSubmits = 0;
-    WebSocket.prototype.send = function () { w.__vaSends!++; };
-    document.addEventListener("submit", (e) => { w.__vaSubmits!++; e.preventDefault(); }, true);
-  }
-  const sends = w.__vaSends, submits = w.__vaSubmits;
-  const editable = !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement);
-  el.focus();
-  if (editable) el.textContent = "你好";
-  else {
-    (el as HTMLInputElement).value = "你好";
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-  }
-  const read = () => (editable ? el.textContent : (el as HTMLInputElement).value);
-  const before = read();
-  el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
-  el.dispatchEvent(new CompositionEvent("compositionupdate", { bubbles: true, data: "ni" }));
-  const key = (type: string) => {
-    const e = new KeyboardEvent(type, { key: "Enter", code: "Enter", bubbles: true, cancelable: true, isComposing: true });
-    Object.defineProperty(e, "keyCode", { get: () => 229 });
-    Object.defineProperty(e, "which", { get: () => 229 });
-    el.dispatchEvent(e);
-  };
-  key("keydown");
-  key("keyup");
-  await new Promise((r) => setTimeout(r, 400));
-  const changed = !el.isConnected || read() !== before;
-  el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "你好" }));
-  return { changed, sends: w.__vaSends! - sends!, submits: w.__vaSubmits! - submits! };
-}
-
+/** An in-page function called with JSON arguments; `colourResolver`'s source goes along as the last one where asked. */
 const call = (fn: Function, ...args: unknown[]) => `(${fn.toString()})(${args.map((a) => JSON.stringify(a)).join(",")})`;
+const callWithColour = (fn: Function, ...args: unknown[]) => `(${fn.toString()})(${[...args.map((a) => JSON.stringify(a)), `(${colourResolver.toString()})`].join(",")})`;
 
-// ---------------------------------------------------------------- one combination
+type CookieParam = { name: string; value: string; url: string; path?: string; secure?: boolean; httpOnly?: boolean; sameSite?: string; expires?: number };
+type Ctx = { cdp: Cdp; userAgent: string; ignored: Set<string>; cookies: CookieParam[]; packageApp: boolean };
 
-type Ctx = { cdp: Cdp; userAgent: string; ignored: Set<string> };
+type Tab = {
+  s: <T = Record<string, unknown>>(m: string, p?: Record<string, unknown>, t?: number) => Promise<T>;
+  /** Navigate and wait for the page to settle; false when it did not in 15 s. */
+  goto(url: string): Promise<boolean>;
+  reload(): Promise<boolean>;
+  evaluate<T>(expression: string, awaitPromise?: boolean): Promise<T | undefined>;
+  /** While set, nothing the page does counts as a finding (and with Fetch on, every request is failed before it leaves). */
+  quiet: boolean;
+  blocked: number;
+  close(): Promise<void>;
+};
 
-async function runCombo(ctx: Ctx, base: string, path: string, size: Size, lang: string, theme: string, dir: string, inputs: boolean): Promise<Combo> {
+/** A fresh browser profile with one page in it, emulating the size, language and theme; findings go to `add`. */
+async function openTab(ctx: Ctx, size: Size, lang: string, theme: string, add: (f: Finding) => void): Promise<Tab> {
   const { cdp } = ctx;
   const { browserContextId } = await cdp.send<{ browserContextId: string }>("Target.createBrowserContext", { disposeOnDetach: true });
+  if (ctx.cookies.length) await cdp.send("Storage.setCookies", { cookies: ctx.cookies, browserContextId });
   const { targetId } = await cdp.send<{ targetId: string }>("Target.createTarget", { url: "about:blank", browserContextId });
   const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
   const s = <T = Record<string, unknown>>(m: string, p: Record<string, unknown> = {}, t?: number) => cdp.send<T>(m, p, sessionId, t);
-  const url = comboUrl(base, path, lang, theme);
-  const findings: Finding[] = [];
-  const add = (f: Finding) => {
-    if (!findings.some((x) => x.key === f.key)) findings.push(f);
-  };
   const requests = new Map<string, { url: string; method: string; long: boolean }>();
-  let inflight = 0, lastNet = Date.now(), loaded = false, blocking = false, blocked = 0;
+  let inflight = 0, lastNet = Date.now(), loaded = false;
+  const tab: Tab = {
+    s,
+    quiet: false,
+    blocked: 0,
+    async goto(url) {
+      loaded = false;
+      const nav = await s<{ errorText?: string }>("Page.navigate", { url });
+      if (nav.errorText) throw new CannotRun(`the page did not load: ${url} (${nav.errorText}). Is the app running? Try: curl -sI '${url}'`);
+      return settle();
+    },
+    async reload() {
+      loaded = false;
+      await s("Page.reload", {});
+      return settle();
+    },
+    async evaluate<T>(expression: string, awaitPromise = false) {
+      const r = await s<{ result: { value?: T } }>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise }, 60_000);
+      return r.result.value;
+    },
+    async close() {
+      off();
+      await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+      await cdp.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
+    },
+  };
+  // Settle: the load event, then no request in flight or started for 500 ms and the layout unchanged for 500 ms.
+  const settle = async () => {
+    const deadline = Date.now() + 15_000;
+    let last = "", stableSince = Date.now();
+    while (Date.now() < deadline) {
+      await Bun.sleep(100);
+      if (!loaded) continue;
+      const v = await tab.evaluate<string>("[document.documentElement.scrollWidth, document.documentElement.scrollHeight, document.getElementsByTagName('*').length].join()").catch(() => "");
+      if (v !== last) {
+        last = v ?? "";
+        stableSince = Date.now();
+      }
+      if (inflight === 0 && Date.now() - lastNet >= 500 && Date.now() - stableSince >= 500) return true;
+    }
+    return false;
+  };
   const off = cdp.on((e: CdpEvent) => {
     if (e.sessionId !== sessionId) return;
     const p = e.params as Record<string, any>;
     switch (e.method) {
       case "Page.loadEventFired": loaded = true; break;
+      // A native dialog the recorder missed (an iframe, beforeunload): answer it so the page goes on.
+      case "Page.javascriptDialogOpening":
+        void s("Page.handleJavaScriptDialog", { accept: p.type === "beforeunload" }).catch(() => {});
+        if (!tab.quiet && p.type !== "beforeunload") add({ kind: "native-dialog", key: `native-dialog:runtime:${p.type}`, message: `the page opened a native ${p.type}("${String(p.message).slice(0, 80)}") while loading: use an in-page dialog in the page's language and theme` });
+        break;
       case "Fetch.requestPaused":
-        if (blocking) {
-          blocked++;
+        if (tab.quiet) {
+          tab.blocked++;
           void s("Fetch.failRequest", { requestId: p.requestId, errorReason: "BlockedByClient" }).catch(() => {});
         } else void s("Fetch.continueRequest", { requestId: p.requestId }).catch(() => {});
         break;
@@ -431,7 +677,7 @@ async function runCombo(ctx: Ctx, base: string, path: string, size: Size, lang: 
       case "Network.responseReceived": {
         const st = p.response.status as number;
         const r = requests.get(p.requestId);
-        if (st >= 400 && r && !blocking) {
+        if (st >= 400 && r && !tab.quiet) {
           const why = ignoredRequest(r.url, st);
           if (why) ctx.ignored.add(why);
           else add({ kind: "request", key: `request:${r.method} ${stable(r.url)} ${st}`, message: `${r.method} ${r.url} answered ${st}`, detail: { url: r.url, status: st } });
@@ -443,7 +689,7 @@ async function runCombo(ctx: Ctx, base: string, path: string, size: Size, lang: 
         const r = requests.get(p.requestId);
         if (r && !r.long && inflight > 0) inflight--;
         lastNet = Date.now();
-        if (e.method === "Network.loadingFailed" && r && !p.canceled && !blocking && p.errorText !== "net::ERR_BLOCKED_BY_CLIENT") {
+        if (e.method === "Network.loadingFailed" && r && !p.canceled && !tab.quiet && p.errorText !== "net::ERR_BLOCKED_BY_CLIENT") {
           const why = ignoredRequest(r.url, 0);
           if (why) ctx.ignored.add(why);
           else add({ kind: "request", key: `request:${r.method} ${stable(r.url)} ${p.errorText}`, message: `${r.method} ${r.url} failed: ${p.errorText}`, detail: { url: r.url, error: p.errorText } });
@@ -451,25 +697,27 @@ async function runCombo(ctx: Ctx, base: string, path: string, size: Size, lang: 
         break;
       }
       case "Runtime.consoleAPICalled":
-        if ((p.type === "error" || p.type === "assert") && !blocking) {
+        if ((p.type === "error" || p.type === "assert") && !tab.quiet) {
           const text = (p.args as { value?: unknown; description?: string }[]).map((a) => (a.value !== undefined ? String(a.value) : a.description ?? "")).join(" ");
           add({ kind: "console", key: `console:${stable(text)}`, message: `console.${p.type}: ${text.slice(0, 500)}` });
         }
         break;
       case "Runtime.exceptionThrown": {
-        if (blocking) break;
+        if (tab.quiet) break;
         const d = p.exceptionDetails;
         const text = String(d.exception?.description ?? d.text ?? "exception").split("\n")[0]!;
         add({ kind: "exception", key: `exception:${stable(text)}`, message: `uncaught: ${text.slice(0, 500)}`, detail: { url: d.url, line: d.lineNumber } });
         break;
       }
       case "Log.entryAdded":
-        if (p.entry.level === "error" && p.entry.source !== "network" && !blocking) add({ kind: "console", key: `console:${stable(p.entry.text)}`, message: `${p.entry.source}: ${String(p.entry.text).slice(0, 500)}` });
+        if (p.entry.level === "error" && p.entry.source !== "network" && !tab.quiet) add({ kind: "console", key: `console:${stable(p.entry.text)}`, message: `${p.entry.source}: ${String(p.entry.text).slice(0, 500)}` });
         break;
     }
   });
   try {
     await Promise.all(["Page.enable", "Runtime.enable", "Network.enable", "Log.enable"].map((m) => s(m)));
+    // alert/confirm/prompt answer at once and are recorded, so a page that calls one does not stall the run.
+    await s("Page.addScriptToEvaluateOnNewDocument", { source: call(dialogRecorder) });
     const mobile = size.w < 768;
     await s("Emulation.setDeviceMetricsOverride", { width: size.w, height: size.h, deviceScaleFactor: mobile ? 2 : 1, mobile });
     if (mobile) await s("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
@@ -477,26 +725,28 @@ async function runCombo(ctx: Ctx, base: string, path: string, size: Size, lang: 
     const locale = lang === "zh" ? "zh-CN" : lang;
     await s("Emulation.setLocaleOverride", { locale }).catch(() => {});
     await s("Network.setUserAgentOverride", { userAgent: ctx.userAgent, acceptLanguage: `${locale},${lang};q=0.9` });
-    const nav = await s<{ errorText?: string }>("Page.navigate", { url });
-    if (nav.errorText) throw new CannotRun(`the page did not load: ${url} (${nav.errorText}). Is the app running? Try: curl -sI '${url}'`);
-    // Settle: the load event, then no request in flight or started for 500 ms and the layout unchanged for 500 ms.
-    const deadline = Date.now() + 15_000;
-    let last = "", stableSince = Date.now(), settled = false;
-    while (Date.now() < deadline) {
-      await Bun.sleep(100);
-      if (!loaded) continue;
-      const { result } = await s<{ result: { value?: string } }>("Runtime.evaluate", { expression: "[document.documentElement.scrollWidth, document.documentElement.scrollHeight, document.getElementsByTagName('*').length].join()", returnByValue: true });
-      if (result.value !== last) {
-        last = result.value ?? "";
-        stableSince = Date.now();
-      }
-      if (inflight === 0 && Date.now() - lastNet >= 500 && Date.now() - stableSince >= 500) {
-        settled = true;
-        break;
-      }
-    }
-    const probe = await s<{ result: { value: ReturnType<typeof pageProbe> }; exceptionDetails?: unknown }>("Runtime.evaluate", { expression: call(pageProbe, { lang, theme }), returnByValue: true });
-    const v = probe.result.value;
+  } catch (e) {
+    await tab.close();
+    throw e;
+  }
+  return tab;
+}
+
+// ---------------------------------------------------------------- one combination
+
+type Once = { perPathWidth: boolean; perPath: boolean; perRun: boolean; langOrder: boolean };
+
+async function runCombo(ctx: Ctx, base: string, path: string, size: Size, lang: string, theme: string, dir: string, once: Once): Promise<Combo> {
+  const url = comboUrl(base, path, lang, theme);
+  const findings: Finding[] = [];
+  const add = (f: Finding) => {
+    if (!findings.some((x) => x.key === f.key)) findings.push(f);
+  };
+  const tab = await openTab(ctx, size, lang, theme, add);
+  const mobile = size.w < 768;
+  try {
+    const settled = await tab.goto(url);
+    const v = await tab.evaluate<ReturnType<typeof pageProbe>>(callWithColour(pageProbe, { lang, theme }));
     if (v?.overflow) {
       const o = v.overflow;
       add({ kind: "overflow", key: "overflow", message: `horizontal overflow: the document is ${o.scrollWidth} px wide in a ${o.viewport} px viewport${o.offenders.length ? `; widest: ${o.offenders.map((x) => `${x.selector} (${x.left}..${x.right})`).join(", ")}` : ""}`, detail: o });
@@ -504,58 +754,182 @@ async function runCombo(ctx: Ctx, base: string, path: string, size: Size, lang: 
     for (const f of v?.fullBleed ?? []) add({ kind: "full-bleed", key: `full-bleed:${stable(f.replace(/\d+(\.\d+)? px/g, "N px"))}`, message: f });
     if (v?.lang) add({ kind: "lang", key: "lang", message: v.lang });
     if (v?.theme) add({ kind: "theme", key: "theme", message: v.theme });
+    const low = lowContrast(v?.contrast ?? []);
+    if (low.length) add({ kind: "contrast", key: "contrast", message: `text under 3:1 contrast: ${low.map((x) => `${x.selector} "${x.text}" ${x.ratio}:1 (${x.fg} on ${x.bg})`).join("; ")}`, detail: low });
+    for (const d of v?.dialogs ?? []) add({ kind: "native-dialog", key: `native-dialog:runtime:${d.fn}`, message: `the page called ${d.fn}("${d.message}") while loading; it was answered at once. Use an in-page dialog in the page's language and theme` });
 
-    const metrics = await s<{ cssContentSize: { width: number; height: number } }>("Page.getLayoutMetrics");
+    const texts = (await tab.evaluate<TextSeen[]>(call(textProbe))) ?? [];
+    const formats = wrongFormats(texts, lang);
+    for (const what of [...new Set(formats.map((f) => f.what))]) {
+      const of = formats.filter((f) => f.what === what);
+      add({ kind: "locale-format", key: `locale-format:${what}`, message: `${what} in the ${lang} page: ${of.slice(0, 3).map((f) => `"${f.sample}" in ${f.selector}`).join(", ")}${of.length > 3 ? ` and ${of.length - 3} more` : ""}${what === "a raw time zone name" ? " (show a place or an offset, not the identifier)" : " (format with the page's language: toLocaleString(lang === 'zh' ? 'zh-CN' : 'en'))"}`, detail: of.slice(0, 10) });
+    }
+    const md = rawMarkdown(texts);
+    if (md.length) add({ kind: "raw-markdown", key: "raw-markdown", message: `Markdown shown as plain text: ${md.slice(0, 3).map((m) => `${m.selector} ("${m.sample.slice(0, 40)}", ${m.hits} marks)`).join(", ")}; render it or strip the marks`, detail: md.slice(0, 5) });
+    const tc = once.perPath ? templateCopy(texts) : [];
+    if (tc.length) add({ kind: "template-copy", key: "template-copy", message: `the package template's placeholder copy is still on the page: ${tc.slice(0, 3).map((t) => `"${t.sample}" in ${t.selector}`).join(", ")}`, detail: tc });
+
+    const fields = (await tab.evaluate<ReturnType<typeof fieldProbe>>(call(fieldProbe))) ?? { clipped: [], dates: [] };
+    for (const c of fields.clipped) add({ kind: "clipped", key: `clipped:${c.selector}`, message: `${c.selector} cuts off its ${c.what} ("${c.text}"): ${c.need} px of text in ${c.box} px at ${size.w} px`, detail: c });
+    if (once.perPath && fields.dates.length) add({ kind: "native-date", key: "native-date", message: `native date/time inputs (${fields.dates.map((d) => `${d.selector} type=${d.type}`).slice(0, 5).join(", ")}${fields.dates.length > 5 ? ", ..." : ""}) show the browser's format and language, not the page's (12/15/2026, 08:42 AM inside a Chinese page): use a picker that follows the page's language`, detail: fields.dates });
+
+    const metrics = await tab.s<{ cssContentSize: { width: number; height: number } }>("Page.getLayoutMetrics");
     const clip = { x: 0, y: 0, width: Math.min(Math.max(size.w, Math.ceil(metrics.cssContentSize.width)), 4000), height: Math.min(Math.max(size.h, Math.ceil(metrics.cssContentSize.height)), 16000), scale: 1 };
-    const shot = await s<{ data: string }>("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip }, 60_000);
+    const shot = await tab.s<{ data: string }>("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip }, 60_000);
     const file = join(dir, `${slugPath(path)}-${size.w}-${lang}-${theme}.png`);
     const bytes = await Bun.write(file, Buffer.from(shot.data, "base64"));
 
-    if (inputs) {
-      const ip = await s<{ result: { value: ReturnType<typeof inputProbe> } }>("Runtime.evaluate", { expression: call(inputProbe), returnByValue: true });
-      const { small, ime } = ip.result.value ?? { small: [], ime: [] };
+    // The probes below fetch the page's own files: their answers are not the page's requests.
+    tab.quiet = true;
+    if (once.perPath) {
+      const scripts = (await tab.evaluate<ReturnType<typeof scriptProbe>>(call(scriptProbe), true)) ?? [];
+      const hits = scripts.map((f) => ({ file: f.file, calls: findDialogCalls(f.text) })).filter((f) => f.calls.length);
+      if (hits.length) add({ kind: "native-dialog", key: "native-dialog:static", message: `the page's scripts call the browser's own dialogs, which show in the browser's language and look: ${hits.map((h) => `${stable(h.file)}: ${[...new Set(h.calls.map((c) => c.fn))].map((fn) => `${fn}() x${h.calls.filter((c) => c.fn === fn).length}`).join(", ")} (line ${h.calls.slice(0, 3).map((c) => c.line).join(", ")})`).join("; ")}; use an in-page dialog`, detail: hits });
+    }
+    if (once.perRun) {
+      const seen = await tab.evaluate<IconSeen>(call(iconProbe), true);
+      const f = seen && judgeIcon(seen, ctx.packageApp);
+      if (f) add(f);
+    }
+
+    if (once.perPathWidth) {
+      const ip = await tab.evaluate<ReturnType<typeof inputProbe>>(call(inputProbe));
+      const { small, ime } = ip ?? { small: [], ime: [] };
       if (mobile) for (const f of small) add({ kind: "input-zoom", key: `input-zoom:${f.selector}`, message: `${f.selector} has font-size ${f.fontSize} at ${size.w} px: under 16 px, iOS zooms the page when it is focused`, detail: f });
       if (ime.length) {
-        blocking = true; // from here on, every request is failed before it leaves and nothing counts as a finding of the page
-        await s("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
+        tab.quiet = true; // from here on, every request is failed before it leaves and nothing counts as a finding of the page
+        await tab.s("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
         for (let i = 0; i < ime.length; i++) {
-          const before = blocked;
-          const r = await s<{ result: { value: Awaited<ReturnType<typeof imeProbe>> } }>("Runtime.evaluate", { expression: call(imeProbe, i), returnByValue: true, awaitPromise: true });
-          const res = r.result.value;
+          const before = tab.blocked;
+          const res = await tab.evaluate<Awaited<ReturnType<typeof imeProbe>>>(call(imeProbe, i), true);
           if (!res) continue;
-          const what = [res.changed ? "the field was emptied or replaced" : "", blocked > before ? `${blocked - before} request(s) started` : "", res.sends ? `${res.sends} WebSocket send(s)` : "", res.submits ? "a form was submitted" : ""].filter(Boolean);
+          const what = [res.changed ? "the field was emptied or replaced" : "", tab.blocked > before ? `${tab.blocked - before} request(s) started` : "", res.sends ? `${res.sends} WebSocket send(s)` : "", res.submits ? "a form was submitted" : ""].filter(Boolean);
           if (what.length) add({ kind: "ime-enter", key: `ime-enter:${ime[i]}`, message: `Enter while an input method composes in ${ime[i]} acted as a send (${what.join(", ")}); it must do nothing (docs/app-spec.md#pages-with-a-message-box rule 1)` });
         }
       }
     }
+    await tab.close();
+    if (once.langOrder) for (const f of await langOrder(ctx, base, path, size, theme)) add(f);
     return { path, width: size.w, height: size.h, lang, theme, url, screenshot: file, bytes, settled, findings };
   } finally {
-    off();
-    await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
-    await cdp.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
+    await tab.close();
+  }
+}
+
+/**
+ * The language order of docs/i18n.md#apps, in a profile of its own: press the page's switch from zh
+ * to EN and reload (the switch must keep a ?lang in the address in step, or the reload brings zh
+ * back); then, with the other language saved under each `*.lang` key the page uses, ?lang=zh must
+ * give a Chinese page and ?lang=en an English one (the hint beats the saved choice).
+ */
+async function langOrder(ctx: Ctx, base: string, path: string, size: Size, theme: string): Promise<Finding[]> {
+  const out: Finding[] = [];
+  const tab = await openTab(ctx, size, "zh", theme, () => {});
+  tab.quiet = true;
+  try {
+    await tab.goto(comboUrl(base, path, "zh", theme));
+    const start = await tab.evaluate<ReturnType<typeof langState>>(call(langState));
+    if (!start?.lang.toLowerCase().startsWith("zh")) return out; // the lang finding of the combination already says the hint is not taken
+    const pressed = await tab.evaluate<ReturnType<typeof pressLangSwitch>>(call(pressLangSwitch, "en"));
+    if (!pressed) {
+      out.push({ kind: "lang-switch", key: "lang-switch:none", message: `no visible language switch at ${size.w} px: no button, link or select reading 中 / EN, 中文 / English (docs/app-spec.md#app-pages rule 2)` });
+      return out;
+    }
+    await Bun.sleep(300);
+    const after = await tab.evaluate<ReturnType<typeof langState>>(call(langState));
+    if (!after?.lang.toLowerCase().startsWith("en")) {
+      out.push({ kind: "lang-switch", key: "lang-switch:no-effect", message: `pressing ${pressed} at ${size.w} px did not switch the page to English (<html lang="${after?.lang ?? ""}">)` });
+      return out;
+    }
+    await tab.reload();
+    const reloaded = await tab.evaluate<ReturnType<typeof langState>>(call(langState));
+    if (!reloaded?.lang.toLowerCase().startsWith("en"))
+      out.push({ kind: "lang-order", key: "lang-order:switch-reload", message: `after pressing ${pressed}, a reload shows the page in ${reloaded?.lang || "another language"} again: the address still says ?lang=${new URL(reloaded?.href ?? "http://x/").searchParams.get("lang") ?? "?"}. The switch must also set ?lang in the address (history.replaceState), docs/i18n.md#apps` });
+    const keys = (reloaded?.keys ?? after.keys).filter((k) => isLangKey(k.key));
+    if (!keys.length) return out;
+    for (const want of ["zh", "en"] as const) {
+      const other = want === "zh" ? "en" : "zh";
+      await tab.evaluate(call(seedLang, keys.map((k) => ({ key: k.key, value: swapLang(k.value, other) }))));
+      await tab.goto(comboUrl(base, path, want, theme));
+      const got = await tab.evaluate<ReturnType<typeof langState>>(call(langState));
+      if (!got?.lang.toLowerCase().startsWith(want))
+        out.push({ kind: "lang-order", key: `lang-order:hint-${want}`, message: `with ${keys.map((k) => `${k.key}=${swapLang(k.value, other)}`).join(", ")} saved, ?lang=${want} opened a page in <html lang="${got?.lang ?? ""}">: the panel's ?lang hint must beat the saved choice (docs/i18n.md#apps)` });
+    }
+    return out;
+  } finally {
+    await tab.close();
   }
 }
 
 // ---------------------------------------------------------------- commands
 
+/** The one-use URL of a ticket target: the URL itself, or what `space app open` / the command prints. */
+async function ticketUrl(t: Target): Promise<string> {
+  if (t.kind === "ticket") return t.url;
+  if (t.kind === "url") throw new Error("not a ticket target");
+  const r = t.kind === "app" ? await Bun.$`${t.space} app open ${t.app} ${t.mesh ? ["--mesh"] : []}`.nothrow().quiet() : await Bun.$`sh -c ${t.cmd}`.nothrow().quiet();
+  const text = r.stdout.toString();
+  const url = ticketFromOutput(text);
+  const what = t.kind === "app" ? `${t.space} app open ${t.app}${t.mesh ? " --mesh" : ""}` : t.cmd;
+  if (r.exitCode !== 0 || !url) throw new CannotRun(`${what} gave no URL (exit ${r.exitCode}): ${(r.stderr.toString() || text).trim().split("\n").slice(-2).join(" | ")}`);
+  return url;
+}
+
+/** Opens a ticket in a profile of its own and returns the app's origin and the session cookie it set, for every combination's profile. */
+async function signIn(ctx: Ctx, url: string): Promise<{ origin: string; cookies: CookieParam[] }> {
+  const origin = new URL(url).origin;
+  const { browserContextId } = await ctx.cdp.send<{ browserContextId: string }>("Target.createBrowserContext", { disposeOnDetach: true });
+  try {
+    const { targetId } = await ctx.cdp.send<{ targetId: string }>("Target.createTarget", { url, browserContextId });
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      await Bun.sleep(150);
+      const { cookies } = await ctx.cdp.send<{ cookies: { name: string; value: string; domain: string; path: string; secure: boolean; httpOnly: boolean; sameSite?: string; expires: number; session: boolean }[] }>("Storage.getCookies", { browserContextId });
+      const host = new URL(url).hostname;
+      const mine = cookies.filter((c) => c.domain.replace(/^\./, "") === host);
+      if (mine.length) {
+        await ctx.cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+        return { origin, cookies: mine.map((c) => ({ name: c.name, value: c.value, url: origin, path: c.path, secure: c.secure, httpOnly: c.httpOnly, ...(c.sameSite ? { sameSite: c.sameSite } : {}), ...(c.session ? {} : { expires: c.expires }) })) };
+      }
+    }
+    throw new CannotRun(`the ticket ${stable(url)} set no session cookie in 15 s: it may have expired (it lasts 30 s and works once) or been refused; ask for a new one`);
+  } finally {
+    await ctx.cdp.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
+  }
+}
+
 export async function run(a: RunArgs, chrome: string): Promise<Report> {
   const out = resolve(a.out ?? mkdtempSync(join(tmpdir(), "verify-app-")));
   const dir = join(out, a.label);
   mkdirSync(dir, { recursive: true });
+  const target = a.target ?? { kind: "url" };
+  // Fetch the ticket before Chrome starts: it lasts 30 s.
+  const ticket = target.kind === "url" ? undefined : await ticketUrl(target);
   const browser = await launch(chrome);
   const stop = () => void browser.close();
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   try {
     const version = await browser.cdp.send<{ userAgent: string }>("Browser.getVersion");
-    const ctx: Ctx = { cdp: browser.cdp, userAgent: version.userAgent.replace("HeadlessChrome", "Chrome"), ignored: new Set() };
+    const ctx: Ctx = { cdp: browser.cdp, userAgent: version.userAgent.replace("HeadlessChrome", "Chrome"), ignored: new Set(), cookies: [], packageApp: target.kind !== "url" };
+    let base = a.url;
+    if (ticket) {
+      const session = await signIn(ctx, ticket);
+      base = `${session.origin}/`;
+      ctx.cookies = session.cookies;
+    }
     const results: Combo[] = [];
     const startedAt = new Date().toISOString();
+    const both = a.langs.some((l) => /^zh/i.test(l)) && a.langs.some((l) => /^en/i.test(l));
     for (const path of a.paths)
       for (const size of a.widths)
         for (const lang of a.langs)
-          for (const theme of a.themes) results.push(await runCombo(ctx, a.url, path, size, lang, theme, dir, lang === a.langs[0] && theme === a.themes[0]));
-    const report = shapeReport({ label: a.label, url: a.url, startedAt, chrome, dir, results, ignored: [...ctx.ignored] });
+          for (const theme of a.themes) {
+            const perPathWidth = lang === a.langs[0] && theme === a.themes[0];
+            const perPath = perPathWidth && size === a.widths[0];
+            results.push(await runCombo(ctx, base, path, size, lang, theme, dir, { perPathWidth, perPath, perRun: perPath && path === a.paths[0], langOrder: perPathWidth && both }));
+          }
+    const report = shapeReport({ label: a.label, url: base, startedAt, chrome, dir, results, ignored: [...ctx.ignored] });
     await Bun.write(join(dir, "report.json"), JSON.stringify(report, null, 2));
     return report;
   } finally {
@@ -583,9 +957,18 @@ export async function compare(beforeDir: string, afterDir: string): Promise<Comp
   return compareReports(b, a, (x, y) => !Buffer.from(bytes.get(x.screenshot)!).equals(Buffer.from(bytes.get(y.screenshot)!)));
 }
 
-function table(r: Report): string {
+/** The text summary; it ends with a line saying so when the run is not a full acceptance run. */
+export function table(r: Report): string {
   const lines = r.results.map((c) => `${c.findings.length ? "FAIL" : "ok  "}  ${c.path.padEnd(16)} ${String(c.width).padStart(4)}  ${c.lang.padEnd(5)} ${c.theme.padEnd(5)} ${c.findings.length} finding(s)${c.settled ? "" : " (did not settle in 15 s)"}${c.findings.map((f) => `\n        - [${f.kind}] ${f.message}`).join("")}`);
-  return [...lines, "", `${r.ok ? "clean" : `${r.results.reduce((n, c) => n + c.findings.length, 0)} finding(s)`}; not checked: ${r.notChecked.length} rule(s), see report.json`, `screenshots and report: ${r.dir}`].join("\n");
+  const cov = r.coverage;
+  return [
+    ...lines,
+    "",
+    `${r.ok ? "clean" : `${r.results.reduce((n, c) => n + c.findings.length, 0)} finding(s)`}; not checked: ${r.notChecked.length} rule(s), see report.json`,
+    `ran ${cov.combinations} combination(s): widths ${cov.widths.join(",")} x ${cov.langs.join(",")} x ${cov.themes.join(",")}`,
+    `screenshots and report: ${r.dir}`,
+    ...(r.partial ? [`partial run: not a full acceptance run (missing ${cov.missing.join(", ")}; a full run is 375,1440 x zh,en x light,dark)`] : []),
+  ].join("\n");
 }
 
 function compareTable(c: CompareResult): string {
