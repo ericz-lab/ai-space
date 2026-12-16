@@ -1410,6 +1410,26 @@ describe("the claim check (docs/livedesk.md#the-claim-check)", () => {
     expect(checks(s)).toHaveLength(1);
   });
 
+  test("each request of the person numbers its calls' runs (ToolContext.request, the target's lifetime); none before the first", async () => {
+    const d = desk();
+    const s = setup({ tools: d.tools, idleMs: 0 });
+    await s.start();
+    s.call("0", "ui_act");
+    await tick();
+    expect(d.act.runs[0]!.ctx.request).toBeUndefined();
+    d.act.runs[0]!.finish({ ok: true });
+    typed(s, "Bring Chrome to the front");
+    s.call("1", "ui_act");
+    await tick();
+    d.act.runs[1]!.finish({ ok: true });
+    await tick();
+    typed(s, "Now type hello");
+    s.call("2", "ui_act");
+    await tick();
+    expect([d.act.runs[1]!.ctx.request, d.act.runs[2]!.ctx.request]).toEqual([1, 2]);
+    d.act.runs[2]!.finish({ ok: true });
+  });
+
   test("an effect that failed does not count, nor one cut off, nor a note or a launch", async () => {
     for (const end of ["answer", "throw", "cancel", "note", "launch"] as const) {
       const d = desk();
