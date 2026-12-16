@@ -50,6 +50,8 @@ describe("drain", () => {
 
     controller.abort();
     await running.catch(() => {});
+    // The call settling after the drain does not add a second row for itself.
+    expect(store.list({ app: "my-app" })).toHaveLength(1);
   });
 
   test("nothing in flight drains at once", async () => {
