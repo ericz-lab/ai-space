@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, readLines, tail, type LiveProcess } from "./live.ts";
+import { quiet } from "./process.ts";
 import type { ApprovalDecision, ChatCallbacks, ChatHandle, ChatTurn } from "./types.ts";
 import { clipOutput } from "./tool-text.ts";
 
@@ -240,7 +241,7 @@ export class DshLive implements LiveProcess {
     this.alive = false;
     // ACP serves until the client disconnects: closing stdin lets the harness exit cleanly.
     try {
-      this.proc.stdin.end();
+      quiet(this.proc.stdin.end());
     } catch {
       /* already closed */
     }
@@ -403,8 +404,8 @@ export class DshLive implements LiveProcess {
   private write(message: unknown): void {
     if (!this.alive) return;
     try {
-      this.proc.stdin.write(JSON.stringify(message) + "\n");
-      void this.proc.stdin.flush();
+      // An asynchronous failure (EPIPE) kills too, so exited() still ends the turn with the error.
+      for (const r of [this.proc.stdin.write(JSON.stringify(message) + "\n"), this.proc.stdin.flush()]) if (r instanceof Promise) r.catch(() => this.kill());
     } catch {
       this.kill();
     }

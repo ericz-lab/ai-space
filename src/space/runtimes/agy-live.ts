@@ -1,4 +1,5 @@
 import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, readLines, tail, type LiveProcess } from "./live.ts";
+import { quiet } from "./process.ts";
 import { SESSION_ID_RE, toolHint } from "./transcripts.ts";
 import { clipOutput } from "./tool-text.ts";
 import { CHAT_EFFORTS, type ApprovalDecision, type ChatCallbacks, type ChatHandle, type ChatTurn, type TranscriptMessage, type TranscriptStep } from "./types.ts";
@@ -227,7 +228,7 @@ export class AgyLive implements LiveProcess {
     if (this.sid) this.write({ jsonrpc: "2.0", id: ++this.serial, method: "session/close", params: { sessionId: this.sid } });
     this.alive = false;
     try {
-      this.proc.stdin.end();
+      quiet(this.proc.stdin.end());
     } catch {
       /* already closed */
     }
@@ -408,8 +409,8 @@ export class AgyLive implements LiveProcess {
   private write(message: unknown): void {
     if (!this.alive) return;
     try {
-      this.proc.stdin.write(JSON.stringify(message) + "\n");
-      void this.proc.stdin.flush();
+      // An asynchronous failure (EPIPE) kills too, so exited() still ends the turn with the error.
+      for (const r of [this.proc.stdin.write(JSON.stringify(message) + "\n"), this.proc.stdin.flush()]) if (r instanceof Promise) r.catch(() => this.kill());
     } catch {
       this.kill();
     }
@@ -448,8 +449,8 @@ export async function readAgyTranscript(bin: string[], cwd: string, sessionId: s
 
   const send = (msg: unknown) => {
     try {
-      proc.stdin.write(JSON.stringify(msg) + "\n");
-      void proc.stdin.flush();
+      quiet(proc.stdin.write(JSON.stringify(msg) + "\n"));
+      quiet(proc.stdin.flush());
     } catch {
       /* closed */
     }
@@ -457,7 +458,7 @@ export async function readAgyTranscript(bin: string[], cwd: string, sessionId: s
   const close = () => {
     clearTimeout(timer);
     try {
-      proc.stdin.end();
+      quiet(proc.stdin.end());
     } catch {
       /* closed */
     }

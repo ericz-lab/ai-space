@@ -32,6 +32,11 @@ export type SpawnResult = {
   aborted: boolean;
 };
 
+/** A write to a process that already exited may fail later, as a rejected promise (EPIPE): drop it, its exit reports it. */
+export function quiet(r: unknown): void {
+  if (r instanceof Promise) r.catch(() => {});
+}
+
 /** Throws only when the process cannot be started (no such binary). */
 export async function spawnCollect(cmd: string[], opts: SpawnOptions = {}): Promise<SpawnResult> {
   // Through setsid a missing binary would only show as setsid's own failure, so look first.
@@ -47,8 +52,18 @@ export async function spawnCollect(cmd: string[], opts: SpawnOptions = {}): Prom
   });
   if (opts.stdin !== undefined) {
     const stdin = proc.stdin as Bun.FileSink;
-    for (const part of Array.isArray(opts.stdin) ? opts.stdin : [opts.stdin]) stdin.write(part);
-    stdin.end();
+    // A child that exits without reading its stdin (EPIPE) is no error of the spawn: its exit code says what happened.
+    try {
+      for (const part of Array.isArray(opts.stdin) ? opts.stdin : [opts.stdin]) quiet(stdin.write(part));
+    } catch {
+      /* the child is gone */
+    } finally {
+      try {
+        quiet(stdin.end());
+      } catch {
+        /* already closed */
+      }
+    }
   }
   const onLine = opts.onLine;
   const stdout = onLine
