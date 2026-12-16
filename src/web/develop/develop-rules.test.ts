@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { type ProjectView, type SessionView, permissionMode } from "./develop-api.ts";
-import { crumbs, isRunning, linkedSession, sessionPath, snapshotOf, showsUnread, sidebarGroups, STATE_GLYPH, whereOf } from "./develop-rules.ts";
+import { clampSide, crumbs, developKey, isRunning, linkedSession, neighbourSession, nextNeedsYou, rowModel, SIDE_WIDTH, sessionPath, snapshotOf, showsUnread, sidebarGroups, STATE_GLYPH, whereOf } from "./develop-rules.ts";
 
 const project = (id: number, name: string, pinned = false): ProjectView => ({ id, path: `/code/${name}`, name, pinned, createdAt: "2026-12-01T00:00:00.000Z", missing: false, sessions: 0 });
 const session = (id: number, projectId: number, at: string, over: Partial<SessionView> = {}): SessionView => ({
@@ -76,4 +76,57 @@ test("a transcript turn reviews the snapshot taken as it began; an added message
   expect(snapshotOf(snaps, at("2026-12-09T13:00:00.000Z"))).toBeUndefined();
   expect(snapshotOf(snaps, undefined)).toBeUndefined();
   expect(snapshotOf([], at("2026-12-09T13:20:04.100Z"))).toBeUndefined();
+});
+
+test("the sidebar's width stays within its bounds and leaves the centre room", () => {
+  expect(clampSide(280)).toBe(280);
+  expect(clampSide(100)).toBe(SIDE_WIDTH.min);
+  expect(clampSide(900)).toBe(SIDE_WIDTH.max);
+  expect(clampSide(Number.NaN)).toBe(SIDE_WIDTH.initial);
+  expect(clampSide(480, 800)).toBe(380);
+  expect(clampSide(480, 500)).toBe(SIDE_WIDTH.min);
+});
+
+test("a row names the runtime and the model's short name", () => {
+  const models = [{ value: "claude/opus", runtime: "claude", model: "opus-5.5" }];
+  expect(rowModel({ runtime: null, model: "claude/opus" }, models, "claude")).toEqual({ runtime: "claude", model: "opus-5.5" });
+  expect(rowModel({ runtime: null, model: null }, models, "claude")).toEqual({ runtime: "claude", model: "claude" });
+  expect(rowModel({ runtime: "codex", model: "codex/gpt-6" }, [], "claude")).toEqual({ runtime: "codex", model: "gpt-6" });
+  expect(rowModel({ runtime: null, model: "codex/gpt-6" }, [], "claude")).toEqual({ runtime: "codex", model: "gpt-6" });
+});
+
+const key = (code: string, over: Partial<KeyboardEvent> = {}) => ({ key: "", code, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, isComposing: false, ...over });
+
+test("the page's keys: Alt with a letter, a digit or an arrow; ⌘/Ctrl K; ? outside a field", () => {
+  expect(developKey(key("KeyN", { altKey: true }), true)).toEqual({ kind: "new" });
+  expect(developKey(key("KeyA", { altKey: true }), false)).toEqual({ kind: "needs" });
+  expect(developKey(key("ArrowDown", { altKey: true }), true)).toEqual({ kind: "move", by: 1 });
+  expect(developKey(key("ArrowUp", { altKey: true }), true)).toEqual({ kind: "move", by: -1 });
+  expect(developKey(key("Digit3", { altKey: true, key: "£" }), true)).toEqual({ kind: "jump", index: 2 });
+  expect(developKey(key("Digit0", { altKey: true }), true)).toBeNull();
+  expect(developKey(key("KeyB", { altKey: true, key: "∫" }), true)).toEqual({ kind: "side" });
+  expect(developKey(key("KeyP", { altKey: true }), true)).toEqual({ kind: "panels" });
+  expect(developKey(key("KeyK", { metaKey: true, key: "k" }), true)).toEqual({ kind: "search" });
+  expect(developKey(key("KeyK", { ctrlKey: true, key: "K" }), true)).toEqual({ kind: "search" });
+  expect(developKey(key("Slash", { key: "?", shiftKey: true }), false)).toEqual({ kind: "help" });
+  expect(developKey(key("Slash", { key: "?", shiftKey: true }), true)).toBeNull();
+  expect(developKey(key("KeyN", { altKey: true, shiftKey: true }), true)).toBeNull();
+  expect(developKey(key("KeyN", { altKey: true, ctrlKey: true }), true)).toBeNull();
+  expect(developKey(key("KeyN", { altKey: true, isComposing: true }), true)).toBeNull();
+  expect(developKey(key("KeyN", { metaKey: true, key: "n" }), true)).toBeNull();
+});
+
+test("moving between sessions wraps; the next one that needs you", () => {
+  const order = [{ id: 4, state: "idle" as const }, { id: 2, state: "needs-you" as const }, { id: 7, state: "working" as const }, { id: 9, state: "needs-you" as const }];
+  expect(neighbourSession(order, 4, 1)).toBe(2);
+  expect(neighbourSession(order, 4, -1)).toBe(9);
+  expect(neighbourSession(order, 9, 1)).toBe(4);
+  expect(neighbourSession(order, null, 1)).toBe(4);
+  expect(neighbourSession(order, null, -1)).toBe(9);
+  expect(neighbourSession([], null, 1)).toBeNull();
+  expect(nextNeedsYou(order, 4)).toBe(2);
+  expect(nextNeedsYou(order, 2)).toBe(9);
+  expect(nextNeedsYou(order, 9)).toBe(2);
+  expect(nextNeedsYou(order, null)).toBe(2);
+  expect(nextNeedsYou([{ id: 1, state: "idle" }], 1)).toBeNull();
 });

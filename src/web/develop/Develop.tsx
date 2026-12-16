@@ -3,7 +3,10 @@ import { type AgentInfo, getJson } from "../api.ts";
 import { Glyph } from "../Glyph.tsx";
 import { DEVELOPER, type LimitView, type ProjectView, recreateWorktree, watchUrl, type SessionView, type Turn, closeCli, developerBase, forkSession, loadDevelop, loadRun, patchProject, patchSession, removeProject, startTurn, steerTurn } from "./develop-api.ts";
 import { CliBar, CliPane, CliSwitch, dropCliScreen } from "./panels/Cli.tsx";
-import { isRunning, sessionPath, whereOf } from "./develop-rules.ts";
+import { SIDE_WIDTH, clampSide, developKey, isRunning, neighbourSession, nextNeedsYou, sessionPath, sidebarGroups, sidebarOrder, whereOf } from "./develop-rules.ts";
+import type { Where } from "./develop-new-session.ts";
+import { ShortcutSheet } from "../orders/Orders.tsx";
+import type { Key } from "../i18n.ts";
 import DevelopComposer from "./DevelopComposer.tsx";
 import DevelopConversation from "./DevelopConversation.tsx";
 import DevelopPanels, { type PanelTab, usePanelsApi } from "./DevelopPanels.tsx";
@@ -14,7 +17,7 @@ import { useLang } from "../i18n.ts";
 import { needsYou, withCount } from "./develop-status.ts";
 import { SessionNotice, revealMessage } from "./DevelopStatus.tsx";
 // An archived session open in the middle, the page's live region, the new-session dialog's runtimes
-import { ArchivedBar, StatusAnnouncer } from "./DevelopStatus.tsx";
+import { ArchivedBar, StatusAnnouncer, StatusBar } from "./DevelopStatus.tsx";
 import { type RuntimeFeatures, loadSession } from "./develop-api.ts";
 import { watchWhileVisible } from "../watch-stream.ts";
 import { DevelopWaitingStrip } from "./transcript/ApprovalCard.tsx";
@@ -35,6 +38,24 @@ import { IconButton, Window, useConfirm } from "../Window.tsx";
  * own files. A turn names its session (`develop`) and the Space takes the directory from it.
  */
 
+/** The page's keys for its help sheet (docs/develop.md#keys). */
+const KEYS: [string, Key][] = [
+  ["⌘/Ctrl K", "develop.keys.search"],
+  ["Alt N", "develop.keys.new"],
+  ["Alt A", "develop.keys.needs"],
+  ["Alt ↑ ↓", "develop.keys.move"],
+  ["Alt 1–9", "develop.keys.jump"],
+  ["Alt B", "develop.keys.side"],
+  ["Alt P", "develop.keys.panels"],
+  ["Enter", "develop.keys.send"],
+  ["Alt Enter", "develop.keys.queue"],
+  ["Shift Enter", "orders.keys.line"],
+  ["?", "develop.keys.help"],
+];
+const SIDE_HIDDEN_KEY = "space.develop.sideHidden";
+const SIDE_WIDTH_KEY = "space.develop.sideWidth";
+const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+
 export default function Develop({ open, onClose, focus }: { open: boolean; onClose: () => void; focus?: { session?: number; at: number } | null }) {
   const { t } = useLang();
   const [projects, setProjects] = useState<ProjectView[] | null>(null);
@@ -48,6 +69,13 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   const [tab, setTab] = useState<PanelTab>("changes");
   const [picking, setPicking] = useState(false);
   const [making, setMaking] = useState<ProjectView | null>(null);
+  // The empty page's New worktree opens the dialog on a new worktree; else the dialog starts as last time.
+  const [makingWhere, setMakingWhere] = useState<Where | undefined>(undefined);
+  // Orca's layout (docs/develop.md#taken-from-orca): the sidebar hidden or its width, kept in this browser; the keys' sheet
+  const [sideHidden, setSideHidden] = useState(() => stored.get(SIDE_HIDDEN_KEY) === "1");
+  const [sideWidth, setSideWidth] = useState(() => clampSide(Number(stored.get(SIDE_WIDTH_KEY)) || SIDE_WIDTH.initial));
+  const [help, setHelp] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const [queues, setQueues] = useState<Record<number, Turn[]>>({});
   const [stopping, setStopping] = useState(false);
@@ -241,9 +269,74 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   };
 
   const where = session ? whereOf(session) : null;
+  const phone = () => (body.current?.clientWidth ?? window.innerWidth) <= 700;
+  const hideSide = (hidden: boolean) => {
+    setSideHidden(hidden);
+    stored.set(SIDE_HIDDEN_KEY, hidden ? "1" : "0");
+  };
+  const keepSide = (w: number) => {
+    setSideWidth(w);
+    stored.set(SIDE_WIDTH_KEY, String(w));
+  };
+  // The sidebar's right edge drags its width; a double click puts it back; ← → nudge it.
+  const dragSide = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sideWidth;
+    const page = body.current?.clientWidth;
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const move = (m: PointerEvent) => setSideWidth(clampSide(startW + m.clientX - startX, page));
+    const up = (m: PointerEvent) => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      keepSide(clampSide(startW + m.clientX - startX, page));
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+  };
+  const nudgeSide = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    keepSide(clampSide(sideWidth + (e.key === "ArrowRight" ? 24 : -24), body.current?.clientWidth));
+  };
+  const order = projects ? sidebarOrder(sidebarGroups(projects, sessions, archived)) : [];
+  const goTo = (id: number | null) => id !== null && openSession(id);
+  const newSession = (p: ProjectView | null, where?: Where) => {
+    if (!p) return;
+    setMakingWhere(where);
+    setMaking(p);
+  };
+  // The page's keys while it shows (docs/develop.md#keys); a dialog over it keeps its own.
+  const keys = useRef((_e: KeyboardEvent) => {});
+  keys.current = (e) => {
+    if (picking || making || help || rewinding || pointsOf !== null) return;
+    if (document.querySelector(".develop .dialog, .overlay .dialog")) return;
+    const k = developKey(e, typing(e.target));
+    if (!k) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (k.kind === "search") {
+      if (phone()) setDrawer(true);
+      else if (sideHidden) hideSide(false);
+      setTimeout(() => search.current?.focus(), 0);
+    } else if (k.kind === "new") newSession(start);
+    else if (k.kind === "needs") goTo(nextNeedsYou(order, openId));
+    else if (k.kind === "move") goTo(neighbourSession(order, openId, k.by));
+    else if (k.kind === "jump") goTo(order[k.index]?.id ?? null);
+    else if (k.kind === "side") phone() ? setDrawer(!drawer) : hideSide(!sideHidden);
+    else if (k.kind === "panels") session && setPanels(!panels);
+    else if (k.kind === "help") setHelp(true);
+  };
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => keys.current(e);
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [open]);
   return (
-    <Window open={open} onClose={onClose} keepMounted size="xl" head="none" className="develop" title={t("develop.title")} onEscape={() => (drawer ? (setDrawer(false), true) : false)}>
-      <div ref={body} className={`develop-body${drawer ? " drawer" : ""}${panels ? " has-panels" : ""}`}>
+    <Window open={open} onClose={onClose} keepMounted size="xl" head="none" className="develop" title={t("develop.title")} onEscape={() => (help ? (setHelp(false), true) : drawer ? (setDrawer(false), true) : false)}>
+      <div ref={body} className={`develop-body${drawer ? " drawer" : ""}${panels && session ? " has-panels" : ""}${sideHidden ? " side-hidden" : ""}`} style={{ "--develop-side-w": `${sideWidth}px` } as React.CSSProperties}>
         <DevelopSidebar
           projects={projects}
           sessions={sessions}
@@ -254,18 +347,24 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
           onPatch={(id, patch) => void act(patchSession(id, patch))}
           onProject={(id, patch) => void act(patchProject(id, patch))}
           onRemoveProject={(p) => void removeOne(p)}
-          onNewSession={setMaking}
+          onNewSession={(p) => newSession(p)}
           onAddProject={() => setPicking(true)}
           limits={limits}
           onOpenAt={(id, seq) => (openSession(id), setHit(seq === null ? null : { id, seq }))}
           onRestorePoints={(id) => (openSession(id), setPointsOf(id))}
           start={start}
           onStart={pickStart}
+          models={developer?.modelOptions ?? []}
+          defaultRuntime={developer?.runtime ?? ""}
+          onHide={() => hideSide(true)}
+          searchRef={search}
+          resizer={<div className="ds-resize" role="separator" aria-orientation="vertical" aria-label={t("develop.sideResize")} aria-valuenow={sideWidth} aria-valuemin={SIDE_WIDTH.min} aria-valuemax={SIDE_WIDTH.max} tabIndex={0} onPointerDown={dragSide} onDoubleClick={() => keepSide(SIDE_WIDTH.initial)} onKeyDown={nudgeSide} />}
         />
         {drawer && <button type="button" className="develop-scrim" aria-label={t("develop.closeDrawer")} onClick={() => setDrawer(false)} />}
         <main className={`develop-main${cliMode ? " cli-mode" : ""}`} inert={drawer || undefined}>
-          <header className="develop-head">
+          <header className={`develop-head${session ? "" : " empty"}`}>
             <IconButton icon="history" label={t("develop.sessions")} className="develop-drawer-btn" onClick={() => setDrawer(true)} />
+            {sideHidden && <IconButton icon="side" label={t("develop.sideShow")} className="develop-side-show" onClick={() => hideSide(false)} />}
             <div className="develop-head-title">
               {session && <h1>{session.title || t("develop.untitled")}</h1>}
               {session && (
@@ -277,7 +376,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
               )}
             </div>
             {session && <CliSwitch session={session} mode={cliMode ? "cli" : "chat"} running={running} busy={cliBusy} onCli={() => setCliWant(session.id)} onChat={() => void backToChat()} />}
-            <IconButton icon="rail" label={t(panels ? "develop.panelsClose" : "develop.panelsOpen")} pressed={panels} className="develop-panels-btn" onClick={() => setPanels(!panels)} />
+            {session && <IconButton icon="rail" label={t(panels ? "develop.panelsClose" : "develop.panelsOpen")} pressed={panels} className="develop-panels-btn" onClick={() => setPanels(!panels)} />}
           </header>
           {err && <p className="develop-err develop-top-err" role="alert">{err}</p>}
           {session ? (
@@ -341,10 +440,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 onQueueChange={(q) => setQueues((all) => ({ ...all, [session.id]: q }))}
                 prompts={(transcript.history ?? []).flatMap((turn) => (turn.person ? [turn.person] : []))}
                 usage={session.usage ? { costUsd: session.usage.costUsd ?? undefined, contextTokens: session.usage.contextTokens ?? undefined, contextWindow: session.usage.contextWindow ?? undefined } : undefined}
-                onNewSession={() => {
-                  const p = projects?.find((x) => x.id === session.projectId);
-                  if (p) setMaking(p);
-                }}
+                onNewSession={() => newSession(projects?.find((x) => x.id === session.projectId) ?? null)}
               />
                 </>
               )}
@@ -352,14 +448,17 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
           ) : (
             <div className="develop-empty">
               <EmptyState title={t(projects?.length ? "develop.pick" : "develop.welcome")} hint={t(projects?.length ? "develop.pickHint" : "develop.welcomeHint")} action={projects?.length ? undefined : { label: t("develop.addProject"), onClick: () => setPicking(true) }} />
-              {projects && <NewSessionStart projects={projects} start={start} onPick={pickStart} onNew={setMaking} />}
+              {projects && <NewSessionStart projects={projects} start={start} onPick={pickStart} onNew={(p) => newSession(p)} onNewWorktree={(p) => newSession(p, "worktree")} />}
             </div>
           )}
         </main>
-        {panels && <DevelopPanels session={session} tab={tab} onTab={setTab} onClose={() => setPanels(false)} request={panelRequest} api={panelsApi} onSend={(message) => send({ message, images: [] })} />}
+        {/* No session open: no panels, as Orca shows none before a worktree is picked */}
+        {panels && session && <DevelopPanels session={session} tab={tab} onTab={setTab} onClose={() => setPanels(false)} request={panelRequest} api={panelsApi} onSend={(message) => send({ message, images: [] })} />}
       </div>
-      {picking && <DirectoryPicker onCancel={() => setPicking(false)} onAdded={(p) => (setPicking(false), setMaking(p), void reload())} />}
-      {making && <NewSession project={making} models={developer?.modelOptions ?? []} defaultModel={developer?.runtime ?? ""} runtimes={runtimes} onCancel={() => setMaking(null)} onMade={(s) => (setMaking(null), pickStart(s.projectId), openSession(s.id), void reload())} />}
+      {projects && <StatusBar sessions={sessions} limits={limits} onNeeds={() => goTo(nextNeedsYou(order, openId))} onKeys={() => setHelp(true)} />}
+      {help && <ShortcutSheet rows={KEYS} note={null} onClose={() => setHelp(false)} />}
+      {picking && <DirectoryPicker onCancel={() => setPicking(false)} onAdded={(p) => (setPicking(false), newSession(p), void reload())} />}
+      {making && <NewSession key={`${making.id}:${makingWhere ?? ""}`} where={makingWhere} project={making} models={developer?.modelOptions ?? []} defaultModel={developer?.runtime ?? ""} runtimes={runtimes} onCancel={() => setMaking(null)} onMade={(s) => (setMaking(null), pickStart(s.projectId), openSession(s.id), void reload())} />}
       <StatusAnnouncer sessions={projects ? sessions : null} openId={openId} />
       {confirm.dialog}
       {session && rewinding && <RewindDialog session={session} turn={rewinding} onClose={() => setRewinding(null)} onDone={rewound} />}

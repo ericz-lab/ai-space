@@ -3,7 +3,7 @@ import { type ModelChoice } from "../api.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type DirListing, type LimitView, PERMISSIONS, type Permission, type ProjectView, type RuntimeFeatures, type SessionView, addProject, createSession, listDirs } from "./develop-api.ts";
 import { type SessionChoice, type Where, choiceBody, choiceKey, decodeChoice, encodeChoice, fitChoice, modelGroups, runtimeOf } from "./develop-new-session.ts";
-import { PERMISSION_KEYS, STATE_GLYPH, STATE_KEYS, crumbs, showsUnread, sidebarGroups, whereOf } from "./develop-rules.ts";
+import { PERMISSION_KEYS, STATE_GLYPH, STATE_KEYS, crumbs, rowModel, showsUnread, sidebarGroups, whereOf } from "./develop-rules.ts";
 import { useLang } from "../i18n.ts";
 import { reasonKey } from "../model-choices.tsx";
 import { EFFORT_KEY, EFFORTS } from "../run-options.ts";
@@ -13,7 +13,7 @@ import { type SideFilter, filterSessions, needsYou } from "./develop-status.ts";
 import { LimitMeter, NeedsYouFilter, NotifyChoice, SessionSearch } from "./DevelopStatus.tsx";
 import { Loading } from "../States.tsx";
 import { stored } from "../storage.ts";
-import { Dialog } from "../Window.tsx";
+import { Dialog, IconButton } from "../Window.tsx";
 
 /**
  * The Develop page's left column (docs/develop.md#the-page): pinned sessions, then each project with
@@ -101,25 +101,95 @@ function rowKeys(e: React.KeyboardEvent<HTMLElement>) {
   rows[next]?.focus();
 }
 
-function SessionRow({ s, openId, onOpen, onPatch, onRename, onPoints }: { s: SessionView; openId: number | null; onOpen: (id: number) => void; onPatch: (id: number, patch: Patch) => void; onRename: (r: Rename) => void; onPoints?: (id: number) => void }) {
+/** A right click (or a long press) on a row opens the row's own menu. */
+function menuAt(e: React.MouseEvent<HTMLElement>) {
+  const more = e.currentTarget.querySelector<HTMLButtonElement>(".develop-more");
+  if (!more) return;
+  e.preventDefault();
+  if (more.getAttribute("aria-expanded") !== "true") more.click();
+}
+
+/** The session's title edited in its row (a double click): Enter or leaving the box saves, Escape cancels. */
+function InlineTitle({ current, onSave, onDone }: { current: string; onSave: (title: string) => void; onDone: () => void }) {
+  const { t } = useLang();
+  const [value, setValue] = useState(current);
+  const done = useRef(false);
+  const finish = (save: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    const v = value.trim();
+    if (save && v && v !== current) onSave(v);
+    onDone();
+  };
+  return (
+    <input
+      className="develop-row-edit"
+      value={value}
+      autoFocus
+      maxLength={200}
+      aria-label={t("develop.renameAsk")}
+      spellCheck={false}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={() => finish(true)}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter" && !e.nativeEvent.isComposing) (e.preventDefault(), finish(true));
+        else if (e.key === "Escape") (e.preventDefault(), finish(false));
+      }}
+    />
+  );
+}
+
+/** The runtime's mark on a row: its initial, the runtime's name on hover. */
+function RuntimeMark({ runtime }: { runtime: string }) {
+  if (!runtime) return null;
+  return <span className="develop-rt" title={runtime} aria-hidden>{runtime.slice(0, 1).toUpperCase()}</span>;
+}
+
+function SessionRow({ s, openId, onOpen, onPatch, onRename, onPoints, models = [], defaultRuntime = "" }: { s: SessionView; openId: number | null; onOpen: (id: number) => void; onPatch: (id: number, patch: Patch) => void; onRename: (r: Rename) => void; onPoints?: (id: number) => void; models?: ModelChoice[]; defaultRuntime?: string }) {
   const { lang, t } = useLang();
   const where = whereOf(s);
   const title = s.title || t("develop.untitled");
+  const [editing, setEditing] = useState(false);
+  // Leaving the title's box gives the focus back to the row.
+  const main = useRef<HTMLButtonElement>(null);
+  const edited = useRef(false);
+  useEffect(() => {
+    if (editing) edited.current = true;
+    else if (edited.current) (main.current?.focus({ preventScroll: true }), (edited.current = false));
+  }, [editing]);
+  const ran = rowModel(s, models, defaultRuntime);
+  const when = s.missing && s.kind === "worktree" ? <span className="develop-row-gone">{t("develop.worktreeGone")}</span> : relTime(s.lastActiveAt, lang);
   return (
-    <li className={`develop-row${s.id === openId ? " on" : ""}${showsUnread(s, openId) ? " unread" : ""}${s.missing ? " gone" : ""}${s.archived ? " archived" : ""}`}>
-      <button type="button" className="develop-row-main" aria-current={s.id === openId ? "page" : undefined} onClick={() => onOpen(s.id)} title={`${title} · ${t(STATE_KEYS[s.state])}${s.archived ? ` · ${t("develop.archivedTag")}` : ""}`}>
-        <StatusGlyph kind={STATE_GLYPH[s.state]} label={t(STATE_KEYS[s.state])} still />
-        <span className="develop-row-text">
-          <span className="develop-row-title">{title}</span>
-          <span className="develop-row-sub">
-            {/* An archived session shown with the others, dimmed and tagged */}
-            {s.archived && <span className="develop-tag">{t("develop.archivedTag")}</span>}
-            {where.kind === "branch" ? <><Glyph name="branch" size={11} /> {where.branch}</> : t("develop.checkout")}
-            <span aria-hidden> · </span>
-            {s.missing && s.kind === "worktree" ? <span className="develop-row-gone">{t("develop.worktreeGone")}</span> : relTime(s.lastActiveAt, lang)}
+    <li className={`develop-row${s.id === openId ? " on" : ""}${showsUnread(s, openId) ? " unread" : ""}${s.missing ? " gone" : ""}${s.archived ? " archived" : ""}`} onContextMenu={menuAt}>
+      {editing ? (
+        <div className="develop-row-main editing">
+          <StatusGlyph kind={STATE_GLYPH[s.state]} label={t(STATE_KEYS[s.state])} still />
+          <InlineTitle current={s.title} onSave={(v) => onPatch(s.id, { title: v })} onDone={() => setEditing(false)} />
+        </div>
+      ) : (
+        <button ref={main} type="button" className="develop-row-main" aria-current={s.id === openId ? "page" : undefined} onClick={() => onOpen(s.id)} onDoubleClick={() => setEditing(true)} title={`${title} · ${t(STATE_KEYS[s.state])}${s.archived ? ` · ${t("develop.archivedTag")}` : ""}`}>
+          <StatusGlyph kind={STATE_GLYPH[s.state]} label={t(STATE_KEYS[s.state])} still />
+          <span className="develop-row-text">
+            <span className="develop-row-line">
+              <span className="develop-row-title">{title}</span>
+              <span className="develop-row-when">{when}</span>
+            </span>
+            <span className="develop-row-sub">
+              {/* An archived session shown with the others, dimmed and tagged */}
+              {s.archived && <span className="develop-tag">{t("develop.archivedTag")}</span>}
+              <span className="develop-row-where">{where.kind === "branch" ? <><Glyph name="branch" size={11} /> {where.branch}</> : t("develop.checkout")}</span>
+              {ran.model && (
+                <span className="develop-row-model" title={ran.runtime}>
+                  <RuntimeMark runtime={ran.runtime} />
+                  {ran.model}
+                </span>
+              )}
+            </span>
           </span>
-        </span>
-      </button>
+        </button>
+      )}
       <RowMenu
         label={t("develop.sessionMenu", { title })}
         items={[
@@ -135,10 +205,48 @@ function SessionRow({ s, openId, onOpen, onPatch, onRename, onPoints }: { s: Ses
 }
 
 /**
+ * The sidebar's view options behind its head's sliders button (as Orca keeps them out of the list):
+ * when the page notifies, and whether archived sessions show. Escape or a press outside closes it.
+ */
+function ViewOptions({ archived, onArchived }: { archived: boolean; onArchived: (on: boolean) => void }) {
+  const { t } = useLang();
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => !wrap.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener("pointerdown", away);
+    wrap.current?.querySelector<HTMLElement>(".develop-viewopts select, .develop-viewopts input")?.focus();
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
+  return (
+    <div className="develop-viewwrap" ref={wrap} onKeyDown={(e) => {
+      if (open && e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        button.current?.focus();
+      }
+    }}>
+      <IconButton icon="sliders" label={t("develop.viewOptions")} pressed={open} buttonRef={button} className="develop-head-icon" onClick={() => setOpen(!open)} />
+      {open && (
+        <div className="develop-viewopts" role="group" aria-label={t("develop.viewOptions")}>
+          <NotifyChoice />
+          <label className="develop-viewopts-check">
+            <input type="checkbox" checked={archived} onChange={(e) => onArchived(e.target.checked)} /> {t("develop.showArchived")}
+          </label>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * New session in the project kept from last time (docs/develop.md#the-page): the button, and beside it
  * the project as a small chooser, one click to change; the sidebar's top and the empty page show it.
  */
-export function NewSessionStart({ projects, start, onPick, onNew }: { projects: ProjectView[]; start: ProjectView | null; onPick: (id: number) => void; onNew: (p: ProjectView) => void }) {
+export function NewSessionStart({ projects, start, onPick, onNew, onNewWorktree }: { projects: ProjectView[]; start: ProjectView | null; onPick: (id: number) => void; onNew: (p: ProjectView) => void; /** The empty page's second button: New session on a new worktree. */ onNewWorktree?: (p: ProjectView) => void }) {
   const { t } = useLang();
   const usable = projects.filter((p) => !p.missing);
   if (!start || usable.length === 0) return null;
@@ -147,6 +255,11 @@ export function NewSessionStart({ projects, start, onPick, onNew }: { projects: 
       <button type="button" className="btn2 sm primary develop-start-new" aria-label={t("develop.newSessionIn", { name: start.name })} onClick={() => onNew(start)}>
         <Glyph name="plus" size={12} /> {t("develop.newSession")}
       </button>
+      {onNewWorktree && (
+        <button type="button" className="btn2 sm develop-start-new" aria-label={t("develop.newWorktreeIn", { name: start.name })} onClick={() => onNewWorktree(start)}>
+          <Glyph name="branch" size={12} /> {t("develop.newWorktree")}
+        </button>
+      )}
       <select className="setselect develop-start-project" value={start.id} title={start.path} aria-label={t("develop.startProject")} onChange={(e) => onPick(Number(e.target.value))}>
         {usable.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select>
@@ -154,7 +267,7 @@ export function NewSessionStart({ projects, start, onPick, onNew }: { projects: 
   );
 }
 
-export default function DevelopSidebar({ projects, sessions, openId, archived, onArchived, onOpen, onPatch, onProject, onRemoveProject, onNewSession, onAddProject, limits = [], onOpenAt, onRestorePoints, start = null, onStart }: {
+export default function DevelopSidebar({ projects, sessions, openId, archived, onArchived, onOpen, onPatch, onProject, onRemoveProject, onNewSession, onAddProject, limits = [], onOpenAt, onRestorePoints, start = null, onStart, models = [], defaultRuntime = "", onHide, searchRef, resizer }: {
   projects: ProjectView[] | null;
   sessions: SessionView[];
   openId: number | null;
@@ -174,6 +287,15 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
   /** The project New session starts in, and picking another (`NewSessionStart`). */
   start?: ProjectView | null;
   onStart?: (id: number) => void;
+  /** The Developer's model choices and default runtime, for what each row says ran it. */
+  models?: ModelChoice[];
+  defaultRuntime?: string;
+  /** Hide the sidebar (a wide page; on a phone it is a drawer). */
+  onHide?: () => void;
+  /** The search box, for ⌘/Ctrl K. */
+  searchRef?: React.RefObject<HTMLInputElement | null>;
+  /** The handle at the right edge that drags the width (the page holds the width). */
+  resizer?: React.ReactNode;
 }) {
   const { t } = useLang();
   const [renaming, setRenaming] = useState<Rename | null>(null);
@@ -185,11 +307,15 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
     <nav className="develop-side" aria-label={t("develop.sessions")}>
       <div className="develop-side-head">
         <h2>{t("develop.title")}</h2>
-        <button type="button" className="btn2 sm" onClick={onAddProject}><Glyph name="plus" size={12} /> {t("develop.addProject")}</button>
+        <div className="develop-head-icons">
+          <ViewOptions archived={archived} onArchived={onArchived} />
+          <IconButton icon="folderAdd" label={t("develop.addProject")} className="develop-head-icon develop-add-project" onClick={onAddProject} />
+          {onHide && <IconButton icon="side" label={t("develop.sideHide")} className="develop-head-icon develop-side-hide" onClick={onHide} />}
+        </div>
       </div>
       {onStart && <NewSessionStart projects={projects} start={start} onPick={onStart} onNew={onNewSession} />}
       <div className="develop-side-tools">
-        <SessionSearch archived={archived} onOpen={(id, seq) => (onOpenAt ? onOpenAt(id, seq) : onOpen(id))} />
+        <SessionSearch inputRef={searchRef} archived={archived} onOpen={(id, seq) => (onOpenAt ? onOpenAt(id, seq) : onOpen(id))} />
         <NeedsYouFilter count={waiting} filter={filter} onFilter={setFilter} />
       </div>
       {/* ↑ ↓ Home End move between the sessions, as a list of links does in the repository's other lists */}
@@ -199,7 +325,7 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
         {g.pinned.length > 0 && (
           <section className="develop-group">
             <h3 className="develop-group-head"><span className="develop-group-name">{t("develop.pinned")}</span></h3>
-            <ul>{g.pinned.map((s) => <SessionRow key={s.id} s={s} openId={openId} onOpen={onOpen} onPatch={onPatch} onRename={setRenaming} onPoints={onRestorePoints} />)}</ul>
+            <ul>{g.pinned.map((s) => <SessionRow key={s.id} s={s} openId={openId} onOpen={onOpen} onPatch={onPatch} onRename={setRenaming} onPoints={onRestorePoints} models={models} defaultRuntime={defaultRuntime} />)}</ul>
           </section>
         )}
         {g.projects.filter(({ sessions: list }) => filter === "all" || list.length > 0).map(({ project: p, sessions: list }) => (
@@ -220,17 +346,15 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
               />
             </h3>
             {p.missing && <p className="develop-quiet develop-gone">{t("develop.projectGone")}</p>}
-            {list.length ? <ul>{list.map((s) => <SessionRow key={s.id} s={s} openId={openId} onOpen={onOpen} onPatch={onPatch} onRename={setRenaming} onPoints={onRestorePoints} />)}</ul> : null}
+            {list.length ? <ul>{list.map((s) => <SessionRow key={s.id} s={s} openId={openId} onOpen={onOpen} onPatch={onPatch} onRename={setRenaming} onPoints={onRestorePoints} models={models} defaultRuntime={defaultRuntime} />)}</ul> : null}
           </section>
         ))}
       </div>
+      {/* The limits live in the page's status bar; on a phone, where the bar is not drawn, the drawer's foot keeps them. */}
       <div className="develop-side-status">
         <LimitMeter limits={limits} />
-        <NotifyChoice />
       </div>
-      <label className="develop-side-foot">
-        <input type="checkbox" checked={archived} onChange={(e) => onArchived(e.target.checked)} /> {t("develop.showArchived")}
-      </label>
+      {resizer}
       {renaming && <RenameDialog current={renaming.current} onSave={(name) => (renaming.save(name), setRenaming(null))} onCancel={() => setRenaming(null)} />}
     </nav>
   );
@@ -330,8 +454,10 @@ export function DirectoryPicker({ onAdded, onCancel }: { onAdded: (p: ProjectVie
  * where, model, effort and permission are remembered per project (docs/develop.md#the-page), so
  * Start, focused, is all a session made as last time needs.
  */
-export function NewSession({ project, onMade, onCancel, models = [], defaultModel = "", runtimes }: {
+export function NewSession({ project, onMade, onCancel, models = [], defaultModel = "", runtimes, where }: {
   project: ProjectView;
+  /** Where the session works, chosen before the dialog opened (the empty page's New worktree); else as last time. */
+  where?: Where;
   onMade: (s: SessionView) => void;
   onCancel: () => void;
   /** The Developer's model choices, as the composer gets them. */
@@ -345,7 +471,10 @@ export function NewSession({ project, onMade, onCancel, models = [], defaultMode
   const [branch, setBranch] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const [choice, setChoice] = useState<SessionChoice>(() => decodeChoice(stored.get(choiceKey(project.id)), models));
+  const [choice, setChoice] = useState<SessionChoice>(() => {
+    const kept = decodeChoice(stored.get(choiceKey(project.id)), models);
+    return where ? { ...kept, where } : kept;
+  });
   const features = runtimes?.[runtimeOf(choice.model, models, defaultModel)];
   const sent = fitChoice(choice, features);
   const mode = choice.where;

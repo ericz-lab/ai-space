@@ -201,7 +201,8 @@ A built-in tile, **Develop** (开发), after Orders; `/?page=develop`, `#develop
 to open a session ([panel.md](panel.md#panel-links)). Three regions:
 
 - **The sidebar** (`DevelopSidebar.tsx`): pinned sessions first, then each project (pinned projects
-  first, then by name) with its sessions, newest first. "Show archived" adds the archived sessions
+  first, then by name) with its sessions, newest first. "Show archived" (in the view options behind
+  the sidebar head's sliders, [Taken from Orca](#taken-from-orca)) adds the archived sessions
   in their projects, dimmed and tagged "Archived", with Unarchive in their menu.
   A row has the status glyph Orders draws (spinner working, amber needs you, check done, red
   failed, grey idle), the title (bold while unread and not open) and the branch or "checkout";
@@ -855,7 +856,8 @@ agents' turns are not checked and write no row (tests say so).
 
 `GET /api/develop` has `limits`: each runtime's windows last reported (kept a day when no reset is
 known, across restarts in `develop_settings`), plus a runtime resting after a limit
-([runtimes.md](runtimes.md)) as window `rest`. The sidebar's foot shows up to three, the hit ones
+([runtimes.md](runtimes.md)) as window `rest`. The page's status bar ([Taken from Orca](#taken-from-orca))
+shows up to three (on a phone, where there is no status bar, the drawer's foot does), the hit ones
 first, each with how full and the time to its reset, amber from 80 % and red when hit; nothing
 when nothing is known.
 
@@ -1548,6 +1550,50 @@ Not verified:
 - A page reached from another device, mixed content, and a page that needs a sign-in cookie in
   the frame (the warnings and notes are covered by the rule tests only).
 - Safari and Firefox (headless Chrome only); Windows.
+
+## Taken from Orca
+
+The person asked for this page to follow the interface of Orca (`stablyai/orca`, MIT; read through
+the GitHub API at `f7c63e4`, 2026-12-16: its docs under `docs/site/content/docs/`, its renderer's
+sidebar, workspace card, tab, right-sidebar and keybinding sources, and the README's screenshots).
+Behaviour and layout were taken; no code, and not its look: the fonts, colours and controls are the
+style book's. A comparison listed 21 differences; they are built in three steps. What each step took:
+
+### Step 1: the small items
+
+| # | Orca | Here now |
+| --- | --- | --- |
+| 3 | the left sidebar drags its width (220 to 500 px) and hides | the same bounds (`SIDE_WIDTH`, `clampSide` keeps 420 px for the centre), the handle at its right edge (double click: back to 280; ← → nudge), a hide button in its head and a show button at the start of the centre's head; both kept in this browser (`space.develop.sideWidth`, `space.develop.sideHidden`). A phone keeps the drawer |
+| 4 | a status bar along the window's foot, with each provider's limit windows | a 28 px bar under the three regions: how many sessions are working and how many wait for the person (a press opens the next of those), the limit windows as before (how full, the reset, a short bar), and `?` for the keys. Not on a phone: the drawer's foot keeps the limits there |
+| 6 | a session row names its model in muted monospace and its age at the right | the title with the time at its right, then the branch or "checkout" and the runtime's initial with the model's short name (`rowModel`: the composer's choice, else the default runtime's name) |
+| 7 | the selected row is a raised, bordered card | the open row is a solid card with a hairline and a faint shadow |
+| 8 | the sidebar head has icon buttons: view options, add project, new | icon buttons for the view options, Add project and hiding the sidebar; the view options (when the page notifies, Show archived) moved from the sidebar's foot into a box under them. New session keeps its own row with the project beside it ([The page](#the-page)) |
+| 10 | a double click renames inline; a right click opens the row's menu | the same, for sessions: Enter or leaving the box saves, Escape cancels, focus goes back to the row; a right click (a long press on touch) opens the "…" menu |
+| 12 | the message box says what `@` and `/` do; the permission at the left, the model at the right, full access in amber | the placeholder says it; attach and the permission on the left, the model, effort, voice, the context ring and send on the right; Full in the warning colour; the hint line under the box is gone (the placeholder while a turn runs still says Alt+Enter queues, and the keys sheet lists them) |
+| 13 | no right panel before a worktree is open; the landing page offers a new worktree | the panels and their button are drawn only while a session is open; the empty page has New session, New worktree (the new-session dialog opened on a new worktree) and the project chooser |
+| 19 | the centre floats as a rounded card on the sidebar's frame; the model in muted mono | on a page wider than a phone the centre is a 12 px card on the panel's colour, the sidebar and the panels lie on the frame without their borders |
+| 20 | keys for everything | the page's own, below ([Keys](#keys)) |
+
+### Keys
+
+While the page shows, outside a dialog over it (`developKey` in `develop-rules.ts`; Orders uses the same
+letters where the two share an action):
+
+| Keys | Does |
+| --- | --- |
+| ⌘/Ctrl K | focus the session search (opens the sidebar or the phone's drawer first) |
+| Alt N | New session in the project kept from last time |
+| Alt A | the next session that needs you |
+| Alt ↑ / Alt ↓ | the previous or next session, in the sidebar's order (pinned first), wrapping |
+| Alt 1 … Alt 9 | the first to ninth session in that order |
+| Alt B | show or hide the sidebar (the drawer on a phone) |
+| Alt P | show or hide the panels |
+| ? | the keys sheet (outside a text field) |
+
+Orca's own (⌘N, ⌘T, ⌘W, ⌘L, ⌘1–9) are the browser's in a web page, so the page keeps off ⌘ except
+for ⌘K, which the panel already gives to search. Alt is read by its physical key (`code`), so a
+layout's Option characters do not matter; on a Mac, Option with a letter types a character, which
+the page takes instead while a key of its own is pressed. None fires while an IME composes.
 
 ## Integration pass
 

@@ -4346,6 +4346,76 @@ label.dp-check-name { cursor: pointer; }
 .develop-hit { animation: develop-hit 2.4s var(--ease-out); }
 @keyframes develop-hit { 0%, 40% { box-shadow: 0 0 0 2px var(--focus); } 100% { box-shadow: 0 0 0 2px transparent; } }
 @media (prefers-reduced-motion: reduce) { .develop-hit { animation: none; outline: 2px solid var(--focus); } }
+
+/* ---- Develop: Orca's layout (docs/develop.md#taken-from-orca; stablyai/orca read for behaviour, no code taken) ----
+   A sidebar that drags its width and hides, the centre as a card on the sidebar's frame, rows that
+   name their model and time, the view options behind the sidebar head's icons, and a status bar
+   along the foot. A phone keeps its drawer and sheet: none of this applies there but the rows. */
+.develop-head-icons { display: flex; align-items: center; gap: 0; margin-right: -4px; }
+.develop-head-icon { width: 28px; height: 28px; }
+/* The options hang from the sidebar's head, across its width, so they never leave the window */
+.develop-side-head { position: relative; }
+.develop-viewwrap { position: static; }
+.develop-viewopts {
+  position: absolute; z-index: 8; top: calc(100% - 4px); left: 8px; right: 8px; padding: 10px 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px;
+  background: var(--solid); border: 1px solid var(--hairline); border-radius: 10px; box-shadow: var(--shadow); font-size: 12px; color: var(--muted); animation: menuIn var(--dur-2) var(--ease-out);
+}
+.develop-viewopts-check { display: flex; align-items: center; gap: 6px; color: var(--text); cursor: pointer; }
+.develop-side-show { display: none; }
+.ds-resize { position: absolute; z-index: 3; top: 0; bottom: 0; right: -3px; width: 6px; cursor: col-resize; touch-action: none; }
+.ds-resize:hover, .ds-resize:focus-visible { background: color-mix(in srgb, var(--focus) 45%, transparent); }
+.ds-resize:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+/* A row: the title with its time at the right, then where it works and the model in muted mono */
+.develop-row-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.develop-row-line .develop-row-title { flex: 1; min-width: 0; }
+.develop-row-when { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.develop-row-sub { gap: 6px; }
+.develop-row-where { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.develop-row-model { flex: 0 1 auto; min-width: 0; max-width: 55%; margin-left: auto; display: inline-flex; align-items: center; gap: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; }
+.develop-rt { flex: none; display: inline-grid; place-items: center; width: 13px; height: 13px; border-radius: 4px; background: var(--fill-on); color: var(--text); font-family: inherit; font-size: 8.5px; font-weight: 700; line-height: 1; }
+.develop-row.on { background: var(--solid); box-shadow: inset 0 0 0 1px var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.06); }
+.develop-row-main.editing { cursor: default; }
+.develop-row-edit { flex: 1; min-width: 0; height: 26px; padding: 0 6px; box-sizing: border-box; border: 1px solid var(--hairline); border-radius: 6px; background: var(--solid); color: var(--text); font: inherit; font-size: 13px; }
+.develop-row-edit:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+/* The status bar along the window's foot */
+.develop-statusbar { flex: none; display: flex; align-items: center; gap: 12px; height: 28px; padding: 0 10px 0 14px; box-sizing: border-box; background: var(--panel); border-top: 1px solid var(--hairline); font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.develop-sb-item { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; }
+button.develop-sb-item { cursor: pointer; color: var(--text); }
+button.develop-sb-item:hover { background: var(--fill-hover); }
+button.develop-sb-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.develop-sb-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: 0.45; }
+.develop-sb-dot.working { background: var(--link); opacity: 1; }
+.develop-sb-dot.needs { background: var(--warning); opacity: 1; }
+.develop-sb-fill { flex: 1; }
+.develop-sb-keys { min-width: 22px; justify-content: center; font-weight: 600; }
+.develop-limits.inline { flex-direction: row; align-items: center; gap: 14px; min-width: 0; overflow: hidden; }
+.develop-limits.inline .develop-limit { display: inline-flex; align-items: center; gap: 6px; }
+.develop-limits.inline .develop-limit-bar { width: 44px; height: 4px; }
+/* The message box: the permission at full access in the warning colour (Orca's amber pill) */
+.develop-compose .orders-pill-perm.lit .orders-pill { color: var(--tone-warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
+.develop-compose .orders-composer-send { flex: 0 1 auto; min-width: 0; }
+.develop-compose .orders-pill-model, .develop-compose .orders-pill-effort { min-width: 0; }
+.develop-compose { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+@container develop (min-width: 701px) {
+  .develop-body { background: var(--panel); }
+  .develop-side { position: relative; flex-basis: var(--develop-side-w, 280px); border-right: 0; }
+  .develop-body.side-hidden .develop-side { display: none; }
+  .develop-body.side-hidden .develop-side-show { display: inline-flex; margin-left: -6px; }
+  .develop-side-status { display: none; }
+  /* The centre as a card on the frame */
+  .develop-main { margin: 6px 6px 6px 0; border: 1px solid var(--hairline); border-radius: 12px; overflow: hidden; }
+  .develop-body.side-hidden .develop-main { margin-left: 6px; }
+  .develop-panels { border-left: 0; }
+  .develop-head.empty { border-bottom-color: transparent; }
+}
+@container develop (max-width: 1100px) {
+  .develop-body.has-panels .develop-panels { border-radius: 12px 0 0 12px; }
+}
+@container develop (max-width: 700px) {
+  .develop-statusbar, .ds-resize, .develop-side-hide { display: none; }
+  .develop-compose { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+}
+
 /* ======================================== end of Develop ======================================== */
 
 /* ---- Develop: chat or CLI (docs/develop.md#chat-or-cli) ---- */

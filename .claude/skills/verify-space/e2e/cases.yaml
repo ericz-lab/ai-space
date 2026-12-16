@@ -181,14 +181,16 @@ cases:
       - see: role=textbox[name="New order"]
 
   - id: develop-page
-    title: The Develop page opens with its sessions list and panels
+    title: The Develop page opens with its sessions list, its status bar and no panels before a session
     tags: [develop]
     steps:
       - goto: /?page=develop
       - see: role=navigation[name="Sessions"]
-      - see: role=tab[name="Changes"]
-      - click: role=tab[name="Files"]
+      - see: role=contentinfo[name="Status"]
+      - gone: role=tab[name="Changes"]
       - text: Work on code here
+      - click: role=button[name="View options"]
+      - see: role=checkbox[name="Show archived"]
 
   - id: shortcuts-window
     title: The Shortcuts window lists the built-in calculator

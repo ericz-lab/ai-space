@@ -399,7 +399,7 @@ export default function DevelopComposer({
           rows={1}
           value={text}
           disabled={session.missing}
-          placeholder={t(running ? "develop.sayRunning" : "develop.say")}
+          placeholder={t(running ? "develop.sayRunning" : "develop.placeholder")}
           aria-label={t("develop.say")}
           aria-autocomplete="list"
           aria-expanded={listOpen}
@@ -429,12 +429,13 @@ export default function DevelopComposer({
             <button type="button" className="chat-attach" title={t("orders.attach")} aria-label={t("orders.attach")} onClick={() => pick.current?.click()}>
               <Glyph name="attach" size={16} />
             </button>
-            <VoiceButton text={text} onText={(v) => put(v, v.length)} onError={setErr} disabled={session.missing} />
-            <PillMenu {...pillProps("model")} name={t("orders.team.model")} icon={<Glyph name="task" size={13} />} value={session.model ? (chosen?.model ?? session.model) : t("orders.model.pill")} title={chosen ? `${chosen.runtime} · ${chosen.model}` : (session.model ?? defaultModel)} items={modelItems} onPick={(k) => k !== (session.model ?? "") && onSettings({ model: k || null })} foot={modelFoot} className="orders-pill-model" />
-            {features?.effort !== false && <PillMenu {...pillProps("effort")} name={t("develop.effort")} icon={<Glyph name="gear" size={13} />} value={session.effort ? t(EFFORT_KEY[session.effort] ?? "orders.model.default") : t("develop.effort")} items={effortItems} onPick={(k) => onSettings({ effort: k || null })} className="orders-pill-effort" />}
             <PillMenu {...pillProps("perm")} name={t("develop.permission")} icon={<Glyph name="shield" size={13} />} value={t(PERMISSION_KEYS[session.permission].label)} items={permItems} onPick={(k) => onSettings({ permission: k as Permission })} className={`orders-pill-perm${session.permission === "full" ? " lit" : ""}`} />
           </div>
           <div className="orders-composer-send">
+            {/* The model on the right, beside send (as Orca has it); the permission stays with attach on the left */}
+            <PillMenu {...pillProps("model")} name={t("orders.team.model")} icon={<Glyph name="task" size={13} />} value={session.model ? (chosen?.model ?? session.model) : t("orders.model.pill")} title={chosen ? `${chosen.runtime} · ${chosen.model}` : (session.model ?? defaultModel)} items={modelItems} onPick={(k) => k !== (session.model ?? "") && onSettings({ model: k || null })} foot={modelFoot} className="orders-pill-model" />
+            {features?.effort !== false && <PillMenu {...pillProps("effort")} name={t("develop.effort")} icon={<Glyph name="gear" size={13} />} value={session.effort ? t(EFFORT_KEY[session.effort] ?? "orders.model.default") : t("develop.effort")} items={effortItems} onPick={(k) => onSettings({ effort: k || null })} className="orders-pill-effort" />}
+            <VoiceButton text={text} onText={(v) => put(v, v.length)} onError={setErr} disabled={session.missing} />
             <ContextRing tokens={report.contextTokens ?? usage?.contextTokens} window={report.contextWindow ?? usage?.contextWindow} costUsd={usage?.costUsd} onCompact={hasCompact ? () => void compact() : undefined} compactWhy={running ? t("develop.ring.busy") : undefined} />
             {running && (
               <button type="button" className="chat-send orders-stop" title={t("develop.stop")} aria-label={t("develop.stop")} disabled={stopping} onClick={onStop}>
@@ -456,7 +457,6 @@ export default function DevelopComposer({
         </p>
       )}
       {err && <p className="develop-err" role="alert">{err}</p>}
-      <p className="develop-hint">{t(running ? "develop.hintRunning" : "develop.hint")}</p>
     </div>
   );
 }
