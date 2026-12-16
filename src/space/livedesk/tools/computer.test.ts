@@ -1,0 +1,302 @@
+import { describe, expect, test } from "bun:test";
+import { Cancelled } from "../types.ts";
+import { computerTool, parseCommands, type Timing } from "./computer.ts";
+import { FakeCtx } from "./testing.ts";
+
+const FAST: Timing = { steps: 4, stepMs: 0, pressMs: 0, lineMs: 0 };
+
+function parsedOk(src: string) {
+  const p = parseCommands(src);
+  if (!p.ok) throw new Error(`parse failed: ${p.error} (line ${p.line})`);
+  return p.lines;
+}
+
+describe("parseCommands", () => {
+  test("every command", () => {
+    const lines = parsedOk(
+      [
+        "click 500 40",
+        "double 0 1000",
+        "right 250.5 750",
+        "move 1 2",
+        "drag 100 100 900 900",
+        "scroll 500 500 0 -300",
+        'type "hi"',
+        "key cmd+shift+s",
+        "wait 5000",
+      ].join("\n"),
+    );
+    expect(lines.map((l) => l.op)).toEqual(["click", "double", "right", "move", "drag", "scroll", "type", "key", "wait"]);
+    expect(lines[0]).toEqual({ op: "click", at: { x: 0.5, y: 0.04 }, line: 1 });
+    expect(lines[1]).toMatchObject({ at: { x: 0, y: 1 } });
+    expect(lines[2]).toMatchObject({ at: { x: 0.2505, y: 0.75 } });
+    expect(lines[4]).toMatchObject({ from: { x: 0.1, y: 0.1 }, to: { x: 0.9, y: 0.9 } });
+    expect(lines[5]).toMatchObject({ at: { x: 0.5, y: 0.5 }, dx: 0, dy: -300 });
+    expect(lines[8]).toMatchObject({ ms: 5000 });
+  });
+
+  test("blank lines and comments are skipped but counted", () => {
+    const lines = parsedOk("\n# open the menu\nclick 1 1\n\nkey enter");
+    expect(lines.map((l) => l.line)).toEqual([3, 5]);
+  });
+
+  test("type takes JSON string escapes", () => {
+    const [l] = parsedOk('type "a \\"quoted\\" line\\nnext\\t\\u00e9\\\\"');
+    expect(l).toMatchObject({ op: "type", text: 'a "quoted" line\nnext\té\\' });
+  });
+
+  test("keys: modifiers, named keys, characters", () => {
+    const keys = (s: string) => {
+      const [l] = parsedOk(`key ${s}`);
+      if (l?.op !== "key") throw new Error("not a key");
+      return l.chords.map((c) => [...c.mods.map((m) => m.code), c.key.code, c.key.key]);
+    };
+    expect(keys("cmd+shift+s")).toEqual([["MetaLeft", "ShiftLeft", "KeyS", "s"]]);
+    expect(keys("ctrl+alt+meta+delete")).toEqual([["ControlLeft", "AltLeft", "MetaLeft", "Delete", "Delete"]]);
+    expect(keys("enter")).toEqual([["Enter", "Enter"]]);
+    expect(keys("esc tab space backspace")).toEqual([
+      ["Escape", "Escape"],
+      ["Tab", "Tab"],
+      ["Space", " "],
+      ["Backspace", "Backspace"],
+    ]);
+    expect(keys("up down left right")).toEqual([
+      ["ArrowUp", "ArrowUp"],
+      ["ArrowDown", "ArrowDown"],
+      ["ArrowLeft", "ArrowLeft"],
+      ["ArrowRight", "ArrowRight"],
+    ]);
+    expect(keys("home end pageup pagedown")).toEqual([
+      ["Home", "Home"],
+      ["End", "End"],
+      ["PageUp", "PageUp"],
+      ["PageDown", "PageDown"],
+    ]);
+    expect(keys("f1 F12")).toEqual([
+      ["F1", "F1"],
+      ["F12", "F12"],
+    ]);
+    expect(keys("7 / A ?")).toEqual([
+      ["Digit7", "7"],
+      ["Slash", "/"],
+      ["ShiftLeft", "KeyA", "A"],
+      ["ShiftLeft", "Slash", "?"],
+    ]);
+    expect(keys("cmd++")).toEqual([["MetaLeft", "ShiftLeft", "Equal", "+"]]);
+    expect(keys("shift")).toEqual([["ShiftLeft", "Shift"]]);
+    expect(keys("é")).toEqual([["", "é"]]);
+  });
+
+  test("bad lines fail with their line number", () => {
+    const bad = (src: string) => {
+      const p = parseCommands(src);
+      if (p.ok) throw new Error(`parsed: ${src}`);
+      return p;
+    };
+    expect(bad("click 1 1\nclik 2 2")).toMatchObject({ ok: false, line: 2 });
+    expect(bad("click 1001 5").error).toContain("0 to 1000");
+    expect(bad("click 5").error).toContain("expected 2 numbers");
+    expect(bad("click a b").error).toContain("not a point");
+    expect(bad("drag 1 2 3").line).toBe(1);
+    expect(bad("scroll 1 2 3").error).toContain("x y dx dy");
+    expect(bad("scroll 1 2 0 9000").error).toContain("at most");
+    expect(bad("type hello").error).toContain("JSON string");
+    expect(bad('type "unclosed').error).toContain("not a valid JSON string");
+    expect(bad('type ""').error).toContain("empty");
+    expect(bad("key").error).toContain("which key");
+    expect(bad("key hyper+s").error).toContain('unknown modifier "hyper"');
+    expect(bad("key cmd+foo").error).toContain('unknown key "foo"');
+    expect(bad("wait 6000").error).toContain("at most 5000");
+    expect(bad("wait -1").line).toBe(1);
+    expect(bad("").error).toBe("no commands");
+    expect(bad(Array(51).fill("wait 1").join("\n")).line).toBe(51);
+  });
+});
+
+describe("computer", () => {
+  test("a bad line runs nothing", async () => {
+    const ctx = new FakeCtx();
+    const r = await computerTool([], FAST).run({ commands: "click 1 1\nbogus" }, ctx);
+    expect(r).toMatchObject({ ok: false, line: 2 });
+    expect(ctx.host.sent).toEqual([]);
+  });
+
+  test("a click: move, press, release", async () => {
+    const ctx = new FakeCtx();
+    const r = await computerTool([], FAST).run({ commands: "click 500 250" }, ctx);
+    expect(r).toEqual({ ok: true, ran: 1 });
+    expect(ctx.host.sent).toEqual([
+      { type: "pointer", x: 0.5, y: 0.25, buttons: 0 },
+      { type: "pointer", x: 0.5, y: 0.25, buttons: 1 },
+      { type: "pointer", x: 0.5, y: 0.25, buttons: 0 },
+    ]);
+    expect(ctx.shown).toEqual([
+      { phase: "start", kind: "click", label: "click", at: { x: 0.5, y: 0.25 } },
+      { phase: "done", kind: "click", label: "click", at: { x: 0.5, y: 0.25 } },
+    ]);
+    expect(ctx.screenshots).toBe(1);
+  });
+
+  test("the pointer glides from where it was in a few steps", async () => {
+    const ctx = new FakeCtx();
+    const tool = computerTool([], FAST);
+    await tool.run({ commands: "move 0 0" }, ctx);
+    ctx.host.sent = [];
+    await tool.run({ commands: "move 1000 1000" }, ctx);
+    expect(ctx.host.sent).toHaveLength(4);
+    expect(ctx.host.sent.at(-1)).toEqual({ type: "pointer", x: 1, y: 1, buttons: 0 });
+    const xs = ctx.host.sent.map((i) => (i.type === "pointer" ? i.x : -1));
+    expect(xs).toEqual([...xs].sort((a, b) => a - b));
+  });
+
+  test("a drag holds the button through the glide", async () => {
+    const ctx = new FakeCtx();
+    await computerTool([], FAST).run({ commands: "drag 100 100 900 500" }, ctx);
+    const s = ctx.host.sent;
+    expect(s[0]).toEqual({ type: "pointer", x: 0.1, y: 0.1, buttons: 0 });
+    expect(s[1]).toEqual({ type: "pointer", x: 0.1, y: 0.1, buttons: 1 });
+    expect(s.slice(2, 6).every((i) => i.type === "pointer" && i.buttons === 1)).toBe(true);
+    expect(s[5]).toEqual({ type: "pointer", x: 0.9, y: 0.5, buttons: 1 });
+    expect(s[6]).toEqual({ type: "pointer", x: 0.9, y: 0.5, buttons: 0 });
+    expect(s).toHaveLength(7);
+  });
+
+  test("double and right clicks", async () => {
+    const ctx = new FakeCtx();
+    await computerTool([], FAST).run({ commands: "double 10 10\nright 10 10" }, ctx);
+    expect(ctx.host.sent.map((i) => (i.type === "pointer" ? i.buttons : -1))).toEqual([0, 1, 0, 1, 0, 0, 2, 0]);
+  });
+
+  test("a key chord: modifiers down, key, then up in reverse", async () => {
+    const ctx = new FakeCtx();
+    await computerTool([], FAST).run({ commands: "key cmd+shift+s" }, ctx);
+    expect(ctx.host.sent).toEqual([
+      { type: "key", code: "MetaLeft", key: "Meta", down: true },
+      { type: "key", code: "ShiftLeft", key: "Shift", down: true },
+      { type: "key", code: "KeyS", key: "s", down: true },
+      { type: "key", code: "KeyS", key: "s", down: false },
+      { type: "key", code: "ShiftLeft", key: "Shift", down: false },
+      { type: "key", code: "MetaLeft", key: "Meta", down: false },
+    ]);
+  });
+
+  test("type sends the text; the overlay label never shows it", async () => {
+    const ctx = new FakeCtx();
+    await computerTool([], FAST).run({ commands: 'type "secret plan"' }, ctx);
+    expect(ctx.host.sent).toEqual([{ type: "text", text: "secret plan" }]);
+    expect(ctx.shown.map((s) => s.label)).toEqual(["type 11 characters", "type 11 characters"]);
+    expect(JSON.stringify(ctx.shown)).not.toContain("secret");
+  });
+
+  test("scroll moves there, then wheels in chunks", async () => {
+    const ctx = new FakeCtx();
+    await computerTool([], FAST).run({ commands: "scroll 500 500 0 900" }, ctx);
+    expect(ctx.host.sent).toEqual([
+      { type: "pointer", x: 0.5, y: 0.5, buttons: 0 },
+      { type: "wheel", x: 0.5, y: 0.5, dx: 0, dy: 300 },
+      { type: "wheel", x: 0.5, y: 0.5, dx: 0, dy: 300 },
+      { type: "wheel", x: 0.5, y: 0.5, dx: 0, dy: 300 },
+    ]);
+  });
+
+  test("cancelled mid-drag: throws Cancelled and releases the button", async () => {
+    const ctx = new FakeCtx();
+    ctx.host.onSend = (_i, n) => {
+      if (n === 2) ctx.controller.abort();
+    };
+    await expect(computerTool([], FAST).run({ commands: "drag 100 100 900 500\nclick 1 1" }, ctx)).rejects.toBeInstanceOf(Cancelled);
+    expect(ctx.host.sent).toEqual([
+      { type: "pointer", x: 0.1, y: 0.1, buttons: 0 },
+      { type: "pointer", x: 0.1, y: 0.1, buttons: 1 },
+      { type: "pointer", x: 0.1, y: 0.1, buttons: 0 },
+    ]);
+    expect(ctx.shown.at(-1)).toEqual({ phase: "cancelled", kind: "drag", label: "drag" });
+    expect(ctx.screenshots).toBe(0);
+  });
+
+  test("cancelled mid-chord: held modifiers are released", async () => {
+    const ctx = new FakeCtx();
+    ctx.host.onSend = (_i, n) => {
+      if (n === 2) ctx.controller.abort();
+    };
+    await expect(computerTool([], FAST).run({ commands: "key cmd+shift+s" }, ctx)).rejects.toBeInstanceOf(Cancelled);
+    expect(ctx.host.sent).toEqual([
+      { type: "key", code: "MetaLeft", key: "Meta", down: true },
+      { type: "key", code: "ShiftLeft", key: "Shift", down: true },
+      { type: "key", code: "ShiftLeft", key: "Shift", down: false },
+      { type: "key", code: "MetaLeft", key: "Meta", down: false },
+    ]);
+  });
+
+  test("a long wait is cut short by the signal", async () => {
+    const ctx = new FakeCtx();
+    setTimeout(() => ctx.controller.abort(), 20);
+    const t = Date.now();
+    await expect(computerTool([], FAST).run({ commands: "wait 5000" }, ctx)).rejects.toBeInstanceOf(Cancelled);
+    expect(Date.now() - t).toBeLessThan(1000);
+  });
+
+  test("a denied app in front gets no input", async () => {
+    const ctx = new FakeCtx();
+    ctx.host.front = { app: "1Password 7", bundle: "com.agilebits.onepassword7" };
+    const r = await computerTool(["COM.AGILEBITS.ONEPASSWORD7"], FAST).run({ commands: "click 1 1" }, ctx);
+    expect(r).toMatchObject({ ok: false, line: 1, error: "1Password 7 is off limits; ask the person to do this step" });
+    expect(ctx.host.sent).toEqual([]);
+  });
+
+  test("an app that comes forward mid-batch stops the batch there", async () => {
+    const ctx = new FakeCtx();
+    ctx.host.onSend = (_i, n) => {
+      if (n === 3) ctx.host.front = { app: "Keychain Access" };
+    };
+    const r = await computerTool(["keychain access"], FAST).run({ commands: "click 1 1\nkey enter" }, ctx);
+    expect(r).toMatchObject({ ok: false, line: 2, ran: 1 });
+    expect(ctx.host.sent).toHaveLength(3);
+    expect(ctx.screenshots).toBe(1);
+  });
+
+  test("not knowing the front app sends nothing", async () => {
+    const ctx = new FakeCtx();
+    ctx.host.frontFails = true;
+    const r = await computerTool([], FAST).run({ commands: "key enter" }, ctx);
+    expect(r).toMatchObject({ ok: false, line: 1 });
+    expect(ctx.host.sent).toEqual([]);
+  });
+
+  test("type into a password field is refused", async () => {
+    const ctx = new FakeCtx();
+    ctx.host.focused = { role: "securetextfield", secure: true };
+    const r = await computerTool([], FAST).run({ commands: 'click 1 1\ntype "hunter2"' }, ctx);
+    expect(r).toMatchObject({ ok: false, line: 2, ran: 1 });
+    expect(String((r as { error: string }).error)).toContain("password field");
+    expect(ctx.host.sent.some((i) => i.type === "text")).toBe(false);
+    // The cheap query, once for the type line; no snapshot that would push the model's out.
+    expect(ctx.host.focusedCalls).toBe(1);
+    expect(ctx.host.snapCalls).toEqual([]);
+  });
+
+  test("type into a plain field goes through", async () => {
+    const ctx = new FakeCtx();
+    ctx.host.focused = { role: "textfield", secure: false };
+    expect(await computerTool([], FAST).run({ commands: 'type "x"' }, ctx)).toEqual({ ok: true, ran: 1 });
+  });
+
+  test("no input permission", async () => {
+    const ctx = new FakeCtx();
+    ctx.host.input = false;
+    const r = await computerTool([], FAST).run({ commands: "click 1 1" }, ctx);
+    expect(r).toMatchObject({ ok: false });
+    expect(ctx.host.sent).toEqual([]);
+  });
+
+  test("human timing takes a little time", async () => {
+    const ctx = new FakeCtx();
+    const tool = computerTool([]);
+    await tool.run({ commands: "move 0 0" }, ctx);
+    const t = Date.now();
+    await tool.run({ commands: "click 500 500" }, ctx);
+    const ms = Date.now() - t;
+    expect(ms).toBeGreaterThanOrEqual(120);
+    expect(ms).toBeLessThan(600);
+  });
+});

@@ -1,0 +1,714 @@
+import { describe, expect, test } from "bun:test";
+import { type Clock, CONFIRM_TIMEOUT_MS, type LiveHost, LiveSession, RESUME_AFTER_MS, type SessionRow, spokenAnswer } from "./session.ts";
+import { Cancelled, type AxSnapshot, type DeskInput, type RealtimeAdapter, type RealtimeEvent, type RealtimeOpen, type RealtimeSession, type Scheduling, type ServerMessage, type Tool, type ToolContext } from "./types.ts";
+
+// ───────────── fakes ─────────────
+
+class FakeClock implements Clock {
+  t = 1_000_000;
+  private seq = 0;
+  private readonly timers = new Map<number, { at: number; fn: () => void }>();
+  now() {
+    return this.t;
+  }
+  setTimeout(fn: () => void, ms: number) {
+    const id = ++this.seq;
+    this.timers.set(id, { at: this.t + ms, fn });
+    return id;
+  }
+  clearTimeout(id: unknown) {
+    this.timers.delete(id as number);
+  }
+  advance(ms: number) {
+    const end = this.t + ms;
+    for (;;) {
+      let next: [number, { at: number; fn: () => void }] | undefined;
+      for (const e of this.timers) if (e[1].at <= end && (!next || e[1].at < next[1].at)) next = e;
+      if (!next) break;
+      this.timers.delete(next[0]);
+      this.t = next[1].at;
+      next[1].fn();
+    }
+    this.t = end;
+  }
+}
+
+type Sent = { kind: "audio" | "frame"; bytes: number } | { kind: "image"; text?: string } | { kind: "text"; text: string } | { kind: "result"; id: string; result: unknown; scheduling: Scheduling };
+
+class FakeRealtime implements RealtimeSession {
+  sent: Sent[] = [];
+  closed = false;
+  constructor(readonly o: RealtimeOpen) {}
+  emit(e: RealtimeEvent) {
+    this.o.onEvent(e);
+  }
+  sendAudio(pcm: Uint8Array) {
+    this.sent.push({ kind: "audio", bytes: pcm.byteLength });
+  }
+  sendFrame(jpeg: Uint8Array) {
+    this.sent.push({ kind: "frame", bytes: jpeg.byteLength });
+  }
+  sendImage(_jpeg: Uint8Array, text?: string) {
+    this.sent.push({ kind: "image", ...(text ? { text } : {}) });
+  }
+  sendText(text: string) {
+    this.sent.push({ kind: "text", text });
+  }
+  sendToolResult(call: { id: string }, result: unknown, scheduling: Scheduling) {
+    this.sent.push({ kind: "result", id: call.id, result, scheduling });
+  }
+  close() {
+    this.closed = true;
+  }
+  results() {
+    return this.sent.filter((s): s is Extract<Sent, { kind: "result" }> => s.kind === "result");
+  }
+}
+
+class FakeAdapter implements RealtimeAdapter {
+  sessions: FakeRealtime[] = [];
+  fail = false;
+  async open(o: RealtimeOpen) {
+    if (this.fail) throw new Error("vendor down");
+    const s = new FakeRealtime(o);
+    this.sessions.push(s);
+    return s;
+  }
+  get last() {
+    return this.sessions.at(-1)!;
+  }
+}
+
+class FakeHost implements LiveHost {
+  width = 1920;
+  height = 1080;
+  input = true;
+  ax = true;
+  display = 7;
+  closes = 0;
+  shots = 0;
+  inputs: DeskInput[] = [];
+  private frame?: (j: Uint8Array) => void;
+  private user?: (k: "pointer" | "key") => void;
+  private closedCb?: (r?: string) => void;
+  onFrame(cb: (j: Uint8Array) => void) {
+    this.frame = cb;
+  }
+  onUserInput(cb: (k: "pointer" | "key") => void) {
+    this.user = cb;
+  }
+  onClosed(cb: (r?: string) => void) {
+    this.closedCb = cb;
+  }
+  async screenshot() {
+    this.shots++;
+    return { jpeg: new Uint8Array([1, 2, 3]), width: 1920, height: 1080 };
+  }
+  send(i: DeskInput) {
+    this.inputs.push(i);
+  }
+  async frontmostApp() {
+    return { app: "TextEdit" };
+  }
+  async axSnapshot(): Promise<AxSnapshot> {
+    return { id: "s1", app: "TextEdit", complete: true, refCount: 0, tree: { role: "window" } };
+  }
+  async axAct() {}
+  async axFocused() {
+    return null;
+  }
+  close() {
+    this.closes++;
+  }
+  pushFrame() {
+    this.frame?.(new Uint8Array(10));
+  }
+  personTyped() {
+    this.user?.("key");
+  }
+  lock() {
+    this.closedCb?.("screen locked");
+  }
+}
+
+class FakeSocket {
+  messages: ServerMessage[] = [];
+  binary: number[] = [];
+  closed: { code: number; reason: string } | undefined;
+  send(m: string | Uint8Array) {
+    if (typeof m === "string") this.messages.push(JSON.parse(m) as ServerMessage);
+    else this.binary.push(m.byteLength);
+  }
+  close(code: number, reason: string) {
+    this.closed = { code, reason };
+  }
+  of<T extends ServerMessage["type"]>(type: T) {
+    return this.messages.filter((m): m is Extract<ServerMessage, { type: T }> => m.type === type);
+  }
+  states() {
+    return this.of("state").map((m) => m.state);
+  }
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+/** A tool whose runs the test drives by hand. */
+function handTool(name: string, lane: "serial" | "background" = "serial", scheduling: Scheduling = "silent") {
+  const runs: { args: Record<string, unknown>; ctx: ToolContext; finish: (v: unknown) => void; fail: (e: Error) => void }[] = [];
+  const tool: Tool = {
+    decl: { name, description: name, parameters: { type: "object" } },
+    lane,
+    scheduling,
+    run: (args, ctx) =>
+      new Promise((resolve, reject) => {
+        runs.push({ args, ctx, finish: resolve, fail: reject });
+        ctx.signal.addEventListener("abort", () => reject(new Cancelled()));
+      }),
+  };
+  return { tool, runs };
+}
+
+function setup(o: { tools?: Tool[]; idleMs?: number; maxMs?: number } = {}) {
+  const clock = new FakeClock();
+  const adapter = new FakeAdapter();
+  const host = new FakeHost();
+  const socket = new FakeSocket();
+  const rows: SessionRow[] = [];
+  let ends = 0;
+  const session = new LiveSession({
+    id: "ld1",
+    socket,
+    model: "gem/live",
+    adapter,
+    openHost: async () => host,
+    tools: o.tools ?? [],
+    config: { idleMs: o.idleMs ?? 120_000, maxMs: o.maxMs ?? 1_800_000, viewOnly: false },
+    clock,
+    record: (r) => rows.push(r),
+    onEnd: () => ends++,
+  });
+  const start = async () => {
+    session.handleText(JSON.stringify({ type: "start", language: "en" }));
+    await tick();
+    await tick();
+  };
+  const call = (id: string, name: string, args: Record<string, unknown> = {}) => adapter.last.emit({ type: "toolCall", calls: [{ id, name, args }] });
+  return { clock, adapter, host, socket, rows, session, start, call, ends: () => ends };
+}
+
+const closedBoth = (s: ReturnType<typeof setup>) => {
+  expect(s.adapter.last.closed).toBe(true);
+  expect(s.host.closes).toBe(1);
+  expect(s.socket.of("closed").length).toBe(1);
+  expect(s.rows.length).toBe(1);
+  expect(s.ends()).toBe(1);
+};
+
+// ───────────── tests ─────────────
+
+describe("opening", () => {
+  test("start opens host and model, then ready and state; mic and frames go up", async () => {
+    const s = setup();
+    await s.start();
+    expect(s.socket.messages[0]).toEqual({ type: "state", state: "connecting" });
+    const ready = s.socket.of("ready")[0]!;
+    expect(ready).toMatchObject({ id: "ld1", model: "gem/live", input: true, ax: true, screen: { width: 1920, height: 1080 }, display: 7 });
+    expect(s.socket.states().at(-1)).toBe("listening");
+    expect(s.adapter.last.o.language).toBe("en");
+    s.session.handleBinary(new Uint8Array(3200));
+    s.host.pushFrame();
+    expect(s.adapter.last.sent).toEqual([{ kind: "audio", bytes: 3200 }, { kind: "frame", bytes: 10 }]);
+  });
+
+  test("a first message that is not start is refused", () => {
+    const s = setup();
+    s.session.handleText(JSON.stringify({ type: "text", text: "hi" }));
+    expect(s.socket.of("error")[0]?.code).toBe("invalid_request");
+    expect(s.socket.closed?.code).toBe(4400);
+    // The model was never asked: no row.
+    expect(s.rows.length).toBe(0);
+  });
+
+  test("no start within the deadline ends it", () => {
+    const s = setup();
+    s.clock.advance(10_000);
+    expect(s.socket.of("error")[0]?.code).toBe("invalid_request");
+    expect(s.session.isEnded).toBe(true);
+  });
+
+  test("a model that cannot be opened ends with unavailable, the host closed and one row", async () => {
+    const s = setup();
+    s.adapter.fail = true;
+    await s.start();
+    expect(s.socket.of("error")[0]?.code).toBe("unavailable");
+    expect(s.host.closes).toBe(1);
+    expect(s.rows).toHaveLength(1);
+    expect(s.rows[0]!.ok).toBe(false);
+  });
+});
+
+describe("the event loop never waits for a tool", () => {
+  test("a tool that never resolves does not stop captions and audio", async () => {
+    const hang: Tool = { decl: { name: "hang", description: "", parameters: {} }, lane: "serial", scheduling: "silent", run: () => new Promise(() => {}) };
+    const s = setup({ tools: [hang] });
+    await s.start();
+    s.call("1", "hang");
+    await tick();
+    expect(s.socket.states().at(-1)).toBe("acting");
+    s.adapter.last.emit({ type: "transcript", role: "assistant", text: "working on it", final: true });
+    s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    s.adapter.last.emit({ type: "transcript", role: "user", text: "and also", final: true });
+    expect(s.socket.of("caption").map((c) => c.text)).toEqual(["working on it", "and also"]);
+    expect(s.socket.binary).toEqual([480]);
+    // An interrupt still clears it, and the model hears it was cancelled.
+    s.adapter.last.emit({ type: "interrupted" });
+    expect(s.adapter.last.results()).toEqual([{ kind: "result", id: "1", result: { cancelled: true, reason: "the person interrupted" }, scheduling: "silent" }]);
+  });
+});
+
+describe("the action queue", () => {
+  test("serial tools run one at a time in call order; background starts at once", async () => {
+    const a = handTool("a");
+    const b = handTool("b");
+    const bg = handTool("bg", "background", "when_idle");
+    const s = setup({ tools: [a.tool, b.tool, bg.tool] });
+    await s.start();
+    s.adapter.last.emit({ type: "toolCall", calls: [{ id: "1", name: "a", args: { n: 1 } }, { id: "2", name: "b", args: {} }, { id: "3", name: "bg", args: {} }] });
+    await tick();
+    expect(a.runs).toHaveLength(1);
+    expect(b.runs).toHaveLength(0);
+    expect(bg.runs).toHaveLength(1);
+    a.runs[0]!.finish({ ok: 1 });
+    await tick();
+    expect(b.runs).toHaveLength(1);
+    b.runs[0]!.fail(new Error("no such button"));
+    bg.runs[0]!.finish("summary");
+    await tick();
+    expect(s.adapter.last.results()).toEqual([
+      { kind: "result", id: "1", result: { ok: 1 }, scheduling: "silent" },
+      // A failure of a silent tool is told when the model stops talking.
+      { kind: "result", id: "2", result: { error: "no such button" }, scheduling: "when_idle" },
+      { kind: "result", id: "3", result: "summary", scheduling: "when_idle" },
+    ]);
+    expect(s.socket.states().at(-1)).toBe("listening");
+  });
+
+  test("an unknown tool is answered at once", async () => {
+    const s = setup();
+    await s.start();
+    s.call("9", "nope");
+    expect(s.adapter.last.results()[0]).toMatchObject({ id: "9", result: { error: "there is no tool named nope" } });
+  });
+
+  test("interrupt aborts the running tool, drops the waiting, answers each cancelled, flushes", async () => {
+    const a = handTool("a");
+    const s = setup({ tools: [a.tool] });
+    await s.start();
+    s.adapter.last.emit({ type: "toolCall", calls: [{ id: "1", name: "a", args: {} }, { id: "2", name: "a", args: {} }] });
+    await tick();
+    const signal = a.runs[0]!.ctx.signal;
+    s.adapter.last.emit({ type: "interrupted" });
+    expect(signal.aborted).toBe(true);
+    expect(s.socket.of("flush")).toHaveLength(1);
+    expect(s.adapter.last.results().map((r) => [r.id, r.result])).toEqual([
+      ["1", { cancelled: true, reason: "the person interrupted" }],
+      ["2", { cancelled: true, reason: "the person interrupted" }],
+    ]);
+    await tick();
+    expect(a.runs).toHaveLength(1);
+    // The lane is free for what comes next.
+    s.call("3", "a");
+    await tick();
+    expect(a.runs).toHaveLength(2);
+  });
+
+  test("the client's interrupt also tells the model", async () => {
+    const a = handTool("a");
+    const s = setup({ tools: [a.tool] });
+    await s.start();
+    s.call("1", "a");
+    await tick();
+    s.session.handleText(JSON.stringify({ type: "interrupt" }));
+    expect(s.socket.of("flush")).toHaveLength(1);
+    expect(a.runs[0]!.ctx.signal.aborted).toBe(true);
+    expect(s.adapter.last.sent.some((m) => m.kind === "text" && m.text.startsWith("The person stopped you"))).toBe(true);
+  });
+
+  test("toolCancel withdraws calls without an answer", async () => {
+    const a = handTool("a");
+    const s = setup({ tools: [a.tool] });
+    await s.start();
+    s.adapter.last.emit({ type: "toolCall", calls: [{ id: "1", name: "a", args: {} }, { id: "2", name: "a", args: {} }] });
+    await tick();
+    s.adapter.last.emit({ type: "toolCancel", ids: ["2"] });
+    a.runs[0]!.finish("done");
+    await tick();
+    expect(a.runs).toHaveLength(1);
+    expect(s.adapter.last.results().map((r) => r.id)).toEqual(["1"]);
+    s.adapter.last.emit({ type: "toolCancel", ids: ["1"] });
+  });
+
+  test("one sharp screenshot after a batch in which tools asked for it", async () => {
+    const a = handTool("a");
+    const s = setup({ tools: [a.tool] });
+    await s.start();
+    s.adapter.last.emit({ type: "toolCall", calls: [{ id: "1", name: "a", args: {} }, { id: "2", name: "a", args: {} }] });
+    await tick();
+    a.runs[0]!.ctx.show({ phase: "start", kind: "click", label: "click Save" });
+    a.runs[0]!.ctx.wantScreenshot();
+    a.runs[0]!.finish(null);
+    await tick();
+    a.runs[1]!.ctx.wantScreenshot();
+    a.runs[1]!.finish(null);
+    await tick();
+    await tick();
+    expect(s.host.shots).toBe(1);
+    expect(s.adapter.last.sent.filter((m) => m.kind === "image")).toEqual([{ kind: "image", text: "screen after: click Save, a" }]);
+    // The overlay's card the tool left open is closed by the session.
+    expect(s.socket.of("action")).toEqual([
+      { type: "action", id: "1.1", phase: "start", kind: "click", label: "click Save" },
+      { type: "action", id: "1.1", phase: "done", kind: "click", label: "click Save" },
+    ]);
+  });
+
+  test("each start of a tool's lines is a card of its own; its end reuses the start's id", async () => {
+    const a = handTool("a");
+    const s = setup({ tools: [a.tool] });
+    await s.start();
+    s.call("7", "a");
+    await tick();
+    const ctx = a.runs[0]!.ctx;
+    ctx.show({ phase: "start", kind: "click", label: "click 1" });
+    ctx.show({ phase: "done", kind: "click", label: "click 1" });
+    ctx.show({ phase: "start", kind: "type", label: "type 3 characters" });
+    ctx.show({ phase: "failed", kind: "type", label: "type 3 characters" });
+    expect(s.socket.of("action").map((m) => `${m.id} ${m.phase}`)).toEqual(["7.1 start", "7.1 done", "7.2 start", "7.2 failed"]);
+  });
+
+  test("the screenshot waits while the model speaks (an image cuts its turn)", async () => {
+    const a = handTool("a");
+    const s = setup({ tools: [a.tool] });
+    await s.start();
+    s.call("1", "a");
+    await tick();
+    s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    a.runs[0]!.ctx.wantScreenshot();
+    a.runs[0]!.finish(null);
+    await tick();
+    await tick();
+    expect(s.host.shots).toBe(1);
+    const images = () => s.adapter.last.sent.filter((m) => m.kind === "image");
+    expect(images()).toHaveLength(0);
+    s.clock.advance(200);
+    s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    s.clock.advance(299);
+    expect(images()).toHaveLength(0);
+    s.clock.advance(1);
+    expect(images()).toEqual([{ kind: "image", text: "screen after: a" }]);
+    // Or at once on turnComplete.
+    s.call("2", "a");
+    await tick();
+    s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    a.runs[1]!.ctx.wantScreenshot();
+    a.runs[1]!.finish(null);
+    await tick();
+    await tick();
+    expect(images()).toHaveLength(1);
+    s.adapter.last.emit({ type: "turnComplete" });
+    expect(images()).toHaveLength(2);
+  });
+});
+
+describe("pauses", () => {
+  test("the person's input pauses actions, holds the tool's input, and resumes after 3 s", async () => {
+    const a = handTool("a");
+    const s = setup({ tools: [a.tool] });
+    await s.start();
+    s.adapter.last.emit({ type: "toolCall", calls: [{ id: "1", name: "a", args: {} }, { id: "2", name: "a", args: {} }] });
+    await tick();
+    s.host.personTyped();
+    expect(s.socket.states().at(-1)).toBe("paused");
+    // Held: the running tool's input waits, the next tool does not start.
+    a.runs[0]!.ctx.host.send({ type: "text", text: "x" });
+    expect(s.host.inputs).toHaveLength(0);
+    a.runs[0]!.finish(null);
+    await tick();
+    expect(a.runs).toHaveLength(1);
+    s.clock.advance(2_000);
+    s.host.personTyped();
+    s.clock.advance(RESUME_AFTER_MS - 1);
+    expect(s.socket.states().at(-1)).toBe("paused");
+    s.clock.advance(1);
+    await tick();
+    expect(s.host.inputs).toEqual([{ type: "text", text: "x" }]);
+    expect(a.runs).toHaveLength(2);
+    const told = s.adapter.last.sent.filter((m) => m.kind === "text");
+    expect(told).toHaveLength(1);
+    expect(s.adapter.last.sent.some((m) => m.kind === "image" && m.text === "screen now")).toBe(true);
+    expect(s.socket.states().at(-1)).toBe("acting");
+  });
+
+  test("the person's input while nothing acts pauses nothing", async () => {
+    const s = setup();
+    await s.start();
+    s.host.personTyped();
+    expect(s.socket.states()).not.toContain("paused");
+  });
+
+  test("the client's pause holds until it resumes", async () => {
+    const a = handTool("a");
+    const s = setup({ tools: [a.tool] });
+    await s.start();
+    s.session.handleText(JSON.stringify({ type: "pause", paused: true }));
+    expect(s.socket.states().at(-1)).toBe("paused");
+    s.call("1", "a");
+    await tick();
+    s.clock.advance(10_000);
+    await tick();
+    expect(a.runs).toHaveLength(0);
+    s.session.handleText(JSON.stringify({ type: "pause", paused: false }));
+    await tick();
+    expect(a.runs).toHaveLength(1);
+  });
+});
+
+describe("confirm", () => {
+  test("the client's answer reaches the tool", async () => {
+    const asks: Tool = { decl: { name: "ask", description: "", parameters: {} }, lane: "serial", scheduling: "interrupt", run: async (args, ctx) => ({ allowed: await ctx.confirm(String(args.q)) }) };
+    const s = setup({ tools: [asks] });
+    await s.start();
+    s.call("1", "ask", { q: "Send it?" });
+    await tick();
+    const q = s.socket.of("confirm")[0]!;
+    expect(q.question).toBe("Send it?");
+    s.session.handleText(JSON.stringify({ type: "confirm", id: q.id, allow: true }));
+    await tick();
+    expect(s.adapter.last.results()).toEqual([{ kind: "result", id: "1", result: { allowed: true }, scheduling: "interrupt" }]);
+  });
+
+  test("no answer in 30 s is a no", async () => {
+    const asks: Tool = { decl: { name: "ask", description: "", parameters: {} }, lane: "serial", scheduling: "interrupt", run: async (_a, ctx) => ({ allowed: await ctx.confirm("Pay?") }) };
+    const s = setup({ tools: [asks] });
+    await s.start();
+    s.call("1", "ask");
+    await tick();
+    s.clock.advance(CONFIRM_TIMEOUT_MS);
+    await tick();
+    expect(s.adapter.last.results()[0]!.result).toEqual({ allowed: false });
+  });
+
+  test("the client's interrupt answers no, and the card is told", async () => {
+    let answer: boolean | undefined;
+    const asks: Tool = {
+      decl: { name: "ask", description: "", parameters: {} }, lane: "serial", scheduling: "interrupt",
+      run: async (_a, ctx) => {
+        answer = await ctx.confirm("Delete?");
+        return answer;
+      },
+    };
+    const s = setup({ tools: [asks] });
+    await s.start();
+    s.call("1", "ask");
+    await tick();
+    s.session.handleText(JSON.stringify({ type: "interrupt" }));
+    await tick();
+    expect(answer).toBe(false);
+    expect(s.socket.of("confirm.done")).toEqual([{ type: "confirm.done", id: "c1", allow: false, reason: "interrupt" }]);
+  });
+
+  const asking = () => {
+    const answers: boolean[] = [];
+    const asks: Tool = {
+      decl: { name: "ask", description: "", parameters: {} }, lane: "serial", scheduling: "interrupt",
+      run: async (_a, ctx) => {
+        const a = await ctx.confirm("Send it?");
+        answers.push(a);
+        return { allowed: a };
+      },
+    };
+    return { asks, answers };
+  };
+
+  test("answered aloud: the model's interrupted keeps the question; a whole-line yes settles it", async () => {
+    const { asks, answers } = asking();
+    const s = setup({ tools: [asks] });
+    await s.start();
+    s.call("1", "ask");
+    await tick();
+    // The person speaks over the model saying the question.
+    s.adapter.last.emit({ type: "interrupted" });
+    s.adapter.last.emit({ type: "transcript", role: "user", text: "Yes, but", final: false });
+    await tick();
+    expect(answers).toEqual([]);
+    s.adapter.last.emit({ type: "transcript", role: "user", text: "Yes, but first…", final: true });
+    await tick();
+    expect(answers).toEqual([]);
+    s.adapter.last.emit({ type: "transcript", role: "user", text: "  Yes! ", final: true });
+    await tick();
+    expect(answers).toEqual([true]);
+    expect(s.socket.of("confirm.done")).toEqual([{ type: "confirm.done", id: "c1", allow: true, reason: "answer" }]);
+    expect(s.adapter.last.results()).toEqual([{ kind: "result", id: "1", result: { allowed: true }, scheduling: "interrupt" }]);
+  });
+
+  test("a no (aloud, or by the timeout) drops the serial calls queued behind the question", async () => {
+    const { asks, answers } = asking();
+    const after = handTool("click");
+    const s = setup({ tools: [asks, after.tool] });
+    await s.start();
+    s.adapter.last.emit({ type: "toolCall", calls: [{ id: "1", name: "ask", args: {} }, { id: "2", name: "click", args: {} }] });
+    await tick();
+    s.adapter.last.emit({ type: "transcript", role: "user", text: "不要。", final: true });
+    await tick();
+    await tick();
+    expect(answers).toEqual([false]);
+    expect(after.runs).toEqual([]);
+    expect(s.adapter.last.results()).toEqual([
+      { kind: "result", id: "2", result: { cancelled: true, reason: "the person said no to the confirm before it" }, scheduling: "silent" },
+      { kind: "result", id: "1", result: { allowed: false }, scheduling: "interrupt" },
+    ]);
+
+    s.adapter.last.emit({ type: "toolCall", calls: [{ id: "3", name: "ask", args: {} }, { id: "4", name: "click", args: {} }] });
+    await tick();
+    s.clock.advance(CONFIRM_TIMEOUT_MS);
+    await tick();
+    await tick();
+    expect(after.runs).toEqual([]);
+    expect(s.socket.of("confirm.done").map((m) => m.reason)).toEqual(["answer", "timeout"]);
+  });
+
+  test("a question open when the session ends is settled as ended", async () => {
+    const { asks, answers } = asking();
+    const s = setup({ tools: [asks] });
+    await s.start();
+    s.call("1", "ask");
+    await tick();
+    s.session.handleText(JSON.stringify({ type: "stop" }));
+    await tick();
+    expect(answers).toEqual([false]);
+    expect(s.socket.of("confirm.done")).toEqual([{ type: "confirm.done", id: "c1", allow: false, reason: "ended" }]);
+  });
+
+  test("spokenAnswer: whole lines only, both languages", () => {
+    expect(["yes", "Yes.", "OK!", "go ahead", "好的。", "是的", "确认"].map(spokenAnswer)).toEqual([true, true, true, true, true, true, true]);
+    expect(["no", "Nope.", "don't", "Cancel!", "不要", "算了"].map(spokenAnswer)).toEqual([false, false, false, false, false, false]);
+    expect(["yes but wait", "no idea", "what", "", "好的但是先等等"].map(spokenAnswer)).toEqual([null, null, null, null, null]);
+  });
+});
+
+describe("held input", () => {
+  test("an interrupted tool's key and button releases still reach the host", async () => {
+    const a = handTool("keys");
+    const s = setup({ tools: [a.tool] });
+    await s.start();
+    s.call("1", "keys");
+    await tick();
+    const host = a.runs[0]!.ctx.host;
+    host.send({ type: "key", code: "MetaLeft", key: "Meta", down: true });
+    host.send({ type: "pointer", x: 0.5, y: 0.5, buttons: 1 });
+    s.session.handleText(JSON.stringify({ type: "interrupt" }));
+    await tick();
+    // After the abort: a new press is dropped, the releases of what is down go out.
+    host.send({ type: "key", code: "KeyS", key: "s", down: true });
+    host.send({ type: "key", code: "KeyS", key: "s", down: false });
+    host.send({ type: "pointer", x: 0.5, y: 0.5, buttons: 0 });
+    host.send({ type: "key", code: "MetaLeft", key: "Meta", down: false });
+    expect(s.host.inputs).toEqual([
+      { type: "key", code: "MetaLeft", key: "Meta", down: true },
+      { type: "pointer", x: 0.5, y: 0.5, buttons: 1 },
+      { type: "pointer", x: 0.5, y: 0.5, buttons: 0 },
+      { type: "key", code: "MetaLeft", key: "Meta", down: false },
+    ]);
+  });
+});
+
+describe("the end", () => {
+  test("idle: no speech and no action for the idle time", async () => {
+    const s = setup({ idleMs: 60_000 });
+    await s.start();
+    s.clock.advance(30_000);
+    s.adapter.last.emit({ type: "transcript", role: "user", text: "hm", final: true });
+    s.clock.advance(59_000);
+    expect(s.session.isEnded).toBe(false);
+    s.clock.advance(1_000);
+    expect(s.session.isEnded).toBe(true);
+    closedBoth(s);
+    expect(s.rows[0]).toMatchObject({ reason: "idle", ok: true, durationMs: 90_000, model: "gem/live" });
+  });
+
+  test("a running tool is not idleness", async () => {
+    const hang: Tool = { decl: { name: "hang", description: "", parameters: {} }, lane: "background", scheduling: "when_idle", run: () => new Promise(() => {}) };
+    const s = setup({ tools: [hang], idleMs: 60_000 });
+    await s.start();
+    s.call("1", "hang");
+    await tick();
+    s.clock.advance(300_000);
+    expect(s.session.isEnded).toBe(false);
+  });
+
+  test("max length, whatever goes on", async () => {
+    const s = setup({ idleMs: 60_000, maxMs: 600_000 });
+    await s.start();
+    for (let i = 0; i < 20; i++) {
+      s.clock.advance(30_000);
+      s.adapter.last.emit({ type: "transcript", role: "user", text: "still here", final: true });
+    }
+    expect(s.session.isEnded).toBe(true);
+    closedBoth(s);
+    expect(s.rows[0]!.reason).toBe("max");
+  });
+
+  test("stop, client close, a locked screen, the model closing or failing: both sides closed, one row", async () => {
+    const ends: [string, (s: ReturnType<typeof setup>) => void, boolean][] = [
+      ["stop", (s) => s.session.handleText(JSON.stringify({ type: "stop" })), true],
+      ["client left", (s) => s.session.clientClosed(), true],
+      ["screen closed: screen locked", (s) => s.host.lock(), true],
+      ["the model closed the session: goAway", (s) => s.adapter.last.emit({ type: "closed", reason: "goAway" }), false],
+      ["quota exhausted", (s) => s.adapter.last.emit({ type: "error", message: "quota exhausted", retryable: false }), false],
+    ];
+    for (const [reason, end, ok] of ends) {
+      const s = setup();
+      await s.start();
+      s.adapter.last.emit({ type: "usage", inputTokens: 100, outputTokens: 20, audioSeconds: 3 });
+      s.adapter.last.emit({ type: "usage", inputTokens: 50 });
+      s.session.handleBinary(new Uint8Array(32_000));
+      s.session.handleText(JSON.stringify({ type: "text", text: "hello" }));
+      end(s);
+      // A second end of any kind changes nothing.
+      s.session.clientClosed();
+      closedBoth(s);
+      expect(s.rows[0]).toMatchObject({ reason, ok, audioSeconds: 1, typedChars: 5, usage: { inputTokens: 150, outputTokens: 20 } });
+      expect(s.rows[0]!.modelError !== undefined).toBe(!ok && reason !== "screen closed: screen locked");
+      expect(s.socket.states().at(-1)).toBe("ended");
+    }
+  });
+
+  test("a retryable error before any tool result reconnects once; the second ends it", async () => {
+    const a = handTool("a");
+    const s = setup({ tools: [a.tool] });
+    await s.start();
+    s.adapter.last.emit({ type: "error", message: "socket dropped", retryable: true });
+    await tick();
+    expect(s.adapter.sessions).toHaveLength(2);
+    expect(s.adapter.sessions[0]!.closed).toBe(true);
+    expect(s.session.isEnded).toBe(false);
+    // Events of the old connection are dropped.
+    s.adapter.sessions[0]!.emit({ type: "closed", reason: "gone" });
+    expect(s.session.isEnded).toBe(false);
+    s.adapter.last.emit({ type: "error", message: "socket dropped", retryable: true });
+    expect(s.session.isEnded).toBe(true);
+    expect(s.rows).toHaveLength(1);
+  });
+
+  test("after a tool result a retryable error ends it", async () => {
+    const a = handTool("a");
+    const s = setup({ tools: [a.tool] });
+    await s.start();
+    s.call("1", "a");
+    await tick();
+    a.runs[0]!.finish("ok");
+    await tick();
+    s.adapter.last.emit({ type: "error", message: "socket dropped", retryable: true });
+    expect(s.adapter.sessions).toHaveLength(1);
+    expect(s.session.isEnded).toBe(true);
+  });
+});

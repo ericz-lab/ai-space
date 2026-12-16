@@ -1,7 +1,5 @@
 # Live Desk: an assistant that hears, sees and acts on this screen
 
-Status: being built on `feat/dive`. This page is the design the parts are built against; each part's owner fills its own section as it lands.
-
 ## Problem
 
 The assistant today is turn based: the person speaks or types, a model answers, tools run one after another while everything waits. Working at a computer is not like that. The person wants to keep talking while the assistant works, correct it halfway, and see what it is doing on the screen itself.
@@ -37,15 +35,18 @@ The contract between the parts is `src/space/livedesk/types.ts`. Nothing else is
 | Layer | What | When | Why |
 | --- | --- | --- | --- |
 | Continuous | JPEG frames, at most one a second, only when the picture changed, about 1024 px wide | always | the model keeps watching |
-| Sharp | one JPEG screenshot at up to 1920 px | after each batch of actions, or when the model asks | coordinates from low-rate frames miss small targets |
+| Sharp | one JPEG screenshot at up to 1920 px | after each batch of actions, or when the model asks; sent only while the model is not speaking | coordinates from low-rate frames miss small targets |
 | Structure | the accessibility tree of the frontmost app | when the model asks (`ui_snapshot`) | exact targets without guessing pixels; acting through it moves no pointer |
+
+The sharp screenshot goes up as a client turn with a line of text (`sendImage`), and on Google's Live API a client turn cuts off what the model is generating. So a screenshot taken while the model speaks waits in the session core until there has been no speech for 300 ms (`QUIET_MS`) or its turn completed, then goes; an older connection's waiting pictures are dropped. The low-rate frames go as realtime input, which does not cut anything off, so they are never held.
 
 ### The accessibility tree
 
 Follows the snapshot → ref → act → snapshot again loop of [agent-desktop](https://github.com/vercel-labs/agent-desktop):
 
 - A snapshot lists the frontmost app's tree. By default only nodes that can be acted on, and the containers that lead to them. At most 400 nodes; `complete: false` says it was cut, and `root` drills into one part.
-- Every node that can be acted on gets a ref `@<snapshot id>:e<n>`. A ref belongs to its snapshot. The host keeps the last four snapshots; an older or changed target answers `STALE_REF`, and the model takes a new snapshot.
+- Every node that can be acted on gets a ref `@<snapshot id>:e<n>`. So does every container listed whose children were cut, with no `actions`: such a ref is only for `root` (`ui_act` on it says so). A ref belongs to its snapshot. The host keeps the last four snapshots; an older or changed target answers `STALE_REF`, and the model takes a new snapshot.
+- The focused element has a query of its own (`DeskHost.axFocused`, the helper's `ax` op `focused`) that makes no snapshot: it is asked before every typed line, and must not push the model's own snapshots out of the last four.
 - `ui_act` uses the accessibility action itself (macOS `AXPress`, `AXValue`, `AXFocused`, `AXShowMenu`; Linux AT-SPI `Action`, `EditableText`, `Value`). No pointer moves and no window is brought forward.
 - An app whose tree is empty or useless (a canvas, many Electron apps before they are asked) falls back to the sharp screenshot and `computer`.
 - macOS: `AXUIElement` in the desktop helper, which already holds the Accessibility grant for input. Linux: AT-SPI over the session bus. Windows has no desktop helper yet, so no Live Desk.
@@ -59,7 +60,7 @@ Follows the snapshot → ref → act → snapshot again loop of [agent-desktop](
 | `ui_act(ref, action, value?)` | serial | silent, then a sharp screenshot | act on a ref |
 | `screenshot()` | serial | silent | a sharp screenshot now |
 | `note(text, x?, y?, id?)` / `clear_notes()` | serial | silent | writes on the overlay, typed out letter by letter |
-| `confirm(question)` | serial | interrupt | asks the person before something that cannot be undone |
+| `confirm(question)` | serial | interrupt | asks the person before something that cannot be undone; answered with the card's keys or aloud |
 | `delegate(task)` | background | when idle | hands slow work to an AI runtime; the conversation goes on |
 
 ## Interrupts and safety
@@ -68,33 +69,66 @@ Follows the snapshot → ref → act → snapshot again loop of [agent-desktop](
 - The person moves the mouse or types: actions pause, and resume when the person says so or after they have been idle for 3 s and the model is told what changed.
 - The hotkey (and Esc while it acts): the same as speaking over it; a second press ends the session.
 - Before each batch the frontmost app is checked against `SPACE_LIVEDESK_DENY_APPS` (password managers, Keychain Access, System Settings by default): a denied app gets no input and no accessibility action.
-- The model is told to `confirm` before sending, paying, deleting or anything that leaves the machine; the overlay shows the question.
-- The overlay is left out of the capture (`setContentProtection`), so the model never reads its own captions.
+- Text is never typed into a password field: before each `type` line the focused element is asked (`axFocused`). A password field (macOS `AXSecureTextField`, AT-SPI `password text`) is refused. A host without accessibility cannot be asked, so typing goes on there (the deny list still applies); a host that reads accessibility but now answers `NO_PERMISSION` (the grant was taken away) is refused, since a password field can no longer be told. Any other failure (an app that does not answer) lets it through.
+- The model is told to `confirm` before sending, paying, deleting or anything that leaves the machine; the overlay shows the question. It is answered with the card's keys, or aloud: while a question is open, a final line of the person's that is, whole and without its punctuation, a plain yes or no in English or Chinese ("yes", "go ahead", "好的", "no", "cancel", "不要"…) settles it; anything else leaves it open. The person speaking over the model while a question is open does not cancel it (they are most likely answering it). No answer in 30 s is a no. A no drops the screen actions queued behind the question. The client is told how it ended (`confirm.done`: answer, timeout, interrupt, ended).
+- The overlay is left out of the capture (`setContentProtection`) on macOS, so the model does not read its own captions; Linux has no such protection ([Per system](#per-system)).
 - A locked screen ends the session (the desktop's own rule).
-- The socket is local only: this machine's client or panel. A session costs by the minute, so one with no speech and no action for `SPACE_LIVEDESK_IDLE` (2 minutes) is ended, and none runs longer than 30 minutes.
+- The socket is local only: this machine's client or panel. A session costs by the minute, so one with no speech and no action for `SPACE_LIVEDESK_IDLE` (2 minutes) is ended, and none runs longer than `SPACE_LIVEDESK_MAX` (30 minutes).
 
 ## Configuration
 
+In the workspace `.env`:
+
 ```
-SPACE_LIVEDESK=0                 # 1 = on
-SPACE_LIVEDESK_MODEL=            # provider/model of a gateway model of kind realtime
-SPACE_LIVEDESK_IDLE=2m
-SPACE_LIVEDESK_MAX=30m
-SPACE_LIVEDESK_DENY_APPS=        # comma separated app names or bundle ids, added to the built-in list
+SPACE_LIVEDESK=0                 # 1 = on (off by default: a model that acts on the screen is opt-in)
+SPACE_LIVEDESK_MODEL=            # provider/model of a gateway model of kind realtime; empty = the gateway's first realtime model
+SPACE_LIVEDESK_IDLE=2m           # no speech and no action this long ends a session; 0 = never, else at least 10s
+SPACE_LIVEDESK_MAX=30m           # no session runs longer; 1m to 4h
+SPACE_LIVEDESK_DENY_APPS=        # comma separated app names or bundle ids; only adds to the built-in list
 SPACE_LIVEDESK_VIEW_ONLY=0       # 1 = it watches and talks, never acts
+SPACE_LIVEDESK_FAKE=0            # 1 = the dry run below (turns Live Desk on by itself)
 ```
+
+Durations take `90s`, `2m`, `1h` or plain seconds. A bad value (a model that is not `provider/model`, a duration out of range) falls back to the default with a warning in the Server's log; the Server keeps running. The built-in deny list (password managers, Keychain Access and Passwords, System Settings, Seahorse) cannot be emptied from the `.env`.
+
+## Trying it without a model
+
+`SPACE_LIVEDESK_FAKE=1` runs a dry run: no model key, no vendor, no Screen Recording or Accessibility grant, and nothing on the screen is touched. The session core, the action queue, the tools, the socket and the client's overlay are the real ones; behind them are a scripted model (`fake_model.ts`) and a desk that only records (`FakeDeskHost` in `fake_host.ts`: it never injects input and never reads the real screen).
+
+On start the scripted model says a line (a caption, and a short tone as its "speech" for the overlay's speaker), writes a note, moves the pointer through a few `move` lines (moves only: nothing clicks or types, and the fake desk would not pass them on anyway), takes a `ui_snapshot` of the fake tree, and ends its turn. A typed message comes back as a caption ("You said: …"). Microphone audio is counted, not heard. A dry run writes no ledger row. The status reports the model as `fake/dry-run`.
+
+## Per system
+
+| | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| Everything above | yes | yes, with the limits below | not built (no desktop helper) |
+| Needs | Screen Recording, Accessibility (input, the tree, the input watch) and, in the client, the Microphone. The helper's grants are its own identity, "AI Space Screen" ([docs/desktop.md](desktop.md#the-helpers-own-identity-on-macos)), not the Server's or the client's | the portal's screen-sharing dialog on Wayland ([docs/desktop.md](desktop.md#permissions)); AT-SPI for the tree (`gir1.2-atspi-2.0` for the system Python); Qt and Electron apps may need accessibility switched on (`QT_ACCESSIBILITY=1`, Chromium's `--force-renderer-accessibility`) before their tree says anything | |
+| The person's own input pauses actions | yes (a listen-only event tap) | no: Wayland gives no way to see other programs' input, so `watchInput` is false | |
+| Element boxes on the overlay | yes | on X11 only (on Wayland AT-SPI's coordinates are not the stream's) | |
+| The deny list matches | app names and bundle ids | program names only (AT-SPI has no bundle ids) | |
+| The overlay left out of the capture | `setContentProtection` (whether ScreenCaptureKit honours it is to be checked) | no: Electron has no content protection on Linux, so the model sees its own captions and cards in the frames and screenshots. Unsolved | |
 
 ## Code
 
 - `src/space/livedesk/types.ts`: the contract.
-- `src/space/livedesk/gemini.ts`: the Gemini Live adapter. `src/space/gateway/`: the `realtime` kind and where its socket and key come from.
-- `src/space/livedesk/host.ts`: `DeskHost` over the desktop helper. `src/space/desktop/macos_helper.swift`, `linux_helper.py`: `snap`, `ax`, `watchInput`.
-- `src/space/livedesk/session.ts`, `queue.ts`, `api.ts`, `config.ts`: the session core and its socket.
+- `src/space/livedesk/index.ts`: what the Server boots (`createLivedesk`: the configuration, the model, the host, the tools, the ledger; the dry run).
+- `src/space/livedesk/model.ts`: which realtime model and which adapter. `gemini.ts`: the Gemini Live adapter. `src/space/gateway/`: the `realtime` kind and where its socket and key come from.
+- `src/space/livedesk/prompt.ts`: the model's system prompt and the delegated task's.
+- `src/space/livedesk/host.ts`: `DeskHost` over the desktop helper. `src/space/desktop/macos_helper.swift`, `linux_helper.py` with `linux_ax.py` (the tree over AT-SPI): `snap`, `ax`, `watchInput`.
+- `src/space/livedesk/session.ts`, `queue.ts`, `api.ts`, `config.ts`: the session core, the action queue, the routes and the configuration.
 - `src/space/livedesk/tools/`: the tools.
-- `desktop/electron/src/main/livedesk*.ts`, `src/renderer/livedesk/`: microphone, speaker, overlay, hotkeys.
+- `src/space/livedesk/fake_model.ts`, `fake_host.ts`: the dry run's model and desk (also the tests' stand-ins).
+- The client (docs/electron-desktop.md#live-desk): `desktop/electron/src/main/features/livedesk.ts` (the shortcut, the tray, the keys), `src/main/livedesk.ts` (the session), `src/main/livedesk-overlay.ts` with `src/preload/livedesk-overlay.ts` and `src/renderer/livedesk/` (the overlay, microphone and speaker), `src/shared/livedesk.ts`, `livedesk-view.ts`, `livedesk-audio.ts` (the rules, the overlay's reducer, the speaker's jitter buffer).
 
 ## Not built
 
 - Windows (no desktop helper).
 - A cascade fallback (speech-to-text, a text model, text-to-speech) for a Space without a realtime model.
 - The web panel as a client (the browser cannot draw over other apps).
+
+## Not checked against the real thing yet
+
+- A real Gemini Live session: the adapter is tested against a scripted socket built from Google's pages, never against the vendor.
+- The macOS accessibility walk, `act`, `focused` and the input watch against real apps (the helper's tests use a stand-in tree; the real path answered `NO_PERMISSION` without the grant).
+- A real Linux desktop: `linux_ax.py` is tested with fake accessibles on a machine without AT-SPI.
+- The overlay's look and its audio (microphone, echo cancellation, the speaker) in a running client; the dry run is the way to see them.

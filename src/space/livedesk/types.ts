@@ -23,7 +23,7 @@ export type RealtimeEvent =
   | { type: "ready"; model: string }
   /** Speech from the model: signed 16-bit little-endian mono PCM. */
   | { type: "audio"; pcm: Uint8Array; sampleRate: number }
-  /** What was said, as text: the person's words (`user`) or the model's (`assistant`); `final` ends a line. */
+  /** What was said, as text: the person's words (`user`) or the model's (`assistant`). `text` is the whole line so far (each event replaces the last); `final` ends the line. */
   | { type: "transcript"; role: "user" | "assistant"; text: string; final: boolean }
   | { type: "toolCall"; calls: ToolCall[] }
   /** The model withdrew calls it made (the person spoke over them). */
@@ -69,7 +69,11 @@ export type AxNode = {
   role: string;
   name?: string;
   value?: string;
-  /** `@<snapshot id>:e<n>`: only on nodes that can be acted on; valid for that snapshot (the host keeps the last four). */
+  /**
+   * `@<snapshot id>:e<n>`, valid for that snapshot (the host keeps the last four). On every node that can be
+   * acted on, and on a container listed whose children were cut (by `maxNodes`, or the menu bar on macOS):
+   * a ref with no `actions` is only for `root`, to read that part.
+   */
   ref?: string;
   actions?: AxAction[];
   box?: [number, number, number, number];
@@ -80,7 +84,10 @@ export type AxNode = {
 
 export type AxAction = "press" | "focus" | "setValue" | "showMenu" | "increment" | "decrement" | "scrollTo";
 
-export type AxSnapshot = { id: string; app: string; window?: string; /** false: cut at `maxNodes`. */ complete: boolean; refCount: number; tree: AxNode };
+export type AxSnapshot = { id: string; app: string; window?: string; /** false: cut at `maxNodes`; the containers cut carry a ref for `root`. */ complete: boolean; refCount: number; tree: AxNode };
+
+/** The element with the keyboard focus, as `DeskHost.axFocused` reads it; `secure`: a password field (macOS `AXSecureTextField`, AT-SPI `password text`). */
+export type AxFocused = { role: string; secure: boolean; name?: string };
 
 export type AxErrorCode = "STALE_REF" | "NO_PERMISSION" | "UNSUPPORTED" | "NOT_FOUND" | "FAILED" | "TIMEOUT";
 
@@ -120,6 +127,11 @@ export interface DeskHost {
   frontmostApp(): Promise<{ app: string; bundle?: string; window?: string }>;
   axSnapshot(o?: AxSnapshotOptions): Promise<AxSnapshot>;
   axAct(ref: string, action: AxAction, value?: string): Promise<void>;
+  /**
+   * The focused element now, without a snapshot (no ref is made, none is dropped): null when nothing has
+   * the focus. Throws `AxError` as `axSnapshot` does (UNSUPPORTED when `ax` is false).
+   */
+  axFocused(): Promise<AxFocused | null>;
   close(): void;
 }
 
@@ -134,7 +146,10 @@ export interface ToolContext {
   show(a: Omit<ActionEvent, "type" | "id">): void;
   note(n: Omit<NoteEvent, "type">): void;
   clearNotes(): void;
-  /** Ask the person aloud and on the overlay; resolves with their answer, false on interrupt or after 30 s. */
+  /**
+   * Ask the person aloud and on the overlay; resolves with their answer (the card's keys, or a plain yes or no
+   * said aloud), false on an interrupt, at the end, or after 30 s. A no drops the serial calls queued behind it.
+   */
   confirm(question: string): Promise<boolean>;
   /** A sharp screenshot is sent to the model after this tool ends (the session core does it once per batch). */
   wantScreenshot(): void;
@@ -174,10 +189,14 @@ export type ClientMessage =
 
 export type SessionState = "connecting" | "listening" | "thinking" | "speaking" | "acting" | "paused" | "ended";
 
+/** What an action does, for the overlay's drawing: one per `computer` line, `element` for `ui_act`. */
+export type ActionKind = "pointer" | "click" | "drag" | "scroll" | "type" | "key" | "wait" | "element";
+
 export type ActionEvent = {
   type: "action";
   id: string;
   phase: "start" | "done" | "cancelled" | "failed";
+  kind: ActionKind;
   /** A few words for the overlay ("click Save", "type 12 characters"). */
   label: string;
   /** Where on the screen, as fractions: a point and, for an element, its box. */
@@ -189,14 +208,36 @@ export type NoteEvent = { type: "note"; id: string; text: string; /** Fractions 
 
 /** Session core → client, as JSON text. Binary frames are the model's speech (PCM, `ready.audio.sampleRate`). */
 export type ServerMessage =
-  | { type: "ready"; id: string; model: string; input: boolean; ax: boolean; screen: { width: number; height: number }; audio: { sampleRate: number } }
+  /** `display`: the captured display's id as the helper reports it (macOS: the CGDirectDisplayID, which is Electron's `Display.id`), when it does. */
+  | { type: "ready"; id: string; model: string; input: boolean; ax: boolean; screen: { width: number; height: number }; display?: number; audio: { sampleRate: number } }
   | { type: "state"; state: SessionState; reason?: string }
+  /** `text` is the whole line so far: it replaces the line's last caption; `final` ends the line. */
   | { type: "caption"; role: "user" | "assistant"; text: string; final: boolean }
   | ActionEvent
   | NoteEvent
   | { type: "notes.clear" }
   | { type: "confirm"; id: string; question: string }
+  /** The question `id` is settled, however: the card goes (`answer`: from the client or said aloud). */
+  | { type: "confirm.done"; id: string; allow: boolean; reason: "answer" | "timeout" | "interrupt" | "ended" }
   /** Drop the speech still queued for the speaker (the person spoke over it). */
   | { type: "flush" }
   | { type: "error"; code: "invalid_request" | "local_only" | "no_model" | "no_host" | "unavailable" | "busy"; message: string }
   | { type: "closed"; reason: string };
+
+// ───────────────────────────── the status ─────────────────────────────
+
+/** `GET /api/livedesk/status` (api.ts): whether a session could open now, and if not, why. */
+export type LivedeskStatus = {
+  ok: true;
+  /** SPACE_LIVEDESK=1. */
+  on: boolean;
+  /** The realtime model a session would use. */
+  model?: string;
+  viewOnly: boolean;
+  /** A session is open now. */
+  active: boolean;
+  idleMs: number;
+  maxMs: number;
+  /** Why a session cannot open, in words; empty when it can. */
+  missing: string[];
+};

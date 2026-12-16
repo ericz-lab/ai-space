@@ -1,0 +1,205 @@
+import type { LiveDeskHost } from "./host.ts";
+import { type AxAction, AxError, type AxErrorCode, type AxFocused, type AxNode, type AxSnapshot, type AxSnapshotOptions, type DeskInput } from "./types.ts";
+
+/**
+ * A `DeskHost` with no screen behind it: for the other parts' tests and for a dry run of a session
+ * (docs/livedesk.md#code). Frames, screenshots, the accessibility tree and the frontmost app are
+ * scripted; every input and every action is recorded, in order, in `log`. Refs follow the real rule
+ * (docs/livedesk.md#the-accessibility-tree): `@<snapshot id>:e<n>`, valid for the last four snapshots,
+ * anything else STALE_REF; a snapshot past `maxNodes` is cut, and a node listed whose children were cut
+ * gets a ref with no actions (for `root`). Nothing here touches the real screen, mouse or keyboard: the
+ * dry run (`SPACE_LIVEDESK_FAKE`, docs/livedesk.md#trying-it-without-a-model) injects no input.
+ */
+
+export type FakeDeskHostOptions = {
+  width?: number;
+  height?: number;
+  input?: boolean;
+  ax?: boolean;
+  viewOnly?: boolean;
+  frontmost?: { app: string; bundle?: string; window?: string };
+  /** The tree a snapshot returns, refs left out (the fake numbers the nodes with `actions`); default a window with a Save button and a text field. */
+  tree?: AxNode | ((o: AxSnapshotOptions) => AxNode);
+  /** The screenshot's JPEG; default a few bytes that start and end as a JPEG does. */
+  jpeg?: Uint8Array;
+  /** What `axFocused` answers; default the tree's first node marked `focused`, else null. */
+  focused?: AxFocused | null;
+  /** The captured display's id (`ready.display`); default none. */
+  display?: number;
+  /** Every ax call fails with this code, or the one the function gives (undefined: it succeeds). */
+  axError?: AxErrorCode | ((call: FakeAxCall) => AxErrorCode | undefined);
+};
+
+export type FakeAxCall = { op: "front" } | { op: "focused" } | { op: "snapshot"; options: AxSnapshotOptions } | { op: "act"; ref: string; action: AxAction; value?: string };
+
+export type FakeHostRecord = { kind: "input"; input: DeskInput } | { kind: "act"; ref: string; action: AxAction; value?: string } | { kind: "screenshot"; maxWidth: number } | { kind: "snapshot"; options: AxSnapshotOptions } | { kind: "focused" };
+
+const DEFAULT_TREE: AxNode = {
+  role: "window",
+  name: "Untitled",
+  children: [
+    { role: "button", name: "Save", actions: ["press"], box: [0.1, 0.1, 0.05, 0.02], enabled: true },
+    { role: "textField", name: "Title", value: "", actions: ["focus", "setValue"], box: [0.2, 0.2, 0.3, 0.03] },
+  ],
+};
+const DEFAULT_JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0xff, 0xd9]);
+
+export class FakeDeskHost implements LiveDeskHost {
+  readonly width: number;
+  readonly height: number;
+  readonly input: boolean;
+  readonly ax: boolean;
+  readonly display: number | undefined;
+  closed = false;
+  closeReason = "";
+  /** Everything asked of the host, in order. */
+  readonly log: FakeHostRecord[] = [];
+  /** The DeskInput values sent, in order. */
+  readonly inputs: DeskInput[] = [];
+  /** The accessibility actions taken, in order. */
+  readonly actions: { ref: string; action: AxAction; value?: string }[] = [];
+  frontmost: { app: string; bundle?: string; window?: string };
+
+  private frameCbs: ((jpeg: Uint8Array) => void)[] = [];
+  private userCbs: ((kind: "pointer" | "key") => void)[] = [];
+  private closedCbs: ((reason: string) => void)[] = [];
+  private snapshots: { id: string; refs: Set<string> }[] = [];
+  private seq = 0;
+
+  constructor(private readonly o: FakeDeskHostOptions = {}) {
+    this.width = o.width ?? 1920;
+    this.height = o.height ?? 1080;
+    this.input = (o.input ?? true) && !o.viewOnly;
+    this.ax = o.ax ?? true;
+    this.display = o.display;
+    this.frontmost = o.frontmost ?? { app: "Notes", bundle: "com.apple.Notes", window: "Untitled" };
+  }
+
+  // ── scripting ──
+
+  /** A frame of the continuous layer, as the real host forwards it (already deduplicated). */
+  pushFrame(jpeg: Uint8Array): void {
+    for (const cb of this.frameCbs) cb(jpeg);
+  }
+
+  /** The person used the mouse or keyboard. */
+  userInput(kind: "pointer" | "key"): void {
+    for (const cb of this.userCbs) cb(kind);
+  }
+
+  /** The host ends by itself (a locked screen, the helper exited). */
+  end(reason: string): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.closeReason = reason;
+    for (const cb of this.closedCbs.splice(0)) cb(reason);
+  }
+
+  // ── DeskHost ──
+
+  onFrame(cb: (jpeg: Uint8Array) => void): void {
+    this.frameCbs.push(cb);
+  }
+
+  onUserInput(cb: (kind: "pointer" | "key") => void): void {
+    this.userCbs.push(cb);
+  }
+
+  onClosed(cb: (reason: string) => void): void {
+    if (this.closed) queueMicrotask(() => cb(this.closeReason));
+    else this.closedCbs.push(cb);
+  }
+
+  async screenshot(maxWidth = 1920): Promise<{ jpeg: Uint8Array; width: number; height: number }> {
+    this.alive();
+    this.log.push({ kind: "screenshot", maxWidth });
+    const w = Math.min(maxWidth, this.width);
+    return { jpeg: this.o.jpeg ?? DEFAULT_JPEG, width: w, height: Math.round((this.height * w) / this.width) };
+  }
+
+  send(input: DeskInput): void {
+    if (this.o.viewOnly) throw new Error("view only: input is off (SPACE_LIVEDESK_VIEW_ONLY)");
+    if (!this.input) throw new Error("input cannot be injected on this machine");
+    this.alive();
+    this.inputs.push(input);
+    this.log.push({ kind: "input", input });
+  }
+
+  async frontmostApp(): Promise<{ app: string; bundle?: string; window?: string }> {
+    this.axCheck({ op: "front" });
+    return { ...this.frontmost };
+  }
+
+  async axSnapshot(options: AxSnapshotOptions = {}): Promise<AxSnapshot> {
+    this.axCheck({ op: "snapshot", options });
+    this.log.push({ kind: "snapshot", options });
+    const id = `s${++this.seq}`;
+    const refs = new Set<string>();
+    const base = typeof this.o.tree === "function" ? this.o.tree(options) : (this.o.tree ?? DEFAULT_TREE);
+    let n = 0;
+    // Nodes left of the budget; the root always comes.
+    let budget = Math.max(1, options.maxNodes ?? 400);
+    let complete = true;
+    const ref = (out: AxNode) => {
+      out.ref = `@${id}:e${++n}`;
+      refs.add(out.ref);
+    };
+    const number = (node: AxNode): AxNode => {
+      budget--;
+      const { children, ref: _given, ...rest } = node;
+      const out: AxNode = { ...rest };
+      if (node.actions?.length) ref(out);
+      if (children?.length) {
+        const kept: AxNode[] = [];
+        for (const c of children) {
+          if (budget <= 0) {
+            complete = false;
+            break;
+          }
+          kept.push(number(c));
+        }
+        if (kept.length < children.length && !out.ref) ref(out);
+        if (kept.length) out.children = kept;
+      }
+      return out;
+    };
+    const tree = number(base);
+    this.snapshots.push({ id, refs });
+    if (this.snapshots.length > 4) this.snapshots.shift();
+    return { id, app: options.app ?? this.frontmost.app, ...(this.frontmost.window ? { window: this.frontmost.window } : {}), complete, refCount: refs.size, tree };
+  }
+
+  async axAct(ref: string, action: AxAction, value?: string): Promise<void> {
+    if (this.o.viewOnly) throw new Error("view only: actions are off (SPACE_LIVEDESK_VIEW_ONLY)");
+    this.axCheck({ op: "act", ref, action, ...(value !== undefined ? { value } : {}) });
+    if (!this.snapshots.some((s) => s.refs.has(ref))) throw new AxError("STALE_REF", `no ref ${ref}`);
+    const rec = { ref, action, ...(value !== undefined ? { value } : {}) };
+    this.actions.push(rec);
+    this.log.push({ kind: "act", ...rec });
+  }
+
+  async axFocused(): Promise<AxFocused | null> {
+    this.axCheck({ op: "focused" });
+    this.log.push({ kind: "focused" });
+    if (this.o.focused !== undefined) return this.o.focused;
+    const base = typeof this.o.tree === "function" ? this.o.tree({}) : (this.o.tree ?? DEFAULT_TREE);
+    const find = (n: AxNode): AxNode | undefined => (n.focused ? n : (n.children ?? []).map(find).find((f) => f !== undefined));
+    const f = find(base);
+    return f ? { role: f.role, secure: /secure|password/i.test(f.role), ...(f.name ? { name: f.name } : {}) } : null;
+  }
+
+  close(): void {
+    this.end("closed");
+  }
+
+  private alive(): void {
+    if (this.closed) throw new Error(`the desk host has ended: ${this.closeReason}`);
+  }
+
+  private axCheck(call: FakeAxCall): void {
+    if (this.closed) throw new AxError("FAILED", `the desk host has ended: ${this.closeReason}`);
+    if (!this.ax) throw new AxError("UNSUPPORTED", "the accessibility tree cannot be read on this machine");
+    const code = typeof this.o.axError === "function" ? this.o.axError(call) : this.o.axError;
+    if (code) throw new AxError(code, `fake ${code}`);
+  }
+}

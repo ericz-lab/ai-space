@@ -37,6 +37,7 @@ import { describeSkillLinks, linkSkills } from "./space/skills.ts";
 import { localMachine, syncGuide } from "./space/guide.ts";
 import { TerminalService, TerminalStore, createTerminalRoutes, terminalWebSocket } from "./space/terminal/index.ts";
 import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/desktop/index.ts";
+import { LIVEDESK_DELEGATE_TAG, createLivedesk } from "./space/livedesk/index.ts";
 import { DEVELOP_TITLE_TAG, DevelopService, DevelopStatus, DevelopStatusStore, DevelopStore, TurnLog, createDevelopRoutes, developReplyPort } from "./space/develop/index.ts";
 import { PanelService } from "./space/develop/panels.ts";
 import { createDevelopPanelRoutes } from "./space/develop/panels-api.ts";
@@ -1093,6 +1094,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // A panel on this very machine views its own screen (`here`): the local-open rule's test of the request, whether or not
   // SPACE_LOCAL_OPEN hands out loopback addresses.
   const desktopRoutes = createDesktopRoutes({ service: desktop, name: config.name, hub: peers, link: peerLink, localViewer: (req, server) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) }) });
+  // Live Desk (docs/livedesk.md): a realtime model that hears, sees and acts on this machine's screen; off by default,
+  // its socket only for a person's client or panel on this machine (the desktop's `here` test).
+  const livedesk = createLivedesk({ env, dataDir: ws.data, gateway: modelGateway, model, delegateModel: () => appModels.resolve(SPACE_APP, LIVEDESK_DELEGATE_TAG).model, localViewer: (req, server) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) }) });
 
   // This Space as a peer (docs/peers.md): the same /api/peer/* handlers behind SPACE_HUB_TOKEN over HTTPS and behind a
   // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant.
@@ -1266,6 +1270,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", peerRoutes],
       ["owner", terminalRoutes],
       ["owner", desktopRoutes],
+      ["owner", livedesk.routes],
       // `space peer migrate` on a hub (docs/peers.md#moving-a-legacy-peer); the peer's side is the adopt route below.
       ["owner", createMigrateRoutes({ token: config.apiToken, deps: { hub: peers, connections: packageConnections, links: packageLinks, connectionPeers, catalogue: packageCatalogue, envFile: ws.envFile, env, ...(panelBase ? { hubUrl: panelBase } : {}), ...(config.router.domain ? { domain: config.router.domain } : {}) } })],
       // The built-in model gateway: its own token check (ai-space's issued tokens) and loopback only (docs/model-gateway.md).
@@ -1411,6 +1416,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     memorySync.stop();
     terminal.stop();
     desktop.stop();
+    livedesk.service.stop();
     router.stop();
     connectionPeers.close();
     stopCounterparts();

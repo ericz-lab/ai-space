@@ -1,0 +1,492 @@
+import { join } from "node:path";
+import { type HelperHandle, type HelperOptions, type HostProbe, probeHost, startHelper } from "../desktop/helper.ts";
+import { NO_SCREEN_LOCK, type ScreenLock, screenLockFor } from "../desktop/screen-lock.ts";
+import { type AxAction, AxError, type AxErrorCode, type AxFocused, type AxNode, type AxSnapshot, type AxSnapshotOptions, type DeskHost, type DeskInput } from "./types.ts";
+
+/**
+ * Live Desk's view of this machine's desktop (docs/livedesk.md#reading-the-screen-three-layers), over
+ * the desktop helper (docs/desktop.md#between-ai-space-and-the-helper): one helper per session, in
+ * pictures mode at about one frame a second and 1024 px wide, the pointer drawn into the picture so the
+ * model sees where it is. On the same helper: `snap` for the sharp screenshot, `ax` for the
+ * accessibility tree, `watchInput` for the person's own mouse and keyboard, and the desktop's input
+ * messages for `send`.
+ *
+ * A locked screen ends it, as it ends a desktop session (docs/desktop.md#a-locked-screen), and so does
+ * the helper's exit: both reach `onClosed` with the reason.
+ */
+
+/** The continuous layer: at most one frame a second, about 1024 px wide. */
+export const FRAME_WIDTH = 1024;
+export const FRAME_GAP_MS = 1000;
+/** A still screen still sends its picture this often, so the model's view does not go stale. */
+export const FRAME_REFRESH_MS = 10_000;
+export const SNAP_TIMEOUT_MS = 5000;
+export const AX_TIMEOUT_MS = 6000;
+/** How long the helper may take to say `ready` (the macOS helper re-executes itself first). */
+export const READY_TIMEOUT_MS = 20_000;
+/** How often the screen lock is read while the host is open. */
+export const LOCK_POLL_MS = 5000;
+export const REASON_LOCKED = "screen locked";
+export const REASON_CLOSED = "closed";
+
+/** Timers the frame gate uses; tests inject a clock they move by hand. */
+export type Clock = {
+  now(): number;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+};
+
+const realClock: Clock = {
+  now: () => Date.now(),
+  setTimeout: (fn, ms) => {
+    const t = setTimeout(fn, ms);
+    t.unref?.();
+    return t;
+  },
+  clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+};
+
+export type DeskHostOptions = {
+  /** The workspace's data directory: the Wayland restore token is kept where the desktop keeps it. */
+  dataDir: string;
+  /** The host's probe; default `probeHost()` (on macOS it builds the helper the default argv needs). */
+  probe?: HostProbe;
+  /** The helper program before its arguments (tests start fake_helper.ts); default the desktop's own. */
+  argv?: string[];
+  env?: Record<string, string | undefined>;
+  /** It watches and talks, never acts (SPACE_LIVEDESK_VIEW_ONLY): `send` and `axAct` throw. */
+  viewOnly?: boolean;
+  /** Default: loginctl on Linux, nothing elsewhere (screen-lock.ts). */
+  screenLock?: ScreenLock;
+  clock?: Clock;
+  snapTimeoutMs?: number;
+  axTimeoutMs?: number;
+  readyTimeoutMs?: number;
+  lockPollMs?: number;
+  log?: (line: string) => void;
+};
+
+/** A `DeskHost` that also says when it ended by itself (a locked screen, the helper's exit) or by `close()`. */
+export interface LiveDeskHost extends DeskHost {
+  /** Called once, with the reason; at once when the host has already ended. */
+  onClosed(cb: (reason: string) => void): void;
+  readonly closed: boolean;
+  /** The helper's process id, for the log; none on a fake. */
+  readonly pid?: number;
+  /** The captured display's id as the helper's `ready` says it (macOS: the CGDirectDisplayID); none when it does not. */
+  readonly display?: number;
+}
+
+export async function openDeskHost(opts: DeskHostOptions): Promise<LiveDeskHost> {
+  const screen = opts.screenLock ?? screenLockFor();
+  // Before the helper starts, as the desktop does: GNOME's portal refuses a locked session anyway.
+  const lock = await screen.state().catch(() => null);
+  if (lock?.locked) throw new Error(REASON_LOCKED);
+  const probe = opts.probe ?? (opts.argv ? undefined : await probeHost(process.platform, opts.env ?? process.env, { requestPermissions: false }));
+  if (probe && !probe.capture) throw new Error(`no desktop capture here: ${probe.missing.join("; ") || "unknown"}`);
+  const host = new HelperDeskHost(opts, probe, screen === NO_SCREEN_LOCK ? undefined : screen);
+  await host.started;
+  return host;
+}
+
+type Pending = { resolve(e: Record<string, unknown>): void; reject(err: Error): void; timer: unknown };
+
+class HelperDeskHost implements LiveDeskHost {
+  width = 0;
+  height = 0;
+  input = false;
+  ax = false;
+  closed = false;
+  display: number | undefined;
+  readonly started: Promise<void>;
+  readonly pid: number;
+
+  private readonly helper: HelperHandle;
+  private readonly clock: Clock;
+  private readonly gate: FrameGate;
+  private readonly pending = new Map<string, Pending>();
+  private readonly closedCbs: ((reason: string) => void)[] = [];
+  private readonly userCbs: ((kind: "pointer" | "key") => void)[] = [];
+  private reason = "";
+  private snap = false;
+  private watch = false;
+  private watching = false;
+  private seq = 0;
+  /** The buttons held by the last pointer message, kept when a wheel moves the pointer first. */
+  private buttons = 0;
+  private lockTimer: ReturnType<typeof setInterval> | undefined;
+  private settle: { resolve(): void; reject(e: Error): void } | undefined;
+
+  constructor(
+    private readonly opts: DeskHostOptions,
+    probe: HostProbe | undefined,
+    screen: ScreenLock | undefined,
+  ) {
+    this.clock = opts.clock ?? realClock;
+    this.gate = new FrameGate(this.clock);
+    this.width = probe?.screenWidth ?? 0;
+    this.height = probe?.screenHeight ?? 0;
+    this.started = new Promise<void>((resolve, reject) => {
+      this.settle = { resolve, reject };
+    });
+    const helperOpts: HelperOptions = {
+      ...(opts.argv ? { argv: opts.argv } : {}),
+      tokenFile: join(opts.dataDir, "desktop", "portal-token"),
+      mode: "pictures",
+      maxWidth: FRAME_WIDTH,
+      fps: 1,
+      // Pictures mode has no encoder to pace; the argument is required all the same.
+      bitrateKbps: 1000,
+      viewOnly: opts.viewOnly === true,
+      env: opts.env ?? process.env,
+      // Branch 2 is the pictures branch (JPEG); a video frame cannot come in pictures mode.
+      onFrame: (branch, _key, _time, data) => {
+        if (branch === 2 && !this.closed) this.gate.push(data);
+      },
+      onEvent: (e) => this.event(e),
+      onExit: (code, detail) => this.end(detail ? `helper: ${detail}` : `helper exited (${code ?? "signal"})`),
+    };
+    this.helper = startHelper(helperOpts);
+    this.pid = this.helper.pid;
+    const readyTimer = setTimeout(() => this.end("the helper did not start in time"), opts.readyTimeoutMs ?? READY_TIMEOUT_MS);
+    this.started.then(
+      () => clearTimeout(readyTimer),
+      () => clearTimeout(readyTimer),
+    );
+    if (screen) {
+      this.lockTimer = setInterval(() => {
+        void screen
+          .state()
+          .then((s) => {
+            if (s?.locked) this.end(REASON_LOCKED);
+          })
+          .catch(() => {});
+      }, opts.lockPollMs ?? LOCK_POLL_MS);
+      this.lockTimer.unref?.();
+    }
+  }
+
+  private event(e: Record<string, unknown>): void {
+    if (this.closed) return;
+    switch (e.type) {
+      case "ready": {
+        // The screen's own size, so the 0 to 1 grid maps to real pixels; the picture's when the helper does not say.
+        const sw = positive(e.sourceWidth);
+        const sh = positive(e.sourceHeight);
+        if (sw && sh) {
+          this.width = sw;
+          this.height = sh;
+        } else if (!this.width || !this.height) {
+          this.width = positive(e.width) ?? 0;
+          this.height = positive(e.height) ?? 0;
+        }
+        this.input = e.input === true && this.opts.viewOnly !== true;
+        this.ax = e.ax === true;
+        // A display's id (a window's capture has none): the client covers that display (`ready.display`).
+        this.display = typeof e.display === "number" && Number.isSafeInteger(e.display) && e.display >= 0 ? e.display : undefined;
+        this.snap = e.snap === true;
+        this.watch = e.watchInput === true;
+        if (this.userCbs.length) this.startWatching();
+        this.settle?.resolve();
+        this.settle = undefined;
+        return;
+      }
+      case "snap":
+      case "ax": {
+        const id = typeof e.id === "string" ? e.id : "";
+        const p = this.pending.get(id);
+        if (!p) return;
+        this.pending.delete(id);
+        this.clock.clearTimeout(p.timer);
+        p.resolve(e);
+        return;
+      }
+      case "userInput":
+        if (e.kind === "pointer" || e.kind === "key") for (const cb of this.userCbs) cb(e.kind);
+        return;
+      case "error":
+      case "closed":
+        this.end(String(e.error ?? e.reason ?? e.type).slice(0, 200));
+        return;
+    }
+  }
+
+  onFrame(cb: (jpeg: Uint8Array) => void): void {
+    this.gate.listen(cb);
+  }
+
+  onUserInput(cb: (kind: "pointer" | "key") => void): void {
+    this.userCbs.push(cb);
+    this.startWatching();
+  }
+
+  onClosed(cb: (reason: string) => void): void {
+    if (this.closed) queueMicrotask(() => cb(this.reason));
+    else this.closedCbs.push(cb);
+  }
+
+  private startWatching(): void {
+    if (this.watching || !this.watch || this.closed) return;
+    this.watching = true;
+    this.helper.send({ type: "watchInput", on: true });
+  }
+
+  async screenshot(maxWidth = 1920): Promise<{ jpeg: Uint8Array; width: number; height: number }> {
+    if (!this.snap) throw new Error("this desktop helper cannot take a screenshot (no snap)");
+    const width = Math.max(64, Math.min(7680, Math.round(maxWidth) || 1920));
+    const e = await this.request("snap", { maxWidth: width }, this.opts.snapTimeoutMs ?? SNAP_TIMEOUT_MS, () => new Error("screenshot timed out"));
+    if (typeof e.error === "string") throw new Error(`screenshot failed: ${e.error.slice(0, 200)}`);
+    const w = positive(e.width);
+    const h = positive(e.height);
+    if (typeof e.jpeg !== "string" || !w || !h) throw new Error("screenshot failed: the helper's answer is malformed");
+    return { jpeg: Uint8Array.from(Buffer.from(e.jpeg, "base64")), width: w, height: h };
+  }
+
+  send(input: DeskInput): void {
+    if (this.opts.viewOnly) throw new Error("view only: input is off (SPACE_LIVEDESK_VIEW_ONLY)");
+    if (!this.input) throw new Error("input cannot be injected on this machine (Accessibility not granted?)");
+    if (this.closed) throw new Error(`the desk host has ended: ${this.reason}`);
+    // The helper's pointer message is already on the 0 to 1 grid of the picture (docs/desktop.md#the-socket).
+    switch (input.type) {
+      case "pointer":
+        this.buttons = int(input.buttons) & 7;
+        this.helper.send({ type: "pointer", x: frac(input.x), y: frac(input.y), buttons: this.buttons });
+        return;
+      case "wheel":
+        // The helper's wheel scrolls where the pointer is: put it there first, buttons as they were.
+        this.helper.send({ type: "pointer", x: frac(input.x), y: frac(input.y), buttons: this.buttons });
+        this.helper.send({ type: "wheel", dx: clamp(fin(input.dx), -5000, 5000), dy: clamp(fin(input.dy), -5000, 5000) });
+        return;
+      case "key":
+        this.helper.send({ type: "key", code: String(input.code).slice(0, 32), key: String(input.key).slice(0, 8), down: input.down === true });
+        return;
+      case "text": {
+        const text = cleanText(input.text);
+        if (text) this.helper.send({ type: "text", text });
+        return;
+      }
+    }
+  }
+
+  async frontmostApp(): Promise<{ app: string; bundle?: string; window?: string }> {
+    const e = await this.axRequest({ op: "front" });
+    const f = e.front;
+    if (!f || typeof f !== "object" || typeof (f as Record<string, unknown>).app !== "string") throw new AxError("FAILED", "the helper's answer is malformed");
+    const r = f as Record<string, unknown>;
+    return { app: String(r.app), ...(typeof r.bundle === "string" ? { bundle: r.bundle } : {}), ...(typeof r.window === "string" ? { window: r.window } : {}) };
+  }
+
+  async axSnapshot(o: AxSnapshotOptions = {}): Promise<AxSnapshot> {
+    const e = await this.axRequest({
+      op: "snapshot",
+      ...(o.app ? { app: o.app } : {}),
+      interactive: o.interactive !== false,
+      ...(o.root ? { root: o.root } : {}),
+      maxNodes: Math.max(1, Math.min(5000, Math.round(o.maxNodes ?? 400))),
+    });
+    const snap = axSnapshotOf(e.snapshot);
+    if (!snap) throw new AxError("FAILED", "the helper's snapshot is malformed");
+    return snap;
+  }
+
+  async axAct(ref: string, action: AxAction, value?: string): Promise<void> {
+    if (this.opts.viewOnly) throw new Error("view only: actions are off (SPACE_LIVEDESK_VIEW_ONLY)");
+    await this.axRequest({ op: "act", ref, action, ...(value !== undefined ? { value } : {}) });
+  }
+
+  async axFocused(): Promise<AxFocused | null> {
+    const e = await this.axRequest({ op: "focused" });
+    return axFocusedOf(e.focused);
+  }
+
+  close(): void {
+    this.end(REASON_CLOSED);
+  }
+
+  private async axRequest(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (!this.ax) throw new AxError("UNSUPPORTED", "the accessibility tree cannot be read on this machine");
+    const e = await this.request("ax", body, this.opts.axTimeoutMs ?? AX_TIMEOUT_MS, () => new AxError("TIMEOUT", "the accessibility call timed out"));
+    if (e.ok === true) return e;
+    throw new AxError(axCode(e.code), typeof e.message === "string" ? e.message.slice(0, 300) : "the accessibility call failed");
+  }
+
+  /** One command to the helper, answered by an event of the same type and id. */
+  private request(type: "snap" | "ax", body: Record<string, unknown>, timeoutMs: number, timeout: () => Error): Promise<Record<string, unknown>> {
+    if (this.closed) return Promise.reject(type === "ax" ? new AxError("FAILED", `the desk host has ended: ${this.reason}`) : new Error(`the desk host has ended: ${this.reason}`));
+    const id = `${type === "snap" ? "p" : "a"}${++this.seq}`;
+    return new Promise((resolve, reject) => {
+      const timer = this.clock.setTimeout(() => {
+        this.pending.delete(id);
+        reject(timeout());
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      this.helper.send({ type, id, ...body });
+    });
+  }
+
+  private end(reason: string): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.reason = reason;
+    if (this.lockTimer) clearInterval(this.lockTimer);
+    this.gate.stop();
+    this.helper.kill();
+    for (const [id, p] of this.pending) {
+      this.clock.clearTimeout(p.timer);
+      p.reject(id.startsWith("a") ? new AxError("FAILED", `the desk host has ended: ${reason}`) : new Error(`the desk host has ended: ${reason}`));
+    }
+    this.pending.clear();
+    this.settle?.reject(new Error(reason));
+    this.settle = undefined;
+    this.opts.log?.(`desk host ended: ${reason}`);
+    for (const cb of this.closedCbs.splice(0)) cb(reason);
+  }
+}
+
+/**
+ * The continuous layer's pacing (docs/livedesk.md#reading-the-screen-three-layers): a frame goes on only
+ * when its bytes differ from the last one sent, at most one per `FRAME_GAP_MS` (a change inside the gap
+ * waits for its end, the latest picture winning), and the last picture goes again after
+ * `FRAME_REFRESH_MS` without one, also when a damage-driven capture sends nothing on a still screen.
+ */
+export class FrameGate {
+  private cbs: ((jpeg: Uint8Array) => void)[] = [];
+  private lastHash: bigint | number | undefined;
+  private lastFrame: Uint8Array | undefined;
+  private lastAt = Number.NEGATIVE_INFINITY;
+  private held: Uint8Array | undefined;
+  private heldTimer: unknown;
+  private refreshTimer: unknown;
+  private stopped = false;
+
+  constructor(
+    private readonly clock: Clock,
+    private readonly gapMs = FRAME_GAP_MS,
+    private readonly refreshMs = FRAME_REFRESH_MS,
+  ) {}
+
+  listen(cb: (jpeg: Uint8Array) => void): void {
+    this.cbs.push(cb);
+  }
+
+  push(jpeg: Uint8Array): void {
+    if (this.stopped) return;
+    const hash = Bun.hash(jpeg);
+    const now = this.clock.now();
+    if (hash === this.lastHash) {
+      // The screen went back to what the model already has: a change held inside the gap is void.
+      this.held = undefined;
+      // The same picture: dropped, unless the view is due a refresh (the refresh timer covers a silent source).
+      if (now - this.lastAt >= this.refreshMs) this.emit(jpeg, hash, now);
+      return;
+    }
+    if (now - this.lastAt >= this.gapMs) {
+      this.emit(jpeg, hash, now);
+      return;
+    }
+    this.held = jpeg;
+    if (this.heldTimer === undefined) {
+      this.heldTimer = this.clock.setTimeout(() => {
+        this.heldTimer = undefined;
+        const f = this.held;
+        this.held = undefined;
+        if (!f || this.stopped) return;
+        const h = Bun.hash(f);
+        if (h !== this.lastHash) this.emit(f, h, this.clock.now());
+      }, this.gapMs - (now - this.lastAt));
+    }
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.heldTimer !== undefined) this.clock.clearTimeout(this.heldTimer);
+    if (this.refreshTimer !== undefined) this.clock.clearTimeout(this.refreshTimer);
+    this.heldTimer = this.refreshTimer = undefined;
+  }
+
+  private emit(jpeg: Uint8Array, hash: bigint | number, now: number): void {
+    this.lastHash = hash;
+    this.lastFrame = jpeg;
+    this.lastAt = now;
+    this.held = undefined;
+    if (this.refreshTimer !== undefined) this.clock.clearTimeout(this.refreshTimer);
+    this.refreshTimer = this.clock.setTimeout(() => {
+      this.refreshTimer = undefined;
+      if (this.lastFrame && !this.stopped) this.emit(this.lastFrame, hash, this.clock.now());
+    }, this.refreshMs);
+    for (const cb of this.cbs) cb(jpeg);
+  }
+}
+
+const AX_CODES: readonly AxErrorCode[] = ["STALE_REF", "NO_PERMISSION", "UNSUPPORTED", "NOT_FOUND", "FAILED", "TIMEOUT"];
+const axCode = (v: unknown): AxErrorCode => (AX_CODES.includes(v as AxErrorCode) ? (v as AxErrorCode) : "FAILED");
+
+const AX_ACTIONS: readonly AxAction[] = ["press", "focus", "setValue", "showMenu", "increment", "decrement", "scrollTo"];
+const MAX_DEPTH = 64;
+
+/** The helper's `focused` answer: null for nothing focused; anything else malformed is FAILED. */
+export function axFocusedOf(raw: unknown): AxFocused | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== "object" || typeof (raw as Record<string, unknown>).role !== "string") throw new AxError("FAILED", "the helper's focused answer is malformed");
+  const r = raw as Record<string, unknown>;
+  return { role: String(r.role).slice(0, 64), secure: r.secure === true, ...(typeof r.name === "string" && r.name ? { name: r.name.slice(0, 200) } : {}) };
+}
+
+/** The helper's snapshot, checked node by node: only the fields of `AxNode`, with their types. */
+export function axSnapshotOf(raw: unknown): AxSnapshot | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== "string" || typeof r.app !== "string") return undefined;
+  const tree = axNodeOf(r.tree, 0);
+  if (!tree) return undefined;
+  return {
+    id: r.id,
+    app: r.app,
+    ...(typeof r.window === "string" ? { window: r.window } : {}),
+    complete: r.complete !== false,
+    refCount: typeof r.refCount === "number" && Number.isFinite(r.refCount) ? Math.max(0, Math.round(r.refCount)) : 0,
+    tree,
+  };
+}
+
+function axNodeOf(raw: unknown, depth: number): AxNode | undefined {
+  if (!raw || typeof raw !== "object" || depth > MAX_DEPTH) return undefined;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.role !== "string") return undefined;
+  const n: AxNode = { role: r.role };
+  if (typeof r.name === "string") n.name = r.name;
+  if (typeof r.value === "string") n.value = r.value;
+  if (typeof r.ref === "string") n.ref = r.ref;
+  if (Array.isArray(r.actions)) {
+    const actions = r.actions.filter((a): a is AxAction => AX_ACTIONS.includes(a as AxAction));
+    if (actions.length) n.actions = actions;
+  }
+  if (Array.isArray(r.box) && r.box.length === 4 && r.box.every((v) => typeof v === "number" && Number.isFinite(v))) {
+    n.box = [r.box[0], r.box[1], r.box[2], r.box[3]] as [number, number, number, number];
+  }
+  if (typeof r.focused === "boolean") n.focused = r.focused;
+  if (typeof r.enabled === "boolean") n.enabled = r.enabled;
+  if (Array.isArray(r.children)) {
+    const kids = r.children.map((c) => axNodeOf(c, depth + 1)).filter((c): c is AxNode => c !== undefined);
+    if (kids.length) n.children = kids;
+  }
+  return n;
+}
+
+/**
+ * Text as the helper types it, cleaned as the desktop service cleans a paste (service.ts `cleanText`,
+ * not imported: that module brings the whole desktop service): line ends as newlines, tabs kept, other
+ * control characters dropped, at most 2000 characters.
+ */
+export function cleanText(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const text = raw.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g, "");
+  return [...text].slice(0, MAX_TEXT_CHARS).join("");
+}
+const MAX_TEXT_CHARS = 2000;
+
+const fin = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+const int = (v: unknown): number => Math.trunc(fin(v));
+const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+const frac = (v: unknown): number => clamp(fin(v), 0, 1);
+const positive = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : undefined);

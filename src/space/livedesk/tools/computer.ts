@@ -1,0 +1,484 @@
+/**
+ * `computer(commands)` (docs/livedesk.md#tools): pointer and keyboard on this screen, as lines of a
+ * small language on a 0 to 1000 grid of the captured display.
+ *
+ * One call carries a batch of lines so the model plans a few steps at once and the session core sends
+ * one sharp screenshot after it. The whole batch is parsed before anything runs: a typo on line 4 must
+ * not leave lines 1 to 3 done. Lines run with short, human-like timing (the pointer glides in a few
+ * steps) so the person can follow what happens and speak over it; `ctx.signal` is checked between
+ * every step, and whatever is held down is released on the way out, also when cancelled.
+ *
+ * Keys go out as DOM `KeyboardEvent.code` / `key` pairs, the same values the desktop viewer sends and
+ * the helpers map (`keycodes` in src/space/desktop/macos_helper.swift, linux_helper.py).
+ */
+import { type ActionKind, Cancelled, type DeskHost, type DeskInput, type Tool, type ToolContext } from "../types.ts";
+import { sleep } from "./args.ts";
+import { checkFocus, checkFront } from "./guard.ts";
+
+export type KeySpec = { code: string; key: string };
+export type Chord = { mods: KeySpec[]; key: KeySpec; text: string };
+type Point = { x: number; y: number };
+
+export type Command =
+  | { op: "click" | "double" | "right" | "move"; at: Point }
+  | { op: "drag"; from: Point; to: Point }
+  | { op: "scroll"; at: Point; dx: number; dy: number }
+  | { op: "type"; text: string }
+  | { op: "key"; chords: Chord[] }
+  | { op: "wait"; ms: number };
+
+export type Line = Command & { line: number };
+
+export type Parsed = { ok: true; lines: Line[] } | { ok: false; error: string; line: number };
+
+const MAX_LINES = 50;
+const MAX_TEXT = 2000;
+const MAX_WAIT = 5000;
+const MAX_SCROLL = 5000;
+
+const MODS: Record<string, KeySpec> = {
+  cmd: { code: "MetaLeft", key: "Meta" },
+  command: { code: "MetaLeft", key: "Meta" },
+  meta: { code: "MetaLeft", key: "Meta" },
+  super: { code: "MetaLeft", key: "Meta" },
+  win: { code: "MetaLeft", key: "Meta" },
+  ctrl: { code: "ControlLeft", key: "Control" },
+  control: { code: "ControlLeft", key: "Control" },
+  alt: { code: "AltLeft", key: "Alt" },
+  option: { code: "AltLeft", key: "Alt" },
+  opt: { code: "AltLeft", key: "Alt" },
+  shift: { code: "ShiftLeft", key: "Shift" },
+};
+const SHIFT = MODS.shift as KeySpec;
+
+const NAMED: Record<string, KeySpec> = {
+  enter: { code: "Enter", key: "Enter" },
+  return: { code: "Enter", key: "Enter" },
+  tab: { code: "Tab", key: "Tab" },
+  esc: { code: "Escape", key: "Escape" },
+  escape: { code: "Escape", key: "Escape" },
+  space: { code: "Space", key: " " },
+  backspace: { code: "Backspace", key: "Backspace" },
+  delete: { code: "Delete", key: "Delete" },
+  up: { code: "ArrowUp", key: "ArrowUp" },
+  down: { code: "ArrowDown", key: "ArrowDown" },
+  left: { code: "ArrowLeft", key: "ArrowLeft" },
+  right: { code: "ArrowRight", key: "ArrowRight" },
+  arrowup: { code: "ArrowUp", key: "ArrowUp" },
+  arrowdown: { code: "ArrowDown", key: "ArrowDown" },
+  arrowleft: { code: "ArrowLeft", key: "ArrowLeft" },
+  arrowright: { code: "ArrowRight", key: "ArrowRight" },
+  home: { code: "Home", key: "Home" },
+  end: { code: "End", key: "End" },
+  pageup: { code: "PageUp", key: "PageUp" },
+  pagedown: { code: "PageDown", key: "PageDown" },
+  plus: { code: "Equal", key: "+" },
+};
+for (let i = 1; i <= 12; i++) NAMED[`f${i}`] = { code: `F${i}`, key: `F${i}` };
+
+/** US layout: a character's physical key, and whether it needs shift. */
+const PUNCT: Record<string, [string, boolean]> = {
+  "-": ["Minus", false],
+  "=": ["Equal", false],
+  "[": ["BracketLeft", false],
+  "]": ["BracketRight", false],
+  "\\": ["Backslash", false],
+  ";": ["Semicolon", false],
+  "'": ["Quote", false],
+  ",": ["Comma", false],
+  ".": ["Period", false],
+  "/": ["Slash", false],
+  "`": ["Backquote", false],
+  "!": ["Digit1", true],
+  "@": ["Digit2", true],
+  "#": ["Digit3", true],
+  $: ["Digit4", true],
+  "%": ["Digit5", true],
+  "^": ["Digit6", true],
+  "&": ["Digit7", true],
+  "*": ["Digit8", true],
+  "(": ["Digit9", true],
+  ")": ["Digit0", true],
+  _: ["Minus", true],
+  "+": ["Equal", true],
+  "{": ["BracketLeft", true],
+  "}": ["BracketRight", true],
+  "|": ["Backslash", true],
+  ":": ["Semicolon", true],
+  '"': ["Quote", true],
+  "<": ["Comma", true],
+  ">": ["Period", true],
+  "?": ["Slash", true],
+  "~": ["Backquote", true],
+};
+
+/** One key name or character → its key and whether shift comes with it. */
+function keyOf(name: string): { spec: KeySpec; shift: boolean } | null {
+  const named = NAMED[name.toLowerCase()];
+  if (named) return { spec: named, shift: false };
+  if ([...name].length !== 1) return null;
+  if (/^[a-z]$/.test(name)) return { spec: { code: `Key${name.toUpperCase()}`, key: name }, shift: false };
+  if (/^[A-Z]$/.test(name)) return { spec: { code: `Key${name}`, key: name }, shift: true };
+  if (/^[0-9]$/.test(name)) return { spec: { code: `Digit${name}`, key: name }, shift: false };
+  const p = PUNCT[name];
+  if (p) return { spec: { code: p[0], key: name }, shift: p[1] };
+  // Another script's character: no physical key; the helper types it by its character.
+  return { spec: { code: "", key: name }, shift: false };
+}
+
+/** `cmd+shift+s`, `enter`, `cmd++`. */
+function parseChord(text: string): Chord | string {
+  let keyName: string;
+  let modNames: string[];
+  if (text === "+") {
+    keyName = "+";
+    modNames = [];
+  } else if (text.endsWith("++")) {
+    keyName = "+";
+    modNames = text.slice(0, -2).split("+");
+  } else {
+    const parts = text.split("+");
+    keyName = parts.pop() ?? "";
+    modNames = parts;
+  }
+  const mods: KeySpec[] = [];
+  for (const m of modNames) {
+    const spec = MODS[m.toLowerCase()];
+    if (!spec) return `unknown modifier "${m}" (use cmd, ctrl, alt, shift, meta)`;
+    if (!mods.includes(spec)) mods.push(spec);
+  }
+  // A modifier alone (`key shift`) is pressed and released like any key.
+  const lone = MODS[keyName.toLowerCase()];
+  if (lone) return { mods, key: lone, text };
+  const k = keyOf(keyName);
+  if (!k) return `unknown key "${keyName}"`;
+  if (k.shift && !mods.includes(SHIFT)) mods.push(SHIFT);
+  return { mods, key: k.spec, text };
+}
+
+function num(s: string | undefined): number | null {
+  if (s === undefined || !/^-?\d+(\.\d+)?$/.test(s)) return null;
+  return Number(s);
+}
+
+/** Parses grid coordinates in pairs; null with a message when one is missing or off the grid. */
+function points(words: string[], count: number): Point[] | string {
+  if (words.length !== count * 2) return `expected ${count * 2} numbers, got ${words.length}`;
+  const out: Point[] = [];
+  for (let i = 0; i < words.length; i += 2) {
+    const x = num(words[i]);
+    const y = num(words[i + 1]);
+    if (x === null || y === null) return `"${words[i]} ${words[i + 1]}" is not a point`;
+    if (x < 0 || x > 1000 || y < 0 || y > 1000) return `${x} ${y} is off the 0 to 1000 grid`;
+    out.push({ x: x / 1000, y: y / 1000 });
+  }
+  return out;
+}
+
+function parseLine(raw: string): Command | string {
+  const s = raw.trim();
+  const sp = s.search(/\s/);
+  const op = (sp < 0 ? s : s.slice(0, sp)).toLowerCase();
+  const rest = sp < 0 ? "" : s.slice(sp).trim();
+  const words = rest === "" ? [] : rest.split(/\s+/);
+  switch (op) {
+    case "click":
+    case "double":
+    case "right":
+    case "move": {
+      const p = points(words, 1);
+      return typeof p === "string" ? `${op}: ${p}` : { op, at: p[0] as Point };
+    }
+    case "drag": {
+      const p = points(words, 2);
+      return typeof p === "string" ? `drag: ${p}` : { op, from: p[0] as Point, to: p[1] as Point };
+    }
+    case "scroll": {
+      if (words.length !== 4) return `scroll: expected x y dx dy`;
+      const p = points(words.slice(0, 2), 1);
+      if (typeof p === "string") return `scroll: ${p}`;
+      const dx = num(words[2]);
+      const dy = num(words[3]);
+      if (dx === null || dy === null) return "scroll: dx and dy must be numbers";
+      if (Math.abs(dx) > MAX_SCROLL || Math.abs(dy) > MAX_SCROLL) return `scroll: dx and dy are at most ${MAX_SCROLL}`;
+      return { op, at: p[0] as Point, dx, dy };
+    }
+    case "type": {
+      if (!rest.startsWith('"')) return 'type: the text must be a JSON string in double quotes, like type "hello\\n"';
+      let text: unknown;
+      try {
+        text = JSON.parse(rest);
+      } catch {
+        return "type: not a valid JSON string (escape quotes as \\\" and backslashes as \\\\)";
+      }
+      if (typeof text !== "string") return "type: not a JSON string";
+      if (text === "") return "type: empty text";
+      if (text.length > MAX_TEXT) return `type: at most ${MAX_TEXT} characters a line`;
+      return { op, text };
+    }
+    case "key": {
+      if (words.length === 0) return "key: which key? like key cmd+s";
+      const chords: Chord[] = [];
+      for (const w of words) {
+        const c = parseChord(w);
+        if (typeof c === "string") return `key: ${c}`;
+        chords.push(c);
+      }
+      return { op, chords };
+    }
+    case "wait": {
+      const ms = num(words[0]);
+      if (words.length !== 1 || ms === null || ms < 0) return "wait: expected milliseconds, like wait 500";
+      if (ms > MAX_WAIT) return `wait: at most ${MAX_WAIT} ms`;
+      return { op, ms };
+    }
+    default:
+      return `unknown command "${op}" (click, double, right, move, drag, scroll, type, key, wait)`;
+  }
+}
+
+/** The whole batch, or the first bad line (1-based, counting blank lines) and why. */
+export function parseCommands(src: string): Parsed {
+  const lines: Line[] = [];
+  const raw = src.split(/\r?\n/);
+  for (let i = 0; i < raw.length; i++) {
+    const s = (raw[i] as string).trim();
+    if (s === "" || s.startsWith("#")) continue;
+    const c = parseLine(s);
+    if (typeof c === "string") return { ok: false, error: c, line: i + 1 };
+    lines.push({ ...c, line: i + 1 });
+    if (lines.length > MAX_LINES) return { ok: false, error: `at most ${MAX_LINES} lines a call`, line: i + 1 };
+  }
+  if (lines.length === 0) return { ok: false, error: "no commands", line: 1 };
+  return { ok: true, lines };
+}
+
+/** How fast lines run; tests pass zeros. */
+export type Timing = { steps: number; stepMs: number; pressMs: number; lineMs: number };
+export const HUMAN: Timing = { steps: 4, stepMs: 30, pressMs: 40, lineMs: 80 };
+
+function label(c: Command): string {
+  switch (c.op) {
+    case "click":
+      return "click";
+    case "double":
+      return "double-click";
+    case "right":
+      return "right-click";
+    case "move":
+      return "move";
+    case "drag":
+      return "drag";
+    case "scroll":
+      return c.dy > 0 ? "scroll down" : c.dy < 0 ? "scroll up" : "scroll";
+    // Never the text itself: the overlay may be seen by others, and the text may be private.
+    case "type":
+      return `type ${[...c.text].length} character${[...c.text].length === 1 ? "" : "s"}`;
+    case "key":
+      return `key ${c.chords.map((k) => k.text).join(" ")}`;
+    case "wait":
+      return `wait ${c.ms} ms`;
+  }
+}
+
+/** What the overlay draws for a line (types.ts `ActionKind`). */
+export function kindOf(c: Command): ActionKind {
+  switch (c.op) {
+    case "move":
+      return "pointer";
+    case "click":
+    case "double":
+    case "right":
+      return "click";
+    default:
+      return c.op;
+  }
+}
+
+/** One batch's run: what is held down, so it can always be released. */
+class Runner {
+  private buttons = 0;
+  private held: KeySpec[] = [];
+  constructor(
+    private host: DeskHost,
+    private signal: AbortSignal,
+    private t: Timing,
+    private pointer: { last: Point | null },
+  ) {}
+
+  private step() {
+    if (this.signal.aborted) throw new Cancelled();
+  }
+  private wait(ms: number) {
+    return sleep(ms, this.signal, () => new Cancelled());
+  }
+  private send(i: DeskInput) {
+    this.step();
+    this.host.send(i);
+  }
+  private pointerAt(p: Point, buttons: number) {
+    this.send({ type: "pointer", x: p.x, y: p.y, buttons });
+    this.buttons = buttons;
+    this.pointer.last = p;
+  }
+
+  /** Glides from where the pointer was to `to` in a few eased steps; one jump when it is unknown or there. */
+  async glide(to: Point, buttons = this.buttons) {
+    const from = this.pointer.last;
+    const n = from && (from.x !== to.x || from.y !== to.y) ? Math.max(1, this.t.steps) : 1;
+    for (let i = 1; i <= n; i++) {
+      const k = i / n;
+      const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+      const p = i === n || !from ? to : { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e };
+      this.pointerAt(p, buttons);
+      if (i < n) await this.wait(this.t.stepMs);
+    }
+  }
+
+  async press(at: Point, button: number) {
+    this.pointerAt(at, button);
+    await this.wait(this.t.pressMs);
+    this.pointerAt(at, 0);
+  }
+
+  private keyDown(k: KeySpec) {
+    this.send({ type: "key", code: k.code, key: k.key, down: true });
+    this.held.push(k);
+  }
+  private keyUp(k: KeySpec) {
+    this.send({ type: "key", code: k.code, key: k.key, down: false });
+    this.held = this.held.filter((h) => h !== k);
+  }
+
+  async run(c: Command) {
+    switch (c.op) {
+      case "move":
+        return this.glide(c.at, 0);
+      case "click":
+      case "right": {
+        await this.glide(c.at, 0);
+        return this.press(c.at, c.op === "click" ? 1 : 2);
+      }
+      case "double": {
+        await this.glide(c.at, 0);
+        await this.press(c.at, 1);
+        await this.wait(this.t.pressMs);
+        return this.press(c.at, 1);
+      }
+      case "drag": {
+        await this.glide(c.from, 0);
+        this.pointerAt(c.from, 1);
+        await this.wait(this.t.pressMs);
+        await this.glide(c.to, 1);
+        await this.wait(this.t.pressMs);
+        return this.pointerAt(c.to, 0);
+      }
+      case "scroll": {
+        await this.glide(c.at, 0);
+        // Big scrolls in a few wheel events, as a wheel or trackpad sends them.
+        const n = Math.max(1, Math.ceil(Math.max(Math.abs(c.dx), Math.abs(c.dy)) / 300));
+        for (let i = 0; i < n; i++) {
+          if (i > 0) await this.wait(this.t.stepMs);
+          this.send({ type: "wheel", x: c.at.x, y: c.at.y, dx: c.dx / n, dy: c.dy / n });
+        }
+        return;
+      }
+      case "type":
+        return this.send({ type: "text", text: c.text });
+      case "key":
+        for (const [i, ch] of c.chords.entries()) {
+          if (i > 0) await this.wait(this.t.pressMs);
+          for (const m of ch.mods) this.keyDown(m);
+          this.keyDown(ch.key);
+          await this.wait(this.t.pressMs);
+          this.keyUp(ch.key);
+          for (const m of [...ch.mods].reverse()) this.keyUp(m);
+        }
+        return;
+      case "wait":
+        return this.wait(c.ms);
+    }
+  }
+
+  /** Lets go of every button and key still down; runs on every way out, so it ignores the signal. */
+  release() {
+    const last = this.pointer.last;
+    if (this.buttons !== 0 && last) {
+      this.buttons = 0;
+      this.host.send({ type: "pointer", x: last.x, y: last.y, buttons: 0 });
+    }
+    for (const k of this.held.reverse()) this.host.send({ type: "key", code: k.code, key: k.key, down: false });
+    this.held = [];
+  }
+
+  async pause() {
+    await this.wait(this.t.lineMs);
+  }
+}
+
+const DESCRIPTION = `Use the mouse and keyboard on the screen. One command a line, run in order; coordinates are on a 0 to 1000 grid of the whole screen (0 0 top left, 1000 1000 bottom right).
+Commands: click x y | double x y | right x y | move x y | drag x1 y1 x2 y2 | scroll x y dx dy (pixels, dy > 0 scrolls down) | type "text" (a JSON string: \\n is Enter, \\" a quote) | key cmd+shift+s (modifiers cmd ctrl alt shift; keys enter tab esc space backspace delete up down left right home end pageup pagedown f1-f12 or one character; several chords separated by spaces) | wait ms (at most 5000).
+Prefer ui_act when the element has a ref. A sharp screenshot follows the batch. Example:
+click 500 40
+type "weather in Seoul\\n"
+wait 800`;
+
+/** The tool, with the pointer's last position kept across its runs (so the next move glides from there). */
+export function computerTool(denyApps: string[], timing: Timing = HUMAN): Tool {
+  const pointer: { last: Point | null } = { last: null };
+  return {
+    decl: {
+      name: "computer",
+      description: DESCRIPTION,
+      parameters: {
+        type: "object",
+        properties: { commands: { type: "string", description: "The command lines, separated by newlines." } },
+        required: ["commands"],
+      },
+    },
+    scheduling: "silent",
+    lane: "serial",
+    async run(args, ctx: ToolContext) {
+      const src = args.commands;
+      if (typeof src !== "string") return { ok: false, error: '"commands" must be a string of command lines', line: 0 };
+      const parsed = parseCommands(src);
+      if (!parsed.ok) return parsed;
+      if (!ctx.host.input) return { ok: false, error: "input is not allowed on this machine; tell the person what to do instead", line: parsed.lines[0]?.line ?? 1 };
+
+      const r = new Runner(ctx.host, ctx.signal, timing, pointer);
+      let ran = 0;
+      let current: Line | undefined;
+      try {
+        for (const [i, l] of parsed.lines.entries()) {
+          current = l;
+          if (ctx.signal.aborted) throw new Cancelled();
+          if (i > 0) await r.pause();
+          // Checked before every line that sends input: a click may have brought a denied app forward.
+          if (l.op !== "wait") {
+            const denied = await checkFront(ctx.host, denyApps);
+            if (denied) return { ok: false, error: denied, line: l.line, ran };
+          }
+          if (l.op === "type") {
+            const refused = await checkFocus(ctx.host);
+            if (refused) return { ok: false, error: refused, line: l.line, ran };
+          }
+          if (ctx.signal.aborted) throw new Cancelled();
+          const at = l.op === "drag" ? l.from : "at" in l ? l.at : undefined;
+          ctx.show({ phase: "start", kind: kindOf(l), label: label(l), ...(at ? { at } : {}) });
+          await r.run(l);
+          ctx.show({ phase: "done", kind: kindOf(l), label: label(l), ...(at ? { at } : {}) });
+          ran++;
+        }
+        return { ok: true, ran };
+      } catch (e) {
+        if (current) ctx.show({ phase: e instanceof Cancelled ? "cancelled" : "failed", kind: kindOf(current), label: label(current) });
+        if (e instanceof Cancelled) throw e;
+        return { ok: false, error: e instanceof Error ? e.message : String(e), line: current?.line ?? 0, ran };
+      } finally {
+        r.release();
+        if (!ctx.signal.aborted) ctx.wantScreenshot();
+        ctx.log(`computer: ${ran}/${parsed.lines.length} lines`);
+      }
+    },
+  };
+}

@@ -1,0 +1,123 @@
+import { isOn } from "../terminal/config.ts";
+
+/**
+ * Live Desk configuration: `SPACE_LIVEDESK_*` in the workspace .env (docs/livedesk.md#configuration).
+ *
+ *   SPACE_LIVEDESK=0                 1 = on; off by default, a model that acts on the screen is opt-in
+ *   SPACE_LIVEDESK_MODEL=            provider/model of a gateway model of kind realtime
+ *   SPACE_LIVEDESK_IDLE=2m           a session with no speech either way and no action for this long ends; 0 = never
+ *   SPACE_LIVEDESK_MAX=30m           no session runs longer (a realtime session costs by the minute)
+ *   SPACE_LIVEDESK_DENY_APPS=        comma separated app names or bundle ids, added to the built-in list
+ *   SPACE_LIVEDESK_VIEW_ONLY=0       1 = it watches and talks, never acts
+ *   SPACE_LIVEDESK_FAKE=0            1 = a dry run: a scripted model and a desk that records only (fake_model.ts); turns Live Desk on
+ *
+ * Parsed the way desktop/config.ts parses its own: a bad value is replaced by the default with a warning,
+ * and the Server keeps running.
+ */
+
+export type LivedeskConfig = {
+  enabled: boolean;
+  /** `provider/model` as the gateway names it; empty = the gateway's first realtime model, if any (model.ts decides). */
+  model: string;
+  /** 0 = never. */
+  idleMs: number;
+  maxMs: number;
+  /** The built-in list, then the operator's own, without repeats. */
+  denyApps: string[];
+  viewOnly: boolean;
+  /** The dry run (docs/livedesk.md#trying-it-without-a-model): no model, no key, no screen touched. */
+  fake: boolean;
+};
+
+export type LivedeskLoad = { config: LivedeskConfig; warnings: string[] };
+
+/**
+ * Apps a model must never type into or act on (docs/livedesk.md#interrupts-and-safety): password managers,
+ * Keychain Access, System Settings. Names as macOS and Linux show them, and their bundle ids.
+ */
+export const BUILTIN_DENY_APPS: readonly string[] = [
+  "1Password",
+  "1Password 7",
+  "com.1password.1password",
+  "com.agilebits.onepassword7",
+  "Bitwarden",
+  "com.bitwarden.desktop",
+  "KeePassXC",
+  "org.keepassxc.keepassxc",
+  "Dashlane",
+  "LastPass",
+  "Enpass",
+  "Passwords",
+  "com.apple.Passwords",
+  "Keychain Access",
+  "com.apple.keychainaccess",
+  "Seahorse",
+  "org.gnome.seahorse.Application",
+  "System Settings",
+  "System Preferences",
+  "com.apple.systempreferences",
+  "com.apple.Settings",
+];
+
+export const DEFAULT_LIVEDESK_IDLE_MS = 2 * 60_000;
+export const DEFAULT_LIVEDESK_MAX_MS = 30 * 60_000;
+/** Shorter than this would end a session while the person is still reading the screen. */
+const MIN_IDLE_MS = 10_000;
+const MIN_MAX_MS = 60_000;
+/** A longer session is one nobody remembered to stop. */
+const MAX_MAX_MS = 4 * 3_600_000;
+/** `provider/model`, as the gateway names its models. */
+const MODEL_PATTERN = /^[A-Za-z0-9][\w.-]*\/[\w.:@-]+$/;
+
+/** `90s`, `2m`, `1h`, or plain seconds; undefined when it is none of them. */
+export function parseDuration(raw: string): number | undefined {
+  const m = raw.trim().match(/^(\d+(?:\.\d+)?)\s*(s|m|h)?$/);
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  return Math.round(m[2] === "m" ? n * 60_000 : m[2] === "h" ? n * 3_600_000 : n * 1000);
+}
+
+export function loadLivedeskConfig(env: Record<string, string | undefined> = process.env): LivedeskLoad {
+  const warnings: string[] = [];
+
+  let model = env.SPACE_LIVEDESK_MODEL?.trim() ?? "";
+  if (model && !MODEL_PATTERN.test(model)) {
+    warnings.push(`SPACE_LIVEDESK_MODEL "${model}" is not provider/model; using the gateway's realtime model`);
+    model = "";
+  }
+
+  let idleMs = DEFAULT_LIVEDESK_IDLE_MS;
+  const rawIdle = env.SPACE_LIVEDESK_IDLE?.trim();
+  if (rawIdle) {
+    const ms = parseDuration(rawIdle);
+    if (ms === 0) idleMs = 0;
+    else if (ms !== undefined && ms >= MIN_IDLE_MS) idleMs = ms;
+    else warnings.push(`SPACE_LIVEDESK_IDLE "${rawIdle}" is not a duration of at least 10s (90s, 2m, 0); using 2m`);
+  }
+
+  let maxMs = DEFAULT_LIVEDESK_MAX_MS;
+  const rawMax = env.SPACE_LIVEDESK_MAX?.trim();
+  if (rawMax) {
+    const ms = parseDuration(rawMax);
+    if (ms !== undefined && ms >= MIN_MAX_MS && ms <= MAX_MAX_MS) maxMs = ms;
+    else warnings.push(`SPACE_LIVEDESK_MAX "${rawMax}" is not a duration from 1m to 4h; using 30m`);
+  }
+
+  const fake = isOn(env.SPACE_LIVEDESK_FAKE);
+
+  // The operator's list only adds: the built-in one cannot be emptied from the .env.
+  const own = (env.SPACE_LIVEDESK_DENY_APPS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const seen = new Set<string>();
+  const denyApps = [...BUILTIN_DENY_APPS, ...own].filter((a) => {
+    const k = a.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+
+  return {
+    // The dry run is a way to see Live Desk at all: it needs no second switch.
+    config: { enabled: isOn(env.SPACE_LIVEDESK) || fake, model, idleMs, maxMs, denyApps, viewOnly: isOn(env.SPACE_LIVEDESK_VIEW_ONLY), fake },
+    warnings,
+  };
+}

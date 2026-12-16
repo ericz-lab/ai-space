@@ -1,0 +1,65 @@
+/**
+ * What the tools refuse to touch (docs/livedesk.md#interrupts-and-safety).
+ *
+ * - The deny list: before input or an accessibility action, the frontmost app is checked against
+ *   `SPACE_LIVEDESK_DENY_APPS` (names or bundle ids, case-insensitive). A denied app gets nothing; the
+ *   model is told to hand the step to the person.
+ * - Secret fields: text is never typed or set into a password field when the host can tell that the
+ *   focused (or target) element is one (`checkFocus`).
+ */
+import { AxError, type DeskHost } from "../types.ts";
+
+export const offLimits = (app: string) => `${app} is off limits; ask the person to do this step`;
+
+export const secureRefusal = "the focused field is a password field; ask the person to type it themself";
+
+/** Whether an app (by name or bundle id) is on the deny list. */
+export function isDenied(app: { app: string; bundle?: string }, denyApps: string[]): boolean {
+  const names = new Set(denyApps.map((d) => d.trim().toLowerCase()).filter(Boolean));
+  return names.has(app.app.trim().toLowerCase()) || (app.bundle !== undefined && names.has(app.bundle.trim().toLowerCase()));
+}
+
+/**
+ * Null when the frontmost app may be acted on, else the error text for the model. A host that cannot
+ * say which app is in front fails closed: input that may land in a password manager is not sent.
+ */
+export async function checkFront(host: DeskHost, denyApps: string[]): Promise<string | null> {
+  let front: Awaited<ReturnType<DeskHost["frontmostApp"]>>;
+  try {
+    front = await host.frontmostApp();
+  } catch (e) {
+    return `could not tell which app is in front (${e instanceof Error ? e.message : String(e)}); nothing was sent`;
+  }
+  return isDenied(front, denyApps) ? offLimits(front.app) : null;
+}
+
+/** macOS `AXSecureTextField`, AT-SPI `password text`. */
+export function isSecureRole(role: string): boolean {
+  return /secure|password/i.test(role);
+}
+
+/** The model is told this when the focus cannot be checked although the host reads accessibility. */
+export const focusUnknown = "accessibility was refused just now, so it cannot be told whether the focused field is a password field; nothing was typed. Ask the person to check the Accessibility grant, or to type it themself";
+
+/**
+ * Null when text may be typed into whatever has the focus, else the error text for the model. Asks the
+ * host's cheap focused query (`axFocused`), not a snapshot: one before every `type` line would be slow
+ * and push the model's own snapshots out of the host's last four.
+ *
+ * - A password field (`secure`, or a secure or password role): refused.
+ * - A host without accessibility (`ax` false: Wayland without AT-SPI, no grant from the start): typing is
+ *   allowed, there is nothing to ask; the deny list still applies (`checkFront`).
+ * - A host that reads accessibility but now answers NO_PERMISSION (the grant was taken away): refused,
+ *   failing closed, since a password field can no longer be told.
+ * - Any other failure (an app that does not answer, nothing focused): allowed; the field is unknown,
+ *   not known to be secret.
+ */
+export async function checkFocus(host: DeskHost): Promise<string | null> {
+  if (!host.ax) return null;
+  try {
+    const f = await host.axFocused();
+    return f && (f.secure || isSecureRole(f.role)) ? secureRefusal : null;
+  } catch (e) {
+    return e instanceof AxError && e.code === "NO_PERMISSION" ? focusUnknown : null;
+  }
+}
