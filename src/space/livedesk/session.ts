@@ -188,9 +188,23 @@ export const QUIET_CAP_MS = 1500;
 export const SETTLE_MS = 800;
 /** The settle never waits longer than this from the batch's end. */
 export const SETTLE_MAX_MS = 1500;
-/** The model neither spoke nor called a tool this long after a batch's results went out: it is nudged, once per batch. */
+/** The model neither spoke nor called a tool this long after a batch's results went out: it is nudged, once per batch and never twice without a tool call in between. */
 export const NUDGE_AFTER_MS = 20_000;
 export const NUDGE_LINE = "If the task is done, say so in one sentence; otherwise carry on.";
+/**
+ * Whether the low-rate frames go up while the model works through a task (docs/livedesk.md#speed). Measured on
+ * `gemini-4-live` on 2026-12-16: with a picture that changed every second (a clock; the real screen's frames
+ * changed every second too), the time from a result to the model's next call grew with the session, 2.9, 6.3,
+ * 9.5, 14 and 28 s; with the same frame resent each second it stayed at 0.9 to 2.4 s (median 1.1 s), thinking
+ * tokens alike. So from a tool call until `FRAMES_RESUME_MS` after the last results went out with no call
+ * since, they are held back: the sharp screenshot after each action still goes up, the settle still counts
+ * them, and the newest held one goes up when they resume. The person speaking or typing resumes them at once.
+ * Only a call of a serial tool holds them (a background one, such as `delegate`, lets the conversation go on).
+ */
+export const FRAMES_WHILE_WORKING: boolean = false;
+export const FRAMES_RESUME_MS = 8000;
+/** However the work went (a call withdrawn, a long confirm), held frames resume this long after the last call. */
+export const FRAMES_HOLD_MAX_MS = 30_000;
 /**
  * The runaway guard: screen actions answer `when_idle`, so each one makes the model go on, and a model
  * stuck in a loop would act on the screen without end. After this many serial tool calls with no word
@@ -250,6 +264,13 @@ export class LiveSession {
   private maxTimer: unknown;
   private resumeTimer: unknown;
   private nudgeTimer: unknown;
+  /** A nudge went out and no tool was called since: no second one (the run of 2026-12-16 got "done" again and again). */
+  private nudgedSinceCall = false;
+  /** Low-rate frames are held back while the model works (`FRAMES_WHILE_WORKING`); the newest held one. */
+  private holdingFrames = false;
+  private heldFrame: Uint8Array | undefined;
+  private heldFrames = 0;
+  private framesTimer: unknown;
 
   /** The session's trace (trace.ts): in memory always, in a file when a sink was given. */
   readonly trace: SessionTrace;
@@ -334,6 +355,7 @@ export class LiveSession {
         this.typedChars += msg.text.length;
         this.unattended = 0;
         this.cancelNudge();
+        this.releaseFrames();
         this.thinking = true;
         this.touch();
         return this.updateState();
@@ -385,6 +407,11 @@ export class LiveSession {
       // A frame means the picture changed (the host drops identical ones): the settle counts from the last.
       this.lastFrameAt = this.clock.now();
       if (!this.ready || !this.rt) return;
+      if (this.holdingFrames) {
+        this.heldFrame = jpeg;
+        this.heldFrames++;
+        return;
+      }
       this.rt.sendFrame(jpeg);
       this.trace.frame(jpeg.byteLength);
     });
@@ -455,6 +482,8 @@ export class LiveSession {
         if (e.role === "user") {
           this.thinking = true;
           this.unattended = 0;
+          // The person may speak of what is on the screen now.
+          this.releaseFrames();
         }
         // The model speaking, or the person: either way it is not stuck.
         this.cancelNudge();
@@ -464,6 +493,8 @@ export class LiveSession {
       case "toolCall":
         this.touch();
         this.cancelNudge();
+        this.nudgedSinceCall = false;
+        if (e.calls.some((c) => this.tools.get(c.name)?.lane === "serial")) this.holdFrames();
         for (const call of e.calls) {
           const tool = this.tools.get(call.name);
           if (!tool) {
@@ -802,17 +833,50 @@ export class LiveSession {
     this.armNudge();
   }
 
+  /** The model called a tool: it is working, and the changing frames slow it down (`FRAMES_WHILE_WORKING`). */
+  private holdFrames(): void {
+    if (FRAMES_WHILE_WORKING) return;
+    this.clock.clearTimeout(this.framesTimer);
+    this.framesTimer = this.clock.setTimeout(() => this.releaseFrames(), FRAMES_HOLD_MAX_MS);
+    this.holdingFrames = true;
+  }
+
+  /** The frames go up again, the newest held one first. */
+  private releaseFrames(): void {
+    this.clock.clearTimeout(this.framesTimer);
+    this.framesTimer = undefined;
+    if (!this.holdingFrames) return;
+    this.holdingFrames = false;
+    const jpeg = this.heldFrame;
+    const held = this.heldFrames;
+    this.heldFrame = undefined;
+    this.heldFrames = 0;
+    this.trace.add("frames.resumed", { held });
+    if (jpeg && this.ready && this.rt && !this.ended) {
+      this.rt.sendFrame(jpeg);
+      this.trace.frame(jpeg.byteLength);
+    }
+  }
+
   /**
    * A batch's results went out: if the model neither speaks nor calls a tool for NUDGE_AFTER_MS while the
    * person is silent, it is asked once whether it is done (it has been seen to stop without saying so).
-   * Armed once per batch; speech, a call, the person's words, an interrupt or a pause call it off.
+   * Armed once per batch, and not again after a nudge until the model calls a tool; speech, a call, the
+   * person's words, an interrupt or a pause call it off. Also starts the countdown to resume held frames.
    */
   private armNudge(): void {
+    if (this.holdingFrames) {
+      // Results went out: the frames resume unless the model calls again before then.
+      this.clock.clearTimeout(this.framesTimer);
+      this.framesTimer = this.clock.setTimeout(() => this.releaseFrames(), FRAMES_RESUME_MS);
+    }
+    if (this.nudgedSinceCall) return;
     this.clock.clearTimeout(this.nudgeTimer);
     this.nudgeTimer = this.clock.setTimeout(() => {
       this.nudgeTimer = undefined;
-      if (this.ended || !this.rt) return;
+      if (this.ended || !this.rt || this.nudgedSinceCall) return;
       if (this.queue.serialBusy || this.shots.length || this.confirms.size || this.autoPaused || this.manualPaused || this.speaking) return;
+      this.nudgedSinceCall = true;
       this.trace.add("nudge", { afterMs: NUDGE_AFTER_MS });
       this.log("the model went quiet after a batch's results: nudged");
       this.rt.sendText(NUDGE_LINE);
@@ -940,6 +1004,7 @@ export class LiveSession {
     this.shotLabels = [];
     for (const h of held) if (h.gen === this.gen) this.rt?.sendToolResult(h.ref, { cancelled: true, reason: cancelWhy(reason) }, "silent");
     this.queue.clearSerial(reason);
+    this.releaseFrames();
   }
 
   /**
@@ -1048,7 +1113,7 @@ export class LiveSession {
   /** Every end: the model and the host closed, `closed` sent, one ledger row (once the model was asked). */
   end(reason: string, ok: boolean, code = 1000): void {
     if (this.ended) return;
-    for (const t of [this.startTimer, this.idleTimer, this.maxTimer, this.resumeTimer, this.quietTimer, this.nudgeTimer]) this.clock.clearTimeout(t);
+    for (const t of [this.startTimer, this.idleTimer, this.maxTimer, this.resumeTimer, this.quietTimer, this.nudgeTimer, this.framesTimer]) this.clock.clearTimeout(t);
     for (const s of this.shots) this.clock.clearTimeout(s.timer);
     this.shots = [];
     this.heldResults = [];

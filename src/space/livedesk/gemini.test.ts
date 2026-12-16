@@ -130,7 +130,22 @@ describe("setup", () => {
     const old = setupMessage("models/gemini-2.5-flash-native-audio-preview-12-2025", { system: "x", tools: [], language: "de" }).setup as Record<string, any>;
     expect(old.model).toBe("models/gemini-2.5-flash-native-audio-preview-12-2025");
     expect(old.generationConfig.speechConfig).toBeUndefined();
-    expect(rulesFor("some-future-live")).toEqual({ behavior: "any", scheduling: true, language: true });
+    expect(rulesFor("some-future-live")).toEqual({ behavior: "any", scheduling: true, language: true, thinking: "level" });
+  });
+
+  test("speed tuning is left out by default and sent where the model takes it", () => {
+    const o = { system: "", tools: [], language: "" };
+    expect(Object.keys(setupMessage("gemini-4-live", o).setup as Record<string, unknown>)).not.toContain("realtimeInputConfig");
+    const tuning = { thinkingLevel: "MINIMAL", mediaResolution: "MEDIA_RESOLUTION_LOW", turnCoverage: "TURN_INCLUDES_ONLY_ACTIVITY" };
+    const now = setupMessage("gemini-4-live", o, undefined, tuning).setup as Record<string, any>;
+    expect(now.generationConfig).toEqual({ responseModalities: ["AUDIO"], thinkingConfig: { thinkingLevel: "MINIMAL" }, mediaResolution: "MEDIA_RESOLUTION_LOW" });
+    expect(now.realtimeInputConfig).toEqual({ turnCoverage: "TURN_INCLUDES_ONLY_ACTIVITY" });
+    // 3.8 Live refuses a thinking level; 2.5 takes a budget, which is not sent.
+    for (const m of ["gemini-3.8-live", "gemini-2.5-flash-native-audio-preview-12-2025"]) {
+      const g = (setupMessage(m, o, undefined, tuning).setup as Record<string, any>).generationConfig;
+      expect(g.thinkingConfig).toBeUndefined();
+      expect(g.mediaResolution).toBe("MEDIA_RESOLUTION_LOW");
+    }
   });
 
   test("a socket that closes before setupComplete fails open() with the code", async () => {

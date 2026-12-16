@@ -34,7 +34,7 @@ The contract between the parts is `src/space/livedesk/types.ts`. Nothing else is
 
 | Layer | What | When | Why |
 | --- | --- | --- | --- |
-| Continuous | JPEG frames, at most one a second, only when the picture changed, about 1024 px wide | always | the model keeps watching |
+| Continuous | JPEG frames, at most one a second, only when the picture changed, about 1024 px wide | always, except while the model works through a task ([Speed](#speed)) | the model keeps watching |
 | Sharp | one JPEG screenshot at 1280 px (`SHARP_WIDTH`) | after each batch of actions, once the screen settled, or when the model asks | coordinates from low-rate frames miss small targets |
 | Structure | the accessibility tree of the frontmost app, or of a named one behind it | when the model asks (`ui_snapshot`) | exact targets without guessing pixels; acting through it moves no pointer |
 
@@ -95,9 +95,31 @@ How results are scheduled decides whether the model goes on. A `silent` result i
 
 The order matters for tools that ask for a screenshot (`open_app`, `computer`, `ui_act`, `screenshot`): the model must have the sharp screenshot before the result that makes it go on, or it plans the next step on a stale view. So the session core holds those tools' results until the batch has ended and its one screenshot was taken and sent ([Reading the screen](#reading-the-screen-three-layers)), then sends them in call order. Results of other tools go out as each ends. A screenshot that cannot be taken (the capture failed, the host is gone) lets the held results go anyway, each with a note that no screenshot could be taken. An interrupt while results are held answers them `cancelled` and sends no screenshot; a held call the model withdraws is dropped unanswered. None of this is awaited by the event loop.
 
-The model has been seen to stop after a batch's results without saying whether it is done. So when it neither speaks nor calls a tool for 20 s after a batch's results went out (`NUDGE_AFTER_MS`), while the person is silent, nothing is paused and no question is open, it is sent one line, once per batch: "If the task is done, say so in one sentence; otherwise carry on."
+The model has been seen to stop after a batch's results without saying whether it is done. So when it neither speaks nor calls a tool for 20 s after a batch's results went out (`NUDGE_AFTER_MS`), while the person is silent, nothing is paused and no question is open, it is sent one line, once per batch: "If the task is done, say so in one sentence; otherwise carry on." It is never sent twice without a tool call in between.
 
 Since every action makes the model go on, one unattended chain is capped: after 25 serial tool calls with no word from the person (`MAX_UNATTENDED_CALLS`; speech, a typed line or a confirm answer reset it), the next call is not run, and its result tells the model to stop, say where it is and ask the person how to go on. The prompt asks the model to say one short sentence before a batch of actions, carry on after each result without being asked, and stop when the task is done or the same step failed twice.
+
+## Speed
+
+Measured on 2026-12-16 against `gemini-4-live` (free tier) with a probe of our own: the adapter in `gemini.ts`, the session's prompt, fake tools answered by the probe (`open_app`, `ui_snapshot`, `ui_act`, …, a sharp frame before each acting result), a typed task of three to five steps, silent 16 kHz PCM in 100 ms chunks and one frame a second, as the client sends them. One session per row, so the numbers are rough. "Gap" is the time from a result going out to the model's next tool call.
+
+| Variant | Gaps (ms) | Median | Thought tokens a step |
+| --- | --- | --- | --- |
+| Frames that never change, default setup | 2354, 1345 | 1345 | 30 to 340 |
+| Same, `thinkingLevel: MINIMAL` set | 3421, 3707 | 3421 | 60 to 190 |
+| The target app behind another app (the screen does not show it) | 3618, 4106 | 3618 | 20 to 180 |
+| Real-size frames (1024 px) that change every second (a clock), zh-CN, eight tools | 2857, 6297, 9546, 14253, then 28 s to "done" | 6297 | 30 to 340 |
+| Same frames, but the same one resent each second | 1653, 1133, 2424, 864, then 1.2 s to "done" | 1133 | 30 to 160 |
+| Changing frames, `turnCoverage: TURN_INCLUDES_ONLY_ACTIVITY` | 2558, 1307, 2151, 1527 | 1527 | similar |
+| Changing frames, `mediaResolution: MEDIA_RESOLUTION_LOW` | 2956, 1816, 110 | 1816 | similar |
+
+What it showed:
+
+- Thinking is not where the time goes. The default (no `thinkingConfig`) is `MINIMAL` on `gemini-4-live`, and it still thinks a little (the vendor bills thoughts as output: that is most of the 150 to 460 output tokens per short turn in the traced run). Setting `MINIMAL` explicitly was not faster. `LOW` and above make function response scheduling an error on this model.
+- The screen changing every second is. The traced run of the same day (TextEdit, five steps) had frames every second (the real screen's picture changed each second) and gaps of 4.5, 10.7, 19, 37 and 28 s, growing with the session; the probe reproduced the growth only with changing frames. With the same frame resent, with only the speech in the turn (`TURN_INCLUDES_ONLY_ACTIVITY`) or with low media resolution it stayed at one to three seconds.
+- So the session core holds the low-rate frames back from a serial tool call until 8 s after the last results went out with no call since (`FRAMES_WHILE_WORKING`, `FRAMES_RESUME_MS` in session.ts; at most 30 s, `FRAMES_HOLD_MAX_MS`). The sharp screenshot after each action still goes up as a frame, the settle still counts the held frames, the newest held one goes up when they resume, and the person speaking or typing resumes them at once. The two setup fields stay off (`LIVE_TUNING` in gemini.ts, sent per the model table): with `TURN_INCLUDES_ONLY_ACTIVITY` frames sent while the person is silent, the sharp one among them, are left out of the turn; whether small text stays readable at `MEDIA_RESOLUTION_LOW` was not checked.
+- Scheduling and the silent audio stream were not the cause: with frames that do not change, `WHEN_IDLE` results were answered in one to four seconds while the silence streamed.
+- The traced run's 35 `model.audio.start` against six transcripts: the model's audio came in bursts with gaps over 300 ms (`QUIET_MS`), so the trace cut one sentence into several spans; no empty audio was seen (a few tiny chunks of 4 bytes or less at a turn's start, as Google's best-practices page warns). The same run's "the task is done", said again three times over 80 s after the nudges, came with no nudge before the last three: the model spoke by itself (proactive audio cannot be turned off on `gemini-4-live`), most likely prompted by the changing frames.
 
 ## Interrupts and safety
 

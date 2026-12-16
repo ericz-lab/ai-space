@@ -48,17 +48,38 @@ export const MAX_RESUMES = 10;
  * - `language`: whether `speechConfig.languageCode` is accepted (2.5 picks the language itself; 3.1's
  *   row says nothing, so it is left out there rather than risk a refused setup).
  */
-export type ModelRules = { behavior: "any" | "non_blocking" | "none"; scheduling: boolean; language: boolean };
+export type ModelRules = { behavior: "any" | "non_blocking" | "none"; scheduling: boolean; language: boolean; thinking: "level" | "none" };
 
-const CURRENT: ModelRules = { behavior: "any", scheduling: true, language: true };
+const CURRENT: ModelRules = { behavior: "any", scheduling: true, language: true, thinking: "level" };
 const RULES: Record<string, ModelRules> = {
   "gemini-4-live": CURRENT,
-  "gemini-3.8-live": CURRENT,
-  "gemini-3.8-live-extended-thinking": { behavior: "non_blocking", scheduling: false, language: true },
-  "gemini-3.1-flash-live-preview": { behavior: "none", scheduling: false, language: false },
+  // "thinkingLevel is not supported; omit from setup" (capabilities page).
+  "gemini-3.8-live": { ...CURRENT, thinking: "none" },
+  "gemini-3.8-live-extended-thinking": { behavior: "non_blocking", scheduling: false, language: true, thinking: "level" },
+  "gemini-3.1-flash-live-preview": { behavior: "none", scheduling: false, language: false, thinking: "level" },
 };
-/** The 2.5 native-audio previews come with dated suffixes; the page names `-12-2025`. */
-const GEMINI_25: ModelRules = { behavior: "any", scheduling: true, language: false };
+/** The 2.5 native-audio previews come with dated suffixes; the page names `-12-2025`. They take `thinkingBudget`, not a level (not sent). */
+const GEMINI_25: ModelRules = { behavior: "any", scheduling: true, language: false, thinking: "none" };
+
+/**
+ * Setup fields that change the model's speed, each left out (the vendor's default) unless set here. What was
+ * measured on `gemini-4-live` on 2026-12-16 (docs/livedesk.md#speed), with a three-step task against fake tools:
+ *
+ * - `thinkingLevel`: the default (left out) is `MINIMAL` per the thinking page, and it still thinks: 30 to 350
+ *   thought tokens a step. Setting `MINIMAL` explicitly was no faster (median 3.4 s from a result to the next
+ *   call, against 1.3 s left out). `LOW` and above make scheduling and `BLOCKING` tools an error on this model.
+ *   Sent only to a model whose row says `thinking: "level"`.
+ * - `mediaResolution` (`MEDIA_RESOLUTION_LOW` / `_MEDIUM` / `_HIGH`): `LOW` took a screen whose picture changes
+ *   every second from a median of 9.5 s (and growing, 28 s by the fifth step) to 1.8 s. Off: the sharp
+ *   screenshot goes up as a video frame too, and whether small text stays readable at `LOW` was not checked.
+ * - `turnCoverage` (`TURN_INCLUDES_ONLY_ACTIVITY` / `_ALL_INPUT` / `_AUDIO_ACTIVITY_AND_ALL_VIDEO`, the default
+ *   from 3.1 on): `TURN_INCLUDES_ONLY_ACTIVITY` did the same, to 1.5 s. Off: frames sent while the person is
+ *   silent (the sharp screenshot among them) are then left out of the turn, so the model may not see the screen.
+ *
+ * The session core keeps the changing frames away instead while the model works (session.ts `FRAMES_WHILE_WORKING`).
+ */
+export type LiveTuning = { thinkingLevel?: string; mediaResolution?: string; turnCoverage?: string };
+export const LIVE_TUNING: LiveTuning = {};
 
 /** A model the tables do not name is taken as the current generation's. */
 export function rulesFor(model: string): ModelRules {
@@ -69,7 +90,7 @@ export function rulesFor(model: string): ModelRules {
 const SCHEDULING: Record<Scheduling, string> = { silent: "SILENT", when_idle: "WHEN_IDLE", interrupt: "INTERRUPT" };
 
 /** The setup message (BidiGenerateContentSetup), with a resumption handle when one is given. */
-export function setupMessage(model: string, o: Pick<RealtimeOpen, "system" | "tools" | "language">, handle?: string): Fields {
+export function setupMessage(model: string, o: Pick<RealtimeOpen, "system" | "tools" | "language">, handle?: string, tuning: LiveTuning = LIVE_TUNING): Fields {
   const rules = rulesFor(model);
   const declarations = o.tools.map((t) => declaration(t, rules));
   const language = o.language?.trim();
@@ -79,7 +100,10 @@ export function setupMessage(model: string, o: Pick<RealtimeOpen, "system" | "to
       generationConfig: {
         responseModalities: ["AUDIO"],
         ...(language && rules.language ? { speechConfig: { languageCode: language } } : {}),
+        ...(tuning.thinkingLevel && rules.thinking === "level" ? { thinkingConfig: { thinkingLevel: tuning.thinkingLevel } } : {}),
+        ...(tuning.mediaResolution ? { mediaResolution: tuning.mediaResolution } : {}),
       },
+      ...(tuning.turnCoverage ? { realtimeInputConfig: { turnCoverage: tuning.turnCoverage } } : {}),
       ...(o.system ? { systemInstruction: { parts: [{ text: o.system }] } } : {}),
       ...(declarations.length ? { tools: [{ functionDeclarations: declarations }] } : {}),
       inputAudioTranscription: {},

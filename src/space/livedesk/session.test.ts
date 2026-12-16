@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Clock, CONFIRM_TIMEOUT_MS, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, NUDGE_AFTER_MS, NUDGE_LINE, QUIET_CAP_MS, RESUME_AFTER_MS, SETTLE_MAX_MS, SETTLE_MS, SHARP_WIDTH, type SessionRow, type SharpVia, SHOT_TIMEOUT_MS, spokenAnswer } from "./session.ts";
+import { type Clock, CONFIRM_TIMEOUT_MS, FRAMES_HOLD_MAX_MS, FRAMES_RESUME_MS, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, NUDGE_AFTER_MS, NUDGE_LINE, QUIET_CAP_MS, RESUME_AFTER_MS, SETTLE_MAX_MS, SETTLE_MS, SHARP_WIDTH, type SessionRow, type SharpVia, SHOT_TIMEOUT_MS, spokenAnswer } from "./session.ts";
 import type { TraceSink } from "./trace.ts";
 import { screenshotTool } from "./tools/screenshot.ts";
 import { Cancelled, type AxSnapshot, type DeskHost, type DeskInput, type RealtimeAdapter, type RealtimeEvent, type RealtimeOpen, type RealtimeSession, type Scheduling, type ServerMessage, type Tool, type ToolContext } from "./types.ts";
@@ -1257,6 +1257,28 @@ describe("the nudge", () => {
     expect(nudges(s)).toBe(0);
   });
 
+  test("never twice without a tool call in between", async () => {
+    const read = handTool("read", "serial", "when_idle");
+    const s = setup({ tools: [read.tool], idleMs: 0 });
+    await s.start();
+    s.call("1", "read");
+    await tick();
+    read.runs[0]!.finish("tree");
+    await tick();
+    s.clock.advance(NUDGE_AFTER_MS);
+    expect(nudges(s)).toBe(1);
+    // Results that go out with no call since the nudge (a late batch) do not arm another.
+    (s.session as unknown as { armNudge(): void }).armNudge();
+    s.clock.advance(NUDGE_AFTER_MS * 2);
+    expect(nudges(s)).toBe(1);
+    s.call("2", "read");
+    await tick();
+    read.runs[1]!.finish("tree");
+    await tick();
+    s.clock.advance(NUDGE_AFTER_MS);
+    expect(nudges(s)).toBe(2);
+  });
+
   test("results that went out as each tool ended also arm it", async () => {
     const read = handTool("read", "serial", "when_idle");
     const s = setup({ tools: [read.tool], idleMs: 0 });
@@ -1267,6 +1289,76 @@ describe("the nudge", () => {
     await tick();
     s.clock.advance(NUDGE_AFTER_MS);
     expect(nudges(s)).toBe(1);
+  });
+});
+
+describe("frames while the model works", () => {
+  const frames = (s: ReturnType<typeof setup>) => s.adapter.last.sent.filter((m) => m.kind === "frame" && m.bytes === 10).length;
+  const work = async (s: ReturnType<typeof setup>, act: ReturnType<typeof handTool>, id: string) => {
+    s.call(id, "act");
+    await tick();
+    act.runs.at(-1)!.ctx.wantScreenshot();
+    act.runs.at(-1)!.finish(null);
+    await tick();
+    await tick();
+  };
+
+  test("are held from a serial call until FRAMES_RESUME_MS after its results, then the newest goes up", async () => {
+    const act = handTool("act", "serial", "when_idle");
+    const s = setup({ tools: [act.tool], via: "video", idleMs: 0 });
+    await s.start();
+    s.host.pushFrame();
+    expect(frames(s)).toBe(1);
+    s.call("1", "act");
+    await tick();
+    s.host.pushFrame();
+    s.host.pushFrame();
+    expect(frames(s)).toBe(1);
+    act.runs[0]!.ctx.wantScreenshot();
+    act.runs[0]!.finish(null);
+    await tick();
+    await tick();
+    // The sharp screenshot (3 bytes) and the result went up; the low-rate frames did not.
+    expect(s.adapter.last.sent.filter((m) => m.kind === "frame").map((m) => (m.kind === "frame" ? m.bytes : 0))).toEqual([10, 3]);
+    s.clock.advance(FRAMES_RESUME_MS - 1);
+    expect(frames(s)).toBe(1);
+    s.clock.advance(1);
+    expect(frames(s)).toBe(2);
+    expect(s.session.trace.events.find((e) => e.ev === "frames.resumed")).toMatchObject({ held: 2 });
+    s.host.pushFrame();
+    expect(frames(s)).toBe(3);
+  });
+
+  test("a next call keeps them held; the person's words resume them at once; a background call does not hold them", async () => {
+    const act = handTool("act", "serial", "when_idle");
+    const bg = handTool("bg", "background", "when_idle");
+    const s = setup({ tools: [act.tool, bg.tool], via: "video", idleMs: 0 });
+    await s.start();
+    await work(s, act, "1");
+    s.clock.advance(FRAMES_RESUME_MS - 1000);
+    await work(s, act, "2");
+    s.host.pushFrame();
+    s.clock.advance(FRAMES_RESUME_MS - 1);
+    expect(frames(s)).toBe(0);
+    s.session.handleText(JSON.stringify({ type: "text", text: "and now?" }));
+    expect(frames(s)).toBe(1);
+    s.call("3", "bg");
+    await tick();
+    s.host.pushFrame();
+    expect(frames(s)).toBe(2);
+  });
+
+  test("a call never answered holds them FRAMES_HOLD_MAX_MS at most", async () => {
+    const act = handTool("act", "serial", "when_idle");
+    const s = setup({ tools: [act.tool], via: "video", idleMs: 0 });
+    await s.start();
+    s.call("1", "act");
+    await tick();
+    s.host.pushFrame();
+    s.clock.advance(FRAMES_HOLD_MAX_MS - 1);
+    expect(frames(s)).toBe(0);
+    s.clock.advance(1);
+    expect(frames(s)).toBe(1);
   });
 });
 
