@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TOOL_ROWS, buildPatch, createDeepseekHarness, defaultDshModel, dshCost, dshPermissionMode, parseEvents, reasoningEffort, splitModel, translateEvent } from "./deepseek-harness.ts";
+import { WINDOWS } from "../testing.ts";
 import { fakeDshBin } from "./testing-dsh.ts";
 import type { CompleteInput, DeepseekHarnessSpec } from "./types.ts";
 
@@ -131,7 +132,8 @@ describe("complete", () => {
     expect(() => createDeepseekHarness(spec({ sshHost: "-oProxyCommand=x" }))).toThrow(/not a host name/);
   });
 
-  test("over ssh the remote dsh is bounded by the call's timeout, since killing ssh does not reach it", async () => {
+  // The stand-in ssh is a shell script on PATH, which Windows does not run as `ssh`.
+  test.skipIf(WINDOWS)("over ssh the remote dsh is bounded by the call's timeout, since killing ssh does not reach it", async () => {
     // A stand-in ssh on PATH that keeps the remote command it was handed.
     const dir = await mkdtemp(join(tmpdir(), "dsh-ssh-"));
     const log = join(dir, "remote.txt");
