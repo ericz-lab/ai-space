@@ -3643,6 +3643,17 @@ func runningApp(_ name: String) -> NSRunningApplication? {
   }
 }
 
+/// The one running app whose name holds `name` as whole words ("Chrome" is Google Chrome: the model said so
+/// on 2026-12-16), asked only when no app has that very name, running or installed. Nil when none or several.
+func runningAppByWord(_ name: String) -> NSRunningApplication? {
+  let want = " \(name.lowercased().trimmingCharacters(in: .whitespaces)) "
+  guard want.count > 3 else { return nil }
+  let found = NSWorkspace.shared.runningApplications.filter {
+    $0.activationPolicy == .regular && " \($0.localizedName?.lowercased() ?? "") ".contains(want)
+  }
+  return Set(found.compactMap { $0.localizedName }).count == 1 ? found.first : nil
+}
+
 /// The app's ordinary windows on screen, front to back.
 func appWindows(_ pid: pid_t) -> [ListedWindow] { listedWindows().filter { $0.pid == pid && $0.layer == 0 } }
 
@@ -3713,10 +3724,15 @@ func axOpen(_ named: String) throws -> [String: Any] {
     return ["front": front, "pid": Int(app.pid), "launched": false, "windows": 1, "onScreen": 1]
   }
   var app = runningApp(name)
-  let launched = app == nil
+  var launched = false
   if app == nil {
-    guard let url = appURL(name) else { throw AxFail("NOT_FOUND", "no app named \(name) in /Applications, /System/Applications or ~/Applications") }
-    app = try launchApp(url, name: name, activates: false)
+    if let url = appURL(name) {
+      app = try launchApp(url, name: name, activates: false)
+      launched = true
+    } else {
+      guard let a = runningAppByWord(name) else { throw AxFail("NOT_FOUND", "no app named \(name) in /Applications, /System/Applications or ~/Applications") }
+      app = a
+    }
   }
   guard let app else { throw AxFail("FAILED", "\(name) could not be opened") }
   var windows = appWindows(app.processIdentifier)
@@ -3821,7 +3837,7 @@ func onScreenApps() -> [pid_t] {
 /// The running app with that name or bundle id: LaunchServices by bundle id, the workspace's list, then the
 /// apps with a window on screen.
 func deskRunning(_ name: String) -> NSRunningApplication? {
-  if name.contains("."), let a = NSRunningApplication.runningApplications(withBundleIdentifier: name).first(where: { !$0.isTerminated }) {
+  if name.contains("."), let a = NSRunningApplication.runningApplications(withBundleIdentifier: name).first(where: { !$0.isTerminated && $0.activationPolicy != .prohibited }) {
     return a
   }
   if let a = runningApp(name) { return a }
@@ -3937,6 +3953,159 @@ func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
   abs(a.minX - b.minX) < 2 && abs(a.minY - b.minY) < 2 && abs(a.width - b.width) < 2 && abs(a.height - b.height) < 2
 }
 
+// `desk activate` (docs/livedesk.md#two-pointers, "by request"). What counts is what the person sees, never
+// LaunchServices' word alone: on 2026-12-16 it called Chrome active while the person's full-screen app filled
+// the screen and Chrome's windows were on another desktop (Space), and `activate` answered "already so".
+
+/// The app of the topmost ordinary window on the screen now: layer 0 (full-screen windows too), at least
+/// 32 x 32 points, not nearly transparent, not this helper's or a background-only process's. Whatever its
+/// sharing state: a content-protected window the person looks at is still in front.
+func topWindowOwner() -> pid_t? {
+  guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+  let me = getpid()
+  for w in list {
+    guard (w[kCGWindowLayer as String] as? NSNumber)?.intValue == 0, let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != me
+    else { continue }
+    if let a = w[kCGWindowAlpha as String] as? NSNumber, a.doubleValue < 0.05 { continue }
+    guard let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b), r.width >= 32, r.height >= 32 else { continue }
+    if fresh(pid)?.activationPolicy == .prohibited { continue }
+    return pid
+  }
+  return nil
+}
+
+/// In front as the person sees it: not hidden, and the topmost ordinary window on the screen is one of its
+/// own. An app with no window at all can only be the active one (its menu bar).
+func shownInFront(_ pid: pid_t) -> Bool {
+  guard let a = fresh(pid), !a.isTerminated, !a.isHidden else { return false }
+  if allAppWindows(pid).count == 0 { return a.isActive }
+  return topWindowOwner() == pid
+}
+
+/// `shownInFront` for `seconds` at most, and still so 250 ms later: an un-minimised window of another desktop
+/// was listed in front for a moment and never shown (2026-12-16), and a desktop switch passes through such states.
+func waitShown(_ pid: pid_t, _ seconds: Double) -> Bool {
+  waitFor(seconds) {
+    guard shownInFront(pid) else { return false }
+    usleep(250_000)
+    return shownInFront(pid)
+  }
+}
+
+/// What is in front now, in words for the model.
+func frontWords() -> String {
+  guard let pid = topWindowOwner() else { return "no app's window is on the screen" }
+  return "\(fresh(pid)?.localizedName ?? "pid \(pid)")'s window is in front"
+}
+
+/// The window to bring forward: the app's topmost one on the screen, else its first titled ordinary window
+/// anywhere (another desktop), else its first ordinary one (the window list is front to back).
+func appWindowId(_ pid: pid_t) -> UInt32? {
+  guard let list = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+  var titled: UInt32?
+  var any: UInt32?
+  for w in list {
+    guard (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid, (w[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+      let id = (w[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+      let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b), r.width >= 100, r.height >= 100
+    else { continue }
+    if (w[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true { return id }
+    if titled == nil, clipText(w[kCGWindowName as String] as? String) != nil { titled = id }
+    if any == nil { any = id }
+  }
+  return titled ?? any
+}
+
+/// SkyLight's `_SLPSSetFrontProcessWithOptions(psn, wid, mode)`: what the app switcher (cmd+tab) and yabai
+/// use to bring a process and one of its windows to the front (from another app's full-screen desktop it
+/// did not switch desktops on 2026-12-16). Private, looked up at run time; nil when it is not there or the
+/// private route is compiled out.
+let slSetFront: (@convention(c) (UnsafeRawPointer, UInt32, UInt32) -> Int32)? = {
+  guard privateInputBuilt else { return nil }
+  _ = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY | RTLD_GLOBAL)
+  guard let p = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_SLPSSetFrontProcessWithOptions") else { return nil }
+  return unsafeBitCast(p, to: (@convention(c) (UnsafeRawPointer, UInt32, UInt32) -> Int32).self)
+}()
+
+/// The window server's front-process call for window `wid` (kCPSUserGenerated, 0x200), then the window made
+/// key (yabai's `window_manager_make_key_window`: two 248-byte records, types 1 and 2, 0x10 at 0x3a, the
+/// window id at 0x3c, 0xff over 0x20 to 0x30). The call's answer, or nil when it cannot be made here.
+func frontProcess(_ wid: UInt32) -> Int32? {
+  guard let slSetFront, case .success(let sl) = SkyLight.loaded, let psn = sl.psn(of: wid) else { return nil }
+  let r = psn.withUnsafeBytes { slSetFront($0.baseAddress!, wid, 0x200) }
+  if let post = sl.postRecord {
+    for type: UInt8 in [0x01, 0x02] {
+      var rec = [UInt8](repeating: 0, count: 0xF8)
+      rec[0x04] = 0xF8
+      rec[0x08] = type
+      rec[0x3A] = 0x10
+      for i in 0x20..<0x30 { rec[i] = 0xFF }
+      withUnsafeBytes(of: wid.littleEndian) { for (i, b) in $0.enumerated() { rec[0x3C + i] = b } }
+      _ = psn.withUnsafeBytes { p in rec.withUnsafeBufferPointer { post(p.baseAddress!, $0.baseAddress!) } }
+    }
+  }
+  return r
+}
+
+/// Brings the app to the front of what the person sees and reads it back from the window server
+/// (`shownInFront`), trying one way after another until one shows: shown again when hidden, a window back
+/// when all of them on this desktop are minimised; LaunchServices opening it in front, as `open -a` does
+/// (switches to the app's desktop); `NSRunningApplication.activate`; the window server's front-process call
+/// with its window; and the
+/// accessibility `AXFrontmost` with its window raised. `changed` false: it was in front already. Throws
+/// FAILED, naming what is in front instead, when none of them showed it.
+func activateApp(_ app: NSRunningApplication, name: String) throws -> (changed: Bool, detail: String?) {
+  let pid = app.processIdentifier
+  if waitShown(pid, 0) { return (false, nil) }
+  let t0 = ProcessInfo.processInfo.systemUptime
+  let ms = { Int((ProcessInfo.processInfo.systemUptime - t0) * 1000) }
+  var tried: [String] = []
+  let shown = { (how: String) in (true, "\(how); its window was in front after \(ms()) ms\(tried.count > 1 ? " (tried: \(tried.joined(separator: ", ")))" : "")") }
+  if fresh(pid)?.isHidden == true {
+    tried.append("unhide")
+    _ = app.unhide()
+    _ = waitFor(1) { fresh(pid)?.isHidden == false }
+  }
+  if allAppWindows(pid).onScreen == 0, axTrusted() {
+    let ws = deskWindows(pid)
+    if !ws.isEmpty, ws.allSatisfy({ axBool($0, kAXMinimizedAttribute) == true }) {
+      tried.append("unminimise")
+      _ = axSetBool(ws[0], kAXMinimizedAttribute, false)
+    }
+  }
+  if !tried.isEmpty, waitShown(pid, 0.8) { return shown(tried.last == "unhide" ? "shown again (it was hidden)" : "its window came back (it was minimised)") }
+  // Measured on macOS 27.0 (2026-12-16), from another app's full-screen desktop: LaunchServices opening the
+  // running app in front (what `open -a` and a Dock click do) switched desktops each time it was asked;
+  // NSRunningApplication.activate did from the AI Space client's desktop (1.1 to 1.3 s) but not within 2 s
+  // from the Claude app's (cooperative activation since macOS 14); the window server's front-process call
+  // did not switch desktops within 3 s, but brought Chrome forward on its own desktop.
+  if let url = app.bundleURL {
+    tried.append("LaunchServices open")
+    let asked = ms()
+    _ = try? launchApp(url, name: name, activates: true)
+    tried[tried.count - 1] = "LaunchServices open (answered in \(ms() - asked) ms)"
+    if waitShown(pid, 2.5) { return shown("brought to the front by LaunchServices (as open -a does)") }
+  }
+  tried.append("NSRunningApplication.activate")
+  _ = fresh(pid)?.activate(options: [.activateAllWindows])
+  if waitShown(pid, 2) { return shown("brought to the front by NSRunningApplication.activate") }
+  if let wid = appWindowId(pid), let r = frontProcess(wid) {
+    tried.append("the window server's front-process call for window \(wid) (\(r))")
+    if waitShown(pid, 2.5) { return shown("brought to the front by the window server's front-process call, as the app switcher does") }
+  }
+  if axTrusted() {
+    tried.append("AXFrontmost")
+    let el = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(el, axMessagingTimeout)
+    _ = AXUIElementSetAttributeValue(el, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    if let w = try? deskWindow(pid) { _ = AXUIElementPerformAction(w, kAXRaiseAction as CFString) }
+    if waitShown(pid, 1) { return shown("brought to the front by accessibility (AXFrontmost)") }
+  }
+  let (count, on) = allAppWindows(pid)
+  let windows = count == 0 ? "it has no window open" : on == 0 ? "none of its \(count) window\(count == 1 ? " is" : "s are") on this screen" : "\(on) of its windows \(on == 1 ? "is" : "are") on this screen but not in front"
+  throw AxFail("FAILED", "macOS did not bring \(name) to the front: \(frontWords()), and \(windows) (tried \(tried.joined(separator: ", ")) over \(ms()) ms)")
+}
+
 /// The fake desk of `--test-pattern --fake-ax`: the fake apps' state only, nothing on this Mac is touched.
 final class FakeDesk {
   var hidden = Set<pid_t>()
@@ -4028,14 +4197,15 @@ func axDesk(_ m: [String: Any]) throws -> [String: Any] {
   } else {
     app = deskRunning(named)
   }
+  if action == "activate" && app == nil, appURL(named) == nil { app = runningAppByWord(named) }
   if action == "activate" && app == nil {
     // Not running: launched in front, which is what the person asked for.
     guard let url = appURL(named) else { throw AxFail("NOT_FOUND", "no app named \(named) in /Applications, /System/Applications or ~/Applications") }
     guard let a = try launchApp(url, name: named, activates: true) else { throw AxFail("FAILED", "\(named) could not be opened") }
     let pid = a.processIdentifier
-    let front = waitFor(3) { fresh(pid)?.isActive == true }
+    let front = waitShown(pid, 4)
     var out: [String: Any] = ["front": deskFront(a, named), "pid": Int(pid), "changed": true]
-    if !front { out["detail"] = "it was launched, but macOS did not say it is in front yet" }
+    if !front { out["detail"] = "it was launched, but none of its windows is in front on the screen yet (\(frontWords()))" }
     return out
   }
   guard let app else { throw AxFail("NOT_FOUND", named.isEmpty ? "no app is in front" : "no running app named \(named)") }
@@ -4046,19 +4216,9 @@ func axDesk(_ m: [String: Any]) throws -> [String: Any] {
   var detail: String?
   switch action {
   case "activate":
-    if fresh(pid)?.isActive == true && fresh(pid)?.isHidden == false {
-      changed = false
-      break
-    }
-    if app.isHidden { _ = app.unhide() }
-    // Activation is cooperative since macOS 14: an app in the background may be refused it. Asked first;
-    // when it is not in front within a second, LaunchServices opens it in front, as `open -a` does.
-    _ = app.activate(options: [.activateAllWindows])
-    if waitFor(1, { fresh(pid)?.isActive == true }) { break }
-    guard let url = app.bundleURL else { throw AxFail("FAILED", "macOS did not bring \(name) to the front, and it has no bundle to open") }
-    _ = try launchApp(url, name: name, activates: true)
-    if !waitFor(1.5, { fresh(pid)?.isActive == true }) { throw AxFail("FAILED", "macOS did not bring \(name) to the front (it refused the activation and the open)") }
-    detail = "brought to the front by opening it again (the activation alone was refused)"
+    let a = try activateApp(app, name: name)
+    changed = a.changed
+    detail = a.detail
   case "hide", "unhide":
     let hide = action == "hide"
     if fresh(pid)?.isHidden == hide {

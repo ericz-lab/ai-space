@@ -31,8 +31,8 @@ export const AX_TIMEOUT_MS = 6000;
 export const AX_WEB_TIMEOUT_MS = 9000;
 /** `open`: the helper waits up to 8 s for the launch and 3 s for a first window. */
 export const OPEN_TIMEOUT_MS = 13_000;
-/** `desk`: an activation falls back to LaunchServices and waits for the app to come forward; a quit waits up to 3 s. */
-export const DESK_TIMEOUT_MS = 13_000;
+/** `desk`: an activation tries up to four ways, each waiting for the app's window to be in front (a desktop switch takes seconds); a quit waits up to 3 s. */
+export const DESK_TIMEOUT_MS = 18_000;
 /** How long the helper may take to say `ready` (the macOS helper re-executes itself first). */
 export const READY_TIMEOUT_MS = 20_000;
 /** How often the screen lock is read while the host is open. */
