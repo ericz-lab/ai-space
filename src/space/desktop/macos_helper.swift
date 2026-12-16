@@ -1933,6 +1933,8 @@ protocol AxSource: AnyObject {
   func liveRole() throws -> String
   func perform(_ axAction: String) -> AxFail?
   func set(_ attribute: String, _ value: CFTypeRef) -> AxFail?
+  /// The value now, whole and as the app gives it (strings, numbers as text); nil when there is none.
+  func valueNow() -> String?
 }
 
 /// Roles whose focus is worth offering even without an action.
@@ -2029,6 +2031,13 @@ final class RealAx: AxSource {
   func perform(_ axAction: String) -> AxFail? { axFail(AXUIElementPerformAction(el, axAction as CFString)) }
 
   func set(_ attribute: String, _ value: CFTypeRef) -> AxFail? { axFail(AXUIElementSetAttributeValue(el, attribute as CFString, value)) }
+
+  func valueNow() -> String? {
+    let v = attribute(kAXValueAttribute)
+    if let s = v as? String { return s }
+    if let n = v as? NSNumber { return n.stringValue }
+    return nil
+  }
 }
 
 /// A stand-in tree for the tests (`--test-pattern --fake-ax`): no app is read or touched.
@@ -2115,6 +2124,8 @@ final class FakeAx: AxSource {
     }
     return nil
   }
+
+  func valueNow() -> String? { dead ? nil : value }
 }
 
 /// The fake element with the keyboard focus (the last one `focus` was acted on), for `ax` `focused`.
@@ -2527,8 +2538,10 @@ func axSnapshot(_ m: [String: Any]) throws -> [String: Any] {
   return snap
 }
 
-/// `ax` `act`: the accessibility action itself; no pointer moves, no window comes forward.
-func axAct(_ m: [String: Any]) throws {
+/// `ax` `act`: the accessibility action itself; no pointer moves, no window comes forward. After `setValue`
+/// the value is read again and answered as `readBack`: its length and whether it is the text asked for,
+/// never the text (Live Desk's claim check, docs/livedesk.md#the-claim-check).
+func axAct(_ m: [String: Any]) throws -> [String: Any] {
   if opts.viewOnly { throw AxFail("UNSUPPORTED", "view only: actions are off (--view-only)") }
   let ref = m["ref"] as? String ?? ""
   guard let entry = axLookup(ref) else { throw AxFail("STALE_REF", "\(ref) is not a ref of the last four snapshots") }
@@ -2565,6 +2578,9 @@ func axAct(_ m: [String: Any]) throws {
     if fail.code == "TIMEOUT" { throw AxFail("TIMEOUT", "the app did not answer in time (the action may still have happened)") }
     throw fail
   }
+  guard action == "setValue", let asked = m["value"] as? String, let now = entry.src.valueNow() else { return [:] }
+  let equals = entry.numeric ? (Double(asked).flatMap { a in Double(now).map { $0 == a } } ?? (now == asked)) : now == asked
+  return ["readBack": ["length": now.utf16.count, "equals": equals]]
 }
 
 /// `ax` `focused`: the element with the keyboard focus, system wide (AXFocusedUIElement): its role,
@@ -2761,8 +2777,11 @@ func axHandle(_ m: [String: Any]) {
     case "snapshot":
       event(["type": "ax", "id": id, "ok": true, "snapshot": try axSnapshot(m)])
     case "act":
-      try axAct(m)
-      event(["type": "ax", "id": id, "ok": true])
+      var out = try axAct(m)
+      out["type"] = "ax"
+      out["id"] = id
+      out["ok"] = true
+      event(out)
     case "focused":
       let pid = (m["pid"] as? NSNumber)?.int32Value
       event(["type": "ax", "id": id, "ok": true, "focused": try axFocused(pid: pid.flatMap { $0 > 0 ? $0 : nil })])
