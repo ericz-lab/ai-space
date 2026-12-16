@@ -142,7 +142,12 @@ export function openUrl(app: string, path = "/"): string {
 /** A widget or agent link relative to the app's public URL; falls back to the app URL or empty. */
 export function resolveLink(m: Manifest, link: string | undefined): string {
   if (link && /^https?:\/\//.test(link)) return link;
-  if (m.spec === 2 && m.url) return link ? `${m.url}?path=${encodeURIComponent(link.startsWith("/") ? link : "/" + link)}` : m.url;
+  if (m.spec === 2 && m.url) {
+    // The entry's own query (its `{lang}` and `{accent}`) stays after the link's path.
+    if (!link) return m.url;
+    const q = m.url.indexOf("?");
+    return `${q < 0 ? m.url : m.url.slice(0, q)}?path=${encodeURIComponent(link.startsWith("/") ? link : "/" + link)}${q < 0 ? "" : `&${m.url.slice(q + 1)}`}`;
+  }
   if (m.url?.startsWith(OPEN_PATH)) {
     // The open entry's path resolves the link, as the app's own url would; the result is another open entry.
     if (!link) return m.url;

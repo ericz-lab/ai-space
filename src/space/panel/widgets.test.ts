@@ -11,6 +11,9 @@ test("package item widgets use dynamic services and isolated application deep li
     return Response.json({ ok: true, items: [{ text: "note", url: "/notes?id=1" }] });
   } });
   expect(await feed.one(m, m.widgets[0]!)).toMatchObject({ ok: true, items: [{ url: "/_space/apps/n?path=%2Fnotes%3Fid%3D1" }] });
+  // The entry as index.ts registers it: its placeholders stay after the path, for the panel to fill.
+  const hinted = { ...parsed, url: "/_space/apps/n?lang={lang}&accent={accent}" };
+  expect(await feed.one(hinted, hinted.widgets[0]!)).toMatchObject({ ok: true, items: [{ url: "/_space/apps/n?path=%2Fnotes%3Fid%3D1&lang={lang}&accent={accent}" }] });
 });
 
 afterEach(() => setSystemTime());

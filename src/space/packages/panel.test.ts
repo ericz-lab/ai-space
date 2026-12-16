@@ -10,9 +10,18 @@ import { PackageInstaller } from "./install.ts";
 import { PackageLinks } from "./links.ts";
 import { createPackageRoutes } from "./api.ts";
 import { parsePackageManifest } from "./manifest.ts";
-import { createPackagePanelRoutes } from "./panel.ts";
+import { createPackagePanelRoutes, withPanelHints } from "./panel.ts";
 import { PackageRuntime } from "./runtime.ts";
 import { PackageStore } from "./store.ts";
+
+test("the entry passes on only a well-formed lang and accent, and never over the path's own", () => {
+  const hints = (path: string, query: string) => withPanelHints(path, new URLSearchParams(query));
+  expect(hints("/", "lang=zh")).toBe("/?lang=zh");
+  expect(hints("/", "lang=zh-Hant&accent=8B5CF6.a394ff")).toBe("/?lang=zh-Hant&accent=8B5CF6.a394ff");
+  expect(hints("/b?x=1", "lang=en")).toBe("/b?x=1&lang=en");
+  expect(hints("/b?lang=fr", "lang=en")).toBe("/b?lang=fr");
+  for (const bad of ["lang={lang}", "lang=%7Blang%7D", "lang=", "lang=zh%26x%3D1", "lang=x", "lang=zh-aaaaaaaaa", "lang=en-US-x-abc-def", "accent=red", "accent={accent}", "theme=dark", "path=/x"]) expect(hints("/", bad)).toBe("/");
+});
 
 test("panel operations use the panel CSRF boundary and never expose an unguarded connection channel", async () => {
   const db = new Database(":memory:"), store = new PackageStore(db);
@@ -113,6 +122,16 @@ test("the panel's entry and package open give a viewer at this machine the loopb
     expect(await open({ authorization: "Bearer spd_phone" })).toMatch(local);
     expect(await open({ authorization: "Bearer op" })).toMatch(remote);
     expect(await open({ authorization: "Bearer app-token" })).toMatch(remote);
+    // The panel's language and accent ride in the ticket's path to the page the ticket opens; nothing else of the query does.
+    const landing = async (path: string, headers: Record<string, string> = {}) => {
+      const ticket = new URL((await fetch(new URL(path, server.url), { headers, redirect: "manual" })).headers.get("location")!);
+      const page = await (await fetch(`http://127.0.0.1:${port}${ticket.pathname}${ticket.search}`, { headers: { host: ticket.host } })).text();
+      return /url=([^"]*)"/.exec(page)![1]!.replaceAll("&amp;", "&");
+    };
+    expect(await landing("/_space/apps/demo?lang=zh&accent=8b5cf6.a394ff&evil=1")).toBe("/?lang=zh&accent=8b5cf6.a394ff");
+    expect(await landing("/_space/apps/demo?lang=en&local=1", { "x-forwarded-for": "203.0.113.9" })).toBe("/?lang=en");
+    expect(await landing("/_space/apps/demo?path=%2Fnotes%3Fid%3D1&lang=zh&accent={accent}")).toBe("/notes?id=1&lang=zh");
+    expect(await landing("/_space/apps/demo?lang={lang}&accent=")).toBe("/");
     const post = async (headers: Record<string, string> = {}) => {
       const r = await fetch(new URL("/api/packages/open", server.url), { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ app: "demo", spaceId: store.spaceId }) });
       return new URL(((await r.json()) as { url: string }).url).host;

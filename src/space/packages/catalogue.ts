@@ -9,6 +9,7 @@ import { peerLabel } from "./connections.ts";
 import { spaceId as spaceIdOf } from "./contract.ts";
 import { originLabel } from "./gateway.ts";
 import type { AppCounterparts, PackageLinks, SharedApp } from "./links.ts";
+import { ENTRY_HINTS } from "./panel.ts";
 import type { RuntimeApp } from "./runtime.ts";
 
 /** Another Space's `catalogue` answer: an object; each field is checked where it is read, an app at a time. */
@@ -133,7 +134,7 @@ export class RemoteCatalogue {
         out.push({
           id, name: a.app, peer: label, connection, spaceId: e.spaceId, stale: !e.ok, title: a.title,
           icon: e.icons.has(a.app) ? `/api/panel/shared-apps/${connection}/${encodeURIComponent(a.app)}/icon?v=${encodeURIComponent(a.version)}` : a.icon ?? "",
-          ...(a.page === false ? {} : { url: `/_space/connections/${connection}/apps/${encodeURIComponent(a.app)}` }),
+          ...(a.page === false ? {} : { url: `/_space/connections/${connection}/apps/${encodeURIComponent(a.app)}?${ENTRY_HINTS}` }),
           ...(mesh ? { mesh: { url: mesh, space: e.spaceId } } : {}),
           ...(direct ? { direct: { url: direct, space: e.spaceId } } : {}),
           status: "active", manifestOnly: false, hidden: hidden.has(id), agents: [], widgets: [],

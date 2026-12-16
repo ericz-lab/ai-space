@@ -32,7 +32,7 @@ test("lists a connected Space's shared apps as tiles named after that Space", as
     await catalogue.refresh();
     const views = catalogue.views(new Set(["david/nightly"]));
     expect(views.map((v) => v.id)).toEqual(["david/voice-chat", "david/nightly"]);
-    expect(views[0]).toMatchObject({ name: "voice-chat", peer: "david", connection: "c1", stale: false, title: "Voice chat", url: "/_space/connections/c1/apps/voice-chat", hidden: false });
+    expect(views[0]).toMatchObject({ name: "voice-chat", peer: "david", connection: "c1", stale: false, title: "Voice chat", url: "/_space/connections/c1/apps/voice-chat?lang={lang}&accent={accent}", hidden: false });
     expect(views[1]!.url).toBeUndefined();
     expect(views[1]!.hidden).toBe(true);
   } finally { catalogue.close(); }

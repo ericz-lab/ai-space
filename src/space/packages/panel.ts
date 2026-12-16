@@ -7,6 +7,34 @@ import type { PackageRuntime } from "./runtime.ts";
 /** A connected Space's catalogue as the panel lists it: its apps passed on as they came, each with this Space's URL added. */
 const remoteCatalogue = object({ apps: array(fields) });
 
+/**
+ * The query of a package's entry in the panel (`/_space/apps/<app>`, `/_space/connections/<id>/apps/<app>`): the
+ * placeholders the panel and the clients fill when they open a tile (docs/i18n.md#apps), as a spec-1 `url` declares them.
+ */
+export const ENTRY_HINTS = "lang={lang}&accent={accent}";
+
+/** A language tag (`zh`, `en`, `zh-Hant`, `pt-BR`), short; the panel's `{lang}`. */
+const LANG = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2}$/;
+/** The panel's accent, `<light>.<dark>` (docs/ui-kit.md#accent); the panel's `{accent}`. */
+const ACCENT = /^[0-9a-f]{6}\.[0-9a-f]{6}$/i;
+
+/**
+ * `path` with the panel's hints from the entry's query: `lang` and `accent`, each only when its value has the shape the
+ * panel fills it with (an unfilled placeholder, an empty value or anything else is left out), and only when `path` does
+ * not set it already. Nothing else of the query reaches the app. They ride in the ticket's path, so the page the ticket
+ * redirects to sees them, on every origin and over a connection (docs/i18n.md#apps).
+ */
+export function withPanelHints(path: string, query: URLSearchParams): string {
+  const q = path.indexOf("?");
+  const params = new URLSearchParams(q < 0 ? "" : path.slice(q + 1));
+  let added = false;
+  for (const [name, re] of [["lang", LANG], ["accent", ACCENT]] as const) {
+    const value = query.get(name);
+    if (value && value.length <= 20 && re.test(value) && !params.has(name)) { params.set(name, value); added = true; }
+  }
+  return added ? `${q < 0 ? path : path.slice(0, q)}?${params}` : path;
+}
+
 /** Same trust boundary as the existing operator panel; never served on app origins. */
 /** `localViewer` (hosts.ts): a viewer at this machine opens a local app on the gateway's loopback origin. */
 export function createPackagePanelRoutes(opts: Parameters<typeof createPackageRoutes>[0] & { gateway: PackageGateway; links: PackageLinks; runtime: PackageRuntime; localViewer?: (req: Request, server: unknown) => boolean }) {
@@ -21,8 +49,9 @@ export function createPackagePanelRoutes(opts: Parameters<typeof createPackageRo
       if (!spaceId) throw new Error("unknown Space connection");
       // `local=1`: the panel found the browser on the machine of the app's Space (docs/router.md#the-direct-origin);
       // `mesh=1`: it found that the browser reaches that Space over the mesh (docs/router.md#the-mesh-origin).
+      // `lang` and `accent`: the panel's language and accent, passed on to the page (withPanelHints).
       const query = new URL(req.url).searchParams;
-      const result = await opts.gateway.open({ app: req.params.app!, spaceId, ...(connectionId ? { connectionId } : {}) }, query.get("path") ?? "/", { local: opts.localViewer?.(req, server) === true, atOwner: query.get("local") === "1", mesh: query.get("mesh") === "1" });
+      const result = await opts.gateway.open({ app: req.params.app!, spaceId, ...(connectionId ? { connectionId } : {}) }, withPanelHints(query.get("path") ?? "/", query), { local: opts.localViewer?.(req, server) === true, atOwner: query.get("local") === "1", mesh: query.get("mesh") === "1" });
       return new Response(null, { status: 303, headers: { location: result.url, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
     } catch (e) { return new Response((e as Error).message, { status: 503 }); }
   };
