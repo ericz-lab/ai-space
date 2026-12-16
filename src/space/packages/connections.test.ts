@@ -299,9 +299,97 @@ test("an open channel that stops answering pings is dropped and dialed again", a
   remoteSpaceId = id;
   links.refresh();
   await until(() => status().connected, "the channel to open");
+  // A request waiting on the channel when it is dropped fails as offline, not at its own deadline.
+  const waiting = rejection(links.request(status().id, { operation: "catalogue" }, null, undefined, { responseTimeoutMs: 60_000 }));
   await until(() => !status().connected && status().error === "remote Space stopped answering", "the heartbeat to give up");
+  expect((await waiting)?.message).toMatch(/^remote Space is offline; last heard \d{4}-\d\d-\d\dT/);
+  expect(status().lastHeard).toBeDefined();
   links.refresh();
   await until(() => accepted === 2, "a second dial");
+});
+
+test("a request that gives up on a channel quiet for two heartbeats fails as offline", async () => {
+  let remoteSpaceId = "";
+  const mute = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data(socket, data) {
+    const key = /sec-websocket-key: *(\S+)/i.exec(data.toString())?.[1];
+    if (!key) return;
+    const accept = new Bun.CryptoHasher("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+    const hello = Buffer.from(JSON.stringify({ kind: "hello", spaceId: remoteSpaceId, protocol: CHANNEL_PROTOCOL }));
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    socket.write(Buffer.concat([Buffer.from([0x81, hello.length]), hello]));
+  } } });
+  cleanups.push(() => mute.stop(true));
+  // Dropped only after 5 s; the request gives up long before, once two heartbeats (100 ms) went unanswered.
+  const { links, status, remoteSpaceId: id } = dialer(`http://127.0.0.1:${mute.port}`, { handshakeMs: 100, heartbeatMs: 50, deadMs: 5000 });
+  remoteSpaceId = id;
+  links.refresh();
+  await until(() => status().connected, "the channel to open");
+  const e = await rejection(links.request(status().id, { operation: "catalogue" }, null, AbortSignal.timeout(250)));
+  expect(e?.message).toMatch(/^remote Space is offline; last heard /);
+  expect(status().connected).toBe(true);
+});
+
+/**
+ * The accepting side of a channel whose dialer went to sleep: a raw socket that upgrades, then sends nothing and
+ * answers no ping, as a laptop's leg behind a tunnel looks. Bun's own idle cut would end it only after minutes.
+ */
+async function sleepingDialer(timing: { handshakeMs: number; heartbeatMs: number; deadMs: number }) {
+  const hubStore = store(), peerSpace = crypto.randomUUID();
+  const incoming = hubStore.create({ remoteSpaceId: peerSpace, direction: "incoming" });
+  const lines: string[] = [];
+  const hub = new PackageLinks(hubStore, { env: {}, apps: () => [], timing, log: (l) => lines.push(l) });
+  cleanups.push(() => hub.close());
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, routes: createConnectionRoutes({ links: hub, token: "operator" }), websocket: terminalWebSocket, fetch: () => new Response("missing", { status: 404 }) });
+  cleanups.push(() => server.stop(true));
+  let upgraded = false;
+  const socket = await Bun.connect({ hostname: "127.0.0.1", port: server.port!, socket: { data(_s, data) { if (data.toString("latin1").startsWith("HTTP/1.1 101")) upgraded = true; } } });
+  cleanups.push(() => socket.end());
+  socket.write([
+    "GET /api/connections/channel HTTP/1.1", `Host: 127.0.0.1:${server.port}`, "Upgrade: websocket", "Connection: Upgrade",
+    `Sec-WebSocket-Key: ${Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64")}`, "Sec-WebSocket-Version: 13",
+    `Authorization: Bearer ${incoming.token}`, `X-Space-Id: ${peerSpace}`, `X-Space-Channel-Protocol: ${CHANNEL_PROTOCOL}`, "", "",
+  ].join("\r\n"));
+  await until(() => upgraded, "the upgrade");
+  const id = incoming.connection.id;
+  return { hub, id, lines, status: () => hub.status().find((c) => c.id === id)! };
+}
+
+test("an incoming channel whose dialer went silent shows down, and requests fail at once as offline", async () => {
+  const { hub, id, lines, status } = await sleepingDialer({ handshakeMs: 100, heartbeatMs: 50, deadMs: 150 });
+  await until(() => status().connected, "the channel to open");
+  // Asked while the channel still looks up: it fails as offline when the channel is dropped, not at 60 s.
+  const waiting = rejection(hub.request(id, { operation: "catalogue" }, null, undefined, { responseTimeoutMs: 60_000 }));
+  await until(() => !status().connected, "the silent channel to be dropped");
+  expect(status().error).toBe("remote Space stopped answering");
+  expect(status().lastHeard).toMatch(/^\d{4}-\d\d-\d\dT/);
+  expect((await waiting)?.message).toBe(`remote Space is offline; last heard ${status().lastHeard}`);
+  const started = Date.now();
+  expect((await rejection(hub.request(id, { operation: "catalogue" })))?.message).toBe(`remote Space is offline; last heard ${status().lastHeard}`);
+  expect(Date.now() - started).toBeLessThan(50);
+  expect(lines).toEqual([`[connections] ${id} up (incoming)`, `[connections] ${id} down: remote Space stopped answering`]);
+});
+
+test("a channel whose two ends answer stays up past the dead time on both sides", async () => {
+  const timing = { handshakeMs: 200, heartbeatMs: 50, deadMs: 150 };
+  const hubStore = store(), peerStore = store();
+  const incoming = hubStore.create({ remoteSpaceId: peerStore.spaceId, direction: "incoming" });
+  const hub = new PackageLinks(hubStore, { env: {}, apps: () => [], timing });
+  cleanups.push(() => hub.close());
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, routes: createConnectionRoutes({ links: hub, token: "operator" }), websocket: terminalWebSocket, fetch: () => new Response("missing", { status: 404 }) });
+  cleanups.push(() => server.stop(true));
+  const outgoing = peerStore.create({ remoteSpaceId: hubStore.spaceId, direction: "outgoing", url: server.url.origin, tokenEnv: "HUB_ACCESS" }).connection;
+  let dials = 0;
+  const peer = new PackageLinks(peerStore, { env: { HUB_ACCESS: incoming.token }, apps: () => [], timing, log: (l) => { if (l.endsWith("up (endpoint)")) dials++; } });
+  cleanups.push(() => peer.close());
+  peer.refresh();
+  await until(() => peer.connected(outgoing.id) && hub.connected(incoming.connection.id), "the channel to open");
+  // Nothing but heartbeats for four dead times: the dialer's pings keep the accepting side's watch fed, and Bun still answers them.
+  await Bun.sleep(600);
+  expect(hub.connected(incoming.connection.id)).toBe(true);
+  expect(peer.connected(outgoing.id)).toBe(true);
+  expect(dials).toBe(1);
+  // A request the caller gives up on over a live channel keeps its own error.
+  expect((await rejection(hub.request(incoming.connection.id, { operation: "catalogue" }, null, AbortSignal.abort())))?.message).toBe("request aborted");
 });
 
 test("a connection is incoming with no endpoint, or outgoing with one; a Space id is a UUID", () => {

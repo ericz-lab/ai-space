@@ -5,7 +5,7 @@ import { terminalWebSocket } from "../terminal/api.ts";
 import type { WsData } from "../terminal/service.ts";
 import { array, boolean, decodeValue, type Fields, fieldsOrNull, lenient, mapping, object, string, text } from "../decode.ts";
 import { installationKey, type SpaceId, spaceId } from "./contract.ts";
-import type { PackageLinks } from "./links.ts";
+import { isOffline, type PackageLinks } from "./links.ts";
 import { sha256 } from "./pack.ts";
 import type { PackageRuntime } from "./runtime.ts";
 import { processSocket, safeCloseCode, socketFrames, socketMessage, socketQueue } from "./socket.ts";
@@ -192,7 +192,7 @@ export class PackageGateway {
     let response: Response;
     try { response = await this.links.request(id, { operation: "open", app: target.app, path, ...key }, null, AbortSignal.timeout(5000)); }
     catch (e) {
-      if ((e as Error).message === "remote Space is offline") throw e;
+      if (isOffline(e)) throw e;
       // An older owner fails the whole request on the unknown key (the channel cancels it), as does a slow one: not again for a while.
       if (road) this.noDirect.set(skip, Date.now() + NO_DIRECT_MS);
       return undefined;

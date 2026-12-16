@@ -189,6 +189,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const packageLinks = new PackageLinks(packageConnections, {
     env,
     mesh,
+    log: (line) => console.log(line),
     name: config.name,
     handle: (_connection, meta, body, signal) => packageGateway.local(meta, body, signal),
     open: (connection, meta) => packageGateway.openFor(connection.id, meta.app as string, meta.path ?? "/", { local: meta.local === true, ...(meta.road === "mesh" ? { road: "mesh" as const } : {}) }),
