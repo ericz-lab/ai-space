@@ -419,8 +419,9 @@ a window (OpenChamber falls back to 200k).
 
 ## Panels
 
-Part B3. The four tabs beside the conversation, each about the open session's directory and
-nothing else. Server: `src/space/develop/` (`panels.ts` the service, `panels-api.ts` the routes,
+Part B3. The tabs beside the conversation (Changes, Files, Pull request), and the terminal and the
+preview, which open in the centre as its tabs ([The centre](#the-centre)), each about the open
+session's directory and nothing else. Server: `src/space/develop/` (`panels.ts` the service, `panels-api.ts` the routes,
 `changes.ts`, `snapshots.ts`, `files.ts`, `comments.ts`); page: `src/web/develop/panels/`.
 Nothing here commits, pushes, stages, stashes or switches a branch.
 
@@ -498,7 +499,8 @@ sent only after that.
 
 - **Files**: a lazy tree; ignored entries dimmed, changed ones marked; a viewer with line numbers,
   wrapping (kept in `space.develop.wrap`), images shown, binary files named. Read-only.
-- **Terminal**: one per session, opened in the session's directory, which the Server resolves from
+- **Terminal** (a tab of the centre since step 3 of [Taken from Orca](#taken-from-orca)): up to
+  four shells per session, opened in the session's directory, which the Server resolves from
   the session id (`develop` in the session request, [terminal.md](terminal.md#working-directory));
   the browser never names a path. The terminal's gate is unchanged; with the terminal off the tab
   says how to turn it on. Kept while the page is open (switching tabs or sessions does not close
@@ -528,7 +530,7 @@ both to `DevelopPanels`. The `api`:
 ```ts
 openChanges(scope: Scope, turn?: number): void   // Scope = "uncommitted" | "base" | "turn"
 openFile(path: string, line?: number): void      // path relative to the session's directory
-runInTerminal(command: string): void             // typed into the terminal, not run
+runInTerminal(command: string): void             // typed into the terminal, not run; opens the centre's Terminal tab
 ```
 
 ### What was generalised
@@ -1249,7 +1251,7 @@ Not verified:
 
 ## Preview
 
-Part C3: a tab of the panels that shows a page of the project in a frame, and lets the person pick
+Part C3: a tab of the centre ([The centre](#the-centre); a tab of the panels before step 3) that shows a page of the project in a frame, and lets the person pick
 an element of it for the agent. Page: `src/web/develop/panels/Preview.tsx` (and `picks.ts`, the
 elements waiting for the next message); Server: `src/space/develop/preview.ts` (the service) and
 `preview-api.ts` (the routes); pure and shared by both: `preview-rules.ts` (addresses, framing,
@@ -1588,6 +1590,35 @@ style book's. A comparison listed 21 differences; they are built in three steps.
 | 17 | several terminals a worktree | the Terminal panel has up to four shells a session, as tabs (+ opens one, × closes all but the first); each keeps its own process while the page is open, like the first |
 | 18 | search in the files | Files has a search box: the lines that hold the words, grouped by file, a click opens the file at that line (`GET …/grep`). Editing files was not taken |
 | 21 | the jump palette (⌘K): sessions, "needs you" first | ⌘/Ctrl K opens a box over the page: the sessions whose title, project or branch hold the words (waiting ones first), then what was said in the conversations (the sidebar search's route), then New session in a project the words name (or the one kept from last time when nothing matched). ↑ ↓ Enter Escape |
+
+### Step 3: the large items
+
+| # | Orca | Here now |
+| --- | --- | --- |
+| 2 | the centre is a worktree's tabs and splits: the agent, terminals, diffs and a browser beside each other, the layout kept per worktree | the centre's head holds a tab strip: the session's conversation, then the Terminal and the Preview once opened (+), and Split. One split, two panes side by side, the handle between them dragged (or ← →; a double click halves it); each session's tabs and split kept in this browser ([The centre](#the-centre)). Diffs stay in Changes, which expands over the conversation (step 2, item 16). Nested or arbitrary splits were not taken |
+| 15 | the right sidebar holds files, source control and checks; terminals and the browser open in the centre | the right panel keeps Changes, Files and Pull request; the Terminal and the Preview moved to the centre's tabs, with the same bodies (`panels/Terminal.tsx`, `panels/Preview.tsx`) and the same requests (`runInTerminal` opens the centre's Terminal). Its tabs stay words, not Orca's icons |
+
+### The centre
+
+`DevelopCentre.tsx` (the strip and the panes) and `centre-rules.ts` (what a click does, without React):
+
+- **Tabs.** The conversation is the first tab and never closes; on a page wider than a phone it shows
+  the session's state and title (the heading stays for a reader), on a phone the head keeps the title
+  and the tab says Session. + opens the Terminal or the Preview, × closes one. A tab picked goes to
+  the focused pane (a click or the focus inside a pane focuses it); one shown already only takes
+  the focus. ← → Home End move between the tabs.
+- **Split.** Split puts the conversation on the left and the tab shown (or the first other open
+  one, or a new Terminal) on the right; Split again joins and keeps the focused pane's tab. Asked
+  for while split (+, or `runInTerminal`), a tab goes to the pane that does not hold the
+  conversation. Closing a tab that a pane shows gives that pane the conversation, or joins.
+- **Drawn once.** A tab is drawn the first time it shows and kept, hidden, while it stays open, so the
+  conversation keeps its scroll and draft, a shell its screen and the Preview its page; the panes are
+  one parent placed by CSS order, so a tab moving between them is not drawn again. A terminal takes
+  the focus when first drawn, as in the panel before.
+- **Kept.** `space.develop.centre` holds each session's tabs and split (those with more than the
+  conversation; the 40 highest session ids), `space.develop.split` the split's share (25 to 75 %).
+- **A phone** puts the strip on a row of its own under the head and shows only the focused pane:
+  no Split and no handle. The drawer and the panels' sheet are as before.
 
 ### Keys
 

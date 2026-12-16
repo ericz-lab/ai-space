@@ -37,6 +37,7 @@ const GLYPHS = {
   rail: <><rect x="1.8" y="2.4" width="12.4" height="11.2" rx="1.6" /><path d="M10 2.4V13.6" /></>,
   // The Develop sidebar's own: the left rail (show or hide the sidebar), a folder to add, view options
   side: <><rect x="1.8" y="2.4" width="12.4" height="11.2" rx="1.6" /><path d="M6 2.4V13.6" /></>,
+  split: <><rect x="1.8" y="2.4" width="12.4" height="11.2" rx="1.6" /><path d="M8 2.4V13.6" /></>,
   folderAdd: <><path d="M1.8 4.2C1.8 3.5 2.3 3 3 3H6L7.4 4.6H13C13.7 4.6 14.2 5.1 14.2 5.8V12C14.2 12.7 13.7 13.2 13 13.2H3C2.3 13.2 1.8 12.7 1.8 12Z" /><path d="M8 7V11M6 9H10" /></>,
   sliders: <><path d="M2.5 4.5H8.8M12.2 4.5H13.5M2.5 11.5H3.8M7.2 11.5H13.5" /><circle cx="10.5" cy="4.5" r="1.7" /><circle cx="5.5" cy="11.5" r="1.7" /></>,
   queue: <><path d="M2.6 4H13.4" /><path d="M2.6 8H9.4" /><path d="M2.6 12H7.4" /><path d="M11.6 9.8V14" /><path d="M9.8 12.2L11.6 14L13.4 12.2" /></>,

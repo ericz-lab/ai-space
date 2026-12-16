@@ -12,6 +12,8 @@ import DevelopComposer from "./DevelopComposer.tsx";
 import DevelopPalette from "./DevelopPalette.tsx";
 import DevelopConversation from "./DevelopConversation.tsx";
 import DevelopPanels, { type PanelTab, usePanelsApi } from "./DevelopPanels.tsx";
+import { CentrePanes, CentreStrip } from "./DevelopCentre.tsx";
+import { type Centre, SPLIT, clampSplit, closeTab, initialCentre, keepCentre, paneOf, pickTab, readCentre, showTab, toggleSplit } from "./centre-rules.ts";
 import DevelopSidebar, { DirectoryPicker, NewSession, NewSessionStart } from "./DevelopSidebar.tsx";
 import { stored } from "../storage.ts";
 import { LAST_PROJECT_KEY, LAST_SESSION_KEY, reopenSession, startProject, storedId } from "./develop-new-session.ts";
@@ -35,8 +37,9 @@ import { IconButton, Window, useConfirm } from "../Window.tsx";
 
 /**
  * The Develop page (docs/develop.md#the-page): projects and their sessions on the left, the open
- * session's conversation and message box in the centre, its panels (changes, files, terminal, pull
- * request) on the right. The page holds what is open and the queued messages; the regions are their
+ * session's conversation and message box in the centre, with its terminal and preview as the
+ * centre's tabs, one beside another when split (docs/develop.md#the-centre), its panels (changes,
+ * files, pull request) on the right. The page holds what is open and the queued messages; the regions are their
  * own files. A turn names its session (`develop`) and the Space takes the directory from it.
  */
 
@@ -57,6 +60,16 @@ const KEYS: [string, Key][] = [
 const SIDE_HIDDEN_KEY = "space.develop.sideHidden";
 const SIDE_WIDTH_KEY = "space.develop.sideWidth";
 const SORT_KEY = "space.develop.sort";
+const CENTRE_KEY = "space.develop.centre";
+const SPLIT_KEY = "space.develop.split";
+function storedCentres(): Record<string, Centre> {
+  try {
+    const v = JSON.parse(stored.get(CENTRE_KEY) ?? "{}") as unknown;
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, Centre>) : {};
+  } catch {
+    return {};
+  }
+}
 const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
 export default function Develop({ open, onClose, focus }: { open: boolean; onClose: () => void; focus?: { session?: number; at: number } | null }) {
@@ -85,6 +98,10 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   // The sidebar's order (its view options), kept in this browser; the keys follow it.
   const [sort, setSort] = useState<SideSort>(() => sideSort(stored.get(SORT_KEY)));
   const search = useRef<HTMLInputElement>(null);
+  // The centre's tabs and split (docs/develop.md#the-centre): each session's, kept in this browser, and the split's share.
+  const [centres, setCentres] = useState<Record<string, Centre>>(storedCentres);
+  const [splitAt, setSplitAt] = useState(() => clampSplit(Number(stored.get(SPLIT_KEY)) || SPLIT.initial));
+  const openRef = useRef<number | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const [queues, setQueues] = useState<Record<number, Turn[]>>({});
   const [stopping, setStopping] = useState(false);
@@ -110,9 +127,23 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   const reopened = useRef(false);
   // Panels: what the other regions may ask of the panels (openChanges, openFile, runInTerminal; DevelopPanels.tsx `PanelsApi`).
   const { api: panelsApi, request: panelRequest } = usePanelsApi((next) => {
+    if (next === "terminal") return updateCentre((c) => showTab(c, "terminal"));
     setPanels(true);
     setTab(next);
   });
+  // The open session's centre changed by `fn`, and kept.
+  const updateCentre = (fn: (c: Centre) => Centre) => {
+    const id = openRef.current;
+    if (id === null) return;
+    setCentres((all) => {
+      const cur = readCentre(all[String(id)]);
+      const next = fn(cur);
+      if (JSON.stringify(next) === JSON.stringify(cur)) return all;
+      const kept = keepCentre(all, id, next);
+      stored.set(CENTRE_KEY, JSON.stringify(kept));
+      return kept;
+    });
+  };
 
   const reload = async () => {
     const n = ++loads.current;
@@ -157,6 +188,8 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
     };
   }, [openId, sessions, projects]);
   const session = sessions.find((s) => s.id === openId) ?? (lone?.id === openId ? lone : null);
+  openRef.current = session?.id ?? null;
+  const centre = session ? readCentre(centres[String(session.id)]) : initialCentre();
   // The page shown with no session open goes back to the one open last, once, when the list first arrives.
   useEffect(() => {
     if (reopened.current || !projects) return;
@@ -373,8 +406,10 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
           <header className={`develop-head${session ? "" : " no-session"}`}>
             <IconButton icon="history" label={t("develop.sessions")} className="develop-drawer-btn" onClick={() => setDrawer(true)} />
             {sideHidden && <IconButton icon="side" label={t("develop.sideShow")} className="develop-side-show" onClick={() => hideSide(false)} />}
+            {/* The centre's tabs (Orca's tab row): the conversation with its state and title, the terminal, the preview, Split */}
+            {session && <CentreStrip session={session} centre={centre} onPick={(x) => updateCentre((c) => pickTab(c, x))} onOpen={(x) => updateCentre((c) => showTab(c, x))} onClose={(x) => updateCentre((c) => closeTab(c, x))} onSplit={() => updateCentre(toggleSplit)} />}
             <div className="develop-head-title">
-              {/* The open session as a tab (Orca's tab row): its state and title */}
+              {/* The session's title: the heading, shown on a phone, where the strip says Session */}
               {session && (
                 <h1 className="develop-head-tab" title={session.title || t("develop.untitled")}>
                   <StatusGlyph kind={STATE_GLYPH[session.state]} label={t(STATE_KEYS[session.state])} still />
@@ -394,7 +429,14 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
           </header>
           {err && <p className="develop-err develop-top-err" role="alert">{err}</p>}
           {session ? (
-            <>
+            <CentrePanes
+              centre={centre}
+              split={splitAt}
+              onSplitSize={(f) => (setSplitAt(f), stored.set(SPLIT_KEY, String(f)))}
+              onFocus={(x) => updateCentre((c) => (paneOf(c, x) && c.focus !== paneOf(c, x) ? { ...c, focus: paneOf(c, x)! } : c))}
+              props={{ session, facts: null, request: panelRequest, api: panelsApi, onSend: (message) => send({ message, images: [] }), reloadFacts: () => {} }}
+              chat={
+            <div className={`develop-chat${cliMode ? " cli-mode" : ""}`}>
               <SessionNotice session={session} onRecreate={() => recreateWorktree(session.id).then(reload)} onArchive={() => void act(patchSession(session.id, { archived: true }))} />
               <DevelopConversation
                 session={session}
@@ -458,7 +500,9 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
               />
                 </>
               )}
-            </>
+            </div>
+              }
+            />
           ) : (
             <div className="develop-empty">
               <EmptyState title={t(projects?.length ? "develop.pick" : "develop.welcome")} hint={t(projects?.length ? "develop.pickHint" : "develop.welcomeHint")} action={projects?.length ? undefined : { label: t("develop.addProject"), onClick: () => setPicking(true) }} />

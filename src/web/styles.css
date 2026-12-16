@@ -4476,6 +4476,59 @@ button.develop-sb-item:focus-visible { outline: 2px solid var(--focus); outline-
   .develop-head-tab { height: auto; padding: 0; background: none; }
   .develop-head-tab .orders-glyph { display: none; }
 }
+/* ---- Develop: Orca's layout, step 3 (docs/develop.md#the-centre) ----
+   The centre's tabs in its head (the conversation, the terminal, the preview, + and Split) and its
+   panes: one, or two side by side with a handle between them. A phone puts the strip on a row of its
+   own and shows the focused pane only. */
+.develop-ct { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; }
+.develop-ct-list { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.develop-ct-tab { flex: none; display: inline-flex; align-items: center; max-width: 280px; height: 30px; border-radius: 8px; color: var(--muted); }
+.develop-ct-tab[data-tab="chat"] { flex: 0 1 auto; min-width: 0; }
+.develop-ct-tab.on { background: var(--fill-on); color: var(--text); }
+.develop-ct-tab.shown:not(.on) { box-shadow: inset 0 0 0 1px var(--hairline); color: var(--text); }
+.develop-ct-tab > button[role="tab"] { display: inline-flex; align-items: center; gap: 7px; min-width: 0; height: 100%; padding: 0 10px 0 9px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.develop-ct-tab[data-tab="chat"] > button[role="tab"] { font-size: 13.5px; }
+.develop-ct-tab > button[role="tab"]:hover { color: var(--text); }
+.develop-ct-tab > button[role="tab"]:focus-visible, .develop-ct-x:focus-visible, .develop-ct-menu button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.develop-ct-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.develop-ct-short { display: none; }
+.develop-ct-tab:has(.develop-ct-x) > button[role="tab"] { padding-right: 4px; }
+.develop-ct-x { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 5px; border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; }
+.develop-ct-x:hover { background: var(--fill-hover); color: var(--text); }
+.develop-ct-addwrap { position: relative; flex: none; }
+.develop-ct-menu { position: absolute; z-index: 8; top: calc(100% + 4px); left: 0; min-width: 160px; padding: 4px; display: flex; flex-direction: column; gap: 1px; box-sizing: border-box; border: 1px solid var(--hairline); border-radius: 10px; background: var(--solid); box-shadow: var(--shadow); }
+.develop-ct-menu button { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; white-space: nowrap; }
+.develop-ct-menu button:hover { background: var(--fill-hover); }
+.develop-ct-split { flex: none; }
+.develop-head > .develop-ct + .develop-head-title { margin-left: 4px; }
+.develop-panes { flex: 1; min-height: 0; display: flex; position: relative; }
+.develop-pane { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+.develop-pane[hidden] { display: none; }
+.develop-panes.split > .develop-pane[data-at="left"] { order: 0; flex: 0 0 var(--develop-split, 50%); }
+.develop-panes.split > .develop-pane[data-at="right"] { order: 2; flex: 1 1 0; }
+.develop-split-resize { order: 1; flex: none; width: 1px; position: relative; z-index: 2; background: var(--hairline); cursor: col-resize; touch-action: none; }
+.develop-split-resize::after { content: ""; position: absolute; inset: 0 -4px; }
+.develop-split-resize:hover, .develop-split-resize:focus-visible { background: var(--accent); }
+.develop-split-resize:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+.develop-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.develop-pane > .dp-term, .develop-pane > .dp-preview { flex: 1; min-height: 0; height: auto; }
+.develop-pane > .dp-pad { overflow: auto; }
+@container develop (min-width: 701px) {
+  /* The heading stays for a reader; the strip's first tab shows the title. */
+  .develop-head-title .develop-head-tab { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+}
+@container develop (max-width: 700px) {
+  .develop-head { flex-wrap: wrap; row-gap: 4px; }
+  .develop-ct { order: 10; flex: 1 0 100%; }
+  .develop-ct-split, .develop-split-resize { display: none; }
+  .develop-ct-title { display: none; }
+  .develop-ct-short { display: inline; }
+  .develop-ct-tab { height: 28px; }
+  .develop-ct-tab[data-tab="chat"] { flex: none; }
+  .develop-ct-tab.shown:not(.on) { box-shadow: none; color: var(--muted); }
+  .develop-panes.split.focus-right > .develop-pane[data-at="left"], .develop-panes.split.focus-left > .develop-pane[data-at="right"] { display: none; }
+  .develop-panes.split > .develop-pane[data-at] { flex: 1 1 0; }
+}
 @container develop (min-width: 701px) {
   .develop-body { background: var(--panel); }
   .develop-side { position: relative; flex-basis: var(--develop-side-w, 280px); border-right: 0; }
