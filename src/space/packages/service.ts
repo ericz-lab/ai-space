@@ -10,6 +10,13 @@ import type { AppCounterparts, PackageLinks } from "./links.ts";
 import type { Counterparts } from "./manifest.ts";
 
 /**
+ * How long a forwarded service request waits for the other Space's answer to begin. A program's call may be a
+ * model call or a long job on the other machine (a bus capability allows up to 15 minutes), so this is not the
+ * channel's 30 s default for a page; the caller ending its own request (its timeout) cancels the wait sooner.
+ */
+const SERVICE_ANSWER_MS = 15 * 60_000;
+
+/**
  * Service tokens and counterparts (docs/cross-machine.md#service-tokens, #apps-that-find-themselves): how a program on
  * one Space calls an app of another with every method. The asking Space (`ServiceClient`) asks the owner over the
  * connection with a `service` operation, the owner (`ServiceTokens`) mints the token, and the asking app's requests go
@@ -216,7 +223,7 @@ export class ServiceClient {
       catch (e) { return unreachable(e); }
     }
     try {
-      const up = await this.opts.links.request(connection, meta, req.method === "GET" || req.method === "HEAD" ? null : req.body, req.signal);
+      const up = await this.opts.links.request(connection, meta, req.method === "GET" || req.method === "HEAD" ? null : req.body, req.signal, { responseTimeoutMs: SERVICE_ANSWER_MS });
       return new Response(req.method === "HEAD" ? null : up.body, { status: up.status, headers: up.headers });
     } catch (e) { return unreachable(e); }
   }
