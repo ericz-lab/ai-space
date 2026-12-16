@@ -43,6 +43,11 @@ export type Config = {
    * on unless `off`, `0`, `false` or `no`, for an operator whose panel comes through an SSH port forward.
    */
   localOpen: boolean;
+  /**
+   * The near hint of the direct origin (SPACE_DIRECT_AUTO, docs/router.md#the-near-hint): `GET /api/direct/near` names the
+   * Spaces that dial this one from a browser's network; on unless `off`, `0`, `false` or `no`, which makes it always empty.
+   */
+  directAuto: boolean;
   maxConcurrency: number;
   /**
    * How long a shutdown waits for the task runs and model calls in flight before it
@@ -161,6 +166,7 @@ export function loadConfig(ws: Workspace, env: Record<string, string | undefined
     packagePort,
     packageBaseUrl: env.SPACE_PACKAGE_BASE_URL?.trim() || undefined,
     localOpen: !/^(0|false|no|off)$/i.test(env.SPACE_LOCAL_OPEN?.trim() ?? ""),
+    directAuto: !/^(0|false|no|off)$/i.test(env.SPACE_DIRECT_AUTO?.trim() ?? ""),
     maxConcurrency: Math.max(1, Number(env.SPACE_MAX_CONCURRENCY ?? 2) || 2),
     drainMs: drainSeconds(env.SPACE_DRAIN_SECONDS) * 1000,
     pgAdminUrl: env.SPACE_PG_ADMIN_URL?.trim() ?? "",

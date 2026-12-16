@@ -51,7 +51,7 @@ import { manifestFor } from "./space/panel/registry.ts";
 import { createDevelopRewindRoutes } from "./space/develop/rewind-api.ts";
 import { RewindService, RewindStore } from "./space/develop/rewind-service.ts";
 import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
-import { MeshRoad, Router, applyEnvOverrides, createDirectProbeRoutes, createRouterRoutes, directOriginRule, loopbackUrl, panelOrigin } from "./space/router/index.ts";
+import { MeshRoad, Router, applyEnvOverrides, createDirectProbeRoutes, createNearRoutes, createRouterRoutes, directOriginRule, loopbackUrl, panelOrigin } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
 import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRoutes } from "./space/usage/index.ts";
 import { FeedbackService, FeedbackStore, PeerFeedbackSync, createFeedbackPeerServeRoutes, createFeedbackRoutes, deployFromOrigin, fixOrders, fixerModels, fixerPort, localFixer, peerFixer, todoSinkFor } from "./space/feedback/index.ts";
@@ -195,6 +195,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     open: (connection, meta) => packageGateway.openFor(connection.id, meta.app as string, meta.path ?? "/", { local: meta.local === true, ...(meta.road === "mesh" ? { road: "mesh" as const } : {}) }),
     // Sent with the catalogue while the router's mesh site is up (docs/router.md#the-mesh-origin).
     meshOrigin: () => packageGateway.meshOrigin(),
+    // Sent with the catalogue while the gateway has a direct origin (docs/router.md#the-direct-origin).
+    directOrigin: () => packageGateway.directOrigin(),
     // Installed packages, then spec-1 apps with a service port, API-only (docs/app-packages.md#source-apps-over-a-connection).
     apps: () => [...packageStore.installed().filter((o) => packageRuntime.get(o.app)).map((o) => {
       const app = packageRuntime.get(o.app)!;
@@ -655,7 +657,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const isLocalViewer = (req: Request, server: unknown) => localViewer(req, server, { on: config.localOpen, client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) });
   const panelRoutes = createPanelRoutes({
     localViewer: isLocalViewer,
-    ...(config.router.direct ? { direct: { origins: () => router.directOrigins(), space: packageStore.spaceId, open: (app: string) => (handoff === "ticket" && opensSignedIn(registry.get(app)?.manifest) ? `/_space/open/${encodeURIComponent(app)}` : undefined) } } : {}),
+    ...(config.router.direct ? { direct: { origins: () => router.directOrigins(), space: packageStore.spaceId, open: (app: string) => (handoff === "ticket" && opensSignedIn(registry.get(app)?.manifest) ? `/_space/open/${encodeURIComponent(app)}` : undefined), site: (app: string) => (packageRuntime.get(app)?.manifest.launch ? packageGateway.directSite(app) : undefined) } } : {}),
     // A package's origin on the mesh origin, where the panel probes `/_space/mesh` (docs/router.md#the-mesh-origin).
     ...(meshRoad ? { mesh: { site: (app: string) => (packageRuntime.get(app)?.manifest.launch ? packageGateway.meshSite(app) : undefined), space: packageStore.spaceId } } : {}),
     // "Add an app from a link" reads the page on whichever runtime this space has, as every other
@@ -1189,6 +1191,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["public", createIdentityRoutes({ version, id: packageStore.spaceId, name: config.name, token: config.apiToken, uptime: () => uptime.summary() })],
       ["owner", createUptimeRoutes({ uptime, token: config.apiToken, appForToken: (t) => storage.appForToken(t) })],
       ["owner", panelRoutes],
+      // Which Spaces dial this one from the browser's network, for the panel's direct probe (docs/router.md#the-near-hint).
+      ["owner", createNearRoutes({ on: config.directAuto, client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }), spaces: (address) => packageLinks.near(address) })],
       ["owner", createPackageRoutes({ installer: packageInstaller, token: config.apiToken, trustedKeys: packageTrustKeys, runtime: packageRuntime, lifecycle: packageLifecycle, activate: activatePackage })],
       ["owner", createActivityRoutes({ token: config.apiToken, tasks: () => scheduler.running(), modelCalls: () => model.inFlight(), agentTurns: () => agentRuns.running(), terminals: () => terminal.status().active, packageChanges: () => packageInstaller.busy + packageLifecycle.busy })],
       ["owner", createStudioRoutes({ ...studioDeps, token: config.apiToken })],

@@ -1,6 +1,7 @@
 /**
  * The window page's side of the panel frames' bridge (src/renderer/panel/frame-bridge.ts): the
- * client's own settings sections drawn in a panel's Settings page call through here. A message
+ * client's own settings sections drawn in a panel's Settings page call through here, and the panel
+ * host's direct check (`direct.confirm`, with the frame's Space put first). A message
  * counts only from a panel frame of this page on that Space's own origin, and only on a channel of
  * `SETTINGS_TAB_CHANNELS` (what those sections use; nothing that steers the window, its tabs or
  * its bar). The section shown is told with its Space. A frame that asks is sent the client's state
@@ -101,8 +102,8 @@ if (typeof window !== "undefined" && space) {
       return;
     }
     if (!SETTINGS_TAB_CHANNELS.has(d.channel)) return reply({ error: "not allowed" });
-    // The section on show belongs to that frame's Space.
-    const args = d.channel === "clientSettings.shown" ? [d.args[0] ?? null, id] : d.args;
+    // The section on show belongs to that frame's Space; a direct check is that frame's Space's, whatever the frame says.
+    const args = d.channel === "clientSettings.shown" ? [d.args[0] ?? null, id] : d.channel === "direct.confirm" ? [id, d.args[0]] : d.args;
     invoke(d.channel, ...args).then(
       (value) => reply({ value }),
       (err: unknown) => reply({ error: err instanceof Error ? err.message : String(err) }),

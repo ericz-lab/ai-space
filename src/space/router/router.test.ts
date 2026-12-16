@@ -330,9 +330,19 @@ describe("renderCaddyfile", () => {
         "https://*.lan.example.com:8443 {",
         "\tbind 127.0.0.1",
         "\ttls /c/fullchain.pem /c/key.pem",
-        "\treverse_proxy 127.0.0.1:8702 {",
-        "\t\theader_up -X-Space-User",
-        "\t\theader_up -X-Space-App",
+        "\thandle /_space/direct {",
+        "\t\treverse_proxy 127.0.0.1:8700 {",
+        "\t\t\theader_up X-Space-Router k123",
+        "\t\t\theader_up X-Space-Road direct",
+        "\t\t\theader_up -X-Space-User",
+        "\t\t\theader_up -X-Space-App",
+        "\t\t}",
+        "\t}",
+        "\thandle {",
+        "\t\treverse_proxy 127.0.0.1:8702 {",
+        "\t\t\theader_up -X-Space-User",
+        "\t\t\theader_up -X-Space-App",
+        "\t\t}",
         "\t}",
         "}",
         "",
@@ -342,9 +352,12 @@ describe("renderCaddyfile", () => {
     // One direct site: the panel and the explicit route have none; the public sites are as before.
     expect(text.match(/^https:\/\/[^ ]+ \{$/gm)).toEqual(["https://a.lan.example.com:8443 {", "https://*.lan.example.com:8443 {"]);
     expect(text).toContain("http://a.example.com:8080 {\n\thandle /_space/* {\n\t\treverse_proxy 127.0.0.1:8700 {\n\t\t\theader_up X-Space-App a\n\t\t\theader_up X-Space-Router k123\n\t\t}\n");
-    // Without a package gateway, the direct domain's other names get the 404.
+    // Without a package gateway, the direct domain's other names get the 404, the probe still answers; without the router's
+    // key nothing could tell the probe apart, so there is none.
     const { gateway: _, ...noGateway } = direct;
     expect(renderCaddyfile(routes, { ...opts, direct: noGateway })).toContain('https://*.lan.example.com:8443 {\n\tbind 127.0.0.1\n\ttls /c/fullchain.pem /c/key.pem\n\trespond "no such app" 404\n}\n');
+    expect(renderCaddyfile(routes, { ...opts, routerKey: "k123", direct: noGateway })).toContain('\t\t\theader_up X-Space-Road direct\n\t\t\theader_up -X-Space-User\n\t\t\theader_up -X-Space-App\n\t\t}\n\t}\n\thandle {\n\t\trespond "no such app" 404\n\t}\n}\n');
+    expect(renderCaddyfile(routes, { ...opts, direct })).not.toContain("handle /_space/direct");
     // Off: no https site at all, even for a route that names one.
     expect(renderCaddyfile(routes, opts)).not.toContain("https://");
   });
@@ -686,6 +699,20 @@ describe("GET /_space/direct", () => {
       expect(res.headers.get("access-control-allow-origin")).toBeNull();
     }
   });
+
+  test("answers on the direct domain's other names too, through its wildcard site only; the mesh probe stays strict", async () => {
+    const site = { "x-space-router": key, "x-space-road": "direct" };
+    const res = routes.GET!(req("GET", { ...site, origin: "https://hub.example.com" }));
+    expect(await res.json()).toEqual({ ok: true, spaceId: "space-1" });
+    expect(res.headers.get("access-control-allow-origin")).toBe("https://hub.example.com");
+    expect(routes.OPTIONS!(req("OPTIONS", { ...site, origin: "https://hub.example.com" })).status).toBe(204);
+    // A wrong key, the mesh road, no road, the road without the key: nothing here.
+    for (const headers of [{ ...site, "x-space-router": "wrong" }, { ...site, "x-space-road": "mesh" }, { "x-space-router": key }, { "x-space-road": "direct" }, {}] as Record<string, string>[]) {
+      expect(routes.GET!(req("GET", { ...headers, origin: "https://hub.example.com" })).status).toBe(404);
+    }
+    // The mesh probe does not take the direct road's requests.
+    expect(createDirectProbeRoutes({ spaceId: "space-1", routerKey: key, allowed })["/_space/mesh"]!.GET!(req("GET", site)).status).toBe(404);
+  });
 });
 
 describe("GET /_space/mesh", () => {
@@ -740,6 +767,7 @@ if (process.env.SPACE_TEST_CADDY) test("Caddy serves the direct sites as rendere
     expect(page).toEqual({ name: "app", host: `a.lan.example.test:${port}`, user: null, app: null, key: null });
     expect(await get("a.lan.example.test", "/_space/direct")).toEqual({ name: "space", host: `a.lan.example.test:${port}`, user: null, app: "a", key: "k123" });
     expect(await get("notes-0123456789abcdef.lan.example.test", "/")).toEqual({ name: "gateway", host: `notes-0123456789abcdef.lan.example.test:${port}`, user: null, app: null, key: null });
+    expect(await get("notes-0123456789abcdef.lan.example.test", "/_space/direct")).toEqual({ name: "space", host: `notes-0123456789abcdef.lan.example.test:${port}`, user: null, app: null, key: "k123" });
   } finally {
     child.kill("SIGTERM"); await child.exited;
     for (const s of [app, space, gateway]) s.stop(true);

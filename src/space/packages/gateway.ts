@@ -99,6 +99,16 @@ export class PackageGateway {
   /** The mesh origin's base while there is one (`https://<domain>:<port>`), as connected Spaces are told in the catalogue. */
   meshOrigin(): string | undefined { return this.meshBase?.origin; }
 
+  /** The direct origin's base when there is one (`https://<domain>:<port>`), as connected Spaces are told in the catalogue. */
+  directOrigin(): string | undefined { return this.directBase?.origin; }
+
+  /** A local app's own origin on the direct origin, `https://<origin label>.<domain>:<port>`, where a panel may probe `/_space/direct`; undefined without one. */
+  directSite(app: string): string | undefined {
+    if (!this.directBase) return undefined;
+    const origin = new URL(this.directBase); origin.hostname = `${originLabel(this.spaceId, app)}.${origin.hostname}`;
+    return origin.origin;
+  }
+
   /** A local app's own origin on the mesh, `https://<origin label>.<domain>:<port>`, where the panel probes `/_space/mesh`; undefined without a mesh base. */
   meshSite(app: string): string | undefined {
     if (!this.meshBase) return undefined;

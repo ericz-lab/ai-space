@@ -76,8 +76,9 @@ export function settingsPlace(state: SpaceState["kind"] | undefined): "tab" | "w
 export const SETTINGS_TAB = "builtin:settings";
 
 /**
- * What a panel's frame may call through the window's page (src/renderer/shell/frame-bridge.ts),
- * for the client's sections in its Settings page: what they use, and nothing that steers the
+ * What a panel's frame may call through the window's page (src/renderer/shell/frame-bridge.ts):
+ * what the client's sections in its Settings page use, and the panel host's direct check
+ * (`direct.confirm`, docs/electron-desktop.md#apps-of-this-computer), and nothing that steers the
  * window (its routes, its tabs, its bar) or reads another page. Every other channel answers "not
  * allowed" there; the main process answers the window's own page only.
  */
@@ -113,4 +114,5 @@ export const SETTINGS_TAB_CHANNELS: ReadonlySet<string> = new Set([
   "voice.portal",
   "floatingBall.set",
   "deskPet.set",
+  "direct.confirm",
 ]);

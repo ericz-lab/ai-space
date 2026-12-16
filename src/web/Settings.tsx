@@ -23,7 +23,7 @@ import FeedbackSettings from "./FeedbackSettings.tsx";
 import MemorySettings from "./MemorySettings.tsx";
 import NotifySettings from "./NotifySettings.tsx";
 import { previewAppearance } from "./theme.ts";
-import { saveDirectOpen, saveMeshOpen } from "./direct.ts";
+import { hostDirect, saveDirectOpen, saveMeshOpen } from "./direct.ts";
 import ThemeSettings from "./ThemeSettings.tsx";
 
 // The Settings window (docs/panel.md#settings): the section list on the left, one section's cards
@@ -141,6 +141,8 @@ export default function Settings(props: {
   onShowHiddenWidgets: () => void;
   directOpen: boolean;
   onDirectOpen: (on: boolean) => void;
+  /** The host checks the direct origin itself (`__panelHost.direct`), so there is no switch; read from the page when unset. */
+  directByHost?: boolean;
   meshOpen: boolean;
   onMeshOpen: (on: boolean) => void;
   /** The default model was saved: the agents' list is read again for their models. */
@@ -200,11 +202,15 @@ export default function Settings(props: {
                   <span>{t("settings.showAgain")}</span>
                 </button>
               )}
-              <label className="setrow">
-                {t("settings.directOpen")}
-                <input type="checkbox" role="switch" checked={p.directOpen} onChange={() => { saveDirectOpen(!p.directOpen); p.onDirectOpen(!p.directOpen); }} />
-              </label>
-              <p className="setnote">{t("settings.directOpenHelp")}</p>
+              {!(p.directByHost ?? Boolean(hostDirect())) && (
+                <>
+                  <label className="setrow">
+                    {t("settings.directOpen")}
+                    <input type="checkbox" role="switch" checked={p.directOpen} onChange={() => { saveDirectOpen(!p.directOpen); p.onDirectOpen(!p.directOpen); }} />
+                  </label>
+                  <p className="setnote">{t("settings.directOpenHelp")}</p>
+                </>
+              )}
               <label className="setrow">
                 {t("settings.meshOpen")}
                 <input type="checkbox" role="switch" checked={p.meshOpen} onChange={() => { saveMeshOpen(!p.meshOpen); p.onMeshOpen(!p.meshOpen); }} />

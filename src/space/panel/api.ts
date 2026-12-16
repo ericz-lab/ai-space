@@ -110,6 +110,11 @@ export type PanelApiOptions = {
     space: string;
     /** The panel's open entry of an app that signs a browser in on its direct origin (docs/assistant.md#signing-in-on-the-direct-origin), if it has one. */
     open?: (app: string) => string | undefined;
+    /**
+     * A package's own origin on the direct origin (gateway.ts `directSite`), given as its `direct` only while no app of this
+     * Space has a direct site: then the panel has one url of this Space to probe `/_space/direct` on.
+     */
+    site?: (app: string) => string | undefined;
   };
   /**
    * The mesh origin (docs/router.md#the-mesh-origin): a package's origin there (gateway.ts `meshSite`), undefined for an app
@@ -192,6 +197,16 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
     return appView(entry, { hidden: hidden.has(name), health: lastHealthOf(entry), local, ...(origin && opts.direct ? { direct: { origin, space: opts.direct.space, ...(open ? { open } : {}) } } : {}), ...(mesh && opts.mesh ? { mesh: { url: mesh, space: opts.mesh.space } } : {}) });
   };
 
+  // Without an app's direct site, this Space's packages carry theirs, so the panel can still probe this Space (docs/router.md#the-direct-origin).
+  const withPackageDirect = (views: AppView[]): AppView[] => {
+    const d = opts.direct;
+    if (!d?.site || views.some((v) => v.direct)) return views;
+    return views.map((v) => {
+      const url = v.direct ? undefined : d.site!(v.name);
+      return url ? { ...v, direct: { url, space: d.space } } : v;
+    });
+  };
+
   // The grid holds what a person can open: apps with a `url`, not archived, not hidden by the
   // operator. Whether an app runs a service is a separate axis (the Services list). Agents and
   // widgets of an app without a url still show in their sections; only the tile is absent.
@@ -211,7 +226,7 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
     );
     const taken = new Set([...views, ...remote].map((v) => v.id));
     const shared = (opts.sharedApps?.(hidden) ?? []).filter((v) => !taken.has(v.id) && (all || (v.url && !v.hidden)));
-    const own = local ? entries.map((e) => viewOf(e.manifest.app, hidden, true, origins)) : views;
+    const own = withPackageDirect(local ? entries.map((e) => viewOf(e.manifest.app, hidden, true, origins)) : views);
     return orderBy([...own, ...remote, ...shared], lay.order.apps, (v) => v.id, tier);
   };
 

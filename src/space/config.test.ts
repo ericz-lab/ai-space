@@ -52,6 +52,8 @@ test("loadConfig opens apps on loopback for a local viewer unless SPACE_LOCAL_OP
   expect(loadConfig(ws, {}).localOpen).toBe(true);
   for (const v of ["on", "1", " yes ", ""]) expect(loadConfig(ws, { SPACE_LOCAL_OPEN: v }).localOpen).toBe(true);
   for (const v of ["off", "0", "false", " OFF ", "no"]) expect(loadConfig(ws, { SPACE_LOCAL_OPEN: v }).localOpen).toBe(false);
+  expect(loadConfig(ws, {}).directAuto).toBe(true);
+  for (const v of ["off", "0", "false", " OFF ", "no"]) expect(loadConfig(ws, { SPACE_DIRECT_AUTO: v }).directAuto).toBe(false);
 });
 
 test("loadConfig reads the postgres admin url", () => {

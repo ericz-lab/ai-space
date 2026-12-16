@@ -16,7 +16,7 @@
  */
 import { type Entry, pageUrl } from "../core/catalogue.ts";
 import { appForUrl } from "../core/desktop.ts";
-import { hostOf, sameOrigin } from "../core/url.ts";
+import { hostOf, parseUrl, sameOrigin } from "../core/url.ts";
 import type { Key } from "./i18n.ts";
 
 /** The built-ins that have a page of their own: every one of src/web/panel-link.ts `WINDOWS` (open.test.ts compares). */
@@ -75,13 +75,31 @@ export type OpenContext = {
   apps: Entry[];
   /** The Space's name: the title of a tab of another of its pages. */
   name?: string;
+  /** The direct sites the client confirmed as this computer through this Space's panel (src/main/direct.ts). */
+  sites?: readonly DirectSite[];
 };
 
-/** The Space's own origin, or an app host under the domain its router serves. */
-export function isSpaceUrl(url: string, ctx: Pick<OpenContext, "space" | "domain">): boolean {
+/**
+ * A direct origin's names the client confirmed as this computer (docs/electron-desktop.md#apps-of-this-computer):
+ * every `https://<label>.<domain>:<port>`. Taken from a confirmed probe url, the host without its first label.
+ */
+export type DirectSite = { domain: string; port: number };
+
+/** An https address on one of the confirmed direct sites: a name under its domain, on its port. */
+export function isDirectUrl(url: string, sites: readonly DirectSite[] | undefined): boolean {
+  if (!sites?.length) return false;
+  const u = parseUrl(url);
+  if (!u || u.scheme !== "https" || !u.host) return false;
+  const port = u.port ?? 443;
+  return sites.some((s) => s.port === port && u.host.endsWith(`.${s.domain}`));
+}
+
+/** The Space's own origin, an app host under the domain its router serves, or a name of a direct site confirmed through it. */
+export function isSpaceUrl(url: string, ctx: Pick<OpenContext, "space" | "domain" | "sites">): boolean {
   if (sameOrigin(url, ctx.space)) return true;
   const host = hostOf(url);
-  return !!ctx.domain && !!host && (host === ctx.domain || host.endsWith(`.${ctx.domain}`));
+  if (ctx.domain && host && (host === ctx.domain || host.endsWith(`.${ctx.domain}`))) return true;
+  return isDirectUrl(url, ctx.sites);
 }
 
 /** The panel's link to an agent's chat (src/web/panel-link.ts), with a draft that is never sent. */
@@ -119,7 +137,8 @@ export function openLink(url: string, ctx: OpenContext): OpenAction {
 /**
  * Any address a page asks for, of a Space or not (a link leaving a page, a widget's or a
  * notification's link, a window a page opens): a page of the panel as its tab, the panel for a link
- * into it, an app's tab, a tab for another page of the Space, the browser for anything else.
+ * into it, an app's tab, a tab for another page of the Space (a page on a confirmed direct site
+ * among them: the catalogue has no direct address to match an app by), the browser for anything else.
  */
 export function routeUrl(url: string, ctx: OpenContext): OpenAction {
   const own = panelUrl(url, ctx.space);

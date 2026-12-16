@@ -58,6 +58,27 @@ test("a Space's mesh origin gives each of its shared pages a site to probe there
   } finally { catalogue.close(); }
 });
 
+test("a Space's direct origin gives each of its shared pages a direct site to probe; an older Space or a bad value gives none", async () => {
+  let direct: unknown = "https://lan.example.com:8443";
+  const { links } = fake([{ id: "c1", remoteSpaceId: SPACE, enabled: true }], () => Response.json({
+    spaceId: SPACE, name: "david", ...(direct === undefined ? {} : { directOrigin: direct }),
+    apps: [{ app: "voice-chat", title: "Voice chat", version: "0.1.0", page: true }, { app: "nightly", title: "Nightly", version: "1.0.0", page: false }],
+  }));
+  const catalogue = new RemoteCatalogue(links, { refreshMs: 3_600_000 });
+  try {
+    await catalogue.refresh();
+    const [page, api] = catalogue.views(new Set());
+    expect(page!.direct).toEqual({ url: `https://${originLabel(spaceId(SPACE, "s"), "voice-chat")}.lan.example.com:8443`, space: SPACE });
+    expect(page!.mesh).toBeUndefined();
+    expect(api!.direct).toBeUndefined();
+    for (const bad of [undefined, "http://lan.example.com:8443", "https://lan.example.com/x", "https://u:p@lan.example.com", "not a url", 42]) {
+      direct = bad;
+      await catalogue.refresh();
+      expect(catalogue.views(new Set())[0]!.direct).toBeUndefined();
+    }
+  } finally { catalogue.close(); }
+});
+
 test("keeps the last known apps as stale while the Space does not answer and drops them with the connection", async () => {
   const conns: Conn[] = [{ id: "c1", remoteSpaceId: SPACE, enabled: true }];
   let up = true;

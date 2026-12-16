@@ -7,8 +7,9 @@ import { ROAD_HEADER } from "./caddyfile.ts";
  * page on another Space fetches it on an app's direct name to learn whether that name reaches, from
  * this browser, the Space that owns the app: it answers this Space's id, and the page compares.
  *
- * Only through the router (its key with `X-Space-App`): a request to ai-space's own port is not one of
- * the router's sites. CORS headers go only to an allowed `Origin` (`allowed`): the hubs this Space dials,
+ * Only through the router: an app's direct site (its key with `X-Space-App`), or the direct domain's wildcard
+ * site, which answers every other name there, a package's among them (its key with `X-Space-Road: direct` and no
+ * `X-Space-App`). A request to ai-space's own port is not one of the router's sites. CORS headers go only to an allowed `Origin` (`allowed`): the hubs this Space dials,
  * its own panel host and `SPACE_DIRECT_ORIGINS`; they come with the private network grant and the
  * preflight is answered the same way. This is the one route that answers a preflight; everything else
  * keeps refusing a cross-site write (auth.ts `crossSiteWrite`). The answer is the Space's id, which
@@ -23,9 +24,9 @@ import { ROAD_HEADER } from "./caddyfile.ts";
 const DIRECT_PATH = "/_space/direct";
 const MESH_PATH = "/_space/mesh";
 
-/** True for a request the router's mesh site sent on (caddyfile.ts). */
-function throughMeshSite(req: Request, key: string): boolean {
-  return tokenEquals(req.headers.get(ROUTER_KEY_HEADER) ?? "", key) && req.headers.get(ROAD_HEADER) === "mesh" && !req.headers.has(APP_HEADER);
+/** True for a request the router's site for `road` sent on with no app named: the mesh site, or the direct domain's wildcard site (caddyfile.ts). */
+function throughRoadSite(req: Request, key: string, road: "direct" | "mesh"): boolean {
+  return tokenEquals(req.headers.get(ROUTER_KEY_HEADER) ?? "", key) && req.headers.get(ROAD_HEADER) === road && !req.headers.has(APP_HEADER);
 }
 
 export type DirectProbeOptions = {
@@ -54,8 +55,8 @@ export function createDirectProbeRoutes(opts: DirectProbeOptions): Record<string
   };
   const probe = (through: (req: Request) => boolean) => ({ GET: (req: Request) => answer(req, false, through), OPTIONS: (req: Request) => answer(req, true, through) });
   return {
-    [DIRECT_PATH]: probe((req) => !!routerApp(req, opts.routerKey)),
-    [MESH_PATH]: probe((req) => throughMeshSite(req, opts.routerKey)),
+    [DIRECT_PATH]: probe((req) => !!routerApp(req, opts.routerKey) || throughRoadSite(req, opts.routerKey, "direct")),
+    [MESH_PATH]: probe((req) => throughRoadSite(req, opts.routerKey, "mesh")),
   };
 }
 
