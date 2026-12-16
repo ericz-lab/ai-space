@@ -2,6 +2,7 @@ import { bearer, isOwner } from "./caller.ts";
 import { type AuthMode, SESSION_COOKIE, cookieValue } from "./gate.ts";
 import { type AuthService, PasswordRejected, SESSION_TTL_MS } from "./service.ts";
 import type { Session } from "./store.ts";
+import { forwardedAddress } from "../router/near.ts";
 
 /**
  * The sign-in routes (docs/auth.md#api):
@@ -41,7 +42,7 @@ function cookie(req: Request, value: string, maxAgeS: number): string {
 
 /** Buckets failed sign-ins; the forwarded address can be forged, which the space-wide limit bounds. */
 function clientOf(req: Request, server: Server | undefined): string {
-  const forwarded = req.headers.get("cf-connecting-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "";
+  const forwarded = forwardedAddress(req);
   return `${server?.requestIP?.(req)?.address ?? ""}|${forwarded}`;
 }
 

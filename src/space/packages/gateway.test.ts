@@ -43,7 +43,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.PORT)
   const env: Record<string, string | undefined> = {};
   const opens: Record<string, unknown>[] = [];
   const direct: OpenHandler = open || ((c, meta) => gateway.openFor(c.id, meta.app as string, meta.path ?? "/", { local: meta.local === true, ...(meta.road === "mesh" ? { road: "mesh" as const } : {}) }));
-  const links = new PackageLinks(connections, { env, apps: () => [{ app: "notes", title: label, version: "1.0.0" }] satisfies SharedApp[], handle: (_c, meta, body, signal) => gateway.local(meta, body, signal), meshOrigin: () => gateway.meshOrigin(),
+  const links = new PackageLinks(connections, { env, apps: () => [{ app: "notes", title: label, version: "1.0.0" }] satisfies SharedApp[], handle: (_c, meta, body, signal) => gateway.local(meta, body, signal), meshOrigin: () => gateway.meshOrigin(), directOrigin: () => gateway.directOrigin(),
     ...(open === false ? {} : { open: (c: Connection, meta: Record<string, unknown>) => { opens.push(meta); return direct(c, meta); } }) });
   cleanups.push(() => links.close());
   gateway = new PackageGateway(runtime, links, connections.spaceId);
@@ -424,6 +424,8 @@ test("an opener asks the owner for its direct origin only for a viewer at the ow
   expect(new URL(lan.url).host).toBe(`${label}.lan.test:8443`);
   expect(new URL((await opener.gateway.open(l.target)).url).host).toBe(`${label}.apps.test`);
   expect(l.sent).toEqual([{ operation: "open", app: "notes", path: "/", local: true }, { operation: "open", app: "notes", path: "/" }]);
+  // The catalogue names the owner's direct origin, so the opener's panel has a direct url of the owner to probe.
+  expect(((await (await opener.links.request(l.target.connectionId, { operation: "catalogue" })).json()) as { directOrigin?: string }).directOrigin).toBe("https://lan.test:8443");
   // An owner with only a public gateway answers that one, in the same round trip.
   const pubOnly = await machine("pub", { publicBase: "https://apps.test" }), opener2 = await machine("opener2");
   const l2 = await link(pubOnly, opener2);
@@ -490,6 +492,8 @@ test("a viewer on the mesh opens a local app on the mesh origin, with a Secure s
   const label = originLabel(m.connections.spaceId, "notes");
   expect(m.gateway.meshOrigin()).toBe("https://box.mesh.test:8443");
   expect(m.gateway.meshSite("notes")).toBe(`https://${label}.box.mesh.test:8443`);
+  expect(m.gateway.directOrigin()).toBe("https://lan.test:8443");
+  expect(m.gateway.directSite("notes")).toBe(`https://${label}.lan.test:8443`);
   const mesh = await browser(m.gateway, target, m.port, { mesh: true });
   expect(mesh.url.host).toBe(`${label}.box.mesh.test:8443`);
   expect(await (await mesh.request("/api/echo")).json()).toMatchObject({ label: "here" });
@@ -542,7 +546,10 @@ test("an opener asks the owner for its mesh origin for a viewer on the mesh; an 
   // An owner with only a public gateway answers that one, in the same round trip, and is asked again next time.
   const pubOnly = await machine("pub", { publicBase: "https://apps.test" }), opener2 = await machine("opener2");
   const l2 = await link(pubOnly, opener2);
-  expect((await (await opener2.links.request(l2.target.connectionId, { operation: "catalogue" })).json() as { meshOrigin?: string }).meshOrigin).toBeUndefined();
+  const plain = await (await opener2.links.request(l2.target.connectionId, { operation: "catalogue" })).json() as { meshOrigin?: string; directOrigin?: string };
+  expect(plain.meshOrigin).toBeUndefined();
+  expect(plain.directOrigin).toBeUndefined();
+  expect(pubOnly.gateway.directSite("notes")).toBeUndefined();
   for (let i = 0; i < 2; i++) expect(new URL((await opener2.gateway.open(l2.target, "/", { mesh: true })).url).host).toBe(`${originLabel(pubOnly.connections.spaceId, "notes")}.apps.test`);
   expect(l2.sent).toHaveLength(2);
   // An owner with only a mesh origin: the plain open is refused and skipped for a while, the mesh road is not.

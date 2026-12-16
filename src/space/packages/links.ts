@@ -7,6 +7,7 @@ import { CHANNEL_PROTOCOL, PackageChannel, type RequestOptions } from "./channel
 import { meshNode, type MeshPath, type MeshStatus } from "../mesh/status.ts";
 import { Connections, grantedScopes, loopbackHost, type Connection, type OutgoingConnection } from "./connections.ts";
 import { decode, mapping, object, unknown } from "../decode.ts";
+import { clientAddress, sameNetwork } from "../router/near.ts";
 
 /**
  * `icon` is a short text icon (an emoji); `iconFile` says the `icon` operation returns an image. `counterparts`: the app
@@ -27,7 +28,7 @@ export type ConnectionVia = "endpoint" | "fallback";
  * One dial and, once `hello` came, its channel. On the fallback: `probedAt`, when the endpoint was last tried;
  * `back`, the endpoint answered while the channel was busy, so it moves back once idle or at the next probe.
  */
-type Live = { channel?: PackageChannel; close: () => void; via?: ConnectionVia; probedAt?: number; probing?: boolean; back?: boolean };
+type Live = { channel?: PackageChannel; close: () => void; via?: ConnectionVia; probedAt?: number; probing?: boolean; back?: boolean; address?: string };
 /** How a connection's channel rides the private network: the node its endpoint names and, when known, the path. */
 export type ConnectionMesh = { node: string; path?: MeshPath };
 /** What a link needs of the mesh: the local client's status, read (cached) or as last read. */
@@ -117,6 +118,11 @@ export class PackageLinks {
      * sent with the catalogue as `meshOrigin` so a connected Space's panel can probe it; unset or undefined, none is sent.
      */
     meshOrigin?: () => string | undefined;
+    /**
+     * This Space's direct origin (`https://<SPACE_DIRECT_DOMAIN>:<port>`, docs/router.md#the-direct-origin) when the package
+     * gateway has one, sent with the catalogue as `directOrigin` so a connected Space's panel can probe it; unset or undefined, none is sent.
+     */
+    directOrigin?: () => string | undefined;
     /** Tests shorten these. */
     timing?: Partial<typeof DIAL_TIMING>;
     /** The local mesh client (mesh/status.ts `MeshReader`); unset, no endpoint is on the mesh. */
@@ -198,7 +204,21 @@ export class PackageLinks {
     return Response.json({ ok: false, error }, { status: 426 });
   }
 
-  accept(c: Connection, authorized: () => boolean = () => true): WsAttachment {
+  /**
+   * The Spaces whose live incoming channel came from the same network as `address` (router/near.ts `sameNetwork`), by the address
+   * the upgrade request had (`accept`). Held in memory with the channel only, never stored or answered.
+   */
+  near(address: string): string[] {
+    const out = new Set<string>();
+    for (const [id, live] of this.live) {
+      const c = this.connections.get(id);
+      if (live.channel && live.address && c?.direction === "incoming" && c.enabled && sameNetwork(live.address, address)) out.add(c.remoteSpaceId);
+    }
+    return [...out];
+  }
+
+  /** `address`: where the upgrade request came from (router/near.ts `clientAddress`), kept with the channel for `near`. */
+  accept(c: Connection, authorized: () => boolean = () => true, address?: string): WsAttachment {
     let live: Live | undefined;
     return {
       open: (ws) => {
@@ -206,7 +226,7 @@ export class PackageLinks {
         if (!this.connections.get(c.id)?.enabled || !authorized()) { ws.close(4003, "connection revoked"); return; }
         this.disconnect(c.id);
         const channel = new PackageChannel((data) => { if (ws.getBufferedAmount() > SOCKET_BUFFER_LIMIT) throw new Error("connection backpressure limit"); ws.send(data); }, (meta, body, signal) => this.handle(c.id, meta, body, signal), "b", () => ws.close(4002, "channel closed"), { classify: streamKind });
-        live = { channel, close: () => { channel.close(); ws.close(1000, "connection changed"); } };
+        live = { channel, close: () => { channel.close(); ws.close(1000, "connection changed"); }, ...(address ? { address } : {}) };
         this.live.set(c.id, live); this.errors.delete(c.id);
         ws.send(JSON.stringify({ kind: "hello", spaceId: this.connections.spaceId, protocol: CHANNEL_PROTOCOL }));
       },
@@ -387,13 +407,13 @@ export class PackageLinks {
     // An older Space refuses these keys too.
     const m = mapping(meta, "request", ["operation", "app", "path", "method", "headers", "socket", "local", "road", "caller", "protocol", "publisher", "service"]);
     // What this Space shares with the other: its apps, what it lets the other do through `peer` (none, some scopes, or full
-    // trust), its mesh origin while it has one, and, with the same-app switch on, the apps open to their copies there that
+    // trust), its mesh origin while it has one, its direct origin, and, with the same-app switch on, the apps open to their copies there that
     // are not on the grant (`counterparts`: listed for those copies only, never as a tile).
     if (m.operation === "catalogue") {
-      const meshOrigin = this.options.meshOrigin?.();
+      const meshOrigin = this.options.meshOrigin?.(), directOrigin = this.options.directOrigin?.();
       const all = this.options.apps();
       const counterparts = c.sameApp ? all.filter((a) => a.counterparts && !this.connections.allows(id, a.app)).map((a) => ({ app: a.app, version: a.version, ...a.counterparts })) : [];
-      return Response.json({ spaceId: this.connections.spaceId, ...(this.options.name ? { name: this.options.name } : {}), apps: all.filter((a) => this.connections.allows(id, a.app)), peer: { scopes: grantedScopes(c), fullTrust: c.fullTrust }, ...(meshOrigin ? { meshOrigin } : {}), ...(counterparts.length ? { counterparts } : {}) });
+      return Response.json({ spaceId: this.connections.spaceId, ...(this.options.name ? { name: this.options.name } : {}), apps: all.filter((a) => this.connections.allows(id, a.app)), peer: { scopes: grantedScopes(c), fullTrust: c.fullTrust }, ...(meshOrigin ? { meshOrigin } : {}), ...(directOrigin ? { directOrigin } : {}), ...(counterparts.length ? { counterparts } : {}) });
     }
     if (m.operation === "peer") return this.peer ? this.peer(c, m, body, signal) : Response.json({ ok: false, error: "peer API not available" }, { status: 404 });
     // A service token is asked for and used apart from the app grant: the token handler checks the switch or the grant itself.
@@ -447,7 +467,7 @@ export function createConnectionRoutes(opts: { links: PackageLinks; token: strin
         const protocol = req.headers.get(PROTOCOL_HEADER);
         if (protocol !== String(CHANNEL_PROTOCOL)) return opts.links.refuseProtocol(c, protocol);
         const authorized = () => opts.links.connections.authenticate(bearer(req), req.headers.get("x-space-id") ?? "")?.id === c.id;
-        if (server.upgrade(req, { data: { attachment: opts.links.accept(c, authorized) } })) return undefined;
+        if (server.upgrade(req, { data: { attachment: opts.links.accept(c, authorized, clientAddress(req, server)) } })) return undefined;
         return Response.json({ ok: false, error: "websocket upgrade failed" }, { status: 400 });
       },
     },

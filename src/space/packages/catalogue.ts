@@ -12,16 +12,17 @@ import type { AppCounterparts, PackageLinks, SharedApp } from "./links.ts";
 import type { RuntimeApp } from "./runtime.ts";
 
 /** Another Space's `catalogue` answer: an object; each field is checked where it is read, an app at a time. */
-const catalogueAnswer = object({ spaceId: unknown, name: unknown, apps: unknown, peer: unknown, meshOrigin: unknown, counterparts: unknown });
+const catalogueAnswer = object({ spaceId: unknown, name: unknown, apps: unknown, peer: unknown, meshOrigin: unknown, directOrigin: unknown, counterparts: unknown });
 
 type Icon = { version: string; type: string; bytes: Uint8Array };
 /** What the other Space lets this one do through its `/api/peer/*` (connections.ts `grantedScopes`), from its catalogue. */
 export type RemotePeerGrant = { scopes: PeerScope[]; fullTrust: boolean };
 /**
- * `mesh`: the other Space's mesh origin (`https://<domain>:<port>`), when its catalogue names one (`meshOrigin`).
+ * `mesh`: the other Space's mesh origin (`https://<domain>:<port>`), when its catalogue names one (`meshOrigin`); `direct`: its
+ * direct origin the same way (`directOrigin`, docs/router.md#the-direct-origin).
  * `counterparts`: its apps open to their copies here, granted or by its same-app switch; `at`: when it last answered.
  */
-type Entry = { name?: string; spaceId: string; apps: SharedApp[]; ok: boolean; icons: Map<string, Icon>; peer: RemotePeerGrant; mesh?: string; counterparts: Map<string, RemoteCounterpart>; at: number };
+type Entry = { name?: string; spaceId: string; apps: SharedApp[]; ok: boolean; icons: Map<string, Icon>; peer: RemotePeerGrant; mesh?: string; direct?: string; counterparts: Map<string, RemoteCounterpart>; at: number };
 type RemoteCounterpart = AppCounterparts & { version: string };
 /**
  * A copy of an app on a connected Space (`GET /api/app/counterparts`, docs/cross-machine.md#apps-that-find-themselves):
@@ -127,12 +128,14 @@ export class RemoteCatalogue {
       const label = this.label(connection, e);
       for (const a of e.apps) {
         const id = `${label}/${a.app}`;
-        const mesh = e.mesh && a.page !== false ? meshSite(e.mesh, e.spaceId, a.app) : undefined;
+        const mesh = e.mesh && a.page !== false ? siteUnder(e.mesh, e.spaceId, a.app) : undefined;
+        const direct = e.direct && a.page !== false ? siteUnder(e.direct, e.spaceId, a.app) : undefined;
         out.push({
           id, name: a.app, peer: label, connection, spaceId: e.spaceId, stale: !e.ok, title: a.title,
           icon: e.icons.has(a.app) ? `/api/panel/shared-apps/${connection}/${encodeURIComponent(a.app)}/icon?v=${encodeURIComponent(a.version)}` : a.icon ?? "",
           ...(a.page === false ? {} : { url: `/_space/connections/${connection}/apps/${encodeURIComponent(a.app)}` }),
           ...(mesh ? { mesh: { url: mesh, space: e.spaceId } } : {}),
+          ...(direct ? { direct: { url: direct, space: e.spaceId } } : {}),
           status: "active", manifestOnly: false, hidden: hidden.has(id), agents: [], widgets: [],
         });
       }
@@ -203,9 +206,9 @@ export class RemoteCatalogue {
           const icon = have?.version === a.version ? have : await this.fetchIcon(c.id, a).catch(() => undefined);
           if (icon) icons.set(a.app, icon);
         }
-        const mesh = meshOrigin(data.meshOrigin);
+        const mesh = roadOrigin(data.meshOrigin), direct = roadOrigin(data.directOrigin);
         if (this.links.connections.get(c.id)?.enabled) {
-          this.entries.set(c.id, { spaceId: c.remoteSpaceId, apps, ok: true, icons, peer: peerGrant(data.peer), counterparts, at: Date.now(), ...(name ? { name } : {}), ...(mesh ? { mesh } : {}) });
+          this.entries.set(c.id, { spaceId: c.remoteSpaceId, apps, ok: true, icons, peer: peerGrant(data.peer), counterparts, at: Date.now(), ...(name ? { name } : {}), ...(mesh ? { mesh } : {}), ...(direct ? { direct } : {}) });
           this.links.connections.setRemoteName(c.id, name);
         }
       } catch {
@@ -226,10 +229,10 @@ export class RemoteCatalogue {
 }
 
 /**
- * The `meshOrigin` part of a catalogue: an https origin on a plain hostname, nothing after it; anything else (an older Space sends
- * none) is no mesh origin.
+ * The `meshOrigin` or `directOrigin` part of a catalogue: an https origin on a plain hostname, nothing after it; anything else (an
+ * older Space sends none) is no origin.
  */
-function meshOrigin(raw: unknown): string | undefined {
+function roadOrigin(raw: unknown): string | undefined {
   if (typeof raw !== "string" || raw.length > 300) return undefined;
   let u: URL;
   try { u = new URL(raw); } catch { return undefined; }
@@ -237,8 +240,8 @@ function meshOrigin(raw: unknown): string | undefined {
   return u.origin;
 }
 
-/** A shared app's origin on its Space's mesh origin: the gateway's origin label of that app of that Space, under it. */
-function meshSite(origin: string, space: string, app: string): string | undefined {
+/** A shared app's origin on its Space's mesh or direct origin: the gateway's origin label of that app of that Space, under it. */
+function siteUnder(origin: string, space: string, app: string): string | undefined {
   try {
     const u = new URL(origin); u.hostname = `${originLabel(spaceIdOf(space, "spaceId"), app)}.${u.hostname}`;
     return u.origin;
