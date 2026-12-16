@@ -1,4 +1,5 @@
 import type { Policy } from "./gate.ts";
+import { bearer } from "./caller.ts";
 
 /**
  * Which `Host` names the Space API answers (docs/auth.md#host-names).
@@ -17,7 +18,8 @@ import type { Policy } from "./gate.ts";
  * above covers it: those sites have no access layer in front, and only the `public` `/_space/*` routes belong there. The same
  * holds for a name under the mesh domain (`SPACE_MESH_DOMAIN`, docs/router.md#the-mesh-origin), for the same reason.
  *
- * Routes whose policy is `public` or `self` are not checked: they need no secret, or check their own.
+ * Routes whose policy is `public` or `self` are not checked: they need no secret, or check their own
+ * (the delegation and worktree routes, which take a request without a token as the owner, through `unknownHost`).
  */
 
 /** `refused`: domains whose names, and their own, are never this Space's (the direct and mesh domains). */
@@ -70,6 +72,20 @@ export type HostGuardOptions = {
   log?: (line: string) => void;
 };
 
+/** The answer to a request for a name this space does not know. */
+function hostRefusal(name: string): Response {
+  return new Response(JSON.stringify({ ok: false, error: `host "${name}" is not one of this space's names (SPACE_ALLOWED_HOSTS)` }), { status: 421, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+}
+
+/**
+ * For a `self` route that takes a request without a token as the owner: the 421 `guardHosts` gives when such a
+ * request comes for a name this space does not know (a rebinding page), else undefined.
+ */
+export function unknownHost(req: Request, rules: HostRules): Response | undefined {
+  const host = req.headers.get("host");
+  return bearer(req) || hostAllowed(host, rules) ? undefined : hostRefusal(hostName(host ?? ""));
+}
+
 type AnyHandler = (req: any, server: any) => unknown;
 
 /** Wraps every handler whose policy is not `public` or `self` with the host check; static routes pass through. */
@@ -80,7 +96,7 @@ export function guardHosts<T extends Record<string, unknown>>(routes: T, policie
       logged.add(name);
       opts.log?.(`[auth] refused a request for host "${name}" without a credential; add it to SPACE_ALLOWED_HOSTS if it is this space's name`);
     }
-    return new Response(JSON.stringify({ ok: false, error: `host "${name}" is not one of this space's names (SPACE_ALLOWED_HOSTS)` }), { status: 421, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+    return hostRefusal(name);
   };
   const guard = (h: AnyHandler): AnyHandler => async (req: Request, server: unknown) => {
     const host = req.headers.get("host");
