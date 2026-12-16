@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { quiet } from "./process.ts";
 import type { CompleteInput, CompleteOutcome, OnDelta, Usage } from "./types.ts";
 
 async function* chunks(stream: ReadableStream<Uint8Array>) {
@@ -24,8 +25,8 @@ export async function streamCodex(bin: string[], input: CompleteInput, signal: A
     const child = Bun.spawn(setsid ? [setsid, ...command] : command, { cwd: dir, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     proc = child;
     const send = (id: number | undefined, method: string, params: unknown) => {
-      child.stdin.write(JSON.stringify({ ...(id !== undefined ? { id } : {}), method, params }) + "\n");
-      void child.stdin.flush();
+      quiet(child.stdin.write(JSON.stringify({ ...(id !== undefined ? { id } : {}), method, params }) + "\n"));
+      quiet(child.stdin.flush());
     };
     let finished = false, thread = "", text = "", usage: Usage | undefined;
     const kill = () => { try { if (setsid) process.kill(-child.pid, "SIGKILL"); else child.kill("SIGKILL"); } catch {} };

@@ -1,6 +1,7 @@
 import { lstat, readdir, stat } from "node:fs/promises";
 import { extname, join, relative, sep } from "node:path";
 import { cleanEnv } from "../deploy/deploy.ts";
+import { quiet } from "../runtimes/process.ts";
 import { git } from "../worktrees/git.ts";
 import { PathError, inside } from "./paths.ts";
 
@@ -58,7 +59,7 @@ const slash = (p: string) => p.split(sep).join("/");
 async function ignoredOf(dir: string, names: string[]): Promise<Set<string>> {
   if (!names.length) return new Set();
   const proc = Bun.spawn(["git", "check-ignore", "-z", "--stdin"], { cwd: dir, stdin: "pipe", stdout: "pipe", stderr: "ignore", env: { ...cleanEnv(), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" } });
-  proc.stdin.write(names.map((n) => `${n}\0`).join(""));
+  quiet(proc.stdin.write(names.map((n) => `${n}\0`).join(""))); // a failure shows in the awaited end()
   await proc.stdin.end();
   const out = await new Response(proc.stdout).text();
   await proc.exited;

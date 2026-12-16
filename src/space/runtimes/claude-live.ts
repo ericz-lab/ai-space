@@ -1,4 +1,5 @@
 import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, type LiveProcess } from "./live.ts";
+import { quiet } from "./process.ts";
 import { CHAT_EFFORTS, PERMISSION_MODES, type AgentQuestion, type ApprovalDecision, type ApprovalScope, type BackgroundJob, type ChatCallbacks, type ChatHandle, type ChatTurn, type QuestionAnswers, type SteerInput } from "./types.ts";
 
 /**
@@ -227,7 +228,7 @@ export class ClaudeLive implements LiveProcess {
     if (!this.alive) return;
     this.alive = false;
     try {
-      this.proc.stdin.end();
+      quiet(this.proc.stdin.end());
     } catch {
       /* already closed */
     }
@@ -540,8 +541,8 @@ export class ClaudeLive implements LiveProcess {
   private raw(text: string): void {
     if (!this.alive) return;
     try {
-      this.proc.stdin.write(text);
-      void this.proc.stdin.flush();
+      // An asynchronous failure (EPIPE) kills too, so the exit still ends the turn with the error.
+      for (const r of [this.proc.stdin.write(text), this.proc.stdin.flush()]) if (r instanceof Promise) r.catch(() => this.kill());
     } catch {
       this.kill();
     }
