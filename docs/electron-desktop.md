@@ -344,7 +344,8 @@ tokens.
   viewer here to the Space: loopback, no forwarding header, no bearer
   ([router.md](router.md#a-viewer-at-this-machine)). So the panel and the client's own catalogue
   get an app's loopback address, and its tile opens the app's tab on loopback, in the Space's
-  session. A Space reached by its public address gives public addresses, and its apps open there.
+  session. A Space reached by its public address gives public addresses, and its apps open there;
+  one with the direct origin on opens them on this computer through a hub's panel too (below).
 - **An app's own origins.** Every rule of an app's tab below (its links, its new windows, its
   microphone) is about the tab's own origins, stated once in `src/shared/app-view.ts`
   `tabOrigins` / `redirectOrigin`: the origin of the address the tab was opened at (its catalogue
@@ -388,6 +389,36 @@ tokens.
 - **Sign Out** (Settings › Connections, or removing a Space with "also remove its saved
   sign-in") clears the partition and the panel's kept answers.
 - A page whose process ends is loaded again after a wait, as core's `crashReload` decides.
+
+### Apps of this computer
+
+A hub's panel shows this computer's apps when this computer's Space dials the hub. With the direct
+origin on that Space ([router.md](router.md#the-direct-origin)), they open on its direct origin,
+always and without asking: the client checks for itself that the direct name is this computer, so
+the panel's opt-in and Chromium's local network prompt play no part.
+
+- **The ask.** The panel's host (`src/renderer/panel/direct-host.ts`) gives the panel
+  `window.__panelHost.direct.confirm(targets)`, one probe url per Space (`src/web/direct.ts`). It
+  goes over the frame bridge on `direct.confirm`; the window's page puts the frame's own Space
+  first, so a panel can only ask for its own connection.
+- **The check** (`src/main/direct.ts`, pure): at most 16 targets, each a short Space id and an
+  `https:` url with a name (not an address). The name must resolve to loopback addresses only
+  (127.0.0.0/8, ::1): a name with any other address is never fetched, which is what makes it this
+  computer and keeps a remote panel from using the client to reach another host. Then
+  `GET <origin>/_space/direct`, no credentials, no redirect followed, 3 s, a body of at most 4 KiB;
+  the Space is confirmed when the answer's `spaceId` is its id. The answer holds 5 minutes per
+  connection, Space and origin. Any failure is "not confirmed", with a `direct:` line in the log.
+- **Opening.** Each confirmed url gives that connection a direct site: its host without the first
+  label, and its port. A link to `https://<name>.<that domain>:<that port>` opens in the client
+  (`src/shared/open.ts` `isDirectUrl`, part of `isSpaceUrl`), never in the browser. The client's
+  catalogue has no direct address of an app, so such a link is a page tab of the Space (titled with
+  its name), not the app's tab. A package tile opened with `?local=1` goes to the hub's entry,
+  whose redirect to the direct origin's ticket path makes that origin the tab's own
+  (`redirectOrigin`, above).
+- A site goes when a later check of its url fails, and all of a connection's sites and answers go
+  when it is removed or its address changes.
+- Not done: the tray, the launcher and `--open` open an entry at its catalogue address
+  (`OpenContext.direct` is unused), since the catalogue the client reads keeps no `direct` field.
 
 ## Connections and the first launch
 

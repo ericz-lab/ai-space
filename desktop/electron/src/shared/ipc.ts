@@ -43,6 +43,8 @@ export interface Invokes {
   "settings.set": (patch: SettingsPatch) => Result<Settings>;
   /** The client's section a panel's Settings page shows now (null: none), src/renderer/panel/settings-host.tsx; the window's page adds that panel's Space. */
   "clientSettings.shown": (section: string | null, conn?: string) => void;
+  /** A panel's `__panelHost.direct.confirm(targets)` (src/main/direct.ts): the ids of the Spaces whose direct site is this computer; the window's page adds that panel's Space first. */
+  "direct.confirm": (conn: string, targets: unknown) => string[];
   "firstLaunch.connectLocal": () => void;
   "firstLaunch.look": () => void;
   "tabs.select": (id: string) => void;

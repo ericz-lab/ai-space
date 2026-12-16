@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Entry } from "../core/catalogue.ts";
 import { WINDOWS } from "../../../../src/web/panel-link.ts";
 import { t } from "./i18n.ts";
-import { builtinOf, builtinPage, BUILTIN_PAGES, chatPath, isSpaceUrl, type OpenAction, openEntry, openLink, PAGE_WORDS, pageFragment, pageTabId, reportedPage, tabFragment, panelAddress, panelUrl, routeUrl } from "./open.ts";
+import { builtinOf, builtinPage, BUILTIN_PAGES, chatPath, isDirectUrl, isSpaceUrl, type OpenAction, openEntry, openLink, PAGE_WORDS, pageFragment, pageTabId, reportedPage, tabFragment, panelAddress, panelUrl, routeUrl } from "./open.ts";
 
 
 describe("apps and agents", () => {
@@ -21,6 +21,29 @@ describe("apps and agents", () => {
   test("an agent opens its floating chat in the panel, as its tile does in a browser, with a draft that is never sent", () => {
     expect(openEntry({ kind: "agent", ref: "notes/writer", title: "Writer" } as Entry, ctx)).toEqual({ kind: "panel", path: "/#chat=notes%2Fwriter" });
     expect(chatPath("a/b", "hi there")).toBe("/#chat=a%2Fb&text=hi+there");
+  });
+});
+
+describe("a direct site confirmed as this computer", () => {
+  const sites = [{ domain: "lan.example.com", port: 8443 }];
+  const ctx = { space: "https://space.example.com", lang: "en", apps: [] as Entry[], domain: "apps.example.com", name: "Hub", sites };
+  test("an https name under its domain on its port is the Space's; anything else is not", () => {
+    expect(isDirectUrl("https://notes.lan.example.com:8443/x?y=1", sites)).toBe(true);
+    expect(isDirectUrl("https://notes-0123456789abcdef.lan.example.com:8443/_space/package-session?ticket=t", sites)).toBe(true);
+    expect(isDirectUrl("https://notes.lan.example.com/", sites)).toBe(false);
+    expect(isDirectUrl("http://notes.lan.example.com:8443/", sites)).toBe(false);
+    expect(isDirectUrl("https://lan.example.com:8443/", sites)).toBe(false);
+    expect(isDirectUrl("https://notes.evil-lan.example.com:8443/", sites)).toBe(false);
+    expect(isDirectUrl("https://notes.lan.example.com.evil.example:8443/", sites)).toBe(false);
+    expect(isDirectUrl("https://notes.lan.example.com:8443/", undefined)).toBe(false);
+    expect(isDirectUrl("https://a.lan.example.com/", [{ domain: "lan.example.com", port: 443 }])).toBe(true);
+  });
+  test("a link to it opens in the client as a page of the Space, never the browser", () => {
+    const url = "https://notes.lan.example.com:8443/doc#top";
+    expect(routeUrl(url, ctx)).toEqual({ kind: "tab", id: "page:https://notes.lan.example.com:8443/doc", title: "Hub", url });
+    // Without the confirmed site it is another site's, as before.
+    expect(routeUrl(url, { ...ctx, sites: [] })).toEqual({ kind: "external", url });
+    expect(routeUrl("https://notes.lan.example.com:9443/", ctx).kind).toBe("external");
   });
 });
 

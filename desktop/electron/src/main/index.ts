@@ -7,6 +7,7 @@
 // First: on Linux in a Wayland session this starts again through XWayland, before Electron opens a display.
 import "./linux/ozone.ts";
 import { app, BrowserWindow, Menu, type MenuItemConstructorOptions, nativeTheme, session, shell } from "electron";
+import { lookup } from "node:dns/promises";
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -22,6 +23,7 @@ import { type ClientSection, isClientSection, SETTINGS_TAB, settingsPlace, setti
 import { FILES, nativeDirs, userDataDirs } from "../shared/paths.ts";
 import { asPlatform, safeExternalUrl } from "../shared/platform.ts";
 import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../shared/scheme.ts";
+import { DirectCheck } from "./direct.ts";
 import { applyPatch, parseSettings, serializeSettings, type Settings } from "../shared/settings.ts";
 import { EMPTY_LIVE } from "../shared/live.ts";
 import type { ClientState } from "../shared/state.ts";
@@ -130,6 +132,8 @@ const loginItem: LoginItem =
       : new ElectronLoginItem(app, process.platform);
 
 const sockets = new SocketBridge({ log: say });
+// Which Spaces' direct sites are this computer, as each panel asks (docs/electron-desktop.md#apps-of-this-computer).
+const direct = new DirectCheck({ lookup: async (host) => (await lookup(host, { all: true, verbatim: true })).map((a) => a.address), fetch: (url, init) => fetch(url, init), log: say });
 const spaces = new Spaces({
   platform,
   version: VERSION,
@@ -423,7 +427,7 @@ function pageIcon(sp: Space, page: string): string {
 function openUrl(url: string, connId = selected): void {
   const sp = spaces.get(connId);
   if (!sp) return external(url);
-  perform(routeUrl(url, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, name: sp.conn.name, ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) }), sp.conn.id);
+  perform(routeUrl(url, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, name: sp.conn.name, sites: direct.sites(sp.conn.id), ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) }), sp.conn.id);
 }
 
 /** A link or popup of the shell page or a panel frame: an address of the panel's origin is the same path of its Space. */
@@ -804,6 +808,11 @@ ipc.handle("clientSettings.shown", (_e, section, conn) => {
     if (settings.preferencesSection !== section) void ctx.settings.set({ preferencesSection: section });
   }
 });
+// A panel's direct check (src/main/direct.ts), with its Space as the window's page names it.
+ipc.handle("direct.confirm", async (_e, conn, targets) => {
+  const sp = typeof conn === "string" ? spaces.get(conn) : undefined;
+  return sp ? direct.confirm(sp.conn.id, targets) : [];
+});
 // The built-in pages a Space's panel has open and the one in front (src/web/host-pages.ts): their tabs
 // in the bar. A page the panel opened itself (a tile) comes to the front as its tab; one it closed (its
 // ✕) leaves; its front going back to the screens shows the Panel.
@@ -926,7 +935,11 @@ async function start(): Promise<void> {
     const all = connections.all();
     for (const sp of spaces.all()) {
       const c = all.find((x) => x.id.toLowerCase() === sp.conn.id.toLowerCase());
-      if (!c || c.url !== sp.conn.url) sockets.closeSpace(sp.conn.id);
+      if (!c || c.url !== sp.conn.url) {
+        sockets.closeSpace(sp.conn.id);
+        // Its direct sites were confirmed through that Space's panel: gone with it.
+        direct.forget(sp.conn.id);
+      }
     }
     spaces.prune(all);
     for (const c of all) spaces.ensure(c);
