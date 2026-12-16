@@ -2,8 +2,9 @@ import { afterAll, beforeAll, test } from "bun:test";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Store } from "../space/scheduler/store.ts";
 import { WINDOWS, removeTemp } from "../space/testing.ts";
-import { ensureWorkspace } from "../space/workspace.ts";
+import { type Workspace, ensureWorkspace } from "../space/workspace.ts";
 import { before, goldenFile } from "./testing-golden.ts";
 
 // `space backup`: transcripts in __golden__/backup.txt. `ls` asks the Server; `run`, `verify`,
@@ -17,7 +18,7 @@ const overview = {
   backups: [
     { app: "notes", count: 7, lastAt: at(3_600_000), lastStatus: "ok", lastOkAt: at(3_600_000), lastOkBytes: 2_400_000, lastVerifiedAt: at(26 * 3_600_000), lastVerifyOk: true, stale: false, retired: false, nextRunAt: at(-15 * 3_600_000), enabled: true },
     { app: "board", count: 2, lastAt: at(3_600_000), lastStatus: "error", lastError: `pg_dump: connection refused ${"x".repeat(60)}`, lastOkAt: at(80 * 3_600_000), lastOkBytes: 900, lastVerifiedAt: at(80 * 3_600_000), lastVerifyOk: false, stale: true, retired: false, nextRunAt: at(-15 * 3_600_000), enabled: true },
-    { app: "lab", count: 0, stale: true, retired: false, enabled: false },
+    { app: "lab", count: 0, stale: false, retired: true, enabled: false },
     { app: "old", count: 3, lastOkAt: at(400 * 3_600_000), lastOkBytes: 10, stale: false, retired: true },
     { app: "fresh", count: 1, lastAt: at(60_000), lastStatus: "error", lastOkAt: at(60_000), lastOkBytes: 0, stale: false, retired: false },
   ],
@@ -42,6 +43,7 @@ g.case("ls: one APP at most", ["backup", "ls", "notes", "board"]);
 
 // The disk-bound verbs, against a workspace and a file:// target of this file's own.
 let home: string;
+let ws: Workspace;
 const env = (over: Record<string, string> = {}) => ({ env: { SPACE_HOME: join(home, "space"), SPACE_API_TOKEN: "op-token", SPACE_BACKUP_URL: `file://${join(home, "bucket")}/`, ...over } });
 beforeAll(async () => {
   home = await mkdtemp(join(tmpdir(), "space-backup-golden-"));
@@ -52,7 +54,7 @@ beforeAll(async () => {
   g.mask(/archive [\d.]+ (B|KB|MB)/g, "archive <size>");
   g.mask(/(T\d\d-\d\d-\d\dZ) +[\d.]+ (B|KB|MB)/g, "$1  <size>");
   g.mask(/\(\d+ bytes\)/g, "(<n> bytes)");
-  const { ws } = await ensureWorkspace(join(home, "space"), {});
+  ({ ws } = await ensureWorkspace(join(home, "space"), {}));
   await mkdir(join(ws.data, "notes", "files"), { recursive: true });
   await Bun.write(join(ws.data, "notes", "files", "a.md"), "# one\n");
   await Bun.write(join(ws.data, "notes", "state.json"), '{"n":1}');
@@ -81,4 +83,14 @@ test.skipIf(WINDOWS)("a snapshot taken, listed, verified and restored", async ()
   await g.run("ls --target: verified", ["backup", "ls", "--target"], undefined, env());
   await g.run("restore --to: unpacked beside", ["backup", "restore", "notes", "--to", join(home, "restored")], undefined, env());
   await g.run("restore --at: no snapshot at that time", ["backup", "restore", "notes", "--at", "2020-01-01", "--to", join(home, "restored-2")], undefined, env());
+});
+// `space task disable` on an app's backup task: verifying every app skips it and says so; naming the app still verifies it.
+test.skipIf(WINDOWS)("verify every app with one backup task disabled", async () => {
+  await Bun.write(join(ws.apps, "notes", "space.yaml"), "name: notes\n");
+  const tasks = new Store(join(ws.data, "space.db"));
+  const now = Date.now();
+  tasks.saveTask({ id: "t-space-backup", app: "space", name: "backup", schedule: { kind: "cron", expr: "0 3 * * *" }, target: { kind: "command", command: "true" }, timeoutMs: 60_000, enabled: true, overrides: { enabled: false }, source: "manifest", orphaned: false, state: { consecutiveErrors: 0 }, createdAt: now, updatedAt: now });
+  tasks.close();
+  await g.run("verify: every app, one backup task disabled", ["backup", "verify"], undefined, env());
+  await g.run("verify: the disabled app named", ["backup", "verify", "space"], undefined, env());
 });

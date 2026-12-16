@@ -39,6 +39,8 @@ export type CliContext = {
   /** Every app directory in the workspace. */
   appDirs: () => Promise<string[]>;
   storage: StorageService;
+  /** Apps whose `backup` task the person disabled (`space task disable`, not orphaned): verifying every app skips them. */
+  disabledBackups?: () => Set<string>;
   out?: (line: string) => void;
   err?: (line: string) => void;
 };
@@ -91,13 +93,19 @@ async function backupOne(argv: string[], ctx: CliContext, deps: BackupDeps, out:
 }
 
 async function verify(argv: string[], ctx: CliContext, deps: BackupDeps, out: (l: string) => void, err: (l: string) => void): Promise<number> {
-  const apps = argv.length ? argv : await backedUpApps(ctx);
+  // An app named on the command line is verified whatever its task says; every app leaves out the ones
+  // whose backup the person turned off, since they have no fresh snapshot on purpose.
+  const disabled = argv.length ? new Set<string>() : (ctx.disabledBackups?.() ?? new Set<string>());
+  const all = argv.length ? argv : await backedUpApps(ctx);
+  const apps = all.filter((app) => !disabled.has(app));
+  const skipped = all.filter((app) => disabled.has(app));
   const { ok, results } = await verifyAll(deps, apps, { maxAgeMs: ctx.backupMaxAgeMs });
   for (const r of results) {
     out(`${r.ok ? "ok  " : "FAIL"} ${r.app}${r.at ? ` ${stamp(new Date(r.at))}` : ""}${r.checks.length ? `  ${r.checks.join(", ")}` : ""}`);
     for (const e of r.errors) err(`     ${r.app}: ${e}`);
   }
-  out(`${results.filter((r) => r.ok).length}/${results.length} apps verified`);
+  for (const app of skipped) out(`skip ${app}  its backup task is disabled; not verified`);
+  out(`${results.filter((r) => r.ok).length}/${results.length} apps verified${skipped.length ? `, ${skipped.length} skipped` : ""}`);
   return ok ? 0 : 1;
 }
 

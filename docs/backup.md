@@ -53,7 +53,7 @@ Four subcommands and two scheduled tasks:
 | --- | --- | --- |
 | `backup <app>` | CLI | Snapshot, archive, upload, record, prune one app (`space` for ai-space's own `space.db` and the workspace memory). |
 | `backup`, one task per app | scheduler `command` task, source `manifest`, name `backup` | Runs the CLI on the app's schedule. Contributed by the backup module when the manifest syncs; the app does not declare it. |
-| `backup-verify` | CLI and a weekly task owned by `space` | Downloads the newest snapshot of every app, opens it, records the result. Fails when any app has no successful snapshot in the last two days. |
+| `backup-verify` | CLI and a weekly task owned by `space` | Downloads the newest snapshot of every app, opens it, records the result. Fails when any app has no successful snapshot in the last two days; skips an app whose backup task is disabled. |
 | `backups [<app>] [--target]` | CLI | Lists snapshots (queries the running Space HTTP API by default; `--target`, or `space backup ls [<app>] --target`, reads target sidecars directly without `space.db` or a running Server). |
 | `restore <app>` | CLI | Fetches a snapshot and unpacks it into a directory or in place. |
 
@@ -138,6 +138,8 @@ The task is a `command` target, so the scheduler's timeout (`SPACE_BACKUP_TIMEOU
 4. Opens each SQLite copy and runs `PRAGMA integrity_check`; runs `pg_restore --list` on each postgres dump; re-hashes every other file.
 5. Records the result in the `backups` table and rewrites the sidecar with a `verify` field.
 
+An app whose `backup` task the person disabled (`space task disable <id>`; `space task show` says `enabled no`) has no fresh snapshot on purpose, so verifying every app skips it and prints `skip <app>  its backup task is disabled; not verified`, counted in the last line (`3/3 apps verified, 1 skipped`); it does not fail the run. An app named on the command line (`backup-verify <app>`) is verified whatever its task says.
+
 One failing app fails the task, with every app's result in the run output. Verification reads the target's sidecars, so a snapshot written by another machine is indexed and checked too.
 
 ## Restore
@@ -169,7 +171,7 @@ There is no restore route in the API. Replacing live data stays a terminal actio
 ## API and panel
 
 ```
-GET  /api/backups                every app with a backup task or a snapshot: last snapshot, last ok, last verified, next run; `stale` = the last good snapshot is older than SPACE_BACKUP_MAX_AGE_HOURS and a task should have refreshed it; `retired` = no task will run again (the app left the workspace or opted out), never stale, snapshots kept as history
+GET  /api/backups                every app with a backup task or a snapshot: last snapshot, last ok, last verified, next run; `stale` = the last good snapshot is older than SPACE_BACKUP_MAX_AGE_HOURS and a task should have refreshed it; `retired` = no task will run (the app left the workspace, opted out, or its backup task is disabled), never stale, snapshots kept as history
 GET  /api/apps/:app/backups      one app's snapshots from the index, newest first
 POST /api/apps/:app/backups      run the app's backup task now (bearer token)
 ```
