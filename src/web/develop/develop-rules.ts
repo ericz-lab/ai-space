@@ -21,12 +21,41 @@ export type SidebarGroups = { pinned: SessionView[]; projects: { project: Projec
  * by name, as the server lists them) with its other sessions, newest first. Archived sessions are
  * left out unless `archived`.
  */
-export function sidebarGroups(projects: ProjectView[], sessions: SessionView[], archived = false): SidebarGroups {
-  const shown = sessions.filter((s) => archived || !s.archived).sort(newestFirst);
+export function sidebarGroups(projects: ProjectView[], sessions: SessionView[], archived = false, sort: SideSort = "recent"): SidebarGroups {
+  const shown = sessions.filter((s) => archived || !s.archived).sort(sort === "attention" ? attentionFirst : newestFirst);
   return {
     pinned: shown.filter((s) => s.pinned),
     projects: projects.map((project) => ({ project, sessions: shown.filter((s) => !s.pinned && s.projectId === project.id) })),
   };
+}
+
+/**
+ * The sidebar's order (its view options, as Orca's "Agent activity" sort): newest first, or the
+ * sessions that need attention first (waiting for the person, then working, then failed, then an
+ * unread end), each kind newest first.
+ */
+export type SideSort = "recent" | "attention";
+const ATTENTION: Record<SessionState, number> = { "needs-you": 0, working: 1, failed: 2, done: 3, idle: 4 };
+const attentionFirst = (a: SessionView, b: SessionView) => ATTENTION[a.state] - ATTENTION[b.state] || newestFirst(a, b);
+export const sideSort = (v: string | null | undefined): SideSort => (v === "attention" ? "attention" : "recent");
+
+/**
+ * Where a project's sessions work, as Orca groups agents under their worktree: the checkout first,
+ * then each worktree (by its id, else its directory), in the order of their first session in
+ * `sessions` (already sorted). A session keeps its order within its place.
+ */
+export type Place = { key: string; kind: "checkout" | "worktree"; branch: string | null; sessions: SessionView[] };
+export function placesOf(sessions: SessionView[]): Place[] {
+  const by = new Map<string, Place>();
+  for (const s of sessions) {
+    const worktree = s.kind === "worktree";
+    const key = worktree ? `w:${s.worktreeId ?? s.cwd}` : "checkout";
+    let place = by.get(key);
+    if (!place) by.set(key, (place = { key, kind: worktree ? "worktree" : "checkout", branch: worktree ? s.branch : null, sessions: [] }));
+    place.sessions.push(s);
+  }
+  const all = [...by.values()];
+  return [...all.filter((p) => p.kind === "checkout"), ...all.filter((p) => p.kind === "worktree")];
 }
 
 /** A row is bold while it has a turn the person has not seen, and is not the session open now. */
@@ -98,3 +127,104 @@ export function crumbs(path: string): { name: string; path: string }[] {
   return out;
 }
 
+
+// ---- Orca's layout, taken for behaviour (docs/develop.md#taken-from-orca)
+
+/** The sidebar's width: dragged at its right edge on a wide page, kept in this browser. */
+export const SIDE_WIDTH = { min: 220, max: 500, initial: 280 } as const;
+
+/** The sidebar's width within its bounds, leaving the centre at least `centre` pixels of the page. */
+export function clampSide(w: number, page = Number.POSITIVE_INFINITY, centre = 420): number {
+  const max = Math.max(SIDE_WIDTH.min, Math.min(SIDE_WIDTH.max, page - centre));
+  return Math.round(Math.min(max, Math.max(SIDE_WIDTH.min, Number.isFinite(w) ? w : SIDE_WIDTH.initial)));
+}
+
+type ModelOption = { value: string; runtime: string; model: string };
+
+/**
+ * What a row says ran the session: the runtime (its mark) and the model's short name, as the
+ * composer's pill names it. A session on the default model names the default runtime only.
+ */
+export function rowModel(s: Pick<SessionView, "runtime" | "model">, models: ModelOption[], defaultRuntime: string): { runtime: string; model: string } {
+  const chosen = s.model ? models.find((m) => m.value === s.model) : undefined;
+  if (chosen) return { runtime: chosen.runtime, model: chosen.model };
+  const runtime = s.runtime || (s.model?.includes("/") ? s.model.split("/")[0]! : "") || defaultRuntime;
+  const model = s.model ? s.model.slice(s.model.lastIndexOf("/") + 1) : runtime;
+  return { runtime, model };
+}
+
+/** The page's keys (docs/develop.md#keys), as Orders has them where the two share one. */
+export type DevelopKey =
+  | { kind: "search" }
+  | { kind: "new" }
+  | { kind: "needs" }
+  | { kind: "move"; by: 1 | -1 }
+  | { kind: "jump"; index: number }
+  | { kind: "side" }
+  | { kind: "panels" }
+  | { kind: "help" };
+
+type KeyLike = Pick<KeyboardEvent, "key" | "code" | "altKey" | "ctrlKey" | "metaKey" | "shiftKey" | "isComposing">;
+
+/**
+ * Which page key an event is, or null. Alt with a letter, a digit or an arrow (by `code`, so a
+ * layout's Alt characters do not matter), ⌘/Ctrl K, and `?` outside a field. None while an IME
+ * composes. Browsers keep ⌘/Ctrl N, T, W, L and the digits for themselves; Alt is left alone by
+ * Chrome, Safari and Firefox on a Mac and by Chrome on Windows and Linux.
+ */
+export function developKey(e: KeyLike, typing: boolean): DevelopKey | null {
+  if (e.isComposing) return null;
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") return { kind: "search" };
+  if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+    if (e.code === "KeyN") return { kind: "new" };
+    if (e.code === "KeyA") return { kind: "needs" };
+    if (e.code === "ArrowUp" || e.code === "ArrowDown") return { kind: "move", by: e.code === "ArrowDown" ? 1 : -1 };
+    if (e.code === "KeyB") return { kind: "side" };
+    if (e.code === "KeyP") return { kind: "panels" };
+    const digit = /^Digit([1-9])$/.exec(e.code);
+    if (digit) return { kind: "jump", index: Number(digit[1]) - 1 };
+    return null;
+  }
+  if (!typing && !e.altKey && !e.metaKey && !e.ctrlKey && e.key === "?") return { kind: "help" };
+  return null;
+}
+
+/** The sessions in the order the sidebar draws them: pinned first, then each project's. */
+export const sidebarOrder = (g: SidebarGroups): SessionView[] => [...g.pinned, ...g.projects.flatMap((p) => placesOf(p.sessions).flatMap((x) => x.sessions))];
+
+/** The session `by` rows from `current` in `order` (wrapping), the first or last when none is open. */
+export function neighbourSession(order: { id: number }[], current: number | null, by: 1 | -1): number | null {
+  if (!order.length) return null;
+  const at = current === null ? -1 : order.findIndex((s) => s.id === current);
+  if (at < 0) return order[by === 1 ? 0 : order.length - 1]!.id;
+  return order[(at + by + order.length) % order.length]!.id;
+}
+
+/** The next session after `current` (wrapping) that waits for the person, or null. */
+export function nextNeedsYou(order: Pick<SessionView, "id" | "state">[], current: number | null): number | null {
+  const waiting = order.filter((s) => s.state === "needs-you");
+  if (!waiting.length) return null;
+  const at = order.findIndex((s) => s.id === current);
+  return (order.slice(at + 1).find((s) => s.state === "needs-you") ?? waiting[0]!).id;
+}
+
+/**
+ * The jump palette's rows (⌘/Ctrl K, Orca's quick open): the sessions whose title, project or branch
+ * holds every word of `q` (any case), waiting for the person first, then working, then newest; then
+ * New session in each project whose name holds `q`; when nothing matched, New session in `start`.
+ * Archived sessions only when nothing else matched them.
+ */
+export type PaletteRow = { kind: "session"; session: SessionView } | { kind: "new"; project: ProjectView };
+export function paletteRows(q: string, sessions: SessionView[], projects: ProjectView[], start: ProjectView | null, limit = 30): PaletteRow[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const holds = (text: string) => words.every((w) => text.toLowerCase().includes(w));
+  const hits = sessions.filter((s) => holds(`${s.title} ${s.projectName} ${s.branch ?? ""}`));
+  const live = hits.filter((s) => !s.archived);
+  const shown = (live.length ? live : hits).sort(attentionFirst).slice(0, limit);
+  const rows: PaletteRow[] = shown.map((session) => ({ kind: "session", session }));
+  const usable = projects.filter((p) => !p.missing);
+  const named = words.length ? usable.filter((p) => holds(p.name)) : [];
+  for (const project of named) rows.push({ kind: "new", project });
+  if (!rows.length && start && !start.missing) rows.push({ kind: "new", project: start });
+  return rows;
+}

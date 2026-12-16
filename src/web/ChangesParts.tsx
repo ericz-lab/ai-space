@@ -2,7 +2,7 @@ import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import type { CommentView } from "../space/worktrees/comments.ts";
 import type { DiffFile } from "../space/worktrees/diff.ts";
 import { ConfirmButton } from "./Controls.tsx";
-import { type Selection, STATUS_LETTER, placeComments, rangeOf, selected } from "./changes-rules.ts";
+import { type Selection, STATUS_LETTER, placeComments, rangeOf, selected, splitRows } from "./changes-rules.ts";
 import type { useLang } from "./i18n.ts";
 
 /**
@@ -29,7 +29,7 @@ export function rangeLabel(t: T, side: "old" | "new", start: number, end: number
  * per line, the comments under the line their range ends on and `composer` under the selection.
  * `className` is added to the section; `action` sits at the end of the head.
  */
-export function FileDiff<C extends Comment>({ id, t, file, limitMb, comments, sel, onTap, composer, card, className, action }: {
+export function FileDiff<C extends Comment>({ id, t, file, limitMb, comments, sel, onTap, composer, card, className, action, split = false }: {
   id: string;
   t: T;
   file: DiffFile;
@@ -41,6 +41,8 @@ export function FileDiff<C extends Comment>({ id, t, file, limitMb, comments, se
   card: (c: C) => ReactNode;
   className?: string;
   action?: ReactNode;
+  /** Side by side (`splitRows`): the old lines on the left, the new on the right; taps and comments as in the unified view. */
+  split?: boolean;
 }) {
   const { at, elsewhere } = placeComments(file, comments);
   const range = sel?.path === file.path ? rangeOf(file, sel) : undefined;
@@ -66,7 +68,41 @@ export function FileDiff<C extends Comment>({ id, t, file, limitMb, comments, se
         </div>
       )}
       {omitted && <p className="chg-quiet chg-omitted">{omitted}</p>}
-      {file.hunks.map((h, hi) => (
+      {split && file.hunks.map((h, hi) => (
+        <div className="chg-hunk chg-split" key={hi}>
+          <div className="chg-hunk-head">{h.header}</div>
+          {splitRows(h.lines).map((row, ri) => {
+            const cell = (i: number | null, side: "old" | "new") => {
+              if (i === null) return <span className={`chg-half blank ${side}`} />;
+              const l = h.lines[i]!;
+              const on = selected(sel, file.path, hi, i);
+              const n = side === "old" ? l.old : l.new;
+              return (
+                <span className={`chg-half ${side} ${l.kind}${on ? " sel" : ""}`}>
+                  <button type="button" className="chg-gutter" aria-pressed={on} aria-label={l.kind === "del" ? t("changes.commentOnOld", { n: l.old ?? "" }) : t("changes.commentOn", { n: l.new ?? "" })} onClick={() => onTap(hi, i)}>
+                    <span className="chg-no">{n ?? ""}</span>
+                  </button>
+                  <code className="chg-code">{l.text || " "}{l.noEol && <span className="chg-noeol" title={t("changes.noEol")}>⊘</span>}</code>
+                </span>
+              );
+            };
+            // A comment or the composer goes under the row that holds the line it ends on.
+            const ends = [row.left, row.right].filter((x): x is number => x !== null);
+            const cards = [...new Set(ends)].flatMap((i) => at.get(`${hi}:${i}`) ?? []);
+            return (
+              <Fragment key={ri}>
+                <div className="chg-row chg-pair">
+                  {cell(row.left, "old")}
+                  {cell(row.right, "new")}
+                </div>
+                {cards.length > 0 && <div className="chg-cards">{cards.map(card)}</div>}
+                {range && sel?.hunk === hi && ends.includes(range.to) && composer}
+              </Fragment>
+            );
+          })}
+        </div>
+      ))}
+      {!split && file.hunks.map((h, hi) => (
         <div className="chg-hunk" key={hi}>
           <div className="chg-hunk-head">{h.header}</div>
           {h.lines.map((l, i) => {

@@ -54,7 +54,9 @@ export const addProject = (path: string, name?: string) => sendJson<{ project: P
 export const patchProject = (id: number, patch: { name?: string; pinned?: boolean }) => sendJson<{ project: ProjectView }>("PATCH", `/api/develop/projects/${id}`, patch);
 export const removeProject = (id: number) => sendJson<{ sessions: number }>("DELETE", `/api/develop/projects/${id}`);
 export const listDirs = (path?: string | null) => getJson<DirListing>(`/api/develop/dirs${path ? `?path=${encodeURIComponent(path)}` : ""}`);
-export const createSession = (body: { project: number; mode: "checkout" | "worktree"; branch?: string; model?: string | null; permission?: Permission; effort?: string | null }) => sendJson<{ session: SessionView }>("POST", "/api/develop/sessions", body);
+export const createSession = (body: { project: number; mode: "checkout" | "worktree"; branch?: string; base?: string; model?: string | null; permission?: Permission; effort?: string | null }) => sendJson<{ session: SessionView }>("POST", "/api/develop/sessions", body);
+/** A project's branches, the new-session dialog's start points (local first, most recent first). */
+export const loadBranches = (project: number) => getJson<{ branches: string[] }>(`/api/develop/projects/${project}/branches`);
 /** One session, for an open one the list leaves out (archived). */
 export const loadSession = (id: number) => getJson<{ session: SessionView }>(`/api/develop/sessions/${id}`);
 export const patchSession = (id: number, patch: { title?: string; pinned?: boolean; archived?: boolean; read?: boolean; model?: string | null; permission?: Permission; effort?: string | null }) => sendJson<{ session: SessionView }>("PATCH", `/api/develop/sessions/${id}`, patch);

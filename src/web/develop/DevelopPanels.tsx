@@ -3,9 +3,6 @@ import type { SessionView } from "./develop-api.ts";
 import ChangesPanel from "./panels/Changes.tsx";
 import FilesPanel from "./panels/Files.tsx";
 import PullRequestPanel from "./panels/PullRequest.tsx";
-import TerminalPanel from "./panels/Terminal.tsx";
-// Preview (docs/develop.md#preview)
-import PreviewPanel from "./panels/Preview.tsx";
 import { type Facts, type Scope, loadFacts } from "./panels/api.ts";
 import { PANEL_WIDTH, clampWidth } from "./panels/rules.ts";
 import { type Key, useLang } from "../i18n.ts";
@@ -19,13 +16,16 @@ import { stored } from "../storage.ts";
  * tab is one file in `panels/`, given the open session, git's facts about its directory (read
  * here every few seconds, for the badges), the last request the other regions made, the panels'
  * own functions and the page's send. On a phone the panel is a sheet over the page; on a wide one
- * its width is dragged at its left edge and remembered.
+ * its width is dragged at its left edge and remembered. The terminal and the preview open in the
+ * centre, as its tabs (docs/develop.md#the-centre); their bodies are files in `panels/` too, given
+ * the same props.
  */
-export type PanelTab = "changes" | "files" | "terminal" | "pr" | "preview";
+export type PanelTab = "changes" | "files" | "pr";
 
 /**
  * What the other regions may ask of the panels: the transcript's "Review" button, a tool row's
- * file, an `@` mention, a later part's "open in terminal". Each opens the panels at its tab.
+ * file, an `@` mention, a later part's "open in terminal". Each opens the panels at its tab, or the
+ * centre's terminal.
  *
  * - `openChanges(scope, turn?)`: Changes in that scope; `turn` is a snapshot's number (`turns[].n` of
  *   `GET …/git`), the newest when absent.
@@ -51,7 +51,7 @@ export function takeRequest<K extends PanelAsk["kind"]>(r: PanelRequest | null, 
 }
 
 /** The panels' functions for the page to hand to its other regions, and the request they made last. `show` opens the panels at a tab. */
-export function usePanelsApi(show: (tab: PanelTab) => void): { api: PanelsApi; request: PanelRequest | null } {
+export function usePanelsApi(show: (tab: PanelTab | "terminal") => void): { api: PanelsApi; request: PanelRequest | null } {
   const [request, setRequest] = useState<PanelRequest | null>(null);
   const showRef = useRef(show);
   showRef.current = show;
@@ -59,7 +59,7 @@ export function usePanelsApi(show: (tab: PanelTab) => void): { api: PanelsApi; r
     let n = 0;
     // Stamps start at the time, so a page that mounts the panels again never reuses one already taken.
     n = Date.now();
-    const ask = (tab: PanelTab, r: PanelAsk) => {
+    const ask = (tab: PanelTab | "terminal", r: PanelAsk) => {
       showRef.current(tab);
       setRequest({ ...r, at: ++n });
     };
@@ -78,10 +78,7 @@ export type PanelProps = { session: SessionView; facts: Facts | null; request: P
 const TABS: { id: PanelTab; label: Key; Body: ComponentType<PanelProps> }[] = [
   { id: "changes", label: "develop.tab.changes", Body: ChangesPanel },
   { id: "files", label: "develop.tab.files", Body: FilesPanel },
-  { id: "terminal", label: "develop.tab.terminal", Body: TerminalPanel },
   { id: "pr", label: "develop.tab.pr", Body: PullRequestPanel },
-  // Preview: a page of the project in a frame, with picking an element for the agent
-  { id: "preview", label: "develop.tab.preview", Body: PreviewPanel },
 ];
 
 const FACTS_MS = 5_000;
@@ -92,7 +89,7 @@ function storedWidth(): number {
   return n > 0 ? n : PANEL_WIDTH.initial;
 }
 
-export default function DevelopPanels({ session, tab, onTab, onClose, request = null, api, onSend }: { session: SessionView | null; tab: PanelTab; onTab: (tab: PanelTab) => void; onClose: () => void; request?: PanelRequest | null; api?: PanelsApi; onSend?: (text: string) => Promise<string | null> }) {
+export default function DevelopPanels({ session, tab, onTab, onClose, request = null, api, onSend, wide = false, onWide }: { session: SessionView | null; tab: PanelTab; onTab: (tab: PanelTab) => void; onClose: () => void; request?: PanelRequest | null; api?: PanelsApi; onSend?: (text: string) => Promise<string | null>; /** Expanded over the conversation (a wide page; Orca opens a diff in the centre). */ wide?: boolean; onWide?: (on: boolean) => void }) {
   const { t } = useLang();
   const strip = useRef<HTMLDivElement>(null);
   const aside = useRef<HTMLElement>(null);
@@ -162,6 +159,7 @@ export default function DevelopPanels({ session, tab, onTab, onClose, request = 
           </button>
         ))}
         </div>
+        {onWide && <IconButton icon="popout" label={t(wide ? "develop.panelsNarrow" : "develop.panelsWide")} pressed={wide} className="develop-panels-wide" onClick={() => onWide(!wide)} />}
         <IconButton icon="close" label={t("develop.panelsClose")} className="develop-panels-x" onClick={onClose} />
       </div>
       <div className="develop-tabbody" role="tabpanel" id="develop-tabpanel" aria-labelledby={`develop-tab-${current.id}`}>

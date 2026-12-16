@@ -11,7 +11,7 @@ import { useLang } from "../i18n.ts";
  */
 
 /** The sidebar's search: Develop sessions by title, then by what was said; a hit opens the session at it. */
-export function SessionSearch({ onOpen, archived = false }: { onOpen: (id: number, seq: number | null) => void; /** Archived sessions found too ("Show archived"). */ archived?: boolean }) {
+export function SessionSearch({ onOpen, archived = false, inputRef }: { onOpen: (id: number, seq: number | null) => void; /** Archived sessions found too ("Show archived"). */ archived?: boolean; /** The box, for the page's ⌘/Ctrl K. */ inputRef?: React.RefObject<HTMLInputElement | null> }) {
   const { t } = useLang();
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[] | null>(null);
@@ -35,7 +35,8 @@ export function SessionSearch({ onOpen, archived = false }: { onOpen: (id: numbe
     onOpen(h.session, h.seq);
   };
   // ↓ from the box goes into the hits, ↑ ↓ between them, Escape back to the box.
-  const box = useRef<HTMLInputElement>(null);
+  const own = useRef<HTMLInputElement>(null);
+  const box = inputRef ?? own;
   const hitKeys = (e: React.KeyboardEvent<HTMLUListElement>) => {
     const list = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
     const at = list.indexOf(document.activeElement as HTMLButtonElement);
@@ -95,12 +96,12 @@ export function NeedsYouFilter({ count, filter, onFilter }: { count: number; fil
 }
 
 /** The runtimes' limit windows, where they reported one; nothing when nothing is known. */
-export function LimitMeter({ limits }: { limits: LimitView[] }) {
+export function LimitMeter({ limits, inline = false }: { limits: LimitView[]; /** In the status bar: one row, a short bar per window. */ inline?: boolean }) {
   const { t } = useLang();
   const shown = shownLimits(limits);
   if (!shown.length) return null;
   return (
-    <ul className="develop-limits" aria-label={t("develop.limits")}>
+    <ul className={`develop-limits${inline ? " inline" : ""}`} aria-label={t("develop.limits")}>
       {shown.map((l) => {
         const { percent, tone } = limitLevel(l);
         const key = windowKey(l.window);
@@ -116,6 +117,36 @@ export function LimitMeter({ limits }: { limits: LimitView[] }) {
         );
       })}
     </ul>
+  );
+}
+
+/**
+ * The page's status bar along its foot (as Orca has one): how many sessions are working and how
+ * many wait for the person (a press opens the next of those), then the runtimes' limit windows.
+ * Not drawn on a phone, where the drawer's foot keeps the limits.
+ */
+export function StatusBar({ sessions, limits, onNeeds, onKeys }: { sessions: SessionView[]; limits: LimitView[]; onNeeds: () => void; onKeys: () => void }) {
+  const { t } = useLang();
+  const working = sessions.filter((s) => s.state === "working").length;
+  const waiting = sessions.filter((s) => s.state === "needs-you").length;
+  return (
+    <footer className="develop-statusbar" aria-label={t("develop.statusbar")}>
+      <span className="develop-sb-item">
+        <span className={`develop-sb-dot${working ? " working" : ""}`} aria-hidden />
+        {t("develop.sb.working", { n: working })}
+      </span>
+      {waiting > 0 ? (
+        <button type="button" className="develop-sb-item develop-sb-needs" onClick={onNeeds} title={t("develop.keys.needs")}>
+          <span className="develop-sb-dot needs" aria-hidden />
+          {t("develop.sb.needs", { n: waiting })}
+        </button>
+      ) : (
+        <span className="develop-sb-item develop-quiet">{t("develop.sb.needs", { n: 0 })}</span>
+      )}
+      <span className="develop-sb-fill" />
+      <LimitMeter limits={limits} inline />
+      <button type="button" className="develop-sb-item develop-sb-keys" onClick={onKeys} title={t("develop.keys.title")} aria-label={t("develop.keys.title")}>?</button>
+    </footer>
   );
 }
 

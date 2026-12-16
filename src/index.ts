@@ -39,6 +39,8 @@ import { TerminalService, TerminalStore, createTerminalRoutes, terminalWebSocket
 import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/desktop/index.ts";
 import { DEVELOP_TITLE_TAG, DevelopService, DevelopStatus, DevelopStatusStore, DevelopStore, TurnLog, createDevelopRoutes, developReplyPort } from "./space/develop/index.ts";
 import { PanelService } from "./space/develop/panels.ts";
+import { pullRequestBase, recentBranches } from "./space/develop/branches.ts";
+import { runGh } from "./space/worktrees/pr.ts";
 import { createDevelopPanelRoutes } from "./space/develop/panels-api.ts";
 import { DevelopCli, chatTarget } from "./space/develop/cli.ts";
 import { createDevelopCliRoutes } from "./space/develop/cli-api.ts";
@@ -972,11 +974,13 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     turns: { before: (s) => developPanels.beforeTurn(s), started: (id, runId) => void developPanels.turnStarted(id, runId) },
     rewind: developRewind,
     worktrees: {
-      add: async (repo, name) => {
+      add: async (repo, name, base) => {
         const main = await worktrees.mainCheckout(repo);
-        const { worktree } = await worktrees.add({ repo, ...(name ? { name } : {}) }, { topicId: null, delegationId: null, agent: null });
+        const { worktree } = await worktrees.add({ repo, ...(name ? { name } : {}), ...(base ? { base } : {}) }, { topicId: null, delegationId: null, agent: null });
         return { id: worktree.id, path: join(worktree.path, relative(main, repo)), branch: worktree.branch };
       },
+      prBase: (repo, n) => pullRequestBase(runGh, repo, n),
+      branches: (repo) => recentBranches(repo),
       get: (id) => worktrees.get(id),
       restore: (id) => worktrees.restore(id),
     },

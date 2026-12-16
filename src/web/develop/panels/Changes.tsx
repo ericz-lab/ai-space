@@ -6,6 +6,7 @@ import { type Selection, STATUS_LETTER, rangeOf, splitPath, tap } from "../../ch
 import { LOCALE, useLang } from "../../i18n.ts";
 import { type DevelopCommentView, type Scope, type SessionDiff, addComment, commentsMessage, commentsSent, deleteComment, editComment, loadComments, loadDiff } from "./api.ts";
 import { inSession } from "./rules.ts";
+import { stored } from "../../storage.ts";
 
 /**
  * The Develop page's Changes tab (docs/develop.md#changes): the session's diff in one of three
@@ -40,6 +41,8 @@ export default function ChangesPanel({ session, facts, request, api, onSend, rel
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [filesOpen, setFilesOpen] = useState(false);
+  // Side by side (Orca's split diff), kept in this browser.
+  const [split, setSplit] = useState(() => stored.get(SPLIT_KEY) === "1");
   const loads = useRef(0);
   const fail = (e: unknown) => setNote({ ok: false, text: String((e as Error).message || e) });
 
@@ -137,6 +140,9 @@ export default function ChangesPanel({ session, facts, request, api, onSend, rel
             ))}
           </select>
         )}
+        <button type="button" className={`dp-scope dp-split${split ? " on" : ""}`} aria-pressed={split} title={t("develop.p.splitHint")} onClick={() => (setSplit(!split), stored.set(SPLIT_KEY, split ? "0" : "1"))}>
+          {t("develop.p.split")}
+        </button>
         <button type="button" className="dp-icon" aria-label={t("develop.p.reload")} title={t("develop.p.reload")} onClick={() => (load(), reloadFacts())}>
           <Glyph name="refresh" size={13} weight={1.3} />
         </button>
@@ -193,6 +199,7 @@ export default function ChangesPanel({ session, facts, request, api, onSend, rel
                   key={f.path}
                   id={anchor(session.id, f.path)}
                   className="dp-file"
+                  split={split}
                   t={t}
                   file={f}
                   limitMb={Math.round(diff.limits.totalBytes / 1024 / 1024)}
@@ -221,6 +228,8 @@ export default function ChangesPanel({ session, facts, request, api, onSend, rel
     </div>
   );
 }
+
+const SPLIT_KEY = "space.develop.diffSplit";
 
 /** The first line a file's diff touches on the new side, for "open". */
 function firstLine(f: DiffFile): number | undefined {
