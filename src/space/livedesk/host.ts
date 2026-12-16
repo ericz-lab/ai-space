@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { type HelperHandle, type HelperOptions, type HostProbe, probeHost, startHelper } from "../desktop/helper.ts";
 import { NO_SCREEN_LOCK, type ScreenLock, screenLockFor } from "../desktop/screen-lock.ts";
-import { AX_ACTIONS, type AxAction, type AxActed, AxError, type AxErrorCode, type AxFocused, type AxFound, type AxNode, type AxPressed, type Clicked, type ClickRoad, type RoadInput, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
+import { type AppWindow, AX_ACTIONS, type AxAction, type AxActed, AxError, type AxErrorCode, type AxFocused, type AxFound, type AxNode, type AxPressed, type AxPressedIn, type AxScrolled, type AxTyped, type Clicked, type ClickRoad, type RoadInput, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
 
 /**
  * Live Desk's view of this machine's desktop (docs/livedesk.md#reading-the-screen-three-layers), over
@@ -249,10 +249,20 @@ class HelperDeskHost implements LiveDeskHost {
     this.helper.send({ type: "watchInput", on: true });
   }
 
-  async screenshot(maxWidth = 1920): Promise<{ jpeg: Uint8Array; width: number; height: number }> {
+  screenshot(maxWidth = 1920): Promise<{ jpeg: Uint8Array; width: number; height: number }> {
+    return this.picture(maxWidth, {});
+  }
+
+  windowShot(window: number, maxWidth = 1920): Promise<{ jpeg: Uint8Array; width: number; height: number }> {
+    if (!Number.isSafeInteger(window) || window <= 0) return Promise.reject(new Error(`not a window id: ${window}`));
+    return this.picture(maxWidth, { window });
+  }
+
+  /** The helper's `snap`: the captured display, or (`window`) one window alone. */
+  private async picture(maxWidth: number, extra: { window?: number }): Promise<{ jpeg: Uint8Array; width: number; height: number }> {
     if (!this.snap) throw new Error("this desktop helper cannot take a screenshot (no snap)");
     const width = Math.max(64, Math.min(7680, Math.round(maxWidth) || 1920));
-    const e = await this.request("snap", { maxWidth: width }, this.opts.snapTimeoutMs ?? SNAP_TIMEOUT_MS, () => new Error("screenshot timed out"));
+    const e = await this.request("snap", { maxWidth: width, ...extra }, this.opts.snapTimeoutMs ?? SNAP_TIMEOUT_MS, () => new Error("screenshot timed out"));
     if (typeof e.error === "string") throw new Error(`screenshot failed: ${e.error.slice(0, 200)}`);
     const w = positive(e.width);
     const h = positive(e.height);
@@ -366,7 +376,7 @@ class HelperDeskHost implements LiveDeskHost {
     return found;
   }
 
-  async inputBy(road: ClickRoad, pid: number, input: RoadInput): Promise<Clicked> {
+  async inputBy(road: ClickRoad, pid: number, input: RoadInput, window?: number): Promise<Clicked> {
     if (this.opts.viewOnly) throw new AxError("UNSUPPORTED", "view only: no input (SPACE_LIVEDESK_VIEW_ONLY)");
     if (!Number.isSafeInteger(pid) || pid <= 0) throw new AxError("NOT_FOUND", `not a process id: ${pid}`);
     // A plain left click goes as the helper's oldest `click` (x, y alone); anything else names itself in `input`.
@@ -375,7 +385,8 @@ class HelperDeskHost implements LiveDeskHost {
     const body = plain ? {} : { input: roadBody(input) };
     // Typing waits for each key (16 ms a character); input, not the tree: no Accessibility grant is needed to say a window is covered.
     const timeout = input.kind === "keys" ? AX_TIMEOUT_MS + input.keys.length * 25 : undefined;
-    const e = await this.axRequest({ op: "click", road, pid, ...at, ...body }, false, timeout);
+    const win = window !== undefined && Number.isSafeInteger(window) && window > 0 ? { window } : {};
+    const e = await this.axRequest({ op: "click", road, pid, ...at, ...body, ...win }, false, timeout);
     const c = e.clicked as Record<string, unknown> | undefined;
     if (!c || c.rung !== road) throw new AxError("FAILED", "the helper's click answer is malformed");
     return {
@@ -387,6 +398,48 @@ class HelperDeskHost implements LiveDeskHost {
     };
   }
 
+  async appWindows(pid: number, o: { tabs?: boolean } = {}): Promise<AppWindow[]> {
+    if (!Number.isSafeInteger(pid) || pid <= 0) throw new AxError("NOT_FOUND", `not a process id: ${pid}`);
+    // The window list needs no grant; tabs read the tree (and may ask a browser for it first).
+    const e = await this.axRequest({ op: "windows", pid, ...(o.tabs ? { tabs: true } : {}) }, false, o.tabs ? this.webTimeout() : undefined);
+    if (!Array.isArray(e.windows)) throw new AxError("FAILED", "the helper's windows answer is malformed");
+    return e.windows.map(appWindowOf).filter((w): w is AppWindow => w !== undefined);
+  }
+
+  async axPressIn(pid: number, window: number, x: number, y: number, o: { name?: string; count?: 1 | 2; menu?: boolean } = {}): Promise<AxPressedIn> {
+    if (this.opts.viewOnly) throw new AxError("UNSUPPORTED", "view only: actions are off (SPACE_LIVEDESK_VIEW_ONLY)");
+    if (!Number.isSafeInteger(pid) || pid <= 0) throw new AxError("NOT_FOUND", `not a process id: ${pid}`);
+    if (!Number.isSafeInteger(window) || window <= 0) throw new AxError("NOT_FOUND", `not a window id: ${window}`);
+    const name = o.name?.trim().slice(0, 200);
+    const e = await this.axRequest({ op: "press_in", pid, window, x: frac(x), y: frac(y), ...(name ? { name } : {}), ...(o.count === 2 ? { count: 2 } : {}), ...(o.menu ? { menu: true } : {}) }, true, this.webTimeout());
+    const p = axPressedInOf(e.pressed);
+    if (!p) throw new AxError("FAILED", "the helper's press_in answer is malformed");
+    return p;
+  }
+
+  async axScrollIn(pid: number, window: number, x: number, y: number, dx: number, dy: number): Promise<AxScrolled> {
+    if (this.opts.viewOnly) throw new AxError("UNSUPPORTED", "view only: actions are off (SPACE_LIVEDESK_VIEW_ONLY)");
+    if (!Number.isSafeInteger(pid) || pid <= 0) throw new AxError("NOT_FOUND", `not a process id: ${pid}`);
+    if (!Number.isSafeInteger(window) || window <= 0) throw new AxError("NOT_FOUND", `not a window id: ${window}`);
+    const e = await this.axRequest({ op: "scroll_in", pid, window, x: frac(x), y: frac(y), dx: Number.isFinite(dx) ? dx : 0, dy: Number.isFinite(dy) ? dy : 0 }, true, this.webTimeout());
+    const r = e.scrolled as Record<string, unknown> | undefined;
+    if (!r || (r.how !== "page" && r.how !== "bar" && r.how !== "reveal") || typeof r.role !== "string") throw new AxError("FAILED", "the helper's scroll_in answer is malformed");
+    return { how: r.how, role: r.role.slice(0, 64), ...(typeof r.moved === "boolean" ? { moved: r.moved } : {}) };
+  }
+
+  async axTypeIn(pid: number, window: number, text: string): Promise<AxTyped> {
+    if (this.opts.viewOnly) throw new AxError("UNSUPPORTED", "view only: actions are off (SPACE_LIVEDESK_VIEW_ONLY)");
+    if (!Number.isSafeInteger(pid) || pid <= 0) throw new AxError("NOT_FOUND", `not a process id: ${pid}`);
+    const clean = cleanText(text);
+    if (!clean) throw new AxError("FAILED", "no text to type");
+    const e = await this.axRequest({ op: "type_in", pid, window, text: clean }, true, this.webTimeout());
+    const t = e.typed as Record<string, unknown> | undefined;
+    const back = t?.readBack as Record<string, unknown> | undefined;
+    if (!t || (t.how !== "selectedText" && t.how !== "value") || typeof t.role !== "string" || !back || typeof back.length !== "number" || typeof back.equals !== "boolean")
+      throw new AxError("FAILED", "the helper's type_in answer is malformed");
+    return { how: t.how, role: t.role.slice(0, 64), readBack: { length: Math.max(0, Math.round(back.length)), equals: back.equals } };
+  }
+
   /** The tests' short timeout stands for both; the real one leaves room for the web tree's wait. */
   private webTimeout(): number {
     return this.opts.axTimeoutMs ?? AX_WEB_TIMEOUT_MS;
@@ -396,6 +449,7 @@ class HelperDeskHost implements LiveDeskHost {
     const e = await this.axRequest({
       op: "snapshot",
       ...(o.app ? { app: o.app } : {}),
+      ...(o.window !== undefined && Number.isSafeInteger(o.window) && o.window > 0 ? { window: o.window } : {}),
       interactive: o.interactive !== false,
       ...(o.root ? { root: o.root } : {}),
       maxNodes: Math.max(1, Math.min(5000, Math.round(o.maxNodes ?? 400))),
@@ -416,12 +470,13 @@ class HelperDeskHost implements LiveDeskHost {
     return axFocusedOf(e.focused);
   }
 
-  async desk(action: DeskOp, o: { app?: string; place?: DeskPlace } = {}): Promise<DeskDone> {
+  async desk(action: DeskOp, o: { app?: string; place?: DeskPlace; window?: number } = {}): Promise<DeskDone> {
     if (this.opts.viewOnly) throw new AxError("UNSUPPORTED", "view only: nothing is changed (SPACE_LIVEDESK_VIEW_ONLY)");
     if (!this.deskActions.includes(action)) throw new AxError("UNSUPPORTED", `${action} is not something this machine's desktop helper can do`);
     const app = o.app?.trim().slice(0, 200);
     // The helper says per action whether it needs the Accessibility grant (the window actions do).
-    const e = await this.axRequest({ op: "desk", action, ...(app ? { app } : {}), ...(o.place ? { place: o.place } : {}) }, false, DESK_TIMEOUT_MS);
+    const win = o.window !== undefined && Number.isSafeInteger(o.window) && o.window > 0 ? { window: o.window } : {};
+    const e = await this.axRequest({ op: "desk", action, ...(app ? { app } : {}), ...(o.place ? { place: o.place } : {}), ...win }, false, DESK_TIMEOUT_MS);
     return deskDoneOf(e);
   }
 
@@ -614,6 +669,53 @@ function deskDoneOf(e: Record<string, unknown>): DeskDone {
 }
 
 const PRESS_ACTIONS: readonly AxPressed["action"][] = ["press", "focus", "pick", "locate"];
+const PRESS_IN_ACTIONS: readonly AxPressedIn["action"][] = ["press", "focus", "pick", "menu"];
+
+const frame4 = (v: unknown) => (Array.isArray(v) && v.length === 4 && v.every((n) => typeof n === "number" && Number.isFinite(n)) ? (v as [number, number, number, number]) : undefined);
+
+/** One window of the helper's `windows` answer: id and frame required, the rest when well formed. */
+function appWindowOf(raw: unknown): AppWindow | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const frame = frame4(r.frame);
+  if (typeof r.id !== "number" || !Number.isSafeInteger(r.id) || r.id <= 0 || !frame) return undefined;
+  const tabs = Array.isArray(r.tabs)
+    ? r.tabs
+        .filter((t): t is Record<string, unknown> => !!t && typeof t === "object" && typeof (t as Record<string, unknown>).name === "string")
+        .slice(0, 60)
+        .map((t) => ({ name: String(t.name).slice(0, 120), selected: t.selected === true }))
+    : undefined;
+  return {
+    id: r.id,
+    ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, 200) } : {}),
+    frame,
+    onScreen: r.onScreen === true,
+    shown: typeof r.shown === "number" && Number.isFinite(r.shown) ? clamp(r.shown, 0, 1) : 0,
+    ax: r.ax === true,
+    ...(r.minimized === true ? { minimized: true as const } : {}),
+    ...(r.main === true ? { main: true as const } : {}),
+    ...(tabs?.length ? { tabs } : {}),
+  };
+}
+
+/** The helper's `press_in` answer: role and action required. */
+function axPressedInOf(raw: unknown): AxPressedIn | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const action = PRESS_IN_ACTIONS.find((a) => a === r.action);
+  if (typeof r.role !== "string" || !action) return undefined;
+  const box = frame4(r.box);
+  return {
+    role: r.role.slice(0, 64),
+    action,
+    ...(typeof r.name === "string" && r.name ? { name: r.name.slice(0, 120) } : {}),
+    ...(box ? { box } : {}),
+    ...(typeof r.hit === "string" && r.hit ? { hit: r.hit.slice(0, 120) } : {}),
+    ...(r.web === true ? { web: true as const } : {}),
+    ...(r.count === 2 ? { count: 2 } : {}),
+    ...(typeof r.tree === "boolean" ? { tree: r.tree } : {}),
+  };
+}
 
 const boxOf = (v: unknown) => (Array.isArray(v) && v.length === 4 && v.every((n) => typeof n === "number" && Number.isFinite(n)) ? (v as [number, number, number, number]) : undefined);
 

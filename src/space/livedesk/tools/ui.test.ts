@@ -63,6 +63,26 @@ describe("ui_snapshot", () => {
     expect(ctx.host.snapCalls).toEqual([{ app: "TextEdit", root: "@s2:e5", interactive: true }]);
   });
 
+  test("a window named: that window's tree, even on another desktop; it becomes the request's target window", async () => {
+    const ctx = new FakeCtx();
+    ctx.request = 1;
+    ctx.host.snap = { ...SNAP, pid: 300 };
+    ctx.host.windows[300] = [
+      { id: 3000, title: "Untitled", frame: [0, 0, 1, 1], onScreen: true, shown: 1, ax: true, main: true },
+      { id: 3001, title: "Report draft", frame: [0, 0, 0.5, 0.5], onScreen: false, shown: 0, ax: true },
+    ];
+    const { snapshot } = uiTools([]);
+    expect(await snapshot.run({ app: "TextEdit", window: "report" }, ctx)).toMatchObject({ ok: true });
+    expect(ctx.host.snapCalls).toEqual([{ app: "TextEdit", window: 3001, interactive: true }]);
+    expect(ctx.windowsSet).toEqual([{ id: 3001, app: "TextEdit", pid: 300, title: "Report draft" }]);
+    // The next snapshot of that app, in the same request, is of that window again.
+    await snapshot.run({ app: "TextEdit" }, ctx);
+    expect(ctx.host.snapCalls[1]).toEqual({ app: "TextEdit", window: 3001, interactive: true });
+    const miss = (await snapshot.run({ app: "TextEdit", window: "nope" }, ctx)) as Record<string, unknown>;
+    expect(miss.ok).toBe(false);
+    expect(JSON.stringify(miss)).toContain("Report draft");
+  });
+
   test("a denied app's tree is not read", async () => {
     const ctx = new FakeCtx();
     const { snapshot } = uiTools(["Keychain Access"]);

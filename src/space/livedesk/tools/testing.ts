@@ -1,5 +1,5 @@
 /** A fake `DeskHost` and `ToolContext` for the tools' tests (not the shared fake_host.ts). */
-import { AxError, type ActionEvent, type AxAction, type AxActed, type AxFocused, type AxFound, type AxPressed, type Clicked, type ClickRoad, type RoadInput, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskOp, type DeskPlace, type DeskInput, type Effect, type FrontApp, type InputMode, type NoteEvent, type OpenedApp, type ToolContext, type WindowAt } from "../types.ts";
+import { type AppWindow, type AxPressedIn, type AxScrolled, type AxTyped, AxError, type ActionEvent, type AxAction, type AxActed, type AxFocused, type AxFound, type AxPressed, type Clicked, type ClickRoad, type RoadInput, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskOp, type DeskPlace, type DeskInput, type Effect, type FrontApp, type InputMode, type NoteEvent, type OpenedApp, type TargetWindow, type ToolContext, type WindowAt } from "../types.ts";
 
 export class FakeHost implements DeskHost {
   width = 1000;
@@ -33,7 +33,7 @@ export class FakeHost implements DeskHost {
   focusedCalls = 0;
   /** The system-level actions offered, and the calls made (`desk`). */
   deskActions: readonly DeskOp[] = DESK_ACTIONS;
-  deskCalls: { action: DeskOp; app?: string; place?: DeskPlace }[] = [];
+  deskCalls: { action: DeskOp; app?: string; place?: DeskPlace; window?: number }[] = [];
   /** What `desk` answers, or the error it throws; default: the named app (or the one in front), changed. */
   deskResult: ((action: DeskOp, o: { app?: string; place?: DeskPlace }) => DeskDone) | Error | null = null;
   /** What `axPressAt` answers, or the error it throws; default NOT_FOUND (nothing pressable: the click goes by pid). */
@@ -48,11 +48,48 @@ export class FakeHost implements DeskHost {
   clickCalls: { road: ClickRoad; pid: number; x?: number; y?: number; input?: RoadInput }[] = [];
   /** Called after each `send`, e.g. to abort mid-run. */
   onSend?: (i: DeskInput, n: number) => void;
+  /** What `appWindows` answers, by pid; default one window per app of `apps` (id pid * 10), in front. */
+  windows: Record<number, AppWindow[]> = {};
+  windowShots: number[] = [];
+  /** What the covered-window rung answers, or the error it throws; default a press of what was named, a reveal, a typed value. */
+  pressIn: AxPressedIn | Error | null = null;
+  pressInCalls: { pid: number; window: number; x: number; y: number; name?: string; count?: number; menu?: boolean }[] = [];
+  scrollIn: AxScrolled | Error = { how: "reveal", role: "group", moved: true };
+  scrollInCalls: { pid: number; window: number; x: number; y: number; dx: number; dy: number }[] = [];
+  typeIn: AxTyped | Error = { how: "value", role: "textField", readBack: { length: 5, equals: true } };
+  typeInCalls: { pid: number; window: number; text: string }[] = [];
+  /** The window each `inputBy` named, in order. */
+  inputWindows: (number | undefined)[] = [];
 
   onFrame() {}
   onUserInput() {}
   async screenshot() {
     return { jpeg: new Uint8Array(), width: this.width, height: this.height };
+  }
+  async windowShot(window: number) {
+    this.windowShots.push(window);
+    return { jpeg: new Uint8Array([1]), width: 500, height: 400 };
+  }
+  async appWindows(pid: number): Promise<AppWindow[]> {
+    const set = this.windows[pid];
+    if (set) return set;
+    const a = this.apps.find((x) => x.pid === pid);
+    return a ? [{ id: pid * 10, ...(a.window ? { title: a.window } : {}), frame: [0, 0, 1, 1], onScreen: true, shown: 1, ax: true }] : [];
+  }
+  async axPressIn(pid: number, window: number, x: number, y: number, o: { name?: string; count?: 1 | 2; menu?: boolean } = {}): Promise<AxPressedIn> {
+    this.pressInCalls.push({ pid, window, x, y, ...(o.name ? { name: o.name } : {}), ...(o.count ? { count: o.count } : {}), ...(o.menu ? { menu: true } : {}) });
+    if (this.pressIn instanceof Error) throw this.pressIn;
+    return this.pressIn ?? { role: "button", ...(o.name ? { name: o.name } : {}), action: o.menu ? "menu" : "press", web: true, ...(o.count === 2 ? { count: 2 } : {}) };
+  }
+  async axScrollIn(pid: number, window: number, x: number, y: number, dx: number, dy: number): Promise<AxScrolled> {
+    this.scrollInCalls.push({ pid, window, x, y, dx, dy });
+    if (this.scrollIn instanceof Error) throw this.scrollIn;
+    return this.scrollIn;
+  }
+  async axTypeIn(pid: number, window: number, text: string): Promise<AxTyped> {
+    this.typeInCalls.push({ pid, window, text });
+    if (this.typeIn instanceof Error) throw this.typeIn;
+    return this.typeIn;
   }
   send(i: DeskInput) {
     this.sent.push(i);
@@ -82,7 +119,8 @@ export class FakeHost implements DeskHost {
     if (this.found instanceof Error) throw this.found;
     return typeof this.found === "function" ? this.found(pid, x, y, name) : this.found;
   }
-  async inputBy(road: ClickRoad, pid: number, input: RoadInput): Promise<Clicked> {
+  async inputBy(road: ClickRoad, pid: number, input: RoadInput, window?: number): Promise<Clicked> {
+    this.inputWindows.push(window);
     const plain = input.kind === "click" && (input.button ?? "left") === "left" && (input.count ?? 1) === 1;
     this.clickCalls.push(plain ? { road, pid, x: input.x, y: input.y } : { road, pid, ...("x" in input ? { x: input.x, y: input.y } : {}), input });
     const got = this.clicked[road];
@@ -109,8 +147,8 @@ export class FakeHost implements DeskHost {
     if (this.focused instanceof Error) throw this.focused;
     return this.focused;
   }
-  async desk(action: DeskOp, o: { app?: string; place?: DeskPlace } = {}) {
-    this.deskCalls.push({ action, ...(o.app ? { app: o.app } : {}), ...(o.place ? { place: o.place } : {}) });
+  async desk(action: DeskOp, o: { app?: string; place?: DeskPlace; window?: number } = {}) {
+    this.deskCalls.push({ action, ...(o.app ? { app: o.app } : {}), ...(o.place ? { place: o.place } : {}), ...(o.window ? { window: o.window } : {}) });
     if (this.deskResult instanceof Error) throw this.deskResult;
     if (this.deskResult) return this.deskResult(action, o);
     if (action === "show_desktop") return { changed: true, hidden: ["TextEdit", "Chrome"] };
@@ -135,7 +173,16 @@ export class FakeCtx implements ToolContext {
   effects: Effect[] = [];
   /** The person's request the run belongs to (`ToolContext.request`): set it to start a new one. */
   request?: number;
+  /** The window whose picture the grid is on (`ToolContext.windowGrid`). */
+  windowGrid?: number;
+  /** The Operator's task, when the run is one of its steps (`ToolContext.operatorTask`). */
+  operatorTask?: string;
+  /** What `targetWindow` was told, in order. */
+  windowsSet: (TargetWindow | undefined)[] = [];
   constructor(public host: FakeHost = new FakeHost()) {}
+  targetWindow(w: TargetWindow | undefined) {
+    this.windowsSet.push(w);
+  }
   show(a: Omit<ActionEvent, "type" | "id">) {
     this.shown.push(a);
   }

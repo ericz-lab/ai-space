@@ -297,6 +297,51 @@ describe("openDeskHost over the fake helper", () => {
     expect(((await v.h.axPressAt(501, 0.12, 0.11).catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
   });
 
+  test("windows as targets: appWindows, windowShot, axPressIn, axScrollIn, axTypeIn, inputBy with a window; answers checked; none acts in view only (docs/livedesk.md#windows-as-targets)", async () => {
+    const { h, log } = await open();
+    const ws = await h.appWindows(501, { tabs: true });
+    // A malformed entry is left out; the window on another desktop has its tabs.
+    expect(ws).toEqual([
+      { id: 7, title: "Shopping list", frame: [0, 0.05, 0.5, 0.95], onScreen: true, shown: 1, ax: true, main: true },
+      { id: 9, title: "Recipes", frame: [0.2, 0.1, 0.6, 0.8], onScreen: false, shown: 0, ax: true, tabs: [{ name: "Soup", selected: true }, { name: "Bread", selected: false }] },
+    ]);
+    expect(await h.appWindows(777)).toEqual([]);
+    expect(await h.windowShot(9, 640)).toMatchObject({ width: 384 });
+    await expect(h.windowShot(5, 640)).rejects.toThrow("no window 5");
+    await expect(h.windowShot(0)).rejects.toThrow("not a window id");
+    expect(await h.axPressIn(501, 9, 0.5, 0.3, { name: "Save", count: 2 })).toEqual({ role: "button", name: "Save", action: "press", web: true, tree: true, count: 2 });
+    expect(((await h.axPressIn(501, 7, 0.5, 0.3).catch((x: unknown) => x)) as AxError).code).toBe("NOT_FOUND");
+    expect(((await h.axTypeIn(501, 9, "soup").catch((x: unknown) => x)) as AxError).code).toBe("NOT_FOUND");
+    expect(await h.axPressIn(501, 9, 2, -1)).toMatchObject({ role: "textfield", action: "focus", tree: false });
+    expect(await h.axTypeIn(501, 9, "soup")).toEqual({ how: "value", role: "textfield", readBack: { length: 4, equals: true } });
+    const sc = (await h.axScrollIn(501, 9, 0.5, 0.5, 0, 300).catch((x: unknown) => x)) as AxError;
+    expect(sc.code).toBe("UNSUPPORTED");
+    expect(sc.message).toContain("nothing beyond");
+    expect(await h.inputBy("private", 501, { kind: "scroll", x: 0.5, y: 0.5, dx: 0, dy: 300 }, 9)).toMatchObject({ rung: "private" });
+    expect(await h.desk("activate", { app: "Notes", window: 9 })).toMatchObject({ app: "Notes" });
+    const ax = sent(log).filter((l) => ["windows", "press_in", "scroll_in", "type_in"].includes(String(l.op)) || (l.op === "click" && l.window) || (l.op === "desk" && l.window) || (l.type === "snap" && l.window)).map(({ id: _id, ...rest }) => rest);
+    expect(ax).toEqual([
+      { type: "ax", op: "windows", pid: 501, tabs: true },
+      { type: "ax", op: "windows", pid: 777 },
+      { type: "snap", maxWidth: 640, window: 9 },
+      { type: "snap", maxWidth: 640, window: 5 },
+      { type: "ax", op: "press_in", pid: 501, window: 9, x: 0.5, y: 0.3, name: "Save", count: 2 },
+      { type: "ax", op: "press_in", pid: 501, window: 7, x: 0.5, y: 0.3 },
+      { type: "ax", op: "type_in", pid: 501, window: 9, text: "soup" },
+      // The point is clamped to the window.
+      { type: "ax", op: "press_in", pid: 501, window: 9, x: 1, y: 0 },
+      { type: "ax", op: "type_in", pid: 501, window: 9, text: "soup" },
+      { type: "ax", op: "scroll_in", pid: 501, window: 9, x: 0.5, y: 0.5, dx: 0, dy: 300 },
+      { type: "ax", op: "click", road: "private", pid: 501, x: 0.5, y: 0.5, input: { kind: "scroll", dx: 0, dy: 300 }, window: 9 },
+      { type: "ax", op: "desk", action: "activate", app: "Notes", window: 9 },
+    ]);
+    h.close();
+    const v = await open({}, { viewOnly: true });
+    for (const p of [v.h.axPressIn(501, 9, 0.5, 0.5), v.h.axScrollIn(501, 9, 0.5, 0.5, 0, 1), v.h.axTypeIn(501, 9, "x")]) expect(((await p.catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
+    // Reading needs no leave to act.
+    expect(await v.h.appWindows(501)).toHaveLength(2);
+  });
+
   test("axFindNamed and inputBy: the helper's find_named and click, answers checked; click needs no Accessibility; none in view only", async () => {
     const { h, log } = await open();
     expect(await h.axFindNamed(501, 0.11, 0.1, "Save")).toEqual({ role: "button", name: "Save", box: [0.1, 0.1, 0.05, 0.02], distance: 4 });
@@ -590,6 +635,27 @@ describe("FakeDeskHost", () => {
     expect(f.inputs).toEqual([]);
     expect(((await new FakeDeskHost({ viewOnly: true }).inputBy("borrow", 100, { kind: "click", x: 0.1, y: 0.1 }).catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
   });
+  test("windows on the fake: one per app (pid * 10), how much shows, its picture; the covered rung by name or at a point of the window, recorded, nothing injected", async () => {
+    const f = new FakeDeskHost({
+      apps: [
+        { app: "Notes", pid: 100, window: "List", box: [0, 0, 1, 1], open: true },
+        { app: "Chrome", pid: 300, window: "LD page", box: [0, 0, 0.5, 0.5], open: true, offSpace: true },
+      ],
+    });
+    expect(await f.appWindows(300)).toEqual([{ id: 3000, title: "LD page", frame: [0, 0, 0.5, 0.5], onScreen: false, shown: 0, ax: true }]);
+    expect(await f.appWindows(100)).toMatchObject([{ id: 1000, onScreen: true, shown: 1 }]);
+    expect(await f.windowShot(3000, 800)).toMatchObject({ width: 800 });
+    await expect(f.windowShot(5, 800)).rejects.toThrow("no window 5");
+    expect(await f.axPressIn(300, 3000, 0.5, 0.5, { name: "save", count: 2 })).toMatchObject({ name: "Save", action: "press" });
+    // The point is of the window: (0.5, 0.45) of a window over the top-left quarter is the screen's (0.25, 0.225), the Title field.
+    expect(await f.axPressIn(300, 3000, 0.5, 0.45)).toMatchObject({ name: "Title", action: "focus" });
+    expect(await f.axTypeIn(300, 3000, "hello")).toMatchObject({ readBack: { length: 5, equals: true } });
+    expect(await f.axScrollIn(300, 3000, 0.5, 0.5, 0, 300)).toMatchObject({ moved: true });
+    await expect(f.axPressIn(300, 1000, 0.5, 0.5)).rejects.toThrow();
+    expect(f.log.filter((r) => ["pressIn", "typeIn", "scrollIn"].includes(r.kind)).map((r) => r.kind)).toEqual(["pressIn", "pressIn", "typeIn", "scrollIn"]);
+    expect(f.inputs).toEqual([]);
+  });
+
   test("desk: only the fake apps' state changes, recorded; a hidden app has no window at a point", async () => {
     const f = new FakeDeskHost();
     expect(f.deskActions).toEqual(DESK_ACTIONS);

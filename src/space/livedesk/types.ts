@@ -118,7 +118,7 @@ export class AxError extends Error {
   }
 }
 
-export type AxSnapshotOptions = { /** An app's name; default the frontmost. */ app?: string; /** Only nodes that can be acted on, with the containers that lead to them (default true). */ interactive?: boolean; /** Start below this ref. */ root?: string; /** Default 400. */ maxNodes?: number };
+export type AxSnapshotOptions = { /** An app's name; default the frontmost. */ app?: string; /** One window of that app (`AppWindow.id`); default its focused window. */ window?: number; /** Only nodes that can be acted on, with the containers that lead to them (default true). */ interactive?: boolean; /** Start below this ref. */ root?: string; /** Default 400. */ maxNodes?: number };
 
 /**
  * Where input goes (docs/livedesk.md#two-pointers): absent, the system's own pointer and keyboard focus,
@@ -172,9 +172,11 @@ export type AxFound = { role: string; name?: string; box?: [number, number, numb
 /**
  * The click delivery ladder (docs/livedesk.md#two-pointers), in its order: `accessibility` (`axPressAt`,
  * native controls), `event` (input by pid, `send` with a target), `private` (SkyLight's post to the pid,
- * a private macOS interface), `borrow` (the real pointer for one click while the person is not using it).
+ * a private macOS interface), `borrow` (the real pointer for one click while the person is not using it);
+ * `accessibility (covered)`: the line went to a window that is not in front by accessibility alone
+ * (`axPressIn`, `axScrollIn`, `axTypeIn`, docs/livedesk.md#windows-as-targets).
  */
-export const CLICK_RUNGS = ["accessibility", "event", "private", "borrow"] as const;
+export const CLICK_RUNGS = ["accessibility", "event", "private", "borrow", "accessibility (covered)"] as const;
 export type ClickRung = (typeof CLICK_RUNGS)[number];
 /** The rungs `DeskHost.inputBy` delivers. */
 export type ClickRoad = "private" | "borrow";
@@ -198,6 +200,45 @@ export type Clicked = { rung: ClickRoad; window?: number; focus?: boolean; resto
 
 /** The topmost window at a point of the captured display, any app's (`DeskHost.windowAt`). */
 export type WindowAt = { window: number; pid: number; app: string; title?: string };
+
+/**
+ * One window of an app (`DeskHost.appWindows`, docs/livedesk.md#windows-as-targets), on this desktop or
+ * another, minimised too. `frame` is [x, y, width, height] as fractions of the captured display, unclipped
+ * (a window on another desktop has the frame it would have here).
+ */
+export type AppWindow = {
+  /** The window server's id (macOS `CGWindowID`). */
+  id: number;
+  title?: string;
+  frame: [number, number, number, number];
+  /** On this desktop and not minimised (the screen could show it). */
+  onScreen: boolean;
+  /** How much of it the screen shows now: 1 all of it, 0 none (covered by other windows, or not on screen). */
+  shown: number;
+  /** Accessibility lists it: its tree can be read and acted on (some apps list only the current desktop's windows). */
+  ax: boolean;
+  minimized?: true;
+  /** The app's main window (what keys by pid reach). */
+  main?: true;
+  /** A browser window's tabs, when asked and its tree has a tab group; only the selected tab's page is in the tree. */
+  tabs?: { name: string; selected: boolean }[];
+};
+
+/** The window a request is about (docs/livedesk.md#windows-as-targets): which app's, its id and title. */
+export type TargetWindow = { pid: number; app: string; id: number; title?: string };
+
+/**
+ * What `DeskHost.axPressIn` did in one window by accessibility (the covered-window rung): `press` (`AXPress`,
+ * `count` times), `focus` (a text field's `AXFocused`), `pick` (a menu item), `menu` (`AXShowMenu`); `box` as
+ * fractions of the WINDOW.
+ */
+export type AxPressedIn = { role: string; name?: string; action: "press" | "focus" | "pick" | "menu"; box?: [number, number, number, number]; hit?: string; web?: true; count?: number; /** The window's accessibility tree changed after it (its title, a name, a value): what proves it took when the window is not drawn. */ tree?: boolean };
+
+/** How `DeskHost.axScrollIn` scrolled: `page` (a scroll area's page action), `bar` (its scroll bar's value), `reveal` (an element beyond the visible part brought into view; `moved`: it did move). */
+export type AxScrolled = { how: "page" | "bar" | "reveal"; role: string; moved?: boolean };
+
+/** What `DeskHost.axTypeIn` typed by accessibility: `how` (`selectedText`: the selection replaced; `value`: added at the end), the field's role and its read-back. */
+export type AxTyped = { how: "selectedText" | "value"; role: string; readBack: { length: number; equals: boolean } };
 
 /**
  * System-level actions on what is in front (docs/livedesk.md#two-pointers, "by request"): not input for
@@ -289,7 +330,31 @@ export interface DeskHost {
    * (the window is not on top there or its app is behind: `desk activate` first), BUSY (the person is
    * using the pointer).
    */
-  inputBy(road: ClickRoad, pid: number, input: RoadInput): Promise<Clicked>;
+  inputBy(road: ClickRoad, pid: number, input: RoadInput, window?: number): Promise<Clicked>;
+  /**
+   * The app's windows (docs/livedesk.md#windows-as-targets), front to back, on this desktop or another,
+   * minimised too, with how much of each the screen shows; `tabs`: a browser window's tabs. Needs no
+   * Accessibility (without it no window is `ax`). Throws `AxError` (UNSUPPORTED: not on this system).
+   */
+  appWindows(pid: number, o?: { tabs?: boolean }): Promise<AppWindow[]>;
+  /** One window alone, as its app draws it, also when it is covered or on another desktop (macOS ScreenCaptureKit). */
+  windowShot(window: number, maxWidth?: number): Promise<{ jpeg: Uint8Array; width: number; height: number }>;
+  /**
+   * The covered-window rung (docs/livedesk.md#windows-as-targets): a click on window `window` of app `pid` by
+   * accessibility, the point (fractions of the WINDOW) only a hint when `name` is given (the element of that
+   * name nearest to it is pressed), else the element there; nothing is raised, no event is sent. `count` 2
+   * presses twice, `menu` shows its menu; `tree` says whether the window's tree changed after it. Throws `AxError` (NOT_FOUND, UNSUPPORTED: accessibility does not
+   * list that window; FAILED: a disabled control; TIMEOUT).
+   */
+  axPressIn(pid: number, window: number, x: number, y: number, o?: { name?: string; count?: 1 | 2; menu?: boolean }): Promise<AxPressedIn>;
+  /**
+   * A scroll in window `window` by accessibility (no event): a native scroll area's page action or scroll bar,
+   * else (a web page) the first element beyond the visible part brought into view. Throws `AxError`
+   * (UNSUPPORTED: nothing there can be scrolled this way, the reason in its message; NOT_FOUND).
+   */
+  axScrollIn(pid: number, window: number, x: number, y: number, dx: number, dy: number): Promise<AxScrolled>;
+  /** Text into the field focused in window `window` by accessibility (no key event). Throws `AxError` (NOT_FOUND: no field focused there; UNSUPPORTED: a password field, or no text field). */
+  axTypeIn(pid: number, window: number, text: string): Promise<AxTyped>;
   axSnapshot(o?: AxSnapshotOptions): Promise<AxSnapshot>;
   /** Resolves with what it read back, when the host reads anything back (an older helper answers nothing). */
   axAct(ref: string, action: AxAction, value?: string): Promise<AxActed | void>;
@@ -306,7 +371,7 @@ export interface DeskHost {
    * (UNSUPPORTED: not in `deskActions`; NOT_FOUND: no such app or window; NO_PERMISSION: a window action
    * without the Accessibility grant; FAILED: the system did not do it, with its reason).
    */
-  desk(action: DeskOp, o?: { app?: string; place?: DeskPlace }): Promise<DeskDone>;
+  desk(action: DeskOp, o?: { app?: string; place?: DeskPlace; window?: number }): Promise<DeskDone>;
   close(): void;
 }
 
@@ -357,9 +422,25 @@ export interface ToolContext {
    * voice model's `operate` has it, and only in operator mode. Rejects when a run is going and `replace` is not
    * true, or there is no Operator.
    */
-  operate?(o: { task: string; app?: string; replace?: boolean }): Promise<OperatorReport>;
+  operate?(o: { task: string; app?: string; window?: string; replace?: boolean }): Promise<OperatorReport>;
   /** Stops the Operator run going now (its report then comes back to `operate`); the task it was on, or undefined when none runs. */
   stopOperating?(why: string): string | undefined;
+  /**
+   * The request's target window changed (docs/livedesk.md#windows-as-targets): `open_app`, `ui_snapshot`,
+   * `computer` or `desk` with a `window` set it, undefined clears it. The session then pictures that window
+   * alone for the Operator and its evidence. Optional, as `inputMode`.
+   */
+  targetWindow?(w: TargetWindow | undefined): void;
+  /**
+   * The window whose picture this run's grid is on (`AppWindow.id`): the Operator's step was shown that
+   * window alone, so its 0 to 1000 points are of the window, not of the screen. Absent: of the screen.
+   */
+  windowGrid?: number;
+  /**
+   * The Operator's task, when this run is one of its steps: `desk` brings nothing forward unless the task asks
+   * to show or switch to something (docs/livedesk.md#windows-as-targets). Absent for the voice model's calls.
+   */
+  operatorTask?: string;
 }
 
 // ───────────────────────────── the Operator ─────────────────────────────

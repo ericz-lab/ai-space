@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { AxError, Cancelled } from "../types.ts";
+import { type AppWindow, AxError, Cancelled } from "../types.ts";
 import { computerTool, HUMAN, parseCommands, SYSTEM_CHORDS, systemChord, type Chord, type Timing } from "./computer.ts";
 import { deskTool } from "./desk.ts";
 import { type DeskTarget, openAppTool } from "./open.ts";
@@ -386,7 +386,9 @@ describe("computer in the background", () => {
     const miss = (await computer.run({ commands: 'click 500 500 "LD-BRAVO"' }, ctx)) as Record<string, unknown>;
     expect(miss).toMatchObject({ ok: false, app: "Chrome" });
     expect(String(miss.error)).toContain("TextEdit's window is on top there");
-    expect(String(miss.error)).toContain('desk activate "Chrome" first');
+    // Not "bring it forward": a window the task names is acted on where it is (docs/livedesk.md#windows-as-targets).
+    expect(String(miss.error)).toContain("open_app with window");
+    expect(String(miss.error)).toContain("only when the person asked to see it");
     expect(ctx.host.clickCalls).toHaveLength(calls);
     expect(ctx.host.sent).toHaveLength(sent);
     // Keys go to the target by pid, also while it is behind.
@@ -793,5 +795,95 @@ describe("computer in the background", () => {
     const name: Record<string, string> = { Meta: "cmd", Control: "ctrl", Alt: "alt", Shift: "shift" };
     const key = (code: string) => code.replace(/^Key/, "").replace(/^Digit/, "").replace(/^Arrow/, "").replace("Escape", "esc").toLowerCase();
     for (const s of SYSTEM_CHORDS) expect(systemChord(chord([...s.mods.map((m) => name[m]), key(s.code)].join("+")))).toBe(s);
+  });
+});
+
+// docs/livedesk.md#windows-as-targets: a window not in front is acted on by accessibility, never raised.
+describe("computer in a window not in front", () => {
+  const OFF: AppWindow = { id: 4001, title: "LD|b0", frame: [0.2, 0.1, 0.5, 0.5], onScreen: false, shown: 0, ax: true };
+  const covered = () => {
+    const ctx = new FakeCtx();
+    ctx.host.targetedInput = true;
+    ctx.host.windows[400] = [{ id: 4000, title: "Inbox", frame: [0, 0, 1, 1], onScreen: true, shown: 1, ax: true, main: true }, OFF];
+    ctx.windowGrid = 4001;
+    ctx.request = 1;
+    return ctx;
+  };
+
+  test("a named double click is pressed twice by accessibility in that window, on its own grid; the tree changed proves it", async () => {
+    const ctx = covered();
+    ctx.host.pressIn = { role: "button", name: "LD-BRAVO", action: "press", web: true, count: 2, tree: true };
+    const r = (await computerTool([], FAST).run({ commands: 'double 500 500 "LD-BRAVO"', app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, ran: 1, rung: "accessibility (covered)", changed: true, clicks: [{ line: 1, op: "double", rung: "accessibility (covered)", tree: true }] });
+    expect(ctx.host.pressInCalls).toEqual([{ pid: 400, window: 4001, x: 0.5, y: 0.5, name: "LD-BRAVO", count: 2 }]);
+    expect(String(r.check)).toContain("tree changed");
+    // Nothing went by events or the private route, and nothing was raised.
+    expect(ctx.host.sent).toEqual([]);
+    expect(ctx.host.clickCalls).toEqual([]);
+    expect(ctx.host.deskCalls).toEqual([]);
+  });
+
+  test("a tree that did not change says so and is no proof", async () => {
+    const ctx = covered();
+    ctx.host.pressIn = { role: "button", name: "LD-BRAVO", action: "press", tree: false };
+    const r = (await computerTool([], FAST).run({ commands: 'click 500 500 "LD-BRAVO"', app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+    expect(r.changed).toBeUndefined();
+    expect(String(r.check)).toContain("did not change");
+  });
+
+  test("a scroll accessibility cannot do is queued once to that window by the private route; a second in the same request sends nothing", async () => {
+    const ctx = covered();
+    ctx.host.scrollIn = new AxError("UNSUPPORTED", "that region cannot be scrolled by accessibility while its window is not in front: nothing beyond. Scrolling it needs the window in front (ask the person to show it).");
+    // One tool for the session, as Live Desk makes it: it remembers what it queued.
+    const tool = computerTool([], FAST);
+    const r = (await tool.run({ commands: "scroll 500 500 0 300", app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, queued: true });
+    expect(String(r.check)).toContain("QUEUED");
+    expect(ctx.host.clickCalls).toEqual([{ road: "private", pid: 400, x: 0.45, y: 0.35, input: { kind: "scroll", x: 0.45, y: 0.35, dx: 0, dy: 300 } }]);
+    expect(ctx.host.inputWindows).toEqual([4001]);
+    const again = (await tool.run({ commands: "scroll 500 700 0 300", app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+    expect(again).toMatchObject({ ok: true, queued: true });
+    expect(String(again.check)).toContain("already queued");
+    expect(ctx.host.clickCalls).toHaveLength(1);
+    // A new request may queue again.
+    ctx.request = 2;
+    await tool.run({ commands: "scroll 500 700 0 300", app: "Chrome", window: "LD|" }, ctx);
+    expect(ctx.host.clickCalls).toHaveLength(2);
+  });
+
+  test("a native app's region that cannot scroll stops with the true reason; nothing else is tried", async () => {
+    const ctx = covered();
+    ctx.host.windows[300] = [{ id: 3001, title: "Notes 2", frame: [0, 0, 0.5, 0.5], onScreen: false, shown: 0, ax: true }];
+    ctx.windowGrid = 3001;
+    ctx.host.scrollIn = new AxError("UNSUPPORTED", "that region cannot be scrolled by accessibility while its window is not in front: nothing beyond. Scrolling it needs the window in front (ask the person to show it).");
+    const r = (await computerTool([], FAST).run({ commands: "scroll 500 500 0 300", app: "TextEdit", window: "Notes 2" }, ctx)) as Record<string, unknown>;
+    expect(JSON.stringify(r)).toContain("cannot be scrolled by accessibility");
+    expect(JSON.stringify(r)).toContain("needs the window in front");
+    expect(ctx.host.clickCalls).toEqual([]);
+  });
+
+  test("text is set into the focused field by accessibility; Enter, keys and drags are refused with the reason", async () => {
+    const ctx = covered();
+    const r = (await computerTool([], FAST).run({ commands: 'type "hello"', app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, rung: "accessibility (covered)", changed: true });
+    expect(ctx.host.typeInCalls).toEqual([{ pid: 400, window: 4001, text: "hello" }]);
+    for (const [commands, why] of [
+      ['type "hi\\n"', "Enter and Tab are keys"],
+      ["key cmd+a", "keys reach only the app's window in front"],
+      ["drag 100 100 600 600", "reach only what is on top"],
+    ] as const) {
+      const n = (await computerTool([], FAST).run({ commands, app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+      expect(JSON.stringify(n)).toContain(why);
+    }
+    expect(ctx.host.sent).toEqual([]);
+    expect(ctx.host.deskCalls).toEqual([]);
+  });
+
+  test("a window name that matches none lists the app's windows", async () => {
+    const ctx = covered();
+    const r = (await computerTool([], FAST).run({ commands: 'click 500 500 "A"', app: "Chrome", window: "nope" }, ctx)) as Record<string, unknown>;
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).toContain("Inbox");
+    expect(ctx.host.pressInCalls).toEqual([]);
   });
 });

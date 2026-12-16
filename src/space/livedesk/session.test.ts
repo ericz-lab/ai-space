@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { CHECK_AFTER_MS, CHECK_DOUBT_NOTICE, EARLY_CHECK_AFTER_MS, CHECK_NOTICE, checkLine, type Clock, CONFIRM_TIMEOUT_MS, doubtLine, FRAMES_HOLD_MAX_MS, FRAMES_RESUME_MS, isChange, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, NUDGE_AFTER_MS, NUDGE_LINE, QUIET_CAP_MS, RESUME_AFTER_MS, SETTLE_MAX_MS, SETTLE_MS, SHARP_WIDTH, type SessionOptions, type SessionRow, type SharpVia, SHOT_TIMEOUT_MS, spokenAnswer } from "./session.ts";
-import { EVIDENCE_POLL_MS, EVIDENCE_SNAP_CAP_MS, EVIDENCE_WIDTH, LATE_NOTE, PROVED_NOTE, SETTLE_TABLE } from "./evidence.ts";
+import { EVIDENCE_POLL_MS, EVIDENCE_SNAP_CAP_MS, EVIDENCE_WIDTH, EVIDENCE_WINDOW_WIDTH, LATE_NOTE, PROVED_NOTE, SETTLE_TABLE } from "./evidence.ts";
 import type { TraceSink } from "./trace.ts";
 import { screenshotTool } from "./tools/screenshot.ts";
 import { confirmTool } from "./tools/confirm.ts";
 import { operateTool, stopOperatingTool } from "./tools/operate.ts";
 import { FakeOperatorModel, type OperatorScript } from "./fake_model.ts";
-import { Cancelled, type AxSnapshot, type DeskHost, type DeskInput, type Effect, type RealtimeAdapter, type RealtimeEvent, type RealtimeOpen, type RealtimeSession, type Scheduling, type ServerMessage, type Tool, type ToolContext } from "./types.ts";
+import { type AppWindow, Cancelled, type AxSnapshot, type DeskHost, type DeskInput, type Effect, type RealtimeAdapter, type RealtimeEvent, type RealtimeOpen, type RealtimeSession, type Scheduling, type ServerMessage, type Tool, type ToolContext } from "./types.ts";
 
 // ───────────── fakes ─────────────
 
@@ -137,6 +137,28 @@ class FakeHost implements LiveHost {
   }
   async windowAt() {
     return { window: 1, pid: 200, app: "TextEdit" };
+  }
+  /** The target windows' pictures asked for (`windowShot`), and what `appWindows` answers. */
+  windowShots: number[] = [];
+  windowList: AppWindow[] = [{ id: 77, title: "LD page", frame: [0.1, 0.1, 0.5, 0.5], onScreen: false, shown: 0, ax: true }];
+  async appWindows() {
+    return this.windowList;
+  }
+  async windowShot(window: number, maxWidth?: number) {
+    this.windowShots.push(window);
+    this.widths.push(maxWidth);
+    return { jpeg: new Uint8Array([9, 9]), width: 500, height: 300 };
+  }
+  pressedIn: { window: number; x: number; y: number; name?: string }[] = [];
+  async axPressIn(_pid: number, window: number, x: number, y: number, o: { name?: string } = {}) {
+    this.pressedIn.push({ window, x, y, ...(o.name ? { name: o.name } : {}) });
+    return { role: "button", ...(o.name ? { name: o.name } : {}), action: "press" as const };
+  }
+  async axScrollIn() {
+    return { how: "reveal" as const, role: "group" };
+  }
+  async axTypeIn(_pid: number, _w: number, text: string) {
+    return { how: "value" as const, role: "textField", readBack: { length: text.length, equals: true } };
   }
   async axFocusedIn() {
     return null;
@@ -532,6 +554,7 @@ describe("background work (docs/livedesk.md#two-pointers)", () => {
     const MEMBERS = {
       width: true, height: true, input: true, ax: true, targetedInput: true, onFrame: true, onUserInput: true, screenshot: true, send: true,
       frontmostApp: true, openApp: true, windowAt: true, axFocusedIn: true, axPressAt: true, axFindNamed: true, inputBy: true, axSnapshot: true, axAct: true, axFocused: true, deskActions: true, desk: true, close: true,
+      appWindows: true, windowShot: true, axPressIn: true, axScrollIn: true, axTypeIn: true,
     } satisfies Record<keyof DeskHost, true>;
     const a = handTool("a");
     const s = setup({ tools: [a.tool] });
@@ -2188,11 +2211,12 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
   type Reply = Awaited<ReturnType<OperatorScript>>;
   const call = (name: string, args: Record<string, unknown> = {}): Reply => ({ calls: [{ id: `m-${name}`, name, args }] });
   /** A voice session with the real operate tools, and an Operator whose model plays `script` and whose tools the test drives. */
-  const op = (script: OperatorScript, o: { limits?: NonNullable<SessionOptions["operator"]>["limits"]; extra?: Tool[] } = {}) => {
+  const op = (script: OperatorScript, o: { limits?: NonNullable<SessionOptions["operator"]>["limits"]; extra?: Tool[]; evidence?: SessionOptions["evidence"] } = {}) => {
     const act = handTool("computer", "serial", "when_idle", "screen");
     const models: FakeOperatorModel[] = [];
     const s = setup({
       tools: [operateTool(), stopOperatingTool, confirmTool],
+      ...(o.evidence ? { evidence: o.evidence } : {}),
       operator: {
         tools: [act.tool, confirmTool, ...(o.extra ?? [])],
         model: () => {
@@ -2233,6 +2257,40 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
     expect(types).toContain("operator.start");
     expect(types).toContain("operator.step");
     expect(types).toContain("operator.end");
+  });
+
+  test("a task in one window: the opener makes it the target; each step's picture and its evidence are that window's, on its grid, and nothing is raised (docs/livedesk.md#windows-as-targets)", async () => {
+    const opener: Tool = {
+      decl: { name: "open_app", description: "o", parameters: { type: "object" } },
+      lane: "serial",
+      scheduling: "when_idle",
+      effect: "none",
+      run: async (_a, ctx) => {
+        ctx.targetWindow?.({ id: 77, app: "Google Chrome", pid: 200, title: "LD page" });
+        return { ok: true };
+      },
+    };
+    const t = op((n) => (n === 1 ? call("computer", { commands: 'click 500 500 "OK"' }) : call("finish", { outcome: "done", summary: "Clicked OK." })), { extra: [opener], evidence: { decode: async (b) => ({ w: 2, h: 1, px: b }) } });
+    await t.s.start();
+    t.s.call("v1", "operate", { task: "in the window LD page, click OK", app: "Google Chrome", window: "LD page" });
+    await flush();
+    expect(t.act.runs.length).toBe(1);
+    // The step sees the window's grid; its evidence is taken on that window's pictures.
+    expect(t.act.runs[0]!.ctx.windowGrid).toBe(77);
+    t.act.runs[0]!.finish({ ok: true });
+    await flush();
+    expect(t.report()).toEqual([expect.objectContaining({ outcome: "done" })]);
+    // The step pictures, and the evidence's before-picture at its own width, all of window 77 (the hand tool sends no input, so nothing settles after it).
+    expect(t.s.host.windowShots.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(t.s.host.windowShots)).toEqual(new Set([77]));
+    expect(t.s.host.widths).toContain(EVIDENCE_WINDOW_WIDTH);
+    const first = JSON.stringify(t.models[0]!.requests[0]!.messages);
+    expect(first).toContain("The window now:");
+    expect(first).toContain("(not in front)");
+    expect(first).toContain("may be older than your last steps");
+    const ev = t.s.session.trace.events.filter((e) => e.ev === "operator.shot");
+    expect(ev.every((e) => (e as { window?: number }).window === 77)).toBe(true);
+    expect(t.s.session.trace.events.some((e) => e.ev === "target.window")).toBe(true);
   });
 
   test("finish(done) with nothing changed is refused once with the facts; a second is taken as it is, changed nothing", async () => {

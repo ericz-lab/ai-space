@@ -25,6 +25,22 @@ describe("desk", () => {
     }
   });
 
+  test("a window named goes to the host by its id; the Operator brings nothing forward unless its task asks to show it", async () => {
+    const ctx = new FakeCtx();
+    ctx.host.windows[300] = [{ id: 3001, title: "Report draft", frame: [0, 0, 0.5, 0.5], onScreen: false, shown: 0, ax: true }];
+    expect(await run({ action: "activate", app: "TextEdit", window: "report" }, ctx)).toMatchObject({ ok: true, action: "activate" });
+    expect(ctx.host.deskCalls).toEqual([{ action: "activate", app: "TextEdit", window: 3001 }]);
+    const op = new FakeCtx();
+    op.host.windows[300] = ctx.host.windows[300];
+    op.operatorTask = "in the window Report draft, click Save";
+    expect(await run({ action: "activate", app: "TextEdit", window: "report" }, op)).toMatchObject({ ok: false, code: "DECLINED" });
+    expect(op.host.deskCalls).toEqual([]);
+    // Other window actions are not held back, and a task that asks to see it may bring it forward.
+    expect(await run({ action: "minimize", app: "TextEdit", window: "report" }, op)).toMatchObject({ ok: true });
+    op.operatorTask = "switch to the Report draft window and click Save";
+    expect(await run({ action: "activate", app: "TextEdit", window: "report" }, op)).toMatchObject({ ok: true });
+  });
+
   test("show_desktop names no app and says what it hid; the label is the action alone", async () => {
     const ctx = new FakeCtx();
     const r = await run({ action: "show_desktop" }, ctx);

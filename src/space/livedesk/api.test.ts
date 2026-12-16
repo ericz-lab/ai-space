@@ -19,6 +19,9 @@ const host = (): LiveHost => ({
   axFindNamed: async () => ({ role: "button", distance: 0 }),
   inputBy: async (road) => ({ rung: road }),
   deskActions: [], desk: async () => ({ changed: false }),
+  appWindows: async () => [], windowShot: async () => ({ jpeg: new Uint8Array(1), width: 10, height: 10 }),
+  axPressIn: async () => ({ role: "button", action: "press" }), axScrollIn: async () => ({ how: "reveal", role: "group" }),
+  axTypeIn: async () => ({ how: "value", role: "textField", readBack: { length: 0, equals: true } }),
 });
 
 let server: ReturnType<typeof Bun.serve> | undefined;

@@ -1818,7 +1818,7 @@ func readSnapFilter() -> (filter: SCContentFilter, width: Int, height: Int)? {
 }
 
 /// The `snap` answer for an image already at its size.
-func snapReply(_ id: String, _ image: CGImage) {
+func snapReply(_ id: String, _ image: CGImage, extra: [String: Any] = [:]) {
   var quality = 0.85
   var out = encodeJpeg(image, quality: quality)
   // A huge display at full width: less quality rather than a record ai-space refuses.
@@ -1830,7 +1830,9 @@ func snapReply(_ id: String, _ image: CGImage) {
     event(["type": "snap", "id": id, "error": "the picture could not be encoded small enough"])
     return
   }
-  event(["type": "snap", "id": id, "width": image.width, "height": image.height, "jpeg": o.base64EncodedString()])
+  var e: [String: Any] = ["type": "snap", "id": id, "width": image.width, "height": image.height, "jpeg": o.base64EncodedString()]
+  for (k, v) in extra { e[k] = v }
+  event(e)
 }
 
 /// `snap`: one sharp JPEG of what is being captured, at most `maxWidth` wide, whatever the stream's mode,
@@ -1840,6 +1842,17 @@ func snapReply(_ id: String, _ image: CGImage) {
 func snap(_ m: [String: Any]) {
   guard let id = m["id"] as? String else { return }
   let maxWidth = min(max((m["maxWidth"] as? NSNumber)?.intValue ?? 1920, 64), 16384)
+  if let wid = (m["window"] as? NSNumber)?.uint32Value, wid > 0 {
+    if !opts.testPattern, #available(macOS 14.0, *) {
+      windowSnap(id, wid, maxWidth)
+    } else if opts.testPattern {
+      // The test pattern has no windows of its own: the stream's picture stands for the window's.
+      snapFromStream(id, maxWidth, extra: ["window": Int(wid)])
+    } else {
+      event(["type": "snap", "id": id, "error": "a window alone is pictured from macOS 14 on"])
+    }
+    return
+  }
   if !opts.testPattern, #available(macOS 14.0, *), let (filter, w, h) = readSnapFilter() {
     let cfg = SCStreamConfiguration()
     let (sw, sh) = scaled(w, h, maxWidth)
@@ -1876,7 +1889,7 @@ func scaledImage(_ image: CGImage, _ maxWidth: Int) -> CGImage {
 }
 
 /// The stream's newest picture (kept while held too), encoded on `snapQueue`.
-func snapFromStream(_ id: String, _ maxWidth: Int) {
+func snapFromStream(_ id: String, _ maxWidth: Int, extra: [String: Any] = [:]) {
   pipeline.work.async {
     let latest = pipeline.latest
     snapQueue.async {
@@ -1890,7 +1903,55 @@ func snapFromStream(_ id: String, _ maxWidth: Int) {
         event(["type": "snap", "id": id, "error": "the picture could not be read"])
         return
       }
-      snapReply(id, scaledImage(image, maxWidth))
+      snapReply(id, scaledImage(image, maxWidth), extra: extra)
+    }
+  }
+}
+
+/// ScreenCaptureKit's list of windows, kept a moment: one picture of a window every 80 ms (the settle's
+/// polls) must not ask for the whole list each time. Only `snapQueue` touches it.
+var scWindows: (at: Double, list: [SCWindow])?
+
+/// `snap` {window}: one window alone (`SCContentFilter(desktopIndependentWindow:)`), as its app draws it,
+/// also when another app's window covers it or it is on another desktop: the task's window, not the
+/// person's screen. Its size is the window's now (the window list), at most `maxWidth` wide; no cursor.
+@available(macOS 14.0, *)
+func windowSnap(_ id: String, _ wid: UInt32, _ maxWidth: Int) {
+  func shoot(_ w: SCWindow) {
+    let filter = SCContentFilter(desktopIndependentWindow: w)
+    let cfg = SCStreamConfiguration()
+    let size = (CGWindowListCopyWindowInfo([.optionIncludingWindow], wid) as? [[String: Any]])?.first
+      .flatMap { ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } }?.size ?? w.frame.size
+    let scale = CGFloat(filter.pointPixelScale)
+    let (sw, sh) = scaled(max(1, Int(size.width * scale)), max(1, Int(size.height * scale)), maxWidth)
+    cfg.width = sw
+    cfg.height = sh
+    cfg.pixelFormat = kCVPixelFormatType_32BGRA
+    cfg.colorSpaceName = CGColorSpace.sRGB
+    cfg.showsCursor = false
+    cfg.ignoreShadowsSingleWindow = true
+    SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) { image, error in
+      snapQueue.async {
+        guard let image else {
+          event(["type": "snap", "id": id, "error": "the window could not be pictured: \(error?.localizedDescription ?? "unknown")"])
+          return
+        }
+        snapReply(id, scaledImage(image, maxWidth), extra: ["window": Int(wid)])
+      }
+    }
+  }
+  snapQueue.async {
+    if let c = scWindows, ProcessInfo.processInfo.systemUptime - c.at < 2, let w = c.list.first(where: { $0.windowID == wid }) { return shoot(w) }
+    SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { content, error in
+      snapQueue.async {
+        let list = content?.windows ?? []
+        scWindows = (ProcessInfo.processInfo.systemUptime, list)
+        guard let w = list.first(where: { $0.windowID == wid }) else {
+          event(["type": "snap", "id": id, "error": error.map { "the windows could not be listed: \($0.localizedDescription)" } ?? "no window \(wid) (it was closed?)"])
+          return
+        }
+        shoot(w)
+      }
     }
   }
 }
@@ -2420,7 +2481,7 @@ func axFront() throws -> [String: Any] {
 }
 
 /// The frontmost app (`frontmost`), or the running app with this name or bundle id.
-func axTarget(_ named: String?) throws -> AxTarget {
+func axTarget(_ named: String?, window wid: UInt32? = nil) throws -> AxTarget {
   let want = named?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
   if opts.testPattern && opts.fakeAx {
     let app = want.isEmpty ? fakeApps[0] : fakeApps.first { $0.name.lowercased() == want || $0.bundle.lowercased() == want }
@@ -2447,9 +2508,16 @@ func axTarget(_ named: String?) throws -> AxTarget {
     guard let x, CFGetTypeID(x) == AXUIElementGetTypeID() else { return nil }
     return RealAx(x as! AXUIElement)
   }
-  let window =
-    element(app.attribute(kAXFocusedWindowAttribute)) ?? element(app.attribute(kAXMainWindowAttribute))
-    ?? (app.attribute(kAXWindowsAttribute) as? [AXUIElement])?.first.map { RealAx($0) }
+  var window: RealAx?
+  if let wid {
+    // One window named (the task's), which need not be the app's focused one.
+    guard let w = axWindowFor(pid, wid) else { throw AxFail("NOT_FOUND", "the app's accessibility does not list window \(wid) (it may be on another desktop or minimised, or closed)") }
+    window = RealAx(w)
+  } else {
+    window =
+      element(app.attribute(kAXFocusedWindowAttribute)) ?? element(app.attribute(kAXMainWindowAttribute))
+      ?? (app.attribute(kAXWindowsAttribute) as? [AXUIElement])?.first.map { RealAx($0) }
+  }
   let title = window.flatMap { clipText($0.attribute(kAXTitleAttribute) as? String) }
   return AxTarget(
     app: name, pid: pid, bundle: running?.bundleIdentifier, window: window, windowTitle: title, menuBar: element(app.attribute(kAXMenuBarAttribute)))
@@ -2652,7 +2720,7 @@ func axSnapshot(_ m: [String: Any]) throws -> [String: Any] {
     b.refAlways = true
     (tree, app, window, pid) = (b, entry.app, entry.window, entry.pid)
   } else {
-    let t = try axTarget(m["app"] as? String)
+    let t = try axTarget(m["app"] as? String, window: (m["window"] as? NSNumber)?.uint32Value)
     if opts.testPattern, let pid = t.pid { axEnhance(pid) }
     walker = AxWalker(interactive: interactive, maxNodes: maxNodes)
     let top = AxBuilt(src: nil, roleKey: "AXApplication/", role: "application")
@@ -3093,21 +3161,51 @@ func axFindNamed(_ m: [String: Any]) throws -> [String: Any] {
   guard !roots.isEmpty else {
     throw AxFail("NOT_FOUND", opts.testPattern ? "the app has no window to look in" : offScreenWhy(pid).map { "nothing was looked for: \($0)" } ?? "the app has no window open to look in")
   }
+  let best = axBestNamed(roots, want, p, region)
+  let said = m["name"] as? String ?? ""
+  guard let b = best, b.distance <= axNamedReach else {
+    let at = axWhatAt(pid, p).map { "the point is on \($0)" } ?? "nothing of the app is at the point"
+    var msg = "no element named \"\(String(said.prefix(80)))\" near there; \(at)"
+    if let far = best, let f = far.attrs.frame { msg += "; one named so is elsewhere, at \(axGrid(CGPoint(x: f.midX, y: f.midY), region))" }
+    throw AxFail("NOT_FOUND", msg)
+  }
+  var out = pressedJson(b.attrs, "locate", region)
+  out.removeValue(forKey: "action")
+  if b.web { out["web"] = true }
+  out["distance"] = Int(b.distance.rounded())
+  return ["found": out]
+}
+
+/// The element named `want` (normalised, `axNorm`) in the trees below `roots` that `area` (global points:
+/// the captured display, or one window) shows, nearest to `p`: an exact name wins over one that contains
+/// it, one that can be acted on over a text with the same words. `chain` is the element, then its
+/// ancestors up to the root, deepest first (the walk keeps the way down). Nil when none has that name.
+struct AxNamed {
+  let tier: Int
+  let acts: Bool
+  let distance: CGFloat
+  let attrs: AxAttrs
+  let web: Bool
+  let chain: [AxSource]
+}
+
+func axBestNamed(_ roots: [AxSource], _ want: String, _ p: CGPoint, _ area: CGRect) -> AxNamed? {
   let deadline = ProcessInfo.processInfo.systemUptime + axDeadline
-  var queue: [(AxSource, Int, Bool)] = roots.map { ($0, 0, false) }
+  // (element, depth, inside a web area, the index of its parent in `queue`)
+  var queue: [(AxSource, Int, Bool, Int)] = roots.map { ($0, 0, false, -1) }
   var read = 0
-  // (exact, can be acted on, distance, attrs, web)
-  var best: (Int, Bool, CGFloat, AxAttrs, Bool)?
+  var best: (tier: Int, acts: Bool, d: CGFloat, a: AxAttrs, web: Bool, at: Int)?
   var head = 0
   while head < queue.count, read < axNamedMaxNodes, ProcessInfo.processInfo.systemUptime < deadline {
-    let (s, depth, inWeb) = queue[head]
+    let (s, depth, inWeb, _) = queue[head]
+    let me = head
     head += 1
     guard let a = try? s.read() else { continue }
     read += 1
     let web = inWeb || a.role == "AXWebArea"
-    // Below the fold of a page: not what the screenshot shows.
-    if web, a.role != "AXWebArea", let f = a.frame, f.width > 0 || f.height > 0, f.intersection(region).isNull { continue }
-    if let n = a.name ?? (a.secure ? nil : a.value), let f = a.frame, f.width > 0, f.height > 0, !f.intersection(region).isNull {
+    // Below the fold of a page: not what the picture shows.
+    if web, a.role != "AXWebArea", let f = a.frame, f.width > 0 || f.height > 0, f.intersection(area).isNull { continue }
+    if let n = a.name ?? (a.secure ? nil : a.value), let f = a.frame, f.width > 0, f.height > 0, !f.intersection(area).isNull {
       let have = axNorm(n)
       let tier = have == want ? 2 : have.contains(want) ? 1 : 0
       if tier > 0 {
@@ -3116,27 +3214,548 @@ func axFindNamed(_ m: [String: Any]) throws -> [String: Any] {
         let d = axDistance(p, f)
         let better: Bool = {
           guard let b = best else { return true }
-          if tier != b.0 { return tier > b.0 }
-          if acts != b.1 { return acts }
-          return d < b.2
+          if tier != b.tier { return tier > b.tier }
+          if acts != b.acts { return acts }
+          return d < b.d
         }()
-        if better { best = (tier, acts, d, a, web) }
+        if better { best = (tier, acts, d, a, web, me) }
       }
     }
-    if depth < axMaxDepth { for c in a.children { queue.append((c, depth + 1, web)) } }
+    if depth < axMaxDepth { for c in a.children { queue.append((c, depth + 1, web, me)) } }
   }
-  let said = m["name"] as? String ?? ""
-  guard let b = best, b.2 <= axNamedReach else {
-    let at = axWhatAt(pid, p).map { "the point is on \($0)" } ?? "nothing of the app is at the point"
-    var msg = "no element named \"\(String(said.prefix(80)))\" near there; \(at)"
-    if let far = best, let f = far.3.frame { msg += "; one named so is elsewhere, at \(axGrid(CGPoint(x: f.midX, y: f.midY), region))" }
-    throw AxFail("NOT_FOUND", msg)
+  guard let b = best else { return nil }
+  var chain: [AxSource] = []
+  var i = b.at
+  while i >= 0 {
+    chain.append(queue[i].0)
+    i = queue[i].3
   }
-  var out = pressedJson(b.3, "locate", region)
-  out.removeValue(forKey: "action")
-  if b.4 { out["web"] = true }
-  out["distance"] = Int(b.2.rounded())
-  return ["found": out]
+  return AxNamed(tier: b.tier, acts: b.acts, distance: b.d, attrs: b.a, web: b.web, chain: chain)
+}
+
+// Windows as targets (docs/livedesk.md#windows-as-targets): a task is about one window of an app, which may
+// be covered by the person's own app, on another desktop or minimised. Its windows are listed whether the
+// screen shows them or not, it is pictured alone (ScreenCaptureKit captures a covered window), and it is
+// acted on by accessibility where no pointer input can reach it: nothing is raised or activated.
+
+/// `_AXUIElementGetWindow` (HIServices, private but stable for a decade: yabai and Hammerspoon use it): an
+/// accessibility window's window-server id. Looked up at run time; nil when it is not there, and windows
+/// are then matched by title and frame.
+let axGetWindowFn: (@convention(c) (AXUIElement, UnsafeMutablePointer<UInt32>) -> AXError)? = {
+  guard let p = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow") else { return nil }
+  return unsafeBitCast(p, to: (@convention(c) (AXUIElement, UnsafeMutablePointer<UInt32>) -> AXError).self)
+}()
+
+func axWindowId(_ el: AXUIElement) -> UInt32? {
+  guard let f = axGetWindowFn else { return nil }
+  var id: UInt32 = 0
+  return f(el, &id) == .success && id != 0 ? id : nil
+}
+
+/// One of an app's windows as the window server lists it, on this desktop or another, minimised too.
+struct AppWindowEntry {
+  let id: UInt32
+  let title: String?
+  let bounds: CGRect
+  let onScreen: Bool
+}
+
+/// The app's ordinary windows, front to back (as `allAppWindows` counts them: titled ones only when any
+/// has a title, at least 100 x 100 points, not nearly transparent).
+func appWindowEntries(_ pid: pid_t) -> [AppWindowEntry] {
+  guard let list = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+  var out: [AppWindowEntry] = []
+  for w in list {
+    guard (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid, (w[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+      let id = (w[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+      let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b), r.width >= 100, r.height >= 100
+    else { continue }
+    if let a = w[kCGWindowAlpha as String] as? NSNumber, a.doubleValue < 0.05 { continue }
+    out.append(
+      AppWindowEntry(
+        id: id, title: clipText(w[kCGWindowName as String] as? String), bounds: r,
+        onScreen: (w[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true))
+  }
+  if out.contains(where: { $0.title != nil }) { out.removeAll { $0.title == nil } }
+  return out
+}
+
+/// One window of app `pid` by id, on this desktop or not; nil when it is not that app's.
+func appWindowEntry(_ pid: pid_t, _ id: UInt32) -> AppWindowEntry? {
+  guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]], let w = list.first,
+    (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+    let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b)
+  else { return nil }
+  return AppWindowEntry(
+    id: id, title: clipText(w[kCGWindowName as String] as? String), bounds: r, onScreen: (w[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true)
+}
+
+/// How much of the window the screen shows (0 to 1): of 36 points spread over it, those where it is the
+/// window on top (`listed`: `listedWindows()`, front to back).
+func shownShare(_ e: AppWindowEntry, _ listed: [ListedWindow]) -> Double {
+  guard e.onScreen else { return 0 }
+  var hit = 0
+  for i in 0..<6 {
+    for j in 0..<6 {
+      let p = CGPoint(x: e.bounds.minX + e.bounds.width * (Double(i) + 0.5) / 6, y: e.bounds.minY + e.bounds.height * (Double(j) + 0.5) / 6)
+      if listed.first(where: { $0.bounds.contains(p) })?.id == e.id { hit += 1 }
+    }
+  }
+  return (Double(hit) / 36 * 100).rounded() / 100
+}
+
+/// The app's accessibility window for a window-server id: by `_AXUIElementGetWindow`, else the one with the
+/// same title and frame. Nil when accessibility does not list it (some apps list only the windows of the
+/// current desktop, and a minimised one may be missing).
+func axWindowFor(_ pid: pid_t, _ id: UInt32) -> AXUIElement? {
+  let ws = deskWindows(pid)
+  if let w = ws.first(where: { axWindowId($0) == id }) { return w }
+  if let w = remoteWindow(pid, id) { return w }
+  guard axGetWindowFn == nil || ws.allSatisfy({ axWindowId($0) == nil }), let e = appWindowEntry(pid, id) else { return nil }
+  return ws.first { w in
+    guard let f = axFrame(w) else { return false }
+    let t = clipText(RealAx(w).attribute(kAXTitleAttribute) as? String)
+    return t == e.title && abs(f.minX - e.bounds.minX) < 2 && abs(f.minY - e.bounds.minY) < 2 && abs(f.width - e.bounds.width) < 2
+  }
+}
+
+/// `_AXUIElementCreateWithRemoteToken` (HIServices, private): an element of another process made from its
+/// remote token (the pid, 0, 0x636f636f, the element's id). AXWindows lists only the windows of the current
+/// desktop (Chrome, 2026-12-16), so a window on another desktop is found the way alt-tab-macos finds them:
+/// the ids below `remoteWindowIds` tried one by one for a window whose window-server id is the one asked.
+let axRemoteTokenFn: (@convention(c) (CFData) -> Unmanaged<AXUIElement>?)? = {
+  guard let p = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementCreateWithRemoteToken") else { return nil }
+  return unsafeBitCast(p, to: (@convention(c) (CFData) -> Unmanaged<AXUIElement>?).self)
+}()
+let remoteWindowIds: UInt64 = 60_000
+/// Windows found by remote token, per pid and window id, and when each app's ids were last tried (only `axQueue` touches them).
+var remoteWindows: [pid_t: [UInt32: AXUIElement]] = [:]
+var remoteScanned: [pid_t: Double] = [:]
+
+func remoteWindow(_ pid: pid_t, _ wid: UInt32) -> AXUIElement? {
+  if let w = remoteWindows[pid]?[wid] {
+    var role: CFTypeRef?
+    if AXUIElementCopyAttributeValue(w, kAXRoleAttribute as CFString, &role) == .success { return w }
+    remoteWindows[pid]?[wid] = nil
+  }
+  guard let make = axRemoteTokenFn, axGetWindowFn != nil else { return nil }
+  // A window no id led to stays unfound for a while: one scan costs up to 2 s.
+  let now = ProcessInfo.processInfo.systemUptime
+  if let at = remoteScanned[pid], now - at < 10 { return nil }
+  remoteScanned[pid] = now
+  var token = Data(count: 20)
+  withUnsafeBytes(of: pid) { token.replaceSubrange(0..<4, with: $0) }
+  withUnsafeBytes(of: Int32(0)) { token.replaceSubrange(4..<8, with: $0) }
+  withUnsafeBytes(of: Int32(0x636f_636f)) { token.replaceSubrange(8..<12, with: $0) }
+  let until = ProcessInfo.processInfo.systemUptime + 2
+  for n in 0..<remoteWindowIds where ProcessInfo.processInfo.systemUptime < until {
+    withUnsafeBytes(of: n) { token.replaceSubrange(12..<20, with: $0) }
+    guard let el = make(token as CFData)?.takeRetainedValue() else { continue }
+    AXUIElementSetMessagingTimeout(el, 0.2)
+    var sub: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, kAXSubroleAttribute as CFString, &sub) == .success,
+      let s = sub as? String, s == kAXStandardWindowSubrole || s == kAXDialogSubrole, let id = axWindowId(el)
+    else { continue }
+    AXUIElementSetMessagingTimeout(el, axMessagingTimeout)
+    remoteWindows[pid, default: [:]][id] = el
+  }
+  return remoteWindows[pid]?[wid]
+}
+
+/// A browser window's tabs, when its accessibility tree has a tab group: their names and which one shows.
+func axTabs(_ w: AXUIElement) -> [[String: Any]]? {
+  var queue: [(AXUIElement, Int)] = [(w, 0)]
+  var seen = 0
+  while !queue.isEmpty && seen < 300 {
+    let (el, depth) = queue.removeFirst()
+    seen += 1
+    let e = RealAx(el)
+    if e.attribute(kAXRoleAttribute) as? String == kAXTabGroupRole {
+      let kids = (e.attribute(kAXTabsAttribute) as? [AXUIElement]) ?? (e.attribute(kAXChildrenAttribute) as? [AXUIElement]) ?? []
+      let tabs: [[String: Any]] = kids.prefix(60).compactMap { k in
+        let t = RealAx(k)
+        let role = t.attribute(kAXRoleAttribute) as? String
+        guard role == kAXRadioButtonRole || role == "AXTab" else { return nil }
+        let name = clipText(t.attribute(kAXTitleAttribute) as? String) ?? clipText(t.attribute(kAXDescriptionAttribute) as? String) ?? ""
+        return ["name": String(name.prefix(120)), "selected": (t.attribute(kAXValueAttribute) as? NSNumber)?.boolValue == true]
+      }
+      if !tabs.isEmpty { return tabs }
+    }
+    if depth < 6 { queue += ((e.attribute(kAXChildrenAttribute) as? [AXUIElement]) ?? []).map { ($0, depth + 1) } }
+  }
+  return nil
+}
+
+/// [x, y, w, h] of a frame as fractions of `region`, unclipped (a window may lie partly or wholly outside it).
+func fracFrame(_ f: CGRect, _ region: CGRect) -> [Double] {
+  let r = { (v: Double) in (v * 10000).rounded() / 10000 }
+  guard region.width > 0, region.height > 0 else { return [0, 0, 0, 0] }
+  return [r((f.minX - region.minX) / region.width), r((f.minY - region.minY) / region.height), r(f.width / region.width), r(f.height / region.height)]
+}
+
+/// The fake apps' windows (`--fake-ax`): ids 1 to 3; Slow App's lies under Test App's (half shown).
+func fakeWindowEntries(_ pid: pid_t) -> [(entry: AppWindowEntry, shown: Double, window: FakeAx)] {
+  fakeApps.enumerated().compactMap { i, app in
+    guard app.pid == pid, let f = try? app.window.read().frame else { return nil }
+    return (AppWindowEntry(id: UInt32(i + 1), title: app.window.name, bounds: f, onScreen: true), i == 1 ? 0.5 : 1, app.window)
+  }
+}
+
+/// `ax` `windows` {pid, tabs?}: the app's windows, on this desktop or another, minimised ones too: `{windows:
+/// [{id, title?, frame, onScreen, shown, ax, minimized?, main?, tabs?}]}`, front to back; `frame` as
+/// fractions of the captured display, `shown` how much of it the screen shows, `ax` whether accessibility
+/// lists it (its tree can be read and acted on), `tabs` a browser window's tabs (with `tabs: true`).
+func axAppWindows(_ m: [String: Any]) throws -> [String: Any] {
+  guard let pid = (m["pid"] as? NSNumber)?.int32Value, pid > 0, pid != getpid() else { throw AxFail("NOT_FOUND", "which app? (pid)") }
+  let region = axRegion()
+  if opts.testPattern {
+    let ws: [[String: Any]] = (opts.fakeAx ? fakeWindowEntries(pid) : []).map { w in
+      var o: [String: Any] = ["id": Int(w.entry.id), "frame": fracFrame(w.entry.bounds, region), "onScreen": true, "shown": w.shown, "ax": true]
+      if let t = w.entry.title { o["title"] = t }
+      if w.entry.id == 3 && m["tabs"] as? Bool == true { o["tabs"] = [["name": "Home / X", "selected": true], ["name": "Inbox", "selected": false]] }
+      return o
+    }
+    return ["windows": ws]
+  }
+  let listed = listedWindows()
+  let trusted = axTrusted()
+  var byId: [UInt32: AXUIElement] = [:]
+  var main: UInt32?
+  if trusted {
+    for w in deskWindows(pid) { if let id = axWindowId(w) { byId[id] = w } }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, axMessagingTimeout)
+    var v: CFTypeRef?
+    if AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute as CFString, &v) == .success, let v, CFGetTypeID(v) == AXUIElementGetTypeID() {
+      main = axWindowId(v as! AXUIElement)
+    }
+  }
+  var out: [[String: Any]] = []
+  for e in appWindowEntries(pid).prefix(40) {
+    var o: [String: Any] = ["id": Int(e.id), "frame": fracFrame(e.bounds, region), "onScreen": e.onScreen, "shown": shownShare(e, listed)]
+    if let t = e.title { o["title"] = t }
+    let w = byId[e.id] ?? (trusted ? (axGetWindowFn == nil ? axWindowFor(pid, e.id) : remoteWindow(pid, e.id)) : nil)
+    o["ax"] = w != nil
+    if let w {
+      if axBool(w, kAXMinimizedAttribute) == true { o["minimized"] = true }
+      if m["tabs"] as? Bool == true, let tabs = axTabs(w) { o["tabs"] = tabs }
+    }
+    if main == e.id { o["main"] = true }
+    out.append(o)
+  }
+  return ["windows": out]
+}
+
+/// The window an op names (`window`) of app `pid`: its tree's root and its frame (global points).
+func axWindowRoot(_ m: [String: Any], _ pid: pid_t) throws -> (root: AxSource, frame: CGRect, id: UInt32) {
+  guard let wid = (m["window"] as? NSNumber)?.uint32Value, wid > 0 else { throw AxFail("NOT_FOUND", "which window? (window)") }
+  if opts.testPattern {
+    guard opts.fakeAx, let w = fakeWindowEntries(pid).first(where: { $0.entry.id == wid }) else { throw AxFail("NOT_FOUND", "no window \(wid) of that app") }
+    return (w.window, w.entry.bounds, wid)
+  }
+  guard let e = appWindowEntry(pid, wid) else { throw AxFail("NOT_FOUND", "no window \(wid) of that app (it was closed?)") }
+  guard let w = axWindowFor(pid, wid) else {
+    throw AxFail(
+      "UNSUPPORTED",
+      "the app's accessibility does not list that window (\(e.onScreen ? "it is on this desktop" : "it is on another desktop or minimised")), so it cannot be acted on in the background")
+  }
+  return (RealAx(w), e.bounds, wid)
+}
+
+/// What the window holds, in one number: its title and up to `limit` nodes' role, name, value and enabled
+/// state, breadth first. A browser does not draw a window that is not in front (Chrome, measured 2026-12-16:
+/// its picture keeps the last drawn frame), so the covered rung tells what its action changed from this, read
+/// before and after (`tree` in its answers).
+func windowDigest(_ root: AxSource, limit: Int = 600) -> Int {
+  var h = Hasher()
+  var queue: [AxSource] = [root]
+  var n = 0
+  let deadline = ProcessInfo.processInfo.systemUptime + 0.6
+  while !queue.isEmpty, n < limit, ProcessInfo.processInfo.systemUptime < deadline {
+    let s = queue.removeFirst()
+    n += 1
+    guard let a = try? s.read() else { continue }
+    h.combine(a.role)
+    h.combine(a.name)
+    h.combine(a.value)
+    h.combine(a.enabled)
+    queue.append(contentsOf: a.children)
+  }
+  if let r = root as? RealAx { h.combine(r.attribute(kAXTitleAttribute) as? String) }
+  return h.finalize()
+}
+
+/// Whether the window's tree changed after an action, read again for up to `wait` s (a page answers a moment later).
+func treeChanged(_ root: AxSource, from before: Int, wait: Double = 0.5) -> Bool {
+  let until = ProcessInfo.processInfo.systemUptime + wait
+  repeat {
+    Thread.sleep(forTimeInterval: 0.08)
+    if windowDigest(root) != before { return true }
+  } while ProcessInfo.processInfo.systemUptime < until
+  return false
+}
+
+/// The point `x`, `y` of a message as fractions of `frame` (a window's), in global points.
+func pointIn(_ frame: CGRect, _ m: [String: Any]) -> CGPoint {
+  let fx = min(max((m["x"] as? NSNumber)?.doubleValue ?? 0.5, 0), 1)
+  let fy = min(max((m["y"] as? NSNumber)?.doubleValue ?? 0.5, 0), 1)
+  return CGPoint(x: frame.minX + fx * frame.width, y: frame.minY + fy * frame.height)
+}
+
+/// The element of app `pid` at `p`, deepest first, when it lies in window `wid`: the app's own hit test may
+/// answer from another of its windows above that one there (the person's other browser window).
+/// The app's hit test is asked first; where it answers from another window (or a window on another desktop,
+/// which no hit test reaches), the window's own tree is walked down to the deepest element holding the point.
+func chainIn(_ pid: pid_t, _ wid: UInt32, _ root: AxSource, _ p: CGPoint) throws -> [AxSource] {
+  if opts.testPattern { return opts.fakeAx ? fakeChain(pid, p) : [] }
+  let chain = try realChain(pid, p)
+  let window = chain.compactMap { $0 as? RealAx }.first { $0.attribute(kAXRoleAttribute) as? String == kAXWindowRole }
+  if let window, axWindowId(window.el) == wid { return chain }
+  return axPathAt(root, p)
+}
+
+/// The deepest element below `root` whose frame holds `p`, then its ancestors up to `root`, deepest first:
+/// every child holding the point is gone into (a browser keeps empty groups over its page), the deepest
+/// path wins, a later sibling over an earlier one (it draws on top).
+func axPathAt(_ root: AxSource, _ p: CGPoint) -> [AxSource] {
+  let deadline = ProcessInfo.processInfo.systemUptime + axDeadline
+  var best: [AxSource] = []
+  var budget = 3000
+  func go(_ s: AxSource, _ path: [AxSource]) {
+    guard budget > 0, path.count < axMaxDepth, ProcessInfo.processInfo.systemUptime < deadline, let a = try? s.read() else { return }
+    budget -= 1
+    if path.count >= best.count { best = path }
+    for c in a.children {
+      guard let f = (try? c.read())?.frame, f.width > 0, f.height > 0, f.contains(p) else { continue }
+      go(c, path + [c])
+    }
+  }
+  go(root, [root])
+  return best.count > 1 ? best.reversed() : []
+}
+
+/// The last field `press_in` focused, per app and window: `type_in` types there when the app's own focus
+/// (the person's, in the app's key window) is elsewhere. Only `axQueue` touches it.
+var axLastFocus: [pid_t: (window: UInt32, src: AxSource)] = [:]
+
+/// Presses (or focuses, picks, opens the menu of) the first element of `chain` that takes it, up to
+/// `axPressLevels`, web content included: in a covered window no pointer input reaches the page, and
+/// Chromium's AXPress runs the page's pointerdown and click handlers (measured 2026-12-16). `count` 2
+/// presses twice; `menu` shows the element's menu.
+func pressChain(_ chain: [AxSource], _ p: CGPoint?, _ frame: CGRect, count: Int, menu: Bool, pid: pid_t, wid: UInt32) throws -> [String: Any] {
+  guard let first = chain.first, let hit = try? first.read() else { throw AxFail("NOT_FOUND", "no element of that window is there") }
+  let what = { (a: AxAttrs) in "\(AxBuilt.wireRole(a))\((a.name ?? (a.secure ? nil : a.value)).map { " \"\(String($0.prefix(60)))\"" } ?? "")" }
+  let inWeb = chain.contains { ((try? $0.liveRole()) ?? "").hasPrefix("AXWebArea/") }
+  for (i, s) in chain.prefix(axPressLevels).enumerated() {
+    guard let a = i == 0 ? hit : try? s.read() else { break }
+    if axPressStop.contains(a.role) { break }
+    if i > 0, let p, let f = a.frame, f.width > 0, f.height > 0, !f.contains(p) { break }
+    var action: String?
+    var fail: AxFail?
+    if menu {
+      guard a.actions.contains("showMenu") else { continue }
+      action = "menu"
+      fail = s.perform(kAXShowMenuAction)
+    } else if axTextRoles.contains(a.role) && a.actions.contains("focus") {
+      action = "focus"
+      fail = s.set(kAXFocusedAttribute, kCFBooleanTrue)
+      if fail == nil { axLastFocus[pid] = (wid, s) }
+    } else if a.actions.contains("press") {
+      if a.enabled == false { throw AxFail("FAILED", "the \(what(a)) there is disabled: nothing was pressed") }
+      action = "press"
+      for n in 0..<count {
+        if n > 0 { usleep(80_000) }
+        fail = s.perform(kAXPressAction)
+        if fail != nil { break }
+      }
+    } else if a.role == kAXMenuItemRole && a.actions.contains("select") {
+      action = "pick"
+      fail = s.perform(kAXPickAction)
+    }
+    guard let action else { continue }
+    if let fail {
+      if fail.code == "TIMEOUT" { throw AxFail("TIMEOUT", "the app did not answer in time (the press may still have happened)") }
+      throw fail
+    }
+    var out = pressedJson(a, action, frame)
+    if inWeb { out["web"] = true }
+    if i > 0 { out["hit"] = what(hit) }
+    if action == "press" && count > 1 { out["count"] = count }
+    return ["pressed": out]
+  }
+  throw AxFail("NOT_FOUND", "nothing there can be pressed by accessibility: it is \(what(hit))")
+}
+
+/// `ax` `press_in` {pid, window, x, y, name?, count?, menu?}: a click on one window of the app by
+/// accessibility, wherever the window is (covered, another desktop) and without raising it: the element
+/// named `name` nearest to the point (fractions of the WINDOW), else the element at the point when it lies
+/// in that window; pressed, a text field focused, a menu item picked (web content too). Answers `{pressed:
+/// {role, name?, action: press | focus | pick | menu, box?, hit?, web?, count?}}`, `box` as fractions of
+/// the window.
+func axPressIn(_ m: [String: Any]) throws -> [String: Any] {
+  if opts.viewOnly { throw AxFail("UNSUPPORTED", "view only: actions are off (--view-only)") }
+  guard let pid = (m["pid"] as? NSNumber)?.int32Value, pid > 0, pid != getpid() else { throw AxFail("NOT_FOUND", "which app? (pid)") }
+  let (root, frame, wid) = try axWindowRoot(m, pid)
+  let p = pointIn(frame, m)
+  axEnhance(pid)
+  let count = min(max((m["count"] as? NSNumber)?.intValue ?? 1, 1), 2)
+  let menu = m["menu"] as? Bool == true
+  if let said = m["name"] as? String, !axNorm(said).isEmpty {
+    guard let b = axBestNamed([root], axNorm(said), p, frame), b.distance <= axNamedReach else {
+      var msg = "no element named \"\(String(said.prefix(80)))\" near there in that window"
+      if let far = axBestNamed([root], axNorm(said), p, frame), let f = far.attrs.frame {
+        msg += "; one named so is elsewhere in it, at \(axGrid(CGPoint(x: f.midX, y: f.midY), frame)) of the window"
+      }
+      throw AxFail("NOT_FOUND", msg)
+    }
+    let before = windowDigest(root)
+    return withTree(try pressChain(b.chain, nil, frame, count: count, menu: menu, pid: pid, wid: wid), root, before)
+  }
+  let chain = try chainIn(pid, wid, root, p)
+  guard !chain.isEmpty else {
+    throw AxFail("NOT_FOUND", "at that point accessibility answers from another window of the app, or from nothing: name what to click (click x y \"name\")")
+  }
+  let before = windowDigest(root)
+  return withTree(try pressChain(chain, p, frame, count: count, menu: menu, pid: pid, wid: wid), root, before)
+}
+
+/// `pressed` with `tree`: whether the window's tree changed after it (`windowDigest`).
+func withTree(_ answer: [String: Any], _ root: AxSource, _ before: Int) -> [String: Any] {
+  guard var p = answer["pressed"] as? [String: Any] else { return answer }
+  if !opts.testPattern { p["tree"] = treeChanged(root, from: before) }
+  return ["pressed": p]
+}
+
+/// `ax` `type_in` {pid, window, text}: text into the field focused in that window, by accessibility (no key
+/// event, no window brought forward): the app's focused element when it lies in that window, else the field
+/// `press_in` focused there last. The selection is replaced (`AXSelectedText`, as typing does), else the
+/// text is added at the end of the value. Never into a secure field. Answers `{typed: {how, role,
+/// readBack: {length, equals}}}`: `equals`, the field now ends with the text.
+func axTypeIn(_ m: [String: Any]) throws -> [String: Any] {
+  if opts.viewOnly { throw AxFail("UNSUPPORTED", "view only: actions are off (--view-only)") }
+  guard let pid = (m["pid"] as? NSNumber)?.int32Value, pid > 0, pid != getpid() else { throw AxFail("NOT_FOUND", "which app? (pid)") }
+  guard let text = m["text"] as? String, !text.isEmpty else { throw AxFail("FAILED", "type_in needs text") }
+  let (_, _, wid) = try axWindowRoot(m, pid)
+  var field: AxSource?
+  if opts.testPattern {
+    if let last = axLastFocus[pid], last.window == wid { field = last.src }
+  } else {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, axMessagingTimeout)
+    var v: CFTypeRef?
+    if AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &v) == .success, let v, CFGetTypeID(v) == AXUIElementGetTypeID() {
+      let el = RealAx(v as! AXUIElement)
+      if let w = el.attribute(kAXWindowAttribute), CFGetTypeID(w) == AXUIElementGetTypeID(), axWindowId(w as! AXUIElement) == wid { field = el }
+    }
+    if field == nil, let last = axLastFocus[pid], last.window == wid, (try? last.src.liveRole()) != nil { field = last.src }
+  }
+  guard let field else { throw AxFail("NOT_FOUND", "no field is focused in that window: click the field first (click x y \"its name\")") }
+  let a = try field.read()
+  if a.secure { throw AxFail("UNSUPPORTED", "the focused field is a password field: nothing was typed") }
+  guard axTextRoles.contains(a.role) || a.actions.contains("setValue") else {
+    throw AxFail("UNSUPPORTED", "the focused element (\(AxBuilt.wireRole(a))) takes no text by accessibility")
+  }
+  let before = field.valueNow() ?? ""
+  var how = "selectedText"
+  if field.set(kAXSelectedTextAttribute, text as NSString) != nil || (field.valueNow() ?? "") == before {
+    how = "value"
+    if let f = field.set(kAXValueAttribute, (before + text) as NSString) { throw f }
+  }
+  // A browser applies the value in its page a moment later: read back for up to 0.4 s.
+  var now = field.valueNow() ?? ""
+  let until = ProcessInfo.processInfo.systemUptime + 0.4
+  while !now.hasSuffix(text), ProcessInfo.processInfo.systemUptime < until {
+    Thread.sleep(forTimeInterval: 0.05)
+    now = field.valueNow() ?? ""
+  }
+  return ["typed": ["how": how, "role": AxBuilt.wireRole(a), "readBack": ["length": now.utf16.count, "equals": now.hasSuffix(text)]]]
+}
+
+/// The raw accessibility action names of an element (`AxAttrs.actions` has Live Desk's names).
+func rawActions(_ el: AXUIElement) -> [String] {
+  var acts: CFArray?
+  AXUIElementCopyActionNames(el, &acts)
+  return acts as? [String] ?? []
+}
+
+/// `ax` `scroll_in` {pid, window, x, y, dy, dx?}: a scroll in one window by accessibility (the covered-window
+/// rung, docs/livedesk.md#windows-as-targets), point (fractions of the window) and amount like a wheel's
+/// (`dy` > 0 down). Tried in turn, from the element at the point up to the window: a scroll area's own
+/// page action (`AXScrollDownByPage`, listed only by native scroll areas), its scroll bar's `AXValue`, then
+/// (web pages, which list neither) `AXScrollToVisible` on the first element beyond the visible part of the
+/// nearest container that has one. A region with nothing further that way cannot be scrolled like this.
+func axScrollIn(_ m: [String: Any]) throws -> [String: Any] {
+  if opts.viewOnly { throw AxFail("UNSUPPORTED", "view only: actions are off (--view-only)") }
+  guard let pid = (m["pid"] as? NSNumber)?.int32Value, pid > 0, pid != getpid() else { throw AxFail("NOT_FOUND", "which app? (pid)") }
+  let dy = (m["dy"] as? NSNumber)?.doubleValue ?? 0
+  let dx = (m["dx"] as? NSNumber)?.doubleValue ?? 0
+  guard dy != 0 || dx != 0 else { throw AxFail("FAILED", "scroll_in needs dy or dx") }
+  let vertical = abs(dy) >= abs(dx)
+  let forward = vertical ? dy > 0 : dx > 0
+  let (root, frame, wid) = try axWindowRoot(m, pid)
+  let p = pointIn(frame, m)
+  if opts.testPattern {
+    guard opts.fakeAx, !fakeChain(pid, p).isEmpty else { throw AxFail("NOT_FOUND", "nothing at that point of the window") }
+    return ["scrolled": ["how": "reveal", "role": "group"]]
+  }
+  axEnhance(pid)
+  let chain = try chainIn(pid, wid, root, p)
+  guard !chain.isEmpty else { throw AxFail("NOT_FOUND", "accessibility shows nothing at that point of the window") }
+  let reals = chain.compactMap { $0 as? RealAx }
+  // 1, 2: a native scroll area.
+  for r in reals {
+    let role = r.attribute(kAXRoleAttribute) as? String
+    guard role == kAXScrollAreaRole else { continue }
+    let act = vertical ? (forward ? "AXScrollDownByPage" : "AXScrollUpByPage") : (forward ? "AXScrollRightByPage" : "AXScrollLeftByPage")
+    if rawActions(r.el).contains(act), AXUIElementPerformAction(r.el, act as CFString) == .success {
+      return ["scrolled": ["how": "page", "role": "scrollarea"]]
+    }
+    let barAttr = vertical ? kAXVerticalScrollBarAttribute : kAXHorizontalScrollBarAttribute
+    if let b = r.attribute(barAttr), CFGetTypeID(b) == AXUIElementGetTypeID() {
+      let bar = RealAx(b as! AXUIElement)
+      if bar.settable(kAXValueAttribute), let v = (bar.attribute(kAXValueAttribute) as? NSNumber)?.doubleValue {
+        // A wheel's 100 points ≈ a tenth of the bar; at least a step either way.
+        let step = max(0.05, min(1, abs(vertical ? dy : dx) / 1000))
+        let next = max(0, min(1, v + (forward ? step : -step)))
+        if next != v, AXUIElementSetAttributeValue(bar.el, kAXValueAttribute as CFString, NSNumber(value: next)) == .success {
+          return ["scrolled": ["how": "bar", "role": "scrollarea", "from": v, "to": next]]
+        }
+      }
+    }
+  }
+  // 3: bring into view what lies beyond the visible part of the nearest container that has something there.
+  let deadline = ProcessInfo.processInfo.systemUptime + axDeadline
+  for (level, s) in chain.enumerated() {
+    guard let box = (try? s.read())?.frame, box.width > 1, box.height > 1 else { continue }
+    var best: (src: AxSource, edge: CGFloat)?
+    var queue: [AxSource] = [s]
+    var seen = 0
+    while !queue.isEmpty, seen < 1500, ProcessInfo.processInfo.systemUptime < deadline {
+      let cur = queue.removeFirst()
+      seen += 1
+      guard let a = try? cur.read() else { continue }
+      if cur !== s, let f = a.frame, f.width > 0, f.height > 0 {
+        let beyond: CGFloat? = vertical
+          ? (forward ? (f.minY >= box.maxY - 1 && f.maxX > box.minX && f.minX < box.maxX ? f.minY : nil) : (f.maxY <= box.minY + 1 && f.maxX > box.minX && f.minX < box.maxX ? -f.maxY : nil))
+          : (forward ? (f.minX >= box.maxX - 1 && f.maxY > box.minY && f.minY < box.maxY ? f.minX : nil) : (f.maxX <= box.minX + 1 && f.maxY > box.minY && f.minY < box.maxY ? -f.maxX : nil))
+        if let e = beyond, best == nil || e < best!.edge { best = (cur, e) }
+      }
+      queue.append(contentsOf: a.children)
+    }
+    guard let target = best?.src, let el = (target as? RealAx)?.el else {
+      // Past the window's page there is nothing more to try.
+      if (s as? RealAx)?.attribute(kAXRoleAttribute) as? String == "AXWebArea" || level > 12 { break }
+      continue
+    }
+    let before = (try? target.read())?.frame
+    guard AXUIElementPerformAction(el, "AXScrollToVisible" as CFString) == .success else { continue }
+    Thread.sleep(forTimeInterval: 0.15)
+    let after = (try? target.read())?.frame
+    let moved = before != nil && after != nil && before != after
+    let t = try? target.read()
+    return ["scrolled": ["how": "reveal", "role": t.map { AxBuilt.wireRole($0) } ?? "element", "moved": moved] as [String: Any]]
+  }
+  throw AxFail("UNSUPPORTED", "that region cannot be scrolled by accessibility while its window is not in front: it lists no scroll action and nothing beyond its visible part to bring into view. Scrolling it needs the window in front (ask the person to show it).")
 }
 
 // The click delivery ladder's own rungs (docs/livedesk.md#two-pointers): `ax` `click` {pid, x, y, road}.
@@ -3428,7 +4047,7 @@ final class PrivateRoad {
   }
 }
 
-func privateInput(_ pid: pid_t, _ input: RoadInput, _ win: ListedWindow?) throws -> [String: Any] {
+func privateInput(_ pid: pid_t, _ input: RoadInput, _ win: ListedWindow?, focus: Bool = true) throws -> [String: Any] {
   let sl: SkyLight
   switch SkyLight.loaded {
   case .success(let s): sl = s
@@ -3439,11 +4058,11 @@ func privateInput(_ pid: pid_t, _ input: RoadInput, _ win: ListedWindow?) throws
   if case .keys = input { out["auth"] = sl.setAuth != nil && NSClassFromString("SLSEventAuthenticationMessage") != nil }
   if opts.testPattern {
     // Nothing is posted here: the tests see what would have gone.
-    out["focus"] = sl.postRecord != nil && win != nil
+    out["focus"] = focus && sl.postRecord != nil && win != nil
     return out
   }
   let start = ProcessInfo.processInfo.systemUptime
-  let psn = win.flatMap { sl.psn(of: $0.id) }
+  let psn = focus ? win.flatMap { sl.psn(of: $0.id) } : nil
   let focused = win.flatMap { w in psn.map { sl.focusRecord($0, w.id, activated: true) } } ?? false
   defer { if focused, let psn, let win { _ = sl.focusRecord(psn, win.id, activated: false) } }
   try PrivateRoad(sl, pid, win).run(input)
@@ -3587,7 +4206,16 @@ func axClick(_ m: [String: Any]) throws -> [String: Any] {
   case "private":
     guard privateInputBuilt else { throw AxFail("UNSUPPORTED", "the private input route is compiled out of this helper") }
     var win: ListedWindow?
-    if opts.testPattern {
+    if let wid = (m["window"] as? NSNumber)?.uint32Value, wid > 0 {
+      // One window named (the task's): the input carries it, whatever lies over it or which of the app's windows is key.
+      if opts.testPattern {
+        guard let w = fakeWindowEntries(pid).first(where: { $0.entry.id == wid }) else { throw AxFail("NOT_FOUND", "no window \(wid) of that app") }
+        win = ListedWindow(id: wid, pid: pid, owner: nil, title: w.entry.title, bounds: w.entry.bounds, layer: 0, sharing: 1)
+      } else {
+        guard let e = appWindowEntry(pid, wid) else { throw AxFail("NOT_FOUND", "no window \(wid) of that app (it was closed?)") }
+        win = ListedWindow(id: wid, pid: pid, owner: nil, title: e.title, bounds: e.bounds, layer: 0, sharing: 1)
+      }
+    } else if opts.testPattern {
       let fx = (m["x"] as? NSNumber)?.doubleValue ?? 0
       let fy = (m["y"] as? NSNumber)?.doubleValue ?? 0
       let at = axAt(["x": fx, "y": fy]) as? [String: Any]
@@ -3602,7 +4230,13 @@ func axClick(_ m: [String: Any]) throws -> [String: Any] {
       let why = opts.testPattern ? nil : offScreenWhy(pid)
       throw AxFail("COVERED", why.map { "the app has no window here: \($0)" } ?? "the app has no window at that point")
     }
-    return ["clicked": try privateInput(pid, what, win)]
+    // A wheel to one window named (one not in front): no focus records, whose "deactivated" half would leave
+    // the app counting itself inactive while the person works in another of its windows.
+    var named = false
+    if let wid = (m["window"] as? NSNumber)?.uint32Value, wid > 0 { named = true }
+    var wheel = false
+    if case .scroll = what { wheel = true }
+    return ["clicked": try privateInput(pid, what, win, focus: !(named && wheel))]
   case "borrow":
     return ["clicked": try borrowInput(pid, what, region)]
   default:
@@ -3865,6 +4499,13 @@ func deskWindow(_ pid: pid_t) throws -> AXUIElement {
   }
   if let w = deskWindows(pid).first { return w }
   throw AxFail("NOT_FOUND", "it has no window open")
+}
+
+/// The window a `desk` action names (`window`, a window-server id), else `deskWindow`'s.
+func deskWindowNamed(_ pid: pid_t, _ wid: UInt32?) throws -> AXUIElement {
+  guard let wid else { return try deskWindow(pid) }
+  guard let w = axWindowFor(pid, wid) else { throw AxFail("NOT_FOUND", "the app's accessibility does not list window \(wid) (closed, or on another desktop)") }
+  return w
 }
 
 /// All of the app's windows, minimised ones included (AXWindows).
@@ -4165,6 +4806,7 @@ func axDesk(_ m: [String: Any]) throws -> [String: Any] {
   }
   let named = (m["app"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
   let place = m["place"] as? String
+  let wid = (m["window"] as? NSNumber).map { $0.uint32Value }.flatMap { $0 > 0 ? $0 : nil }
   if opts.testPattern { return try fakeDeskAnswer(action, named, place) }
 
   if action == "show_desktop" {
@@ -4216,9 +4858,18 @@ func axDesk(_ m: [String: Any]) throws -> [String: Any] {
   var detail: String?
   switch action {
   case "activate":
+    if let wid {
+      // That window first (the person asked to see it): raised and made the app's main one, then the app in front.
+      let w = try deskWindowNamed(pid, wid)
+      _ = axSetBool(w, kAXMainAttribute, true)
+      _ = AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+    }
     let a = try activateApp(app, name: name)
     changed = a.changed
     detail = a.detail
+    if let wid, let top = listedWindows().first(where: { $0.layer == 0 }), top.id != wid {
+      detail = [detail, "the app is in front, but another of its windows is on top of the one asked for"].compactMap { $0 }.joined(separator: "; ")
+    }
   case "hide", "unhide":
     let hide = action == "hide"
     if fresh(pid)?.isHidden == hide {
@@ -4228,7 +4879,7 @@ func axDesk(_ m: [String: Any]) throws -> [String: Any] {
     _ = hide ? app.hide() : app.unhide()
     if !waitFor(1, { fresh(pid)?.isHidden == hide }) { throw AxFail("FAILED", "macOS did not \(action) \(name)") }
   case "minimize":
-    let w = try deskWindow(pid)
+    let w = try deskWindowNamed(pid, wid)
     if axBool(w, kAXMinimizedAttribute) == true {
       changed = false
       break
@@ -4247,7 +4898,7 @@ func axDesk(_ m: [String: Any]) throws -> [String: Any] {
     if !waitFor(1, { mini.contains { axBool($0, kAXMinimizedAttribute) == false } }) { throw AxFail("FAILED", "\(name)'s windows did not come back") }
   case "fullscreen", "exit_fullscreen":
     let on = action == "fullscreen"
-    let w = try deskWindow(pid)
+    let w = try deskWindowNamed(pid, wid)
     let attr = "AXFullScreen"
     if axBool(w, attr) == on {
       changed = false
@@ -4261,7 +4912,7 @@ func axDesk(_ m: [String: Any]) throws -> [String: Any] {
     // The animation takes a moment.
     if !waitFor(2, { axBool(w, attr) == on }) { detail = "asked; macOS did not say it is \(on ? "in" : "out of") full screen yet" }
   case "place":
-    let w = try deskWindow(pid)
+    let w = try deskWindowNamed(pid, wid)
     guard let frame = axFrame(w) else { throw AxFail("UNSUPPORTED", "\(name)'s window does not say where it is") }
     guard let r = placed(place ?? "", frame, visibleArea(frame)) else { throw AxFail("FAILED", "place needs left, right, top, bottom, maximize or center") }
     if sameFrame(frame, r) {
@@ -4280,7 +4931,7 @@ func axDesk(_ m: [String: Any]) throws -> [String: Any] {
     if sameFrame(now, frame) { throw AxFail("FAILED", "\(name)'s window did not move (it may not be resizable)") }
     if !sameFrame(now, r) { detail = "the app kept a size of its own: the window is \(Int(now.width))x\(Int(now.height)) at \(Int(now.minX)),\(Int(now.minY))" }
   case "close_window":
-    let w = try deskWindow(pid)
+    let w = try deskWindowNamed(pid, wid)
     var b: CFTypeRef?
     guard AXUIElementCopyAttributeValue(w, kAXCloseButtonAttribute as CFString, &b) == .success, let b, CFGetTypeID(b) == AXUIElementGetTypeID() else {
       throw AxFail("UNSUPPORTED", "\(name)'s window has no close button")
@@ -4321,6 +4972,10 @@ func axHandle(_ m: [String: Any]) {
     case "at":
       event(["type": "ax", "id": id, "ok": true, "at": axAt(m)])
       return
+    case "windows":
+      // The window list needs no grant; accessibility adds what it knows when granted.
+      event(["type": "ax", "id": id, "ok": true, "windows": try axAppWindows(m)["windows"]!])
+      return
     case "click":
       // The ladder's private and borrow rungs: input, not the tree (a covered window needs no grant to be told).
       event(["type": "ax", "id": id, "ok": true, "clicked": try axClick(m)["clicked"]!])
@@ -4359,6 +5014,12 @@ func axHandle(_ m: [String: Any]) {
       event(out)
     case "find_named":
       event(["type": "ax", "id": id, "ok": true, "found": try axFindNamed(m)["found"]!])
+    case "press_in":
+      event(["type": "ax", "id": id, "ok": true, "pressed": try axPressIn(m)["pressed"]!])
+    case "scroll_in":
+      event(["type": "ax", "id": id, "ok": true, "scrolled": try axScrollIn(m)["scrolled"]!])
+    case "type_in":
+      event(["type": "ax", "id": id, "ok": true, "typed": try axTypeIn(m)["typed"]!])
     case "release":
       var n = axWebTrees.release()
       if opts.testPattern {

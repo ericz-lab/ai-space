@@ -39,16 +39,36 @@ describe("open_app", () => {
     expect(String((r as { next: string }).next)).toContain("no window open");
   });
 
-  test("windows on another desktop or of a hidden app: desk activate or unhide first (Chrome said 0 windows, 2026-12-16)", async () => {
+  test("windows on another desktop: name the window, activate only on the person's ask; a hidden app: unhide first (Chrome said 0 windows, 2026-12-16)", async () => {
     const ctx = new FakeCtx();
     ctx.host.apps = [{ app: "Google Chrome", pid: 724, launched: false, windows: 3, onScreen: 0 }];
     const r = (await openAppTool([], {}).run({ name: "Google Chrome" }, ctx)) as Record<string, unknown>;
     expect(r).toMatchObject({ ok: true, windows: 3, onScreen: 0 });
-    expect(String(r.next)).toContain('on another desktop (Space) or minimised, none on this screen: use desk with action "activate"');
+    expect(String(r.next)).toContain("on another desktop (Space) or minimised, none on this screen: when the task names a window, call open_app again with window");
+    expect(String(r.next)).toContain("desk activate only when the person asked to see it");
     ctx.host.apps = [{ app: "Notes", pid: 501, launched: false, windows: 1, onScreen: 0, hidden: true }];
     const h = (await openAppTool([], {}).run({ name: "Notes" }, ctx)) as Record<string, unknown>;
     expect(h).toMatchObject({ hidden: true });
     expect(String(h.next)).toContain('desk with action "unhide"');
+  });
+
+  test("a window named: found on another desktop by part of its title, made the target window, said where it is; none matching lists them", async () => {
+    const ctx = new FakeCtx();
+    ctx.request = 1;
+    ctx.host.apps = [{ app: "Google Chrome", pid: 724, launched: false, windows: 2, onScreen: 1 }];
+    ctx.host.windows[724] = [
+      { id: 1, title: "Inbox", frame: [0, 0, 1, 1], onScreen: true, shown: 1, ax: true, main: true },
+      { id: 22350, title: "LD|b17|khello", frame: [0.1, 0.1, 0.5, 0.5], onScreen: false, shown: 0, ax: true },
+    ];
+    const r = (await openAppTool([], {}).run({ name: "Google Chrome", window: "ld|" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, app: "Google Chrome", window: { title: "LD|b17|khello", inFront: false, where: "on another desktop (Space)" } });
+    expect(String(r.next)).toContain("it stays there");
+    expect(ctx.windowsSet).toEqual([{ id: 22350, app: "Google Chrome", pid: 724, title: "LD|b17|khello" }]);
+    // Nothing was brought forward.
+    expect(ctx.host.deskCalls).toEqual([]);
+    const miss = (await openAppTool([], {}).run({ name: "Google Chrome", window: "nope" }, ctx)) as Record<string, unknown>;
+    expect(miss.ok).toBe(false);
+    expect(JSON.stringify(miss)).toContain("Inbox");
   });
 
   test("denied by name before anything opens, or by the bundle id it turns out to have", async () => {

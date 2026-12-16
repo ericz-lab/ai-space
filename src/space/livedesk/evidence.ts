@@ -15,6 +15,13 @@ import type { ToolCall } from "./types.ts";
 export const EVIDENCE = true;
 /** How wide the evidence pictures are (the helper scales them). A 3456 px wide screen at 480 px: one pixel is about 3.6 points. */
 export const EVIDENCE_WIDTH = 480;
+/**
+ * How wide a target window's own evidence pictures are (docs/livedesk.md#windows-as-targets): twice the
+ * screen's, as they are judged whole, with no action point. Measured 2026-12-16 on the test page (whose
+ * clicks change only its tab's title): two digits of the tab title changed 31 pixels at 480 px, one digit
+ * stayed under `SCREEN_MIN_PX` and the Operator pressed again.
+ */
+export const EVIDENCE_WINDOW_WIDTH = 960;
 /** How often the screen is looked at while it settles. */
 export const EVIDENCE_POLL_MS = 80;
 /** One evidence picture not here by then is no evidence (the action goes on, the result says nothing of the screen). */

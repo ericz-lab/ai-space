@@ -49,9 +49,9 @@ describe("livedeskPrompt", () => {
     expect(v).not.toContain("next step yourself");
   });
 
-  test("the request's target: input without app goes to the app the request named or brought forward; desk activate when it is not on screen", () => {
+  test("the request's target: input without app goes to the app the request named or brought forward; a window not on screen is named, activated only on the person's ask", () => {
     const p = livedeskPrompt({ viewOnly: false, tools: ["open_app", "computer", "ui_snapshot", "ui_act", "desk"] });
-    for (const s of ["it is the request's target until their next request", "Always set app in computer", "never to whatever is in front", "call desk activate with that app", "activate answers changed false only when one of the app's windows already is the front one"]) expect(p).toContain(s);
+    for (const s of ["it is the request's target until their next request", "Always set app in computer", "never to whatever is in front", "name it (open_app or computer with window", "desk activate only when the person asked to see it", "activate answers changed false only when one of the app's windows already is the front one"]) expect(p).toContain(s);
     const n = livedeskPrompt({ viewOnly: false, tools: ["computer"] });
     expect(n).not.toContain("desk activate");
   });

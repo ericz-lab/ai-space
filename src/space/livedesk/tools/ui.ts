@@ -18,7 +18,7 @@ import { AX_ACTIONS, type AxActed, AxError, type AxAction, type AxErrorCode, typ
 import { argResult, optStr, str } from "./args.ts";
 import { deliver, isChromium, isChromiumName, type Ladder, landsOn } from "./computer.ts";
 import { checkFront, isDenied, isSecureRole, NO_GUESS, offLimits, secureRefusal } from "./guard.ts";
-import { type DeskTarget, setTarget, targetOf } from "./open.ts";
+import { type DeskTarget, findWindow, setTarget, targetOf } from "./open.ts";
 
 const ACTIONS: readonly AxAction[] = AX_ACTIONS;
 const KEEP = 4;
@@ -77,7 +77,7 @@ export function axAdvice(code: AxErrorCode, action: string): string {
     case "BUSY":
       return `the person is using the pointer right now: wait a moment, then try again. ${NO_GUESS}`;
     case "COVERED":
-      return `the app's window is not on top there: bring it forward with desk activate first. ${NO_GUESS}`;
+      return `the app's window is not on top there: name the window (ui_snapshot with window, part of its title) and act on its tree where it is; bring it forward with desk activate only when the person asked to see it. ${NO_GUESS}`;
   }
 }
 
@@ -147,6 +147,7 @@ export function uiTools(denyApps: string[], o: { ladder?: Partial<Ladder>; targe
         type: "object",
         properties: {
           app: { type: "string", description: "An app's name; default the frontmost." },
+          window: { type: "string", description: "Part of the title of one of the app's windows: that window's tree (also covered or on another desktop). Default the request's target window, else the app's focused one." },
           root: { type: "string", description: "A ref from an earlier snapshot: list only what is below it." },
         },
       },
@@ -157,9 +158,11 @@ export function uiTools(denyApps: string[], o: { ladder?: Partial<Ladder>; targe
     async run(args, ctx: ToolContext) {
       let app: string | undefined;
       let root: string | undefined;
+      let wantWindow: string | undefined;
       try {
         app = optStr(args, "app", 200);
         root = optStr(args, "root", 100);
+        wantWindow = optStr(args, "window", 200)?.trim() || undefined;
       } catch (e) {
         return argResult(e);
       }
@@ -175,14 +178,33 @@ export function uiTools(denyApps: string[], o: { ladder?: Partial<Ladder>; targe
         if (denied) return { ok: false, error: denied };
       }
       if (ctx.signal.aborted) throw new Cancelled();
+      // A window: named now (of the app named, else of the target), else the request's target window when the snapshot is of that app.
+      let windowId: number | undefined;
+      let windowTitle: string | undefined;
+      if (wantWindow && !root) {
+        let owner: { app: string; pid: number } | undefined = cur && (!named || named.toLowerCase() === cur.app.toLowerCase() || named.toLowerCase() === cur.bundle?.toLowerCase()) ? cur : undefined;
+        if (!owner && named) {
+          const o = await ctx.host.openApp(named).catch(() => undefined);
+          if (o) owner = { app: o.app, pid: o.pid };
+        }
+        if (!owner) return { ok: false, code: "NOT_FOUND", error: "which app's window? give app too" };
+        const w = await findWindow(ctx.host, owner, wantWindow);
+        if (typeof w === "string") return { ok: false, code: "NOT_FOUND", error: w };
+        windowId = w.id;
+        windowTitle = w.title;
+      } else if (!root && cur?.window && (!named || named.toLowerCase() === cur.app.toLowerCase() || named.toLowerCase() === cur.bundle?.toLowerCase())) {
+        windowId = cur.window.id;
+        windowTitle = cur.window.title;
+      }
       // A browser's whole tree is thousands of nodes the model pays for: its page cut to what is on screen and acted on.
       const web = !root && (app ? isChromiumName(app) : isChromium((await ctx.host.frontmostApp().catch(() => undefined))?.bundle));
       try {
-        const snap = await ctx.host.axSnapshot({ ...(app ? { app } : {}), ...(root ? { root } : {}), interactive: true, ...(web ? { maxNodes: WEB_MAX_NODES } : {}) });
+        const snap = await ctx.host.axSnapshot({ ...(app ? { app } : {}), ...(windowId ? { window: windowId } : {}), ...(root ? { root } : {}), interactive: true, ...(web ? { maxNodes: WEB_MAX_NODES } : {}) });
         if (isDenied({ app: snap.app }, denyApps)) return { ok: false, error: offLimits(snap.app) };
         remember(snap);
-        // The app named is the request's target from now on (its bundle kept when it is the same process).
-        if (named && snap.pid) setTarget(target, ctx.request, { app: snap.app, pid: snap.pid, ...(cur?.pid === snap.pid && cur.bundle ? { bundle: cur.bundle } : {}) });
+        // The app named is the request's target from now on (its bundle kept when it is the same process), and the window named its target window.
+        if ((named || wantWindow) && snap.pid)
+          setTarget(target, ctx.request, { app: snap.app, pid: snap.pid, ...(cur?.pid === snap.pid && cur.bundle ? { bundle: cur.bundle } : {}), ...(windowId && wantWindow ? { window: { id: windowId, ...(windowTitle ? { title: windowTitle } : {}) } } : {}) }, ctx);
         return {
           ok: true,
           read: READ_ONLY,

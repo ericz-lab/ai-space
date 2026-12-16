@@ -64,8 +64,8 @@ export type OperatorDeps = {
   /** The Operator's tools (not `finish`), as the voice model's are built (tools/index.ts). */
   tools: Tool[];
   system: string;
-  /** A sharp screenshot of the screen now (JPEG); undefined when none could be had. */
-  screenshot(signal: AbortSignal): Promise<Uint8Array | undefined>;
+  /** A sharp screenshot of the screen now (JPEG), or of the target window alone (`OperatorShot`); undefined when none could be had. */
+  screenshot(signal: AbortSignal): Promise<Uint8Array | OperatorShot | undefined>;
   /** Runs one call through the session's serial lane; resolves however it went. */
   act(call: ToolCall, tool: Tool, signal: AbortSignal): Promise<OperatorStep>;
   /** Progress for the overlay. */
@@ -76,6 +76,12 @@ export type OperatorDeps = {
 };
 
 type Done = { call: ToolCall; assistant: OperatorMessage; result: string };
+
+/**
+ * The step's picture (docs/livedesk.md#windows-as-targets): `window`, the title of the target window it shows
+ * alone (its grid is that window's); `inFront`, that window is in front on the screen.
+ */
+export type OperatorShot = { jpeg: Uint8Array; window?: string; inFront?: boolean; /** None of it shows on the screen: the app may not redraw it, so the picture may be older than the last steps. */ undrawn?: boolean };
 
 export class OperatorRun {
   private readonly ac = new AbortController();
@@ -90,6 +96,8 @@ export class OperatorRun {
     readonly task: string,
     readonly app: string | undefined,
     private readonly deps: OperatorDeps,
+    /** The window the task is in (part of its title, `operate`'s `window`): made the target before the first step. */
+    readonly window?: string,
   ) {
     this.startedAt = deps.now();
   }
@@ -121,8 +129,16 @@ export class OperatorRun {
     let silent = 0;
     let stuck = 0;
     let error: string | undefined;
-    d.trace("operator.start", { task: this.task.slice(0, 200), ...(this.app ? { app: this.app } : {}) });
+    d.trace("operator.start", { task: this.task.slice(0, 200), ...(this.app ? { app: this.app } : {}), ...(this.window ? { window: this.window.slice(0, 80) } : {}) });
     d.status("started", this.task);
+    // A window named: the session makes it the target first (open_app with window), so the first picture is of it.
+    const opener = this.window && this.app ? tools.get("open_app") : undefined;
+    if (opener && this.app && this.window) {
+      const s = await d.act({ id: "open", name: "open_app", args: { name: this.app, window: this.window } }, opener, this.ac.signal);
+      const result = s.outcome.kind === "failed" ? { ok: false, error: s.outcome.error } : (s.result ?? { ok: true });
+      d.trace("operator.open", { outcome: s.outcome.kind, toolMs: s.toolMs });
+      last = `This is the first step. The session opened the task's window for you first (open_app ${JSON.stringify({ name: this.app, window: this.window })}): ${cut(JSON.stringify(result) ?? "{}")}`;
+    }
     const end = (outcome: OperatorOutcome, summary: string): OperatorReport => {
       const report: OperatorReport = { outcome, summary, changed: [...this.changed], steps: this.steps, ms: d.now() - this.startedAt };
       this.current = undefined;
@@ -216,7 +232,7 @@ export class OperatorRun {
       if (s.changed) {
         this.changed.push(this.current);
         stuck = 0;
-      } else if (tool.effect === "screen" || s.notRun) stuck++;
+      } else if ((tool.effect === "screen" && !(isFields(result) && result.queued === true)) || s.notRun) stuck++;
       const text = cut(JSON.stringify(result) ?? "{}");
       history.push({ call, assistant, result: text }, ...extra);
       last = `Result of ${this.current}: ${text}`;
@@ -254,7 +270,9 @@ export class OperatorRun {
    * user turn with the last result and the screenshot now. Only the newest screenshot is sent: earlier ones are
    * the past, and each costs a thousand tokens or more.
    */
-  private messages(history: Done[], last: string, shot: Uint8Array | undefined, system: string): OperatorMessage[] {
+  private messages(history: Done[], last: string, picture: Uint8Array | OperatorShot | undefined, system: string): OperatorMessage[] {
+    const shot = picture instanceof Uint8Array ? picture : picture?.jpeg;
+    const window = picture instanceof Uint8Array ? undefined : picture?.window;
     const out: OperatorMessage[] = [
       { role: "system", content: system },
       { role: "user", content: `Task: ${this.task}${this.app ? `\nApp: ${this.app}` : ""}` },
@@ -268,7 +286,10 @@ export class OperatorRun {
       if (h.call.name) out.push({ role: "tool", tool_call_id: h.call.id, content: h.result });
       else out.push({ role: "user", content: "Call exactly one tool." });
     }
-    const words = `Step ${this.steps + 1}. ${last}\n${shot ? "The screen now (sharp screenshot, 0 to 1000 grid):" : "No screenshot could be taken this step."}`;
+    const seen = window
+      ? `The window now: ${JSON.stringify(window.slice(0, 80))}${picture instanceof Uint8Array || picture?.inFront ? "" : " (not in front)"}, a picture of that window alone; its 0 to 1000 grid is the window's.${picture instanceof Uint8Array || !picture?.undrawn ? "" : " None of it shows on the screen, and a browser does not draw such a window: this picture may be older than your last steps, so trust what the results say changed (the window's tree), not the picture."}`
+      : "The screen now (sharp screenshot, 0 to 1000 grid):";
+    const words = `Step ${this.steps + 1}. ${last}\n${shot ? seen : "No screenshot could be taken this step."}`;
     out.push({ role: "user", content: shot ? [{ type: "text", text: words }, { type: "image_url", image_url: { url: `data:image/jpeg;base64,${Buffer.from(shot).toString("base64")}` } }] : words });
     return out;
   }

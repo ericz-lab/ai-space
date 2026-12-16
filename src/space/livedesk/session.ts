@@ -11,6 +11,7 @@ import {
   EVIDENCE_POLL_MS,
   EVIDENCE_SNAP_CAP_MS,
   EVIDENCE_WIDTH,
+  EVIDENCE_WINDOW_WIDTH,
   EvidenceError,
   type Gray,
   hiddenNote,
@@ -33,11 +34,11 @@ import {
   unionMask,
   WHERE_WORDS,
 } from "./evidence.ts";
-import { OperatorRun, type OperatorStep } from "./operator.ts";
+import { OperatorRun, type OperatorShot, type OperatorStep } from "./operator.ts";
 import { livedeskPrompt, operatorPrompt } from "./prompt.ts";
 import { ActionQueue, type CancelReason, type Job, type Outcome } from "./queue.ts";
 import { redact, SessionTrace, TRACE_TYPED_CHARS, type TraceSink, traceResult } from "./trace.ts";
-import type { ActionEvent, AxSnapshot, ClickRung, ClientMessage, DeskHost, DeskInput, Effect, FrontApp, InputMode, OpenedApp, OperatorModel, OperatorReport, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, Tool, ToolCall, ToolContext } from "./types.ts";
+import type { ActionEvent, AxSnapshot, ClickRung, ClientMessage, DeskHost, DeskInput, Effect, FrontApp, InputMode, OpenedApp, OperatorModel, OperatorReport, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, TargetWindow, Tool, ToolCall, ToolContext } from "./types.ts";
 
 /**
  * One Live Desk session (docs/livedesk.md#shape): one client socket, one RealtimeSession, one DeskHost.
@@ -166,6 +167,8 @@ type CallEvidence = {
   scroll?: boolean;
   /** The changed pixels' share of the picture. */
   share?: number;
+  /** The pictures were of this window alone (docs/livedesk.md#windows-as-targets), not of the screen. */
+  window?: number;
 };
 /** What a running call did through its host, for the evidence. */
 type Seen = { acted: boolean; at?: { x: number; y: number }; pointer: boolean; realPointer?: { x: number; y: number }; typedTo: Set<number>; refs: string[]; lastKey: boolean };
@@ -514,6 +517,13 @@ export class LiveSession {
   private lastReport: OperatorReport | undefined;
   /** The Operator's steps in the serial lane, by call id: how each one's outcome reaches its run. */
   private readonly opSteps = new Map<string, (s: OperatorStep) => void>();
+  /**
+   * The request's target window (docs/livedesk.md#windows-as-targets), as the tools set it
+   * (`ToolContext.targetWindow`): the Operator's pictures and the evidence are of it alone.
+   */
+  private reqWindow: { request: number | undefined; w: TargetWindow } | undefined;
+  /** The window the Operator's last picture showed alone: its steps' grid is that window's (`ToolContext.windowGrid`). */
+  private opGrid: number | undefined;
   private opSeq = 0;
   /** The evidence's times per call (`beforeMs`, `settleMs`), for the Operator's step timings. */
   private readonly evidenceMs = new Map<string, { beforeMs: number; settleMs?: number }>();
@@ -859,8 +869,12 @@ export class LiveSession {
     const id = job.call.id;
     const seen = this.seen.get(id);
     const request = this.taskOf.get(id)?.seq;
+    const op = this.opSteps.has(id) ? this.operatorRun : undefined;
+    const grid = op ? this.opGrid : undefined;
     return {
       ...(request !== undefined ? { request } : {}),
+      ...(grid !== undefined ? { windowGrid: grid } : {}),
+      ...(op ? { operatorTask: op.task } : {}),
       host: this.gate.wrap(host, signal, {
         acted: () => {
           this.actedInBatch = true;
@@ -944,7 +958,18 @@ export class LiveSession {
       effect: (e) => {
         if (!this.ended && this.effects.has(id)) this.effects.set(id, e);
       },
+      targetWindow: (w) => {
+        if (this.ended) return;
+        this.reqWindow = w ? { request, w } : undefined;
+        this.trace.add("target.window", { id, ...(w ? { app: w.app, window: w.id } : { cleared: true }) });
+      },
     };
+  }
+
+  /** The target window of this request (`reqWindow`), if it has one. */
+  private windowOf(request: number | undefined): TargetWindow | undefined {
+    const r = this.reqWindow;
+    return r && r.request === request ? r.w : undefined;
   }
 
   private toolDone(job: Job, outcome: Outcome): void {
@@ -1090,8 +1115,10 @@ export class LiveSession {
     const id = call.id;
     const t0 = this.clock.now();
     const front = this.frontNow();
-    const before = await this.evidencePicture(signal);
-    const second = before && EVIDENCE_NOISE_PROBE ? await this.evidencePicture(signal) : undefined;
+    // A target window: its own pictures, before and after (docs/livedesk.md#windows-as-targets).
+    const win = this.windowOf(this.taskOf.get(id)?.seq)?.id;
+    const before = await this.evidencePicture(signal, win);
+    const second = before && EVIDENCE_NOISE_PROBE ? await this.evidencePicture(signal, win) : undefined;
     const mask = before && second ? noiseMask(before, second) : undefined;
     const beforeMs = this.clock.now() - t0;
     this.evidenceMs.set(id, { beforeMs });
@@ -1120,10 +1147,11 @@ export class LiveSession {
     // Nothing sent, or only moves and waits: nothing to wait for.
     if (!seen?.acted || this.effects.get(id) === "none") return result;
     const { quietMs, limitMs } = SETTLE_TABLE[settleKindOf(call)];
-    const ignore = this.modes.get(id) === "foreground" && seen.realPointer ? [pointerBox(seen.realPointer)] : undefined;
-    const how = { ...(seen.at ? { at: seen.at } : {}), ...(mask ? { mask } : {}), ...(ignore ? { ignore } : {}), ...(isScrollCall(call) ? { scroll: true } : {}) };
+    const ignore = this.modes.get(id) === "foreground" && seen.realPointer && win === undefined ? [pointerBox(seen.realPointer)] : undefined;
+    // The point is on the screen's grid: no use on a window's own picture, which is judged whole.
+    const how = { ...(seen.at && win === undefined ? { at: seen.at } : {}), ...(mask ? { mask } : {}), ...(ignore ? { ignore } : {}), ...(isScrollCall(call) && win === undefined ? { scroll: true } : {}) };
     const t1 = this.clock.now();
-    const s = await this.settleScreen(before, how, quietMs, limitMs, signal);
+    const s = await this.settleScreen(before, how, quietMs, limitMs, signal, win);
     if (signal.aborted) return result;
     if (!s) {
       this.trace.add("evidence", { id, name: call.name, screen: "not measured", beforeMs, ...(this.evidenceOff ? { off: this.evidenceOff } : {}) });
@@ -1131,15 +1159,17 @@ export class LiveSession {
     }
     this.actedSinceEvidence = false;
     this.evidenceMs.set(id, { beforeMs, settleMs: this.clock.now() - t1 });
-    const hidden = s.changed ? undefined : this.hiddenTarget(seen, await front);
+    // A window's own picture shows its change also when it is behind.
+    const hidden = s.changed || win !== undefined ? undefined : this.hiddenTarget(seen, await front);
     const proved = provedByTool(result);
     const conclusive = !s.changed && !hidden && !proved && this.effects.get(id) === "screen";
-    this.evid.set(id, { changed: s.changed, ...(s.where ? { where: s.where } : {}), ...(hidden ? { hidden } : {}), proved, conclusive, limitMs, before, share: s.share, ...how });
+    this.evid.set(id, { changed: s.changed, ...(s.where ? { where: s.where } : {}), ...(hidden ? { hidden } : {}), proved, conclusive, limitMs, before, share: s.share, ...how, ...(win !== undefined ? { window: win } : {}) });
     if (conclusive) this.skipBatch = this.batchOf.get(id);
     this.trace.add("evidence", {
       id,
       name: call.name,
       screen: s.changed ? SCREEN_CHANGED : SCREEN_UNCHANGED,
+      ...(win !== undefined ? { window: win } : {}),
       ...(s.where ? { where: s.where } : {}),
       ...(hidden ? { hidden } : {}),
       ...(proved ? { proved: true } : {}),
@@ -1164,6 +1194,7 @@ export class LiveSession {
     quietMs: number,
     limitMs: number,
     signal: AbortSignal,
+    window?: number,
   ): Promise<{ changed: boolean; where?: "around" | "elsewhere"; polls: number; still: boolean; px: number; share: number } | undefined> {
     const t0 = this.clock.now();
     const still = { ...(how.mask ? { mask: how.mask } : {}), ...(how.ignore ? { ignore: how.ignore } : {}) };
@@ -1175,7 +1206,7 @@ export class LiveSession {
       await this.sleep(EVIDENCE_POLL_MS, signal);
       if (signal.aborted || this.ended) return undefined;
       const asked = this.clock.now();
-      const fp = await this.evidencePicture(signal);
+      const fp = await this.evidencePicture(signal, window);
       if (!fp) return undefined;
       polls++;
       const now = this.clock.now();
@@ -1195,13 +1226,16 @@ export class LiveSession {
     }
   }
 
-  /** One small picture of the screen as luminance; undefined when there is none (after `EVIDENCE_FAILS_MAX` in a row, or a picture that cannot be read, the evidence stops for the session). */
-  private async evidencePicture(signal: AbortSignal): Promise<Gray | undefined> {
+  /**
+   * One small picture of the screen (or of `window` alone) as luminance; undefined when there is none (after
+   * `EVIDENCE_FAILS_MAX` in a row, or a picture that cannot be read, the evidence stops for the session).
+   */
+  private async evidencePicture(signal: AbortSignal, window?: number): Promise<Gray | undefined> {
     const host = this.host;
     const decode = this.decodePicture;
     if (!host || !decode || this.evidenceOff !== undefined || signal.aborted) return undefined;
     try {
-      const shot = await this.capped(host.screenshot(EVIDENCE_WIDTH), EVIDENCE_SNAP_CAP_MS);
+      const shot = await this.capped(window !== undefined ? host.windowShot(window, EVIDENCE_WINDOW_WIDTH) : host.screenshot(EVIDENCE_WIDTH), EVIDENCE_SNAP_CAP_MS);
       if (!shot) throw new Error(`no picture within ${EVIDENCE_SNAP_CAP_MS} ms`);
       const g = await decode(shot.jpeg);
       this.evidenceFails = 0;
@@ -1259,12 +1293,13 @@ export class LiveSession {
    */
   private async lateCheck(late: HeldResult[], jpeg: Uint8Array): Promise<void> {
     const decode = this.decodePicture;
-    const first = late[0]?.late?.ev.before;
+    const first = late.find((h) => h.late && h.late.ev.window === undefined)?.late?.ev.before;
     if (!decode || !first) return;
     const g = await this.capped(decode(jpeg, { w: first.w, h: first.h }), EVIDENCE_SNAP_CAP_MS);
     if (!g) return;
     for (const h of late) {
-      if (!h.late) continue;
+      // The sharp screenshot is of the screen: no measure of a window's own pictures.
+      if (!h.late || h.late.ev.window !== undefined) continue;
       const { ev, run } = h.late;
       const d = compare(ev.before, g, { ...(ev.at ? { at: ev.at } : {}), ...(ev.mask ? { mask: ev.mask } : {}), ...(ev.ignore ? { ignore: ev.ignore } : {}), ...(ev.scroll ? { scroll: true } : {}) });
       if (!d.comparable || !d.changed) continue;
@@ -1701,7 +1736,7 @@ export class LiveSession {
    * unless it replaces the first, which is stopped (its own report then says so). The run goes on a detached
    * promise; its steps go through the serial lane (`operatorAct`).
    */
-  private startOperator(o: { task: string; app?: string; replace?: boolean }, callId: string, signal: AbortSignal): Promise<OperatorReport> {
+  private startOperator(o: { task: string; app?: string; window?: string; replace?: boolean }, callId: string, signal: AbortSignal): Promise<OperatorReport> {
     const op = this.opts.operator;
     if (!op) return Promise.reject(new Error("there is no Operator in this session"));
     if (this.ended || signal.aborted) return Promise.reject(new Error("the session is ending"));
@@ -1712,11 +1747,14 @@ export class LiveSession {
     }
     const task = this.taskOf.get(callId) ?? this.task;
     const names = op.tools.map((t) => t.decl.name);
-    const run: OperatorRun = new OperatorRun(o.task, o.app, {
+    const run: OperatorRun = new OperatorRun(
+      o.task,
+      o.app,
+      {
       model: op.model(),
       tools: op.tools,
       system: operatorPrompt({ tools: names, foreground: this.opts.config.foreground === true }),
-      screenshot: (sig) => this.operatorShot(sig),
+      screenshot: (sig) => this.operatorShot(sig, task?.seq),
       act: (call, tool, sig) => this.operatorAct(task, call, tool, sig),
       status: (phase, text, extra) => {
         if (!this.ended && this.operatorRun === run) this.send({ type: "operator", phase, text: text.slice(0, 300), ...(extra?.step !== undefined ? { step: extra.step } : {}), ...(extra?.outcome ? { outcome: extra.outcome } : {}) });
@@ -1724,7 +1762,10 @@ export class LiveSession {
       trace: (type, fields) => this.trace.add(type, fields),
       now: () => this.clock.now(),
       ...(op.limits ? { limits: op.limits } : {}),
-    });
+      },
+      o.window,
+    );
+    this.opGrid = undefined;
     this.operatorRun = run;
     this.operatorTold = false;
     signal.addEventListener("abort", () => run.stop(this.ended ? "the session ended" : "cancelled"), { once: true });
@@ -1764,14 +1805,31 @@ export class LiveSession {
     this.rt?.sendText(`The Operator asks the person before it goes on: "${question.slice(0, 300)}" Ask them this aloud now, in their language, and wait: their spoken yes or no answers it.`);
   }
 
-  /** One sharp screenshot for the Operator's next step, at most `SHOT_TIMEOUT_MS`. */
-  private async operatorShot(signal: AbortSignal): Promise<Uint8Array | undefined> {
+  /**
+   * One sharp picture for the Operator's next step, at most `SHOT_TIMEOUT_MS`: of the request's target window
+   * alone when it has one (docs/livedesk.md#windows-as-targets; its steps' grid is then that window's), else
+   * of the screen. A window that cannot be pictured (closed) gives the screen, and the grid goes back to it.
+   */
+  private async operatorShot(signal: AbortSignal, request: number | undefined): Promise<OperatorShot | undefined> {
     const host = this.host;
     if (!host || signal.aborted || this.ended) return undefined;
     const t0 = this.clock.now();
+    const w = this.windowOf(request);
+    if (w) {
+      const [s, list] = await Promise.all([this.capped(host.windowShot(w.id, this.sharpWidth), SHOT_TIMEOUT_MS).catch(() => undefined), this.capped(host.appWindows(w.pid), SHOT_TIMEOUT_MS).catch(() => undefined)]);
+      if (s) {
+        const now = list?.find((x) => x.id === w.id);
+        const inFront = !!now && now.onScreen && now.shown >= 0.98;
+        this.opGrid = w.id;
+        this.trace.add("operator.shot", { ms: this.clock.now() - t0, bytes: s.jpeg.byteLength, window: w.id, ...(now ? { shown: now.shown, onScreen: now.onScreen } : {}) });
+        return { jpeg: s.jpeg, window: now?.title ?? w.title ?? w.app, inFront, ...(now && !inFront && now.shown <= 0.02 ? { undrawn: true } : {}) };
+      }
+      this.trace.add("operator.shot", { ms: this.clock.now() - t0, window: w.id, failed: true });
+    }
+    this.opGrid = undefined;
     const s = await this.capped(host.screenshot(this.sharpWidth), SHOT_TIMEOUT_MS).catch(() => undefined);
     this.trace.add("operator.shot", { ms: this.clock.now() - t0, ...(s ? { bytes: s.jpeg.byteLength } : { failed: true }) });
-    return s?.jpeg;
+    return s ? { jpeg: s.jpeg } : undefined;
   }
 
   /**
@@ -2158,6 +2216,36 @@ class InputGate {
       onFrame: (cb) => host.onFrame(cb),
       onUserInput: (cb) => host.onUserInput(cb),
       screenshot: (maxWidth) => host.screenshot(maxWidth),
+      windowShot: (window, maxWidth) => host.windowShot(window, maxWidth),
+      appWindows: (pid, o) => host.appWindows(pid, o),
+      // The covered-window rung (docs/livedesk.md#windows-as-targets): accessibility alone, no event.
+      axPressIn: async (pid, window, x, y, o) => {
+        await this.wait(signal);
+        if (signal.aborted) throw cancelled();
+        acted();
+        const t0 = performance.now();
+        const p = await host.axPressIn(pid, window, x, y, o);
+        hooks.rung?.({ rung: "accessibility (covered)", kind: o?.menu ? "right" : o?.count === 2 ? "double" : p.action, ms: Math.round(performance.now() - t0), keys: false });
+        return p;
+      },
+      axScrollIn: async (pid, window, x, y, dx, dy) => {
+        await this.wait(signal);
+        if (signal.aborted) throw cancelled();
+        acted();
+        const t0 = performance.now();
+        const r = await host.axScrollIn(pid, window, x, y, dx, dy);
+        hooks.rung?.({ rung: "accessibility (covered)", kind: "scroll", ms: Math.round(performance.now() - t0), keys: false });
+        return r;
+      },
+      axTypeIn: async (pid, window, text) => {
+        await this.wait(signal);
+        if (signal.aborted) throw cancelled();
+        acted();
+        const t0 = performance.now();
+        const r = await host.axTypeIn(pid, window, text);
+        hooks.rung?.({ rung: "accessibility (covered)", kind: "type", ms: Math.round(performance.now() - t0), keys: false });
+        return r;
+      },
       send: (input) => {
         const key = input.type === "key" ? `${input.code}|${input.key}` : "";
         const release = (input.type === "key" && !input.down && keys.has(key)) || (input.type === "pointer" && input.buttons === 0 && buttons !== 0);
@@ -2205,6 +2293,7 @@ class InputGate {
       // A click by accessibility goes to one app and moves no pointer: background work, as `axAct`.
       axPressAt: async (pid, x, y) => {
         await this.wait(signal);
+        await this.wait(signal);
         if (signal.aborted) throw cancelled();
         acted();
         const t0 = performance.now();
@@ -2216,11 +2305,11 @@ class InputGate {
       axFindNamed: (pid, x, y, name) => host.axFindNamed(pid, x, y, name),
       // The ladder's later rungs: the private one moves no pointer; the borrowed one does, for one click,
       // only while the person is not using it (the helper checks), and its events are marked as ours.
-      inputBy: async (road, pid, input) => {
+      inputBy: async (road, pid, input, window) => {
         await this.wait(signal);
         if (signal.aborted) throw cancelled();
         acted();
-        const c = await host.inputBy(road, pid, input);
+        const c = await host.inputBy(road, pid, input, window);
         hooks.rung?.({ rung: road, kind: input.kind === "click" && (input.button === "right" || input.count === 2) ? (input.button === "right" ? "right" : "double") : input.kind, ...(c.ms !== undefined ? { ms: c.ms } : {}), keys: input.kind === "keys" });
         hooks.targeted?.(pid);
         return c;

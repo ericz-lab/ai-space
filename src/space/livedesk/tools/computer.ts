@@ -46,10 +46,10 @@
  * it when there is one (docs/livedesk.md#two-pointers). Media, volume and brightness keys have no name
  * here at all (`SYSTEM_KEYS`): the parser says they are not supported.
  */
-import { AxError, Cancelled, type ActionKind, type AxFound, type AxPressed, type ClickRung, type DeskHost, type DeskInput, type DeskOp, type InputMode, type InputTarget, type RoadInput, type Tool, type ToolContext } from "../types.ts";
+import { type AppWindow, AxError, Cancelled, type ActionKind, type AxFound, type AxPressed, type ClickRung, type DeskHost, type DeskInput, type DeskOp, type InputMode, type InputTarget, type RoadInput, type Tool, type ToolContext } from "../types.ts";
 import { argResult, optStr, sleep } from "./args.ts";
 import { checkFocus, checkFocusIn, checkFront, isDenied, NO_GUESS, offLimits } from "./guard.ts";
-import { type DeskTarget, setTarget, targetOf } from "./open.ts";
+import { type DeskTarget, findWindow, setTarget, targetOf, windowFacts } from "./open.ts";
 
 export type KeySpec = { code: string; key: string };
 export type Chord = { mods: KeySpec[]; key: KeySpec; text: string };
@@ -578,13 +578,15 @@ type ClickTrace = {
   ms?: number;
   /** The accessibility rung: what was pressed (or focused). */
   pressed?: string;
-  action?: AxPressed["action"];
+  action?: AxPressed["action"] | "menu";
   /** The element the click went to the centre of (by its name, or located in a web area). */
   element?: string;
   /** The borrowed pointer was put back where the person left it. */
   restored?: boolean;
   /** Why the rungs before this one did not deliver it. */
   why?: string;
+  /** The covered rung: the window's accessibility tree changed after it (true), or did not (false). */
+  tree?: boolean;
 };
 
 /** The rung after `r`, for a line that did not take; none after borrowing the pointer (and none for keys after private). */
@@ -719,8 +721,8 @@ export type App = { app: string; bundle?: string; pid: number };
  * request's target; else the request's target; else, when the request has named none yet, the app in
  * front, which the result then names (`front`). A string is the error for the model.
  */
-async function targetApp(host: DeskHost, named: string | undefined, target: DeskTarget, request: number | undefined, denyApps: string[]): Promise<(App & { front?: true }) | string> {
-  let app: (App & { front?: true }) | undefined;
+async function targetApp(host: DeskHost, named: string | undefined, target: DeskTarget, request: number | undefined, denyApps: string[], ctx?: Pick<ToolContext, "targetWindow">): Promise<(App & { front?: true; window?: { id: number; title?: string } }) | string> {
+  let app: (App & { front?: true; window?: { id: number; title?: string } }) | undefined;
   const cur = targetOf(target, request);
   if (named) {
     if (isDenied({ app: named }, denyApps)) return offLimits(named);
@@ -733,7 +735,7 @@ async function targetApp(host: DeskHost, named: string | undefined, target: Desk
       } catch (e) {
         return `${named} could not be found: ${e instanceof Error ? e.message : String(e)}`;
       }
-      if (!isDenied(app, denyApps)) setTarget(target, request, app);
+      if (!isDenied(app, denyApps)) setTarget(target, request, app, ctx);
     }
   } else if (cur) {
     app = cur;
@@ -759,7 +761,7 @@ export async function landsOn(host: DeskHost, app: App, p: Point): Promise<strin
   }
   if (w && w.pid === app.pid) return null;
   const there = w ? `${w.app}'s window is on top there` : "no window is there";
-  return `${app.app} has no visible window at ${grid(p)} (${there}), so nothing was sent: input in the background lands only on the app's own window where the screen shows it, and its window may be on another desktop, covered or minimised. Bring it forward with desk activate ${JSON.stringify(app.app)} first, then look at the screenshot; or use ui_act on that app`;
+  return `${app.app} has no visible window at ${grid(p)} (${there}), so nothing was sent: input in the background lands only on the app's own window where the screen shows it, and its window may be on another desktop, covered or minimised. If the task is about one of its windows, name it (open_app with window, or computer with window: part of its title): it is then seen and acted on where it is. Bring it forward with desk activate only when the person asked to see it`;
 }
 
 /** Said first in a result whose input went to the app in front because the request had named no app. */
@@ -767,14 +769,19 @@ export const frontNamed = (app: string) =>
   `to ${app}, the app in front: no app was named in this request. If the person meant another app, this went to the wrong one: say so, and name the app (computer with app, open_app or desk activate) from now on`;
 
 /** What a background batch tells the model: which rung each click took, and what to look at. */
-function backgroundResult(app: App & { front?: true }, lines: Line[], clicks: ClickTrace[], ran: number, mode: InputMode, notes: string[]): Record<string, unknown> {
+function backgroundResult(app: App & { front?: true }, all: Line[], clicks: ClickTrace[], ran: number, mode: InputMode, notes: string[], skipped: ReadonlySet<number> = new Set()): Record<string, unknown> {
+  // Lines not sent at all (a hover, a scroll already queued) are neither events nor deliveries.
+  const lines = all.filter((l) => !skipped.has(l.line));
   const delivered = (l: Line) => clicks.some((c) => c.line === l.line && c.rung !== "event");
   // Lines that went as events by pid: everything but moves, waits and the clicks a rung other than events delivered.
   const evented = lines.filter((l) => l.op !== "move" && l.op !== "wait" && !delivered(l));
   const verb = (c: ClickTrace) => (c.op === "double" ? "double-clicked" : c.op === "right" ? "right-clicked" : c.op === "drag" ? "dragged" : c.op === "scroll" ? "scrolled" : c.op === "type" ? "typed" : c.op === "key" ? "pressed the keys" : "clicked");
   const said = clicks.map((c) => {
     if (c.rung === "accessibility") return `${c.action === "focus" ? "focused" : "pressed"} ${c.pressed} by accessibility (no event, no pointer moved)`;
+    if (c.rung === "accessibility (covered)") return `${c.pressed ? `${c.action === "focus" ? "focused" : c.action === "menu" ? "opened the menu of" : "pressed"} ${c.pressed}` : verb(c)} by accessibility in its window while it stays behind (no event, nothing raised)`;
     const what = c.element ? ` on ${c.element}` : "";
+    if (c.rung === "private" && c.why?.startsWith("queued"))
+      return `sent the scroll's wheel to that window alone by the private route (nothing raised). It is QUEUED: the browser applies it only when it next draws that window, which for a window not in front can be minutes later, so the picture will not show it now. Do not send it again: go on with the next part of the task, and say in your summary that this scroll was sent but could not be seen`;
     if (c.rung === "private") return `${verb(c)}${what} through the private route to ${app.app} alone (no pointer moved)`;
     if (c.rung === "borrow") return `${verb(c)}${what} with the person's pointer, borrowed while they were not using it${c.restored === false ? " (they moved it meanwhile, so it was left there)" : " and put back"}`;
     return "";
@@ -783,7 +790,21 @@ function backgroundResult(app: App & { front?: true }, lines: Line[], clicks: Cl
   const next = last ? NEXT_RUNG[last.rung] : undefined;
   const keysLast = last?.op === "type" || last?.op === "key";
   const retry = next && !(keysLast && next === "borrow") ? ` If screen says no visible change, send the same line again with from: "${next}" (the next way of delivering it), once.` : "";
-  const check = evented.length
+  const queuedOnly = (clicks.length > 0 || skipped.size > 0) && clicks.every((c) => c.why?.startsWith("queued")) && lines.every((l) => l.op === "scroll" || l.op === "wait");
+  // The covered rung read the window's tree after each line: a window not in front may not be drawn, so that is the proof.
+  const covered = clicks.filter((c) => c.rung === "accessibility (covered)");
+  const treeSaid = covered.length
+    ? covered.every((c) => c.tree === true)
+      ? " The window's accessibility tree changed after it (its title, a name or a value): it took, even where the picture does not show it yet."
+      : covered.some((c) => c.tree === false)
+        ? " The window's accessibility tree did not change after it: look at the picture; it may not have taken."
+        : ""
+    : "";
+  const check = queuedOnly
+    ? said.length
+      ? `${said.join("; ")}.`
+      : "nothing was sent: a scroll of this window is already queued. Do not scroll it again: go on with the next part of the task now"
+    : evented.length
     ? `${said.length ? `${said.join("; ")}; the rest was ` : ""}sent to ${app.app} alone as events; whether it took shows in this result's screen (else on the screenshot): an app that ignores input it gets in the background shows no change.${retry} Then use ui_snapshot and ui_act, or tell the person plainly that it did not take. ${NO_GUESS}`
     : `${said.join("; ")}. Whether it took shows in this result's screen (else on the screenshot): look before you say it is done.${retry}`;
   // Pointer lines posted to a Chromium or Electron app's pid: known not to reach its web content.
@@ -796,7 +817,9 @@ function backgroundResult(app: App & { front?: true }, lines: Line[], clicks: Cl
     ...(app.front ? { sentTo: frontNamed(app.app) } : {}),
     ...(last ? { rung: last.rung } : {}),
     ...(clicks.length ? { clicks } : {}),
-    check,
+    ...(covered.length && covered.every((c) => c.tree === true) ? { changed: true } : {}),
+    ...(queuedOnly ? { queued: true } : {}),
+    check: check + treeSaid,
     ...(notes.length ? { notes } : {}),
     ...(isChromium(app.bundle) && postedClicks
       ? {
@@ -804,6 +827,105 @@ function backgroundResult(app: App & { front?: true }, lines: Line[], clicks: Cl
         }
       : {}),
   };
+}
+
+/** A target window as computer sees it now: its frame on the display, and whether the grid of this run is its own. */
+type Win = { w: AppWindow; title: string; ownGrid: boolean };
+
+/** A point of the run's grid as fractions of the window and of the display. */
+function bothOf(win: Win, p: Point): { inWin: Point; onDisplay: Point } {
+  const [fx, fy, fw, fh] = win.w.frame;
+  if (win.ownGrid) return { inWin: p, onDisplay: { x: fx + p.x * fw, y: fy + p.y * fh } };
+  return { inWin: { x: fw > 0 ? (p.x - fx) / fw : 0, y: fh > 0 ? (p.y - fy) / fh : 0 }, onDisplay: p };
+}
+
+/** The window's own frame holds the point (fractions of the window). */
+const inside = (p: Point) => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1;
+
+/** The target window is on top at this display point: the ordinary ladder can reach it there. */
+async function onTop(host: DeskHost, win: Win, p: Point): Promise<boolean> {
+  if (!win.w.onScreen || win.w.minimized || p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) return false;
+  try {
+    return (await host.windowAt(p.x, p.y))?.window === win.w.id;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * One line to a target window that is not in front there (docs/livedesk.md#windows-as-targets), by
+ * accessibility alone: nothing is raised and no event is sent. A click presses the element (by its name,
+ * the point a hint), double presses twice, right opens its menu; scroll asks the app to scroll by
+ * accessibility; type sets the text of the field clicked. Keys, Enter, drag and hover cannot reach a window
+ * that is not in front (keys go to the app's key window, a pointer event to what is on top), so they are
+ * refused with that reason.
+ */
+async function coveredLine(host: DeskHost, app: App, win: Win, l: Line, p: Point | undefined, o: { display?: Point; wheel: boolean }): Promise<{ trace: Omit<ClickTrace, "line"> } | { stop: string } | { skip: string; queued?: true }> {
+  const where = windowFacts(win.w).where;
+  const behind = `the window ${JSON.stringify(win.title.slice(0, 60))} is ${where}`;
+  const bring = "Doing it needs the window in front: finish with needs_person, or ask the person whether to show it (desk activate with that window), unless they already asked to see it";
+  if (!host.ax) return { stop: `${behind}, and accessibility cannot be used on this machine, so nothing was sent` };
+  const failed = (e: unknown, what: string) => {
+    if (e instanceof Cancelled) throw e;
+    const code = e instanceof AxError ? e.code : "FAILED";
+    if (code === "TIMEOUT") return { stop: `${app.app} did not answer in time; ${what} may still have happened, so nothing was sent after it. Look at the picture first` };
+    const why = errText(e).replace(/\s*Scrolling it needs the window in front \(ask the person to show it\)\.?$/, "");
+    return { stop: `${what}: ${why.replace(/\.$/, "")}${code === "UNSUPPORTED" ? `. ${bring}` : ""}` };
+  };
+  switch (l.op) {
+    case "click":
+    case "double":
+    case "right": {
+      if (!p || !inside(p)) return { stop: `${grid(p ?? { x: 0, y: 0 })} is outside the window ${JSON.stringify(win.title.slice(0, 60))}, so nothing was clicked` };
+      try {
+        const r = await host.axPressIn(app.pid, win.w.id, p.x, p.y, { ...(l.name ? { name: l.name } : {}), ...(l.op === "double" ? { count: 2 as const } : {}), ...(l.op === "right" ? { menu: true } : {}) });
+        return { trace: { ...(l.op !== "click" ? { op: l.op } : {}), rung: "accessibility (covered)", pressed: pressedWords(r), action: r.action, ...(r.tree !== undefined ? { tree: r.tree } : {}) } };
+      } catch (e) {
+        return failed(e, `nothing was clicked in ${behind}`);
+      }
+    }
+    case "scroll": {
+      if (!p || !inside(p)) return { stop: `${grid(p ?? { x: 0, y: 0 })} is outside the window ${JSON.stringify(win.title.slice(0, 60))}, so nothing was scrolled` };
+      try {
+        const r = await host.axScrollIn(app.pid, win.w.id, p.x, p.y, l.dx, l.dy);
+        return { trace: { op: "scroll", rung: "accessibility (covered)", pressed: r.role, ...(r.how === "reveal" && r.moved === false ? { why: "accessibility brought the next part into view, but it did not move: look at the picture" } : {}) } };
+      } catch (e) {
+        if (e instanceof Cancelled) throw e;
+        // A browser's page: its wheel, addressed to that window by the private route, without raising it.
+        // Measured 2026-12-16 (Chrome, a window on another desktop): every such wheel was applied, but only when
+        // Chrome next drew that window, seconds to minutes later; the picture does not show it before.
+        if (o.wheel && o.display && e instanceof AxError && e.code === "UNSUPPORTED") {
+          try {
+            await host.inputBy("private", app.pid, { kind: "scroll", x: o.display.x, y: o.display.y, dx: l.dx, dy: l.dy }, win.w.id);
+            return {
+              skip: `accessibility cannot scroll that region, so its wheel was sent to that window alone by the private route (nothing raised). A browser applies it when it next draws the window, which for ${behind} can be much later: the picture may not show it yet. Do not send it again; go on with the rest of the task, and say in the end that the scroll may show only once the window is drawn`,
+              queued: true,
+            };
+          } catch (e2) {
+            if (e2 instanceof Cancelled) throw e2;
+          }
+        }
+        return failed(e, `nothing was scrolled in ${behind}`);
+      }
+    }
+    case "type": {
+      if (/[\n\t]/.test(l.text)) return { stop: `${behind}: Enter and Tab are keys, and keys reach only the app's window in front, so nothing was typed. Type the text without \\n, then click the button that sends it` };
+      try {
+        const r = await host.axTypeIn(app.pid, win.w.id, l.text);
+        return { trace: { op: "type", rung: "accessibility (covered)", pressed: r.role, tree: r.readBack.equals, ...(r.readBack.equals ? {} : { why: `the field read back ${r.readBack.length} characters, not ending with the text: look at the picture` }) } };
+      } catch (e) {
+        return failed(e, `nothing was typed in ${behind}`);
+      }
+    }
+    case "key":
+      return { stop: `${behind}: keys reach only the app's window in front (another of its windows, or none), so nothing was pressed. Click a button by its name instead; ${bring}` };
+    case "drag":
+      return { stop: `${behind}: a drag is pointer events, which reach only what is on top, so nothing was dragged. ${bring}` };
+    case "move":
+      return { skip: `a hover does not reach ${behind}; nothing was sent` };
+    default:
+      return { skip: "" };
+  }
 }
 
 /**
@@ -819,6 +941,8 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
   const ladder: Ladder = { private: o.ladder?.private !== false, borrow: o.ladder?.borrow !== false };
   // Named clicks refused once (nothing of that name near the point): sent again as they were, they go.
   const refused = new Set<string>();
+  // Windows a wheel was queued to in this request (`coveredLine`): another would only pile up behind it.
+  const queued: { request?: number; windows: Set<number> } = { windows: new Set() };
   return {
     decl: {
       name: "computer",
@@ -828,6 +952,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
         properties: {
           commands: { type: "string", description: "The command lines, separated by newlines." },
           app: { type: "string", description: "The app the input is for (its name or bundle id); default the app this request named, opened or activated (open_app, desk activate, ui_snapshot with app), else the app in front. Always give it." },
+          window: { type: "string", description: "Part of the title of the app's window the input is for, when the task names a window: it is acted on where it is, also covered or on another desktop. Default the request's target window, if any." },
           from: { type: "string", enum: ["private", "borrow"], description: 'Background clicks only: start the click at a later way of delivering it, when the result said so because the last one did not take ("private", then "borrow"). Default: the first that fits the app.' },
           ...(allowed ? { foreground: { type: "boolean", description: "Use the real pointer and keyboard (the person allowed it). Default false: the background." } } : {}),
         },
@@ -847,8 +972,10 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
       if (!ctx.host.input) return { ok: false, error: "input is not allowed on this machine; tell the person what to do instead", line: first };
       let named: string | undefined;
       let from: "private" | "borrow" | undefined;
+      let wantWindow: string | undefined;
       try {
         named = optStr(args, "app", 200)?.trim() || undefined;
+        wantWindow = optStr(args, "window", 200)?.trim() || undefined;
         const f = optStr(args, "from", 20)?.trim();
         if (f !== undefined && f !== "" && f !== "private" && f !== "borrow") return { ok: false, error: `"from" is "private" or "borrow", not "${f}"`, line: first };
         from = f === "private" || f === "borrow" ? f : undefined;
@@ -860,7 +987,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
       if (asked && !allowed) return { ok: false, error: foregroundRefused, line: first };
       if (!asked && !background && !allowed) return { ok: false, error: noBackground, line: first };
       const mode: InputMode = asked || !background ? "foreground" : "background";
-      let app: (App & { front?: true }) | undefined;
+      let app: (App & { front?: true; window?: { id: number; title?: string } }) | undefined;
       if (mode === "background") {
         // A system shortcut posted to one app does nothing, yet would answer ok: refused before anything is sent.
         for (const l of parsed.lines) {
@@ -870,9 +997,24 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
             if (sys) return systemRefusal(c, sys, l.line);
           }
         }
-        const t = await targetApp(ctx.host, named, target, ctx.request, denyApps);
+        const t = await targetApp(ctx.host, named, target, ctx.request, denyApps, ctx);
         if (typeof t === "string") return { ok: false, error: t, line: first };
         app = t;
+        if (wantWindow) {
+          const w = await findWindow(ctx.host, t, wantWindow);
+          if (typeof w === "string") return { ok: false, code: "NOT_FOUND", error: w, line: first };
+          setTarget(target, ctx.request, { ...t, window: { id: w.id, ...(w.title ? { title: w.title } : {}) } }, ctx);
+          app = { ...t, window: { id: w.id, ...(w.title ? { title: w.title } : {}) } };
+        }
+      }
+      // The target window as it is now (docs/livedesk.md#windows-as-targets): where it is, what covers it.
+      let win: Win | undefined;
+      if (app?.window) {
+        const id = app.window.id;
+        const ws = await ctx.host.appWindows(app.pid).catch(() => undefined);
+        const w = ws?.find((x) => x.id === id);
+        if (!w) return { ok: false, error: `the window ${JSON.stringify((app.window.title ?? "").slice(0, 60))} of ${app.app} is gone (closed?), so nothing was sent: open_app with window again, or ask the person`, line: first, app: app.app };
+        win = { w, title: w.title ?? app.window.title ?? "(untitled)", ownGrid: ctx.windowGrid === id };
       }
       if (ctx.signal.aborted) throw new Cancelled();
       ctx.inputMode?.(mode);
@@ -882,6 +1024,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
       const r = new Runner(ctx.host, ctx.signal, timing, pointer, app ? { pid: app.pid } : undefined);
       const clicks: ClickTrace[] = [];
       const notes: string[] = [];
+      const skipped = new Set<number>();
       // A Chromium or Electron app: events by pid do not reach its page, and its page is no place to press.
       const chromium = !!app && (isChromium(app.bundle) || (!app.bundle && isChromiumName(app.app)));
       const start = from ?? (chromium ? "private" : "accessibility");
@@ -895,6 +1038,54 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
           if (ctx.signal.aborted) throw new Cancelled();
           if (i > 0) await r.pause();
           let element: string | undefined;
+          if (app && win && l.op !== "wait") {
+            // A target window: the line's points to the screen, and where the window is not on top, by accessibility alone.
+            const pts = l.op === "drag" ? [l.from, l.to] : "at" in l ? [l.at] : [];
+            const both = pts.map((p) => bothOf(win as Win, p));
+            const top = both.length ? (await Promise.all(both.map((b) => onTop(ctx.host, win as Win, b.onDisplay)))).every(Boolean) : (win as Win).w.onScreen && windowFacts((win as Win).w).inFront;
+            if (!top && l.op === "scroll" && queued.request === ctx.request && queued.windows.has(win.w.id)) {
+              skipped.add(l.line);
+              notes.push(`line ${l.line}: a scroll of this window is already queued in this request (sent, waiting for the browser to draw the window): nothing more was sent. Go on with the next part of the task`);
+              if (parsed.lines.length === 1) ctx.effect?.("none");
+              ran++;
+              continue;
+            }
+            if (!top) {
+              const c = await coveredLine(ctx.host, app, win, l, both[0]?.inWin, { ...(both[0] ? { display: both[0].onDisplay } : {}), wheel: chromium && ladder.private });
+              const kind = kindOf(l);
+              const show = win.w.onScreen && both[0] ? { at: both[0].onDisplay } : {};
+              if ("stop" in c) {
+                ctx.show({ phase: "failed", kind, label: label(l), ...show });
+                return { ok: false, error: `${c.stop}. ${NO_GUESS}`, line: l.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };
+              }
+              if ("skip" in c) {
+                if (c.skip) notes.push(`line ${l.line}: ${c.skip}`);
+                if (!c.queued) skipped.add(l.line);
+                if (c.queued) {
+                  if (queued.request !== ctx.request) {
+                    queued.request = ctx.request;
+                    queued.windows.clear();
+                  }
+                  queued.windows.add(win.w.id);
+                  clicks.push({ line: l.line, op: "scroll", rung: "private", why: "queued: a wheel to a window not in front" });
+                  // Its effect may come long after: the screen is not judged on it.
+                  if (parsed.lines.length === 1) ctx.effect?.("none");
+                }
+                ran++;
+                continue;
+              }
+              ctx.show({ phase: "start", kind, label: label(l), ...show });
+              clicks.push({ line: l.line, ...c.trace });
+              ctx.show({ phase: "done", kind, label: label(l), ...show });
+              ran++;
+              continue;
+            }
+            // On top where it lands: the ordinary ladder, at the screen's points.
+            if (win.ownGrid) {
+              const d = both.map((b) => b.onDisplay);
+              l = (l.op === "drag" ? { ...l, from: d[0] as Point, to: d[1] as Point } : "at" in l ? { ...l, at: d[0] as Point } : l) as Line;
+            }
+          }
           if (app) {
             // A click that names what it clicks goes to that element's centre, not where the eye put it.
             if ((l.op === "click" || l.op === "double" || l.op === "right") && l.name) {
@@ -983,7 +1174,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
           ran++;
         }
         if (!app) return { ok: true, ran, mode };
-        return backgroundResult(app, parsed.lines, clicks, ran, mode, notes);
+        return backgroundResult(app, parsed.lines, clicks, ran, mode, notes, skipped);
       } catch (e) {
         if (current) ctx.show({ phase: e instanceof Cancelled ? "cancelled" : "failed", kind: kindOf(current), label: label(current) });
         if (e instanceof Cancelled) throw e;

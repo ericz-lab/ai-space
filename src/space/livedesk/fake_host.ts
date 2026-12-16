@@ -1,5 +1,5 @@
 import type { LiveDeskHost } from "./host.ts";
-import { type AxAction, AxError, type AxErrorCode, type AxFocused, type AxFound, type AxNode, type AxPressed, type AxSnapshot, type Clicked, type ClickRoad, type RoadInput, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
+import { type AppWindow, type AxAction, AxError, type AxErrorCode, type AxFocused, type AxFound, type AxNode, type AxPressed, type AxPressedIn, type AxScrolled, type AxSnapshot, type AxTyped, type Clicked, type ClickRoad, type RoadInput, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
 
 /**
  * A `DeskHost` with no screen behind it: for the other parts' tests and for a dry run of a session
@@ -14,6 +14,9 @@ import { type AxAction, AxError, type AxErrorCode, type AxFocused, type AxFound,
  * (or focuses one that offers `focus`), NOT_FOUND when none does; it is recorded and changes nothing.
  * `axFindNamed` answers the tree's node of that name (case aside) nearest the point, NOT_FOUND when none
  * lies within 0.15 of the screen; `inputBy` answers its rung and only records the input.
+ * Each app's one window has the id `pid * 10` (`appWindows`, `windowShot`; `offSpace`: on another desktop);
+ * the covered-window rung (`axPressIn`, `axScrollIn`, `axTypeIn`) presses the tree's node by its name, or
+ * at the point (fractions of the window), and is recorded like the rest.
  * System-level actions (`desk`) only change the fake apps' state (`hidden`, `minimized`; `activate`
  * makes an app the frontmost) and are recorded. Nothing here touches the real screen, mouse or keyboard: the
  * dry run (`SPACE_LIVEDESK_FAKE`, docs/livedesk.md#trying-it-without-a-model) injects no input.
@@ -48,11 +51,11 @@ export type FakeDeskHostOptions = {
 };
 
 /** An app of the fake desk: `box` is its one window, as fractions of the screen. */
-export type FakeApp = { app: string; bundle?: string; pid: number; window?: string; box: [number, number, number, number]; open: boolean; hidden?: boolean; minimized?: boolean };
+export type FakeApp = { app: string; bundle?: string; pid: number; window?: string; box: [number, number, number, number]; open: boolean; hidden?: boolean; minimized?: boolean; /** Its window is on another desktop (Space). */ offSpace?: boolean };
 
-export type FakeAxCall = { op: "front" } | { op: "focused"; pid?: number } | { op: "press_at"; pid: number; x: number; y: number } | { op: "find_named"; pid: number; x: number; y: number; name: string } | { op: "click"; road: ClickRoad; pid: number; x: number; y: number } | { op: "open"; app: string } | { op: "at"; x: number; y: number } | { op: "snapshot"; options: AxSnapshotOptions } | { op: "act"; ref: string; action: AxAction; value?: string } | { op: "desk"; action: DeskOp; app?: string };
+export type FakeAxCall = { op: "front" } | { op: "focused"; pid?: number } | { op: "press_at"; pid: number; x: number; y: number } | { op: "find_named"; pid: number; x: number; y: number; name: string } | { op: "click"; road: ClickRoad; pid: number; x: number; y: number } | { op: "open"; app: string } | { op: "at"; x: number; y: number } | { op: "snapshot"; options: AxSnapshotOptions } | { op: "act"; ref: string; action: AxAction; value?: string } | { op: "desk"; action: DeskOp; app?: string } | { op: "windows"; pid: number } | { op: "press_in"; pid: number; window: number } | { op: "scroll_in"; pid: number; window: number } | { op: "type_in"; pid: number; window: number };
 
-export type FakeHostRecord = { kind: "input"; input: DeskInput } | { kind: "act"; ref: string; action: AxAction; value?: string } | { kind: "screenshot"; maxWidth: number } | { kind: "snapshot"; options: AxSnapshotOptions } | { kind: "focused"; pid?: number } | { kind: "press"; pid: number; x: number; y: number } | { kind: "click"; road: ClickRoad; pid: number; x: number; y: number; input?: RoadInput } | { kind: "open"; app: string } | { kind: "desk"; action: DeskOp; app?: string; place?: DeskPlace };
+export type FakeHostRecord = { kind: "input"; input: DeskInput } | { kind: "act"; ref: string; action: AxAction; value?: string } | { kind: "screenshot"; maxWidth: number } | { kind: "snapshot"; options: AxSnapshotOptions } | { kind: "focused"; pid?: number } | { kind: "press"; pid: number; x: number; y: number } | { kind: "click"; road: ClickRoad; pid: number; x: number; y: number; input?: RoadInput } | { kind: "open"; app: string } | { kind: "desk"; action: DeskOp; app?: string; place?: DeskPlace; window?: number } | { kind: "windowShot"; window: number; maxWidth: number } | { kind: "pressIn"; pid: number; window: number; x: number; y: number; name?: string; count?: number; menu?: boolean } | { kind: "scrollIn"; pid: number; window: number; x: number; y: number; dy: number } | { kind: "typeIn"; pid: number; window: number; text: string };
 
 const DEFAULT_TREE: AxNode = {
   role: "window",
@@ -177,8 +180,78 @@ export class FakeDeskHost implements LiveDeskHost {
 
   async windowAt(x: number, y: number): Promise<WindowAt | null> {
     this.axCheck({ op: "at", x, y }, false);
-    const a = this.apps.find((w) => w.open && !w.hidden && !w.minimized && x >= w.box[0] && x <= w.box[0] + w.box[2] && y >= w.box[1] && y <= w.box[1] + w.box[3]);
+    const a = this.topAt(x, y);
     return a ? { window: a.pid * 10, pid: a.pid, app: a.app, ...(a.window ? { title: a.window } : {}) } : null;
+  }
+
+  /** The app whose window is on top at a point of the screen. */
+  private topAt(x: number, y: number): FakeApp | undefined {
+    return this.apps.find((w) => w.open && !w.hidden && !w.minimized && !w.offSpace && x >= w.box[0] && x <= w.box[0] + w.box[2] && y >= w.box[1] && y <= w.box[1] + w.box[3]);
+  }
+
+  async appWindows(pid: number): Promise<AppWindow[]> {
+    this.axCheck({ op: "windows", pid }, false);
+    return this.apps
+      .filter((a) => a.pid === pid && a.open)
+      .map((a) => {
+        const onScreen = !a.hidden && !a.minimized && !a.offSpace;
+        // How much shows: a 6 x 6 sample of its frame against what is on top.
+        let hit = 0;
+        if (onScreen)
+          for (let i = 0; i < 6; i++)
+            for (let j = 0; j < 6; j++) if (this.topAt(a.box[0] + ((i + 0.5) / 6) * a.box[2], a.box[1] + ((j + 0.5) / 6) * a.box[3]) === a) hit++;
+        return { id: a.pid * 10, ...(a.window ? { title: a.window } : {}), frame: a.box, onScreen, shown: hit / 36, ax: true, ...(a.minimized ? { minimized: true as const } : {}) };
+      });
+  }
+
+  async windowShot(window: number, maxWidth = 1920): Promise<{ jpeg: Uint8Array; width: number; height: number }> {
+    this.alive();
+    const a = this.apps.find((x) => x.open && x.pid * 10 === window);
+    if (!a) throw new Error(`no window ${window}`);
+    this.log.push({ kind: "windowShot", window, maxWidth });
+    const w = Math.min(maxWidth, Math.round(this.width * a.box[2]));
+    return { jpeg: this.o.jpeg ?? DEFAULT_JPEG, width: w, height: Math.max(1, Math.round((this.height * a.box[3] * w) / (this.width * a.box[2]))) };
+  }
+
+  /** The app of a window id, open: NOT_FOUND otherwise. */
+  private windowApp(pid: number, window: number): FakeApp {
+    const a = this.apps.find((x) => x.open && x.pid === pid && x.pid * 10 === window);
+    if (!a) throw new AxError("NOT_FOUND", `the app has no window ${window}`);
+    return a;
+  }
+
+  async axPressIn(pid: number, window: number, x: number, y: number, o: { name?: string; count?: 1 | 2; menu?: boolean } = {}): Promise<AxPressedIn> {
+    if (this.o.viewOnly) throw new AxError("UNSUPPORTED", "view only: actions are off (SPACE_LIVEDESK_VIEW_ONLY)");
+    this.axCheck({ op: "press_in", pid, window });
+    const a = this.windowApp(pid, window);
+    this.log.push({ kind: "pressIn", pid, window, x, y, ...(o.name ? { name: o.name } : {}), ...(o.count === 2 ? { count: 2 } : {}), ...(o.menu ? { menu: true } : {}) });
+    const base = typeof this.o.tree === "function" ? this.o.tree({ window }) : (this.o.tree ?? DEFAULT_TREE);
+    // The tree's boxes are of the screen; the point is of the window.
+    const sx = a.box[0] + x * a.box[2];
+    const sy = a.box[1] + y * a.box[3];
+    const holds = (n: AxNode) => !!n.box && sx >= n.box[0] && sx <= n.box[0] + n.box[2] && sy >= n.box[1] && sy <= n.box[1] + n.box[3];
+    const want = o.name?.trim().toLowerCase();
+    const find = (n: AxNode): AxNode | undefined => (n.children ?? []).map(find).find((f) => f !== undefined) ?? ((want ? n.name?.trim().toLowerCase() === want : holds(n)) && (n.actions?.includes("press") || n.actions?.includes("focus")) ? n : undefined);
+    const hit = find(base);
+    if (!hit) throw new AxError("NOT_FOUND", want ? `no element named "${o.name}" in that window` : "nothing there can be pressed by accessibility");
+    const action = o.menu ? "menu" : hit.actions?.includes("press") ? "press" : "focus";
+    return { role: hit.role, ...(hit.name ? { name: hit.name } : {}), action, ...(o.count === 2 && action === "press" ? { count: 2 } : {}) };
+  }
+
+  async axScrollIn(pid: number, window: number, x: number, y: number, _dx: number, dy: number): Promise<AxScrolled> {
+    if (this.o.viewOnly) throw new AxError("UNSUPPORTED", "view only: actions are off (SPACE_LIVEDESK_VIEW_ONLY)");
+    this.axCheck({ op: "scroll_in", pid, window });
+    this.windowApp(pid, window);
+    this.log.push({ kind: "scrollIn", pid, window, x, y, dy });
+    return { how: "reveal", role: "group", moved: true };
+  }
+
+  async axTypeIn(pid: number, window: number, text: string): Promise<AxTyped> {
+    if (this.o.viewOnly) throw new AxError("UNSUPPORTED", "view only: actions are off (SPACE_LIVEDESK_VIEW_ONLY)");
+    this.axCheck({ op: "type_in", pid, window });
+    this.windowApp(pid, window);
+    this.log.push({ kind: "typeIn", pid, window, text });
+    return { how: "value", role: "textField", readBack: { length: text.length, equals: true } };
   }
 
   async axFocusedIn(pid: number): Promise<AxFocused | null> {
@@ -215,7 +288,7 @@ export class FakeDeskHost implements LiveDeskHost {
     return { role: best.n.role, ...(best.n.name ? { name: best.n.name } : {}), box: best.n.box!, distance: Math.round(best.d * 1000) };
   }
 
-  async inputBy(road: ClickRoad, pid: number, input: RoadInput): Promise<Clicked> {
+  async inputBy(road: ClickRoad, pid: number, input: RoadInput, _window?: number): Promise<Clicked> {
     if (this.o.viewOnly) throw new AxError("UNSUPPORTED", "view only: no input (SPACE_LIVEDESK_VIEW_ONLY)");
     if (road === "borrow" && (input.kind === "keys" || input.kind === "move")) throw new AxError("UNSUPPORTED", `the borrowed pointer carries no ${input.kind === "keys" ? "keys" : "hover"}`);
     const x = "x" in input ? input.x : 0;

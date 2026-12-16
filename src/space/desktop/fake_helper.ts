@@ -36,6 +36,12 @@
  * for an app action answers Notes (the default) or TextEdit with `changed` (a `hide` of a hidden app, an
  * `activate` of the app in front: false), anything else NOT_FOUND. FAKE_HELPER_AX_ERROR
  * (a code) fails every `ax` with it. FAKE_HELPER_SILENT ("snap,ax") leaves those unanswered.
+ * Windows as targets (docs/livedesk.md#windows-as-targets): `windows` lists Notes's two windows ("Shopping
+ * list", 7, in front; "Recipes", 9, on another desktop, with two tabs when asked), anything else none;
+ * `press_in` in window 9 presses what is named ("Save") or focuses the field at the point (`tree` true),
+ * `scroll_in` in 9 answers UNSUPPORTED ("nothing beyond"), `type_in` in 9 types after a press_in focused
+ * the field, else NOT_FOUND; any other window NOT_FOUND. `snap` with `window` 9 answers that window's
+ * picture (`window` in the answer), with another window an error.
  * `watchInput` on sends `userInput` pointer, then key. FAKE_HELPER_CHANGE_MS: the picture's bytes
  * change that often (otherwise every picture is the same); FAKE_HELPER_EXIT_MS: it exits that long after
  * starting, with a line on stderr.
@@ -127,6 +133,8 @@ let snapshotSeq = 0;
 const desk = { front: "Notes", hidden: new Set<string>() };
 /** "TextEdit" was opened (`open`): it has a window from then on. */
 let textEditOpen = false;
+/** A `press_in` focused the field of window 9 (`type_in` types there then). */
+let fieldFocused = false;
 /** A node's box as fractions of the display (a call, so prices/one-place.test.ts does not take it for a price row). */
 const box = (x: number, y: number, w: number, h: number): number[] => [x, y, w, h];
 const axAnswer = (m: Record<string, unknown>): Record<string, unknown> => {
@@ -172,6 +180,33 @@ const axAnswer = (m: Record<string, unknown>): Record<string, unknown> => {
     return { type: "ax", id, ok: true, clicked: m.road === "private" ? { rung: "private", window: 1, focus: true } : { rung: "borrow", restored: true, ms: 30 } };
   }
   if (m.op === "release") return { type: "ax", id, ok: true, released: 0 };
+  if (m.op === "windows") {
+    if (m.pid !== 501) return { type: "ax", id, ok: true, windows: [] };
+    return {
+      type: "ax",
+      id,
+      ok: true,
+      windows: [
+        { id: 7, title: "Shopping list", frame: box(0, 0.05, 0.5, 0.95), onScreen: true, shown: 1, ax: true, main: true },
+        { id: 9, title: "Recipes", frame: box(0.2, 0.1, 0.6, 0.8), onScreen: false, shown: 0, ax: true, ...(m.tabs ? { tabs: [{ name: "Soup", selected: true }, { name: "Bread", selected: false }] } : {}) },
+        { id: "bad", frame: box(0, 0, 1, 1) },
+      ],
+    };
+  }
+  if (m.op === "press_in" || m.op === "scroll_in" || m.op === "type_in") {
+    if (m.pid !== 501 || m.window !== 9) return { type: "ax", id, ok: false, code: "NOT_FOUND", message: `no window ${String(m.window)} of that app` };
+    if (m.op === "scroll_in") return { type: "ax", id, ok: false, code: "UNSUPPORTED", message: "that region cannot be scrolled by accessibility: nothing beyond its visible part" };
+    if (m.op === "type_in") {
+      if (!fieldFocused) return { type: "ax", id, ok: false, code: "NOT_FOUND", message: "no field is focused in that window" };
+      return { type: "ax", id, ok: true, typed: { how: "value", role: "textfield", readBack: { length: String(m.text).length, equals: true } } };
+    }
+    if (String(m.name ?? "").toLowerCase() === "save") return { type: "ax", id, ok: true, pressed: { role: "button", name: "Save", action: "press", web: true, tree: true, ...(m.count === 2 ? { count: 2 } : {}) } };
+    if (m.name === undefined) {
+      fieldFocused = true;
+      return { type: "ax", id, ok: true, pressed: { role: "textfield", name: "Title", action: "focus", box: box(0.1, 0.2, 0.5, 0.05), tree: false } };
+    }
+    return { type: "ax", id, ok: false, code: "NOT_FOUND", message: `no element named "${String(m.name)}" near there in that window` };
+  }
   if (m.op === "desk") {
     const action = String(m.action ?? "");
     if (!DESK.includes(action)) return { type: "ax", id, ok: false, code: "UNSUPPORTED", message: `unknown desk action ${action}` };
@@ -282,7 +317,10 @@ process.stdin.on("data", (d) => {
       const w = Math.min(want, sourceWidth!);
       const h = Math.round((sourceHeight! * w) / sourceWidth!);
       const id = (m as { id?: unknown }).id;
+      const win = (m as { window?: unknown }).window;
       if (process.env.FAKE_HELPER_SNAP_ERROR) event({ type: "snap", id, error: process.env.FAKE_HELPER_SNAP_ERROR });
+      else if (win !== undefined && win !== 9) event({ type: "snap", id, error: `no window ${String(win)} to capture` });
+      else if (win === 9) event({ type: "snap", id, width: Math.round(w * 0.6), height: Math.round(h * 0.8), window: 9, jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 9, 9, 0xff, 0xd9]).toString("base64") });
       else event({ type: "snap", id, width: w, height: h, jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xe0, w & 255, h & 255, 0xff, 0xd9]).toString("base64") });
     } else if (m.type === "ax" && !silent.includes("ax")) {
       event(axAnswer(m as Record<string, unknown>));

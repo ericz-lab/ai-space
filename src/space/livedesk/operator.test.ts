@@ -110,6 +110,29 @@ describe("OperatorRun", () => {
     expect(r).toMatchObject({ outcome: "failed", steps: 4, summary: expect.stringContaining("changed nothing visible") });
   });
 
+  test("a queued result is not counted as stuck: the run goes on to the next part", async () => {
+    const model = new FakeOperatorModel((n) => (n <= 5 ? { calls: [{ id: `f${n}`, name: "computer", args: { commands: "scroll 1 1 0 300" } }] } : { calls: [{ id: "x", name: "finish", args: { outcome: "failed", summary: "No." } }] }));
+    const r = await new OperatorRun("t", undefined, deps(model, async () => ({ outcome: { kind: "ok", result: {} }, result: { queued: true }, changed: false, toolMs: 0 }))).run();
+    expect(r).toMatchObject({ outcome: "failed", summary: "No." });
+  });
+
+  test("a task in one window: open_app with that window first, then every step sees that window's picture and is told it is not in front", async () => {
+    const model = new FakeOperatorModel((n) => (n === 1 ? { calls: [{ id: "c", name: "computer", args: { commands: 'click 500 500 "OK"' } }] } : { calls: [{ id: "x", name: "finish", args: { outcome: "done", summary: "Clicked." } }] }));
+    const acted: { name: string; args: unknown }[] = [];
+    const d = deps(model, async (call) => (acted.push({ name: call.name, args: call.args }), { outcome: { kind: "ok", result: { ok: true } }, changed: true, toolMs: 0 }));
+    d.tools = [tool("computer"), tool("open_app")];
+    d.screenshot = async () => ({ jpeg: new Uint8Array([9]), window: "LD|b0", inFront: false, undrawn: true });
+    const r = await new OperatorRun("click OK", "Google Chrome", d, "LD|").run();
+    expect(r).toMatchObject({ outcome: "done" });
+    expect(acted[0]).toEqual({ name: "open_app", args: { name: "Google Chrome", window: "LD|" } });
+    expect(acted[1]?.name).toBe("computer");
+    const said = JSON.stringify(model.requests[0]!.messages);
+    expect(said).toContain('The window now: \\"LD|b0\\" (not in front), a picture of that window alone');
+    expect(said).toContain("this picture may be older than your last steps");
+    // The opener is not a step.
+    expect(r.steps).toBe(1);
+  });
+
   test("only the first call of an answer runs; the others are answered not run", async () => {
     let acted = 0;
     const model = new FakeOperatorModel((n) =>
