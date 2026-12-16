@@ -114,6 +114,7 @@ export const liveDeskFeature: Feature = {
         failed: t("liveDeskOperatorFailed"),
         needs_person: t("liveDeskOperatorNeedsPerson"),
         stopped: t("liveDeskOperatorStopped"),
+        front: t("liveDeskOperatorFront"),
       },
       reasons: { stop: "", "client left": "", closed: "", idle: t("liveDeskReasonIdle"), max: t("liveDeskReasonMax"), "screen locked": t("liveDeskReasonLocked") },
       errors: {

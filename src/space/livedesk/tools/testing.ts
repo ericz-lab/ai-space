@@ -1,5 +1,5 @@
 /** A fake `DeskHost` and `ToolContext` for the tools' tests (not the shared fake_host.ts). */
-import { type AppWindow, type AxPressedIn, type AxScrolled, type AxTyped, AxError, type ActionEvent, type AxAction, type AxActed, type AxFocused, type AxFound, type AxPressed, type Clicked, type ClickRoad, type RoadInput, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskOp, type DeskPlace, type DeskInput, type Effect, type FrontApp, type InputMode, type NoteEvent, type OpenedApp, type TargetWindow, type ToolContext, type WindowAt } from "../types.ts";
+import { type AppWindow, type AxPressedIn, type AxScrolled, type AxTyped, AxError, type ActionEvent, type AxAction, type AxActed, type AxFocused, type AxFound, type AxPressed, type Clicked, type ClickRoad, type RoadInput, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskOp, type DeskPlace, type DeskInput, type Effect, type FrontApp, type FrontBack, type FrontBegun, type FrontDone, type InputMode, type NoteEvent, type OpenedApp, type TargetWindow, type ToolContext, type WindowAt } from "../types.ts";
 
 export class FakeHost implements DeskHost {
   width = 1000;
@@ -60,6 +60,12 @@ export class FakeHost implements DeskHost {
   typeInCalls: { pid: number; window: number; text: string }[] = [];
   /** The window each `inputBy` named, in order. */
   inputWindows: (number | undefined)[] = [];
+  /** The brief front: what `frontBegin` answers (or throws), the calls, and the window held in front now (`windowAt` answers it there). */
+  frontBegun: FrontBegun | Error = { token: "f1", raiseMs: 120, how: "the window server's front-process call", waitedMs: 0, prev: "TextEdit", prevPid: 300, desktop: false };
+  frontBack: FrontBack | Error = { restored: true, frontMs: 400, raiseMs: 120, backMs: 90, heldMs: 310 };
+  frontCalls: { pid: number; window: number; points: { x: number; y: number }[]; waitMs?: number }[] = [];
+  frontEnds: string[] = [];
+  held: { pid: number; window: number } | null = null;
 
   onFrame() {}
   onUserInput() {}
@@ -107,7 +113,20 @@ export class FakeHost implements DeskHost {
   }
   async windowAt(x: number, y: number) {
     this.windowAtCalls.push({ x, y });
+    if (this.held) return { window: this.held.window, pid: this.held.pid, app: this.apps.find((a) => a.pid === this.held?.pid)?.app ?? "App" };
     return this.windowAtFn(x, y);
+  }
+  async frontBegin(pid: number, window: number, o: { points?: { x: number; y: number }[]; waitMs?: number } = {}): Promise<FrontBegun> {
+    this.frontCalls.push({ pid, window, points: o.points ?? [], ...(o.waitMs !== undefined ? { waitMs: o.waitMs } : {}) });
+    if (this.frontBegun instanceof Error) throw this.frontBegun;
+    this.held = { pid, window };
+    return this.frontBegun;
+  }
+  async frontEnd(token: string): Promise<FrontBack> {
+    this.frontEnds.push(token);
+    this.held = null;
+    if (this.frontBack instanceof Error) throw this.frontBack;
+    return this.frontBack;
   }
   async axFocusedIn(pid: number) {
     this.focusedInCalls.push(pid);
@@ -179,6 +198,11 @@ export class FakeCtx implements ToolContext {
   operatorTask?: string;
   /** What `targetWindow` was told, in order. */
   windowsSet: (TargetWindow | undefined)[] = [];
+  /** What `front` was told (the brief fronts), in order. */
+  fronts: FrontDone[] = [];
+  front(f: FrontDone) {
+    this.fronts.push(f);
+  }
   constructor(public host: FakeHost = new FakeHost()) {}
   targetWindow(w: TargetWindow | undefined) {
     this.windowsSet.push(w);

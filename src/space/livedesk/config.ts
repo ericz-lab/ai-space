@@ -12,6 +12,7 @@ import { isOn } from "../terminal/config.ts";
  *   SPACE_LIVEDESK_FOREGROUND=0      1 = it may take the person's pointer and keyboard when the background cannot do a step
  *   SPACE_LIVEDESK_PRIVATE_INPUT=1   0 = a background click never takes the private macOS route (SkyLight's post to one app)
  *   SPACE_LIVEDESK_BORROW_POINTER=1  0 = a background click never borrows the idle pointer for one click
+ *   SPACE_LIVEDESK_BRIEF_FRONT=1     0 = a window that is not in front is never brought forward briefly for keys, a page's scroll or a drag
  *   SPACE_LIVEDESK_OPERATOR_MODEL=   provider/model of a gateway chat model with vision and tools on an openai base: the Operator
  *   SPACE_LIVEDESK_OPERATOR=         0 = the voice model acts on the screen itself (single-model mode); default on when an Operator model is set
  *   SPACE_LIVEDESK_OPERATOR_EFFORT=  the Operator's reasoning_effort (minimal, low, medium, high); empty = the model's default
@@ -44,6 +45,12 @@ export type LivedeskConfig = {
    */
   privateInput: boolean;
   borrowPointer: boolean;
+  /**
+   * The brief front (docs/livedesk.md#brief-front), on unless set to 0: a target window that is not in front is
+   * brought forward for the lines the covered road cannot do, and what was in front is put back. Off: those
+   * lines are refused with the reason (a page's scroll is sent and QUEUED, as before).
+   */
+  briefFront: boolean;
   /** The dry run (docs/livedesk.md#trying-it-without-a-model): no model, no key, no screen touched. */
   fake: boolean;
   /**
@@ -161,7 +168,7 @@ export function loadLivedeskConfig(env: Record<string, string | undefined> = pro
 
   return {
     // The dry run is a way to see Live Desk at all: it needs no second switch.
-    config: { enabled: isOn(env.SPACE_LIVEDESK) || fake, model, idleMs, maxMs, denyApps, viewOnly: isOn(env.SPACE_LIVEDESK_VIEW_ONLY), foreground: isOn(env.SPACE_LIVEDESK_FOREGROUND), privateInput: !isOff(env.SPACE_LIVEDESK_PRIVATE_INPUT), borrowPointer: !isOff(env.SPACE_LIVEDESK_BORROW_POINTER), fake, operatorModel, operator: !isOff(env.SPACE_LIVEDESK_OPERATOR), operatorEffort },
+    config: { enabled: isOn(env.SPACE_LIVEDESK) || fake, model, idleMs, maxMs, denyApps, viewOnly: isOn(env.SPACE_LIVEDESK_VIEW_ONLY), foreground: isOn(env.SPACE_LIVEDESK_FOREGROUND), privateInput: !isOff(env.SPACE_LIVEDESK_PRIVATE_INPUT), borrowPointer: !isOff(env.SPACE_LIVEDESK_BORROW_POINTER), briefFront: !isOff(env.SPACE_LIVEDESK_BRIEF_FRONT), fake, operatorModel, operator: !isOff(env.SPACE_LIVEDESK_OPERATOR), operatorEffort },
     warnings,
   };
 }

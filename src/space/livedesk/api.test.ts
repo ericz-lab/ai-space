@@ -22,6 +22,8 @@ const host = (): LiveHost => ({
   appWindows: async () => [], windowShot: async () => ({ jpeg: new Uint8Array(1), width: 10, height: 10 }),
   axPressIn: async () => ({ role: "button", action: "press" }), axScrollIn: async () => ({ how: "reveal", role: "group" }),
   axTypeIn: async () => ({ how: "value", role: "textField", readBack: { length: 0, equals: true } }),
+  frontBegin: async () => ({ token: "", raiseMs: 0, how: "", waitedMs: 0, prev: "", desktop: false }),
+  frontEnd: async () => ({ restored: true, frontMs: 0, raiseMs: 0, backMs: 0, heldMs: 0 }),
 });
 
 let server: ReturnType<typeof Bun.serve> | undefined;

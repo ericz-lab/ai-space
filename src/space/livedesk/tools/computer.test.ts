@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { type AppWindow, AxError, Cancelled } from "../types.ts";
 import { computerTool, HUMAN, parseCommands, SYSTEM_CHORDS, systemChord, type Chord, type Timing } from "./computer.ts";
 import { deskTool } from "./desk.ts";
+import { FRONT_MAX } from "./front.ts";
 import { type DeskTarget, openAppTool } from "./open.ts";
 import { FakeCtx } from "./testing.ts";
 import { uiTools } from "./ui.ts";
@@ -831,11 +832,11 @@ describe("computer in a window not in front", () => {
     expect(String(r.check)).toContain("did not change");
   });
 
-  test("a scroll accessibility cannot do is queued once to that window by the private route; a second in the same request sends nothing", async () => {
+  test("with the brief front off, a scroll accessibility cannot do is queued once to that window by the private route; a second in the same request sends nothing", async () => {
     const ctx = covered();
     ctx.host.scrollIn = new AxError("UNSUPPORTED", "that region cannot be scrolled by accessibility while its window is not in front: nothing beyond. Scrolling it needs the window in front (ask the person to show it).");
     // One tool for the session, as Live Desk makes it: it remembers what it queued.
-    const tool = computerTool([], FAST);
+    const tool = computerTool([], FAST, { briefFront: false });
     const r = (await tool.run({ commands: "scroll 500 500 0 300", app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
     expect(r).toMatchObject({ ok: true, queued: true });
     expect(String(r.check)).toContain("QUEUED");
@@ -851,18 +852,18 @@ describe("computer in a window not in front", () => {
     expect(ctx.host.clickCalls).toHaveLength(2);
   });
 
-  test("a native app's region that cannot scroll stops with the true reason; nothing else is tried", async () => {
+  test("with the brief front off, a native app's region that cannot scroll stops with the true reason; nothing else is tried", async () => {
     const ctx = covered();
     ctx.host.windows[300] = [{ id: 3001, title: "Notes 2", frame: [0, 0, 0.5, 0.5], onScreen: false, shown: 0, ax: true }];
     ctx.windowGrid = 3001;
     ctx.host.scrollIn = new AxError("UNSUPPORTED", "that region cannot be scrolled by accessibility while its window is not in front: nothing beyond. Scrolling it needs the window in front (ask the person to show it).");
-    const r = (await computerTool([], FAST).run({ commands: "scroll 500 500 0 300", app: "TextEdit", window: "Notes 2" }, ctx)) as Record<string, unknown>;
+    const r = (await computerTool([], FAST, { briefFront: false }).run({ commands: "scroll 500 500 0 300", app: "TextEdit", window: "Notes 2" }, ctx)) as Record<string, unknown>;
     expect(JSON.stringify(r)).toContain("cannot be scrolled by accessibility");
     expect(JSON.stringify(r)).toContain("needs the window in front");
     expect(ctx.host.clickCalls).toEqual([]);
   });
 
-  test("text is set into the focused field by accessibility; Enter, keys and drags are refused with the reason", async () => {
+  test("text is set into the focused field by accessibility; with the brief front off, Enter, keys and drags are refused with the reason", async () => {
     const ctx = covered();
     const r = (await computerTool([], FAST).run({ commands: 'type "hello"', app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
     expect(r).toMatchObject({ ok: true, rung: "accessibility (covered)", changed: true });
@@ -872,11 +873,20 @@ describe("computer in a window not in front", () => {
       ["key cmd+a", "keys reach only the app's window in front"],
       ["drag 100 100 600 600", "reach only what is on top"],
     ] as const) {
-      const n = (await computerTool([], FAST).run({ commands, app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+      const n = (await computerTool([], FAST, { briefFront: false }).run({ commands, app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
       expect(JSON.stringify(n)).toContain(why);
     }
     expect(ctx.host.sent).toEqual([]);
     expect(ctx.host.deskCalls).toEqual([]);
+    expect(ctx.host.frontCalls).toEqual([]);
+  });
+
+  test("what the covered road can do never brings the window forward", async () => {
+    const ctx = covered();
+    await computerTool([], FAST).run({ commands: 'click 500 500 "LD-BRAVO"\ntype "hello"', app: "Chrome", window: "LD|" }, ctx);
+    expect(ctx.host.pressInCalls).toHaveLength(1);
+    expect(ctx.host.typeInCalls).toHaveLength(1);
+    expect(ctx.host.frontCalls).toEqual([]);
   });
 
   test("a window name that matches none lists the app's windows", async () => {
@@ -885,5 +895,112 @@ describe("computer in a window not in front", () => {
     expect(r.ok).toBe(false);
     expect(JSON.stringify(r)).toContain("Inbox");
     expect(ctx.host.pressInCalls).toEqual([]);
+  });
+});
+
+// docs/livedesk.md#brief-front: what the covered road cannot do brings the window forward for a moment.
+describe("the brief front", () => {
+  const OFF: AppWindow = { id: 4001, title: "LD|b0", frame: [0.2, 0.1, 0.5, 0.5], onScreen: false, shown: 0, ax: true };
+  const covered = () => {
+    const ctx = new FakeCtx();
+    ctx.host.targetedInput = true;
+    ctx.host.windows[400] = [{ id: 4000, title: "Inbox", frame: [0, 0, 1, 1], onScreen: true, shown: 1, ax: true, main: true }, OFF];
+    ctx.windowGrid = 4001;
+    ctx.request = 1;
+    return ctx;
+  };
+  const keyEvents = (ctx: FakeCtx) => ctx.host.sent.filter((i) => i.type === "key");
+
+  test("type then key enter: the text by accessibility, the window forward once for Enter, then the person's app back", async () => {
+    const ctx = covered();
+    const r = (await computerTool([], FAST).run({ commands: 'type "hello"\nkey enter', app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+    expect(ctx.host.typeInCalls).toEqual([{ pid: 400, window: 4001, text: "hello" }]);
+    expect(ctx.host.frontCalls).toHaveLength(1);
+    expect(ctx.host.frontCalls[0]).toMatchObject({ pid: 400, window: 4001, points: [] });
+    // Enter went by pid while the window was in front, down and up.
+    expect(keyEvents(ctx).map((i) => (i.type === "key" ? [i.code, i.down, i.target?.pid] : []))).toEqual([["Enter", true, 400], ["Enter", false, 400]]);
+    expect(ctx.host.frontEnds).toEqual(["f1"]);
+    expect(r).toMatchObject({ ok: true, ran: 2, rung: "brief front", front: { frontMs: 400, raiseMs: 120, restored: true } });
+    expect(String(r.check)).toContain("brought it in front for 0.4 s, then put TextEdit back in front");
+    expect(ctx.fronts).toEqual([expect.objectContaining({ app: "Chrome", window: 4001, frontMs: 400, restored: true, desktop: false })]);
+    expect(ctx.host.deskCalls).toEqual([]);
+  });
+
+  test("a page's scroll accessibility cannot do goes by the private rung at the screen's point while it is in front, not queued", async () => {
+    const ctx = covered();
+    ctx.host.scrollIn = new AxError("UNSUPPORTED", "that region cannot be scrolled by accessibility while its window is not in front: nothing beyond.");
+    const r = (await computerTool([], FAST).run({ commands: "scroll 500 500 0 300\nscroll 500 500 0 300", app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+    expect(r.queued).toBeUndefined();
+    // The window's grid point 500 500 is the screen's 0.45 0.35; both lines in one bring-forward.
+    expect(ctx.host.frontCalls).toEqual([{ pid: 400, window: 4001, points: [{ x: 0.45, y: 0.35 }, { x: 0.45, y: 0.35 }], waitMs: 5000 }]);
+    expect(ctx.host.clickCalls).toEqual([
+      { road: "private", pid: 400, x: 0.45, y: 0.35, input: { kind: "scroll", x: 0.45, y: 0.35, dx: 0, dy: 300 } },
+      { road: "private", pid: 400, x: 0.45, y: 0.35, input: { kind: "scroll", x: 0.45, y: 0.35, dx: 0, dy: 300 } },
+    ]);
+    // Only the first tried accessibility: the second went straight by the ladder.
+    expect(ctx.host.scrollInCalls).toHaveLength(1);
+    expect(r).toMatchObject({ rung: "brief front", clicks: [{ line: 1, op: "scroll", rung: "private", front: true }, { line: 2, op: "scroll", rung: "private", front: true }] });
+    expect(ctx.host.frontEnds).toEqual(["f1"]);
+  });
+
+  test("a click with nothing of that name in the window's tree is a pointer click with the window in front", async () => {
+    const ctx = covered();
+    ctx.host.pressIn = new AxError("NOT_FOUND", "nothing named Canvas in that window");
+    await computerTool([], FAST).run({ commands: "click 500 500", app: "Chrome", window: "LD|" }, ctx);
+    expect(ctx.host.frontCalls).toHaveLength(1);
+    expect(ctx.host.clickCalls).toEqual([{ road: "private", pid: 400, x: 0.45, y: 0.35 }]);
+  });
+
+  test("a busy person: nothing is raised or sent, and the model is told to try later", async () => {
+    const ctx = covered();
+    ctx.host.frontBegun = new AxError("BUSY", "the person is using the pointer or the keyboard right now and did not stop for 5.0 s, so nothing was brought forward");
+    const r = (await computerTool([], FAST).run({ commands: "key enter", app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+    expect(r.ok).toBe(false);
+    expect(String(r.error)).toContain("never brought forward while they type");
+    expect(ctx.host.sent).toEqual([]);
+    expect(ctx.host.frontEnds).toEqual([]);
+  });
+
+  test("when it was not put back, the result says so, for the model to tell the person", async () => {
+    const ctx = covered();
+    ctx.host.frontBack = { restored: false, frontMs: 700, raiseMs: 100, backMs: 0, heldMs: 700, why: "the person used the keyboard or the mouse while the window was in front, so it was left as they have it" };
+    const r = (await computerTool([], FAST).run({ commands: "key enter", app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+    expect(String(r.check)).toContain("NOT put back");
+    expect(r).toMatchObject({ front: { restored: false } });
+  });
+
+  test("a window on another desktop: the result says the desktops were switched, and for how long", async () => {
+    const ctx = covered();
+    ctx.host.frontBegun = { token: "f2", raiseMs: 900, how: "LaunchServices", waitedMs: 0, prev: "Claude", prevPid: 77, desktop: true };
+    ctx.host.frontBack = { restored: true, frontMs: 1500, raiseMs: 900, backMs: 800, heldMs: 700 };
+    const r = (await computerTool([], FAST).run({ commands: "key enter", app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+    expect(String(r.check)).toContain("switched to its desktop and back (2.4 s in all, 1.5 s with it in front), then put Claude back in front");
+    expect(r).toMatchObject({ front: { desktop: "switched to its desktop and back" } });
+  });
+
+  test("cancelled while in front: what was in front is put back all the same", async () => {
+    const ctx = covered();
+    ctx.host.onSend = () => ctx.controller.abort();
+    await expect(computerTool([], FAST).run({ commands: "key enter\nkey tab", app: "Chrome", window: "LD|" }, ctx)).rejects.toThrow();
+    expect(ctx.host.frontEnds).toEqual(["f1"]);
+  });
+
+  test("at most FRONT_MAX brief fronts in one request; a new request may again", async () => {
+    const ctx = covered();
+    const tool = computerTool([], FAST);
+    for (let i = 0; i < FRONT_MAX; i++) expect(((await tool.run({ commands: "key enter", app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>).ok).toBe(true);
+    const r = (await tool.run({ commands: "key enter", app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+    expect(r.ok).toBe(false);
+    expect(String(r.error)).toContain(`brought forward ${FRONT_MAX} times for this task already`);
+    expect(ctx.host.frontCalls).toHaveLength(FRONT_MAX);
+    ctx.request = 2;
+    expect(((await tool.run({ commands: "key enter", app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>).ok).toBe(true);
+  });
+
+  test("off (SPACE_LIVEDESK_BRIEF_FRONT=0): keys are refused with the reason, nothing raised", async () => {
+    const ctx = covered();
+    const r = (await computerTool([], FAST, { briefFront: false }).run({ commands: "key enter", app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+    expect(r.ok).toBe(false);
+    expect(ctx.host.frontCalls).toEqual([]);
   });
 });

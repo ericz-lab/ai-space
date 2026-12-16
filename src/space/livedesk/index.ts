@@ -49,7 +49,7 @@ export function createLivedesk(opts: {
     config,
     resolveModel: fake ? () => ({ adapter: new FakeModel({ log }), model: FAKE_MODEL }) : () => resolveRealtime(opts.gateway, config.model, { log }),
     openHost: fake ? async () => new FakeDeskHost({ viewOnly: config.viewOnly }) : () => openDeskHost({ dataDir: opts.dataDir, env: opts.env, viewOnly: config.viewOnly, log }),
-    tools: (operator) => buildTools({ viewOnly: config.viewOnly, denyApps: config.denyApps, foreground: config.foreground, privateInput: config.privateInput, borrowPointer: config.borrowPointer, operator, delegate }),
+    tools: (operator) => buildTools({ viewOnly: config.viewOnly, denyApps: config.denyApps, foreground: config.foreground, privateInput: config.privateInput, borrowPointer: config.borrowPointer, briefFront: config.briefFront, operator, delegate }),
     resolveOperator: fake ? () => ({ model: FAKE_OPERATOR, make: () => new FakeOperatorModel(undefined, 600) }) : () => resolveOperator(opts.gateway, config, operatorLedgerRow(opts.model)),
     // What the desktop's own probe says a capture needs; an encoder for video is not one of Live Desk's needs.
     probe: fake ? async () => [] : async () => {

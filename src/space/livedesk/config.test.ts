@@ -5,7 +5,7 @@ import { livedeskPrompt } from "./prompt.ts";
 describe("loadLivedeskConfig", () => {
   test("defaults: off, 2m idle, 30m max, the built-in deny list", () => {
     const { config, warnings } = loadLivedeskConfig({});
-    expect(config).toEqual({ enabled: false, model: "", idleMs: 120_000, maxMs: 1_800_000, denyApps: [...BUILTIN_DENY_APPS], viewOnly: false, foreground: false, privateInput: true, borrowPointer: true, fake: false, operatorModel: "", operator: true, operatorEffort: "" });
+    expect(config).toEqual({ enabled: false, model: "", idleMs: 120_000, maxMs: 1_800_000, denyApps: [...BUILTIN_DENY_APPS], viewOnly: false, foreground: false, privateInput: true, borrowPointer: true, briefFront: true, fake: false, operatorModel: "", operator: true, operatorEffort: "" });
     expect(warnings).toEqual([]);
   });
 

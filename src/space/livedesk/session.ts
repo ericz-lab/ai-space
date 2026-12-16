@@ -96,7 +96,7 @@ export type SessionOptions = {
   openHost: () => Promise<LiveHost>;
   tools: Tool[];
   /** `foreground`: the person allowed taking their pointer when the background cannot do a step (SPACE_LIVEDESK_FOREGROUND), for the prompt. */
-  config: { idleMs: number; maxMs: number; viewOnly: boolean; foreground?: boolean };
+  config: { idleMs: number; maxMs: number; viewOnly: boolean; foreground?: boolean; /** The brief front (docs/livedesk.md#brief-front); default on. */ briefFront?: boolean };
   clock?: Clock;
   record?: (row: SessionRow) => void;
   log?: (line: string) => void;
@@ -522,6 +522,10 @@ export class LiveSession {
    * (`ToolContext.targetWindow`): the Operator's pictures and the evidence are of it alone.
    */
   private reqWindow: { request: number | undefined; w: TargetWindow } | undefined;
+  /** When each window was last drawn in front by a brief front (docs/livedesk.md#brief-front): its next picture is current. */
+  private readonly drawnAt = new Map<number, number>();
+  /** When the Operator's last picture of a window was taken. */
+  private opShotAt: number | undefined;
   /** The window the Operator's last picture showed alone: its steps' grid is that window's (`ToolContext.windowGrid`). */
   private opGrid: number | undefined;
   private opSeq = 0;
@@ -681,7 +685,7 @@ export class LiveSession {
     try {
       const rt = await this.opts.adapter.open({
         model: this.opts.model,
-        system: livedeskPrompt({ viewOnly: this.opts.config.viewOnly, language: this.language, tools: [...this.tools.keys()], foreground: this.opts.config.foreground === true }),
+        system: livedeskPrompt({ viewOnly: this.opts.config.viewOnly, language: this.language, tools: [...this.tools.keys()], foreground: this.opts.config.foreground === true, briefFront: this.opts.config.briefFront !== false }),
         tools: this.opts.tools.map((t) => t.decl),
         ...(this.language ? { language: this.language } : {}),
         onEvent: (e) => this.modelEvent(gen, e),
@@ -957,6 +961,14 @@ export class LiveSession {
       },
       effect: (e) => {
         if (!this.ended && this.effects.has(id)) this.effects.set(id, e);
+      },
+      front: (f) => {
+        if (this.ended) return;
+        this.trace.add("front", { id, app: f.app, window: f.window, frontMs: f.frontMs, raiseMs: f.raiseMs, backMs: f.backMs, waitedMs: f.waitedMs, restored: f.restored, desktop: f.desktop, how: f.how, ...(f.why ? { why: f.why } : {}) });
+        this.log(`brief front: ${f.app} ${f.frontMs} ms in front (raise ${f.raiseMs} ms, back ${f.backMs} ms)${f.desktop ? ", switched desktops" : ""}${f.restored ? "" : `, NOT put back: ${f.why ?? ""}`}`);
+        // Drawn while it was in front: the Operator's next picture of that window is current.
+        this.drawnAt.set(f.window, this.clock.now());
+        if (f.frontMs || f.raiseMs) this.send({ type: "operator", phase: "front", text: f.app, ms: f.raiseMs + f.frontMs });
       },
       targetWindow: (w) => {
         if (this.ended) return;
@@ -1753,7 +1765,7 @@ export class LiveSession {
       {
       model: op.model(),
       tools: op.tools,
-      system: operatorPrompt({ tools: names, foreground: this.opts.config.foreground === true }),
+      system: operatorPrompt({ tools: names, foreground: this.opts.config.foreground === true, briefFront: this.opts.config.briefFront !== false }),
       screenshot: (sig) => this.operatorShot(sig, task?.seq),
       act: (call, tool, sig) => this.operatorAct(task, call, tool, sig),
       status: (phase, text, extra) => {
@@ -1822,7 +1834,11 @@ export class LiveSession {
         const inFront = !!now && now.onScreen && now.shown >= 0.98;
         this.opGrid = w.id;
         this.trace.add("operator.shot", { ms: this.clock.now() - t0, bytes: s.jpeg.byteLength, window: w.id, ...(now ? { shown: now.shown, onScreen: now.onScreen } : {}) });
-        return { jpeg: s.jpeg, window: now?.title ?? w.title ?? w.app, inFront, ...(now && !inFront && now.shown <= 0.02 ? { undrawn: true } : {}) };
+        // A window that showed for a brief front since the last picture was drawn then: its picture is current.
+        const at = this.drawnAt.get(w.id);
+        const drawn = at !== undefined && at >= (this.opShotAt ?? Number.NEGATIVE_INFINITY);
+        this.opShotAt = this.clock.now();
+        return { jpeg: s.jpeg, window: now?.title ?? w.title ?? w.app, inFront, ...(now && !inFront && now.shown <= 0.02 && !drawn ? { undrawn: true } : {}), ...(drawn && !inFront ? { drawn: true } : {}) };
       }
       this.trace.add("operator.shot", { ms: this.clock.now() - t0, window: w.id, failed: true });
     }
@@ -2245,6 +2261,19 @@ class InputGate {
         const r = await host.axTypeIn(pid, window, text);
         hooks.rung?.({ rung: "accessibility (covered)", kind: "type", ms: Math.round(performance.now() - t0), keys: false });
         return r;
+      },
+      // The brief front (docs/livedesk.md#brief-front): a window brought forward for a moment, held by a manual pause only.
+      frontBegin: async (pid, window, o) => {
+        await this.wait(signal);
+        if (signal.aborted) throw cancelled();
+        acted();
+        return host.frontBegin(pid, window, o);
+      },
+      // Putting things back is never held, nor stopped by an abort.
+      frontEnd: async (token) => {
+        const b = await host.frontEnd(token);
+        hooks.rung?.({ rung: "brief front", kind: "front", ms: b.frontMs, keys: false });
+        return b;
       },
       send: (input) => {
         const key = input.type === "key" ? `${input.code}|${input.key}` : "";

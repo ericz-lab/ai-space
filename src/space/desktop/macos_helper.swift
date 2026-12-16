@@ -1358,8 +1358,14 @@ func targetedInput(_ pid: pid_t, _ queue: DispatchQueue) -> Input {
 /// `post` {pid, input}: the input message (`pointer`, `wheel`, `key`, `text`) for that process only.
 func postTo(_ m: [String: Any], on queue: DispatchQueue) {
   guard let pid = (m["pid"] as? NSNumber)?.int32Value, pid > 0, pid != getpid(), let inner = m["input"] as? [String: Any] else { return }
-  queue.async { targetedInput(pid, queue).handle(inner) }
+  queue.async {
+    targetedInput(pid, queue).handle(inner)
+    postedAt = ProcessInfo.processInfo.systemUptime
+  }
 }
+
+/// When input by pid last went out (uptime): its events may count in the HID state's idle times.
+var postedAt = 0.0
 
 /// The on-screen windows, front to back, as the window server lists them: not this helper's, not nearly
 /// transparent ones. Needs no grant (titles need Screen Recording).
@@ -4047,6 +4053,9 @@ final class PrivateRoad {
   }
 }
 
+/// When the private rung last posted (uptime): its events may count in the HID state's idle times.
+var privateAt = 0.0
+
 func privateInput(_ pid: pid_t, _ input: RoadInput, _ win: ListedWindow?, focus: Bool = true) throws -> [String: Any] {
   let sl: SkyLight
   switch SkyLight.loaded {
@@ -4066,6 +4075,7 @@ func privateInput(_ pid: pid_t, _ input: RoadInput, _ win: ListedWindow?, focus:
   let focused = win.flatMap { w in psn.map { sl.focusRecord($0, w.id, activated: true) } } ?? false
   defer { if focused, let psn, let win { _ = sl.focusRecord(psn, win.id, activated: false) } }
   try PrivateRoad(sl, pid, win).run(input)
+  privateAt = ProcessInfo.processInfo.systemUptime
   out["focus"] = focused
   out["ms"] = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
   return out
@@ -4075,6 +4085,23 @@ func privateInput(_ pid: pid_t, _ input: RoadInput, _ win: ListedWindow?, focus:
 let borrowIdle = 0.6
 /// When the last borrowed input ended (uptime), so its own events do not count as the person's.
 var borrowedAt = 0.0
+
+/// Why the person counts as busy now, nil when they are not: their pointer or keys moved within `borrowIdle`
+/// (the HID state, and the input watch's last sighting when it is on; the helper's own last borrowed input
+/// does not count), or a mouse button or a modifier key is down. The borrow rung and the brief front ask it.
+func personBusy() -> String? {
+  let now = ProcessInfo.processInfo.systemUptime
+  let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .scrollWheel, .keyDown, .flagsChanged]
+  let idle = types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 0
+  // Our own last borrowed input is the latest event when nothing came after it.
+  let ours = borrowedAt > 0 && idle + 0.05 >= now - borrowedAt
+  let person = userInputWatch.lastPerson > 0 ? now - userInputWatch.lastPerson : Double.infinity
+  if (!ours && idle < borrowIdle) || person < borrowIdle { return "the person is using the pointer or the keyboard right now" }
+  let down = [CGMouseButton.left, .right, .center].contains { CGEventSource.buttonState(.hidSystemState, button: $0) }
+  let mods: CGEventFlags = [.maskCommand, .maskShift, .maskControl, .maskAlternate]
+  if down || !CGEventSource.flagsState(.hidSystemState).intersection(mods).isEmpty { return "a mouse button or a modifier key is held down" }
+  return nil
+}
 
 /// The app whose window is on top at `p` as the borrow rung sees it, and the app in front.
 func borrowTop(_ p: CGPoint, _ region: CGRect) -> (top: (pid: pid_t, app: String)?, front: pid_t?) {
@@ -4118,21 +4145,8 @@ func borrowInput(_ pid: pid_t, _ input: RoadInput, _ region: CGRect) throws -> [
     out["ms"] = 0
     return out
   }
-  let now = ProcessInfo.processInfo.systemUptime
-  let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .scrollWheel, .keyDown, .flagsChanged]
-  let idle = types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 0
-  // Our own last borrowed input is the latest event when nothing came after it.
-  let ours = borrowedAt > 0 && idle + 0.05 >= now - borrowedAt
-  let person = userInputWatch.lastPerson > 0 ? now - userInputWatch.lastPerson : Double.infinity
-  if (!ours && idle < borrowIdle) || person < borrowIdle {
-    throw AxFail("BUSY", "the person is using the pointer or the keyboard right now, so it was not borrowed")
-  }
-  let down = [CGMouseButton.left, .right, .center].contains { CGEventSource.buttonState(.hidSystemState, button: $0) }
-  let mods: CGEventFlags = [.maskCommand, .maskShift, .maskControl, .maskAlternate]
-  if down || !CGEventSource.flagsState(.hidSystemState).intersection(mods).isEmpty {
-    throw AxFail("BUSY", "a mouse button or a modifier key is held down, so the pointer was not borrowed")
-  }
-  let start = now
+  if let busy = personBusy() { throw AxFail("BUSY", "\(busy), so the pointer was not borrowed") }
+  let start = ProcessInfo.processInfo.systemUptime
   let saved = CGEvent(source: nil)?.location
   let source = CGEventSource(stateID: .privateState)
   source?.userData = injectedMark
@@ -4242,6 +4256,250 @@ func axClick(_ m: [String: Any]) throws -> [String: Any] {
   default:
     throw AxFail("UNSUPPORTED", "unknown road \(m["road"] as? String ?? "")")
   }
+}
+
+// The brief front (docs/livedesk.md#brief-front): a window that is not in front is brought forward for the
+// few lines the covered road cannot do (keys, a page's scroll, a drag), and what was in front is put back.
+// The person chose this on 2026-12-16 ("直接短暂切前台"): without asking each time, but never while they type.
+
+/// One window held in front: what was in front before it, and when it came (uptimes).
+final class FrontHold {
+  let token: String
+  let pid: pid_t
+  let wid: UInt32
+  let prevPid: pid_t?
+  let prevWid: UInt32?
+  let prevName: String
+  let asked: Double
+  var shown = 0.0
+  /// The window was on another desktop (Space): raising it switched desktops.
+  let otherDesktop: Bool
+  var answer: [String: Any]?
+  init(token: String, pid: pid_t, wid: UInt32, prevPid: pid_t?, prevWid: UInt32?, prevName: String, asked: Double, otherDesktop: Bool) {
+    self.token = token
+    self.pid = pid
+    self.wid = wid
+    self.prevPid = prevPid
+    self.prevWid = prevWid
+    self.prevName = prevName
+    self.asked = asked
+    self.otherDesktop = otherDesktop
+  }
+}
+
+/// The holds not put back yet, and the last answers of those put back (only `axQueue` touches them).
+var frontHolds: [String: FrontHold] = [:]
+var frontSeq = 0
+/// A hold no `front_end` came for is put back after this long (the Server went away mid-step).
+let frontHoldMax = 6.0
+
+func uptimeMs(since t: Double) -> Int { Int(((ProcessInfo.processInfo.systemUptime - t) * 1000).rounded()) }
+
+/// The window is the one the person sees in front: its app is the window list's front app and, at each point
+/// (global points), the window on top is that window; with no point, it is its app's topmost window.
+func windowInFront(_ pid: pid_t, _ wid: UInt32, _ points: [CGPoint]) -> Bool {
+  guard windowListFront()?.pid == pid else { return false }
+  if points.isEmpty { return appWindows(pid).first?.id == wid }
+  return points.allSatisfy { topWindowAt($0)?.id == wid }
+}
+
+/// `ok` for `seconds` at most, and still so 40 ms later (a desktop switch passes through states that flip).
+func waitSteady(_ seconds: Double, _ ok: () -> Bool) -> Bool {
+  waitForFast(seconds) {
+    guard ok() else { return false }
+    usleep(40_000)
+    return ok()
+  }
+}
+
+/// `waitFor`, polling every 15 ms: the brief front counts its milliseconds.
+func waitForFast(_ seconds: Double, _ ok: () -> Bool) -> Bool {
+  let until = ProcessInfo.processInfo.systemUptime + seconds
+  while true {
+    if ok() { return true }
+    if ProcessInfo.processInfo.systemUptime >= until { return false }
+    usleep(15_000)
+  }
+}
+
+/// Raises one window and brings its app forward, fastest way first, until `shown` holds: the window made
+/// its app's main one and raised (AXMain, AXRaise); on this desktop the window server's front-process call
+/// with that window (the app switcher's, no desktop switch); else, or when that showed nothing,
+/// LaunchServices opening the app in front (switches to the window's desktop), then
+/// `NSRunningApplication.activate`. The way that showed it, or nil.
+func raiseForFront(_ pid: pid_t, _ wid: UInt32, otherDesktop: Bool, _ shown: () -> Bool) -> String? {
+  let ax = axTrusted() ? axWindowFor(pid, wid) : nil
+  func raiseAx() {
+    guard let ax else { return }
+    _ = axSetBool(ax, kAXMainAttribute, true)
+    _ = AXUIElementPerformAction(ax, kAXRaiseAction as CFString)
+  }
+  raiseAx()
+  if !otherDesktop, frontProcess(wid) != nil, waitSteady(0.7, shown) { return "the window server's front-process call" }
+  if let app = fresh(pid), let url = app.bundleURL {
+    _ = try? launchApp(url, name: app.localizedName ?? "pid \(pid)", activates: true)
+    // The app came forward with its main window: the one asked for, raised again in case another one came.
+    if waitSteady(otherDesktop ? 3 : 1.5, { windowListFront()?.pid == pid }) {
+      if shown() { return "LaunchServices" }
+      raiseAx()
+      if waitSteady(0.6, shown) { return "LaunchServices, then AXRaise" }
+    }
+  }
+  _ = fresh(pid)?.activate(options: [])
+  raiseAx()
+  if waitSteady(1.2, shown) { return "NSRunningApplication.activate" }
+  return nil
+}
+
+/// Puts back what was in front before the hold, unless the person changed things meanwhile: then it is left
+/// as they put it. The answer: `restored`, how long the window was in front (`frontMs`: from when it showed
+/// to when the app before it showed again), `backMs`, and why not.
+func frontRestore(_ h: FrontHold, auto: Bool) -> [String: Any] {
+  if let a = h.answer { return a }
+  let t0 = ProcessInfo.processInfo.systemUptime
+  var out: [String: Any] = ["raiseMs": Int(((h.shown - h.asked) * 1000).rounded())]
+  if auto { out["auto"] = true }
+  func done(_ restored: Bool, _ why: String?, _ how: String? = nil) -> [String: Any] {
+    out["restored"] = restored
+    if let why { out["why"] = why }
+    if let how { out["how"] = how }
+    out["backMs"] = uptimeMs(since: t0)
+    out["frontMs"] = uptimeMs(since: h.shown)
+    out["heldMs"] = Int(((t0 - h.shown) * 1000).rounded())
+    h.answer = out
+    return out
+  }
+  // The person's own presses since the window came: the watch when it is on, else the HID state's (unless
+  // the last event there was the helper's own).
+  let now = t0
+  var pressed = userInputWatch.lastPress > h.asked
+  var kind = pressed ? userInputWatch.lastPressKind : ""
+  if !userInputWatch.on {
+    // A modifier alone is a key to a page (its keydown): measured 2026-12-16, a page counted one during a hold.
+    let types: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown, .flagsChanged]
+    let idle = types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? .infinity
+    let ours = max(privateAt, postedAt, borrowedAt)
+    if idle < now - h.asked && !(ours > h.asked && idle + 0.05 >= now - ours) { pressed = true; kind = "the keyboard or the mouse" }
+  }
+  if pressed { return done(false, "the person used \(kind) while the window was in front, so it was left as they have it") }
+  let front = windowListFront()?.pid
+  if let front, front != h.pid, front != h.prevPid {
+    return done(false, "\(fresh(front)?.localizedName ?? "another app") came in front meanwhile, so nothing was put back")
+  }
+  guard let prev = h.prevPid else { return done(true, "no app was in front before") }
+  // Back means the app is in front and its window is on top again, over the window that was brought
+  // forward: measured 2026-12-16, Telegram was the active app again ~1 s before its window was over Chrome's.
+  let back = { () -> Bool in
+    guard windowListFront()?.pid == prev else { return false }
+    let listed = listedWindows().filter { $0.layer == 0 }
+    guard let pw = h.prevWid else { return listed.first?.pid == prev }
+    guard appWindows(prev).first?.id == pw else { return false }
+    guard let mine = listed.firstIndex(where: { $0.id == pw }) else { return false }
+    let theirs = listed.firstIndex { $0.id == h.wid }
+    return theirs == nil || mine < theirs!
+  }
+  if back() { return done(true, nil) }
+  let ax = (axTrusted() && h.prevWid != nil) ? axWindowFor(prev, h.prevWid!) : nil
+  if let ax {
+    if prev == h.pid { _ = axSetBool(ax, kAXMainAttribute, true) }
+    _ = AXUIElementPerformAction(ax, kAXRaiseAction as CFString)
+  }
+  if prev == h.pid {
+    if waitSteady(0.6, back) { return done(true, nil, "AXRaise") }
+  } else {
+    if !h.otherDesktop, let pw = h.prevWid, frontProcess(pw) != nil {
+      if waitSteady(0.7, back) { return done(true, nil, "the window server's front-process call") }
+      // In front but not yet on top: raise its window again once the app has taken the activation.
+      if let ax { _ = AXUIElementPerformAction(ax, kAXRaiseAction as CFString) }
+      if waitSteady(0.8, back) { return done(true, nil, "the window server's front-process call, then AXRaise") }
+    }
+    if let app = fresh(prev), let url = app.bundleURL {
+      let asked = ProcessInfo.processInfo.systemUptime
+      _ = try? launchApp(url, name: app.localizedName ?? "pid \(prev)", activates: true)
+      let answered = uptimeMs(since: asked)
+      if waitSteady(h.otherDesktop ? 3 : 1.5, back) { return done(true, nil, "LaunchServices (answered in \(answered) ms)") }
+    }
+    _ = fresh(prev)?.activate(options: [])
+    if waitSteady(1.2, back) { return done(true, nil, "NSRunningApplication.activate") }
+  }
+  return done(false, "macOS did not put \(h.prevName) back in front: \(frontWords())")
+}
+
+/// `ax` `front_begin` {pid, window, points?: [[x, y]] (fractions of the captured display), waitMs?}: waits up
+/// to `waitMs` (default 5 s) for the person to be idle (`personBusy`), remembers the app and window in front,
+/// raises the window and waits until the window server shows it on top at the points. Answers `{front:
+/// {token, raiseMs, how, waitedMs, prev, prevPid?, desktop}}`; BUSY when the person did not stop in time
+/// (nothing was raised), FAILED when it did not come (what was in front is put back first).
+func frontBegin(_ m: [String: Any]) throws -> [String: Any] {
+  if opts.viewOnly { throw AxFail("UNSUPPORTED", "view only: nothing is brought forward (--view-only)") }
+  guard input != nil || (opts.testPattern && opts.testInput) else { throw AxFail("UNSUPPORTED", "input is not allowed to this helper") }
+  guard let pid = (m["pid"] as? NSNumber)?.int32Value, pid > 0, pid != getpid() else { throw AxFail("NOT_FOUND", "which app? (pid)") }
+  guard let wid = (m["window"] as? NSNumber)?.uint32Value, wid > 0 else { throw AxFail("NOT_FOUND", "which window?") }
+  let region = axRegion()
+  let points = (m["points"] as? [[NSNumber]] ?? []).prefix(8).compactMap { p -> CGPoint? in
+    guard p.count == 2 else { return nil }
+    let fx = min(max(p[0].doubleValue, 0), 1)
+    let fy = min(max(p[1].doubleValue, 0), 1)
+    return CGPoint(x: region.minX + min(fx * region.width, region.width - 1), y: region.minY + min(fy * region.height, region.height - 1))
+  }
+  frontSeq += 1
+  let token = "f\(frontSeq)"
+  if opts.testPattern {
+    let prev = fakeDesk.front
+    let h = FrontHold(token: token, pid: pid, wid: wid, prevPid: prev, prevWid: nil, prevName: fakeApps.first { $0.pid == prev }?.name ?? "", asked: ProcessInfo.processInfo.systemUptime, otherDesktop: false)
+    h.shown = h.asked
+    fakeDesk.front = pid
+    frontHolds[token] = h
+    return ["front": ["token": token, "raiseMs": 0, "how": "test pattern", "waitedMs": 0, "prev": h.prevName, "prevPid": Int(prev), "desktop": false]]
+  }
+  guard let entry = appWindowEntry(pid, wid) else { throw AxFail("NOT_FOUND", "no window \(wid) of that app (it was closed?)") }
+  // A quiet moment first: a key the person types must never land in the window brought forward.
+  let waitS = min(max((m["waitMs"] as? NSNumber)?.doubleValue ?? 5000, 0), 10_000) / 1000
+  let w0 = ProcessInfo.processInfo.systemUptime
+  var busy = personBusy()
+  while busy != nil, ProcessInfo.processInfo.systemUptime - w0 < waitS {
+    usleep(50_000)
+    busy = personBusy()
+  }
+  if let busy { throw AxFail("BUSY", "\(busy) and did not stop for \(String(format: "%.1f", waitS)) s, so nothing was brought forward") }
+  let waited = uptimeMs(since: w0)
+  let shown = { windowInFront(pid, wid, points) }
+  if shown() { return ["front": ["token": "", "raiseMs": 0, "how": "already in front", "waitedMs": waited, "prev": "", "desktop": false]] }
+  let prev = windowListFront()
+  let prevPid = prev?.pid
+  let prevWid = prevPid.flatMap { p in appWindows(p).first?.id }
+  let h = FrontHold(
+    token: token, pid: pid, wid: wid, prevPid: prevPid, prevWid: prevWid, prevName: prev?.name ?? "", asked: ProcessInfo.processInfo.systemUptime,
+    otherDesktop: !entry.onScreen)
+  guard let how = raiseForFront(pid, wid, otherDesktop: h.otherDesktop, shown) else {
+    h.shown = ProcessInfo.processInfo.systemUptime
+    let back = frontRestore(h, auto: false)
+    throw AxFail("FAILED", "macOS did not bring the window forward in \(uptimeMs(since: h.asked)) ms (\(frontWords()))\(back["restored"] as? Bool == true ? "; \(h.prevName) is in front again" : "")")
+  }
+  h.shown = ProcessInfo.processInfo.systemUptime
+  frontHolds[token] = h
+  // Never left in front: a hold no front_end came for goes back by itself.
+  DispatchQueue.global().asyncAfter(deadline: .now() + frontHoldMax) {
+    axQueue.async {
+      if let h = frontHolds[token], h.answer == nil { _ = frontRestore(h, auto: true) }
+    }
+  }
+  var out: [String: Any] = ["token": token, "raiseMs": Int(((h.shown - h.asked) * 1000).rounded()), "how": how, "waitedMs": waited, "prev": h.prevName, "desktop": h.otherDesktop]
+  if let prevPid { out["prevPid"] = Int(prevPid) }
+  return ["front": out]
+}
+
+/// `ax` `front_end` {token}: puts back what was in front before `front_begin` (`frontRestore`); answers
+/// `{back: {restored, frontMs, raiseMs, backMs, heldMs, why?, auto?}}`.
+func frontEnd(_ m: [String: Any]) throws -> [String: Any] {
+  let token = m["token"] as? String ?? ""
+  guard let h = frontHolds[token] else { throw AxFail("NOT_FOUND", "no window is held in front under \(token)") }
+  frontHolds[token] = nil
+  if opts.testPattern {
+    if let p = h.prevPid { fakeDesk.front = p }
+    return ["back": ["restored": true, "frontMs": 0, "raiseMs": 0, "backMs": 0, "heldMs": 0]]
+  }
+  return ["back": frontRestore(h, auto: false)]
 }
 
 // Opening an app without bringing it forward, and the window at a point (docs/livedesk.md#two-pointers).
@@ -4980,6 +5238,13 @@ func axHandle(_ m: [String: Any]) {
       // The ladder's private and borrow rungs: input, not the tree (a covered window needs no grant to be told).
       event(["type": "ax", "id": id, "ok": true, "clicked": try axClick(m)["clicked"]!])
       return
+    case "front_begin":
+      // The brief front (docs/livedesk.md#brief-front): the window server and LaunchServices; AXRaise when granted.
+      event(["type": "ax", "id": id, "ok": true, "front": try frontBegin(m)["front"]!])
+      return
+    case "front_end":
+      event(["type": "ax", "id": id, "ok": true, "back": try frontEnd(m)["back"]!])
+      return
     case "desk":
       // Each action says whether it needs the grant (the window actions do).
       var out = try axDesk(m)
@@ -5050,13 +5315,18 @@ final class UserInputWatch {
   var last = 0.0
   /// When the person's own input was last seen (uptime; 0: not while the watch was on), for the borrow rung.
   var lastPerson = 0.0
+  /// When the person last pressed a key or a button or turned the wheel (not a plain move): the brief front
+  /// leaves things as they put them when they did, during it.
+  var lastPress = 0.0
+  /// What that press was ("key", "a modifier key", "the mouse button", "the scroll wheel"), for the reason given.
+  var lastPressKind = ""
 
   /// Creates the tap, disabled, when this process may listen without a prompt; false when it cannot.
   func prepare() -> Bool {
     guard CGPreflightListenEventAccess() || AXIsProcessTrusted() else { return false }
     let types: [CGEventType] = [
       .mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .rightMouseDragged,
-      .otherMouseDragged, .scrollWheel, .keyDown,
+      .otherMouseDragged, .scrollWheel, .keyDown, .flagsChanged,
     ]
     let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
     guard
@@ -5104,11 +5374,18 @@ final class UserInputWatch {
     let now = ProcessInfo.processInfo.systemUptime
     lock.lock()
     lastPerson = now
+    // A modifier counts when one is down: macOS sends a flagsChanged with none to an app it activates, which
+    // is not the person (measured 2026-12-16: holds were left as "the person pressed" with no one there).
+    let modDown = !e.flags.intersection([.maskCommand, .maskShift, .maskControl, .maskAlternate]).isEmpty
+    if type == .keyDown || type == .scrollWheel || type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown || (type == .flagsChanged && modDown) {
+      lastPress = now
+      lastPressKind = type == .keyDown ? "a key" : type == .flagsChanged ? "a modifier key" : type == .scrollWheel ? "the scroll wheel" : "a mouse button"
+    }
     // At most 4 a second: one says the person is there, more say nothing new.
     let due = now - last >= 0.25
     if due { last = now }
     lock.unlock()
-    if due { event(["type": "userInput", "kind": type == .keyDown ? "key" : "pointer"]) }
+    if due { event(["type": "userInput", "kind": type == .keyDown || type == .flagsChanged ? "key" : "pointer"]) }
   }
 }
 

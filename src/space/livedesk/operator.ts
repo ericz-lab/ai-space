@@ -81,7 +81,7 @@ type Done = { call: ToolCall; assistant: OperatorMessage; result: string };
  * The step's picture (docs/livedesk.md#windows-as-targets): `window`, the title of the target window it shows
  * alone (its grid is that window's); `inFront`, that window is in front on the screen.
  */
-export type OperatorShot = { jpeg: Uint8Array; window?: string; inFront?: boolean; /** None of it shows on the screen: the app may not redraw it, so the picture may be older than the last steps. */ undrawn?: boolean };
+export type OperatorShot = { jpeg: Uint8Array; window?: string; inFront?: boolean; /** None of it shows on the screen: the app may not redraw it, so the picture may be older than the last steps. */ undrawn?: boolean; /** It was drawn in front by a brief front since the last picture (docs/livedesk.md#brief-front): current, though it is behind again. */ drawn?: boolean };
 
 export class OperatorRun {
   private readonly ac = new AbortController();
@@ -287,7 +287,7 @@ export class OperatorRun {
       else out.push({ role: "user", content: "Call exactly one tool." });
     }
     const seen = window
-      ? `The window now: ${JSON.stringify(window.slice(0, 80))}${picture instanceof Uint8Array || picture?.inFront ? "" : " (not in front)"}, a picture of that window alone; its 0 to 1000 grid is the window's.${picture instanceof Uint8Array || !picture?.undrawn ? "" : " None of it shows on the screen, and a browser does not draw such a window: this picture may be older than your last steps, so trust what the results say changed (the window's tree), not the picture."}`
+      ? `The window now: ${JSON.stringify(window.slice(0, 80))}${picture instanceof Uint8Array || picture?.inFront ? "" : " (not in front)"}, a picture of that window alone; its 0 to 1000 grid is the window's.${picture instanceof Uint8Array || !picture?.undrawn ? "" : " None of it shows on the screen, and a browser does not draw such a window: this picture may be older than your last steps, so trust what the results say changed (the window's tree), not the picture."}${picture instanceof Uint8Array || !picture?.drawn ? "" : " It was brought forward briefly in the last step, so this picture shows it as it is now."}`
       : "The screen now (sharp screenshot, 0 to 1000 grid):";
     const words = `Step ${this.steps + 1}. ${last}\n${shot ? seen : "No screenshot could be taken this step."}`;
     out.push({ role: "user", content: shot ? [{ type: "text", text: words }, { type: "image_url", image_url: { url: `data:image/jpeg;base64,${Buffer.from(shot).toString("base64")}` } }] : words });

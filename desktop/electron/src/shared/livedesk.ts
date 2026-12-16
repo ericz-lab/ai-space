@@ -164,9 +164,11 @@ const serverMessage: Decoder<ServerMessage> = tagged("type", {
   check: object({ type: oneOf(["check"]), text: string }),
   operator: object({
     type: oneOf(["operator"]),
-    phase: oneOf(["started", "step", "done"]),
+    phase: oneOf(["started", "step", "done", "front"]),
     text: string,
     step: lenient(number),
+    // How long a window was brought forward (docs/livedesk.md#brief-front).
+    ms: lenient(number),
     // An outcome a newer Server adds is drawn as a plain end, not dropped.
     outcome: lenient(oneOf(operatorOutcomes)),
   }),

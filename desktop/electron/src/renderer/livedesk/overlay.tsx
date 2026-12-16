@@ -167,7 +167,7 @@ function Pill({ v, w, now }: { v: DeskView; w: DeskWords; now: number }) {
   const check = v.notice?.code === "check";
   // The Operator's progress: its template filled with the Server's words, no detail under it.
   const op = v.notice?.code?.startsWith("operator.") ? w.operator[v.notice.code.slice("operator.".length) as keyof DeskWords["operator"]] : undefined;
-  const opLine = op && v.notice ? op.replace("{step}", String(v.notice.step ?? "")).replace("{text}", v.notice.text) : undefined;
+  const opLine = op && v.notice ? op.replace("{step}", String(v.notice.step ?? "")).replace("{seconds}", ((v.notice.ms ?? 0) / 1000).toFixed(1)).replace("{text}", v.notice.text) : undefined;
   const said = opLine ?? (check ? w.check : v.notice?.code ? w.errors[v.notice.code as keyof DeskWords["errors"]] : undefined);
   const hint = ended ? "" : v.state === "acting" ? `${w.esc} · ${w.hint}` : w.hint;
   // Ended with no session behind it: a notice alone (the Space is another machine, Live Desk is off there).

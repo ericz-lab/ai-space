@@ -1,5 +1,5 @@
 import type { LiveDeskHost } from "./host.ts";
-import { type AppWindow, type AxAction, AxError, type AxErrorCode, type AxFocused, type AxFound, type AxNode, type AxPressed, type AxPressedIn, type AxScrolled, type AxSnapshot, type AxTyped, type Clicked, type ClickRoad, type RoadInput, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
+import { type AppWindow, type AxAction, AxError, type AxErrorCode, type AxFocused, type AxFound, type AxNode, type AxPressed, type AxPressedIn, type AxScrolled, type AxSnapshot, type AxTyped, type Clicked, type ClickRoad, type RoadInput, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type FrontBack, type FrontBegun, type OpenedApp, type WindowAt } from "./types.ts";
 
 /**
  * A `DeskHost` with no screen behind it: for the other parts' tests and for a dry run of a session
@@ -55,7 +55,7 @@ export type FakeApp = { app: string; bundle?: string; pid: number; window?: stri
 
 export type FakeAxCall = { op: "front" } | { op: "focused"; pid?: number } | { op: "press_at"; pid: number; x: number; y: number } | { op: "find_named"; pid: number; x: number; y: number; name: string } | { op: "click"; road: ClickRoad; pid: number; x: number; y: number } | { op: "open"; app: string } | { op: "at"; x: number; y: number } | { op: "snapshot"; options: AxSnapshotOptions } | { op: "act"; ref: string; action: AxAction; value?: string } | { op: "desk"; action: DeskOp; app?: string } | { op: "windows"; pid: number } | { op: "press_in"; pid: number; window: number } | { op: "scroll_in"; pid: number; window: number } | { op: "type_in"; pid: number; window: number };
 
-export type FakeHostRecord = { kind: "input"; input: DeskInput } | { kind: "act"; ref: string; action: AxAction; value?: string } | { kind: "screenshot"; maxWidth: number } | { kind: "snapshot"; options: AxSnapshotOptions } | { kind: "focused"; pid?: number } | { kind: "press"; pid: number; x: number; y: number } | { kind: "click"; road: ClickRoad; pid: number; x: number; y: number; input?: RoadInput } | { kind: "open"; app: string } | { kind: "desk"; action: DeskOp; app?: string; place?: DeskPlace; window?: number } | { kind: "windowShot"; window: number; maxWidth: number } | { kind: "pressIn"; pid: number; window: number; x: number; y: number; name?: string; count?: number; menu?: boolean } | { kind: "scrollIn"; pid: number; window: number; x: number; y: number; dy: number } | { kind: "typeIn"; pid: number; window: number; text: string };
+export type FakeHostRecord = { kind: "input"; input: DeskInput } | { kind: "act"; ref: string; action: AxAction; value?: string } | { kind: "screenshot"; maxWidth: number } | { kind: "snapshot"; options: AxSnapshotOptions } | { kind: "focused"; pid?: number } | { kind: "press"; pid: number; x: number; y: number } | { kind: "click"; road: ClickRoad; pid: number; x: number; y: number; input?: RoadInput } | { kind: "open"; app: string } | { kind: "desk"; action: DeskOp; app?: string; place?: DeskPlace; window?: number } | { kind: "windowShot"; window: number; maxWidth: number } | { kind: "pressIn"; pid: number; window: number; x: number; y: number; name?: string; count?: number; menu?: boolean } | { kind: "scrollIn"; pid: number; window: number; x: number; y: number; dy: number } | { kind: "typeIn"; pid: number; window: number; text: string } | { kind: "front"; pid: number; window: number } | { kind: "frontEnd"; token: string };
 
 const DEFAULT_TREE: AxNode = {
   role: "window",
@@ -252,6 +252,19 @@ export class FakeDeskHost implements LiveDeskHost {
     this.windowApp(pid, window);
     this.log.push({ kind: "typeIn", pid, window, text });
     return { how: "value", role: "textField", readBack: { length: text.length, equals: true } };
+  }
+
+  /** The brief front: recorded, never done (nothing on the real screen moves); answered as though it came at once. */
+  async frontBegin(pid: number, window: number): Promise<FrontBegun> {
+    if (this.o.viewOnly) throw new AxError("UNSUPPORTED", "view only: nothing is brought forward (SPACE_LIVEDESK_VIEW_ONLY)");
+    this.windowApp(pid, window);
+    this.log.push({ kind: "front", pid, window });
+    return { token: `front-${window}`, raiseMs: 0, how: "the dry run's desk", waitedMs: 0, prev: "", desktop: false };
+  }
+
+  async frontEnd(token: string): Promise<FrontBack> {
+    this.log.push({ kind: "frontEnd", token });
+    return { restored: true, frontMs: 0, raiseMs: 0, backMs: 0, heldMs: 0 };
   }
 
   async axFocusedIn(pid: number): Promise<AxFocused | null> {

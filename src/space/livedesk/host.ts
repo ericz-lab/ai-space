@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { type HelperHandle, type HelperOptions, type HostProbe, probeHost, startHelper } from "../desktop/helper.ts";
 import { NO_SCREEN_LOCK, type ScreenLock, screenLockFor } from "../desktop/screen-lock.ts";
-import { type AppWindow, AX_ACTIONS, type AxAction, type AxActed, AxError, type AxErrorCode, type AxFocused, type AxFound, type AxNode, type AxPressed, type AxPressedIn, type AxScrolled, type AxTyped, type Clicked, type ClickRoad, type RoadInput, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
+import { type AppWindow, AX_ACTIONS, type AxAction, type AxActed, AxError, type AxErrorCode, type AxFocused, type AxFound, type AxNode, type AxPressed, type AxPressedIn, type AxScrolled, type AxTyped, type Clicked, type ClickRoad, type RoadInput, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type FrontBack, type FrontBegun, type OpenedApp, type WindowAt } from "./types.ts";
 
 /**
  * Live Desk's view of this machine's desktop (docs/livedesk.md#reading-the-screen-three-layers), over
@@ -33,6 +33,10 @@ export const AX_WEB_TIMEOUT_MS = 9000;
 export const OPEN_TIMEOUT_MS = 13_000;
 /** `desk`: an activation tries up to four ways, each waiting for the app's window to be in front (a desktop switch takes seconds); a quit waits up to 3 s. */
 export const DESK_TIMEOUT_MS = 18_000;
+/** How long a brief front waits for the person to be idle (docs/livedesk.md#brief-front). */
+const FRONT_WAIT_MS = 5000;
+/** On top of that wait: the raise, a desktop switch, and putting things back when it did not come. */
+const FRONT_RAISE_MS = 9000;
 /** How long the helper may take to say `ready` (the macOS helper re-executes itself first). */
 export const READY_TIMEOUT_MS = 20_000;
 /** How often the screen lock is read while the host is open. */
@@ -438,6 +442,43 @@ class HelperDeskHost implements LiveDeskHost {
     if (!t || (t.how !== "selectedText" && t.how !== "value") || typeof t.role !== "string" || !back || typeof back.length !== "number" || typeof back.equals !== "boolean")
       throw new AxError("FAILED", "the helper's type_in answer is malformed");
     return { how: t.how, role: t.role.slice(0, 64), readBack: { length: Math.max(0, Math.round(back.length)), equals: back.equals } };
+  }
+
+  async frontBegin(pid: number, window: number, o: { points?: { x: number; y: number }[]; waitMs?: number } = {}): Promise<FrontBegun> {
+    if (this.opts.viewOnly) throw new AxError("UNSUPPORTED", "view only: nothing is brought forward (SPACE_LIVEDESK_VIEW_ONLY)");
+    if (!Number.isSafeInteger(pid) || pid <= 0) throw new AxError("NOT_FOUND", `not a process id: ${pid}`);
+    if (!Number.isSafeInteger(window) || window <= 0) throw new AxError("NOT_FOUND", `not a window id: ${window}`);
+    const waitMs = Math.max(0, Math.min(10_000, Math.round(o.waitMs ?? FRONT_WAIT_MS)));
+    const points = (o.points ?? []).slice(0, 8).map((p) => [frac(p.x), frac(p.y)]);
+    // The person's quiet moment, then a raise that may switch desktops (a few seconds at most).
+    const e = await this.axRequest({ op: "front_begin", pid, window, waitMs, ...(points.length ? { points } : {}) }, false, waitMs + FRONT_RAISE_MS);
+    const f = e.front as Record<string, unknown> | undefined;
+    if (!f || typeof f.token !== "string") throw new AxError("FAILED", "the helper's front_begin answer is malformed");
+    const prevPid = pidOf(f.prevPid);
+    return {
+      token: f.token.slice(0, 40),
+      raiseMs: count(f.raiseMs),
+      how: typeof f.how === "string" ? f.how.slice(0, 120) : "",
+      waitedMs: count(f.waitedMs),
+      prev: typeof f.prev === "string" ? f.prev.slice(0, 120) : "",
+      ...(prevPid ? { prevPid } : {}),
+      desktop: f.desktop === true,
+    };
+  }
+
+  async frontEnd(token: string): Promise<FrontBack> {
+    const e = await this.axRequest({ op: "front_end", token: String(token).slice(0, 40) }, false, FRONT_RAISE_MS);
+    const b = e.back as Record<string, unknown> | undefined;
+    if (!b || typeof b.restored !== "boolean") throw new AxError("FAILED", "the helper's front_end answer is malformed");
+    return {
+      restored: b.restored,
+      frontMs: count(b.frontMs),
+      raiseMs: count(b.raiseMs),
+      backMs: count(b.backMs),
+      heldMs: count(b.heldMs),
+      ...(typeof b.why === "string" ? { why: b.why.slice(0, 300) } : {}),
+      ...(b.auto === true ? { auto: true as const } : {}),
+    };
   }
 
   /** The tests' short timeout stands for both; the real one leaves room for the web tree's wait. */

@@ -224,6 +224,11 @@ describe("the overlay's view", () => {
     expect(v.notice).toMatchObject({ code: "operator.step", tone: "info", step: 3 });
     v = reduceDesk(v, parseServerMessage('{"type":"operator","phase":"done","text":"The page did not load.","outcome":"failed"}')!, 40);
     expect(v.notice).toMatchObject({ code: "operator.failed", tone: "warn", text: "The page did not load." });
+    // A brief front (docs/livedesk.md#brief-front): the app and how long, for "借用前台 {seconds} 秒".
+    const front = parseServerMessage('{"type":"operator","phase":"front","text":"Google Chrome","ms":656}');
+    expect(front).toMatchObject({ type: "operator", phase: "front", ms: 656 });
+    v = reduceDesk(v, front!, 50);
+    expect(v.notice).toMatchObject({ code: "operator.front", tone: "info", text: "Google Chrome", ms: 656 });
     // An outcome a newer Server adds: a plain end.
     expect(parseServerMessage('{"type":"operator","phase":"done","text":"x","outcome":"later"}')).toMatchObject({ type: "operator", phase: "done" });
   });

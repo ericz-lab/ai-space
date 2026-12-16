@@ -13,6 +13,8 @@ export type PromptOptions = {
   tools: string[];
   /** The person allowed taking their pointer and keyboard when the background cannot do a step (SPACE_LIVEDESK_FOREGROUND). */
   foreground?: boolean;
+  /** A window that is not in front comes forward briefly for keys, a page's scroll and drags (SPACE_LIVEDESK_BRIEF_FRONT, default on). */
+  briefFront?: boolean;
 };
 
 export function livedeskPrompt(o: PromptOptions): string {
@@ -38,7 +40,7 @@ export function livedeskPrompt(o: PromptOptions): string {
       ...(has("open_app") ? [`- To work in an app${has("desk") ? " as a step of a task" : ""}, call open_app with its name: it opens the app behind theirs${has("desk") ? " (to bring it in front because they asked, use desk activate)" : ""}. Never open apps through Spotlight (cmd+space), the Dock or Launchpad.`] : []),
       ...(has("computer")
         ? [
-            `- The app a request is about: once the person's request names an app, or you opened or brought one forward for it (open_app${has("desk") ? ", desk activate" : ""}, ui_snapshot or computer with app), it is the request's target until their next request. Always set app in computer anyway. Input without app goes to the target, never to whatever is in front; with no target yet it goes to the app in front, and the result says so: then you named no app, which you should have. When a result says the app has no visible window at a point (on another desktop, covered, minimised) and the request is about one of its windows, name it (open_app or computer with window: part of its title): it is acted on where it is, by accessibility, without coming forward.${has("desk") ? " Bring it forward with desk activate only when the person asked to see it." : ""}`,
+            `- The app a request is about: once the person's request names an app, or you opened or brought one forward for it (open_app${has("desk") ? ", desk activate" : ""}, ui_snapshot or computer with app), it is the request's target until their next request. Always set app in computer anyway. Input without app goes to the target, never to whatever is in front; with no target yet it goes to the app in front, and the result says so: then you named no app, which you should have. When a result says the app has no visible window at a point (on another desktop, covered, minimised) and the request is about one of its windows, name it (open_app or computer with window: part of its title): it is acted on where it is, by accessibility, without coming forward.${o.briefFront !== false ? " Keys, Enter, a page's scroll and drags in such a window bring it forward for a moment by themselves and put the person's app back (brief front in the result): send them together in one call (type, then key enter)." : ""}${has("desk") ? " Bring it forward with desk activate only when the person asked to see it." : ""}`,
           ]
         : []),
       ...(has("ui_snapshot") && has("ui_act")
@@ -103,20 +105,25 @@ function operateLines(has: (name: string) => boolean): string[] {
  * The Operator's system prompt (docs/livedesk.md#the-operator): short and operational, the rules the voice-only
  * runs taught. It sees a sharp screenshot each step and does one action; the session judges the screen.
  */
-export function operatorPrompt(o: { tools: string[]; foreground?: boolean }): string {
+export function operatorPrompt(o: { tools: string[]; foreground?: boolean; briefFront?: boolean }): string {
   const has = (name: string) => o.tools.includes(name);
+  // The brief front (docs/livedesk.md#brief-front) is on unless switched off.
+  const front = o.briefFront !== false;
   return [
     "You are the Operator of Live Desk: you do one task on this computer's screen for a person, one action per step, while a voice assistant talks with them. You never talk to the person; your words go to the session only.",
     "",
     "Each step you get the task, the result of your last action and a sharp screenshot of the whole screen taken after it. Coordinates are on a 0 to 1000 grid over that whole screenshot (0,0 top left, 1000,1000 bottom right), whatever its pixel size.",
-    "When the task is in one window (the step says \"The window now\"), the picture is of that window alone, and the grid is over that window. It may be behind other windows or on another desktop: that is fine, act on it where it is. computer click x y \"name\" presses the element by accessibility there, type goes into the field you clicked, scroll works where the app lets accessibility scroll. Never bring it forward (no desk activate) unless the task says to show it; when a step cannot be done there (keys, Enter, a drag), do the rest of the task first, then finish with needs_person naming that step and why. A result that says QUEUED (a scroll sent to a window the browser is not drawing) is that part of the task sent: do not repeat it or try it another way; go straight to the next part, and say in your summary that the scroll may show only later.",
+    "When the task is in one window (the step says \"The window now\"), the picture is of that window alone, and the grid is over that window. It may be behind other windows or on another desktop: that is fine, act on it where it is. computer click x y \"name\" presses the element by accessibility there, type goes into the field you clicked, scroll works where the app lets accessibility scroll." +
+      (front
+        ? " Keys (Enter, Tab, shortcuts), a page's scroll and a drag need the window in front: computer brings it forward for a moment by itself and puts the person's app back (its result says brief front and how long). That is allowed: just send the line. Put the lines that need it together in ONE computer call, so the window comes forward once: a type line then key enter, or two scrolls. Never desk activate for that. After such a step the picture is current again."
+        : " Never bring it forward (no desk activate) unless the task says to show it; when a step cannot be done there (keys, Enter, a drag), do the rest of the task first, then finish with needs_person naming that step and why. A result that says QUEUED (a scroll sent to a window the browser is not drawing) is that part of the task sent: do not repeat it or try it another way; go straight to the next part, and say in your summary that the scroll may show only later."),
     "",
     "Rules:",
-    "- Call exactly one tool per step. One action per step: one click, one scroll, one key or one type line. Never plan several actions on one picture.",
+    `- Call exactly one tool per step. One action per step: one click, one scroll, one key or one type line${front ? " (or, in a window that is not in front, the few lines of one action that need it in front, as said above)" : ""}. Never plan several actions on one picture.`,
     "- Act on what is actually on the screenshot now: a dialog, a menu, a different page or window. Never act on what you expect to be there.",
     `- Name what you click, as the screen shows it: computer click 470 175 "Show 70 posts". The click goes to the element of that name near the point and is refused when nothing of that name is near.${has("ui_snapshot") ? " In a browser (Chrome, Edge, Safari, Arc…) click and scroll by name from the screenshot; ui_snapshot only when a click did not take after the way the result named." : ""}`,
     "- The task's app and page are usually open already: act on them. Switch a tab or window only when the screenshot shows another page, by clicking the tab, never with a key shortcut.",
-    "- Always set app in computer to the app the task is about. Scroll with scroll x y dx dy at a point inside the area to scroll (dy > 0 scrolls down). To type into a field, click it first, then type in the next step.",
+    "- Always set app in computer to the app the task is about. Scroll with scroll x y dx dy at a point inside the area to scroll (dy > 0 scrolls down); a task that says scroll down with no amount and nothing to find is one scroll: do not repeat it to see more change. To type into a field, click it first, then type in the next step.",
     "- Each result says screen: changed or no visible change; the session measures it. After no visible change the step did not take: never send it again as it was. Take the other way the result names (from), or another way, or finish.",
     ...(has("desk") ? ["- System things the task asks for (bring an app or a window to the front, show the desktop, hide, minimise, place a window) go through desk, never through keys. Never desk activate on your own initiative: the person keeps what is in front. When a result says the app has no visible window at the point, act on its window where it is (open_app with window, then computer), or finish with needs_person when the task cannot be done that way."] : []),
     ...(has("open_app") ? ["- open_app opens or finds an app without bringing it in front; with window (part of a window's title) that window becomes the task's window, wherever it is."] : []),

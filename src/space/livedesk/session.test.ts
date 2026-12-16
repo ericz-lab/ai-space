@@ -160,6 +160,14 @@ class FakeHost implements LiveHost {
   async axTypeIn(_pid: number, _w: number, text: string) {
     return { how: "value" as const, role: "textField", readBack: { length: text.length, equals: true } };
   }
+  fronts: number[] = [];
+  async frontBegin(_pid: number, window: number) {
+    this.fronts.push(window);
+    return { token: "f1", raiseMs: 100, how: "test", waitedMs: 0, prev: "Finder", desktop: false };
+  }
+  async frontEnd() {
+    return { restored: true, frontMs: 300, raiseMs: 100, backMs: 80, heldMs: 220 };
+  }
   async axFocusedIn() {
     return null;
   }
@@ -460,6 +468,18 @@ describe("the action queue", () => {
     expect(s.socket.of("action").map((m) => `${m.id} ${m.phase}`)).toEqual(["7.1 start", "7.1 done", "7.2 start", "7.2 failed"]);
   });
 
+  test("a brief front is traced and said on the operator channel with its app and time", async () => {
+    const a = handTool("a");
+    const s = setup({ tools: [a.tool] });
+    await s.start();
+    s.call("7", "a");
+    await tick();
+    a.runs[0]!.ctx.front?.({ app: "Google Chrome", window: 22350, frontMs: 400, raiseMs: 250, backMs: 110, restored: true, desktop: true, how: "LaunchServices", waitedMs: 0 });
+    expect(s.socket.of("operator")).toEqual([{ type: "operator", phase: "front", text: "Google Chrome", ms: 650 }]);
+    expect(s.session.trace.events.find((e) => e.ev === "front")).toMatchObject({ app: "Google Chrome", frontMs: 400, restored: true, desktop: true });
+    a.runs[0]!.finish(null);
+  });
+
   test("the screenshot waits while the model speaks (an image cuts its turn)", async () => {
     const a = handTool("a");
     const s = setup({ tools: [a.tool] });
@@ -554,7 +574,7 @@ describe("background work (docs/livedesk.md#two-pointers)", () => {
     const MEMBERS = {
       width: true, height: true, input: true, ax: true, targetedInput: true, onFrame: true, onUserInput: true, screenshot: true, send: true,
       frontmostApp: true, openApp: true, windowAt: true, axFocusedIn: true, axPressAt: true, axFindNamed: true, inputBy: true, axSnapshot: true, axAct: true, axFocused: true, deskActions: true, desk: true, close: true,
-      appWindows: true, windowShot: true, axPressIn: true, axScrollIn: true, axTypeIn: true,
+      appWindows: true, windowShot: true, axPressIn: true, axScrollIn: true, axTypeIn: true, frontBegin: true, frontEnd: true,
     } satisfies Record<keyof DeskHost, true>;
     const a = handTool("a");
     const s = setup({ tools: [a.tool] });

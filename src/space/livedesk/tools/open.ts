@@ -78,7 +78,7 @@ export function windowFacts(w: AppWindow): { inFront: boolean; where: string } {
 
 /** Said to the model about a target window not in front: how it is seen and acted on, and that it stays where it is. */
 export const behindNote = (w: AppWindow) =>
-  `the window ${titleWords(w)} is ${windowFacts(w).where}: it stays there. The pictures show that window alone (its own 0 to 1000 grid); computer click x y "name" presses there by accessibility, type goes into the field you clicked, scroll works where the app lets accessibility scroll. Do not bring it forward unless the person asked to see it`;
+  `the window ${titleWords(w)} is ${windowFacts(w).where}: it stays there. The pictures show that window alone (its own 0 to 1000 grid); computer click x y "name" presses there by accessibility, type goes into the field you clicked, scroll works where the app lets accessibility scroll; keys, a page's scroll and drags bring it forward by themselves for a moment where that is on (a brief front, put back after). Do not desk activate it unless the person asked to see it`;
 
 export function openAppTool(denyApps: string[], target: DeskTarget): Tool {
   return {

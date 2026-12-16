@@ -174,9 +174,11 @@ export type AxFound = { role: string; name?: string; box?: [number, number, numb
  * native controls), `event` (input by pid, `send` with a target), `private` (SkyLight's post to the pid,
  * a private macOS interface), `borrow` (the real pointer for one click while the person is not using it);
  * `accessibility (covered)`: the line went to a window that is not in front by accessibility alone
- * (`axPressIn`, `axScrollIn`, `axTypeIn`, docs/livedesk.md#windows-as-targets).
+ * (`axPressIn`, `axScrollIn`, `axTypeIn`, docs/livedesk.md#windows-as-targets); `brief front`: the window was
+ * brought forward for the lines the covered road cannot do and things were put back (docs/livedesk.md#brief-front),
+ * the lines themselves delivered by the rungs above while it was in front.
  */
-export const CLICK_RUNGS = ["accessibility", "event", "private", "borrow", "accessibility (covered)"] as const;
+export const CLICK_RUNGS = ["accessibility", "event", "private", "borrow", "accessibility (covered)", "brief front"] as const;
 export type ClickRung = (typeof CLICK_RUNGS)[number];
 /** The rungs `DeskHost.inputBy` delivers. */
 export type ClickRoad = "private" | "borrow";
@@ -239,6 +241,22 @@ export type AxScrolled = { how: "page" | "bar" | "reveal"; role: string; moved?:
 
 /** What `DeskHost.axTypeIn` typed by accessibility: `how` (`selectedText`: the selection replaced; `value`: added at the end), the field's role and its read-back. */
 export type AxTyped = { how: "selectedText" | "value"; role: string; readBack: { length: number; equals: boolean } };
+
+/**
+ * A window held in front by `DeskHost.frontBegin` (docs/livedesk.md#brief-front): `token` for `frontEnd` (""
+ * when it already was in front and nothing was raised), how long it took to show (`raiseMs`), the way that
+ * showed it, how long the person's quiet moment was waited for, the app in front before it (`prev`), and
+ * whether raising it switched desktops (`desktop`: it was on another Space).
+ */
+export type FrontBegun = { token: string; raiseMs: number; how: string; waitedMs: number; prev: string; prevPid?: number; desktop: boolean };
+
+/**
+ * What `DeskHost.frontEnd` did: `restored` (the app in front before is in front again), `frontMs` (from the
+ * window showing to the app before it showing again), `backMs` (the putting back alone), `heldMs` (from
+ * showing to the putting back), `why` (not restored: the person changed things meanwhile, or macOS did not),
+ * `auto` (put back by the helper's own time limit, no `frontEnd` came in time).
+ */
+export type FrontBack = { restored: boolean; frontMs: number; raiseMs: number; backMs: number; heldMs: number; why?: string; auto?: true };
 
 /**
  * System-level actions on what is in front (docs/livedesk.md#two-pointers, "by request"): not input for
@@ -355,6 +373,16 @@ export interface DeskHost {
   axScrollIn(pid: number, window: number, x: number, y: number, dx: number, dy: number): Promise<AxScrolled>;
   /** Text into the field focused in window `window` by accessibility (no key event). Throws `AxError` (NOT_FOUND: no field focused there; UNSUPPORTED: a password field, or no text field). */
   axTypeIn(pid: number, window: number, text: string): Promise<AxTyped>;
+  /**
+   * The brief front (docs/livedesk.md#brief-front): waits up to `waitMs` for the person to be idle, then raises
+   * window `window` of app `pid` and brings its app forward until the window server shows it on top at
+   * `points` (fractions of the captured display; none: as its app's front window). Throws `AxError` (BUSY: the
+   * person did not stop, nothing was raised; FAILED: it did not come, what was in front is back; NOT_FOUND;
+   * UNSUPPORTED). Always followed by `frontEnd` with its token; the helper puts things back by itself after 6 s.
+   */
+  frontBegin(pid: number, window: number, o?: { points?: { x: number; y: number }[]; waitMs?: number }): Promise<FrontBegun>;
+  /** Puts back what was in front before `frontBegin`, unless the person changed it meanwhile. */
+  frontEnd(token: string): Promise<FrontBack>;
   axSnapshot(o?: AxSnapshotOptions): Promise<AxSnapshot>;
   /** Resolves with what it read back, when the host reads anything back (an older helper answers nothing). */
   axAct(ref: string, action: AxAction, value?: string): Promise<AxActed | void>;
@@ -441,7 +469,15 @@ export interface ToolContext {
    * to show or switch to something (docs/livedesk.md#windows-as-targets). Absent for the voice model's calls.
    */
   operatorTask?: string;
+  /**
+   * The run brought a window forward briefly and put things back (docs/livedesk.md#brief-front): the session
+   * traces it and the overlay says so, so the flash is not a mystery. Optional, as `inputMode`.
+   */
+  front?(f: FrontDone): void;
 }
+
+/** One brief front as the tool reports it: the window's app, the times, whether things were put back. */
+export type FrontDone = { app: string; window: number; frontMs: number; raiseMs: number; backMs: number; restored: boolean; desktop: boolean; how: string; waitedMs: number; why?: string };
 
 // ───────────────────────────── the Operator ─────────────────────────────
 
@@ -570,9 +606,10 @@ export type ServerMessage =
   | { type: "check"; text: string }
   /**
    * The Operator's progress (docs/livedesk.md#the-operator): `started` with the task, `step` with what it does
-   * now (its step number), `done` with how it ended (`outcome`) and its summary. `text`: the Server's words, in English.
+   * now (its step number), `done` with how it ended (`outcome`) and its summary; `front` when a window was brought
+   * forward briefly (docs/livedesk.md#brief-front), `ms` how long it was in front. `text`: the Server's words, in English.
    */
-  | { type: "operator"; phase: "started" | "step" | "done"; text: string; step?: number; outcome?: OperatorOutcome }
+  | { type: "operator"; phase: "started" | "step" | "done" | "front"; text: string; step?: number; outcome?: OperatorOutcome; ms?: number }
   /** Drop the speech still queued for the speaker (the person spoke over it). */
   | { type: "flush" }
   | { type: "error"; code: "invalid_request" | "local_only" | "no_model" | "no_host" | "unavailable" | "busy"; message: string }
