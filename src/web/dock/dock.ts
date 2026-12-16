@@ -1,6 +1,6 @@
 import { createDockCore, type Dock, type DockAction, resolveDock, titleOf } from "./core.ts";
 import css from "./dock.css";
-import { clampPosition, pageLang, pageTheme, parsePosition, positionKey } from "./page.ts";
+import { type Box, OBSTACLES, clampPosition, liftAbove, pageLang, pageTheme, parsePosition, positionKey } from "./page.ts";
 
 /**
  * The one floating button on an app page (docs/feedback.md#one-button-for-every-widget), shared by
@@ -9,7 +9,8 @@ import { clampPosition, pageLang, pageTheme, parsePosition, positionKey } from "
  *
  * The drawing is Fix this's button as it always was: 36 px (44 px on touch) at 60 % opacity, dimmed
  * while the page scrolls, gone in full screen and in frames, dragged with a 4 px click threshold,
- * back to its corner on a double-click, its spot kept per app. With one action the button is that
+ * back to its corner on a double-click, its spot kept per app. In its corner it rises above a control
+ * or a toast of the page it would cover. With one action the button is that
  * action. With more, it is the primary one, and the others slide out above it as small satellites
  * on hover or keyboard focus.
  */
@@ -60,8 +61,15 @@ function drawDock(core: ReturnType<typeof createDockCore>): void {
     posApp = app;
     pos = parsePosition(read(positionKey(app)));
   };
-  const place = () => {
+  let drag: { x: number; y: number; right: number; bottom: number; moved: boolean; id: number } | null = null;
+  // In its corner (never on a spot the person dragged it to) the button rises above what it would cover.
+  let lift = 0;
+  const spot = () => {
     const p = clampPosition(pos ?? { right: margin(), bottom: margin() }, size(), window.innerWidth, window.innerHeight);
+    return pos ? p : { right: p.right, bottom: p.bottom + lift };
+  };
+  const place = () => {
+    const p = spot();
     group.style.right = `${p.right}px`;
     group.style.bottom = pos ? `${p.bottom}px` : `calc(${p.bottom}px + env(safe-area-inset-bottom))`;
     return p;
@@ -72,6 +80,28 @@ function drawDock(core: ReturnType<typeof createDockCore>): void {
       try { if (a.isOpen()) a.moved?.(); } catch { /* the widget's own */ }
     }
   };
+  /** The box of the page's control under a point: the topmost page element there, if it is one. Space's own hosts are skipped. */
+  const obstacleAt = (x: number, y: number): Box | null => {
+    for (const el of document.elementsFromPoint(x, y)) {
+      if (el.tagName.startsWith("SPACE-")) continue;
+      const hit = el.closest(OBSTACLES);
+      if (!hit) return null;
+      const r = hit.getBoundingClientRect();
+      return { left: r.left, top: r.top, width: r.width, height: r.height };
+    }
+    return null;
+  };
+  /** Moves the button out of the way: not while it is dragged, a panel is open, or it is hidden or placed by hand. */
+  const avoid = () => {
+    if (!host || pos || drag || group.hidden || anyOpen()) return;
+    const r = group.getBoundingClientRect();
+    const next = liftAbove({ left: r.left, top: r.top + lift, width: r.width, height: r.height }, window.innerHeight, obstacleAt);
+    if (next === lift) return;
+    lift = next;
+    place();
+  };
+  let avoidTimer: ReturnType<typeof setTimeout> | undefined;
+  const avoidSoon = () => { clearTimeout(avoidTimer); avoidTimer = setTimeout(avoid, 150); };
 
   // The host goes on the page with the first action, once there is a body to hold it.
   const ensureHost = () => {
@@ -153,11 +183,11 @@ function drawDock(core: ReturnType<typeof createDockCore>): void {
     for (const id of [...satButtons.keys()]) if (!rest.some((a) => a.id === id)) satButtons.delete(id);
     if (!rest.length) setExpanded(false);
     place();
+    avoidSoon();
   };
   core.subscribe(redraw);
 
   // Drag: a press that moves more than 4 px moves the button; a press that does not is a click.
-  let drag: { x: number; y: number; right: number; bottom: number; moved: boolean; id: number } | null = null;
   fab.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     const p = place();
@@ -200,6 +230,7 @@ function drawDock(core: ReturnType<typeof createDockCore>): void {
     if (app) write(positionKey(app), null);
     place();
     movedOpen();
+    avoidSoon();
   });
 
   // Satellites: out on hover with a mouse or pen, or when the keyboard reaches the group.
@@ -224,7 +255,13 @@ function drawDock(core: ReturnType<typeof createDockCore>): void {
     group.classList.add("dim");
     clearTimeout(scrollTimer);
     scrollTimer = setTimeout(() => group.classList.remove("dim"), 600);
+    avoidSoon();
   }, { passive: true, capture: true });
+  // A control or toast that comes or goes near the corner; the page's own changes only (the dock is in a shadow root).
+  const watchPage = new MutationObserver(avoidSoon);
+  const watchPageBody = () => { if (document.body) watchPage.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden", "open"] }); };
+  if (document.body) watchPageBody();
+  else document.addEventListener("DOMContentLoaded", watchPageBody, { once: true });
 
   // Follow the page: theme, language, size, full screen.
   const watch = new MutationObserver(() => redraw());
@@ -233,14 +270,13 @@ function drawDock(core: ReturnType<typeof createDockCore>): void {
   if (document.body) watchBody();
   else document.addEventListener("DOMContentLoaded", watchBody, { once: true });
   window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", redraw);
-  window.addEventListener("resize", () => { if (host) { place(); movedOpen(); } });
+  window.addEventListener("resize", () => { if (host) { place(); movedOpen(); avoidSoon(); } });
   document.addEventListener("fullscreenchange", redraw);
 
   core.attach({
     anchor: () => {
       if (!host || group.hidden) return null;
-      const p = clampPosition(pos ?? { right: margin(), bottom: margin() }, size(), window.innerWidth, window.innerHeight);
-      return { ...p, size: size() };
+      return { ...spot(), size: size() };
     },
     focus: () => { if (host && !group.hidden) fab.focus(); },
   });

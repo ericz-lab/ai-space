@@ -28,6 +28,50 @@ export function clampPosition(p: { right: number; bottom: number }, size: number
   return { right: Math.round(Math.min(maxR, Math.max(margin, p.right))), bottom: Math.round(Math.min(maxB, Math.max(margin, p.bottom))) };
 }
 
+/**
+ * The page's controls and toasts the button steps aside for (docs/feedback.md#out-of-the-way).
+ * `tabindex` alone is left out: scroll containers carry it.
+ */
+export const OBSTACLES = [
+  "a[href]", "button", "input:not([type=hidden])", "select", "textarea", "summary", "label",
+  "[role=button]", "[role=link]", "[role=tab]", "[role=menuitem]", "[role=checkbox]", "[role=switch]", "[role=slider]",
+  "[contenteditable]:not([contenteditable=false])",
+  "[role=status]", "[role=alert]", "[aria-live=polite]", "[aria-live=assertive]", ".toast", "[class*=toast]",
+].join(",");
+
+/** A box in viewport px. */
+export type Box = { left: number; top: number; width: number; height: number };
+
+/**
+ * How many px the button at `box` (its corner spot) rises so that it covers none of the page's
+ * controls: `obstacleAt(x, y)` gives the box of the control under a viewport point, or null. The
+ * button is probed on a 3 x 3 grid with `gap` px around it and moved above the highest control it
+ * meets, again until it meets none. A control taller than 40 % of the window cannot be stepped
+ * around and is ignored; when the free spot would be more than `maxLift` px up, the button stays
+ * in its corner (0): a column of controls is better covered at one corner than chased.
+ */
+export function liftAbove(box: Box, vh: number, obstacleAt: (x: number, y: number) => Box | null, gap = 8, maxLift = Math.round(vh * 0.4)): number {
+  let lift = 0;
+  for (let round = 0; round < 8; round++) {
+    const top = box.top - lift - gap;
+    const bottom = box.top - lift + box.height + gap;
+    let highest = Infinity;
+    for (const fy of [0, 0.5, 1]) {
+      for (const fx of [0, 0.5, 1]) {
+        const x = box.left - gap + fx * (box.width + 2 * gap - 1);
+        const y = top + fy * (bottom - top - 1);
+        const o = obstacleAt(x, y);
+        if (o && o.height <= vh * 0.4) highest = Math.min(highest, o.top);
+      }
+    }
+    if (highest === Infinity) return lift;
+    const next = Math.ceil(box.top + box.height + gap - highest);
+    if (next <= lift || next > maxLift) return 0;
+    lift = next;
+  }
+  return 0;
+}
+
 /** A position kept in storage, or null when there is none or it is not one. */
 export function parsePosition(raw: string | null): { right: number; bottom: number } | null {
   try {

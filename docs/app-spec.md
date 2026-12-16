@@ -822,6 +822,8 @@ Every app page carries the space's Fix this (随手改) button, with one more li
 
 The button shows only when the owner turned it on for the app (Settings → Fix this). What the person sends becomes an ai-todo task with the page's context, and the Fix Engineer fixes the app in its `app-src/<app>/` checkout and deploys it through the app's channel. An app that wants this keeps its `AGENTS.md` deploy channel and its checks current: they are what the engineer follows. On an older ai-space, or without the router, the script is a 404 and the page is unchanged. See [feedback.md](feedback.md).
 
+The button sits in the bottom-right corner and steps aside for the page: when it would cover one of the page's controls (a Save button, a composer's send or mic button, a field) or a toast there, it rises above them and comes back down when they go ([feedback.md](feedback.md#out-of-the-way)). An app adds no padding or offset for it. A person who drags it elsewhere keeps that spot.
+
 <a id="assistant-on-app-pages"></a>
 
 ### Assistant

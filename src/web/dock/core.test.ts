@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createDockCore, DOCK_VERSION, type Dock, type DockAction, isCompatibleDock, orderActions, resolveDock, titleOf } from "./core.ts";
-import { clampPosition, pageLang, parsePosition, positionKey } from "./page.ts";
+import { type Box, clampPosition, liftAbove, pageLang, parsePosition, positionKey } from "./page.ts";
 
 /** A widget's action with its own open state, and a log of what the dock asked of it. */
 function fake(id: string, priority: number, extra: Partial<DockAction> = {}) {
@@ -179,5 +179,36 @@ describe("dock: the page", () => {
   test("the page's language", () => {
     expect(pageLang({ documentElement: { lang: "zh-Hans" } } as unknown as Document)).toBe("zh");
     expect(pageLang({ documentElement: { lang: "en-GB" } } as unknown as Document)).toBe("en");
+  });
+});
+
+describe("out of the way", () => {
+  // The button in its corner of a 375 x 812 window: 36 px, 16 px from the right and bottom.
+  const button: Box = { left: 375 - 16 - 36, top: 812 - 16 - 36, width: 36, height: 36 };
+  /** A page made of boxes: the first one under a point is the control there. */
+  const page = (...boxes: Box[]) => (x: number, y: number) => boxes.find((b) => x >= b.left && x < b.left + b.width && y >= b.top && y < b.top + b.height) ?? null;
+
+  test("nothing under the corner: it stays", () => {
+    expect(liftAbove(button, 812, page())).toBe(0);
+    expect(liftAbove(button, 812, page({ left: 0, top: 0, width: 100, height: 40 }))).toBe(0);
+  });
+
+  test("a send button under it: it rises above it, with the gap", () => {
+    const send = { left: 320, top: 750, width: 44, height: 44 };
+    const lift = liftAbove(button, 812, page(send));
+    expect(lift).toBe(button.top + 36 + 8 - 750);
+    expect(page(send)(button.left + 18, button.top - lift + 36 + 7)).toBeNull();
+  });
+
+  test("a stack of controls: it rises above all of them", () => {
+    const save = { left: 250, top: 740, width: 110, height: 40 };
+    const toast = { left: 200, top: 680, width: 170, height: 50 };
+    expect(liftAbove(button, 812, page(save, toast))).toBe(button.top + 36 + 8 - 680);
+  });
+
+  test("a control taller than 40 % of the window, or a column too high to clear: it stays in the corner", () => {
+    expect(liftAbove(button, 812, page({ left: 0, top: 300, width: 375, height: 500 }))).toBe(0);
+    const rows = Array.from({ length: 12 }, (_, i) => ({ left: 0, top: 812 - (i + 1) * 60, width: 375, height: 60 }));
+    expect(liftAbove(button, 812, page(...rows))).toBe(0);
   });
 });
