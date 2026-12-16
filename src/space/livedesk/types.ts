@@ -1,0 +1,202 @@
+/**
+ * Live Desk (docs/livedesk.md): one realtime multimodal model that hears the person, watches this
+ * machine's screen, speaks, and acts on the screen, all at once. This file is the contract between
+ * the parts; each part is built and tested against it alone.
+ *
+ *   client (Electron)  ══ WS /api/livedesk/live ══  session core  ══ RealtimeSession ══  model
+ *     mic, speaker, overlay, hotkeys                     │
+ *                                                        └── DeskHost (the desktop helper: frames,
+ *                                                            screenshots, input, accessibility tree)
+ */
+
+// ───────────────────────────── the model ─────────────────────────────
+
+/** How a tool's result reaches the model: without a reply, when it stops talking, or cutting in. */
+export type Scheduling = "silent" | "when_idle" | "interrupt";
+
+/** A tool as declared to the model: JSON Schema parameters, never awaited by the model (`blocking: false`) unless said. */
+export type ToolDecl = { name: string; description: string; parameters: Record<string, unknown>; blocking?: boolean };
+
+export type ToolCall = { id: string; name: string; args: Record<string, unknown> };
+
+export type RealtimeEvent =
+  | { type: "ready"; model: string }
+  /** Speech from the model: signed 16-bit little-endian mono PCM. */
+  | { type: "audio"; pcm: Uint8Array; sampleRate: number }
+  /** What was said, as text: the person's words (`user`) or the model's (`assistant`); `final` ends a line. */
+  | { type: "transcript"; role: "user" | "assistant"; text: string; final: boolean }
+  | { type: "toolCall"; calls: ToolCall[] }
+  /** The model withdrew calls it made (the person spoke over them). */
+  | { type: "toolCancel"; ids: string[] }
+  /** The person spoke over the model: what it was saying is void, queued audio is dropped. */
+  | { type: "interrupted" }
+  | { type: "turnComplete" }
+  | { type: "usage"; inputTokens?: number; outputTokens?: number; audioSeconds?: number }
+  | { type: "error"; message: string; retryable: boolean }
+  | { type: "closed"; reason: string };
+
+export interface RealtimeSession {
+  /** Microphone audio: signed 16-bit little-endian mono PCM at 16 kHz, at most 100 ms a call. */
+  sendAudio(pcm: Uint8Array): void;
+  /** One frame of the continuous, low-rate view of the screen (JPEG). */
+  sendFrame(jpeg: Uint8Array): void;
+  /** A sharp screenshot the model should look at now (after actions), with a line of text; never starts a spoken reply by itself. */
+  sendImage(jpeg: Uint8Array, text?: string): void;
+  sendText(text: string): void;
+  sendToolResult(call: Pick<ToolCall, "id" | "name">, result: unknown, scheduling: Scheduling): void;
+  close(reason?: string): void;
+}
+
+export type RealtimeOpen = {
+  /** `provider/model` as the gateway names it. */
+  model: string;
+  system: string;
+  tools: ToolDecl[];
+  /** BCP 47, or empty for the model's own detection. */
+  language?: string;
+  onEvent: (e: RealtimeEvent) => void;
+};
+
+/** One vendor's realtime protocol behind the common session (Gemini Live first). */
+export interface RealtimeAdapter {
+  open(o: RealtimeOpen): Promise<RealtimeSession>;
+}
+
+// ───────────────────────────── the desk host ─────────────────────────────
+
+/** A node of the accessibility tree. `box` is [x, y, width, height] as fractions (0 to 1) of the captured display. */
+export type AxNode = {
+  role: string;
+  name?: string;
+  value?: string;
+  /** `@<snapshot id>:e<n>`: only on nodes that can be acted on; valid for that snapshot (the host keeps the last four). */
+  ref?: string;
+  actions?: AxAction[];
+  box?: [number, number, number, number];
+  focused?: boolean;
+  enabled?: boolean;
+  children?: AxNode[];
+};
+
+export type AxAction = "press" | "focus" | "setValue" | "showMenu" | "increment" | "decrement" | "scrollTo";
+
+export type AxSnapshot = { id: string; app: string; window?: string; /** false: cut at `maxNodes`. */ complete: boolean; refCount: number; tree: AxNode };
+
+export type AxErrorCode = "STALE_REF" | "NO_PERMISSION" | "UNSUPPORTED" | "NOT_FOUND" | "FAILED" | "TIMEOUT";
+
+export class AxError extends Error {
+  constructor(
+    readonly code: AxErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export type AxSnapshotOptions = { /** An app's name; default the frontmost. */ app?: string; /** Only nodes that can be acted on, with the containers that lead to them (default true). */ interactive?: boolean; /** Start below this ref. */ root?: string; /** Default 400. */ maxNodes?: number };
+
+/** Input on the 0 to 1 fraction grid of the captured display. */
+export type DeskInput =
+  | { type: "pointer"; x: number; y: number; buttons: number }
+  | { type: "wheel"; x: number; y: number; dx: number; dy: number }
+  | { type: "key"; code: string; key: string; down: boolean }
+  | { type: "text"; text: string };
+
+/** What the session core needs from this machine's desktop; the desktop helper behind it. */
+export interface DeskHost {
+  readonly width: number;
+  readonly height: number;
+  /** Input can be injected (the system allows it). */
+  readonly input: boolean;
+  /** The accessibility tree can be read. */
+  readonly ax: boolean;
+  /** Low-rate frames of the screen (JPEG), sent only when the picture changed. */
+  onFrame(cb: (jpeg: Uint8Array) => void): void;
+  /** The person used the mouse or the keyboard themself (not input this host injected). */
+  onUserInput(cb: (kind: "pointer" | "key") => void): void;
+  /** A sharp screenshot now. */
+  screenshot(maxWidth?: number): Promise<{ jpeg: Uint8Array; width: number; height: number }>;
+  send(input: DeskInput): void;
+  frontmostApp(): Promise<{ app: string; bundle?: string; window?: string }>;
+  axSnapshot(o?: AxSnapshotOptions): Promise<AxSnapshot>;
+  axAct(ref: string, action: AxAction, value?: string): Promise<void>;
+  close(): void;
+}
+
+// ───────────────────────────── tools ─────────────────────────────
+
+/** What a tool may show on the person's screen and ask of them, given to every run. */
+export interface ToolContext {
+  host: DeskHost;
+  /** Aborted when the person interrupts: a tool stops at the next step and throws `Cancelled`. */
+  signal: AbortSignal;
+  /** Shown on the overlay while the tool runs. */
+  show(a: Omit<ActionEvent, "type" | "id">): void;
+  note(n: Omit<NoteEvent, "type">): void;
+  clearNotes(): void;
+  /** Ask the person aloud and on the overlay; resolves with their answer, false on interrupt or after 30 s. */
+  confirm(question: string): Promise<boolean>;
+  /** A sharp screenshot is sent to the model after this tool ends (the session core does it once per batch). */
+  wantScreenshot(): void;
+  log(line: string): void;
+}
+
+export class Cancelled extends Error {
+  constructor() {
+    super("cancelled");
+  }
+}
+
+export interface Tool {
+  decl: ToolDecl;
+  /** How its result is scheduled; default `silent` for screen actions, `when_idle` for slow work. */
+  scheduling: Scheduling;
+  /**
+   * `serial`: runs in the action queue, one at a time, in order (anything that touches the screen).
+   * `background`: starts at once beside the queue (slow work that does not touch the screen).
+   */
+  lane: "serial" | "background";
+  run(args: Record<string, unknown>, ctx: ToolContext): Promise<unknown>;
+}
+
+// ───────────────────────────── the client socket ─────────────────────────────
+
+/** Client → session core, as JSON text. Binary frames are microphone PCM (16 kHz, signed 16-bit, mono, at most 100 ms). */
+export type ClientMessage =
+  | { type: "start"; language?: string }
+  | { type: "text"; text: string }
+  /** Stop what is being said and done now (the hotkey, Esc); the session stays open. */
+  | { type: "interrupt" }
+  | { type: "confirm"; id: string; allow: boolean }
+  /** Pause or resume actions; speech goes on. */
+  | { type: "pause"; paused: boolean }
+  | { type: "stop" };
+
+export type SessionState = "connecting" | "listening" | "thinking" | "speaking" | "acting" | "paused" | "ended";
+
+export type ActionEvent = {
+  type: "action";
+  id: string;
+  phase: "start" | "done" | "cancelled" | "failed";
+  /** A few words for the overlay ("click Save", "type 12 characters"). */
+  label: string;
+  /** Where on the screen, as fractions: a point and, for an element, its box. */
+  at?: { x: number; y: number };
+  box?: { x: number; y: number; w: number; h: number };
+};
+
+export type NoteEvent = { type: "note"; id: string; text: string; /** Fractions of the screen; omitted = the overlay's default corner. */ x?: number; y?: number };
+
+/** Session core → client, as JSON text. Binary frames are the model's speech (PCM, `ready.audio.sampleRate`). */
+export type ServerMessage =
+  | { type: "ready"; id: string; model: string; input: boolean; ax: boolean; screen: { width: number; height: number }; audio: { sampleRate: number } }
+  | { type: "state"; state: SessionState; reason?: string }
+  | { type: "caption"; role: "user" | "assistant"; text: string; final: boolean }
+  | ActionEvent
+  | NoteEvent
+  | { type: "notes.clear" }
+  | { type: "confirm"; id: string; question: string }
+  /** Drop the speech still queued for the speaker (the person spoke over it). */
+  | { type: "flush" }
+  | { type: "error"; code: "invalid_request" | "local_only" | "no_model" | "no_host" | "unavailable" | "busy"; message: string }
+  | { type: "closed"; reason: string };
