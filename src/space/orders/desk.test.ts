@@ -503,6 +503,20 @@ describe("scheduled orders", () => {
     expect((await h.call("/api/orders/schedules/1", "PATCH", { to: null })).body.schedule).toMatchObject({ to: null, topicId: null });
   });
 
+  test("a schedule whose order is refused is not recorded as run: a recurring one moves on, an at one is disabled", async () => {
+    const h = harness();
+    await h.call("/api/orders/schedules", "POST", { title: "Check builds", text: "Check the builds", to: "engineer", schedule: { kind: "every", everyMs: 3_600_000 } });
+    await h.call("/api/orders/schedules", "POST", { title: "Call", text: "Remind me to call", to: "engineer", schedule: { kind: "at", at: "2026-12-07T00:30:00Z" } });
+    h.team.update("engineer", { enabled: false });
+    h.clock.now += 3_600_000;
+    await h.service.scheduled.tickSchedules();
+    await h.service.idle();
+    expect(h.store.topics()).toEqual([]);
+    expect(h.store.schedules.get(1)).toMatchObject({ lastAt: null, enabled: true, nextAt: h.clock.now + 3_600_000 });
+    expect(h.store.schedules.get(2)).toMatchObject({ lastAt: null, enabled: false, nextAt: null });
+    expect(h.logs.some((l) => l.includes("the order was not given"))).toBe(true);
+  });
+
   test("an at schedule runs once and disables itself; run now leaves the next run alone; PATCH and DELETE", async () => {
     const h = harness();
     await h.call("/api/orders/schedules", "POST", { title: "Call", text: "Remind me to call", schedule: { kind: "at", at: "2026-12-07T18:00:00+09:00" } });
