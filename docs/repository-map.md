@@ -1129,7 +1129,7 @@ App Group drafts and device-only Keychain sessions are shared with the iPhone cl
 
 The Bun the pipeline builds and ships with, and the oldest Bun the code must run on.
 
-`@types/bun` is deliberately newer: code may use a later API (such as `Bun.Terminal` in `src/space/terminal/pty.ts`) only behind a runtime check with a fallback for this version.
+`@types/bun` is this version or newer: code may use a later API only behind a runtime check with a fallback for this version (as `src/space/terminal/pty.ts` still does for `Bun.Terminal`, which Bun 1.3.0 lacked).
 
 ### .env.example
 

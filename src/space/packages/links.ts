@@ -49,11 +49,14 @@ const OWN_HEADERS = new Set(["authorization", "x-space-id", PROTOCOL_HEADER, "ho
  */
 export const DIAL_TIMING = { handshakeMs: 10_000, heartbeatMs: 15_000, deadMs: 45_000, endpointRetryMs: 5 * 60_000 };
 /**
- * A WebSocket closed with this code before it opened got an HTTP answer other than the upgrade (Bun: "Expected
- * 101 status code"): a refused handshake, which is an answer, so the fallback is not dialed after it. Every other
- * close before the upgrade (1006 "Failed to connect", 1015 a TLS failure) is a failed connect.
+ * A WebSocket that got an HTTP answer other than the upgrade before it opened was refused: an answer, so the
+ * fallback is not dialed after it. Bun 1.3 closes such a socket with 1002 "Expected 101 status code"; Bun 1.4
+ * closes it with 1006 and no reason, as it does a failed connect, and names the answer only in the `error`
+ * event's message ("... failed: Expected 101 status code: 401"). Every other socket that ends before the
+ * upgrade ("Failed to connect", a TLS failure) is a failed connect.
  */
 const ANSWERED_CLOSE = 1002;
+const ANSWERED_ERROR = /Expected 101 status code/;
 /**
  * How many bytes a channel's socket may hold unsent before a send fails (and the channel closes). The channel
  * bounds body bytes in flight toward one side to 10 MiB (channel.ts `STREAM_LIMITS`: 256 streams' first credits
@@ -325,7 +328,7 @@ export class PackageLinks {
     catch { this.errors.set(c.id, "could not open connection"); return; }
     let channel: PackageChannel | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
-    let heard = Date.now(), ended = false, opened = false;
+    let heard = Date.now(), ended = false, opened = false, answered = false;
     // Every way this socket ends comes through here. Bun fires no `close` event for a socket closed before its
     // upgrade finished, so a handshake that hangs (the other Space restarting behind its proxy) would otherwise
     // keep its entry in `live` for good and `refresh` would never dial again.
@@ -367,9 +370,12 @@ export class PackageLinks {
         } catch (err) { this.errors.set(c.id, (err as Error).message); drop(4003, "handshake refused"); }
       } else channel.receive(typeof e.data === "string" ? e.data : new Uint8Array(e.data as ArrayBuffer));
     };
-    socket.onclose = (e) => drop(1000, "closed", !opened && e.code !== ANSWERED_CLOSE);
-    // A refused upgrade (an acceptor of another protocol answers 426) reaches a WebSocket only as an error.
-    socket.onerror = () => { if (!this.errors.has(c.id)) this.errors.set(c.id, "connection failed (an unreachable Space, a revoked credential, or one running another ai-space version)"); };
+    socket.onclose = (e) => drop(1000, "closed", !opened && !answered && e.code !== ANSWERED_CLOSE);
+    // A refused upgrade (an acceptor of another protocol answers 426) reaches a WebSocket only as an error, before its close.
+    socket.onerror = (e) => {
+      if (!opened && ANSWERED_ERROR.test(String((e as ErrorEvent).message ?? ""))) answered = true;
+      if (!this.errors.has(c.id)) this.errors.set(c.id, "connection failed (an unreachable Space, a revoked credential, or one running another ai-space version)");
+    };
   }
 
   private async handle(id: string, meta: unknown, body: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<Response> {

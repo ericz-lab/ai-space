@@ -18,8 +18,9 @@
  * Another system's or CPU's archive differs from this one's in its Bun only: the production
  * dependencies are pure JavaScript (a native file among them stops the build), so the tree is the
  * same, and `fetchBun` downloads the pinned Bun for the target from Bun's own release, checked
- * against its published SHA256SUMS. Bun has no Windows build for arm64 at the pinned version: that
- * archive carries the x64 `bun.exe`, which Windows on Arm runs emulated (RELEASE.json `bunArch`).
+ * against its published SHA256SUMS. A Windows arm64 archive carries the x64 `bun.exe`, which Windows
+ * on Arm runs emulated (RELEASE.json `bunArch`): Bun 1.3.0 had no Windows arm64 build (1.4.5 has one,
+ * not used here yet).
  */
 import { chmod, cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

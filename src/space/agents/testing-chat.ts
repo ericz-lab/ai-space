@@ -16,7 +16,7 @@ export const fakeChatBin = (which: "echo" | "parts"): string[] => [process.execP
 /**
  * Bun's flag that keeps a stand-in from reading the `.env` of the directory it starts in, as the real
  * CLI (not a Bun program) would not: a file given with `--env-file` replaces the default ones, and
- * this one is empty. Not `--no-env-file`, which Bun 1.3.0 (the version CI runs) ignores.
+ * this one is empty. Not `--no-env-file`, which Bun 1.3.0 (CI's version before 1.4.5) ignores.
  */
 export const NO_DOTENV = `--env-file=${join(import.meta.dir, "testing-no.env")}`;
 

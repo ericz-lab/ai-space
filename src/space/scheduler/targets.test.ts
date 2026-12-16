@@ -174,6 +174,24 @@ describe("http target", () => {
     const cut = await runTarget({ kind: "http", method: "GET", url: `http://127.0.0.1:${port}/x` }, { ...ctx(150), startGraceMs: 10_000, startPollMs: 50 });
     expect(cut).toEqual({ status: "error", error: "timed out" });
   });
+
+  test("a refused connection is waited for under either Bun spelling of its code", async () => {
+    // Bun 1.4 says ECONNREFUSED (the test above sees whichever this Bun says); 1.3 said ConnectionRefused.
+    for (const code of ["ConnectionRefused", "ECONNREFUSED"]) {
+      let calls = 0;
+      const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async () => {
+        if (++calls === 1) throw Object.assign(new Error("Unable to connect. Is the computer able to access the url?"), { code });
+        return new Response("up");
+      }) as unknown as typeof fetch);
+      try {
+        const r = await runTarget({ kind: "http", method: "GET", url: "http://127.0.0.1:9/x" }, { ...ctx(2000), startGraceMs: 1000, startPollMs: 10 });
+        expect([code, r]).toEqual([code, { status: "ok", output: "up" }]);
+        expect(calls).toBe(2);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    }
+  });
 });
 
 describe("command target", () => {
