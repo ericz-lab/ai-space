@@ -43,7 +43,7 @@ export type DeskView = {
   notes: DeskNote[];
   confirm: { id: string; question: string; since: number } | null;
   /** `code`: the Server's error code, which the page says in the client's language (`text` is then its detail). */
-  notice: { text: string; tone: "info" | "warn"; at: number; code?: string } | null;
+  notice: { text: string; tone: "info" | "warn"; at: number; code?: string; step?: number } | null;
   ended: { reason: string; at: number } | null;
 };
 
@@ -163,6 +163,9 @@ export function reduceDesk(v: DeskView, m: DeskInput, now: number): DeskView {
       return { ...v, confirm: { id: m.id, question: m.question, since: now } };
     case "error":
       return { ...v, notice: { text: m.message, tone: "warn", at: now, code: m.code } };
+    case "operator":
+      // The Operator's progress (docs/livedesk.md#the-operator): what it works on, its step, how it ended.
+      return { ...v, notice: { text: m.text, tone: m.outcome && m.outcome !== "done" ? "warn" : "info", at: now, code: `operator.${m.phase === "done" ? (m.outcome ?? "done") : m.phase}`, ...(m.step !== undefined ? { step: m.step } : {}) } };
     case "check":
       // The Server caught the model ending a turn with nothing changed (docs/livedesk.md#the-claim-check): the page says it in its words.
       return { ...v, notice: { text: m.text, tone: "warn", at: now, code: "check" } };
@@ -241,6 +244,8 @@ export type DeskWords = {
   reasons: Partial<Record<(typeof CLOSED_REASONS)[number], string>>;
   /** The Server's claim check (`check`): it asked the model to check a turn that changed nothing. */
   check: string;
+  /** The Operator's progress (`operator`), `{text}` the Server's words and `{step}` the step's number. */
+  operator: Record<"started" | "step" | "done" | "failed" | "needs_person" | "stopped", string>;
   /** The Server's error codes, said in the client's language (its message is the detail). */
   errors: Partial<Record<Extract<ServerMessage, { type: "error" }>["code"], string>>;
 };

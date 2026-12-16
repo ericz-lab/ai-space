@@ -165,7 +165,10 @@ function Pill({ v, w, now }: { v: DeskView; w: DeskWords; now: number }) {
   const label = ended ? (reason ? fill(w.closedReason, reason) : w.closed) : w.states[v.state];
   // An error of the Server: its code in the client's words, its own message (English) as the detail.
   const check = v.notice?.code === "check";
-  const said = check ? w.check : v.notice?.code ? w.errors[v.notice.code as keyof DeskWords["errors"]] : undefined;
+  // The Operator's progress: its template filled with the Server's words, no detail under it.
+  const op = v.notice?.code?.startsWith("operator.") ? w.operator[v.notice.code.slice("operator.".length) as keyof DeskWords["operator"]] : undefined;
+  const opLine = op && v.notice ? op.replace("{step}", String(v.notice.step ?? "")).replace("{text}", v.notice.text) : undefined;
+  const said = opLine ?? (check ? w.check : v.notice?.code ? w.errors[v.notice.code as keyof DeskWords["errors"]] : undefined);
   const hint = ended ? "" : v.state === "acting" ? `${w.esc} · ${w.hint}` : w.hint;
   // Ended with no session behind it: a notice alone (the Space is another machine, Live Desk is off there).
   const pill = !ended || !!v.ended;
@@ -181,7 +184,7 @@ function Pill({ v, w, now }: { v: DeskView; w: DeskWords; now: number }) {
       {noticeShown(v, now) && v.notice && (
         <div className={`ld-notice tone-${v.notice.tone}`}>
           {said ?? (v.notice.text || v.notice.code)}
-          {said && !check && v.notice.text && <small>{v.notice.text}</small>}
+          {said && !check && !opLine && v.notice.text && <small>{v.notice.text}</small>}
         </div>
       )}
     </div>

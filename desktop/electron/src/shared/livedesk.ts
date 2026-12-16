@@ -129,6 +129,7 @@ const fraction: Decoder<number> = number;
 const point = object({ x: fraction, y: fraction });
 const states = ["connecting", "listening", "thinking", "speaking", "acting", "paused", "ended"] as const satisfies readonly SessionState[];
 const errorCodes = ["invalid_request", "local_only", "no_model", "no_host", "unavailable", "busy"] as const;
+const operatorOutcomes = ["done", "failed", "needs_person", "stopped"] as const;
 const actionKinds = ["pointer", "click", "drag", "scroll", "type", "key", "wait", "element"] as const satisfies readonly ActionKind[];
 
 const serverMessage: Decoder<ServerMessage> = tagged("type", {
@@ -161,6 +162,14 @@ const serverMessage: Decoder<ServerMessage> = tagged("type", {
   confirm: object({ type: oneOf(["confirm"]), id: string, question: string }),
   "confirm.done": object({ type: oneOf(["confirm.done"]), id: string, allow: boolean, reason: oneOf(["answer", "timeout", "interrupt", "ended"]) }),
   check: object({ type: oneOf(["check"]), text: string }),
+  operator: object({
+    type: oneOf(["operator"]),
+    phase: oneOf(["started", "step", "done"]),
+    text: string,
+    step: lenient(number),
+    // An outcome a newer Server adds is drawn as a plain end, not dropped.
+    outcome: lenient(oneOf(operatorOutcomes)),
+  }),
   flush: object({ type: oneOf(["flush"]) }),
   error: object({ type: oneOf(["error"]), code: oneOf(errorCodes), message: string }),
   closed: object({ type: oneOf(["closed"]), reason: string }),

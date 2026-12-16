@@ -107,6 +107,14 @@ export const liveDeskFeature: Feature = {
         quit: t("liveDeskDoQuit"),
       },
       check: t("liveDeskCheck"),
+      operator: {
+        started: t("liveDeskOperatorStarted"),
+        step: t("liveDeskOperatorStep"),
+        done: t("liveDeskOperatorDone"),
+        failed: t("liveDeskOperatorFailed"),
+        needs_person: t("liveDeskOperatorNeedsPerson"),
+        stopped: t("liveDeskOperatorStopped"),
+      },
       reasons: { stop: "", "client left": "", closed: "", idle: t("liveDeskReasonIdle"), max: t("liveDeskReasonMax"), "screen locked": t("liveDeskReasonLocked") },
       errors: {
         unavailable: t("liveDeskErrorUnavailable"),

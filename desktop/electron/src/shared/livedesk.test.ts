@@ -217,6 +217,15 @@ describe("the overlay's view", () => {
     expect(check).toEqual({ type: "check", text: "It ended its turn with nothing changed" });
     v = reduceDesk(v, check!, 20);
     expect(v.notice).toMatchObject({ code: "check", tone: "warn", at: 20 });
+    // The Operator's progress: its phase, step and outcome kept for the page's words.
+    const step = parseServerMessage('{"type":"operator","phase":"step","text":"computer click 1 2 \\"A\\"","step":3}');
+    expect(step).toMatchObject({ type: "operator", phase: "step", step: 3 });
+    v = reduceDesk(v, step!, 30);
+    expect(v.notice).toMatchObject({ code: "operator.step", tone: "info", step: 3 });
+    v = reduceDesk(v, parseServerMessage('{"type":"operator","phase":"done","text":"The page did not load.","outcome":"failed"}')!, 40);
+    expect(v.notice).toMatchObject({ code: "operator.failed", tone: "warn", text: "The page did not load." });
+    // An outcome a newer Server adds: a plain end.
+    expect(parseServerMessage('{"type":"operator","phase":"done","text":"x","outcome":"later"}')).toMatchObject({ type: "operator", phase: "done" });
   });
   test("the Server's action labels and end reasons in the client's words", () => {
     const words = (k: keyof typeof zh) => zh[k];
