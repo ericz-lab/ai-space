@@ -60,5 +60,17 @@ describe("livedeskPrompt", () => {
     const f = livedeskPrompt({ viewOnly: false, tools, foreground: true });
     expect(f).toContain("unless the background cannot do the step");
     expect(f).toContain("computer with foreground: true, which takes the person's pointer, and say so first");
+    expect(p).not.toContain("call desk");
+  });
+
+  test("desk: asked-for system actions first, never as keys; failures said as the result says them", () => {
+    const tools = ["desk", "open_app", "computer", "ui_snapshot", "ui_act", "screenshot"];
+    const p = livedeskPrompt({ viewOnly: false, tools });
+    const order = ["call desk with that action", "call open_app", "Then ui_snapshot with app set", "Only when the tree does not show what you need"].map((s) => p.indexOf(s));
+    expect(order.every((i) => i > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    for (const s of ["go to the desktop, switch to an app", "never sent as keys", "use desk activate", "Never invent a reason for a failure", "unless a result says NO_PERMISSION"]) expect(p).toContain(s);
+    // The rule against invented reasons holds without desk too.
+    expect(livedeskPrompt({ viewOnly: false, tools: ["computer"] })).toContain("Never invent a reason for a failure");
   });
 });

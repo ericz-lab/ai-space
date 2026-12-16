@@ -122,7 +122,7 @@ describe("buildTools", () => {
   const names = (o: Parameters<typeof buildTools>[0]) => buildTools(o).map((t) => t.decl.name);
 
   test("all tools, view-only, without delegate", () => {
-    expect(names({ viewOnly: false, denyApps: [], delegate: async () => "" })).toEqual(["open_app", "computer", "ui_snapshot", "ui_act", "screenshot", "note", "clear_notes", "confirm", "delegate"]);
+    expect(names({ viewOnly: false, denyApps: [], delegate: async () => "" })).toEqual(["open_app", "computer", "ui_snapshot", "ui_act", "desk", "screenshot", "note", "clear_notes", "confirm", "delegate"]);
     expect(names({ viewOnly: true, denyApps: [] })).toEqual(["ui_snapshot", "screenshot", "note", "clear_notes", "confirm"]);
   });
 
@@ -155,6 +155,7 @@ describe("scheduling", () => {
       computer: "when_idle",
       ui_snapshot: "when_idle",
       ui_act: "when_idle",
+      desk: "when_idle",
       screenshot: "when_idle",
       note: "silent",
       clear_notes: "silent",

@@ -1505,6 +1505,16 @@ class InputGate {
         acted();
         return host.axAct(ref, action, value);
       },
+      get deskActions() {
+        return host.deskActions;
+      },
+      // A system-level action the person asked for takes neither their pointer nor their keyboard: held only by a manual pause.
+      desk: async (action, o) => {
+        await this.wait(signal);
+        if (signal.aborted) throw cancelled();
+        acted();
+        return host.desk(action, o);
+      },
       // The session owns the host: a tool closing it would end the session from under itself.
       close: () => {},
     };

@@ -1,5 +1,5 @@
 import type { LiveDeskHost } from "./host.ts";
-import { type AxAction, AxError, type AxErrorCode, type AxFocused, type AxNode, type AxSnapshot, type AxSnapshotOptions, type DeskInput, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
+import { type AxAction, AxError, type AxErrorCode, type AxFocused, type AxNode, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
 
 /**
  * A `DeskHost` with no screen behind it: for the other parts' tests and for a dry run of a session
@@ -9,7 +9,9 @@ import { type AxAction, AxError, type AxErrorCode, type AxFocused, type AxNode, 
  * anything else STALE_REF; a snapshot past `maxNodes` is cut, and a node listed whose children were cut
  * gets a ref with no actions (for `root`). Apps and their windows are scripted too (`apps`): `openApp`
  * finds one by name or bundle id and only marks it open, `windowAt` answers the topmost window of an open
- * app at a point, and input with a target is recorded like any other (docs/livedesk.md#two-pointers). Nothing here touches the real screen, mouse or keyboard: the
+ * app at a point, and input with a target is recorded like any other (docs/livedesk.md#two-pointers).
+ * System-level actions (`desk`) only change the fake apps' state (`hidden`, `minimized`; `activate`
+ * makes an app the frontmost) and are recorded. Nothing here touches the real screen, mouse or keyboard: the
  * dry run (`SPACE_LIVEDESK_FAKE`, docs/livedesk.md#trying-it-without-a-model) injects no input.
  */
 
@@ -37,14 +39,16 @@ export type FakeDeskHostOptions = {
    * its window over the whole screen) and TextEdit (pid 200, not running, a window on the right half once opened).
    */
   apps?: FakeApp[];
+  /** The system-level actions it offers (`deskActions`); default all of them, none in view only. */
+  desk?: DeskOp[];
 };
 
 /** An app of the fake desk: `box` is its one window, as fractions of the screen. */
-export type FakeApp = { app: string; bundle?: string; pid: number; window?: string; box: [number, number, number, number]; open: boolean };
+export type FakeApp = { app: string; bundle?: string; pid: number; window?: string; box: [number, number, number, number]; open: boolean; hidden?: boolean; minimized?: boolean };
 
-export type FakeAxCall = { op: "front" } | { op: "focused"; pid?: number } | { op: "open"; app: string } | { op: "at"; x: number; y: number } | { op: "snapshot"; options: AxSnapshotOptions } | { op: "act"; ref: string; action: AxAction; value?: string };
+export type FakeAxCall = { op: "front" } | { op: "focused"; pid?: number } | { op: "open"; app: string } | { op: "at"; x: number; y: number } | { op: "snapshot"; options: AxSnapshotOptions } | { op: "act"; ref: string; action: AxAction; value?: string } | { op: "desk"; action: DeskOp; app?: string };
 
-export type FakeHostRecord = { kind: "input"; input: DeskInput } | { kind: "act"; ref: string; action: AxAction; value?: string } | { kind: "screenshot"; maxWidth: number } | { kind: "snapshot"; options: AxSnapshotOptions } | { kind: "focused"; pid?: number } | { kind: "open"; app: string };
+export type FakeHostRecord = { kind: "input"; input: DeskInput } | { kind: "act"; ref: string; action: AxAction; value?: string } | { kind: "screenshot"; maxWidth: number } | { kind: "snapshot"; options: AxSnapshotOptions } | { kind: "focused"; pid?: number } | { kind: "open"; app: string } | { kind: "desk"; action: DeskOp; app?: string; place?: DeskPlace };
 
 const DEFAULT_TREE: AxNode = {
   role: "window",
@@ -62,6 +66,7 @@ export class FakeDeskHost implements LiveDeskHost {
   readonly input: boolean;
   readonly ax: boolean;
   readonly targetedInput: boolean;
+  readonly deskActions: readonly DeskOp[];
   readonly display: number | undefined;
   /** The apps, topmost window first; `openApp` sets `open`. */
   readonly apps: FakeApp[];
@@ -88,6 +93,7 @@ export class FakeDeskHost implements LiveDeskHost {
     this.ax = o.ax ?? true;
     this.display = o.display;
     this.targetedInput = this.input && (o.targetedInput ?? true);
+    this.deskActions = o.viewOnly ? [] : [...(o.desk ?? DESK_ACTIONS)];
     this.frontmost = o.frontmost ?? { app: "Notes", bundle: "com.apple.Notes", window: "Untitled", pid: 100 };
     this.apps = (
       o.apps ?? [
@@ -167,7 +173,7 @@ export class FakeDeskHost implements LiveDeskHost {
 
   async windowAt(x: number, y: number): Promise<WindowAt | null> {
     this.axCheck({ op: "at", x, y }, false);
-    const a = this.apps.find((w) => w.open && x >= w.box[0] && x <= w.box[0] + w.box[2] && y >= w.box[1] && y <= w.box[1] + w.box[3]);
+    const a = this.apps.find((w) => w.open && !w.hidden && !w.minimized && x >= w.box[0] && x <= w.box[0] + w.box[2] && y >= w.box[1] && y <= w.box[1] + w.box[3]);
     return a ? { window: a.pid * 10, pid: a.pid, app: a.app, ...(a.window ? { title: a.window } : {}) } : null;
   }
 
@@ -237,6 +243,49 @@ export class FakeDeskHost implements LiveDeskHost {
     const find = (n: AxNode): AxNode | undefined => (n.focused ? n : (n.children ?? []).map(find).find((f) => f !== undefined));
     const f = find(base);
     return f ? { role: f.role, secure: /secure|password/i.test(f.role), ...(f.name ? { name: f.name } : {}) } : null;
+  }
+
+  async desk(action: DeskOp, o: { app?: string; place?: DeskPlace } = {}): Promise<DeskDone> {
+    if (this.o.viewOnly) throw new AxError("UNSUPPORTED", "view only: nothing is changed (SPACE_LIVEDESK_VIEW_ONLY)");
+    if (!this.deskActions.includes(action)) throw new AxError("UNSUPPORTED", `${action} is not something this machine's desktop helper can do`);
+    this.axCheck({ op: "desk", action, ...(o.app ? { app: o.app } : {}) }, false);
+    this.log.push({ kind: "desk", action, ...(o.app ? { app: o.app } : {}), ...(o.place ? { place: o.place } : {}) });
+    if (action === "show_desktop") {
+      const hide = this.apps.filter((a) => a.open && !a.hidden && a.app !== "Finder");
+      for (const a of hide) a.hidden = true;
+      this.frontmost = { app: "Finder", bundle: "com.apple.finder", pid: 1 };
+      return { changed: hide.length > 0, hidden: hide.map((a) => a.app) };
+    }
+    const want = (o.app ?? this.frontmost.app).trim().toLowerCase();
+    const a = this.apps.find((x) => x.app.toLowerCase() === want || x.bundle?.toLowerCase() === want);
+    if (!a) throw new AxError("NOT_FOUND", `no running app named ${o.app ?? this.frontmost.app}`);
+    const done = (changed: boolean): DeskDone => ({ app: a.app, ...(a.bundle ? { bundle: a.bundle } : {}), pid: a.pid, changed });
+    switch (action) {
+      case "activate": {
+        const changed = this.frontmost.pid !== a.pid || !!a.hidden || !a.open;
+        a.open = true;
+        a.hidden = false;
+        this.frontmost = { app: a.app, ...(a.bundle ? { bundle: a.bundle } : {}), ...(a.window ? { window: a.window } : {}), pid: a.pid };
+        return done(changed);
+      }
+      case "hide":
+      case "unhide": {
+        const changed = !!a.hidden !== (action === "hide");
+        a.hidden = action === "hide";
+        return done(changed);
+      }
+      case "minimize":
+      case "unminimize": {
+        const changed = !!a.minimized !== (action === "minimize");
+        a.minimized = action === "minimize";
+        return done(changed);
+      }
+      case "quit":
+        a.open = false;
+        return done(true);
+      default:
+        return done(true);
+    }
   }
 
   close(): void {

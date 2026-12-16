@@ -11,6 +11,13 @@ import { AxError, type DeskHost } from "../types.ts";
 
 export const offLimits = (app: string) => `${app} is off limits; ask the person to do this step`;
 
+/**
+ * Added to every result that says something did not take: in the first real voice session (2026-12-16)
+ * a global shortcut sent to one app did nothing, and the model told the person it was "a permission
+ * limit", which nothing had said.
+ */
+export const NO_GUESS = "Do not guess at a reason, and do not tell the person it is a permission problem unless a result says NO_PERMISSION";
+
 export const secureRefusal = "the focused field is a password field; ask the person to type it themself";
 
 /** Whether an app (by name or bundle id) is on the deny list. */

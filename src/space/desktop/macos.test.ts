@@ -730,6 +730,53 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     }
   }, 300_000);
 
+  // docs/livedesk.md#two-pointers ("by request"): system-level actions. Only the fake apps' state changes
+  // (--fake-ax): no app on this Mac is hidden, activated, moved or quit; the plain test pattern offers none.
+  test.concurrent("desk: ready.desk; each action on the fake apps, read back; window actions need the grant; none without fake apps", async () => {
+    const s = session(await binary(), scratch, ["--fake-ax"], { maxWidth: 640, fps: 5 });
+    const denied = session(await binary(), scratch, ["--fake-ax-denied"], { maxWidth: 640, fps: 5 });
+    const bare = session(await binary(), scratch, [], { maxWidth: 640, fps: 5 });
+    const desk = (x: ReturnType<typeof session>, action: string, more: Record<string, unknown> = {}) => ask(x, "ax", { op: "desk", action, ...more });
+    try {
+      const ready = await until(() => s.events.find((e) => e.type === "ready"), "ready");
+      expect(ready.desk).toEqual(["show_desktop", "activate", "hide", "unhide", "minimize", "unminimize", "fullscreen", "exit_fullscreen", "place", "close_window", "quit"]);
+      expect(await desk(s, "show_desktop")).toMatchObject({ ok: true, changed: true, hidden: ["Test App", "Slow App"] });
+      expect(await desk(s, "show_desktop")).toMatchObject({ ok: true, changed: false, hidden: [] });
+      expect(await desk(s, "unhide", { app: "test app" })).toMatchObject({ ok: true, front: { app: "Test App", bundle: "dev.ai-space.test-app" }, pid: 4242, changed: true });
+      expect(await desk(s, "activate", { app: "dev.ai-space.slow-app" })).toMatchObject({ ok: true, pid: 4243, changed: true });
+      // No app named: the one in front, which is Slow App now.
+      expect(await desk(s, "hide")).toMatchObject({ ok: true, pid: 4243, changed: true });
+      expect(await desk(s, "hide", { app: "Slow App" })).toMatchObject({ ok: true, changed: false });
+      expect(await desk(s, "minimize", { app: "Test App" })).toMatchObject({ ok: true, changed: true });
+      expect(await desk(s, "minimize", { app: "Test App" })).toMatchObject({ ok: true, changed: false });
+      expect(await desk(s, "unminimize", { app: "Test App" })).toMatchObject({ ok: true, changed: true });
+      expect(await desk(s, "fullscreen", { app: "Test App" })).toMatchObject({ ok: true, changed: true });
+      expect(await desk(s, "exit_fullscreen", { app: "Test App" })).toMatchObject({ ok: true, changed: true });
+      expect(await desk(s, "place", { app: "Test App", place: "left" })).toMatchObject({ ok: true, changed: true });
+      expect(await desk(s, "place", { app: "Test App", place: "left" })).toMatchObject({ ok: true, changed: false });
+      expect(await desk(s, "place", { app: "Test App", place: "diagonal" })).toMatchObject({ ok: false, code: "FAILED" });
+      expect(await desk(s, "close_window", { app: "Test App" })).toMatchObject({ ok: true, changed: true });
+      expect(await desk(s, "quit", { app: "Slow App" })).toMatchObject({ ok: true, changed: true });
+      expect(await desk(s, "unhide", { app: "Slow App" })).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      expect(await desk(s, "activate", { app: "Nope" })).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      expect(await desk(s, "fly")).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+
+      // Without the grant: the app-level actions still go, the window actions say NO_PERMISSION.
+      await until(() => denied.events.find((e) => e.type === "ready"), "ready without the grant");
+      expect(await desk(denied, "hide", { app: "Test App" })).toMatchObject({ ok: true, changed: true });
+      for (const action of ["minimize", "place", "close_window"]) expect(await desk(denied, action, { app: "Test App", place: "left" })).toMatchObject({ ok: false, code: "NO_PERMISSION" });
+
+      // The test pattern without fake apps offers none and does none: this Mac's real apps stay as they are.
+      expect((await until(() => bare.events.find((e) => e.type === "ready"), "ready")).desk).toEqual([]);
+      expect(await desk(bare, "show_desktop")).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+      expect([...s.events, ...denied.events, ...bare.events].filter((e) => e.type === "error")).toEqual([]);
+    } finally {
+      s.h.kill();
+      denied.h.kill();
+      bare.h.kill();
+    }
+  }, 300_000);
+
   test.concurrent("ax: a slow app runs into the deadline while frames keep coming; no grant answers NO_PERMISSION", async () => {
     const s = session(await binary(), scratch, ["--fake-ax"], { maxWidth: 640, fps: 10 });
     const denied = session(await binary(), scratch, ["--fake-ax-denied"], { maxWidth: 640, fps: 5 });

@@ -152,6 +152,40 @@ export type OpenedApp = {
 /** The topmost window at a point of the captured display, any app's (`DeskHost.windowAt`). */
 export type WindowAt = { window: number; pid: number; app: string; title?: string };
 
+/**
+ * System-level actions on what is in front (docs/livedesk.md#two-pointers, "by request"): not input for
+ * one app, so delivery by pid cannot do them, and each is done by a system API in the helper, never by
+ * keystrokes and never moving the pointer. The one list (the host checks the helper's `ready.desk`
+ * against it, the `desk` tool offers it, the client has a verb for each):
+ *
+ * - `show_desktop`: every ordinary app is hidden (`NSRunningApplication.hide`) except the Finder and the
+ *   AI Space client, then the Finder is activated.
+ * - `activate` (bring an app to the front, launching it when it is not running), `hide`, `unhide`.
+ * - `minimize` / `unminimize` a window (`AXMinimized`), `fullscreen` / `exit_fullscreen` (`AXFullScreen`),
+ *   `place` (`AXPosition`, `AXSize`: a half or the whole of its screen).
+ * - `close_window` (its `AXCloseButton`) and `quit` (`terminate`, never forced): the tool asks the person first.
+ */
+export const DESK_ACTIONS = ["show_desktop", "activate", "hide", "unhide", "minimize", "unminimize", "fullscreen", "exit_fullscreen", "place", "close_window", "quit"] as const;
+export type DeskOp = (typeof DESK_ACTIONS)[number];
+
+/** Where `place` puts a window, within its screen's visible area (the menu bar and the Dock left out). */
+export const DESK_PLACES = ["left", "right", "top", "bottom", "maximize", "center"] as const;
+export type DeskPlace = (typeof DESK_PLACES)[number];
+
+/** What a `DeskHost.desk` action did, as the helper read it back afterwards. */
+export type DeskDone = {
+  /** The app it was done to (none for `show_desktop`). */
+  app?: string;
+  bundle?: string;
+  pid?: number;
+  /** false: it was already so (hidden, in front, minimised…), nothing changed. */
+  changed: boolean;
+  /** A few words from the helper on how it went (the fallback it took, what is left to look at). */
+  detail?: string;
+  /** `show_desktop`: the apps it hid. */
+  hidden?: string[];
+};
+
 /** What the session core needs from this machine's desktop; the desktop helper behind it. */
 export interface DeskHost {
   readonly width: number;
@@ -194,6 +228,15 @@ export interface DeskHost {
    * the focus. Throws `AxError` as `axSnapshot` does (UNSUPPORTED when `ax` is false).
    */
   axFocused(): Promise<AxFocused | null>;
+  /** The system-level actions this host can do (the helper's `ready.desk`); empty: none (Linux, view only). */
+  readonly deskActions: readonly DeskOp[];
+  /**
+   * A system-level action the person asked for (`DESK_ACTIONS`): `app` by name or bundle id (default the
+   * app in front; required for `activate` and `unhide`), `place` for `place`. Throws `AxError`
+   * (UNSUPPORTED: not in `deskActions`; NOT_FOUND: no such app or window; NO_PERMISSION: a window action
+   * without the Accessibility grant; FAILED: the system did not do it, with its reason).
+   */
+  desk(action: DeskOp, o?: { app?: string; place?: DeskPlace }): Promise<DeskDone>;
   close(): void;
 }
 

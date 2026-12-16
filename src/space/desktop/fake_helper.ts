@@ -28,7 +28,10 @@
  * `front` is Notes, pid 501; `open` finds Notes (running) or launches "TextEdit" (pid 502, one window,
  * `launched` the first time), anything else NOT_FOUND; `at` is Notes's window (number 7) over the left
  * half of the screen, TextEdit's (8) over the right half once it was opened, nothing below y 0.05 (the
- * menu bar's strip); `post` is only logged. FAKE_HELPER_AX_ERROR
+ * menu bar's strip); `post` is only logged. `ready.desk` lists the system-level actions (none with
+ * `--view-only`); `desk` hides "Notes" for `show_desktop` (`hidden: ["Notes"]`, then nothing to hide), and
+ * for an app action answers Notes (the default) or TextEdit with `changed` (a `hide` of a hidden app, an
+ * `activate` of the app in front: false), anything else NOT_FOUND. FAKE_HELPER_AX_ERROR
  * (a code) fails every `ax` with it. FAKE_HELPER_SILENT ("snap,ax") leaves those unanswered.
  * `watchInput` on sends `userInput` pointer, then key. FAKE_HELPER_CHANGE_MS: the picture's bytes
  * change that often (otherwise every picture is the same); FAKE_HELPER_EXIT_MS: it exits that long after
@@ -98,11 +101,13 @@ const switchTo = (want: Target, why?: string) => {
   event({ type: "source", ...c.target, width, height, sourceWidth: c.size[0], sourceHeight: c.size[1], ...(reason ? { reason } : {}) });
 };
 
+/** The system-level actions the macOS helper offers (src/space/livedesk/types.ts `DESK_ACTIONS`). */
+const DESK = ["show_desktop", "activate", "hide", "unhide", "minimize", "unminimize", "fullscreen", "exit_fullscreen", "place", "close_window", "quit"];
 const firstArg = arg("--window") !== undefined ? { window: Number(arg("--window")) } : arg("--display") !== undefined ? { display: Number(arg("--display")) } : { display: 1 };
 const first = choose(firstArg);
 const [firstW, firstH] = picture(first.size);
 if (log) appendFileSync(log, JSON.stringify({ type: "args", args }) + "\n");
-event({ type: "ready", mode, width: firstW, height: firstH, encoder: encoder ?? null, modes: encoder ? ["video", "pictures"] : ["pictures"], input: !args.includes("--view-only"), source: "fake", sourceWidth: first.size[0], sourceHeight: first.size[1], ...first.target, ...(first.reason ? { sourceReason: first.reason } : {}), ...(process.env.FAKE_HELPER_CURSOR ? { cursor: true } : {}), ax: !process.env.FAKE_HELPER_NO_AX, snap: true, watchInput: true, targetedInput: !process.env.FAKE_HELPER_NO_TARGETED && !args.includes("--view-only"), args });
+event({ type: "ready", mode, width: firstW, height: firstH, encoder: encoder ?? null, modes: encoder ? ["video", "pictures"] : ["pictures"], input: !args.includes("--view-only"), source: "fake", sourceWidth: first.size[0], sourceHeight: first.size[1], ...first.target, ...(first.reason ? { sourceReason: first.reason } : {}), ...(process.env.FAKE_HELPER_CURSOR ? { cursor: true } : {}), ax: !process.env.FAKE_HELPER_NO_AX, snap: true, watchInput: true, targetedInput: !process.env.FAKE_HELPER_NO_TARGETED && !args.includes("--view-only"), desk: args.includes("--view-only") ? [] : DESK, args });
 if (process.env.FAKE_HELPER_EXIT_MS) {
   setTimeout(() => {
     process.stderr.write("the display went away\n");
@@ -115,6 +120,8 @@ const silent = (process.env.FAKE_HELPER_SILENT ?? "").split(",");
 /** The ref maps of the last four snapshots, as the real helpers keep them. */
 const snapshots: string[] = [];
 let snapshotSeq = 0;
+/** The fake desk: which app is in front, which are hidden. */
+const desk = { front: "Notes", hidden: new Set<string>() };
 /** "TextEdit" was opened (`open`): it has a window from then on. */
 let textEditOpen = false;
 /** A node's box as fractions of the display (a call, so prices/one-place.test.ts does not take it for a price row). */
@@ -141,6 +148,27 @@ const axAnswer = (m: Record<string, unknown>): Record<string, unknown> => {
     if (!(y >= 0.05)) return { type: "ax", id, ok: true, at: null };
     if (x >= 0.5 && textEditOpen) return { type: "ax", id, ok: true, at: { window: 8, pid: 502, app: "TextEdit", title: "Untitled" } };
     return { type: "ax", id, ok: true, at: x < 0.5 ? { window: 7, pid: 501, app: "Notes", title: "Shopping list" } : null };
+  }
+  if (m.op === "desk") {
+    const action = String(m.action ?? "");
+    if (!DESK.includes(action)) return { type: "ax", id, ok: false, code: "UNSUPPORTED", message: `unknown desk action ${action}` };
+    if (action === "show_desktop") {
+      const hidden = ["Notes"].filter((a) => !desk.hidden.has(a));
+      for (const a of hidden) desk.hidden.add(a);
+      return { type: "ax", id, ok: true, changed: hidden.length > 0, hidden };
+    }
+    const want = String(m.app ?? desk.front).toLowerCase();
+    const app = want === "notes" || want === "com.apple.notes" ? { app: "Notes", bundle: "com.apple.Notes", pid: 501 } : want === "textedit" || want === "com.apple.textedit" ? { app: "TextEdit", bundle: "com.apple.TextEdit", pid: 502 } : undefined;
+    if (!app) return { type: "ax", id, ok: false, code: "NOT_FOUND", message: `no running app named ${String(m.app)}` };
+    let changed = true;
+    if (action === "hide") changed = !desk.hidden.has(app.app) && Boolean(desk.hidden.add(app.app));
+    else if (action === "unhide") changed = desk.hidden.delete(app.app);
+    else if (action === "activate") {
+      const wasHidden = desk.hidden.delete(app.app);
+      changed = desk.front !== app.app || wasHidden;
+      desk.front = app.app;
+    }
+    return { type: "ax", id, ok: true, front: { app: app.app, bundle: app.bundle }, pid: app.pid, changed };
   }
   if (m.op === "snapshot") {
     const root = typeof m.root === "string" ? /^@(s\d+):e[123]$/.exec(m.root) : null;

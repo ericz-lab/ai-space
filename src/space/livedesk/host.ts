@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { type HelperHandle, type HelperOptions, type HostProbe, probeHost, startHelper } from "../desktop/helper.ts";
 import { NO_SCREEN_LOCK, type ScreenLock, screenLockFor } from "../desktop/screen-lock.ts";
-import { AX_ACTIONS, type AxAction, type AxActed, AxError, type AxErrorCode, type AxFocused, type AxNode, type AxSnapshot, type AxSnapshotOptions, type DeskHost, type DeskInput, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
+import { AX_ACTIONS, type AxAction, type AxActed, AxError, type AxErrorCode, type AxFocused, type AxNode, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type OpenedApp, type WindowAt } from "./types.ts";
 
 /**
  * Live Desk's view of this machine's desktop (docs/livedesk.md#reading-the-screen-three-layers), over
@@ -10,7 +10,8 @@ import { AX_ACTIONS, type AxAction, type AxActed, AxError, type AxErrorCode, typ
  * model sees where it is. On the same helper: `snap` for the sharp screenshot, `ax` for the
  * accessibility tree, `watchInput` for the person's own mouse and keyboard, and the desktop's input
  * messages for `send`; input with a target goes as the helper's `post` instead, to one app by pid, never
- * through the real pointer (docs/livedesk.md#two-pointers).
+ * through the real pointer (docs/livedesk.md#two-pointers). `desk` is the helper's `ax` `desk`: system-level
+ * actions the person asked for (show the desktop, switch to an app), offered as its `ready.desk` says.
  *
  * A locked screen ends it, as it ends a desktop session (docs/desktop.md#a-locked-screen), and so does
  * the helper's exit: both reach `onClosed` with the reason.
@@ -25,6 +26,8 @@ export const SNAP_TIMEOUT_MS = 5000;
 export const AX_TIMEOUT_MS = 6000;
 /** `open`: the helper waits up to 8 s for the launch and 3 s for a first window. */
 export const OPEN_TIMEOUT_MS = 13_000;
+/** `desk`: an activation falls back to LaunchServices and waits for the app to come forward; a quit waits up to 3 s. */
+export const DESK_TIMEOUT_MS = 13_000;
 /** How long the helper may take to say `ready` (the macOS helper re-executes itself first). */
 export const READY_TIMEOUT_MS = 20_000;
 /** How often the screen lock is read while the host is open. */
@@ -100,6 +103,7 @@ class HelperDeskHost implements LiveDeskHost {
   input = false;
   ax = false;
   targetedInput = false;
+  deskActions: readonly DeskOp[] = [];
   closed = false;
   display: number | undefined;
   readonly started: Promise<void>;
@@ -189,6 +193,8 @@ class HelperDeskHost implements LiveDeskHost {
         this.input = e.input === true && this.opts.viewOnly !== true;
         this.ax = e.ax === true;
         this.targetedInput = this.input && e.targetedInput === true;
+        // What the helper can do at the system level (docs/desktop.md#live-desk-commands): none in view only.
+        this.deskActions = this.opts.viewOnly || !Array.isArray(e.desk) ? [] : DESK_ACTIONS.filter((a) => (e.desk as unknown[]).includes(a));
         // A display's id (a window's capture has none): the client covers that display (`ready.display`).
         this.display = typeof e.display === "number" && Number.isSafeInteger(e.display) && e.display >= 0 ? e.display : undefined;
         this.snap = e.snap === true;
@@ -362,6 +368,15 @@ class HelperDeskHost implements LiveDeskHost {
     return axFocusedOf(e.focused);
   }
 
+  async desk(action: DeskOp, o: { app?: string; place?: DeskPlace } = {}): Promise<DeskDone> {
+    if (this.opts.viewOnly) throw new AxError("UNSUPPORTED", "view only: nothing is changed (SPACE_LIVEDESK_VIEW_ONLY)");
+    if (!this.deskActions.includes(action)) throw new AxError("UNSUPPORTED", `${action} is not something this machine's desktop helper can do`);
+    const app = o.app?.trim().slice(0, 200);
+    // The helper says per action whether it needs the Accessibility grant (the window actions do).
+    const e = await this.axRequest({ op: "desk", action, ...(app ? { app } : {}), ...(o.place ? { place: o.place } : {}) }, false, DESK_TIMEOUT_MS);
+    return deskDoneOf(e);
+  }
+
   close(): void {
     this.end(REASON_CLOSED);
   }
@@ -513,6 +528,21 @@ function windowAtOf(raw: unknown): WindowAt | null {
   const pid = pidOf(r.pid);
   if (typeof r.window !== "number" || !Number.isSafeInteger(r.window) || !pid || typeof r.app !== "string") throw new AxError("FAILED", "the helper's at answer is malformed");
   return { window: r.window, pid, app: r.app.slice(0, 200), ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, 200) } : {}) };
+}
+
+/** The helper's `desk` answer: `changed` is required (an answer without it says nothing changed); the rest when well formed. */
+function deskDoneOf(e: Record<string, unknown>): DeskDone {
+  const f = e.front && typeof e.front === "object" ? (e.front as Record<string, unknown>) : undefined;
+  const pid = pidOf(e.pid);
+  const hidden = Array.isArray(e.hidden) ? e.hidden.filter((h): h is string => typeof h === "string").slice(0, 100).map((h) => h.slice(0, 200)) : undefined;
+  return {
+    ...(f && typeof f.app === "string" ? { app: f.app.slice(0, 200) } : {}),
+    ...(f && typeof f.bundle === "string" ? { bundle: f.bundle.slice(0, 200) } : {}),
+    ...(pid ? { pid } : {}),
+    changed: e.changed === true,
+    ...(typeof e.detail === "string" && e.detail ? { detail: e.detail.slice(0, 300) } : {}),
+    ...(hidden ? { hidden } : {}),
+  };
 }
 
 /** The helper's read-back after `setValue` (its length and whether it equals the text asked); anything malformed is left out, not fatal: the action went through. */

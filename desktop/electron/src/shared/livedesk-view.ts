@@ -184,10 +184,13 @@ export function animating(v: DeskView, now: number, reduced = false): boolean {
 
 /**
  * The verbs of an action's label as the Server writes them (src/space/livedesk/tools/computer.ts
- * `label`, tools/ui.ts: the accessibility action and the element's name, tools/open.ts: `open <app>`), each a template of the
+ * `label`, tools/ui.ts: the accessibility action and the element's name, tools/open.ts: `open <app>`, tools/desk.ts:
+ * the system-level action and the app), each a template of the
  * client's language with `{rest}` for what follows.
  */
-export const ACTION_VERBS = ["click", "double-click", "right-click", "move", "drag", "scroll down", "scroll up", "scroll", "type", "key", "wait", "press", "focus", "setValue", "showMenu", "increment", "decrement", "scrollTo", "select", "confirm", "raise", "open"] as const;
+export const ACTION_VERBS = ["click", "double-click", "right-click", "move", "drag", "scroll down", "scroll up", "scroll", "type", "key", "wait", "press", "focus", "setValue", "showMenu", "increment", "decrement", "scrollTo", "select", "confirm", "raise", "open",
+  // tools/desk.ts: `<action> <app>`, `show_desktop` alone.
+  "show_desktop", "activate", "hide", "unhide", "minimize", "unminimize", "fullscreen", "exit_fullscreen", "place", "close_window", "quit"] as const;
 /** `type one`: "type 1 character", which a language may say apart from the others. */
 export type ActionVerb = (typeof ACTION_VERBS)[number] | "type one";
 

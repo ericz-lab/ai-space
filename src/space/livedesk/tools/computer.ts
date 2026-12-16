@@ -17,10 +17,16 @@
  * pointer. A pointer line must land on that app's own window as the screen shows it, or nothing is sent.
  * The real pointer and keyboard (foreground) only when the person allowed it (SPACE_LIVEDESK_FOREGROUND)
  * and the model asks for it, or the machine has no background input at all.
+ *
+ * System shortcuts (`SYSTEM_CHORDS`: Spotlight, the app switcher, Mission Control, Show Desktop…) are
+ * the system's, not an app's: sent to one app by pid they do nothing and the result would say ok. So in
+ * the background a batch with one is refused before anything is sent, naming the `desk` action that does
+ * it when there is one (docs/livedesk.md#two-pointers). Media, volume and brightness keys have no name
+ * here at all (`SYSTEM_KEYS`): the parser says they are not supported.
  */
-import { Cancelled, type ActionKind, type DeskHost, type DeskInput, type InputMode, type InputTarget, type Tool, type ToolContext } from "../types.ts";
+import { Cancelled, type ActionKind, type DeskHost, type DeskInput, type DeskOp, type InputMode, type InputTarget, type Tool, type ToolContext } from "../types.ts";
 import { argResult, optStr, sleep } from "./args.ts";
-import { checkFocus, checkFocusIn, checkFront, isDenied, offLimits } from "./guard.ts";
+import { checkFocus, checkFocusIn, checkFront, isDenied, NO_GUESS, offLimits } from "./guard.ts";
 import type { DeskTarget } from "./open.ts";
 
 export type KeySpec = { code: string; key: string };
@@ -120,6 +126,66 @@ const PUNCT: Record<string, [string, boolean]> = {
   "~": ["Backquote", true],
 };
 
+/** Keys of the system, not of an app: no tool here presses them (docs/livedesk.md#two-pointers). */
+const SYSTEM_KEYS = new Set(["volumeup", "volumedown", "mute", "brightnessup", "brightnessdown", "play", "pause", "playpause", "next", "previous", "missioncontrol", "launchpad", "spotlight", "dictation", "eject", "power", "fn", "globe"]);
+
+/**
+ * Chords the system acts on before any app sees them (macOS defaults). Posted to one app's pid they reach
+ * only that app, which ignores them: refused in the background, with the `desk` action that does it.
+ * App-level chords (cmd+h, cmd+m, cmd+w, ctrl+cmd+f) are the app's own menu items and are not here.
+ * `cmd+q` is the app's, but it quits the whole app without asking the person: `desk quit` asks first.
+ */
+export const SYSTEM_CHORDS: { mods: string[]; code: string; what: string; desk?: DeskOp }[] = [
+  { mods: ["Meta"], code: "Space", what: "Spotlight" },
+  { mods: ["Meta", "Alt"], code: "Space", what: "a Finder search window" },
+  { mods: ["Control"], code: "Space", what: "switching the input source" },
+  { mods: ["Control", "Alt"], code: "Space", what: "switching the input source" },
+  { mods: ["Meta"], code: "Tab", what: "the app switcher", desk: "activate" },
+  { mods: ["Meta", "Shift"], code: "Tab", what: "the app switcher", desk: "activate" },
+  { mods: ["Control"], code: "ArrowUp", what: "Mission Control" },
+  { mods: ["Control"], code: "ArrowDown", what: "App Exposé" },
+  { mods: ["Control"], code: "ArrowLeft", what: "switching Spaces" },
+  { mods: ["Control"], code: "ArrowRight", what: "switching Spaces" },
+  { mods: [], code: "F3", what: "Mission Control" },
+  { mods: ["Meta"], code: "F3", what: "Show Desktop", desk: "show_desktop" },
+  { mods: [], code: "F11", what: "Show Desktop", desk: "show_desktop" },
+  { mods: ["Control"], code: "F2", what: "moving the focus to the menu bar" },
+  { mods: ["Control"], code: "F3", what: "moving the focus to the Dock" },
+  { mods: ["Meta", "Shift"], code: "Digit3", what: "a system screenshot" },
+  { mods: ["Meta", "Shift"], code: "Digit4", what: "a system screenshot" },
+  { mods: ["Meta", "Shift"], code: "Digit5", what: "the screenshot toolbar" },
+  { mods: ["Meta", "Shift"], code: "Digit6", what: "a system screenshot" },
+  { mods: ["Meta", "Alt"], code: "Escape", what: "Force Quit" },
+  { mods: ["Control", "Meta"], code: "KeyQ", what: "locking the screen" },
+  { mods: ["Meta", "Alt"], code: "KeyD", what: "hiding the Dock" },
+  { mods: ["Meta"], code: "KeyQ", what: "quitting the whole app without asking the person", desk: "quit" },
+];
+
+/** The system shortcut a chord is, if it is one: same key, exactly the same modifiers. */
+export function systemChord(c: Chord): (typeof SYSTEM_CHORDS)[number] | undefined {
+  const mods = c.mods.map((m) => m.key).sort();
+  return SYSTEM_CHORDS.find((s) => s.code === c.key.code && s.mods.length === mods.length && [...s.mods].sort().every((m, i) => m === mods[i]));
+}
+
+/** The result for a batch refused for a system shortcut: what it is, the `desk` action that does it, and that nothing was sent. */
+function systemRefusal(c: Chord, s: (typeof SYSTEM_CHORDS)[number], line: number) {
+  const use =
+    s.desk === "quit"
+      ? 'Use desk with action "quit" and app set to the app: it asks the person first'
+      : s.desk === "activate"
+        ? 'To switch to an app, use desk with action "activate" and app set to that app'
+        : s.desk
+          ? `Use desk with action "${s.desk}" instead`
+          : "There is no tool for it here: tell the person plainly that you cannot do this, and that they can press it themself";
+  return {
+    ok: false,
+    error: `${c.text} is a system shortcut (${s.what}): it cannot be sent to one app, so nothing was sent. ${use}. ${NO_GUESS}`,
+    line,
+    system: c.text,
+    ...(s.desk ? { desk: s.desk } : {}),
+  };
+}
+
 /** One key name or character → its key and whether shift comes with it. */
 function keyOf(name: string): { spec: KeySpec; shift: boolean } | null {
   const named = NAMED[name.toLowerCase()];
@@ -158,6 +224,7 @@ function parseChord(text: string): Chord | string {
   // A modifier alone (`key shift`) is pressed and released like any key.
   const lone = MODS[keyName.toLowerCase()];
   if (lone) return { mods, key: lone, text };
+  if (SYSTEM_KEYS.has(keyName.toLowerCase())) return `"${keyName}" is a system key (media, volume, brightness, Mission Control…): no tool here presses it; tell the person plainly that it is not supported and that they can press it themself`;
   const k = keyOf(keyName);
   if (!k) return `unknown key "${keyName}"`;
   if (k.shift && !mods.includes(SHIFT)) mods.push(SHIFT);
@@ -432,7 +499,7 @@ class Runner {
 
 const DESCRIPTION = `Mouse and keyboard input for one app, in the background: it goes to that app alone (app, else the app open_app opened, else the app in front), the person's own pointer does not move and their keyboard stays theirs. One command a line, run in order; coordinates are on a 0 to 1000 grid of the whole screen as the screenshot shows it (0 0 top left, 1000 1000 bottom right), and a pointer line must land on that app's own window where it is visible.
 Commands: click x y | double x y | right x y | move x y | drag x1 y1 x2 y2 | scroll x y dx dy (pixels, dy > 0 scrolls down) | type "text" (a JSON string: \\n is Enter, \\" a quote) | key cmd+shift+s (modifiers cmd ctrl alt shift; keys enter tab esc space backspace delete up down left right home end pageup pagedown f1-f12 or one character; several chords separated by spaces) | wait ms (at most 5000).
-Prefer ui_act when the element has a ref. A sharp screenshot follows the batch: check that it took effect (some apps ignore input they get in the background). Example:
+System shortcuts (cmd+space, cmd+tab, ctrl+arrows, F11, cmd+shift+4…) are the system's, not the app's: they are refused; to show the desktop or switch, hide or minimise apps use desk. Prefer ui_act when the element has a ref. A sharp screenshot follows the batch: check that it took effect (some apps ignore input they get in the background). Example:
 click 500 40
 type "weather in Seoul\\n"
 wait 800`;
@@ -547,6 +614,14 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
       const mode: InputMode = asked || !background ? "foreground" : "background";
       let app: App | undefined;
       if (mode === "background") {
+        // A system shortcut posted to one app does nothing, yet would answer ok: refused before anything is sent.
+        for (const l of parsed.lines) {
+          if (l.op !== "key") continue;
+          for (const c of l.chords) {
+            const sys = systemChord(c);
+            if (sys) return systemRefusal(c, sys, l.line);
+          }
+        }
         const t = await targetApp(ctx.host, named, target, denyApps);
         if (typeof t === "string") return { ok: false, error: t, line: first };
         app = t;
@@ -599,7 +674,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
           ran,
           mode,
           app: app.app,
-          check: `sent to ${app.app} alone. Look at the screenshot: an app that ignores input it gets in the background shows no change; then use ui_act, or ask the person`,
+          check: `sent to ${app.app} alone; whether it took shows only on the screenshot: an app that ignores input it gets in the background shows no change. Then use ui_act, or tell the person plainly that it did not take and that they can do it themself. ${NO_GUESS}`,
           ...(isChromium(app.bundle) && parsed.lines.some((l) => l.op === "click" || l.op === "double" || l.op === "right" || l.op === "drag")
             ? { warning: `${app.app} is a Chromium or Electron app: its web content is known to ignore clicks sent in the background. Keys usually work; prefer ui_act` }
             : {}),

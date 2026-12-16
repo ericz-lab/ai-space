@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { parseFlags, windowless } from "./flags.ts";
 import { confirmKeys, DEFAULT_LIVEDESK_SHORTCUT, HotkeyRules, LIVEDESK_SHORTCUTS, liveDeskAccelerator, liveDeskShortcutText, parseLiveDeskSettings, parseServerMessage, parseStatus, pickDisplay } from "./livedesk.ts";
 import { PcmJitter, speakerProcessor } from "./livedesk-audio.ts";
-import { AX_ACTIONS } from "../../../../src/space/livedesk/types.ts";
+import { AX_ACTIONS, DESK_ACTIONS } from "../../../../src/space/livedesk/types.ts";
 import { ACTION_VERBS, actionText, CAPTION_HOLD_MS, captionShown, closedText, commonPrefix, confirmShown, CONFIRM_MS, type DeskInput, type DeskView, emptyDesk, isClick, noteShown, reduceDesk, replaceNote } from "./livedesk-view.ts";
 import { ORDER_SHORTCUTS, orderAccelerator } from "./quick-order.ts";
 import { SHORTCUTS, shortcutAccelerator } from "./quick-chat.ts";
@@ -239,8 +239,21 @@ describe("the overlay's view", () => {
     expect(actionText("select 日期", background)).toBe("选中“日期”");
     expect(actionText("raise TextEdit", background)).toBe("把“TextEdit”移到最前");
     expect(actionText("open TextEdit", background)).toBe("打开 TextEdit");
-    // Every element action the Server can send has a verb here.
-    for (const a of AX_ACTIONS) expect((ACTION_VERBS as readonly string[]).includes(a)).toBe(true);
+    // The desk tool's labels: `<action> <app>`, show_desktop alone.
+    const desk = { show_desktop: words("liveDeskDoShowDesktop"), activate: words("liveDeskDoActivate"), minimize: words("liveDeskDoMinimize"), unminimize: words("liveDeskDoUnminimize"), quit: words("liveDeskDoQuit") };
+    expect(actionText("show_desktop", desk)).toBe("显示桌面");
+    expect(actionText("activate Safari", desk)).toBe("切换到 Safari");
+    expect(actionText("unminimize TextEdit", desk)).toBe("还原 TextEdit 的窗口");
+    expect(actionText("minimize TextEdit", desk)).toBe("最小化 TextEdit");
+    expect(actionText("show_desktop", { show_desktop: en.liveDeskDoShowDesktop })).toBe("show the desktop");
+    expect(actionText("quit Safari", { quit: en.liveDeskDoQuit })).toBe("quit Safari");
+    // Every element action and every desk action the Server can send has a verb here, with words in both languages.
+    for (const a of [...AX_ACTIONS, ...DESK_ACTIONS]) expect((ACTION_VERBS as readonly string[]).includes(a)).toBe(true);
+    const key = (a: string) => `liveDeskDo${a.replace(/(^|_)([a-z])/g, (_m, _u, c: string) => c.toUpperCase())}` as keyof typeof en;
+    for (const a of DESK_ACTIONS) {
+      expect(en[key(a)]).toBeTruthy();
+      expect(zh[key(a)]).toBeTruthy();
+    }
     const reasons = { stop: "", idle: zh.liveDeskReasonIdle };
     expect(closedText("stop", reasons)).toBe("");
     expect(closedText("idle", reasons)).toBe("一段时间没有动静");

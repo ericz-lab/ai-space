@@ -6,7 +6,7 @@ import type { HostProbe } from "../desktop/helper.ts";
 import type { ScreenLock } from "../desktop/screen-lock.ts";
 import { FakeDeskHost } from "./fake_host.ts";
 import { axFocusedOf, type Clock, FrameGate, type LiveDeskHost, openDeskHost } from "./host.ts";
-import { AxError } from "./types.ts";
+import { AxError, DESK_ACTIONS } from "./types.ts";
 
 // The real host code against the desktop's fake helper (src/space/desktop/fake_helper.ts).
 const FAKE = [process.execPath, join(import.meta.dir, "..", "desktop", "fake_helper.ts")];
@@ -284,6 +284,34 @@ describe("openDeskHost over the fake helper", () => {
     expect(((await v.h.openApp("Notes").catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
   });
 
+  test("desk: the helper's ready.desk, its desk answers read back, no Accessibility needed by the host; none in view only", async () => {
+    const { h, log } = await open({ FAKE_HELPER_NO_AX: "1" });
+    expect(h.deskActions).toEqual(DESK_ACTIONS);
+    expect(await h.desk("show_desktop")).toEqual({ changed: true, hidden: ["Notes"] });
+    expect(await h.desk("show_desktop")).toEqual({ changed: false, hidden: [] });
+    expect(await h.desk("activate", { app: "TextEdit" })).toEqual({ app: "TextEdit", bundle: "com.apple.TextEdit", pid: 502, changed: true });
+    expect(await h.desk("activate", { app: " TextEdit " })).toMatchObject({ changed: false });
+    expect(await h.desk("hide")).toMatchObject({ app: "TextEdit", changed: true });
+    expect(await h.desk("place", { app: "Notes", place: "left" })).toMatchObject({ app: "Notes", pid: 501 });
+    const e = await h.desk("quit", { app: "Nope" }).catch((x: unknown) => x);
+    expect((e as AxError).code).toBe("NOT_FOUND");
+    const ax = sent(log).filter((l) => l.type === "ax").map(({ id: _id, ...rest }) => rest);
+    expect(ax).toEqual([
+      { type: "ax", op: "desk", action: "show_desktop" },
+      { type: "ax", op: "desk", action: "show_desktop" },
+      { type: "ax", op: "desk", action: "activate", app: "TextEdit" },
+      { type: "ax", op: "desk", action: "activate", app: "TextEdit" },
+      { type: "ax", op: "desk", action: "hide" },
+      { type: "ax", op: "desk", action: "place", app: "Notes", place: "left" },
+      { type: "ax", op: "desk", action: "quit", app: "Nope" },
+    ]);
+    h.close();
+    const v = await open({}, { viewOnly: true });
+    expect(v.h.deskActions).toEqual([]);
+    expect(((await v.h.desk("show_desktop").catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
+    expect(sent(v.log).filter((l) => l.type === "ax")).toEqual([]);
+  });
+
   test("ax: front, snapshot, act", async () => {
     const { h, log } = await open();
     expect(await h.frontmostApp()).toEqual({ app: "Notes", bundle: "com.apple.Notes", window: "Shopping list", pid: 501 });
@@ -466,5 +494,25 @@ describe("FakeDeskHost", () => {
     const none = new FakeDeskHost({ targetedInput: false });
     expect(() => none.send({ type: "key", code: "Enter", key: "Enter", down: true, target: { pid: 200 } })).toThrow("no targeted input");
     expect(new FakeDeskHost({ viewOnly: true }).targetedInput).toBe(false);
+  });
+  test("desk: only the fake apps' state changes, recorded; a hidden app has no window at a point", async () => {
+    const f = new FakeDeskHost();
+    expect(f.deskActions).toEqual(DESK_ACTIONS);
+    await f.openApp("TextEdit");
+    expect(await f.desk("hide", { app: "TextEdit" })).toMatchObject({ app: "TextEdit", pid: 200, changed: true });
+    expect(await f.desk("hide", { app: "TextEdit" })).toMatchObject({ changed: false });
+    expect(await f.windowAt(0.75, 0.5)).toMatchObject({ pid: 100 });
+    expect(await f.desk("show_desktop")).toEqual({ changed: true, hidden: ["Notes"] });
+    expect(await f.windowAt(0.75, 0.5)).toBeNull();
+    expect(await f.desk("activate", { app: "TextEdit" })).toMatchObject({ changed: true });
+    expect(await f.frontmostApp()).toMatchObject({ app: "TextEdit", pid: 200 });
+    expect(await f.desk("minimize")).toMatchObject({ app: "TextEdit", changed: true });
+    expect(((await f.desk("quit", { app: "Nope" }).catch((x: unknown) => x)) as AxError).code).toBe("NOT_FOUND");
+    expect(f.log.filter((l) => l.kind === "desk").map((l) => (l.kind === "desk" ? l.action : ""))).toEqual(["hide", "hide", "show_desktop", "activate", "minimize", "quit"]);
+    expect(f.inputs).toEqual([]);
+    const v = new FakeDeskHost({ viewOnly: true });
+    expect(v.deskActions).toEqual([]);
+    expect(((await v.desk("show_desktop").catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
+    expect(new FakeDeskHost({ desk: ["hide"] }).deskActions).toEqual(["hide"]);
   });
 });

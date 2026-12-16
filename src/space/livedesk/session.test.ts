@@ -137,6 +137,12 @@ class FakeHost implements LiveHost {
   async axFocusedIn() {
     return null;
   }
+  deskActions = ["show_desktop", "hide"] as const;
+  desks: string[] = [];
+  async desk(action: string, o?: { app?: string }) {
+    this.desks.push(action);
+    return { app: o?.app ?? "TextEdit", pid: 200, changed: true };
+  }
   close() {
     this.closes++;
   }
@@ -502,7 +508,7 @@ describe("background work (docs/livedesk.md#two-pointers)", () => {
     // wrapper leaves out fails below (the background members were once dropped that way).
     const MEMBERS = {
       width: true, height: true, input: true, ax: true, targetedInput: true, onFrame: true, onUserInput: true, screenshot: true, send: true,
-      frontmostApp: true, openApp: true, windowAt: true, axFocusedIn: true, axSnapshot: true, axAct: true, axFocused: true, close: true,
+      frontmostApp: true, openApp: true, windowAt: true, axFocusedIn: true, axSnapshot: true, axAct: true, axFocused: true, deskActions: true, desk: true, close: true,
     } satisfies Record<keyof DeskHost, true>;
     const a = handTool("a");
     const s = setup({ tools: [a.tool] });
@@ -516,6 +522,9 @@ describe("background work (docs/livedesk.md#two-pointers)", () => {
     expect(await h.windowAt(0.5, 0.5)).toMatchObject({ pid: 200 });
     expect(await h.axFocusedIn(200)).toBeNull();
     expect(s.host.opened).toEqual(["TextEdit"]);
+    expect(h.deskActions).toContain("show_desktop");
+    expect(await h.desk("hide", { app: "TextEdit" })).toMatchObject({ app: "TextEdit", pid: 200, changed: true });
+    expect(s.host.desks).toEqual(["hide"]);
   });
 
   test("the person's input does not pause a call that works in the background; it still pauses a foreground one", async () => {
@@ -532,6 +541,9 @@ describe("background work (docs/livedesk.md#two-pointers)", () => {
     run.ctx.host.send({ type: "key", code: "KeyA", key: "a", down: true, target: { pid: 200 } });
     run.ctx.host.send({ type: "key", code: "KeyA", key: "a", down: false, target: { pid: 200 } });
     await run.ctx.host.axAct("@s1:e1", "press");
+    // A system-level action the person asked for (desk) takes neither their pointer nor their keyboard.
+    await run.ctx.host.desk("show_desktop");
+    expect(s.host.desks).toEqual(["show_desktop"]);
     expect(s.host.inputs).toHaveLength(2);
     run.finish(null);
     await tick();
@@ -560,13 +572,17 @@ describe("background work (docs/livedesk.md#two-pointers)", () => {
     const act = run.ctx.host.axAct("@s1:e1", "press").then(() => {
       acted = true;
     });
+    const desk = run.ctx.host.desk("hide", { app: "TextEdit" });
     await tick();
     expect(s.host.inputs).toHaveLength(0);
     expect(acted).toBe(false);
+    expect(s.host.desks).toEqual([]);
     s.session.handleText(JSON.stringify({ type: "pause", paused: false }));
     await act;
+    await desk;
     expect(s.host.inputs).toHaveLength(1);
     expect(acted).toBe(true);
+    expect(s.host.desks).toEqual(["hide"]);
     // The interrupt (Esc, the hotkey) aborts the background call as any other: only releases go out after it.
     s.session.handleText(JSON.stringify({ type: "interrupt" }));
     await tick();

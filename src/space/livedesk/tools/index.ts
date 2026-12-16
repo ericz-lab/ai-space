@@ -4,12 +4,14 @@
  *
  * `foreground` (SPACE_LIVEDESK_FOREGROUND, default false): the person allowed the assistant to take
  * their pointer and keyboard when the background cannot do a step (docs/livedesk.md#two-pointers).
- * `open_app` and `computer` share the session's target app.
+ * `open_app` and `computer` share the session's target app. `desk` (system-level actions the person asks
+ * for: show the desktop, switch to, hide or minimise an app) needs no such leave: it is the request itself.
  */
 import type { Tool } from "../types.ts";
 import { computerTool, HUMAN } from "./computer.ts";
 import { confirmTool } from "./confirm.ts";
 import { delegateTool } from "./delegate.ts";
+import { deskTool } from "./desk.ts";
 import { noteTools } from "./note.ts";
 import { type DeskTarget, openAppTool } from "./open.ts";
 import { screenshotTool } from "./screenshot.ts";
@@ -22,7 +24,7 @@ export function buildTools(opts: { viewOnly: boolean; denyApps: string[]; foregr
   const tools: Tool[] = [];
   if (!opts.viewOnly) tools.push(openAppTool(opts.denyApps, target), computerTool(opts.denyApps, HUMAN, { foreground: opts.foreground === true, target }));
   tools.push(ui.snapshot);
-  if (!opts.viewOnly) tools.push(ui.act);
+  if (!opts.viewOnly) tools.push(ui.act, deskTool(opts.denyApps));
   tools.push(screenshotTool, notes.note, notes.clear, confirmTool);
   if (opts.delegate) tools.push(delegateTool(opts.delegate));
   return tools;

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { AxError, Cancelled } from "../types.ts";
-import { computerTool, HUMAN, parseCommands, type Timing } from "./computer.ts";
+import { computerTool, HUMAN, parseCommands, SYSTEM_CHORDS, systemChord, type Chord, type Timing } from "./computer.ts";
 import { FakeCtx } from "./testing.ts";
 
 const FAST: Timing = { steps: 4, stepMs: 0, pressMs: 0, lineMs: 0 };
@@ -438,5 +438,52 @@ describe("computer in the background", () => {
     await expect(computerTool([], FAST).run({ commands: "drag 100 100 900 900" }, ctx)).rejects.toBeInstanceOf(Cancelled);
     const last = ctx.host.sent.at(-1);
     expect(last).toMatchObject({ type: "pointer", buttons: 0, target: { pid: 300 } });
+  });
+
+  // The first real voice session (2026-12-16): "go to the desktop" became key f11 posted to the Claude app's
+  // pid, which did nothing and answered ok, and the model blamed "system permission limits".
+  test("a system shortcut is refused before anything is sent, with the desk action that does it; never a permission", async () => {
+    const run = async (commands: string) => {
+      const ctx = bg();
+      const r = (await computerTool([], FAST).run({ commands }, ctx)) as { ok: boolean; error: string; line: number; system?: string; desk?: string };
+      expect(ctx.host.sent).toEqual([]);
+      expect(ctx.host.windowAtCalls).toEqual([]);
+      expect(ctx.modes).toEqual([]);
+      return r;
+    };
+    const f11 = await run("key f11");
+    expect(f11).toMatchObject({ ok: false, line: 1, system: "f11", desk: "show_desktop" });
+    expect(f11.error).toContain("f11 is a system shortcut (Show Desktop): it cannot be sent to one app, so nothing was sent");
+    expect(f11.error).toContain('Use desk with action "show_desktop"');
+    expect(f11.error).toContain("unless a result says NO_PERMISSION");
+    // The whole batch is checked first: the click on line 1 is not sent either.
+    expect(await run("click 500 500\nkey cmd+tab")).toMatchObject({ ok: false, line: 2, system: "cmd+tab", desk: "activate" });
+    const spotlight = await run("key cmd+space");
+    expect(spotlight.desk).toBeUndefined();
+    expect(spotlight.error).toContain("tell the person plainly that you cannot do this");
+    expect(await run("key cmd+q")).toMatchObject({ desk: "quit" });
+    for (const c of ["ctrl+up", "ctrl+left", "f3", "cmd+f3", "cmd+shift+4", "cmd+alt+esc", "ctrl+cmd+q"]) expect((await run(`key ${c}`)).system).toBe(c);
+  });
+
+  test("app shortcuts still go to the app; media and volume keys are not keys here", async () => {
+    const ctx = bg();
+    expect(await computerTool([], FAST).run({ commands: "key cmd+h\nkey cmd+m\nkey cmd+w\nkey ctrl+cmd+f\nkey cmd+shift+s\nkey f5" }, ctx)).toMatchObject({ ok: true, ran: 6 });
+    for (const k of ["volumeup", "mute", "brightnessdown", "playpause", "missioncontrol"]) {
+      const p = parseCommands(`key ${k}`);
+      expect(p).toMatchObject({ ok: false, line: 1 });
+      expect(p.ok ? "" : p.error).toContain("system key");
+    }
+  });
+
+  test("the table matches exact modifiers only, in any order", () => {
+    const chord = (src: string) => (parsedOk(`key ${src}`)[0] as { chords: Chord[] }).chords[0]!;
+    expect(systemChord(chord("shift+cmd+3"))?.what).toBe("a system screenshot");
+    expect(systemChord(chord("cmd+3"))).toBeUndefined();
+    expect(systemChord(chord("ctrl+shift+up"))).toBeUndefined();
+    expect(systemChord(chord("space"))).toBeUndefined();
+    // Every entry can be written in the language, and is found by its own spelling.
+    const name: Record<string, string> = { Meta: "cmd", Control: "ctrl", Alt: "alt", Shift: "shift" };
+    const key = (code: string) => code.replace(/^Key/, "").replace(/^Digit/, "").replace(/^Arrow/, "").replace("Escape", "esc").toLowerCase();
+    for (const s of SYSTEM_CHORDS) expect(systemChord(chord([...s.mods.map((m) => name[m]), key(s.code)].join("+")))).toBe(s);
   });
 });

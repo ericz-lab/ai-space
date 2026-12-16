@@ -2673,6 +2673,31 @@ func runningApp(_ name: String) -> NSRunningApplication? {
 /// The app's ordinary windows on screen, front to back.
 func appWindows(_ pid: pid_t) -> [ListedWindow] { listedWindows().filter { $0.pid == pid && $0.layer == 0 } }
 
+/// Opens the app's bundle through LaunchServices (`NSWorkspace.openApplication`, as `open -a` does), the
+/// running one included, waiting up to 8 s on axQueue (the completion comes on a queue of NSWorkspace's
+/// own, never the main one). `activates`: false for `open` (the person keeps their app in front), true
+/// for `desk activate`, which the person asked for. No recent item, no prompt.
+func launchApp(_ url: URL, name: String, activates: Bool) throws -> NSRunningApplication? {
+  let cfg = NSWorkspace.OpenConfiguration()
+  cfg.activates = activates
+  cfg.addsToRecentItems = false
+  cfg.promptsUserIfNeeded = false
+  final class Box: @unchecked Sendable {
+    var app: NSRunningApplication?
+    var error: Error?
+  }
+  let box = Box()
+  let done = DispatchSemaphore(value: 0)
+  NSWorkspace.shared.openApplication(at: url, configuration: cfg) { a, e in
+    box.app = a
+    box.error = e
+    done.signal()
+  }
+  if done.wait(timeout: .now() + 8) == .timedOut { throw AxFail("TIMEOUT", "\(name) did not finish launching in 8 s") }
+  if let e = box.error { throw AxFail("FAILED", "\(name) could not be opened: \(e.localizedDescription)") }
+  return box.app
+}
+
 /// `ax` `open` {app}: the running app with that name or bundle id, else launched with `activates = false`,
 /// so the person's app stays in front and keeps the keyboard. Answers `front` as `front` does, `pid`,
 /// `launched` and `windows` (how many of its windows are on screen; a launch waits up to 3 s for one).
@@ -2690,25 +2715,7 @@ func axOpen(_ named: String) throws -> [String: Any] {
   let launched = app == nil
   if app == nil {
     guard let url = appURL(name) else { throw AxFail("NOT_FOUND", "no app named \(name) in /Applications, /System/Applications or ~/Applications") }
-    let cfg = NSWorkspace.OpenConfiguration()
-    cfg.activates = false
-    cfg.addsToRecentItems = false
-    cfg.promptsUserIfNeeded = false
-    final class Box: @unchecked Sendable {
-      var app: NSRunningApplication?
-      var error: Error?
-    }
-    let box = Box()
-    let done = DispatchSemaphore(value: 0)
-    // The completion comes on a queue of NSWorkspace's own; this waits on axQueue, never the main one.
-    NSWorkspace.shared.openApplication(at: url, configuration: cfg) { a, e in
-      box.app = a
-      box.error = e
-      done.signal()
-    }
-    if done.wait(timeout: .now() + 8) == .timedOut { throw AxFail("TIMEOUT", "\(name) did not finish launching in 8 s") }
-    if let e = box.error { throw AxFail("FAILED", "\(name) could not be opened: \(e.localizedDescription)") }
-    app = box.app
+    app = try launchApp(url, name: name, activates: false)
   }
   guard let app else { throw AxFail("FAILED", "\(name) could not be opened") }
   var windows = appWindows(app.processIdentifier)
@@ -2748,10 +2755,375 @@ func axAt(_ m: [String: Any]) -> Any {
   return out
 }
 
+// System-level actions the person asked for (docs/livedesk.md#two-pointers, "by request";
+// docs/desktop.md#live-desk-commands): what is in front changes because they said so. Each is one
+// system API, never a keystroke (a global shortcut posted to one app's pid does nothing) and never the
+// person's pointer. The answers say what was read back afterwards, not what was hoped for.
+
+/// The one list, as Live Desk's `DESK_ACTIONS` (src/space/livedesk/types.ts).
+let deskActionNames = [
+  "show_desktop", "activate", "hide", "unhide", "minimize", "unminimize", "fullscreen", "exit_fullscreen", "place",
+  "close_window", "quit",
+]
+/// These read and set an app's windows through accessibility: they need the grant. The others are LaunchServices' and need none.
+let deskWindowActions: Set<String> = ["minimize", "unminimize", "fullscreen", "exit_fullscreen", "place", "close_window"]
+
+/// What `ready.desk` offers: nothing in view only, nor on the test pattern without the fake apps (the real
+/// apps of the Mac running the tests are never hidden or activated).
+func deskOffered() -> [String] {
+  if opts.viewOnly || (opts.testPattern && !opts.fakeAx) { return [] }
+  return deskActionNames
+}
+
+/// Asks `ok` every 50 ms for up to `seconds`; whether it came true.
+func waitFor(_ seconds: Double, _ ok: () -> Bool) -> Bool {
+  let until = ProcessInfo.processInfo.systemUptime + seconds
+  while true {
+    if ok() { return true }
+    if ProcessInfo.processInfo.systemUptime >= until { return false }
+    usleep(50_000)
+  }
+}
+
+/// The app as LaunchServices sees it now: this process runs no run loop, so its own copies go stale.
+func fresh(_ pid: pid_t) -> NSRunningApplication? { NSRunningApplication(processIdentifier: pid) }
+
+/// The AI Space client draws Live Desk's overlay: show_desktop never hides it (nor the dev client, Electron).
+func isSpaceClient(_ a: NSRunningApplication) -> Bool {
+  let b = a.bundleIdentifier?.lowercased() ?? ""
+  return b.hasPrefix("dev.ai-space.") || b == "com.github.electron"
+}
+
+/// The pids of the ordinary apps with a window on screen, front to back (the window list is fresh; the
+/// workspace's list of running apps may not be, here).
+func onScreenApps() -> [pid_t] {
+  var seen = Set<pid_t>()
+  var out: [pid_t] = []
+  for w in listedWindows() where w.layer == 0 && !seen.contains(w.pid) {
+    seen.insert(w.pid)
+    out.append(w.pid)
+  }
+  return out
+}
+
+/// The running app with that name or bundle id: LaunchServices by bundle id, the workspace's list, then the
+/// apps with a window on screen.
+func deskRunning(_ name: String) -> NSRunningApplication? {
+  if name.contains("."), let a = NSRunningApplication.runningApplications(withBundleIdentifier: name).first(where: { !$0.isTerminated }) {
+    return a
+  }
+  if let a = runningApp(name) { return a }
+  let want = name.lowercased()
+  return onScreenApps().lazy.compactMap { fresh($0) }.first {
+    $0.localizedName?.lowercased() == want || $0.bundleIdentifier?.lowercased() == want
+  }
+}
+
+func deskFront(_ a: NSRunningApplication, _ fallback: String) -> [String: Any] {
+  var f: [String: Any] = ["app": a.localizedName ?? fallback]
+  if let b = a.bundleIdentifier { f["bundle"] = b }
+  return f
+}
+
+/// The window an action is for: the app's focused window, else its main one, else its first.
+func deskWindow(_ pid: pid_t) throws -> AXUIElement {
+  let app = AXUIElementCreateApplication(pid)
+  AXUIElementSetMessagingTimeout(app, axMessagingTimeout)
+  for attr in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+    var v: CFTypeRef?
+    let e = AXUIElementCopyAttributeValue(app, attr as CFString, &v)
+    if e == .apiDisabled || e == .cannotComplete, let f = axFail(e) { throw f }
+    if e == .success, let v, CFGetTypeID(v) == AXUIElementGetTypeID() { return v as! AXUIElement }
+  }
+  if let w = deskWindows(pid).first { return w }
+  throw AxFail("NOT_FOUND", "it has no window open")
+}
+
+/// All of the app's windows, minimised ones included (AXWindows).
+func deskWindows(_ pid: pid_t) -> [AXUIElement] {
+  let app = AXUIElementCreateApplication(pid)
+  AXUIElementSetMessagingTimeout(app, axMessagingTimeout)
+  var v: CFTypeRef?
+  guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &v) == .success, let list = v as? [AXUIElement] else { return [] }
+  for w in list { AXUIElementSetMessagingTimeout(w, axMessagingTimeout) }
+  return list
+}
+
+func axBool(_ el: AXUIElement, _ attr: String) -> Bool? {
+  var v: CFTypeRef?
+  guard AXUIElementCopyAttributeValue(el, attr as CFString, &v) == .success else { return nil }
+  return (v as? NSNumber)?.boolValue
+}
+
+func axSetBool(_ el: AXUIElement, _ attr: String, _ on: Bool) -> AxFail? {
+  axFail(AXUIElementSetAttributeValue(el, attr as CFString, on ? kCFBooleanTrue : kCFBooleanFalse))
+}
+
+func axFrame(_ el: AXUIElement) -> CGRect? {
+  var p: CFTypeRef?
+  var s: CFTypeRef?
+  guard AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &p) == .success,
+    AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &s) == .success, let p, let s,
+    CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID()
+  else { return nil }
+  var origin = CGPoint.zero
+  var size = CGSize.zero
+  guard AXValueGetValue(p as! AXValue, .cgPoint, &origin), AXValueGetValue(s as! AXValue, .cgSize, &size) else { return nil }
+  return CGRect(origin: origin, size: size)
+}
+
+/// Moves and sizes a window: position, size, then position again (an app may refuse a size that does
+/// not fit where the window still is).
+func axSetFrame(_ el: AXUIElement, _ r: CGRect) -> AxFail? {
+  var origin = r.origin
+  var size = r.size
+  guard let p = AXValueCreate(.cgPoint, &origin), let s = AXValueCreate(.cgSize, &size) else { return AxFail("FAILED", "no AXValue") }
+  if let f = axFail(AXUIElementSetAttributeValue(el, kAXPositionAttribute as CFString, p)) { return f }
+  _ = AXUIElementSetAttributeValue(el, kAXSizeAttribute as CFString, s)
+  return axFail(AXUIElementSetAttributeValue(el, kAXPositionAttribute as CFString, p))
+}
+
+/// The visible area (no menu bar, no Dock) of the screen that holds most of `frame`, in global
+/// top-left points as accessibility uses them. NSScreen's frames are bottom-left, from the first screen.
+func visibleArea(_ frame: CGRect) -> CGRect {
+  let screens = NSScreen.screens
+  guard let primary = screens.first else {
+    // No screen list without AppKit's connection: the display's bounds below the menu bar.
+    var id = CGMainDisplayID()
+    var count: UInt32 = 0
+    _ = CGGetDisplaysWithPoint(CGPoint(x: frame.midX, y: frame.midY), 1, &id, &count)
+    let b = CGDisplayBounds(count > 0 ? id : CGMainDisplayID())
+    return CGRect(x: b.minX, y: b.minY + 25, width: b.width, height: b.height - 25)
+  }
+  let flip = { (r: CGRect) in CGRect(x: r.minX, y: primary.frame.height - r.maxY, width: r.width, height: r.height) }
+  let best = screens.max { flip($0.frame).intersection(frame).area < flip($1.frame).intersection(frame).area } ?? primary
+  return flip(best.visibleFrame)
+}
+
+extension CGRect {
+  var area: CGFloat { isNull ? 0 : width * height }
+}
+
+/// Where `place` puts a window within `area`.
+func placed(_ place: String, _ frame: CGRect, _ area: CGRect) -> CGRect? {
+  let (x, y, w, h) = (area.minX, area.minY, area.width, area.height)
+  switch place {
+  case "left": return CGRect(x: x, y: y, width: w / 2, height: h)
+  case "right": return CGRect(x: x + w / 2, y: y, width: w / 2, height: h)
+  case "top": return CGRect(x: x, y: y, width: w, height: h / 2)
+  case "bottom": return CGRect(x: x, y: y + h / 2, width: w, height: h / 2)
+  case "maximize": return area
+  case "center":
+    let size = CGSize(width: min(frame.width, w), height: min(frame.height, h))
+    return CGRect(x: x + (w - size.width) / 2, y: y + (h - size.height) / 2, width: size.width, height: size.height)
+  default: return nil
+  }
+}
+
+/// Two frames the same to a point (an app rounds what it is given).
+func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
+  abs(a.minX - b.minX) < 2 && abs(a.minY - b.minY) < 2 && abs(a.width - b.width) < 2 && abs(a.height - b.height) < 2
+}
+
+/// The fake desk of `--test-pattern --fake-ax`: the fake apps' state only, nothing on this Mac is touched.
+final class FakeDesk {
+  var hidden = Set<pid_t>()
+  var minimized = Set<pid_t>()
+  var fullscreen = Set<pid_t>()
+  var quit = Set<pid_t>()
+  var front: pid_t = 4242
+  var frames: [pid_t: CGRect] = [4242: CGRect(x: 100, y: 100, width: 800, height: 600), 4243: CGRect(x: 0, y: 0, width: 400, height: 400)]
+}
+let fakeDesk = FakeDesk()
+
+func fakeDeskAnswer(_ action: String, _ named: String, _ place: String?) throws -> [String: Any] {
+  if action == "show_desktop" {
+    let hide = fakeApps.filter { !fakeDesk.hidden.contains($0.pid) && !fakeDesk.quit.contains($0.pid) }
+    for a in hide { fakeDesk.hidden.insert(a.pid) }
+    return ["changed": !hide.isEmpty, "hidden": hide.map { $0.name }]
+  }
+  let want = named.lowercased()
+  let found = want.isEmpty ? fakeApps.first { $0.pid == fakeDesk.front } : fakeApps.first { $0.name.lowercased() == want || $0.bundle.lowercased() == want }
+  guard let app = found, !fakeDesk.quit.contains(app.pid) else { throw AxFail("NOT_FOUND", "no running app named \(named)") }
+  let pid = app.pid
+  var changed = true
+  var detail: String?
+  switch action {
+  case "activate":
+    changed = fakeDesk.front != pid || fakeDesk.hidden.contains(pid)
+    fakeDesk.front = pid
+    fakeDesk.hidden.remove(pid)
+  case "hide": changed = fakeDesk.hidden.insert(pid).inserted
+  case "unhide": changed = fakeDesk.hidden.remove(pid) != nil
+  case "minimize": changed = fakeDesk.minimized.insert(pid).inserted
+  case "unminimize": changed = fakeDesk.minimized.remove(pid) != nil
+  case "fullscreen": changed = fakeDesk.fullscreen.insert(pid).inserted
+  case "exit_fullscreen": changed = fakeDesk.fullscreen.remove(pid) != nil
+  case "place":
+    let frame = fakeDesk.frames[pid] ?? .zero
+    guard let r = placed(place ?? "", frame, CGRect(x: 0, y: 25, width: 1920, height: 1055)) else { throw AxFail("FAILED", "place needs left, right, top, bottom, maximize or center") }
+    changed = !sameFrame(frame, r)
+    fakeDesk.frames[pid] = r
+  case "close_window": detail = "the close button was pressed; an app with unsaved work shows a sheet asking first"
+  case "quit": fakeDesk.quit.insert(pid)
+  default: throw AxFail("UNSUPPORTED", "unknown desk action \(action)")
+  }
+  var out: [String: Any] = ["front": ["app": app.name, "bundle": app.bundle], "pid": Int(pid), "changed": changed]
+  if let detail { out["detail"] = detail }
+  return out
+}
+
+/// `ax` `desk` {action, app?, place?}: answers `{front: {app, bundle?}, pid, changed, detail?}`, or for
+/// `show_desktop` `{changed, hidden: [names], detail?}`.
+func axDesk(_ m: [String: Any]) throws -> [String: Any] {
+  let action = m["action"] as? String ?? ""
+  guard deskActionNames.contains(action) else { throw AxFail("UNSUPPORTED", "unknown desk action \(action)") }
+  guard deskOffered().contains(action) else { throw AxFail("UNSUPPORTED", "\(action) is off here (view only, or the test pattern)") }
+  if deskWindowActions.contains(action) && !axTrusted() {
+    throw AxFail("NO_PERMISSION", "Accessibility is not granted to \(identity == "helper" ? "AI Space Screen" : "bun"), which \(action) needs")
+  }
+  let named = (m["app"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+  let place = m["place"] as? String
+  if opts.testPattern { return try fakeDeskAnswer(action, named, place) }
+
+  if action == "show_desktop" {
+    let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
+    var asked: [(pid: pid_t, name: String)] = []
+    for pid in onScreenApps() {
+      guard let a = fresh(pid), a.activationPolicy == .regular, pid != finder?.processIdentifier, !isSpaceClient(a), !a.isHidden else { continue }
+      if a.hide() { asked.append((pid, a.localizedName ?? "pid \(pid)")) }
+    }
+    _ = waitFor(1.5) { asked.allSatisfy { fresh($0.pid)?.isHidden != false } }
+    let hidden = asked.filter { fresh($0.pid)?.isHidden != false }.map { $0.name }
+    let stayed = asked.filter { fresh($0.pid)?.isHidden == false }.map { $0.name }
+    // The desktop takes the keyboard focus, as the Dock's Show Desktop gives it.
+    _ = finder?.activate(options: [])
+    var notes: [String] = []
+    if !stayed.isEmpty { notes.append("macOS did not hide \(stayed.joined(separator: ", "))") }
+    if let finder, !appWindows(finder.processIdentifier).isEmpty { notes.append("the Finder's own windows stay open") }
+    var out: [String: Any] = ["changed": !hidden.isEmpty, "hidden": hidden]
+    if !notes.isEmpty { out["detail"] = notes.joined(separator: "; ") }
+    return out
+  }
+
+  // The app it is for: named, else the one in front.
+  var app: NSRunningApplication?
+  if named.isEmpty {
+    app = fresh(try frontmost().app.pid)
+  } else {
+    app = deskRunning(named)
+  }
+  if action == "activate" && app == nil {
+    // Not running: launched in front, which is what the person asked for.
+    guard let url = appURL(named) else { throw AxFail("NOT_FOUND", "no app named \(named) in /Applications, /System/Applications or ~/Applications") }
+    guard let a = try launchApp(url, name: named, activates: true) else { throw AxFail("FAILED", "\(named) could not be opened") }
+    let pid = a.processIdentifier
+    let front = waitFor(3) { fresh(pid)?.isActive == true }
+    var out: [String: Any] = ["front": deskFront(a, named), "pid": Int(pid), "changed": true]
+    if !front { out["detail"] = "it was launched, but macOS did not say it is in front yet" }
+    return out
+  }
+  guard let app else { throw AxFail("NOT_FOUND", named.isEmpty ? "no app is in front" : "no running app named \(named)") }
+  let pid = app.processIdentifier
+  if pid == getpid() { throw AxFail("UNSUPPORTED", "not the desktop helper itself") }
+  let name = app.localizedName ?? named
+  var changed = true
+  var detail: String?
+  switch action {
+  case "activate":
+    if fresh(pid)?.isActive == true && fresh(pid)?.isHidden == false {
+      changed = false
+      break
+    }
+    if app.isHidden { _ = app.unhide() }
+    // Activation is cooperative since macOS 14: an app in the background may be refused it. Asked first;
+    // when it is not in front within a second, LaunchServices opens it in front, as `open -a` does.
+    _ = app.activate(options: [.activateAllWindows])
+    if waitFor(1, { fresh(pid)?.isActive == true }) { break }
+    guard let url = app.bundleURL else { throw AxFail("FAILED", "macOS did not bring \(name) to the front, and it has no bundle to open") }
+    _ = try launchApp(url, name: name, activates: true)
+    if !waitFor(1.5, { fresh(pid)?.isActive == true }) { throw AxFail("FAILED", "macOS did not bring \(name) to the front (it refused the activation and the open)") }
+    detail = "brought to the front by opening it again (the activation alone was refused)"
+  case "hide", "unhide":
+    let hide = action == "hide"
+    if fresh(pid)?.isHidden == hide {
+      changed = false
+      break
+    }
+    _ = hide ? app.hide() : app.unhide()
+    if !waitFor(1, { fresh(pid)?.isHidden == hide }) { throw AxFail("FAILED", "macOS did not \(action) \(name)") }
+  case "minimize":
+    let w = try deskWindow(pid)
+    if axBool(w, kAXMinimizedAttribute) == true {
+      changed = false
+      break
+    }
+    if let f = axSetBool(w, kAXMinimizedAttribute, true) { throw f }
+    if !waitFor(1, { axBool(w, kAXMinimizedAttribute) == true }) { throw AxFail("FAILED", "\(name)'s window did not minimise") }
+  case "unminimize":
+    let all = deskWindows(pid)
+    if all.isEmpty { throw AxFail("NOT_FOUND", "\(name) has no window open") }
+    let mini = all.filter { axBool($0, kAXMinimizedAttribute) == true }
+    if mini.isEmpty {
+      changed = false
+      break
+    }
+    for w in mini { _ = axSetBool(w, kAXMinimizedAttribute, false) }
+    if !waitFor(1, { mini.contains { axBool($0, kAXMinimizedAttribute) == false } }) { throw AxFail("FAILED", "\(name)'s windows did not come back") }
+  case "fullscreen", "exit_fullscreen":
+    let on = action == "fullscreen"
+    let w = try deskWindow(pid)
+    let attr = "AXFullScreen"
+    if axBool(w, attr) == on {
+      changed = false
+      break
+    }
+    var settable: DarwinBoolean = false
+    guard AXUIElementIsAttributeSettable(w, attr as CFString, &settable) == .success, settable.boolValue else {
+      throw AxFail("UNSUPPORTED", "\(name)'s window cannot go full screen")
+    }
+    if let f = axSetBool(w, attr, on) { throw f }
+    // The animation takes a moment.
+    if !waitFor(2, { axBool(w, attr) == on }) { detail = "asked; macOS did not say it is \(on ? "in" : "out of") full screen yet" }
+  case "place":
+    let w = try deskWindow(pid)
+    guard let frame = axFrame(w) else { throw AxFail("UNSUPPORTED", "\(name)'s window does not say where it is") }
+    guard let r = placed(place ?? "", frame, visibleArea(frame)) else { throw AxFail("FAILED", "place needs left, right, top, bottom, maximize or center") }
+    if sameFrame(frame, r) {
+      changed = false
+      break
+    }
+    if let f = axSetFrame(w, r) { throw f }
+    let now = axFrame(w) ?? frame
+    if sameFrame(now, frame) { throw AxFail("FAILED", "\(name)'s window did not move (it may not be resizable)") }
+    if !sameFrame(now, r) { detail = "the app kept a size of its own: the window is \(Int(now.width))x\(Int(now.height)) at \(Int(now.minX)),\(Int(now.minY))" }
+  case "close_window":
+    let w = try deskWindow(pid)
+    var b: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(w, kAXCloseButtonAttribute as CFString, &b) == .success, let b, CFGetTypeID(b) == AXUIElementGetTypeID() else {
+      throw AxFail("UNSUPPORTED", "\(name)'s window has no close button")
+    }
+    if let f = axFail(AXUIElementPerformAction(b as! AXUIElement, kAXPressAction as CFString)) { throw f }
+    detail = "the close button was pressed; an app with unsaved work shows a sheet asking first"
+  case "quit":
+    // Never forced: the app asks about unsaved work as it does for cmd+q.
+    _ = app.terminate()
+    if !waitFor(3, { fresh(pid) == nil || fresh(pid)?.isTerminated == true }) {
+      changed = false
+      detail = "\(name) did not quit within 3 s: it may be asking about unsaved work"
+    }
+  default:
+    throw AxFail("UNSUPPORTED", "unknown desk action \(action)")
+  }
+  var out: [String: Any] = ["front": deskFront(app, named), "pid": Int(pid), "changed": changed]
+  if let detail { out["detail"] = detail }
+  return out
+}
+
 func axHandle(_ m: [String: Any]) {
   guard let id = m["id"] as? String else { return }
   do {
-    // The app in front, opening an app and the window at a point need no grant (the window list, LaunchServices).
+    // The app in front, opening an app, the window at a point and the app-level desk actions need no grant (the window list, LaunchServices).
     switch m["op"] as? String {
     case "front":
       event(["type": "ax", "id": id, "ok": true, "front": try axFront()])
@@ -2766,6 +3138,14 @@ func axHandle(_ m: [String: Any]) {
       return
     case "at":
       event(["type": "ax", "id": id, "ok": true, "at": axAt(m)])
+      return
+    case "desk":
+      // Each action says whether it needs the grant (the window actions do).
+      var out = try axDesk(m)
+      out["type"] = "ax"
+      out["id"] = id
+      out["ok"] = true
+      event(out)
       return
     default: break
     }
@@ -2991,6 +3371,8 @@ func announce(_ reason: String?) {
     "snap": true, "ax": axTrusted(), "watchInput": userInputWatch.prepare(),
     // Input posted to one app by pid (`post`), which moves no pointer: wherever input is.
     "targetedInput": input != nil || (opts.testPattern && opts.testInput),
+    // System-level actions the person asks for (`ax` `desk`).
+    "desk": deskOffered(),
   ]
   ready.merge(pipeline.target.json) { a, _ in a }
   if let reason { ready["sourceReason"] = reason }

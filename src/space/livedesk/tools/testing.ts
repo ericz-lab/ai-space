@@ -1,5 +1,5 @@
 /** A fake `DeskHost` and `ToolContext` for the tools' tests (not the shared fake_host.ts). */
-import { AxError, type ActionEvent, type AxAction, type AxActed, type AxFocused, type AxSnapshot, type AxSnapshotOptions, type DeskHost, type DeskInput, type Effect, type FrontApp, type InputMode, type NoteEvent, type OpenedApp, type ToolContext, type WindowAt } from "../types.ts";
+import { AxError, type ActionEvent, type AxAction, type AxActed, type AxFocused, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskOp, type DeskPlace, type DeskInput, type Effect, type FrontApp, type InputMode, type NoteEvent, type OpenedApp, type ToolContext, type WindowAt } from "../types.ts";
 
 export class FakeHost implements DeskHost {
   width = 1000;
@@ -31,6 +31,11 @@ export class FakeHost implements DeskHost {
   /** What `axFocused` answers, or the error it throws. */
   focused: AxFocused | null | Error = null;
   focusedCalls = 0;
+  /** The system-level actions offered, and the calls made (`desk`). */
+  deskActions: readonly DeskOp[] = DESK_ACTIONS;
+  deskCalls: { action: DeskOp; app?: string; place?: DeskPlace }[] = [];
+  /** What `desk` answers, or the error it throws; default: the named app (or the one in front), changed. */
+  deskResult: ((action: DeskOp, o: { app?: string; place?: DeskPlace }) => DeskDone) | Error | null = null;
   /** Called after each `send`, e.g. to abort mid-run. */
   onSend?: (i: DeskInput, n: number) => void;
 
@@ -75,6 +80,15 @@ export class FakeHost implements DeskHost {
     this.focusedCalls++;
     if (this.focused instanceof Error) throw this.focused;
     return this.focused;
+  }
+  async desk(action: DeskOp, o: { app?: string; place?: DeskPlace } = {}) {
+    this.deskCalls.push({ action, ...(o.app ? { app: o.app } : {}), ...(o.place ? { place: o.place } : {}) });
+    if (this.deskResult instanceof Error) throw this.deskResult;
+    if (this.deskResult) return this.deskResult(action, o);
+    if (action === "show_desktop") return { changed: true, hidden: ["TextEdit", "Chrome"] };
+    const a = this.apps.find((x) => x.app.toLowerCase() === (o.app ?? this.front.app).toLowerCase() || x.bundle?.toLowerCase() === o.app?.toLowerCase());
+    if (!a) throw new AxError("NOT_FOUND", `no running app named ${o.app}`);
+    return { app: a.app, ...(a.bundle ? { bundle: a.bundle } : {}), pid: a.pid, changed: true };
   }
   close() {}
 }

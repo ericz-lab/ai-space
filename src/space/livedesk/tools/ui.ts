@@ -8,7 +8,7 @@
  */
 import { AX_ACTIONS, type AxActed, AxError, type AxAction, type AxErrorCode, type AxNode, type AxSnapshot, Cancelled, type Tool, type ToolContext } from "../types.ts";
 import { argResult, optStr, str } from "./args.ts";
-import { checkFront, isDenied, isSecureRole, offLimits, secureRefusal } from "./guard.ts";
+import { checkFront, isDenied, isSecureRole, NO_GUESS, offLimits, secureRefusal } from "./guard.ts";
 
 const ACTIONS: readonly AxAction[] = AX_ACTIONS;
 const KEEP = 4;
@@ -54,12 +54,13 @@ export function axAdvice(code: AxErrorCode, action: string): string {
     case "NOT_FOUND":
       return "no such element or app: call ui_snapshot again, or look at a screenshot";
     case "UNSUPPORTED":
-      return `the element does not support ${action}: use an action from its [..] list, or computer at its position`;
+      return `the element does not support ${action}: use an action from its [..] list, or computer at its position. ${NO_GUESS}`;
     case "NO_PERMISSION":
-      return "the accessibility tree cannot be used on this machine: use screenshot and computer instead";
+      return "the desktop helper has no Accessibility grant, so the accessibility tree cannot be used: use screenshot and computer instead, and tell the person if they ask";
     case "TIMEOUT":
+      return `the app did not answer in time (the action may still have happened): take a screenshot to see the state, then try computer. ${NO_GUESS}`;
     case "FAILED":
-      return "the action did not go through: take a screenshot to see the state, then try computer";
+      return `the action did not go through: take a screenshot to see the state, then try computer. ${NO_GUESS}`;
   }
 }
 

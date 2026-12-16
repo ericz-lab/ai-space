@@ -168,6 +168,7 @@ svc.handle({"type": "ax", "id": "a7", "op": "focused"})
 svc.handle({"type": "ax", "id": "a8", "op": "open", "app": "gedit"})
 svc.handle({"type": "ax", "id": "a9", "op": "at", "x": 0.5, "y": 0.5})
 svc.handle({"type": "ax", "id": "a10", "op": "focused", "pid": 42})
+svc.handle({"type": "ax", "id": "a11", "op": "desk", "action": "show_desktop"})
 time.sleep(0.3)
 fake.hang = 0.6
 svc.handle({"type": "ax", "id": "a5", "op": "snapshot"})
@@ -321,7 +322,7 @@ describe.skipIf(!HAVE_PYTHON)("Linux accessibility tree (linux_ax.py with fakes)
     expect(svc.filter((e) => e.id === "a6")).toEqual([{ id: "a6", ok: false, code: "UNSUPPORTED" }]);
     expect(svc.filter((e) => e.id === "a7")).toEqual([{ id: "a7", ok: true }]);
     // Background acting is macOS only (docs/livedesk.md#two-pointers): said so, not taken for the system's focus.
-    for (const id of ["a8", "a9", "a10"]) expect(svc.filter((e) => e.id === id)).toEqual([{ id, ok: false, code: "UNSUPPORTED" }]);
-    expect(svc).toHaveLength(10);
+    for (const id of ["a8", "a9", "a10", "a11"]) expect(svc.filter((e) => e.id === id)).toEqual([{ id, ok: false, code: "UNSUPPORTED" }]);
+    expect(svc).toHaveLength(11);
   });
 });
