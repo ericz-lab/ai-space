@@ -19,6 +19,10 @@ export function isDenied(app: { app: string; bundle?: string }, denyApps: string
   return names.has(app.app.trim().toLowerCase()) || (app.bundle !== undefined && names.has(app.bundle.trim().toLowerCase()));
 }
 
+/** The model is told this when the host cannot say which app is in front: retrying would not help. */
+const frontUnknown = (why: string) =>
+  `the system could not tell which app is in front (${why}), so nothing was sent. This is not something to retry: stop and tell the person`;
+
 /**
  * Null when the frontmost app may be acted on, else the error text for the model. A host that cannot
  * say which app is in front fails closed: input that may land in a password manager is not sent.
@@ -28,7 +32,7 @@ export async function checkFront(host: DeskHost, denyApps: string[]): Promise<st
   try {
     front = await host.frontmostApp();
   } catch (e) {
-    return `could not tell which app is in front (${e instanceof Error ? e.message : String(e)}); nothing was sent`;
+    return frontUnknown(e instanceof Error ? e.message : String(e));
   }
   return isDenied(front, denyApps) ? offLimits(front.app) : null;
 }

@@ -2053,7 +2053,119 @@ func axTrusted() -> Bool {
   return AXIsProcessTrusted()
 }
 
-/// The frontmost app (the one with the keyboard focus), or the running app with this name or bundle id.
+// The frontmost app (docs/desktop.md#live-desk-commands). NSWorkspace's frontmostApplication goes stale
+// here (this process runs no run loop), and the system-wide AXFocusedApplication asks the app in front,
+// which a slow app (Electron) or Spotlight leaves unanswered. So the window server's list says which
+// app is in front, and accessibility, asked with a short timeout, only corrects it when it answers.
+
+/// Each accessibility question `front` asks waits at most this long, so it answers well under a second.
+let axFrontTimeout: Float = 0.3
+
+struct FrontApp {
+  let pid: pid_t
+  let name: String
+  let bundle: String?
+  /// The front window's title as the window list gives it (absent without Screen Recording).
+  let listTitle: String?
+}
+
+/// The app of the frontmost ordinary window: the window list is ordered front to back, and layer 0 is
+/// where apps' windows are, full screen ones too (the menu bar, the Dock, panels and overlays such as
+/// Live Desk's sit above it). Needs no grant. Of the windows there, the first whose app is active wins,
+/// else the first one (an app can keep a small window above the active app's for a moment).
+func windowListFront() -> FrontApp? {
+  guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+  else { return nil }
+  let me = getpid()
+  var candidates: [(pid: pid_t, owner: String?, title: String?, sharing: Int)] = []
+  for w in list {
+    guard (w[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+      let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid != me
+    else { continue }
+    if let a = w[kCGWindowAlpha as String] as? NSNumber, a.doubleValue < 0.05 { continue }
+    guard let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b),
+      r.width >= 32, r.height >= 32
+    else { continue }
+    candidates.append(
+      (pid, w[kCGWindowOwnerName as String] as? String, clipText(w[kCGWindowName as String] as? String),
+       (w[kCGWindowSharingState as String] as? NSNumber)?.intValue ?? 1))
+  }
+  // A window no capture may show (content protected, as Live Desk's overlay is) is never the one the
+  // person works in. Without Screen Recording every other app's window reads 0 here, so the state counts
+  // only when some window says otherwise.
+  if candidates.contains(where: { $0.sharing != 0 }) { candidates.removeAll { $0.sharing == 0 } }
+  var first: FrontApp?
+  for c in candidates {
+    // A fresh NSRunningApplication reads LaunchServices now, so its isActive is not stale.
+    let running = NSRunningApplication(processIdentifier: c.pid)
+    if running?.activationPolicy == .prohibited { continue }
+    let app = FrontApp(
+      pid: c.pid, name: running?.localizedName ?? c.owner ?? "pid \(c.pid)", bundle: running?.bundleIdentifier, listTitle: c.title)
+    if running?.isActive == true { return app }
+    if first == nil { first = app }
+  }
+  return first
+}
+
+/// The app the system-wide element says has the focus, when it answers within `axFrontTimeout`; nil
+/// otherwise (no grant, no answer, nothing focused). `slow`: it did not answer in time.
+func axFocusedPid() -> (pid: pid_t?, slow: Bool) {
+  let system = AXUIElementCreateSystemWide()
+  AXUIElementSetMessagingTimeout(system, axFrontTimeout)
+  var v: CFTypeRef?
+  let e = AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute as CFString, &v)
+  var pid: pid_t = 0
+  guard e == .success, let v, CFGetTypeID(v) == AXUIElementGetTypeID(), AXUIElementGetPid(v as! AXUIElement, &pid) == .success,
+    pid > 0, pid != getpid()
+  else { return (nil, e == .cannotComplete) }
+  return (pid, false)
+}
+
+/// The frontmost app: the window list's, unless accessibility answers in time with another one (the
+/// app with the keyboard focus: Spotlight, an app with no window, a panel). `axSlow`: accessibility did
+/// not answer, so asking that app more is not worth it.
+func frontmost() throws -> (app: FrontApp, axSlow: Bool) {
+  let listed = windowListFront()
+  let (axPid, slow) = axTrusted() ? axFocusedPid() : (nil, false)
+  if let axPid, axPid != listed?.pid {
+    let running = NSRunningApplication(processIdentifier: axPid)
+    return (FrontApp(pid: axPid, name: running?.localizedName ?? "pid \(axPid)", bundle: running?.bundleIdentifier, listTitle: nil), slow)
+  }
+  guard let listed else { throw AxFail("NOT_FOUND", "no app window is on screen and accessibility did not say which app has the focus") }
+  return (listed, slow)
+}
+
+/// `ax` `front`: needs no Accessibility grant for the app and its bundle id (the window list); the
+/// window's title comes from accessibility when it answers in time, else from the window list.
+func axFront() throws -> [String: Any] {
+  if opts.testPattern && opts.fakeAx {
+    let app = fakeApps[0]
+    var out: [String: Any] = ["app": app.name, "bundle": app.bundle]
+    if !opts.fakeAxDenied, let w = app.window.name { out["window"] = w }
+    return out
+  }
+  let (f, slow) = try frontmost()
+  var out: [String: Any] = ["app": f.name]
+  if let b = f.bundle { out["bundle"] = b }
+  var title: String?
+  if axTrusted() && !slow {
+    let app = AXUIElementCreateApplication(f.pid)
+    AXUIElementSetMessagingTimeout(app, axFrontTimeout)
+    var w: CFTypeRef?
+    if AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &w) == .success, let w,
+      CFGetTypeID(w) == AXUIElementGetTypeID()
+    {
+      let window = w as! AXUIElement
+      AXUIElementSetMessagingTimeout(window, axFrontTimeout)
+      var t: CFTypeRef?
+      if AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &t) == .success { title = clipText(t as? String) }
+    }
+  }
+  if let t = title ?? f.listTitle { out["window"] = t }
+  return out
+}
+
+/// The frontmost app (`frontmost`), or the running app with this name or bundle id.
 func axTarget(_ named: String?) throws -> AxTarget {
   let want = named?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
   if opts.testPattern && opts.fakeAx {
@@ -2070,17 +2182,7 @@ func axTarget(_ named: String?) throws -> AxTarget {
     else { throw AxFail("NOT_FOUND", "no running app named \(named ?? "")") }
     pid = r.processIdentifier
   } else {
-    // The system-wide element, not NSWorkspace: this process runs no run loop, so NSWorkspace's idea of
-    // the frontmost app would go stale.
-    var v: CFTypeRef?
-    let e = AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &v)
-    if let f = axFail(e) {
-      if f.code == "NO_PERMISSION" || f.code == "TIMEOUT" { throw f }
-      throw AxFail("NOT_FOUND", "no app has the focus")
-    }
-    guard let v, CFGetTypeID(v) == AXUIElementGetTypeID(), AXUIElementGetPid(v as! AXUIElement, &pid) == .success else {
-      throw AxFail("NOT_FOUND", "no app has the focus")
-    }
+    pid = try frontmost().app.pid
   }
   let app = RealAx(AXUIElementCreateApplication(pid))
   let running = NSRunningApplication(processIdentifier: pid)
@@ -2337,8 +2439,17 @@ func axFocused() throws -> Any {
     let system = AXUIElementCreateSystemWide()
     AXUIElementSetMessagingTimeout(system, axMessagingTimeout)
     var v: CFTypeRef?
-    let e = AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &v)
-    if e == .noValue || e == .attributeUnsupported || e == .invalidUIElement { return NSNull() }
+    var e = AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &v)
+    if e == .noValue || e == .attributeUnsupported || e == .invalidUIElement {
+      // The system-wide element may not know which app has the focus (as with AXFocusedApplication):
+      // ask the frontmost app itself.
+      guard let (f, slow) = try? frontmost(), !slow else { return NSNull() }
+      let app = AXUIElementCreateApplication(f.pid)
+      AXUIElementSetMessagingTimeout(app, axMessagingTimeout)
+      v = nil
+      e = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &v)
+      if e == .noValue || e == .attributeUnsupported || e == .invalidUIElement { return NSNull() }
+    }
     if let f = axFail(e) { throw f }
     guard let v, CFGetTypeID(v) == AXUIElementGetTypeID() else { return NSNull() }
     let el = RealAx(v as! AXUIElement)
@@ -2357,6 +2468,11 @@ func axFocused() throws -> Any {
 func axHandle(_ m: [String: Any]) {
   guard let id = m["id"] as? String else { return }
   do {
+    // The app in front needs no grant (the window list).
+    if m["op"] as? String == "front" {
+      event(["type": "ax", "id": id, "ok": true, "front": try axFront()])
+      return
+    }
     // Never a prompt from here: without the grant, the answer says so.
     guard axTrusted() else {
       throw AxFail("NO_PERMISSION", "Accessibility is not granted to \(identity == "helper" ? "AI Space Screen" : "bun")")
@@ -2367,12 +2483,6 @@ func axHandle(_ m: [String: Any]) {
     case "act":
       try axAct(m)
       event(["type": "ax", "id": id, "ok": true])
-    case "front":
-      let t = try axTarget(nil)
-      var front: [String: Any] = ["app": t.app]
-      if let b = t.bundle { front["bundle"] = b }
-      if let w = t.windowTitle { front["window"] = w }
-      event(["type": "ax", "id": id, "ok": true, "front": front])
     case "focused":
       event(["type": "ax", "id": id, "ok": true, "focused": try axFocused()])
     default:

@@ -255,11 +255,14 @@ describe("computer", () => {
     expect(ctx.screenshots).toBe(1);
   });
 
-  test("not knowing the front app sends nothing", async () => {
+  test("not knowing the front app sends nothing, and the model is told not to retry", async () => {
     const ctx = new FakeCtx();
     ctx.host.frontFails = true;
     const r = await computerTool([], FAST).run({ commands: "key enter" }, ctx);
     expect(r).toMatchObject({ ok: false, line: 1 });
+    expect((r as { error: string }).error).toBe(
+      "the system could not tell which app is in front (helper gone), so nothing was sent. This is not something to retry: stop and tell the person",
+    );
     expect(ctx.host.sent).toEqual([]);
   });
 

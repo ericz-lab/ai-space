@@ -34,7 +34,7 @@ export function livedeskPrompt(o: PromptOptions): string {
         : []),
       "- After each action you get a fresh sharp screenshot, then the action's result. Check them and carry on with the next step yourself; do not wait to be asked.",
       "- Say one short sentence before a batch of actions (what you are about to do), not one after every step.",
-      "- When the task is done, stop and say so. When the same step fails twice, stop, say what is in the way, and ask the person.",
+      "- When the task is done, stop and say so. When the same step fails twice, or a result says it is not something to retry, stop, say what is in the way, and ask the person.",
       "- When the person speaks over you or uses the mouse or keyboard, what you were doing has stopped. Listen, look at the new screenshot, and carry on only if it still makes sense.",
       ...(has("confirm") ? ["- Call confirm and wait for yes before anything that cannot be undone or leaves this machine: sending a message or an email, posting, paying or buying, deleting, submitting a form, sharing a file. A no or no answer means do not do it."] : []),
       "- Never type a password, a card number, a code or any other secret, even when asked. Ask the person to type it themself.",

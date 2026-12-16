@@ -698,22 +698,32 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
 
       const ready = await until(() => denied.events.find((e) => e.type === "ready"), "ready without the grant");
       expect(ready.ax).toBe(false);
-      for (const op of ["snapshot", "front", "act", "focused"]) {
+      for (const op of ["snapshot", "act", "focused"]) {
         expect(await ask(denied, "ax", { op, ref: "@s1:e1", action: "press" })).toMatchObject({ ok: false, code: "NO_PERMISSION" });
       }
+      // The app in front comes from the window list, which needs no grant; its window's title does.
+      const front = await ask(denied, "ax", { op: "front" });
+      expect(front).toMatchObject({ ok: true, front: { app: "Test App", bundle: "dev.ai-space.test-app" } });
+      expect((front.front as Record<string, unknown>).window).toBeUndefined();
     } finally {
       s.h.kill();
       denied.h.kill();
     }
   }, 300_000);
 
-  test.concurrent("ax front on this Mac, read only: an answer when the helper has Accessibility, else NO_PERMISSION", async () => {
+  test.concurrent("ax front on this Mac, read only: the app in front within a second, with or without Accessibility", async () => {
     const s = session(await binary(), scratch, [], { maxWidth: 640, fps: 5 });
     try {
-      const ready = await until(() => s.events.find((e) => e.type === "ready"), "ready");
-      const front = await ask(s, "ax", { op: "front" });
-      if (ready.ax) expect(front).toMatchObject({ ok: true, front: { app: expect.any(String) } });
-      else expect(front).toMatchObject({ ok: false, code: "NO_PERMISSION" });
+      await until(() => s.events.find((e) => e.type === "ready"), "ready");
+      // From the window list, accessibility asked with a short timeout: a slow app in front or no grant
+      // never makes it time out. NOT_FOUND only on a Mac with no app window on screen (a bare CI runner).
+      for (let i = 0; i < 3; i++) {
+        const started = Date.now();
+        const front = await ask(s, "ax", { op: "front" }, 3000);
+        expect(Date.now() - started).toBeLessThan(1000);
+        if (front.ok) expect(front).toMatchObject({ front: { app: expect.any(String) } });
+        else expect(front).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      }
     } finally {
       s.h.kill();
     }
