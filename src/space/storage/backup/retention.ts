@@ -9,10 +9,12 @@ import type { Keep } from "./types.ts";
  * - the first snapshot of each of the newest `monthly` months.
  *
  * A snapshot that failed verification never fills a slot and is dropped, unless
- * it is the only thing left.
+ * it is the only thing left. The newest snapshot that passed verification is
+ * always kept, so a new, not yet verified one that fills every slot (the first
+ * of a week and a month, with counts of 1) never stands alone.
  */
 
-export type Candidate = { key: string; at: number; failed?: boolean };
+export type Candidate = { key: string; at: number; failed?: boolean; verified?: boolean };
 
 export function selectRetained(candidates: Candidate[], keep: Keep): { keep: string[]; drop: string[] } {
   const sorted = [...candidates].sort((a, b) => b.at - a.at);
@@ -22,6 +24,8 @@ export function selectRetained(candidates: Candidate[], keep: Keep): { keep: str
   for (const c of good.slice(0, keep.daily)) kept.add(c.key);
   for (const key of firstOfPeriods(good, isoWeek, keep.weekly)) kept.add(key);
   for (const key of firstOfPeriods(good, month, keep.monthly)) kept.add(key);
+  const verified = good.find((c) => c.verified);
+  if (verified) kept.add(verified.key);
 
   if (kept.size === 0 && sorted[0]) kept.add(sorted[0].key);
   return {
