@@ -6,6 +6,7 @@ import type { HostProbe } from "../desktop/helper.ts";
 import type { ScreenLock } from "../desktop/screen-lock.ts";
 import { FakeDeskHost } from "./fake_host.ts";
 import { axFocusedOf, type Clock, FrameGate, inputWhyOf, type LiveDeskHost, openDeskHost } from "./host.ts";
+import { rejection } from "../testing.ts";
 import { AxError, DESK_ACTIONS } from "./types.ts";
 
 // The real host code against the desktop's fake helper (src/space/desktop/fake_helper.ts).
@@ -178,7 +179,8 @@ describe("openDeskHost over the fake helper", () => {
 
   test("screenshot: the helper's error and a timeout reject", async () => {
     const a = await open({ FAKE_HELPER_SNAP_ERROR: "capture stopped" });
-    await expect(a.h.screenshot()).rejects.toThrow("capture stopped");
+    // `rejection`, not `expect().rejects`: the answer comes over the helper's pipe, which Windows does not read while `rejects` waits.
+    expect((await rejection(a.h.screenshot()))?.message).toContain("capture stopped");
     a.h.close();
     const b = await open({ FAKE_HELPER_SILENT: "snap" }, { snapTimeoutMs: 150 });
     await expect(b.h.screenshot()).rejects.toThrow("timed out");
@@ -307,7 +309,7 @@ describe("openDeskHost over the fake helper", () => {
     ]);
     expect(await h.appWindows(777)).toEqual([]);
     expect(await h.windowShot(9, 640)).toMatchObject({ width: 384 });
-    await expect(h.windowShot(5, 640)).rejects.toThrow("no window 5");
+    expect((await rejection(h.windowShot(5, 640)))?.message).toContain("no window 5");
     await expect(h.windowShot(0)).rejects.toThrow("not a window id");
     expect(await h.axPressIn(501, 9, 0.5, 0.3, { name: "Save", count: 2 })).toEqual({ role: "button", name: "Save", action: "press", web: true, tree: true, count: 2 });
     expect(((await h.axPressIn(501, 7, 0.5, 0.3).catch((x: unknown) => x)) as AxError).code).toBe("NOT_FOUND");
