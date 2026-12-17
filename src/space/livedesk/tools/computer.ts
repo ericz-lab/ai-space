@@ -1355,7 +1355,9 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
               const onField = b && !("refuse" in b) && b.found && EDITABLE_ROLES.has(b.found.role);
               if (!onField) {
                 const near = ctx.host.axEditableNear.bind(ctx.host);
-                const at = l.at;
+                // Near the element the name found (Draft's placeholder), not the model's point: on the rig the point
+                // 300 250 for "What's happening?" was nearer the input box above, and the text went there.
+                const at = b && !("refuse" in b) && b.found ? b.at : l.at;
                 // Just raised: Chrome's accessibility may list no window for a moment (as for byName).
                 const ed = await (async () => {
                   const t0 = performance.now();

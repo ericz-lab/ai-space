@@ -476,14 +476,26 @@ describe("computer in the background", () => {
       const ctx = bg();
       ctx.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
       ladder(ctx);
-      ctx.host.found = { role: "statictext", name: "Draft.js", box: [0.28, 0.28, 0.04, 0.04], distance: 0 };
+      ctx.host.found = { role: "statictext", name: "Draft.js", box: [0.25, 0.25, 0.125, 0.125], distance: 0 };
       const near: { x: number; y: number }[] = [];
       (ctx.host as unknown as { axEditableNear: (pid: number, x: number, y: number) => Promise<unknown> }).axEditableNear = async (_pid, x, y) => {
         near.push({ x, y });
         return { role: "textarea", box: [0.2, 0.375, 0.4, 0.125], distance: 12 };
       };
       const r = (await computerTool([], FAST, { target: {} }).run({ commands: 'click 300 300 "Draft.js"\nreplace "new"', app: "Chrome" }, ctx)) as Record<string, unknown>;
-      expect(near).toEqual([{ x: 0.3, y: 0.3 }]);
+      // Looked for near the element the name found (its centre), not the model's point.
+      expect(near).toEqual([{ x: 0.3125, y: 0.3125 }]);
+      const ctx3 = bg();
+      ctx3.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+      ladder(ctx3);
+      ctx3.host.found = { role: "statictext", name: "What's happening?", box: [0.5, 0.5, 0.125, 0.125], distance: 30 };
+      const near3: { x: number; y: number }[] = [];
+      (ctx3.host as unknown as { axEditableNear: (pid: number, x: number, y: number) => Promise<unknown> }).axEditableNear = async (_pid, x, y) => {
+        near3.push({ x, y });
+        return { role: "textarea", box: [0.5, 0.5, 0.25, 0.25], distance: 0 };
+      };
+      await computerTool([], FAST, { target: {} }).run({ commands: 'click 300 250 "What\'s happening?"\ntype "x"', app: "Chrome" }, ctx3);
+      expect(near3).toEqual([{ x: 0.5625, y: 0.5625 }]);
       expect(ctx.host.clickCalls).toEqual([{ road: "private", pid: 400, x: 0.4, y: 0.4375 }]);
       expect(r).toMatchObject({ ok: true, typed: { match: true } });
       expect(JSON.stringify(r)).toContain("is not a text field");
