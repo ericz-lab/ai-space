@@ -205,6 +205,13 @@ export function systemChord(c: Chord): (typeof SYSTEM_CHORDS)[number] | undefine
   return SYSTEM_CHORDS.find((s) => s.code === c.key.code && s.mods.length === mods.length && [...s.mods].sort().every((m, i) => m === mods[i]));
 }
 
+/**
+ * How far (points) the text field may lie from what a click before typing named for the click to go to it: a
+ * placeholder lies inside it, a label just above. On the rig a name matched in the tab's title ("Draft" in
+ * "TR|…draft35…") sent the click to the contenteditable box 150 points away.
+ */
+export const EDITABLE_NEAR_MAX = 80;
+
 /** Roles (as the helper names them) a click puts the caret in: what `type`, `clear` and `replace` act on. */
 const EDITABLE_ROLES = new Set(["textarea", "textfield", "combobox", "searchfield"]);
 
@@ -1374,7 +1381,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
                     }
                   }
                 })();
-                if (ed?.box) {
+                if (ed?.box && ed.distance <= EDITABLE_NEAR_MAX) {
                   const said = b && !("refuse" in b) && b.found ? pressedWords(b.found) : l.name ? JSON.stringify(l.name) : "the point";
                   notes.push(`line ${l.line}: ${said} is not a text field, so the click went to the ${ed.role === "textarea" ? "editor" : "text field"} ${ed.distance ? "nearest to it" : "there"}${ed.name ? ` (${JSON.stringify(ed.name.slice(0, 40))})` : ""}, which the next line types into`);
                   element = `${ed.role}${ed.name ? ` ${JSON.stringify(ed.name.slice(0, 40))}` : ""}`;

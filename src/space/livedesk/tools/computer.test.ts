@@ -510,6 +510,15 @@ describe("computer in the background", () => {
       expect(r4).toMatchObject({ ok: false, error: expect.stringContaining("593 400") });
       expect(asked4).toBe(0);
       expect(calls4).toEqual([]);
+      // A field far from what was named (a match in the tab's title): clicked where the name is, no field guessed.
+      const ctx5 = bg();
+      ctx5.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+      ladder(ctx5);
+      ctx5.host.found = { role: "statictext", name: "TR|draft35", box: [0.25, 0.25, 0.125, 0.125], distance: 0 };
+      (ctx5.host as unknown as { axEditableNear: () => Promise<unknown> }).axEditableNear = async () => ({ role: "textarea", name: "TR-CE", box: [0.5, 0.5, 0.125, 0.125], distance: 150 });
+      const r5 = await computerTool([], FAST, { target: {} }).run({ commands: 'click 300 300 "Draft"\ntype "x"', app: "Chrome" }, ctx5);
+      expect(ctx5.host.clickCalls).toEqual([{ road: "private", pid: 400, x: 0.3125, y: 0.3125 }]);
+      expect(JSON.stringify(r5)).not.toContain("is not a text field");
       expect(ctx.host.clickCalls).toEqual([{ road: "private", pid: 400, x: 0.4, y: 0.4375 }]);
       expect(r).toMatchObject({ ok: true, typed: { match: true } });
       expect(JSON.stringify(r)).toContain("is not a text field");
