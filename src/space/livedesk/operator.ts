@@ -7,8 +7,8 @@ import { Cancelled, type OperatorMessage, type OperatorModel, type OperatorOutco
 
 /**
  * The Operator (docs/livedesk.md#the-operator): a plain request/response vision model that does one task the
- * voice model handed over, one action per step. Each step: a sharp screenshot, the task and the last result go
- * to the model; its one tool call runs through the session's serial lane (`OperatorDeps.act`), so the evidence,
+ * voice model handed over, one step at a time. Each step: a sharp screenshot, the task and the last result go
+ * to the model; its tool call (or up to `OPERATOR_BATCH_MAX` sure ones in a row) runs through the session's serial lane (`OperatorDeps.act`), so the evidence,
  * the settle, the repeat guard, the request's target, the click ladder and the trace all apply as they do to
  * the voice model's own calls; then the next step. It ends with `finish`, which the session checks against the
  * evidence ledger (a `done` with no change is refused once), or at a limit, or when it is stopped.
@@ -26,6 +26,15 @@ export const OPERATOR_REQUEST_MS = 45_000;
 export const OPERATOR_GATE_REFUSALS = 3;
 /** Actions in a row that changed nothing visible (or were not run) end the run: it is stuck. */
 export const OPERATOR_STUCK_STEPS = 4;
+/**
+ * Calls of one answer run in a row (docs/livedesk.md#several-actions-in-one-step): the sure actions of one
+ * picture (click a field, then type; two scrolls), each through the lane and the gate on its own, with one
+ * new picture after the last. Measured on 2026-12-16 a step was 4.9 s, 1.1 s of it the action: each call
+ * that needs no new look saves a model request.
+ */
+export const OPERATOR_BATCH_MAX = 4;
+/** The tools whose calls may be followed by another of the same answer, and may follow one. */
+const BATCHED = new Set(["computer", "ui_act"]);
 /** A rate limit that names a wait up to this long is waited out once; a longer one ends the run. */
 const RETRY_WAIT_MAX_MS = 20_000;
 /** A tool's result as the model reads it is cut to this. */
@@ -237,6 +246,9 @@ export class OperatorRun {
     let silent = 0;
     let stuck = 0;
     let error: string | undefined;
+    // The answer whose calls are running, and whether the next of them runs without a new look (`batchStop`).
+    let batch: { calls: ToolCall[]; next: number; reply: OperatorReply; assistant: OperatorMessage; lines: string[] } | undefined;
+    let chain = false;
     d.trace("operator.start", { task: this.task.slice(0, 200), ...(this.app ? { app: this.app } : {}), ...(this.window ? { window: this.window.slice(0, 80) } : {}) });
     d.status("started", this.task);
     // A window named: the session makes it the target first (open_app with window), so the first picture is of it.
@@ -264,23 +276,34 @@ export class OperatorRun {
       if (this.stopped) return stoppedReport();
       if (this.steps >= maxSteps) return end("failed", `Stopped at the limit of ${maxSteps} steps without finishing.`);
       if (d.now() - this.startedAt >= wallMs) return end("failed", `Stopped after ${Math.round(wallMs / 1000)} s without finishing.`);
-      const shot = await smallerShot(await d.screenshot(this.ac.signal).catch(() => undefined), d.trace);
-      if (this.stopped) return stoppedReport();
-      const messages = this.messages(history, last, shot, d.system);
+      // The rest of the last answer (docs/livedesk.md#several-actions-in-one-step): no new picture, no new request.
+      const queued: typeof batch = chain && batch && batch.next < batch.calls.length ? batch : undefined;
+      chain = false;
       let reply: OperatorReply;
-      const t0 = d.now();
-      try {
-        reply = await this.ask(messages, decls);
-      } catch (e) {
+      let assistant: OperatorMessage;
+      let call: ToolCall | undefined;
+      if (queued) {
+        ({ reply, assistant } = queued);
+        call = queued.calls[queued.next++];
+      } else {
+        const shot = await smallerShot(await d.screenshot(this.ac.signal).catch(() => undefined), d.trace);
         if (this.stopped) return stoppedReport();
-        error = e instanceof Error ? e.message : String(e);
-        d.trace("operator.model.error", { error: error.slice(0, 300), ms: d.now() - t0 });
-        return end("failed", `The Operator's model failed: ${error.slice(0, 200)}`);
+        const messages = this.messages(history, last, shot, d.system);
+        const t0 = d.now();
+        try {
+          reply = await this.ask(messages, decls);
+        } catch (e) {
+          if (this.stopped) return stoppedReport();
+          error = e instanceof Error ? e.message : String(e);
+          d.trace("operator.model.error", { error: error.slice(0, 300), ms: d.now() - t0 });
+          return end("failed", `The Operator's model failed: ${error.slice(0, 200)}`);
+        }
+        if (this.stopped) return stoppedReport();
+        d.trace("operator.model", { ms: reply.ms, calls: reply.calls.map((c) => c.name), ...(reply.usage ? { inputTokens: reply.usage.inputTokens, outputTokens: reply.usage.outputTokens } : {}) });
+        assistant = assistantMessage(reply);
+        call = reply.calls[0];
+        batch = { calls: reply.calls, next: 1, reply, assistant, lines: [] };
       }
-      if (this.stopped) return stoppedReport();
-      d.trace("operator.model", { ms: reply.ms, calls: reply.calls.map((c) => c.name), ...(reply.usage ? { inputTokens: reply.usage.inputTokens, outputTokens: reply.usage.outputTokens } : {}) });
-      const assistant = assistantMessage(reply);
-      const call = reply.calls[0];
       if (!call) {
         if (++silent > 2) return end("failed", "The Operator's model answered without an action three times.");
         history.push({ call: { id: "none", name: "", args: {} }, assistant, result: "" });
@@ -288,8 +311,10 @@ export class OperatorRun {
         continue;
       }
       silent = 0;
-      // One action per step: any other call of the answer is answered, not run.
-      const extra = reply.calls.slice(1).map((c) => ({ call: c, assistant, result: JSON.stringify({ ok: false, error: "not run: one action per step; only the first call of an answer runs" }) }));
+      const position = (batch?.next ?? 1) - 1;
+      // The calls of the answer after this one, answered not run when this one ends the batch (`batchStop`).
+      const rest = (why: string) => (batch?.calls.slice(batch.next) ?? []).map((c) => ({ call: c, assistant, result: JSON.stringify({ ok: false, error: why }) }));
+      const extra = rest("not run: an earlier call of this answer was not run, did not take or ends the step; plan again on the new screenshot");
       if (call.name === "finish") {
         const outcome = call.args.outcome;
         const summary = typeof call.args.summary === "string" && call.args.summary.trim() ? call.args.summary.trim().slice(0, 400) : "";
@@ -340,6 +365,7 @@ export class OperatorRun {
         n: this.steps,
         name: call.name,
         modelMs: reply.ms,
+        ...(position ? { batched: position + 1 } : {}),
         toolMs: s.toolMs,
         ...(s.beforeMs !== undefined ? { beforeMs: s.beforeMs } : {}),
         ...(s.settleMs !== undefined ? { settleMs: s.settleMs } : {}),
@@ -365,8 +391,15 @@ export class OperatorRun {
         stuck = 0;
       } else if ((tool.effect === "screen" && !(isFields(result) && result.queued === true)) || s.notRun) stuck++;
       const text = cut(JSON.stringify(result) ?? "{}");
-      history.push({ call, assistant, result: text }, ...extra);
-      last = `Result of ${this.current}: ${text}`;
+      // The next call of the same answer runs now, without a new picture, unless this one ends the batch.
+      const next = batch?.calls[batch.next];
+      const why: string | undefined = next ? batchStop({ done: call, tool, step: s, next, nextTool: tools.get(next.name), position, task: this.task }) : undefined;
+      chain = next !== undefined && why === undefined;
+      history.push({ call, assistant, result: text }, ...(why ? rest(why) : []));
+      const lines = batch?.lines ?? [];
+      lines.push(`Result of ${this.current}: ${text}`);
+      last = lines.length > 1 ? `Results of your ${lines.length} actions, in order:\n${lines.join("\n")}` : lines[0]!;
+      if (why) last += `\nThe rest of your answer was not run (${why.replace(/^not run: /, "")}).`;
       if (stuck >= OPERATOR_STUCK_STEPS) return end("failed", `Stopped: ${OPERATOR_STUCK_STEPS} actions in a row changed nothing visible on the screen (the last: ${this.current}).`);
     }
   }
@@ -447,6 +480,23 @@ export async function smallerShot<S extends Uint8Array | OperatorShot | undefine
   } catch {
     return shot;
   }
+}
+
+/**
+ * Why the next call of an answer does not run right after `done` (docs/livedesk.md#several-actions-in-one-step),
+ * or undefined when it does: at most `OPERATOR_BATCH_MAX` a answer; `done` went through and, acting on the
+ * screen, changed it visibly; both are actions (`BATCHED`), not a question, a look or the end; and the next is
+ * nothing the gate looks at (docs/livedesk.md#irreversible-steps), which always goes alone on a fresh picture.
+ */
+export function batchStop(o: { done: ToolCall; tool: Tool; step: OperatorStep; next: ToolCall; nextTool: Tool | undefined; position: number; task: string }): string | undefined {
+  if (o.position + 1 >= OPERATOR_BATCH_MAX) return `not run: at most ${OPERATOR_BATCH_MAX} actions in one answer`;
+  if (o.step.outcome.kind !== "ok" || o.step.notRun) return `not run: the action before it (${stepLabel(o.done)}) did not go through`;
+  if (o.tool.effect === "screen" && !o.step.changed) return `not run: the action before it (${stepLabel(o.done)}) changed nothing visible`;
+  if (!BATCHED.has(o.done.name)) return `not run: after ${o.done.name}, read its result first`;
+  if (!BATCHED.has(o.next.name) || !o.nextTool) return `not run: ${o.next.name} goes in an answer of its own, after you saw the results`;
+  const look = gateLook(o.next, o.task);
+  if (look.needs || look.unnamed) return "not run: a step that posts, sends or deletes, or a click with no name in such a task, goes alone, on a fresh screenshot";
+  return undefined;
 }
 
 /** The model's answer as it goes back into the conversation: its words and its calls, ids and all (Gemini's thought signatures ride along in `raw`). */

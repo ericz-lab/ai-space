@@ -5,9 +5,9 @@ import { ModelGateway } from "../gateway/service.ts";
 import { loadLivedeskConfig, OPERATOR_SHOT_WIDTH } from "./config.ts";
 import { FakeOperatorModel } from "./fake_model.ts";
 import { resolveOperator } from "./index.ts";
-import { gateLook, gatewayOperatorModel, irreversibleWords, OPERATOR_GATE_REFUSALS, type OperatorDeps, OperatorModelError, OperatorRun, type OperatorRow, parseChat, smallerShot, stepLabel } from "./operator.ts";
+import { gateLook, gatewayOperatorModel, irreversibleWords, OPERATOR_GATE_REFUSALS, type OperatorDeps, OperatorModelError, OperatorRun, type OperatorRow, parseChat, batchStop, OPERATOR_BATCH_MAX, smallerShot, stepLabel } from "./operator.ts";
 import { operatorPrompt } from "./prompt.ts";
-import type { Tool } from "./types.ts";
+import type { Tool, ToolCall } from "./types.ts";
 
 const started: { stop: () => void }[] = [];
 afterAll(() => {
@@ -161,17 +161,47 @@ describe("OperatorRun", () => {
     expect(await smallerShot(undefined)).toBeUndefined();
   });
 
-  test("only the first call of an answer runs; the others are answered not run", async () => {
-    let acted = 0;
-    const model = new FakeOperatorModel((n) =>
-      n === 1
-        ? { calls: [{ id: "a", name: "computer", args: { commands: 'click 1 1 "A"' } }, { id: "b", name: "computer", args: { commands: 'click 2 2 "B"' } }] }
-        : { calls: [{ id: "f", name: "finish", args: { outcome: "done", summary: "A." } }] },
-    );
-    const r = await new OperatorRun("t", undefined, deps(model, async () => (acted++, { outcome: { kind: "ok", result: {} }, changed: true, toolMs: 0 }))).run();
-    expect(acted).toBe(1);
-    expect(r).toMatchObject({ outcome: "done", changed: ['computer click 1 1 "A"'] });
-    expect(JSON.stringify(model.requests[1]!.messages)).toContain("one action per step");
+  describe("several actions in one step", () => {
+    const click = (id: string, name: string) => ({ id, name: "computer", args: { commands: `click 1 1 "${name}"` } });
+    /** A run whose first answer is `first`, then finish; what ran, how many pictures and requests it took, what it was told. */
+    async function batchOf(first: ToolCall[], changed: (n: number) => boolean = () => true, task = "t") {
+      const model = new FakeOperatorModel((n) => (n === 1 ? { calls: first } : { calls: [{ id: "f", name: "finish", args: { outcome: "done", summary: "Done." } }] }));
+      const ran: string[] = [];
+      let shots = 0;
+      const d = deps(model, async (call) => (ran.push(String(call.args.commands ?? call.name)), { outcome: { kind: "ok", result: { ok: true } }, changed: changed(ran.length), toolMs: 0 }));
+      d.tools = [tool("computer"), tool("confirm"), tool("ui_act")];
+      d.screenshot = async () => (shots++, new Uint8Array([1]));
+      const report = await new OperatorRun(task, undefined, d).run();
+      return { report, ran, shots, requests: model.requests.length, said: JSON.stringify(model.requests[1]?.messages ?? []) };
+    }
+
+    test("the sure actions of one answer run in a row, with one picture and one request after them; at most OPERATOR_BATCH_MAX", async () => {
+      const r = await batchOf([click("a", "A"), { id: "b", name: "computer", args: { commands: 'type "hi"' } }, click("c", "C"), click("d", "D"), click("e", "E")]);
+      expect(r.ran).toEqual(['click 1 1 "A"', 'type "hi"', 'click 1 1 "C"', 'click 1 1 "D"']);
+      expect(OPERATOR_BATCH_MAX).toBe(4);
+      expect(r.shots).toBe(2);
+      expect(r.requests).toBe(2);
+      expect(r.report).toMatchObject({ outcome: "done", steps: 4 });
+      expect(r.said).toContain("Results of your 4 actions, in order");
+      expect(r.said).toContain("at most 4 actions in one answer");
+    });
+
+    test("the first action that changes nothing visible stops the rest", async () => {
+      const r = await batchOf([click("a", "A"), click("b", "B"), click("c", "C")], (n) => n !== 2);
+      expect(r.ran).toEqual(['click 1 1 "A"', 'click 1 1 "B"']);
+      expect(r.said).toContain("changed nothing visible");
+      // Every call of the answer has its own result, in order.
+      expect(r.said.match(/"role":"tool"/g)?.length).toBe(3);
+    });
+
+    test("confirm, finish and the like go alone; a click the gate looks at never runs in a batch, even after a yes", async () => {
+      expect((await batchOf([click("a", "A"), { id: "f", name: "finish", args: { outcome: "done", summary: "x" } }])).ran).toEqual(['click 1 1 "A"']);
+      expect((await batchOf([{ id: "q", name: "confirm", args: { question: "Post it?" } }, click("p", "Post")], () => true, "post hi")).ran).toEqual(["confirm"]);
+      const typed = await batchOf([{ id: "t", name: "computer", args: { commands: 'type "hi"' } }, click("p", "Post")], () => true, "post hi");
+      expect(typed.ran).toEqual(['type "hi"']);
+      expect(typed.said).toContain("goes alone, on a fresh screenshot");
+      expect(batchStop({ done: click("a", "A"), tool: tool("computer"), step: { outcome: { kind: "ok", result: {} }, changed: true, toolMs: 0 }, next: click("b", "Delete"), nextTool: tool("computer"), position: 0, task: "t" })).toContain("goes alone");
+    });
   });
 
   describe("the gate on irreversible steps", () => {
@@ -260,9 +290,10 @@ describe("OperatorRun", () => {
     expect(stepLabel({ id: "x", name: "computer", args: { commands: 'click 1 2 "F"\ntype "secret"' } })).toBe('computer click 1 2 "F"; type <6 chars>');
   });
 
-  test("its prompt: one action per step, names what it clicks, finish checked against the screen", () => {
+  test("its prompt: one tool per step, up to 4 sure actions, names what it clicks, finish checked against the screen", () => {
     const p = operatorPrompt({ tools: ["computer", "desk", "confirm", "ui_snapshot"] });
-    expect(p).toContain("Call exactly one tool per step");
+    expect(p).toContain("Each step, call one tool");
+    expect(p).toContain("call up to 4 computer or ui_act tools in one answer");
     expect(p).toContain('computer click 470 175 "Show 70 posts"');
     expect(p).toContain("done is refused when no step changed anything");
     expect(p).toContain("desk");
