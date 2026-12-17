@@ -18,7 +18,7 @@
  * The real pointer and keyboard (foreground) only when the person allowed it (SPACE_LIVEDESK_FOREGROUND)
  * and the model asks for it, or the machine has no background input at all.
  *
- * In the background every pointer line (click, double, right, drag, scroll) goes down the delivery ladder
+ * In the background every pointer line (click, double, right, drag, path, scroll) goes down the delivery ladder
  * (docs/livedesk.md#the-click-ladder), one rung per line, and the result says which rung (`rung`, and each
  * line's in `clicks` with how long it took):
  *   1. `accessibility` (`DeskHost.axPressAt`), plain clicks only: a native control at the point, or its
@@ -60,6 +60,8 @@ export type Command =
   | { op: "click" | "double" | "right"; at: Point; /** What it clicks, as the screen names it. */ name?: string }
   | { op: "move"; at: Point }
   | { op: "drag"; from: Point; to: Point }
+  /** One stroke: the button down at the first point, moved through every point in order, up at the last. */
+  | { op: "path"; points: Point[] }
   | { op: "scroll"; at: Point; dx: number; dy: number }
   | { op: "type"; text: string; /** `clear` and `replace "text"`: the field emptied first (docs/livedesk.md#typing-text). */ clear?: true }
   | { op: "key"; chords: Chord[] }
@@ -74,6 +76,56 @@ const MAX_TEXT = 2000;
 const MAX_WAIT = 5000;
 const MAX_SCROLL = 5000;
 const MAX_NAME = 200;
+/** A path's points: at least two, at most this many (a circle is 16 to 40). */
+export const MAX_PATH_POINTS = 200;
+
+/**
+ * How a path is sent (docs/livedesk.md#the-click-ladder): its points joined by moves at most `stepPx` display
+ * pixels apart, one every `stepMs` (the timing's `pathMs`), so an app that samples the pointer once a frame
+ * (a canvas drawn with requestAnimationFrame, egui) still sees the stroke's shape; a stroke longer than
+ * `maxMs` gets coarser steps instead of more time.
+ */
+export const PATH = { stepPx: 6, maxMs: 3000, maxEvents: 600 };
+
+/**
+ * The moves of one path, as fractions of the display: every point given, with points between them so no two
+ * are more than `PATH.stepPx` pixels of a `w` x `h` display apart, at most `maxMs / stepMs` of them (fewer, coarser,
+ * for a long stroke; never fewer than the points given).
+ */
+export function pathTrack(points: readonly Point[], size: { w: number; h: number }, stepMs: number): Point[] {
+  const w = size.w > 0 ? size.w : 1000;
+  const h = size.h > 0 ? size.h : 1000;
+  const segs: number[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1] as Point;
+    const b = points[i] as Point;
+    segs.push(Math.hypot((b.x - a.x) * w, (b.y - a.y) * h));
+  }
+  const total = segs.reduce((m, v) => m + v, 0);
+  const budget = Math.min(PATH.maxEvents, stepMs > 0 ? Math.floor(PATH.maxMs / stepMs) : PATH.maxEvents);
+  const step = Math.max(PATH.stepPx, total / Math.max(1, budget - points.length));
+  const out: Point[] = [points[0] as Point];
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1] as Point;
+    const b = points[i] as Point;
+    const n = Math.max(1, Math.ceil((segs[i - 1] as number) / step));
+    for (let k = 1; k <= n; k++) out.push(k === n ? b : { x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n });
+  }
+  return out;
+}
+
+/** The points a pointer line lands on: a drag's two, every point of a path, a click's one; none for keys. */
+export function linePoints(l: Command): Point[] {
+  return l.op === "drag" ? [l.from, l.to] : l.op === "path" ? l.points : "at" in l ? [l.at] : [];
+}
+
+/** A line with its points replaced, in the order `linePoints` gives them. */
+function withPoints<L extends Command>(l: L, ps: Point[]): L {
+  if (l.op === "drag") return { ...l, from: ps[0] as Point, to: ps[1] as Point };
+  if (l.op === "path") return { ...l, points: ps };
+  if ("at" in l) return { ...l, at: ps[0] as Point };
+  return l;
+}
 
 const MODS: Record<string, KeySpec> = {
   cmd: { code: "MetaLeft", key: "Meta" },
@@ -341,6 +393,13 @@ function parseLine(raw: string): Command | string {
       const p = points(words, 2);
       return typeof p === "string" ? `drag: ${p}` : { op, from: p[0] as Point, to: p[1] as Point };
     }
+    case "path": {
+      if (words.length % 2 !== 0) return "path: expected x y pairs, like path 100 100 200 150 300 100";
+      if (words.length < 4) return "path: at least two points (x1 y1 x2 y2 ...)";
+      if (words.length > MAX_PATH_POINTS * 2) return `path: at most ${MAX_PATH_POINTS} points a stroke; split a longer one into several path lines`;
+      const p = points(words, words.length / 2);
+      return typeof p === "string" ? `path: ${p}` : { op, points: p };
+    }
     case "scroll": {
       if (words.length !== 4) return `scroll: expected x y dx dy`;
       const p = points(words.slice(0, 2), 1);
@@ -385,7 +444,7 @@ function parseLine(raw: string): Command | string {
       return { op, ms };
     }
     default:
-      return `unknown command "${op}" (click, double, right, move, drag, scroll, type, key, wait)`;
+      return `unknown command "${op}" (click, double, right, move, drag, path, scroll, type, key, wait)`;
   }
 }
 
@@ -406,8 +465,8 @@ export function parseCommands(src: string): Parsed {
 }
 
 /** How fast lines run; tests pass zeros. */
-export type Timing = { steps: number; stepMs: number; pressMs: number; lineMs: number };
-export const HUMAN: Timing = { steps: 4, stepMs: 30, pressMs: 40, lineMs: 80 };
+export type Timing = { steps: number; stepMs: number; pressMs: number; lineMs: number; /** Between the moves of a path (`PATH`). */ pathMs: number };
+export const HUMAN: Timing = { steps: 4, stepMs: 30, pressMs: 40, lineMs: 80, pathMs: 8 };
 
 const named = (verb: string, name?: string) => (name ? `${verb} ${name.slice(0, 40)}` : verb);
 
@@ -422,6 +481,7 @@ function label(c: Command): string {
     case "move":
       return "move";
     case "drag":
+    case "path":
       return "drag";
     case "scroll":
       return c.dy > 0 ? "scroll down" : c.dy < 0 ? "scroll up" : "scroll";
@@ -445,6 +505,8 @@ export function kindOf(c: Command): ActionKind {
     case "double":
     case "right":
       return "click";
+    case "path":
+      return "drag";
     default:
       return c.op;
   }
@@ -461,6 +523,8 @@ class Runner {
     private pointer: { last: Point | null },
     /** Background: every input goes to this app alone. */
     private target?: InputTarget,
+    /** The captured display in pixels, for a path's steps. */
+    private size: { w: number; h: number } = { w: 1000, h: 1000 },
   ) {}
 
   private out(i: DeskInput) {
@@ -534,6 +598,19 @@ class Runner {
         await this.wait(this.t.pressMs);
         return this.pointerAt(c.to, 0);
       }
+      case "path": {
+        const track = pathTrack(c.points, this.size, this.t.pathMs);
+        const first = track[0] as Point;
+        await this.glide(first, 0);
+        this.pointerAt(first, 1);
+        await this.wait(this.t.pressMs);
+        for (const p of track.slice(1)) {
+          this.pointerAt(p, 1);
+          await this.wait(this.t.pathMs);
+        }
+        await this.wait(this.t.pressMs);
+        return this.pointerAt(track[track.length - 1] as Point, 0);
+      }
       case "scroll": {
         await this.glide(c.at, 0);
         // Big scrolls in a few wheel events, as a wheel or trackpad sends them.
@@ -595,7 +672,7 @@ class Runner {
 }
 
 const DESCRIPTION = `Mouse and keyboard input for one app, in the background: it goes to that app alone (app; else the app this request already named, opened or activated; only when there is none, the app in front, and the result says so), the person's own pointer does not move and their keyboard stays theirs. One command a line, run in order; coordinates are on a 0 to 1000 grid of the whole screen as the screenshot shows it (0 0 top left, 1000 1000 bottom right), and a pointer line must land on that app's own window where it is visible.
-Commands: click x y "name" | double x y "name" | right x y "name" | move x y | drag x1 y1 x2 y2 | scroll x y dx dy (pixels: dy > 0 scrolls down, the content moves up and you see what is below; dy < 0 scrolls up) | type "text" (a JSON string: \\n is Enter, \\" a quote) | clear (empties the focused field) | replace "text" (empties it, then types the text) | key cmd+shift+s (modifiers cmd ctrl alt shift; keys enter tab esc space backspace delete up down left right home end pageup pagedown f1-f12 or one character, names as page_down or PageDown too; several chords separated by spaces) | wait ms (at most 5000).
+Commands: click x y "name" | double x y "name" | right x y "name" | move x y | drag x1 y1 x2 y2 | path x1 y1 x2 y2 x3 y3 ... (one stroke: pressed at the first point, moved through every point in order, released at the last; 2 to 200 points; to draw, one path line per stroke, a circle as 16 or more points, and all strokes of a figure in one call) | scroll x y dx dy (pixels: dy > 0 scrolls down, the content moves up and you see what is below; dy < 0 scrolls up) | type "text" (a JSON string: \\n is Enter, \\" a quote) | clear (empties the focused field) | replace "text" (empties it, then types the text) | key cmd+shift+s (modifiers cmd ctrl alt shift; keys enter tab esc space backspace delete up down left right home end pageup pagedown f1-f12 or one character, names as page_down or PageDown too; several chords separated by spaces) | wait ms (at most 5000).
 Always give the name of what you click as the screen shows it, a JSON string after the point (click 470 175 "Show 70 posts"): the click goes to the centre of the element of that name nearest the point, and is refused once when none is near; leave it out only for what has no name (a spot on a canvas). In a browser or an Electron app, click straight from the screenshot this way (no ui_snapshot first) and scroll with scroll x y dx dy at the place to scroll. Each pointer line is delivered one way at a time and the result says which (rung): a native button by accessibility, a browser's page by the browser's own route, else as a mouse event; when the result says screen: no visible change, it names the next way to try with from. A hover (move) does not reach a browser's page in the background. System shortcuts (cmd+space, cmd+tab, ctrl+arrows, F11, cmd+shift+4…) are the system's, not the app's: they are refused; to show the desktop or switch, hide or minimise apps use desk. In a native app prefer ui_act when the element has a ref. The result says whether the screen changed, and a sharp screenshot follows the batch (some apps ignore input they get in the background). Example:
 click 500 40 "Address and search bar"
 type "weather in Seoul\\n"
@@ -650,11 +727,11 @@ type ClickTrace = {
 const NEXT_RUNG: Partial<Record<ClickRung, "private" | "borrow">> = { accessibility: "private", event: "private", private: "borrow" };
 
 /** Pointer lines the ladder's later rungs carry. */
-type LadderOp = "click" | "double" | "right" | "drag" | "scroll";
-const LADDER_OPS: ReadonlySet<string> = new Set<LadderOp>(["click", "double", "right", "drag", "scroll"]);
+type LadderOp = "click" | "double" | "right" | "drag" | "path" | "scroll";
+const LADDER_OPS: ReadonlySet<string> = new Set<LadderOp>(["click", "double", "right", "drag", "path", "scroll"]);
 
 /** A line as the later rungs carry it (`DeskHost.inputBy`); none for a move or a wait. */
-export function roadInputOf(l: Command): RoadInput | undefined {
+export function roadInputOf(l: Command, size: { w: number; h: number } = { w: 1000, h: 1000 }, pathMs = HUMAN.pathMs): RoadInput | undefined {
   switch (l.op) {
     case "click":
       return { kind: "click", x: l.at.x, y: l.at.y };
@@ -664,6 +741,10 @@ export function roadInputOf(l: Command): RoadInput | undefined {
       return { kind: "click", x: l.at.x, y: l.at.y, button: "right" };
     case "drag":
       return { kind: "drag", x: l.from.x, y: l.from.y, x2: l.to.x, y2: l.to.y };
+    case "path": {
+      const first = l.points[0] as Point;
+      return { kind: "path", x: first.x, y: first.y, points: pathTrack(l.points, size, pathMs), stepMs: pathMs };
+    }
     case "scroll":
       return { kind: "scroll", x: l.at.x, y: l.at.y, dx: l.dx, dy: l.dy };
     case "key":
@@ -848,7 +929,7 @@ function backgroundResult(app: App & { front?: true }, all: Line[], clicks: Clic
   const delivered = (l: Line) => clicks.some((c) => c.line === l.line && c.rung !== "event");
   // Lines that went as events by pid: everything but moves, waits and the clicks a rung other than events delivered.
   const evented = lines.filter((l) => l.op !== "move" && l.op !== "wait" && !delivered(l));
-  const verb = (c: ClickTrace) => (c.op === "double" ? "double-clicked" : c.op === "right" ? "right-clicked" : c.op === "drag" ? "dragged" : c.op === "scroll" ? "scrolled" : c.op === "type" ? "typed" : c.op === "key" ? "pressed the keys" : "clicked");
+  const verb = (c: ClickTrace) => (c.op === "double" ? "double-clicked" : c.op === "right" ? "right-clicked" : c.op === "drag" ? "dragged" : c.op === "path" ? "drew" : c.op === "scroll" ? "scrolled" : c.op === "type" ? "typed" : c.op === "key" ? "pressed the keys" : "clicked");
   const said = clicks.map((c) => {
     if (c.rung === "accessibility") return `${c.action === "focus" ? "focused" : "pressed"} ${c.pressed} by accessibility (no event, no pointer moved)`;
     if (c.rung === "accessibility (covered)") return `${c.pressed ? `${c.action === "focus" ? "focused" : c.action === "menu" ? "opened the menu of" : "pressed"} ${c.pressed}` : verb(c)} by accessibility in its window while it stays behind (no event, nothing raised)`;
@@ -1128,6 +1209,7 @@ async function coveredLine(host: DeskHost, app: App, win: Win, l: Line, p: Point
       if (o.front) return { front: "keys reach only the app's window in front" };
       return { stop: `${behind}: keys reach only the app's window in front (another of its windows, or none), so nothing was pressed. Click a button by its name instead; ${bring}` };
     case "drag":
+    case "path":
       if (o.front) return { front: "a drag is pointer events, which reach only what is on top" };
       return { stop: `${behind}: a drag is pointer events, which reach only what is on top, so nothing was dragged. ${bring}` };
     case "move":
@@ -1247,7 +1329,8 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
         }
       }
 
-      const r = new Runner(ctx.host, ctx.signal, timing, pointer, app ? { pid: app.pid } : undefined);
+      const size = { w: ctx.host.width, h: ctx.host.height };
+      const r = new Runner(ctx.host, ctx.signal, timing, pointer, app ? { pid: app.pid } : undefined, size);
       const clicks: ClickTrace[] = [];
       const notes: string[] = [];
       const skipped = new Set<number>();
@@ -1274,7 +1357,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
           let element: string | undefined;
           if (app && win && l.op !== "wait") {
             // A target window: the line's points to the screen, and where the window is not on top, by accessibility alone.
-            const pts = l.op === "drag" ? [l.from, l.to] : "at" in l ? [l.at] : [];
+            const pts = linePoints(l);
             const both = pts.map((p) => bothOf(win as Win, p));
             // Held in front for this run (the brief front): the ordinary ladder from here on.
             let top = front?.open || (both.length ? (await Promise.all(both.map((b) => onTop(ctx.host, win as Win, b.onDisplay)))).every(Boolean) : (win as Win).w.onScreen && windowFacts((win as Win).w).inFront);
@@ -1306,7 +1389,8 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
                 }
                 fronts.n++;
                 // The rest of the run's points, so the helper waits until the window is on top at each of them.
-                const rest = parsed.lines.slice(i).flatMap((x) => (x.op === "drag" ? [x.from, x.to] : "at" in x ? [x.at] : [])).map((p) => bothOf(win as Win, p).onDisplay);
+                // A path by its ends (the helper looks at a few points only).
+                const rest = parsed.lines.slice(i).flatMap((x) => (x.op === "path" ? [x.points[0] as Point, x.points[x.points.length - 1] as Point] : linePoints(x))).map((p) => bothOf(win as Win, p).onDisplay);
                 const refusedFront = await front.begin(`line ${l.line} (${label(l)}): ${covered.front}`, rest);
                 if (refusedFront) {
                   ctx.show({ phase: "failed", kind, label: label(l), ...show });
@@ -1346,10 +1430,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
               continue;
             }
             // On top where it lands: the ordinary ladder, at the screen's points.
-            if (win.ownGrid) {
-              const d = both.map((b) => b.onDisplay);
-              l = (l.op === "drag" ? { ...l, from: d[0] as Point, to: d[1] as Point } : "at" in l ? { ...l, at: d[0] as Point } : l) as Line;
-            }
+            if (win.ownGrid) l = withPoints(l, both.map((b) => b.onDisplay));
           }
           if (app) {
             // A click that names what it clicks goes to that element's centre, not where the eye put it.
@@ -1404,8 +1485,11 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
               l = { ...l, at: b.at };
             }
             // Background: the target was checked against the deny list once; each pointer line must land on its window.
-            const points = l.op === "drag" ? [l.from, l.to] : "at" in l ? [l.at] : [];
-            for (const p of points) {
+            // Every point of a path as of a drag (a point the line repeats is asked once: a closed shape ends where it began).
+            const landed = new Set<string>();
+            for (const p of linePoints(l)) {
+              const key = `${p.x} ${p.y}`;
+              if (landed.has(key)) continue;
               let miss = await landsOn(ctx.host, app, p);
               // Just raised (a switch of desktops slides for about a second): the window server may show the old
               // front window there for a moment (the rig session of 2026-12-16), so it is looked at again.
@@ -1414,7 +1498,8 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
                 await new Promise((r) => setTimeout(r, RAISED_LOOKUP.pollMs));
                 miss = await landsOn(ctx.host, app, p);
               }
-              if (miss) return { ok: false, error: miss, line: l.line, ran, mode, app: app.app };
+              if (miss) return { ok: false, error: l.op === "path" ? `line ${l.line} (a path): ${miss}` : miss, line: l.line, ran, mode, app: app.app };
+              landed.add(key);
             }
             if (l.op === "type") {
               const refusedType = await checkFocusIn(ctx.host, app.pid);
@@ -1432,7 +1517,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
             }
           }
           if (ctx.signal.aborted) throw new Cancelled();
-          const at = l.op === "drag" ? l.from : "at" in l ? l.at : undefined;
+          const at = linePoints(l)[0];
           if (app && l.op === "move" && chromium) {
             // Measured 2026-12-16: no rung makes a Chromium page see a hover in the background; nothing is sent.
             pointer.last = l.at;
@@ -1489,7 +1574,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
           // A native app's double, right, drag and scroll go by pid first (from moves them up the ladder).
           if (app && ((LADDER_OPS.has(l.op) && (l.op === "click" || start !== "accessibility")) || keysByRoad)) {
             // Down the ladder, one rung delivers the line (docs/livedesk.md#the-click-ladder).
-            const input = roadInputOf(l) as RoadInput;
+            const input = roadInputOf(l, size, timing.pathMs) as RoadInput;
             const p = "x" in input ? { x: input.x, y: input.y } : (pointer.last ?? { x: 0.5, y: 0.5 });
             const kind = kindOf(l);
             ctx.show({ phase: "start", kind, label: label(l), ...("x" in input ? { at: p } : {}) });
@@ -1514,16 +1599,18 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
             }
             clicks.push(trace);
             if (trace.rung !== "event") {
-              if ("x" in input) pointer.last = l.op === "drag" ? l.to : d.at;
+              const end = l.op === "drag" ? l.to : l.op === "path" ? (l.points[l.points.length - 1] as Point) : d.at;
+              if ("x" in input) pointer.last = end;
               const words = trace.pressed ?? trace.element;
-              ctx.show({ phase: "done", kind, label: trace.rung === "accessibility" ? `${trace.action === "focus" ? "focus" : "press"} ${words?.slice(0, 40) ?? ""}`.trim() : label(l), ...("x" in input ? { at: d.at } : {}) });
+              ctx.show({ phase: "done", kind, label: trace.rung === "accessibility" ? `${trace.action === "focus" ? "focus" : "press"} ${words?.slice(0, 40) ?? ""}`.trim() : label(l), ...("x" in input ? { at: l.op === "path" ? end : d.at } : {}) });
               ran++;
               continue;
             }
             if (l.op === "click" || l.op === "double" || l.op === "right") l = { ...l, at: d.at };
           } else ctx.show({ phase: "start", kind: kindOf(l), label: label(l), ...(at ? { at } : {}) });
           await r.run(l);
-          ctx.show({ phase: "done", kind: kindOf(l), label: label(l), ...("at" in l ? { at: l.at } : at ? { at } : {}) });
+          const shownAt = l.op === "path" ? l.points[l.points.length - 1] : "at" in l ? l.at : at;
+          ctx.show({ phase: "done", kind: kindOf(l), label: label(l), ...(shownAt ? { at: shownAt } : {}) });
           ran++;
         }
         if (!app) return { ok: true, ran, mode };

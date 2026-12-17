@@ -270,7 +270,7 @@ export function pointerBox(at: { x: number; y: number }): Box {
 
 // ───────────── settling ─────────────
 
-const POINTER_OPS = new Set(["click", "double", "right", "drag", "scroll"]);
+const POINTER_OPS = new Set(["click", "double", "right", "drag", "path", "scroll"]);
 
 /** How a call should settle (`SETTLE_TABLE`): the slowest kind of what it does. */
 export function settleKindOf(call: Pick<ToolCall, "name" | "args">): SettleKind {

@@ -4,7 +4,7 @@ import { computerTool, type Timing } from "./computer.ts";
 import { type DeskTarget, openAppTool } from "./open.ts";
 import { FakeCtx } from "./testing.ts";
 
-const FAST: Timing = { steps: 1, stepMs: 0, pressMs: 0, lineMs: 0 };
+const FAST: Timing = { steps: 1, stepMs: 0, pressMs: 0, lineMs: 0, pathMs: 0 };
 
 describe("open_app", () => {
   test("opens the app behind the person's, says what to do next, and makes it computer's target", async () => {

@@ -184,6 +184,7 @@ describe("comparing two pictures", () => {
 describe("settling and the repeat guard", () => {
   test("the kind of settle a call needs: its slowest line", () => {
     expect(settleKindOf({ name: "computer", args: { commands: 'click 10 10\ntype "x"' } })).toBe("click");
+    expect(settleKindOf({ name: "computer", args: { commands: 'type "x"\npath 10 10 20 20 30 10' } })).toBe("click");
     expect(settleKindOf({ name: "computer", args: { commands: 'type "x"\nkey enter' } })).toBe("enter");
     expect(settleKindOf({ name: "computer", args: { commands: "key cmd+return" } })).toBe("enter");
     expect(settleKindOf({ name: "computer", args: { commands: "key cmd+s" } })).toBe("key");

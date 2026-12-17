@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { type AppWindow, AxError, Cancelled } from "../types.ts";
-import { computerTool, HUMAN, parseCommands, SYSTEM_CHORDS, systemChord, typedMatch, typedPeek, type Chord, type Timing } from "./computer.ts";
+import { computerTool, HUMAN, MAX_PATH_POINTS, PATH, parseCommands, pathTrack, SYSTEM_CHORDS, systemChord, typedMatch, typedPeek, type Chord, type Timing } from "./computer.ts";
 import { deskTool } from "./desk.ts";
 import { FRONT_MAX } from "./front.ts";
 import { type DeskTarget, openAppTool } from "./open.ts";
 import { FakeCtx } from "./testing.ts";
 import { uiTools } from "./ui.ts";
 
-const FAST: Timing = { steps: 4, stepMs: 0, pressMs: 0, lineMs: 0 };
+const FAST: Timing = { steps: 4, stepMs: 0, pressMs: 0, lineMs: 0, pathMs: 0 };
 /** The real pointer and keyboard, as the person allowed it (SPACE_LIVEDESK_FOREGROUND): the fake host has no targeted input. */
 const fg = (deny: string[], t: Timing = FAST) => computerTool(deny, t, { foreground: true });
 
@@ -186,6 +186,53 @@ describe("computer", () => {
     expect(ctx.host.sent.at(-1)).toEqual({ type: "pointer", x: 1, y: 1, buttons: 0 });
     const xs = ctx.host.sent.map((i) => (i.type === "pointer" ? i.x : -1));
     expect(xs).toEqual([...xs].sort((a, b) => a - b));
+  });
+
+  test("a path: two to 200 points on the grid, one stroke a line", () => {
+    const [l] = parsedOk("path 100 100 200 150 300 100");
+    expect(l).toMatchObject({ op: "path", points: [{ x: 0.1, y: 0.1 }, { x: 0.2, y: 0.15 }, { x: 0.3, y: 0.1 }] });
+    expect(parseCommands("path 100 100")).toMatchObject({ ok: false, error: expect.stringContaining("at least two points") });
+    expect(parseCommands("path 100 100 200")).toMatchObject({ ok: false, error: expect.stringContaining("pairs") });
+    expect(parseCommands("path 100 100 2000 100")).toMatchObject({ ok: false, error: expect.stringContaining("off the 0 to 1000 grid") });
+    const many = Array.from({ length: MAX_PATH_POINTS + 1 }, (_, i) => `${i % 1000} 500`).join(" ");
+    expect(parseCommands(`path ${many}`)).toMatchObject({ ok: false, error: expect.stringContaining(`at most ${MAX_PATH_POINTS} points`) });
+    // A drawing of 20 strokes of 40 points is one call.
+    const circle = (cx: number) => Array.from({ length: 40 }, (_, i) => `${Math.round(cx + 30 * Math.cos(i / 6))} ${Math.round(500 + 30 * Math.sin(i / 6))}`).join(" ");
+    const drawing = Array.from({ length: 20 }, (_, i) => `path ${circle(100 + i * 40)}`).join("\n");
+    expect(parseCommands(drawing)).toMatchObject({ ok: true, lines: expect.any(Array) });
+  });
+
+  test("a path's track: every point given, steps at most a few pixels apart, coarser past the time cap", () => {
+    const pts = [{ x: 0.1, y: 0.1 }, { x: 0.2, y: 0.1 }, { x: 0.2, y: 0.2 }];
+    const t = pathTrack(pts, { w: 1000, h: 1000 }, 8);
+    for (const p of pts) expect(t).toContainEqual(p);
+    for (let i = 1; i < t.length; i++) expect(Math.hypot((t[i]!.x - t[i - 1]!.x) * 1000, (t[i]!.y - t[i - 1]!.y) * 1000)).toBeLessThanOrEqual(PATH.stepPx + 1e-6);
+    expect(t.length).toBe(1 + Math.ceil(100 / PATH.stepPx) * 2);
+    // A long stroke stays within the time cap: at most maxMs / stepMs moves.
+    const long = pathTrack([{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }, { x: 1, y: 0 }], { w: 3456, h: 2234 }, 8);
+    expect(long.length).toBeLessThanOrEqual(PATH.maxMs / 8);
+    expect(long.at(-1)).toEqual({ x: 1, y: 0 });
+  });
+
+  test("a path holds the button from its first point to its last, through each point", async () => {
+    const ctx = new FakeCtx();
+    const r = await fg([]).run({ commands: "path 100 100 200 100 200 200\npath 500 500 600 600" }, ctx);
+    expect(r).toMatchObject({ ok: true, ran: 2 });
+    const s = ctx.host.sent.filter((i) => i.type === "pointer");
+    const downs = s.filter((i, k) => i.buttons === 1 && (k === 0 || s[k - 1]!.buttons === 0));
+    expect(downs.map((i) => [i.x, i.y])).toEqual([
+      [0.1, 0.1],
+      [0.5, 0.5],
+    ]);
+    const first = s.slice(s.indexOf(downs[0]!), s.findIndex((i, k) => k > s.indexOf(downs[0]!) && i.buttons === 0) + 1);
+    expect(first.at(-1)).toEqual({ type: "pointer", x: 0.2, y: 0.2, buttons: 0 });
+    expect(first.slice(0, -1).every((i) => i.buttons === 1)).toBe(true);
+    expect(first).toContainEqual({ type: "pointer", x: 0.2, y: 0.1, buttons: 1 });
+    expect(first.length).toBeGreaterThan(20);
+    expect(ctx.shown.filter((a) => a.phase === "done").map((a) => [a.kind, a.label, a.at])).toEqual([
+      ["drag", "drag", { x: 0.2, y: 0.2 }],
+      ["drag", "drag", { x: 0.6, y: 0.6 }],
+    ]);
   });
 
   test("a drag holds the button through the glide", async () => {
@@ -855,6 +902,36 @@ describe("computer in the background", () => {
     expect(parseCommands('move 1 2 "x"')).toMatchObject({ ok: false });
   });
 
+  test("a path to a Chromium app goes by the private rung as one stroke; every point must land on its window", async () => {
+    const ctx = bg();
+    ctx.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+    const r = (await computerTool([], FAST).run({ commands: "path 100 400 200 400 200 500\npath 600 600 700 700", app: "Chrome" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, ran: 2, clicks: [{ line: 1, op: "path", rung: "private" }, { line: 2, op: "path", rung: "private" }] });
+    expect(String(r.check)).toContain("drew through the private route");
+    const c = ctx.host.clickCalls[0]?.input as { kind: string; x: number; y: number; points: { x: number; y: number }[] };
+    expect(c).toMatchObject({ kind: "path", x: 0.1, y: 0.4 });
+    expect(c.points[0]).toEqual({ x: 0.1, y: 0.4 });
+    expect(c.points).toContainEqual({ x: 0.2, y: 0.4 });
+    expect(c.points.at(-1)).toEqual({ x: 0.2, y: 0.5 });
+    expect(ctx.host.sent).toEqual([]);
+    // Every point asked once.
+    expect(ctx.host.windowAtCalls).toEqual([
+      { x: 0.1, y: 0.4 },
+      { x: 0.2, y: 0.4 },
+      { x: 0.2, y: 0.5 },
+      { x: 0.6, y: 0.6 },
+      { x: 0.7, y: 0.7 },
+    ]);
+    // A middle point on another app's window: nothing sent.
+    const cov = bg();
+    cov.host.windowAtFn = (x, y) => (x === 0.2 && y === 0.4 ? { window: 2, pid: 999, app: "Finder" } : { window: 4000, pid: 400, app: "Chrome" });
+    const n = (await computerTool([], FAST).run({ commands: "path 100 400 200 400 200 500", app: "Chrome" }, cov)) as Record<string, unknown>;
+    expect(n).toMatchObject({ ok: false, line: 1, ran: 0 });
+    expect(String(n.error)).toContain("a path");
+    expect(String(n.error)).toContain("Finder's window is on top there");
+    expect(cov.host.clickCalls).toEqual([]);
+  });
+
   test("pressed and posted in one batch; double, right, drag never go by accessibility; a text field is focused", async () => {
     const ctx = bg();
     ctx.host.press = (_pid, x) => {
@@ -1095,6 +1172,7 @@ describe("computer in a window not in front", () => {
       ["key pagedown", "keys reach only the app's window in front"],
       ["key cmd+a", "send clear"],
       ["drag 100 100 600 600", "reach only what is on top"],
+      ["path 100 100 600 600 300 300", "reach only what is on top"],
     ] as const) {
       const n = (await computerTool([], FAST, { briefFront: false }).run({ commands, app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
       expect(JSON.stringify(n)).toContain(why);

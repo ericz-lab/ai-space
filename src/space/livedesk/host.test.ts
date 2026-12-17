@@ -375,6 +375,7 @@ describe("openDeskHost over the fake helper", () => {
     await h.inputBy("private", 501, { kind: "scroll", x: 0.2, y: 0.3, dx: 0, dy: 9000 });
     await h.inputBy("borrow", 501, { kind: "drag", x: 0.2, y: 0.3, x2: 1.5, y2: 0.4 });
     await h.inputBy("private", 501, { kind: "keys", keys: [{ code: "KeyA", key: "a", mods: ["MetaLeft"] }] });
+    await h.inputBy("private", 501, { kind: "path", x: 0.2, y: 0.3, points: [{ x: 0.2, y: 0.3 }, { x: 1.5, y: 0.4 }], stepMs: 99 });
     const keys = (await h.inputBy("borrow", 501, { kind: "keys", keys: [{ code: "KeyA", key: "a", mods: [] }] }).catch((x: unknown) => x)) as AxError;
     expect(keys.code).toBe("UNSUPPORTED");
     const ax = sent(log).filter((l) => l.op === "click").map(({ id: _id, type: _t, op: _o, ...rest }) => rest);
@@ -384,6 +385,7 @@ describe("openDeskHost over the fake helper", () => {
       { road: "private", pid: 501, x: 0.2, y: 0.3, input: { kind: "scroll", dx: 0, dy: 5000 } },
       { road: "borrow", pid: 501, x: 0.2, y: 0.3, input: { kind: "drag", x2: 1, y2: 0.4 } },
       { road: "private", pid: 501, input: { kind: "keys", keys: [{ code: "KeyA", key: "a", mods: ["MetaLeft"] }] } },
+      { road: "private", pid: 501, x: 0.2, y: 0.3, input: { kind: "path", points: [[0.2, 0.3], [1, 0.4]], stepMs: 50 } },
       { road: "borrow", pid: 501, input: { kind: "keys", keys: [{ code: "KeyA", key: "a", mods: [] }] } },
     ]);
     h.close();

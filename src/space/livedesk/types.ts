@@ -185,7 +185,8 @@ export type ClickRoad = "private" | "borrow";
 
 /**
  * What one `DeskHost.inputBy` carries, points as fractions of the captured display: a click (left or
- * right, one or two), a move (hover), a scroll (pixels, dy > 0 scrolls down), a drag, or keys (chords as
+ * right, one or two), a move (hover), a scroll (pixels, dy > 0 scrolls down), a drag, a path (one stroke
+ * through many points), or keys (chords as
  * `DeskInput` keys name them: a `code` and its `key`, the modifiers' codes; a `code` of "" types `key` as
  * text). The borrow rung carries no keys and no move (the keyboard focus is the person's; a hover would
  * keep the pointer there).
@@ -195,6 +196,8 @@ export type RoadInput =
   | { kind: "move"; x: number; y: number }
   | { kind: "scroll"; x: number; y: number; dx: number; dy: number }
   | { kind: "drag"; x: number; y: number; x2: number; y2: number }
+  /** One stroke: the button down at the first of `points` (x, y), moved through them in order `stepMs` apart, up at the last. */
+  | { kind: "path"; x: number; y: number; points: { x: number; y: number }[]; stepMs: number }
   | { kind: "keys"; keys: { code: string; key: string; mods: string[] }[] };
 
 /** What `DeskHost.inputBy` sent: `focus`, the private rung's focus-without-raise records went; `restored`, the borrowed pointer was put back; `ms`, how long it took. */

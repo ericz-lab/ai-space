@@ -4260,18 +4260,21 @@ final class SkyLight {
 }
 
 /// What one `ax` `click` carries (docs/livedesk.md#the-click-ladder): a click (left or right, one or two),
-/// a move (hover), a scroll, a drag, or keys (chords; text comes as one chord a character).
+/// a move (hover), a scroll, a drag, a path (one stroke through many points, `stepUs` between its moves),
+/// or keys (chords; text comes as one chord a character).
 enum RoadInput {
   case click(CGPoint, button: CGMouseButton, count: Int)
   case move(CGPoint)
   case scroll(CGPoint, dx: Int32, dy: Int32)
   case drag(CGPoint, CGPoint)
+  case path([CGPoint], stepUs: UInt32)
   case keys([(code: String, key: String, mods: [String])])
 
   /// The point the window must be at; none for keys.
   var at: CGPoint? {
     switch self {
     case .click(let p, _, _), .move(let p), .scroll(let p, _, _), .drag(let p, _): return p
+    case .path(let ps, _): return ps.first
     case .keys: return nil
     }
   }
@@ -4282,6 +4285,7 @@ enum RoadInput {
     case .move: return "move"
     case .scroll: return "scroll"
     case .drag: return "drag"
+    case .path: return "path"
     case .keys: return "keys"
     }
   }
@@ -4303,6 +4307,14 @@ enum RoadInput {
     case "scroll":
       return .scroll(p, dx: Int32(max(-5000, min(5000, n("dx"))).rounded()), dy: Int32(max(-5000, min(5000, n("dy"))).rounded()))
     case "drag": return .drag(p, pt("x2", "y2", i))
+    case "path":
+      // The moves as the Server spaced them (tools/computer.ts `pathTrack`): [[x, y]] fractions, the first one the press.
+      let ps = (i["points"] as? [[NSNumber]] ?? []).prefix(1000).compactMap { q -> CGPoint? in
+        guard q.count == 2 else { return nil }
+        return pt("x", "y", ["x": q[0], "y": q[1]])
+      }
+      guard ps.count >= 2 else { throw AxFail("UNSUPPORTED", "a path needs two points or more") }
+      return .path(ps, stepUs: UInt32(min(max(n("stepMs"), 0), 50) * 1000))
     case "keys":
       let raw = (i["keys"] as? [[String: Any]] ?? []).prefix(2000)
       return .keys(raw.map { (String(($0["code"] as? String ?? "").prefix(32)), String(($0["key"] as? String ?? "").prefix(8)), ($0["mods"] as? [String] ?? []).prefix(4).map { String($0) }) })
@@ -4407,6 +4419,16 @@ final class PrivateRoad {
         try mouse(.leftMouseDragged, CGPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k), clickState: 1, pauseUs: 16_000)
       }
       try mouse(.leftMouseUp, b, clickState: 1)
+    case .path(let ps, let stepUs):
+      // As a drag (the decoy first, without which Chrome took no mousedown), through every point.
+      let a = ps[0]
+      try mouse(.mouseMoved, a, pauseUs: 15_000)
+      try mouse(.leftMouseDown, nil, clickState: 1, pauseUs: 1_000)
+      try mouse(.leftMouseUp, nil, clickState: 1, pauseUs: 100_000)
+      try mouse(.leftMouseDown, a, clickState: 1, pauseUs: 40_000)
+      for p in ps.dropFirst() { try mouse(.leftMouseDragged, p, clickState: 1, pauseUs: stepUs) }
+      usleep(30_000)
+      try mouse(.leftMouseUp, ps[ps.count - 1], clickState: 1)
     case .keys(let chords):
       for c in chords {
         var flags = CGEventFlags(rawValue: 0x100)
@@ -4525,6 +4547,11 @@ func borrowInput(_ pid: pid_t, _ input: RoadInput, _ region: CGRect) throws -> [
   }
   var points = [input.at!]
   if case .drag(_, let b) = input { points.append(b) }
+  // A path: its last point and up to 15 more along it (each costs a window list).
+  if case .path(let ps, _) = input {
+    let every = max(1, ps.count / 15)
+    points = stride(from: 0, to: ps.count, by: every).map { ps[$0] } + [ps[ps.count - 1]]
+  }
   for p in points {
     let (top, front) = borrowTop(p, region)
     guard let top, top.pid == pid else {
@@ -4586,6 +4613,12 @@ func borrowInput(_ pid: pid_t, _ input: RoadInput, _ region: CGRect) throws -> [
     }
     try post(.leftMouseUp, b)
     last = b
+  case .path(let ps, let stepUs):
+    try post(.leftMouseDown, ps[0], pauseUs: 40_000)
+    for p in ps.dropFirst() { try post(.leftMouseDragged, p, pauseUs: stepUs) }
+    usleep(30_000)
+    try post(.leftMouseUp, ps[ps.count - 1])
+    last = ps[ps.count - 1]
   default: break
   }
   usleep(8_000)
@@ -4603,7 +4636,8 @@ func borrowInput(_ pid: pid_t, _ input: RoadInput, _ region: CGRect) throws -> [
 
 /// `ax` `click` {pid, x, y, road: "private" | "borrow", input?}: one input at a point (fractions of the
 /// captured display) onto app `pid`'s window there, by that road: a left click without `input`, else
-/// `input` {kind: click (button, count) | move | scroll (dx, dy) | drag (x2, y2) | keys (keys: [{code,
+/// `input` {kind: click (button, count) | move | scroll (dx, dy) | drag (x2, y2) | path (points: [[x, y]],
+/// stepMs) | keys (keys: [{code,
 /// key, mods}])}. Answers `{clicked: {rung, window?, focus?, restored?, ms?}}`; whether it took the helper
 /// cannot know (the session's screen check says). UNSUPPORTED: the road is off, not on this system, or
 /// cannot carry that input; COVERED: the window is not on top there (borrow) or not there at all; BUSY:

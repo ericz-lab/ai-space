@@ -388,7 +388,7 @@ class HelperDeskHost implements LiveDeskHost {
     const plain = input.kind === "click" && (input.button ?? "left") === "left" && (input.count ?? 1) === 1;
     const body = plain ? {} : { input: roadBody(input) };
     // Typing waits for each key (16 ms a character); input, not the tree: no Accessibility grant is needed to say a window is covered.
-    const timeout = input.kind === "keys" ? AX_TIMEOUT_MS + input.keys.length * 25 : undefined;
+    const timeout = input.kind === "keys" ? AX_TIMEOUT_MS + input.keys.length * 25 : input.kind === "path" ? AX_TIMEOUT_MS + Math.min(input.points.length, PATH_EVENTS_MAX) * (clamp(fin(input.stepMs), 0, 50) + 1) : undefined;
     const win = window !== undefined && Number.isSafeInteger(window) && window > 0 ? { window } : {};
     const e = await this.axRequest({ op: "click", road, pid, ...at, ...body, ...win }, false, timeout);
     const c = e.clicked as Record<string, unknown> | undefined;
@@ -712,6 +712,9 @@ function openedOf(e: Record<string, unknown>): OpenedApp | undefined {
   };
 }
 
+/** The most moves of one path the helper is sent (`PATH.maxEvents` in tools/computer.ts, with room). */
+const PATH_EVENTS_MAX = 1000;
+
 /** A `RoadInput` as the helper reads it (`input` of `ax` `click`): the second point of a drag on the grid as fractions, keys clipped. */
 function roadBody(i: RoadInput): Record<string, unknown> {
   switch (i.kind) {
@@ -723,6 +726,8 @@ function roadBody(i: RoadInput): Record<string, unknown> {
       return { kind: "scroll", dx: clamp(fin(i.dx), -5000, 5000), dy: clamp(fin(i.dy), -5000, 5000) };
     case "drag":
       return { kind: "drag", x2: frac(i.x2), y2: frac(i.y2) };
+    case "path":
+      return { kind: "path", points: i.points.slice(0, PATH_EVENTS_MAX).map((p) => [frac(p.x), frac(p.y)]), stepMs: clamp(fin(i.stepMs), 0, 50) };
     case "keys":
       return { kind: "keys", keys: i.keys.slice(0, 2000).map((k) => ({ code: String(k.code).slice(0, 32), key: String(k.key).slice(0, 8), mods: k.mods.slice(0, 4).map((m) => String(m).slice(0, 32)) })) };
   }
