@@ -766,6 +766,7 @@ function windowAtOf(raw: unknown): WindowAt | null {
     ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, 200) } : {}),
     ...(typeof r.bundle === "string" && r.bundle ? { bundle: r.bundle.slice(0, 200) } : {}),
     ...(typeof r.layer === "number" && Number.isSafeInteger(r.layer) ? { layer: r.layer } : {}),
+    ...(r.web === true ? { web: true as const } : {}),
   };
 }
 

@@ -5131,6 +5131,8 @@ func axAt(_ m: [String: Any]) -> Any {
   ]
   if let t = w.title { out["title"] = t }
   if let b = NSRunningApplication(processIdentifier: w.pid)?.bundleIdentifier { out["bundle"] = b }
+  // A Chromium browser or an Electron app (its framework in the bundle, whatever its id): its page is web content.
+  if webTreeSwitch(w.pid) != nil { out["web"] = true }
   return out
 }
 

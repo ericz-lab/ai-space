@@ -969,7 +969,14 @@ describe("computer in the background", () => {
     const long = "path " + Array.from({ length: 40 }, (_, i) => `${100 + i * 20} ${i % 2 ? 300 : 700}`).join(" ");
     await computerTool([], HUMAN).run({ commands: long, app: "Chrome" }, ctx);
     const p = ctx.host.clickCalls[0]?.input as { points: unknown[]; stepMs: number };
-    expect(p.points.length * p.stepMs).toBeLessThanOrEqual(PATH.chromiumMs);
+    expect(p.points.length * p.stepMs).toBeLessThanOrEqual(PATH.chromiumMs + 5);
+    // Wider-spaced moves for a stroke of few points (the client of 2026-12-17: 75 moves at 4 ms took 450 ms to post).
+    const c = bg();
+    c.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+    await computerTool([], HUMAN).run({ commands: "path 100 100 500 100 500 500 100 500 100 100", app: "Chrome" }, c);
+    const r = c.host.clickCalls[0]?.input as { points: unknown[]; stepMs: number };
+    expect(r.stepMs).toBe(PATH.chromiumStepMs);
+    expect(r.points.length * r.stepMs).toBeLessThanOrEqual(PATH.chromiumMs + PATH.chromiumStepMs);
     const b = bg();
     b.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
     await computerTool([], HUMAN).run({ commands: long, app: "Chrome", from: "borrow" }, b);
@@ -1516,4 +1523,25 @@ describe("computer climbs the roads", () => {
     await computerTool([], FAST, { look: async () => undefined, climb: FASTC }).run({ commands: "click 300 300", app: "Chrome" }, blind.ctx);
     expect(blind.ctx.host.clickCalls.map((c) => c.road)).toEqual(["private"]);
   });
+});
+
+// 2026-12-17, the dev client (Electron, com.github.Electron): taken for a native app, its strokes went at a native
+// app's pace and Chromium cut each a quarter short; the helper tells an Electron app by its framework.
+test("an Electron app the helper marks web is a Chromium page: its stroke goes private at the page's pace", async () => {
+  const ctx = new FakeCtx();
+  ctx.host.targetedInput = true;
+  ctx.host.apps.push({ app: "Electron", bundle: "com.github.Electron", pid: 600, launched: false, windows: 1 });
+  ctx.host.windowAtFn = () => ({ window: 6000, pid: 600, app: "Electron", bundle: "com.github.Electron", layer: 0, web: true });
+  const r = (await computerTool([], HUMAN).run({ commands: "path 330 400 380 450 330 500 280 450 330 400" }, ctx)) as Record<string, unknown>;
+  expect(r).toMatchObject({ ok: true, app: "Electron", clicks: [{ op: "path", rung: "private" }] });
+  const p = ctx.host.clickCalls[0]?.input as { points: unknown[]; stepMs: number };
+  expect(p.stepMs).toBe(PATH.chromiumStepMs);
+  expect(p.points.length * p.stepMs).toBeLessThanOrEqual(PATH.chromiumMs + PATH.chromiumStepMs);
+  // Not marked: a native app's pace.
+  const n = new FakeCtx();
+  n.host.targetedInput = true;
+  n.host.apps.push({ app: "Electron", bundle: "com.github.Electron", pid: 600, launched: false, windows: 1 });
+  n.host.windowAtFn = () => ({ window: 6000, pid: 600, app: "Electron", bundle: "com.github.Electron", layer: 0 });
+  await computerTool([], HUMAN).run({ commands: "path 330 400 380 450 330 500 280 450 330 400" }, n);
+  expect((n.host.clickCalls[0]?.input as { stepMs: number }).stepMs).toBe(HUMAN.pathMs);
 });

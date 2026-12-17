@@ -87,11 +87,22 @@ export const MAX_PATH_POINTS = 200;
  * pixels apart, one every `stepMs` (the timing's `pathMs`), and at least `segMs` from one point given to the
  * next, so an app that samples the pointer once a frame (a canvas drawn on requestAnimationFrame, egui) sees
  * each of them; a stroke that would take longer than `maxMs` gets fewer moves instead of more time. A
- * Chromium page's stroke by the private rung takes at most `chromiumMs`: Chrome ends such a drag about 355 ms after
- * its press, wherever it is (measured 2026-12-17 on egui's whiteboard, in front and behind: a stroke of 200 ms
- * arrived whole, 400 ms to 90 %, 800 ms to 44 %, 1500 ms to 24 %); the borrowed pointer has no such limit.
+ Chromium page's stroke by the private rung takes at most `chromiumMs` (`chromiumStepMs`): Chrome ends such a drag
+ * about 355 ms after its press, wherever it is (measured 2026-12-17 on egui's whiteboard, in front and behind: a
+ * stroke of 200 ms arrived whole, 400 ms to 90 %, 800 ms to 44 %, 1500 ms to 24 %); the borrowed pointer has no such limit.
  */
-export const PATH = { stepPx: 12, segMs: 17, maxMs: 2500, maxEvents: 1000, chromiumMs: 300 };
+export const PATH = { stepPx: 12, segMs: 17, maxMs: 2500, maxEvents: 1000, chromiumMs: 200, chromiumStepMs: 8 };
+
+/**
+ * The pace of a Chromium page's stroke by the private rung: fewer, wider-spaced moves within `chromiumMs`.
+ * In the AI Space client (Electron) on 2026-12-17 a stroke of 75 moves at 4 ms took about 450 ms to post
+ * (a private post to Electron costs more than the 4 ms between moves) and every stroke was cut at 43 points,
+ * a quarter short; a page samples the pointer once a frame anyway. 0 stays 0 (the tests' timing).
+ */
+export function chromiumStepMs(l: Command, pathMs: number): number {
+  if (pathMs <= 0 || l.op !== "path") return pathMs;
+  return Math.max(2, Math.min(PATH.chromiumStepMs, Math.floor(PATH.chromiumMs / Math.max(1, l.points.length - 1))));
+}
 
 /**
  * The moves of one path, as fractions of the display: every point given, in order, with moves between them
@@ -906,7 +917,8 @@ async function byName(host: DeskHost, app: App, p: Point, name: string, raised =
 /** The grid point of a fraction, as the model wrote it. */
 const grid = (p: Point) => `${Math.round(p.x * 1000)} ${Math.round(p.y * 1000)}`;
 
-export type App = { app: string; bundle?: string; pid: number };
+/** `web`: a Chromium browser or an Electron app, as the helper tells it by its framework (the dev client is "Electron", com.github.Electron). */
+export type App = { app: string; bundle?: string; pid: number; web?: true };
 
 /** Lines that point at the screen: the first of them says which window, and so which app, the call is for (Rule A). */
 const POINTED_OPS: ReadonlySet<string> = new Set(["click", "double", "right", "drag", "path", "scroll", "move"]);
@@ -925,10 +937,10 @@ async function underPoint(host: DeskHost, lines: readonly Line[], named: string 
   if (!p) return undefined;
   const w = await host.windowAt(p.x, p.y).catch(() => null);
   if (!w || (w.layer !== undefined && w.layer !== 0)) return undefined;
-  const app: App = { app: w.app, ...(w.bundle ? { bundle: w.bundle } : {}), pid: w.pid };
+  const app: App = { app: w.app, ...(w.bundle ? { bundle: w.bundle } : {}), pid: w.pid, ...(w.web ? { web: true as const } : {}) };
   const want = named?.toLowerCase();
   const same = (a: { app: string; bundle?: string }) => a.app.toLowerCase() === want || a.bundle?.toLowerCase() === want;
-  if (want ? same(app) : cur?.pid === app.pid) return cur?.pid === app.pid ? cur : app;
+  if (want ? same(app) : cur?.pid === app.pid) return cur?.pid === app.pid ? { ...cur, ...(w.web ? { web: true as const } : {}) } : app;
   const title = w.title ? ` ${JSON.stringify(w.title.slice(0, 60))}` : "";
   const why = want
     ? `the point ${grid(p)} is on ${app.app}'s window${title}, so this went to ${app.app}, not to "${named}" (app is the program that owns the window; a web app or a page inside a browser or inside AI Space is not an app: leave app out, the point says it)`
@@ -1045,7 +1057,7 @@ function backgroundResult(app: App & { front?: true; under?: string }, all: Line
     ...(queuedOnly ? { queued: true } : {}),
     check: check + treeSaid,
     ...(notes.length ? { notes } : {}),
-    ...(isChromium(app.bundle) && postedClicks
+    ...((app.web || isChromium(app.bundle)) && postedClicks
       ? {
           warning: `${app.app} is a Chromium or Electron app: a click sent to it as an event in the background is known not to reach its web content, so this one most likely did not take. Do not send it again as it was: call ui_snapshot with app "${app.app}" (its page is in the tree) and ui_act press on the element's ref. Tell the person to click it themself only if that fails too`,
         }
@@ -1399,7 +1411,7 @@ export function computerTool(
       // ⌘A, ⌘V, ⌘C, ⌘X to a Chromium app go nowhere by its pid (its menu takes them; measured on the rig): refused
       // before anything is sent, naming the commands that do it, so the model does not try them (2026-12-16: it
       // clicked a label, sent key cmd+a and then replace, and the field kept its old text).
-      if (app && (isChromium(app.bundle) || (!app.bundle && isChromiumName(app.app)))) {
+      if (app && (app.web === true || isChromium(app.bundle) || (!app.bundle && isChromiumName(app.app)))) {
         for (const l of parsed.lines) {
           if (l.op !== "key") continue;
           const c = l.chords.find(editChord);
@@ -1415,7 +1427,7 @@ export function computerTool(
       // The read-back of the last type, clear or replace line (docs/livedesk.md#typing-text).
       let typed: Typed | undefined;
       // A Chromium or Electron app: events by pid do not reach its page, and its page is no place to press.
-      const chromium = !!app && (isChromium(app.bundle) || (!app.bundle && isChromiumName(app.app)));
+      const chromium = !!app && (app.web === true || isChromium(app.bundle) || (!app.bundle && isChromiumName(app.app)));
       const start = from ?? (chromium ? "private" : "accessibility");
       // A native app's drag and path start on the private rung too (docs/livedesk.md#the-click-ladder, measured
       // 2026-12-17): its focus records let an app that is not active take the press; its other lines as before.
@@ -1746,7 +1758,8 @@ export function computerTool(
           if (app && ((LADDER_OPS.has(l.op) && (l.op === "click" || startOf(l) !== "accessibility")) || keysByRoad)) {
             // Down the ladder, one rung delivers the line (docs/livedesk.md#the-click-ladder).
             // A Chromium page's stroke by the private rung within the time Chrome holds a synthetic drag (`PATH.chromiumMs`).
-            const input = roadInputOf(l, size, timing.pathMs, chromium && startOf(l) === "private" ? PATH.chromiumMs : PATH.maxMs) as RoadInput;
+            const fast = chromium && startOf(l) === "private";
+            const input = roadInputOf(l, size, fast ? chromiumStepMs(l, timing.pathMs) : timing.pathMs, fast ? PATH.chromiumMs : PATH.maxMs) as RoadInput;
             const p = "x" in input ? { x: input.x, y: input.y } : (pointer.last ?? { x: 0.5, y: 0.5 });
             const kind = kindOf(l);
             ctx.show({ phase: "start", kind, label: label(l), ...("x" in input ? { at: p } : {}) });
