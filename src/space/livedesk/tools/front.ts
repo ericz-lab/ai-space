@@ -54,7 +54,7 @@ export class BriefFront {
   constructor(
     private readonly host: DeskHost,
     private readonly app: { app: string; pid: number },
-    private readonly win: AppWindow,
+    private readonly win: Pick<AppWindow, "id">,
     private readonly ctx: Pick<ToolContext, "signal" | "front">,
   ) {}
 

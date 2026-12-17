@@ -35,10 +35,11 @@
  * Keys and text go by pid (`event`) everywhere, Chromium too (measured: its page takes them); `from:
  * "private"` sends them by the private rung instead. A hover (`move`) reaches no Chromium page in the
  * background by any rung (measured), so it is not sent there and the result says so.
- * A rung that cannot run here (off, not on this macOS) passes to the next; one that delivered ends the
- * line, as the helper cannot know whether it took: the session's `screen` field in the result says
- * (docs/livedesk.md#did-the-screen-change), and after no visible change the model may send the same click
- * again from a later rung (`from`). A click line may carry the name of what it clicks
+ * A rung that cannot run here (off, not on this macOS) passes to the next. One that gives no sign of
+ * delivery (the private route, events by pid) is judged by the window's own picture, and the tool climbs
+ * itself when it did not change at all (`CLIMB`, rules C and D): a stroke or a scroll through each later
+ * road, a click once, to the real pointer on the window in front. `from` is still taken (it is no longer
+ * offered to the model). A click line may carry the name of what it clicks
  * (`click 470 175 "Show 70 posts"`): the element of that name at or near the point is clicked at its
  * centre; when none is near, the point as given, and the result says so (a name is a hint, never a gate).
  * System shortcuts (`SYSTEM_CHORDS`: Spotlight, the app switcher, Mission Control, Show Desktop…) are
@@ -50,6 +51,7 @@
 import { type AppWindow, AxError, Cancelled, type ActionKind, type AxFound, type AxPressed, type ClickRung, type DeskHost, type DeskInput, type DeskOp, type FrontDone, type InputMode, type InputTarget, type RoadInput, type TextTyped, type Tool, type ToolContext, type TypeHow } from "../types.ts";
 import { argResult, optStr, sleep } from "./args.ts";
 import { checkFocus, checkFocusIn, checkFront, GATE_ROLES, isDenied, NO_GUESS, offLimits, publishVerb } from "./guard.ts";
+import { compare, decodeGray, EVIDENCE_WINDOW_WIDTH, type Gray } from "../evidence.ts";
 import { BriefFront, FRONT_MAX, frontWords } from "./front.ts";
 import { type DeskTarget, findWindow, setTarget, targetOf, windowFacts } from "./open.ts";
 
@@ -677,7 +679,7 @@ class Runner {
 
 const DESCRIPTION = `Mouse and keyboard input for one app, in the background: it goes to that app alone (app; else the app this request already named, opened or activated; only when there is none, the app in front, and the result says so), the person's own pointer does not move and their keyboard stays theirs. One command a line, run in order; coordinates are on a 0 to 1000 grid of the whole screen as the screenshot shows it (0 0 top left, 1000 1000 bottom right), and a pointer line must land on that app's own window where it is visible.
 Commands: click x y "name" | double x y "name" | right x y "name" | move x y | drag x1 y1 x2 y2 | path x1 y1 x2 y2 x3 y3 ... (one stroke: pressed at the first point, moved through every point in order, released at the last; 2 to 200 points; to draw, one path line per stroke, a circle as 16 or more points, and all strokes of a figure in one call) | scroll x y dx dy (pixels: dy > 0 scrolls down, the content moves up and you see what is below; dy < 0 scrolls up) | type "text" (a JSON string: \\n is Enter, \\" a quote) | clear (empties the focused field) | replace "text" (empties it, then types the text) | key cmd+shift+s (modifiers cmd ctrl alt shift; keys enter tab esc space backspace delete up down left right home end pageup pagedown f1-f12 or one character, names as page_down or PageDown too; several chords separated by spaces) | wait ms (at most 5000).
-Always give the name of what you click as the screen shows it, a JSON string after the point (click 470 175 "Show 70 posts"): the click goes to the centre of the element of that name at or near the point; when none is near, to the point as given, and the result says so; leave it out only for what has no name (a spot on a canvas). In a browser or an Electron app, click straight from the screenshot this way (no ui_snapshot first) and scroll with scroll x y dx dy at the place to scroll. Each pointer line is delivered one way at a time and the result says which (rung): a native button by accessibility, a browser's page by the browser's own route, else as a mouse event; when the result says screen: no visible change, it names the next way to try with from. A hover (move) does not reach a browser's page in the background. System shortcuts (cmd+space, cmd+tab, ctrl+arrows, F11, cmd+shift+4…) are the system's, not the app's: they are refused; to show the desktop or switch, hide or minimise apps use desk. In a native app prefer ui_act when the element has a ref. The result says whether the screen changed, and a sharp screenshot follows the batch (some apps ignore input they get in the background). Example:
+Always give the name of what you click as the screen shows it, a JSON string after the point (click 470 175 "Show 70 posts"): the click goes to the centre of the element of that name at or near the point; when none is near, to the point as given, and the result says so; leave it out only for what has no name (a spot on a canvas). In a browser or an Electron app, click straight from the screenshot this way (no ui_snapshot first) and scroll with scroll x y dx dy at the place to scroll. Each pointer line goes the way that reaches the app (a native button by accessibility, a browser's page by the browser's own route, else as a mouse event); when the window showed no change, the tool itself tries the next way, up to the real pointer for a moment while the person is idle, and the result says which way took (do not resend a line for that). A hover (move) does not reach a browser's page in the background. System shortcuts (cmd+space, cmd+tab, ctrl+arrows, F11, cmd+shift+4…) are the system's, not the app's: they are refused; to show the desktop or switch, hide or minimise apps use desk. In a native app prefer ui_act when the element has a ref. The result says whether the screen changed, and a sharp screenshot follows the batch (some apps ignore input they get in the background). Example:
 click 500 40 "Address and search bar"
 type "weather in Seoul\\n"
 wait 800`;
@@ -725,14 +727,35 @@ type ClickTrace = {
   tree?: boolean;
   /** Delivered while the window was held in front (docs/livedesk.md#brief-front). */
   front?: true;
+  /** The tool's own climb (rule C): each road tried for this line and what the window's picture showed after it. */
+  tried?: string;
 };
-
-/** The rung after `r`, for a line that did not take; none after borrowing the pointer (and none for keys after private). */
-const NEXT_RUNG: Partial<Record<ClickRung, "private" | "borrow">> = { accessibility: "private", event: "private", private: "borrow" };
 
 /** Pointer lines the ladder's later rungs carry. */
 type LadderOp = "click" | "double" | "right" | "drag" | "path" | "scroll";
 const LADDER_OPS: ReadonlySet<string> = new Set<LadderOp>(["click", "double", "right", "drag", "path", "scroll"]);
+
+/**
+ * The tool climbs the roads itself (rule C, docs/livedesk.md#the-click-ladder): after a road that gives no
+ * sign of delivery (the private route, events by pid) the window's own picture is looked at every `pollMs`
+ * for up to `limitMs`; when it did not change at all, the line goes up once more, to the universal road
+ * (the real pointer on the window in front, brought forward briefly when it is not: rule D). Clicks climb
+ * once and only from a road with no delivery ack (an accessibility press is acknowledged, so never), never
+ * for a toggle-like element or a click held for the person's yes; strokes and scrolls through each road.
+ */
+export const CLIMB = { pollMs: 80, limitMs: 700, frontLimitMs: 600 };
+
+/** Elements a second click would undo: a click on one never climbs. */
+const TOGGLE_ROLES: ReadonlySet<string> = new Set(["checkbox", "switch", "radio", "radiobutton", "menuitemcheckbox", "menuitemradio", "togglebutton", "disclosuretriangle"]);
+
+/** The default picture for the climb: the window's own, small, as luminance; undefined when there is none. */
+async function windowLook(host: DeskHost, window: number): Promise<Gray | undefined> {
+  try {
+    return await decodeGray((await host.windowShot(window, EVIDENCE_WINDOW_WIDTH)).jpeg);
+  } catch {
+    return undefined;
+  }
+}
 
 /** A line as the later rungs carry it (`DeskHost.inputBy`); none for a move or a wait. */
 export function roadInputOf(l: Command, size: { w: number; h: number } = { w: 1000, h: 1000 }, pathMs = HUMAN.pathMs, maxMs = PATH.maxMs): RoadInput | undefined {
@@ -822,7 +845,7 @@ export async function deliver(host: DeskHost, app: App, p: Point, input: RoadInp
       const code = e instanceof AxError ? e.code : "FAILED";
       const what = input.kind === "keys" ? "nothing was typed" : `nothing was sent at ${grid(at)}`;
       if (code === "TIMEOUT") return { stop: `${app.app} did not answer in time at ${grid(at)}; it may still have happened, so nothing was sent after it. Look at the screenshot before anything else` };
-      if (road === "borrow" && code === "BUSY") return { stop: `${what}: ${errText(e)}. Wait until the person stops, then send the line again with from: "borrow", or use ui_snapshot and ui_act` };
+      if (road === "borrow" && code === "BUSY") return { stop: `${what}: ${errText(e)}. Only the person can free it: they are using the pointer. Say so, or try this step once more when they stop` };
       if (code === "COVERED") return { stop: `${what}: ${errText(e)}` };
       passed.push(`${road}: ${errText(e)}`);
     }
@@ -951,14 +974,17 @@ async function targetApp(host: DeskHost, named: string | undefined, target: Desk
 }
 
 /** Null when a pointer line at `p` lands on the target's own window, else the error for the model. */
-export async function landsOn(host: DeskHost, app: App, p: Point): Promise<string | null> {
+export async function landsOn(host: DeskHost, app: App, p: Point, seen?: (window: number) => void): Promise<string | null> {
   let w: Awaited<ReturnType<DeskHost["windowAt"]>>;
   try {
     w = await host.windowAt(p.x, p.y);
   } catch (e) {
     return `the window at ${grid(p)} could not be told (${e instanceof Error ? e.message : String(e)}), so nothing was sent`;
   }
-  if (w && w.pid === app.pid) return null;
+  if (w && w.pid === app.pid) {
+    seen?.(w.window);
+    return null;
+  }
   const there = w ? `${w.app}'s window is on top there` : "no window is there";
   return `${app.app} has no visible window at ${grid(p)} (${there}), so nothing was sent: input in the background lands only on the app's own window where the screen shows it, and its window may be on another desktop, covered or minimised. If the task is about one of its windows, name it (open_app with window, or computer with window: part of its title): it is then seen and acted on where it is. Bring it forward with desk activate only when the person asked to see it`;
 }
@@ -984,11 +1010,10 @@ function backgroundResult(app: App & { front?: true; under?: string }, all: Line
     if (c.rung === "private") return `${verb(c)}${what} through the private route to ${app.app} alone (no pointer moved)`;
     if (c.rung === "borrow") return `${verb(c)}${what} with the person's pointer, borrowed while they were not using it${c.restored === false ? " (they moved it meanwhile, so it was left there)" : " and put back"}`;
     return "";
-  }).filter(Boolean);
+  }).map((w, k) => (w && clicks[k]?.tried ? `${w} (line ${clicks[k]?.line}, the tool tried: ${clicks[k]?.tried})` : w)).filter(Boolean);
   const last = clicks[clicks.length - 1];
-  const next = last ? NEXT_RUNG[last.rung] : undefined;
-  const keysLast = last?.op === "type" || last?.op === "key";
-  const retry = next && !(keysLast && next === "borrow") ? ` If screen says no visible change, send the same line again with from: "${next}" (the next way of delivering it), once.` : "";
+  // The tool climbs the roads itself (rule C): a line every road left unchanged is said, not handed back to try again.
+  const retry = clicks.some((c) => c.tried?.includes("no visible change either")) ? " No road made a visible change for a line marked so: do not send it again; it may be a no-op there, or only the person can do it." : "";
   const queuedOnly = (clicks.length > 0 || skipped.size > 0) && clicks.every((c) => c.why?.startsWith("queued")) && lines.every((l) => l.op === "scroll" || l.op === "wait");
   // The covered rung read the window's tree after each line: a window not in front may not be drawn, so that is the proof.
   const covered = clicks.filter((c) => c.rung === "accessibility (covered)");
@@ -1270,7 +1295,13 @@ async function coveredLine(host: DeskHost, app: App, win: Win, l: Line, p: Point
  * model's explicit ask, or always on a machine with no background input. `target`: the request's target
  * app, shared with `open_app`. `ladder`: which of the click ladder's later rungs may run (default both).
  */
-export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { foreground?: boolean; target?: DeskTarget; ladder?: Partial<Ladder>; briefFront?: boolean } = {}): Tool {
+export function computerTool(
+  denyApps: string[],
+  timing: Timing = HUMAN,
+  o: { foreground?: boolean; target?: DeskTarget; ladder?: Partial<Ladder>; briefFront?: boolean; look?: (host: DeskHost, window: number) => Promise<Gray | undefined>; climb?: Partial<typeof CLIMB> } = {},
+): Tool {
+  const look = o.look ?? windowLook;
+  const climbAt = { ...CLIMB, ...o.climb };
   const pointer: { last: Point | null } = { last: null };
   const target = o.target ?? {};
   const allowed = o.foreground === true;
@@ -1289,7 +1320,6 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
           commands: { type: "string", description: "The command lines, separated by newlines." },
           app: { type: "string", description: "The app the input is for (its name or bundle id); default the app this request named, opened or activated (open_app, desk activate, ui_snapshot with app), else the app in front. Always give it." },
           window: { type: "string", description: "Part of the title of the app's window the input is for, when the task names a window: it is acted on where it is, also covered or on another desktop. Default the request's target window, if any." },
-          from: { type: "string", enum: ["private", "borrow"], description: 'Background clicks only: start the click at a later way of delivering it, when the result said so because the last one did not take ("private", then "borrow"). Default: the first that fits the app.' },
           ...(allowed ? { foreground: { type: "boolean", description: "Use the real pointer and keyboard (the person allowed it). Default false: the background." } } : {}),
           irreversible: { type: "boolean", description: "true when this input posts, sends, publishes, deletes, pays or submits something: it needs the person's yes (confirm) first." },
         },
@@ -1392,6 +1422,89 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
       const startOf = (l: Line) => (from === undefined && !chromium && (l.op === "drag" || l.op === "path") ? "private" : start);
       // The brief front (docs/livedesk.md#brief-front): a target window not in front, brought forward for the lines the covered road cannot do.
       const front = app && win && o.briefFront !== false && ctx.host.targetedInput ? new BriefFront(ctx.host, app, win.w, ctx) : undefined;
+      // The brief front of the climb (rule D) for an app's window that is not the target window.
+      let auto: BriefFront | undefined;
+      /**
+       * Rule C: after a road with no sign of delivery, the window's picture says whether the line took; when it
+       * did not change at all, up once more (a click: straight to the universal road, once). Undefined: took, or
+       * nothing more to try (the line stands as delivered); `stop`: the batch ends with only the person's reason.
+       */
+      const climb = async (l: Line, p: Point, wid: number, before: Gray, trace: ClickTrace, foundRole: string | undefined): Promise<{ stop: string } | undefined> => {
+        const a = app as App;
+        const changed = async (limitMs: number) => {
+          const t0 = performance.now();
+          for (;;) {
+            await sleep(climbAt.pollMs, ctx.signal, () => new Cancelled());
+            const g = await look(ctx.host, wid);
+            if (!g) return undefined;
+            if (compare(before, g).changed) return true;
+            if (performance.now() - t0 >= limitMs) return false;
+          }
+        };
+        const click = l.op === "click" || l.op === "double" || l.op === "right";
+        const said: string[] = [];
+        let rung = trace.rung;
+        for (;;) {
+          if (rung !== "private" && rung !== "event") break;
+          const took = await changed(climbAt.limitMs);
+          if (took !== false) {
+            if (said.length) said.push(`${rung}: ${took ? "took" : "could not be seen"}`);
+            break;
+          }
+          said.push(`${rung}: no visible change`);
+          // A click a second time could undo or double what the first did, if it took unseen: only for what no
+          // second click undoes, never one held for the person's yes, and only once, on the universal road.
+          if (click && (gated(l) || (foundRole && TOGGLE_ROLES.has(foundRole)))) {
+            said.push("not tried again: a second click could undo or repeat it");
+            break;
+          }
+          const next: "private" | "borrow" | undefined = click ? "borrow" : rung === "event" && ladder.private && !/private/.test(trace.why ?? "") ? "private" : "borrow";
+          if (!ladder[next]) {
+            said.push(`${next}: off here`);
+            break;
+          }
+          if (next === "borrow") {
+            const f = await ctx.host.frontmostApp().catch(() => undefined);
+            if (f?.pid !== a.pid && !front?.open && !auto?.open) {
+              // Rule D: the universal road needs the window in front; brought forward briefly, then put back.
+              if (o.briefFront === false || !ctx.host.targetedInput) {
+                said.push("borrow: the window is not in front and the brief front is off");
+                break;
+              }
+              if (fronts.request !== ctx.request) Object.assign(fronts, { request: ctx.request, n: 0 });
+              if (fronts.n >= FRONT_MAX) {
+                said.push(`borrow: the window was brought forward ${fronts.n} times for this task already, the most there is`);
+                break;
+              }
+              fronts.n++;
+              auto = new BriefFront(ctx.host, a, { id: wid }, ctx);
+              const pts = l.op === "path" ? [l.points[0] as Point, l.points[l.points.length - 1] as Point] : linePoints(l);
+              const refusedFront = await auto.begin(`line ${l.line} (${label(l)}) showed no change by the ${rung} route`, pts);
+              if (refusedFront) return { stop: refusedFront };
+              // In front, the window is drawn: a line that took unseen shows now, and is not sent again.
+              const late = await changed(climbAt.frontLimitMs);
+              if (late) {
+                said.push(`${rung}: took (seen once the window was in front)`);
+                break;
+              }
+            }
+          }
+          const input = roadInputOf(l, size, timing.pathMs, PATH.maxMs) as RoadInput;
+          const d = await deliver(ctx.host, a, "x" in input ? { x: input.x, y: input.y } : p, input, next, ladder);
+          if ("stop" in d) return { stop: d.stop };
+          Object.assign(trace, d.trace, { line: l.line });
+          if (auto?.open || front?.open) trace.front = true;
+          rung = d.trace.rung;
+          if (rung === "borrow" || rung === "event") {
+            const took = await changed(climbAt.limitMs);
+            said.push(`${rung}: ${took === true ? "took" : took === false ? "no visible change either" : "could not be seen"}`);
+            break;
+          }
+          if (click) break;
+        }
+        if (said.length) trace.tried = said.join("; ");
+        return undefined;
+      };
       let hoverNoted = false;
       let ran = 0;
       let current: Line | undefined;
@@ -1406,6 +1519,9 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
           if (!app && gated(l)) return { ok: false, code: "NEEDS_YES", error: gate, line: l.line, ran };
           if (i > 0) await r.pause();
           let element: string | undefined;
+          let foundRole: string | undefined;
+          // The window the line's first point is on (for the climb's pictures).
+          let lineWin: number | undefined;
           if (app && win && l.op !== "wait") {
             // A target window: the line's points to the screen, and where the window is not on top, by accessibility alone.
             const pts = linePoints(l);
@@ -1530,7 +1646,10 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
               // The gate on the act, not the word: a control (button, link, menu item) named so needs the yes; a text field or a label does not.
               if (gated(l) && (!b.found || GATE_ROLES.has(b.found.role))) return { ok: false, code: "NEEDS_YES", error: gate, line: l.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };
               if (gated(l) && b.found) notes.push(`line ${l.line}: not held for a yes: ${pressedWords(b.found)} is not a button, link or menu item`);
-              if (b.found) element = pressedWords(b.found);
+              if (b.found) {
+                element = pressedWords(b.found);
+                foundRole = b.found.role;
+              }
               l = { ...l, at: b.at };
             }
             // Background: the target was checked against the deny list once; each pointer line must land on its window.
@@ -1539,13 +1658,16 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
             for (const p of linePoints(l)) {
               const key = `${p.x} ${p.y}`;
               if (landed.has(key)) continue;
-              let miss = await landsOn(ctx.host, app, p);
+              const keep = (w: number) => {
+                if (!landed.size) lineWin = w;
+              };
+              let miss = await landsOn(ctx.host, app, p, keep);
               // Just raised (a switch of desktops slides for about a second): the window server may show the old
               // front window there for a moment (the rig session of 2026-12-16), so it is looked at again.
               const t0 = performance.now();
               while (miss && front?.open && performance.now() - t0 < RAISED_LOOKUP.maxMs) {
                 await new Promise((r) => setTimeout(r, RAISED_LOOKUP.pollMs));
-                miss = await landsOn(ctx.host, app, p);
+                miss = await landsOn(ctx.host, app, p, keep);
               }
               if (miss) return { ok: false, error: l.op === "path" ? `line ${l.line} (a path): ${miss}` : miss, line: l.line, ran, mode, app: app.app };
               landed.add(key);
@@ -1628,6 +1750,9 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
             const p = "x" in input ? { x: input.x, y: input.y } : (pointer.last ?? { x: 0.5, y: 0.5 });
             const kind = kindOf(l);
             ctx.show({ phase: "start", kind, label: label(l), ...("x" in input ? { at: p } : {}) });
+            // Rule C: the window's picture before, for a line the tool may have to carry up a road.
+            const wid = LADDER_OPS.has(l.op) ? lineWin : undefined;
+            const before = wid !== undefined ? await look(ctx.host, wid) : undefined;
             const d = await deliver(ctx.host, app, p, input, startOf(l), ladder);
             if ("stop" in d) {
               ctx.show({ phase: "failed", kind, label: label(l), ...("x" in input ? { at: p } : {}) });
@@ -1647,6 +1772,13 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
                 ...(clicks.length ? { clicks } : {}),
               };
             }
+            if (trace.rung === "private" && before && wid !== undefined) {
+              const c = await climb(l, p, wid, before, trace, foundRole);
+              if (c) {
+                ctx.show({ phase: "failed", kind, label: label(l), at: p });
+                return { ok: false, error: `${c.stop}. ${NO_GUESS}`, line: l.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };
+              }
+            }
             clicks.push(trace);
             if (trace.rung !== "event") {
               const end = l.op === "drag" ? l.to : l.op === "path" ? (l.points[l.points.length - 1] as Point) : d.at;
@@ -1657,6 +1789,19 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
               continue;
             }
             if (l.op === "click" || l.op === "double" || l.op === "right") l = { ...l, at: d.at };
+            await r.run(l);
+            // Events by pid: no sign of delivery either.
+            if (before && wid !== undefined) {
+              const c = await climb(l, p, wid, before, trace, foundRole);
+              if (c) {
+                ctx.show({ phase: "failed", kind, label: label(l), at: p });
+                return { ok: false, error: `${c.stop}. ${NO_GUESS}`, line: l.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };
+              }
+            }
+            const shown = l.op === "path" ? l.points[l.points.length - 1] : "at" in l ? l.at : at;
+            ctx.show({ phase: "done", kind, label: label(l), ...(shown ? { at: shown } : {}) });
+            ran++;
+            continue;
           } else ctx.show({ phase: "start", kind: kindOf(l), label: label(l), ...(at ? { at } : {}) });
           await r.run(l);
           const shownAt = l.op === "path" ? l.points[l.points.length - 1] : "at" in l ? l.at : at;
@@ -1679,8 +1824,10 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
       } finally {
         // Put back what was in front, also on an error or a cancel; held until its picture is drawn when the lines ran.
         if (front?.open) await front.end(out !== undefined && !ctx.signal.aborted);
+        if (auto?.open) await auto.end(out !== undefined && !ctx.signal.aborted);
       }
-      return front?.done ? withFront(out, front.done, front.prev) : out;
+      const held = front?.done ?? auto?.done;
+      return held ? withFront(out, held, front?.done ? front.prev : (auto?.prev ?? "")) : out;
     },
   };
 }

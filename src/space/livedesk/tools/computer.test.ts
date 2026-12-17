@@ -719,8 +719,8 @@ describe("computer in the background", () => {
     const r = (await computerTool([], FAST).run({ commands: "click 500 200" }, ctx)) as Record<string, unknown>;
     expect(r).toMatchObject({ ok: true, ran: 1, mode: "background", app: "TextEdit", rung: "accessibility", clicks: [{ line: 1, rung: "accessibility", pressed: 'button "Save"', action: "press" }] });
     expect(String(r.check)).toContain('pressed button "Save" by accessibility (no event, no pointer moved)');
-    // A press may report success and do nothing: the next rung is named.
-    expect(String(r.check)).toContain('from: "private"');
+    // The tool climbs the roads itself (rule C): no road is handed back to the model.
+    expect(String(r.check)).not.toContain("from:");
     expect(r.warning).toBeUndefined();
     expect(ctx.host.pressCalls).toEqual([{ pid: 300, x: 0.5, y: 0.2 }]);
     expect(ctx.host.clickCalls).toEqual([]);
@@ -744,7 +744,7 @@ describe("computer in the background", () => {
     expect(native.host.clickCalls).toEqual([]);
     expect(n.warning).toBeUndefined();
     expect(String(n.check)).toContain("sent to TextEdit alone as events");
-    expect(String(n.check)).toContain('from: "private"');
+    expect(String(n.check)).not.toContain("from:");
     const blind = bg();
     blind.host.ax = false;
     expect(await computerTool([], FAST).run({ commands: "click 500 200" }, blind)).toMatchObject({ ok: true, clicks: [{ rung: "event" }] });
@@ -757,7 +757,7 @@ describe("computer in the background", () => {
     const r = (await computerTool([], FAST).run({ commands: "click 500 200", app: "Chrome" }, ctx)) as Record<string, unknown>;
     expect(r).toMatchObject({ ok: true, rung: "private", clicks: [{ line: 1, rung: "private" }] });
     expect(String(r.check)).toContain("through the private route to Chrome alone (no pointer moved)");
-    expect(String(r.check)).toContain('from: "borrow"');
+    expect(String(r.check)).not.toContain("from:");
     expect(ctx.host.pressCalls).toEqual([]);
     expect(ctx.host.sent).toEqual([]);
     expect(r.warning).toBeUndefined();
@@ -857,7 +857,7 @@ describe("computer in the background", () => {
     const b = (await computerTool([], FAST).run({ commands: "click 500 200\nkey enter", from: "borrow" }, busy)) as Record<string, unknown>;
     expect(b).toMatchObject({ ok: false, line: 1, ran: 0 });
     expect(String(b.error)).toContain("the person is using the pointer");
-    expect(String(b.error)).toContain('from: "borrow"');
+    expect(String(b.error)).toContain("Only the person can free it");
     expect(busy.host.sent).toEqual([]);
     const covered = bg();
     covered.host.clicked.borrow = new AxError("COVERED", "the pointer was not borrowed: the app is not in front, and a click would bring it forward; desk activate it first");
@@ -1424,5 +1424,83 @@ describe("the brief front", () => {
     const r = (await computerTool([], FAST, { briefFront: false }).run({ commands: "key enter", app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
     expect(r.ok).toBe(false);
     expect(ctx.host.frontCalls).toEqual([]);
+  });
+});
+
+// Rule C and D (docs/livedesk.md#the-click-ladder): the tool climbs the roads itself, on the window's own picture.
+describe("computer climbs the roads", () => {
+  const FASTC = { pollMs: 1, limitMs: 6, frontLimitMs: 4 };
+  const plain = (v: number) => ({ w: 32, h: 32, px: new Uint8Array(32 * 32).fill(v) });
+  /** Chrome's window at every point; the picture changes once `took` says the input arrived. */
+  const rig = (took: (ctx: FakeCtx) => boolean) => {
+    const ctx = new FakeCtx();
+    ctx.host.targetedInput = true;
+    ctx.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome", layer: 0 });
+    const looks: number[] = [];
+    const look = async (_h: unknown, w: number) => {
+      looks.push(w);
+      return plain(took(ctx) ? 200 : 0);
+    };
+    return { ctx, looks, look };
+  };
+  const borrowed = (ctx: FakeCtx) => ctx.host.clickCalls.some((c) => c.road === "borrow");
+
+  test("a stroke the private route did not draw goes again by the real pointer, the window brought forward and put back", async () => {
+    const { ctx, looks, look } = rig(borrowed);
+    const r = (await computerTool([], FAST, { look, climb: FASTC }).run({ commands: "path 100 400 200 400 200 500", app: "Chrome" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, clicks: [{ line: 1, op: "path", rung: "borrow", front: true, tried: "private: no visible change; borrow: took" }] });
+    expect(ctx.host.clickCalls.map((c) => c.road)).toEqual(["private", "borrow"]);
+    expect(ctx.host.frontCalls).toMatchObject([{ pid: 400, window: 4000 }]);
+    expect(ctx.host.frontEnds).toEqual(["f1"]);
+    expect(looks.every((w) => w === 4000)).toBe(true);
+    // One that drew: nothing more.
+    const ok = rig((c) => c.host.clickCalls.length > 0);
+    const d = (await computerTool([], FAST, { look: ok.look, climb: FASTC }).run({ commands: "path 100 400 200 400 200 500", app: "Chrome" }, ok.ctx)) as Record<string, unknown>;
+    expect(d).toMatchObject({ ok: true, clicks: [{ rung: "private" }] });
+    expect((d.clicks as { tried?: string }[])[0]?.tried).toBeUndefined();
+    expect(ok.ctx.host.frontCalls).toEqual([]);
+  });
+
+  test("a stroke that took unseen behind shows once the window is in front: it is not drawn twice", async () => {
+    const { ctx, look } = rig((c) => c.host.held !== null);
+    const r = (await computerTool([], FAST, { look, climb: FASTC }).run({ commands: "path 100 400 200 400", app: "Chrome" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, clicks: [{ rung: "private", tried: "private: no visible change; private: took (seen once the window was in front)" }] });
+    expect(ctx.host.clickCalls.map((c) => c.road)).toEqual(["private"]);
+  });
+
+  test("a click climbs once, to the real pointer; a toggle, an acknowledged press or a busy person do not click twice", async () => {
+    const one = rig(borrowed);
+    const r = (await computerTool([], FAST, { look: one.look, climb: FASTC }).run({ commands: "click 300 300", app: "Chrome" }, one.ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, clicks: [{ rung: "borrow", tried: "private: no visible change; borrow: took" }] });
+    expect(one.ctx.host.clickCalls.map((c) => c.road)).toEqual(["private", "borrow"]);
+    // Nothing changed after the real pointer either: still one retry, never a third click.
+    const none = rig(() => false);
+    const n = (await computerTool([], FAST, { look: none.look, climb: FASTC }).run({ commands: "click 300 300", app: "Chrome" }, none.ctx)) as Record<string, unknown>;
+    expect(none.ctx.host.clickCalls.map((c) => c.road)).toEqual(["private", "borrow"]);
+    expect((n.clicks as { tried: string }[])[0]?.tried).toBe("private: no visible change; borrow: no visible change either");
+    // A checkbox by its name: a second click would undo the first, if it took unseen.
+    const box = rig(() => false);
+    box.ctx.host.found = { role: "checkbox", name: "Remember me", box: [0.29, 0.29, 0.02, 0.02], distance: 0 };
+    const b = (await computerTool([], FAST, { look: box.look, climb: FASTC }).run({ commands: 'click 300 300 "Remember me"', app: "Chrome" }, box.ctx)) as Record<string, unknown>;
+    expect(box.ctx.host.clickCalls.map((c) => c.road)).toEqual(["private"]);
+    expect((b.clicks as { tried: string }[])[0]?.tried).toContain("not tried again: a second click could undo or repeat it");
+    // A native button pressed by accessibility is acknowledged: no picture decides, no second click.
+    const ax = rig(() => false);
+    ax.ctx.host.windowAtFn = () => ({ window: 3000, pid: 300, app: "TextEdit", layer: 0 });
+    ax.ctx.host.press = { role: "button", name: "Save", action: "press" };
+    const a = (await computerTool([], FAST, { look: ax.look, climb: FASTC }).run({ commands: 'click 300 300 "Save"' }, ax.ctx)) as Record<string, unknown>;
+    expect(a).toMatchObject({ ok: true, clicks: [{ rung: "accessibility" }] });
+    expect(ax.ctx.host.clickCalls).toEqual([]);
+    // The person is using the pointer: the precise reason, nothing more sent.
+    const busy = rig(() => false);
+    busy.ctx.host.clicked.borrow = new AxError("BUSY", "the person is using the pointer or the keyboard right now, so it was not borrowed");
+    const u = (await computerTool([], FAST, { look: busy.look, climb: FASTC }).run({ commands: "click 300 300\nkey enter", app: "Chrome" }, busy.ctx)) as Record<string, unknown>;
+    expect(u).toMatchObject({ ok: false, line: 1 });
+    expect(String(u.error)).toContain("Only the person can free it");
+    expect(busy.ctx.host.sent).toEqual([]);
+    // No picture of the window: nothing can be judged, nothing is sent again.
+    const blind = rig(() => false);
+    await computerTool([], FAST, { look: async () => undefined, climb: FASTC }).run({ commands: "click 300 300", app: "Chrome" }, blind.ctx);
+    expect(blind.ctx.host.clickCalls.map((c) => c.road)).toEqual(["private"]);
   });
 });

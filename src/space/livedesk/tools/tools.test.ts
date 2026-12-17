@@ -129,9 +129,9 @@ describe("buildTools", () => {
   test("foreground only when the person allowed it: computer then offers it", () => {
     const computer = (foreground?: boolean) => buildTools({ viewOnly: false, denyApps: [], ...(foreground !== undefined ? { foreground } : {}) }).voice.find((t) => t.decl.name === "computer")!;
     const props = (t: ReturnType<typeof computer>) => Object.keys(t.decl.parameters.properties as object);
-    expect(props(computer())).toEqual(["commands", "app", "window", "from", "irreversible"]);
-    expect(props(computer(false))).toEqual(["commands", "app", "window", "from", "irreversible"]);
-    expect(props(computer(true))).toEqual(["commands", "app", "window", "from", "foreground", "irreversible"]);
+    expect(props(computer())).toEqual(["commands", "app", "window", "irreversible"]);
+    expect(props(computer(false))).toEqual(["commands", "app", "window", "irreversible"]);
+    expect(props(computer(true))).toEqual(["commands", "app", "window", "foreground", "irreversible"]);
     expect(computer().decl.description).not.toContain("foreground: true");
     expect(computer(true).decl.description).toContain("foreground: true uses the real pointer");
   });
