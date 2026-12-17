@@ -6,6 +6,8 @@ import { UsageError, type Ctx, type Noun } from "./types.ts";
 /** One row of `GET /api/connections`, what `ls` shows of it. */
 type Row = {
   id: string; remoteSpaceId: string; direction: string; enabled: boolean; connected: boolean; error?: string;
+  /** When something last came in on the connection's channel (since this Space started), ISO. */
+  lastHeard?: string;
   apps: string[]; scopes: string[]; fullTrust: boolean; alias: string | null; remoteName: string | null;
   /** Whether the other Space's copies of this Space's apps may reach them (docs/cross-machine.md#apps-that-find-themselves). */
   sameApp?: boolean;
@@ -26,6 +28,13 @@ export function viaText(c: Pick<Row, "mesh" | "fallback" | "via">): string {
   return c.mesh.path === "direct" || c.mesh.path === "relay" ? `mesh (${c.mesh.path})` : "mesh";
 }
 
+/** `up`, `disabled`, or `down` with the error and, when this Space heard from the other since it started, when that was. */
+function stateText(c: Pick<Row, "enabled" | "connected" | "error" | "lastHeard">): string {
+  if (!c.enabled) return "disabled";
+  if (c.connected) return "up";
+  return `down${c.error ? `: ${c.error}` : ""}${c.lastHeard ? ` (last heard ${c.lastHeard})` : ""}`;
+}
+
 const ls = async (ctx: Ctx, argv: string[]) => {
   noMore(parseArgs(argv, {}).positional, 0);
   const res = await (await ctx.client()).get<{ spaceId: string; connections: Row[] }>("/api/connections");
@@ -37,7 +46,7 @@ const ls = async (ctx: Ctx, argv: string[]) => {
     { title: "direction", get: (c) => c.direction },
     { title: "remote", get: (c) => c.remoteSpaceId },
     { title: "name", get: (c) => c.alias ?? c.remoteName ?? c.remoteSpaceId.slice(0, 8) },
-    { title: "state", get: (c) => (!c.enabled ? "disabled" : c.connected ? "up" : `down${c.error ? `: ${c.error}` : ""}`) },
+    { title: "state", get: stateText },
     { title: "via", get: viaText },
     { title: "apps here", get: (c) => c.apps.join(",") || "-" },
     { title: "scopes here", get: (c) => scopeText(c) },

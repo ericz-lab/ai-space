@@ -1,7 +1,7 @@
 import { bodyFields } from "../decode.ts";
 import type { ChatFeatures } from "../runtimes/types.ts";
 import { projectSkills } from "./commands.ts";
-import { FileIndex } from "./files-search.ts";
+import { FileIndex, GREP_LIMITS } from "./files-search.ts";
 import { PathError, listDirs, typedPath } from "./paths.ts";
 import { DevelopError, type DevelopService, isEffort, isPermission } from "./service.ts";
 import { readSessionLines } from "./transcript.ts";
@@ -21,7 +21,9 @@ import { json as routeJson, type Handler } from "../http.ts";
  *   DELETE /api/develop/projects/:id          forget the project and its sessions' rows; no file is touched → { sessions }
  *   GET    /api/develop/dirs?path=            { path, parent, git, entries: [{ name, hidden, git }] }: sub-directories, for choosing a project
  *   GET    /api/develop/sessions?project=&archived=1   { sessions } newest first
- *   POST   /api/develop/sessions              { project, mode: checkout|worktree, branch?, title?, model?, permission?, effort? } → 201 { session }
+ *   POST   /api/develop/sessions              { project, mode: checkout|worktree, branch?, base?, title?, model?, permission?, effort? } → 201 { session }; base: a branch or #<pull request> to start the worktree from
+ *   GET    /api/develop/sessions/:id/grep?q=   { matches: [{ path, line, text }], files, truncated }: the files' lines that hold q (Files' search)
+ *   GET    /api/develop/projects/:id/branches { branches }: local, then remote-tracking, most recent first (the dialog's start points)
  *   GET    /api/develop/sessions/:id          { session }
  *   PATCH  /api/develop/sessions/:id          { title?, pinned?, archived?, read?, model?, permission?, effort? } → { session }
  *   DELETE /api/develop/sessions/:id          forget the session's row; its directory and transcript stay
@@ -149,6 +151,16 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
         return json(await files.search(cwd, [cwd], q));
       }),
     },
+    // Search in the files' text (Files' search box, docs/develop.md#taken-from-orca)
+    "/api/develop/sessions/:id/grep": {
+      GET: owner(async (req) => {
+        const cwd = await sessionDir(req.params.id);
+        const q = (new URL(req.url).searchParams.get("q") ?? "").trim();
+        if (q.includes("\0")) return error(400, "a query cannot hold a NUL character");
+        if (q.length < GREP_LIMITS.minQuery) return error(400, `a query needs at least ${GREP_LIMITS.minQuery} characters`);
+        return json(await files.grep(cwd, [cwd], q));
+      }),
+    },
     "/api/develop/sessions/:id/commands": {
       GET: owner(async (req) => {
         const cwd = await sessionDir(req.params.id);
@@ -191,6 +203,9 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
       }),
       DELETE: owner((req) => json(service.removeProject(idOf(req.params.id)))),
     },
+    "/api/develop/projects/:id/branches": {
+      GET: owner(async (req) => json({ branches: await service.branches(idOf(req.params.id)) })),
+    },
     "/api/develop/dirs": {
       GET: owner(async (req) => json(await listDirs(new URL(req.url).searchParams.get("path")))),
     },
@@ -204,10 +219,13 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
         const b = await body(req);
         if (b.mode !== "checkout" && b.mode !== "worktree") return error(400, "mode must be checkout or worktree");
         const branch = optString(b.branch, "branch", 100);
+        const base = optString(b.base, "base", 200);
+        if (base && b.mode !== "worktree") return error(400, "base is for a new worktree");
         const s = await service.createSession({
           projectId: idOf(String(b.project)),
           mode: b.mode,
           ...(branch ? { branch } : {}),
+          ...(base?.trim() ? { base: base.trim() } : {}),
           ...(b.title !== undefined ? { title: optString(b.title, "title", NAME_MAX) } : {}),
           ...(b.model !== undefined ? { model: optModel(b.model) } : {}),
           ...(b.permission !== undefined ? { permission: optPermission(b.permission) } : {}),

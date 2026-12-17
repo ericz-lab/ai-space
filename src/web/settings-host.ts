@@ -16,6 +16,11 @@
  * key `+<slot>`. The host fires `panel-host` on `window` when its groups or slots change (their
  * words in another language). Without a host (any browser) there are no groups and no slots.
  * No React here, so the rules are tested without a DOM.
+ *
+ * A host may also offer `direct: { confirm(targets) }` (docs/panel.md#a-hosts-direct-check): `targets` is one direct url per
+ * Space (`[{ space, url }]`, direct.ts `probeTargets`), and the answer the ids of the Spaces that are this computer. The panel
+ * then asks the host instead of probing the direct origin itself, whatever its switch says, and hides the switch; a rejection
+ * or a malformed answer counts as none confirmed (direct.ts `hostConfirmed`).
  */
 
 export type HostItem = { id: string; title: string; icon?: string };
@@ -28,9 +33,14 @@ export type PanelHostSettings = {
   unmount(el: HTMLElement): void;
 };
 
+/** The host's check of which Spaces' direct origins are this computer (direct.ts). */
+export type PanelHostDirect = {
+  confirm(targets: { space: string; url: string }[]): Promise<string[]>;
+};
+
 declare global {
   interface Window {
-    __panelHost?: { settings?: PanelHostSettings };
+    __panelHost?: { settings?: PanelHostSettings; direct?: PanelHostDirect };
   }
 }
 

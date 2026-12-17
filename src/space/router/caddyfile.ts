@@ -24,7 +24,8 @@ import type { Route } from "./types.ts";
  * With the direct origin on (docs/router.md#the-direct-origin), each `wildcard` app route also gets
  * an https site on its direct name, bound to loopback with the operator's certificate: the same
  * handlers, but no access layer is in front, so no `X-Space-User`, and a client's is dropped. The
- * wildcard site of the direct domain answers its other names: the package gateway, or a 404.
+ * wildcard site of the direct domain answers its other names: the package gateway, or a 404. Its `/_space/direct`
+ * goes to ai-space with the router's key and `X-Space-Road: direct` and no `X-Space-App`, as the mesh site's probe does.
  *
  * With the mesh origin on (docs/router.md#the-mesh-origin) and an address to bind, one more https site, `*.<mesh domain>`,
  * is bound to this machine's mesh address with the operator's certificate and sends every name to the package gateway, `Host`
@@ -52,7 +53,7 @@ export type CaddyfileOptions = {
   mesh?: { domain: string; port: number; cert: string; key: string; address?: string; gateway?: string };
 };
 
-/** The header the mesh site sets on `/_space/mesh` (direct.ts `createDirectProbeRoutes`). */
+/** The header the mesh site sets on `/_space/mesh`, and the direct domain's wildcard site on `/_space/direct` (direct.ts `createDirectProbeRoutes`). */
 export const ROAD_HEADER = "X-Space-Road";
 
 export const CADDYFILE_HEADER = "# Written by ai-space from its registry; edits are overwritten. See docs/router.md.";
@@ -101,7 +102,12 @@ export function renderCaddyfile(routes: Route[], opts: CaddyfileOptions): string
     const other = d.gateway
       ? [`\treverse_proxy ${d.gateway} {`, "\t\theader_up -X-Space-User", "\t\theader_up -X-Space-App", "\t}"]
       : ['\trespond "no such app" 404'];
-    lines.push(`https://*.${d.domain}:${d.port} {`, ...tls, ...other, "}", "");
+    // The probe on the domain's other names, as the mesh site has it: for a Space whose packages are known elsewhere only
+    // through a connection, a package's direct name is the one place to ask (direct.ts `createDirectProbeRoutes`).
+    const probe = opts.routerKey
+      ? ["\thandle /_space/direct {", `\t\treverse_proxy 127.0.0.1:${opts.spacePort} {`, `\t\t\theader_up X-Space-Router ${opts.routerKey}`, `\t\t\theader_up ${ROAD_HEADER} direct`, "\t\t\theader_up -X-Space-User", "\t\t\theader_up -X-Space-App", "\t\t}", "\t}", "\thandle {", ...other.map((l) => `\t${l}`), "\t}"]
+      : other;
+    lines.push(`https://*.${d.domain}:${d.port} {`, ...tls, ...probe, "}", "");
   }
   const m = opts.mesh;
   if (m?.address && m.gateway) {

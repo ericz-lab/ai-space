@@ -151,6 +151,8 @@ async function setup(opts: { scopes?: PeerScope[]; fullTrust?: boolean; alias?: 
 
   env.HUB_TOKEN = invite.token;
   const outgoing = peerConns.create({ remoteSpaceId: hubConns.spaceId, direction: "outgoing", url: server.url.origin, tokenEnv: "HUB_TOKEN", scopes: opts.scopes ?? [], fullTrust: opts.fullTrust ?? false, apps: opts.grantMedia ? ["media"] : [] }).connection;
+  // The name the hub gave itself, as the peer's catalogue of the hub learns it: a call from the hub runs as `hub/<app>` there.
+  peerConns.setRemoteName(outgoing.id, "hub");
   for (let i = 0; i < 200 && !(peerLinks.status()[0]?.connected && hubLinks.status()[0]?.connected); i++) { peerLinks.refresh(); await Bun.sleep(10); }
   expect(hubLinks.status()[0]?.connected).toBe(true);
   await catalogue.refresh();
@@ -344,6 +346,12 @@ test("events are mirrored and bus calls forwarded over the channel, each under i
   const r = await client.forward(new Request("http://peer/", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }), "/api/peer/call/media/clip", { headers: { "x-space-caller": "hub/space" } });
   expect(r.status).toBe(200);
   expect(s.state.calls).toEqual(["hub/space -> media/clip"]);
+  // The caller is the connection's Space and the app named last, never this Space's own `space` or an app of it.
+  for (const caller of ["space", "notes", "box/space", "other/x/notes"]) {
+    expect((await s.op("POST", "/api/peer/call/media/clip", [["x-space-caller", caller]])).status).toBe(200);
+  }
+  expect(s.state.calls.slice(1)).toEqual(["hub/space -> media/clip", "hub/notes -> media/clip", "hub/space -> media/clip", "hub/notes -> media/clip"]);
+  expect((await s.op("POST", "/api/peer/call/media/clip", [["x-space-caller", " / "]])).status).toBe(400);
 });
 
 test("none of the hub caller's credentials reach the peer and none of the peer's cookies come back", async () => {

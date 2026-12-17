@@ -105,6 +105,16 @@ describe("send", () => {
     expect(f.calls).toHaveLength(3);
   });
 
+  test("a keyed notification that was only skipped does not hold back its repeat", async () => {
+    const svc = service();
+    svc.syncApp("my-app", { default: "default", channels: ["default", "off"], windowMs: 60_000 });
+    const a = await svc.send("my-app", { text: "stalled", key: "feed", channels: ["off"] });
+    expect(a.deliveries[0]!.status).toBe("skipped");
+    f.reply(tgOk(1));
+    const b = await svc.send("my-app", { text: "stalled", key: "feed", wait: true });
+    expect(b.deliveries[0]).toMatchObject({ channel: "default", status: "sent" });
+  });
+
   test("sendSpace sends as the Space past the app rules, and a repeated key is sent again", async () => {
     const svc = service();
     // A spec that would refuse the channel and hold a repeat back for an hour: a notice of the Space's ignores both.

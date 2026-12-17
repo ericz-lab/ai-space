@@ -35,6 +35,11 @@ const GLYPHS = {
   topics: <><path d="M2.4 4.2C2.4 3.2 3.2 2.4 4.2 2.4H11.8C12.8 2.4 13.6 3.2 13.6 4.2V9.4C13.6 10.4 12.8 11.2 11.8 11.2H6.6L3.6 13.6V11.2C2.9 11 2.4 10.3 2.4 9.4Z" /><path d="M5.2 5.6H10.8" /><path d="M5.2 8.2H8.6" /></>,
   calendar: <><rect x="2" y="3" width="12" height="11" rx="1.6" /><path d="M2 6.6H14" /><path d="M5.2 1.6V4.2" /><path d="M10.8 1.6V4.2" /><path d="M8 8.6V10.4L9.4 11.2" /></>,
   rail: <><rect x="1.8" y="2.4" width="12.4" height="11.2" rx="1.6" /><path d="M10 2.4V13.6" /></>,
+  // The Develop sidebar's own: the left rail (show or hide the sidebar), a folder to add, view options
+  side: <><rect x="1.8" y="2.4" width="12.4" height="11.2" rx="1.6" /><path d="M6 2.4V13.6" /></>,
+  split: <><rect x="1.8" y="2.4" width="12.4" height="11.2" rx="1.6" /><path d="M8 2.4V13.6" /></>,
+  folderAdd: <><path d="M1.8 4.2C1.8 3.5 2.3 3 3 3H6L7.4 4.6H13C13.7 4.6 14.2 5.1 14.2 5.8V12C14.2 12.7 13.7 13.2 13 13.2H3C2.3 13.2 1.8 12.7 1.8 12Z" /><path d="M8 7V11M6 9H10" /></>,
+  sliders: <><path d="M2.5 4.5H8.8M12.2 4.5H13.5M2.5 11.5H3.8M7.2 11.5H13.5" /><circle cx="10.5" cy="4.5" r="1.7" /><circle cx="5.5" cy="11.5" r="1.7" /></>,
   queue: <><path d="M2.6 4H13.4" /><path d="M2.6 8H9.4" /><path d="M2.6 12H7.4" /><path d="M11.6 9.8V14" /><path d="M9.8 12.2L11.6 14L13.4 12.2" /></>,
   keyboard: <><rect x="1.6" y="3.6" width="12.8" height="8.8" rx="1.6" /><path d="M4.4 6.4H4.5M7 6.4H7.1M9.6 6.4H9.7M12 6.4H12.1M5 10H11" /></>,
   back: <path d="M10 3.4L5.8 7.6C5.6 7.8 5.6 8.2 5.8 8.4L10 12.6" />,

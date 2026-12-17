@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { apiCost } from "./anthropic-api.ts";
 import { chatArgs, cliArgs, cliEnv, createClaudeCode, filesNote, parseCliOutput, readStreamLine, remoteCommand, reportedError } from "./claude-code.ts";
 import { fakeModelBin } from "./testing.ts";
 import type { ClaudeCodeSpec, CompleteInput } from "./types.ts";
@@ -10,6 +11,13 @@ import { WINDOWS } from "../testing.ts";
 /** The stand-in as an ssh host would name it: a Windows path in Git Bash's forward-slash spelling, which the ssh word check admits. */
 const remoteBin = () => (WINDOWS ? fakeModelBin().map((p) => p.replaceAll("\\", "/")) : fakeModelBin());
 const input = (over: Partial<CompleteInput> = {}): CompleteInput => ({ prompt: "hello", system: "Be brief.", model: "haiku", tag: "t", tools: [], timeoutMs: 5000, maxTokens: 100, ...over });
+/** The remote command's own lookup of `timeout`; a host without one runs the CLI unbounded. */
+const FIND = "t=$(command -v timeout || command -v gtimeout || true); ";
+/** Stand-ins for the remote host in a bash script: one whose `timeout` says it bounded the run, one with none at all. */
+const REMOTES = [
+  { name: "with timeout", shell: `timeout() { printf 'bounded:%s|' "$3"; shift 3; "$@"; }; `, mark: "bounded:5s|", found: "timeout" },
+  { name: "without timeout", shell: `command() { case "$2" in timeout|gtimeout) return 1;; esac; builtin command "$@"; }; `, mark: "", found: "" },
+];
 const spec = (over: Partial<ClaudeCodeSpec> = {}): ClaudeCodeSpec => ({ name: "claude", kind: "claude-code", bin: fakeModelBin(), chatArgs: [], ...over });
 
 describe("cliArgs", () => {
@@ -73,7 +81,7 @@ describe("files", () => {
     expect(r.spool?.dir).toMatch(/^\/tmp\/sc-[0-9a-f]{16}$/);
     const dir = r.spool!.dir;
     expect(r.command).toBe(
-      `dir=${dir}; mkdir "$dir" && tar -xf - -C "$dir" && claude -p --output-format json --model haiku --safe-mode --strict-mcp-config --tools "Read" --allowedTools "Read" --system-prompt "$(printf %s ${Buffer.from("Be brief.").toString("base64")} | base64 -d)" < "$dir/prompt"; rc=$?; rm -rf "$dir"; exit $rc`,
+      `${FIND}dir=${dir}; mkdir "$dir" && tar -xf - -C "$dir" && \${t:+$t --signal=TERM --kill-after=5s 5s} claude -p --output-format json --model haiku --safe-mode --strict-mcp-config --tools "Read" --allowedTools "Read" --system-prompt "$(printf %s ${Buffer.from("Be brief.").toString("base64")} | base64 -d)" < "$dir/prompt"; rc=$?; rm -rf "$dir"; exit $rc`,
     );
     const note = `hello\n\nAttached files (open them with the Read tool; refer to them by these names):\n- a1.png: ${dir}/a1.png\n- a2.jpg: ${dir}/a2.jpg\n`;
     expect(new TextDecoder().decode(r.spool!.archive.slice(512, 512 + new TextEncoder().encode(note).byteLength))).toBe(note);
@@ -87,12 +95,14 @@ describe("files", () => {
     const r = remoteCommand(["claude"], input({ prompt: "看图", files: [{ name: "a1.png", path: "" }, { name: "a2.jpg", path: "" }] }), false, blobs);
     if ("bad" in r) throw new Error(r.bad);
     // A stand-in for claude that prints the sizes of what was spooled next to the prompt file; the script removes the directory itself.
-    const script = `claude() { wc -c < "$dir/a1.png"; wc -c < "$dir/a2.jpg"; cat "$dir/prompt" | head -c 6; }; ${r.command}`;
-    const proc = Bun.spawn(["bash", "-c", script], { stdin: "pipe", stdout: "pipe" });
-    proc.stdin.write(r.spool!.archive);
-    proc.stdin.end();
-    const out = (await new Response(proc.stdout).text()).replace(/ +/g, "");
-    expect(out).toBe("5\n10\n看图");
+    for (const remote of REMOTES) {
+      const script = `${remote.shell}claude() { wc -c < "$dir/a1.png"; wc -c < "$dir/a2.jpg"; cat "$dir/prompt" | head -c 6; }; ${r.command}`;
+      const proc = Bun.spawn(["bash", "-c", script], { stdin: "pipe", stdout: "pipe" });
+      proc.stdin.write(r.spool!.archive);
+      proc.stdin.end();
+      const out = (await new Response(proc.stdout).text()).replace(/ +/g, "");
+      expect(`${remote.name}: ${out}`).toBe(`${remote.name}: ${remote.mark}5\n10\n看图`);
+    }
     expect(await Bun.file(`${r.spool!.dir}/prompt`).exists()).toBe(false);
   });
 
@@ -123,24 +133,42 @@ describe("readStreamLine", () => {
 describe("remoteCommand", () => {
   test("the system prompt goes base64, empty tools stay quoted, unsafe words are refused", () => {
     const b64 = Buffer.from("Be brief.").toString("base64");
-    expect(remoteCommand(["claude"], input())).toEqual({ command: `f=$(mktemp) && cat > "$f" && claude -p --output-format json --model haiku --safe-mode --strict-mcp-config --tools "" --system-prompt "$(printf %s ${b64} | base64 -d)" < "$f"; rc=$?; rm -f "$f"; exit $rc` });
+    expect(remoteCommand(["claude"], input())).toEqual({ command: `${FIND}f=$(mktemp) && cat > "$f" && \${t:+$t --signal=TERM --kill-after=5s 5s} claude -p --output-format json --model haiku --safe-mode --strict-mcp-config --tools "" --system-prompt "$(printf %s ${b64} | base64 -d)" < "$f"; rc=$?; rm -f "$f"; exit $rc` });
     expect(remoteCommand(["claude"], input({ tools: ["WebSearch"] }))).toEqual({
-      command: `f=$(mktemp) && cat > "$f" && claude -p --output-format json --model haiku --safe-mode --strict-mcp-config --tools "WebSearch" --allowedTools "WebSearch" --system-prompt "$(printf %s ${b64} | base64 -d)" < "$f"; rc=$?; rm -f "$f"; exit $rc`,
+      command: `${FIND}f=$(mktemp) && cat > "$f" && \${t:+$t --signal=TERM --kill-after=5s 5s} claude -p --output-format json --model haiku --safe-mode --strict-mcp-config --tools "WebSearch" --allowedTools "WebSearch" --system-prompt "$(printf %s ${b64} | base64 -d)" < "$f"; rc=$?; rm -f "$f"; exit $rc`,
     });
-    expect(remoteCommand(["claude"], input({ thinking: 0 }))).toEqual({ command: `f=$(mktemp) && cat > "$f" && MAX_THINKING_TOKENS=0 claude -p --output-format json --model haiku --safe-mode --strict-mcp-config --tools "" --system-prompt "$(printf %s ${b64} | base64 -d)" < "$f"; rc=$?; rm -f "$f"; exit $rc` });
+    expect(remoteCommand(["claude"], input({ thinking: 0 }))).toEqual({ command: `${FIND}f=$(mktemp) && cat > "$f" && MAX_THINKING_TOKENS=0 \${t:+$t --signal=TERM --kill-after=5s 5s} claude -p --output-format json --model haiku --safe-mode --strict-mcp-config --tools "" --system-prompt "$(printf %s ${b64} | base64 -d)" < "$f"; rc=$?; rm -f "$f"; exit $rc` });
     expect(cliEnv(input(), { A: "1" })).toEqual({ A: "1" });
     expect(cliEnv(input({ thinking: 2048 }), { A: "1" })).toEqual({ A: "1", MAX_THINKING_TOKENS: "2048" });
+    expect(remoteCommand(["claude"], input({ timeoutMs: 0 }))).toMatchObject({ command: expect.not.stringContaining("timeout") });
     expect(remoteCommand(["claude"], input({ model: "x y" }))).toEqual({ bad: "x y" });
     expect(remoteCommand(["claude"], input({ system: "'; rm -rf / #" }))).toMatchObject({ command: expect.not.stringContaining("rm -rf") });
+  });
+
+  // A real `timeout` binary is needed; the stand-in tests above cover a host without one.
+  test.skipIf(WINDOWS || (!Bun.which("timeout") && !Bun.which("gtimeout")))("the remote CLI is ended at the deadline even when nothing kills it, and the spool is still removed", async () => {
+    // Killing the local ssh sends no hangup to the remote side, so the remote command bounds itself.
+    const blobs = [{ name: "a1.png", bytes: new Uint8Array(3) }];
+    const r = remoteCommand(remoteBin(), input({ timeoutMs: 1000, files: [{ name: "a1.png", path: "" }] }), false, blobs);
+    if ("bad" in r) throw new Error(r.bad);
+    const proc = Bun.spawn(["bash", "-c", r.command], { stdin: "pipe", stdout: "ignore", stderr: "ignore", env: { ...process.env, FAKE_MODEL_MODE: "hang" } });
+    proc.stdin.write(r.spool!.archive);
+    proc.stdin.end();
+    const killer = setTimeout(() => proc.kill("SIGKILL"), 15_000);
+    expect(await proc.exited).toBe(124);
+    clearTimeout(killer);
+    expect(await Bun.file(`${r.spool!.dir}/prompt`).exists()).toBe(false);
   });
 
   test("the remote shell decodes the system prompt back to the original text", async () => {
     const r = remoteCommand(["claude"], input({ system: "Ünïcode 中文 'quotes' $HOME `x`" }));
     if ("bad" in r) throw new Error(r.bad);
-    // Run the same shell string with a stand-in for claude that prints its last argument: the decoded system prompt.
-    const script = `claude() { printf %s "\${@: -1}"; }; ${r.command}`;
-    const out = await new Response(Bun.spawn(["bash", "-c", script], { stdout: "pipe" }).stdout).text();
-    expect(out).toBe("Ünïcode 中文 'quotes' $HOME `x`");
+    // Run the same shell string with a stand-in for claude that prints the timeout found and its last argument: the decoded system prompt.
+    for (const remote of REMOTES) {
+      const script = `${remote.shell}claude() { printf '[t=%s]%s' "$t" "\${@: -1}"; }; ${r.command}`;
+      const out = await new Response(Bun.spawn(["bash", "-c", script], { stdout: "pipe" }).stdout).text();
+      expect(`${remote.name}: ${out}`).toBe(`${remote.name}: ${remote.mark}[t=${remote.found}]Ünïcode 中文 'quotes' $HOME \`x\``);
+    }
   });
 });
 
@@ -191,6 +219,20 @@ describe("complete, locally", () => {
     expect(deltas.length).toBe(2);
     expect(deltas.join("")).toBe(r.text);
     expect(r.text).toContain("--output-format stream-json --verbose --include-partial-messages");
+  });
+
+  test("through magpie the CLI's own cost is not kept: the named model's list price here, else none", async () => {
+    const magpie = createClaudeCode(spec({ magpie: "http://127.0.0.1:3425" }));
+    const other = await magpie.complete(input({ model: "zhipu/glm-4.6" }));
+    expect(other).toMatchObject({ ok: true, usage: { inputTokens: 10 } });
+    expect(other.costUsd).toBeUndefined();
+    const claude = await magpie.complete(input({ model: "claude-sonnet-5" }));
+    const usage = { inputTokens: 10, cacheWriteTokens: 30, cacheReadTokens: 40, outputTokens: 20 };
+    expect(apiCost("claude-sonnet-5", usage)).toBeNumber();
+    expect(claude.costUsd).toBe(apiCost("claude-sonnet-5", usage)!);
+    const run = await magpie.runAgent({ prompt: "x", cwd: process.cwd(), env: process.env, model: "zhipu/glm-4.6", signal: new AbortController().signal });
+    expect(run).toMatchObject({ ok: true, usage: { inputTokens: 10 } });
+    expect(run.costUsd).toBeUndefined();
   });
 
   test("the thinking cap reaches the runtime's environment", async () => {

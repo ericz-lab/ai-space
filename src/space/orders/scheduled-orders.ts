@@ -127,6 +127,8 @@ export class ScheduledOrders {
   /**
    * One look at the schedules: each enabled one that is due gives its order once, whatever the number
    * of slots it missed, and its next run is counted from now; an `at` disables itself after it ran.
+   * An order that could not be given is logged and leaves `lastAt` as it was; the next run still moves
+   * on, and a failed `at` is disabled too, so a broken schedule does not retry on every tick.
    * The order's client id comes from the schedule and the due time, so a restart cannot give it twice.
    */
   tickSchedules(): Promise<void> {
@@ -134,13 +136,15 @@ export class ScheduledOrders {
     this.ticking = (async () => {
       const now = this.now();
       for (const s of this.store.schedules.due(now)) {
+        let given = false;
         try {
           await this.runScheduled(s, scheduleClientId(s.id, s.nextAt!), now);
+          given = true;
         } catch (e) {
           this.log(`schedule ${s.id} (${s.title}): the order was not given: ${(e as Error).message}`);
         }
         const next = s.schedule.kind === "at" ? undefined : nextRunAt(s.schedule, now);
-        this.store.schedules.patch(s.id, { lastAt: now, nextAt: next ?? null, ...(next === undefined ? { enabled: false } : {}) });
+        this.store.schedules.patch(s.id, { ...(given ? { lastAt: now } : {}), nextAt: next ?? null, ...(next === undefined ? { enabled: false } : {}) });
       }
     })()
       .catch((e) => this.log(`schedules: ${(e as Error).message}`))

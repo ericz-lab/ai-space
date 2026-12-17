@@ -2,9 +2,10 @@ import { activePrices, costOf, pricedAnswer } from "../prices/index.ts";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { remoteDeadline } from "./claude-code.ts";
 import { DshLive } from "./deepseek-live.ts";
 import { LivePool } from "./live.ts";
-import { pumpLines, spawnCollect } from "./process.ts";
+import { pumpLines, quiet, spawnCollect } from "./process.ts";
 import { readDshTranscript } from "./transcripts.ts";
 import { SSH_HOST_PATTERN, type AgentOutcome, type Backend, type ChatCallbacks, type ChatTurn, type CompleteInput, type CompleteOutcome, type DeepseekHarnessSpec, type RuntimeAdapter, type Usage } from "./types.ts";
 
@@ -221,8 +222,10 @@ export function createDeepseekHarness(spec: DeepseekHarnessSpec): RuntimeAdapter
         if (bad) return { ok: false, error: `argument not allowed over ssh: ${bad}`, backend };
         const b64 = Buffer.from(patch, "utf8").toString("base64");
         const home = spec.home ? `DSH_HOME=${JSON.stringify(spec.home)} ` : "";
+        // dsh is bounded there by the call's deadline when the host has `timeout` (claude-code.ts).
+        const limit = remoteDeadline(input.timeoutMs);
         // The overlay lands in a temp file on the remote machine for the run and is removed after it.
-        const command = `f=$(mktemp) && printf %s ${b64} | base64 -d > "$f" && ${home}${words.join(" ")} --patch "$f" --json -; s=$?; rm -f "$f"; exit $s`;
+        const command = `${limit.find}f=$(mktemp) && printf %s ${b64} | base64 -d > "$f" && ${home}${limit.prefix ? `${limit.prefix} ` : ""}${words.join(" ")} --patch "$f" --json -; s=$?; rm -f "$f"; exit $s`;
         return runCompletion(["ssh", "-o", "BatchMode=yes", sshHost, `bash -lc '${command.replace(/'/g, "'\\''")}'`], input, backend, process.env, signal);
       }
       return withPatchFile(patch, (file) => runCompletion([...bin, "--profile", profile, "--patch", file, "--json", "-"], input, "local", env(process.env), signal));
@@ -350,8 +353,8 @@ function chatStream(bin: string[], profile: string, patch: string, t: ChatTurn, 
       // The message goes on stdin (`-`): as an argument, one starting with `-` would be read as an option.
       const args = [...bin, "--profile", profile, "--patch", file, "--json", ...(t.sessionId ? ["--session-id", t.sessionId] : []), "-"];
       proc = Bun.spawn(args, { cwd: t.cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-      proc.stdin.write(t.message);
-      proc.stdin.end();
+      quiet(proc.stdin.write(t.message));
+      quiet(proc.stdin.end());
     } catch (e) {
       await cleanup();
       return cb.onFinish(`could not start the runtime: ${(e as Error).message}`);

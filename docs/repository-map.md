@@ -171,7 +171,7 @@ The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (
 
 Shared skills apps reference as `space:<name>`; one directory per skill with a `SKILL.md`.
 
-`app-fix/` is the Fix Engineer's procedure, with `scope.ts`, the check it runs before every commit, `verify-app.ts`, the screenshots of an app's pages it takes as proof, and `cdp.ts`, the DevTools client both it and `control-space` use.
+`app-fix/` is the Fix Engineer's procedure, with `scope.ts`, the check it runs before every commit, `verify-app.ts`, the screenshots of an app's pages it takes as proof (its in-page probes in `app-fix/page-probes.ts`), and `cdp.ts`, the DevTools client both it and `control-space` use.
 
 `app-icons/` makes an icon pack for the panel in a style the operator describes (`scripts/icons.ts`: tiles, preview, install).
 
@@ -386,7 +386,7 @@ The Develop page's server side (docs/develop.md):
 - `status.ts` (usage and status of the sessions, docs/develop.md#usage-and-status: a ledger row per Developer turn, each session's totals, state and why it cannot go on, the limit windows, the notification when a session needs the person) with `usage.ts` (what a turn's runtime reported of its usage and limits, read from the run's lines; pure)
 - `turn-log.ts` (each turn as the Server saw it end: its run, times, ending and usage, placed on the transcript's turns) and `transcript.ts` (a session's history as the page draws it: Claude Code's own transcript lines, clipped); `fixtures/` (recorded steer lines for `turn-log.test.ts`)
 - `inbox.ts` (a session as a notification's reply target: a reply is a message in it, its approvals and questions answered from the thread)
-- `commands.ts` (the project's own skills for the composer's `/` list, read safely) and `files-search.ts` (the composer's `@` file search: the session's files, ranked, kept a few seconds)
+- `commands.ts` (the project's own skills for the composer's `/` list, read safely) `files-search.ts` (the composer's `@` file search: the session's files, ranked, kept a few seconds; and Files' search in their lines) and `branches.ts` (New session's Start from: the repository's branches, and a pull request's head branch through `gh`)
 - `panels.ts` (the server side of the panels, docs/develop.md#panels: changes in three scopes with comments, files, the pull request, the snapshot before each turn; what goes to the agent as one message) with `panels-api.ts` (their routes under `/api/develop/sessions/:id/…`), `changes.ts` (the diff in the `uncommitted`, `base` and `turn` scopes), `comments.ts` (`develop_comments`: the person's drafts on the diff, sent together as one message) and `files.ts` (the Files tab, read-only: a directory level, a file's text or picture, nothing outside the directory and never `.git`)
 - `preview.ts` (the Preview tab's Server side, docs/develop.md#preview: the address per session, the app a session is the source of, the frame's tokens, whether a page lets itself be framed) with `preview-api.ts` (its routes and the public token check), `preview-rules.ts` (the addresses it may show, the frame headers, a picked element made safe; pure, shared with the panel), `preview-protocol.ts` (the `postMessage` words between the tab and the page in its frame; bundled by the Fix this script and the panel) and `preview-native.ts` (the same tab inside the desktop client: the calls and events between the panel and the client)
 
@@ -655,7 +655,8 @@ A hostname for every app without a per-app registration (docs/router.md):
 - `caddy.ts` (write when changed, reload over the admin socket)
 - `router.ts` (coalesced sync after every registry change, last result)
 - `api.ts` (`GET /api/router`, `POST /api/router/sync`)
-- `direct.ts` (`GET /_space/direct`, docs/router.md#the-direct-origin: the probe a panel page on another Space makes to learn whether an app's direct name reaches this Space from its browser; CORS for allowed origins only)
+- `direct.ts` (`GET /_space/direct`, docs/router.md#the-direct-origin: the probe a panel page on another Space makes to learn whether an app's or a package's direct name reaches this Space from its browser; CORS for allowed origins only)
+- `near.ts` (`GET /api/direct/near`, docs/router.md#the-near-hint: a client's network address, `sameNetwork`, and the Spaces whose connection dials from the caller's network)
 - `mesh.ts` (docs/router.md#the-mesh-origin: which of this machine's interfaces holds its tailnet address, polled so the mesh site appears when the mesh client comes up and goes when it stops)
 - `index.ts` (what the rest of ai-space imports)
 - `app-url.ts` (a manifest's `url` on this machine: the `SPACE_APP_URL_<NAME>` override, a path `url` resolved against `SPACE_DOMAIN` or the service's loopback port, and its loopback form for a viewer here; applied in `src/index.ts` before the panel's registry gets the manifest).
@@ -938,7 +939,7 @@ The web UI, bundled by Bun's HTML import:
 - `AppCatalog.tsx` (the app catalog's client side: `useCatalog` with install, upgrade, rebuild, uninstall and the owner's confirmations, and the home screen's first-use card)
 - `Store.tsx` (the App Store built-in page: discover, installed, updates, an app's details)
 - `Settings.tsx` (the Settings window: its section switch, a section's sub-pages with their back row, and `useSettings`, which section and sub-page it shows, kept once by `App.tsx` for every place the window is drawn)
-- `SettingsNav.tsx` (the settings' sections, their icons and the remembered section) with `settings-host.ts` (sections a host such as the desktop client adds to the navigation and draws itself, docs/panel.md#settings-of-the-host)
+- `SettingsNav.tsx` (the settings' sections, their icons and the remembered section) with `settings-host.ts` (sections a host such as the desktop client adds to the navigation and draws itself, and its direct check, docs/panel.md#settings-of-the-host)
 - `ModelPreference.tsx` (the Space's default model), `MemorySettings.tsx` (Settings › Memory: the agents' memory files of a scope, read, edited or deleted), `NotifySettings.tsx` (Settings › Notifications: each app that has sent something, set to everything, alerts only or off for the inbox, its badges and the desktop's system notifications), `FeedbackSettings.tsx` (Settings › Feedback: the Fix this button, the Fix Engineer's machine and model, which apps show it, recent feedback, the peers' apps)
 - `SettingsStatus.tsx` (the settings' services, backups, peers, runtimes and speech providers)
 - `Packages.tsx` (package installation, version changes and directional sharing)
@@ -982,7 +983,7 @@ The web UI, bundled by Bun's HTML import:
 - `Activity.tsx` (App usage: opens and time in use) with `activity-range.ts` (its windows and daily bars)
 - `device-usage.ts` (this browser's device identity, its app opens and foreground beats for the usage service)
 - `poll.ts` (`pollWhileVisible`: a period that stops while the tab is hidden, optionally read again on the window's focus) with `launcher-badges.ts` (`useLauncherBadges`: the launcher's background reads on it, the widget cards, the Inbox, Develop and App Store badges and the use counts)
-- `direct.ts` (opening this computer's apps on their direct origin when the browser opted in, docs/router.md#the-direct-origin)
+- `direct.ts` (opening this computer's apps on their direct origin when the browser opted in, the hub names the Space as near, or the host confirms it, docs/router.md#the-direct-origin)
 - `Pager.tsx` (the row of pages inside the desktop client: one scroller, sideways between pages and down the one in front) with `pager-rules.ts` (its wheel gestures, swipes and pull, without the page)
 - `host-pages.ts` (built-in pages kept mounted inside a host's running panel, steered by the address's fragment) with `page-context.ts` (the page a window is shown as)
 - `PetField.tsx` (pet picker)
@@ -1006,7 +1007,7 @@ Every user-visible string goes through `t()`; add the key to both dictionaries i
 
 The Develop page (docs/develop.md); the launcher opens `Develop.tsx` from `App.tsx`. What it shares with Orders stays in `src/web/`: `OrdersBits.tsx`, `orders-rules.ts`, `run-options.ts`, `ChangesParts.tsx` with `changes-rules.ts`, `ChatWork.tsx`.
 
-- `Develop.tsx` (the Develop page, docs/develop.md#the-page: what is open and the queued messages; its regions are `DevelopSidebar.tsx` (projects and sessions, pinned first, a drawer on a phone), `DevelopConversation.tsx` (the session's turns, the running one with Stop), `DevelopComposer.tsx` (the message box: pictures, model, effort, permission, `@` files, `/` commands, the queue) and `DevelopPanels.tsx` (the right panel's tab strip), with `DevelopRewind.tsx` (Rewind to here, Undo, Restore points) and `DevelopStatus.tsx` (session search, Needs you, the limit meter, why a session cannot go on))
+- `Develop.tsx` (the Develop page, docs/develop.md#the-page: what is open and the queued messages; its regions are `DevelopSidebar.tsx` (projects and sessions, pinned first, a drawer on a phone), `DevelopConversation.tsx` (the session's turns, the running one with Stop), `DevelopComposer.tsx` (the message box: pictures, model, effort, permission, `@` files, `/` commands, the queue) and `DevelopPanels.tsx` (the right panel's tab strip), with `DevelopRewind.tsx` (Rewind to here, Undo, Restore points), `DevelopStatus.tsx` (session search, Needs you, the limit meter, the status bar, why a session cannot go on), `DevelopPalette.tsx` (the jump palette on ⌘/Ctrl K) and `DevelopCentre.tsx` with `centre-rules.ts` (the centre's tabs and its one split: the conversation, the terminal, the preview))
 - its rules and reads without React: `develop-api.ts` (the page's routes and the Server's view types), `develop-rewind-api.ts` (rewind's), `develop-rules.ts` (the sidebar's grouping and order, a row's words), `develop-status.ts` (the Needs you count, the meter, resets), `develop-commands.ts` (the `/` list), `develop-composer-rules.ts` (the `@` and `/` token, earlier prompts, the queue, the context ring, drafts), `develop-new-session.ts` (the new-session dialog's choices and the remembered project and session), `develop-turns.ts` (the transcript as turns, live or restored)
 - `composer/` (the box's parts: `ContextRing.tsx`, `QueueList.tsx`, `VoiceButton.tsx`, `session-report.ts`) and `panels/` (one file per tab: `Changes.tsx`, `Files.tsx`, `Terminal.tsx`, `PullRequest.tsx`, `Preview.tsx` and `NativePreview.tsx`, `Cli.tsx`; `panels/xterm-live.ts`, the live xterm the Terminal tab and the CLI screen share: its connection to the terminal routes, theme and key row; `api.ts` their routes, and their rules without React)
 

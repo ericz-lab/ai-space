@@ -1,6 +1,6 @@
 import { AgyLive, agyLiveFingerprint, readAgyTranscript } from "./agy-live.ts";
 import { LivePool } from "./live.ts";
-import { pumpLines, spawnCollect } from "./process.ts";
+import { pumpLines, quiet, spawnCollect } from "./process.ts";
 import { clipOutput } from "./tool-text.ts";
 import { CHAT_EFFORTS, Unsupported, type AgyCliSpec, type AgentOutcome, type ChatCallbacks, type ChatTurn, type RuntimeAdapter, type Usage } from "./types.ts";
 
@@ -259,8 +259,8 @@ function chatStream(bin: string[], turn: ChatTurn, cb: ChatCallbacks): { kill: (
   const args = [...bin, ...agyStreamArgs({ model: turn.model, effort: turn.effort, permissionMode: turn.permissionMode, sessionId: turn.sessionId })];
   try {
     proc = Bun.spawn(args, { cwd: turn.cwd, env: turn.env ?? process.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-    proc.stdin.write(agyUserLine(prompt));
-    void proc.stdin.end();
+    quiet(proc.stdin.write(agyUserLine(prompt)));
+    quiet(proc.stdin.end());
   } catch (e) {
     queueMicrotask(() => cb.onFinish(`could not start Antigravity CLI: ${(e as Error).message}`));
     return { kill: () => {} };

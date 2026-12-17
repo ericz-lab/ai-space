@@ -32,7 +32,7 @@ test("lists a connected Space's shared apps as tiles named after that Space", as
     await catalogue.refresh();
     const views = catalogue.views(new Set(["david/nightly"]));
     expect(views.map((v) => v.id)).toEqual(["david/voice-chat", "david/nightly"]);
-    expect(views[0]).toMatchObject({ name: "voice-chat", peer: "david", connection: "c1", stale: false, title: "Voice chat", url: "/_space/connections/c1/apps/voice-chat", hidden: false });
+    expect(views[0]).toMatchObject({ name: "voice-chat", peer: "david", connection: "c1", stale: false, title: "Voice chat", url: "/_space/connections/c1/apps/voice-chat?lang={lang}&accent={accent}", hidden: false });
     expect(views[1]!.url).toBeUndefined();
     expect(views[1]!.hidden).toBe(true);
   } finally { catalogue.close(); }
@@ -54,6 +54,27 @@ test("a Space's mesh origin gives each of its shared pages a site to probe there
       mesh = bad;
       await catalogue.refresh();
       expect(catalogue.views(new Set())[0]!.mesh).toBeUndefined();
+    }
+  } finally { catalogue.close(); }
+});
+
+test("a Space's direct origin gives each of its shared pages a direct site to probe; an older Space or a bad value gives none", async () => {
+  let direct: unknown = "https://lan.example.com:8443";
+  const { links } = fake([{ id: "c1", remoteSpaceId: SPACE, enabled: true }], () => Response.json({
+    spaceId: SPACE, name: "david", ...(direct === undefined ? {} : { directOrigin: direct }),
+    apps: [{ app: "voice-chat", title: "Voice chat", version: "0.1.0", page: true }, { app: "nightly", title: "Nightly", version: "1.0.0", page: false }],
+  }));
+  const catalogue = new RemoteCatalogue(links, { refreshMs: 3_600_000 });
+  try {
+    await catalogue.refresh();
+    const [page, api] = catalogue.views(new Set());
+    expect(page!.direct).toEqual({ url: `https://${originLabel(spaceId(SPACE, "s"), "voice-chat")}.lan.example.com:8443`, space: SPACE });
+    expect(page!.mesh).toBeUndefined();
+    expect(api!.direct).toBeUndefined();
+    for (const bad of [undefined, "http://lan.example.com:8443", "https://lan.example.com/x", "https://u:p@lan.example.com", "not a url", 42]) {
+      direct = bad;
+      await catalogue.refresh();
+      expect(catalogue.views(new Set())[0]!.direct).toBeUndefined();
     }
   } finally { catalogue.close(); }
 });

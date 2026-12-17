@@ -43,7 +43,7 @@ const viaTunnel = { "x-forwarded-for": "203.0.113.9" };
 const client = (r: Request) => personsClient(r, { isDevice: () => false });
 
 /** One registry and one panel per switch setting and client test; the peer is a stub hub with one app. */
-async function panel(on: boolean, isClient = client, direct?: { origins: () => Map<string, string>; space: string; open?: (app: string) => string | undefined }, handoff?: "ticket" | "trusted", mesh?: { site: (app: string) => string | undefined; space: string }) {
+async function panel(on: boolean, isClient = client, direct?: { origins: () => Map<string, string>; space: string; open?: (app: string) => string | undefined; site?: (app: string) => string | undefined }, handoff?: "ticket" | "trusted", mesh?: { site: (app: string) => string | undefined; space: string }) {
   const home = await mkdtemp(join(tmpdir(), "space-local-"));
   const ws = workspacePaths(home);
   const registry = new AppRegistry();
@@ -185,6 +185,25 @@ describe("an app's direct site", () => {
     }) as unknown as Record<string, Record<string, H>>;
     const list = (await (await hubRoutes["/api/apps"]!.GET!(Object.assign(new Request("https://space.example.com/api/apps", { headers: viaTunnel }), { params: {} }), undefined))!.json()) as Body;
     expect(byName(list.apps, "box/notes")).toMatchObject({ peer: "box", url: "https://notes.example.com/docs", direct: { url: "https://notes.lan.example.com:8443/docs", space: "space-1" } });
+  });
+});
+
+// A Space whose packages are its only apps with a page still gives the panel a direct url to probe.
+describe("a package's direct site", () => {
+  const site = (app: string) => (app === "usage" ? "https://usage-0123456789abcdef.lan.example.com:8443" : undefined);
+  test("given only while no app of this Space has a direct site, with this Space's id", async () => {
+    const none = await panel(true, client, { origins: () => new Map(), space: "space-1", site });
+    for (const headers of [viaTunnel, {}]) {
+      const apps = (await none.get("/api/apps", loopback, headers)).apps;
+      expect(byName(apps, "usage").direct).toEqual({ url: "https://usage-0123456789abcdef.lan.example.com:8443", space: "space-1" });
+      expect(byName(apps, "notes").direct).toBeUndefined();
+      expect(byName(apps, "david/notes").direct).toBeUndefined();
+    }
+    // An app with a direct site of its own is the probe target already: the package gets none, the app keeps its own.
+    const some = await panel(true, client, { origins: () => new Map([["notes", "https://notes.lan.example.com:8443"]]), space: "space-1", site });
+    const apps = (await some.get("/api/apps", loopback, viaTunnel)).apps;
+    expect(byName(apps, "usage").direct).toBeUndefined();
+    expect(byName(apps, "notes").direct).toEqual({ url: "https://notes.lan.example.com:8443/docs", space: "space-1" });
   });
 });
 

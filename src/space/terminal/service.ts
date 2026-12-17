@@ -27,6 +27,8 @@ export type WsAttachment = {
   message(ws: ServerWebSocket<WsData>, message: string | Buffer): void;
   close(ws: ServerWebSocket<WsData>, code: number, reason: string): void;
   drain?(ws: ServerWebSocket<WsData>): void;
+  /** A ping or a pong came in (a liveness watch counts them as heard; Bun answers pings itself). */
+  alive?(ws: ServerWebSocket<WsData>): void;
 };
 
 /** What a terminal socket carries: who handles its events (a local session or a bridge to a peer), and its keepalive timer. */

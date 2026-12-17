@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -198,6 +198,32 @@ describe.skipIf(NO_ARCHIVE)("runBackup", () => {
     expect(await readdir(stagingRoot(ws))).toEqual([]);
   });
 
+  test("an archive whose sidecar upload failed is taken out of the target again", async () => {
+    const dataDir = await seedApp("keep");
+    const target = new (class extends FileTarget {
+      override async putText(): Promise<void> {
+        throw new Error("sidecar refused");
+      }
+    })(targetDir);
+    await expect(runBackup({ ...deps, target }, { app: "keep", dataDir, spec: parseBackupSpec(undefined) })).rejects.toThrow("sidecar refused");
+    expect(await tree(targetDir).catch(() => [])).toEqual([]);
+  });
+
+  test("a prune that fails leaves the run and its row ok", async () => {
+    const dataDir = await seedApp("keep");
+    const spec = parseBackupSpec({ keep: { daily: 1, weekly: 0, monthly: 0 } });
+    await runBackup(deps, { app: "keep", dataDir, spec });
+    const target = new (class extends FileTarget {
+      override async delete(): Promise<void> {
+        throw new Error("AccessDenied");
+      }
+    })(targetDir);
+    clock = new Date("2026-09-06T03:00:00Z");
+    const r = await runBackup({ ...deps, target }, { app: "keep", dataDir, spec });
+    expect(r.pruned).toEqual([]);
+    expect(await deps.store.get(r.key)).toMatchObject({ status: "ok", bytes: r.bytes });
+  });
+
   test("two runs of one app do not overlap", async () => {
     const dataDir = await seedApp("keep");
     await mkdir(stagingRoot(ws), { recursive: true });
@@ -294,18 +320,51 @@ describe.skipIf(NO_ARCHIVE)("verify", () => {
     expect((await readSidecar(deps.target, r.key))?.verify).toEqual({ at: "2026-09-05T05:00:00.000Z", ok: true });
   });
 
-  test("fails on a tampered archive, a stale snapshot and an app without one", async () => {
+  test("fails on a tampered archive and marks the snapshot", async () => {
     const dataDir = await seedApp("keep");
     const r = await runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec(undefined) });
     await Bun.write(join(targetDir, r.key), "garbage");
+    const v = await verifyApp(deps, "keep", { maxAgeMs: 48 * 3600_000, now: () => clock });
+    expect(v.ok).toBe(false);
+    expect(v.errors.some((e) => e.includes("sha256"))).toBe(true);
+    expect((await deps.store.get(r.key))?.verifyOk).toBe(false);
+    expect((await readSidecar(deps.target, r.key))?.verify?.ok).toBe(false);
+  });
+
+  test("fails on a stale snapshot and an app without one, without marking an intact snapshot failed", async () => {
+    const dataDir = await seedApp("keep");
+    const r = await runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec(undefined) });
     clock = new Date("2026-09-09T05:00:00Z");
     const v = await verifyApp(deps, "keep", { maxAgeMs: 48 * 3600_000, now: () => clock });
     expect(v.ok).toBe(false);
-    expect(v.errors[0]).toMatch(/newest snapshot is 98 h old/);
-    expect(v.errors.some((e) => e.includes("sha256"))).toBe(true);
-    expect((await deps.store.get(r.key))?.verifyOk).toBe(false);
+    expect(v.errors).toEqual(["newest snapshot is 98 h old"]);
+    expect((await deps.store.get(r.key))?.verifyOk).toBe(true);
+    expect((await readSidecar(deps.target, r.key))?.verify).toEqual({ at: "2026-09-09T05:00:00.000Z", ok: true });
     const none = await verifyApp(deps, "nothing", { maxAgeMs: 1 });
     expect(none.errors).toEqual(["no snapshot in the target"]);
+  });
+
+  test("a check the host cannot run fails the run and leaves the snapshot's verdict alone", async () => {
+    // A snapshot holding a postgres dump, verified on a host without pg_restore.
+    const stage = join(home, "stage");
+    await Bun.write(join(stage, "databases", "app.dump"), "dump");
+    const archivePath = join(home, "pg.tar.zst");
+    const archive = await createArchive(stage, archivePath);
+    const key = archiveKey("keep", clock);
+    const entry = { kind: "postgres", path: "databases/app.dump", bytes: 4, sha256: "" };
+    await deps.target.put(key, archivePath);
+    await deps.target.putText(sidecarKey(key), JSON.stringify({ version: 1, app: "keep", at: clock.toISOString(), key, entries: [entry], excluded: [], skipped: [], archive }));
+    const which = Bun.which;
+    const hidden = spyOn(Bun, "which").mockImplementation((cmd, opts) => (cmd === "pg_restore" ? null : which(cmd, opts)));
+    try {
+      const v = await verifyApp(deps, "keep", { maxAgeMs: 48 * 3600_000, now: () => clock });
+      expect(v.ok).toBe(false);
+      expect(v.errors).toEqual(["databases/app.dump: pg_restore is not on PATH"]);
+    } finally {
+      hidden.mockRestore();
+    }
+    expect((await deps.store.get(key))?.verifyOk).toBeUndefined();
+    expect((await readSidecar(deps.target, key))?.verify).toBeUndefined();
   });
 
   test("a failed snapshot is dropped by the next prune when a good one exists", async () => {
@@ -368,6 +427,25 @@ describe.skipIf(NO_ARCHIVE)("restore", () => {
     expect(await Bun.file(join(dataDir, "blobs", "img", "x.png")).text()).toBe("png");
     expect(await Bun.file(join(dataDir, "blobs", "new.png")).exists()).toBe(false);
     expect(await Bun.file(join(r.asideDir!, "blobs", "new.png")).text()).toBe("new");
+  });
+
+  test("--in-place that fails while unpacking leaves the data directory as it was", async () => {
+    const dataDir = await seedApp("keep");
+    stopApps();
+    // A snapshot that cannot be laid out: `databases/a` is a file and `files/a/b` needs `a` to be a directory.
+    const stage = join(home, "stage");
+    await Bun.write(join(stage, "databases", "a"), "db");
+    await Bun.write(join(stage, "files", "a", "b"), "file");
+    const archivePath = join(home, "bad.tar.zst");
+    const archive = await createArchive(stage, archivePath);
+    const key = archiveKey("keep", clock);
+    await deps.target.put(key, archivePath);
+    await deps.target.putText(sidecarKey(key), JSON.stringify({ version: 1, app: "keep", at: clock.toISOString(), key, entries: [], excluded: [], skipped: [], archive }));
+    const before = await tree(dataDir);
+    await expect(restoreSnapshot(deps, { app: "keep", inPlace: true, stopped: true })).rejects.toThrow();
+    expect(await tree(dataDir)).toEqual(before);
+    expect(await Bun.file(join(dataDir, "watchlist.json")).text()).toBe('{"a":1}');
+    expect((await readdir(ws.data)).filter((n) => n.startsWith("keep."))).toEqual([]);
   });
 
   test("--in-place moves the current data aside, keeps space.env, and refuses without a stop", async () => {

@@ -84,7 +84,7 @@ export async function ensureWorkspace(home: string, env: Record<string, string |
   const ws = workspacePaths(home);
   const created: string[] = [];
   for (const dir of [ws.home, ws.apps, ws.data, ws.logs, ws.run]) {
-    if (!(await exists(dir))) {
+    if (!(await dirExists(dir))) {
       await mkdir(dir, { recursive: true });
       created.push(dir);
     }
@@ -137,7 +137,8 @@ export async function loadWorkspaceEnv(ws: Workspace, env: Record<string, string
   return loaded;
 }
 
-async function exists(dir: string): Promise<boolean> {
+/** True when `dir` is a directory this process can list. */
+export async function dirExists(dir: string): Promise<boolean> {
   try {
     await readdir(dir);
     return true;

@@ -7,6 +7,7 @@ import { CHANNEL_PROTOCOL, PackageChannel, type RequestOptions } from "./channel
 import { meshNode, type MeshPath, type MeshStatus } from "../mesh/status.ts";
 import { Connections, grantedScopes, loopbackHost, type Connection, type OutgoingConnection } from "./connections.ts";
 import { decode, mapping, object, unknown } from "../decode.ts";
+import { clientAddress, sameNetwork } from "../router/near.ts";
 
 /**
  * `icon` is a short text icon (an emoji); `iconFile` says the `icon` operation returns an image. `counterparts`: the app
@@ -27,7 +28,7 @@ export type ConnectionVia = "endpoint" | "fallback";
  * One dial and, once `hello` came, its channel. On the fallback: `probedAt`, when the endpoint was last tried;
  * `back`, the endpoint answered while the channel was busy, so it moves back once idle or at the next probe.
  */
-type Live = { channel?: PackageChannel; close: () => void; via?: ConnectionVia; probedAt?: number; probing?: boolean; back?: boolean };
+type Live = { channel?: PackageChannel; close: () => void; via?: ConnectionVia; probedAt?: number; probing?: boolean; back?: boolean; heard?: number; address?: string };
 /** How a connection's channel rides the private network: the node its endpoint names and, when known, the path. */
 export type ConnectionMesh = { node: string; path?: MeshPath };
 /** What a link needs of the mesh: the local client's status, read (cached) or as last read. */
@@ -36,6 +37,19 @@ export type MeshSource = { status(): Promise<MeshStatus>; cached(): MeshStatus |
 export const NOT_ON_MESH = "the endpoint is not on the mesh (the local mesh client does not report it); plain HTTP is dialed only to loopback or a mesh node";
 /** Bun's client WebSocket: control-frame pings and a close without the closing handshake. */
 type DialSocket = WebSocket & { ping(data?: string): void; terminate(): void };
+/**
+ * The error a request over a connection fails with when the other Space cannot be reached on it: the channel is
+ * down, it went quiet past `deadMs` (a sleeping or vanished Space), or it had heard nothing for two heartbeats when
+ * the request gave up. `; last heard <ISO time>` follows when this Space has heard from the other since it started.
+ * Callers match the prefix (`isOffline`); docs/app-packages.md#connected-space-api.
+ */
+export const OFFLINE = "remote Space is offline";
+/** What a connection's state says after its channel went quiet (a dialer then dials again). */
+export const STOPPED_ANSWERING = "remote Space stopped answering";
+export function offlineError(lastHeard?: number): Error {
+  return new Error(lastHeard === undefined ? OFFLINE : `${OFFLINE}; last heard ${new Date(lastHeard).toISOString()}`);
+}
+export function isOffline(e: unknown): boolean { return e instanceof Error && e.message.startsWith(OFFLINE); }
 /** The header a dialing Space names its channel protocol in (channel.ts `CHANNEL_PROTOCOL`). */
 export const PROTOCOL_HEADER = "x-space-channel-protocol";
 /** The acceptor's first text frame. Its fields stay unchecked here: the dialer compares them and names a mismatch. */
@@ -45,7 +59,9 @@ const OWN_HEADERS = new Set(["authorization", "x-space-id", PROTOCOL_HEADER, "ho
 /**
  * How a dialer watches its socket: `handshakeMs` to upgrade and say `hello`; then a ping every `heartbeatMs`,
  * and a channel nothing (a pong, a frame) has come back on for `deadMs` is dropped and dialed again. A channel
- * on its fallback endpoint tries the endpoint again every `endpointRetryMs`.
+ * on its fallback endpoint tries the endpoint again every `endpointRetryMs`. The accepting side checks its
+ * channel every `heartbeatMs` too (the dialer's pings, the pongs to the server's own pings and every frame count)
+ * and drops one quiet for `deadMs`, so a dialer that slept or lost its network shows down there as well.
  */
 export const DIAL_TIMING = { handshakeMs: 10_000, heartbeatMs: 15_000, deadMs: 45_000, endpointRetryMs: 5 * 60_000 };
 /**
@@ -85,6 +101,8 @@ export function streamKind(meta: unknown): string | undefined {
 export class PackageLinks {
   private readonly live = new Map<string, Live>();
   private readonly errors = new Map<string, string>();
+  /** When something last came in on each connection's channel, kept after the channel ends (the offline error, the list). */
+  private readonly lastHeard = new Map<string, number>();
   /** Connections waiting for the mesh status before their dial. */
   private readonly pending = new Set<string>();
   private readonly timer: ReturnType<typeof setInterval>;
@@ -117,10 +135,17 @@ export class PackageLinks {
      * sent with the catalogue as `meshOrigin` so a connected Space's panel can probe it; unset or undefined, none is sent.
      */
     meshOrigin?: () => string | undefined;
+    /**
+     * This Space's direct origin (`https://<SPACE_DIRECT_DOMAIN>:<port>`, docs/router.md#the-direct-origin) when the package
+     * gateway has one, sent with the catalogue as `directOrigin` so a connected Space's panel can probe it; unset or undefined, none is sent.
+     */
+    directOrigin?: () => string | undefined;
     /** Tests shorten these. */
     timing?: Partial<typeof DIAL_TIMING>;
     /** The local mesh client (mesh/status.ts `MeshReader`); unset, no endpoint is on the mesh. */
     mesh?: MeshSource;
+    /** One line each time a channel comes up or goes down, with why; unset, nothing. */
+    log?: (line: string) => void;
   }) {
     this.unsubscribe = connections.onChange((id, change) => {
       // A changed app list or scope set keeps the channel: only the streams that needed what was taken away
@@ -137,7 +162,7 @@ export class PackageLinks {
         return;
       }
       this.disconnect(id); // Disable, removal and rotation close in-flight work, including streaming responses.
-      if (!connections.get(id)) this.errors.delete(id);
+      if (!connections.get(id)) { this.errors.delete(id); this.lastHeard.delete(id); }
       this.refresh();
     });
     this.timer = setInterval(() => this.refresh(), 5000); this.timer.unref();
@@ -152,7 +177,8 @@ export class PackageLinks {
       const via = this.viaOf(c.id);
       // A channel on its fallback does not ride the mesh, whatever the endpoint is.
       const mesh = via === "fallback" ? undefined : this.meshOf(c);
-      return { ...c, connected: !!this.live.get(c.id)?.channel, error: this.errors.get(c.id), ...(via ? { via } : {}), ...(peer ? { peer } : {}), ...(mesh ? { mesh } : {}) };
+      const heard = this.heardOf(c.id);
+      return { ...c, connected: !!this.live.get(c.id)?.channel, error: this.errors.get(c.id), ...(heard !== undefined ? { lastHeard: new Date(heard).toISOString() } : {}), ...(via ? { via } : {}), ...(peer ? { peer } : {}), ...(mesh ? { mesh } : {}) };
     });
   }
 
@@ -178,12 +204,25 @@ export class PackageLinks {
     return live?.channel ? live.via : undefined;
   }
 
+  /**
+   * One request over the connection's channel. A connection that is down fails at once with `OFFLINE`; so does a
+   * request that gave up (its caller's signal, the response deadline) on a channel that had heard nothing for two
+   * heartbeats: a Space gone quiet before `deadMs` ends its channel, not a slow answer.
+   */
   async request(id: string, meta: unknown, body: ReadableStream<Uint8Array> | null = null, signal?: AbortSignal, opts?: RequestOptions): Promise<Response> {
     const connection = this.connections.get(id);
-    const channel = this.live.get(id)?.channel;
-    if (!connection?.enabled || !channel) throw new Error("remote Space is offline");
-    return channel.request(meta, body, signal, opts);
+    const live = this.live.get(id), channel = live?.channel;
+    if (!connection?.enabled || !live || !channel) throw offlineError(this.heardOf(id));
+    try { return await channel.request(meta, body, signal, opts); }
+    catch (e) {
+      const quietMs = 2 * { ...DIAL_TIMING, ...this.options.timing }.heartbeatMs;
+      if (!isOffline(e) && live.heard !== undefined && Date.now() - live.heard > quietMs) throw offlineError(live.heard);
+      throw e;
+    }
   }
+
+  /** When something last came in on the connection's channel: the live one's, else the last one's. */
+  private heardOf(id: string): number | undefined { return this.live.get(id)?.heard ?? this.lastHeard.get(id); }
 
   refresh(): void {
     if (this.closed) return;
@@ -198,21 +237,63 @@ export class PackageLinks {
     return Response.json({ ok: false, error }, { status: 426 });
   }
 
-  accept(c: Connection, authorized: () => boolean = () => true): WsAttachment {
+  /**
+   * The Spaces whose live incoming channel came from the same network as `address` (router/near.ts `sameNetwork`), by the address
+   * the upgrade request had (`accept`). Held in memory with the channel only, never stored or answered.
+   */
+  near(address: string): string[] {
+    const out = new Set<string>();
+    for (const [id, live] of this.live) {
+      const c = this.connections.get(id);
+      if (live.channel && live.address && c?.direction === "incoming" && c.enabled && sameNetwork(live.address, address)) out.add(c.remoteSpaceId);
+    }
+    return [...out];
+  }
+
+  /** `address`: where the upgrade request came from (router/near.ts `clientAddress`), kept with the channel for `near`. */
+  accept(c: Connection, authorized: () => boolean = () => true, address?: string): WsAttachment {
     let live: Live | undefined;
+    let watch: ReturnType<typeof setInterval> | undefined;
+    const heard = () => { if (live) live.heard = Date.now(); };
+    const ended = (why: string) => {
+      clearInterval(watch);
+      if (!live || this.live.get(c.id) !== live) return;
+      this.live.delete(c.id);
+      if (live.heard !== undefined) this.lastHeard.set(c.id, live.heard);
+      this.options.log?.(`[connections] ${c.id} down: ${why}`);
+    };
     return {
       open: (ws) => {
         // Recheck after upgrade: a grant may have been revoked between authentication and open.
         if (!this.connections.get(c.id)?.enabled || !authorized()) { ws.close(4003, "connection revoked"); return; }
         this.disconnect(c.id);
         const channel = new PackageChannel((data) => { if (ws.getBufferedAmount() > SOCKET_BUFFER_LIMIT) throw new Error("connection backpressure limit"); ws.send(data); }, (meta, body, signal) => this.handle(c.id, meta, body, signal), "b", () => ws.close(4002, "channel closed"), { classify: streamKind });
-        live = { channel, close: () => { channel.close(); ws.close(1000, "connection changed"); } };
-        this.live.set(c.id, live); this.errors.delete(c.id);
+        const own: Live = { channel, close: () => { channel.close(); ws.close(1000, "connection changed"); }, heard: Date.now(), ...(address ? { address } : {}) };
+        live = own;
+        this.live.set(c.id, own); this.errors.delete(c.id);
+        this.options.log?.(`[connections] ${c.id} up (incoming)`);
         ws.send(JSON.stringify({ kind: "hello", spaceId: this.connections.spaceId, protocol: CHANNEL_PROTOCOL }));
+        // A dialer that sleeps or loses its network sends no close: its socket stays open here (behind a tunnel the
+        // local leg always does) until Bun's idle cut, minutes later. Nothing heard for `deadMs` ends the channel now,
+        // so the connection shows down and requests over it fail with `OFFLINE` instead of waiting out their deadline.
+        const { heartbeatMs, deadMs } = { ...DIAL_TIMING, ...this.options.timing };
+        watch = setInterval(() => {
+          // Replaced by a new dial, or closed: that side's close ends the old socket.
+          if (this.live.get(c.id) !== own) { clearInterval(watch); return; }
+          const at = own.heard ?? 0;
+          if (Date.now() - at <= deadMs) return;
+          this.errors.set(c.id, STOPPED_ANSWERING);
+          ended(STOPPED_ANSWERING);
+          channel.close(offlineError(at).message);
+          try { ws.terminate(); } catch { /* already gone */ }
+        }, heartbeatMs);
+        watch.unref?.();
       },
       // Text frames are JSON, binary ones body chunks (channel.ts); the channel exists from `open`, before `hello` goes out.
-      message: (_ws, data) => { live?.channel?.receive(data); },
-      close: () => { live?.channel?.close(); if (this.live.get(c.id) === live) this.live.delete(c.id); },
+      message: (_ws, data) => { heard(); live?.channel?.receive(data); },
+      // The dialer's heartbeat pings, and the pongs to the server's own pings (terminal/api.ts `terminalWebSocket`).
+      alive: heard,
+      close: (_ws, code, reason) => { live?.channel?.close(); ended(`socket closed (${code}${reason ? ` ${reason}` : ""})`); },
     };
   }
 
@@ -333,12 +414,14 @@ export class PackageLinks {
     // upgrade finished, so a handshake that hangs (the other Space restarting behind its proxy) would otherwise
     // keep its entry in `live` for good and `refresh` would never dial again.
     // `unreached`: the socket never opened and no HTTP answer came (a failed connect), which `failed` follows.
-    const drop = (code: number, reason: string, unreached = false) => {
+    // `why`: what the requests still in flight on the channel fail with (the channel's own default when unset).
+    const drop = (code: number, reason: string, unreached = false, why?: string) => {
       if (ended) return;
       ended = true;
-      clearTimeout(timeout); clearInterval(heartbeat); channel?.close();
+      clearTimeout(timeout); clearInterval(heartbeat); channel?.close(why);
       const ours = this.live.get(c.id) === live;
       if (ours) this.live.delete(c.id);
+      if (ours && channel) { this.lastHeard.set(c.id, heard); this.options.log?.(`[connections] ${c.id} down: ${this.errors.get(c.id) ?? reason}`); }
       try { if (socket.readyState === WebSocket.OPEN) socket.close(code, reason); else socket.terminate(); } catch { /* already gone */ }
       if (unreached && ours && !this.closed) failed?.();
     };
@@ -347,9 +430,9 @@ export class PackageLinks {
     const timeout = setTimeout(() => { if (!this.errors.has(c.id)) this.errors.set(c.id, "identity handshake timed out"); drop(4002, "identity handshake timed out", !opened); }, timing.handshakeMs);
     socket.binaryType = "arraybuffer";
     socket.addEventListener("open", () => { opened = true; });
-    socket.addEventListener("pong", () => { heard = Date.now(); });
+    socket.addEventListener("pong", () => { heard = Date.now(); live.heard = heard; });
     socket.onmessage = (e) => {
-      heard = Date.now();
+      heard = Date.now(); live.heard = heard;
       // Body chunks come as binary frames once the channel exists; before `hello`, only text is valid.
       if (typeof e.data !== "string" && (!channel || !(e.data instanceof ArrayBuffer))) { drop(4002, "invalid channel data"); return; }
       if (!channel) {
@@ -360,10 +443,11 @@ export class PackageLinks {
           clearTimeout(timeout);
           channel = new PackageChannel((data) => { if (socket.bufferedAmount > SOCKET_BUFFER_LIMIT) throw new Error("connection backpressure limit"); socket.send(data); }, (meta, body, signal) => this.handle(c.id, meta, body, signal), "a", () => drop(4002, "channel closed"), { classify: streamKind });
           live.channel = channel; this.errors.delete(c.id);
+          this.options.log?.(`[connections] ${c.id} up (${via})`);
           // A channel can die without a close reaching this end (the other Space restarted behind a proxy that
           // keeps our leg open, a sleep, a dropped route): ping it, and one that stops answering is dropped and redialed.
           heartbeat = setInterval(() => {
-            if (Date.now() - heard > timing.deadMs) { this.errors.set(c.id, "remote Space stopped answering"); drop(4002, "heartbeat timed out"); return; }
+            if (Date.now() - heard > timing.deadMs) { this.errors.set(c.id, STOPPED_ANSWERING); drop(4002, "heartbeat timed out", false, offlineError(heard).message); return; }
             try { socket.ping(); } catch { drop(4002, "heartbeat failed"); }
           }, timing.heartbeatMs);
           heartbeat.unref?.();
@@ -387,13 +471,13 @@ export class PackageLinks {
     // An older Space refuses these keys too.
     const m = mapping(meta, "request", ["operation", "app", "path", "method", "headers", "socket", "local", "road", "caller", "protocol", "publisher", "service"]);
     // What this Space shares with the other: its apps, what it lets the other do through `peer` (none, some scopes, or full
-    // trust), its mesh origin while it has one, and, with the same-app switch on, the apps open to their copies there that
+    // trust), its mesh origin while it has one, its direct origin, and, with the same-app switch on, the apps open to their copies there that
     // are not on the grant (`counterparts`: listed for those copies only, never as a tile).
     if (m.operation === "catalogue") {
-      const meshOrigin = this.options.meshOrigin?.();
+      const meshOrigin = this.options.meshOrigin?.(), directOrigin = this.options.directOrigin?.();
       const all = this.options.apps();
       const counterparts = c.sameApp ? all.filter((a) => a.counterparts && !this.connections.allows(id, a.app)).map((a) => ({ app: a.app, version: a.version, ...a.counterparts })) : [];
-      return Response.json({ spaceId: this.connections.spaceId, ...(this.options.name ? { name: this.options.name } : {}), apps: all.filter((a) => this.connections.allows(id, a.app)), peer: { scopes: grantedScopes(c), fullTrust: c.fullTrust }, ...(meshOrigin ? { meshOrigin } : {}), ...(counterparts.length ? { counterparts } : {}) });
+      return Response.json({ spaceId: this.connections.spaceId, ...(this.options.name ? { name: this.options.name } : {}), apps: all.filter((a) => this.connections.allows(id, a.app)), peer: { scopes: grantedScopes(c), fullTrust: c.fullTrust }, ...(meshOrigin ? { meshOrigin } : {}), ...(directOrigin ? { directOrigin } : {}), ...(counterparts.length ? { counterparts } : {}) });
     }
     if (m.operation === "peer") return this.peer ? this.peer(c, m, body, signal) : Response.json({ ok: false, error: "peer API not available" }, { status: 404 });
     // A service token is asked for and used apart from the app grant: the token handler checks the switch or the grant itself.
@@ -447,7 +531,7 @@ export function createConnectionRoutes(opts: { links: PackageLinks; token: strin
         const protocol = req.headers.get(PROTOCOL_HEADER);
         if (protocol !== String(CHANNEL_PROTOCOL)) return opts.links.refuseProtocol(c, protocol);
         const authorized = () => opts.links.connections.authenticate(bearer(req), req.headers.get("x-space-id") ?? "")?.id === c.id;
-        if (server.upgrade(req, { data: { attachment: opts.links.accept(c, authorized) } })) return undefined;
+        if (server.upgrade(req, { data: { attachment: opts.links.accept(c, authorized, clientAddress(req, server)) } })) return undefined;
         return Response.json({ ok: false, error: "websocket upgrade failed" }, { status: 400 });
       },
     },

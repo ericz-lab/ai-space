@@ -3,6 +3,7 @@ import { release } from "node:os";
 import { join, resolve } from "node:path";
 import { whichUsable } from "../host-tools.ts";
 import { SPACE_ROOT } from "../paths.ts";
+import { quiet } from "../runtimes/process.ts";
 
 /**
  * A pseudo-terminal running one command, with two backends behind one
@@ -178,8 +179,8 @@ function spawnFramed(argv: string[], opts: PtyOptions): PtyHandle {
     b[0] = kind;
     new DataView(b.buffer).setUint32(1, payload.length);
     b.set(payload, 5);
-    stdin.write(b);
-    stdin.flush();
+    quiet(stdin.write(b));
+    quiet(stdin.flush());
   };
   return {
     pid: proc.pid,
@@ -195,7 +196,7 @@ function spawnFramed(argv: string[], opts: PtyOptions): PtyHandle {
       if (done || closedIn) return;
       closedIn = true;
       try {
-        stdin.end(); // the helper hangs the child up, then kills it
+        quiet(stdin.end()); // the helper hangs the child up, then kills it
       } catch {
         /* gone */
       }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { getJson } from "../../api.ts";
+import { Glyph } from "../../Glyph.tsx";
 import { type PanelProps, takeRequest } from "../DevelopPanels.tsx";
 import { useLang } from "../../i18n.ts";
 import TerminalKeyRow from "../../TerminalKeyRow.tsx";
@@ -40,6 +41,19 @@ const connect = (session: number, l: Live, onPassphrase: (why: string) => void) 
     onClose: (x) => x.term.write("\r\n\x1b[2m[closed]\x1b[0m\r\n"),
   });
 
+/**
+ * Several shells per session (Orca's terminal tabs): the first keyed by the session's id, as
+ * before, the others by a negative key of their own. Kept while the page is open.
+ */
+export const MAX_SHELLS = 4;
+const shellKey = (session: number, n: number) => (n === 0 ? session : -(session * 100 + n));
+const tabsOf = new Map<number, { list: number[]; active: number }>();
+const tabs = (session: number) => {
+  let x = tabsOf.get(session);
+  if (!x) tabsOf.set(session, (x = { list: [0], active: 0 }));
+  return x;
+};
+
 export default function TerminalPanel({ session, request }: PanelProps) {
   const { t } = useLang();
   const [status, setStatus] = useState<Status | null>(null);
@@ -48,6 +62,8 @@ export default function TerminalPanel({ session, request }: PanelProps) {
   const [pass, setPass] = useState("");
   const [, render] = useState(0);
   const [m, setM] = useState(mods.value);
+  const mine = tabs(session.id);
+  const key = shellKey(session.id, mine.active);
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -60,17 +76,31 @@ export default function TerminalPanel({ session, request }: PanelProps) {
   // The session's shell, put in the tab while it shows; started the first time.
   useEffect(() => {
     if (!ready || !box.current) return;
-    return shells.attach(session.id, box.current, () => render((n) => n + 1), (l) => {
+    return shells.attach(key, box.current, () => render((n) => n + 1), (l) => {
       if (l.state === "closed" && !l.ws) connect(session.id, l, setNeedPass);
     });
-  }, [ready, session.id]);
+  }, [ready, key]);
   // runInTerminal: typed, not run.
   useEffect(() => {
     const r = takeRequest(request, "run");
-    if (r) typeInto(shells.liveFor(session.id), typedCommand(r.command));
+    if (r) typeInto(shells.liveFor(key), typedCommand(r.command));
   }, [request?.at]);
 
-  const l = lives.get(session.id);
+  const l = lives.get(key);
+  const add = () => {
+    if (mine.list.length >= MAX_SHELLS) return;
+    const n = Math.max(...mine.list) + 1;
+    mine.list = [...mine.list, n];
+    mine.active = n;
+    render((x) => x + 1);
+  };
+  const close = (n: number) => {
+    if (n === 0) return;
+    shells.drop(shellKey(session.id, n));
+    mine.list = mine.list.filter((x) => x !== n);
+    if (mine.active === n) mine.active = mine.list[mine.list.length - 1] ?? 0;
+    render((x) => x + 1);
+  };
   const restart = () => {
     if (!l) return;
     l.ws = undefined;
@@ -101,7 +131,7 @@ export default function TerminalPanel({ session, request }: PanelProps) {
           shells.passphrase = pass;
           setPass("");
           setNeedPass(null);
-          const live = lives.get(session.id);
+          const live = lives.get(key);
           if (live && live.state === "closed") live.ws = undefined;
         }}
       >
@@ -116,6 +146,15 @@ export default function TerminalPanel({ session, request }: PanelProps) {
   }
   return (
     <div className="dp-term" data-tab="terminal">
+      <div className="dp-term-tabs" role="tablist" aria-label={t("develop.p.shells")}>
+        {mine.list.map((n, i) => (
+          <span key={n} className={`dp-term-tab${n === mine.active ? " on" : ""}`}>
+            <button type="button" role="tab" aria-selected={n === mine.active} onClick={() => ((mine.active = n), render((x) => x + 1))}>{t("develop.p.shell", { n: i + 1 })}</button>
+            {n !== 0 && <button type="button" className="dp-term-tab-x" aria-label={t("develop.p.shellClose", { n: i + 1 })} title={t("develop.p.shellClose", { n: i + 1 })} onClick={() => close(n)}><Glyph name="close" size={9} weight={1.6} /></button>}
+          </span>
+        ))}
+        {mine.list.length < MAX_SHELLS && <button type="button" className="dp-term-add" aria-label={t("develop.p.shellAdd")} title={t("develop.p.shellAdd")} onClick={add}><Glyph name="plus" size={12} /></button>}
+      </div>
       <div className="dp-term-bar">
         <span className={`dp-term-dot ${l?.state ?? "connecting"}`} aria-hidden="true" />
         <span className="dp-term-where" title={session.cwd}>{session.cwd}</span>

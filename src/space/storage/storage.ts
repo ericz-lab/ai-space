@@ -1,8 +1,8 @@
-import { chmod, mkdir, readdir } from "node:fs/promises";
+import { chmod, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { S3Client, SQL } from "bun";
-import type { Workspace } from "../workspace.ts";
+import { dirExists, type Workspace } from "../workspace.ts";
 import { type Db, type Migration, sqliteUrl } from "./db.ts";
 import {
   type BlobBackend,
@@ -155,7 +155,7 @@ export class StorageService {
     assertName(app, "app");
     const created: string[] = [];
     const dir = this.appDataDir(app);
-    if (!(await exists(dir))) {
+    if (!(await dirExists(dir))) {
       await mkdir(dir, { recursive: true });
       created.push(dir);
     }
@@ -360,7 +360,7 @@ export class StorageService {
     let createdPath: string | undefined;
     if (spec.backend === "file") {
       const dir = join(this.appDataDir(app), BLOB_DIR);
-      if (!(await exists(dir))) {
+      if (!(await dirExists(dir))) {
         await mkdir(dir, { recursive: true });
         createdPath = dir;
       }
@@ -546,13 +546,4 @@ function randomPassword(): string {
   const bytes = new Uint8Array(24);
   crypto.getRandomValues(bytes);
   return Buffer.from(bytes).toString("base64url");
-}
-
-async function exists(dir: string): Promise<boolean> {
-  try {
-    await readdir(dir);
-    return true;
-  } catch {
-    return false;
-  }
 }

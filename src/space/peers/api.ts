@@ -107,6 +107,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
   const proxy =
     (timeoutMs?: number): Handler =>
     async (req) => {
+      if (escaped(req)) return error(404, "not found");
       let client;
       try {
         client = clientOf(req.params.peer);
@@ -131,6 +132,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
   const picture =
     (timeoutMs: number): Handler =>
     async (req) => {
+      if (escaped(req)) return error(404, "not found");
       let client;
       try {
         client = clientOf(req.params.peer);
@@ -188,7 +190,6 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
     if (refused) return refused;
     const u = new URL(req.url);
     const rest = u.pathname.replace(/^\/api\/peers\/[^/]+\/apps\/[^/]+\/proxy/, "");
-    if (!rest.startsWith("/api/")) return error(404, "only the app's /api/ paths are proxied");
     const unreachable = (e: unknown) => error(502, `peer ${peer} unreachable: ${String((e as Error).message ?? e).slice(0, 200)}`);
     if (wantsWebSocket(req)) {
       if (!sameOrigin(req)) return error(403, "cross-origin request refused");
@@ -319,6 +320,7 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
     // A legacy peer of that name wins; otherwise a connection whose Space has that label and shares the app.
     "/api/peers/:peer/apps/:app/proxy/*": {
       GET: async (req, server) => {
+        if (escaped(req, `apps/${req.params.app}/proxy/api/`)) return error(404, "only the app's /api/ paths are proxied");
         const named = hub.get(req.params.peer ?? "");
         const legacy = named && !named.config?.connection;
         const connection = !legacy ? opts.connections?.find(req.params.peer ?? "", req.params.app ?? "") : undefined;
@@ -335,8 +337,6 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
         const client = req.params.peer ? hub.get(req.params.peer) : undefined;
         if (!client) return error(404, `unknown peer: ${req.params.peer}`);
         const u = new URL(req.url);
-        const rest = u.pathname.replace(/^\/api\/peers\/[^/]+\/apps\/[^/]+\/proxy/, "");
-        if (!rest.startsWith("/api/")) return error(404, "only the app's /api/ paths are proxied");
         const path = `${u.pathname.replace(/^\/api\/peers\/[^/]+/, "/api/peer")}${u.search}`;
         if (server.upgrade(req, { data: { attachment: bridgeTo(() => client.socket(path), `peer ${client.name}`) } })) return undefined;
         return error(400, "websocket upgrade failed");
@@ -357,6 +357,20 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
 }
 
 class NotFound extends Error {}
+
+/**
+ * Bun matches a route on the raw path but hands the handler a `req.url` with dot segments resolved, so
+ * `/api/peers/p/apps/a/proxy/api/%2e%2e/...` matches the app proxy and names any path at all. True when a
+ * parameter is a dot segment or the resolved path has left `/api/peers/<peer>/<under>`: nothing is forwarded.
+ */
+function escaped(req: Request & { params: Record<string, string> }, under = ""): boolean {
+  if (Object.values(req.params).some((v) => v === "." || v === "..")) return true;
+  try {
+    return !decodeURIComponent(new URL(req.url).pathname).startsWith(`/api/peers/${req.params.peer}/${under}`);
+  } catch {
+    return true;
+  }
+}
 
 /**
  * A peer's answer as this route's own: a body the peer, the link or the channel cuts short (a revoked scope,

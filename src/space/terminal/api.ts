@@ -222,6 +222,8 @@ export const terminalWebSocket: WebSocketHandler<WsData> = {
     ws.data.attachment.close(ws, code, reason);
   },
   drain: (ws) => ws.data.attachment.drain?.(ws),
+  ping: (ws) => ws.data.attachment.alive?.(ws),
+  pong: (ws) => ws.data.attachment.alive?.(ws),
   // Keystrokes are small; a paste is bounded so a client cannot hold megabytes in the server.
   maxPayloadLength: 1024 * 1024,
   // Bun's own idle cut, well above the ping period; the session's idle limit is the service's.

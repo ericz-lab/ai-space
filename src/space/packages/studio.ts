@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { appendFile, cp, mkdir, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { isOperator } from "../auth/caller.ts";
@@ -53,13 +54,6 @@ export type StudioDeps = {
 
 export const sourceDir = (ws: Workspace, app: string) => join(ws.home, "app-src", app);
 
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false,
-  );
-}
-
 /** Every file under `dir`, never descending into a name in `skip` (dependencies and Git history are large). */
 async function files(dir: string, skip: Set<string> = new Set(), rel = ""): Promise<string[]> {
   const out: string[] = [];
@@ -101,7 +95,7 @@ export async function createSource(d: StudioDeps, input: { name: string; title?:
   if (!NAME_RE.test(name)) throw new StudioError("the name must be lowercase letters, digits, dots, dashes or underscores, starting with a letter or digit");
   if (d.store.installed(name)) throw new StudioError(`an app named ${name} is already installed`, 409);
   const dir = sourceDir(d.ws, name);
-  if (await exists(dir)) throw new StudioError(`${dir} already exists`, 409);
+  if (existsSync(dir)) throw new StudioError(`${dir} already exists`, 409);
   const title = input.title?.trim() || name;
   const description = input.description?.trim().replace(/\s+/g, " ").slice(0, 300) || `${title}, made in ai-space.`;
   await mkdir(join(d.ws.home, "app-src"), { recursive: true });
@@ -142,7 +136,7 @@ export type BuildResult = { app: string; version: string; action: "installed" | 
 export async function buildSource(d: StudioDeps, app: string): Promise<BuildResult> {
   if (!NAME_RE.test(app)) throw new StudioError("bad app name");
   const dir = sourceDir(d.ws, app);
-  if (!(await exists(join(dir, "space.yaml"))) && !(await exists(join(dir, "space.release.yaml")))) throw new StudioError(`no source at ${dir}`, 404);
+  if (!existsSync(join(dir, "space.yaml")) && !existsSync(join(dir, "space.release.yaml"))) throw new StudioError(`no source at ${dir}`, 404);
   let source;
   try {
     source = await readSourceManifest(dir);

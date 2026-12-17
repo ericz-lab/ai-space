@@ -6,13 +6,30 @@
  */
 export const esc = (s: unknown): string => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-function inline(s: string): string {
-  return esc(s)
-    .replace(/!\[([^\]]*)\]\(((?:\/|https?:)[^)\s"]+)\)/g, '<img src="$2" alt="$1" loading="lazy">')
-    .replace(/\[([^\]]+)\]\((https?:[^)\s"]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+/** Bold, italics and inline code over escaped text. */
+const emphasis = (s: string): string =>
+  s
     .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
     .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<i>$2</i>")
     .replace(/`([^`]+)`/g, "<code>$1</code>");
+
+/**
+ * Images and links are set aside as `\0n\0` slots once written (as in ../chat-markdown.ts), so no
+ * later replacement scans a tag they emitted: a `[…](…)` inside an alt, or a `*` or backtick
+ * inside a URL, stays text in its attribute.
+ */
+function inline(s: string): string {
+  const slots: string[] = [];
+  const stash = (html: string) => `\x00${slots.push(html) - 1}\x00`;
+  const restore = (h: string): string => h.replace(/\x00(\d+)\x00/g, (_, i: string) => restore(slots[Number(i)] ?? ""));
+  return restore(
+    emphasis(
+      esc(s)
+        .replace(/\x00/g, "")
+        .replace(/!\[([^\]]*)\]\(((?:\/|https?:)[^)\s"\x00]+)\)/g, (_, alt: string, src: string) => stash(`<img src="${src}" alt="${alt}" loading="lazy">`))
+        .replace(/\[([^\]]+)\]\((https?:[^)\s"\x00]+)\)/g, (_, label: string, href: string) => stash(`<a href="${href}" target="_blank" rel="noopener">${emphasis(label)}</a>`)),
+    ),
+  );
 }
 
 function table(rows: string[][]): string {

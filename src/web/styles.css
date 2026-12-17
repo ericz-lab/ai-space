@@ -4346,6 +4346,209 @@ label.dp-check-name { cursor: pointer; }
 .develop-hit { animation: develop-hit 2.4s var(--ease-out); }
 @keyframes develop-hit { 0%, 40% { box-shadow: 0 0 0 2px var(--focus); } 100% { box-shadow: 0 0 0 2px transparent; } }
 @media (prefers-reduced-motion: reduce) { .develop-hit { animation: none; outline: 2px solid var(--focus); } }
+
+/* ---- Develop: Orca's layout (docs/develop.md#taken-from-orca; stablyai/orca read for behaviour, no code taken) ----
+   A sidebar that drags its width and hides, the centre as a card on the sidebar's frame, rows that
+   name their model and time, the view options behind the sidebar head's icons, and a status bar
+   along the foot. A phone keeps its drawer and sheet: none of this applies there but the rows. */
+.develop-head-icons { display: flex; align-items: center; gap: 0; margin-right: -4px; }
+.develop-head-icon { width: 28px; height: 28px; }
+/* The options hang from the sidebar's head, across its width, so they never leave the window */
+.develop-side-head { position: relative; }
+.develop-viewwrap { position: static; }
+.develop-viewopts {
+  position: absolute; z-index: 8; top: calc(100% - 4px); left: 8px; right: 8px; padding: 10px 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px;
+  background: var(--solid); border: 1px solid var(--hairline); border-radius: 10px; box-shadow: var(--shadow); font-size: 12px; color: var(--muted); animation: menuIn var(--dur-2) var(--ease-out);
+}
+.develop-viewopts-check { display: flex; align-items: center; gap: 6px; color: var(--text); cursor: pointer; }
+.develop-side-show { display: none; }
+.ds-resize { position: absolute; z-index: 3; top: 0; bottom: 0; right: -3px; width: 6px; cursor: col-resize; touch-action: none; }
+.ds-resize:hover, .ds-resize:focus-visible { background: color-mix(in srgb, var(--focus) 45%, transparent); }
+.ds-resize:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+/* A row: the title with its time at the right, then where it works and the model in muted mono */
+.develop-row-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.develop-row-line .develop-row-title { flex: 1; min-width: 0; }
+.develop-row-when { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.develop-row-sub { gap: 6px; }
+.develop-row-where { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.develop-row-model { flex: 0 1 auto; min-width: 0; max-width: 55%; margin-left: auto; display: inline-flex; align-items: center; gap: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; }
+.develop-rt { flex: none; display: inline-grid; place-items: center; width: 13px; height: 13px; border-radius: 4px; background: var(--fill-on); color: var(--text); font-family: inherit; font-size: 8.5px; font-weight: 700; line-height: 1; }
+.develop-row.on { background: var(--solid); box-shadow: inset 0 0 0 1px var(--hairline), 0 1px 2px rgba(0, 0, 0, 0.06); }
+.develop-row-main.editing { cursor: default; }
+.develop-row-edit { flex: 1; min-width: 0; height: 26px; padding: 0 6px; box-sizing: border-box; border: 1px solid var(--hairline); border-radius: 6px; background: var(--solid); color: var(--text); font: inherit; font-size: 13px; }
+.develop-row-edit:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+/* The status bar along the window's foot */
+.develop-statusbar { flex: none; display: flex; align-items: center; gap: 12px; height: 28px; padding: 0 10px 0 14px; box-sizing: border-box; background: var(--panel); border-top: 1px solid var(--hairline); font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.develop-sb-item { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; }
+button.develop-sb-item { cursor: pointer; color: var(--text); }
+button.develop-sb-item:hover { background: var(--fill-hover); }
+button.develop-sb-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.develop-sb-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: 0.45; }
+.develop-sb-dot.working { background: var(--link); opacity: 1; }
+.develop-sb-dot.needs { background: var(--warning); opacity: 1; }
+.develop-sb-fill { flex: 1; }
+.develop-sb-keys { min-width: 22px; justify-content: center; font-weight: 600; }
+.develop-limits.inline { flex-direction: row; align-items: center; gap: 14px; min-width: 0; overflow: hidden; }
+.develop-limits.inline .develop-limit { display: inline-flex; align-items: center; gap: 6px; }
+.develop-limits.inline .develop-limit-bar { width: 44px; height: 4px; }
+/* The message box: the permission at full access in the warning colour (Orca's amber pill) */
+.develop-compose .orders-pill-perm.lit .orders-pill { color: var(--tone-warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
+.develop-compose .orders-composer-send { flex: 0 1 auto; min-width: 0; }
+.develop-compose .orders-pill-model, .develop-compose .orders-pill-effort { min-width: 0; }
+.develop-compose { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+/* ---- Develop: Orca's layout, step 2 (docs/develop.md#taken-from-orca) ----
+   One line at the head of the centre with the session as a tab; the sessions under their checkout
+   and worktrees; the palette; search in files; several shells; the diff side by side; the panels
+   expanded over the conversation. */
+.develop-head { min-height: 44px; padding-top: 4px; padding-bottom: 4px; }
+.develop-head-title { flex-direction: row; align-items: center; gap: 10px; }
+.develop-head-tab { flex: 0 1 auto; min-width: 0; max-width: 100%; display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px 0 9px; box-sizing: border-box; border-radius: 8px; background: var(--fill-on); font-size: 13.5px !important; }
+.develop-head-tab > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.develop-head-title .develop-head-sub { flex: 0 1 auto; }
+.develop-tabs { min-height: 44px; padding-top: 4px; padding-bottom: 4px; }
+.develop-side-head { min-height: 44px; padding-top: 4px; padding-bottom: 4px; }
+.develop-places { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.develop-place-head { display: flex; align-items: center; gap: 4px; margin: 2px 0 1px; padding: 0 8px 0 12px; min-width: 0; font-size: 11px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.develop-place-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.develop-place.checkout .develop-place-name { font-family: inherit; }
+.develop-place > ul { list-style: none; margin: 0; padding: 0 0 0 8px; display: flex; flex-direction: column; gap: 1px; }
+/* The palette */
+.develop-pal-scrim { align-items: flex-start; padding-top: min(14vh, 120px); }
+.develop-pal { width: min(560px, 100%); max-height: min(70vh, 520px); display: flex; flex-direction: column; box-sizing: border-box; border-radius: 14px; background: var(--solid); border: 1px solid var(--hairline); box-shadow: var(--shadow); overflow: hidden; }
+.develop-pal-box { flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 48px; border-bottom: 1px solid var(--hairline); color: var(--muted); }
+.develop-pal-box input { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 15px; }
+.develop-pal-box input:focus-visible { outline: none; }
+.develop-pal-box:focus-within { box-shadow: inset 0 -2px 0 var(--focus); }
+.develop-pal-box kbd { font-size: 10.5px; padding: 1px 5px; border: 1px solid var(--hairline); border-radius: 5px; color: var(--muted); font-family: inherit; }
+.develop-pal-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 6px; list-style: none; }
+.develop-pal-row { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 10px; border-radius: 8px; cursor: pointer; font-size: 13px; color: var(--text); }
+.develop-pal-row.on { background: var(--fill-on); }
+.develop-pal-row > svg { flex: none; color: var(--muted); }
+.develop-pal-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.develop-pal-meta { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--muted); }
+.develop-pal-none { padding: 12px 10px; }
+/* Search in files */
+.dp-grep { margin: 0 14px 8px; }
+.dp-grep input { width: 100%; box-sizing: border-box; padding: 6px 10px; border: 1px solid var(--hairline); border-radius: var(--radius-xs); background: var(--solid); color: var(--text); font: inherit; font-size: 13px; }
+.dp-grep input:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.dp-grep-hits { padding-bottom: 12px; }
+.dp-grep-hits section + section { margin-top: 0; }
+.dp-grep-file h4 { margin: 10px 14px 2px; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.dp-grep-file ul { list-style: none; margin: 0; padding: 0; }
+.dp-grep-file button { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 2px 14px; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.dp-grep-file button:hover { background: var(--fill-hover); }
+.dp-grep-file button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.dp-grep-no { flex: none; min-width: 4ch; text-align: right; color: var(--muted); }
+.dp-grep-file code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; font: inherit; }
+/* Several shells */
+.dp-term-tabs { flex: none; display: flex; align-items: center; gap: 2px; padding: 4px 8px 0; border-bottom: 1px solid var(--hairline); overflow-x: auto; scrollbar-width: none; }
+.dp-term-tab { flex: none; display: inline-flex; align-items: center; border-radius: 6px 6px 0 0; }
+.dp-term-tab.on { background: var(--fill-on); }
+.dp-term-tab > button { height: 26px; padding: 0 8px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.dp-term-tab.on > button { color: var(--text); font-weight: 600; }
+.dp-term-tab > .dp-term-tab-x { padding: 0 6px 0 0; display: inline-grid; place-items: center; }
+.dp-term-add { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.dp-term-add:hover, .dp-term-tab > button:hover { color: var(--text); }
+.dp-term-tab > button:focus-visible, .dp-term-add:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+/* The diff side by side */
+.chg-split .chg-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.chg-half { display: grid; grid-template-columns: auto minmax(0, 1fr); min-width: 0; }
+.chg-half.new { border-left: 1px solid var(--hairline); }
+.chg-half.add { background: var(--chg-add); }
+.chg-half.del { background: var(--chg-del); }
+.chg-half.sel, .chg-half.sel .chg-gutter { background: var(--chg-sel); }
+.chg-half.blank { background: color-mix(in srgb, var(--text) 3%, var(--solid)); }
+.chg-half .chg-gutter { grid-template-columns: 4.5ch; }
+.chg-half.add .chg-gutter { background: var(--chg-add-no); }
+.chg-half.del .chg-gutter { background: var(--chg-del-no); }
+.chg-half .chg-code { padding-left: 6px; }
+.dp-split { margin-left: 6px; }
+/* The panels expanded over the conversation, on a wide page */
+.develop-panels-wide { display: none; }
+@container develop (min-width: 1101px) {
+  .develop-panels-wide { display: inline-flex; margin-left: auto; }
+  .develop-body.panels-wide .develop-main { display: none; }
+  .develop-body.panels-wide .develop-panels { flex: 1 1 auto; max-width: none; }
+  .develop-body.panels-wide .dp-resize { display: none; }
+}
+@container develop (max-width: 700px) {
+  .develop-head-title { flex-direction: column; align-items: flex-start; gap: 0; }
+  .develop-head-tab { height: auto; padding: 0; background: none; }
+  .develop-head-tab .orders-glyph { display: none; }
+}
+/* ---- Develop: Orca's layout, step 3 (docs/develop.md#the-centre) ----
+   The centre's tabs in its head (the conversation, the terminal, the preview, + and Split) and its
+   panes: one, or two side by side with a handle between them. A phone puts the strip on a row of its
+   own and shows the focused pane only. */
+.develop-ct { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; }
+.develop-ct-list { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.develop-ct-tab { flex: none; display: inline-flex; align-items: center; max-width: 280px; height: 30px; border-radius: 8px; color: var(--muted); }
+.develop-ct-tab[data-tab="chat"] { flex: 0 1 auto; min-width: 0; }
+.develop-ct-tab.on { background: var(--fill-on); color: var(--text); }
+.develop-ct-tab.shown:not(.on) { box-shadow: inset 0 0 0 1px var(--hairline); color: var(--text); }
+.develop-ct-tab > button[role="tab"] { display: inline-flex; align-items: center; gap: 7px; min-width: 0; height: 100%; padding: 0 10px 0 9px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.develop-ct-tab[data-tab="chat"] > button[role="tab"] { font-size: 13.5px; }
+.develop-ct-tab > button[role="tab"]:hover { color: var(--text); }
+.develop-ct-tab > button[role="tab"]:focus-visible, .develop-ct-x:focus-visible, .develop-ct-menu button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.develop-ct-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.develop-ct-short { display: none; }
+.develop-ct-tab:has(.develop-ct-x) > button[role="tab"] { padding-right: 4px; }
+.develop-ct-x { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 5px; border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; }
+.develop-ct-x:hover { background: var(--fill-hover); color: var(--text); }
+.develop-ct-addwrap { position: relative; flex: none; }
+.develop-ct-menu { position: absolute; z-index: 8; top: calc(100% + 4px); left: 0; min-width: 160px; padding: 4px; display: flex; flex-direction: column; gap: 1px; box-sizing: border-box; border: 1px solid var(--hairline); border-radius: 10px; background: var(--solid); box-shadow: var(--shadow); }
+.develop-ct-menu button { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; white-space: nowrap; }
+.develop-ct-menu button:hover { background: var(--fill-hover); }
+.develop-ct-split { flex: none; }
+.develop-head > .develop-ct + .develop-head-title { margin-left: 4px; }
+.develop-panes { flex: 1; min-height: 0; display: flex; position: relative; }
+.develop-pane { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; }
+.develop-pane[hidden] { display: none; }
+.develop-panes.split > .develop-pane[data-at="left"] { order: 0; flex: 0 0 var(--develop-split, 50%); }
+.develop-panes.split > .develop-pane[data-at="right"] { order: 2; flex: 1 1 0; }
+.develop-split-resize { order: 1; flex: none; width: 1px; position: relative; z-index: 2; background: var(--hairline); cursor: col-resize; touch-action: none; }
+.develop-split-resize::after { content: ""; position: absolute; inset: 0 -4px; }
+.develop-split-resize:hover, .develop-split-resize:focus-visible { background: var(--accent); }
+.develop-split-resize:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+.develop-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.develop-pane > .dp-term, .develop-pane > .dp-preview { flex: 1; min-height: 0; height: auto; }
+.develop-pane > .dp-pad { overflow: auto; }
+@container develop (min-width: 701px) {
+  /* The heading stays for a reader; the strip's first tab shows the title. */
+  .develop-head-title .develop-head-tab { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+}
+@container develop (max-width: 700px) {
+  .develop-head { flex-wrap: wrap; row-gap: 4px; }
+  .develop-ct { order: 10; flex: 1 0 100%; }
+  .develop-ct-split, .develop-split-resize { display: none; }
+  .develop-ct-title { display: none; }
+  .develop-ct-short { display: inline; }
+  .develop-ct-tab { height: 28px; }
+  .develop-ct-tab[data-tab="chat"] { flex: none; }
+  .develop-ct-tab.shown:not(.on) { box-shadow: none; color: var(--muted); }
+  .develop-panes.split.focus-right > .develop-pane[data-at="left"], .develop-panes.split.focus-left > .develop-pane[data-at="right"] { display: none; }
+  .develop-panes.split > .develop-pane[data-at] { flex: 1 1 0; }
+}
+@container develop (min-width: 701px) {
+  .develop-body { background: var(--panel); }
+  .develop-side { position: relative; flex-basis: var(--develop-side-w, 280px); border-right: 0; }
+  .develop-body.side-hidden .develop-side { display: none; }
+  .develop-body.side-hidden .develop-side-show { display: inline-flex; margin-left: -6px; }
+  .develop-side-status { display: none; }
+  /* The centre as a card on the frame */
+  .develop-main { margin: 6px 6px 6px 0; border: 1px solid var(--hairline); border-radius: 12px; overflow: hidden; }
+  .develop-body.side-hidden .develop-main { margin-left: 6px; }
+  .develop-panels { border-left: 0; }
+  .develop-head.no-session { border-bottom-color: transparent; }
+}
+@container develop (max-width: 1100px) {
+  .develop-body.has-panels .develop-panels { border-radius: 12px 0 0 12px; }
+}
+@container develop (max-width: 700px) {
+  .develop-statusbar, .ds-resize, .develop-side-hide { display: none; }
+  .develop-compose { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+}
+
 /* ======================================== end of Develop ======================================== */
 
 /* ---- Develop: chat or CLI (docs/develop.md#chat-or-cli) ---- */

@@ -47,6 +47,22 @@ describe("chat widget", () => {
     expect(renderMd("![p](javascript:alert(1))")).not.toContain("<img");
   });
 
+  test("markdown never rescans a tag it wrote: no attribute escapes a link or an image", () => {
+    // A link inside an image's alt once closed `alt` with the href's quote and added onerror.
+    expect(renderMd("![[a](/x)](https:/x/onerror=window.onerror=alert;throw/1///)")).toBe(
+      '<p><img src="/x" alt="[a" loading="lazy">](https:/x/onerror=window.onerror=alert;throw/1///)</p>',
+    );
+    expect(renderMd("[[a](https://x.com/1)](https://y.com/2)")).toBe(
+      '<p><a href="https://x.com/1" target="_blank" rel="noopener">[a</a>](https://y.com/2)</p>',
+    );
+    expect(renderMd("[![i](/p.png)](https://y.com/2)")).toBe(
+      '<p><a href="https://y.com/2" target="_blank" rel="noopener"><img src="/p.png" alt="i" loading="lazy"></a></p>',
+    );
+    expect(renderMd("[**a** `b`](https://x.com/*c*/`d`/**e**) ![*f* `g`](/h/*i*/`j`.png)")).toBe(
+      '<p><a href="https://x.com/*c*/`d`/**e**" target="_blank" rel="noopener"><b>a</b> <code>b</code></a> <img src="/h/*i*/`j`.png" alt="*f* `g`" loading="lazy"></p>',
+    );
+  });
+
   test("readSse splits events across chunks and skips comments", async () => {
     const chunks = ["event: delta\ndata: {\"text\":\"he", "llo\"}\n\n: keepalive\n\nevent: done\ndata: {\"ok\":true}\n\n"];
     const body = new ReadableStream<Uint8Array>({ start(c) { for (const ch of chunks) c.enqueue(new TextEncoder().encode(ch)); c.close(); } });

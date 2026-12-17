@@ -31,6 +31,7 @@
  *   Windows  WIN_CSC_LINK (a .pfx, base64 or a path) and WIN_CSC_KEY_PASSWORD, electron-builder's own.
  *   Linux    nothing: SHA256SUMS is what a download is checked against.
  */
+import { existsSync } from "node:fs";
 import { copyFile, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { PAYLOAD_JSON, type PayloadInfo, sha256 } from "./server.ts";
@@ -88,10 +89,6 @@ export function signing(os: ElectronOs, env: Record<string, string | undefined>)
   return { signed: false, env: {} };
 }
 
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(() => true, () => false);
-}
-
 /** Runs `cmd` in `cwd`; its output is shown and also returned. */
 async function step(cmd: string[], cwd: string, env: Record<string, string> = {}): Promise<string> {
   const proc = Bun.spawn(cmd, { cwd, env: { ...process.env, ...env }, stdout: "pipe", stderr: "inherit" });
@@ -135,7 +132,7 @@ export async function packagedResources(releaseDir: string): Promise<string[]> {
     if (!(await stat(dir)).isDirectory()) continue;
     const apps = (await readdir(dir)).filter((n) => n.endsWith(".app"));
     if (apps.length) out.push(...apps.map((a) => join(dir, a, "Contents", "Resources")));
-    else if (await exists(join(dir, "resources"))) out.push(join(dir, "resources"));
+    else if (existsSync(join(dir, "resources"))) out.push(join(dir, "resources"));
   }
   return out;
 }
@@ -171,7 +168,7 @@ export async function releaseElectron(opts: { out: string; arch?: ElectronArch; 
   const sign = opts.dir ? { signed: false, env: {} } : signing(os, process.env);
   const bun = process.execPath;
 
-  if (!(await exists(join(app, "node_modules")))) await step([bun, "install", "--frozen-lockfile"], app);
+  if (!existsSync(join(app, "node_modules"))) await step([bun, "install", "--frozen-lockfile"], app);
   await step([bun, "build.ts"], app);
   await rm(join(app, "release"), { recursive: true, force: true });
   const printed = await step([bun, "package.ts", "--arch", arch, ...(opts.dir ? ["--dir"] : [])], app, sign.env);

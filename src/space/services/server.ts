@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { lstat, mkdir, readdir, readlink, realpath, rm, stat } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { lstat, mkdir, readdir, readlink, realpath, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, normalize, resolve, sep } from "node:path";
 import { SPACE_ROOT } from "../paths.ts";
@@ -371,7 +371,7 @@ export type ServiceStatus = {
 
 export async function serviceStatus(d: ServiceDeps): Promise<ServiceStatus> {
   const { h, p } = await current(d);
-  const installed = await exists(h.file);
+  const installed = existsSync(h.file);
   let s = await h.show().catch((e: Error) => ({ loadState: "unknown", activeState: "unknown", subState: e.message, unitFileState: "", fragmentPath: "", restarts: 0, mainPid: 0 }) as UnitState);
   // The manager answers by name, for the whole user: a unit of this name loaded from another file
   // (this machine's real service, seen from a workspace with its own unit directory) is not this one.
@@ -468,7 +468,7 @@ export async function serviceInfo(d: ServiceDeps): Promise<ServiceInfo> {
     const by = await installedBy(prefix);
     return { ...base, root, source: "release", prefix, ...(release ? { release } : {}), ...(by ? { installedBy: by } : {}) };
   }
-  const checkout = (await exists(join(root, ".git"))) || ((await exists(join(root, "package.json"))) && !(await exists(join(root, "RELEASE.json"))));
+  const checkout = existsSync(join(root, ".git")) || (existsSync(join(root, "package.json")) && !existsSync(join(root, "RELEASE.json")));
   return { ...base, root, source: checkout ? "checkout" : "unknown" };
 }
 
@@ -527,7 +527,7 @@ const installHint = (d: Pick<ServiceDeps, "platform">): string => (d.platform ==
 /** Restart whichever service runs this workspace; what `.env` edits and a Codex upgrade need. */
 export async function serviceRestart(d: ServiceDeps): Promise<ServiceStatus> {
   const { h } = await current(d);
-  if (!(await exists(h.file))) throw new ServiceError("not-installed", `no ${h.name} on this machine (${h.file}); install it with: ${installHint(d)}`);
+  if (!existsSync(h.file)) throw new ServiceError("not-installed", `no ${h.name} on this machine (${h.file}); install it with: ${installHint(d)}`);
   await h.restart();
   return serviceStatus(d);
 }
@@ -535,7 +535,7 @@ export async function serviceRestart(d: ServiceDeps): Promise<ServiceStatus> {
 /** Start it and keep it on at login. */
 export async function serviceStart(d: ServiceDeps): Promise<ServiceStatus> {
   const { h } = await current(d);
-  if (!(await exists(h.file))) throw new ServiceError("not-installed", `no ${h.name} on this machine (${h.file}); install it with: ${installHint(d)}`);
+  if (!existsSync(h.file)) throw new ServiceError("not-installed", `no ${h.name} on this machine (${h.file}); install it with: ${installHint(d)}`);
   await h.enableNow();
   return serviceStatus(d);
 }
@@ -555,13 +555,6 @@ export async function serviceRemove(d: ServiceDeps): Promise<ServiceStatus> {
   await h.unregister?.();
   await h.manager.daemonReload().catch(() => {});
   return serviceStatus(d);
-}
-
-async function exists(path: string): Promise<boolean> {
-  return stat(path).then(
-    () => true,
-    () => false,
-  );
 }
 
 // ---------------------------------------------------------------- uninstall
@@ -634,7 +627,7 @@ export async function planUninstall(d: ServiceDeps, opts: { workspace?: boolean 
     const text = await Bun.file(join(p.unitDir, file)).text().catch(() => "");
     if (h.manager.owns(text, join(envDir, `${app}.env`))) steps.push({ what: "app-service", target: join(p.unitDir, file), detail: `stop ${app} and remove its ${d.platform === "darwin" ? "LaunchAgent" : "unit"}` });
   }
-  if (await exists(h.file)) steps.push({ what: "service", target: h.file, detail: `stop ai-space and remove ${h.name}` });
+  if (existsSync(h.file)) steps.push({ what: "service", target: h.file, detail: `stop ai-space and remove ${h.name}` });
   const prefix = await releasePrefix(d.root);
   const program = prefix ?? (await realpath(d.root).catch(() => d.root));
   // On Windows the command is `<prefix>\bin\space.cmd`, on the user's Path; it goes with the program.
@@ -649,7 +642,7 @@ export async function planUninstall(d: ServiceDeps, opts: { workspace?: boolean 
   if (prefix) steps.push({ what: "program", target: prefix, detail: `delete the program (${prefix})` });
   else kept.push(`${d.root}: a checkout, not a release; delete it yourself`);
   if (opts.workspace) steps.push({ what: "workspace", target: p.workspace, detail: `delete the workspace with every app, database and setting (${p.workspace})` });
-  else if (await exists(p.workspace)) kept.push(`${p.workspace}: the workspace (apps, databases, .env); --workspace deletes it too`);
+  else if (existsSync(p.workspace)) kept.push(`${p.workspace}: the workspace (apps, databases, .env); --workspace deletes it too`);
   return { workspace: p.workspace, steps, kept };
 }
 

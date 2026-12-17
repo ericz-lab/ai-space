@@ -1,6 +1,6 @@
 import { validatePatterns } from "./pattern.ts";
 import { type ActionI18n, type ActionInput, type ActionOption, type ActionSpec, type Effect, INPUT_TYPES, type InputType, PERIODS, RELATIVE_DATES, RESULT_KINDS, type ResultKind, TEMPLATES, TEMPLATE_RESULTS, type Template } from "./types.ts";
-import { isFields } from "../decode.ts";
+import { isFields, optionalNonEmpty as optionalString } from "../decode.ts";
 
 /**
  * The `action:` block of a capability (docs/shortcuts.md#app-actions): the opt-in that puts the
@@ -190,11 +190,5 @@ function requiredString(v: unknown, what: string): string {
   const s = optionalString(v, what);
   if (!s) throw new Error(`${what} is required`);
   return s;
-}
-
-function optionalString(v: unknown, what: string): string | undefined {
-  if (v === undefined || v === null) return undefined;
-  if (typeof v !== "string" || !v.trim()) throw new Error(`${what} must be a non-empty string`);
-  return v.trim();
 }
 

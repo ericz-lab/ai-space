@@ -209,3 +209,17 @@ export const fieldsOrNull = (raw: unknown): Fields | null => (isFields(raw) ? ra
 export async function bodyFields(r: { json(): Promise<unknown> }): Promise<Fields | null> {
   return fieldsOrNull(await r.json().catch(() => null));
 }
+
+/** A config file's optional text field, trimmed; absent or null is undefined, blank refuses. Throws a plain `Error` in the caller's words. */
+export function optionalNonEmpty(v: unknown, what: string): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string" || !v.trim()) throw new Error(`${what} must be a non-empty string`);
+  return v.trim();
+}
+
+/** As `optionalNonEmpty`, but blank reads as undefined and only a non-string refuses. */
+export function optionalTrimmed(v: unknown, what: string): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string") throw new Error(`${what} must be a string`);
+  return v.trim() || undefined;
+}

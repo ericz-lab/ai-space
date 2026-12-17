@@ -1,6 +1,7 @@
 import type { Scope, SessionDiff, GitFacts } from "../../../space/develop/changes.ts";
 import type { DevelopCommentView } from "../../../space/develop/comments.ts";
 import type { FileView, TreeListing } from "../../../space/develop/files.ts";
+import type { GrepResult } from "../../../space/develop/files-search.ts";
 import type { SessionPr } from "../../../space/develop/panels.ts";
 import type { ChecksState } from "../../../space/worktrees/pr.ts";
 import { getJson, sendJson } from "../../api.ts";
@@ -24,6 +25,8 @@ const q = (params: Record<string, string | number | undefined>) => {
 
 export const loadFacts = (id: number) => getJson<Facts>(`${at(id)}/git`);
 export const loadDiff = (id: number, scope: Scope, turn?: number) => getJson<{ diff: SessionDiff }>(`${at(id)}/diff${q({ scope, turn })}`).then((d) => d.diff);
+/** The lines of the session's files that hold `text` (Files' search; docs/develop.md#taken-from-orca). */
+export const grepFiles = (id: number, text: string) => getJson<GrepResult>(`${at(id)}/grep${q({ q: text })}`);
 export const loadTree = (id: number, path: string) => getJson<{ tree: TreeListing }>(`${at(id)}/tree${q({ path })}`).then((d) => d.tree);
 export const loadFile = (id: number, path: string) => getJson<{ file: FileView }>(`${at(id)}/file${q({ path })}`).then((d) => d.file);
 export const rawUrl = (id: number, path: string) => `${at(id)}/file${q({ path, raw: 1 })}`;

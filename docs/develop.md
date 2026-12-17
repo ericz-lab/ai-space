@@ -175,9 +175,11 @@ another site's page are refused before (`guardBrowserWrites`).
 | `DELETE /api/develop/projects/:id` | forget it and its sessions → `{ sessions }` |
 | `GET /api/develop/dirs?path=` | `{ path, parent, git, entries: [{ name, hidden, git }], truncated }` (the home directory without `path`) |
 | `GET /api/develop/sessions?project=&archived=1` | `{ sessions }` newest first |
-| `POST /api/develop/sessions` | `{ project, mode: "checkout" \| "worktree", branch?, title?, model?, permission?, effort? }` → 201 `{ session }` |
+| `POST /api/develop/sessions` | `{ project, mode: "checkout" \| "worktree", branch?, base?, title?, model?, permission?, effort? }` → 201 `{ session }`; `base` (a new worktree only, else 400) is where its branch starts: a branch, `origin/<branch>`, or `#<n>` for a pull request of the repository (its head branch through `gh`; a fork's is refused) |
+| `GET /api/develop/projects/:id/branches` | `{ branches }`: the repository's local branches, then its remote ones, newest commit first, at most 100 (New session's Start from) |
 | `GET`/`PATCH`/`DELETE /api/develop/sessions/:id` | one session; `{ title?, pinned?, archived?, read?, model?, permission?, effort? }`; forget its row (its directory and transcript stay) |
 | `GET /api/develop/sessions/:id/files?q=` | `{ files: [{ path, dir }], source: "git" \| "walk", truncated }`: `@` search in the session's directory ([Composer](#composer)); 409 when the directory is gone |
+| `GET /api/develop/sessions/:id/grep?q=` | `{ matches: [{ path, line, text }], files, truncated }`: the lines of the session's files that hold `q` (two characters or more, case-insensitive; Files' search): at most 200 lines, 20 a file, files over 1 MB or with a NUL byte skipped, three seconds of reading; 409 when the directory is gone |
 | `GET /api/develop/sessions/:id/commands` | `{ skills: [{ name, description, file }], runtimes: { <name>: { kind, plan, effort, steer, fork } } }`: the project's skills and what each runtime's chat can do |
 | `POST /api/develop/sessions/:id/worktree` | make a removed worktree again on its branch → `{ session }`; 409 not a worktree session, or its directory is there |
 | `GET /api/develop/summary` | `{ summary: { needsYou, working, failed, done } }`, what the tile's badge reads |
@@ -201,7 +203,8 @@ A built-in tile, **Develop** (开发), after Orders; `/?page=develop`, `#develop
 to open a session ([panel.md](panel.md#panel-links)). Three regions:
 
 - **The sidebar** (`DevelopSidebar.tsx`): pinned sessions first, then each project (pinned projects
-  first, then by name) with its sessions, newest first. "Show archived" adds the archived sessions
+  first, then by name) with its sessions, newest first. "Show archived" (in the view options behind
+  the sidebar head's sliders, [Taken from Orca](#taken-from-orca)) adds the archived sessions
   in their projects, dimmed and tagged "Archived", with Unarchive in their menu.
   A row has the status glyph Orders draws (spinner working, amber needs you, check done, red
   failed, grey idle), the title (bold while unread and not open) and the branch or "checkout";
@@ -416,8 +419,9 @@ a window (OpenChamber falls back to 200k).
 
 ## Panels
 
-Part B3. The four tabs beside the conversation, each about the open session's directory and
-nothing else. Server: `src/space/develop/` (`panels.ts` the service, `panels-api.ts` the routes,
+Part B3. The tabs beside the conversation (Changes, Files, Pull request), and the terminal and the
+preview, which open in the centre as its tabs ([The centre](#the-centre)), each about the open
+session's directory and nothing else. Server: `src/space/develop/` (`panels.ts` the service, `panels-api.ts` the routes,
 `changes.ts`, `snapshots.ts`, `files.ts`, `comments.ts`); page: `src/web/develop/panels/`.
 Nothing here commits, pushes, stages, stashes or switches a branch.
 
@@ -495,7 +499,8 @@ sent only after that.
 
 - **Files**: a lazy tree; ignored entries dimmed, changed ones marked; a viewer with line numbers,
   wrapping (kept in `space.develop.wrap`), images shown, binary files named. Read-only.
-- **Terminal**: one per session, opened in the session's directory, which the Server resolves from
+- **Terminal** (a tab of the centre since step 3 of [Taken from Orca](#taken-from-orca)): up to
+  four shells per session, opened in the session's directory, which the Server resolves from
   the session id (`develop` in the session request, [terminal.md](terminal.md#working-directory));
   the browser never names a path. The terminal's gate is unchanged; with the terminal off the tab
   says how to turn it on. Kept while the page is open (switching tabs or sessions does not close
@@ -525,7 +530,7 @@ both to `DevelopPanels`. The `api`:
 ```ts
 openChanges(scope: Scope, turn?: number): void   // Scope = "uncommitted" | "base" | "turn"
 openFile(path: string, line?: number): void      // path relative to the session's directory
-runInTerminal(command: string): void             // typed into the terminal, not run
+runInTerminal(command: string): void             // typed into the terminal, not run; opens the centre's Terminal tab
 ```
 
 ### What was generalised
@@ -855,7 +860,8 @@ agents' turns are not checked and write no row (tests say so).
 
 `GET /api/develop` has `limits`: each runtime's windows last reported (kept a day when no reset is
 known, across restarts in `develop_settings`), plus a runtime resting after a limit
-([runtimes.md](runtimes.md)) as window `rest`. The sidebar's foot shows up to three, the hit ones
+([runtimes.md](runtimes.md)) as window `rest`. The page's status bar ([Taken from Orca](#taken-from-orca))
+shows up to three (on a phone, where there is no status bar, the drawer's foot does), the hit ones
 first, each with how full and the time to its reset, amber from 80 % and red when hit; nothing
 when nothing is known.
 
@@ -1245,7 +1251,7 @@ Not verified:
 
 ## Preview
 
-Part C3: a tab of the panels that shows a page of the project in a frame, and lets the person pick
+Part C3: a tab of the centre ([The centre](#the-centre); a tab of the panels before step 3) that shows a page of the project in a frame, and lets the person pick
 an element of it for the agent. Page: `src/web/develop/panels/Preview.tsx` (and `picks.ts`, the
 elements waiting for the next message); Server: `src/space/develop/preview.ts` (the service) and
 `preview-api.ts` (the routes); pure and shared by both: `preview-rules.ts` (addresses, framing,
@@ -1548,6 +1554,92 @@ Not verified:
 - A page reached from another device, mixed content, and a page that needs a sign-in cookie in
   the frame (the warnings and notes are covered by the rule tests only).
 - Safari and Firefox (headless Chrome only); Windows.
+
+## Taken from Orca
+
+The person asked for this page to follow the interface of Orca (`stablyai/orca`, MIT; read through
+the GitHub API at `f7c63e4`, 2026-12-16: its docs under `docs/site/content/docs/`, its renderer's
+sidebar, workspace card, tab, right-sidebar and keybinding sources, and the README's screenshots).
+Behaviour and layout were taken; no code, and not its look: the fonts, colours and controls are the
+style book's. A comparison listed 21 differences; they are built in three steps. What each step took:
+
+### Step 1: the small items
+
+| # | Orca | Here now |
+| --- | --- | --- |
+| 3 | the left sidebar drags its width (220 to 500 px) and hides | the same bounds (`SIDE_WIDTH`, `clampSide` keeps 420 px for the centre), the handle at its right edge (double click: back to 280; ← → nudge), a hide button in its head and a show button at the start of the centre's head; both kept in this browser (`space.develop.sideWidth`, `space.develop.sideHidden`). A phone keeps the drawer |
+| 4 | a status bar along the window's foot, with each provider's limit windows | a 28 px bar under the three regions: how many sessions are working and how many wait for the person (a press opens the next of those), the limit windows as before (how full, the reset, a short bar), and `?` for the keys. Not on a phone: the drawer's foot keeps the limits there |
+| 6 | a session row names its model in muted monospace and its age at the right | the title with the time at its right, then the branch or "checkout" and the runtime's initial with the model's short name (`rowModel`: the composer's choice, else the default runtime's name) |
+| 7 | the selected row is a raised, bordered card | the open row is a solid card with a hairline and a faint shadow |
+| 8 | the sidebar head has icon buttons: view options, add project, new | icon buttons for the view options, Add project and hiding the sidebar; the view options (when the page notifies, Show archived) moved from the sidebar's foot into a box under them. New session keeps its own row with the project beside it ([The page](#the-page)) |
+| 10 | a double click renames inline; a right click opens the row's menu | the same, for sessions: Enter or leaving the box saves, Escape cancels, focus goes back to the row; a right click (a long press on touch) opens the "…" menu |
+| 12 | the message box says what `@` and `/` do; the permission at the left, the model at the right, full access in amber | the placeholder says it; attach and the permission on the left, the model, effort, voice, the context ring and send on the right; Full in the warning colour; the hint line under the box is gone (the placeholder while a turn runs still says Alt+Enter queues, and the keys sheet lists them) |
+| 13 | no right panel before a worktree is open; the landing page offers a new worktree | the panels and their button are drawn only while a session is open; the empty page has New session, New worktree (the new-session dialog opened on a new worktree) and the project chooser |
+| 19 | the centre floats as a rounded card on the sidebar's frame; the model in muted mono | on a page wider than a phone the centre is a 12 px card on the panel's colour, the sidebar and the panels lie on the frame without their borders |
+| 20 | keys for everything | the page's own, below ([Keys](#keys)) |
+
+### Step 2: the medium items
+
+| # | Orca | Here now |
+| --- | --- | --- |
+| 1 | no title bar over the centre: the session is a tab with its agent's state | the centre's head is one line of 44 px: the session's title is a tab with its state glyph, the project and branch beside it in small type, then Chat / CLI and the panels button. A phone keeps the title over the project and branch |
+| 5 | project → worktree card (name, branch, "primary") → its sessions indented | under each project the sessions are grouped by where they work: the checkout first, then each worktree under its branch (`placesOf`); a row under its place no longer repeats where it works. Pinned sessions stay in their own group above |
+| 9 | group and sort the sidebar, "needs attention" first among them | the view options add Order: Recent first, or Needs attention first (waiting for the person, then working, then failed, then the rest, newest first within each; `attentionFirst`), kept in this browser (`space.develop.sort`); Alt ↑ ↓ and Alt 1–9 follow it. Grouping by status or pull request was not taken |
+| 11 | a new worktree starts from a branch, a pull request or an issue | New session's New worktree has Start from: a branch (the repository's branches are offered), `origin/<branch>`, or `#<n>` for a pull request, whose head branch is fetched through `gh` (a fork's pull request is refused). Empty is the default branch, as before. Issues, and making several at once, were not taken |
+| 16 | the diff opens wide, side by side | Changes has Side by side (old lines left, new right, a hunk's deletions beside its additions; `splitRows`), kept in this browser (`space.develop.diffSplit`); comments work on either side. The panels' expand button lays them over the conversation on a page wider than 1100 px, and back. The file tree beside the diff was not taken |
+| 17 | several terminals a worktree | the Terminal panel has up to four shells a session, as tabs (+ opens one, × closes all but the first); each keeps its own process while the page is open, like the first |
+| 18 | search in the files | Files has a search box: the lines that hold the words, grouped by file, a click opens the file at that line (`GET …/grep`). Editing files was not taken |
+| 21 | the jump palette (⌘K): sessions, "needs you" first | ⌘/Ctrl K opens a box over the page: the sessions whose title, project or branch hold the words (waiting ones first), then what was said in the conversations (the sidebar search's route), then New session in a project the words name (or the one kept from last time when nothing matched). ↑ ↓ Enter Escape |
+
+### Step 3: the large items
+
+| # | Orca | Here now |
+| --- | --- | --- |
+| 2 | the centre is a worktree's tabs and splits: the agent, terminals, diffs and a browser beside each other, the layout kept per worktree | the centre's head holds a tab strip: the session's conversation, then the Terminal and the Preview once opened (+), and Split. One split, two panes side by side, the handle between them dragged (or ← →; a double click halves it); each session's tabs and split kept in this browser ([The centre](#the-centre)). Diffs stay in Changes, which expands over the conversation (step 2, item 16). Nested or arbitrary splits were not taken |
+| 15 | the right sidebar holds files, source control and checks; terminals and the browser open in the centre | the right panel keeps Changes, Files and Pull request; the Terminal and the Preview moved to the centre's tabs, with the same bodies (`panels/Terminal.tsx`, `panels/Preview.tsx`) and the same requests (`runInTerminal` opens the centre's Terminal). Its tabs stay words, not Orca's icons |
+
+### The centre
+
+`DevelopCentre.tsx` (the strip and the panes) and `centre-rules.ts` (what a click does, without React):
+
+- **Tabs.** The conversation is the first tab and never closes; on a page wider than a phone it shows
+  the session's state and title (the heading stays for a reader), on a phone the head keeps the title
+  and the tab says Session. + opens the Terminal or the Preview, × closes one. A tab picked goes to
+  the focused pane (a click or the focus inside a pane focuses it); one shown already only takes
+  the focus. ← → Home End move between the tabs.
+- **Split.** Split puts the conversation on the left and the tab shown (or the first other open
+  one, or a new Terminal) on the right; Split again joins and keeps the focused pane's tab. Asked
+  for while split (+, or `runInTerminal`), a tab goes to the pane that does not hold the
+  conversation. Closing a tab that a pane shows gives that pane the conversation, or joins.
+- **Drawn once.** A tab is drawn the first time it shows and kept, hidden, while it stays open, so the
+  conversation keeps its scroll and draft, a shell its screen and the Preview its page; the panes are
+  one parent placed by CSS order, so a tab moving between them is not drawn again. A terminal takes
+  the focus when first drawn, as in the panel before.
+- **Kept.** `space.develop.centre` holds each session's tabs and split (those with more than the
+  conversation; the 40 highest session ids), `space.develop.split` the split's share (25 to 75 %).
+- **A phone** puts the strip on a row of its own under the head and shows only the focused pane:
+  no Split and no handle. The drawer and the panels' sheet are as before.
+
+### Keys
+
+While the page shows, outside a dialog over it (`developKey` in `develop-rules.ts`; Orders uses the same
+letters where the two share an action):
+
+| Keys | Does |
+| --- | --- |
+| ⌘/Ctrl K | the jump palette (Step 2, item 21) |
+| Alt N | New session in the project kept from last time |
+| Alt A | the next session that needs you |
+| Alt ↑ / Alt ↓ | the previous or next session, in the sidebar's order (pinned first), wrapping |
+| Alt 1 … Alt 9 | the first to ninth session in that order |
+| Alt B | show or hide the sidebar (the drawer on a phone) |
+| Alt P | show or hide the panels |
+| ? | the keys sheet (outside a text field) |
+
+Orca's own (⌘N, ⌘T, ⌘W, ⌘L, ⌘1–9) are the browser's in a web page, so the page keeps off ⌘ except
+for ⌘K, which the panel already gives to search. Alt is read by its physical key (`code`), so a
+layout's Option characters do not matter; on a Mac, Option with a letter types a character, which
+the page takes instead while a key of its own is pressed. None fires while an IME composes.
 
 ## Integration pass
 

@@ -69,6 +69,8 @@ export const localSpaceFeature: Feature = {
     let update: LocalUpdate | undefined;
     let action: LocalSpaceView["action"];
     let error: string | undefined;
+    /** An upgrade is installing: one installer over the prefix at a time, and no Start/Stop meanwhile. */
+    let upgrading = false;
     const publish = () => ctx.state.feature("local-space", last ? localView(last, { ...(update ? { update } : {}), ...(action ? { action } : {}), ...(error ? { error } : {}) }) : LOCAL_LOADING);
     publish();
 
@@ -90,7 +92,7 @@ export const localSpaceFeature: Feature = {
         .finally(() => (looking = undefined)));
 
     const run = async (what: NonNullable<LocalSpaceView["action"]>, fn: () => Promise<{ ok: boolean; error?: string }>) => {
-      if (action) return { ok: false as const, error: "busy" };
+      if (action || upgrading) return { ok: false as const, error: "busy" };
       action = what;
       error = undefined;
       publish();
@@ -108,6 +110,15 @@ export const localSpaceFeature: Feature = {
 
     /** Installs the newer payload over the managed Server; `idleOnly` at launch. */
     const upgrade = async (idleOnly: boolean) => {
+      if (action || upgrading) return { ok: false as const, error: "busy" };
+      upgrading = true;
+      try {
+        return await installUpgrade(idleOnly);
+      } finally {
+        upgrading = false;
+      }
+    };
+    const installUpgrade = async (idleOnly: boolean) => {
       const version = last?.payload?.version ?? "";
       const hooks: InstallHooks = {
         onStage: () => {

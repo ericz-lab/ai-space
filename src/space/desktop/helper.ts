@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { quiet } from "../runtimes/process.ts";
 import { resolveHome } from "../workspace.ts";
 import { macHelperPath, probeMac } from "./macos.ts";
 import { GNOME_SHELL } from "./virtual.ts";
@@ -269,11 +270,6 @@ function defaultArgv(): string[] {
   const bin = macHelperPath();
   if (!bin) throw new Error("the macOS helper is not built (see the desktop status)");
   return [bin];
-}
-
-/** A write to a helper that already exited fails later, as a rejected promise (EPIPE on Windows): its exit reports it. */
-function quiet(r: unknown): void {
-  if (r instanceof Promise) r.catch(() => {});
 }
 
 async function* iterate(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {

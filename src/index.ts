@@ -40,6 +40,8 @@ import { DesktopService, DesktopStore, createDesktopRoutes } from "./space/deskt
 import { LIVEDESK_DELEGATE_TAG, createLivedesk } from "./space/livedesk/index.ts";
 import { DEVELOP_TITLE_TAG, DevelopService, DevelopStatus, DevelopStatusStore, DevelopStore, TurnLog, createDevelopRoutes, developReplyPort } from "./space/develop/index.ts";
 import { PanelService } from "./space/develop/panels.ts";
+import { pullRequestBase, recentBranches } from "./space/develop/branches.ts";
+import { runGh } from "./space/worktrees/pr.ts";
 import { createDevelopPanelRoutes } from "./space/develop/panels-api.ts";
 import { DevelopCli, chatTarget } from "./space/develop/cli.ts";
 import { createDevelopCliRoutes } from "./space/develop/cli-api.ts";
@@ -52,7 +54,7 @@ import { manifestFor } from "./space/panel/registry.ts";
 import { createDevelopRewindRoutes } from "./space/develop/rewind-api.ts";
 import { RewindService, RewindStore } from "./space/develop/rewind-service.ts";
 import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
-import { MeshRoad, Router, applyEnvOverrides, createDirectProbeRoutes, createRouterRoutes, directOriginRule, loopbackUrl, panelOrigin } from "./space/router/index.ts";
+import { MeshRoad, Router, applyEnvOverrides, createDirectProbeRoutes, createNearRoutes, createRouterRoutes, directOriginRule, loopbackUrl, panelOrigin } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
 import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRoutes } from "./space/usage/index.ts";
 import { FeedbackService, FeedbackStore, PeerFeedbackSync, createFeedbackPeerServeRoutes, createFeedbackRoutes, deployFromOrigin, fixOrders, fixerModels, fixerPort, localFixer, peerFixer, todoSinkFor } from "./space/feedback/index.ts";
@@ -84,12 +86,12 @@ import { ServiceClient, ServiceTokens, createCounterpartRoutes, createServiceFor
 import { runPackageTask } from "./space/packages/tasks.ts";
 import { loadAppEnv } from "./space/scheduler/targets.ts";
 import { PackageLifecycle } from "./space/packages/lifecycle.ts";
-import { createPackagePanelRoutes } from "./space/packages/panel.ts";
+import { ENTRY_HINTS, createPackagePanelRoutes } from "./space/packages/panel.ts";
 import { type Config, backupTaskDefaults, openBackups, openStorage } from "./space/config.ts";
 import { SHARED_SKILLS } from "./space/paths.ts";
 import { run } from "./cli/main.ts";
 import { bearer, guardBrowserWrites, personsClient, tokenEquals } from "./space/auth/caller.ts";
-import { guardHosts, hostRules, localViewer } from "./space/auth/hosts.ts";
+import { guardHosts, hostRules, localViewer, unknownHost } from "./space/auth/hosts.ts";
 import { createMeshRoutes } from "./space/mesh/api.ts";
 import { MeshListener, type MeshRoutes } from "./space/mesh/listener.ts";
 import { MeshReader } from "./space/mesh/status.ts";
@@ -190,11 +192,14 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const packageLinks = new PackageLinks(packageConnections, {
     env,
     mesh,
+    log: (line) => console.log(line),
     name: config.name,
     handle: (_connection, meta, body, signal) => packageGateway.local(meta, body, signal),
     open: (connection, meta) => packageGateway.openFor(connection.id, meta.app as string, meta.path ?? "/", { local: meta.local === true, ...(meta.road === "mesh" ? { road: "mesh" as const } : {}) }),
     // Sent with the catalogue while the router's mesh site is up (docs/router.md#the-mesh-origin).
     meshOrigin: () => packageGateway.meshOrigin(),
+    // Sent with the catalogue while the gateway has a direct origin (docs/router.md#the-direct-origin).
+    directOrigin: () => packageGateway.directOrigin(),
     // Installed packages, then spec-1 apps with a service port, API-only (docs/app-packages.md#source-apps-over-a-connection).
     apps: () => [...packageStore.installed().filter((o) => packageRuntime.get(o.app)).map((o) => {
       const app = packageRuntime.get(o.app)!;
@@ -556,7 +561,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     if (backup && manifest.tasks.some((t) => t.name === BACKUP_TASK)) throw new Error(`task name "${BACKUP_TASK}" is reserved for ai-space's backup task; rename it, or set backup: false to bring your own`);
     // An app with an assistant opens on its direct origin for a viewer at this machine, through the panel's open entry.
     const localOpen = localOpenFor(manifest, localUrl, handoff);
-    await registry.set(manifest.spec === 2 && packageRuntime.get(manifest.app)?.manifest.launch ? { ...manifest, url: `/_space/apps/${encodeURIComponent(manifest.app)}` } : manifest, { localUrl, ...(localOpen ? { localOpen } : {}) });
+    await registry.set(manifest.spec === 2 && packageRuntime.get(manifest.app)?.manifest.launch ? { ...manifest, url: `/_space/apps/${encodeURIComponent(manifest.app)}?${ENTRY_HINTS}` } : manifest, { localUrl, ...(localOpen ? { localOpen } : {}) });
     // After storage, so the unit's environment has the app's space.env. Never throws: a unit that
     // fails is recorded and shows on the Services list, the rest of the app still registers.
     if (manifest.spec !== 2) await supervisor.apply(manifest);
@@ -655,7 +660,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const isLocalViewer = (req: Request, server: unknown) => localViewer(req, server, { on: config.localOpen, client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) });
   const panelRoutes = createPanelRoutes({
     localViewer: isLocalViewer,
-    ...(config.router.direct ? { direct: { origins: () => router.directOrigins(), space: packageStore.spaceId, open: (app: string) => (handoff === "ticket" && opensSignedIn(registry.get(app)?.manifest) ? `/_space/open/${encodeURIComponent(app)}` : undefined) } } : {}),
+    ...(config.router.direct ? { direct: { origins: () => router.directOrigins(), space: packageStore.spaceId, open: (app: string) => (handoff === "ticket" && opensSignedIn(registry.get(app)?.manifest) ? `/_space/open/${encodeURIComponent(app)}` : undefined), site: (app: string) => (packageRuntime.get(app)?.manifest.launch ? packageGateway.directSite(app) : undefined) } } : {}),
     // A package's origin on the mesh origin, where the panel probes `/_space/mesh` (docs/router.md#the-mesh-origin).
     ...(meshRoad ? { mesh: { site: (app: string) => (packageRuntime.get(app)?.manifest.launch ? packageGateway.meshSite(app) : undefined), space: packageStore.spaceId } } : {}),
     // "Add an app from a link" reads the page on whichever runtime this space has, as every other
@@ -730,8 +735,12 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Run tokens: a Director turn's SPACE_RUN_TOKEN, the only credential the delegation routes take from an agent.
   const runTokens = new RunTokens(agentRuns);
   const callerApp = (req: Request) => callerAppOf(req, { operatorToken: config.apiToken, hubToken: config.hubToken, isDevice: (t) => Boolean(auth.verifyDevice(t)), appForToken: (t) => storage.appForToken(t) });
+  // The names this Space answers (DNS rebinding; src/space/auth/hosts.ts): guardHosts below, and the `self` routes that take the owner without a token.
+  const knownHosts = hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}), ...(config.router.mesh ? { mesh: config.router.mesh.domain } : {}) });
   /** For routes under the gate's `self` policy that also take a run token: undefined for the owner, else the refusal. */
   const selfOwner = (refusal: string) => async (req: Request): Promise<Response | undefined> => {
+    const unknown = unknownHost(req, knownHosts);
+    if (unknown) return unknown;
     const refused = config.auth === "builtin" ? await gateCheck(req, "owner", { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async () => false }) : undefined;
     if (refused) return refused;
     return (await callerApp(req)) === null ? undefined : new Response(JSON.stringify({ ok: false, error: refusal }), { status: 403, headers: { "content-type": "application/json" } });
@@ -966,11 +975,13 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     turns: { before: (s) => developPanels.beforeTurn(s), started: (id, runId) => void developPanels.turnStarted(id, runId) },
     rewind: developRewind,
     worktrees: {
-      add: async (repo, name) => {
+      add: async (repo, name, base) => {
         const main = await worktrees.mainCheckout(repo);
-        const { worktree } = await worktrees.add({ repo, ...(name ? { name } : {}) }, { topicId: null, delegationId: null, agent: null });
+        const { worktree } = await worktrees.add({ repo, ...(name ? { name } : {}), ...(base ? { base } : {}) }, { topicId: null, delegationId: null, agent: null });
         return { id: worktree.id, path: join(worktree.path, relative(main, repo)), branch: worktree.branch };
       },
+      prBase: (repo, n) => pullRequestBase(runGh, repo, n),
+      branches: (repo) => recentBranches(repo),
       get: (id) => worktrees.get(id),
       restore: (id) => worktrees.restore(id),
     },
@@ -1188,6 +1199,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["public", createIdentityRoutes({ version, id: packageStore.spaceId, name: config.name, token: config.apiToken, uptime: () => uptime.summary() })],
       ["owner", createUptimeRoutes({ uptime, token: config.apiToken, appForToken: (t) => storage.appForToken(t) })],
       ["owner", panelRoutes],
+      // Which Spaces dial this one from the browser's network, for the panel's direct probe (docs/router.md#the-near-hint).
+      ["owner", createNearRoutes({ on: config.directAuto, client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }), spaces: (address) => packageLinks.near(address) })],
       ["owner", createPackageRoutes({ installer: packageInstaller, token: config.apiToken, trustedKeys: packageTrustKeys, runtime: packageRuntime, lifecycle: packageLifecycle, activate: activatePackage })],
       ["owner", createActivityRoutes({ token: config.apiToken, tasks: () => scheduler.running(), modelCalls: () => model.inFlight(), agentTurns: () => agentRuns.running(), terminals: () => terminal.status().active, packageChanges: () => packageInstaller.busy + packageLifecycle.busy })],
       ["owner", createStudioRoutes({ ...studioDeps, token: config.apiToken })],
@@ -1355,7 +1368,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Each module types its own table; the merged one is a plain record, hence the cast.
   // A name this space does not know, without a credential, is refused (DNS rebinding; src/space/auth/hosts.ts).
   const served = guardHosts(guardBrowserWrites(gateRoutes(routes, policies, { mode: config.auth, auth, operatorToken: config.apiToken, isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)) })), policies, {
-    rules: hostRules({ panelHost: config.router.panelHost, domain: config.router.domain, allowed: config.allowedHosts, ...(config.router.direct ? { direct: config.router.direct.domain } : {}), ...(config.router.mesh ? { mesh: config.router.mesh.domain } : {}) }),
+    rules: knownHosts,
     hasCredential: async (req) => {
       const t = bearer(req);
       if (!t) return false;

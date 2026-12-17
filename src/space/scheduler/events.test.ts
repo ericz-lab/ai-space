@@ -53,6 +53,21 @@ describe("payload", () => {
     expect(JSON.parse(env.SPACE_EVENTS!)).toHaveLength(2);
   });
 
+  test("SPACE_EVENTS keeps the newest events that fit in bytes and counts the rest", () => {
+    const big = (name: string) => ev(name, { text: "é".repeat(30_000) }); // 60 KB, 30 000 characters
+    const env = eventEnv("event", [big("a"), big("b"), big("c")]);
+    expect(JSON.parse(env.SPACE_EVENTS!).map((e: { name: string }) => e.name)).toEqual(["feed/c"]);
+    expect(env.SPACE_EVENTS_TRUNCATED).toBe("2");
+    expect(JSON.parse(env.SPACE_EVENT!).name).toBe("feed/c");
+    expect(eventEnv("event", [ev("a"), ev("b")]).SPACE_EVENTS_TRUNCATED).toBeUndefined();
+
+    const alone = eventEnv("event", [ev("a", { text: "x".repeat(110_000) })]);
+    expect(alone.SPACE_EVENTS).toBeUndefined();
+    expect(alone.SPACE_EVENTS_TRUNCATED).toBe("1");
+    expect(JSON.parse(alone.SPACE_EVENT!).name).toBe("feed/a");
+    expect(eventEnv("event", [ev("a", { text: "x".repeat(140_000) })]).SPACE_EVENT).toBeUndefined();
+  });
+
   test("the prompt section lists the events as JSON", () => {
     const one = eventPromptSection([ev("a")]);
     expect(one).toContain("## Events");

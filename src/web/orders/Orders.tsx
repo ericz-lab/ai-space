@@ -593,8 +593,8 @@ const SHORTCUTS: [string, Key][] = [
   ["Esc", "orders.keys.escape"],
 ];
 
-/** The keys, in a small sheet over the window. */
-export function ShortcutSheet({ onClose }: { onClose: () => void }) {
+/** The keys, in a small sheet over the window; the Develop page passes its own rows, and a note or none. */
+export function ShortcutSheet({ onClose, rows = SHORTCUTS, note = "orders.keys.slash" }: { onClose: () => void; rows?: [string, Key][]; note?: Key | null }) {
   const { t } = useLang();
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => ref.current?.focus(), []);
@@ -607,14 +607,14 @@ export function ShortcutSheet({ onClose }: { onClose: () => void }) {
           <IconButton icon="close" label={t("common.close")} onClick={onClose} />
         </div>
         <dl className="orders-keys">
-          {SHORTCUTS.map(([k, key]) => (
+          {rows.map(([k, key]) => (
             <div key={key}>
               <dt>{k.split(" ").map((p, i) => <kbd key={i}>{p}</kbd>)}</dt>
               <dd>{t(key)}</dd>
             </div>
           ))}
         </dl>
-        <p className="orders-quiet">{t("orders.keys.slash")}</p>
+        {note && <p className="orders-quiet">{t(note)}</p>}
       </div>
     </div>
   );

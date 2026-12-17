@@ -127,7 +127,8 @@ function whyNot(runtime: RuntimeAdapter, input: RunInput): string | undefined {
 /** One candidate of a call: the first choice or a fallback entry, resolved here. */
 type Candidate = { label: string; runtime?: RuntimeAdapter; model?: string; note: TraceCandidate; first?: true };
 
-type Inflight = { mode?: RunInput["mode"]; app: string; tag: string; model: string; promptChars: number; startedAt: number };
+/** A call in flight; `drained` is the interrupted row `drain` wrote for it, which the call's own write then returns instead of adding a second. */
+type Inflight = { mode?: RunInput["mode"]; app: string; tag: string; model: string; promptChars: number; startedAt: number; drained?: ModelCall };
 
 export class ModelService {
   readonly store: ModelStore;
@@ -225,8 +226,9 @@ export class ModelService {
    * still carries the whole answer. `source` is recorded with the call: which layer chose the model.
    */
   async run(app: string, input: RunInput, signal?: AbortSignal, onDelta?: OnDelta, source?: CallChoice, origin: Origin = "run"): Promise<RunResult> {
-    const p = this.execute(app, input, signal, onDelta, source, origin);
-    this.inflight.set(p, { mode: input.mode ?? (input.tools.length || input.files?.length ? undefined : "slim"), app, tag: input.tag, model: input.model, promptChars: input.prompt.length, startedAt: this.now() });
+    const entry: Inflight = { mode: input.mode ?? (input.tools.length || input.files?.length ? undefined : "slim"), app, tag: input.tag, model: input.model, promptChars: input.prompt.length, startedAt: this.now() };
+    const p = this.execute(app, input, signal, onDelta, source, origin, entry);
+    this.inflight.set(p, entry);
     try {
       return await p;
     } finally {
@@ -247,8 +249,9 @@ export class ModelService {
    * tokens the runtime reported for driving its image tool; what the tool itself cost is not reported.
    */
   async image(app: string, input: ImageRunInput, signal?: AbortSignal, source?: ModelSource, origin: Origin = "run"): Promise<ImageResult> {
-    const p = this.executeImage(app, input, signal, source, origin);
-    this.inflight.set(p, { app, tag: input.tag, model: input.model, promptChars: input.prompt.length, startedAt: this.now() });
+    const entry: Inflight = { app, tag: input.tag, model: input.model, promptChars: input.prompt.length, startedAt: this.now() };
+    const p = this.executeImage(app, input, signal, source, origin, entry);
+    this.inflight.set(p, entry);
     try {
       return await p;
     } finally {
@@ -256,8 +259,9 @@ export class ModelService {
     }
   }
 
-  private async executeImage(app: string, input: ImageRunInput, signal?: AbortSignal, source?: ModelSource, origin: Origin = "run"): Promise<ImageResult> {
+  private async executeImage(app: string, input: ImageRunInput, signal?: AbortSignal, source?: ModelSource, origin: Origin = "run", entry?: Inflight): Promise<ImageResult> {
     const row = (runtime: RuntimeAdapter | undefined, model: string, outcome: ImageRunOutcome, startedAt: number, durationMs: number) =>
+      entry?.drained ??
       this.store.add({
         app, tag: input.tag, model: outcome.model ?? model, runtime: runtime && !this.isGateway(runtime) ? runtime.name : undefined, ...(runtime?.machine ? { machine: runtime.machine } : {}), ...(source ? { modelSource: source } : {}),
         backend: outcome.backend, origin, status: outcome.ok ? "ok" : "error", error: outcome.ok ? undefined : outcome.error,
@@ -311,13 +315,13 @@ export class ModelService {
     const left = [...this.inflight.values()];
     const at = this.now();
     for (const e of left) {
-      this.store.add({ mode: e.mode, app: e.app, tag: e.tag, model: e.model, backend: this.backend as ModelCall["backend"], origin: "run", status: "error", error: INTERRUPTED, startedAt: e.startedAt, durationMs: Math.max(0, at - e.startedAt), promptChars: e.promptChars });
+      e.drained = this.store.add({ mode: e.mode, app: e.app, tag: e.tag, model: e.model, backend: this.backend as ModelCall["backend"], origin: "run", status: "error", error: INTERRUPTED, startedAt: e.startedAt, durationMs: Math.max(0, at - e.startedAt), promptChars: e.promptChars });
       this.log(`${e.app}/${e.tag} (${e.model}): ${INTERRUPTED}`);
     }
     return { finished: started - left.length, interrupted: left.length };
   }
 
-  private async execute(app: string, input: RunInput, signal?: AbortSignal, onDelta?: OnDelta, choice?: CallChoice, origin: Origin = "run"): Promise<RunResult> {
+  private async execute(app: string, input: RunInput, signal?: AbortSignal, onDelta?: OnDelta, choice?: CallChoice, origin: Origin = "run", entry?: Inflight): Promise<RunResult> {
     const source = typeof choice === "object" ? choice.source : choice;
     const skippedLayers = typeof choice === "object" && choice.skipped?.length ? choice.skipped : undefined;
     let target: { runtime: RuntimeAdapter; model: string } | undefined;
@@ -328,13 +332,13 @@ export class ModelService {
       // Recorded too: an app asking for a runtime this space lacks, or for this machine's environment
       // on another, shows up in the ledger as its own error (under that runtime and machine when known).
       const outcome: RunOutcome = { ok: false, error: (e as Error).message, backend: (target?.runtime.backend ?? this.backend) as RunOutcome["backend"] };
-      return { outcome, call: this.record(app, target ? { ...input, model: target.model } : input, target?.runtime, outcome, this.now(), 0, source, origin, skippedLayers ? { trace: { skippedLayers, tries: [] } } : {}) };
+      return { outcome, call: this.record(app, target ? { ...input, model: target.model } : input, target?.runtime, outcome, this.now(), 0, source, origin, skippedLayers ? { trace: { skippedLayers, tries: [] } } : {}, entry) };
     }
     const candidates = this.candidates(input, target, origin);
     if (!(await this.acquire(signal))) {
       // Cancelled while queued: it never ran, but the ledger still shows the request.
       const outcome: RunOutcome = { ok: false, error: "aborted", backend: target.runtime.backend };
-      return { outcome, call: this.record(app, { ...input, model: target.model }, target.runtime, outcome, this.now(), 0, source, origin, skippedLayers ? { trace: { skippedLayers, tries: [] } } : {}) };
+      return { outcome, call: this.record(app, { ...input, model: target.model }, target.runtime, outcome, this.now(), 0, source, origin, skippedLayers ? { trace: { skippedLayers, tries: [] } } : {}, entry) };
     }
     const startedAt = this.now();
     const deadline = startedAt + input.timeoutMs;
@@ -405,7 +409,7 @@ export class ModelService {
       ...(fellBack && tries.length ? { fallbackFrom: first.label } : {}),
       ...(tries.length ? { tries: tries.length } : {}),
       ...(trace ? { trace } : {}),
-    });
+    }, entry);
     if (fellBack && outcome.ok) this.log(`${app}/${input.tag}: answered by ${used.label}, fallback from ${first.label}`);
     return { outcome, call };
   }
@@ -452,7 +456,8 @@ export class ModelService {
     return {};
   }
 
-  private record(app: string, input: RunInput, runtime: RuntimeAdapter | undefined, outcome: RunOutcome, startedAt: number, durationMs: number, source?: ModelSource, origin: Origin = "run", extra: Pick<ModelCall, "fallbackFrom" | "tries" | "trace"> = {}): ModelCall {
+  private record(app: string, input: RunInput, runtime: RuntimeAdapter | undefined, outcome: RunOutcome, startedAt: number, durationMs: number, source?: ModelSource, origin: Origin = "run", extra: Pick<ModelCall, "fallbackFrom" | "tries" | "trace"> = {}, entry?: Inflight): ModelCall {
+    if (entry?.drained) return entry.drained;
     return this.store.add({
       app,
       tag: input.tag,

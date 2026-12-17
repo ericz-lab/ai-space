@@ -11,6 +11,8 @@ test("connection ls says which channels ride the mesh, and how", async () => {
     row({ id: "c2", remoteName: "seoul", mesh: { node: "seoul", path: "relay" } }),
     row({ id: "c3", remoteName: "box", mesh: { node: "box", path: "idle" } }),
     row({ id: "c4", remoteName: "hub", connected: false, error: "the endpoint is not on the mesh" }),
+    row({ id: "c5", remoteName: "laptop", direction: "incoming", connected: false, error: "remote Space stopped answering", lastHeard: "2026-12-15T08:00:00.000Z" }),
+    row({ id: "c6", remoteName: "box", lastHeard: "2026-12-15T08:00:00.000Z" }),
   ];
   const r = await runCli(["connection", "ls"], (t) => t.scripted.reply({ status: 200, body: { ok: true, spaceId: "s", connections } }));
   expect(r.code).toBe(0);
@@ -20,6 +22,9 @@ test("connection ls says which channels ride the mesh, and how", async () => {
   expect(r.out.find((l) => l.startsWith("c3 "))).toMatch(/ mesh /);
   expect(r.out.find((l) => l.startsWith("c4 "))).toContain("down: the endpoint is not on the mesh");
   expect(r.out.find((l) => l.startsWith("c4 "))).not.toContain("mesh (");
+  // A channel that went quiet says when the other Space was last heard; an up one does not.
+  expect(r.out.find((l) => l.startsWith("c5 "))).toContain("down: remote Space stopped answering (last heard 2026-12-15T08:00:00.000Z)");
+  expect(r.out.find((l) => l.startsWith("c6 "))).not.toContain("last heard");
 });
 
 test("connection ls says when a channel is on its fallback; create and fallback set it", async () => {

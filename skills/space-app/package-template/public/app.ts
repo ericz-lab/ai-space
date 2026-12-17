@@ -37,6 +37,7 @@ const save = (key: string, value: string) => {
 // The inline script in index.html already chose both before the first paint.
 let lang: Lang = root.lang.startsWith("zh") ? "zh" : "en";
 let theme: Theme = (root.dataset.theme as Theme | undefined) ?? "system";
+// A ?lang from the panel (docs/i18n.md#apps) is saved, so a later visit without it keeps the same language.
 if (new URLSearchParams(location.search).get("lang")) save("my-app.lang", lang);
 
 const t = (key: Key, vars: Record<string, string> = {}) =>
@@ -72,6 +73,12 @@ document.querySelector("#langs")!.addEventListener("click", (e) => {
   if (!b) return;
   lang = b.dataset.lang as Lang;
   save("my-app.lang", lang);
+  // The panel's ?lang wins on load: keep the address in step, so a reload keeps this choice.
+  const url = new URL(location.href);
+  if (url.searchParams.has("lang")) {
+    url.searchParams.set("lang", lang);
+    history.replaceState(history.state, "", url);
+  }
   paint();
 });
 document.querySelector("#theme")!.addEventListener("click", () => {
