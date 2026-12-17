@@ -415,6 +415,12 @@ What it showed:
 - Scheduling and the silent audio stream were not the cause: with frames that do not change, `WHEN_IDLE` results were answered in one to four seconds while the silence streamed.
 - The traced run's 35 `model.audio.start` against six transcripts: the model's audio came in bursts with gaps over 300 ms (`QUIET_MS`), so the trace cut one sentence into several spans; no empty audio was seen (a few tiny chunks of 4 bytes or less at a turn's start, as Google's best-practices page warns). The same run's "the task is done", said again three times over 80 s after the nudges, came with no nudge before the last three: the model spoke by itself (proactive audio cannot be turned off on `gemini-4-live`), most likely prompted by the changing frames.
 
+### Pauses
+
+When the person's turn counts as finished is the vendor's voice activity detection (`realtimeInputConfig.automaticActivityDetection` in the setup; the Live API reference and capabilities page, read 2026-12-16): `silenceDurationMs`, "the required duration of detected non-speech (e.g. silence) before end-of-speech is committed", whose internal default is "approximately 800ms" (500 to 800 ms recommended for quick turns, 100 to 200 ms "splits utterances"); `endOfSpeechSensitivity` (`END_SENSITIVITY_HIGH`, the default, ends speech more often; `END_SENSITIVITY_LOW` less often); `startOfSpeechSensitivity`; `prefixPaddingMs`. Before 2026-12-16 Live Desk sent none of them. In the voice session of that day the person's sentences were cut at their pauses ("给我放大窗口, 然后" … "放大窗口。"), and each piece started a task ([One run per intent](#one-run-per-intent)).
+
+So `LIVE_TUNING` in gemini.ts now sends `silenceDurationMs: 1200` (`DEFAULT_END_SILENCE_MS`), set by `SPACE_LIVEDESK_END_SILENCE_MS` (whole milliseconds from 200 to 5000; 0 sends nothing, the vendor's default). The trade-off: a pause of up to 1.2 s inside a sentence no longer ends the turn, and every answer starts about 0.4 s later after the person stops speaking. The sensitivities and the padding are in `LiveTuning` too and stay unset. A pause of several seconds (in that session the person went on after 12 s once) is beyond any setting here: that case is the note of a running run (`add`). Whether 1.2 s is the right value was not measured against the real model.
+
 ### What the evidence costs
 
 [Did the screen change](#did-the-screen-change) takes small pictures around each action that may change the screen. Measured on this Mac (Bun 1.4.5, a 480 x 310 JPEG of a busy picture): decoding one 1.2 to 1.8 ms once warm (4.7 ms the first time), off the JavaScript thread but for reading the PNG's rows; the mask and the comparison 0.6 to 1 ms on it; the late check's decode of the 1280 px screenshot down to 480 px about 5 ms. The helper's `snap` at 480 px was not timed on the real helper (no session was opened for this); the 1280 px one took about 35 ms in the traced run (`shot.taken`), and a 480 px one is at most that. So per action:
@@ -453,6 +459,7 @@ SPACE_LIVEDESK_BRIEF_FRONT=1     # 0 = a window not in front is never brought fo
 SPACE_LIVEDESK_OPERATOR_MODEL=   # provider/model of a gateway text model with pictures and tools on an openai base: the Operator; empty = single-model mode
 SPACE_LIVEDESK_OPERATOR=1        # 0 = single-model mode even with an Operator model set
 SPACE_LIVEDESK_OPERATOR_EFFORT=  # none, minimal, low, medium or high: sent as reasoning_effort; empty = the model's default
+SPACE_LIVEDESK_END_SILENCE_MS=1200  # the pause (ms) that ends the person's turn, the realtime model's voice activity detection; 0 = the vendor's default (#pauses)
 SPACE_LIVEDESK_FAKE=0            # 1 = the dry run below (turns Live Desk on by itself)
 SPACE_LIVEDESK_TRACE=0           # 1 = each session's trace to <data dir>/livedesk/trace/<session id>.jsonl, the newest 20 kept
 ```

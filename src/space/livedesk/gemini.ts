@@ -78,8 +78,43 @@ const GEMINI_25: ModelRules = { behavior: "any", scheduling: true, language: fal
  *
  * The session core keeps the changing frames away instead while the model works (session.ts `FRAMES_WHILE_WORKING`).
  */
-export type LiveTuning = { thinkingLevel?: string; mediaResolution?: string; turnCoverage?: string };
-export const LIVE_TUNING: LiveTuning = {};
+export type LiveTuning = {
+  thinkingLevel?: string;
+  mediaResolution?: string;
+  turnCoverage?: string;
+  /**
+   * The vendor's voice activity detection (`realtimeInputConfig.automaticActivityDetection`, docs/livedesk.md#pauses):
+   * `endSilenceMs` is `silenceDurationMs`, "the required duration of detected non-speech before end-of-speech is
+   * committed"; `endSensitivity` `endOfSpeechSensitivity` (`END_SENSITIVITY_HIGH`, the default, ends speech more
+   * often; `END_SENSITIVITY_LOW` less often); `startSensitivity` `startOfSpeechSensitivity`; `prefixPaddingMs` the
+   * audio kept from before speech was detected. Each left out (the vendor's default) unless set.
+   */
+  endSilenceMs?: number;
+  endSensitivity?: string;
+  startSensitivity?: string;
+  prefixPaddingMs?: number;
+};
+/**
+ * The pause that ends the person's turn (`silenceDurationMs`). The capabilities page (read 2026-12-16): "The
+ * server's internal default is approximately 800ms", recommended 500 to 800 ms for quick turns. In the voice
+ * session of 2026-12-16 the person's sentences were cut at their pauses and each piece started a task, so
+ * Live Desk waits longer: 1200 ms, at the cost of every answer starting about 0.4 s later after the person
+ * stops. `SPACE_LIVEDESK_END_SILENCE_MS` sets it (0: the vendor's default).
+ */
+export const DEFAULT_END_SILENCE_MS = 1200;
+export const LIVE_TUNING: LiveTuning = { endSilenceMs: DEFAULT_END_SILENCE_MS };
+
+/** `realtimeInputConfig` as the tuning asks it, or undefined when it asks nothing. */
+function realtimeInputConfig(t: LiveTuning): Fields | undefined {
+  const vad: Fields = {
+    ...(t.startSensitivity ? { startOfSpeechSensitivity: t.startSensitivity } : {}),
+    ...(t.endSensitivity ? { endOfSpeechSensitivity: t.endSensitivity } : {}),
+    ...(t.prefixPaddingMs !== undefined ? { prefixPaddingMs: t.prefixPaddingMs } : {}),
+    ...(t.endSilenceMs ? { silenceDurationMs: t.endSilenceMs } : {}),
+  };
+  const out: Fields = { ...(t.turnCoverage ? { turnCoverage: t.turnCoverage } : {}), ...(Object.keys(vad).length ? { automaticActivityDetection: vad } : {}) };
+  return Object.keys(out).length ? out : undefined;
+}
 
 /** A model the tables do not name is taken as the current generation's. */
 export function rulesFor(model: string): ModelRules {
@@ -92,6 +127,7 @@ const SCHEDULING: Record<Scheduling, string> = { silent: "SILENT", when_idle: "W
 /** The setup message (BidiGenerateContentSetup), with a resumption handle when one is given. */
 export function setupMessage(model: string, o: Pick<RealtimeOpen, "system" | "tools" | "language">, handle?: string, tuning: LiveTuning = LIVE_TUNING): Fields {
   const rules = rulesFor(model);
+  const input = realtimeInputConfig(tuning);
   const declarations = o.tools.map((t) => declaration(t, rules));
   const language = o.language?.trim();
   return {
@@ -103,7 +139,7 @@ export function setupMessage(model: string, o: Pick<RealtimeOpen, "system" | "to
         ...(tuning.thinkingLevel && rules.thinking === "level" ? { thinkingConfig: { thinkingLevel: tuning.thinkingLevel } } : {}),
         ...(tuning.mediaResolution ? { mediaResolution: tuning.mediaResolution } : {}),
       },
-      ...(tuning.turnCoverage ? { realtimeInputConfig: { turnCoverage: tuning.turnCoverage } } : {}),
+      ...(input ? { realtimeInputConfig: input } : {}),
       ...(o.system ? { systemInstruction: { parts: [{ text: o.system }] } } : {}),
       ...(declarations.length ? { tools: [{ functionDeclarations: declarations }] } : {}),
       inputAudioTranscription: {},
@@ -156,6 +192,8 @@ export type GeminiOptions = {
   connect?: Connect;
   setupTimeoutMs?: number;
   log?: (line: string) => void;
+  /** The setup's tuning; default `LIVE_TUNING`. */
+  tuning?: LiveTuning;
 };
 
 export class GeminiLive implements RealtimeAdapter {
@@ -224,7 +262,7 @@ class Session implements RealtimeSession {
     const handle = this.handle;
     ws.onopen = () => {
       if (this.ended) return;
-      ws.send(JSON.stringify(setupMessage(this.opts.target.model, this.o, handle)));
+      ws.send(JSON.stringify(setupMessage(this.opts.target.model, this.o, handle, this.opts.tuning)));
     };
     ws.onmessage = (e) => this.message(ws, e.data);
     ws.onclose = (e) => this.closed(ws, e.code, e.reason);

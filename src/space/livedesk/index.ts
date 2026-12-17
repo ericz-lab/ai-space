@@ -6,6 +6,7 @@ import { createLivedeskRoutes, delegateThrough, ledgerRow, LivedeskService, type
 import { type LivedeskConfig, loadLivedeskConfig } from "./config.ts";
 import { FakeDeskHost } from "./fake_host.ts";
 import { FAKE_MODEL, FAKE_OPERATOR, FakeModel, FakeOperatorModel } from "./fake_model.ts";
+import { LIVE_TUNING } from "./gemini.ts";
 import { gatewayOperatorModel } from "./operator.ts";
 import { openDeskHost } from "./host.ts";
 import { type RealtimeSource, resolveRealtime } from "./model.ts";
@@ -47,7 +48,7 @@ export function createLivedesk(opts: {
   const trace = opts.env.SPACE_LIVEDESK_TRACE === "1" ? traceFiles(join(opts.dataDir, "livedesk", "trace"), log) : undefined;
   const service = new LivedeskService({
     config,
-    resolveModel: fake ? () => ({ adapter: new FakeModel({ log }), model: FAKE_MODEL }) : () => resolveRealtime(opts.gateway, config.model, { log }),
+    resolveModel: fake ? () => ({ adapter: new FakeModel({ log }), model: FAKE_MODEL }) : () => resolveRealtime(opts.gateway, config.model, { log, tuning: { ...LIVE_TUNING, endSilenceMs: config.endSilenceMs } }),
     openHost: fake ? async () => new FakeDeskHost({ viewOnly: config.viewOnly }) : () => openDeskHost({ dataDir: opts.dataDir, env: opts.env, viewOnly: config.viewOnly, log }),
     tools: (operator) => buildTools({ viewOnly: config.viewOnly, denyApps: config.denyApps, foreground: config.foreground, privateInput: config.privateInput, borrowPointer: config.borrowPointer, briefFront: config.briefFront, operator, delegate }),
     resolveOperator: fake ? () => ({ model: FAKE_OPERATOR, make: () => new FakeOperatorModel(undefined, 600) }) : () => resolveOperator(opts.gateway, config, operatorLedgerRow(opts.model)),

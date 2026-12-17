@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { GeminiLive, MAX_RESUMES, rulesFor, setupMessage, toolResponseMessage } from "./gemini.ts";
+import { DEFAULT_END_SILENCE_MS, GeminiLive, LIVE_TUNING, MAX_RESUMES, rulesFor, setupMessage, toolResponseMessage } from "./gemini.ts";
 import type { RealtimeEvent, RealtimeOpen, RealtimeSession, ToolDecl } from "./types.ts";
 
 /** A stand-in for the vendor's socket: records what was sent, lets the test answer and close. */
@@ -92,6 +92,7 @@ describe("setup", () => {
         ] }],
         inputAudioTranscription: {},
         outputAudioTranscription: {},
+        realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 1200 } },
         contextWindowCompression: { slidingWindow: {} },
         sessionResumption: {},
       },
@@ -135,11 +136,17 @@ describe("setup", () => {
 
   test("speed tuning is left out by default and sent where the model takes it", () => {
     const o = { system: "", tools: [], language: "" };
-    expect(Object.keys(setupMessage("gemini-4-live", o).setup as Record<string, unknown>)).not.toContain("realtimeInputConfig");
+    // Only the end-of-turn pause is set by default (docs/livedesk.md#pauses).
+    expect((setupMessage("gemini-4-live", o).setup as Record<string, any>).realtimeInputConfig).toEqual({ automaticActivityDetection: { silenceDurationMs: DEFAULT_END_SILENCE_MS } });
+    expect(Object.keys(setupMessage("gemini-4-live", o, undefined, {}).setup as Record<string, unknown>)).not.toContain("realtimeInputConfig");
     const tuning = { thinkingLevel: "MINIMAL", mediaResolution: "MEDIA_RESOLUTION_LOW", turnCoverage: "TURN_INCLUDES_ONLY_ACTIVITY" };
     const now = setupMessage("gemini-4-live", o, undefined, tuning).setup as Record<string, any>;
     expect(now.generationConfig).toEqual({ responseModalities: ["AUDIO"], thinkingConfig: { thinkingLevel: "MINIMAL" }, mediaResolution: "MEDIA_RESOLUTION_LOW" });
     expect(now.realtimeInputConfig).toEqual({ turnCoverage: "TURN_INCLUDES_ONLY_ACTIVITY" });
+    const vad = setupMessage("gemini-4-live", o, undefined, { endSilenceMs: 1500, endSensitivity: "END_SENSITIVITY_LOW", startSensitivity: "START_SENSITIVITY_LOW", prefixPaddingMs: 40 }).setup as Record<string, any>;
+    expect(vad.realtimeInputConfig).toEqual({ automaticActivityDetection: { silenceDurationMs: 1500, endOfSpeechSensitivity: "END_SENSITIVITY_LOW", startOfSpeechSensitivity: "START_SENSITIVITY_LOW", prefixPaddingMs: 40 } });
+    // 0: the vendor's default, nothing sent.
+    expect(Object.keys(setupMessage("gemini-4-live", o, undefined, { ...LIVE_TUNING, endSilenceMs: 0 }).setup as Record<string, unknown>)).not.toContain("realtimeInputConfig");
     // 3.8 Live refuses a thinking level; 2.5 takes a budget, which is not sent.
     for (const m of ["gemini-3.8-live", "gemini-2.5-flash-native-audio-preview-12-2025"]) {
       const g = (setupMessage(m, o, undefined, tuning).setup as Record<string, any>).generationConfig;
@@ -407,4 +414,13 @@ test("an onEvent that throws does not break the session", async () => {
   const s: RealtimeSession = await p;
   s.sendText("x");
   expect(sockets[0]!.sent).toHaveLength(2);
+});
+
+test("the adapter's tuning goes into the setup it sends (SPACE_LIVEDESK_END_SILENCE_MS)", async () => {
+  const sockets: FakeSocket[] = [];
+  const adapter = new GeminiLive({ target: { url: "wss://x", headers: {}, model: "gemini-4-live" }, connect: (u, h) => { const s = new FakeSocket(u, h); sockets.push(s); return s as unknown as WebSocket; }, tuning: { endSilenceMs: 2000 } });
+  void adapter.open({ model: "g/m", system: "", tools: [], onEvent: () => {} }).catch(() => {});
+  sockets[0]!.accept();
+  expect(JSON.parse(sockets[0]!.sent[0]!).setup.realtimeInputConfig).toEqual({ automaticActivityDetection: { silenceDurationMs: 2000 } });
+  sockets[0]!.drop(1000);
 });

@@ -1,5 +1,5 @@
 import type { RealtimeTarget } from "../gateway/types.ts";
-import { type Connect, GeminiLive } from "./gemini.ts";
+import { type Connect, GeminiLive, type LiveTuning } from "./gemini.ts";
 import type { RealtimeAdapter } from "./types.ts";
 
 /**
@@ -21,7 +21,7 @@ export type RealtimeSource = {
  */
 export type ResolvedRealtime = { adapter: RealtimeAdapter; model: string; provider: string };
 
-export function resolveRealtime(gateway: RealtimeSource | undefined, id?: string, opts: { connect?: Connect; log?: (line: string) => void } = {}): ResolvedRealtime | { error: string } {
+export function resolveRealtime(gateway: RealtimeSource | undefined, id?: string, opts: { connect?: Connect; log?: (line: string) => void; tuning?: LiveTuning } = {}): ResolvedRealtime | { error: string } {
   if (!gateway) return { error: "this space has no built-in model gateway: add a provider with a realtime model to gateway.yaml" };
   const wanted = id?.trim() || gateway.realtimeModels()[0];
   if (!wanted) return { error: "gateway.yaml has no realtime model: add a provider with preset: gemini and a model of kind realtime (docs/model-gateway.md#realtime)" };
@@ -29,6 +29,6 @@ export function resolveRealtime(gateway: RealtimeSource | undefined, id?: string
   if ("error" in target) return target;
   switch (target.protocol) {
     case "gemini":
-      return { adapter: new GeminiLive({ target, ...(opts.connect ? { connect: opts.connect } : {}), ...(opts.log ? { log: opts.log } : {}) }), model: target.id, provider: target.provider };
+      return { adapter: new GeminiLive({ target, ...(opts.connect ? { connect: opts.connect } : {}), ...(opts.log ? { log: opts.log } : {}), ...(opts.tuning ? { tuning: opts.tuning } : {}) }), model: target.id, provider: target.provider };
   }
 }
