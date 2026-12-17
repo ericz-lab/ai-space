@@ -510,6 +510,419 @@ describe.skipIf(!MAC)("macOS desktop helper", () => {
     }
   }, 300_000);
 
+  // Live Desk's commands (docs/desktop.md#live-desk-commands). The accessibility tree here is the fake
+  // one (--fake-ax): no app on this Mac is read or acted on, and nothing is injected.
+
+  /** Sends a command with an id and waits for the event of the same type and id. */
+  const ask = async (s: ReturnType<typeof session>, type: string, body: Record<string, unknown>, ms = 8000) => {
+    const id = `${type}${Math.random().toString(36).slice(2, 8)}`;
+    s.h.send({ type, id, ...body });
+    return until(() => s.events.find((e) => e.type === type && e.id === id), `${type} ${JSON.stringify(body)}`, ms);
+  };
+
+  type Node = { role: string; name?: string; value?: string; ref?: string; actions?: string[]; box?: number[]; focused?: boolean; enabled?: boolean; children?: Node[] };
+  const flat = (n: Node): Node[] => [n, ...(n.children ?? []).flatMap(flat)];
+
+  test.concurrent("ready offers snap, ax and watchInput; snap is sharp, scaled, and comes while the stream is held", async () => {
+    const s = session(await binary(), scratch, ["--fake-ax"], { maxWidth: 1280, fps: 10 });
+    const { events, h } = s;
+    try {
+      const ready = await until(() => events.find((e) => e.type === "ready"), "ready");
+      expect(ready).toMatchObject({ snap: true, ax: true });
+      expect(typeof ready.watchInput).toBe("boolean");
+      await until(() => s.frames.length >= 2, "the first frames");
+      h.send({ type: "hold" });
+      await Bun.sleep(200);
+      const small = await ask(s, "snap", { maxWidth: 640 });
+      expect(small).toMatchObject({ width: 640, height: 360 });
+      const jpeg = Buffer.from(String(small.jpeg), "base64");
+      expect(jpegSize(jpeg)).toEqual({ width: 640, height: 360 });
+      // The test pattern's picture is the stream's (1280 wide): never scaled up.
+      const big = await ask(s, "snap", { maxWidth: 4000 });
+      expect(big).toMatchObject({ width: 1280, height: 720 });
+      // A snap without an id is not answered; nothing went wrong.
+      h.send({ type: "snap", maxWidth: 800 });
+      await Bun.sleep(300);
+      expect(events.filter((e) => e.type === "snap" && e.id === undefined)).toEqual([]);
+      // The person's input is watched only when asked; the helper's own (none here) never counts.
+      h.send({ type: "watchInput", on: true });
+      await Bun.sleep(1200);
+      h.send({ type: "watchInput", on: false });
+      const seen = events.filter((e) => e.type === "userInput");
+      if (!ready.watchInput) expect(seen).toEqual([]);
+      // At most 4 a second, whoever is at this Mac.
+      expect(seen.length).toBeLessThanOrEqual(6);
+      for (const e of seen) expect(["pointer", "key"]).toContain(String(e.kind));
+      expect(events.filter((e) => e.type === "error")).toEqual([]);
+      expect(s.exit).toBeUndefined();
+    } finally {
+      h.kill();
+    }
+  }, 300_000);
+
+  test.concurrent("ax snapshot: the interactive tree, refs in order, boxes as fractions, no secret, the menu bar by root, maxNodes", async () => {
+    const s = session(await binary(), scratch, ["--fake-ax"], { maxWidth: 640, fps: 5 });
+    try {
+      await until(() => s.events.find((e) => e.type === "ready"), "ready");
+      const front = await ask(s, "ax", { op: "front" });
+      expect(front).toMatchObject({ ok: true, front: { app: "Test App", bundle: "dev.ai-space.test-app", window: "Notes" } });
+
+      const a = await ask(s, "ax", { op: "snapshot" });
+      expect(a.ok).toBe(true);
+      const snap = a.snapshot as { id: string; app: string; window: string; complete: boolean; refCount: number; tree: Node };
+      const sid = snap.id;
+      expect(sid).toMatch(/^s\d+$/);
+      expect(snap).toMatchObject({ app: "Test App", window: "Notes", complete: true });
+      const tree = snap.tree;
+      expect(tree).toMatchObject({ role: "application", name: "Test App" });
+      const [win, menubar] = tree.children!;
+      expect(win).toMatchObject({ role: "window", name: "Notes", focused: true, box: [0.0521, 0.0926, 0.4167, 0.5556] });
+      // Two nameless groups around Save collapse; the label (nothing to act on) is left out.
+      expect(win!.children!.map((n) => [n.role, n.name])).toEqual([
+        ["button", "Save"],
+        ["textfield", "Title"],
+        ["securetextfield", "Password"],
+        ["slider", "Volume"],
+        ["group", "Rows"],
+        ["button", "Off screen"],
+        ["button", "Disabled"],
+      ]);
+      const byName = Object.fromEntries(flat(tree).filter((n) => n.name).map((n) => [n.name!, n]));
+      expect(byName.Save).toEqual({ role: "button", name: "Save", ref: `@${sid}:e1`, actions: ["press"], box: [0.0625, 0.1111, 0.0417, 0.0278] });
+      expect(byName.Title).toMatchObject({ value: "Hello", actions: ["focus", "setValue"] });
+      expect(byName.Password!.value).toBeUndefined();
+      expect(byName.Volume).toMatchObject({ value: "5", actions: ["setValue", "increment", "decrement"] });
+      expect(byName["Off screen"]!.box).toBeUndefined();
+      expect(byName.Disabled!.enabled).toBe(false);
+      expect(byName.Save!.enabled).toBeUndefined();
+      // Refs in document order, one per node that can be acted on, the menu bar's last.
+      const refs = flat(tree).flatMap((n) => (n.ref ? [n.ref] : []));
+      expect(refs).toEqual(Array.from({ length: refs.length }, (_, i) => `@${sid}:e${i + 1}`));
+      expect(snap.refCount).toBe(refs.length);
+      expect(menubar).toEqual({ role: "menubar", ref: refs.at(-1) });
+
+      const menus = await ask(s, "ax", { op: "snapshot", root: menubar!.ref });
+      const mtree = (menus.snapshot as { tree: Node }).tree;
+      expect(mtree.role).toBe("menubar");
+      expect(mtree.ref).toBeDefined();
+      // File's nameless menu collapses into its one item.
+      expect(mtree.children).toMatchObject([{ role: "menubaritem", name: "File", actions: ["press"], children: [{ role: "menuitem", name: "New" }] }]);
+
+      const all = await ask(s, "ax", { op: "snapshot", interactive: false });
+      const allNodes = flat((all.snapshot as { tree: Node }).tree);
+      expect(allNodes.find((n) => n.role === "statictext")).toMatchObject({ value: "Just a label" });
+      expect(allNodes.filter((n) => n.role === "group").length).toBe(3);
+
+      const cut = await ask(s, "ax", { op: "snapshot", maxNodes: 3 });
+      const cutSnap = cut.snapshot as { complete: boolean; tree: Node };
+      expect(cutSnap.complete).toBe(false);
+      // The window's children were cut: it gets a ref with no actions, for root.
+      const cutWin = cutSnap.tree.children![0]!;
+      expect(cutWin.role).toBe("window");
+      expect(cutWin.ref).toBeDefined();
+      expect(cutWin.actions).toBeUndefined();
+      const rest = await ask(s, "ax", { op: "snapshot", root: cutWin.ref });
+      expect((rest.snapshot as { tree: Node }).tree.role).toBe("window");
+
+      expect(await ask(s, "ax", { op: "snapshot", app: "Nope" })).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      expect(await ask(s, "ax", { op: "bogus" })).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+      expect(s.events.filter((e) => e.type === "error")).toEqual([]);
+    } finally {
+      s.h.kill();
+    }
+  }, 300_000);
+
+  test.concurrent("ax act: actions on refs, a secure field refused, a gone element and an old snapshot STALE_REF", async () => {
+    const s = session(await binary(), scratch, ["--fake-ax"], { maxWidth: 640, fps: 5 });
+    const snapshot = async () => {
+      const a = await ask(s, "ax", { op: "snapshot" });
+      const nodes = flat((a.snapshot as { tree: Node }).tree);
+      return Object.fromEntries(nodes.filter((n) => n.name && n.ref).map((n) => [n.name!, n.ref!]));
+    };
+    const act = (ref: string | undefined, action: string, value?: string) => ask(s, "ax", { op: "act", ref, action, ...(value !== undefined ? { value } : {}) });
+    try {
+      await until(() => s.events.find((e) => e.type === "ready"), "ready");
+      const first = await snapshot();
+      // focused: nothing yet (the fake's focus is the last element focused); then the secure field, no snapshot made.
+      expect(await ask(s, "ax", { op: "focused" })).toMatchObject({ ok: true, focused: null });
+      expect(await act(first.Password, "focus")).toMatchObject({ ok: true });
+      expect(await ask(s, "ax", { op: "focused" })).toMatchObject({ ok: true, focused: { role: "securetextfield", secure: true, name: "Password" } });
+      expect(await act(first.Save, "press")).toEqual(expect.objectContaining({ ok: true }));
+      expect(await act(first.Title, "setValue", "World")).toMatchObject({ ok: true });
+      expect(await act(first.Title, "focus")).toMatchObject({ ok: true });
+      expect(await act(first.Volume, "increment")).toMatchObject({ ok: true });
+      expect(await act(first.Volume, "setValue", "7")).toMatchObject({ ok: true });
+      expect(await act(first.Password, "setValue", "x")).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+      expect(await act(first.Save, "increment")).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+      expect(await act(first.Save, "fly")).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+      expect(await act(first.Title, "setValue")).toMatchObject({ ok: false, code: "FAILED" });
+      const again = await ask(s, "ax", { op: "snapshot" });
+      const nodes = flat((again.snapshot as { tree: Node }).tree);
+      expect(nodes.find((n) => n.name === "Title")).toMatchObject({ value: "World", focused: true });
+      expect(nodes.find((n) => n.name === "Volume")).toMatchObject({ value: "7" });
+
+      // Row 2 goes away when "Delete row 2" is pressed: its ref is stale, and it is not in the next snapshot.
+      expect(await act(first["Delete row 2"], "press")).toMatchObject({ ok: true });
+      expect(await act(first["Row 2"], "press")).toMatchObject({ ok: false, code: "STALE_REF" });
+      expect((await snapshot())["Row 2"]).toBeUndefined();
+      expect(await act("@s999:e1", "press")).toMatchObject({ ok: false, code: "STALE_REF" });
+      expect(await act(undefined, "press")).toMatchObject({ ok: false, code: "STALE_REF" });
+
+      // Four snapshots later the first one's refs are forgotten (again + 1 above, 2 more here).
+      await snapshot();
+      await snapshot();
+      expect(await act(first.Save, "press")).toMatchObject({ ok: false, code: "STALE_REF" });
+      expect(s.events.filter((e) => e.type === "error")).toEqual([]);
+    } finally {
+      s.h.kill();
+    }
+  }, 300_000);
+
+  // docs/livedesk.md#two-pointers: an app opened or found without bringing it forward, the window at a
+  // point, one app's own focus, and input posted to one pid. Fake apps and made-up pids: with
+  // --test-input nothing is posted, the helper only says what would have gone.
+  test.concurrent("background acting: ready offers targetedInput; open, at, front's pid, focused by pid, post; select and confirm", async () => {
+    const s = session(await binary(), scratch, ["--fake-ax", "--test-input"], { maxWidth: 640, fps: 5 });
+    const plain = session(await binary(), scratch, ["--fake-ax"], { maxWidth: 640, fps: 5 });
+    try {
+      const ready = await until(() => s.events.find((e) => e.type === "ready"), "ready");
+      expect(ready.targetedInput).toBe(true);
+      expect((await until(() => plain.events.find((e) => e.type === "ready"), "ready")).targetedInput).toBe(false);
+
+      expect(await ask(s, "ax", { op: "front" })).toMatchObject({ ok: true, front: { app: "Test App", pid: 4242 } });
+      expect(await ask(s, "ax", { op: "open", app: "test app" })).toMatchObject({ ok: true, front: { app: "Test App", bundle: "dev.ai-space.test-app", window: "Notes" }, pid: 4242, launched: false, windows: 1 });
+      expect(await ask(s, "ax", { op: "open", app: "dev.ai-space.slow-app" })).toMatchObject({ ok: true, pid: 4243 });
+      expect(await ask(s, "ax", { op: "open", app: "Nope" })).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      expect(await ask(s, "ax", { op: "open", app: "" })).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      // Test App's window is 100,100 800x600 of 1920x1080.
+      expect(await ask(s, "ax", { op: "at", x: 0.25, y: 0.25 })).toMatchObject({ ok: true, at: { pid: 4242, app: "Test App", title: "Notes" } });
+      expect(await ask(s, "ax", { op: "at", x: 0.9, y: 0.9 })).toMatchObject({ ok: true, at: null });
+
+      const a = await ask(s, "ax", { op: "snapshot" });
+      const nodes = flat((a.snapshot as { tree: Node }).tree);
+      const byName = Object.fromEntries(nodes.filter((n) => n.name).map((n) => [n.name!, n]));
+      expect(byName["Row 1"]).toMatchObject({ role: "row", actions: ["press", "select"] });
+      expect(byName["Off screen"]!.actions).toEqual(["press", "confirm"]);
+      const act = (ref: string | undefined, action: string) => ask(s, "ax", { op: "act", ref, action });
+      expect(await act(byName["Row 1"]!.ref, "select")).toMatchObject({ ok: true });
+      expect(await act(byName["Off screen"]!.ref, "confirm")).toMatchObject({ ok: true });
+      expect(await act(byName.Save!.ref, "select")).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+      expect(await act(byName.Save!.ref, "raise")).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+
+      // One app's own focus: Test App's is the field focused last; another pid's is nothing here.
+      expect(await act(byName.Title!.ref, "focus")).toMatchObject({ ok: true });
+      expect(await ask(s, "ax", { op: "focused", pid: 4242 })).toMatchObject({ ok: true, focused: { role: "textfield", name: "Title" } });
+      expect(await ask(s, "ax", { op: "focused", pid: 4243 })).toMatchObject({ ok: true, focused: null });
+
+      const cursorAt = s.events.filter((e) => e.type === "cursorAt").length;
+      s.h.send({ type: "post", pid: 4242, input: { type: "pointer", x: 0.25, y: 0.25, buttons: 1 } });
+      const posted = await until(() => s.events.find((e) => e.type === "posted"), "posted");
+      expect(posted).toEqual({ type: "posted", pid: 4242, input: { type: "pointer", x: 0.25, y: 0.25, buttons: 1 } });
+      // The helper without input posts nothing and says nothing.
+      plain.h.send({ type: "post", pid: 4242, input: { type: "key", code: "Enter", key: "Enter", down: true } });
+      await Bun.sleep(300);
+      expect(plain.events.filter((e) => e.type === "posted")).toEqual([]);
+      expect(s.events.filter((e) => e.type === "cursorAt").length).toBe(cursorAt);
+      expect([...s.events, ...plain.events].filter((e) => e.type === "error")).toEqual([]);
+    } finally {
+      s.h.kill();
+      plain.h.kill();
+    }
+  }, 300_000);
+
+  // docs/livedesk.md#two-pointers: the click ladder in a fake Chromium browser whose web content is in the
+  // tree only once it was asked for: `press_at` presses a native control and only locates a web element,
+  // `find_named` finds an element by its name near a point, `click` answers for the private and borrow
+  // rungs without posting anything. No real app is hit-tested, pressed or clicked.
+  test.concurrent("press_at, find_named, click: native pressed, web located, a canvas NOT_FOUND; by name near a point; the rungs; the web tree asked for and released", async () => {
+    const s = session(await binary(), scratch, ["--fake-ax", "--test-input"], { maxWidth: 640, fps: 5 });
+    // Test Browser's window is 1000,100 800x700 of 1920x1080: fractions of those points.
+    const at = (x: number, y: number) => ({ x: x / 1920, y: y / 1080 });
+    const press = (x: number, y: number, pid = 4244) => ask(s, "ax", { op: "press_at", pid, ...at(x, y) });
+    try {
+      await until(() => s.events.find((e) => e.type === "ready"), "ready");
+      expect(await ask(s, "ax", { op: "at", ...at(1200, 300) })).toMatchObject({ ok: true, at: { pid: 4244, app: "Test Browser" } });
+      // In the page nothing is pressed (Chromium's AXPress reports success and runs no click handler): the
+      // element is located, the link around its text.
+      expect(await press(1200, 212)).toMatchObject({ ok: true, pressed: { role: "link", name: "Show 70 posts", action: "locate", web: true, hit: 'statictext "Show 70 posts"', box: [1100 / 1920, 200 / 1080, 300 / 1920, 30 / 1080].map((v) => Math.round(v * 10000) / 10000) } });
+      expect(await press(1030, 435)).toMatchObject({ ok: true, pressed: { role: "button", name: "Like", action: "locate", web: true } });
+      expect(await press(1300, 520)).toMatchObject({ ok: true, pressed: { role: "textfield", name: "Post text", action: "locate" } });
+      // Located, not focused.
+      expect(await ask(s, "ax", { op: "focused", pid: 4244 })).toMatchObject({ ok: true, focused: null });
+      const secret = await press(1300, 575);
+      expect(secret).toMatchObject({ ok: true, pressed: { role: "securetextfield", name: "Password", action: "locate" } });
+      expect(JSON.stringify(secret)).not.toContain("hunter2");
+      const canvas = await press(1300, 700);
+      expect(canvas).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      expect(String(canvas.message)).toContain('group "Canvas"');
+      expect(await press(1600, 515)).toMatchObject({ ok: false, code: "FAILED" });
+      // The browser's own toolbar is native: pressed.
+      expect(await press(1020, 120)).toMatchObject({ ok: true, pressed: { role: "button", name: "Back", action: "press" } });
+      expect(await press(1300, 120)).toMatchObject({ ok: true, pressed: { role: "textfield", action: "focus" } });
+      // Test App: its Save button, and nothing of Test Browser's at Test App's points.
+      expect(await press(140, 135, 4242)).toMatchObject({ ok: true, pressed: { role: "button", name: "Save" } });
+      expect(await press(1200, 212, 4242)).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      expect(await press(1200, 212, 0)).toMatchObject({ ok: false, code: "NOT_FOUND" });
+
+      // The snapshot of the browser holds the page: links and buttons with refs, nothing below the fold,
+      // no element listed only for Chromium's show-menu.
+      const snap = await ask(s, "ax", { op: "snapshot", app: "Test Browser" });
+      const nodes = flat((snap.snapshot as { tree: Node }).tree);
+      const web = nodes.find((n) => n.role === "webarea");
+      expect(web).toBeDefined();
+      expect(flat(web!).map((n) => [n.role, n.name])).toEqual([
+        ["webarea", "Home / X"],
+        ["link", "Show 70 posts"],
+        ["button", "Like"],
+        ["textfield", "Post text"],
+        ["button", "Disabled post"],
+        ["securetextfield", "Password"],
+      ]);
+      expect(nodes.find((n) => n.name === "Show 70 posts")).toMatchObject({ actions: ["press", "showMenu", "scrollTo"], ref: expect.any(String) });
+
+      // Released: the page is gone from the tree until it is asked for again.
+      expect(await ask(s, "ax", { op: "release" })).toMatchObject({ ok: true, released: 1 });
+      expect(await ask(s, "ax", { op: "release" })).toMatchObject({ ok: true, released: 0 });
+      expect(await press(1200, 212)).toMatchObject({ ok: true, pressed: { name: "Show 70 posts" } });
+
+      // By name near a point: the link (not its text) though the point is a little off; case and quotes do not matter.
+      const find = (x: number, y: number, name: string, pid = 4244) => ask(s, "ax", { op: "find_named", pid, name, ...at(x, y) });
+      expect(await find(1180, 240, "show 70 Posts")).toMatchObject({ ok: true, found: { role: "link", name: "Show 70 posts", web: true, distance: 10 } });
+      expect(await find(1200, 300, '"Like"')).toMatchObject({ ok: true, found: { role: "button", name: "Like" } });
+      expect(await find(1020, 120, "Back")).toMatchObject({ ok: true, found: { role: "button", name: "Back", distance: 0 } });
+      expect((await find(1020, 120, "Back")).found).not.toHaveProperty("web");
+      // Too far, or no such name: refused, saying what is at the point (and where the far one is).
+      const far = await find(1300, 700, "Show 70 posts");
+      expect(far).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      expect(String(far.message)).toContain('the point is on group "Canvas"');
+      expect(String(far.message)).toContain("elsewhere, at 651 199");
+      const none = await find(1300, 700, "Post a reply");
+      expect(String(none.message)).toContain('no element named "Post a reply" near there');
+      expect(String(none.message)).not.toContain("elsewhere");
+      // Below the fold: not on the screenshot.
+      expect(await find(1200, 790, "Far below")).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      expect(JSON.stringify(await find(1300, 575, "Password"))).not.toContain("hunter2");
+
+      // The rungs: answered, nothing posted. The private one onto the window at the point; the borrowed
+      // pointer only onto the app in front whose window is on top there.
+      const click = (x: number, y: number, road: string, pid = 4244) => ask(s, "ax", { op: "click", pid, road, ...at(x, y) });
+      expect(await click(1200, 212, "private")).toMatchObject({ ok: true, clicked: { rung: "private", window: 3 } });
+      expect(await click(1200, 212, "borrow")).toMatchObject({ ok: true, clicked: { rung: "borrow", restored: true } });
+      const covered = await click(1200, 212, "borrow", 4242);
+      expect(covered).toMatchObject({ ok: false, code: "COVERED" });
+      expect(String(covered.message)).toContain("Test Browser's window is on top there");
+      expect(await click(1200, 212, "private", 4242)).toMatchObject({ ok: false, code: "COVERED" });
+      expect(await click(1200, 212, "sideways")).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+      expect(s.events.filter((e) => e.type === "posted")).toEqual([]);
+      expect(s.events.filter((e) => e.type === "error")).toEqual([]);
+    } finally {
+      s.h.kill();
+    }
+  }, 300_000);
+
+  // docs/livedesk.md#two-pointers ("by request"): system-level actions. Only the fake apps' state changes
+  // (--fake-ax): no app on this Mac is hidden, activated, moved or quit; the plain test pattern offers none.
+  test.concurrent("desk: ready.desk; each action on the fake apps, read back; window actions need the grant; none without fake apps", async () => {
+    const s = session(await binary(), scratch, ["--fake-ax"], { maxWidth: 640, fps: 5 });
+    const denied = session(await binary(), scratch, ["--fake-ax-denied"], { maxWidth: 640, fps: 5 });
+    const bare = session(await binary(), scratch, [], { maxWidth: 640, fps: 5 });
+    const desk = (x: ReturnType<typeof session>, action: string, more: Record<string, unknown> = {}) => ask(x, "ax", { op: "desk", action, ...more });
+    try {
+      const ready = await until(() => s.events.find((e) => e.type === "ready"), "ready");
+      expect(ready.desk).toEqual(["show_desktop", "activate", "hide", "unhide", "minimize", "unminimize", "fullscreen", "exit_fullscreen", "place", "close_window", "quit"]);
+      expect(await desk(s, "show_desktop")).toMatchObject({ ok: true, changed: true, hidden: ["Test App", "Slow App", "Test Browser"] });
+      expect(await desk(s, "show_desktop")).toMatchObject({ ok: true, changed: false, hidden: [] });
+      expect(await desk(s, "unhide", { app: "test app" })).toMatchObject({ ok: true, front: { app: "Test App", bundle: "dev.ai-space.test-app" }, pid: 4242, changed: true });
+      expect(await desk(s, "activate", { app: "dev.ai-space.slow-app" })).toMatchObject({ ok: true, pid: 4243, changed: true });
+      // No app named: the one in front, which is Slow App now.
+      expect(await desk(s, "hide")).toMatchObject({ ok: true, pid: 4243, changed: true });
+      expect(await desk(s, "hide", { app: "Slow App" })).toMatchObject({ ok: true, changed: false });
+      expect(await desk(s, "minimize", { app: "Test App" })).toMatchObject({ ok: true, changed: true });
+      expect(await desk(s, "minimize", { app: "Test App" })).toMatchObject({ ok: true, changed: false });
+      expect(await desk(s, "unminimize", { app: "Test App" })).toMatchObject({ ok: true, changed: true });
+      expect(await desk(s, "fullscreen", { app: "Test App" })).toMatchObject({ ok: true, changed: true });
+      expect(await desk(s, "exit_fullscreen", { app: "Test App" })).toMatchObject({ ok: true, changed: true });
+      expect(await desk(s, "place", { app: "Test App", place: "left" })).toMatchObject({ ok: true, changed: true });
+      expect(await desk(s, "place", { app: "Test App", place: "left" })).toMatchObject({ ok: true, changed: false });
+      expect(await desk(s, "place", { app: "Test App", place: "diagonal" })).toMatchObject({ ok: false, code: "FAILED" });
+      expect(await desk(s, "close_window", { app: "Test App" })).toMatchObject({ ok: true, changed: true });
+      expect(await desk(s, "quit", { app: "Slow App" })).toMatchObject({ ok: true, changed: true });
+      expect(await desk(s, "unhide", { app: "Slow App" })).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      expect(await desk(s, "activate", { app: "Nope" })).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      expect(await desk(s, "fly")).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+
+      // Without the grant: the app-level actions still go, the window actions say NO_PERMISSION.
+      await until(() => denied.events.find((e) => e.type === "ready"), "ready without the grant");
+      expect(await desk(denied, "hide", { app: "Test App" })).toMatchObject({ ok: true, changed: true });
+      for (const action of ["minimize", "place", "close_window"]) expect(await desk(denied, action, { app: "Test App", place: "left" })).toMatchObject({ ok: false, code: "NO_PERMISSION" });
+
+      // The test pattern without fake apps offers none and does none: this Mac's real apps stay as they are.
+      expect((await until(() => bare.events.find((e) => e.type === "ready"), "ready")).desk).toEqual([]);
+      expect(await desk(bare, "show_desktop")).toMatchObject({ ok: false, code: "UNSUPPORTED" });
+      expect([...s.events, ...denied.events, ...bare.events].filter((e) => e.type === "error")).toEqual([]);
+    } finally {
+      s.h.kill();
+      denied.h.kill();
+      bare.h.kill();
+    }
+  }, 300_000);
+
+  test.concurrent("ax: a slow app runs into the deadline while frames keep coming (cut, complete: false); no grant answers NO_PERMISSION", async () => {
+    const s = session(await binary(), scratch, ["--fake-ax"], { maxWidth: 640, fps: 10 });
+    const denied = session(await binary(), scratch, ["--fake-ax-denied"], { maxWidth: 640, fps: 5 });
+    try {
+      await until(() => s.events.find((e) => e.type === "ready"), "ready");
+      await until(() => s.frames.length >= 2, "the first frames");
+      const started = Date.now();
+      const pending = ask(s, "ax", { op: "snapshot", app: "Slow App" }, 10_000);
+      await Bun.sleep(500);
+      const mark = s.frames.length;
+      await Bun.sleep(2000);
+      // The capture does not wait for the accessibility tree.
+      expect(s.frames.length - mark).toBeGreaterThanOrEqual(10);
+      // Cut at the deadline, not lost: what was read is answered, the rest is for root.
+      const late = await pending;
+      expect(late).toMatchObject({ ok: true, snapshot: { complete: false } });
+      const lateWin = (late.snapshot as { tree: Node }).tree.children![0]!;
+      expect(lateWin.ref).toBeDefined();
+      expect(lateWin.children!.length).toBeLessThan(12);
+      expect(Date.now() - started).toBeLessThan(6000);
+      // The queue is free again.
+      expect(await ask(s, "ax", { op: "front" })).toMatchObject({ ok: true });
+
+      const ready = await until(() => denied.events.find((e) => e.type === "ready"), "ready without the grant");
+      expect(ready.ax).toBe(false);
+      for (const op of ["snapshot", "act", "focused"]) {
+        expect(await ask(denied, "ax", { op, ref: "@s1:e1", action: "press" })).toMatchObject({ ok: false, code: "NO_PERMISSION" });
+      }
+      // The app in front comes from the window list, which needs no grant; its window's title does.
+      const front = await ask(denied, "ax", { op: "front" });
+      expect(front).toMatchObject({ ok: true, front: { app: "Test App", bundle: "dev.ai-space.test-app" } });
+      expect((front.front as Record<string, unknown>).window).toBeUndefined();
+    } finally {
+      s.h.kill();
+      denied.h.kill();
+    }
+  }, 300_000);
+
+  test.concurrent("ax front on this Mac, read only: the app in front within a second, with or without Accessibility", async () => {
+    const s = session(await binary(), scratch, [], { maxWidth: 640, fps: 5 });
+    try {
+      await until(() => s.events.find((e) => e.type === "ready"), "ready");
+      // From the window list, accessibility asked with a short timeout: a slow app in front or no grant
+      // never makes it time out. NOT_FOUND only on a Mac with no app window on screen (a bare CI runner).
+      for (let i = 0; i < 3; i++) {
+        const started = Date.now();
+        const front = await ask(s, "ax", { op: "front" }, 3000);
+        expect(Date.now() - started).toBeLessThan(1000);
+        if (front.ok) expect(front).toMatchObject({ front: { app: expect.any(String) } });
+        else expect(front).toMatchObject({ ok: false, code: "NOT_FOUND" });
+      }
+    } finally {
+      s.h.kill();
+    }
+  }, 300_000);
+
   test.concurrent("sources: the list, a switch to a window and back, a window that closes, an unknown id", async () => {
     const listed = Bun.spawnSync([await binary(), "--test-pattern", "--fake-sources", "--list-sources"]);
     const list = JSON.parse(listed.stdout.toString().trim()) as Record<string, unknown>;

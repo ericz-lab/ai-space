@@ -128,7 +128,7 @@ describe("inbox, notifications and tray against the fake Space", () => {
     const offline = { conn: { id: "C", name: "Lab", url: "https://lab.invalid", isDefault: false }, monitor: { status: { kind: "unreachable", detail: "x" }, live: { unread: 9, open: 9, running: [] } } };
     const busy = { conn: { id: "D", name: "Feeds", url: "https://feeds.invalid", isDefault: false }, monitor: { status: { kind: "ready" }, live: { unread: 240, open: 0, running: [] } } };
     const all = [ready, signin, offline, busy] as never[];
-    const m = trayModel({ brand: "AI Space", i18n: { t: en }, connections: { all: () => all.map((s: { conn: { id: string } }) => s.conn) }, spaces: { selected: () => ready as never, get: (id) => all.find((s: { conn: { id: string } }) => s.conn.id === id) } }, { accelerator: "Option+Space" }, undefined, { accelerator: "Command+Shift+A" });
+    const m = trayModel({ brand: "AI Space", i18n: { t: en }, connections: { all: () => all.map((s: { conn: { id: string } }) => s.conn) }, spaces: { selected: () => ready as never, get: (id) => all.find((s: { conn: { id: string } }) => s.conn.id === id) } }, { accelerator: "Option+Space" }, undefined, { accelerator: "Command+Shift+A" }, { accelerator: "Control+Command+J", running: false });
     // The title is the Space on show's count, as its Inbox tile: not another Space's 240 nor the offline one's last count.
     expect(m.title).toBe(String(ready.monitor.live.unread));
     expect(m.working).toBe(true);
@@ -137,7 +137,7 @@ describe("inbox, notifications and tray against the fake Space", () => {
     const shownBusy = trayModel({ brand: "AI Space", i18n: { t: en }, connections: { all: () => all.map((s: { conn: { id: string } }) => s.conn) }, spaces: { selected: () => busy as never, get: (id) => all.find((s: { conn: { id: string } }) => s.conn.id === id) } });
     expect(shownBusy.title).toBe("99+");
     const noop = () => {};
-    const items = trayTemplate(m, { open: noop, select: noop, signIn: noop, run: noop, thread: noop, inbox: noop, quickChat: noop, quickOrder: noop, startLocal: noop, localSettings: noop, preferences: noop, quit: noop });
+    const items = trayTemplate(m, { open: noop, select: noop, signIn: noop, run: noop, thread: noop, inbox: noop, quickChat: noop, quickOrder: noop, liveDesk: noop, startLocal: noop, localSettings: noop, preferences: noop, quit: noop });
     const labels = items.map((i) => i.label ?? i.type);
     expect(labels[0]).toBe("Spaces");
     expect(labels).toContain("Studio");
@@ -147,9 +147,13 @@ describe("inbox, notifications and tray against the fake Space", () => {
     expect(labels).toContain(`    Inbox (${ready.monitor.live.unread} unread)`);
     expect(labels).toContain("    Sign In…");
     expect(labels).toContain("    Offline");
-    expect(labels.slice(-7)).toEqual(["Quick Chat", "Screenshot Order…", "Open AI Space", "separator", "Settings…", "separator", "Quit AI Space"]);
+    expect(labels.slice(-8)).toEqual(["Quick Chat", "Screenshot Order…", "Start Live Desk", "Open AI Space", "separator", "Settings…", "separator", "Quit AI Space"]);
     expect(items.find((i) => i.label === "Quick Chat")).toMatchObject({ accelerator: "Option+Space", registerAccelerator: false });
     expect(items.find((i) => i.label === "Screenshot Order…")).toMatchObject({ accelerator: "Command+Shift+A", registerAccelerator: false });
+    expect(items.find((i) => i.label === "Start Live Desk")).toMatchObject({ accelerator: "Control+Command+J", registerAccelerator: false });
+    // While a session runs the item ends it, with no shortcut beside it (the shortcut there interrupts).
+    const running = trayModel({ brand: "AI Space", i18n: { t: en }, connections: { all: () => [] }, spaces: { selected: () => undefined, get: () => undefined } }, null, undefined, null, { accelerator: "Control+Command+J", running: true });
+    expect(running.liveDesk).toEqual({ label: "Stop Live Desk" });
     // No Space on this computer: no line for it.
     expect(m.local).toBeUndefined();
   });
@@ -159,7 +163,7 @@ describe("inbox, notifications and tray against the fake Space", () => {
     const view = (o: Partial<LocalSpaceView>): LocalSpaceView => ({ kind: "managed", running: false, update: { state: "current" }, ...o });
     let started = 0;
     let opened = 0;
-    const acts = { open: () => {}, select: () => {}, signIn: () => {}, run: () => {}, thread: () => {}, inbox: () => {}, quickChat: () => {}, quickOrder: () => {}, startLocal: () => void started++, localSettings: () => void opened++, preferences: () => {}, quit: () => {} };
+    const acts = { open: () => {}, select: () => {}, signIn: () => {}, run: () => {}, thread: () => {}, inbox: () => {}, quickChat: () => {}, quickOrder: () => {}, liveDesk: () => {}, startLocal: () => void started++, localSettings: () => void opened++, preferences: () => {}, quit: () => {} };
     const stopped = trayTemplate(trayModel(ctx, null, view({})), acts);
     expect(stopped.slice(0, 3).map((i) => i.label ?? i.type)).toEqual(["This computer's Space: stopped", "Start This Computer's Space", "separator"]);
     (stopped[1]!.click as () => void)();

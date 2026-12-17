@@ -1,0 +1,144 @@
+/* Live Desk's overlay (overlay.tsx): a transparent page over the whole display, in the web panel's
+   tokens (src/web/styles.css, imported first), as the voice overlay's card (../voice/overlay.css).
+   Only what is drawn shows; the window lets every pointer event through. */
+
+html, body { background: transparent !important; min-height: 0; height: 100%; overflow: hidden; }
+body { user-select: none; -webkit-user-select: none; cursor: default; pointer-events: none; }
+#root { height: 100%; }
+
+.ld-stage {
+  position: relative; height: 100%;
+  color: var(--text);
+  font: 500 14px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+}
+/* A developer screenshot shows the overlay over a stand-in desktop, so its edges can be judged.
+   It holds a light window (left) and a dark one (right, over the bottom centre), so captions and
+   cards are judged over both, and a grid every tenth of the screen, so a place given as fractions
+   can be checked where it is drawn (dev/livedesk-shots.ts). */
+:root[data-shot] .ld-stage { isolation: isolate; background: linear-gradient(135deg, #5b6c8f, #9aa7c2 55%, #c8b6a6); }
+:root[data-shot] .ld-stage::before, :root[data-shot] .ld-stage::after { content: ""; position: absolute; inset: 0; z-index: -1; }
+:root[data-shot] .ld-stage::before {
+  background:
+    linear-gradient(#f2f2f4, #f2f2f4) 6vw 10vh / 46vw 4vh no-repeat,
+    repeating-linear-gradient(#fff 0 3.2vh, #e9e9ee 3.2vh calc(3.2vh + 1px)) 6vw 14vh / 46vw 74vh no-repeat,
+    linear-gradient(#26272c, #26272c) 48vw 32vh / 46vw 4vh no-repeat,
+    repeating-linear-gradient(#1b1c20 0 3.2vh, #2c2d33 3.2vh calc(3.2vh + 1px)) 48vw 36vh / 46vw 58vh no-repeat;
+}
+:root[data-shot] .ld-stage::after {
+  background:
+    repeating-linear-gradient(to right, rgba(255, 0, 110, 0.35) 0 1px, transparent 1px 10vw),
+    repeating-linear-gradient(to bottom, rgba(255, 0, 110, 0.35) 0 1px, transparent 1px 10vh);
+}
+
+/* What every card shares: the panel's surface, its hairline, a soft shadow. */
+.ld-pill, .ld-notice, .ld-captions p, .ld-note, .ld-confirm, .ld-label {
+  background: var(--panel); border: 1px solid var(--hairline);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+:root[data-theme="dark"] :is(.ld-pill, .ld-notice, .ld-captions p, .ld-note, .ld-confirm, .ld-label) { box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.04); }
+
+/* ------------------------------------------------ the state pill, top centre (under the menu bar) */
+
+.ld-top { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: min(720px, 90vw); }
+.ld-pill {
+  --tint: var(--accent);
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px 6px 10px; border-radius: 999px;
+  white-space: nowrap; animation: ld-in 0.18s ease both;
+}
+.ld-pill b { font-size: 13px; font-weight: 650; }
+.ld-pill small { font-size: 12px; color: var(--muted); }
+.ld-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--tint); box-shadow: 0 0 0 4px color-mix(in srgb, var(--tint) 20%, transparent); }
+.ld-pill.state-listening { --tint: var(--success); }
+.ld-pill.state-listening .ld-dot { animation: ld-breathe 1.6s ease-in-out infinite; }
+.ld-pill.state-thinking .ld-dot { animation: ld-breathe 0.9s ease-in-out infinite; }
+.ld-pill.state-speaking .ld-dot { animation: ld-breathe 0.5s ease-in-out infinite; }
+.ld-pill.state-acting { --tint: var(--warning); }
+.ld-pill.state-paused, .ld-pill.state-connecting, .ld-pill.state-ended { --tint: var(--muted); }
+.ld-notice { padding: 8px 14px; border-radius: 14px; font-size: 13px; text-align: center; animation: ld-in 0.18s ease both; }
+.ld-notice small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
+.ld-notice.tone-warn { border-color: color-mix(in srgb, var(--warning) 55%, var(--hairline)); }
+
+/* ------------------------------------------------ captions, bottom centre (over the Dock's height) */
+
+.ld-captions { position: absolute; left: 50%; bottom: 96px; transform: translateX(-50%); width: min(900px, 86vw); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.ld-captions p { margin: 0; padding: 10px 18px; border-radius: 18px; text-align: center; word-break: break-word; text-wrap: balance; animation: ld-in 0.18s ease both; }
+.ld-user { font-size: 14px; color: var(--muted); max-width: 80%; }
+.ld-said {
+  font-size: 22px; line-height: 1.35; letter-spacing: -0.01em;
+  /* Three lines; the newest words are what matters. */
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.ld-captions p.done { animation: ld-in 0.18s ease both, ld-out 0.6s ease 3.4s both; }
+
+/* ------------------------------------------------ actions: the pointer, its ring, boxes, the label */
+
+.ld-pointer {
+  position: absolute; width: 0; height: 0;
+  /* It glides from the last place to the next. */
+  transition: left 0.42s cubic-bezier(0.2, 0.7, 0.2, 1), top 0.42s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.ld-pointer svg { position: absolute; left: -4px; top: -2px; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.35)); }
+.ld-pointer.idle { opacity: 0.45; transition: left 0.42s, top 0.42s, opacity 0.6s ease 1s; }
+.ld-label { position: absolute; left: 22px; top: 22px; padding: 4px 10px; border-radius: 10px; font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--text); }
+/* Near the right edge the label goes on the pointer's left, and under a box to its right end. */
+.ld-pointer.flip .ld-label { left: auto; right: 4px; }
+.ld-label-free { left: 50%; top: 92px; transform: translateX(-50%); }
+.ld-ring {
+  position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%;
+  border: 3px solid var(--accent); animation: ld-ring 0.7s ease-out 0.4s both;
+}
+.ld-box {
+  position: absolute; border-radius: 8px;
+  outline: 2px solid var(--accent); outline-offset: 2px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  animation: ld-in 0.18s ease both;
+}
+
+/* ------------------------------------------------ notes: cards that type out */
+
+.ld-note {
+  position: absolute; max-width: 320px; padding: 10px 14px; border-radius: 14px;
+  font-size: 15px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; text-wrap: pretty;
+  border-left: 3px solid var(--warning); animation: ld-in 0.18s ease both;
+}
+.ld-caret { display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: -0.12em; background: var(--text); animation: ld-blink 0.8s steps(2) infinite; }
+
+/* ------------------------------------------------ the confirm card */
+
+.ld-confirm {
+  position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); width: min(460px, 86vw);
+  padding: 18px 22px 16px; border-radius: 24px; text-align: center;
+  border-color: color-mix(in srgb, var(--warning) 60%, var(--hairline)); animation: ld-pop 0.2s ease both;
+}
+.ld-question { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; text-wrap: balance; }
+/* The question's Chinese breaks at spaces and punctuation, not inside a word ("全日|空"); a run with neither still wraps.
+   Not captions and notes: there it leaves lines too ragged. */
+.ld-question { word-break: keep-all; overflow-wrap: anywhere; }
+.ld-say { margin: 6px 0 12px; font-size: 13px; color: var(--muted); }
+.ld-keys { display: flex; justify-content: center; gap: 16px; }
+.ld-key { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.ld-key.yes { color: color-mix(in srgb, var(--success) 70%, var(--text)); }
+.ld-key.no { color: color-mix(in srgb, var(--danger) 70%, var(--text)); }
+.ld-key kbd {
+  font: 600 11px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; padding: 4px 7px; border-radius: 7px;
+  color: var(--text); background: color-mix(in srgb, var(--text) 7%, transparent); border: 1px solid var(--hairline);
+  box-shadow: inset 0 -1px 0 var(--hairline);
+}
+
+@keyframes ld-in { from { opacity: 0; transform: translateY(4px); } }
+@keyframes ld-out { to { opacity: 0; } }
+@keyframes ld-pop { from { opacity: 0; transform: translate(-50%, -50%) scale(0.96); } }
+@keyframes ld-ring { from { opacity: 0.9; transform: scale(0.4); } to { opacity: 0; transform: scale(1.6); } }
+@keyframes ld-breathe { 50% { opacity: 0.45; } }
+@keyframes ld-blink { 50% { opacity: 0; } }
+
+/* Reduced motion: nothing glides, pulses or types out (the page shows notes whole); fades stay. */
+@media (prefers-reduced-motion: reduce) {
+  .ld-pointer, .ld-pointer.idle { transition: none; }
+  .ld-dot, .ld-caret { animation: none !important; }
+  .ld-ring { animation: ld-out 0.6s ease 0.2s both; }
+  .ld-pill, .ld-notice, .ld-captions p, .ld-note, .ld-box { animation-name: ld-fade; }
+  .ld-captions p.done { animation: ld-out 0.6s ease 3.4s both; }
+  .ld-confirm { animation: ld-fade 0.2s ease both; }
+}
+@keyframes ld-fade { from { opacity: 0; } }

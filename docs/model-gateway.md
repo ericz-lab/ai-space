@@ -62,7 +62,7 @@ tiers:                            # optional: what answers each tier for Claude 
   advanced: mine/mine-large
 ```
 
-- A provider declares which bases it has. `messages` is the base Claude Code's `ANTHROPIC_BASE_URL` would be: `/v1/messages` is appended. `openai` is an OpenAI-style base: `/audio/speech`, `/audio/transcriptions`, `/images/generations` and `/images/edits` are appended. The bases decide what the gateway can forward to that provider.
+- A provider declares which bases it has. `messages` is the base Claude Code's `ANTHROPIC_BASE_URL` would be: `/v1/messages` is appended. `openai` is an OpenAI-style base: `/audio/speech`, `/audio/transcriptions`, `/images/generations`, `/images/edits` and `/chat/completions` are appended. The bases decide what the gateway can forward to that provider.
 - `auth` says how the key travels on the `messages` base. The default is `Authorization: Bearer`, which is what Claude Code sends for `ANTHROPIC_AUTH_TOKEN` and what the vendors below document. The `openai` base always uses a bearer.
 - `apiKeyEnv` names a variable from the environment or the workspace `.env`. A provider whose variable is empty stays listed but is off, with a warning at boot, as a speech provider is. A provider without `apiKeyEnv` gets no auth header, for a local server.
 - `disabled: true` turns a provider off and keeps it in the file (Settings → Gateway's **Turn off**). It is listed, off, with the reason "turned off".
@@ -72,7 +72,7 @@ tiers:                            # optional: what answers each tier for Claude 
 
 ### Kinds
 
-Each model a provider lists is for one thing: `text` (Messages), `asr` (speech to text), `tts` (text to speech) or `image` (pictures). The gateway forwards any path to any provider; the kind decides where Settings offers a model: the text tiers and groups take text models, the [Speech group](#speech-group) speech models, the [Image group](#image-group) picture models.
+Each model a provider lists is for one thing: `text` (Messages), `asr` (speech to text), `tts` (text to speech), `image` (pictures) or `realtime` (a voice session on a standing socket, [Realtime](#realtime)). The gateway forwards any path to any provider; the kind decides where Settings offers a model: the text tiers and groups take text models, the [Speech group](#speech-group) speech models, the [Image group](#image-group) picture models.
 
 ```yaml
 providers:
@@ -85,7 +85,7 @@ providers:
 
 A model's kind is, in order:
 
-1. `kinds:` in the file: what the owner set in Settings, or accepted from the vendor's list. Each key must be one of the provider's `models`, each value one of the four.
+1. `kinds:` in the file: what the owner set in Settings, or accepted from the vendor's list. Each key must be one of the provider's `models`, each value one of the five.
 2. A rule the vendor documents for its own ids: the table in `DOCUMENTED_KINDS` (`src/space/gateway/kinds.ts`), with its pages, for `openai`, `groq`, `zhipu`, `zai`, `minimax`, `ark` and `ark-plan` ([below](#speech-and-pictures)).
 3. Otherwise `text`.
 
@@ -125,6 +125,7 @@ A preset fills in the bases only. The key always comes from `apiKeyEnv`, and a b
 | `ark-coding` | messages `https://ark.cn-beijing.volces.com/api/coding` (Ark Coding Plan) | bearer | https://docs.volcengine.com/docs/ark/coding-plan-personal-ai-claude-code?lang=zh |
 | `ark-plan` | messages `https://ark.cn-beijing.volces.com/api/plan` (Ark Agent Plan) | bearer | https://docs.volcengine.com/docs/ark/agent-plan-personal-claude-code?lang=zh |
 | `openrouter` | messages `https://openrouter.ai/api`, openai `https://openrouter.ai/api/v1` (audio) | bearer | https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration |
+| `gemini` | realtime `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` (the Live API; checked 2026-12-15); openai `https://generativelanguage.googleapis.com/v1beta/openai` (its OpenAI-compatible chat, for `chat/completions` only: no speech or pictures there; checked 2026-12-16) | `x-goog-api-key` header on the socket, bearer on the openai base | https://aistudio.google.com/docs/live-api/get-started-websocket |
 
 The four rows from `ark` down were checked on 2026-11-24.
 
@@ -233,6 +234,7 @@ Under `/api/model-gateway`, which is the base a child process gets. Claude Code 
 | `POST /api/model-gateway/v1/audio/transcriptions` | `{openai}/audio/transcriptions` | multipart as sent, only `model` rewritten |
 | `POST /api/model-gateway/v1/images/generations` | `{openai}/images/generations` | OpenAI Images |
 | `POST /api/model-gateway/v1/images/edits` | `{openai}/images/edits` | multipart (`image[]`) or JSON, as sent |
+| `POST /api/model-gateway/v1/chat/completions` | `{openai}/chat/completions` | OpenAI Chat Completions, JSON as sent with only `model` rewritten; usage read from `prompt_tokens` and `completion_tokens`. For a vendor with no Messages base whose chat model takes pictures and tools, such as Live Desk's Operator ([livedesk.md](livedesk.md#the-operator)) on Gemini |
 
 The gateway's own errors use the caller's protocol: `{ type: "error", error: { type, message } }` on the Messages routes, `{ error: { message, type } }` on the others. An unknown model is a 400. A provider that is off is a 503. A provider that lacks the needed base is a 400 naming it. The answer carries `x-space-gateway-served: provider/model`.
 
@@ -335,6 +337,32 @@ speech:
 A vendor whose speech is not OpenAI's shape gets a speech kind of its own instead, because the gateway forwards without translating: today `minimax` (`kind: minimax`, `gateway: space`, `provider: <a minimax provider>`), which reads that provider's key and host (either base will do: no `openai` base is needed) when a call is made and calls MiniMax directly with MiniMax's own model ids ([speech.md](speech.md#kinds)). What a provider serves for speech counts these (`servesOf`, `NATIVE_SPEECH` in `kinds.ts`); the gateway's own speech model lists do not, since it forwards none of them (`forwardsOf`).
 
 With `gateway:` the provider takes no `url`, `apiKeyEnv` or `selfHosted`. Through the built-in gateway each call carries a token issued for it, and the address is read when the call is made. A provider that names a `gateway.yaml` provider that is missing, has no `openai` base or is off is turned off at boot with the reason, as one with a missing key is. Through magpie the address is magpie's and the key is magpie's caller key, so magpie's `/v1/audio/*` works the same way. OpenAI's list prices apply when the gateway provider's `openai` base is OpenAI's own host. Live dictation (`WS /api/speech/live`) does not go through a model gateway. A provider with `gateway:` is a cloud provider (it takes no `selfHosted`), so an app with `speech.local-only: true` never reaches it ([speech.md](speech.md#privacy)). Settings → Gateway's [Speech group](#speech-group) writes such providers for you.
+
+## Realtime
+
+A realtime model (Live Desk, [livedesk.md](livedesk.md)) is a session on a standing WebSocket, not a request: audio and pictures go up as they come and speech comes back while the session lasts. The gateway does not forward it. It holds the provider and its key, and hands a caller inside the Server what it needs to open the vendor's socket itself; the key never reaches the client, a page or the log.
+
+```yaml
+providers:
+  gem:
+    preset: gemini                # realtime: the Live API's socket
+    apiKeyEnv: GEMINI_API_KEY
+    models: [gemini-4-live, gemini-3.1-flash-live-preview, gemini-3.5-flash-lite]   # documented live ids: realtime by rule; the rest text (chat on the openai base)
+  mine:
+    realtime: wss://live.example.com/ws   # a socket of its own, spoken as Gemini Live
+    apiKeyEnv: MINE_LIVE_KEY
+    models: [my-live]
+    kinds: { my-live: realtime }  # an id no rule covers is text until said otherwise
+```
+
+- `realtime:` is a third kind of base, beside `messages` and `openai`: a `wss://` (or, for a local stand-in, `ws://`) URL without a query, fragment or credentials. A provider may have only it.
+- The models of kind `realtime` the `gemini` preset knows are the Live API's (`DOCUMENTED_KINDS` in `kinds.ts`, from its capabilities table on 2026-12-15): `gemini-4-live`, `gemini-3.8-live`, `gemini-3.8-live-extended-thinking`, `gemini-3.1-flash-live-preview`, `gemini-2.5-flash-native-audio-preview-12-2025`. Any other needs `kinds:`.
+- The key travels as the protocol says (`REALTIME_AUTH` in `config.ts`). For Gemini Live it is the `x-goog-api-key` header, as Google's SDKs send it; Google's page shows `?key=` in the URL, which would put the key into every line that names the address.
+- Only Gemini Live's protocol is built, so a `realtime:` base without a preset is taken as Gemini Live.
+- `ModelGateway.realtime(id)` gives `{ id, provider, model, protocol, url, headers }` for `provider/model` or a group (its first member that is on, has a socket and is of kind realtime; a resting one last). It does not need the gateway to listen on loopback. `realtimeModels()` lists the realtime models of providers that are on, in file order: Live Desk takes the first when `SPACE_LIVEDESK_MODEL` is empty (`resolveRealtime` in `src/space/livedesk/model.ts`). `realtimeFailed(provider, message)` rests a provider after a credit, quota, rate or transport failure, as a forwarded request would. Once a socket is open there is no failover.
+- `GET /v1/models` lists them with `kind: "realtime"` and `bases: ["realtime"]`, and the view's `realtimeModels` carries them. They are not in `serves` (`forwardsOf`), which counts what the gateway forwards.
+- Settings → Gateway does not offer the kind yet: write it in `gateway.yaml` by hand. A provider saved from Settings keeps its preset's socket, but a hand-written `realtime:` override is not written back by the Settings edit.
+- The session's cost is not in the gateway's trace: Live Desk writes its own ledger row ([model.md](model.md#ledger-row)) from the usage the adapter reports, at `price(served)`.
 
 ## Settings
 
@@ -474,7 +502,7 @@ fallback:
 
 ## Code
 
-`src/space/gateway/`: `types.ts` (providers, groups, the trace, `GatewayLink`, what runtimes and speech hold of it), `config.ts` (`gateway.yaml`, the presets, `tiers:` and its text edit), `tokens.ts` (issued tokens), `trace.ts` (the per-run trace and the group member a run keeps), `forward.ts` (headers each way, usage read on the side of an SSE stream), `service.ts` (`ModelGateway`: the order of candidates, failover, rests, the answer), `api.ts` (the routes, the token and loopback check, the base a child process gets). Settings → Gateway is `src/web/GatewaySettings.tsx` (the tier pickers and magpie's row come from `src/web/MachineClis.tsx`) with its routes in `gateway/settings.ts`, the text edits of `gateway.yaml` in `gateway/edit.ts` (the keys' lines in `.env` through `env-file.ts`), and the vendors' model lists and the test in `gateway/vendors.ts`. Kinds, the documented ids and voices, what a preset lacks and the offered bases are `gateway/kinds.ts`; the Speech and Image groups are `src/web/GatewayMedia.tsx` with their routes in `gateway/settings-media.ts` and the `providers.yaml` edit in `gateway/speech-edit.ts`; a picture answered as a URL is fetched by `model/vendor-image.ts`. A call that names a gateway model is placed in `model/service.ts` (`gatewayModel`) and made by `createGatewayModels` in `runtimes/anthropic-api.ts`. The runtimes' side is in `runtimes/claude-code.ts`, `runtimes/anthropic-api.ts` and `runtimes/magpie.ts` (`gatewayClaudeEnv`); the speech side in `speech/config.ts` and `speech/openai.ts`. Boot wiring is in `src/index.ts`.
+`src/space/gateway/`: `types.ts` (providers, groups, the trace, `GatewayLink`, what runtimes and speech hold of it), `config.ts` (`gateway.yaml`, the presets, `tiers:` and its text edit), `tokens.ts` (issued tokens), `trace.ts` (the per-run trace and the group member a run keeps), `forward.ts` (headers each way, usage read on the side of an SSE stream), `service.ts` (`ModelGateway`: the order of candidates, failover, rests, the answer), `api.ts` (the routes, the token and loopback check, the base a child process gets). Settings → Gateway is `src/web/GatewaySettings.tsx` (the tier pickers and magpie's row come from `src/web/MachineClis.tsx`) with its routes in `gateway/settings.ts`, the text edits of `gateway.yaml` in `gateway/edit.ts` (the keys' lines in `.env` through `env-file.ts`), and the vendors' model lists and the test in `gateway/vendors.ts`. Kinds, the documented ids and voices, what a preset lacks and the offered bases are `gateway/kinds.ts`; a realtime socket is handed out by `ModelGateway.realtime` (`service.ts`) and spoken by `src/space/livedesk/gemini.ts`; the Speech and Image groups are `src/web/GatewayMedia.tsx` with their routes in `gateway/settings-media.ts` and the `providers.yaml` edit in `gateway/speech-edit.ts`; a picture answered as a URL is fetched by `model/vendor-image.ts`. A call that names a gateway model is placed in `model/service.ts` (`gatewayModel`) and made by `createGatewayModels` in `runtimes/anthropic-api.ts`. The runtimes' side is in `runtimes/claude-code.ts`, `runtimes/anthropic-api.ts` and `runtimes/magpie.ts` (`gatewayClaudeEnv`); the speech side in `speech/config.ts` and `speech/openai.ts`. Boot wiring is in `src/index.ts`.
 
 ## Not done
 
@@ -484,3 +512,4 @@ fallback:
 - `served` for agent tasks and chat turns through the built-in gateway: their records have no field for it yet; the trace has it.
 - Rests and traces are in memory and start over at a restart.
 - Live dictation through a model gateway.
+- Realtime in Settings → Gateway (the kind, the socket, a test), and a realtime protocol other than Gemini Live (OpenAI Realtime). Vertex AI's Live endpoint and ephemeral tokens are not used: the socket is opened by the Server, never by a client.

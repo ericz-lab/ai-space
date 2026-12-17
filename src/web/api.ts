@@ -73,7 +73,7 @@ export type GatewayProviderInfo = {
   kinds: Record<string, GatewayKind>;
   kindSet: string[];
   /** Per kind, true or why it cannot (no openai base, an endpoint shape the gateway does not forward). */
-  serves: Record<GatewayKind, true | string>;
+  serves: Record<Exclude<GatewayKind, "realtime">, true | string>;
   /** What names it: groups with its members (`emptied`: those left with none), tiers on it. */
   usedBy: { groups: string[]; tiers: string[]; emptied: string[] };
 };

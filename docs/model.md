@@ -135,7 +135,7 @@ A comment line (`: keepalive`) goes out every 15 s while nothing else does, so a
 | `mode` | `slim` or `full` for mode-aware and text-only completions; absent on older rows, imports, agent/chat runs, and legacy selective-tool calls. |
 | `backend` | `local`, `ssh:<host>`, `api`, `peer:<name>` for a call forwarded to another space ([model-machines.md](model-machines.md)), `gateway` for a call that named a model gateway model (no runtime; [Models](#models)), `budget` for a call a daily budget refused before any runtime ([Budgets](#budgets)), or `agent:<runtime>` for scheduler tasks. |
 | `machine` | The machine that ran it when not this one: a peer, a `machines:` login or a runtime's own ssh host; absent for this machine. |
-| `origin` | `run` (an app's request), `task` (an agent task the scheduler ran) or `peer` (a call another space forwarded here, recorded under `<space>/<app>`). |
+| `origin` | `run` (an app's request, or a call the Server made itself: a Live Desk session, app `livedesk`), `task` (an agent task the scheduler ran) or `peer` (a call another space forwarded here, recorded under `<space>/<app>`). |
 | `status`, `error` | `ok` or `error` with the reason. |
 | `startedAt`, `durationMs` | Wall clock of the whole call including any wait for a slot. |
 | `promptChars`, `outputChars` | Sizes only; prompts and answers are not stored. |

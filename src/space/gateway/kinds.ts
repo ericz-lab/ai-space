@@ -64,6 +64,11 @@ export const DOCUMENTED_KINDS: Record<string, { kinds: Record<string, GatewayKin
     kinds: ids("image", ["doubao-seedream-5.5", "doubao-seedream-5.0-pro", "doubao-seedream-5.0-flash"]),
     source: ["https://docs.volcengine.com/docs/ark/agent-plan-personal-visual-models?lang=zh"],
   },
+  // The Live API's models, as its capabilities table names them (read 2026-12-15).
+  gemini: {
+    kinds: ids("realtime", ["gemini-4-live", "gemini-3.8-live", "gemini-3.8-live-extended-thinking", "gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-preview-12-2025"]),
+    source: ["https://aistudio.google.com/docs/live-api/capabilities", "https://aistudio.google.com/docs/live-api/tools"],
+  },
 };
 
 /** The documented ids of one kind for a preset (what the Speech and Image groups offer before any list). */
@@ -124,13 +129,20 @@ export function kindOf(p: Pick<GatewayProvider, "kinds" | "preset">, model: stri
 /**
  * What a provider can serve through the gateway: text on a `messages` base; speech and pictures on
  * an `openai` base, unless its preset says the vendor has no such endpoint in the shape the
- * gateway forwards (`PRESET_LACKS`), with the reason the page shows.
+ * gateway forwards (`PRESET_LACKS`), with the reason the page shows. A realtime model is not
+ * forwarded at all (its socket is opened by the Server itself, `realtimeServes`), so it is not here.
  */
-export type Serves = Record<GatewayKind, true | string>;
+export type ForwardedKind = Exclude<GatewayKind, "realtime">;
+export type Serves = Record<ForwardedKind, true | string>;
+
+/** Whether a provider can open realtime sessions: it has a realtime socket (docs/model-gateway.md#realtime). */
+export function realtimeServes(p: Pick<GatewayProvider, "realtime">): true | string {
+  return p.realtime ? true : "no realtime base";
+}
 
 /** Per preset, the OpenAI-style operations its vendor does not offer in the forwarded shape, and why (docs/model-gateway.md#presets). */
 const NONE = "the vendor documents none";
-export const PRESET_LACKS: Record<string, Partial<Record<Exclude<GatewayKind, "text">, string>>> = {
+export const PRESET_LACKS: Record<string, Partial<Record<Exclude<ForwardedKind, "text">, string>>> = {
   anthropic: { asr: NONE, tts: NONE, image: NONE },
   deepseek: { asr: "its transcription is /v1/tools/asr, a shape the gateway does not forward", tts: "its speech is /v1/tools/tts, a shape the gateway does not forward", image: NONE },
   kimi: { asr: NONE, tts: NONE, image: NONE },
@@ -140,6 +152,8 @@ export const PRESET_LACKS: Record<string, Partial<Record<Exclude<GatewayKind, "t
   openrouter: { tts: "its speech answers mp3 or pcm, and ai-space's speech asks for wav", image: "its pictures are POST /api/v1/images, not /images/generations" },
   ark: { asr: "Doubao speech is on openspeech.bytedance.com with its own protocol", tts: "Doubao speech is on openspeech.bytedance.com with its own protocol" },
   "ark-plan": { asr: "Doubao speech is on openspeech.bytedance.com with its own protocol", tts: "Doubao speech is on openspeech.bytedance.com with its own protocol" },
+  // Its OpenAI-compatible base is for chat (the Operator); its speech is the Live API and its own, not /audio.
+  gemini: { asr: "Gemini's transcription is not /audio/transcriptions", tts: "Gemini's speech is not /audio/speech", image: "Gemini's pictures through its OpenAI-compatible base were not checked" },
   "ark-coding": { asr: "a Coding Plan key is for coding tools only", tts: "a Coding Plan key is for coding tools only", image: "a Coding Plan key is for coding tools only" },
 };
 
@@ -168,6 +182,6 @@ export function forwardsOf(p: Pick<GatewayProvider, "messages" | "openai" | "pre
   const lacks = (p.preset && PRESET_LACKS[p.preset]) || {};
   const noOpenai = "no openai base: add the vendor's OpenAI-style base to use it for speech or pictures";
   const native = speechKindOf(p) !== "openai-compatible" ? "the speech layer calls this vendor's own speech API, not through the gateway" : undefined;
-  const on = (k: Exclude<GatewayKind, "text">): true | string => (k !== "image" && native) || (lacks[k] ?? (!p.openai ? noOpenai : true));
+  const on = (k: Exclude<ForwardedKind, "text">): true | string => (k !== "image" && native) || (lacks[k] ?? (!p.openai ? noOpenai : true));
   return { text: p.messages ? true : "no messages base", asr: on("asr"), tts: on("tts"), image: on("image") };
 }

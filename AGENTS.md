@@ -37,7 +37,7 @@ An app is read and changed in its source checkout, never in a deployed copy, als
 
 ## Repository Map
 
-One line per directory. Before you change one, read its section in [docs/repository-map.md](docs/repository-map.md) (file by file, with any checks of its own) and the doc named here. `scripts/agents-map.test.ts` fails when a directory lacks a line or a line names a missing path.
+One line per directory. Before you change one, read its section in docs/repository-map.md (file by file, with any checks of its own) and the doc named here. `scripts/agents-map.test.ts` fails when a directory lacks a line or a line names a missing path.
 
 - `.claude/` - launch config, the `verify-space` skill
 - `.githooks/` - `pre-push` runs `bun run check`
@@ -66,6 +66,7 @@ One line per directory. Before you change one, read its section in [docs/reposit
 - `src/space/develop/` - the Develop page's projects and sessions; docs/develop.md
 - `src/space/feedback/` - the Fix this button and the Fix Engineer; docs/feedback.md
 - `src/space/gateway/` - the built-in model gateway; docs/model-gateway.md
+- `src/space/livedesk/` - Live Desk; docs/livedesk.md
 - `src/space/logs/` - an app's log; docs/cli.md
 - `src/space/manifest/` - `space.yaml` parsing; docs/app-spec.md
 - `src/space/mesh/` - the private network (Tailscale); docs/mesh.md
@@ -133,7 +134,7 @@ Or run all of it with `bun run check`. A lint rule that only flags deliberate co
 
 A change the web panel shows (`src/web/`, or a route it draws) is proved in the panel itself with the `verify-space` skill (`.claude/skills/verify-space/SKILL.md`): `bun run control-space up` starts an isolated Server and headless Chrome (temp HOME), then drive, screenshot at 1440 and 375 in both languages and themes, and `bun run control-space down`.
 
-Some directories have checks of their own, outside `bun run check`; their caveats and what CI adds are in the directory's section of [docs/repository-map.md](docs/repository-map.md):
+Some directories have checks of their own, outside `bun run check`; their caveats and what CI adds are in the directory's section of docs/repository-map.md:
 
 | if you changed | also run |
 | --- | --- |

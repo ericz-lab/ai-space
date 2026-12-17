@@ -86,6 +86,7 @@ Platform services, one doc each:
 - `auth.md` (built-in sign-in: modes, sessions, the access policy of every route)
 - `terminal.md` (the web terminal and its trust boundary)
 - `desktop.md` (another machine's screen as a video stream: the host helper, pacing, the viewer)
+- `livedesk.md` (Live Desk: one realtime model that hears the person, watches this screen, speaks and acts on it at once; the three layers of reading the screen, two pointers (acting in the background), the tools, interrupts and safety, the dry run, what each system can do)
 - `orders.md` (a spoken order handled by a built-in Director, one agent delegating to another, also on another machine, with stop and added messages, and the old path's import, retiring which is still a proposal; topics from GitHub issues, goals, races, and the background of the development capabilities built with worktrees, sessions, inbox replies, budgets and memory)
 - `worktrees.md` (the git worktree of a piece of work, made and recorded by the platform: its changes and comments, its pull request, races)
 - `sessions.md` (chat sessions: fork and full-text search)
@@ -161,6 +162,8 @@ The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (
 `mutate.ts` (`bun run mutate`: mutation testing, docs/dev/mutation-testing.md) with `mutate/`: `mutators.ts` (the mutation sites of a file on its syntax tree), `typecheck.ts` (whether a mutant still compiles), `graph.ts` (the import graph and the tests that reach a file), `planner.ts` (each file's sample, in a worker thread), `runner.ts` (scratch copies and one `bun test` per mutant), `report.ts` (scores and per-case kill counts), `focus.ts` (the second look at a case that killed nothing), and their tests.
 
 `package-pilot.ts` (`bun run package-pilot <keep checkout>`: repeatable migration evidence for application packages, the keep app's spec-1 checkout packed, installed, upgraded and rolled back in a fresh temporary workspace, `evidence.json`; docs/package-validation.md).
+
+`livedesk-operator-bench.ts` (`bun run livedesk-bench --picture <screenshot>`: Live Desk's Operator request replayed against its model with variants of the picture, the tools and the request, nothing on the screen touched; docs/livedesk.md#the-operators-budget).
 
 `agents-map.test.ts` keeps AGENTS.md's Repository Map and this file in step with the tree, and AGENTS.md under its size limit. `verify-space.test.ts` imports the verify-space skill's tests so the root `bun test` runs them.
 
@@ -354,6 +357,7 @@ Another machine's screen in the panel (docs/desktop.md):
 - `config.ts` (`SPACE_DESKTOP_*`)
 - `helper.ts` (the host probe and the host helper's record stream)
 - `linux_helper.py` (the system Python's helper on Linux: the xdg-desktop-portal RemoteDesktop session, or with `--source mutter` Mutter's own session on the virtual screen, a GStreamer pipeline with H.264 and JPEG branches and a hold valve, input through the same session)
+- `linux_ax.py` (Live Desk's accessibility tree over AT-SPI for `linux_helper.py`'s `ax` command: the walk, refs, act, the focused element, on a worker thread of its own) with `linux-ax.test.ts` (fake accessibles)
 - `macos_helper.swift` (the helper on macOS: ScreenCaptureKit, VideoToolbox H.264 as Annex B, JPEG, CGEvent input, its own permissions by disclaiming its parent, displays and windows as sources, `--probe`, `--test-pattern`) with `macos.ts` (compiled with `swiftc` on first use into the signed app bundle `<workspace>/run/desktop/AI Space Screen.app`, the permission probe)
 - `macos.test.ts`, `protocol.ts` (the socket's frame header and messages, shared with the viewer)
 - `service.ts` (sessions, cap, idle, tickets and passphrase through `auth/passphrase.ts` as the terminal, pacing by the viewer's acknowledgements, the screen unlocked for a session and locked again after, the sources a viewer may pick)
@@ -410,7 +414,7 @@ The card is `src/web/feedback-widget/` (vanilla TS in a closed shadow root, bund
 
 The built-in model gateway (docs/model-gateway.md), between the model providers and what calls them:
 
-- the model service for an app's call that names a gateway model (no runtime), the speech service, and Claude Code with `gateway: space`; passthrough only (no protocol translation): `index.ts` (what the rest of ai-space imports)
+- the model service for an app's call that names a gateway model (no runtime), the speech service, Claude Code with `gateway: space`, and Live Desk's realtime socket (handed out, not forwarded: `ModelGateway.realtime`); passthrough only (no protocol translation): `index.ts` (what the rest of ai-space imports)
 - `types.ts` (providers, groups, the trace, `GatewayLink`)
 - `config.ts` (`gateway.yaml`, the vendor presets, `tiers:` and its text edit)
 - `tokens.ts` (the tokens ai-space issues per process or call)
@@ -421,11 +425,28 @@ The built-in model gateway (docs/model-gateway.md), between the model providers 
 - `settings.ts` (Settings → Gateway's operator routes: providers, keys, the model lists, the test, groups, tiers, runtimes; hot reload)
 - `edit.ts` (comment-keeping edits of `gateway.yaml`; where the page's keys go in `.env`, written through `src/space/env-file.ts`)
 - `vendors.ts` (each vendor's documented model list, its fallback ids, the test request, key redaction)
-- `kinds.ts` (model kinds text/asr/tts/image, the vendors' documented ids and voices, what a preset lacks, the OpenAI-style bases offered)
+- `kinds.ts` (model kinds text/asr/tts/image/realtime, the vendors' documented ids and voices, what a preset lacks, the OpenAI-style bases offered)
 - `speech-edit.ts` (the Speech group's comment-keeping edit of `providers.yaml`)
 - `settings-media.ts` (the Speech and Image groups' routes and tests), its prices come from `src/space/prices/` (above).
 
 Not the package gateway (`src/space/packages/gateway.ts`) and not the Space Router.
+
+### src/space/livedesk/
+
+Live Desk (docs/livedesk.md): one realtime model that hears the person, watches this machine's screen, speaks and acts on it, all at once:
+
+- `types.ts` (the contract between the parts: the realtime session, `DeskHost`, the tools, the client socket's messages, `LivedeskStatus`)
+- `index.ts` (what the Server boots: `createLivedesk`, the dry run behind `SPACE_LIVEDESK_FAKE`)
+- `config.ts` (`SPACE_LIVEDESK_*`, the built-in deny list), `prompt.ts` (the model's system prompt)
+- `model.ts` (the realtime model from the gateway and its adapter), `gemini.ts` (the Gemini Live adapter)
+- `host.ts` (`DeskHost` over the desktop helper: the frame gate, `snap`, `ax`, `watchInput`, input; the helpers' side is `src/space/desktop/macos_helper.swift`, `linux_helper.py` and `linux_ax.py`)
+- `session.ts` (one session: the event loop that never awaits a tool, interrupts, pauses, confirms answered by key or aloud, the held screenshot and its settle, the nudge, the ledger row; the person's input pauses foreground work only), `queue.ts` (the serial and background lanes), `trace.ts` (a session's structured trace, in memory and with `SPACE_LIVEDESK_TRACE=1` in a file), `evidence.ts` (whether the screen changed after each action: the small pictures compared, the settle, the repeat guard)
+- `api.ts` (`GET /api/livedesk/status`, `WS /api/livedesk/live`, one session at a time, local only; the ledger row, `delegate` through the model service)
+- `operator.ts` (the Operator: the model that does a task step by step through the session's tools, one picture a step, of the target window alone when there is one; its model through the built-in gateway)
+- `tools/` (`open_app` with the session's target app in `open.ts`, `desk` in `desk.ts` (system-level actions the person asked for), `computer` (in the background by pid unless foreground is allowed, a click down the delivery ladder), `ui_snapshot`/`ui_act`, `screenshot`, `note`/`clear_notes`, `confirm`, `delegate`; `guard.ts` the deny list and the password-field checks)
+- `fake_model.ts`, `fake_host.ts` (the dry run's scripted model and recording desk, also the tests' stand-ins), with a test beside each file.
+
+The client's side is in `desktop/electron/` (docs/electron-desktop.md#live-desk): `desktop/electron/src/main/features/livedesk.ts`, `desktop/electron/src/main/livedesk.ts`, `desktop/electron/src/main/livedesk-overlay.ts`, `desktop/electron/src/renderer/livedesk/` and `desktop/electron/src/shared/livedesk.ts` with `livedesk-view.ts` and `livedesk-audio.ts`.
 
 ### src/space/logs/
 
@@ -1075,9 +1096,9 @@ The desktop client for macOS, Windows and Linux (docs/electron-desktop.md): Elec
 The window is the web panel itself (`src/web`, bundled unchanged and served per Space on `aispace-ui://space-<id>/`, its requests answered by the Space through that Space's own cookie session) under a bar with the Space switcher, the Panel tab, and app tabs (WebContentsViews); around it the tray or menu bar icon, inbox notifications, Quick Chat, Quick Order (a screenshot order: `src/main/features/quick-order.ts`, `src/shared/quick-order.ts`, its box `src/renderer/quick-order/`, its screenshot editor `src/main/shot-editor.ts`, `src/shared/shot-editor.ts`, `src/renderer/shot-editor/`), voice in any app, the floating ball and the desk pet.
 
 - `src/core/` rules that need neither Electron nor a DOM (connections, URLs, checks, catalogue, deep links and the inbox, navigation, the first launch, the floating ball's and the desk pet's geometry, voice, core words)
-- `src/shared/` the client's pure rules, `src/main/` the main process (`proxy.ts` the panel's requests, `spaces.ts` and `session-fetch.ts` the sessions, `monitor.ts` state and live counts, `views.ts` tabs, `local-space.ts` this computer's Space: the Server payload the client carries, checked, installed, upgraded, started, stopped and removed through its own installer and `space`, ownership by `space service info`, no Electron; `first-launch.ts` the first launch, `features/` one file per feature with `ctx.ts` their contract, `drive/` what only test runs use: the driven flows of `--screenshot --drive=<flow>` (`flows.ts`, `builtins.ts`, `settings.ts`, `downloads.ts`, `screenshot.ts`, `helpers.ts`), the recorders `flicker.ts`, `bar-tint.ts`, `ball-flicker.ts` and `preview.ts`, the `--selftest` run `selftest.ts`, and `selftest-hooks.ts`, the desktop self-test's reach into the features and `devDrive()`)
+- `src/shared/` the client's pure rules, `src/main/` the main process (`proxy.ts` the panel's requests, `spaces.ts` and `session-fetch.ts` the sessions, `monitor.ts` state and live counts, `views.ts` tabs, `local-space.ts` this computer's Space: the Server payload the client carries, checked, installed, upgraded, started, stopped and removed through its own installer and `space`, ownership by `space service info`, no Electron; `first-launch.ts` the first launch, `features/` one file per feature with `ctx.ts` their contract, `drive/` what only test runs use: the driven flows of `--screenshot --drive=<flow>` (`flows.ts`, `builtins.ts`, `settings.ts`, `downloads.ts`, `screenshot.ts`, `helpers.ts`), the recorders `flicker.ts`, `bar-tint.ts`, `ball-flicker.ts` and `preview.ts`, the `--selftest` run `selftest.ts`, Live Desk's overlay pictures `livedesk-shots.ts`, and `selftest-hooks.ts`, the desktop self-test's reach into the features and `devDrive()`)
 - `src/preload/`, `src/renderer/` (the window's page, `routes.tsx`)
-- `dev/`, the developer harnesses against a stand-in Space: `fake-space.ts` (the stand-in, answered from fixtures) with `fake-files.ts` (its download shapes) and `fake-voice.ts` (its speech and capture routes); `stub-payload.ts` (a stand-in Server payload that installs nothing); `screenshots.ts` (every page and state, with driven flows) and `ornament-shots.ts` (the desktop ornaments' states); `flicker.ts` (every change of page recorded frame by frame), `ball-flicker.ts` (the floating ball's dial opened and closed, recorded) and `bar-tint.ts` (the bar recorded with the page while an app turns its theme); `lifecycle.ts` (a visible `--selftest` run: the window, tray, menus, links and second launches); `voice-drive.ts` (voice in any app driven with a WAV as the microphone); `desktop-selftest.ts` (the floating ball and the spoken note's key checked with real input) with `input/` (`macos.ts`, `x11.ts`, `windows.ps1`: that input and the window checks per system); `portal-check.ts` (the GlobalShortcuts code against the real xdg-desktop-portal on Linux) with `fake-portal.ts` (a stand-in desktop backend for it).
+- `dev/`, the developer harnesses against a stand-in Space: `fake-space.ts` (the stand-in, answered from fixtures) with `fake-files.ts` (its download shapes) and `fake-voice.ts` (its speech and capture routes); `stub-payload.ts` (a stand-in Server payload that installs nothing); `screenshots.ts` (every page and state, with driven flows) `ornament-shots.ts` (the desktop ornaments' states) and `livedesk-shots.ts` (Live Desk's overlay through a scripted session); `flicker.ts` (every change of page recorded frame by frame), `ball-flicker.ts` (the floating ball's dial opened and closed, recorded) and `bar-tint.ts` (the bar recorded with the page while an app turns its theme); `lifecycle.ts` (a visible `--selftest` run: the window, tray, menus, links and second launches); `voice-drive.ts` (voice in any app driven with a WAV as the microphone); `desktop-selftest.ts` (the floating ball and the spoken note's key checked with real input) with `input/` (`macos.ts`, `x11.ts`, `windows.ps1`: that input and the window checks per system); `portal-check.ts` (the GlobalShortcuts code against the real xdg-desktop-portal on Linux) with `fake-portal.ts` (a stand-in desktop backend for it).
 
 Each package carries the Server for its system and CPU in `resources/space/` (`package.ts`, docs/electron-desktop.md#this-computers-space).
 

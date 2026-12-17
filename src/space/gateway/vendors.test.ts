@@ -105,6 +105,7 @@ test("the list each vendor kind reads, for every combination of bases", () => {
     minimax: [undefined, "x-api-key+anthropic https://m.test/anthropic/v1/models", undefined, "x-api-key+anthropic https://m.test/anthropic/v1/models"],
     dashscope: [undefined, undefined, undefined, undefined],
     openai: [undefined, undefined, "bearer https://o.test/v1/models", "bearer https://o.test/v1/models"],
+    gemini: [undefined, undefined, undefined, undefined],
     groq: [undefined, undefined, "bearer https://o.test/v1/models", "bearer https://o.test/v1/models"],
     ark: [undefined, undefined, undefined, undefined],
     "ark-coding": [undefined, undefined, undefined, undefined],

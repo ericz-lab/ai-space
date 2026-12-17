@@ -50,6 +50,7 @@
         "src/renderer/quick-order/index.tsx",
         "src/renderer/shot-editor/index.tsx",
         "src/renderer/voice/overlay.tsx",
+        "src/renderer/livedesk/overlay.tsx",
         "src/renderer/overlay/{ball,pet}.tsx",
         "src/renderer/preview-pick/world.ts",
         "dev/*.ts",

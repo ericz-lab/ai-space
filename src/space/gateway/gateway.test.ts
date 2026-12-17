@@ -79,7 +79,7 @@ describe("gateway.yaml", () => {
     expect(parseGatewayYaml("providers:\n  a: { messages: 'http://x', disabled: true }\n", {}).config.off).toEqual({ a: "turned off" });
     bad("providers:\n  a: { messages: 'https://x' }\nextra: 1\n", /unknown key "extra"/);
     bad("providers:\n  a: { messages: 'https://x', apiKey: sk }\n", /unknown key "apiKey"/);
-    bad("providers:\n  a: { apiKeyEnv: K }\n", /needs a messages or an openai base/);
+    bad("providers:\n  a: { apiKeyEnv: K }\n", /needs a messages, an openai or a realtime base/);
     bad("providers:\n  a: { messages: 'ftp://x' }\n", /http\(s\) URL/);
     bad("providers:\n  a: { messages: 'https://x/?k=1' }\n", /without a query/);
     bad("providers:\n  a: { preset: nope }\n", /preset must be one of/);
@@ -179,6 +179,17 @@ describe("Messages passthrough", () => {
     const trace = gateway.traces.get(grant.run)!;
     expect(trace.costUsd).toBeUndefined();
     expect(trace.unpriced).toEqual(["ds/other"]);
+  });
+
+  test("OpenAI Chat goes to the openai base as it is, the model rewritten, its usage counted (Live Desk's Operator)", async () => {
+    const v = vendor(() => json({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "finish", arguments: "{}" } }] } }], usage: { prompt_tokens: 1200, completion_tokens: 20 } }));
+    started.push(v);
+    const { post, gateway, grant } = serve(`providers:\n  gem: { openai: '${v.url}/v1beta/openai', apiKeyEnv: K }\n`, { K: "sk-gem" });
+    const res = await post("/v1/chat/completions", { model: "gem/flash-lite", messages: [{ role: "user", content: "hi" }], tools: [] });
+    expect(res.status).toBe(200);
+    expect(v.seen[0]).toMatchObject({ path: "/v1beta/openai/chat/completions", headers: expect.objectContaining({ authorization: "Bearer sk-gem" }) });
+    expect(JSON.parse(v.seen[0]!.body)).toMatchObject({ model: "flash-lite", tools: [] });
+    expect(gateway.traces.get(grant.run)).toMatchObject({ served: "gem/flash-lite", usage: { inputTokens: 1200, outputTokens: 20 } });
   });
 
   test("pictures are counted and priced per picture; the answers kept for the ledger to price again", async () => {

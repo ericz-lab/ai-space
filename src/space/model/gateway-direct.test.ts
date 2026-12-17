@@ -45,7 +45,7 @@ function vendor() {
 
 function gatewayOver(vendorUrl: string) {
   const yaml =
-    `providers:\n  ds: { messages: '${vendorUrl}', apiKeyEnv: K, models: [deepseek-chat, down] }\n  oa: { openai: '${vendorUrl}/v1', apiKeyEnv: K, models: [gpt-image-1, tts-1], kinds: { gpt-image-1: image, tts-1: tts } }\n` +
+    `providers:\n  ds: { messages: '${vendorUrl}', apiKeyEnv: K, models: [deepseek-chat, down] }\n  oa: { openai: '${vendorUrl}/v1', apiKeyEnv: K, models: [gpt-image-1, tts-1], kinds: { gpt-image-1: image, tts-1: tts } }\n  gm: { preset: gemini, apiKeyEnv: K, models: [live-1], kinds: { live-1: realtime } }\n` +
     `groups:\n  fast: [ds/down, ds/deepseek-chat]\n  draw: [oa/gpt-image-1]\n`;
   const { config } = parseGatewayYaml(yaml, { K: "sk-vendor" });
   const gateway = new ModelGateway({ config, log: () => {} });
@@ -141,6 +141,7 @@ describe("a gateway model, called directly", () => {
     expect(() => service.resolve("oa/gpt-image-1")).toThrow(/is a picture model \(send it to \/api\/model\/image\)/);
     expect(() => service.resolveImage("ds/deepseek-chat")).toThrow(/is a text model \(send it to \/api\/model\/run\)/);
     expect(() => service.resolve("oa/tts-1")).toThrow(/speech service/);
+    expect(() => service.resolve("gm/live-1")).toThrow(/is a realtime model \(Live Desk \(docs\/livedesk.md\) uses it\)/);
     expect((await service.run("notes", text("ds/deepseek-chat", { tools: ["Read"] }))).outcome).toMatchObject({ ok: false, error: expect.stringContaining("takes no tools") });
     expect((await service.run("notes", text("ds/deepseek-chat", { mode: "full" }))).outcome).toMatchObject({ ok: false, error: expect.stringContaining("no full completion mode") });
     expect(v.seen).toEqual([]);

@@ -234,11 +234,12 @@ export function ProviderRow({ p, preset, editable, busy, run, lang, t }: { p: Ga
   );
 }
 
-const KIND_ORDER: GatewayKind[] = ["text", "asr", "tts", "image"];
+/** The kinds a click cycles through; `realtime` (Live Desk) is set in gateway.yaml by hand for now (docs/model-gateway.md#realtime). */
+const KIND_ORDER: Exclude<GatewayKind, "realtime">[] = ["text", "asr", "tts", "image"];
 export const kindLabel = (k: GatewayKind, t: T) => t(`gateway.kind.${k}`);
 
 /** What a provider can serve through the gateway: each kind, or why not (on hover and for screen readers). */
-export function Serves({ serves, t }: { serves: Record<GatewayKind, true | string>; t: T }) {
+export function Serves({ serves, t }: { serves: Record<Exclude<GatewayKind, "realtime">, true | string>; t: T }) {
   return (
     <small className="gw-serves">
       <span className="cli-dim">{t("gateway.serves")}</span>
@@ -411,7 +412,8 @@ export function ModelChooser({ selected, onChange, fetchList, kinds, onKinds, bu
 
 /** A model's kind; one click moves it to the next (text → speech to text → text to speech → pictures). */
 function KindButton({ kind, onChange, model, busy, t }: { kind: GatewayKind; onChange: (k: GatewayKind) => void; model: string; busy: boolean; t: T }) {
-  const next = KIND_ORDER[(KIND_ORDER.indexOf(kind) + 1) % KIND_ORDER.length]!;
+  // A realtime model's next is text, the start of the cycle.
+  const next = KIND_ORDER[((kind === "realtime" ? -1 : KIND_ORDER.indexOf(kind)) + 1) % KIND_ORDER.length]!;
   return (
     <button type="button" className={`gw-chip kind-${kind}`} disabled={busy} title={t("gateway.kindNext", { next: kindLabel(next, t) })} aria-label={t("gateway.kindAria", { model, kind: kindLabel(kind, t), next: kindLabel(next, t) })} onClick={() => onChange(next)}>
       {kindLabel(kind, t)}

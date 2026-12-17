@@ -22,6 +22,7 @@
     "codex-upgrade": "bun src/index.ts codex-upgrade run",
     "space": "bun src/index.ts",
     "package-pilot": "bun scripts/package-pilot.ts",
+    "livedesk-bench": "bun scripts/livedesk-operator-bench.ts",
     "package-check-edge": "test -n \"$SPACE_TEST_CADDY\" && bun test src/space/packages/gateway.test.ts src/space/router/router.test.ts",
     "set-version": "bun src/space/version.ts",
     "sync-prices": "bun scripts/sync-model-watch-prices.ts",
