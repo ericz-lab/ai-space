@@ -298,6 +298,8 @@ export const SHARP_VIA: SharpVia = "video";
 export const SHARP_WIDTH = 1280;
 /** A screenshot not taken by then lets its held results go, with the "no screenshot" note (host.ts has its own 5 s). */
 export const SHOT_TIMEOUT_MS = 3000;
+/** The Operator's picture of a target window that exists but cannot be captured, tried again this long (docs/livedesk.md#brief-front). */
+export const OPERATOR_SHOT_RETRY = { pollMs: 100, maxMs: 1500 };
 /** In `turn` mode a ready screenshot waits for the model to be quiet at most this long, then goes anyway. */
 export const QUIET_CAP_MS = 1500;
 /**
@@ -2184,7 +2186,21 @@ export class LiveSession {
     const t0 = this.clock.now();
     const w = this.windowOf(request);
     if (w) {
-      const [s, list] = await Promise.all([this.capped(host.windowShot(w.id, OPERATOR_SHOT_WIDTH), SHOT_TIMEOUT_MS).catch(() => undefined), this.capped(host.appWindows(w.pid), SHOT_TIMEOUT_MS).catch(() => undefined)]);
+      let [s, list] = await Promise.all([this.capped(host.windowShot(w.id, OPERATOR_SHOT_WIDTH), SHOT_TIMEOUT_MS).catch(() => undefined), this.capped(host.appWindows(w.pid), SHOT_TIMEOUT_MS).catch(() => undefined)]);
+      // Still there but not capturable: right after a brief front's switch of desktops the capture fails while the
+      // desktops slide (9 of 9 such fronts on the rig on 2026-12-16), and the Operator was then sent a picture of
+      // the person's whole screen. Tried again for a moment; the screen only for a window that is gone.
+      if (!s && list?.some((x) => x.id === w.id)) {
+        const t1 = performance.now();
+        let tries = 0;
+        while (!s && performance.now() - t1 < OPERATOR_SHOT_RETRY.maxMs && !signal.aborted && !this.ended) {
+          await new Promise((r) => setTimeout(r, OPERATOR_SHOT_RETRY.pollMs));
+          tries++;
+          s = await this.capped(host.windowShot(w.id, OPERATOR_SHOT_WIDTH), SHOT_TIMEOUT_MS).catch(() => undefined);
+        }
+        if (s) list = await this.capped(host.appWindows(w.pid), SHOT_TIMEOUT_MS).catch(() => list);
+        this.trace.add("operator.shot.retry", { window: w.id, tries, ms: Math.round(performance.now() - t1), ok: !!s });
+      }
       if (s) {
         const now = list?.find((x) => x.id === w.id);
         const inFront = !!now && now.onScreen && now.shown >= 0.98;

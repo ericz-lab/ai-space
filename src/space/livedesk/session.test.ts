@@ -144,8 +144,14 @@ class FakeHost implements LiveHost {
   async appWindows() {
     return this.windowList;
   }
+  /** The next this many `windowShot` calls fail (a capture during a slide of desktops). */
+  shotFails = 0;
   async windowShot(window: number, maxWidth?: number) {
     this.windowShots.push(window);
+    if (this.shotFails > 0) {
+      this.shotFails--;
+      throw new Error("the window could not be captured");
+    }
     this.widths.push(maxWidth);
     return { jpeg: new Uint8Array([9, 9]), width: 500, height: 300 };
   }
@@ -2330,6 +2336,28 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
     const ev = t.s.session.trace.events.filter((e) => e.ev === "operator.shot");
     expect(ev.every((e) => (e as { window?: number }).window === 77)).toBe(true);
     expect(t.s.session.trace.events.some((e) => e.ev === "target.window")).toBe(true);
+  });
+
+  test("a target window that cannot be captured for a moment (a slide of desktops) is pictured again, not the person's screen", async () => {
+    const opener: Tool = {
+      decl: { name: "open_app", description: "o", parameters: { type: "object" } },
+      lane: "serial",
+      scheduling: "when_idle",
+      effect: "none",
+      run: async (_a, ctx) => {
+        ctx.targetWindow?.({ id: 77, app: "Google Chrome", pid: 200, title: "LD page" });
+        return { ok: true };
+      },
+    };
+    const t = op((n) => (n === 1 ? call("finish", { outcome: "failed", summary: "Nothing." }) : call("finish", { outcome: "failed", summary: "Nothing." })), { extra: [opener] });
+    t.s.host.shotFails = 2;
+    await t.s.start();
+    t.s.call("v1", "operate", { task: "in the window LD page, click OK", app: "Google Chrome", window: "LD page" });
+    for (let i = 0; i < 40 && !t.models[0]?.requests.length; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(JSON.stringify(t.models[0]!.requests[0]!.messages)).toContain("The window now:");
+    const retry = t.s.session.trace.events.find((e) => e.ev === "operator.shot.retry") as { tries?: number; ok?: boolean } | undefined;
+    expect(retry).toMatchObject({ tries: 2, ok: true });
+    expect(t.s.session.trace.events.filter((e) => e.ev === "operator.shot" && !(e as { window?: number }).window)).toEqual([]);
   });
 
   test("finish(done) with nothing changed is refused once with the facts; a second is taken as it is, changed nothing", async () => {
