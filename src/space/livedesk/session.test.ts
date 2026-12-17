@@ -2457,10 +2457,13 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
       t.act.runs[1]!.finish({ ok: true });
       await flush();
       expect(lastRequest(t)).toContain("and add a smiley at the end");
-      // Shown once: the step after does not repeat it.
+      // Said once in a step: the step after does not repeat it; the task the model reads every step carries it from then on.
       t.act.runs[2]!.finish({ ok: true });
       await flush();
       expect(lastRequest(t)).not.toContain("smiley");
+      const taskMessage = JSON.stringify(t.models.at(-1)!.requests.at(-1)!.messages[1]);
+      expect(taskMessage).toContain("later words for this task");
+      expect(taskMessage).toContain("and add a smiley at the end");
       expect(t.s.session.trace.events.filter((e) => e.ev === "operator.note").length).toBe(2);
     });
 

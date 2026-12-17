@@ -351,7 +351,7 @@ export class OperatorRun {
     if (!this.notes.length) return "";
     const words = this.notes.map((n) => `The person added: ${JSON.stringify(n)}.`).join(" ");
     this.notes = [];
-    return `${words} Take it into account from this step on (the task is the same run: do not start over or redo what is already done; fix only what the new words change). `;
+    return `${words} From this step on it is part of the task, and where it differs from the task it wins: do what it says now (the run goes on: do not start over or redo what already holds for the new words). `;
   }
 
   /** Stops the run now: the model request in flight and the step running are aborted. */
@@ -616,7 +616,7 @@ export class OperatorRun {
     const window = picture instanceof Uint8Array ? undefined : picture?.window;
     const out: OperatorMessage[] = [
       { role: "system", content: system },
-      { role: "user", content: `Task: ${this.task}${this.app ? `\nApp: ${this.app}` : ""}` },
+      { role: "user", content: `Task: ${this.task}${this.app ? `\nApp: ${this.app}` : ""}${this.added.length ? `\nThe person's later words for this task, in order (where they differ from the task, they win: do what they say now, not what the task first said): ${this.added.map((a) => JSON.stringify(a)).join("; ")}` : ""}` },
     ];
     const answered = new Set<OperatorMessage>();
     for (const h of history) {
