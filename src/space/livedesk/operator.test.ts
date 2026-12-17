@@ -403,6 +403,15 @@ describe("OperatorRun", () => {
     expect(p).toContain("done is refused when no step changed anything");
     expect(p).toContain("desk");
   });
+
+  test("its prompt for a drawing: the pen tool first, every stroke as a path line of one call, one look after", () => {
+    const p = operatorPrompt({ tools: ["computer"] });
+    expect(p).toContain("pick the app's pen or draw tool first");
+    expect(p).toContain("send them all in ONE computer call, one path line per stroke");
+    expect(p).toContain("never send again a stroke that already shows");
+    expect(p).toContain("or all the path lines of one drawing");
+    expect(operatorPrompt({ tools: ["computer"], briefFront: false })).toContain("or all the path lines of one drawing");
+  });
 });
 
 describe("configuration and the choice of model", () => {

@@ -41,6 +41,13 @@ describe("loadLivedeskConfig", () => {
 });
 
 describe("livedeskPrompt", () => {
+  test("a drawing: path lines in one call without the Operator, one operate task with it", () => {
+    const p = livedeskPrompt({ viewOnly: false, tools: ["computer"] });
+    expect(p).toContain("path x1 y1 x2 y2 x3 y3");
+    expect(p).toContain("send every stroke of the figure as a path line in ONE call");
+    const o = livedeskPrompt({ viewOnly: false, tools: ["operate"] });
+    expect(o).toContain("A drawing goes to operate as one task: what to draw, and roughly where and how big");
+  });
   test("names only the tools it has and the rules", () => {
     const p = livedeskPrompt({ viewOnly: false, language: "zh", tools: ["computer", "ui_snapshot", "ui_act", "confirm", "note", "delegate"] });
     for (const s of ["ui_snapshot", "0 to 1000", "confirm", "password", "note", "delegate", "(zh)"]) expect(p).toContain(s);
