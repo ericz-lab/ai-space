@@ -740,13 +740,20 @@ describe("confirm", () => {
     expect(s.adapter.last.results()).toEqual([{ kind: "result", id: "1", result: { allowed: true }, scheduling: "interrupt" }]);
   });
 
-  test("no answer in 30 s is a no", async () => {
+  test("no answer in 60 s of silence is a no; speech starts the count again", async () => {
     const asks: Tool = { decl: { name: "ask", description: "", parameters: {} }, lane: "serial", scheduling: "interrupt", effect: "none", run: async (_a, ctx) => ({ allowed: await ctx.confirm("Pay?") }) };
     const s = setup({ tools: [asks] });
     await s.start();
     s.call("1", "ask");
     await tick();
-    s.clock.advance(CONFIRM_TIMEOUT_MS);
+    expect(CONFIRM_TIMEOUT_MS).toBe(60_000);
+    s.clock.advance(CONFIRM_TIMEOUT_MS - 1000);
+    // The voice is still talking it through: no answer yet, and the count starts again.
+    s.adapter.last.emit({ type: "transcript", role: "assistant", text: "Let me read it to you once more", final: false });
+    s.clock.advance(CONFIRM_TIMEOUT_MS - 1000);
+    await tick();
+    expect(s.adapter.last.results()).toEqual([]);
+    s.clock.advance(1000);
     await tick();
     expect(s.adapter.last.results()[0]!.result).toEqual({ allowed: false });
   });
@@ -2449,6 +2456,17 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
       expect(t.s.socket.of("confirm.done")).toEqual([expect.objectContaining({ allow: false })]);
       expect(JSON.stringify(t.models[0]!.requests[1]!.messages)).toContain('{\\"allowed\\":false}');
     });
+  });
+
+  test("an Operator question nobody answers ends the run for the person, saying so", async () => {
+    const t = op((n) => (n === 1 ? call("confirm", { question: "Post it now?" }) : call("computer", { commands: 'click 643 433 "Post"' })));
+    await t.s.start();
+    t.s.call("v1", "operate", { task: "post it" });
+    await flush();
+    t.s.clock.advance(CONFIRM_TIMEOUT_MS);
+    await flush();
+    expect(t.report()).toEqual([expect.objectContaining({ outcome: "needs_person", summary: expect.stringContaining("No answer") })]);
+    expect(t.act.runs).toEqual([]);
   });
 
   test("limits: the step cap and actions that change nothing end the run as failed", async () => {

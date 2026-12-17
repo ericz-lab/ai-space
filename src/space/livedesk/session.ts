@@ -119,8 +119,12 @@ export type SessionOptions = {
   operator?: { tools: Tool[]; model: () => OperatorModel; limits?: ConstructorParameters<typeof OperatorRun>[2]["limits"] };
 };
 
-/** A confirm question nobody answered is a no (types.ts `ToolContext.confirm`). */
-export const CONFIRM_TIMEOUT_MS = 30_000;
+/**
+ * A confirm question nobody answered is a no (types.ts `ToolContext.confirm`): after this long with nobody
+ * speaking. The count starts again whenever the voice model or the person speaks (the X session of 2026-12-16:
+ * the 30 s ran out while the voice was still talking the new text through with the person).
+ */
+export const CONFIRM_TIMEOUT_MS = 60_000;
 /** Actions held by the person's own input go on after this long without more of it (docs/livedesk.md#interrupts-and-safety). */
 export const RESUME_AFTER_MS = 3_000;
 /** The first message must come within this. */
@@ -145,7 +149,7 @@ const CLIENT = tagged("type", {
 export const CLOSE_CODES: Record<string, number> = { invalid_request: 4400, local_only: 4403, no_model: 4404, no_host: 4404, busy: 4409, unavailable: 4503 };
 
 type ConfirmReason = Extract<ServerMessage, { type: "confirm.done" }>["reason"];
-type Pending = { finish: (allow: boolean, reason: ConfirmReason) => void };
+type Pending = { finish: (allow: boolean, reason: ConfirmReason) => void; /** The silence count starts again (someone spoke). */ rearm: () => void };
 /** A tool's answer held until its batch's screenshot went up (`wantScreenshot`). */
 type HeldResult = { ref: Pick<ToolCall, "id" | "name">; result: unknown; scheduling: Scheduling; gen: number; /** It said "no visible change": the sharp screenshot is checked once more before it goes. */ late?: { ev: CallEvidence; run?: LedgerRun } };
 /** What the evidence of one call found (docs/livedesk.md#did-the-screen-change). */
@@ -196,7 +200,7 @@ type Shown = { id: string; label: string; kind: ActionEvent["kind"]; phase: Acti
 /**
  * A confirm answered aloud (docs/livedesk.md#interrupts-and-safety): the person's whole final line, after
  * trimming punctuation and case, is one of these. Anything else ("yes, but first…", "what?") leaves the
- * question open for the card's keys, a clearer answer, or the 30 s timeout. Small on purpose: a wrong yes
+ * question open for the card's keys, a clearer answer, or the timeout (60 s of silence). Small on purpose: a wrong yes
  * is worse than a question left open.
  */
 const SPOKEN_YES = new Set([
@@ -428,6 +432,8 @@ export class LiveSession {
   /** Serial calls since the person last spoke, typed or answered a confirm (`MAX_UNATTENDED_CALLS`). */
   private unattended = 0;
   private readonly confirms = new Map<string, Pending>();
+  /** How the last question was settled (the Operator ends a run whose question timed out). */
+  private lastConfirmEnd: ConfirmReason | undefined;
   private confirmSeq = 0;
 
   private started = false;
@@ -726,6 +732,8 @@ export class LiveSession {
       case "audio":
         this.opts.socket.send(e.pcm);
         this.speaking = true;
+        // Nobody answers while the voice is still talking: the question's silence count starts again.
+        for (const c of this.confirms.values()) c.rearm();
         this.turn.begun = true;
         this.turn.spoke = true;
         if (!this.turn.called) this.turn.spokeBeforeCall = true;
@@ -754,6 +762,7 @@ export class LiveSession {
         // The model speaking, or the person: either way it is not stuck, and not done.
         this.cancelNudge();
         this.cancelCheck();
+        for (const c of this.confirms.values()) c.rearm();
         // A plain "stop" while the Operator works stops it at once, before the voice model has heard it.
         if (e.role === "user" && e.final && this.operatorRun && !this.confirms.size && spokenStop(e.text)) this.stopOperator("the person said stop");
         // The person's final line is a new request, unless it answered an open question.
@@ -963,6 +972,7 @@ export class LiveSession {
           if (this.opQuestion === question) this.opQuestion = undefined;
         });
       },
+      confirmEnd: () => this.lastConfirmEnd,
       answerQuestion: (allow) => this.answerOpen(allow, "tool"),
       operate: (o) => this.startOperator(o, id, signal),
       stopOperating: (why) => this.stopOperator(why),
@@ -1731,6 +1741,7 @@ export class LiveSession {
       let timer: unknown;
       const finish = (allow: boolean, reason: ConfirmReason) => {
         if (!this.confirms.has(id)) return;
+        this.lastConfirmEnd = reason;
         this.confirms.delete(id);
         this.clock.clearTimeout(timer);
         signal.removeEventListener("abort", onAbort);
@@ -1739,8 +1750,12 @@ export class LiveSession {
         resolve(allow);
       };
       const onAbort = () => finish(false, this.ended ? "ended" : "interrupt");
-      this.confirms.set(id, { finish });
-      timer = this.clock.setTimeout(() => finish(false, "timeout"), CONFIRM_TIMEOUT_MS);
+      const rearm = () => {
+        this.clock.clearTimeout(timer);
+        timer = this.clock.setTimeout(() => finish(false, "timeout"), CONFIRM_TIMEOUT_MS);
+      };
+      this.confirms.set(id, { finish, rearm });
+      rearm();
       signal.addEventListener("abort", onAbort, { once: true });
     });
   }

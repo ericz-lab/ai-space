@@ -421,9 +421,12 @@ export interface ToolContext {
   clearNotes(): void;
   /**
    * Ask the person aloud and on the overlay; resolves with their answer (the card's keys, or a plain yes or no
-   * said aloud), false on an interrupt, at the end, or after 30 s. A no drops the serial calls queued behind it.
+   * said aloud), false on an interrupt, at the end, or after 60 s in which nobody spoke. A no drops the serial
+   * calls queued behind it.
    */
   confirm(question: string): Promise<boolean>;
+  /** How the last `confirm` of this run was settled: `timeout`, nobody answered. */
+  confirmEnd?(): "answer" | "timeout" | "interrupt" | "ended" | undefined;
   /** Settles the question open now with the person's answer, as the voice model heard it (`answer`); the question answered, undefined when none is open. */
   answerQuestion?(allow: boolean): string | undefined;
   /**

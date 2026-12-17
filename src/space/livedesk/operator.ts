@@ -413,6 +413,11 @@ export class OperatorRun {
         continue;
       }
       const result = s.outcome.kind === "failed" ? { ok: false, error: s.outcome.error } : (s.result ?? { ok: true });
+      if (call.name === "confirm" && s.outcome.kind === "ok" && isFields(result) && result.timedOut === true) {
+        // Nobody answered: nothing more is done on a guess.
+        const q = typeof call.args.question === "string" ? call.args.question : "the question";
+        return end("needs_person", `No answer to "${q.slice(0, 160)}", so it was not done.`);
+      }
       if (call.name === "confirm") {
         if (s.outcome.kind === "ok" && isFields(result) && result.allowed === true) {
           yesAt = this.steps;

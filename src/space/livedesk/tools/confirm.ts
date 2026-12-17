@@ -11,7 +11,7 @@ export const confirmTool: Tool = {
   decl: {
     name: "confirm",
     description:
-      'Ask the person yes or no before sending, paying, deleting, or anything that leaves this machine or cannot be undone. Say the question aloud as you call it: it is also shown, and they answer aloud or with its keys. No answer in 30 s is a no, and a no cancels the screen actions you queued after it. Example: confirm({"question":"Send this email to Anna now?"})',
+      'Ask the person yes or no before sending, paying, deleting, or anything that leaves this machine or cannot be undone. Say the question aloud as you call it: it is also shown, and they answer aloud or with its keys. No answer in 60 s of silence is a no, and a no cancels the screen actions you queued after it. Example: confirm({"question":"Send this email to Anna now?"})',
     parameters: {
       type: "object",
       properties: { question: { type: "string", description: "One short yes/no question." } },
@@ -29,7 +29,8 @@ export const confirmTool: Tool = {
     } catch (e) {
       return argResult(e);
     }
-    return { allowed: await ctx.confirm(question) };
+    const allowed = await ctx.confirm(question);
+    return { allowed, ...(!allowed && ctx.confirmEnd?.() === "timeout" ? { timedOut: true } : {}) };
   },
 };
 
