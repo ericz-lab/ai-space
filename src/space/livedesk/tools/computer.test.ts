@@ -1558,5 +1558,5 @@ test("an Electron app the helper marks web is a Chromium page: its stroke goes p
   n.host.apps.push({ app: "Electron", bundle: "com.github.Electron", pid: 600, launched: false, windows: 1 });
   n.host.windowAtFn = () => ({ window: 6000, pid: 600, app: "Electron", bundle: "com.github.Electron", layer: 0 });
   await computerTool([], HUMAN).run({ commands: "path 330 400 380 450 330 500 280 450 330 400" }, n);
-  expect((n.host.clickCalls[0]?.input as { stepMs: number }).stepMs).toBe(HUMAN.pathMs);
+  expect((n.host.clickCalls[0]?.input as { stepMs: number } | undefined)?.stepMs).toBe(HUMAN.pathMs);
 });
