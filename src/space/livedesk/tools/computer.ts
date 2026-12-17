@@ -48,7 +48,7 @@
  */
 import { type AppWindow, AxError, Cancelled, type ActionKind, type AxFound, type AxPressed, type ClickRung, type DeskHost, type DeskInput, type DeskOp, type FrontDone, type InputMode, type InputTarget, type RoadInput, type Tool, type ToolContext } from "../types.ts";
 import { argResult, optStr, sleep } from "./args.ts";
-import { checkFocus, checkFocusIn, checkFront, isDenied, NO_GUESS, offLimits } from "./guard.ts";
+import { checkFocus, checkFocusIn, checkFront, GATE_ROLES, isDenied, NO_GUESS, offLimits, publishVerb } from "./guard.ts";
 import { BriefFront, FRONT_MAX, frontWords } from "./front.ts";
 import { type DeskTarget, findWindow, setTarget, targetOf, windowFacts } from "./open.ts";
 
@@ -1019,6 +1019,9 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
       } catch (e) {
         return { ...argResult(e), line: first };
       }
+      // Set by the Operator's gate (operator.ts): a click named like a publish, send or delete is held here when it lands on a control.
+      const gate = typeof args.__gate === "string" ? args.__gate : undefined;
+      const gated = (l: Line) => !!gate && (l.op === "click" || l.op === "double" || l.op === "right") && !!l.name && publishVerb(l.name) !== undefined;
       const asked = args.foreground === true || args.foreground === "true";
       const background = ctx.host.targetedInput === true;
       if (asked && !allowed) return { ok: false, error: foregroundRefused, line: first };
@@ -1078,6 +1081,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
           let l = line;
           current = l;
           if (ctx.signal.aborted) throw new Cancelled();
+          if (!app && gated(l)) return { ok: false, code: "NEEDS_YES", error: gate, line: l.line, ran };
           if (i > 0) await r.pause();
           let element: string | undefined;
           if (app && win && l.op !== "wait") {
@@ -1094,6 +1098,8 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
               continue;
             }
             let covered: Awaited<ReturnType<typeof coveredLine>> | undefined;
+            // Covered, the element is only known once pressed: held without looking.
+            if (!top && gated(l)) return { ok: false, code: "NEEDS_YES", error: gate, line: l.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };
             if (!top) {
               covered = await coveredLine(ctx.host, app, win, l, both[0]?.inWin, { ...(both[0] ? { display: both[0].onDisplay } : {}), wheel: chromium && ladder.private, front: !!front });
               if ("front" in covered && front) {
@@ -1161,6 +1167,9 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
                 return { ok: false, error: miss ?? b.refuse, line: l.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };
               }
               if (b.note) notes.push(`line ${l.line}: ${b.note}`);
+              // The gate on the act, not the word: a control (button, link, menu item) named so needs the yes; a text field or a label does not.
+              if (gated(l) && (!b.found || GATE_ROLES.has(b.found.role))) return { ok: false, code: "NEEDS_YES", error: gate, line: l.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };
+              if (gated(l) && b.found) notes.push(`line ${l.line}: not held for a yes: ${pressedWords(b.found)} is not a button, link or menu item`);
               if (b.found) element = pressedWords(b.found);
               l = { ...l, at: b.at };
             }

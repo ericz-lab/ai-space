@@ -635,6 +635,26 @@ describe("computer in the background", () => {
     expect(await computerTool([], FAST).run({ commands: 'double 300 300 "Post"' }, slow)).toMatchObject({ ok: true, notes: [expect.stringContaining("could not be looked up")] });
   });
 
+  test("the Operator's gate (__gate): a control named like the act is held, a text field or a label of that name is clicked", async () => {
+    const gate = "Not run: a click on Post needs the person's yes";
+    const button = bg();
+    button.host.found = { role: "button", name: "Post", box: [0.6, 0.4, 0.05, 0.03], distance: 3 };
+    expect(await computerTool([], FAST).run({ commands: 'click 643 433 "Post"', __gate: gate }, button)).toMatchObject({ ok: false, code: "NEEDS_YES", error: gate, ran: 0 });
+    expect(button.host.pressCalls).toEqual([]);
+    expect(button.host.sent).toEqual([]);
+    const label = bg();
+    label.host.found = { role: "statictext", name: "Post", box: [0.3, 0.3, 0.1, 0.03], distance: 3 };
+    expect(await computerTool([], FAST).run({ commands: 'click 400 290 "Post"', __gate: gate }, label)).toMatchObject({ ok: true, notes: [expect.stringContaining("not held for a yes")] });
+    // Nothing found to tell what it is: held.
+    const unknown = bg();
+    unknown.host.found = new AxError("TIMEOUT", "the accessibility call timed out");
+    expect(await computerTool([], FAST).run({ commands: 'click 400 290 "Post"', __gate: gate }, unknown)).toMatchObject({ ok: false, code: "NEEDS_YES" });
+    // A name that is not the act is never held.
+    const show = bg();
+    show.host.found = { role: "button", name: "Show 175 posts", box: [0.4, 0.2, 0.2, 0.04], distance: 3 };
+    expect(await computerTool([], FAST).run({ commands: 'click 463 287 "Show 175 posts"', __gate: gate }, show)).toMatchObject({ ok: true });
+  });
+
   test("click lines with a name parse; a bad name is a parse error", () => {
     expect(parseCommands('click 470 175 "Show 70 posts"\nright 1 2 "a \\"b\\""\ndouble 3 4')).toMatchObject({
       ok: true,

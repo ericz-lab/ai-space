@@ -5,7 +5,8 @@ import { ModelGateway } from "../gateway/service.ts";
 import { loadLivedeskConfig } from "./config.ts";
 import { FakeOperatorModel } from "./fake_model.ts";
 import { resolveOperator } from "./index.ts";
-import { gateLook, gatewayOperatorModel, irreversibleWords, OPERATOR_GATE_REFUSALS, type OperatorDeps, OperatorModelError, OperatorRun, type OperatorRow, parseChat, stepLabel } from "./operator.ts";
+import { gateLook, gatewayOperatorModel, irreversibleWords, OPERATOR_GATE_REFUSALS, type OperatorDeps, OperatorModelError, OperatorRun, type OperatorRow, parseChat, readBackMismatch, stepLabel } from "./operator.ts";
+import { GATE_ROLES, publishVerb } from "./tools/guard.ts";
 import { operatorPrompt } from "./prompt.ts";
 import type { Tool } from "./types.ts";
 
@@ -153,13 +154,24 @@ describe("OperatorRun", () => {
     const no = step({ ok: true, allowed: false }, false);
     const did = step({ ok: true }, true);
     /** A run whose model makes `calls` in order, then finishes; what it ran, and what the session told it. */
-    async function runOf(task: string, calls: { name: string; args: Record<string, unknown> }[], answer: (name: string) => typeof yes = (n) => (n === "confirm" ? yes : did)) {
+    /** What the computer tool does with a click the gate passed by role (`__gate`): held on a control, run on anything else (`roles`, by the click's name; default button). */
+    const byRole = (call: { args: Record<string, unknown> }, roles: Record<string, string>) => {
+      if (typeof call.args.__gate !== "string") return undefined;
+      const name = /"([^"]+)"\s*$/.exec(String(call.args.commands).split("\n").find((l) => /^click/.test(l)) ?? "")?.[1] ?? "";
+      return GATE_ROLES.has(roles[name] ?? "button") ? step({ ok: false, code: "NEEDS_YES", error: call.args.__gate }, false) : undefined;
+    };
+    async function runOf(task: string, calls: { name: string; args: Record<string, unknown> }[], answer: (name: string) => typeof yes = (n) => (n === "confirm" ? yes : did), roles: Record<string, string> = {}) {
       const model = new FakeOperatorModel((n) => {
         const call = calls[n - 1];
         return { calls: [call ? { id: `f${n}`, ...call } : { id: "end", name: "finish", args: { outcome: "done", summary: "Done." } }] };
       });
       const ran: string[] = [];
-      const d = deps(model, async (call) => (ran.push(call.name === "computer" ? String(call.args.commands) : call.name), answer(call.name)));
+      const d = deps(model, async (call) => {
+        const held = byRole(call, roles);
+        if (held) return held;
+        ran.push(call.name === "computer" ? String(call.args.commands) : call.name);
+        return answer(call.name);
+      });
       d.tools = [tool("computer"), tool("confirm"), tool("ui_act")];
       const report = await new OperatorRun(task, undefined, d).run();
       return { report, ran, said: JSON.stringify(model.requests.map((r) => r.messages)) };
@@ -174,7 +186,9 @@ describe("OperatorRun", () => {
     test("gateLook: a named click, Enter or a typed newline in such a task, the flag, ui_act press", () => {
       expect(gateLook(c('click 500 500 "Post"'), "open X")).toMatchObject({ needs: 'a click on "Post"' });
       expect(gateLook(c('click 500 500 "Home"'), "post hello on X")).toEqual({ content: false, typed: [] });
-      expect(gateLook(c("click 500 500"), "post hello on X")).toMatchObject({ unnamed: expect.stringContaining("no name") });
+      expect(gateLook(c("click 500 500"), "post hello on X")).toEqual({ content: false, typed: [] });
+      expect(gateLook(c("click 500 500"), "post hello on X", true)).toMatchObject({ unnamed: expect.stringContaining("no name") });
+      expect(gateLook(c('type "hello"\nclick 500 500'), "post hello on X")).toMatchObject({ unnamed: expect.stringContaining("after text was typed") });
       expect(gateLook(c("click 500 500"), "open the menu")).toEqual({ content: false, typed: [] });
       expect(gateLook(c("key enter"), "send the mail")).toMatchObject({ needs: expect.stringContaining("Enter") });
       expect(gateLook(c("key enter"), "open the file")).toMatchObject({ content: true });
@@ -183,6 +197,67 @@ describe("OperatorRun", () => {
       expect(gateLook(c("click 1 1 \"Next\"", { irreversible: true }), "x")).toMatchObject({ needs: "this input (marked irreversible)" });
       expect(gateLook({ id: "u", name: "ui_act", args: { action: "press" } }, "delete the draft")).toMatchObject({ needs: expect.stringContaining("press") });
       expect(gateLook({ id: "u", name: "ui_act", args: { action: "setValue" } }, "x")).toMatchObject({ content: true });
+    });
+
+    test("publishVerb: the act, not the word anywhere (names from the X session of 2026-12-16)", () => {
+      const table: [string, string | undefined][] = [
+        ["Post", "post"],
+        ["Reply", "reply"],
+        ["Send", "send"],
+        ["Delete", "delete"],
+        ["Delete post", "delete"],
+        ["Post all", "post"],
+        ["Discard", "discard"],
+        ["发布", "发布"],
+        ["发帖", "发帖"],
+        ["删除", "删除"],
+        ["ＰＯＳＴ", "post"],
+        ["posted", undefined],
+        ["Show 175 posts", undefined],
+        ["Post compose box", undefined],
+        ["Posts", undefined],
+        ["What's happening?", undefined],
+        ["0 Likes. Like", undefined],
+        ["Close", undefined],
+        ["Postal code", undefined],
+        ["Reposted by Anna", undefined],
+        ["回复输入框", undefined],
+        ["text area", undefined],
+      ];
+      expect(table.map(([n]) => [n, publishVerb(n)])).toEqual(table);
+    });
+
+    test("typing alone is never gated, in any task", () => {
+      expect(gateLook(c('type "正在全面评估 Skydive 的各类替代方案"'), "Post it on X")).toEqual({ content: false, typed: ["正在全面评估 Skydive 的各类替代方案"] });
+      expect(gateLook(c('click 400 350 "Post compose box"\ntype "hi"'), "Post hi on X")).toEqual({ content: false, typed: ["hi"] });
+      expect(gateLook(c('click 463 287 "Show 175 posts"'), "Click the Show posts button")).toEqual({ content: false, typed: [] });
+      expect(gateLook(c('click 440 216 "posted"'), "Scroll to the top and click the small blue arrow")).toEqual({ content: false, typed: [] });
+    });
+
+    test("a click named Post that lands on static text runs without a yes; on a button it is held", async () => {
+      const text = await runOf("post hello on X", [{ name: "computer", args: { commands: 'click 400 290 "Post"' } }], undefined, { Post: "statictext" });
+      expect(text.ran).toEqual(['click 400 290 "Post"']);
+      const button = await runOf("post hello on X", [{ name: "computer", args: { commands: 'click 900 600 "Post"' } }]);
+      expect(button.ran).toEqual([]);
+      expect(button.said).toContain("NEEDS_YES");
+    });
+
+    test("a publish click after a read-back that did not match is refused, even with a yes", async () => {
+      const typed = (got: string, match: boolean) => step({ ok: true, typed: { wanted: "hello world", got, match } }, true);
+      const r = await runOf(
+        "post hello world on X",
+        [
+          { name: "computer", args: { commands: 'type "hello world"' } },
+          { name: "confirm", args: { question: 'Post "hello world" on X now?' } },
+          { name: "computer", args: { commands: 'click 900 600 "Post"' } },
+        ],
+        (n) => (n === "confirm" ? yes : typed("ello worldh", false)),
+      );
+      expect(r.ran).toEqual(['type "hello world"', "confirm"]);
+      expect(r.said).toContain("not the text typed");
+      expect(readBackMismatch({ wanted: "a", got: "a", match: true }, 'Post "a" now?')).toBeUndefined();
+      expect(readBackMismatch({ wanted: "today we launch", got: "today we launch", match: true }, 'Post "we launch" now?')).toContain("not the text the person said yes to");
+      expect(readBackMismatch({ wanted: "today we launch it", got: "today we launch it", match: true }, 'Post "today we…" now?')).toBeUndefined();
     });
 
     test("a click on Post without a yes is not run; after confirm yes it is", async () => {

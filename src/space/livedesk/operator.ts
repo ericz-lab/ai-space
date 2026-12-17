@@ -2,6 +2,7 @@ import { isFields } from "../decode.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import type { Outcome } from "./queue.ts";
 import { redact } from "./trace.ts";
+import { IRREVERSIBLE_RE, publishVerb } from "./tools/guard.ts";
 import { Cancelled, type OperatorMessage, type OperatorModel, type OperatorOutcome, type OperatorReply, type OperatorReport, type Tool, type ToolCall, type ToolDecl } from "./types.ts";
 
 /**
@@ -31,32 +32,31 @@ const RETRY_WAIT_MAX_MS = 20_000;
 const RESULT_CHARS = 1500;
 
 /**
- * Words of an action that cannot be undone or leaves the machine (docs/livedesk.md#irreversible-steps): a
- * click whose declared name holds one of them, Enter in a task whose wording does, or a call flagged
- * `irreversible`, runs only after a `confirm` of the run was answered yes since the text was last typed.
- * English as whole words, Chinese as parts of the name. Small and plain on purpose: it is a best-effort gate.
+ * Words of an action that cannot be undone or leaves the machine (docs/livedesk.md#irreversible-steps). In a
+ * task's wording any form counts ("post hello", "reposted"): it makes Enter and unnamed clicks suspect. A
+ * click is gated only when the element's name IS such a verb, or starts with one (guard.ts `publishVerb`),
+ * and the element is a button, a link or a menu item (the tool checks the role, guard.ts `GATE_ROLES`).
+ * Whether a task's wording says something irreversible.
  */
-const IRREVERSIBLE_EN = ["post", "repost", "publish", "send", "submit", "delete", "remove", "discard", "erase", "pay", "purchase", "buy", "checkout", "order", "transfer", "tweet", "reply", "share", "confirm", "unsubscribe", "deactivate"];
-const IRREVERSIBLE_ZH = ["发布", "发送", "发帖", "发表", "推文", "删除", "移除", "丢弃", "提交", "支付", "付款", "购买", "下单", "转账", "回复", "分享", "确认"];
-const IRREVERSIBLE_RE = new RegExp(`\\b(${IRREVERSIBLE_EN.join("|")})(ed|s|ing)?\\b|${IRREVERSIBLE_ZH.join("|")}`, "i");
-/** Whether a name or a task's wording says something irreversible. */
 export const irreversibleWords = (text: string): string | undefined => IRREVERSIBLE_RE.exec(text.normalize("NFKC"))?.[0];
 
 /**
  * What a step does that the gate looks at: the irreversible thing it would do (or why it cannot tell), and
  * what it changes before that: `typed`, the texts of its type lines; `content`, any other change of the
- * content (keys, a `setValue`).
+ * content (keys, a `setValue`, `clear`). `byRole`: the gate holds only when the clicked element turns out to
+ * be a control (`GATE_ROLES`); the tool looks (computer's `__gate`).
  */
-type GateLook = { needs?: string; unnamed?: string; content: boolean; typed: string[] };
+type GateLook = { needs?: string; unnamed?: string; content: boolean; typed: string[]; byRole?: true };
 
 /**
  * The gate's reading of one Operator call (docs/livedesk.md#irreversible-steps). `computer`: each click
- * line's quoted name, Enter (a key line, or a typed newline) when the task's wording is irreversible, and the
- * call's `irreversible` flag; a click with no name in such a task cannot be judged and is refused until named.
- * Typed text or keys before such a line in the same call are a change after any yes, so that call is refused
- * too. `ui_act` press or confirm in such a task needs the yes as well. Everything else passes.
+ * line's quoted name (`publishVerb`), Enter (a key line, or a typed newline) when the task's wording is
+ * irreversible, and the call's `irreversible` flag; a click with no name in such a task is refused until named
+ * once content was typed in the run (`typedBefore`, or a type line before it in this call). Typed text or keys
+ * before such a line in the same call are a change after any yes, so that call is refused too. `ui_act` press
+ * or confirm in such a task needs the yes as well. Typing alone is never gated. Everything else passes.
  */
-export function gateLook(call: ToolCall, task: string): GateLook {
+export function gateLook(call: ToolCall, task: string, typedBefore = false): GateLook {
   const taskWord = irreversibleWords(task);
   const out: GateLook = { content: false, typed: [] };
   if (call.name === "ui_act") {
@@ -72,9 +72,10 @@ export function gateLook(call: ToolCall, task: string): GateLook {
     const click = /^(click|double|right)\s+\S+\s+\S+(?:\s+(.*))?$/i.exec(line);
     if (click) {
       const name = nameOf(click[2]);
-      const word = name ? irreversibleWords(name) : undefined;
-      if (word) return { ...out, needs: flagged ?? `a click on ${JSON.stringify(name)}` };
-      if (!name && taskWord) return { ...out, unnamed: `a click with no name in a task that says "${taskWord}"` };
+      const verb = name ? publishVerb(name) : undefined;
+      if (flagged) return { ...out, needs: flagged };
+      if (verb) return { ...out, needs: `a click on ${JSON.stringify(name)}`, byRole: true };
+      if (!name && taskWord && (typedBefore || out.typed.length || out.content)) return { ...out, unnamed: `a click with no name after text was typed in a task that says "${taskWord}"` };
       continue;
     }
     const key = /^key\s+(.*)$/i.exec(line);
@@ -83,9 +84,14 @@ export function gateLook(call: ToolCall, task: string): GateLook {
       out.content = true;
       continue;
     }
-    const type = /^type\s+(.*)$/i.exec(line);
+    if (/^clear\b/i.test(line)) {
+      out.content = true;
+      continue;
+    }
+    const type = /^(type|replace)\s+(.*)$/i.exec(line);
     if (type) {
-      const text = typedOf(type[1]);
+      const text = typedOf(type[2]);
+      if (type[1]?.toLowerCase() === "replace") out.content = true;
       if (taskWord && text.includes("\n")) return { ...out, typed: [...out.typed, text], needs: flagged ?? `a typed newline (Enter) in a task that says "${taskWord}"` };
       out.typed.push(text);
     }
@@ -104,6 +110,39 @@ const gateNorm = (t: string) =>
 
 /** Typed text the person already heard: every piece of it is in the question they said yes to. */
 const heard = (typed: string[], question: string) => typed.every((t) => !gateNorm(t) || gateNorm(question).includes(gateNorm(t)));
+
+/** A field's text read back after typing (computer's `typed`). */
+export type TypedBack = { wanted: string; got?: string; match: boolean };
+
+/** The read-back of the last typing in a result, if it carries one. */
+function typedOf_(result: unknown): TypedBack | undefined {
+  if (!isFields(result) || !isFields(result.typed)) return undefined;
+  const t = result.typed;
+  if (typeof t.wanted !== "string" || typeof t.match !== "boolean") return undefined;
+  return { wanted: t.wanted, match: t.match, ...(typeof t.got === "string" ? { got: t.got } : {}) };
+}
+
+/** The text a question quotes ("Post "…" on X now?"): the longest quoted part. */
+function quotedIn(question: string): string | undefined {
+  const parts = [...question.matchAll(/["“”「『]([^"“”」』]{2,})["“”」』]/g)].map((m) => m[1] ?? "");
+  return parts.sort((a, b) => b.length - a.length)[0];
+}
+
+/**
+ * Why the field does not hold what the person said yes to, or undefined: the last read-back did not match what
+ * was typed, or the text it read is not the text the question quoted. Unknown (no read-back) passes.
+ */
+export function readBackMismatch(last: TypedBack | undefined, question: string): string | undefined {
+  if (!last) return undefined;
+  if (!last.match) return `the field read back ${last.got === undefined ? "nothing readable" : JSON.stringify(last.got.slice(0, 200))}, not the text typed`;
+  const quoted = quotedIn(question);
+  const got = last.got ?? last.wanted;
+  // A quote cut short with an ellipsis stands for the text it starts.
+  const cutShort = quoted ? /(…|\.\.\.)$/.test(quoted.trim()) : false;
+  const q = quoted ? gateNorm(quoted.trim().replace(/(…|\.\.\.)$/, "")) : "";
+  if (quoted && (cutShort ? !gateNorm(got).startsWith(q) : q !== gateNorm(got))) return `the field holds ${JSON.stringify(got.slice(0, 200))}, not the text the person said yes to`;
+  return undefined;
+}
 
 /** A type line's text as it is typed (a trailing newline kept: it is Enter). */
 function typedOf(rest: string | undefined): string {
@@ -233,6 +272,9 @@ export class OperatorRun {
     let yesQuestion = "";
     let contentAt = -1;
     let gated = 0;
+    // Content was typed in this run; the field's text as read back after the last typing.
+    let typedAny = false;
+    let lastTyped: TypedBack | undefined;
     let silent = 0;
     let stuck = 0;
     let error: string | undefined;
@@ -313,28 +355,46 @@ export class OperatorRun {
         last = `There is no tool named ${call.name}.`;
         continue;
       }
-      const look = gateLook(call, this.task);
+      // The model's own __gate is never taken: only the run sets it.
+      if (call.name === "computer" && "__gate" in call.args) delete call.args.__gate;
+      const look = gateLook(call, this.task, typedAny);
       // Text typed in the same call before the irreversible line counts unless the question that got the yes quoted it.
       const changesFirst = look.content || (look.typed.length > 0 && !heard(look.typed, yesQuestion));
-      if (look.unnamed || (look.needs && (yesAt < 0 || yesAt <= contentAt || changesFirst))) {
-        // Nothing is run: the model is told what the session wants first.
+      // The field read back after the last typing: what it holds must be what the person said yes to.
+      const misread = look.needs ? readBackMismatch(lastTyped, yesQuestion) : undefined;
+      const noYes = !!look.needs && (yesAt < 0 || yesAt <= contentAt || changesFirst);
+      const refuse = (why: string) => {
         gated++;
-        const why = look.unnamed
-          ? `Not run: ${look.unnamed}. Name what you click, as the screen shows it (click x y "name"), so the session can tell whether it posts, sends or deletes.`
-          : changesFirst && yesAt > contentAt
-            ? `Not run: ${look.needs} would act right after text typed in the same call. Type first, then call confirm quoting the exact text and the target, then do the click (or Enter) alone, only on yes.`
-            : `Not run: ${look.needs} cannot be undone or leaves this machine, and ${yesAt < 0 ? "no confirm of this task was answered yes" : "the text changed after the person's yes"}. Call confirm now with one short question that quotes the exact text and names the target (for example "Post "…" on X now?" or "Delete this post on X?"), then do it only on yes.`;
-        d.trace("operator.gate", { step: this.steps + 1, ...(look.needs ? { needs: look.needs.slice(0, 120) } : {}), ...(look.unnamed ? { unnamed: true } : {}), yesAt, contentAt });
+        d.trace("operator.gate", { step: this.steps + 1, ...(look.needs ? { needs: look.needs.slice(0, 120) } : {}), ...(look.unnamed ? { unnamed: true } : {}), ...(misread ? { misread: true } : {}), yesAt, contentAt });
         history.push({ call, assistant, result: JSON.stringify({ ok: false, code: "NEEDS_YES", error: why }) }, ...extra);
         last = why;
-        if (gated >= OPERATOR_GATE_REFUSALS) return end("needs_person", `Stopped: the step "${stepLabel(call)}" needs the person's yes first, and the Operator did not ask for it.`);
+        return gated >= OPERATOR_GATE_REFUSALS ? end("needs_person", `Stopped: the step "${stepLabel(call)}" needs the person's yes first, and the Operator did not ask for it.`) : undefined;
+      };
+      const needYesWhy =
+        changesFirst && yesAt > contentAt
+          ? `Not run: ${look.needs} would act right after text typed in the same call. Type first, then call confirm quoting the exact text and the target, then do the click (or Enter) alone, only on yes.`
+          : `Not run: ${look.needs} cannot be undone or leaves this machine, and ${yesAt < 0 ? "no confirm of this task was answered yes" : "the text changed after the person's yes"}. Call confirm now with one short question that quotes the exact text and names the target (for example "Post "…" on X now?" or "Delete this post on X?"), then do it only on yes.`;
+      if (look.unnamed || misread || (noYes && !look.byRole)) {
+        // Nothing is run: the model is told what the session wants first.
+        const r = refuse(
+          look.unnamed ? `Not run: ${look.unnamed}. Name what you click, as the screen shows it (click x y "name"), so the session can tell whether it posts, sends or deletes.` : misread ? `Not run: ${look.needs}, but ${misread}. Fix the text first (replace "the exact text"), check that the result's typed.match is true, ask confirm again quoting it, and only then do it.` : needYesWhy,
+        );
+        if (r) return r;
         continue;
       }
+      // A click named like the act: the tool looks at what it lands on, and holds it only when that is a control.
+      const sent: ToolCall = noYes && look.byRole ? { ...call, args: { ...call.args, __gate: needYesWhy } } : call;
       this.steps++;
       this.current = stepLabel(call);
       d.status("step", this.current, { step: this.steps });
-      const s = await d.act(call, tool, this.ac.signal);
+      const s = await d.act(sent, tool, this.ac.signal);
       if (this.stopped) return stoppedReport();
+      if (isFields(s.result) && s.result.code === "NEEDS_YES") {
+        this.steps--;
+        const r = refuse(typeof s.result.error === "string" ? s.result.error : needYesWhy);
+        if (r) return r;
+        continue;
+      }
       d.trace("operator.step", {
         n: this.steps,
         name: call.name,
@@ -359,6 +419,9 @@ export class OperatorRun {
           yesQuestion = typeof call.args.question === "string" ? call.args.question : "";
         }
       } else if (s.outcome.kind === "ok" && !s.notRun && (look.content || (look.typed.length > 0 && !(yesAt > contentAt && heard(look.typed, yesQuestion))))) contentAt = this.steps;
+      if (look.typed.length || look.content) typedAny = true;
+      const tb = typedOf_(result);
+      if (tb) lastTyped = tb;
       if (s.changed) {
         this.changed.push(this.current);
         stuck = 0;

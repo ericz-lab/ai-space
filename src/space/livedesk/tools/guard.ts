@@ -93,3 +93,38 @@ export async function checkFocusIn(host: DeskHost, pid: number): Promise<string 
     return e.code === "NO_PERMISSION" ? focusUnknown : e.code === "UNSUPPORTED" ? focusInUnknown : null;
   }
 }
+
+// ───────────── the irreversible gate's words (docs/livedesk.md#irreversible-steps) ─────────────
+
+const IRREVERSIBLE_EN = ["post", "repost", "publish", "send", "submit", "delete", "remove", "discard", "erase", "pay", "purchase", "buy", "checkout", "order", "transfer", "tweet", "reply", "share", "confirm", "unsubscribe", "deactivate"];
+const IRREVERSIBLE_ZH = ["发布", "发送", "发帖", "发表", "推文", "删除", "移除", "丢弃", "提交", "支付", "付款", "购买", "下单", "转账", "回复", "分享", "确认"];
+export const IRREVERSIBLE_RE = new RegExp(`\\b(${IRREVERSIBLE_EN.join("|")})(ed|s|ing)?\\b|${IRREVERSIBLE_ZH.join("|")}`, "i");
+
+/** Words in a name that make it the place for content, not the act: "Post compose box", "回复输入框". */
+const FIELD_WORDS = /\b(box|field|area|input|editor|composer|compose|textbox|text|placeholder|draft|tab|tabs|count|counts)\b|框|栏|输入|草稿/i;
+const PUBLISH_EN_RE = new RegExp(`^(${IRREVERSIBLE_EN.join("|")})(\\s|$)`, "i");
+const PUBLISH_ZH_RE = new RegExp(`^(${IRREVERSIBLE_ZH.join("|")})`);
+
+/**
+ * The verb when a control's name says it does something irreversible: the name is the verb itself ("Post",
+ * "发布"), or starts with it and is short ("Post all", "Delete post", "Reply to Anna", "发布推文"), and holds
+ * no word of a field ("Post compose box"). Not a name that merely contains one ("Show 175 posts", "posted",
+ * "Posts", "0 Likes. Like"). Compatibility forms, case and punctuation aside.
+ */
+export function publishVerb(name: string): string | undefined {
+  const t = name
+    .normalize("NFKC")
+    .replace(/[\p{P}\p{S}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!t || FIELD_WORDS.test(t)) return undefined;
+  const en = PUBLISH_EN_RE.exec(t);
+  if (en && t.split(" ").length <= 4) return en[1]?.toLowerCase();
+  const zh = PUBLISH_ZH_RE.exec(t);
+  if (zh && [...t].length <= 8) return zh[1];
+  return undefined;
+}
+
+/** The roles a publish, send or delete click lands on: anything else (a text field, static text, a group) is not the act. */
+export const GATE_ROLES: ReadonlySet<string> = new Set(["button", "link", "menuitem", "menubutton", "popupbutton", "checkbox", "radiobutton", "cell"]);
+
