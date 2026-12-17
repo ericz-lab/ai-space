@@ -391,6 +391,12 @@ export interface DeskHost {
   /** What app `pid`'s focused field holds now (the helper's `read_focused`), for the read-back after typing; null when nothing with a text is focused. */
   readFocused?(pid: number): Promise<{ role: string; text?: string } | null>;
   /**
+   * The text field or editor of app `pid` that holds the point (fractions of the captured display), else the nearest
+   * one within reach (the helper's `editable_near`): a click before typing that landed on a label goes to it
+   * (docs/livedesk.md#typing-text). Throws `AxError` NOT_FOUND when none is near.
+   */
+  axEditableNear?(pid: number, x: number, y: number): Promise<AxFound>;
+  /**
    * The brief front (docs/livedesk.md#brief-front): waits up to `waitMs` for the person to be idle, then raises
    * window `window` of app `pid` and brings its app forward until the window server shows it on top at
    * `points` (fractions of the captured display; none: as its app's front window). Throws `AxError` (BUSY: the

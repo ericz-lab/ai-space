@@ -480,6 +480,14 @@ class HelperDeskHost implements LiveDeskHost {
     return { role: typeof f.role === "string" ? f.role.slice(0, 64) : "unknown", ...(typeof f.text === "string" ? { text: f.text } : {}) };
   }
 
+  async axEditableNear(pid: number, x: number, y: number): Promise<AxFound> {
+    if (!Number.isSafeInteger(pid) || pid <= 0) throw new AxError("NOT_FOUND", `not a process id: ${pid}`);
+    const e = await this.axRequest({ op: "editable_near", pid, x: frac(x), y: frac(y) }, true, this.webTimeout());
+    const found = axFoundOf(e.found);
+    if (!found) throw new AxError("FAILED", "the helper's editable_near answer is malformed");
+    return found;
+  }
+
   async frontBegin(pid: number, window: number, o: { points?: { x: number; y: number }[]; waitMs?: number } = {}): Promise<FrontBegun> {
     if (this.opts.viewOnly) throw new AxError("UNSUPPORTED", "view only: nothing is brought forward (SPACE_LIVEDESK_VIEW_ONLY)");
     if (!Number.isSafeInteger(pid) || pid <= 0) throw new AxError("NOT_FOUND", `not a process id: ${pid}`);

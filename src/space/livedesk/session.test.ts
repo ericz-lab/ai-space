@@ -166,6 +166,9 @@ class FakeHost implements LiveHost {
   async readFocused(_pid: number) {
     return { role: "AXTextArea", text: "" };
   }
+  async axEditableNear(_pid: number, x: number, y: number) {
+    return { role: "textarea", box: [x - 0.1, y - 0.05, 0.2, 0.1] as [number, number, number, number], distance: 0 };
+  }
   fronts: number[] = [];
   async frontBegin(_pid: number, window: number) {
     this.fronts.push(window);
@@ -580,7 +583,7 @@ describe("background work (docs/livedesk.md#two-pointers)", () => {
     const MEMBERS = {
       width: true, height: true, input: true, ax: true, targetedInput: true, onFrame: true, onUserInput: true, screenshot: true, send: true,
       frontmostApp: true, openApp: true, windowAt: true, axFocusedIn: true, axPressAt: true, axFindNamed: true, inputBy: true, axSnapshot: true, axAct: true, axFocused: true, deskActions: true, desk: true, close: true,
-      appWindows: true, windowShot: true, axPressIn: true, axScrollIn: true, axTypeIn: true, typeText: true, readFocused: true, frontBegin: true, frontEnd: true,
+      appWindows: true, windowShot: true, axPressIn: true, axScrollIn: true, axTypeIn: true, typeText: true, readFocused: true, axEditableNear: true, frontBegin: true, frontEnd: true,
     } satisfies Record<keyof DeskHost, true>;
     const a = handTool("a");
     const s = setup({ tools: [a.tool] });

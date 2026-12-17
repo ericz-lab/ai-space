@@ -456,6 +456,36 @@ describe("computer in the background", () => {
       expect(typedPeek("short")).toEqual({ head: "short", tail: "" });
     });
 
+    test("a click on a label before a type goes to the text field nearest to it", async () => {
+      const ctx = bg();
+      ctx.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+      ladder(ctx);
+      ctx.host.found = { role: "statictext", name: "Draft.js", box: [0.28, 0.28, 0.04, 0.04], distance: 0 };
+      const near: { x: number; y: number }[] = [];
+      (ctx.host as unknown as { axEditableNear: (pid: number, x: number, y: number) => Promise<unknown> }).axEditableNear = async (_pid, x, y) => {
+        near.push({ x, y });
+        return { role: "textarea", box: [0.2, 0.375, 0.4, 0.125], distance: 12 };
+      };
+      const r = (await computerTool([], FAST, { target: {} }).run({ commands: 'click 300 300 "Draft.js"\nreplace "new"', app: "Chrome" }, ctx)) as Record<string, unknown>;
+      expect(near).toEqual([{ x: 0.3, y: 0.3 }]);
+      expect(ctx.host.clickCalls).toEqual([{ road: "private", pid: 400, x: 0.4, y: 0.4375 }]);
+      expect(r).toMatchObject({ ok: true, typed: { match: true } });
+      expect(JSON.stringify(r)).toContain("is not a text field");
+      // On the field already: clicked where it was.
+      const ctx2 = bg();
+      ctx2.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+      ladder(ctx2);
+      ctx2.host.found = { role: "textarea", name: "", box: [0.25, 0.25, 0.125, 0.125], distance: 0 };
+      let asked = 0;
+      (ctx2.host as unknown as { axEditableNear: () => Promise<unknown> }).axEditableNear = async () => {
+        asked++;
+        return { role: "textarea", box: [0.5, 0.5, 0.1, 0.1], distance: 0 };
+      };
+      await computerTool([], FAST, { target: {} }).run({ commands: 'click 300 300 "editor"\ntype "x"', app: "Chrome" }, ctx2);
+      expect(asked).toBe(0);
+      expect(ctx2.host.clickCalls).toEqual([{ road: "private", pid: 400, x: 0.3125, y: 0.3125 }]);
+    });
+
     test("Enter stays a key between the typed parts; no field by accessibility falls back to events", async () => {
       const ctx = bg();
       const calls = ladder(ctx);

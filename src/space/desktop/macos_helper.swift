@@ -3189,6 +3189,53 @@ func axFindNamed(_ m: [String: Any]) throws -> [String: Any] {
   return ["found": out]
 }
 
+/// `ax` `editable_near` {pid, x, y}: the text field or editor (a text role, a page's editable area included: Chrome
+/// lists a contenteditable as a text area) of app `pid` that holds the point, else the nearest one within
+/// `axNamedReach`, never a password field. For a click before typing that the model put on a label or a
+/// placeholder next to the editor (docs/livedesk.md#typing-text). Answers `{found: {role, name?, box, web?,
+/// distance}}`; NOT_FOUND when none is near.
+func axEditableNear(_ m: [String: Any]) throws -> [String: Any] {
+  guard let pid = (m["pid"] as? NSNumber)?.int32Value, pid > 0, pid != getpid() else { throw AxFail("NOT_FOUND", "which app? (pid)") }
+  if opts.testPattern { throw AxFail("NOT_FOUND", "no text field near there") }
+  let region = axRegion()
+  let fx = min(max((m["x"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+  let fy = min(max((m["y"] as? NSNumber)?.doubleValue ?? 0, 0), 1)
+  let p = CGPoint(x: region.minX + fx * region.width, y: region.minY + fy * region.height)
+  axEnhance(pid)
+  let app = AXUIElementCreateApplication(pid)
+  AXUIElementSetMessagingTimeout(app, axMessagingTimeout)
+  var v: CFTypeRef?
+  guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &v) == .success, let ws = v as? [AXUIElement], !ws.isEmpty else {
+    throw AxFail("NOT_FOUND", "the app has no window open to look in")
+  }
+  let all = ws.prefix(8).map { RealAx($0) }
+  let under = all.filter { (try? $0.read().frame?.contains(p)) == true }
+  var queue: [(AxSource, Int, Bool)] = (under.isEmpty ? Array(all.prefix(3)) : under).map { ($0, 0, false) }
+  let deadline = ProcessInfo.processInfo.systemUptime + axDeadline
+  var head = 0
+  var best: (d: CGFloat, a: AxAttrs, web: Bool)?
+  while head < queue.count, head < axNamedMaxNodes, ProcessInfo.processInfo.systemUptime < deadline {
+    let (s, depth, inWeb) = queue[head]
+    head += 1
+    guard let a = try? s.read() else { continue }
+    let web = inWeb || a.role == "AXWebArea"
+    if web, a.role != "AXWebArea", let f = a.frame, f.width > 0 || f.height > 0, f.intersection(region).isNull { continue }
+    if axTextRoles.contains(a.role), !a.secure, let f = a.frame, f.width > 0, f.height > 0, !f.intersection(region).isNull {
+      let d = axDistance(p, f)
+      // Inside two (an editor in an editor): the smaller one, the one the point means.
+      if best == nil || d < best!.d || (d == 0 && best!.d == 0 && f.width * f.height < (best!.a.frame?.width ?? 0) * (best!.a.frame?.height ?? 0)) { best = (d, a, web) }
+      continue
+    }
+    if depth < axMaxDepth { for c in a.children { queue.append((c, depth + 1, web)) } }
+  }
+  guard let b = best, b.d <= axNamedReach else { throw AxFail("NOT_FOUND", "no text field near there") }
+  var out = pressedJson(b.a, "locate", region)
+  out.removeValue(forKey: "action")
+  if b.web { out["web"] = true }
+  out["distance"] = Int(b.d.rounded())
+  return ["found": out]
+}
+
 /// The element named `want` (normalised, `axNorm`) in the trees below `roots` that `area` (global points:
 /// the captured display, or one window) shows, nearest to `p`: an exact name wins over one that contains
 /// it, one that can be acted on over a text with the same words. `chain` is the element, then its
@@ -5630,6 +5677,8 @@ func axHandle(_ m: [String: Any]) {
       event(out)
     case "find_named":
       event(["type": "ax", "id": id, "ok": true, "found": try axFindNamed(m)["found"]!])
+    case "editable_near":
+      event(["type": "ax", "id": id, "ok": true, "found": try axEditableNear(m)["found"]!])
     case "press_in":
       event(["type": "ax", "id": id, "ok": true, "pressed": try axPressIn(m)["pressed"]!])
     case "scroll_in":

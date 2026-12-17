@@ -2661,6 +2661,7 @@ class InputGate {
           }
         : {}),
       ...(host.readFocused ? { readFocused: (pid: number) => (host.readFocused as NonNullable<DeskHost["readFocused"]>)(pid) } : {}),
+      ...(host.axEditableNear ? { axEditableNear: (pid: number, x: number, y: number) => (host.axEditableNear as NonNullable<DeskHost["axEditableNear"]>)(pid, x, y) } : {}),
       // The brief front (docs/livedesk.md#brief-front): a window brought forward for a moment, held by a manual pause only.
       frontBegin: async (pid, window, o) => {
         await this.wait(signal);

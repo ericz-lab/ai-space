@@ -205,6 +205,9 @@ export function systemChord(c: Chord): (typeof SYSTEM_CHORDS)[number] | undefine
   return SYSTEM_CHORDS.find((s) => s.code === c.key.code && s.mods.length === mods.length && [...s.mods].sort().every((m, i) => m === mods[i]));
 }
 
+/** Roles (as the helper names them) a click puts the caret in: what `type`, `clear` and `replace` act on. */
+const EDITABLE_ROLES = new Set(["textarea", "textfield", "combobox", "searchfield"]);
+
 /** The result for a batch refused for a system shortcut: what it is, the `desk` action that does it, and that nothing was sent. */
 function systemRefusal(c: Chord, s: (typeof SYSTEM_CHORDS)[number], line: number) {
   const use =
@@ -1323,7 +1326,39 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
           }
           if (app) {
             // A click that names what it clicks goes to that element's centre, not where the eye put it.
-            if ((l.op === "click" || l.op === "double" || l.op === "right") && l.name) {
+            // A click the next line types after (type, clear, replace) that is not on a text field: the field at or
+            // nearest that point gets it (2026-12-16: the Operator clicked the label "Draft.js" and the static
+            // placeholder "What's happening?", and the text then went nowhere).
+            const typesNext = l.op === "click" && parsed.lines.slice(i + 1).find((x) => x.op !== "wait")?.op === "type";
+            if (typesNext && l.op === "click" && ctx.host.axEditableNear) {
+              const b = l.name ? await byName(ctx.host, app, l.at, l.name, new Set(), front?.open === true) : undefined;
+              const onField = b && !("refuse" in b) && b.found && EDITABLE_ROLES.has(b.found.role);
+              if (!onField) {
+                const near = ctx.host.axEditableNear.bind(ctx.host);
+                const at = l.at;
+                // Just raised: Chrome's accessibility may list no window for a moment (as for byName).
+                const ed = await (async () => {
+                  const t0 = performance.now();
+                  for (;;) {
+                    try {
+                      return await near(app.pid, at.x, at.y);
+                    } catch (e) {
+                      if (e instanceof Cancelled) throw e;
+                      const noWindow = e instanceof AxError && /no window open to look in/.test(errText(e));
+                      if (!noWindow || !front?.open || performance.now() - t0 >= RAISED_LOOKUP.maxMs) return undefined;
+                      await new Promise((r) => setTimeout(r, RAISED_LOOKUP.pollMs));
+                    }
+                  }
+                })();
+                if (ed?.box) {
+                  const said = b && !("refuse" in b) && b.found ? pressedWords(b.found) : l.name ? JSON.stringify(l.name) : "the point";
+                  notes.push(`line ${l.line}: ${said} is not a text field, so the click went to the ${ed.role === "textarea" ? "editor" : "text field"} ${ed.distance ? "nearest to it" : "there"}${ed.name ? ` (${JSON.stringify(ed.name.slice(0, 40))})` : ""}, which the next line types into`);
+                  element = `${ed.role}${ed.name ? ` ${JSON.stringify(ed.name.slice(0, 40))}` : ""}`;
+                  l = { ...l, at: centre(ed.box) } as Line;
+                }
+              }
+            }
+            if ((l.op === "click" || l.op === "double" || l.op === "right") && l.name && !element) {
               const b = await byName(ctx.host, app, l.at, l.name, refused, front?.open === true);
               if ("refuse" in b) {
                 // Nothing of that name is visible: most often because the app's window is not on screen there at all.
