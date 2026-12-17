@@ -5113,8 +5113,10 @@ func axAt(_ m: [String: Any]) -> Any {
   var out: [String: Any] = [
     "window": Int(w.id), "pid": Int(w.pid),
     "app": NSRunningApplication(processIdentifier: w.pid)?.localizedName ?? w.owner ?? "pid \(w.pid)",
+    "layer": w.layer,
   ]
   if let t = w.title { out["title"] = t }
+  if let b = NSRunningApplication(processIdentifier: w.pid)?.bundleIdentifier { out["bundle"] = b }
   return out
 }
 

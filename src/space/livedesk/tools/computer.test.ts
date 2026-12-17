@@ -408,8 +408,9 @@ describe("computer in the background", () => {
     expect(String((r as { check: string }).check)).toContain("sent to TextEdit alone");
     expect(target(ctx)).toEqual([300]);
     expect(ctx.modes).toEqual(["background"]);
-    // Each pointer line asked which window is there; the type line asked TextEdit's own focus, not the system's.
+    // The first point said which app (Rule A); each pointer line asked which window is there; the type line asked TextEdit's own focus, not the system's.
     expect(ctx.host.windowAtCalls).toEqual([
+      { x: 0.5, y: 0.5 },
       { x: 0.5, y: 0.5 },
       { x: 0.5, y: 0.5 },
     ]);
@@ -609,11 +610,46 @@ describe("computer in the background", () => {
     // Chromium drops clicks posted to its web content: a click to it starts at the private rung.
     expect(r).toMatchObject({ ok: true, app: "Chrome", mode: "background", rung: "private" });
     expect(ctx.host.clickCalls).toEqual([{ road: "private", pid: 400, x: 0.1, y: 0.1 }]);
-    expect(ctx.host.opened).toEqual(["Chrome"]);
+    // Its window is at the point: nothing to open.
+    expect(ctx.host.opened).toEqual([]);
     ctx.host.sent = [];
     await tool.run({ commands: "key enter" }, ctx);
     expect(target(ctx)).toEqual([400]);
-    expect(ctx.host.opened).toEqual(["Chrome"]);
+    // Keys alone: the name finds it.
+    await tool.run({ commands: "key enter", app: "Chrome" }, ctx);
+    expect(ctx.host.opened).toEqual([]);
+  });
+
+  // Rule A (docs/livedesk.md#the-target): 2026-12-17, app "Whiteboard" (a page in the client) was "could not be found" twice.
+  test("the window under the point says the app: an unknown or other name is a hint, said in the result; the Dock and the deny list are not targets", async () => {
+    const ctx = bg();
+    ctx.host.apps.push({ app: "Electron", bundle: "com.github.Electron", pid: 600, launched: false, windows: 1 });
+    ctx.host.windowAtFn = () => ({ window: 6000, pid: 600, app: "Electron", bundle: "com.github.Electron", layer: 0, title: "AI Space" });
+    const tool = computerTool([], FAST, { target: {} });
+    const r = (await tool.run({ commands: "click 350 777\npath 400 400 450 450 500 400", app: "Whiteboard" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, app: "Electron", ran: 2 });
+    expect(String(r.sentTo)).toContain('is on Electron\'s window "AI Space", so this went to Electron, not to "Whiteboard"');
+    expect(String(r.sentTo)).toContain("a page inside a browser or inside AI Space is not an app");
+    expect(ctx.host.opened).toEqual([]);
+    expect(ctx.host.clickCalls.every((c) => c.pid === 600)).toBe(true);
+    // Keys after it go to the app the point said.
+    ctx.host.sent = [];
+    await tool.run({ commands: "key d" }, ctx);
+    expect(target(ctx)).toEqual([600]);
+    // No ordinary window at the point (the Dock's bar): the name is used as before.
+    const dock = bg();
+    dock.host.windowAtFn = () => ({ window: 9, pid: 77, app: "Dock", layer: 20 });
+    const d = (await computerTool([], FAST).run({ commands: "click 500 990", app: "Whiteboard" }, dock)) as Record<string, unknown>;
+    expect(d).toMatchObject({ ok: false });
+    expect(String(d.error)).toContain("Whiteboard could not be found");
+    expect(String(d.error)).toContain("app is the program that owns the window");
+    // A denied app's window under the point: refused, nothing sent.
+    const deny = bg();
+    deny.host.windowAtFn = () => ({ window: 5000, pid: 500, app: "1Password", layer: 0 });
+    const n = (await computerTool(["1Password"], FAST).run({ commands: "click 500 500", app: "TextEdit" }, deny)) as Record<string, unknown>;
+    expect(n).toMatchObject({ ok: false });
+    expect(deny.host.clickCalls).toEqual([]);
+    expect(deny.host.sent).toEqual([]);
   });
 
   // docs/livedesk.md#two-pointers: on 2026-12-16 a scroll with no app went to the person's own app in front.
@@ -631,22 +667,17 @@ describe("computer in the background", () => {
     expect(r.sentTo).toBeUndefined();
     expect(ctx.host.clickCalls.every((c) => c.pid === 400)).toBe(true);
     expect(ctx.host.sent.every((i) => i.target?.pid === 400)).toBe(true);
-    // Chrome's window is not on screen at the point (another desktop): refused, nothing sent, desk activate named.
-    ctx.host.windowAtFn = () => ({ window: 3000, pid: 300, app: "TextEdit" });
-    const calls = ctx.host.clickCalls.length;
-    const sent = ctx.host.sent.length;
-    const miss = (await computer.run({ commands: 'click 500 500 "LD-BRAVO"' }, ctx)) as Record<string, unknown>;
-    expect(miss).toMatchObject({ ok: false, app: "Chrome" });
-    expect(String(miss.error)).toContain("TextEdit's window is on top there");
-    // Not "bring it forward": a window the task names is acted on where it is (docs/livedesk.md#windows-as-targets).
-    expect(String(miss.error)).toContain("open_app with window");
-    expect(String(miss.error)).toContain("only when the person asked to see it");
-    expect(ctx.host.clickCalls).toHaveLength(calls);
-    expect(ctx.host.sent).toHaveLength(sent);
     // Keys go to the target by pid, also while it is behind.
     ctx.host.sent = [];
     expect(await computer.run({ commands: "key enter" }, ctx)).toMatchObject({ ok: true, app: "Chrome" });
     expect([...new Set(ctx.host.sent.map((i) => i.target?.pid))]).toEqual([400]);
+    // Rule A: a point on TextEdit's window is TextEdit's, whatever the request named; the result says so, and it is the target from then on.
+    ctx.host.windowAtFn = () => ({ window: 3000, pid: 300, app: "TextEdit" });
+    const moved = (await computer.run({ commands: "click 500 500" }, ctx)) as Record<string, unknown>;
+    expect(moved).toMatchObject({ ok: true, app: "TextEdit" });
+    expect(String(moved.sentTo)).toContain("is on TextEdit's window, so this went to TextEdit, not to Chrome");
+    ctx.host.sent = [];
+    expect(await computer.run({ commands: "key enter" }, ctx)).toMatchObject({ ok: true, app: "TextEdit" });
     // A new request that names no app: the app in front, named in the result.
     ctx.request = 2;
     ctx.host.sent = [];
@@ -951,8 +982,9 @@ describe("computer in the background", () => {
     expect(c.points).toContainEqual({ x: 0.2, y: 0.4 });
     expect(c.points.at(-1)).toEqual({ x: 0.2, y: 0.5 });
     expect(ctx.host.sent).toEqual([]);
-    // Every point asked once.
+    // Every point asked once (the first twice: it said which app).
     expect(ctx.host.windowAtCalls).toEqual([
+      { x: 0.1, y: 0.4 },
       { x: 0.1, y: 0.4 },
       { x: 0.2, y: 0.4 },
       { x: 0.2, y: 0.5 },

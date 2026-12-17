@@ -204,7 +204,8 @@ export type RoadInput =
 export type Clicked = { rung: ClickRoad; window?: number; focus?: boolean; restored?: boolean; ms?: number };
 
 /** The topmost window at a point of the captured display, any app's (`DeskHost.windowAt`). */
-export type WindowAt = { window: number; pid: number; app: string; title?: string };
+/** `layer`: the window server's layer (0 for an app's ordinary window; the Dock's bar is 20). */
+export type WindowAt = { window: number; pid: number; app: string; title?: string; bundle?: string; layer?: number };
 
 /**
  * One window of an app (`DeskHost.appWindows`, docs/livedesk.md#windows-as-targets), on this desktop or

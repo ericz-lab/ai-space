@@ -740,7 +740,14 @@ function windowAtOf(raw: unknown): WindowAt | null {
   const r = raw as Record<string, unknown>;
   const pid = pidOf(r.pid);
   if (typeof r.window !== "number" || !Number.isSafeInteger(r.window) || !pid || typeof r.app !== "string") throw new AxError("FAILED", "the helper's at answer is malformed");
-  return { window: r.window, pid, app: r.app.slice(0, 200), ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, 200) } : {}) };
+  return {
+    window: r.window,
+    pid,
+    app: r.app.slice(0, 200),
+    ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, 200) } : {}),
+    ...(typeof r.bundle === "string" && r.bundle ? { bundle: r.bundle.slice(0, 200) } : {}),
+    ...(typeof r.layer === "number" && Number.isSafeInteger(r.layer) ? { layer: r.layer } : {}),
+  };
 }
 
 /** The helper's `desk` answer: `changed` is required (an answer without it says nothing changed); the rest when well formed. */

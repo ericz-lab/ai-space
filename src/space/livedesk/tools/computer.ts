@@ -874,6 +874,36 @@ const grid = (p: Point) => `${Math.round(p.x * 1000)} ${Math.round(p.y * 1000)}`
 
 export type App = { app: string; bundle?: string; pid: number };
 
+/** Lines that point at the screen: the first of them says which window, and so which app, the call is for (Rule A). */
+const POINTED_OPS: ReadonlySet<string> = new Set(["click", "double", "right", "drag", "path", "scroll", "move"]);
+
+/**
+ * The app whose ordinary window is on top at the first pointer line's point (docs/livedesk.md#the-target):
+ * the screenshot the model looked at shows that window there, so that is what it means, whatever it called
+ * the app. `app` is a hint only: a name that matches no app, or another app's, is no error when the point is
+ * on a window. Undefined when no line points, or no ordinary window is there (the desktop, the Dock's bar,
+ * the menu bar: then the app named or the request's goes on as before). `under` says what happened, for the
+ * result, when it differs from what was named or targeted.
+ */
+async function underPoint(host: DeskHost, lines: readonly Line[], named: string | undefined, cur: App | undefined): Promise<(App & { under?: string }) | undefined> {
+  const first = lines.find((l) => POINTED_OPS.has(l.op));
+  const p = first ? linePoints(first)[0] : undefined;
+  if (!p) return undefined;
+  const w = await host.windowAt(p.x, p.y).catch(() => null);
+  if (!w || (w.layer !== undefined && w.layer !== 0)) return undefined;
+  const app: App = { app: w.app, ...(w.bundle ? { bundle: w.bundle } : {}), pid: w.pid };
+  const want = named?.toLowerCase();
+  const same = (a: { app: string; bundle?: string }) => a.app.toLowerCase() === want || a.bundle?.toLowerCase() === want;
+  if (want ? same(app) : cur?.pid === app.pid) return cur?.pid === app.pid ? cur : app;
+  const title = w.title ? ` ${JSON.stringify(w.title.slice(0, 60))}` : "";
+  const why = want
+    ? `the point ${grid(p)} is on ${app.app}'s window${title}, so this went to ${app.app}, not to "${named}" (app is the program that owns the window; a web app or a page inside a browser or inside AI Space is not an app: leave app out, the point says it)`
+    : cur
+      ? `the point ${grid(p)} is on ${app.app}'s window${title}, so this went to ${app.app}, not to ${cur.app}, the app of the steps before`
+      : `to ${app.app}, whose window${title} is at the point ${grid(p)}`;
+  return { ...app, under: why };
+}
+
 /**
  * Which app background input goes to (docs/livedesk.md#two-pointers): the app named, which becomes the
  * request's target; else the request's target; else, when the request has named none yet, the app in
@@ -891,7 +921,7 @@ async function targetApp(host: DeskHost, named: string | undefined, target: Desk
         const o = await host.openApp(named);
         app = { app: o.app, ...(o.bundle ? { bundle: o.bundle } : {}), pid: o.pid };
       } catch (e) {
-        return `${named} could not be found: ${e instanceof Error ? e.message : String(e)}`;
+        return `${named} could not be found: ${e instanceof Error ? e.message : String(e)}. app is the program that owns the window (a web app or a page inside a browser or inside AI Space is not an app): leave app out and click where it shows, the point says which window`;
       }
       if (!isDenied(app, denyApps)) setTarget(target, request, app, ctx);
     }
@@ -927,7 +957,7 @@ export const frontNamed = (app: string) =>
   `to ${app}, the app in front: no app was named in this request. If the person meant another app, this went to the wrong one: say so, and name the app (computer with app, open_app or desk activate) from now on`;
 
 /** What a background batch tells the model: which rung each click took, and what to look at. */
-function backgroundResult(app: App & { front?: true }, all: Line[], clicks: ClickTrace[], ran: number, mode: InputMode, notes: string[], skipped: ReadonlySet<number> = new Set()): Record<string, unknown> {
+function backgroundResult(app: App & { front?: true; under?: string }, all: Line[], clicks: ClickTrace[], ran: number, mode: InputMode, notes: string[], skipped: ReadonlySet<number> = new Set()): Record<string, unknown> {
   // Lines not sent at all (a hover, a scroll already queued) are neither events nor deliveries.
   const lines = all.filter((l) => !skipped.has(l.line));
   const delivered = (l: Line) => clicks.some((c) => c.line === l.line && c.rung !== "event");
@@ -972,7 +1002,7 @@ function backgroundResult(app: App & { front?: true }, all: Line[], clicks: Clic
     ran,
     mode,
     app: app.app,
-    ...(app.front ? { sentTo: frontNamed(app.app) } : {}),
+    ...(app.under ? { sentTo: app.under } : app.front ? { sentTo: frontNamed(app.app) } : {}),
     ...(last ? { rung: last.rung } : {}),
     ...(clicks.length ? { clicks } : {}),
     ...(covered.length && covered.every((c) => c.tree === true) ? { changed: true } : {}),
@@ -1288,7 +1318,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
       if (asked && !allowed) return { ok: false, error: foregroundRefused, line: first };
       if (!asked && !background && !allowed) return { ok: false, error: noBackground, line: first };
       const mode: InputMode = asked || !background ? "foreground" : "background";
-      let app: (App & { front?: true; window?: { id: number; title?: string } }) | undefined;
+      let app: (App & { front?: true; under?: string; window?: { id: number; title?: string } }) | undefined;
       if (mode === "background") {
         // A system shortcut posted to one app does nothing, yet would answer ok: refused before anything is sent.
         for (const l of parsed.lines) {
@@ -1298,7 +1328,12 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
             if (sys) return systemRefusal(c, sys, l.line);
           }
         }
-        const t = await targetApp(ctx.host, named, target, ctx.request, denyApps, ctx);
+        // Rule A: the window under the point says the app; a name given is a hint (not when a window is the target already).
+        const cur = targetOf(target, ctx.request);
+        const under = wantWindow || cur?.window || ctx.windowGrid !== undefined ? undefined : await underPoint(ctx.host, parsed.lines, named, cur);
+        if (under && isDenied(under, denyApps)) return { ok: false, error: offLimits(under.app), line: first };
+        if (under && under.pid !== cur?.pid) setTarget(target, ctx.request, { app: under.app, ...(under.bundle ? { bundle: under.bundle } : {}), pid: under.pid }, ctx);
+        const t = under ?? (await targetApp(ctx.host, named, target, ctx.request, denyApps, ctx));
         if (typeof t === "string") return { ok: false, error: t, line: first };
         app = t;
         if (wantWindow) {
