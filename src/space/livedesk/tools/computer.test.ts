@@ -1096,6 +1096,18 @@ describe("the brief front", () => {
     expect(ctx.host.clickCalls).toEqual([{ road: "private", pid: 400, x: 0.45, y: 0.35 }]);
   });
 
+  test("right after the window was raised, a point the old front window still shows on top is looked at again", async () => {
+    const ctx = covered();
+    ctx.host.frontBegun = { token: "f2", raiseMs: 300, how: "LaunchServices", waitedMs: 0, prev: "AI Space", prevPid: 77, desktop: true };
+    const real = ctx.host.windowAt.bind(ctx.host);
+    let n = 0;
+    ctx.host.windowAt = async (x: number, y: number) => (ctx.host.held && ++n < 3 ? { window: 9, pid: 77, app: "AI Space" } : real(x, y));
+    const r = (await computerTool([], FAST).run({ commands: 'click 500 500\ntype "hello"', app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+    expect(n).toBeGreaterThanOrEqual(3);
+    expect(r).toMatchObject({ ok: true, ran: 2 });
+    expect(ctx.host.clickCalls).toEqual([{ road: "private", pid: 400, x: 0.45, y: 0.35 }]);
+  });
+
   test("a busy person: nothing is raised or sent, and the model is told to try later", async () => {
     const ctx = covered();
     ctx.host.frontBegun = new AxError("BUSY", "the person is using the pointer or the keyboard right now and did not stop for 5.0 s, so nothing was brought forward");

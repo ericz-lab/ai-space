@@ -1292,7 +1292,14 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
             // Background: the target was checked against the deny list once; each pointer line must land on its window.
             const points = l.op === "drag" ? [l.from, l.to] : "at" in l ? [l.at] : [];
             for (const p of points) {
-              const miss = await landsOn(ctx.host, app, p);
+              let miss = await landsOn(ctx.host, app, p);
+              // Just raised (a switch of desktops slides for about a second): the window server may show the old
+              // front window there for a moment (the rig session of 2026-12-16), so it is looked at again.
+              const t0 = performance.now();
+              while (miss && front?.open && performance.now() - t0 < RAISED_LOOKUP.maxMs) {
+                await new Promise((r) => setTimeout(r, RAISED_LOOKUP.pollMs));
+                miss = await landsOn(ctx.host, app, p);
+              }
               if (miss) return { ok: false, error: miss, line: l.line, ran, mode, app: app.app };
             }
             if (l.op === "type") {
