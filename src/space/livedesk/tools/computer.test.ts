@@ -115,6 +115,8 @@ describe("parseCommands", () => {
     // The error lists the names there are (a model sent page_down twice in the voice session of 2026-12-16).
     expect(bad("key cmd+foo").error).toContain("pagedown (page_down, pgdn)");
     expect(bad("wait 6000").error).toContain("at most 5000");
+    // The 2026-12-16 session sent scroll 0 -9999 to reach the top: the error names the keys that do it.
+    expect(bad("scroll 500 500 0 -9999").error).toContain("key home");
     expect(bad("wait -1").line).toBe(1);
     expect(bad("").error).toBe("no commands");
     expect(bad(Array(51).fill("wait 1").join("\n")).line).toBe(51);

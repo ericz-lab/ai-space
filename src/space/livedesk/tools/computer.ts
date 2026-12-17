@@ -329,7 +329,7 @@ function parseLine(raw: string): Command | string {
       const dx = num(words[2]);
       const dy = num(words[3]);
       if (dx === null || dy === null) return "scroll: dx and dy must be numbers";
-      if (Math.abs(dx) > MAX_SCROLL || Math.abs(dy) > MAX_SCROLL) return `scroll: dx and dy are at most ${MAX_SCROLL}`;
+      if (Math.abs(dx) > MAX_SCROLL || Math.abs(dy) > MAX_SCROLL) return `scroll: dx and dy are at most ${MAX_SCROLL}; to go to the very top or bottom use key home or key end (key cmd+up or cmd+down in a text field)`;
       return { op, at: p[0] as Point, dx, dy };
     }
     case "type": {
