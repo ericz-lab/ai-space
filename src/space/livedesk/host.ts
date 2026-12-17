@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { type HelperHandle, type HelperOptions, type HostProbe, probeHost, startHelper } from "../desktop/helper.ts";
 import { NO_SCREEN_LOCK, type ScreenLock, screenLockFor } from "../desktop/screen-lock.ts";
-import { type AppWindow, AX_ACTIONS, type AxAction, type AxActed, AxError, type AxErrorCode, type AxFocused, type AxFound, type AxNode, type AxPressed, type AxPressedIn, type AxScrolled, type AxTyped, type Clicked, type ClickRoad, type RoadInput, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type FrontBack, type FrontBegun, type OpenedApp, type WindowAt } from "./types.ts";
+import { type AppWindow, AX_ACTIONS, type AxAction, type AxActed, AxError, type AxErrorCode, type AxFocused, type AxFound, type AxNode, type AxPressed, type AxPressedIn, type AxScrolled, type AxTyped, type Clicked, type TextTyped, type TypeHow, type ClickRoad, type RoadInput, type AxSnapshot, type AxSnapshotOptions, DESK_ACTIONS, type DeskDone, type DeskHost, type DeskInput, type DeskOp, type DeskPlace, type FrontApp, type FrontBack, type FrontBegun, type OpenedApp, type WindowAt } from "./types.ts";
 
 /**
  * Live Desk's view of this machine's desktop (docs/livedesk.md#reading-the-screen-three-layers), over
@@ -442,6 +442,20 @@ class HelperDeskHost implements LiveDeskHost {
     if (!t || (t.how !== "selectedText" && t.how !== "value") || typeof t.role !== "string" || !back || typeof back.length !== "number" || typeof back.equals !== "boolean")
       throw new AxError("FAILED", "the helper's type_in answer is malformed");
     return { how: t.how, role: t.role.slice(0, 64), readBack: { length: Math.max(0, Math.round(back.length)), equals: back.equals } };
+  }
+
+  async typeText(pid: number, o: { text: string; how: TypeHow; road: "private" | "event"; window?: number; clear?: boolean }): Promise<TextTyped> {
+    if (this.opts.viewOnly) throw new AxError("UNSUPPORTED", "view only: actions are off (SPACE_LIVEDESK_VIEW_ONLY)");
+    if (!Number.isSafeInteger(pid) || pid <= 0) throw new AxError("NOT_FOUND", `not a process id: ${pid}`);
+    const clean = o.text ? cleanText(o.text) : "";
+    if (!clean && !o.clear) throw new AxError("FAILED", "no text to type");
+    // A paste waits up to 2 s for the field, the read-back up to 1.5 s more.
+    const e = await this.axRequest({ op: "type_text", pid, text: clean, how: o.how, road: o.road, ...(o.window ? { window: o.window } : {}), ...(o.clear ? { clear: true } : {}) }, true, Math.max(this.webTimeout(), 6000));
+    const t = e.typed as Record<string, unknown> | undefined;
+    if (!t || (t.how !== "paste" && t.how !== "chunks" && t.how !== "ax") || (t.road !== "private" && t.road !== "event") || typeof t.before !== "string" || typeof t.after !== "string")
+      throw new AxError("FAILED", "the helper's type_text answer is malformed");
+    const flag = (k: string) => (typeof t[k] === "boolean" ? { [k]: t[k] as boolean } : {});
+    return { how: t.how, road: t.road, role: typeof t.role === "string" ? t.role.slice(0, 64) : "unknown", ms: typeof t.ms === "number" ? Math.round(t.ms) : 0, before: t.before, after: t.after, ...flag("restored"), ...flag("landed"), ...flag("cleared") };
   }
 
   async frontBegin(pid: number, window: number, o: { points?: { x: number; y: number }[]; waitMs?: number } = {}): Promise<FrontBegun> {

@@ -243,6 +243,15 @@ export type AxScrolled = { how: "page" | "bar" | "reveal"; role: string; moved?:
 export type AxTyped = { how: "selectedText" | "value"; role: string; readBack: { length: number; equals: boolean } };
 
 /**
+ * How `DeskHost.typeText` put text into the focused field (docs/livedesk.md#typing-text): `paste` (the text on the
+ * pasteboard and ⌘V, the person's pasteboard put back), `chunks` (key events carrying pieces of the text), `ax`
+ * (the field's selected text set by accessibility).
+ */
+export type TypeHow = "paste" | "chunks" | "ax";
+/** What `DeskHost.typeText` did: the field's text before and after (read back), and for a paste whether the person's pasteboard was put back. */
+export type TextTyped = { how: TypeHow; road: "private" | "event"; role: string; ms: number; before: string; after: string; restored?: boolean; landed?: boolean; cleared?: boolean };
+
+/**
  * A window held in front by `DeskHost.frontBegin` (docs/livedesk.md#brief-front): `token` for `frontEnd` (""
  * when it already was in front and nothing was raised), how long it took to show (`raiseMs`), the way that
  * showed it, how long the person's quiet moment was waited for, the app in front before it (`prev`), and
@@ -373,6 +382,12 @@ export interface DeskHost {
   axScrollIn(pid: number, window: number, x: number, y: number, dx: number, dy: number): Promise<AxScrolled>;
   /** Text into the field focused in window `window` by accessibility (no key event). Throws `AxError` (NOT_FOUND: no field focused there; UNSUPPORTED: a password field, or no text field). */
   axTypeIn(pid: number, window: number, text: string): Promise<AxTyped>;
+  /**
+   * Text into app `pid`'s focused field by `how` and `road` (docs/livedesk.md#typing-text), the field cleared
+   * first (⌘A, delete) when `clear`, then read back. Throws `AxError` (NOT_FOUND: no field has the focus;
+   * UNSUPPORTED: a password field). Absent on a host that cannot (the field is then typed by `send`).
+   */
+  typeText?(pid: number, o: { text: string; how: TypeHow; road: "private" | "event"; window?: number; clear?: boolean }): Promise<TextTyped>;
   /**
    * The brief front (docs/livedesk.md#brief-front): waits up to `waitMs` for the person to be idle, then raises
    * window `window` of app `pid` and brings its app forward until the window server shows it on top at

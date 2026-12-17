@@ -57,6 +57,8 @@ export class FakeHost implements DeskHost {
   scrollIn: AxScrolled | Error = { how: "reveal", role: "group", moved: true };
   scrollInCalls: { pid: number; window: number; x: number; y: number; dx: number; dy: number }[] = [];
   typeIn: AxTyped | Error = { how: "value", role: "textField", readBack: { length: 5, equals: true } };
+  /** The typing ladder's host call (docs/livedesk.md#typing-text): absent by default, so a type line goes as events (`sent`). */
+  typeText?: DeskHost["typeText"];
   typeInCalls: { pid: number; window: number; text: string }[] = [];
   /** The window each `inputBy` named, in order. */
   inputWindows: (number | undefined)[] = [];

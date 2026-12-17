@@ -3686,6 +3686,296 @@ func axTypeIn(_ m: [String: Any]) throws -> [String: Any] {
   return ["typed": ["how": how, "role": AxBuilt.wireRole(a), "readBack": ["length": now.utf16.count, "equals": now.hasSuffix(text)]]]
 }
 
+// ───────────── typing text (docs/livedesk.md#typing-text) ─────────────
+
+/// Splits text into pieces of at most `max` UTF-16 units, never inside a character (a CGEvent carries at most
+/// 20 units of text: more is cut off without an error).
+func textChunks(_ s: String, max: Int) -> [[UniChar]] {
+  var out: [[UniChar]] = []
+  var cur: [UniChar] = []
+  for ch in s {
+    let u = Array(String(ch).utf16)
+    if !cur.isEmpty && cur.count + u.count > max {
+      out.append(cur)
+      cur = []
+    }
+    cur.append(contentsOf: u)
+  }
+  if !cur.isEmpty { out.append(cur) }
+  return out
+}
+
+/// The text of app `pid`'s focused element (its `AXValue`), its role, and where its selection is; nil when no
+/// element of the app has the focus or it has no text value. A page's field needs the app's web tree on
+/// (`axEnhance`). Never a password field's value.
+func focusedText(_ pid: pid_t) -> (role: String, value: String?, secure: Bool, selection: NSRange?, el: RealAx)? {
+  axEnhance(pid)
+  let app = AXUIElementCreateApplication(pid)
+  AXUIElementSetMessagingTimeout(app, axMessagingTimeout)
+  var v: CFTypeRef?
+  guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &v) == .success, let v, CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
+  let el = RealAx(v as! AXUIElement)
+  let role = el.attribute(kAXRoleAttribute) as? String ?? "AXUnknown"
+  let sub = el.attribute(kAXSubroleAttribute) as? String
+  let secure = role == "AXSecureTextField" || sub == kAXSecureTextFieldSubrole
+  var sel: NSRange?
+  if let r = el.attribute(kAXSelectedTextRangeAttribute), CFGetTypeID(r) == AXValueGetTypeID() {
+    var range = CFRange()
+    if AXValueGetValue(r as! AXValue, .cfRange, &range) { sel = NSRange(location: range.location, length: range.length) }
+  }
+  return (role, secure ? nil : el.valueNow(), secure, sel, el)
+}
+
+/// `ax` `read_focused` {pid}: what the app's focused field holds now (`focusedText`), for the read-back after
+/// typing. Answers `{focused: {role, text?, length?, selection?}}`, `focused` NSNull when nothing is focused.
+func axReadFocused(_ m: [String: Any]) throws -> [String: Any] {
+  guard let pid = (m["pid"] as? NSNumber)?.int32Value, pid > 0, pid != getpid() else { throw AxFail("NOT_FOUND", "which app? (pid)") }
+  if opts.testPattern { return ["focused": NSNull()] }
+  guard let f = focusedText(pid) else { return ["focused": NSNull()] }
+  var out: [String: Any] = ["role": f.role]
+  if f.secure { out["secure"] = true }
+  if let t = f.value {
+    out["text"] = String(t.prefix(4000))
+    out["length"] = t.count
+  }
+  if let s = f.selection { out["selection"] = [s.location, s.length] }
+  return ["focused": out]
+}
+
+/// The pasteboard's items, every type's data, to be put back exactly.
+func pasteboardSnapshot(_ pb: NSPasteboard) -> [[(NSPasteboard.PasteboardType, Data)]] {
+  (pb.pasteboardItems ?? []).map { item in item.types.compactMap { t in item.data(forType: t).map { (t, $0) } } }
+}
+
+func pasteboardRestore(_ pb: NSPasteboard, _ items: [[(NSPasteboard.PasteboardType, Data)]]) {
+  pb.clearContents()
+  let objs = items.compactMap { entries -> NSPasteboardItem? in
+    if entries.isEmpty { return nil }
+    let it = NSPasteboardItem()
+    for (t, d) in entries { it.setData(d, forType: t) }
+    return it
+  }
+  if !objs.isEmpty { pb.writeObjects(objs) }
+}
+
+/// The app's own menu item of the ⌘`char` shortcut (Edit ▸ Paste for V, Select All for A, found by the shortcut
+/// whatever the menu's language), or nil. Chrome takes ⌘V and ⌘A from its menu's key equivalents: posted to its
+/// pid they reach the page as keys and do nothing (measured 2026-12-16 on the rig: keydown Meta, keydown v, no
+/// paste event; the person's ⌘A and delete left X's compose box as it was).
+func cmdMenuItem(_ pid: pid_t, _ char: String) -> AXUIElement? {
+  let app = AXUIElementCreateApplication(pid)
+  AXUIElementSetMessagingTimeout(app, axMessagingTimeout)
+  func kids(_ e: AXUIElement) -> [AXUIElement] {
+    var v: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &v) == .success, let a = v as? [AXUIElement] else { return [] }
+    return a
+  }
+  func str(_ e: AXUIElement, _ k: String) -> String? {
+    var v: CFTypeRef?
+    return AXUIElementCopyAttributeValue(e, k as CFString, &v) == .success ? v as? String : nil
+  }
+  func num(_ e: AXUIElement, _ k: String) -> Int? {
+    var v: CFTypeRef?
+    return AXUIElementCopyAttributeValue(e, k as CFString, &v) == .success ? (v as? NSNumber)?.intValue : nil
+  }
+  var bar: CFTypeRef?
+  guard AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &bar) == .success, let bar, CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
+  // Menu bar ▸ menu bar item ▸ menu ▸ items: ⌘V with no other modifier (0) is Paste.
+  for top in kids(bar as! AXUIElement) {
+    for menu in kids(top) {
+      for item in kids(menu) where str(item, kAXMenuItemCmdCharAttribute)?.uppercased() == char && (num(item, kAXMenuItemCmdModifiersAttribute) ?? -1) == 0 {
+        return item
+      }
+    }
+  }
+  return nil
+}
+
+/// How the text of `type_text` went in.
+enum TypeHow: String { case chunks, paste, ax }
+
+/// `ax` `type_text` {pid, window?, text, how, road?, chunk?, gapMs?, vk?, upText?}: text into app `pid`'s focused
+/// field, then read back. `how`: `chunks`, key events carrying the text in pieces of `chunk` UTF-16 units (at
+/// most 20), `gapMs` apart, on virtual key `vk` (the key-up carrying the text too when `upText`); `paste`, the
+/// text on the pasteboard, ⌘V, the person's pasteboard put back exactly once the field shows the text (or after
+/// 2 s), unless something else wrote to it meanwhile; `ax`, the field's `AXSelectedText` set (the selection is
+/// replaced, at the caret it is inserted). `road`: `private` (SkyLight, to that window without raising it) or
+/// `event` (CGEvent by pid). `clear`: the field's text selected (⌘A) and deleted by that road first (text may
+/// then be empty). Answers `{typed: {how, road, ms, before, after, role, restored?, landed?, cleared?}}`: the
+/// field's text before and after (`after` read until it holds the text or 1.5 s passed); a clear that left
+/// text answers at once with `cleared` false and nothing typed.
+func axTypeText(_ m: [String: Any]) throws -> [String: Any] {
+  if opts.viewOnly { throw AxFail("UNSUPPORTED", "view only: actions are off (--view-only)") }
+  guard let pid = (m["pid"] as? NSNumber)?.int32Value, pid > 0, pid != getpid() else { throw AxFail("NOT_FOUND", "which app? (pid)") }
+  let clear = m["clear"] as? Bool ?? false
+  guard let text = m["text"] as? String, !text.isEmpty || clear, text.count <= 4000 else { throw AxFail("FAILED", "type_text needs a text of at most 4000 characters") }
+  guard let how = TypeHow(rawValue: m["how"] as? String ?? "") else { throw AxFail("UNSUPPORTED", "how is chunks, paste or ax") }
+  let road = m["road"] as? String ?? "private"
+  if opts.testPattern { return ["typed": ["how": how.rawValue, "road": road, "ms": 0, "before": "", "after": text, "role": "AXTextArea"]] }
+  guard let f0 = focusedText(pid) else { throw AxFail("NOT_FOUND", "no field of that app has the focus: click the field first") }
+  if f0.secure { throw AxFail("UNSUPPORTED", "the focused field is a password field: nothing was typed") }
+  let before = f0.value ?? ""
+  let start = ProcessInfo.processInfo.systemUptime
+  var out: [String: Any] = ["how": how.rawValue, "road": road, "role": f0.role]
+  var win: ListedWindow?
+  if let wid = (m["window"] as? NSNumber)?.uint32Value, wid > 0, let e = appWindowEntry(pid, wid) {
+    win = ListedWindow(id: wid, pid: pid, owner: nil, title: e.title, bounds: e.bounds, layer: 0, sharing: 1)
+  } else {
+    win = appWindows(pid).first
+  }
+  // The app in front: no focus records (see `privateInput`), its window is active already.
+  let inFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+  // Key events by the road asked: the private one (focus records around them, each key authenticated) or by pid.
+  func keys(_ body: (_ post: (CGEvent) -> Void) throws -> Void) throws {
+    if road == "private" {
+      guard case .success(let sl) = SkyLight.loaded else { throw AxFail("UNSUPPORTED", "the private route is not on this system") }
+      let psn = inFront ? nil : win.flatMap { sl.psn(of: $0.id) }
+      let focused = win.flatMap { w in psn.map { sl.focusRecord($0, w.id, activated: true) } } ?? false
+      defer { if focused, let psn, let win { _ = sl.focusRecord(psn, win.id, activated: false) } }
+      try body { e in
+        sl.setIntField(e, 40, Int64(pid))
+        if let win { sl.setIntField(e, 51, Int64(win.id)) }
+        stampNow(e)
+        _ = sl.authenticate(e, pid)
+        sl.postToPid(pid, e)
+      }
+      privateAt = ProcessInfo.processInfo.systemUptime
+    } else {
+      try body { e in
+        stampNow(e)
+        e.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(pid))
+        e.postToPid(pid)
+      }
+      postedAt = ProcessInfo.processInfo.systemUptime
+    }
+  }
+  let source = CGEventSource(stateID: .privateState)
+  source?.userData = injectedMark
+  // `clear`: everything in the field selected (⌘A) and deleted first, by the same road; read until it is empty.
+  if clear && !before.isEmpty {
+    // Select All from the app's menu (as ⌘A reaches it), else ⌘A as keys; then delete.
+    let menuAll = cmdMenuItem(pid, "A").map { AXUIElementPerformAction($0, kAXPressAction as CFString) == .success } ?? false
+    out["selectAll"] = menuAll ? "menu" : "keys"
+    try keys { post in
+      let cmd = CGEventFlags(rawValue: 0x100 | CGEventFlags.maskCommand.rawValue | 0x0008)
+      let plain = CGEventFlags(rawValue: 0x100)
+      if !menuAll {
+        for (kc, down, flags, mod) in [(CGKeyCode(0x37), true, cmd, true), (CGKeyCode(0x00), true, cmd, false), (CGKeyCode(0x00), false, cmd, false), (CGKeyCode(0x37), false, plain, true)] {
+          guard let e = CGEvent(keyboardEventSource: source, virtualKey: kc, keyDown: down) else { continue }
+          if mod { e.type = .flagsChanged }
+          e.flags = flags
+          post(e)
+          usleep(8_000)
+        }
+      }
+      usleep(60_000)
+      for down in [true, false] {
+        guard let e = CGEvent(keyboardEventSource: source, virtualKey: 0x33, keyDown: down) else { continue }
+        e.flags = plain
+        post(e)
+        usleep(8_000)
+      }
+    }
+    var now = focusedText(pid)?.value ?? ""
+    let until = ProcessInfo.processInfo.systemUptime + 1.0
+    while !now.isEmpty, ProcessInfo.processInfo.systemUptime < until {
+      usleep(50_000)
+      now = focusedText(pid)?.value ?? ""
+    }
+    out["cleared"] = now.isEmpty
+    if !now.isEmpty || text.isEmpty {
+      out["ms"] = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
+      out["before"] = String(before.prefix(4000))
+      out["after"] = String(now.prefix(4000))
+      return ["typed": out]
+    }
+  } else if clear {
+    out["cleared"] = true
+    if text.isEmpty {
+      out["ms"] = 0
+      out["before"] = ""
+      out["after"] = ""
+      return ["typed": out]
+    }
+  }
+  let base = clear ? "" : before
+  switch how {
+  case .chunks:
+    let size = min(max((m["chunk"] as? NSNumber)?.intValue ?? 20, 1), 20)
+    let gap = UInt32(min(max((m["gapMs"] as? NSNumber)?.intValue ?? 15, 0), 200)) * 1000
+    let vk = CGKeyCode(min(max((m["vk"] as? NSNumber)?.intValue ?? 0, 0), 0x7f))
+    let upText = m["upText"] as? Bool ?? false
+    try keys { post in
+      for (i, c) in textChunks(text, max: size).enumerated() {
+        if i > 0 && gap > 0 { usleep(gap) }
+        for down in [true, false] {
+          guard let e = CGEvent(keyboardEventSource: source, virtualKey: vk, keyDown: down) else { throw AxFail("FAILED", "a key event could not be made") }
+          if down || upText { c.withUnsafeBufferPointer { e.keyboardSetUnicodeString(stringLength: c.count, unicodeString: $0.baseAddress) } }
+          e.flags = CGEventFlags(rawValue: 0x100)
+          post(e)
+        }
+      }
+    }
+  case .paste:
+    let pb = NSPasteboard.general
+    let saved = pasteboardSnapshot(pb)
+    pb.clearContents()
+    let item = NSPasteboardItem()
+    item.setString(text, forType: .string)
+    // nspasteboard.org: clipboard managers leave transient and concealed content out of their history.
+    for t in ["org.nspasteboard.TransientType", "org.nspasteboard.ConcealedType", "org.nspasteboard.AutoGeneratedType"] { item.setData(Data(), forType: NSPasteboard.PasteboardType(t)) }
+    guard pb.writeObjects([item]) else {
+      pasteboardRestore(pb, saved)
+      throw AxFail("FAILED", "the text could not be put on the pasteboard; nothing was typed")
+    }
+    let ours = pb.changeCount
+    // The app's Paste menu item first (as a person's ⌘V reaches it), else ⌘V as keys by the road asked.
+    if let item = cmdMenuItem(pid, "V"), AXUIElementPerformAction(item, kAXPressAction as CFString) == .success {
+      out["by"] = "menu"
+    } else {
+      out["by"] = "keys"
+      try keys { post in
+      let cmd = CGEventFlags(rawValue: 0x100 | CGEventFlags.maskCommand.rawValue | 0x0008)
+      for (kc, down, flags) in [(CGKeyCode(0x37), true, cmd), (CGKeyCode(0x09), true, cmd), (CGKeyCode(0x09), false, cmd), (CGKeyCode(0x37), false, CGEventFlags(rawValue: 0x100))] {
+        guard let e = CGEvent(keyboardEventSource: source, virtualKey: kc, keyDown: down) else { continue }
+        if kc == 0x37 { e.type = .flagsChanged }
+        e.flags = flags
+        post(e)
+        usleep(8_000)
+      }
+    }
+    }
+    // The person's pasteboard back once the field shows the text: a restore before the app read it would paste theirs.
+    let until = ProcessInfo.processInfo.systemUptime + 2.0
+    var landed = false
+    while ProcessInfo.processInfo.systemUptime < until {
+      usleep(50_000)
+      if let now = focusedText(pid)?.value, now != base, now.contains(text) { landed = true; break }
+    }
+    usleep(150_000)
+    var restored = false
+    if pb.changeCount == ours {
+      pasteboardRestore(pb, saved)
+      restored = true
+    }
+    out["restored"] = restored
+    out["landed"] = landed
+  case .ax:
+    if let fail = f0.el.set(kAXSelectedTextAttribute, text as NSString) { throw fail }
+  }
+  // Read back: the field until it holds the text, at most 1.5 s.
+  var after = focusedText(pid)?.value ?? ""
+  let until = ProcessInfo.processInfo.systemUptime + 1.5
+  while !after.contains(text), ProcessInfo.processInfo.systemUptime < until {
+    usleep(60_000)
+    after = focusedText(pid)?.value ?? ""
+  }
+  out["ms"] = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
+  out["before"] = String(before.prefix(4000))
+  out["after"] = String(after.prefix(4000))
+  return ["typed": out]
+}
+
 /// The raw accessibility action names of an element (`AxAttrs.actions` has Live Desk's names).
 func rawActions(_ el: AXUIElement) -> [String] {
   var acts: CFArray?
@@ -4101,6 +4391,7 @@ func privateInput(_ pid: pid_t, _ input: RoadInput, _ win: ListedWindow?, focus:
   let psn = focus && !inFront ? win.flatMap { sl.psn(of: $0.id) } : nil
   let focused = win.flatMap { w in psn.map { sl.focusRecord($0, w.id, activated: true) } } ?? false
   defer { if focused, let psn, let win { _ = sl.focusRecord(psn, win.id, activated: false) } }
+  if inFront { out["inFront"] = true }
   try PrivateRoad(sl, pid, win).run(input)
   privateAt = ProcessInfo.processInfo.systemUptime
   out["focus"] = focused
@@ -4393,7 +4684,6 @@ func frontRestore(_ h: FrontHold, auto: Bool) -> [String: Any] {
     if let why { out["why"] = why }
     if let how { out["how"] = how }
     out["backMs"] = uptimeMs(since: t0)
-  if inFront { out["inFront"] = true }
     out["frontMs"] = uptimeMs(since: h.shown)
     out["heldMs"] = Int(((t0 - h.shown) * 1000).rounded())
     h.answer = out
@@ -5315,6 +5605,10 @@ func axHandle(_ m: [String: Any]) {
       event(["type": "ax", "id": id, "ok": true, "scrolled": try axScrollIn(m)["scrolled"]!])
     case "type_in":
       event(["type": "ax", "id": id, "ok": true, "typed": try axTypeIn(m)["typed"]!])
+    case "type_text":
+      event(["type": "ax", "id": id, "ok": true, "typed": try axTypeText(m)["typed"]!])
+    case "read_focused":
+      event(["type": "ax", "id": id, "ok": true, "focused": try axReadFocused(m)["focused"]!])
     case "release":
       var n = axWebTrees.release()
       if opts.testPattern {

@@ -46,7 +46,7 @@
  * it when there is one (docs/livedesk.md#two-pointers). Media, volume and brightness keys have no name
  * here at all (`SYSTEM_KEYS`): the parser says they are not supported.
  */
-import { type AppWindow, AxError, Cancelled, type ActionKind, type AxFound, type AxPressed, type ClickRung, type DeskHost, type DeskInput, type DeskOp, type FrontDone, type InputMode, type InputTarget, type RoadInput, type Tool, type ToolContext } from "../types.ts";
+import { type AppWindow, AxError, Cancelled, type ActionKind, type AxFound, type AxPressed, type ClickRung, type DeskHost, type DeskInput, type DeskOp, type FrontDone, type InputMode, type InputTarget, type RoadInput, type TextTyped, type Tool, type ToolContext, type TypeHow } from "../types.ts";
 import { argResult, optStr, sleep } from "./args.ts";
 import { checkFocus, checkFocusIn, checkFront, GATE_ROLES, isDenied, NO_GUESS, offLimits, publishVerb } from "./guard.ts";
 import { BriefFront, FRONT_MAX, frontWords } from "./front.ts";
@@ -61,7 +61,7 @@ export type Command =
   | { op: "move"; at: Point }
   | { op: "drag"; from: Point; to: Point }
   | { op: "scroll"; at: Point; dx: number; dy: number }
-  | { op: "type"; text: string }
+  | { op: "type"; text: string; /** `clear` and `replace "text"`: the field emptied first (docs/livedesk.md#typing-text). */ clear?: true }
   | { op: "key"; chords: Chord[] }
   | { op: "wait"; ms: number };
 
@@ -332,18 +332,22 @@ function parseLine(raw: string): Command | string {
       if (Math.abs(dx) > MAX_SCROLL || Math.abs(dy) > MAX_SCROLL) return `scroll: dx and dy are at most ${MAX_SCROLL}; to go to the very top or bottom use key home or key end (key cmd+up or cmd+down in a text field)`;
       return { op, at: p[0] as Point, dx, dy };
     }
+    case "clear":
+      if (rest !== "") return "clear: takes nothing (it empties the focused field); to put text in its place use replace \"text\"";
+      return { op: "type", text: "", clear: true };
+    case "replace":
     case "type": {
-      if (!rest.startsWith('"')) return 'type: the text must be a JSON string in double quotes, like type "hello\\n"';
+      if (!rest.startsWith('"')) return `${op}: the text must be a JSON string in double quotes, like ${op} "hello\\n"`;
       let text: unknown;
       try {
         text = JSON.parse(rest);
       } catch {
         return "type: not a valid JSON string (escape quotes as \\\" and backslashes as \\\\)";
       }
-      if (typeof text !== "string") return "type: not a JSON string";
-      if (text === "") return "type: empty text";
-      if (text.length > MAX_TEXT) return `type: at most ${MAX_TEXT} characters a line`;
-      return { op, text };
+      if (typeof text !== "string") return `${op}: not a JSON string`;
+      if (text === "") return op === "replace" ? "replace: empty text (to empty the field use clear)" : "type: empty text";
+      if (text.length > MAX_TEXT) return `${op}: at most ${MAX_TEXT} characters a line`;
+      return op === "replace" ? { op: "type", text, clear: true } : { op: "type", text };
     }
     case "key": {
       if (words.length === 0) return "key: which key? like key cmd+s";
@@ -404,7 +408,8 @@ function label(c: Command): string {
       return c.dy > 0 ? "scroll down" : c.dy < 0 ? "scroll up" : "scroll";
     // Never the text itself: the overlay may be seen by others, and the text may be private.
     case "type":
-      return `type ${[...c.text].length} character${[...c.text].length === 1 ? "" : "s"}`;
+      if (c.clear && !c.text) return "clear the field";
+      return `${c.clear ? "replace with" : "type"} ${[...c.text].length} character${[...c.text].length === 1 ? "" : "s"}`;
     case "key":
       return `key ${c.chords.map((k) => k.text).join(" ")}`;
     case "wait":
@@ -521,6 +526,23 @@ class Runner {
         return;
       }
       case "type":
+        if (c.clear) {
+          // Select all, delete: as a person empties a field.
+          const cmd: KeySpec = { code: "MetaLeft", key: "Meta" };
+          const keyA: KeySpec = { code: "KeyA", key: "a" };
+          const back: KeySpec = { code: "Backspace", key: "Backspace" };
+          this.keyDown(cmd);
+          this.keyDown(keyA);
+          await this.wait(this.t.pressMs);
+          this.keyUp(keyA);
+          this.keyUp(cmd);
+          await this.wait(this.t.pressMs);
+          this.keyDown(back);
+          await this.wait(this.t.pressMs);
+          this.keyUp(back);
+          if (!c.text) return;
+          await this.wait(this.t.pressMs);
+        }
         return this.send({ type: "text", text: c.text });
       case "key":
         for (const [i, ch] of c.chords.entries()) {
@@ -554,7 +576,7 @@ class Runner {
 }
 
 const DESCRIPTION = `Mouse and keyboard input for one app, in the background: it goes to that app alone (app; else the app this request already named, opened or activated; only when there is none, the app in front, and the result says so), the person's own pointer does not move and their keyboard stays theirs. One command a line, run in order; coordinates are on a 0 to 1000 grid of the whole screen as the screenshot shows it (0 0 top left, 1000 1000 bottom right), and a pointer line must land on that app's own window where it is visible.
-Commands: click x y "name" | double x y "name" | right x y "name" | move x y | drag x1 y1 x2 y2 | scroll x y dx dy (pixels: dy > 0 scrolls down, the content moves up and you see what is below; dy < 0 scrolls up) | type "text" (a JSON string: \\n is Enter, \\" a quote) | key cmd+shift+s (modifiers cmd ctrl alt shift; keys enter tab esc space backspace delete up down left right home end pageup pagedown f1-f12 or one character, names as page_down or PageDown too; several chords separated by spaces) | wait ms (at most 5000).
+Commands: click x y "name" | double x y "name" | right x y "name" | move x y | drag x1 y1 x2 y2 | scroll x y dx dy (pixels: dy > 0 scrolls down, the content moves up and you see what is below; dy < 0 scrolls up) | type "text" (a JSON string: \\n is Enter, \\" a quote) | clear (empties the focused field) | replace "text" (empties it, then types the text) | key cmd+shift+s (modifiers cmd ctrl alt shift; keys enter tab esc space backspace delete up down left right home end pageup pagedown f1-f12 or one character, names as page_down or PageDown too; several chords separated by spaces) | wait ms (at most 5000).
 Always give the name of what you click as the screen shows it, a JSON string after the point (click 470 175 "Show 70 posts"): the click goes to the centre of the element of that name nearest the point, and is refused once when none is near; leave it out only for what has no name (a spot on a canvas). In a browser or an Electron app, click straight from the screenshot this way (no ui_snapshot first) and scroll with scroll x y dx dy at the place to scroll. Each pointer line is delivered one way at a time and the result says which (rung): a native button by accessibility, a browser's page by the browser's own route, else as a mouse event; when the result says screen: no visible change, it names the next way to try with from. A hover (move) does not reach a browser's page in the background. System shortcuts (cmd+space, cmd+tab, ctrl+arrows, F11, cmd+shift+4…) are the system's, not the app's: they are refused; to show the desktop or switch, hide or minimise apps use desk. In a native app prefer ui_act when the element has a ref. The result says whether the screen changed, and a sharp screenshot follows the batch (some apps ignore input they get in the background). Example:
 click 500 40 "Address and search bar"
 type "weather in Seoul\\n"
@@ -878,6 +900,72 @@ async function onTop(host: DeskHost, win: Win, p: Point): Promise<boolean> {
 }
 
 /**
+ * The typing ladder (docs/livedesk.md#typing-text): how a `type` line's text goes into the focused field, tried
+ * in this order while nothing arrived. A paste first: one event, so no input method of the person's and no
+ * editor's composition handling sees the characters one by one (the cause of X's reordered and lost
+ * characters, measured on the rig); key events carrying pieces of the text when the paste did not land.
+ */
+export const TYPE_LADDER: readonly TypeHow[] = ["paste", "chunks"];
+
+/** Text as a read-back compares it: compatibility forms, no-break and zero-width spaces, line ends and trailing white space aside. */
+export const typedNorm = (t: string) =>
+  t
+    .normalize("NFC")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u00a0\u202f]/g, " ")
+    .replace(/[\u200b-\u200d\ufeff]/g, "")
+    .replace(/\s+$/u, "");
+
+/** What a `type` line left in the field against what it should hold: `wanted` the whole field as it should read now, `got` as it reads. */
+export type Typed = { wanted: string; got: string; match: boolean; how: TypeHow; road: "private" | "event"; ms: number; cleared?: boolean; restored?: boolean; tries?: number };
+
+/**
+ * One `type`, `clear` or `replace` line by the typing ladder, read back. Undefined when the host cannot (no
+ * `typeText`) or no field of the app has the focus by accessibility: the line then goes as events, unread.
+ */
+async function typeLine(host: DeskHost, pid: number, l: Extract<Line, { op: "type" }>, road: "private" | "event", window: number | undefined): Promise<Typed | { error: string } | undefined> {
+  if (!host.typeText) return undefined;
+  let tries = 0;
+  let last: TextTyped | undefined;
+  for (const how of TYPE_LADDER) {
+    tries++;
+    let r: TextTyped;
+    try {
+      r = await host.typeText(pid, { text: l.text, how, road, ...(window ? { window } : {}), ...(l.clear && tries === 1 ? { clear: true } : {}) });
+    } catch (e) {
+      if (e instanceof AxError && e.code === "NOT_FOUND" && tries === 1) return undefined;
+      if (e instanceof AxError && e.code === "UNSUPPORTED" && /password/.test(e.message)) return { error: e.message };
+      if (last) break;
+      return { error: `nothing was typed: ${errText(e)}` };
+    }
+    last = r;
+    if (r.cleared === false) break;
+    // Something arrived (right or wrong): never typed again on top of it; the result says how it reads.
+    if (typedNorm(r.after) !== typedNorm(l.clear ? "" : r.before) || !l.text) break;
+  }
+  if (!last) return undefined;
+  const base = l.clear ? "" : last.before;
+  const wanted = base + l.text;
+  const got = last.after;
+  const match = last.cleared === false ? false : typedNorm(got) === typedNorm(wanted);
+  return { wanted, got, match, how: last.how, road: last.road, ms: last.ms, ...(last.cleared !== undefined ? { cleared: last.cleared } : {}), ...(last.restored !== undefined ? { restored: last.restored } : {}), ...(tries > 1 ? { tries } : {}) };
+}
+
+/** A read-back for the result: the texts cut to what a model needs to see the difference. */
+function typedOut(t: Typed): Record<string, unknown> {
+  const cut = (x: string) => (x.length > 600 ? `${x.slice(0, 300)}…${x.slice(-300)}` : x);
+  return {
+    wanted: cut(t.wanted),
+    got: cut(t.got),
+    match: t.match,
+    how: t.how,
+    ...(t.cleared === false ? { cleared: false } : {}),
+    ...(t.restored === false ? { clipboard: "not put back: something else wrote to it meanwhile" } : {}),
+    ...(t.match ? {} : { fix: "the field does not hold the text: clear it (or replace \"the text\") and type again; never send or post it like this" }),
+  };
+}
+
+/**
  * One line to a target window that is not in front there (docs/livedesk.md#windows-as-targets), by
  * accessibility alone: nothing is raised and no event is sent. A click presses the element (by its name,
  * the point a hint), double presses twice, right opens its menu; scroll asks the app to scroll by
@@ -887,7 +975,7 @@ async function onTop(host: DeskHost, win: Win, p: Point): Promise<boolean> {
  * scroll accessibility cannot do and a click with no element of that name; else they are refused with that
  * reason (a page's scroll queued). A hover is refused either way.
  */
-async function coveredLine(host: DeskHost, app: App, win: Win, l: Line, p: Point | undefined, o: { display?: Point; wheel: boolean; front: boolean }): Promise<{ trace: Omit<ClickTrace, "line"> } | { stop: string } | { skip: string; queued?: true } | { front: string }> {
+async function coveredLine(host: DeskHost, app: App, win: Win, l: Line, p: Point | undefined, o: { display?: Point; wheel: boolean; front: boolean; chromium?: boolean }): Promise<{ trace: Omit<ClickTrace, "line"> } | { stop: string } | { skip: string; queued?: true } | { front: string }> {
   const where = windowFacts(win.w).where;
   const behind = `the window ${JSON.stringify(win.title.slice(0, 60))} is ${where}`;
   const bring = "Doing it needs the window in front: finish with needs_person, or ask the person whether to show it (desk activate with that window), unless they already asked to see it";
@@ -940,6 +1028,10 @@ async function coveredLine(host: DeskHost, app: App, win: Win, l: Line, p: Point
       }
     }
     case "type": {
+      // A page in a window not in front has no focused field to take text (measured 2026-12-16: the rig's
+      // editors behind other windows, every way of typing left them empty), and a clear is keys: in front.
+      if (o.front && (o.chromium || l.clear)) return { front: o.chromium ? "a page behind other windows takes no text" : "a clear is keys, which reach only the app's window in front" };
+      if (l.clear) return { stop: `${behind}: a clear is keys (select all, delete), which reach only the app's window in front, so nothing was changed. ${bring}` };
       if (/[\n\t]/.test(l.text))
         return { stop: `${behind}: Enter and Tab are keys, and keys reach only the app's window in front, so nothing was typed. Type the text without \\n${o.front ? ", then key enter as the next line of the same call (the window is brought forward for that key alone)" : ", then click the button that sends it"}` };
       try {
@@ -1065,6 +1157,8 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
       const clicks: ClickTrace[] = [];
       const notes: string[] = [];
       const skipped = new Set<number>();
+      // The read-back of the last type, clear or replace line (docs/livedesk.md#typing-text).
+      let typed: Typed | undefined;
       // A Chromium or Electron app: events by pid do not reach its page, and its page is no place to press.
       const chromium = !!app && (isChromium(app.bundle) || (!app.bundle && isChromiumName(app.app)));
       const start = from ?? (chromium ? "private" : "accessibility");
@@ -1101,7 +1195,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
             // Covered, the element is only known once pressed: held without looking.
             if (!top && gated(l)) return { ok: false, code: "NEEDS_YES", error: gate, line: l.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };
             if (!top) {
-              covered = await coveredLine(ctx.host, app, win, l, both[0]?.inWin, { ...(both[0] ? { display: both[0].onDisplay } : {}), wheel: chromium && ladder.private, front: !!front });
+              covered = await coveredLine(ctx.host, app, win, l, both[0]?.inWin, { ...(both[0] ? { display: both[0].onDisplay } : {}), wheel: chromium && ladder.private, front: !!front, chromium });
               if ("front" in covered && front) {
                 const kind = kindOf(l);
                 const show = win.w.onScreen && both[0] ? { at: both[0].onDisplay } : {};
@@ -1205,6 +1299,36 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
             ran++;
             continue;
           }
+          // Text by the typing ladder, read back (docs/livedesk.md#typing-text): Enter and Tab stay keys.
+          if (app && l.op === "type" && ctx.host.typeText && from !== "borrow") {
+            const tl = l;
+            const parts = tl.text.split(/([\n\t])/);
+            const road = chromium || from === "private" ? "private" : "event";
+            ctx.show({ phase: "start", kind: "type", label: label(tl) });
+            let done = false;
+            for (const [k, part] of parts.entries()) {
+              if (part === "\n" || part === "\t") {
+                await r.run({ op: "key", chords: [{ mods: [], key: part === "\n" ? { code: "Enter", key: "Enter" } : { code: "Tab", key: "Tab" }, text: part === "\n" ? "enter" : "tab" }] });
+                continue;
+              }
+              if (!part && !(k === 0 && tl.clear)) continue;
+              const t = await typeLine(ctx.host, app.pid, { ...tl, text: part, ...(k === 0 && tl.clear ? { clear: true as const } : {}) } as Extract<Line, { op: "type" }>, road, win?.w.id);
+              if (t === undefined) break;
+              if ("error" in t) {
+                ctx.show({ phase: "failed", kind: "type", label: label(tl) });
+                return { ok: false, error: `line ${tl.line}: ${t.error}`, line: tl.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };
+              }
+              typed = parts.length > 1 && typed && k > 0 ? { ...t, wanted: t.wanted, got: t.got } : t;
+              done = true;
+              if (!t.match) break;
+            }
+            if (done) {
+              ctx.show({ phase: typed?.match === false ? "failed" : "done", kind: "type", label: label(tl) });
+              clicks.push({ line: tl.line, op: "type", rung: typed?.road ?? road, why: `typed by ${typed?.how}${typed?.match ? ", read back" : ", read back WRONG"}` });
+              ran++;
+              continue;
+            }
+          }
           // Keys and text by the private rung only when asked (the borrowed pointer carries none: they go by pid then).
           const keysByRoad = (l.op === "type" || l.op === "key") && from === "private";
           // A native app's double, right, drag and scroll go by pid first (from moves them up the ladder).
@@ -1248,7 +1372,8 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
           ran++;
         }
         if (!app) return { ok: true, ran, mode };
-        return backgroundResult(app, parsed.lines, clicks, ran, mode, notes, skipped);
+        const res = backgroundResult(app, parsed.lines, clicks, ran, mode, notes, skipped);
+        return typed ? { ...res, typed: typedOut(typed) } : res;
       } catch (e) {
         if (current) ctx.show({ phase: e instanceof Cancelled ? "cancelled" : "failed", kind: kindOf(current), label: label(current) });
         if (e instanceof Cancelled) throw e;

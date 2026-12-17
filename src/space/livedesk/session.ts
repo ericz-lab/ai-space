@@ -2432,6 +2432,20 @@ class InputGate {
         hooks.rung?.({ rung: "accessibility (covered)", kind: "type", ms: Math.round(performance.now() - t0), keys: false });
         return r;
       },
+      // Text into the focused field by the typing ladder (docs/livedesk.md#typing-text), read back.
+      ...(host.typeText
+        ? {
+            typeText: async (pid: number, o: Parameters<NonNullable<DeskHost["typeText"]>>[1]) => {
+              await this.wait(signal);
+              if (signal.aborted) throw cancelled();
+              acted();
+              const r = await (host.typeText as NonNullable<DeskHost["typeText"]>)(pid, o);
+              hooks.rung?.({ rung: o.road, kind: "type", ms: r.ms, keys: o.how !== "ax" });
+              hooks.targeted?.(pid);
+              return r;
+            },
+          }
+        : {}),
       // The brief front (docs/livedesk.md#brief-front): a window brought forward for a moment, held by a manual pause only.
       frontBegin: async (pid, window, o) => {
         await this.wait(signal);

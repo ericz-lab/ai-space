@@ -370,6 +370,78 @@ describe("computer in the background", () => {
     expect(ctx.shown[0]).toMatchObject({ phase: "start", kind: "click", at: { x: 0.5, y: 0.5 } });
   });
 
+  describe("the typing ladder (docs/livedesk.md#typing-text)", () => {
+    type Call = { pid: number; text: string; how: string; road: string; clear?: boolean };
+    /** A field that holds `field`; each how either lands (`lands`) or leaves it as it was. */
+    const ladder = (ctx: FakeCtx, o: { field?: string; lands?: string[]; garble?: (t: string) => string; clearLeaves?: string } = {}) => {
+      const calls: Call[] = [];
+      let field = o.field ?? "";
+      ctx.host.typeText = async (pid, a) => {
+        calls.push({ pid, text: a.text, how: a.how, road: a.road, ...(a.clear ? { clear: true } : {}) });
+        const before = field;
+        if (a.clear) {
+          if (o.clearLeaves !== undefined) return { how: a.how, road: a.road, role: "AXTextArea", ms: 3, before, after: o.clearLeaves, cleared: false };
+          field = "";
+        }
+        if ((o.lands ?? ["paste"]).includes(a.how)) field += o.garble ? o.garble(a.text) : a.text;
+        return { how: a.how, road: a.road, role: "AXTextArea", ms: 3, before, after: field, ...(a.clear ? { cleared: true } : {}), ...(a.how === "paste" ? { restored: true } : {}) };
+      };
+      return calls;
+    };
+
+    test("type goes by paste first and reads back; Chromium by the private road; nothing as events", async () => {
+      const ctx = bg();
+      ctx.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+      const calls = ladder(ctx);
+      const r = await computerTool([], FAST, { target: {} }).run({ commands: 'type "正在全面评估 Skydive"', app: "Chrome" }, ctx);
+      expect(calls).toEqual([{ pid: 400, text: "正在全面评估 Skydive", how: "paste", road: "private" }]);
+      expect(r).toMatchObject({ ok: true, typed: { wanted: "正在全面评估 Skydive", got: "正在全面评估 Skydive", match: true, how: "paste" } });
+      expect(ctx.host.sent.filter((i) => i.type === "text")).toEqual([]);
+    });
+
+    test("a paste that did not land is followed by the next rung; one that landed wrong is never typed over", async () => {
+      const ctx = bg();
+      const calls = ladder(ctx, { lands: ["chunks"] });
+      const r = await computerTool([], FAST).run({ commands: 'type "hello"' }, ctx);
+      expect(calls.map((c) => `${c.how} ${c.road}`)).toEqual(["paste event", "chunks event"]);
+      expect(r).toMatchObject({ typed: { match: true, how: "chunks" } });
+      // The X session: the first character pushed to the end. The read-back says so, and how to fix it.
+      const ctx2 = bg();
+      const calls2 = ladder(ctx2, { garble: (t) => t.slice(1) + t[0] });
+      const r2 = (await computerTool([], FAST).run({ commands: 'type "正在全面评估"' }, ctx2)) as { typed: Record<string, unknown> };
+      expect(calls2.length).toBe(1);
+      expect(r2.typed).toMatchObject({ wanted: "正在全面评估", got: "在全面评估正", match: false, fix: expect.stringContaining("never send or post") });
+    });
+
+    test("replace empties the field first, clear empties it alone; a clear that left text says so", async () => {
+      const ctx = bg();
+      const calls = ladder(ctx, { field: "今天正式发布" });
+      const r = await computerTool([], FAST).run({ commands: 'replace "欢迎交流"' }, ctx);
+      expect(calls).toEqual([{ pid: 300, text: "欢迎交流", how: "paste", road: "event", clear: true }]);
+      expect(r).toMatchObject({ typed: { wanted: "欢迎交流", got: "欢迎交流", match: true } });
+      const ctx2 = bg();
+      ladder(ctx2, { field: "old", clearLeaves: "old" });
+      const r2 = await computerTool([], FAST).run({ commands: "clear" }, ctx2);
+      expect(r2).toMatchObject({ typed: { wanted: "", got: "old", match: false, cleared: false } });
+      expect(parseCommands("clear x")).toMatchObject({ ok: false, error: expect.stringContaining("takes nothing") });
+      expect(parseCommands('replace ""')).toMatchObject({ ok: false, error: expect.stringContaining("use clear") });
+    });
+
+    test("Enter stays a key between the typed parts; no field by accessibility falls back to events", async () => {
+      const ctx = bg();
+      const calls = ladder(ctx);
+      await computerTool([], FAST).run({ commands: 'type "a\\nb"' }, ctx);
+      expect(calls.map((c) => c.text)).toEqual(["a", "b"]);
+      expect(ctx.host.sent.filter((i) => i.type === "key" && i.down).map((i) => (i as { code: string }).code)).toEqual(["Enter"]);
+      const ctx2 = bg();
+      ctx2.host.typeText = async () => {
+        throw new AxError("NOT_FOUND", "no field of that app has the focus");
+      };
+      await computerTool([], FAST).run({ commands: 'type "hi"' }, ctx2);
+      expect(ctx2.host.sent.filter((i) => i.type === "text")).toMatchObject([{ text: "hi" }]);
+    });
+  });
+
   test("app: named, found without bringing it forward, and kept as the target for the next call", async () => {
     const ctx = bg();
     ctx.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
@@ -903,9 +975,9 @@ describe("computer in a window not in front", () => {
     expect(ctx.host.clickCalls).toEqual([]);
   });
 
-  test("text is set into the focused field by accessibility; with the brief front off, Enter, keys and drags are refused with the reason", async () => {
+  test("with the brief front off, text is set into the focused field by accessibility; Enter, keys and drags are refused with the reason", async () => {
     const ctx = covered();
-    const r = (await computerTool([], FAST).run({ commands: 'type "hello"', app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+    const r = (await computerTool([], FAST, { briefFront: false }).run({ commands: 'type "hello"', app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
     expect(r).toMatchObject({ ok: true, rung: "accessibility (covered)", changed: true });
     expect(ctx.host.typeInCalls).toEqual([{ pid: 400, window: 4001, text: "hello" }]);
     for (const [commands, why] of [
@@ -921,12 +993,15 @@ describe("computer in a window not in front", () => {
     expect(ctx.host.frontCalls).toEqual([]);
   });
 
-  test("what the covered road can do never brings the window forward", async () => {
+  test("what the covered road can do never brings the window forward; text for a page behind does", async () => {
     const ctx = covered();
-    await computerTool([], FAST).run({ commands: 'click 500 500 "LD-BRAVO"\ntype "hello"', app: "Chrome", window: "LD|" }, ctx);
+    await computerTool([], FAST).run({ commands: 'click 500 500 "LD-BRAVO"', app: "Chrome", window: "LD|" }, ctx);
     expect(ctx.host.pressInCalls).toHaveLength(1);
-    expect(ctx.host.typeInCalls).toHaveLength(1);
     expect(ctx.host.frontCalls).toEqual([]);
+    // Measured 2026-12-16: a page behind other windows has no focused field to take text, by any way of typing.
+    await computerTool([], FAST).run({ commands: 'type "hello"', app: "Chrome", window: "LD|" }, ctx);
+    expect(ctx.host.typeInCalls).toHaveLength(0);
+    expect(ctx.host.frontCalls).toHaveLength(1);
   });
 
   test("a window name that matches none lists the app's windows", async () => {
@@ -951,12 +1026,13 @@ describe("the brief front", () => {
   };
   const keyEvents = (ctx: FakeCtx) => ctx.host.sent.filter((i) => i.type === "key");
 
-  test("type then key enter: the text by accessibility, the window forward once for Enter, then the person's app back", async () => {
+  test("type then key enter in a page: the window forward once for both, then the person's app back", async () => {
     const ctx = covered();
     const r = (await computerTool([], FAST).run({ commands: 'type "hello"\nkey enter', app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
-    expect(ctx.host.typeInCalls).toEqual([{ pid: 400, window: 4001, text: "hello" }]);
+    expect(ctx.host.typeInCalls).toEqual([]);
     expect(ctx.host.frontCalls).toHaveLength(1);
     expect(ctx.host.frontCalls[0]).toMatchObject({ pid: 400, window: 4001, points: [] });
+    expect(ctx.host.sent.filter((i) => i.type === "text")).toMatchObject([{ text: "hello", target: { pid: 400 } }]);
     // Enter went by pid while the window was in front, down and up.
     expect(keyEvents(ctx).map((i) => (i.type === "key" ? [i.code, i.down, i.target?.pid] : []))).toEqual([["Enter", true, 400], ["Enter", false, 400]]);
     expect(ctx.host.frontEnds).toEqual(["f1"]);
