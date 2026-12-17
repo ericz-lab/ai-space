@@ -3665,7 +3665,9 @@ func axTypeIn(_ m: [String: Any]) throws -> [String: Any] {
   guard let field else { throw AxFail("NOT_FOUND", "no field is focused in that window: click the field first (click x y \"its name\")") }
   let a = try field.read()
   if a.secure { throw AxFail("UNSUPPORTED", "the focused field is a password field: nothing was typed") }
-  guard axTextRoles.contains(a.role) || a.actions.contains("setValue") else {
+  // A text role only: a browser lists setValue on every group, and a value set on one types nothing (measured
+  // on 2026-12-16: AXValue written onto the Draft.js editor's wrapper group, the page unchanged).
+  guard axTextRoles.contains(a.role) || (a.actions.contains("setValue") && a.role != "AXGroup" && a.role != "AXWebArea") else {
     throw AxFail("UNSUPPORTED", "the focused element (\(AxBuilt.wireRole(a))) takes no text by accessibility")
   }
   let before = field.valueNow() ?? ""
