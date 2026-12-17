@@ -1473,9 +1473,11 @@ export function computerTool(
             break;
           }
           said.push(`${rung}: no visible change`);
-          // A click a second time could undo or double what the first did, if it took unseen: only for what no
-          // second click undoes, never one held for the person's yes, and only once, on the universal road.
-          if (click && (gated(l) || (foundRole && TOGGLE_ROLES.has(foundRole)))) {
+          // A click a second time could undo or double what the first did, if it took unseen: never one held for the
+          // person's yes, never on a control its name found (a page's button takes the private click, measured; on the
+          // rig of 2026-12-17 a button whose effect shows nothing was clicked twice), only on a surface or an unknown
+          // point (a canvas, a game), and only once, on the universal road.
+          if (click && (gated(l) || (foundRole && (TOGGLE_ROLES.has(foundRole) || !SURFACE_ROLES.has(foundRole.toLowerCase()))))) {
             said.push("not tried again: a second click could undo or repeat it");
             break;
           }

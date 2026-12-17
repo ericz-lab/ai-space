@@ -1509,6 +1509,16 @@ describe("computer climbs the roads", () => {
     const b = (await computerTool([], FAST, { look: box.look, climb: FASTC }).run({ commands: 'click 300 300 "Remember me"', app: "Chrome" }, box.ctx)) as Record<string, unknown>;
     expect(box.ctx.host.clickCalls.map((c) => c.road)).toEqual(["private"]);
     expect((b.clicks as { tried: string }[])[0]?.tried).toContain("not tried again: a second click could undo or repeat it");
+    // A button its name found (the rig of 2026-12-17: "Silent button", whose click shows nothing, was clicked twice): once.
+    const btn = rig(() => false);
+    btn.ctx.host.found = { role: "button", name: "Silent button", box: [0.29, 0.29, 0.02, 0.02], distance: 0 };
+    await computerTool([], FAST, { look: btn.look, climb: FASTC }).run({ commands: 'click 300 300 "Silent button"', app: "Chrome" }, btn.ctx);
+    expect(btn.ctx.host.clickCalls.map((c) => c.road)).toEqual(["private"]);
+    // A canvas its name found (no names there to check): it may climb.
+    const cv = rig(borrowed);
+    cv.ctx.host.found = { role: "image", name: "画笔", box: [0.1, 0.1, 0.7, 0.7], distance: 0 };
+    await computerTool([], FAST, { look: cv.look, climb: FASTC }).run({ commands: 'click 300 300 "画笔"', app: "Chrome" }, cv.ctx);
+    expect(cv.ctx.host.clickCalls.map((c) => c.road)).toEqual(["private", "borrow"]);
     // A native button pressed by accessibility is acknowledged: no picture decides, no second click.
     const ax = rig(() => false);
     ax.ctx.host.windowAtFn = () => ({ window: 3000, pid: 300, app: "TextEdit", layer: 0 });
