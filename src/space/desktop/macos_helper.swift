@@ -4092,7 +4092,11 @@ func privateInput(_ pid: pid_t, _ input: RoadInput, _ win: ListedWindow?, focus:
     return out
   }
   let start = ProcessInfo.processInfo.systemUptime
-  let psn = focus ? win.flatMap { sl.psn(of: $0.id) } : nil
+  // No focus records to the app in front: its window is active already, and the deactivated record after the
+  // input blurs its page, so the text typed next arrives at a blurred page (measured 2026-12-16 on the rig: a
+  // click on Draft.js's placeholder, then focus, blur, and the first character of the text put last, as on X).
+  let inFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+  let psn = focus && !inFront ? win.flatMap { sl.psn(of: $0.id) } : nil
   let focused = win.flatMap { w in psn.map { sl.focusRecord($0, w.id, activated: true) } } ?? false
   defer { if focused, let psn, let win { _ = sl.focusRecord(psn, win.id, activated: false) } }
   try PrivateRoad(sl, pid, win).run(input)
@@ -4387,6 +4391,7 @@ func frontRestore(_ h: FrontHold, auto: Bool) -> [String: Any] {
     if let why { out["why"] = why }
     if let how { out["how"] = how }
     out["backMs"] = uptimeMs(since: t0)
+  if inFront { out["inFront"] = true }
     out["frontMs"] = uptimeMs(since: h.shown)
     out["heldMs"] = Int(((t0 - h.shown) * 1000).rounded())
     h.answer = out
