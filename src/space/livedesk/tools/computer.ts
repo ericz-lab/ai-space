@@ -1353,7 +1353,9 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
             if (typesNext && l.op === "click" && ctx.host.axEditableNear) {
               const b = l.name ? await byName(ctx.host, app, l.at, l.name, new Set(), front?.open === true) : undefined;
               const onField = b && !("refuse" in b) && b.found && EDITABLE_ROLES.has(b.found.role);
-              if (!onField) {
+              // A name not found near the point is refused as before (it says where one of that name is): a text field
+              // near a point the model misjudged is a guess (on the rig: the input box instead of Draft.js).
+              if (!onField && !(b && "refuse" in b)) {
                 const near = ctx.host.axEditableNear.bind(ctx.host);
                 // Near the element the name found (Draft's placeholder), not the model's point: on the rig the point
                 // 300 250 for "What's happening?" was nearer the input box above, and the text went there.
