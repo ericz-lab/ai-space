@@ -64,6 +64,7 @@ export class ShotEditor {
   /** A new picture, a new session (no marks), placed on the display under the pointer and shown. */
   async open(p: ShotPicture, o: { sample?: boolean } = {}): Promise<void> {
     this.session++;
+    const session = this.session;
     this.picture = { ...p, session: this.session };
     this.sample = !!o.sample;
     const win = this.ensure();
@@ -71,7 +72,9 @@ export class ShotEditor {
     await this.loaded;
     if (win.isDestroyed()) return;
     const work = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-    win.setBounds(placeEditor({ picture: p, scale: p.scale, work }));
+    const bounds = placeEditor({ picture: p, scale: p.scale, work });
+    this.d.ctx.log(`shot editor: open session ${session}: ${p.width}x${p.height} at scale ${p.scale}, at ${rect(bounds)} in work area ${rect(work)}`);
+    win.setBounds(bounds);
     await this.present();
   }
 
@@ -83,11 +86,15 @@ export class ShotEditor {
   }
 
   hide(): void {
-    if (this.visible()) this.win!.hide();
+    if (this.visible()) {
+      this.d.ctx.log(`shot editor: hide session ${this.session}`);
+      this.win!.hide();
+    }
   }
 
   /** The session forgotten: the page empties, the window hides. */
   drop(): void {
+    this.d.ctx.log(`shot editor: drop session ${this.session}${this.picture ? "" : " (no picture)"}`);
     if (!this.picture) return this.hide();
     this.picture = null;
     this.sample = false;
@@ -133,11 +140,25 @@ export class ShotEditor {
       win.showInactive();
       return;
     }
-    // Opened over another app, the client takes the keyboard, as the box does, so keys reach the tools.
-    if (this.d.ctx.platform === "darwin") app.focus({ steal: true });
-    win.show();
-    win.focus();
-    win.webContents.focus();
+    const { log } = this.d.ctx;
+    const mac = this.d.ctx.platform === "darwin";
+    const session = this.session;
+    log(`shot editor: showing session ${session} (visible ${win.isVisible()}${mac ? `, app hidden ${app.isHidden()}` : ""})`);
+    try {
+      // Opened over another app, the client takes the keyboard, as the box does, so keys reach the tools.
+      if (mac) app.focus({ steal: true });
+      win.show();
+      win.focus();
+      win.webContents.focus();
+    } catch (e) {
+      log(`shot editor: show failed: ${(e as Error).message}`);
+      throw e;
+    }
+    log(`shot editor: shown session ${session}: ${windowState(win)}, on top ${win.isAlwaysOnTop()}, all workspaces ${win.isVisibleOnAllWorkspaces()}`);
+    // Only a log line: tells a window that showed and was then lost from one that never showed.
+    setTimeout(() => {
+      if (!win.isDestroyed() && session === this.session) log(`shot editor: session ${session} 600 ms later: ${windowState(win)}`);
+    }, 600);
   }
 
   private ensure(): BrowserWindow {
@@ -183,9 +204,18 @@ export class ShotEditor {
     win.webContents.on("will-attach-webview", (e) => e.preventDefault());
     if (process.env.AI_SPACE_CONSOLE === "1") win.webContents.on("console-message", (e) => console.error(`[shot editor] ${e.level}: ${e.message}`));
     win.on("closed", () => {
+      if (!this.d.quiet) ctx.log("shot editor: window closed");
       this.win = null;
       this.loaded = null;
     });
+    if (!this.d.quiet) {
+      win.on("show", () => ctx.log("shot editor: window show"));
+      win.on("hide", () => ctx.log("shot editor: window hide"));
+    }
+    win.on("unresponsive", () => ctx.log("shot editor: window unresponsive"));
+    win.on("responsive", () => ctx.log("shot editor: window responsive again"));
+    win.webContents.on("render-process-gone", (_e, d) => ctx.log(`shot editor: page gone: ${d.reason} (exit code ${d.exitCode})`));
+    ctx.log("shot editor: new window");
     this.win = win;
     this.loaded = win.loadFile(join(app.getAppPath(), "dist", "renderer", "shot-editor", "index.html")).then(
       () => undefined,
@@ -200,11 +230,15 @@ export class ShotEditor {
     /** A flattened picture from the page: a PNG within the cap, else nothing (logged). */
     const flat = (e: IpcMainEvent, v: unknown, what: string): Uint8Array | null => {
       // Hidden already (a second click on its way): nothing.
-      if (!own(e) || this.busy || !this.visible()) return null;
+      if (!own(e) || this.busy || !this.visible()) {
+        this.d.ctx.log(`shot editor: ${what} dropped (${!own(e) ? "not own" : this.busy ? "busy" : "not visible"})`);
+        return null;
+      }
       if (!isFlatPng(v)) {
         this.d.ctx.log(`shot editor: ${what}: not a PNG within the cap`);
         return null;
       }
+      this.d.ctx.log(`shot editor: ${what} (${v.length} bytes)`);
       return v;
     };
     ipcMain.on(SE.send, (e, v) => {
@@ -222,7 +256,11 @@ export class ShotEditor {
       if (png) void this.save(png);
     });
     ipcMain.on(SE.cancel, (e) => {
-      if (!own(e) || this.busy) return;
+      if (!own(e) || this.busy) {
+        this.d.ctx.log(`shot editor: cancel dropped (${!own(e) ? "not own" : "busy"})`);
+        return;
+      }
+      this.d.ctx.log("shot editor: cancel");
       this.hide();
       this.d.onCancel();
     });
@@ -302,4 +340,14 @@ export class ShotEditor {
     await writeFile(file, image.toPNG());
     return win.getBounds();
   }
+}
+
+/** A rectangle for the log. */
+function rect(r: { x: number; y: number; width: number; height: number }): string {
+  return `${r.x},${r.y} ${r.width}x${r.height}`;
+}
+
+/** A window's state for the log: shown, focused, where. */
+function windowState(win: BrowserWindow): string {
+  return `visible ${win.isVisible()}, focused ${win.isFocused()}, at ${rect(win.getBounds())}`;
 }
