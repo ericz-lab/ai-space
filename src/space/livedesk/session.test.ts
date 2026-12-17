@@ -2376,6 +2376,27 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
     expect(t.s.adapter.last.results().find((r) => r.id === "v5")).toMatchObject({ scheduling: "when_idle", result: { error: "no Operator task is running" } });
   });
 
+  test("the report leads with the sentence to say, goes out at once (no screenshot), and the gap to the voice's audio is traced", async () => {
+    const t = op((n) => (n === 1 ? call("computer", { commands: 'click 500 500 "OK"' }) : call("finish", { outcome: "done", summary: "已点击确定。" })));
+    await t.s.start();
+    t.s.call("v1", "operate", { task: "click OK", app: "TextEdit" });
+    await flush();
+    t.act.runs[0]!.finish({ ok: true });
+    await flush();
+    const r = t.report().at(-1)!;
+    expect(Object.keys(r).slice(0, 2)).toEqual(["say", "sayHow"]);
+    expect(r).toMatchObject({ say: "已点击确定。", sayHow: expect.stringContaining("Say exactly this sentence") });
+    // The Operator was asked for that sentence in the person's language (the session's: en here).
+    expect(JSON.stringify(t.models[0]!.requests[0]!.messages[0])).toContain("in their language (en)");
+    const ev = t.s.session.trace.events;
+    const sent = ev.findIndex((e) => e.ev === "report.sent");
+    expect(sent).toBeGreaterThan(-1);
+    expect(ev.slice(sent).some((e) => e.ev === "shot.requested")).toBe(false);
+    t.s.clock.advance(1200);
+    t.s.adapter.last.emit({ type: "audio", pcm: new Uint8Array(480), sampleRate: 24000 });
+    expect(ev.find((e) => e.ev === "report.spoken")).toMatchObject({ afterMs: 1200 });
+  });
+
   test("the same spoken line within 20 s is traced as speech.repeat (measurement only)", async () => {
     const t = op(() => call("computer", { commands: 'click 1 1 "A"' }));
     await t.s.start();

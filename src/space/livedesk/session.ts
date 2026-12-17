@@ -561,6 +561,8 @@ export class LiveSession {
   private pendingStart: { o: OperateArgs; callId: string; signal: AbortSignal; timer: unknown; settle: (r: Promise<OperatorReport | OperateKept>) => void } | undefined;
   /** Runs stopped because a newer one took over: their reports need no words (`OperatorReport.quiet`). */
   private readonly replacedRuns = new WeakSet<OperatorRun>();
+  /** When the last Operator report went to the voice, until its first audio after it (`report.spoken`). */
+  private reportSentAt: number | undefined;
   /** Session lines held back as context for the next tool result (`tell` silent). */
   private context_: { text: string; why: string; at: number }[] = [];
   /** The model's spoken lines of the last `REPEAT_SPEECH_MS`, normalised (`speech.repeat`). */
@@ -1136,6 +1138,12 @@ export class LiveSession {
     // Whether the screen changed, said in the answer itself (docs/livedesk.md#did-the-screen-change).
     if (ev && outcome.kind === "ok") answer.result = withScreen(answer.result, ev);
     const late = ev?.conclusive && outcome.kind === "ok" ? { ev, ...(run ? { run } : {}) } : undefined;
+    // The Operator's report (docs/livedesk.md#the-report-said-at-once): never held for a screenshot (operate asks
+    // for none), and the time to the voice's first audio after it is traced.
+    if (call.name === "operate" && answer.scheduling !== "silent" && outcome.kind === "ok") {
+      this.reportSentAt = this.clock.now();
+      this.trace.add("report.sent", { id: call.id });
+    }
     // The model goes on from this answer: it must have seen the screen after the action first.
     if (wanted) this.heldResults.push({ ref, ...answer, gen, ...(late ? { late } : {}) });
     else this.sendResult(ref, answer.result, answer.scheduling);
@@ -1757,6 +1765,10 @@ export class LiveSession {
         if (!this.audioSpan) {
           this.audioSpan = { at: this.clock.now(), chunks: 0, bytes: 0 };
           this.trace.add("model.audio.start");
+          if (this.reportSentAt !== undefined) {
+            this.trace.add("report.spoken", { afterMs: this.clock.now() - this.reportSentAt });
+            this.reportSentAt = undefined;
+          }
         }
         this.audioSpan.chunks++;
         this.audioSpan.bytes += e.pcm.byteLength;
@@ -1967,7 +1979,7 @@ export class LiveSession {
       {
       model: op.model(),
       tools: op.tools,
-      system: operatorPrompt({ tools: names, foreground: this.opts.config.foreground === true, briefFront: this.opts.config.briefFront !== false }),
+      system: operatorPrompt({ tools: names, foreground: this.opts.config.foreground === true, briefFront: this.opts.config.briefFront !== false, ...(this.language ? { language: this.language } : {}) }),
       screenshot: (sig) => this.operatorShot(sig, task?.seq),
       act: (call, tool, sig) => this.operatorAct(task, call, tool, sig),
       status: (phase, text, extra) => {

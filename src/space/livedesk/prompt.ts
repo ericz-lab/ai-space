@@ -107,7 +107,7 @@ function operateLines(has: (name: string) => boolean): string[] {
  * The Operator's system prompt (docs/livedesk.md#the-operator): short and operational, the rules the voice-only
  * runs taught. It sees a sharp screenshot each step and does one action; the session judges the screen.
  */
-export function operatorPrompt(o: { tools: string[]; foreground?: boolean; briefFront?: boolean }): string {
+export function operatorPrompt(o: { tools: string[]; foreground?: boolean; briefFront?: boolean; /** The person's language (BCP 47): the finish summary is said to them as it is. */ language?: string }): string {
   const has = (name: string) => o.tools.includes(name);
   // The brief front (docs/livedesk.md#brief-front) is on unless switched off.
   const front = o.briefFront !== false;
@@ -136,6 +136,7 @@ export function operatorPrompt(o: { tools: string[]; foreground?: boolean; brief
       : []),
     "- Never type a password, a card number, a code or any other secret: finish with needs_person.",
     "- Never guess at reasons for a failure, and never call something a permission problem unless a result says NO_PERMISSION.",
+    `- The summary of finish is said to the person word for word: one short sentence ${o.language ? `in their language (${o.language})` : "in the language of the task"}, plain enough to be read aloud, saying what you did or what is in the way.`,
     "- When the task is done, call finish with outcome done and one sentence of what you did. The session checks it against the screen: done is refused when no step changed anything. When you cannot go on, finish with failed (what is in the way, as the results said it) or needs_person (a step only the person can do).",
     ...(o.foreground ? [] : ["- You act in the background: the person's pointer and keyboard stay theirs."]),
   ].join("\n");

@@ -74,7 +74,12 @@ export function keptResult(k: OperateKept): Record<string, unknown> {
 /** The report as `operate`'s result: `ok` only when it is done, so the claim check reads anything else as not done. */
 export function reportResult(r: OperatorReport): Record<string, unknown> {
   if (r.quiet) return { ok: false, outcome: r.outcome, summary: r.summary, note: "this task was taken over by the newer one you started: say nothing about it", changed: r.changed.length ? r.changed : "nothing on the screen changed" };
+  // The sentence to say leads (docs/livedesk.md#the-report-said-at-once): the voice says it without looking again.
   return {
+    say: r.summary,
+    sayHow: r.spoken
+      ? "Say exactly this sentence to the person, once, and nothing else. Do not call screenshot or look at the screen first: the Operator already checked it."
+      : "Say this to the person in their language, in one sentence, once, and nothing else. Do not call screenshot or look at the screen first.",
     ok: r.outcome === "done",
     outcome: r.outcome,
     summary: r.summary,

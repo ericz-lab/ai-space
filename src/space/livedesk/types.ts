@@ -513,6 +513,8 @@ export type OperatorReport = {
   changed: string[];
   steps: number;
   ms: number;
+  /** `summary` is the Operator's own sentence, written in the person's language to be said as it is (else the session's words, in English). */
+  spoken?: boolean;
   /** A newer run took over from it (`replace`): the voice model need not speak of this report. */
   quiet?: boolean;
 };

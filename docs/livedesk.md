@@ -77,6 +77,12 @@ The rule (`taskTokens`, `taskRelation`): the words compared are Latin words and 
 
 **A split sentence.** When the person's microphone carried speech in the last 1.2 s as the call comes (`SPEAKING_RECENT_MS`; speech is a 100 ms chunk whose mean absolute sample is at least 600, about -35 dBFS, `VOICE_LEVEL`), the start waits 1.5 s (`START_DELAY_MS`); an `operate` for the same app (or with no app on either side) in that time takes its place (the older one answers `{kept: "superseded"}`, silent; its `add` is appended), so only the last piece's task starts. A quiet microphone starts at once: no fixed delay on every task. The trace has `operator.delay` and `operator.superseded`.
 
+### The report said at once
+
+After a run ended `done` in the voice session of 2026-12-16, the voice model began to speak a median of 14 s later (at most 32 s). So the report is made to be said as it is: the Operator's prompt asks for its `finish` summary as one short sentence in the person's language (the session's `language`, `operatorPrompt`), to be read aloud; `operate`'s result leads with `say` (that sentence) and `sayHow` ("say exactly this sentence, once, and nothing else; do not call screenshot or look at the screen first: the Operator already checked it"; for a summary the session wrote, in English, "say this in their language"). The report is never held for a sharp screenshot or a settle: `operate` asks for no screenshot (`wantScreenshot`), so it goes out as the run ends, `when_idle`. The trace has `report.sent` and `report.spoken` (`afterMs`: from the report to the voice's next audio), so the gap is measured in every traced session.
+
+Not changed, and a likely part of the gap: the low-rate frames are held back only around the voice model's own serial calls ([Speed](#speed)), not while the Operator works, so a screen that changes every second keeps streaming changing frames to the voice model during and after a run, which on 2026-12-16 made its answers 6 to 28 s slow. Whether to hold them during a run too needs a real session.
+
 ### Irreversible steps
 
 The prompt asks for `confirm` before anything that cannot be undone, and the model did not always ask (2026-12-16: it clicked X's Post). So the run enforces it in code (`gateLook` in operator.ts), a best-effort gate on the step's own words, not a proof of what a click does:

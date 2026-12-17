@@ -196,7 +196,7 @@ export const FINISH_DECL: ToolDecl = {
     type: "object",
     properties: {
       outcome: { type: "string", enum: ["done", "failed", "needs_person"] },
-      summary: { type: "string", description: "One sentence for the person." },
+      summary: { type: "string", description: "One sentence for the person, in their language: it is said to them as it is." },
     },
     required: ["outcome", "summary"],
   },
@@ -332,8 +332,8 @@ export class OperatorRun {
       d.trace("operator.open", { outcome: s.outcome.kind, toolMs: s.toolMs });
       last = `This is the first step. The session opened the task's window for you first (open_app ${JSON.stringify({ name: this.app, window: this.window })}): ${cut(JSON.stringify(result) ?? "{}")}`;
     }
-    const end = (outcome: OperatorOutcome, summary: string): OperatorReport => {
-      const report: OperatorReport = { outcome, summary, changed: [...this.changed], steps: this.steps, ms: d.now() - this.startedAt };
+    const end = (outcome: OperatorOutcome, summary: string, spoken = false): OperatorReport => {
+      const report: OperatorReport = { outcome, summary, changed: [...this.changed], steps: this.steps, ms: d.now() - this.startedAt, ...(spoken ? { spoken: true } : {}) };
       this.current = undefined;
       d.trace("operator.end", { outcome, steps: this.steps, ms: report.ms, changed: this.changed.length, ...(error ? { error } : {}) });
       d.status("done", summary, { outcome });
@@ -399,7 +399,7 @@ export class OperatorRun {
           last = facts;
           continue;
         }
-        return end(outcome, summary || (outcome === "done" ? "Done." : outcome === "failed" ? "It could not be done." : "The person has to do a step."));
+        return end(outcome, summary || (outcome === "done" ? "Done." : outcome === "failed" ? "It could not be done." : "The person has to do a step."), summary !== "");
       }
       const tool = tools.get(call.name);
       if (!tool) {
