@@ -2,10 +2,10 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { createGatewayRoutes, GATEWAY_PREFIX } from "../gateway/api.ts";
 import { parseGatewayYaml } from "../gateway/config.ts";
 import { ModelGateway } from "../gateway/service.ts";
-import { loadLivedeskConfig } from "./config.ts";
+import { loadLivedeskConfig, OPERATOR_SHOT_WIDTH } from "./config.ts";
 import { FakeOperatorModel } from "./fake_model.ts";
 import { resolveOperator } from "./index.ts";
-import { gateLook, gatewayOperatorModel, irreversibleWords, OPERATOR_GATE_REFUSALS, type OperatorDeps, OperatorModelError, OperatorRun, type OperatorRow, parseChat, stepLabel } from "./operator.ts";
+import { gateLook, gatewayOperatorModel, irreversibleWords, OPERATOR_GATE_REFUSALS, type OperatorDeps, OperatorModelError, OperatorRun, type OperatorRow, parseChat, smallerShot, stepLabel } from "./operator.ts";
 import { operatorPrompt } from "./prompt.ts";
 import type { Tool } from "./types.ts";
 
@@ -131,6 +131,34 @@ describe("OperatorRun", () => {
     expect(said).toContain("this picture may be older than your last steps");
     // The opener is not a step.
     expect(r.steps).toBe(1);
+  });
+
+  test("the step's picture goes re-encoded, at most OPERATOR_SHOT_WIDTH wide; bytes that are no picture go as they are", async () => {
+    // A 24-bit BMP (decoded by the system's codecs), stretched to a screen's width and saved at full quality.
+    const bmp = (w: number, h: number) => {
+      const row = Math.ceil((w * 3) / 4) * 4;
+      const out = new Uint8Array(54 + row * h);
+      const dv = new DataView(out.buffer);
+      out.set([0x42, 0x4d]);
+      dv.setUint32(2, out.length, true);
+      dv.setUint32(10, 54, true);
+      dv.setUint32(14, 40, true);
+      dv.setInt32(18, w, true);
+      dv.setInt32(22, h, true);
+      dv.setUint16(26, 1, true);
+      dv.setUint16(28, 24, true);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w * 3; x++) out[54 + y * row + x] = (x * 37 + y * 91) % 256;
+      return out;
+    };
+    const big = await new Bun.Image(bmp(64, 40)).resize(2048, 1280, { fit: "fill" }).jpeg({ quality: 100 }).bytes();
+    const traced: string[] = [];
+    const s = await smallerShot({ jpeg: big, window: "W", inFront: false }, (type) => traced.push(type));
+    expect(s).toMatchObject({ window: "W", inFront: false });
+    expect(await new Bun.Image(s.jpeg).metadata()).toMatchObject({ width: OPERATOR_SHOT_WIDTH, height: 640 });
+    expect(s.jpeg.byteLength).toBeLessThan(big.byteLength);
+    expect(traced).toEqual(["operator.picture"]);
+    expect(await smallerShot(new Uint8Array([9]))).toEqual(new Uint8Array([9]));
+    expect(await smallerShot(undefined)).toBeUndefined();
   });
 
   test("only the first call of an answer runs; the others are answered not run", async () => {

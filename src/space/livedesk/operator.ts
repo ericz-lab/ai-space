@@ -1,4 +1,5 @@
 import { isFields } from "../decode.ts";
+import { OPERATOR_SHOT_QUALITY, OPERATOR_SHOT_WIDTH } from "./config.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import type { Outcome } from "./queue.ts";
 import { redact } from "./trace.ts";
@@ -263,7 +264,7 @@ export class OperatorRun {
       if (this.stopped) return stoppedReport();
       if (this.steps >= maxSteps) return end("failed", `Stopped at the limit of ${maxSteps} steps without finishing.`);
       if (d.now() - this.startedAt >= wallMs) return end("failed", `Stopped after ${Math.round(wallMs / 1000)} s without finishing.`);
-      const shot = await d.screenshot(this.ac.signal).catch(() => undefined);
+      const shot = await smallerShot(await d.screenshot(this.ac.signal).catch(() => undefined), d.trace);
       if (this.stopped) return stoppedReport();
       const messages = this.messages(history, last, shot, d.system);
       let reply: OperatorReply;
@@ -422,6 +423,29 @@ export class OperatorRun {
     const words = `Step ${this.steps + 1}. ${last}\n${shot ? seen : "No screenshot could be taken this step."}`;
     out.push({ role: "user", content: shot ? [{ type: "text", text: words }, { type: "image_url", image_url: { url: `data:image/jpeg;base64,${Buffer.from(shot).toString("base64")}` } }] : words });
     return out;
+  }
+}
+
+/**
+ * The step's picture as it goes to the model (docs/livedesk.md#the-operators-budget): re-encoded at
+ * `OPERATOR_SHOT_QUALITY` and at most `OPERATOR_SHOT_WIDTH` wide, off the JavaScript thread. The model bills
+ * every picture the same, so this only cuts the upload. Bytes that are no picture, or come out no smaller, go
+ * as they are.
+ */
+export async function smallerShot<S extends Uint8Array | OperatorShot | undefined>(shot: S, trace?: OperatorDeps["trace"]): Promise<S> {
+  const jpeg = shot instanceof Uint8Array ? shot : shot?.jpeg;
+  if (!jpeg) return shot;
+  const t0 = performance.now();
+  try {
+    let img = new Bun.Image(jpeg.slice());
+    const m = await img.metadata();
+    if (m.width > OPERATOR_SHOT_WIDTH) img = img.resize(OPERATOR_SHOT_WIDTH, Math.max(1, Math.round((m.height * OPERATOR_SHOT_WIDTH) / m.width)), { fit: "fill" });
+    const out = await img.jpeg({ quality: OPERATOR_SHOT_QUALITY }).bytes();
+    if (out.byteLength >= jpeg.byteLength) return shot;
+    trace?.("operator.picture", { from: jpeg.byteLength, bytes: out.byteLength, ms: Math.round(performance.now() - t0) });
+    return (shot instanceof Uint8Array ? out : { ...shot, jpeg: out }) as S;
+  } catch {
+    return shot;
   }
 }
 
