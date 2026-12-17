@@ -1083,9 +1083,8 @@ describe("the brief front", () => {
     expect(c2.host.frontCalls).toEqual([]);
   });
 
-  test("right after a switch of desktops, a name lookup that finds no window yet is tried again", async () => {
+  test("right after the window was raised, a name lookup that finds no window yet is tried again", async () => {
     const ctx = covered();
-    ctx.host.frontBegun = { token: "f2", raiseMs: 300, how: "LaunchServices", waitedMs: 0, prev: "Claude", prevPid: 77, desktop: true };
     let n = 0;
     ctx.host.found = () => {
       if (++n < 3) throw new AxError("NOT_FOUND", "the app has no window open to look in");

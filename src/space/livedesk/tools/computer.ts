@@ -732,13 +732,13 @@ export async function deliver(host: DeskHost, app: App, p: Point, input: RoadInp
  * is, it goes to the point given). `note`: the name could not be looked up, the point given is used.
  */
 /**
- * Right after a brief front switched desktops (Spaces), Chrome's accessibility lists no window for a moment (on
- * the rig of 2026-12-16 the click right after the switch was answered "the app has no window open to look in"
- * twice): the lookup is tried again for up to this long.
+ * Right after a brief front raised its window, Chrome's accessibility may list no window for a moment (on the
+ * rig of 2026-12-16 the click right after it was answered "the app has no window open to look in" four times,
+ * after a switch of desktops and without one): the lookup is tried again for up to this long.
  */
-const SWITCHED_LOOKUP = { pollMs: 150, maxMs: 1500 };
+const RAISED_LOOKUP = { pollMs: 150, maxMs: 1500 };
 
-async function byName(host: DeskHost, app: App, p: Point, name: string, refused: Set<string>, switched = false): Promise<{ at: Point; found?: AxFound; note?: string } | { refuse: string }> {
+async function byName(host: DeskHost, app: App, p: Point, name: string, refused: Set<string>, raised = false): Promise<{ at: Point; found?: AxFound; note?: string } | { refuse: string }> {
   if (!host.ax) return { at: p, note: "the name was not looked up (the accessibility tree cannot be read here): clicked at the point given" };
   try {
     const t0 = performance.now();
@@ -748,8 +748,8 @@ async function byName(host: DeskHost, app: App, p: Point, name: string, refused:
         return { at: f.box ? centre(f.box) : p, found: f };
       } catch (e) {
         const noWindow = e instanceof AxError && e.code === "NOT_FOUND" && /no window open to look in/.test(errText(e));
-        if (!switched || !noWindow || performance.now() - t0 >= SWITCHED_LOOKUP.maxMs) throw e;
-        await new Promise((r) => setTimeout(r, SWITCHED_LOOKUP.pollMs));
+        if (!raised || !noWindow || performance.now() - t0 >= RAISED_LOOKUP.maxMs) throw e;
+        await new Promise((r) => setTimeout(r, RAISED_LOOKUP.pollMs));
       }
     }
   } catch (e) {
@@ -1276,7 +1276,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
           if (app) {
             // A click that names what it clicks goes to that element's centre, not where the eye put it.
             if ((l.op === "click" || l.op === "double" || l.op === "right") && l.name) {
-              const b = await byName(ctx.host, app, l.at, l.name, refused, front?.switchedDesktop === true);
+              const b = await byName(ctx.host, app, l.at, l.name, refused, front?.open === true);
               if ("refuse" in b) {
                 // Nothing of that name is visible: most often because the app's window is not on screen there at all.
                 const miss = await landsOn(ctx.host, app, l.at);
