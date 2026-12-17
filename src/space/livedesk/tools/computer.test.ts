@@ -212,6 +212,8 @@ describe("computer", () => {
     const long = pathTrack([{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }, { x: 1, y: 0 }], { w: 3456, h: 2234 }, 8);
     expect(long.length).toBeLessThanOrEqual(PATH.maxMs / 8);
     expect(long.at(-1)).toEqual({ x: 1, y: 0 });
+    // Short steps still take a frame from one point given to the next: 17 ms at 4 ms a move is 5 moves.
+    expect(pathTrack([{ x: 0.1, y: 0.1 }, { x: 0.101, y: 0.1 }], { w: 1000, h: 1000 }, 4)).toHaveLength(6);
   });
 
   test("a path holds the button from its first point to its last, through each point", async () => {
@@ -228,7 +230,7 @@ describe("computer", () => {
     expect(first.at(-1)).toEqual({ type: "pointer", x: 0.2, y: 0.2, buttons: 0 });
     expect(first.slice(0, -1).every((i) => i.buttons === 1)).toBe(true);
     expect(first).toContainEqual({ type: "pointer", x: 0.2, y: 0.1, buttons: 1 });
-    expect(first.length).toBeGreaterThan(20);
+    expect(first.length).toBeGreaterThan(15);
     expect(ctx.shown.filter((a) => a.phase === "done").map((a) => [a.kind, a.label, a.at])).toEqual([
       ["drag", "drag", { x: 0.2, y: 0.2 }],
       ["drag", "drag", { x: 0.6, y: 0.6 }],
@@ -902,6 +904,41 @@ describe("computer in the background", () => {
     expect(parseCommands('move 1 2 "x"')).toMatchObject({ ok: false });
   });
 
+  test("a native app's drag and path start on the private rung, then borrow; with both off they go as events; its other lines as before", async () => {
+    const ctx = bg();
+    const r = (await computerTool([], FAST).run({ commands: "drag 100 100 200 200\npath 100 100 200 100 200 200\nscroll 100 100 0 300" }, ctx)) as Record<string, unknown>;
+    expect(r).toMatchObject({ ok: true, ran: 3, clicks: [{ line: 1, op: "drag", rung: "private" }, { line: 2, op: "path", rung: "private" }] });
+    expect(ctx.host.clickCalls.map((c) => c.road)).toEqual(["private", "private"]);
+    // The scroll went as events by pid, as before.
+    expect(ctx.host.sent.some((i) => i.type === "wheel")).toBe(true);
+    // The whole stroke, not cut to Chrome's time.
+    const p = ctx.host.clickCalls[1]?.input as { points: unknown[] };
+    expect(p.points.length).toBeGreaterThan(15);
+    const off = bg();
+    const o = (await computerTool([], FAST, { ladder: { private: false, borrow: false } }).run({ commands: "path 100 100 200 100 200 200" }, off)) as Record<string, unknown>;
+    expect(o).toMatchObject({ ok: true, ran: 1, rung: "event" });
+    expect(off.host.clickCalls).toEqual([]);
+    expect(off.host.sent.filter((i) => i.type === "pointer" && i.buttons === 1).length).toBeGreaterThan(15);
+    // Private refused (not on this system): the borrowed pointer.
+    const b = bg();
+    b.host.clicked.private = new AxError("UNSUPPORTED", "not on this macOS");
+    expect(await computerTool([], FAST).run({ commands: "drag 100 100 200 200" }, b)).toMatchObject({ ok: true, clicks: [{ line: 1, op: "drag", rung: "borrow" }] });
+  });
+
+  test("a Chromium page's stroke by the private rung fits the time Chrome holds a drag; from borrow it does not need to", async () => {
+    const ctx = bg();
+    ctx.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+    const long = "path " + Array.from({ length: 40 }, (_, i) => `${100 + i * 20} ${i % 2 ? 300 : 700}`).join(" ");
+    await computerTool([], HUMAN).run({ commands: long, app: "Chrome" }, ctx);
+    const p = ctx.host.clickCalls[0]?.input as { points: unknown[]; stepMs: number };
+    expect(p.points.length * p.stepMs).toBeLessThanOrEqual(PATH.chromiumMs);
+    const b = bg();
+    b.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+    await computerTool([], HUMAN).run({ commands: long, app: "Chrome", from: "borrow" }, b);
+    const q = b.host.clickCalls[0]?.input as { points: unknown[]; stepMs: number };
+    expect(q.points.length * q.stepMs).toBeGreaterThan(PATH.chromiumMs);
+  });
+
   test("a path to a Chromium app goes by the private rung as one stroke; every point must land on its window", async () => {
     const ctx = bg();
     ctx.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
@@ -932,14 +969,14 @@ describe("computer in the background", () => {
     expect(cov.host.clickCalls).toEqual([]);
   });
 
-  test("pressed and posted in one batch; double, right, drag never go by accessibility; a text field is focused", async () => {
+  test("pressed and posted in one batch; double, right, drag never go by accessibility; a text field is focused; a drag starts private", async () => {
     const ctx = bg();
     ctx.host.press = (_pid, x) => {
       if (x < 0.5) return { role: "textfield", name: "Search", action: "focus" };
       throw new AxError("NOT_FOUND", "nothing there can be pressed by accessibility: the point is on group \"Canvas\"");
     };
     const r = (await computerTool([], FAST).run({ commands: 'click 100 100\ntype "cats\\n"\nclick 900 900\ndouble 100 100\nright 100 100\ndrag 100 100 200 200' }, ctx)) as Record<string, unknown>;
-    expect(r).toMatchObject({ ok: true, ran: 6, rung: "event", clicks: [{ line: 1, rung: "accessibility", action: "focus", pressed: 'textfield "Search"' }, { line: 3, rung: "event" }] });
+    expect(r).toMatchObject({ ok: true, ran: 6, rung: "private", clicks: [{ line: 1, rung: "accessibility", action: "focus", pressed: 'textfield "Search"' }, { line: 3, rung: "event" }, { line: 6, op: "drag", rung: "private" }] });
     expect(String(r.check)).toContain('focused textfield "Search" by accessibility');
     expect(String(r.check)).toContain("the rest was sent to TextEdit alone as events");
     expect(ctx.host.pressCalls.map((c) => c.x)).toEqual([0.1, 0.9]);
@@ -1045,7 +1082,7 @@ describe("computer in the background", () => {
     ctx.host.onSend = (i) => {
       if (i.type === "pointer" && i.buttons === 1) ctx.controller.abort();
     };
-    await expect(computerTool([], FAST).run({ commands: "drag 100 100 900 900" }, ctx)).rejects.toBeInstanceOf(Cancelled);
+    await expect(computerTool([], FAST, { ladder: { private: false, borrow: false } }).run({ commands: "drag 100 100 900 900" }, ctx)).rejects.toBeInstanceOf(Cancelled);
     const last = ctx.host.sent.at(-1);
     expect(last).toMatchObject({ type: "pointer", buttons: 0, target: { pid: 300 } });
   });

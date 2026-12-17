@@ -25,10 +25,11 @@
  *      nearest ancestor that can be pressed, is pressed (a text field focused), and no event is sent at
  *      all. Inside a web area the element is only located, and the click goes to its centre by rung 3.
  *   2. `event`: the input posted to the app's pid, where nothing can be pressed (a canvas, a custom view);
- *      a native app's double, right, drag, scroll, keys and text start here.
+ *      a native app's double, right, scroll, keys and text start here.
  *   3. `private` (`DeskHost.inputBy`): SkyLight's private post to the pid with focus-without-raise (and a
- *      decoy click before a click or a drag), which Chromium's renderer takes; a Chromium or Electron app's
- *      pointer lines start here (measured 2026-12-16: events by pid reach none of them).
+ *      decoy click before a click, a drag or a path), which Chromium's renderer takes; a Chromium or Electron
+ *      app's pointer lines start here (measured 2026-12-16: events by pid reach none of them), and so do a
+ *      native app's drag and path (measured 2026-12-17: they arrive whole, its window also on another desktop).
  *   4. `borrow`: the person's real pointer for one line while they are not using it, put back after; no
  *      keys and no hover.
  * Keys and text go by pid (`event`) everywhere, Chromium too (measured: its page takes them); `from:
@@ -81,34 +82,37 @@ export const MAX_PATH_POINTS = 200;
 
 /**
  * How a path is sent (docs/livedesk.md#the-click-ladder): its points joined by moves at most `stepPx` display
- * pixels apart, one every `stepMs` (the timing's `pathMs`), so an app that samples the pointer once a frame
- * (a canvas drawn with requestAnimationFrame, egui) still sees the stroke's shape; a stroke longer than
- * `maxMs` gets coarser steps instead of more time.
+ * pixels apart, one every `stepMs` (the timing's `pathMs`), and at least `segMs` from one point given to the
+ * next, so an app that samples the pointer once a frame (a canvas drawn on requestAnimationFrame, egui) sees
+ * each of them; a stroke that would take longer than `maxMs` gets fewer moves instead of more time. A
+ * Chromium page's stroke by the private rung takes at most `chromiumMs`: Chrome ends such a drag about 355 ms after
+ * its press, wherever it is (measured 2026-12-17 on egui's whiteboard, in front and behind: a stroke of 200 ms
+ * arrived whole, 400 ms to 90 %, 800 ms to 44 %, 1500 ms to 24 %); the borrowed pointer has no such limit.
  */
-export const PATH = { stepPx: 6, maxMs: 3000, maxEvents: 600 };
+export const PATH = { stepPx: 12, segMs: 17, maxMs: 2500, maxEvents: 1000, chromiumMs: 300 };
 
 /**
- * The moves of one path, as fractions of the display: every point given, with points between them so no two
- * are more than `PATH.stepPx` pixels of a `w` x `h` display apart, at most `maxMs / stepMs` of them (fewer, coarser,
- * for a long stroke; never fewer than the points given).
+ * The moves of one path, as fractions of the display: every point given, in order, with moves between them
+ * (`PATH`); never fewer than the points given.
  */
-export function pathTrack(points: readonly Point[], size: { w: number; h: number }, stepMs: number): Point[] {
+export function pathTrack(points: readonly Point[], size: { w: number; h: number }, stepMs: number, maxMs = PATH.maxMs): Point[] {
   const w = size.w > 0 ? size.w : 1000;
   const h = size.h > 0 ? size.h : 1000;
-  const segs: number[] = [];
+  const minK = stepMs > 0 ? Math.ceil(PATH.segMs / stepMs) : 1;
+  const ks: number[] = [];
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1] as Point;
     const b = points[i] as Point;
-    segs.push(Math.hypot((b.x - a.x) * w, (b.y - a.y) * h));
+    ks.push(Math.max(minK, Math.ceil(Math.hypot((b.x - a.x) * w, (b.y - a.y) * h) / PATH.stepPx)));
   }
-  const total = segs.reduce((m, v) => m + v, 0);
-  const budget = Math.min(PATH.maxEvents, stepMs > 0 ? Math.floor(PATH.maxMs / stepMs) : PATH.maxEvents);
-  const step = Math.max(PATH.stepPx, total / Math.max(1, budget - points.length));
+  const budget = Math.min(PATH.maxEvents, stepMs > 0 ? Math.floor(maxMs / stepMs) : PATH.maxEvents);
+  const sum = ks.reduce((m, v) => m + v, 0);
+  const scale = sum > budget ? budget / sum : 1;
   const out: Point[] = [points[0] as Point];
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1] as Point;
     const b = points[i] as Point;
-    const n = Math.max(1, Math.ceil((segs[i - 1] as number) / step));
+    const n = Math.max(1, Math.floor((ks[i - 1] as number) * scale));
     for (let k = 1; k <= n; k++) out.push(k === n ? b : { x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n });
   }
   return out;
@@ -466,7 +470,7 @@ export function parseCommands(src: string): Parsed {
 
 /** How fast lines run; tests pass zeros. */
 export type Timing = { steps: number; stepMs: number; pressMs: number; lineMs: number; /** Between the moves of a path (`PATH`). */ pathMs: number };
-export const HUMAN: Timing = { steps: 4, stepMs: 30, pressMs: 40, lineMs: 80, pathMs: 8 };
+export const HUMAN: Timing = { steps: 4, stepMs: 30, pressMs: 40, lineMs: 80, pathMs: 4 };
 
 const named = (verb: string, name?: string) => (name ? `${verb} ${name.slice(0, 40)}` : verb);
 
@@ -731,7 +735,7 @@ type LadderOp = "click" | "double" | "right" | "drag" | "path" | "scroll";
 const LADDER_OPS: ReadonlySet<string> = new Set<LadderOp>(["click", "double", "right", "drag", "path", "scroll"]);
 
 /** A line as the later rungs carry it (`DeskHost.inputBy`); none for a move or a wait. */
-export function roadInputOf(l: Command, size: { w: number; h: number } = { w: 1000, h: 1000 }, pathMs = HUMAN.pathMs): RoadInput | undefined {
+export function roadInputOf(l: Command, size: { w: number; h: number } = { w: 1000, h: 1000 }, pathMs = HUMAN.pathMs, maxMs = PATH.maxMs): RoadInput | undefined {
   switch (l.op) {
     case "click":
       return { kind: "click", x: l.at.x, y: l.at.y };
@@ -743,7 +747,7 @@ export function roadInputOf(l: Command, size: { w: number; h: number } = { w: 10
       return { kind: "drag", x: l.from.x, y: l.from.y, x2: l.to.x, y2: l.to.y };
     case "path": {
       const first = l.points[0] as Point;
-      return { kind: "path", x: first.x, y: first.y, points: pathTrack(l.points, size, pathMs), stepMs: pathMs };
+      return { kind: "path", x: first.x, y: first.y, points: pathTrack(l.points, size, pathMs, maxMs), stepMs: pathMs };
     }
     case "scroll":
       return { kind: "scroll", x: l.at.x, y: l.at.y, dx: l.dx, dy: l.dy };
@@ -1339,6 +1343,9 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
       // A Chromium or Electron app: events by pid do not reach its page, and its page is no place to press.
       const chromium = !!app && (isChromium(app.bundle) || (!app.bundle && isChromiumName(app.app)));
       const start = from ?? (chromium ? "private" : "accessibility");
+      // A native app's drag and path start on the private rung too (docs/livedesk.md#the-click-ladder, measured
+      // 2026-12-17): its focus records let an app that is not active take the press; its other lines as before.
+      const startOf = (l: Line) => (from === undefined && !chromium && (l.op === "drag" || l.op === "path") ? "private" : start);
       // The brief front (docs/livedesk.md#brief-front): a target window not in front, brought forward for the lines the covered road cannot do.
       const front = app && win && o.briefFront !== false && ctx.host.targetedInput ? new BriefFront(ctx.host, app, win.w, ctx) : undefined;
       let hoverNoted = false;
@@ -1571,14 +1578,15 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
           }
           // Keys and text by the private rung only when asked (the borrowed pointer carries none: they go by pid then).
           const keysByRoad = (l.op === "type" || l.op === "key") && from === "private";
-          // A native app's double, right, drag and scroll go by pid first (from moves them up the ladder).
-          if (app && ((LADDER_OPS.has(l.op) && (l.op === "click" || start !== "accessibility")) || keysByRoad)) {
+          // A native app's double, right and scroll go by pid first (from moves them up the ladder); its drag and path start private.
+          if (app && ((LADDER_OPS.has(l.op) && (l.op === "click" || startOf(l) !== "accessibility")) || keysByRoad)) {
             // Down the ladder, one rung delivers the line (docs/livedesk.md#the-click-ladder).
-            const input = roadInputOf(l, size, timing.pathMs) as RoadInput;
+            // A Chromium page's stroke by the private rung within the time Chrome holds a synthetic drag (`PATH.chromiumMs`).
+            const input = roadInputOf(l, size, timing.pathMs, chromium && startOf(l) === "private" ? PATH.chromiumMs : PATH.maxMs) as RoadInput;
             const p = "x" in input ? { x: input.x, y: input.y } : (pointer.last ?? { x: 0.5, y: 0.5 });
             const kind = kindOf(l);
             ctx.show({ phase: "start", kind, label: label(l), ...("x" in input ? { at: p } : {}) });
-            const d = await deliver(ctx.host, app, p, input, start, ladder);
+            const d = await deliver(ctx.host, app, p, input, startOf(l), ladder);
             if ("stop" in d) {
               ctx.show({ phase: "failed", kind, label: label(l), ...("x" in input ? { at: p } : {}) });
               return { ok: false, error: `${d.stop}. ${NO_GUESS}`, line: l.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };

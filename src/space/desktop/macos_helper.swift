@@ -4426,7 +4426,12 @@ final class PrivateRoad {
       try mouse(.leftMouseDown, nil, clickState: 1, pauseUs: 1_000)
       try mouse(.leftMouseUp, nil, clickState: 1, pauseUs: 100_000)
       try mouse(.leftMouseDown, a, clickState: 1, pauseUs: 40_000)
-      for p in ps.dropFirst() { try mouse(.leftMouseDragged, p, clickState: 1, pauseUs: stepUs) }
+      // Paced by the clock, not by sleeps alone: making and posting an event costs about 2 ms of its own.
+      let t0 = DispatchTime.now().uptimeNanoseconds
+      for (k, p) in ps.dropFirst().enumerated() {
+        try mouse(.leftMouseDragged, p, clickState: 1)
+        sleepUntil(t0 + UInt64(k + 1) * UInt64(stepUs) * 1000)
+      }
       usleep(30_000)
       try mouse(.leftMouseUp, ps[ps.count - 1], clickState: 1)
     case .keys(let chords):
@@ -4464,6 +4469,12 @@ final class PrivateRoad {
 /// CGEventTimestamp is nanoseconds of the uptime clock (NSEvent's `timestamp` reads it back as seconds).
 func stampNow(_ e: CGEvent) {
   e.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+}
+
+/// Sleeps until `deadline` (nanoseconds of `DispatchTime.now().uptimeNanoseconds`); at once when it passed.
+func sleepUntil(_ deadline: UInt64) {
+  let now = DispatchTime.now().uptimeNanoseconds
+  if deadline > now { usleep(UInt32(min((deadline - now) / 1000, 1_000_000))) }
 }
 
 /// When the private rung last posted (uptime): its events may count in the HID state's idle times.
@@ -4615,7 +4626,11 @@ func borrowInput(_ pid: pid_t, _ input: RoadInput, _ region: CGRect) throws -> [
     last = b
   case .path(let ps, let stepUs):
     try post(.leftMouseDown, ps[0], pauseUs: 40_000)
-    for p in ps.dropFirst() { try post(.leftMouseDragged, p, pauseUs: stepUs) }
+    let t0 = DispatchTime.now().uptimeNanoseconds
+    for (k, p) in ps.dropFirst().enumerated() {
+      try post(.leftMouseDragged, p)
+      sleepUntil(t0 + UInt64(k + 1) * UInt64(stepUs) * 1000)
+    }
     usleep(30_000)
     try post(.leftMouseUp, ps[ps.count - 1])
     last = ps[ps.count - 1]
