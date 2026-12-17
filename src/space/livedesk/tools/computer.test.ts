@@ -837,6 +837,11 @@ describe("computer in the background", () => {
     expect(ctx.host.clickCalls).toEqual([{ road: "private", pid: 300, x: 0.5, y: expect.closeTo(0.22, 5) }]);
     expect(String(r.check)).toContain('clicked on link "Show 70 posts" through the private route');
     expect(ctx.host.sent).toEqual([]);
+    // A page's canvas or picture (the Whiteboard's one canvas, 2026-12-17): clicked where pointed, not in its middle.
+    const canvas = bg();
+    canvas.host.press = { role: "image", action: "locate", web: true, box: [0.13, 0.11, 0.74, 0.7] };
+    await computerTool([], FAST).run({ commands: "click 376 777" }, canvas);
+    expect(canvas.host.clickCalls).toEqual([{ road: "private", pid: 300, x: 0.376, y: 0.777 }]);
   });
 
   test("the borrow rung: from borrow skips the rest; a busy person or a covered window stops the batch with nothing clicked", async () => {

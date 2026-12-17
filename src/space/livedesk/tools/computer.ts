@@ -817,6 +817,12 @@ async function pressAt(host: DeskHost, app: App, p: Point): Promise<{ pressed: A
   }
 }
 
+/** Roles whose element is a surface, not a control: a click on one stays where it was pointed. */
+const SURFACE_ROLES: ReadonlySet<string> = new Set(["image", "canvas", "group", "generic", "webarea", "scrollarea", "document", "application", "unknown"]);
+
+/** A located element a click may move to the centre of: a control-sized one (at most a fifth of the screen each way), not a surface. */
+export const controlSized = (p: { role: string; box?: [number, number, number, number] }) => !!p.box && p.box[2] <= 0.2 && p.box[3] <= 0.2 && !SURFACE_ROLES.has(p.role.toLowerCase());
+
 /** What one ladder line comes to: delivered by a rung (`event`: the caller posts it), or the batch stops. */
 type Delivery = { trace: Omit<ClickTrace, "line" | "op">; at: Point } | { stop: string };
 
@@ -838,7 +844,10 @@ export async function deliver(host: DeskHost, app: App, p: Point, input: RoadInp
     if (r.pressed.action !== "locate") return { trace: { rung: "accessibility", pressed: pressedWords(r.pressed), action: r.pressed.action }, at };
     // In a web area: an event by pid is known not to reach the page, so the private rung clicks the element's centre.
     element = pressedWords(r.pressed);
-    if (r.pressed.box) at = centre(r.pressed.box);
+    // Its centre, unless it is a canvas or a picture, or larger than a control: there the point is the target
+    // (2026-12-17: a click on the Whiteboard's tool bar, inside the page's one canvas, went to the canvas's
+    // middle and drew a dot there).
+    if (r.pressed.box && controlSized(r.pressed)) at = centre(r.pressed.box);
     passed.push(`${element} is web content, which a press by accessibility does not click`);
   }
   const moved: RoadInput = "x" in input ? { ...input, x: at.x, y: at.y } : input;
