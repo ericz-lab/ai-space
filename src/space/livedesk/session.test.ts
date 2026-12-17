@@ -2376,6 +2376,18 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
     expect(t.s.adapter.last.results().find((r) => r.id === "v5")).toMatchObject({ scheduling: "when_idle", result: { error: "no Operator task is running" } });
   });
 
+  test("the same spoken line within 20 s is traced as speech.repeat (measurement only)", async () => {
+    const t = op(() => call("computer", { commands: 'click 1 1 "A"' }));
+    await t.s.start();
+    const line = (text: string) => t.s.adapter.last.emit({ type: "transcript", role: "assistant", text, final: true });
+    line("好的，马上为您发送。");
+    t.s.clock.advance(2500);
+    line("好的 马上为您发送");
+    t.s.clock.advance(21_000);
+    line("好的，马上为您发送。");
+    expect(t.s.session.trace.events.filter((e) => e.ev === "speech.repeat")).toEqual([expect.objectContaining({ afterMs: 2500 })]);
+  });
+
   describe("one run per intent (docs/livedesk.md#one-run-per-intent)", () => {
     const steps = () => op((n) => call("computer", { commands: `click ${n} 1 "A"` }));
     const result = (t: ReturnType<typeof op>, id: string) => t.s.adapter.last.results().find((r) => r.id === id);
@@ -2541,14 +2553,27 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
       t.s.adapter.last.emit({ type: "transcript", role: "user", text: "Post it.", final: true });
       await flush();
       expect(t.s.socket.of("confirm.done")).toEqual([expect.objectContaining({ allow: true, reason: "answer" })]);
-      expect(texts(t).some((x) => x.includes("was applied to the Operator's question") && x.includes("Do not call operate"))).toBe(true);
+      // Context only (docs/livedesk.md#words-said-once): no line of its own, it rides on the next tool result.
+      expect(texts(t).some((x) => x.includes("was applied to the Operator's question"))).toBe(false);
       t.s.call("v2", "operate", { task: "post it", replace: true });
       await flush();
+      expect(String((t.s.adapter.last.results().find((r) => r.id === "v2")!.result as Record<string, unknown>).session)).toContain("Do not call operate");
       // The answer passed on as a task starts nothing, and needs no words (docs/livedesk.md#one-run-per-intent).
     expect(t.s.adapter.last.results().find((r) => r.id === "v2")).toMatchObject({ scheduling: "silent", result: { ok: true, kept: "same" } });
       expect(t.models.length).toBe(1);
       // The click it was waiting for runs: the gate saw the yes.
       expect(t.act.runs.length).toBe(1);
+    });
+
+    test("answer after a spoken answer already applied it is ok and silent, not an error that makes the voice speak", async () => {
+      const t = op((n) => (n === 1 ? call("confirm", { question: 'Post "hello" on X now?' }) : call("computer", { commands: 'click 900 600 "Post"' })));
+      await t.s.start();
+      t.s.call("v1", "operate", { task: "post hello on X" });
+      await flush();
+      t.s.adapter.last.emit({ type: "transcript", role: "user", text: "好。", final: true });
+      t.s.call("v2", "answer", { yes: true });
+      await flush();
+      expect(t.s.adapter.last.results().find((r) => r.id === "v2")).toMatchObject({ scheduling: "silent", result: { ok: true, yes: true } });
     });
 
     test("a spoken no answers it as no; answer with nothing open is an error", async () => {
@@ -2605,14 +2630,16 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
     const checks = () => t.s.adapter.last.sent.filter((m): m is Extract<Sent, { kind: "text" }> => m.kind === "text" && m.text.startsWith("Check by the session"));
     say();
     t.s.clock.advance(CHECK_AFTER_MS + 400);
-    expect(checks().map((c) => c.text)).toEqual([expect.stringContaining("the Operator is still working on \"click A\"")]);
+    // The facts while it works are context (docs/livedesk.md#words-said-once): no turn of their own, sent once.
+    expect(checks()).toEqual([]);
+    expect(t.s.session.trace.events.filter((e) => e.ev === "session.silent")).toEqual([expect.objectContaining({ why: "operator.busy" })]);
     say();
     t.s.clock.advance(CHECK_AFTER_MS + 400);
-    expect(checks().length).toBe(1);
+    expect(t.s.session.trace.events.filter((e) => e.ev === "session.silent").length).toBe(1);
     fail = true;
     t.act.runs[0]!.finish({ ok: true });
     await flush();
-    expect(t.report().at(-1)).toMatchObject({ ok: false, outcome: "failed" });
+    expect(t.report().at(-1)).toMatchObject({ ok: false, outcome: "failed", session: expect.stringContaining("the Operator is still working on \"click A\"") });
     say();
     t.s.clock.advance(CHECK_AFTER_MS + 400);
     expect(checks().at(-1)!.text).toContain("the Operator's report for this request is failed: The page did not load.");

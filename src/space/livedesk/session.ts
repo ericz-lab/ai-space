@@ -298,6 +298,10 @@ export const FRAMES_RESUME_MS = 8000;
 export const START_DELAY_MS = 1500;
 export const SPEAKING_RECENT_MS = 1200;
 export const VOICE_LEVEL = 600;
+/** Held-back session context older than this is dropped instead of riding on a later tool result (`tell`). */
+export const CONTEXT_MAX_AGE_MS = 60_000;
+/** The model saying the same line again within this is traced as `speech.repeat`. */
+export const REPEAT_SPEECH_MS = 20_000;
 /** An operate this soon after the person answered the Operator's question is that answer, not a new task. */
 const ANSWERED_RECENTLY_MS = 10_000;
 /** However the work went (a call withdrawn, a long confirm), held frames resume this long after the last call. */
@@ -557,6 +561,10 @@ export class LiveSession {
   private pendingStart: { o: OperateArgs; callId: string; signal: AbortSignal; timer: unknown; settle: (r: Promise<OperatorReport | OperateKept>) => void } | undefined;
   /** Runs stopped because a newer one took over: their reports need no words (`OperatorReport.quiet`). */
   private readonly replacedRuns = new WeakSet<OperatorRun>();
+  /** Session lines held back as context for the next tool result (`tell` silent). */
+  private context_: { text: string; why: string; at: number }[] = [];
+  /** The model's spoken lines of the last `REPEAT_SPEECH_MS`, normalised (`speech.repeat`). */
+  private spoken: { norm: string; at: number }[] = [];
   /** Per running call: the scheduling its result goes with, when the run changed it (`ToolContext.scheduling`). */
   private readonly schedOf = new Map<string, Scheduling>();
   /** The evidence's times per call (`beforeMs`, `settleMs`), for the Operator's step timings. */
@@ -766,6 +774,7 @@ export class LiveSession {
           // The person may speak of what is on the screen now.
           this.releaseFrames();
         }
+        if (e.role === "assistant" && e.final) this.spoke(e.text);
         if (e.role === "assistant" && e.text) {
           this.turn.begun = true;
           this.turn.spoke = true;
@@ -983,7 +992,7 @@ export class LiveSession {
           if (this.opQuestion === question) this.opQuestion = undefined;
         });
       },
-      answerQuestion: (allow) => this.answerOpen(allow, "tool"),
+      answerQuestion: (allow) => this.answerOpen(allow, "tool") ?? this.answeredAloud(allow),
       operate: (o) => this.startOperator(o, id, signal),
       stopOperating: (why) => this.stopOperator(why),
       wantScreenshot: () => {
@@ -1615,7 +1624,7 @@ export class LiveSession {
       this.nudgedSinceCall = true;
       this.trace.add("nudge", { afterMs: NUDGE_AFTER_MS });
       this.log("the model went quiet after a batch's results: nudged");
-      this.rt.sendText(NUDGE_LINE);
+      this.tell("say", "nudge", NUDGE_LINE);
     }, NUDGE_AFTER_MS);
   }
 
@@ -1623,7 +1632,50 @@ export class LiveSession {
   private sendResult(ref: Pick<ToolCall, "id" | "name">, result: unknown, scheduling: Scheduling): void {
     if (!this.rt) return;
     if (this.turn.begun && scheduling !== "silent") this.turn.resultsAfter = true;
-    this.rt.sendToolResult(ref, result, scheduling);
+    // Context the session held back (`tell` silent) rides along: it needs no turn of its own.
+    const fresh = this.context_.filter((c) => this.clock.now() - c.at <= CONTEXT_MAX_AGE_MS);
+    this.context_ = [];
+    if (fresh.length) this.trace.add("session.context", { id: ref.id, why: fresh.map((c) => c.why) });
+    this.rt.sendToolResult(ref, fresh.length ? withSessionLines(result, fresh.map((c) => c.text)) : result, scheduling);
+  }
+
+  /**
+   * Every line the session itself sends the voice model goes here (docs/livedesk.md#words-said-once), classed:
+   * `say` the person must hear something now (a question to put to them, a correction of a false claim, a
+   * nudge, a resume), sent as text, which makes the model take a turn; `silent` context only (the Operator is
+   * still working, an answer already applied), held and sent inside the next tool result,
+   * whose own scheduling decides whether the model speaks. Live API text input (`realtimeInput.text`) is part
+   * of the person's turn and a client turn interrupts generation (`clientContent`), and one with
+   * `turnComplete: false` makes the server wait for more before it answers anything: neither adds a line
+   * without a turn, so context waits for a tool result instead (at most `CONTEXT_MAX_AGE_MS`, then dropped).
+   */
+  private tell(kind: "say" | "silent", why: string, text: string): void {
+    if (!this.rt) return;
+    this.trace.add(kind === "say" ? "session.say" : "session.silent", { why });
+    if (kind === "say") return this.rt.sendText(text);
+    this.context_.push({ text, why, at: this.clock.now() });
+    if (this.context_.length > 4) this.context_.shift();
+  }
+
+  /** `answer` from the voice model after the person's spoken answer already settled it: the same answer, applied, needs nothing more. */
+  private answeredAloud(allow: boolean): string | undefined {
+    const a = this.opAnswered;
+    if (!a || a.allow !== allow || this.clock.now() - a.at > ANSWERED_RECENTLY_MS) return undefined;
+    return `${a.question} (already applied from the person's words: say nothing more)`;
+  }
+
+  /**
+   * The model's spoken line, final: the same words (case, spaces and punctuation aside) as a line it spoke in
+   * the last `REPEAT_SPEECH_MS` are traced as `speech.repeat`. Measurement only: the audio is not cut.
+   */
+  private spoke(text: string): void {
+    const norm = text.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{S}\s]+/gu, "");
+    if (!norm) return;
+    const now = this.clock.now();
+    this.spoken = this.spoken.filter((x) => now - x.at <= REPEAT_SPEECH_MS);
+    const again = this.spoken.find((x) => x.norm === norm);
+    if (again) this.trace.add("speech.repeat", { afterMs: now - again.at, text: text.slice(0, 80) });
+    this.spoken.push({ norm, at: now });
   }
 
   /** The person asked for something (a typed line, a final spoken line that did not answer a question): a new ledger. */
@@ -1664,7 +1716,7 @@ export class LiveSession {
       this.operatorTold = true;
       this.trace.add("claim.check", { operator: "running", steps: op.stepsDone });
       this.log("claim check: the voice ended a turn while the Operator works");
-      this.rt.sendText(operatorBusyLine({ task: op.task, steps: op.stepsDone, ...(op.current ? { current: op.current } : {}) }));
+      this.tell("silent", "operator.busy", operatorBusyLine({ task: op.task, steps: op.stepsDone, ...(op.current ? { current: op.current } : {}) }));
       return;
     }
     if (!task || task.checked || !task.runs.length) return;
@@ -1686,7 +1738,7 @@ export class LiveSession {
     this.log(changes ? `claim check: the last action ${doubt?.name} ${doubt?.what}` : `claim check: the model ended its turn with nothing changed (${ledgerText(task.runs)})`);
     // In operator mode the facts are the Operator's report, and the way on is operate, not the screen tools.
     const report = this.lastReport && task.runs.findLast((r) => r.acts)?.name === "operate" ? this.lastReport : undefined;
-    this.rt.sendText(report ? operatorReportLine(report) : changes && doubt ? doubtLine(task.runs, doubt, { early: task.early }) : checkLine(task.runs, { early: task.early }));
+    this.tell("say", "claim.check", report ? operatorReportLine(report) : changes && doubt ? doubtLine(task.runs, doubt, { early: task.early }) : checkLine(task.runs, { early: task.early }));
     this.send({ type: "check", text: changes && doubt ? CHECK_DOUBT_NOTICE : CHECK_NOTICE });
     this.thinking = true;
     this.updateState();
@@ -1796,7 +1848,9 @@ export class LiveSession {
     if (question !== undefined) {
       this.opAnswered = { at: this.clock.now(), allow, question };
       if (by === "speech")
-        this.rt?.sendText(
+        this.tell(
+          "silent",
+          "answer.applied",
           `The person's answer ${JSON.stringify((line ?? "").slice(0, 40))} was applied to the Operator's question "${question.slice(0, 200)}": ${allow ? "yes, so it goes on with the task" : "no, so it does not do it"}. Do not call operate for this: the same run carries on. Say at most a few words.`,
         );
     }
@@ -1868,7 +1922,7 @@ export class LiveSession {
       if (this.opQuestion !== undefined)
         return Promise.reject(
           new Error(
-            `not started: the Operator is waiting for the person's answer to its question "${this.opQuestion.slice(0, 200)}" on ${task}. If the person answered, call answer with yes true or false; it goes on with the same run. Only if they want something else instead, call stop_operating first, then operate.`,
+            `not started: the Operator is waiting for the person's answer to its question "${this.opQuestion.slice(0, 200)}" on ${task}. If the person answered, call answer with yes true or false; it goes on with the same run. Only if they want something else instead, call stop_operating first, then operate. Say nothing to the person about this answer: make the right call.`,
           ),
         );
       const kept = (kind: OperateKept["kept"]): Promise<OperateKept> => Promise.resolve({ kept: kind, task: running.task, steps: running.stepsDone, ...(running.current ? { doing: running.current } : {}) });
@@ -1892,7 +1946,7 @@ export class LiveSession {
       if (!o.replace)
         return Promise.reject(
           new Error(
-            `not started: the Operator is still on ${task}. If the person's words add to or correct that task, call operate with add set to their new words; if they want a different task instead, call operate with replace: true; stop_operating stops it.`,
+            `not started: the Operator is still on ${task}. If the person's words add to or correct that task, call operate with add set to their new words; if they want a different task instead, call operate with replace: true; stop_operating stops it. Say nothing to the person about this answer: make the right call.`,
           ),
         );
       after = { task: running.task, changed: running.changedSoFar };
@@ -1963,7 +2017,7 @@ export class LiveSession {
   /** The Operator's question goes to the voice model, which asks it aloud; the spoken yes or no settles it (`heardAnswer`). */
   private relayConfirm(question: string): void {
     this.trace.add("operator.confirm");
-    this.rt?.sendText(`The Operator asks the person before it goes on: "${question.slice(0, 300)}" Ask them this aloud now, in their language, and wait: their spoken yes or no answers it.`);
+    this.tell("say", "operator.confirm", `The Operator asks the person before it goes on: "${question.slice(0, 300)}" Ask them this aloud now, in their language, and wait: their spoken yes or no answers it.`);
   }
 
   /**
@@ -2031,7 +2085,8 @@ export class LiveSession {
     this.cancelNudge();
     this.cancelCheck();
     this.clearActions();
-    this.rt?.sendText(line);
+    // A turn of its own on purpose: text input cuts off what the model is still generating (it does not know the client flushed its audio).
+    this.tell("say", "interrupt", line);
     this.touch();
     this.updateState();
   }
@@ -2098,7 +2153,7 @@ export class LiveSession {
     this.clock.clearTimeout(this.resumeTimer);
     this.autoPaused = false;
     this.manualPaused = false;
-    this.rt?.sendText(line);
+    this.tell("say", "resume", line);
     this.sendScreenshot("screen now");
     this.gate.release();
     this.queue.resume();
@@ -2265,6 +2320,13 @@ export function micLevel(pcm: Uint8Array): number {
   let sum = 0;
   for (let i = 0; i < n; i++) sum += Math.abs(v.getInt16(i * 2, true));
   return sum / n;
+}
+
+/** Session lines held back (`tell` silent), inside a tool result: context, not something to say on their own. */
+function withSessionLines(result: unknown, lines: string[]): unknown {
+  const session = lines.join(" ");
+  if (result && typeof result === "object" && !Array.isArray(result)) return { ...result, session };
+  return { result, session };
 }
 
 /** A held answer sent without its screenshot: the note says so, inside the answer. */
