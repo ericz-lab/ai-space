@@ -469,11 +469,16 @@ export interface ToolContext {
    */
   effect?(effect: Effect): void;
   /**
+   * This run's result goes with another scheduling than the tool's (docs/livedesk.md#one-run-per-intent): an
+   * `operate` that started nothing new answers `silent`, so the voice model takes no turn to speak of it.
+   */
+  scheduling?(s: Scheduling): void;
+  /**
    * Starts an Operator run (docs/livedesk.md#the-operator) and resolves with its report when it ends; only the
    * voice model's `operate` has it, and only in operator mode. Rejects when a run is going and `replace` is not
    * true, or there is no Operator.
    */
-  operate?(o: { task: string; app?: string; window?: string; replace?: boolean }): Promise<OperatorReport>;
+  operate?(o: { task: string; app?: string; window?: string; replace?: boolean; add?: string }): Promise<OperatorReport | OperateKept>;
   /** Stops the Operator run going now (its report then comes back to `operate`); the task it was on, or undefined when none runs. */
   stopOperating?(why: string): string | undefined;
   /**
@@ -513,6 +518,13 @@ export type FrontDone = { app: string; window: number; frontMs: number; raiseMs:
 export const OPERATOR_OUTCOMES = ["done", "failed", "needs_person", "stopped"] as const;
 export type OperatorOutcome = (typeof OPERATOR_OUTCOMES)[number];
 
+/**
+ * An `operate` that started no run of its own (docs/livedesk.md#one-run-per-intent): `same`, the running run
+ * already has this task; `added`, its words went to the running run as a note; `superseded`, a newer `operate`
+ * within the start delay took its place. `task`, `steps` and `doing` are of the run that goes on.
+ */
+export type OperateKept = { kept: "same" | "added" | "superseded"; task: string; steps: number; doing?: string };
+
 /** What an Operator run reports back to the voice model, as `operate`'s result. */
 export type OperatorReport = {
   outcome: OperatorOutcome;
@@ -522,6 +534,10 @@ export type OperatorReport = {
   changed: string[];
   steps: number;
   ms: number;
+  /** `summary` is the Operator's own sentence, written in the person's language to be said as it is (else the session's words, in English). */
+  spoken?: boolean;
+  /** A newer run took over from it (`replace`): the voice model need not speak of this report. */
+  quiet?: boolean;
 };
 
 /** One message of an Operator's conversation (OpenAI Chat's shape, which the gateway forwards as it is). */

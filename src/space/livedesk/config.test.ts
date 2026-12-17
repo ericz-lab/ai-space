@@ -5,7 +5,7 @@ import { livedeskPrompt } from "./prompt.ts";
 describe("loadLivedeskConfig", () => {
   test("defaults: off, 2m idle, 30m max, the built-in deny list", () => {
     const { config, warnings } = loadLivedeskConfig({});
-    expect(config).toEqual({ enabled: false, model: "", idleMs: 120_000, maxMs: 1_800_000, denyApps: [...BUILTIN_DENY_APPS], viewOnly: false, foreground: false, privateInput: true, borrowPointer: true, briefFront: true, fake: false, operatorModel: "", operator: true, operatorEffort: "" });
+    expect(config).toEqual({ enabled: false, model: "", idleMs: 120_000, maxMs: 1_800_000, denyApps: [...BUILTIN_DENY_APPS], viewOnly: false, foreground: false, privateInput: true, borrowPointer: true, briefFront: true, fake: false, operatorModel: "", operator: true, operatorEffort: "", endSilenceMs: 1200 });
     expect(warnings).toEqual([]);
   });
 
@@ -16,6 +16,16 @@ describe("loadLivedeskConfig", () => {
     expect(config.denyApps.slice(-2)).toEqual(["Signal", "com.tinyspeck.slackmacgap"]);
     expect(config.denyApps).toContain("Keychain Access");
     expect(config.denyApps.filter((a) => a.toLowerCase() === "keychain access")).toHaveLength(1);
+  });
+
+  test("the end-of-turn pause: 1200 ms by default, 0 for the vendor's, whole ms from 200 to 5000", () => {
+    expect(loadLivedeskConfig({ SPACE_LIVEDESK_END_SILENCE_MS: "1500" }).config.endSilenceMs).toBe(1500);
+    expect(loadLivedeskConfig({ SPACE_LIVEDESK_END_SILENCE_MS: "0" }).config.endSilenceMs).toBe(0);
+    for (const bad of ["100", "9000", "1.5s", "x"]) {
+      const { config, warnings } = loadLivedeskConfig({ SPACE_LIVEDESK_END_SILENCE_MS: bad });
+      expect(config.endSilenceMs).toBe(1200);
+      expect(warnings).toHaveLength(1);
+    }
   });
 
   test("the dry run turns Live Desk on by itself", () => {

@@ -1,4 +1,5 @@
 import { isOn } from "../terminal/config.ts";
+import { DEFAULT_END_SILENCE_MS } from "./gemini.ts";
 
 /**
  * Live Desk configuration: `SPACE_LIVEDESK_*` in the workspace .env (docs/livedesk.md#configuration).
@@ -16,6 +17,7 @@ import { isOn } from "../terminal/config.ts";
  *   SPACE_LIVEDESK_OPERATOR_MODEL=   provider/model of a gateway chat model with vision and tools on an openai base: the Operator
  *   SPACE_LIVEDESK_OPERATOR=         0 = the voice model acts on the screen itself (single-model mode); default on when an Operator model is set
  *   SPACE_LIVEDESK_OPERATOR_EFFORT=  the Operator's reasoning_effort (minimal, low, medium, high); empty = the model's default
+ *   SPACE_LIVEDESK_END_SILENCE_MS=1200  the pause in ms that ends the person's turn (the vendor's VAD); 0 = the vendor's default (about 800)
  *   SPACE_LIVEDESK_FAKE=0            1 = a dry run: a scripted model and a desk that records only (fake_model.ts); turns Live Desk on
  *
  * Parsed the way desktop/config.ts parses its own: a bad value is replaced by the default with a warning,
@@ -61,6 +63,8 @@ export type LivedeskConfig = {
   operatorModel: string;
   operator: boolean;
   operatorEffort: string;
+  /** The pause that ends the person's turn, for the realtime model's voice activity detection (gemini.ts `LiveTuning`); 0 = the vendor's default. */
+  endSilenceMs: number;
 };
 
 export type LivedeskLoad = { config: LivedeskConfig; warnings: string[] };
@@ -102,6 +106,10 @@ const MIN_MAX_MS = 60_000;
 const MAX_MAX_MS = 4 * 3_600_000;
 /** `provider/model`, as the gateway names its models. */
 const MODEL_PATTERN = /^[A-Za-z0-9][\w.-]*\/[\w.:@-]+$/;
+
+/** Shorter cuts the person's words into pieces (the capabilities page: 100 to 200 ms "splits utterances"); longer makes every answer wait. */
+const MIN_END_SILENCE_MS = 200;
+const MAX_END_SILENCE_MS = 5000;
 
 /** OpenAI's `reasoning_effort` values (Gemini maps them to its thinking levels; not every model takes every one). */
 const EFFORTS = ["none", "minimal", "low", "medium", "high"];
@@ -156,6 +164,14 @@ export function loadLivedeskConfig(env: Record<string, string | undefined> = pro
     operatorEffort = "";
   }
 
+  let endSilenceMs = DEFAULT_END_SILENCE_MS;
+  const rawSilence = env.SPACE_LIVEDESK_END_SILENCE_MS?.trim();
+  if (rawSilence) {
+    const n = Number(rawSilence);
+    if (Number.isInteger(n) && (n === 0 || (n >= MIN_END_SILENCE_MS && n <= MAX_END_SILENCE_MS))) endSilenceMs = n;
+    else warnings.push(`SPACE_LIVEDESK_END_SILENCE_MS "${rawSilence}" is not 0 or whole milliseconds from ${MIN_END_SILENCE_MS} to ${MAX_END_SILENCE_MS}; using ${DEFAULT_END_SILENCE_MS}`);
+  }
+
   // The operator's list only adds: the built-in one cannot be emptied from the .env.
   const own = (env.SPACE_LIVEDESK_DENY_APPS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   const seen = new Set<string>();
@@ -168,7 +184,7 @@ export function loadLivedeskConfig(env: Record<string, string | undefined> = pro
 
   return {
     // The dry run is a way to see Live Desk at all: it needs no second switch.
-    config: { enabled: isOn(env.SPACE_LIVEDESK) || fake, model, idleMs, maxMs, denyApps, viewOnly: isOn(env.SPACE_LIVEDESK_VIEW_ONLY), foreground: isOn(env.SPACE_LIVEDESK_FOREGROUND), privateInput: !isOff(env.SPACE_LIVEDESK_PRIVATE_INPUT), borrowPointer: !isOff(env.SPACE_LIVEDESK_BORROW_POINTER), briefFront: !isOff(env.SPACE_LIVEDESK_BRIEF_FRONT), fake, operatorModel, operator: !isOff(env.SPACE_LIVEDESK_OPERATOR), operatorEffort },
+    config: { enabled: isOn(env.SPACE_LIVEDESK) || fake, model, idleMs, maxMs, denyApps, viewOnly: isOn(env.SPACE_LIVEDESK_VIEW_ONLY), foreground: isOn(env.SPACE_LIVEDESK_FOREGROUND), privateInput: !isOff(env.SPACE_LIVEDESK_PRIVATE_INPUT), borrowPointer: !isOff(env.SPACE_LIVEDESK_BORROW_POINTER), briefFront: !isOff(env.SPACE_LIVEDESK_BRIEF_FRONT), fake, operatorModel, operator: !isOff(env.SPACE_LIVEDESK_OPERATOR), operatorEffort, endSilenceMs },
     warnings,
   };
 }

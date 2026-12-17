@@ -5,7 +5,7 @@ import { ModelGateway } from "../gateway/service.ts";
 import { loadLivedeskConfig } from "./config.ts";
 import { FakeOperatorModel } from "./fake_model.ts";
 import { resolveOperator } from "./index.ts";
-import { gateLook, gatewayOperatorModel, irreversibleWords, OPERATOR_GATE_REFUSALS, type OperatorDeps, OperatorModelError, OperatorRun, type OperatorRow, parseChat, readBackMismatch, stepLabel } from "./operator.ts";
+import { gateLook, gatewayOperatorModel, irreversibleWords, OPERATOR_GATE_REFUSALS, type OperatorDeps, OperatorModelError, OperatorRun, type OperatorRow, parseChat, readBackMismatch, stepLabel, taskRelation, taskTokens } from "./operator.ts";
 import { GATE_ROLES, publishVerb } from "./tools/guard.ts";
 import { operatorPrompt } from "./prompt.ts";
 import type { Tool } from "./types.ts";
@@ -336,5 +336,25 @@ describe("configuration and the choice of model", () => {
     const ok = resolveOperator(g, cfg("gem/flash-lite"));
     expect(ok).toMatchObject({ model: "gem/flash-lite" });
     expect("make" in ok && ok.make().model).toBe("gem/flash-lite");
+  });
+});
+
+describe("taskRelation (docs/livedesk.md#one-run-per-intent)", () => {
+  test("tokens: Latin words lowercased without fillers, CJK as neighbouring pairs", () => {
+    expect(taskTokens("Scroll to the TOP")).toEqual(["scroll", "top"]);
+    expect(taskTokens("type '替代品'")).toEqual(["type", "替代", "代品"]);
+    expect(taskTokens("skydive的替代品")).toEqual(["skydive", "的替", "替代", "代品"]);
+  });
+  test("cases from the voice session of 2026-12-16", () => {
+    expect(taskRelation("Scroll to the very top of the page", "scroll to the very top of the page")).toBe("same");
+    expect(taskRelation("Scroll to the very top of the page", "Scroll to the very top")).toBe("same");
+    const a = "Click the Post button and type '正在打造 Skydive的全新替代品，希望能为追求高效工作流的大家提供更多选择！今天正式发布，欢迎感兴趣的朋友交流想法或关注进展。'";
+    const b = "Click the Post button and type '正在打造 Skydive的全新替代品，希望能为追求高效工作流的大家提供更多选择！欢迎感兴趣的朋友交流想法或关注进展。'";
+    expect(taskRelation(a, b)).toBe("similar");
+    const c = "In the compose modal, select all text, delete it, and type '正在打造 Skydive的全新替代品，希望能为追求高效工作流的大家提供更多选择！欢迎感兴趣的朋友交流想法或关注进展。'";
+    expect(taskRelation(b, c)).toBe("similar");
+    expect(taskRelation("click A", "click B")).toBe("different");
+    expect(taskRelation("Like the first post on the page", "Click the Show posts button")).toBe("different");
+    expect(taskRelation(b, "Delete the last character '正' from the text in the compose box")).toBe("different");
   });
 });
