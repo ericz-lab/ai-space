@@ -129,16 +129,16 @@ describe("buildTools", () => {
   test("foreground only when the person allowed it: computer then offers it", () => {
     const computer = (foreground?: boolean) => buildTools({ viewOnly: false, denyApps: [], ...(foreground !== undefined ? { foreground } : {}) }).voice.find((t) => t.decl.name === "computer")!;
     const props = (t: ReturnType<typeof computer>) => Object.keys(t.decl.parameters.properties as object);
-    expect(props(computer())).toEqual(["commands", "app", "window", "from"]);
-    expect(props(computer(false))).toEqual(["commands", "app", "window", "from"]);
-    expect(props(computer(true))).toEqual(["commands", "app", "window", "from", "foreground"]);
+    expect(props(computer())).toEqual(["commands", "app", "window", "from", "irreversible"]);
+    expect(props(computer(false))).toEqual(["commands", "app", "window", "from", "irreversible"]);
+    expect(props(computer(true))).toEqual(["commands", "app", "window", "from", "foreground", "irreversible"]);
     expect(computer().decl.description).not.toContain("foreground: true");
     expect(computer(true).decl.description).toContain("foreground: true uses the real pointer");
   });
 
   test("operator mode: the voice hands the screen to operate and keeps desk; the Operator gets the tools that act", () => {
     const set = buildTools({ viewOnly: false, denyApps: [], operator: true, delegate: async () => "" });
-    expect(set.voice.map((t) => t.decl.name)).toEqual(["operate", "stop_operating", "desk", "screenshot", "note", "clear_notes", "confirm", "delegate"]);
+    expect(set.voice.map((t) => t.decl.name)).toEqual(["operate", "stop_operating", "answer", "desk", "screenshot", "note", "clear_notes", "confirm", "delegate"]);
     expect(set.operator.map((t) => t.decl.name)).toEqual(["open_app", "computer", "ui_snapshot", "ui_act", "desk", "screenshot", "confirm"]);
     // One desk tool, one target: what the voice brought forward is the Operator's target too.
     expect(set.voice.find((t) => t.decl.name === "desk")).toBe(set.operator.find((t) => t.decl.name === "desk")!);

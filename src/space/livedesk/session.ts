@@ -199,8 +199,14 @@ type Shown = { id: string; label: string; kind: ActionEvent["kind"]; phase: Acti
  * question open for the card's keys, a clearer answer, or the 30 s timeout. Small on purpose: a wrong yes
  * is worse than a question left open.
  */
-const SPOKEN_YES = new Set(["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "go ahead", "do it", "yes please", "yes do it", "confirm", "confirmed", "correct", "是", "是的", "好", "好的", "可以", "行", "对", "确认", "没问题"]);
-const SPOKEN_NO = new Set(["no", "nope", "nah", "no thanks", "don't", "do not", "dont", "cancel", "stop", "wait", "不", "不要", "不用", "不行", "不可以", "别", "取消", "停", "算了"]);
+const SPOKEN_YES = new Set([
+  "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "go ahead", "do it", "yes please", "yes do it", "confirm", "confirmed", "correct",
+  // The question's own verb said back (the voice session of 2026-12-16: "删除" to "Delete this post?" was heard as a new request).
+  "delete", "delete it", "yes delete it", "post", "post it", "send", "send it", "publish", "publish it", "submit", "remove it",
+  "是", "是的", "好", "好的", "好吧", "可以", "行", "对", "对的", "嗯", "确认", "确定", "没问题", "没错",
+  "删", "删除", "删吧", "删掉", "删了吧", "发", "发吧", "发送", "发布", "发出去", "提交",
+]);
+const SPOKEN_NO = new Set(["no", "nope", "nah", "no thanks", "don't", "do not", "dont", "cancel", "stop", "wait", "不", "不要", "不用", "不行", "不可以", "别", "取消", "停", "算了", "不要不要", "先别", "别发", "别删", "不发", "不删"]);
 
 /** The person's whole final line, said while the Operator works and no question is open, that stops it at once. */
 const SPOKEN_STOP = new Set(["stop", "stop it", "stop that", "stop now", "cancel", "cancel it", "停", "停下", "停止", "停一下", "别动", "取消", "算了", "不要了"]);
@@ -281,6 +287,8 @@ export const NUDGE_LINE = "If the task is done, say so in one sentence; otherwis
  */
 export const FRAMES_WHILE_WORKING: boolean = false;
 export const FRAMES_RESUME_MS = 8000;
+/** An operate this soon after the person answered the Operator's question is that answer, not a new task. */
+const ANSWERED_RECENTLY_MS = 10_000;
 /** However the work went (a call withdrawn, a long confirm), held frames resume this long after the last call. */
 export const FRAMES_HOLD_MAX_MS = 30_000;
 /**
@@ -512,6 +520,9 @@ export class LiveSession {
   private actedSinceEvidence = false;
   /** The Operator's run going now (docs/livedesk.md#the-operator), and whether the voice was told it is still going. */
   private operatorRun: OperatorRun | undefined;
+  /** The Operator's confirm question open now (docs/livedesk.md#the-operator), and the last one the person answered. */
+  private opQuestion: string | undefined;
+  private opAnswered: { at: number; allow: boolean; question: string } | undefined;
   private operatorTold = false;
   /** The last run's report, for the voice's claim check. */
   private lastReport: OperatorReport | undefined;
@@ -945,9 +956,14 @@ export class LiveSession {
       },
       confirm: (question) => {
         // The Operator's question is asked aloud by the voice: it is told the words, the card shows them.
-        if (this.opSteps.has(id)) this.relayConfirm(question);
-        return this.confirm(question, signal);
+        if (!this.opSteps.has(id)) return this.confirm(question, signal);
+        this.relayConfirm(question);
+        this.opQuestion = question;
+        return this.confirm(question, signal).finally(() => {
+          if (this.opQuestion === question) this.opQuestion = undefined;
+        });
       },
+      answerQuestion: (allow) => this.answerOpen(allow, "tool"),
       operate: (o) => this.startOperator(o, id, signal),
       stopOperating: (why) => this.stopOperator(why),
       wantScreenshot: () => {
@@ -1734,11 +1750,32 @@ export class LiveSession {
     if (!this.confirms.size) return false;
     const allow = spokenAnswer(line);
     if (allow === null) return false;
-    // One question at a time (the confirm runs in the serial lane): the open one.
-    const open = [...this.confirms.values()].at(-1);
-    this.log(`confirm answered aloud: ${allow ? "yes" : "no"}`);
-    open?.finish(allow, "answer");
+    this.answerOpen(allow, "speech", line);
     return true;
+  }
+
+  /**
+   * Settles the open question (one at a time: the confirm runs in the serial lane), by the person's words
+   * or the voice model's `answer` tool; the question it answered, or undefined when none was open. An
+   * Operator's question answered from the transcript is told to the voice model, which would otherwise
+   * start the task again with operate (the voice session of 2026-12-16: fifteen times, nothing deleted).
+   */
+  private answerOpen(allow: boolean, by: "speech" | "tool", line?: string): string | undefined {
+    const open = [...this.confirms.values()].at(-1);
+    if (!open) return undefined;
+    const question = this.opQuestion;
+    this.log(`confirm answered ${by === "speech" ? "aloud" : "by the voice model"}: ${allow ? "yes" : "no"}`);
+    this.trace.add("confirm.answer", { by, allow, operator: question !== undefined });
+    this.unattended = 0;
+    open.finish(allow, "answer");
+    if (question !== undefined) {
+      this.opAnswered = { at: this.clock.now(), allow, question };
+      if (by === "speech")
+        this.rt?.sendText(
+          `The person's answer ${JSON.stringify((line ?? "").slice(0, 40))} was applied to the Operator's question "${question.slice(0, 200)}": ${allow ? "yes, so it goes on with the task" : "no, so it does not do it"}. Do not call operate for this: the same run carries on. Say at most a few words.`,
+        );
+    }
+    return question ?? "the question";
   }
 
   // ───────────── the Operator (docs/livedesk.md#the-operator) ─────────────
@@ -1754,7 +1791,23 @@ export class LiveSession {
     if (this.ended || signal.aborted) return Promise.reject(new Error("the session is ending"));
     const running = this.operatorRun;
     if (running) {
-      if (!o.replace) return Promise.reject(new Error(`the Operator is still on another task: "${running.task.slice(0, 200)}" (${running.stepsDone} steps so far). Call operate with replace: true to stop it and start this one, or stop_operating to stop it.`));
+      const task = `"${running.task.slice(0, 200)}" (${running.stepsDone} step${running.stepsDone === 1 ? "" : "s"} so far)`;
+      // Its question is open: the person's yes or no goes to it, a new run would throw it away.
+      if (this.opQuestion !== undefined)
+        return Promise.reject(
+          new Error(
+            `not started: the Operator is waiting for the person's answer to its question "${this.opQuestion.slice(0, 200)}" on ${task}. If the person answered, call answer with yes true or false; it goes on with the same run. Only if they want something else instead, call stop_operating first, then operate.`,
+          ),
+        );
+      const answered = this.opAnswered;
+      if (answered && this.clock.now() - answered.at < ANSWERED_RECENTLY_MS)
+        return Promise.reject(new Error(`not started: the person's ${answered.allow ? "yes" : "no"} to "${answered.question.slice(0, 120)}" was already given to the Operator, which carries on with ${task}. Do not start it again: wait for its report.`));
+      if (!o.replace)
+        return Promise.reject(
+          new Error(
+            `not started: the Operator is still on ${task}. If the person's words are about that same task (it did not work yet, try again), wait for its report: it is still trying, and its report says how it went. If they want something different now, call operate with replace: true; stop_operating stops it.`,
+          ),
+        );
       running.stop("replaced by a new task");
     }
     const task = this.taskOf.get(callId) ?? this.task;

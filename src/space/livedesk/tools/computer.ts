@@ -111,8 +111,21 @@ const NAMED: Record<string, KeySpec> = {
   end: { code: "End", key: "End" },
   pageup: { code: "PageUp", key: "PageUp" },
   pagedown: { code: "PageDown", key: "PageDown" },
+  pgup: { code: "PageUp", key: "PageUp" },
+  pgdn: { code: "PageDown", key: "PageDown" },
+  pgdown: { code: "PageDown", key: "PageDown" },
+  del: { code: "Delete", key: "Delete" },
+  forwarddelete: { code: "Delete", key: "Delete" },
+  bksp: { code: "Backspace", key: "Backspace" },
+  ret: { code: "Enter", key: "Enter" },
+  spacebar: { code: "Space", key: " " },
   plus: { code: "Equal", key: "+" },
 };
+
+/** A key's name as looked up: case, `_`, `-` and spaces aside (`page_down`, `Page-Down`, `ArrowUp` all match). */
+const keyKey = (name: string) => name.toLowerCase().replace(/[_\s-]+/g, "");
+/** The named keys, for the error of an unknown one. */
+const KEY_LIST = "enter (return), tab, esc (escape), space, backspace, delete (del), up, down, left, right (or arrowup…), home, end, pageup (page_up, pgup), pagedown (page_down, pgdn), f1-f12, or one character";
 for (let i = 1; i <= 12; i++) NAMED[`f${i}`] = { code: `F${i}`, key: `F${i}` };
 
 /** US layout: a character's physical key, and whether it needs shift. */
@@ -213,7 +226,7 @@ function systemRefusal(c: Chord, s: (typeof SYSTEM_CHORDS)[number], line: number
 
 /** One key name or character → its key and whether shift comes with it. */
 function keyOf(name: string): { spec: KeySpec; shift: boolean } | null {
-  const named = NAMED[name.toLowerCase()];
+  const named = name.length > 1 ? NAMED[keyKey(name)] : undefined;
   if (named) return { spec: named, shift: false };
   if ([...name].length !== 1) return null;
   if (/^[a-z]$/.test(name)) return { spec: { code: `Key${name.toUpperCase()}`, key: name }, shift: false };
@@ -249,9 +262,9 @@ function parseChord(text: string): Chord | string {
   // A modifier alone (`key shift`) is pressed and released like any key.
   const lone = MODS[keyName.toLowerCase()];
   if (lone) return { mods, key: lone, text };
-  if (SYSTEM_KEYS.has(keyName.toLowerCase())) return `"${keyName}" is a system key (media, volume, brightness, Mission Control…): no tool here presses it; tell the person plainly that it is not supported and that they can press it themself`;
+  if (SYSTEM_KEYS.has(keyKey(keyName))) return `"${keyName}" is a system key (media, volume, brightness, Mission Control…): no tool here presses it; tell the person plainly that it is not supported and that they can press it themself`;
   const k = keyOf(keyName);
-  if (!k) return `unknown key "${keyName}"`;
+  if (!k) return `unknown key "${keyName}"; the keys are ${KEY_LIST}`;
   if (k.shift && !mods.includes(SHIFT)) mods.push(SHIFT);
   return { mods, key: k.spec, text };
 }
@@ -541,7 +554,7 @@ class Runner {
 }
 
 const DESCRIPTION = `Mouse and keyboard input for one app, in the background: it goes to that app alone (app; else the app this request already named, opened or activated; only when there is none, the app in front, and the result says so), the person's own pointer does not move and their keyboard stays theirs. One command a line, run in order; coordinates are on a 0 to 1000 grid of the whole screen as the screenshot shows it (0 0 top left, 1000 1000 bottom right), and a pointer line must land on that app's own window where it is visible.
-Commands: click x y "name" | double x y "name" | right x y "name" | move x y | drag x1 y1 x2 y2 | scroll x y dx dy (pixels, dy > 0 scrolls down) | type "text" (a JSON string: \\n is Enter, \\" a quote) | key cmd+shift+s (modifiers cmd ctrl alt shift; keys enter tab esc space backspace delete up down left right home end pageup pagedown f1-f12 or one character; several chords separated by spaces) | wait ms (at most 5000).
+Commands: click x y "name" | double x y "name" | right x y "name" | move x y | drag x1 y1 x2 y2 | scroll x y dx dy (pixels: dy > 0 scrolls down, the content moves up and you see what is below; dy < 0 scrolls up) | type "text" (a JSON string: \\n is Enter, \\" a quote) | key cmd+shift+s (modifiers cmd ctrl alt shift; keys enter tab esc space backspace delete up down left right home end pageup pagedown f1-f12 or one character, names as page_down or PageDown too; several chords separated by spaces) | wait ms (at most 5000).
 Always give the name of what you click as the screen shows it, a JSON string after the point (click 470 175 "Show 70 posts"): the click goes to the centre of the element of that name nearest the point, and is refused once when none is near; leave it out only for what has no name (a spot on a canvas). In a browser or an Electron app, click straight from the screenshot this way (no ui_snapshot first) and scroll with scroll x y dx dy at the place to scroll. Each pointer line is delivered one way at a time and the result says which (rung): a native button by accessibility, a browser's page by the browser's own route, else as a mouse event; when the result says screen: no visible change, it names the next way to try with from. A hover (move) does not reach a browser's page in the background. System shortcuts (cmd+space, cmd+tab, ctrl+arrows, F11, cmd+shift+4…) are the system's, not the app's: they are refused; to show the desktop or switch, hide or minimise apps use desk. In a native app prefer ui_act when the element has a ref. The result says whether the screen changed, and a sharp screenshot follows the batch (some apps ignore input they get in the background). Example:
 click 500 40 "Address and search bar"
 type "weather in Seoul\\n"
@@ -978,6 +991,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
           window: { type: "string", description: "Part of the title of the app's window the input is for, when the task names a window: it is acted on where it is, also covered or on another desktop. Default the request's target window, if any." },
           from: { type: "string", enum: ["private", "borrow"], description: 'Background clicks only: start the click at a later way of delivering it, when the result said so because the last one did not take ("private", then "borrow"). Default: the first that fits the app.' },
           ...(allowed ? { foreground: { type: "boolean", description: "Use the real pointer and keyboard (the person allowed it). Default false: the background." } } : {}),
+          irreversible: { type: "boolean", description: "true when this input posts, sends, publishes, deletes, pays or submits something: it needs the person's yes (confirm) first." },
         },
         required: ["commands"],
       },

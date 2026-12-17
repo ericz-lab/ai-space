@@ -21,12 +21,114 @@ export const OPERATOR_MAX_STEPS = 25;
 export const OPERATOR_WALL_MS = 5 * 60_000;
 /** One model request gives up after this. */
 export const OPERATOR_REQUEST_MS = 45_000;
+/** Steps the gate refused (docs/livedesk.md#irreversible-steps) before the run ends as needs_person. */
+export const OPERATOR_GATE_REFUSALS = 3;
 /** Actions in a row that changed nothing visible (or were not run) end the run: it is stuck. */
 export const OPERATOR_STUCK_STEPS = 4;
 /** A rate limit that names a wait up to this long is waited out once; a longer one ends the run. */
 const RETRY_WAIT_MAX_MS = 20_000;
 /** A tool's result as the model reads it is cut to this. */
 const RESULT_CHARS = 1500;
+
+/**
+ * Words of an action that cannot be undone or leaves the machine (docs/livedesk.md#irreversible-steps): a
+ * click whose declared name holds one of them, Enter in a task whose wording does, or a call flagged
+ * `irreversible`, runs only after a `confirm` of the run was answered yes since the text was last typed.
+ * English as whole words, Chinese as parts of the name. Small and plain on purpose: it is a best-effort gate.
+ */
+const IRREVERSIBLE_EN = ["post", "repost", "publish", "send", "submit", "delete", "remove", "discard", "erase", "pay", "purchase", "buy", "checkout", "order", "transfer", "tweet", "reply", "share", "confirm", "unsubscribe", "deactivate"];
+const IRREVERSIBLE_ZH = ["发布", "发送", "发帖", "发表", "推文", "删除", "移除", "丢弃", "提交", "支付", "付款", "购买", "下单", "转账", "回复", "分享", "确认"];
+const IRREVERSIBLE_RE = new RegExp(`\\b(${IRREVERSIBLE_EN.join("|")})(ed|s|ing)?\\b|${IRREVERSIBLE_ZH.join("|")}`, "i");
+/** Whether a name or a task's wording says something irreversible. */
+export const irreversibleWords = (text: string): string | undefined => IRREVERSIBLE_RE.exec(text.normalize("NFKC"))?.[0];
+
+/**
+ * What a step does that the gate looks at: the irreversible thing it would do (or why it cannot tell), and
+ * what it changes before that: `typed`, the texts of its type lines; `content`, any other change of the
+ * content (keys, a `setValue`).
+ */
+type GateLook = { needs?: string; unnamed?: string; content: boolean; typed: string[] };
+
+/**
+ * The gate's reading of one Operator call (docs/livedesk.md#irreversible-steps). `computer`: each click
+ * line's quoted name, Enter (a key line, or a typed newline) when the task's wording is irreversible, and the
+ * call's `irreversible` flag; a click with no name in such a task cannot be judged and is refused until named.
+ * Typed text or keys before such a line in the same call are a change after any yes, so that call is refused
+ * too. `ui_act` press or confirm in such a task needs the yes as well. Everything else passes.
+ */
+export function gateLook(call: ToolCall, task: string): GateLook {
+  const taskWord = irreversibleWords(task);
+  const out: GateLook = { content: false, typed: [] };
+  if (call.name === "ui_act") {
+    const action = call.args.action;
+    if (action === "setValue") return { ...out, content: true };
+    if ((action === "press" || action === "confirm") && taskWord) return { ...out, needs: `${action} in a task that says "${taskWord}"` };
+    return out;
+  }
+  if (call.name !== "computer" || typeof call.args.commands !== "string") return out;
+  const flagged = call.args.irreversible === true ? "this input (marked irreversible)" : undefined;
+  for (const raw of call.args.commands.split("\n")) {
+    const line = raw.trim();
+    const click = /^(click|double|right)\s+\S+\s+\S+(?:\s+(.*))?$/i.exec(line);
+    if (click) {
+      const name = nameOf(click[2]);
+      const word = name ? irreversibleWords(name) : undefined;
+      if (word) return { ...out, needs: flagged ?? `a click on ${JSON.stringify(name)}` };
+      if (!name && taskWord) return { ...out, unnamed: `a click with no name in a task that says "${taskWord}"` };
+      continue;
+    }
+    const key = /^key\s+(.*)$/i.exec(line);
+    if (key) {
+      if (taskWord && /(^|[\s+])(enter|return|ret)(\s|$)/i.test(key[1] ?? "")) return { ...out, needs: flagged ?? `Enter in a task that says "${taskWord}"` };
+      out.content = true;
+      continue;
+    }
+    const type = /^type\s+(.*)$/i.exec(line);
+    if (type) {
+      const text = typedOf(type[1]);
+      if (taskWord && text.includes("\n")) return { ...out, typed: [...out.typed, text], needs: flagged ?? `a typed newline (Enter) in a task that says "${taskWord}"` };
+      out.typed.push(text);
+    }
+  }
+  return flagged ? { ...out, needs: flagged } : out;
+}
+
+/** Text as the gate compares it: compatibility forms, case, quotes and white space aside. */
+const gateNorm = (t: string) =>
+  t
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/["'“”‘’「」『』]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** Typed text the person already heard: every piece of it is in the question they said yes to. */
+const heard = (typed: string[], question: string) => typed.every((t) => !gateNorm(t) || gateNorm(question).includes(gateNorm(t)));
+
+/** A type line's text as it is typed (a trailing newline kept: it is Enter). */
+function typedOf(rest: string | undefined): string {
+  try {
+    const v: unknown = JSON.parse(rest?.trim() ?? "");
+    return typeof v === "string" ? v : "";
+  } catch {
+    return "";
+  }
+}
+
+/** A click line's name: its JSON string, else the rest of the line, quotes aside. */
+function nameOf(rest: string | undefined): string | undefined {
+  const t = rest?.trim();
+  if (!t) return undefined;
+  if (t.startsWith('"')) {
+    try {
+      const v: unknown = JSON.parse(t);
+      if (typeof v === "string") return v.trim() || undefined;
+    } catch {
+      /* not one JSON string: the rest as it is */
+    }
+  }
+  return t.replace(/^["'“”‘’]+|["'“”‘’]+$/g, "").trim() || undefined;
+}
 
 /** `finish(outcome, summary)`: the Operator's last call, handled by the run itself. */
 export const FINISH_DECL: ToolDecl = {
@@ -126,6 +228,11 @@ export class OperatorRun {
     const history: Done[] = [];
     let last = "This is the first step: nothing was done yet.";
     let refusedDone = false;
+    // The gate (docs/livedesk.md#irreversible-steps): the step a confirm of this run was answered yes after, and the last step that changed the content.
+    let yesAt = -1;
+    let yesQuestion = "";
+    let contentAt = -1;
+    let gated = 0;
     let silent = 0;
     let stuck = 0;
     let error: string | undefined;
@@ -206,6 +313,23 @@ export class OperatorRun {
         last = `There is no tool named ${call.name}.`;
         continue;
       }
+      const look = gateLook(call, this.task);
+      // Text typed in the same call before the irreversible line counts unless the question that got the yes quoted it.
+      const changesFirst = look.content || (look.typed.length > 0 && !heard(look.typed, yesQuestion));
+      if (look.unnamed || (look.needs && (yesAt < 0 || yesAt <= contentAt || changesFirst))) {
+        // Nothing is run: the model is told what the session wants first.
+        gated++;
+        const why = look.unnamed
+          ? `Not run: ${look.unnamed}. Name what you click, as the screen shows it (click x y "name"), so the session can tell whether it posts, sends or deletes.`
+          : changesFirst && yesAt > contentAt
+            ? `Not run: ${look.needs} would act right after text typed in the same call. Type first, then call confirm quoting the exact text and the target, then do the click (or Enter) alone, only on yes.`
+            : `Not run: ${look.needs} cannot be undone or leaves this machine, and ${yesAt < 0 ? "no confirm of this task was answered yes" : "the text changed after the person's yes"}. Call confirm now with one short question that quotes the exact text and names the target (for example "Post "…" on X now?" or "Delete this post on X?"), then do it only on yes.`;
+        d.trace("operator.gate", { step: this.steps + 1, ...(look.needs ? { needs: look.needs.slice(0, 120) } : {}), ...(look.unnamed ? { unnamed: true } : {}), yesAt, contentAt });
+        history.push({ call, assistant, result: JSON.stringify({ ok: false, code: "NEEDS_YES", error: why }) }, ...extra);
+        last = why;
+        if (gated >= OPERATOR_GATE_REFUSALS) return end("needs_person", `Stopped: the step "${stepLabel(call)}" needs the person's yes first, and the Operator did not ask for it.`);
+        continue;
+      }
       this.steps++;
       this.current = stepLabel(call);
       d.status("step", this.current, { step: this.steps });
@@ -229,6 +353,12 @@ export class OperatorRun {
         continue;
       }
       const result = s.outcome.kind === "failed" ? { ok: false, error: s.outcome.error } : (s.result ?? { ok: true });
+      if (call.name === "confirm") {
+        if (s.outcome.kind === "ok" && isFields(result) && result.allowed === true) {
+          yesAt = this.steps;
+          yesQuestion = typeof call.args.question === "string" ? call.args.question : "";
+        }
+      } else if (s.outcome.kind === "ok" && !s.notRun && (look.content || (look.typed.length > 0 && !(yesAt > contentAt && heard(look.typed, yesQuestion))))) contentAt = this.steps;
       if (s.changed) {
         this.changed.push(this.current);
         stuck = 0;

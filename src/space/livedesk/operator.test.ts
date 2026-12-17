@@ -5,7 +5,7 @@ import { ModelGateway } from "../gateway/service.ts";
 import { loadLivedeskConfig } from "./config.ts";
 import { FakeOperatorModel } from "./fake_model.ts";
 import { resolveOperator } from "./index.ts";
-import { gatewayOperatorModel, type OperatorDeps, OperatorModelError, OperatorRun, type OperatorRow, parseChat, stepLabel } from "./operator.ts";
+import { gateLook, gatewayOperatorModel, irreversibleWords, OPERATOR_GATE_REFUSALS, type OperatorDeps, OperatorModelError, OperatorRun, type OperatorRow, parseChat, stepLabel } from "./operator.ts";
 import { operatorPrompt } from "./prompt.ts";
 import type { Tool } from "./types.ts";
 
@@ -144,6 +144,88 @@ describe("OperatorRun", () => {
     expect(acted).toBe(1);
     expect(r).toMatchObject({ outcome: "done", changed: ['computer click 1 1 "A"'] });
     expect(JSON.stringify(model.requests[1]!.messages)).toContain("one action per step");
+  });
+
+  describe("the gate on irreversible steps", () => {
+    const c = (commands: string, extra: Record<string, unknown> = {}) => ({ id: "x", name: "computer", args: { commands, ...extra } });
+    const step = (result: Record<string, unknown>, changed: boolean) => ({ outcome: { kind: "ok" as const, result }, result, changed, toolMs: 0 });
+    const yes = step({ ok: true, allowed: true }, false);
+    const no = step({ ok: true, allowed: false }, false);
+    const did = step({ ok: true }, true);
+    /** A run whose model makes `calls` in order, then finishes; what it ran, and what the session told it. */
+    async function runOf(task: string, calls: { name: string; args: Record<string, unknown> }[], answer: (name: string) => typeof yes = (n) => (n === "confirm" ? yes : did)) {
+      const model = new FakeOperatorModel((n) => {
+        const call = calls[n - 1];
+        return { calls: [call ? { id: `f${n}`, ...call } : { id: "end", name: "finish", args: { outcome: "done", summary: "Done." } }] };
+      });
+      const ran: string[] = [];
+      const d = deps(model, async (call) => (ran.push(call.name === "computer" ? String(call.args.commands) : call.name), answer(call.name)));
+      d.tools = [tool("computer"), tool("confirm"), tool("ui_act")];
+      const report = await new OperatorRun(task, undefined, d).run();
+      return { report, ran, said: JSON.stringify(model.requests.map((r) => r.messages)) };
+    }
+
+    test("words: whole English words with their endings, Chinese as parts, full-width folded", () => {
+      expect(["Post", "Reposted", "Send it", "删除这条", "发帖", "ＰＯＳＴ", "Delete"].map((t) => irreversibleWords(t)?.toLowerCase())).toEqual(["post", "reposted", "send", "删除", "发帖", "post", "delete"]);
+      expect(["Posts tab", "Poster", "Compose", "Sending"].map((t) => irreversibleWords(t)?.toLowerCase())).toEqual(["posts", undefined, undefined, "sending"]);
+      expect(irreversibleWords("Postal code")).toBeUndefined();
+    });
+
+    test("gateLook: a named click, Enter or a typed newline in such a task, the flag, ui_act press", () => {
+      expect(gateLook(c('click 500 500 "Post"'), "open X")).toMatchObject({ needs: 'a click on "Post"' });
+      expect(gateLook(c('click 500 500 "Home"'), "post hello on X")).toEqual({ content: false, typed: [] });
+      expect(gateLook(c("click 500 500"), "post hello on X")).toMatchObject({ unnamed: expect.stringContaining("no name") });
+      expect(gateLook(c("click 500 500"), "open the menu")).toEqual({ content: false, typed: [] });
+      expect(gateLook(c("key enter"), "send the mail")).toMatchObject({ needs: expect.stringContaining("Enter") });
+      expect(gateLook(c("key enter"), "open the file")).toMatchObject({ content: true });
+      expect(gateLook(c('type "hi\\n"'), "reply hi")).toMatchObject({ needs: expect.stringContaining("newline"), typed: ["hi\n"] });
+      expect(gateLook(c('type "hello"'), "post hello")).toEqual({ content: false, typed: ["hello"] });
+      expect(gateLook(c("click 1 1 \"Next\"", { irreversible: true }), "x")).toMatchObject({ needs: "this input (marked irreversible)" });
+      expect(gateLook({ id: "u", name: "ui_act", args: { action: "press" } }, "delete the draft")).toMatchObject({ needs: expect.stringContaining("press") });
+      expect(gateLook({ id: "u", name: "ui_act", args: { action: "setValue" } }, "x")).toMatchObject({ content: true });
+    });
+
+    test("a click on Post without a yes is not run; after confirm yes it is", async () => {
+      const { report, ran, said } = await runOf("post the draft on X", [
+        { name: "computer", args: { commands: 'click 900 600 "Post"' } },
+        { name: "confirm", args: { question: "Post the draft on X now?" } },
+        { name: "computer", args: { commands: 'click 900 600 "Post"' } },
+      ]);
+      expect(ran).toEqual(["confirm", 'click 900 600 "Post"']);
+      expect(said).toContain("NEEDS_YES");
+      expect(report).toMatchObject({ outcome: "done" });
+    });
+
+    test("no from the person: the click stays refused, and three refusals end the run for the person", async () => {
+      const post = { name: "computer", args: { commands: 'click 900 600 "发帖"' } };
+      const { report, ran } = await runOf("发帖", [{ name: "confirm", args: { question: "发吗？" } }, post, post, post, post], (n) => (n === "confirm" ? no : did));
+      expect(ran).toEqual(["confirm"]);
+      expect(report).toMatchObject({ outcome: "needs_person", summary: expect.stringContaining("needs the person's yes") });
+      expect(OPERATOR_GATE_REFUSALS).toBe(3);
+    });
+
+    test("text typed after the yes needs a new yes; text the question quoted does not", async () => {
+      const changed = await runOf("post hello on X", [
+        { name: "confirm", args: { question: 'Post "hello" on X now?' } },
+        { name: "computer", args: { commands: 'type "hello, polished"' } },
+        { name: "computer", args: { commands: 'click 900 600 "Post"' } },
+      ]);
+      expect(changed.ran).toEqual(["confirm", 'type "hello, polished"']);
+      expect(changed.said).toContain("the text changed after the person's yes");
+      const quoted = await runOf("post hello on X", [
+        { name: "computer", args: { commands: 'type "hello"' } },
+        { name: "confirm", args: { question: 'Post "hello" on X now?' } },
+        { name: "computer", args: { commands: 'click 900 600 "Post"' } },
+      ]);
+      expect(quoted.ran).toEqual(['type "hello"', "confirm", 'click 900 600 "Post"']);
+      // Typing and posting in one call is refused even after a yes, unless the question quoted that text.
+      const together = await runOf("post hi on X", [
+        { name: "confirm", args: { question: "Post it?" } },
+        { name: "computer", args: { commands: 'type "hi there"\nclick 900 600 "Post"' } },
+      ]);
+      expect(together.ran).toEqual(["confirm"]);
+      expect(together.said).toContain("Type first, then call confirm");
+    });
   });
 
   test("the step label redacts typed text", () => {

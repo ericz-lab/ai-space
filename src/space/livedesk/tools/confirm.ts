@@ -32,3 +32,32 @@ export const confirmTool: Tool = {
     return { allowed: await ctx.confirm(question) };
   },
 };
+
+/**
+ * `answer(yes)`: the person's yes or no to the question open now (the Operator's, which the voice model was
+ * asked to put to them), as the voice model heard it. In the background lane: the question holds the serial
+ * lane, so a serial call would wait behind the very question it answers. A plain yes or no in the transcript
+ * settles the question by itself (session.ts `spokenAnswer`), and the voice model is told so.
+ */
+export const answerTool: Tool = {
+  decl: {
+    name: "answer",
+    description:
+      'Give the person\'s answer to the question the Operator asked them (the session told you its words), when they answered it in their own words: answer({"yes":true}) when they agreed, answer({"yes":false}) when they did not. The Operator goes on with the same task, or does not do the step. Never call operate for an answer. Example: answer({"yes":true})',
+    parameters: {
+      type: "object",
+      properties: { yes: { type: "boolean", description: "true: the person said yes; false: they said no." } },
+      required: ["yes"],
+    },
+  },
+  scheduling: "silent",
+  lane: "background",
+  effect: "none",
+  async run(args, ctx) {
+    if (typeof args.yes !== "boolean") return { ok: false, error: "yes must be true or false" };
+    const q = ctx.answerQuestion?.(args.yes);
+    // Never silent when nothing was open: the voice model must hear that its answer went nowhere.
+    if (!q) throw new Error("no question is open: the answer went nowhere (it may have been settled from the person's words already, or timed out)");
+    return { ok: true, answered: q, yes: args.yes };
+  },
+};

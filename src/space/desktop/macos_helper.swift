@@ -1179,6 +1179,7 @@ final class Input {
 
   func post(_ e: CGEvent?) {
     guard let e else { return }
+    stampNow(e)
     if let t = target {
       e.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(t))
       e.postToPid(t)
@@ -3111,10 +3112,16 @@ let axNamedReach: CGFloat = 240
 /// The most elements `find_named` reads.
 let axNamedMaxNodes = 4000
 
-/// A name as compared: lower case, white space folded, quotes and a trailing ellipsis left out.
+/// A name as compared: compatibility forms folded (full-width letters and punctuation, an ellipsis
+/// character as three dots), lower case, white space folded, quotes and apostrophes left out wherever they
+/// are (a model writes "What's happening?" where the page has "What’s happening?"), and a trailing ellipsis,
+/// dot or colon left out.
 func axNorm(_ s: String) -> String {
-  s.lowercased().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-    .trimmingCharacters(in: CharacterSet(charactersIn: "\"'\u{201C}\u{201D}\u{2018}\u{2019}.:\u{2026} "))
+  let quotes = CharacterSet(charactersIn: "\"'`\u{201C}\u{201D}\u{201E}\u{2018}\u{2019}\u{201A}\u{2032}\u{00B4}\u{300C}\u{300D}\u{300E}\u{300F}")
+  let folded = s.precomposedStringWithCompatibilityMapping.lowercased()
+  let bare = String(String.UnicodeScalarView(folded.unicodeScalars.filter { !quotes.contains($0) }))
+  return bare.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    .trimmingCharacters(in: CharacterSet(charactersIn: ".:\u{2026} "))
 }
 
 /// The distance from `p` to the nearest point of `f` (0 inside it).
@@ -3982,6 +3989,7 @@ final class PrivateRoad {
     sl.setIntField(e, 7, subtype)  // 3: the subtype a real click carries; 0 for moves of a drag
     sl.setIntField(e, 58, group)  // one gesture
     stamp(e, at)
+    stampNow(e)
     sl.postToPid(pid, e)
     if pauseUs > 0 { usleep(pauseUs) }
   }
@@ -4015,6 +4023,7 @@ final class PrivateRoad {
         }
         e.location = p
         stamp(e, p)
+        stampNow(e)
         sl.postToPid(pid, e)
         usleep(16_000)
       }
@@ -4044,6 +4053,7 @@ final class PrivateRoad {
             units.withUnsafeBufferPointer { e.keyboardSetUnicodeString(stringLength: units.count, unicodeString: $0.baseAddress) }
           }
           e.flags = flags
+          stampNow(e)
           _ = sl.authenticate(e, pid)
           sl.postToPid(pid, e)
           usleep(8_000)
@@ -4051,6 +4061,17 @@ final class PrivateRoad {
       }
     }
   }
+}
+
+/// Every event the helper makes carries the time it is sent. `CGEvent(...)` leaves its timestamp at 0, which
+/// the window server does not fill in on the private route (`SLEventPostToPid`) nor on `postToPid`: Chrome
+/// then dates the click to the Mac's start, before the page's time origin (the page sees `timeStamp` 0), and
+/// a click that makes a soft navigation (X's Post: a URL change by the History API, then new content painted)
+/// trips the renderer's check in Blink's SoftNavigationHeuristics that the interaction came after the
+/// document's start: the tab crashed (Chrome 158 and 159, 2026-12-16, docs/livedesk.md#the-crash-on-x).
+/// CGEventTimestamp is nanoseconds of the uptime clock (NSEvent's `timestamp` reads it back as seconds).
+func stampNow(_ e: CGEvent) {
+  e.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
 }
 
 /// When the private rung last posted (uptime): its events may count in the HID state's idle times.
@@ -4155,6 +4176,7 @@ func borrowInput(_ pid: pid_t, _ input: RoadInput, _ region: CGRect) throws -> [
       throw AxFail("FAILED", "a mouse event could not be made")
     }
     e.setIntegerValueField(.mouseEventClickState, value: state)
+    stampNow(e)
     e.post(tap: .cghidEventTap)
     if pauseUs > 0 { usleep(pauseUs) }
   }
@@ -4177,6 +4199,7 @@ func borrowInput(_ pid: pid_t, _ input: RoadInput, _ region: CGRect) throws -> [
         throw AxFail("FAILED", "a wheel event could not be made")
       }
       e.location = p
+      stampNow(e)
       e.post(tap: .cghidEventTap)
       usleep(8_000)
     }

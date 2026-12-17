@@ -3,7 +3,7 @@ import { CHECK_AFTER_MS, CHECK_DOUBT_NOTICE, EARLY_CHECK_AFTER_MS, CHECK_NOTICE,
 import { EVIDENCE_POLL_MS, EVIDENCE_SNAP_CAP_MS, EVIDENCE_WIDTH, EVIDENCE_WINDOW_WIDTH, LATE_NOTE, PROVED_NOTE, SETTLE_TABLE } from "./evidence.ts";
 import type { TraceSink } from "./trace.ts";
 import { screenshotTool } from "./tools/screenshot.ts";
-import { confirmTool } from "./tools/confirm.ts";
+import { answerTool, confirmTool } from "./tools/confirm.ts";
 import { operateTool, stopOperatingTool } from "./tools/operate.ts";
 import { FakeOperatorModel, type OperatorScript } from "./fake_model.ts";
 import { type AppWindow, Cancelled, type AxSnapshot, type DeskHost, type DeskInput, type Effect, type RealtimeAdapter, type RealtimeEvent, type RealtimeOpen, type RealtimeSession, type Scheduling, type ServerMessage, type Tool, type ToolContext } from "./types.ts";
@@ -845,6 +845,9 @@ describe("confirm", () => {
   test("spokenAnswer: whole lines only, both languages", () => {
     expect(["yes", "Yes.", "OK!", "go ahead", "好的。", "是的", "确认"].map(spokenAnswer)).toEqual([true, true, true, true, true, true, true]);
     expect(["no", "Nope.", "don't", "Cancel!", "不要", "算了"].map(spokenAnswer)).toEqual([false, false, false, false, false, false]);
+    // The words of an irreversible step, said as the answer (the voice session of 2026-12-16).
+    expect(["Post it.", "send", "Delete it!", "发吧", "删除", "提交"].map(spokenAnswer)).toEqual([true, true, true, true, true, true]);
+    expect(["别发", "先别", "不删"].map(spokenAnswer)).toEqual([false, false, false]);
     expect(["yes but wait", "no idea", "what", "", "好的但是先等等"].map(spokenAnswer)).toEqual([null, null, null, null, null]);
   });
 });
@@ -2235,7 +2238,7 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
     const act = handTool("computer", "serial", "when_idle", "screen");
     const models: FakeOperatorModel[] = [];
     const s = setup({
-      tools: [operateTool(), stopOperatingTool, confirmTool],
+      tools: [operateTool(), stopOperatingTool, answerTool, confirmTool],
       ...(o.evidence ? { evidence: o.evidence } : {}),
       operator: {
         tools: [act.tool, confirmTool, ...(o.extra ?? [])],
@@ -2384,6 +2387,68 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
     expect(t.s.socket.of("confirm.done")).toEqual([expect.objectContaining({ allow: true, reason: "answer" })]);
     expect(JSON.stringify(t.models[0]!.requests[1]!.messages)).toContain('{\\"allowed\\":true}');
     expect(t.report()).toEqual([expect.objectContaining({ outcome: "needs_person" })]);
+  });
+
+  describe("the person's answer goes to the waiting Operator (the voice session of 2026-12-16)", () => {
+    // The trace: the Operator asked "Post it now?", the voice heard "yes" and called operate(replace: true) with
+    // the answer as a new task; that killed the waiting run, the new one asked again, and so on.
+    const asking = () => op((n) => (n === 1 ? call("confirm", { question: 'Post "hello" on X now?' }) : call("finish", { outcome: "needs_person", summary: "Asked." })));
+    const texts = (t: ReturnType<typeof op>) => t.s.adapter.last.sent.filter((m): m is Extract<Sent, { kind: "text" }> => m.kind === "text").map((m) => m.text);
+
+    test("operate while the Operator waits for an answer is refused, replace or not, and the run lives on; answer resolves it", async () => {
+      const t = asking();
+      await t.s.start();
+      t.s.call("v1", "operate", { task: "post hello on X" });
+      await flush();
+      expect(t.s.socket.of("confirm").length).toBe(1);
+      t.s.call("v2", "operate", { task: "yes, post it", replace: true });
+      await flush();
+      const refused = t.s.adapter.last.results().find((r) => r.id === "v2")!.result as Record<string, unknown>;
+      expect(String(refused.error)).toContain("waiting for the person's answer");
+      expect(String(refused.error)).toContain("call answer");
+      // The waiting run was not stopped and no second run began.
+      expect(t.models.length).toBe(1);
+      expect(t.s.adapter.last.results().find((r) => r.id === "v1")).toBeUndefined();
+      t.s.call("v3", "answer", { yes: true });
+      await flush();
+      expect(t.s.adapter.last.results().find((r) => r.id === "v3")).toMatchObject({ scheduling: "silent", result: { ok: true, yes: true } });
+      expect(t.s.socket.of("confirm.done")).toEqual([expect.objectContaining({ allow: true })]);
+      expect(JSON.stringify(t.models[0]!.requests[1]!.messages)).toContain('{\\"allowed\\":true}');
+      expect(t.report().at(-1)).toMatchObject({ outcome: "needs_person" });
+      expect(t.s.session.trace.events.filter((e) => e.ev === "confirm.answer")).toEqual([expect.objectContaining({ by: "tool", allow: true })]);
+    });
+
+    test("a spoken yes answers it directly and the voice is told; an operate right after is refused as already answered", async () => {
+      // After the yes the run goes on to its Post click (a step that is still running).
+      const t = op((n) => (n === 1 ? call("confirm", { question: 'Post "hello" on X now?' }) : call("computer", { commands: 'click 900 600 "Post"' })));
+      await t.s.start();
+      t.s.call("v1", "operate", { task: "post hello on X" });
+      await flush();
+      t.s.adapter.last.emit({ type: "transcript", role: "user", text: "Post it.", final: true });
+      await flush();
+      expect(t.s.socket.of("confirm.done")).toEqual([expect.objectContaining({ allow: true, reason: "answer" })]);
+      expect(texts(t).some((x) => x.includes("was applied to the Operator's question") && x.includes("Do not call operate"))).toBe(true);
+      t.s.call("v2", "operate", { task: "post it", replace: true });
+      await flush();
+      expect(String((t.s.adapter.last.results().find((r) => r.id === "v2")!.result as Record<string, unknown>).error)).toContain("already given");
+      expect(t.models.length).toBe(1);
+      // The click it was waiting for runs: the gate saw the yes.
+      expect(t.act.runs.length).toBe(1);
+    });
+
+    test("a spoken no answers it as no; answer with nothing open is an error", async () => {
+      const t = asking();
+      await t.s.start();
+      t.s.call("v0", "answer", { yes: true });
+      await flush();
+      expect(JSON.stringify(t.s.adapter.last.results().find((r) => r.id === "v0")!.result)).toContain("no question is open");
+      t.s.call("v1", "operate", { task: "post hello on X" });
+      await flush();
+      t.s.adapter.last.emit({ type: "transcript", role: "user", text: "别发", final: true });
+      await flush();
+      expect(t.s.socket.of("confirm.done")).toEqual([expect.objectContaining({ allow: false })]);
+      expect(JSON.stringify(t.models[0]!.requests[1]!.messages)).toContain('{\\"allowed\\":false}');
+    });
   });
 
   test("limits: the step cap and actions that change nothing end the run as failed", async () => {

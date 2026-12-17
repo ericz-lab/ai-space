@@ -112,10 +112,28 @@ describe("parseCommands", () => {
     expect(bad("key").error).toContain("which key");
     expect(bad("key hyper+s").error).toContain('unknown modifier "hyper"');
     expect(bad("key cmd+foo").error).toContain('unknown key "foo"');
+    // The error lists the names there are (a model sent page_down twice in the voice session of 2026-12-16).
+    expect(bad("key cmd+foo").error).toContain("pagedown (page_down, pgdn)");
     expect(bad("wait 6000").error).toContain("at most 5000");
     expect(bad("wait -1").line).toBe(1);
     expect(bad("").error).toBe("no commands");
     expect(bad(Array(51).fill("wait 1").join("\n")).line).toBe(51);
+  });
+});
+
+describe("key names", () => {
+  test("aliases: page_down, PageDown, pgdn, page-up, return, esc, del, ArrowUp, Arrow_Down", () => {
+    const keyOf = (line: string) => {
+      const p = parseCommands(line);
+      if (!p.ok) throw new Error(p.error);
+      const l = p.lines[0] as { op: string; chords: Chord[] };
+      return l.chords.map((c) => [...c.mods.map((m) => m.code), c.key.code].join("+")).join(" ");
+    };
+    expect(["key page_down", "key PageDown", "key pgdn", "key Page-Down", "key PAGE_DOWN"].map(keyOf)).toEqual(Array(5).fill("PageDown"));
+    expect(["key page_up", "key pgup"].map(keyOf)).toEqual(["PageUp", "PageUp"]);
+    expect(["key return", "key Enter", "key esc", "key Escape", "key del", "key ArrowUp", "key arrow_down", "key cmd+page_down"].map(keyOf)).toEqual(["Enter", "Enter", "Escape", "Escape", "Delete", "ArrowUp", "ArrowDown", "MetaLeft+PageDown"]);
+    // One character is still that character's key.
+    expect(["key -", "key a", "key A"].map(keyOf)).toEqual(["Minus", "KeyA", "ShiftLeft+KeyA"]);
   });
 });
 

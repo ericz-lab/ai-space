@@ -11,13 +11,13 @@
  * window forward briefly for keys, a page's scroll and drags (docs/livedesk.md#brief-front).
  *
  * `operator` (docs/livedesk.md#the-operator): the voice model hands screen work to the Operator with `operate`
- * and keeps only `desk` (instant system actions the person asks for), `screenshot`, notes, `confirm` and
- * `delegate`; the Operator gets the tools that act (`open_app`, `computer`, `ui_snapshot`, `ui_act`, `desk`,
+ * and keeps only `answer` (the person's yes or no to the Operator's question), `desk` (instant system actions the
+ * person asks for), `screenshot`, notes, `confirm` and `delegate`; the Operator gets the tools that act (`open_app`, `computer`, `ui_snapshot`, `ui_act`, `desk`,
  * `screenshot`, `confirm`), sharing the request's target with the voice's `desk`.
  */
 import type { Tool } from "../types.ts";
 import { computerTool, HUMAN } from "./computer.ts";
-import { confirmTool } from "./confirm.ts";
+import { answerTool, confirmTool } from "./confirm.ts";
 import { delegateTool } from "./delegate.ts";
 import { deskTool } from "./desk.ts";
 import { noteTools } from "./note.ts";
@@ -37,7 +37,7 @@ export function buildTools(opts: { viewOnly: boolean; denyApps: string[]; foregr
   const delegate = opts.delegate ? [delegateTool(opts.delegate)] : [];
   if (opts.operator && !opts.viewOnly) {
     const operator = [openAppTool(opts.denyApps, target), computerTool(opts.denyApps, HUMAN, { foreground: opts.foreground === true, target, ladder, briefFront }), ui.snapshot, ui.act, desk, screenshotTool, confirmTool];
-    return { voice: [operateTool(), stopOperatingTool, desk, screenshotTool, notes.note, notes.clear, confirmTool, ...delegate], operator };
+    return { voice: [operateTool(), stopOperatingTool, answerTool, desk, screenshotTool, notes.note, notes.clear, confirmTool, ...delegate], operator };
   }
   const tools: Tool[] = [];
   if (!opts.viewOnly) tools.push(openAppTool(opts.denyApps, target), computerTool(opts.denyApps, HUMAN, { foreground: opts.foreground === true, target, ladder, briefFront }));
