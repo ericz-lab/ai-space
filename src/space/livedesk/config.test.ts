@@ -47,6 +47,8 @@ describe("livedeskPrompt", () => {
     expect(p).toContain("send every stroke of the figure as a path line in ONE call");
     const o = livedeskPrompt({ viewOnly: false, tools: ["operate"] });
     expect(o).toContain("A drawing goes to operate as one task: what to draw, and roughly where and how big");
+    // 2026-12-17: app "Whiteboard" for a page inside the client; app is the program that owns the window.
+    expect(o).toContain("app set to the program that owns the window (a page in a browser or in AI Space is not an app");
   });
   test("names only the tools it has and the rules", () => {
     const p = livedeskPrompt({ viewOnly: false, language: "zh", tools: ["computer", "ui_snapshot", "ui_act", "confirm", "note", "delegate"] });
@@ -68,7 +70,7 @@ describe("livedeskPrompt", () => {
 
   test("the request's target: input without app goes to the app the request named or brought forward; a window not on screen is named, activated only on the person's ask", () => {
     const p = livedeskPrompt({ viewOnly: false, tools: ["open_app", "computer", "ui_snapshot", "ui_act", "desk"] });
-    for (const s of ["it is the request's target until their next request", "Always set app in computer", "never to whatever is in front", "name it (open_app or computer with window", "desk activate only when the person asked to see it", "activate answers changed false only when one of the app's windows already is the front one"]) expect(p).toContain(s);
+    for (const s of ["it is the request's target until their next request", "A pointer line goes to the window under its point", "a page inside a browser or inside AI Space is not an app", "keys without a click go to the target", "name it (open_app or computer with window", "desk activate only when the person asked to see it", "activate answers changed false only when one of the app's windows already is the front one"]) expect(p).toContain(s);
     const n = livedeskPrompt({ viewOnly: false, tools: ["computer"] });
     expect(n).not.toContain("desk activate");
   });
@@ -97,8 +99,9 @@ describe("livedeskPrompt", () => {
     expect(c).not.toContain("try ui_snapshot");
     // Without computer the page is still in the tree.
     expect(livedeskPrompt({ viewOnly: false, tools: ["ui_snapshot", "ui_act"] })).toContain("the page is in the tree too");
-    // A click names what it clicks, and a retry goes by the rung the result names.
-    for (const s of ['click x y "name"', "Always give the name of what you click", "when the result says no visible change, send it once more with the from the result names"]) expect(c).toContain(s);
+    // A click names what it clicks; the tool climbs the roads itself, the model does not.
+    for (const s of ['click x y "name"', "Give the name of what you click", "else to the point", "The tool tries the ways of delivering a line itself"]) expect(c).toContain(s);
+    expect(c).not.toContain("the from the result names");
   });
 
   test("desk: asked-for system actions first, never as keys; failures said as the result says them", () => {
