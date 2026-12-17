@@ -456,6 +456,22 @@ describe("computer in the background", () => {
       expect(typedPeek("short")).toEqual({ head: "short", tail: "" });
     });
 
+    test("cmd+a, cmd+v, cmd+c, cmd+x to a Chromium app are refused before anything is sent, naming clear and replace", async () => {
+      for (const k of ["cmd+a", "cmd+v", "cmd+c", "cmd+x"]) {
+        const ctx = bg();
+        ctx.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
+        const calls = ladder(ctx);
+        const r = (await computerTool([], FAST, { target: {} }).run({ commands: `click 300 300 "Draft.js"\nkey ${k}\nreplace "new"`, app: "Chrome" }, ctx)) as Record<string, unknown>;
+        expect(r).toMatchObject({ ok: false, line: 2, error: expect.stringContaining("replace") });
+        expect(calls).toEqual([]);
+        expect(ctx.host.clickCalls).toEqual([]);
+      }
+      // A native app takes them by pid: not refused.
+      const ctx = bg();
+      const r = await computerTool([], FAST).run({ commands: "key cmd+a" }, ctx);
+      expect(r).toMatchObject({ ok: true });
+    });
+
     test("a click on a label before a type goes to the text field nearest to it", async () => {
       const ctx = bg();
       ctx.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
@@ -1041,7 +1057,8 @@ describe("computer in a window not in front", () => {
     expect(ctx.host.typeInCalls).toEqual([{ pid: 400, window: 4001, text: "hello" }]);
     for (const [commands, why] of [
       ['type "hi\\n"', "Enter and Tab are keys"],
-      ["key cmd+a", "keys reach only the app's window in front"],
+      ["key pagedown", "keys reach only the app's window in front"],
+      ["key cmd+a", "send clear"],
       ["drag 100 100 600 600", "reach only what is on top"],
     ] as const) {
       const n = (await computerTool([], FAST, { briefFront: false }).run({ commands, app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;

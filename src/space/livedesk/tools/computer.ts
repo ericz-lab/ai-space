@@ -208,6 +208,15 @@ export function systemChord(c: Chord): (typeof SYSTEM_CHORDS)[number] | undefine
 /** Roles (as the helper names them) a click puts the caret in: what `type`, `clear` and `replace` act on. */
 const EDITABLE_ROLES = new Set(["textarea", "textfield", "combobox", "searchfield"]);
 
+/** ⌘A, ⌘V, ⌘C or ⌘X alone: a browser takes them from its menu, so sent to its pid they do nothing. */
+export const editChord = (c: Chord) => c.mods.length === 1 && c.mods[0]?.key === "Meta" && ["KeyA", "KeyV", "KeyC", "KeyX"].includes(c.key.code);
+
+/** Why an edit shortcut to a Chromium app is refused, and what to send instead. */
+export function editChordRefusal(c: Chord, app: string): string {
+  const what = c.key.code === "KeyA" ? "select all" : c.key.code === "KeyV" ? "paste" : c.key.code === "KeyC" ? "copy" : "cut";
+  return `${c.text} (${what}) does not reach ${app}'s page from here (the browser takes it from its menu), so nothing was sent, nor the other lines. To empty the focused field send clear; to put a new text in its place, replace "the new text"; to add text, type "the text" (each reads the field back). Copying and cutting are not available: type the text itself. ${NO_GUESS}`;
+}
+
 /** The result for a batch refused for a system shortcut: what it is, the `desk` action that does it, and that nothing was sent. */
 function systemRefusal(c: Chord, s: (typeof SYSTEM_CHORDS)[number], line: number) {
   const use =
@@ -1219,6 +1228,17 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
       ctx.inputMode?.(mode);
       // Only moves and waits: the assistant's pointer went somewhere, nothing in the app changed.
       if (!parsed.lines.some((l) => l.op !== "move" && l.op !== "wait")) ctx.effect?.("none");
+
+      // ⌘A, ⌘V, ⌘C, ⌘X to a Chromium app go nowhere by its pid (its menu takes them; measured on the rig): refused
+      // before anything is sent, naming the commands that do it, so the model does not try them (2026-12-16: it
+      // clicked a label, sent key cmd+a and then replace, and the field kept its old text).
+      if (app && (isChromium(app.bundle) || (!app.bundle && isChromiumName(app.app)))) {
+        for (const l of parsed.lines) {
+          if (l.op !== "key") continue;
+          const c = l.chords.find(editChord);
+          if (c) return { ok: false, error: editChordRefusal(c, app.app), line: l.line, app: app.app };
+        }
+      }
 
       const r = new Runner(ctx.host, ctx.signal, timing, pointer, app ? { pid: app.pid } : undefined);
       const clicks: ClickTrace[] = [];
