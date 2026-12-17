@@ -2623,6 +2623,9 @@ class InputGate {
       get input() {
         return host.input;
       },
+      get inputWhy() {
+        return host.inputWhy;
+      },
       get ax() {
         return host.ax;
       },

@@ -111,6 +111,16 @@ describe("OperatorRun", () => {
     expect(r).toMatchObject({ outcome: "failed", steps: 4, summary: expect.stringContaining("changed nothing visible") });
   });
 
+  test("no input on this machine ends the run at once, naming the missing grant and where to give it", async () => {
+    const model = new FakeOperatorModel((n) => ({ calls: [{ id: `f${n}`, name: "computer", args: { commands: "path 1 1 2 2" } }] }));
+    const error = "nothing was sent: the desktop helper has no Accessibility permission, so it may not send the mouse or keys: Accessibility permission for AI Space Screen, for the viewer's mouse and keys (view only until then): System Settings → Privacy & Security → Accessibility, then restart ai-space. Tell the person exactly this; nothing else can do the step until they allow it";
+    const r = await new OperatorRun("t", undefined, deps(model, async () => ({ outcome: { kind: "ok", result: {} }, result: { ok: false, code: "NO_PERMISSION", error }, changed: false, toolMs: 0 }))).run();
+    expect(r).toMatchObject({ outcome: "failed", steps: 1 });
+    expect(r.summary).toContain("no Accessibility permission");
+    expect(r.summary).toContain("System Settings → Privacy & Security → Accessibility");
+    expect(r.summary).not.toContain("Tell the person");
+  });
+
   test("a queued result is not counted as stuck: the run goes on to the next part", async () => {
     const model = new FakeOperatorModel((n) => (n <= 5 ? { calls: [{ id: `f${n}`, name: "computer", args: { commands: "scroll 1 1 0 300" } }] } : { calls: [{ id: "x", name: "finish", args: { outcome: "failed", summary: "No." } }] }));
     const r = await new OperatorRun("t", undefined, deps(model, async () => ({ outcome: { kind: "ok", result: {} }, result: { queued: true }, changed: false, toolMs: 0 }))).run();

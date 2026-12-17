@@ -71,6 +71,7 @@ export class FakeDeskHost implements LiveDeskHost {
   readonly width: number;
   readonly height: number;
   readonly input: boolean;
+  readonly inputWhy: string | undefined;
   readonly ax: boolean;
   readonly targetedInput: boolean;
   readonly deskActions: readonly DeskOp[];
@@ -97,6 +98,7 @@ export class FakeDeskHost implements LiveDeskHost {
     this.width = o.width ?? 1920;
     this.height = o.height ?? 1080;
     this.input = (o.input ?? true) && !o.viewOnly;
+    this.inputWhy = this.input ? undefined : o.viewOnly ? "Live Desk is view only here (SPACE_LIVEDESK_VIEW_ONLY)" : "the desktop helper has no Accessibility permission (the fake host was made without input)";
     this.ax = o.ax ?? true;
     this.display = o.display;
     this.targetedInput = this.input && (o.targetedInput ?? true);

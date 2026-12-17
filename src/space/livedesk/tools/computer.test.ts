@@ -1427,6 +1427,19 @@ describe("the brief front", () => {
   });
 });
 
+test("no input here: NO_PERMISSION, naming the missing grant and where to give it, nothing sent", async () => {
+  const ctx = new FakeCtx();
+  ctx.host.targetedInput = true;
+  ctx.host.input = false;
+  ctx.host.inputWhy = "the desktop helper has no Accessibility permission, so it may not send the mouse or keys: allow it (AI Space Screen) in System Settings → Privacy & Security → Accessibility, then restart ai-space";
+  const r = (await computerTool([], FAST).run({ commands: "click 500 500" }, ctx)) as Record<string, unknown>;
+  expect(r).toMatchObject({ ok: false, code: "NO_PERMISSION" });
+  expect(String(r.error)).toContain("no Accessibility permission");
+  expect(String(r.error)).toContain("Privacy & Security → Accessibility");
+  expect(ctx.host.sent).toEqual([]);
+  expect(ctx.host.clickCalls).toEqual([]);
+});
+
 // Rule C and D (docs/livedesk.md#the-click-ladder): the tool climbs the roads itself, on the window's own picture.
 describe("computer climbs the roads", () => {
   const FASTC = { pollMs: 1, limitMs: 6, frontLimitMs: 4 };

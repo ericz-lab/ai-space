@@ -5,6 +5,7 @@ export class FakeHost implements DeskHost {
   width = 1000;
   height = 800;
   input = true;
+  inputWhy: string | undefined = undefined;
   ax = true;
   /** Off by default: the tests of the foreground path run on a host without background input. */
   targetedInput = false;

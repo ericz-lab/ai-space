@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { HostProbe } from "../desktop/helper.ts";
 import type { ScreenLock } from "../desktop/screen-lock.ts";
 import { FakeDeskHost } from "./fake_host.ts";
-import { axFocusedOf, type Clock, FrameGate, type LiveDeskHost, openDeskHost } from "./host.ts";
+import { axFocusedOf, type Clock, FrameGate, inputWhyOf, type LiveDeskHost, openDeskHost } from "./host.ts";
 import { AxError, DESK_ACTIONS } from "./types.ts";
 
 // The real host code against the desktop's fake helper (src/space/desktop/fake_helper.ts).
@@ -678,4 +678,9 @@ describe("FakeDeskHost", () => {
     expect(((await v.desk("show_desktop").catch((x: unknown) => x)) as AxError).code).toBe("UNSUPPORTED");
     expect(new FakeDeskHost({ desk: ["hide"] }).deskActions).toEqual(["hide"]);
   });
+});
+
+test("inputWhyOf: the probe's words for the missing Accessibility grant, else the same in general", () => {
+  expect(inputWhyOf(["Accessibility permission for AI Space Screen, for the viewer's mouse and keys (view only until then): System Settings → Privacy & Security → Accessibility, then restart ai-space"])).toContain("Accessibility permission for AI Space Screen");
+  expect(inputWhyOf([])).toContain("System Settings → Privacy & Security → Accessibility");
 });

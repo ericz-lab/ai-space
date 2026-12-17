@@ -8,7 +8,7 @@ import type { RealtimeAdapter, RealtimeSession } from "./types.ts";
 const quietModel: RealtimeSession = { sendAudio() {}, sendFrame() {}, sendImage() {}, sendText() {}, sendToolResult() {}, close() {} };
 const adapter: RealtimeAdapter = { open: async () => quietModel };
 const host = (): LiveHost => ({
-  width: 100, height: 100, input: true, ax: false, targetedInput: false,
+  width: 100, height: 100, input: true, inputWhy: undefined, ax: false, targetedInput: false,
   onFrame() {}, onUserInput() {}, onClosed() {},
   screenshot: async () => ({ jpeg: new Uint8Array(1), width: 100, height: 100 }),
   send() {}, frontmostApp: async () => ({ app: "x" }),

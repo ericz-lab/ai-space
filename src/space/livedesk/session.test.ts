@@ -89,6 +89,7 @@ class FakeHost implements LiveHost {
   width = 1920;
   height = 1080;
   input = true;
+  inputWhy: string | undefined = undefined;
   ax = true;
   targetedInput = true;
   display = 7;
@@ -587,7 +588,7 @@ describe("background work (docs/livedesk.md#two-pointers)", () => {
     // Listed against the interface: a member added to DeskHost and not here is a type error, and one the
     // wrapper leaves out fails below (the background members were once dropped that way).
     const MEMBERS = {
-      width: true, height: true, input: true, ax: true, targetedInput: true, onFrame: true, onUserInput: true, screenshot: true, send: true,
+      width: true, height: true, input: true, inputWhy: true, ax: true, targetedInput: true, onFrame: true, onUserInput: true, screenshot: true, send: true,
       frontmostApp: true, openApp: true, windowAt: true, axFocusedIn: true, axPressAt: true, axFindNamed: true, inputBy: true, axSnapshot: true, axAct: true, axFocused: true, deskActions: true, desk: true, close: true,
       appWindows: true, windowShot: true, axPressIn: true, axScrollIn: true, axTypeIn: true, typeText: true, readFocused: true, axEditableNear: true, frontBegin: true, frontEnd: true,
     } satisfies Record<keyof DeskHost, true>;
@@ -597,7 +598,8 @@ describe("background work (docs/livedesk.md#two-pointers)", () => {
     s.call("1", "a");
     await tick();
     const h = a.runs[0]!.ctx.host;
-    for (const k of Object.keys(MEMBERS) as (keyof DeskHost)[]) expect(h[k] === undefined ? k : "").toBe("");
+    // inputWhy is undefined while input is allowed: passed on all the same.
+    for (const k of Object.keys(MEMBERS) as (keyof DeskHost)[]) expect(h[k] === undefined && !(k === "inputWhy" && k in h) ? k : "").toBe("");
     expect(h.targetedInput).toBe(true);
     expect(await h.openApp("TextEdit")).toMatchObject({ app: "TextEdit", pid: 200 });
     expect(await h.windowAt(0.5, 0.5)).toMatchObject({ pid: 200 });

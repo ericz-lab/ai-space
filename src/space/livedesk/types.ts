@@ -311,6 +311,8 @@ export interface DeskHost {
   readonly height: number;
   /** Input can be injected (the system allows it). */
   readonly input: boolean;
+  /** Why `input` is false, in words for the person (the missing Accessibility grant and where to give it); undefined when it is true. */
+  readonly inputWhy: string | undefined;
   /** The accessibility tree can be read. */
   readonly ax: boolean;
   /**

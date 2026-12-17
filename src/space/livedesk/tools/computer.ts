@@ -1336,7 +1336,7 @@ export function computerTool(
       const parsed = parseCommands(src);
       if (!parsed.ok) return parsed;
       const first = parsed.lines[0]?.line ?? 1;
-      if (!ctx.host.input) return { ok: false, error: "input is not allowed on this machine; tell the person what to do instead", line: first };
+      if (!ctx.host.input) return { ok: false, code: "NO_PERMISSION", error: `nothing was sent: ${ctx.host.inputWhy ?? "input is not allowed on this machine"}. Tell the person exactly this; nothing else can do the step until they allow it`, line: first };
       let named: string | undefined;
       let from: "private" | "borrow" | undefined;
       let wantWindow: string | undefined;

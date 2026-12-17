@@ -549,6 +549,9 @@ export class OperatorRun {
         continue;
       }
       const result = s.outcome.kind === "failed" ? { ok: false, error: s.outcome.error } : (s.result ?? { ok: true });
+      // No input on this machine (the helper's Accessibility grant is missing): no step can do anything, so the
+      // report names the cause and where to grant it (2026-12-17: the run went on and ended "changed nothing").
+      if (isFields(result) && result.code === "NO_PERMISSION" && call.name === "computer" && typeof result.error === "string") return end("failed", `Could not act: ${result.error.replace(/^nothing was sent: /, "").replace(/\. Tell the person exactly this.*$/, "")}.`);
       if (call.name === "confirm" && s.outcome.kind === "ok" && isFields(result) && result.timedOut === true) {
         // Nobody answered: nothing more is done on a guess.
         const q = typeof call.args.question === "string" ? call.args.question : "the question";

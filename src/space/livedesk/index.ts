@@ -55,7 +55,8 @@ export function createLivedesk(opts: {
     // What the desktop's own probe says a capture needs; an encoder for video is not one of Live Desk's needs.
     probe: fake ? async () => [] : async () => {
       const p = await probeHost(process.platform, opts.env, { requestPermissions: false });
-      return p.capture ? [] : p.missing;
+      // With capture, what is still missing is the Accessibility grant for input (2026-12-17: the status said nothing).
+      return p.missing;
     },
     ...(fake ? {} : { record: ledgerRow(opts.model, (served) => opts.gateway?.priceOf(served)) }),
     modelFailed: (provider, message) => opts.gateway?.realtimeFailed(provider, message),

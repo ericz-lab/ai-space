@@ -110,6 +110,7 @@ class HelperDeskHost implements LiveDeskHost {
   width = 0;
   height = 0;
   input = false;
+  inputWhy: string | undefined = undefined;
   ax = false;
   targetedInput = false;
   deskActions: readonly DeskOp[] = [];
@@ -125,6 +126,8 @@ class HelperDeskHost implements LiveDeskHost {
   private readonly closedCbs: ((reason: string) => void)[] = [];
   private readonly userCbs: ((kind: "pointer" | "key") => void)[] = [];
   private reason = "";
+  /** What the desktop's probe said is missing (the Accessibility grant, when input is off). */
+  private readonly probeMissing: string[];
   private snap = false;
   private watch = false;
   private watching = false;
@@ -143,6 +146,7 @@ class HelperDeskHost implements LiveDeskHost {
   ) {
     this.clock = opts.clock ?? realClock;
     this.gate = new FrameGate(this.clock);
+    this.probeMissing = probe?.missing ?? [];
     this.width = probe?.screenWidth ?? 0;
     this.height = probe?.screenHeight ?? 0;
     this.started = new Promise<void>((resolve, reject) => {
@@ -200,6 +204,11 @@ class HelperDeskHost implements LiveDeskHost {
           this.height = positive(e.height) ?? 0;
         }
         this.input = e.input === true && this.opts.viewOnly !== true;
+        this.inputWhy = this.input
+          ? undefined
+          : this.opts.viewOnly
+            ? "Live Desk is view only here (SPACE_LIVEDESK_VIEW_ONLY)"
+            : inputWhyOf(this.probeMissing);
         this.ax = e.ax === true;
         this.targetedInput = this.input && e.targetedInput === true;
         // What the helper can do at the system level (docs/desktop.md#live-desk-commands): none in view only.
@@ -731,6 +740,16 @@ function roadBody(i: RoadInput): Record<string, unknown> {
     case "keys":
       return { kind: "keys", keys: i.keys.slice(0, 2000).map((k) => ({ code: String(k.code).slice(0, 32), key: String(k.key).slice(0, 8), mods: k.mods.slice(0, 4).map((m) => String(m).slice(0, 32)) })) };
   }
+}
+
+/**
+ * Why the helper may not send input, for the person: the probe's own words for the missing Accessibility grant
+ * (which app to allow, where), else the same in general (2026-12-17: a voice session was told only "input is
+ * not allowed on this machine", and the status listed nothing missing).
+ */
+export function inputWhyOf(missing: readonly string[]): string {
+  const line = missing.find((m) => /accessibility/i.test(m));
+  return `the desktop helper has no Accessibility permission, so it may not send the mouse or keys: ${line ?? "allow it (AI Space Screen) in System Settings → Privacy & Security → Accessibility, then restart ai-space"}`;
 }
 
 /** The helper's `at` answer: null for no window there; anything else malformed is FAILED. */
