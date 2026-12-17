@@ -39,8 +39,8 @@
  * line, as the helper cannot know whether it took: the session's `screen` field in the result says
  * (docs/livedesk.md#did-the-screen-change), and after no visible change the model may send the same click
  * again from a later rung (`from`). A click line may carry the name of what it clicks
- * (`click 470 175 "Show 70 posts"`): the element of that name nearest the point is clicked at its centre,
- * and when none is near the click is refused once, saying what is at the point.
+ * (`click 470 175 "Show 70 posts"`): the element of that name at or near the point is clicked at its
+ * centre; when none is near, the point as given, and the result says so (a name is a hint, never a gate).
  * System shortcuts (`SYSTEM_CHORDS`: Spotlight, the app switcher, Mission Control, Show Desktop…) are
  * the system's, not an app's: sent to one app by pid they do nothing and the result would say ok. So in
  * the background a batch with one is refused before anything is sent, naming the `desk` action that does
@@ -677,7 +677,7 @@ class Runner {
 
 const DESCRIPTION = `Mouse and keyboard input for one app, in the background: it goes to that app alone (app; else the app this request already named, opened or activated; only when there is none, the app in front, and the result says so), the person's own pointer does not move and their keyboard stays theirs. One command a line, run in order; coordinates are on a 0 to 1000 grid of the whole screen as the screenshot shows it (0 0 top left, 1000 1000 bottom right), and a pointer line must land on that app's own window where it is visible.
 Commands: click x y "name" | double x y "name" | right x y "name" | move x y | drag x1 y1 x2 y2 | path x1 y1 x2 y2 x3 y3 ... (one stroke: pressed at the first point, moved through every point in order, released at the last; 2 to 200 points; to draw, one path line per stroke, a circle as 16 or more points, and all strokes of a figure in one call) | scroll x y dx dy (pixels: dy > 0 scrolls down, the content moves up and you see what is below; dy < 0 scrolls up) | type "text" (a JSON string: \\n is Enter, \\" a quote) | clear (empties the focused field) | replace "text" (empties it, then types the text) | key cmd+shift+s (modifiers cmd ctrl alt shift; keys enter tab esc space backspace delete up down left right home end pageup pagedown f1-f12 or one character, names as page_down or PageDown too; several chords separated by spaces) | wait ms (at most 5000).
-Always give the name of what you click as the screen shows it, a JSON string after the point (click 470 175 "Show 70 posts"): the click goes to the centre of the element of that name nearest the point, and is refused once when none is near; leave it out only for what has no name (a spot on a canvas). In a browser or an Electron app, click straight from the screenshot this way (no ui_snapshot first) and scroll with scroll x y dx dy at the place to scroll. Each pointer line is delivered one way at a time and the result says which (rung): a native button by accessibility, a browser's page by the browser's own route, else as a mouse event; when the result says screen: no visible change, it names the next way to try with from. A hover (move) does not reach a browser's page in the background. System shortcuts (cmd+space, cmd+tab, ctrl+arrows, F11, cmd+shift+4…) are the system's, not the app's: they are refused; to show the desktop or switch, hide or minimise apps use desk. In a native app prefer ui_act when the element has a ref. The result says whether the screen changed, and a sharp screenshot follows the batch (some apps ignore input they get in the background). Example:
+Always give the name of what you click as the screen shows it, a JSON string after the point (click 470 175 "Show 70 posts"): the click goes to the centre of the element of that name at or near the point; when none is near, to the point as given, and the result says so; leave it out only for what has no name (a spot on a canvas). In a browser or an Electron app, click straight from the screenshot this way (no ui_snapshot first) and scroll with scroll x y dx dy at the place to scroll. Each pointer line is delivered one way at a time and the result says which (rung): a native button by accessibility, a browser's page by the browser's own route, else as a mouse event; when the result says screen: no visible change, it names the next way to try with from. A hover (move) does not reach a browser's page in the background. System shortcuts (cmd+space, cmd+tab, ctrl+arrows, F11, cmd+shift+4…) are the system's, not the app's: they are refused; to show the desktop or switch, hide or minimise apps use desk. In a native app prefer ui_act when the element has a ref. The result says whether the screen changed, and a sharp screenshot follows the batch (some apps ignore input they get in the background). Example:
 click 500 40 "Address and search bar"
 type "weather in Seoul\\n"
 wait 800`;
@@ -831,25 +831,39 @@ export async function deliver(host: DeskHost, app: App, p: Point, input: RoadInp
 }
 
 /**
- * The point of a click that names what it clicks: the centre of the element of that name nearest `p`.
- * `refuse`: none is near and this exact click was not refused before (it is refused once: sent again as it
- * is, it goes to the point given). `note`: the name could not be looked up, the point given is used.
- */
-/**
  * Right after a brief front raised its window, Chrome's accessibility may list no window for a moment (on the
  * rig of 2026-12-16 the click right after it was answered "the app has no window open to look in" four times,
  * after a switch of desktops and without one): the lookup is tried again for up to this long.
  */
 const RAISED_LOOKUP = { pollMs: 150, maxMs: 1500 };
 
-async function byName(host: DeskHost, app: App, p: Point, name: string, refused: Set<string>, raised = false): Promise<{ at: Point; found?: AxFound; note?: string } | { refuse: string }> {
+/**
+ * How far from the point an element of the name may be for the click to go to it, in display points (the
+ * helper looks up to 240): the model's eye is off by a few grid steps, not by a toolbar. Farther, the point
+ * is clicked as given (rule B, docs/livedesk.md#the-click-ladder).
+ */
+export const NAME_SNAP_PT = 120;
+
+/**
+ * The point of a click that names what it clicks (rule B: a name is a hint, never a gate): the centre of the
+ * element of that name at or near `p` (within `NAME_SNAP_PT`, its centre on the app's own window where the
+ * screen shows it), else `p` as given with a `note` saying the name was not found there and where one of that
+ * name is, if any. Never refused: on 2026-12-17 a click on the Whiteboard's canvas toolbar named "画笔" was
+ * refused four times (the point was on the page's canvas, which has no names; the match was Live Desk's own
+ * caption) and every stroke after it was dropped.
+ */
+async function byName(host: DeskHost, app: App, p: Point, name: string, raised = false): Promise<{ at: Point; found?: AxFound; note?: string }> {
   if (!host.ax) return { at: p, note: "the name was not looked up (the accessibility tree cannot be read here): clicked at the point given" };
+  const said = JSON.stringify(name.slice(0, 60));
   try {
     const t0 = performance.now();
     for (;;) {
       try {
         const f = await host.axFindNamed(app.pid, p.x, p.y, name);
-        return { at: f.box ? centre(f.box) : p, found: f };
+        const c = f.box ? centre(f.box) : p;
+        if (f.distance !== undefined && f.distance > NAME_SNAP_PT) return { at: p, note: `no element named ${said} at or near the point, so the point was clicked as given; one named so is at ${grid(c)}` };
+        if (f.box && (await landsOn(host, app, c))) return { at: p, note: `the element named ${said} near there is not on ${app.app}'s window where the screen shows it, so the point was clicked as given` };
+        return { at: c, found: f };
       } catch (e) {
         const noWindow = e instanceof AxError && e.code === "NOT_FOUND" && /no window open to look in/.test(errText(e));
         if (!raised || !noWindow || performance.now() - t0 >= RAISED_LOOKUP.maxMs) throw e;
@@ -859,13 +873,10 @@ async function byName(host: DeskHost, app: App, p: Point, name: string, refused:
   } catch (e) {
     if (e instanceof Cancelled) throw e;
     if (!(e instanceof AxError) || e.code !== "NOT_FOUND") return { at: p, note: `the name could not be looked up (${errText(e).slice(0, 120)}): clicked at the point given` };
-    const key = `${app.pid} ${grid(p)} ${name.toLowerCase()}`;
-    if (refused.has(key)) return { at: p, note: `no element named ${JSON.stringify(name)} is near there; clicked at the point given, as it was sent again` };
-    refused.add(key);
-    // The model went quiet after a refusal that named the far match's point (2026-12-16): the line to send is spelled out.
-    const far = /elsewhere, at (\d+) (\d+)/.exec(errText(e));
-    const resend = far ? ` If that is the one you mean, send the batch again from this line with the point ${far[1]} ${far[2]} and the same name.` : "";
-    return { refuse: `${errText(e)}. Nothing was clicked, nor the lines after it.${resend} Else look at the screenshot again and give the name the screen shows at the point you mean; the same line sent again clicks the point as given` };
+    // The helper's words: what is at the point, and where a far match is.
+    const far = /elsewhere, at (\d+ \d+)/.exec(errText(e));
+    const at = /the point is on ([^;]+)/.exec(errText(e));
+    return { at: p, note: `no element named ${said} at or near the point${at ? ` (it is on ${at[1]}, which has no names to check there)` : ""}, so the point was clicked as given${far ? `; one named so is at ${far[1]}` : ""}` };
   }
 }
 
@@ -1264,8 +1275,6 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
   const target = o.target ?? {};
   const allowed = o.foreground === true;
   const ladder: Ladder = { private: o.ladder?.private !== false, borrow: o.ladder?.borrow !== false };
-  // Named clicks refused once (nothing of that name near the point): sent again as they were, they go.
-  const refused = new Set<string>();
   // Windows a wheel was queued to in this request (`coveredLine`): another would only pile up behind it.
   const queued: { request?: number; windows: Set<number> } = { windows: new Set() };
   // Brief fronts in this request (`FRONT_MAX`): each one flashes a window at the person.
@@ -1480,16 +1489,19 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
             // nearest that point gets it (2026-12-16: the Operator clicked the label "Draft.js" and the static
             // placeholder "What's happening?", and the text then went nowhere).
             const typesNext = l.op === "click" && parsed.lines.slice(i + 1).find((x) => x.op !== "wait")?.op === "type";
+            // The name's lookup, once per line.
+            let hit: Awaited<ReturnType<typeof byName>> | undefined;
             if (typesNext && l.op === "click" && ctx.host.axEditableNear) {
-              const b = l.name ? await byName(ctx.host, app, l.at, l.name, new Set(), front?.open === true) : undefined;
-              const onField = b && !("refuse" in b) && b.found && EDITABLE_ROLES.has(b.found.role);
-              // A name not found near the point is refused as before (it says where one of that name is): a text field
-              // near a point the model misjudged is a guess (on the rig: the input box instead of Draft.js).
-              if (!onField && !(b && "refuse" in b)) {
+              const b = l.name ? await byName(ctx.host, app, l.at, l.name, front?.open === true) : undefined;
+              hit = b;
+              const onField = b?.found && EDITABLE_ROLES.has(b.found.role);
+              // A name not found near the point: the point as given (rule B), not a text field near a point the model
+              // misjudged, which is a guess (on the rig: the input box instead of Draft.js).
+              if (!onField && !(b && !b.found)) {
                 const near = ctx.host.axEditableNear.bind(ctx.host);
                 // Near the element the name found (Draft's placeholder), not the model's point: on the rig the point
                 // 300 250 for "What's happening?" was nearer the input box above, and the text went there.
-                const at = b && !("refuse" in b) && b.found ? b.at : l.at;
+                const at = b?.found ? b.at : l.at;
                 // Just raised: Chrome's accessibility may list no window for a moment (as for byName).
                 const ed = await (async () => {
                   const t0 = performance.now();
@@ -1505,7 +1517,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
                   }
                 })();
                 if (ed?.box && ed.distance <= EDITABLE_NEAR_MAX) {
-                  const said = b && !("refuse" in b) && b.found ? pressedWords(b.found) : l.name ? JSON.stringify(l.name) : "the point";
+                  const said = b?.found ? pressedWords(b.found) : l.name ? JSON.stringify(l.name) : "the point";
                   notes.push(`line ${l.line}: ${said} is not a text field, so the click went to the ${ed.role === "textarea" ? "editor" : "text field"} ${ed.distance ? "nearest to it" : "there"}${ed.name ? ` (${JSON.stringify(ed.name.slice(0, 40))})` : ""}, which the next line types into`);
                   element = `${ed.role}${ed.name ? ` ${JSON.stringify(ed.name.slice(0, 40))}` : ""}`;
                   l = { ...l, at: centre(ed.box) } as Line;
@@ -1513,12 +1525,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
               }
             }
             if ((l.op === "click" || l.op === "double" || l.op === "right") && l.name && !element) {
-              const b = await byName(ctx.host, app, l.at, l.name, refused, front?.open === true);
-              if ("refuse" in b) {
-                // Nothing of that name is visible: most often because the app's window is not on screen there at all.
-                const miss = await landsOn(ctx.host, app, l.at);
-                return { ok: false, error: miss ?? b.refuse, line: l.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };
-              }
+              const b = hit ?? (await byName(ctx.host, app, l.at, l.name, front?.open === true));
               if (b.note) notes.push(`line ${l.line}: ${b.note}`);
               // The gate on the act, not the word: a control (button, link, menu item) named so needs the yes; a text field or a label does not.
               if (gated(l) && (!b.found || GATE_ROLES.has(b.found.role))) return { ok: false, code: "NEEDS_YES", error: gate, line: l.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };

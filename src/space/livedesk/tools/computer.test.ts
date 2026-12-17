@@ -546,7 +546,7 @@ describe("computer in the background", () => {
       };
       await computerTool([], FAST, { target: {} }).run({ commands: 'click 300 250 "What\'s happening?"\ntype "x"', app: "Chrome" }, ctx3);
       expect(near3).toEqual([{ x: 0.5625, y: 0.5625 }]);
-      // No element of that name near the point: refused as before (where one is), no field guessed near the point.
+      // No element of that name near the point: the point as given, said with where one is (rule B), no field guessed near the point.
       const ctx4 = bg();
       ctx4.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
       const calls4 = ladder(ctx4);
@@ -557,9 +557,10 @@ describe("computer in the background", () => {
         return { role: "textfield", name: "TR-INPUT", box: [0.25, 0.25, 0.125, 0.125], distance: 10 };
       };
       const r4 = await computerTool([], FAST, { target: {} }).run({ commands: 'click 300 200 "What\'s happening?"\ntype "x"', app: "Chrome" }, ctx4);
-      expect(r4).toMatchObject({ ok: false, error: expect.stringContaining("593 400") });
+      expect(r4).toMatchObject({ ok: true, notes: [expect.stringContaining("one named so is at 593 400")] });
       expect(asked4).toBe(0);
-      expect(calls4).toEqual([]);
+      expect(ctx4.host.clickCalls[0]).toMatchObject({ x: 0.3, y: 0.2 });
+      expect(calls4.length).toBeGreaterThan(0);
       // A field far from what was named (a match in the tab's title): clicked where the name is, no field guessed.
       const ctx5 = bg();
       ctx5.host.windowAtFn = () => ({ window: 4000, pid: 400, app: "Chrome" });
@@ -870,7 +871,7 @@ describe("computer in the background", () => {
     expect(await computerTool([], FAST).run({ commands: "click 500 200", from: "sideways" }, priv)).toMatchObject({ ok: false, error: '"from" is "private" or "borrow", not "sideways"' });
   });
 
-  test("a click by name goes to the centre of the element of that name near the point; none near: refused once, then the point as given", async () => {
+  test("a click by name goes to the centre of the element of that name near the point; none near: the point as given, never refused (rule B)", async () => {
     const ctx = bg();
     ctx.host.press = { role: "link", name: "Show 70 posts", action: "press" };
     ctx.host.found = { role: "link", name: "Show 70 posts", box: [0.4, 0.2, 0.2, 0.04], distance: 12 };
@@ -879,20 +880,26 @@ describe("computer in the background", () => {
     expect(ctx.host.findCalls).toEqual([{ pid: 300, x: 0.47, y: 0.175, name: "Show 70 posts" }]);
     expect(ctx.host.pressCalls).toEqual([{ pid: 300, x: 0.5, y: expect.closeTo(0.22, 5) }]);
     expect(ctx.shown[0]).toMatchObject({ label: "click Show 70 posts" });
-    // Nothing of that name near: refused once with what is there, nothing sent; the same line again goes.
+    // Nothing of that name near (2026-12-17: the Whiteboard's canvas toolbar, "画笔"): the point as given, the lines after it too, said in a note.
     const miss = bg();
-    miss.host.found = new AxError("NOT_FOUND", 'no element named "Post" near there; the point is on group "Canvas"');
-    const m = (await computerTool([], FAST).run({ commands: 'click 300 300 "Post"' }, miss)) as Record<string, unknown>;
-    expect(m).toMatchObject({ ok: false, line: 1, ran: 0 });
-    expect(String(m.error)).toContain('the point is on group "Canvas"');
-    expect(String(m.error)).toContain("Nothing was clicked");
-    expect(miss.host.pressCalls).toEqual([]);
-    expect(miss.host.sent).toEqual([]);
-    const tool = computerTool([], FAST);
-    await tool.run({ commands: 'click 300 300 "Post"' }, miss);
-    const again = (await tool.run({ commands: 'click 300 300 "Post"' }, miss)) as Record<string, unknown>;
-    expect(again).toMatchObject({ ok: true, notes: [expect.stringContaining("clicked at the point given, as it was sent again")] });
+    miss.host.found = new AxError("NOT_FOUND", 'no element named "画笔" near there; the point is on image; one named so is elsewhere, at 500 100');
+    const m = (await computerTool([], FAST).run({ commands: 'click 300 300 "画笔"\npath 400 400 450 450 500 400' }, miss)) as Record<string, unknown>;
+    expect(m).toMatchObject({ ok: true, ran: 2 });
+    expect(String((m.notes as string[])[0])).toContain('no element named "画笔" at or near the point (it is on image, which has no names to check there), so the point was clicked as given; one named so is at 500 100');
     expect(miss.host.pressCalls).toEqual([{ pid: 300, x: 0.3, y: 0.3 }]);
+    // One of that name farther than NAME_SNAP_PT: no retarget.
+    const far = bg();
+    far.host.found = { role: "button", name: "画笔", box: [0.48, 0.08, 0.04, 0.04], distance: 200 };
+    const f = (await computerTool([], FAST).run({ commands: 'click 300 300 "画笔"' }, far)) as Record<string, unknown>;
+    expect(f).toMatchObject({ ok: true, notes: [expect.stringContaining("one named so is at 500 100")] });
+    expect(far.host.pressCalls).toEqual([{ pid: 300, x: 0.3, y: 0.3 }]);
+    // One near whose centre is on no window of the app (Live Desk's own caption over the screen's edge): no retarget either.
+    const off = bg();
+    off.host.found = { role: "statictext", name: "画笔", box: [0.48, 0.87, 0.04, 0.04], distance: 60 };
+    off.host.windowAtFn = (_x, y) => (y > 0.8 ? null : { window: 3000, pid: 300, app: "TextEdit" });
+    const o = (await computerTool([], FAST).run({ commands: 'click 350 775 "画笔"' }, off)) as Record<string, unknown>;
+    expect(o).toMatchObject({ ok: true, notes: [expect.stringContaining("is not on TextEdit's window where the screen shows it")] });
+    expect(off.host.pressCalls).toEqual([{ pid: 300, x: 0.35, y: 0.775 }]);
     // The lookup failing otherwise is no refusal: the point as given, with a note.
     const slow = bg();
     slow.host.found = new AxError("TIMEOUT", "the accessibility call timed out");

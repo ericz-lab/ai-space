@@ -3143,6 +3143,20 @@ func axWhatAt(_ pid: pid_t, _ p: CGPoint) -> String? {
   return "\(AxBuilt.wireRole(a))\((a.name ?? (a.secure ? nil : a.value)).map { " \"\(String($0.prefix(60)))\"" } ?? "")"
 }
 
+/// The app's accessibility windows less those spanning a whole display that the window list leaves out (a
+/// system layer, or no capture shows it): Live Desk's overlay in the AI Space client is one, and on 2026-12-17
+/// a click named "画笔" on the client's Whiteboard was sent to Live Desk's own caption at the screen's foot.
+func axSeenWindows(_ pid: pid_t, _ all: [RealAx]) -> [RealAx] {
+  let displays = displayBounds()
+  let listed = listedWindows().filter { $0.pid == pid }.map(\.bounds)
+  let near = { (a: CGRect, b: CGRect) in abs(a.minX - b.minX) < 2 && abs(a.minY - b.minY) < 2 && abs(a.width - b.width) < 2 && abs(a.height - b.height) < 2 }
+  return all.filter { w in
+    guard let f = try? w.read().frame else { return true }
+    let whole = displays.contains { f.minX <= $0.minX + 1 && f.minY <= $0.minY + 1 && f.maxX >= $0.maxX - 1 && f.maxY >= $0.maxY - 1 }
+    return !whole || listed.contains { near($0, f) }
+  }
+}
+
 /// `ax` `find_named` {pid, x, y, name}: the visible element of app `pid` whose name is `name` (exactly,
 /// else one that contains it), the web area of a browser or an Electron app included, nearest to the
 /// point (fractions of the captured display); one that can be acted on wins over a text with the same
@@ -3165,7 +3179,7 @@ func axFindNamed(_ m: [String: Any]) throws -> [String: Any] {
     AXUIElementSetMessagingTimeout(app, axMessagingTimeout)
     var v: CFTypeRef?
     if AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &v) == .success, let ws = v as? [AXUIElement] {
-      let all = ws.prefix(8).map { RealAx($0) }
+      let all = axSeenWindows(pid, ws.prefix(8).map { RealAx($0) })
       // The window under the point first: the one the model looked at.
       let under = all.filter { (try? $0.read().frame?.contains(p)) == true }
       roots = under.isEmpty ? Array(all.prefix(3)) : under
@@ -3208,7 +3222,7 @@ func axEditableNear(_ m: [String: Any]) throws -> [String: Any] {
   guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &v) == .success, let ws = v as? [AXUIElement], !ws.isEmpty else {
     throw AxFail("NOT_FOUND", "the app has no window open to look in")
   }
-  let all = ws.prefix(8).map { RealAx($0) }
+  let all = axSeenWindows(pid, ws.prefix(8).map { RealAx($0) })
   let under = all.filter { (try? $0.read().frame?.contains(p)) == true }
   var queue: [(AxSource, Int, Bool)] = (under.isEmpty ? Array(all.prefix(3)) : under).map { ($0, 0, false) }
   let deadline = ProcessInfo.processInfo.systemUptime + axDeadline
