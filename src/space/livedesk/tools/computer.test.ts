@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type AppWindow, AxError, Cancelled } from "../types.ts";
-import { computerTool, HUMAN, parseCommands, SYSTEM_CHORDS, systemChord, type Chord, type Timing } from "./computer.ts";
+import { computerTool, HUMAN, parseCommands, SYSTEM_CHORDS, systemChord, typedMatch, typedPeek, type Chord, type Timing } from "./computer.ts";
 import { deskTool } from "./desk.ts";
 import { FRONT_MAX } from "./front.ts";
 import { type DeskTarget, openAppTool } from "./open.ts";
@@ -425,6 +425,35 @@ describe("computer in the background", () => {
       expect(r2).toMatchObject({ typed: { wanted: "", got: "old", match: false, cleared: false } });
       expect(parseCommands("clear x")).toMatchObject({ ok: false, error: expect.stringContaining("takes nothing") });
       expect(parseCommands('replace ""')).toMatchObject({ ok: false, error: expect.stringContaining("use clear") });
+    });
+
+    test("an empty editor that reads as a line end (Draft.js) matches the text alone; a mismatch is read again and traced short", async () => {
+      expect(typedMatch("\n", "正在全面评估", "正在全面评估")).toBe(true);
+      expect(typedMatch("\u00a0", "hi", "hi\n")).toBe(true);
+      expect(typedMatch("abc\n", "def", "abcdef")).toBe(true);
+      expect(typedMatch("hello ", "world", "hello world")).toBe(true);
+      expect(typedMatch("", "ab", "ba")).toBe(false);
+      // The Operator's rig run of 2026-12-16: before "\n", the page exact, the read-back said WRONG.
+      const ctx = bg();
+      ladder(ctx, { field: "\n" });
+      ctx.host.typeText = (async (_pid: number, a: { text: string; how: "paste" | "chunks" | "ax"; road: "private" | "event" }) => ({ how: a.how, road: a.road, role: "AXTextArea", ms: 3, before: "\n", after: a.text })) as typeof ctx.host.typeText;
+      const traced: unknown[] = [];
+      (ctx as unknown as { typed: (t: unknown) => void }).typed = (t) => traced.push(t);
+      const r = await computerTool([], FAST).run({ commands: 'type "正在全面评估"' }, ctx);
+      expect(r).toMatchObject({ typed: { wanted: "正在全面评估", match: true } });
+      expect(traced).toEqual([{ how: "paste", match: true, wanted: 6, got: 6, ms: 3 }]);
+      // A field that shows the text only a moment later: read again, then right.
+      const ctx2 = bg();
+      ctx2.host.typeText = (async (_pid: number, a: { text: string; how: "paste" | "chunks" | "ax"; road: "private" | "event" }) => ({ how: a.how, road: a.road, role: "AXTextArea", ms: 3, before: "", after: a.text.slice(0, 2) })) as typeof ctx2.host.typeText;
+      let reads = 0;
+      (ctx2.host as unknown as { readFocused: () => Promise<unknown> }).readFocused = async () => ({ role: "AXTextArea", text: ++reads >= 2 ? "hello" : "he" });
+      const r2 = await computerTool([], FAST).run({ commands: 'type "hello"' }, ctx2);
+      expect(r2).toMatchObject({ typed: { got: "hello", match: true } });
+      expect(reads).toBe(2);
+      // Wrong for good: the trace gets its length, head and tail, never more than 80 characters.
+      const long = "x".repeat(300);
+      expect(typedPeek(long)).toEqual({ head: "x".repeat(40), tail: "x".repeat(40) });
+      expect(typedPeek("short")).toEqual({ head: "short", tail: "" });
     });
 
     test("Enter stays a key between the typed parts; no field by accessibility falls back to events", async () => {

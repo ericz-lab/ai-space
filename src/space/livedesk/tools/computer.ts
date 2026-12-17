@@ -929,11 +929,34 @@ export const typedNorm = (t: string) =>
     .normalize("NFC")
     .replace(/\r\n?/g, "\n")
     .replace(/[\u00a0\u202f]/g, " ")
-    .replace(/[\u200b-\u200d\ufeff]/g, "")
+    .replace(/[\u200b-\u200d\u2060\ufeff]/g, "")
+    .replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g, "")
     .replace(/\s+$/u, "");
 
+/**
+ * The field as it should read after `text` went in at the end of `before`, against what it reads (`got`). An editor
+ * that reads as only white space is empty: an empty Draft.js editor reads "\n" by accessibility, so "\n" + the
+ * text never matched the text it held (the Operator's rig run of 2026-12-16: 74 of 74 exact in the page, the
+ * read-back WRONG). A trailing line end of `before` that the editor adds by itself is allowed for too.
+ */
+export function typedMatch(before: string, text: string, got: string): boolean {
+  const g = typedNorm(got);
+  const b = typedNorm(before) === "" ? "" : before;
+  return g === typedNorm(b + text) || g === typedNorm(typedNorm(b) + text);
+}
+
+/** How long a read-back that does not match is read again, and how often (the editor may not have drawn the text yet). */
+export const TYPED_REREAD = { maxMs: 500, pollMs: 80 };
+
+/** A mismatching read-back for the trace: its length and a head and tail, 80 characters at most in all. */
+export function typedPeek(got: string): { head: string; tail: string } {
+  const cs = [...got];
+  if (cs.length <= 80) return { head: got, tail: "" };
+  return { head: cs.slice(0, 40).join(""), tail: cs.slice(-40).join("") };
+}
+
 /** What a `type` line left in the field against what it should hold: `wanted` the whole field as it should read now, `got` as it reads. */
-export type Typed = { wanted: string; got: string; match: boolean; how: TypeHow; road: "private" | "event"; ms: number; cleared?: boolean; restored?: boolean; tries?: number };
+export type Typed = { wanted: string; got: string; match: boolean; how: TypeHow; road: "private" | "event"; ms: number; cleared?: boolean; restored?: boolean; tries?: number; rereads?: number; selectAll?: string };
 
 /**
  * One `type`, `clear` or `replace` line by the typing ladder, read back. Undefined when the host cannot (no
@@ -960,11 +983,36 @@ async function typeLine(host: DeskHost, pid: number, l: Extract<Line, { op: "typ
     if (typedNorm(r.after) !== typedNorm(l.clear ? "" : r.before) || !l.text) break;
   }
   if (!last) return undefined;
-  const base = l.clear ? "" : last.before;
+  const base = l.clear || typedNorm(last.before) === "" ? "" : last.before;
   const wanted = base + l.text;
-  const got = last.after;
-  const match = last.cleared === false ? false : typedNorm(got) === typedNorm(wanted);
-  return { wanted, got, match, how: last.how, road: last.road, ms: last.ms, ...(last.cleared !== undefined ? { cleared: last.cleared } : {}), ...(last.restored !== undefined ? { restored: last.restored } : {}), ...(tries > 1 ? { tries } : {}) };
+  let got = last.after;
+  let match = last.cleared === false ? false : typedMatch(base, l.text, got);
+  // Read again for a moment: the helper waits until the field contains the text, not until it reads exactly so.
+  let rereads = 0;
+  if (!match && last.cleared !== false && host.readFocused) {
+    const t0 = performance.now();
+    while (!match && performance.now() - t0 < TYPED_REREAD.maxMs) {
+      await new Promise((r) => setTimeout(r, TYPED_REREAD.pollMs));
+      const f = await host.readFocused(pid).catch(() => null);
+      rereads++;
+      if (typeof f?.text !== "string") continue;
+      got = f.text;
+      match = typedMatch(base, l.text, got);
+    }
+  }
+  return {
+    wanted,
+    got,
+    match,
+    how: last.how,
+    road: last.road,
+    ms: last.ms,
+    ...(last.cleared !== undefined ? { cleared: last.cleared } : {}),
+    ...(last.restored !== undefined ? { restored: last.restored } : {}),
+    ...(tries > 1 ? { tries } : {}),
+    ...(rereads ? { rereads } : {}),
+    ...(last.selectAll ? { selectAll: last.selectAll } : {}),
+  };
 }
 
 /** A read-back for the result: the texts cut to what a model needs to see the difference. */
@@ -1348,6 +1396,18 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
                 return { ok: false, error: `line ${tl.line}: ${t.error}`, line: tl.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };
               }
               typed = parts.length > 1 && typed && k > 0 ? { ...t, wanted: t.wanted, got: t.got } : t;
+              ctx.typed?.({
+                how: t.how,
+                match: t.match,
+                wanted: [...t.wanted].length,
+                got: [...t.got].length,
+                ms: t.ms,
+                ...(t.tries ? { tries: t.tries } : {}),
+                ...(t.rereads ? { rereads: t.rereads } : {}),
+                ...(t.cleared !== undefined ? { cleared: t.cleared } : {}),
+                ...(t.selectAll ? { selectAll: t.selectAll } : {}),
+                ...(t.match ? {} : typedPeek(t.got)),
+              });
               done = true;
               if (!t.match) break;
             }

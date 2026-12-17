@@ -1072,6 +1072,9 @@ export class LiveSession {
         this.drawnAt.set(f.window, this.clock.now());
         if (f.frontMs || f.raiseMs) this.send({ type: "operator", phase: "front", text: f.app, ms: f.raiseMs + f.frontMs });
       },
+      typed: (t) => {
+        if (!this.ended) this.trace.add("typed", { id, ...t });
+      },
       targetWindow: (w) => {
         if (this.ended) return;
         this.reqWindow = w ? { request, w } : undefined;
@@ -2657,6 +2660,7 @@ class InputGate {
             },
           }
         : {}),
+      ...(host.readFocused ? { readFocused: (pid: number) => (host.readFocused as NonNullable<DeskHost["readFocused"]>)(pid) } : {}),
       // The brief front (docs/livedesk.md#brief-front): a window brought forward for a moment, held by a manual pause only.
       frontBegin: async (pid, window, o) => {
         await this.wait(signal);

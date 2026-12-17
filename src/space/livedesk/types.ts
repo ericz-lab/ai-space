@@ -249,7 +249,7 @@ export type AxTyped = { how: "selectedText" | "value"; role: string; readBack: {
  */
 export type TypeHow = "paste" | "chunks" | "ax";
 /** What `DeskHost.typeText` did: the field's text before and after (read back), and for a paste whether the person's pasteboard was put back. */
-export type TextTyped = { how: TypeHow; road: "private" | "event"; role: string; ms: number; before: string; after: string; restored?: boolean; landed?: boolean; cleared?: boolean };
+export type TextTyped = { how: TypeHow; road: "private" | "event"; role: string; ms: number; before: string; after: string; restored?: boolean; landed?: boolean; cleared?: boolean; selectAll?: string; selectMs?: number; clearMs?: number };
 
 /**
  * A window held in front by `DeskHost.frontBegin` (docs/livedesk.md#brief-front): `token` for `frontEnd` (""
@@ -388,6 +388,8 @@ export interface DeskHost {
    * UNSUPPORTED: a password field). Absent on a host that cannot (the field is then typed by `send`).
    */
   typeText?(pid: number, o: { text: string; how: TypeHow; road: "private" | "event"; window?: number; clear?: boolean }): Promise<TextTyped>;
+  /** What app `pid`'s focused field holds now (the helper's `read_focused`), for the read-back after typing; null when nothing with a text is focused. */
+  readFocused?(pid: number): Promise<{ role: string; text?: string } | null>;
   /**
    * The brief front (docs/livedesk.md#brief-front): waits up to `waitMs` for the person to be idle, then raises
    * window `window` of app `pid` and brings its app forward until the window server shows it on top at
@@ -502,7 +504,12 @@ export interface ToolContext {
    * traces it and the overlay says so, so the flash is not a mystery. Optional, as `inputMode`.
    */
   front?(f: FrontDone): void;
+  /** A `type`, `clear` or `replace` line's read-back (docs/livedesk.md#typing-text), for the trace: `got` only as its length, head and tail. Optional, as `inputMode`. */
+  typed?(t: TypedTrace): void;
 }
+
+/** One read-back as traced: lengths, whether it matched, and on a mismatch a head and tail of what the field read (80 characters at most). */
+export type TypedTrace = { how: TypeHow; match: boolean; wanted: number; got: number; ms: number; tries?: number; rereads?: number; cleared?: boolean; selectAll?: string; head?: string; tail?: string };
 
 /** One brief front as the tool reports it: the window's app, the times, whether things were put back. */
 export type FrontDone = { app: string; window: number; frontMs: number; raiseMs: number; backMs: number; restored: boolean; desktop: boolean; how: string; waitedMs: number; why?: string };

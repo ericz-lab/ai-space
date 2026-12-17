@@ -455,7 +455,29 @@ class HelperDeskHost implements LiveDeskHost {
     if (!t || (t.how !== "paste" && t.how !== "chunks" && t.how !== "ax") || (t.road !== "private" && t.road !== "event") || typeof t.before !== "string" || typeof t.after !== "string")
       throw new AxError("FAILED", "the helper's type_text answer is malformed");
     const flag = (k: string) => (typeof t[k] === "boolean" ? { [k]: t[k] as boolean } : {});
-    return { how: t.how, road: t.road, role: typeof t.role === "string" ? t.role.slice(0, 64) : "unknown", ms: typeof t.ms === "number" ? Math.round(t.ms) : 0, before: t.before, after: t.after, ...flag("restored"), ...flag("landed"), ...flag("cleared") };
+    const num = (k: string) => (typeof t[k] === "number" ? { [k]: Math.round(t[k] as number) } : {});
+    return {
+      how: t.how,
+      road: t.road,
+      role: typeof t.role === "string" ? t.role.slice(0, 64) : "unknown",
+      ms: typeof t.ms === "number" ? Math.round(t.ms) : 0,
+      before: t.before,
+      after: t.after,
+      ...flag("restored"),
+      ...flag("landed"),
+      ...flag("cleared"),
+      ...(typeof t.selectAll === "string" ? { selectAll: t.selectAll.slice(0, 16) } : {}),
+      ...num("selectMs"),
+      ...num("clearMs"),
+    };
+  }
+
+  async readFocused(pid: number): Promise<{ role: string; text?: string } | null> {
+    if (!Number.isSafeInteger(pid) || pid <= 0) throw new AxError("NOT_FOUND", `not a process id: ${pid}`);
+    const e = await this.axRequest({ op: "read_focused", pid }, true, this.webTimeout());
+    const f = e.focused as Record<string, unknown> | null | undefined;
+    if (!f || typeof f !== "object") return null;
+    return { role: typeof f.role === "string" ? f.role.slice(0, 64) : "unknown", ...(typeof f.text === "string" ? { text: f.text } : {}) };
   }
 
   async frontBegin(pid: number, window: number, o: { points?: { x: number; y: number }[]; waitMs?: number } = {}): Promise<FrontBegun> {
