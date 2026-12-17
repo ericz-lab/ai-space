@@ -2034,12 +2034,17 @@ export class LiveSession {
       const recent = !!answered && this.clock.now() - answered.at < ANSWERED_RECENTLY_MS;
       // The text the person was asked about: the open question's, or the one they just said no to.
       const asked = this.opQuestion ?? (recent && answered?.allow === false ? answered.question : undefined);
-      const newText = textOf(o.add ?? "") ?? textOf(o.task);
       const askedText = asked !== undefined ? (quotes(asked)[0] ?? textOf(running.task)) : undefined;
+      // What the call says the text is now: a quoted text in add or the task, or an add of the person's words that
+      // is no plain yes or no (on the rig on 2026-12-16 the voice put the new text in add without quotes, four times).
+      const addQuoted = textOf(o.add ?? "");
+      const addWords = o.add !== undefined && !addQuoted && spokenAnswer(o.add) === null && !sameText(o.add, askedText ?? "") ? o.add.trim() : undefined;
+      const taskQuoted = o.add === undefined ? textOf(o.task) : undefined;
+      const newText = addQuoted ?? (taskQuoted && !sameText(taskQuoted, askedText ?? "") ? taskQuoted : undefined);
       // A new text while the question about the old one is open (or just answered no): the old text must never go
       // out. The question is answered no, the run is stopped, and a new run starts with the new text, told what the
       // stopped one already did (docs/livedesk.md#one-run-per-intent). Not a note: the run is waiting on its question.
-      if (asked !== undefined && newText && !sameText(newText, askedText ?? "")) {
+      if (asked !== undefined && ((newText && !sameText(newText, askedText ?? "")) || addWords)) {
         if (this.opQuestion !== undefined) {
           const open = [...this.confirms.values()].at(-1);
           this.trace.add("confirm.answer", { by: "replace", allow: false, operator: true });
@@ -2052,15 +2057,19 @@ export class LiveSession {
         after = { task: running.task, changed: running.changedSoFar };
         this.replacedRuns.add(running);
         running.stop("replaced: the person changed the text");
-        const carries = textOf(o.task);
-        const next = carries && sameText(carries, newText) ? o.task : `${running.task}\nThe person changed the text: type \u201c${newText}\u201d instead; the old text must not be posted.`;
+        const next =
+          taskQuoted && newText
+            ? o.task
+            : newText
+              ? `${running.task}\nThe person changed the text: type \u201c${newText}\u201d instead; the old text must not be posted.`
+              : `${running.task}\nThe person changed it: ${JSON.stringify(addWords)}. Make the text what they say now (replace it in its field); the old text must not be posted, and ask again quoting the new text.`;
         return this.launchOperator({ ...o, task: next }, callId, signal, after);
       }
       // Its question is open: the person's yes or no goes to it, a new run would throw it away.
       if (this.opQuestion !== undefined)
         return Promise.reject(
           new Error(
-            `not started: the Operator is waiting for the person's answer to its question "${this.opQuestion.slice(0, 200)}" on ${task}. If the person answered, call answer with yes true or false; it goes on with the same run. If they changed the text, call operate with replace: true and the new text in quotes. Only if they want something else instead, call stop_operating first, then operate. Say nothing to the person about this answer: make the right call.`,
+            `not started: the Operator is waiting for the person's answer to its question "${this.opQuestion.slice(0, 200)}" on ${task}. If the person answered, call answer with yes true or false; it goes on with the same run. If they changed the text, call operate with add set to their new text (that answers this question no and goes on with the new text). Only if they want something else instead, call stop_operating first, then operate. Say nothing to the person about this answer: make the right call.`,
           ),
         );
       if (recent && answered) {

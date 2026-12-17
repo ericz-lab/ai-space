@@ -2730,6 +2730,31 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
       expect(JSON.stringify(t.models[1]!.requests.at(-1)!.messages)).toContain(NEW);
     });
 
+    test("a new text in add without quotes, to a question that quotes none (the rig session of 2026-12-16): answered no and restarted; a yes in add is no change", async () => {
+      const t = op((n, req) => {
+        const msgs = JSON.stringify(req.messages);
+        if (n === 1) return call("confirm", { question: msgs.includes("The person changed it") ? "Post the new text now?" : "Click Post to send the draft?" });
+        return call("finish", { outcome: "needs_person", summary: "Not posted." });
+      });
+      await t.s.start();
+      t.s.call("v1", "operate", { task: "In the Draft box click Post to send the text", app: "Google Chrome" });
+      await flush();
+      expect(t.s.socket.of("confirm").length).toBe(1);
+      // The answer passed on as add is no change: refused, the question stays open.
+      t.s.call("v2", "operate", { task: "In the Draft box click Post to send the text", add: "可以", replace: true });
+      await flush();
+      expect(String((t.s.adapter.last.results().find((r) => r.id === "v2")!.result as Record<string, unknown>).error)).toContain("waiting for the person's answer");
+      expect(t.s.socket.of("confirm.done")).toEqual([]);
+      t.s.call("v3", "operate", { task: "In the Draft box click Post to send the text", add: "周四上午十点开会，地点三楼会议室。", replace: true });
+      await flush();
+      expect(t.s.socket.of("confirm.done")).toEqual([expect.objectContaining({ allow: false, reason: "answer" })]);
+      expect(t.models.length).toBe(2);
+      const first = JSON.stringify(t.models[1]!.requests[0]!.messages);
+      expect(first).toContain("The person changed it");
+      expect(first).toContain("周四上午十点开会");
+      expect(t.s.socket.of("confirm").at(-1)).toMatchObject({ question: "Post the new text now?" });
+    });
+
     test("the voice putting the Operator's own question again keeps the yes bound to it", async () => {
       const t = poster();
       await t.s.start();
