@@ -3791,6 +3791,12 @@ func cmdMenuItem(_ pid: pid_t, _ char: String) -> AXUIElement? {
   return nil
 }
 
+/// A field's text that reads as empty: nothing but white space, line ends, no-break and zero-width spaces (an empty
+/// Draft.js editor reads "\n" by accessibility).
+func typedNormEmpty(_ s: String) -> Bool {
+  s.unicodeScalars.allSatisfy { CharacterSet.whitespacesAndNewlines.contains($0) || [0x00A0, 0x202F, 0x200B, 0x200C, 0x200D, 0xFEFF].contains($0.value) }
+}
+
 /// How the text of `type_text` went in.
 enum TypeHow: String { case chunks, paste, ax }
 
@@ -3852,10 +3858,36 @@ func axTypeText(_ m: [String: Any]) throws -> [String: Any] {
   let source = CGEventSource(stateID: .privateState)
   source?.userData = injectedMark
   // `clear`: everything in the field selected (⌘A) and deleted first, by the same road; read until it is empty.
-  if clear && !before.isEmpty {
-    // Select All from the app's menu (as ⌘A reaches it), else ⌘A as keys; then delete.
-    let menuAll = cmdMenuItem(pid, "A").map { AXUIElementPerformAction($0, kAXPressAction as CFString) == .success } ?? false
-    out["selectAll"] = menuAll ? "menu" : "keys"
+  if clear && typedNormEmpty(before) {
+    // An empty editor that reads as a line end (Draft.js reads "\n" when empty): nothing to delete.
+    out["cleared"] = true
+    out["selectAll"] = "none"
+  } else if clear {
+    // The whole text selected on the field itself (`AXSelectedTextRange`): no menu, no key, so the page keeps its
+    // focus (on the rig of 2026-12-16 the menu's Select All on Draft.js was followed by a blur, and the delete then
+    // removed one character). Else Select All from the app's menu (as ⌘A reaches it), else ⌘A as keys; then delete.
+    // `select` (ax, menu, keys) forces one way, for the rig.
+    let want = m["select"] as? String
+    var by = ""
+    let t0 = ProcessInfo.processInfo.systemUptime
+    if want == nil || want == "ax" {
+      let n = (before as NSString).length
+      var range = CFRange(location: 0, length: n)
+      if let v = AXValueCreate(.cfRange, &range), f0.el.set(kAXSelectedTextRangeAttribute, v) == nil {
+        let until = ProcessInfo.processInfo.systemUptime + 0.3
+        repeat {
+          if let s = focusedText(pid)?.selection, s.location == 0, s.length >= n { by = "ax"; break }
+          usleep(30_000)
+        } while ProcessInfo.processInfo.systemUptime < until
+      }
+    }
+    if by.isEmpty && want != "keys", want == nil || want == "menu" || want == "ax",
+       cmdMenuItem(pid, "A").map({ AXUIElementPerformAction($0, kAXPressAction as CFString) == .success }) ?? false {
+      by = "menu"
+    }
+    let menuAll = by == "ax" || by == "menu"
+    out["selectAll"] = menuAll ? by : "keys"
+    out["selectMs"] = Int(((ProcessInfo.processInfo.systemUptime - t0) * 1000).rounded())
     try keys { post in
       let cmd = CGEventFlags(rawValue: 0x100 | CGEventFlags.maskCommand.rawValue | 0x0008)
       let plain = CGEventFlags(rawValue: 0x100)
@@ -3878,25 +3910,24 @@ func axTypeText(_ m: [String: Any]) throws -> [String: Any] {
     }
     var now = focusedText(pid)?.value ?? ""
     let until = ProcessInfo.processInfo.systemUptime + 1.0
-    while !now.isEmpty, ProcessInfo.processInfo.systemUptime < until {
+    while !typedNormEmpty(now), ProcessInfo.processInfo.systemUptime < until {
       usleep(50_000)
       now = focusedText(pid)?.value ?? ""
     }
-    out["cleared"] = now.isEmpty
-    if !now.isEmpty || text.isEmpty {
+    out["cleared"] = typedNormEmpty(now)
+    out["clearMs"] = Int(((ProcessInfo.processInfo.systemUptime - t0) * 1000).rounded())
+    if !typedNormEmpty(now) || text.isEmpty {
       out["ms"] = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
       out["before"] = String(before.prefix(4000))
       out["after"] = String(now.prefix(4000))
       return ["typed": out]
     }
-  } else if clear {
-    out["cleared"] = true
-    if text.isEmpty {
-      out["ms"] = 0
-      out["before"] = ""
-      out["after"] = ""
-      return ["typed": out]
-    }
+  }
+  if clear && text.isEmpty && out["after"] == nil {
+    out["ms"] = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
+    out["before"] = String(before.prefix(4000))
+    out["after"] = String((focusedText(pid)?.value ?? "").prefix(4000))
+    return ["typed": out]
   }
   let base = clear ? "" : before
   switch how {
