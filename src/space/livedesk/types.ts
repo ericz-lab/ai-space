@@ -427,8 +427,11 @@ export interface ToolContext {
   confirm(question: string): Promise<boolean>;
   /** How the last `confirm` of this run was settled: `timeout`, nobody answered. */
   confirmEnd?(): "answer" | "timeout" | "interrupt" | "ended" | undefined;
-  /** Settles the question open now with the person's answer, as the voice model heard it (`answer`); the question answered, undefined when none is open. */
-  answerQuestion?(allow: boolean): string | undefined;
+  /**
+   * Settles the question open now with the person's answer, as the voice model heard it (`answer`): the
+   * question answered, `{ refused }` when the answer cannot be the one to that question, undefined when none is open.
+   */
+  answerQuestion?(allow: boolean): string | { refused: string } | undefined;
   /**
    * A sharp screenshot is sent to the model after this tool ends (the session core does it once per
    * batch), and this tool's result is held until that screenshot went up, so the model sees the screen

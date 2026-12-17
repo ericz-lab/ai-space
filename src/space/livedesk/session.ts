@@ -150,6 +150,29 @@ export const CLOSE_CODES: Record<string, number> = { invalid_request: 4400, loca
 
 type ConfirmReason = Extract<ServerMessage, { type: "confirm.done" }>["reason"];
 type Pending = { finish: (allow: boolean, reason: ConfirmReason) => void; /** The silence count starts again (someone spoke). */ rearm: () => void };
+
+/**
+ * Words in the person's line, while the Operator's question is open, that take back what it asks: a
+ * correction ("不是今天发布", "改一下", "等等", "no, change it"). Such a line answers the question no
+ * (docs/livedesk.md#the-operator): the X session of 2026-12-16 posted a text the person had just rejected.
+ */
+const OBJECTION = /不是|不对|不要|不行|别|改|换|错|等等|等一下|先不|算了|重新|\b(no|not|don'?t|wait|change|edit|instead|wrong|stop|rather|hold on)\b/i;
+export function spokenObjection(line: string): boolean {
+  return OBJECTION.test(line.normalize("NFKC"));
+}
+
+/** A line that asks something: it ends with a question mark, or a Chinese question particle before its last punctuation. */
+const asks = (line: string) => /[?？]\s*$|[吗呢么][\s\p{P}]*$/u.test(line.trim());
+
+/** The quoted parts of a line (“…”, "…", 「…」), the longest first. */
+function quotes(line: string): string[] {
+  return [...line.matchAll(/["“”「『]([^"“”」』]{2,})["“”」』]/g)].map((m) => m[1] ?? "").sort((a, b) => b.length - a.length);
+}
+/** Text as quotes are compared: compatibility forms, punctuation, white space and case aside. */
+const quoteNorm = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
+
+/** The text a task quotes (the text to type), if any. */
+const textOf = (task: string) => quotes(task.replace(/'([^']{2,})'/g, "“$1”"))[0];
 /** A tool's answer held until its batch's screenshot went up (`wantScreenshot`). */
 type HeldResult = { ref: Pick<ToolCall, "id" | "name">; result: unknown; scheduling: Scheduling; gen: number; /** It said "no visible change": the sharp screenshot is checked once more before it goes. */ late?: { ev: CallEvidence; run?: LedgerRun } };
 /** What the evidence of one call found (docs/livedesk.md#did-the-screen-change). */
@@ -528,6 +551,12 @@ export class LiveSession {
   private operatorRun: OperatorRun | undefined;
   /** The Operator's confirm question open now (docs/livedesk.md#the-operator), and the last one the person answered. */
   private opQuestion: string | undefined;
+  /**
+   * Which question the voice model put to the person last, while the Operator's is open: false, the Operator's
+   * (relayed); true, one of its own since (it asked about a new text it quoted): a plain yes then belongs to
+   * that question, not to the Operator's (the X session of 2026-12-16).
+   */
+  private opOwnQuestion = false;
   private opAnswered: { at: number; allow: boolean; question: string } | undefined;
   private operatorTold = false;
   /** The last run's report, for the voice's claim check. */
@@ -763,6 +792,9 @@ export class LiveSession {
         this.cancelNudge();
         this.cancelCheck();
         for (const c of this.confirms.values()) c.rearm();
+        if (e.role === "assistant" && this.opQuestion !== undefined) this.voiceAsked(e.text);
+        // The person takes back what the Operator's question asks ("不是今天发布"): its answer is no.
+        if (e.role === "user" && e.final && this.opQuestion !== undefined && this.confirms.size && spokenAnswer(e.text) === null && spokenObjection(e.text)) this.objected(e.text);
         // A plain "stop" while the Operator works stops it at once, before the voice model has heard it.
         if (e.role === "user" && e.final && this.operatorRun && !this.confirms.size && spokenStop(e.text)) this.stopOperator("the person said stop");
         // The person's final line is a new request, unless it answered an open question.
@@ -1765,8 +1797,46 @@ export class LiveSession {
     if (!this.confirms.size) return false;
     const allow = spokenAnswer(line);
     if (allow === null) return false;
+    // A yes after the voice asked a question of its own (about a new text) is the answer to that one.
+    if (allow && this.opQuestion !== undefined && this.opOwnQuestion) {
+      this.trace.add("confirm.unbound", { line: line.slice(0, 40) });
+      this.rt?.sendText(
+        `The person's ${JSON.stringify(line.slice(0, 40))} was NOT applied to the Operator's open question "${this.opQuestion.slice(0, 200)}": your own last question to them was another one. If they agreed to a changed text, call operate with replace: true and that exact text (the open question is then answered no and the old text is not posted). If they meant the open question as it stands, put it to them again in their words.`,
+      );
+      return false;
+    }
     this.answerOpen(allow, "speech", line);
     return true;
+  }
+
+  /**
+   * The voice model's line while the Operator's question is open: a question that quotes a text other than the
+   * one the Operator's question quotes is a question of its own (the person is talking a new text through);
+   * one that quotes the Operator's text, or the start of it, is the Operator's question put to them.
+   */
+  private voiceAsked(line: string): void {
+    const question = this.opQuestion;
+    if (question === undefined || !asks(line)) return;
+    const theirs = quotes(question)[0];
+    const said = quotes(line);
+    // The same text, or the start of it (the voice may read out only its beginning).
+    const same = (q: string) => !!theirs && quoteNorm(q).length > 0 && quoteNorm(theirs).startsWith(quoteNorm(q));
+    if (said.length && !said.some(same)) this.opOwnQuestion = true;
+    else if (said.some(same) || (theirs && quoteNorm(line).includes(quoteNorm(theirs).slice(0, 8)))) this.opOwnQuestion = false;
+  }
+
+  /** The person's correction while the Operator's question is open: the question is answered no, and the voice is told so. */
+  private objected(line: string): void {
+    const open = [...this.confirms.values()].at(-1);
+    const question = this.opQuestion;
+    if (!open || question === undefined) return;
+    this.log("confirm answered no: the person objected");
+    this.trace.add("confirm.answer", { by: "objection", allow: false, operator: true });
+    open.finish(false, "answer");
+    this.opAnswered = { at: this.clock.now(), allow: false, question };
+    this.rt?.sendText(
+      `The person's words ${JSON.stringify(line.slice(0, 80))} take back what was asked ("${question.slice(0, 200)}"), so it was answered no: nothing is posted or sent. If they want a changed text, read your exact new text to them, wait for their yes, then call operate with replace: true and that text.`,
+    );
   }
 
   /**
@@ -1775,10 +1845,14 @@ export class LiveSession {
    * Operator's question answered from the transcript is told to the voice model, which would otherwise
    * start the task again with operate (the voice session of 2026-12-16: fifteen times, nothing deleted).
    */
-  private answerOpen(allow: boolean, by: "speech" | "tool", line?: string): string | undefined {
+  private answerOpen(allow: boolean, by: "speech" | "tool", line?: string): string | { refused: string } | undefined {
     const open = [...this.confirms.values()].at(-1);
     if (!open) return undefined;
     const question = this.opQuestion;
+    if (by === "tool" && allow && question !== undefined && this.opOwnQuestion)
+      return {
+        refused: `not applied: your last question to the person was your own (about another text), not the Operator's "${question.slice(0, 200)}". If they agreed to a changed text, call operate with replace: true and that exact text; if they agreed to the Operator's question as it stands, put it to them again first.`,
+      };
     this.log(`confirm answered ${by === "speech" ? "aloud" : "by the voice model"}: ${allow ? "yes" : "no"}`);
     this.trace.add("confirm.answer", { by, allow, operator: question !== undefined });
     this.unattended = 0;
@@ -1807,6 +1881,17 @@ export class LiveSession {
     const running = this.operatorRun;
     if (running) {
       const task = `"${running.task.slice(0, 200)}" (${running.stepsDone} step${running.stepsDone === 1 ? "" : "s"} so far)`;
+      // Its question is open and the task now says another text: the question is answered no (the old text is never posted), and the new task starts.
+      // A new text, not the answer played back as a task (that loop is refused below): the new task quotes a text the old one did not.
+      const newText = textOf(o.task);
+      const changedText = !!newText && quoteNorm(newText) !== quoteNorm(textOf(running.task) ?? "");
+      if (this.opQuestion !== undefined && o.replace && changedText) {
+        const open = [...this.confirms.values()].at(-1);
+        this.trace.add("confirm.answer", { by: "replace", allow: false, operator: true });
+        this.log("confirm answered no: the task was replaced");
+        open?.finish(false, "answer");
+        this.opQuestion = undefined;
+      }
       // Its question is open: the person's yes or no goes to it, a new run would throw it away.
       if (this.opQuestion !== undefined)
         return Promise.reject(
@@ -1815,7 +1900,8 @@ export class LiveSession {
           ),
         );
       const answered = this.opAnswered;
-      if (answered && this.clock.now() - answered.at < ANSWERED_RECENTLY_MS)
+      // A no (or a correction) followed by a new text is a new task, not the answer played back.
+      if (answered && this.clock.now() - answered.at < ANSWERED_RECENTLY_MS && !(answered.allow === false && o.replace && changedText))
         return Promise.reject(new Error(`not started: the person's ${answered.allow ? "yes" : "no"} to "${answered.question.slice(0, 120)}" was already given to the Operator, which carries on with ${task}. Do not start it again: wait for its report.`));
       if (!o.replace)
         return Promise.reject(
@@ -1882,7 +1968,10 @@ export class LiveSession {
   /** The Operator's question goes to the voice model, which asks it aloud; the spoken yes or no settles it (`heardAnswer`). */
   private relayConfirm(question: string): void {
     this.trace.add("operator.confirm");
-    this.rt?.sendText(`The Operator asks the person before it goes on: "${question.slice(0, 300)}" Ask them this aloud now, in their language, and wait: their spoken yes or no answers it.`);
+    this.opOwnQuestion = false;
+    this.rt?.sendText(
+      `Before going on, the person's yes is needed for: "${question.slice(0, 300)}" Ask them this aloud now, in their language, as your own plain question about what will be done (never say "Operator", "session" or other internal words to them), quoting the exact text, and wait: their spoken yes or no answers it.`,
+    );
   }
 
   /**

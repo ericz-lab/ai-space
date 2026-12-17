@@ -59,6 +59,7 @@ export const answerTool: Tool = {
     const q = ctx.answerQuestion?.(args.yes);
     // Never silent when nothing was open: the voice model must hear that its answer went nowhere.
     if (!q) throw new Error("no question is open: the answer went nowhere (it may have been settled from the person's words already, or timed out)");
+    if (typeof q !== "string") throw new Error(q.refused);
     return { ok: true, answered: q, yes: args.yes };
   },
 };

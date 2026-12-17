@@ -2388,7 +2388,8 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
     t.s.call("v1", "operate", { task: "send it" });
     await flush();
     expect(t.s.socket.of("confirm")).toEqual([expect.objectContaining({ question: "Send it now?" })]);
-    expect(t.s.adapter.last.sent.some((m) => m.kind === "text" && m.text.includes('The Operator asks the person before it goes on: "Send it now?"'))).toBe(true);
+    const relay = t.s.adapter.last.sent.find((m): m is Extract<Sent, { kind: "text" }> => m.kind === "text" && m.text.includes('the person\'s yes is needed for: "Send it now?"'));
+    expect(relay?.text).toContain('never say "Operator"');
     t.s.adapter.last.emit({ type: "transcript", role: "user", text: "yes", final: true });
     await flush();
     expect(t.s.socket.of("confirm.done")).toEqual([expect.objectContaining({ allow: true, reason: "answer" })]);
@@ -2455,6 +2456,85 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
       await flush();
       expect(t.s.socket.of("confirm.done")).toEqual([expect.objectContaining({ allow: false })]);
       expect(JSON.stringify(t.models[0]!.requests[1]!.messages)).toContain('{\\"allowed\\":false}');
+    });
+  });
+
+  describe("a yes belongs to the question it answers (the X session of 2026-12-16, 17:14)", () => {
+    // The trace: the Operator asked 'Post "…今天正式发布…" on X now?'; the person said "不是今天发布，你帮我改一下内容";
+    // the voice proposed a new text and asked "您看这样可以吗？"; the person's "可以" was applied to the Operator's
+    // question for the OLD text, and the old text was posted.
+    const OLD = "正在打造 Skydive的全新替代品，希望能为追求高效工作流的大家提供更多选择！今天正式发布，欢迎感兴趣的朋友交流想法或关注进展。";
+    const NEW = "正在打造 Skydive的全新替代品，希望能为追求高效工作流的大家提供更多选择！欢迎感兴趣的朋友交流想法或关注进展。";
+    const allowed = (req: { messages: unknown[] }) => JSON.stringify(req.messages).includes('{\\"allowed\\":true}');
+    /** Each run: confirm quoting its task's text, then the Post click only on yes, else finish. */
+    const poster = () =>
+      op((n, req) => {
+        const task = JSON.stringify(req.messages);
+        const text = task.includes("今天正式发布") ? OLD : NEW;
+        if (n === 1) return call("confirm", { question: `Post "${text}" on X now?` });
+        if (n === 2 && allowed(req)) return call("computer", { commands: 'click 643 433 "Post"', irreversible: true });
+        return call("finish", { outcome: "needs_person", summary: "Not posted." });
+      });
+    const posted = (t: ReturnType<typeof op>) => t.act.runs.map((r) => String(r.args.commands));
+
+    test("the person's correction answers no; the voice's own question and its yes do not post the old text; the new text goes as a new task", async () => {
+      const t = poster();
+      await t.s.start();
+      t.s.call("v1", "operate", { task: `Click the Post button and type '${OLD}'`, app: "Google Chrome" });
+      await flush();
+      expect(t.s.socket.of("confirm").length).toBe(1);
+      t.s.adapter.last.emit({ type: "transcript", role: "user", text: "不是今天发布，你帮我改一下内容。", final: true });
+      await flush();
+      expect(t.s.socket.of("confirm.done")).toEqual([expect.objectContaining({ allow: false, reason: "answer" })]);
+      expect(t.s.session.trace.events.filter((e) => e.ev === "confirm.answer")).toEqual([expect.objectContaining({ by: "objection", allow: false })]);
+      t.s.adapter.last.emit({ type: "transcript", role: "assistant", text: `好的，改成：“${NEW}”您看这样可以吗？`, final: true });
+      t.s.adapter.last.emit({ type: "transcript", role: "user", text: "可以。", final: true });
+      await flush();
+      t.s.call("v2", "operate", { task: `Click the Post button and type '${NEW}'`, app: "Google Chrome", replace: true });
+      await flush();
+      expect(t.models.length).toBe(2);
+      // The old run never clicked Post.
+      expect(posted(t)).toEqual([]);
+      expect(JSON.stringify(t.models[0]!.requests.map((r) => r.messages))).toContain('{\\"allowed\\":false}');
+    });
+
+    test("with no correction in between: a yes after the voice asked about another text is not applied; operate with the new text answers the old question no", async () => {
+      const t = poster();
+      await t.s.start();
+      t.s.call("v1", "operate", { task: `Click the Post button and type '${OLD}'`, app: "Google Chrome" });
+      await flush();
+      t.s.adapter.last.emit({ type: "transcript", role: "assistant", text: `要不要改成：“${NEW}”可以吗？`, final: true });
+      t.s.adapter.last.emit({ type: "transcript", role: "user", text: "可以。", final: true });
+      await flush();
+      expect(t.s.socket.of("confirm.done")).toEqual([]);
+      expect(t.s.session.trace.events.some((e) => e.ev === "confirm.unbound")).toBe(true);
+      // The voice model's own answer is refused the same way.
+      t.s.call("v1b", "answer", { yes: true });
+      await flush();
+      expect(JSON.stringify(t.s.adapter.last.results().find((r) => r.id === "v1b")!.result)).toContain("not applied");
+      t.s.call("v2", "operate", { task: `Click the Post button and type '${NEW}'`, app: "Google Chrome", replace: true });
+      await flush();
+      expect(t.s.socket.of("confirm.done")).toEqual([expect.objectContaining({ allow: false })]);
+      expect(t.s.session.trace.events.filter((e) => e.ev === "confirm.answer")).toEqual([expect.objectContaining({ by: "replace", allow: false })]);
+      expect(t.models.length).toBe(2);
+      expect(posted(t)).toEqual([]);
+      // The new run asks about the new text; the person's yes to that one posts it.
+      t.s.adapter.last.emit({ type: "transcript", role: "assistant", text: `现在发布“${NEW}”吗？`, final: true });
+      t.s.adapter.last.emit({ type: "transcript", role: "user", text: "可以", final: true });
+      await flush();
+      expect(posted(t)).toEqual(['click 643 433 "Post"']);
+    });
+
+    test("the voice putting the Operator's own question again keeps the yes bound to it", async () => {
+      const t = poster();
+      await t.s.start();
+      t.s.call("v1", "operate", { task: `Click the Post button and type '${NEW}'`, app: "Google Chrome" });
+      await flush();
+      t.s.adapter.last.emit({ type: "transcript", role: "user", text: "怎么只有一半", final: true });
+      t.s.adapter.last.emit({ type: "transcript", role: "assistant", text: `请问现在发布“${NEW.slice(0, 20)}”吗？`, final: true });
+      t.s.adapter.last.emit({ type: "transcript", role: "user", text: "是的", final: true });
+      await flush();
+      expect(t.s.socket.of("confirm.done")).toEqual([expect.objectContaining({ allow: true })]);
     });
   });
 
