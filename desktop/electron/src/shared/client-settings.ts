@@ -112,6 +112,7 @@ export const SETTINGS_TAB_CHANNELS: ReadonlySet<string> = new Set([
   "voice.permission",
   "voice.portal",
   "liveDesk.setShortcut",
+  "liveDesk.setRecordable",
   "liveDesk.toggle",
   "floatingBall.set",
   "deskPet.set",

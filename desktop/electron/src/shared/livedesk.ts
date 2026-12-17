@@ -5,7 +5,8 @@
  * src/space/livedesk/types.ts (`ClientMessage`, `ServerMessage`), imported as types; what comes in
  * is decoded here (`parseServerMessage`), never cast.
  *
- * - The global shortcut's choices (Settings › Live Desk), kept in `features.livedesk`.
+ * - The global shortcut's choices (Settings › Live Desk), kept in `features.livedesk`, with the
+ *   switch that lets screen recordings show the overlay (`recordable`).
  * - The hotkey's rules: a press starts; while it runs a press interrupts, a second one within 1.5 s
  *   stops (`HotkeyRules`).
  * - The keys that answer a confirm and the Esc that interrupts an action: registered only while
@@ -78,16 +79,46 @@ export function confirmKeys(platform: Platform): { yes: string; no: string; yesT
     : { yes: "Control+Shift+Y", no: "Control+Shift+N", yesText: "Ctrl+Shift+Y", noText: "Ctrl+Shift+N" };
 }
 
-/** What Live Desk keeps in its settings (`features.livedesk`): the shortcut. */
-export type LiveDeskSettings = { shortcut: LiveDeskShortcutId };
+/**
+ * What Live Desk keeps in its settings (`features.livedesk`): the shortcut, and whether screen
+ * recordings may show the overlay (`recordable`, off by default: the overlay is left out of every
+ * capture, the model's frames included).
+ */
+export type LiveDeskSettings = { shortcut: LiveDeskShortcutId; recordable: boolean };
 
 export function parseLiveDeskSettings(v: unknown): LiveDeskSettings {
   const o = isFields(v) ? v : {};
-  return { shortcut: (LIVEDESK_SHORTCUTS as readonly string[]).includes(o.shortcut as string) ? (o.shortcut as LiveDeskShortcutId) : DEFAULT_LIVEDESK_SHORTCUT };
+  return {
+    shortcut: (LIVEDESK_SHORTCUTS as readonly string[]).includes(o.shortcut as string) ? (o.shortcut as LiveDeskShortcutId) : DEFAULT_LIVEDESK_SHORTCUT,
+    recordable: o.recordable === true,
+  };
 }
 
-/** What Settings and the tray read of Live Desk (`state.features.livedesk`). */
-export type LiveDeskState = { shortcut: LiveDeskShortcutId; accelerator: string | null; registered: boolean; taken: boolean; wayland: boolean; running: boolean };
+/** Whether the overlay shows in screenshots and recordings: the setting, or `--livedesk-recordable` for this run. */
+export const overlayRecordable = (s: LiveDeskSettings, forced: boolean): boolean => forced || s.recordable;
+
+/**
+ * The overlay window's content protection as `recordable` says (macOS `NSWindowSharingNone`, Windows
+ * `WDA_EXCLUDEFROMCAPTURE`): when the window is made, and again at once when the switch changes.
+ */
+export function applyRecordable(win: { isDestroyed(): boolean; setContentProtection(on: boolean): void } | null, recordable: boolean): void {
+  if (win && !win.isDestroyed()) win.setContentProtection(!recordable);
+}
+
+/**
+ * What Settings and the tray read of Live Desk (`state.features.livedesk`): `recordable` is what the
+ * overlay does now, `recordableForced` that `--livedesk-recordable` turned it on for this run.
+ */
+export type LiveDeskState = {
+  shortcut: LiveDeskShortcutId;
+  accelerator: string | null;
+  registered: boolean;
+  taken: boolean;
+  wayland: boolean;
+  running: boolean;
+  recordable: boolean;
+  recordableForced: boolean;
+};
 
 // ---------------------------------------------------------------- the hotkey
 
@@ -247,6 +278,8 @@ declare module "./ipc.ts" {
   interface Invokes {
     /** Settings › Live Desk: the global shortcut. */
     "liveDesk.setShortcut": (id: LiveDeskShortcutId) => Result<true>;
+    /** Settings › Live Desk: whether screen recordings (and the model's frames) show the overlay. */
+    "liveDesk.setRecordable": (on: boolean) => Result<true>;
     /** Settings' Start Live Desk: the same as a press of the hotkey. */
     "liveDesk.toggle": () => void;
   }

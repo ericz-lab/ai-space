@@ -4,8 +4,9 @@
  * (captions, actions, notes typing out, the confirm card) and the speaker's jitter buffer.
  */
 import { describe, expect, test } from "bun:test";
+import { SETTINGS_TAB_CHANNELS } from "./client-settings.ts";
 import { parseFlags, windowless } from "./flags.ts";
-import { confirmKeys, DEFAULT_LIVEDESK_SHORTCUT, HotkeyRules, LIVEDESK_SHORTCUTS, liveDeskAccelerator, liveDeskShortcutText, parseLiveDeskSettings, parseServerMessage, parseStatus, pickDisplay } from "./livedesk.ts";
+import { applyRecordable, confirmKeys, DEFAULT_LIVEDESK_SHORTCUT, HotkeyRules, LIVEDESK_SHORTCUTS, liveDeskAccelerator, liveDeskShortcutText, overlayRecordable, parseLiveDeskSettings, parseServerMessage, parseStatus, pickDisplay } from "./livedesk.ts";
 import { PcmJitter, speakerProcessor } from "./livedesk-audio.ts";
 import { AX_ACTIONS, DESK_ACTIONS } from "../../../../src/space/livedesk/types.ts";
 import { ACTION_VERBS, actionText, CAPTION_HOLD_MS, captionShown, closedText, commonPrefix, confirmShown, CONFIRM_MS, type DeskInput, type DeskView, emptyDesk, isClick, noteShown, reduceDesk, replaceNote } from "./livedesk-view.ts";
@@ -33,9 +34,36 @@ describe("the shortcut", () => {
     }
   });
   test("settings fall back to the default", () => {
-    expect(parseLiveDeskSettings(undefined)).toEqual({ shortcut: "ctrl-mod-j" });
-    expect(parseLiveDeskSettings({ shortcut: "nope" })).toEqual({ shortcut: "ctrl-mod-j" });
-    expect(parseLiveDeskSettings({ shortcut: "off" })).toEqual({ shortcut: "off" });
+    expect(parseLiveDeskSettings(undefined)).toEqual({ shortcut: "ctrl-mod-j", recordable: false });
+    expect(parseLiveDeskSettings({ shortcut: "nope" })).toEqual({ shortcut: "ctrl-mod-j", recordable: false });
+    expect(parseLiveDeskSettings({ shortcut: "off" })).toEqual({ shortcut: "off", recordable: false });
+  });
+  test("recordings show the overlay only when asked: the setting, or the flag for the run", () => {
+    expect(parseLiveDeskSettings({ recordable: true })).toEqual({ shortcut: "ctrl-mod-j", recordable: true });
+    // Anything but a real true keeps the overlay out of captures.
+    for (const v of ["true", 1, null, {}]) expect(parseLiveDeskSettings({ recordable: v }).recordable).toBe(false);
+    expect(overlayRecordable(parseLiveDeskSettings(undefined), false)).toBe(false);
+    expect(overlayRecordable(parseLiveDeskSettings({ recordable: true }), false)).toBe(true);
+    expect(overlayRecordable(parseLiveDeskSettings({ recordable: false }), true)).toBe(true);
+    expect(parseFlags(["electron", ".", "--livedesk-recordable"])).toMatchObject({ liveDeskRecordable: true, liveDesk: false });
+    expect(parseFlags([]).liveDeskRecordable).toBe(false);
+    // The flag alone opens the main window as any launch does.
+    expect(windowless(["electron", ".", "--livedesk-recordable"])).toBe(false);
+  });
+  test("the switch sets the window's content protection, live, never on a closed window", () => {
+    const calls: boolean[] = [];
+    let destroyed = false;
+    const win = { isDestroyed: () => destroyed, setContentProtection: (on: boolean) => void calls.push(on) };
+    applyRecordable(win, false);
+    applyRecordable(win, true);
+    applyRecordable(win, false);
+    expect(calls).toEqual([true, false, true]);
+    destroyed = true;
+    applyRecordable(win, true);
+    applyRecordable(null, true);
+    expect(calls).toEqual([true, false, true]);
+    // The Settings page may flip it.
+    expect(SETTINGS_TAB_CHANNELS.has("liveDesk.setRecordable")).toBe(true);
   });
   test("every word in both languages", () => {
     expect(Object.keys(zh).sort()).toEqual(Object.keys(en).sort());

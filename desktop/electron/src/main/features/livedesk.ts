@@ -15,6 +15,10 @@
  *   src/main/livedesk-overlay.ts with its page src/renderer/livedesk/; the rules
  *   src/shared/livedesk.ts and livedesk-view.ts.
  *
+ * The overlay is left out of screenshots and recordings unless Settings › Live Desk's switch
+ * (`recordable`) or `--livedesk-recordable` lets them show it (a demo video); the switch applies at
+ * once, to an open overlay too.
+ *
  * Every hidden `--screenshot` run registers no shortcut and opens no overlay, except the developer
  * drive's pictures of it (`--livedesk-shots=<dir>`, src/main/drive/livedesk-shots.ts).
  */
@@ -22,7 +26,7 @@ import { app, globalShortcut } from "electron";
 import { join } from "node:path";
 import { voiceCode } from "../../core/voice.ts";
 import { parseVoiceSettings } from "../../shared/dictation.ts";
-import { confirmKeys, LIVEDESK_SHORTCUTS, LIVEDESK_SOCKET, LIVEDESK_STATUS, liveDeskAccelerator, type LiveDeskSettings, liveDeskShortcutText, type LiveDeskState, parseLiveDeskSettings } from "../../shared/livedesk.ts";
+import { confirmKeys, LIVEDESK_SHORTCUTS, LIVEDESK_SOCKET, LIVEDESK_STATUS, liveDeskAccelerator, type LiveDeskSettings, liveDeskShortcutText, type LiveDeskState, overlayRecordable, parseLiveDeskSettings } from "../../shared/livedesk.ts";
 import type { DeskWords } from "../../shared/livedesk-view.ts";
 import { isLocalSpace } from "../../shared/preview.ts";
 import type { Feature } from "../ctx.ts";
@@ -44,6 +48,9 @@ export const liveDeskFeature: Feature = {
     const t = (key: LiveDeskKey, vars: Record<string, string> = {}) => ctx.i18n.t(key, vars);
     const settings = (): LiveDeskSettings => parseLiveDeskSettings(ctx.settings.feature(NAME));
     const keys = confirmKeys(platform);
+    // Screen recordings show the overlay: Settings' switch, or `--livedesk-recordable` for this run.
+    const forced = !!ctx.flags.liveDeskRecordable;
+    const recordable = () => overlayRecordable(settings(), forced);
 
     let bound: string | null = null;
     let registered = false;
@@ -126,7 +133,7 @@ export const liveDeskFeature: Feature = {
         invalid_request: t("liveDeskErrorInvalid"),
       },
     });
-    const overlay = new LiveDeskOverlay({ distDir: join(app.getAppPath(), "dist"), platform, quiet, log: ctx.log, words });
+    const overlay = new LiveDeskOverlay({ distDir: join(app.getAppPath(), "dist"), platform, quiet, log: ctx.log, words, recordable });
 
     /** A global shortcut held only for a while (Esc while acting, the confirm keys while asked). */
     const hold = (accelerator: string, on: boolean, fn: () => void) => {
@@ -189,7 +196,7 @@ export const liveDeskFeature: Feature = {
     function publish(): void {
       const { shortcut } = settings();
       const accelerator = liveDeskAccelerator(shortcut, platform);
-      const state: LiveDeskState = { shortcut, accelerator, registered, taken: !!accelerator && !registered && !quiet, wayland: platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland", running: desk.running };
+      const state: LiveDeskState = { shortcut, accelerator, registered, taken: !!accelerator && !registered && !quiet, wayland: platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland", running: desk.running, recordable: recordable(), recordableForced: forced };
       ctx.state.feature(NAME, state);
     }
 
@@ -219,6 +226,14 @@ export const liveDeskFeature: Feature = {
       if (!(LIVEDESK_SHORTCUTS as readonly string[]).includes(id as string)) return { ok: false, error: "no such shortcut" };
       await ctx.settings.setFeature(NAME, { ...settings(), shortcut: id });
       bindShortcut();
+      return { ok: true, data: true };
+    });
+    ctx.ipc.handle("liveDesk.setRecordable", async (_e, on) => {
+      if (typeof on !== "boolean") return { ok: false, error: "not a switch" };
+      await ctx.settings.setFeature(NAME, { ...settings(), recordable: on });
+      overlay.recordableChanged();
+      ctx.log(`livedesk: overlay ${recordable() ? "shown in" : "left out of"} screen recordings`);
+      publish();
       return { ok: true, data: true };
     });
     ctx.ipc.handle("liveDesk.toggle", () => desk.toggle());

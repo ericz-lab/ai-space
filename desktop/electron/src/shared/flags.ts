@@ -44,7 +44,9 @@
  *                          or of its screenshot editor with sample marks (editor)
  *
  * Not developer flags: `--dictate` toggles voice input and `--note` a spoken note (features/voice.ts);
- * `--livedesk` is Live Desk's shortcut (features/livedesk.ts: start, interrupt, twice to end).
+ * `--livedesk` is Live Desk's shortcut (features/livedesk.ts: start, interrupt, twice to end);
+ * `--livedesk-recordable` lets screen recordings show its overlay for this run, whatever Settings say
+ * (a demo video, the dev client).
  * Asked alone, at the first launch or a second one, they, `--quick-chat` and `--quick-order` leave the main window as
  * it is (`windowless`).
  */
@@ -75,6 +77,7 @@ export type Flags = {
   dictate: boolean;
   note: boolean;
   liveDesk: boolean;
+  liveDeskRecordable: boolean;
   quickChat: boolean;
   quickChatShot?: string;
   quickOrder: boolean;
@@ -122,6 +125,7 @@ export function parseFlags(argv: readonly string[]): Flags {
     dictate: has("dictate"),
     note: has("note"),
     liveDesk: has("livedesk"),
+    liveDeskRecordable: has("livedesk-recordable"),
     quickChat: has("quick-chat"),
     ...(/^[a-z-]{1,32}$/.test(value("quick-chat-shot") ?? "") ? { quickChatShot: value("quick-chat-shot") } : {}),
     quickOrder: has("quick-order"),

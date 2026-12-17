@@ -13,11 +13,14 @@
  * allows it.
  *
  * Content protection: macOS `NSWindowSharingNone`, Windows `WDA_EXCLUDEFROMCAPTURE`. Electron has
- * none on Linux, where the helper's frames do show the overlay.
+ * none on Linux, where the helper's frames do show the overlay. Settings › Live Desk's
+ * `recordable` (or `--livedesk-recordable`) turns it off, at once while the window is open, so a
+ * screen recording shows the overlay; the macOS helper's capture excludes no window of its own, so
+ * the model's frames then show it too.
  */
 import { BrowserWindow, type IpcMainEvent, ipcMain, nativeTheme, screen, session } from "electron";
 import { join } from "node:path";
-import { LD, pickDisplay } from "../shared/livedesk.ts";
+import { applyRecordable, LD, pickDisplay } from "../shared/livedesk.ts";
 import type { DeskInput, DeskPush, DeskWords } from "../shared/livedesk-view.ts";
 import type { Platform } from "../shared/platform.ts";
 import { microphoneAllowed } from "./spaces.ts";
@@ -32,7 +35,7 @@ export class LiveDeskOverlay {
   private hideTimer: ReturnType<typeof setTimeout> | null = null;
   private hello: Extract<DeskPush, { kind: "hello" }> | null = null;
 
-  constructor(private readonly o: { distDir: string; platform: Platform; quiet: boolean; log: (line: string) => void; words: () => DeskWords }) {
+  constructor(private readonly o: { distDir: string; platform: Platform; quiet: boolean; log: (line: string) => void; words: () => DeskWords; recordable: () => boolean }) {
     ipcMain.on(LD.mic, (e: IpcMainEvent, m: unknown) => {
       if (!this.own(e) || !this.mic || !m || typeof m !== "object") return;
       const x = m as { kind?: unknown; detail?: unknown };
@@ -110,8 +113,9 @@ export class LiveDeskOverlay {
     } else win.setVisibleOnAllWorkspaces(true);
     // Nothing here is ever clicked: every click and move goes to the app under it.
     win.setIgnoreMouseEvents(true);
-    // The model watches this screen: it must never read its own captions (docs/livedesk.md#interrupts-and-safety).
-    win.setContentProtection(true);
+    // The model watches this screen: it must never read its own captions (docs/livedesk.md#interrupts-and-safety),
+    // unless the person asked for recordings that show the overlay (`recordable`).
+    applyRecordable(win, this.o.recordable());
     win.webContents.on("will-navigate", (e) => e.preventDefault());
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.on("closed", () => {
@@ -129,6 +133,11 @@ export class LiveDeskOverlay {
   private sendHello(shot = false): void {
     this.hello = { kind: "hello", words: this.o.words(), dark: nativeTheme.shouldUseDarkColors, platform: this.o.platform, ...(shot ? { shot } : {}) };
     if (this.win && !this.win.isDestroyed()) this.win.webContents.send(LD.push, this.hello);
+  }
+
+  /** The switch changed: the open window follows it now (a window made later reads it itself). */
+  recordableChanged(): void {
+    applyRecordable(this.win, this.o.recordable());
   }
 
   /** Shown over the display under the pointer, any pending hide cancelled. */
