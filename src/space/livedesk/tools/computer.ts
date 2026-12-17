@@ -731,11 +731,27 @@ export async function deliver(host: DeskHost, app: App, p: Point, input: RoadInp
  * `refuse`: none is near and this exact click was not refused before (it is refused once: sent again as it
  * is, it goes to the point given). `note`: the name could not be looked up, the point given is used.
  */
-async function byName(host: DeskHost, app: App, p: Point, name: string, refused: Set<string>): Promise<{ at: Point; found?: AxFound; note?: string } | { refuse: string }> {
+/**
+ * Right after a brief front switched desktops (Spaces), Chrome's accessibility lists no window for a moment (on
+ * the rig of 2026-12-16 the click right after the switch was answered "the app has no window open to look in"
+ * twice): the lookup is tried again for up to this long.
+ */
+const SWITCHED_LOOKUP = { pollMs: 150, maxMs: 1500 };
+
+async function byName(host: DeskHost, app: App, p: Point, name: string, refused: Set<string>, switched = false): Promise<{ at: Point; found?: AxFound; note?: string } | { refuse: string }> {
   if (!host.ax) return { at: p, note: "the name was not looked up (the accessibility tree cannot be read here): clicked at the point given" };
   try {
-    const f = await host.axFindNamed(app.pid, p.x, p.y, name);
-    return { at: f.box ? centre(f.box) : p, found: f };
+    const t0 = performance.now();
+    for (;;) {
+      try {
+        const f = await host.axFindNamed(app.pid, p.x, p.y, name);
+        return { at: f.box ? centre(f.box) : p, found: f };
+      } catch (e) {
+        const noWindow = e instanceof AxError && e.code === "NOT_FOUND" && /no window open to look in/.test(errText(e));
+        if (!switched || !noWindow || performance.now() - t0 >= SWITCHED_LOOKUP.maxMs) throw e;
+        await new Promise((r) => setTimeout(r, SWITCHED_LOOKUP.pollMs));
+      }
+    }
   } catch (e) {
     if (e instanceof Cancelled) throw e;
     if (!(e instanceof AxError) || e.code !== "NOT_FOUND") return { at: p, note: `the name could not be looked up (${errText(e).slice(0, 120)}): clicked at the point given` };
@@ -1194,8 +1210,14 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
             let covered: Awaited<ReturnType<typeof coveredLine>> | undefined;
             // Covered, the element is only known once pressed: held without looking.
             if (!top && gated(l)) return { ok: false, code: "NEEDS_YES", error: gate, line: l.line, ran, mode, app: app.app, ...(clicks.length ? { clicks } : {}) };
+            // A click a later line of this call types after, in a browser page: that page takes the focus only from a
+            // click with its window in front (on the rig of 2026-12-16 the covered press of Draft.js's placeholder hit
+            // a group, the typing in front then went nowhere), so the window comes forward from the click on.
+            const typesAfter = chromium && !!front && !top && (l.op === "click" || l.op === "double") && parsed.lines.slice(i + 1).some((x) => x.op === "type" || x.op === "key");
             if (!top) {
-              covered = await coveredLine(ctx.host, app, win, l, both[0]?.inWin, { ...(both[0] ? { display: both[0].onDisplay } : {}), wheel: chromium && ladder.private, front: !!front, chromium });
+              covered = typesAfter
+                ? { front: "a later line types where this click puts the focus, and a browser page takes the focus only from a click with its window in front" }
+                : await coveredLine(ctx.host, app, win, l, both[0]?.inWin, { ...(both[0] ? { display: both[0].onDisplay } : {}), wheel: chromium && ladder.private, front: !!front, chromium });
               if ("front" in covered && front) {
                 const kind = kindOf(l);
                 const show = win.w.onScreen && both[0] ? { at: both[0].onDisplay } : {};
@@ -1254,7 +1276,7 @@ export function computerTool(denyApps: string[], timing: Timing = HUMAN, o: { fo
           if (app) {
             // A click that names what it clicks goes to that element's centre, not where the eye put it.
             if ((l.op === "click" || l.op === "double" || l.op === "right") && l.name) {
-              const b = await byName(ctx.host, app, l.at, l.name, refused);
+              const b = await byName(ctx.host, app, l.at, l.name, refused, front?.switchedDesktop === true);
               if ("refuse" in b) {
                 // Nothing of that name is visible: most often because the app's window is not on screen there at all.
                 const miss = await landsOn(ctx.host, app, l.at);

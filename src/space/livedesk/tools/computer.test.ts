@@ -1067,6 +1067,36 @@ describe("the brief front", () => {
     expect(ctx.host.clickCalls).toEqual([{ road: "private", pid: 400, x: 0.45, y: 0.35 }]);
   });
 
+  test("a click a later line types after goes in front with the typing, not as a covered press (the rig of 2026-12-16)", async () => {
+    const ctx = covered();
+    ctx.host.found = { role: "textarea", name: "Editor", box: [0.4, 0.3, 0.1, 0.1] } as never;
+    const r = (await computerTool([], FAST).run({ commands: 'click 500 500 "Editor"\ntype "hello"', app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+    expect(ctx.host.pressInCalls).toEqual([]);
+    expect(ctx.host.frontCalls).toHaveLength(1);
+    expect(ctx.host.clickCalls).toEqual([{ road: "private", pid: 400, x: 0.45, y: 0.35 }]);
+    expect(ctx.host.sent.filter((i) => i.type === "text")).toMatchObject([{ text: "hello", target: { pid: 400 } }]);
+    expect(r).toMatchObject({ ok: true, ran: 2, rung: "brief front" });
+    // A click alone still goes by accessibility, covered.
+    const c2 = covered();
+    await computerTool([], FAST).run({ commands: 'click 500 500 "Editor"', app: "Chrome", window: "LD|" }, c2);
+    expect(c2.host.pressInCalls).toHaveLength(1);
+    expect(c2.host.frontCalls).toEqual([]);
+  });
+
+  test("right after a switch of desktops, a name lookup that finds no window yet is tried again", async () => {
+    const ctx = covered();
+    ctx.host.frontBegun = { token: "f2", raiseMs: 300, how: "LaunchServices", waitedMs: 0, prev: "Claude", prevPid: 77, desktop: true };
+    let n = 0;
+    ctx.host.found = () => {
+      if (++n < 3) throw new AxError("NOT_FOUND", "the app has no window open to look in");
+      return { role: "textarea", name: "Editor", box: [0.4, 0.3, 0.1, 0.1] } as never;
+    };
+    const r = (await computerTool([], FAST).run({ commands: 'click 500 500 "Editor"\ntype "hello"', app: "Chrome", window: "LD|" }, ctx)) as Record<string, unknown>;
+    expect(n).toBe(3);
+    expect(r).toMatchObject({ ok: true, ran: 2 });
+    expect(ctx.host.clickCalls).toEqual([{ road: "private", pid: 400, x: 0.45, y: 0.35 }]);
+  });
+
   test("a busy person: nothing is raised or sent, and the model is told to try later", async () => {
     const ctx = covered();
     ctx.host.frontBegun = new AxError("BUSY", "the person is using the pointer or the keyboard right now and did not stop for 5.0 s, so nothing was brought forward");

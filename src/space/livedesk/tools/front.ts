@@ -122,6 +122,11 @@ export class BriefFront {
     return this.done;
   }
 
+  /** The window came forward by switching to its desktop (Space): the app's accessibility lags the slide. */
+  get switchedDesktop(): boolean {
+    return this.begun?.desktop === true && this.done === undefined;
+  }
+
   /** The app in front before, as the helper named it. */
   get prev(): string {
     return this.begun?.prev ?? "";
