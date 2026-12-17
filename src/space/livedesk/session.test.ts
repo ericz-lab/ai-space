@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CHECK_AFTER_MS, CHECK_DOUBT_NOTICE, EARLY_CHECK_AFTER_MS, CHECK_NOTICE, checkLine, type Clock, CONFIRM_TIMEOUT_MS, doubtLine, FRAMES_HOLD_MAX_MS, FRAMES_RESUME_MS, isChange, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, NUDGE_AFTER_MS, NUDGE_LINE, QUIET_CAP_MS, RESUME_AFTER_MS, SETTLE_MAX_MS, SETTLE_MS, SHARP_WIDTH, type SessionOptions, type SessionRow, type SharpVia, SHOT_TIMEOUT_MS, spokenAnswer } from "./session.ts";
+import { CHECK_AFTER_MS, CHECK_DOUBT_NOTICE, EARLY_CHECK_AFTER_MS, CHECK_NOTICE, checkLine, type Clock, CONFIRM_TIMEOUT_MS, doubtLine, FRAMES_HOLD_MAX_MS, FRAMES_RESUME_MS, isChange, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, NUDGE_AFTER_MS, NUDGE_LINE, QUIET_CAP_MS, RESUME_AFTER_MS, SETTLE_MAX_MS, SETTLE_MS, SHARP_WIDTH, type SessionOptions, type SessionRow, type SharpVia, SHOT_TIMEOUT_MS, SPEAKING_RECENT_MS, START_DELAY_MS, spokenAnswer } from "./session.ts";
 import { EVIDENCE_POLL_MS, EVIDENCE_SNAP_CAP_MS, EVIDENCE_WIDTH, EVIDENCE_WINDOW_WIDTH, LATE_NOTE, PROVED_NOTE, SETTLE_TABLE } from "./evidence.ts";
 import type { TraceSink } from "./trace.ts";
 import { screenshotTool } from "./tools/screenshot.ts";
@@ -2364,7 +2364,8 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
     t.s.call("v3", "operate", { task: "click B", replace: true });
     await flush();
     const results = t.s.adapter.last.results();
-    expect(results.find((r) => r.id === "v1")!.result).toMatchObject({ outcome: "stopped", summary: expect.stringContaining("replaced") });
+    // The replaced run's report needs no words: the voice already spoke of the new task.
+    expect(results.find((r) => r.id === "v1")).toMatchObject({ scheduling: "silent", result: { outcome: "stopped", summary: expect.stringContaining("replaced") } });
     expect(t.models.length).toBe(2);
     t.s.call("v4", "stop_operating");
     await flush();
@@ -2373,6 +2374,119 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
     t.s.call("v5", "stop_operating");
     await flush();
     expect(t.s.adapter.last.results().find((r) => r.id === "v5")).toMatchObject({ scheduling: "when_idle", result: { error: "no Operator task is running" } });
+  });
+
+  describe("one run per intent (docs/livedesk.md#one-run-per-intent)", () => {
+    const steps = () => op((n) => call("computer", { commands: `click ${n} 1 "A"` }));
+    const result = (t: ReturnType<typeof op>, id: string) => t.s.adapter.last.results().find((r) => r.id === id);
+    const lastRequest = (t: ReturnType<typeof op>) => JSON.stringify(t.models.at(-1)!.requests.at(-1)!.messages.at(-1));
+
+    test("the same task again starts nothing and is answered silent", async () => {
+      const t = steps();
+      await t.s.start();
+      t.s.call("v1", "operate", { task: "Scroll to the very top of the page", app: "Google Chrome" });
+      await flush();
+      t.s.call("v2", "operate", { task: "scroll to the very top of the page.", app: "Google Chrome" });
+      t.s.call("v3", "operate", { task: "Scroll to the very top", app: "Google Chrome" });
+      await flush();
+      expect(result(t, "v2")).toMatchObject({ scheduling: "silent", result: { ok: true, kept: "same" } });
+      expect(result(t, "v3")).toMatchObject({ scheduling: "silent", result: { kept: "same" } });
+      expect(t.models.length).toBe(1);
+      expect(t.act.runs[0]!.ctx.signal.aborted).toBe(false);
+    });
+
+    test("add, or a corrected task even with replace, goes to the running run as a note for its next step", async () => {
+      const t = steps();
+      await t.s.start();
+      t.s.call("v1", "operate", { task: "Click the Post button and type '正在打造 Skydive 的全新替代品！今天正式发布，欢迎交流。'", app: "Google Chrome" });
+      await flush();
+      t.s.call("v2", "operate", { task: "Click the Post button and type '正在打造 Skydive 的全新替代品！欢迎交流。'", app: "Google Chrome", replace: true });
+      await flush();
+      expect(result(t, "v2")).toMatchObject({ scheduling: "silent", result: { kept: "added" } });
+      expect(t.models.length).toBe(1);
+      t.act.runs[0]!.finish({ ok: true });
+      await flush();
+      expect(lastRequest(t)).toContain("The person added:");
+      expect(lastRequest(t)).toContain("the task is now:");
+      t.s.call("v3", "operate", { task: "x", add: "and add a smiley at the end" });
+      await flush();
+      expect(result(t, "v3")).toMatchObject({ scheduling: "silent", result: { kept: "added" } });
+      t.act.runs[1]!.finish({ ok: true });
+      await flush();
+      expect(lastRequest(t)).toContain("and add a smiley at the end");
+      // Shown once: the step after does not repeat it.
+      t.act.runs[2]!.finish({ ok: true });
+      await flush();
+      expect(lastRequest(t)).not.toContain("smiley");
+      expect(t.s.session.trace.events.filter((e) => e.ev === "operator.note").length).toBe(2);
+    });
+
+    test("a different task without replace is refused; with replace the new run is told what the stopped one did", async () => {
+      const t = steps();
+      await t.s.start();
+      t.s.call("v1", "operate", { task: "Like the first post on the page" });
+      await flush();
+      t.act.runs[0]!.finish({ ok: true });
+      await flush();
+      t.s.call("v2", "operate", { task: "Open the settings menu" });
+      await flush();
+      expect(String((result(t, "v2")!.result as Record<string, unknown>).error)).toContain("add set to their new words");
+      t.s.call("v3", "operate", { task: "Open the settings menu", replace: true });
+      await flush();
+      expect(t.models.length).toBe(2);
+      const first = JSON.stringify(t.models[1]!.requests[0]!.messages.at(-1));
+      expect(first).toContain("It replaced a stopped task");
+      expect(first).toContain('computer click 1 1 \\"A\\"');
+      expect(result(t, "v1")).toMatchObject({ scheduling: "silent" });
+    });
+
+    test("finish is not taken while added words wait unread", async () => {
+      let gate: (() => void) | undefined;
+      const t = op(async (n) => {
+        if (n === 1) {
+          await new Promise<void>((r) => (gate = r));
+          return call("finish", { outcome: "failed", summary: "No." });
+        }
+        return call("finish", { outcome: "failed", summary: "Read it." });
+      });
+      await t.s.start();
+      t.s.call("v1", "operate", { task: "click A" });
+      await flush();
+      t.s.call("v2", "operate", { task: "click A", add: "the blue one" });
+      await flush();
+      gate!();
+      await flush();
+      expect(t.models[0]!.requests.length).toBe(2);
+      expect(JSON.stringify(t.models[0]!.requests[1]!.messages.at(-1))).toContain("the blue one");
+      expect(result(t, "v1")!.result).toMatchObject({ summary: "Read it." });
+    });
+
+    test("while the person still speaks, operate waits a moment; a newer one for the same app takes its place", async () => {
+      const t = steps();
+      await t.s.start();
+      const loud = new Uint8Array(3200);
+      new DataView(loud.buffer).setInt16(0, 0);
+      for (let i = 0; i < 1600; i++) new DataView(loud.buffer).setInt16(i * 2, i % 2 ? 4000 : -4000, true);
+      t.s.session.handleBinary(loud);
+      t.s.call("v1", "operate", { task: "Scroll to the top and click Post", app: "Google Chrome" });
+      await flush();
+      expect(t.models.length).toBe(0);
+      t.s.clock.advance(800);
+      t.s.session.handleBinary(loud);
+      t.s.call("v2", "operate", { task: "Scroll to the top, click Post and type hello", app: "Google Chrome" });
+      await flush();
+      expect(result(t, "v1")).toMatchObject({ scheduling: "silent", result: { kept: "superseded" } });
+      expect(t.models.length).toBe(0);
+      t.s.clock.advance(START_DELAY_MS);
+      await flush();
+      expect(t.models.length).toBe(1);
+      expect(JSON.stringify(t.models[0]!.requests[0]!.messages)).toContain("type hello");
+      // A quiet microphone: the next one starts at once.
+      t.s.clock.advance(SPEAKING_RECENT_MS);
+      t.s.call("v3", "operate", { task: "Open the settings menu", replace: true });
+      await flush();
+      expect(t.models.length).toBe(2);
+    });
   });
 
   test("the Operator's confirm is asked aloud by the voice; the spoken yes answers it", async () => {
@@ -2430,7 +2544,8 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
       expect(texts(t).some((x) => x.includes("was applied to the Operator's question") && x.includes("Do not call operate"))).toBe(true);
       t.s.call("v2", "operate", { task: "post it", replace: true });
       await flush();
-      expect(String((t.s.adapter.last.results().find((r) => r.id === "v2")!.result as Record<string, unknown>).error)).toContain("already given");
+      // The answer passed on as a task starts nothing, and needs no words (docs/livedesk.md#one-run-per-intent).
+    expect(t.s.adapter.last.results().find((r) => r.id === "v2")).toMatchObject({ scheduling: "silent", result: { ok: true, kept: "same" } });
       expect(t.models.length).toBe(1);
       // The click it was waiting for runs: the gate saw the yes.
       expect(t.act.runs.length).toBe(1);

@@ -34,11 +34,11 @@ import {
   unionMask,
   WHERE_WORDS,
 } from "./evidence.ts";
-import { OperatorRun, type OperatorShot, type OperatorStep } from "./operator.ts";
+import { OperatorRun, type OperatorShot, type OperatorStep, taskRelation } from "./operator.ts";
 import { livedeskPrompt, operatorPrompt } from "./prompt.ts";
 import { ActionQueue, type CancelReason, type Job, type Outcome } from "./queue.ts";
 import { redact, SessionTrace, TRACE_TYPED_CHARS, type TraceSink, traceResult } from "./trace.ts";
-import type { ActionEvent, AxSnapshot, ClickRung, ClientMessage, DeskHost, DeskInput, Effect, FrontApp, InputMode, OpenedApp, OperatorModel, OperatorReport, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, TargetWindow, Tool, ToolCall, ToolContext } from "./types.ts";
+import type { ActionEvent, AxSnapshot, ClickRung, ClientMessage, DeskHost, DeskInput, Effect, FrontApp, InputMode, OpenedApp, OperateKept, OperatorModel, OperatorReport, RealtimeAdapter, RealtimeEvent, RealtimeSession, Scheduling, ServerMessage, SessionState, TargetWindow, Tool, ToolCall, ToolContext } from "./types.ts";
 
 /**
  * One Live Desk session (docs/livedesk.md#shape): one client socket, one RealtimeSession, one DeskHost.
@@ -287,6 +287,17 @@ export const NUDGE_LINE = "If the task is done, say so in one sentence; otherwis
  */
 export const FRAMES_WHILE_WORKING: boolean = false;
 export const FRAMES_RESUME_MS = 8000;
+/**
+ * One run per intent (docs/livedesk.md#one-run-per-intent): the realtime model's voice activity detection cuts
+ * the person's sentence at a pause, and the first piece already calls `operate`. When the person's microphone
+ * carried speech in the last `SPEAKING_RECENT_MS` as the call comes (they went on talking after the cut), its
+ * start waits `START_DELAY_MS`; an `operate` for the same app in that time takes its place, so only the last
+ * piece's task starts. Otherwise it starts at once. Speech is a microphone chunk whose mean absolute sample is
+ * at least `VOICE_LEVEL` (about -35 dBFS; the client's echo cancellation keeps the model's own voice out).
+ */
+export const START_DELAY_MS = 1500;
+export const SPEAKING_RECENT_MS = 1200;
+export const VOICE_LEVEL = 600;
 /** An operate this soon after the person answered the Operator's question is that answer, not a new task. */
 const ANSWERED_RECENTLY_MS = 10_000;
 /** However the work went (a call withdrawn, a long confirm), held frames resume this long after the last call. */
@@ -540,6 +551,14 @@ export class LiveSession {
   /** The window the Operator's last picture showed alone: its steps' grid is that window's (`ToolContext.windowGrid`). */
   private opGrid: number | undefined;
   private opSeq = 0;
+  /** When the person's microphone last carried speech (`VOICE_LEVEL`). */
+  private lastVoiceAt = Number.NEGATIVE_INFINITY;
+  /** An `operate` waiting out `START_DELAY_MS` before it starts (the person was still speaking). */
+  private pendingStart: { o: OperateArgs; callId: string; signal: AbortSignal; timer: unknown; settle: (r: Promise<OperatorReport | OperateKept>) => void } | undefined;
+  /** Runs stopped because a newer one took over: their reports need no words (`OperatorReport.quiet`). */
+  private readonly replacedRuns = new WeakSet<OperatorRun>();
+  /** Per running call: the scheduling its result goes with, when the run changed it (`ToolContext.scheduling`). */
+  private readonly schedOf = new Map<string, Scheduling>();
   /** The evidence's times per call (`beforeMs`, `settleMs`), for the Operator's step timings. */
   private readonly evidenceMs = new Map<string, { beforeMs: number; settleMs?: number }>();
 
@@ -636,6 +655,7 @@ export class LiveSession {
   handleBinary(pcm: Uint8Array): void {
     if (this.ended || !this.ready || !this.rt) return;
     this.micBytes += pcm.byteLength;
+    if (micLevel(pcm) >= VOICE_LEVEL) this.lastVoiceAt = this.clock.now();
     this.rt.sendAudio(pcm);
   }
 
@@ -978,6 +998,9 @@ export class LiveSession {
       effect: (e) => {
         if (!this.ended && this.effects.has(id)) this.effects.set(id, e);
       },
+      scheduling: (sch) => {
+        if (!this.ended) this.schedOf.set(id, sch);
+      },
       front: (f) => {
         if (this.ended) return;
         this.trace.add("front", { id, app: f.app, window: f.window, frontMs: f.frontMs, raiseMs: f.raiseMs, backMs: f.backMs, waitedMs: f.waitedMs, restored: f.restored, desktop: f.desktop, how: f.how, ...(f.why ? { why: f.why } : {}) });
@@ -1029,6 +1052,8 @@ export class LiveSession {
     this.opSteps.delete(call.id);
     const ms = this.evidenceMs.get(call.id);
     this.evidenceMs.delete(call.id);
+    const sched = this.schedOf.get(call.id);
+    this.schedOf.delete(call.id);
     if (this.ended) {
       opStep?.({ outcome: { kind: "cancelled", reason: "stopped" }, changed: false, toolMs: 0 });
       return;
@@ -1093,7 +1118,7 @@ export class LiveSession {
     this.answered = true;
     if (tool.lane === "serial") this.answeredInBatch = true;
     let answer: { result: unknown; scheduling: Scheduling };
-    if (outcome.kind === "ok") answer = { result: outcome.result === undefined ? { ok: true } : outcome.result, scheduling: tool.scheduling };
+    if (outcome.kind === "ok") answer = { result: outcome.result === undefined ? { ok: true } : outcome.result, scheduling: sched ?? tool.scheduling };
     else {
       this.log(`${call.name} failed: ${outcome.error}`);
       // A silent failure would leave the model believing it worked: it is told when it stops talking.
@@ -1785,11 +1810,58 @@ export class LiveSession {
    * unless it replaces the first, which is stopped (its own report then says so). The run goes on a detached
    * promise; its steps go through the serial lane (`operatorAct`).
    */
-  private startOperator(o: { task: string; app?: string; window?: string; replace?: boolean }, callId: string, signal: AbortSignal): Promise<OperatorReport> {
-    const op = this.opts.operator;
-    if (!op) return Promise.reject(new Error("there is no Operator in this session"));
+  private startOperator(o: OperateArgs, callId: string, signal: AbortSignal): Promise<OperatorReport | OperateKept> {
+    if (!this.opts.operator) return Promise.reject(new Error("there is no Operator in this session"));
     if (this.ended || signal.aborted) return Promise.reject(new Error("the session is ending"));
+    const pending = this.pendingStart;
+    if (pending) {
+      // A call still waiting out its start delay: a newer one for the same app takes its place (a split sentence).
+      if (!o.app || !pending.o.app || o.app === pending.o.app) {
+        this.clock.clearTimeout(pending.timer);
+        this.pendingStart = undefined;
+        this.trace.add("operator.superseded", { by: callId });
+        const merged: OperateArgs = o.add && !o.replace ? { ...pending.o, task: `${pending.o.task} ${o.add}` } : o;
+        pending.settle(Promise.resolve({ kept: "superseded", task: merged.task, steps: 0 }));
+        return this.startOperator(merged, callId, signal);
+      }
+      this.firePending();
+    }
+    // The person went on speaking after the cut that made this call: wait a moment for the rest.
+    if (this.clock.now() - this.lastVoiceAt < SPEAKING_RECENT_MS) {
+      this.trace.add("operator.delay", { ms: START_DELAY_MS });
+      return new Promise((resolve) => {
+        const settle = (r: Promise<OperatorReport | OperateKept>) => resolve(r);
+        const timer = this.clock.setTimeout(() => this.firePending(), START_DELAY_MS);
+        this.pendingStart = { o, callId, signal, timer, settle };
+        signal.addEventListener("abort", () => {
+          if (this.pendingStart?.callId !== callId) return;
+          this.clock.clearTimeout(timer);
+          this.pendingStart = undefined;
+          settle(Promise.reject(new Error("cancelled before it started")));
+        }, { once: true });
+      });
+    }
+    return this.decideOperate(o, callId, signal);
+  }
+
+  /** The waiting operate starts now (its delay ran out, or another app's call came). */
+  private firePending(): void {
+    const p = this.pendingStart;
+    if (!p) return;
+    this.clock.clearTimeout(p.timer);
+    this.pendingStart = undefined;
+    p.settle(this.ended || p.signal.aborted ? Promise.reject(new Error("the session is ending")) : this.decideOperate(p.o, p.callId, p.signal));
+  }
+
+  /**
+   * One run per intent (docs/livedesk.md#one-run-per-intent): with a run going, `add` and a task of the same
+   * intent (`taskRelation` similar, or with `replace` the same) go to it as the person's added words; the same
+   * task again starts nothing; only a different task with `replace` stops it, and the new run is told what
+   * the stopped one already did.
+   */
+  private decideOperate(o: OperateArgs, callId: string, signal: AbortSignal): Promise<OperatorReport | OperateKept> {
     const running = this.operatorRun;
+    let after: { task: string; changed: string[] } | undefined;
     if (running) {
       const task = `"${running.task.slice(0, 200)}" (${running.stepsDone} step${running.stepsDone === 1 ? "" : "s"} so far)`;
       // Its question is open: the person's yes or no goes to it, a new run would throw it away.
@@ -1799,17 +1871,40 @@ export class LiveSession {
             `not started: the Operator is waiting for the person's answer to its question "${this.opQuestion.slice(0, 200)}" on ${task}. If the person answered, call answer with yes true or false; it goes on with the same run. Only if they want something else instead, call stop_operating first, then operate.`,
           ),
         );
+      const kept = (kind: OperateKept["kept"]): Promise<OperateKept> => Promise.resolve({ kept: kind, task: running.task, steps: running.stepsDone, ...(running.current ? { doing: running.current } : {}) });
       const answered = this.opAnswered;
-      if (answered && this.clock.now() - answered.at < ANSWERED_RECENTLY_MS)
-        return Promise.reject(new Error(`not started: the person's ${answered.allow ? "yes" : "no"} to "${answered.question.slice(0, 120)}" was already given to the Operator, which carries on with ${task}. Do not start it again: wait for its report.`));
+      if (answered && this.clock.now() - answered.at < ANSWERED_RECENTLY_MS) {
+        // The person's answer, passed on as a task: the run already has it (docs/livedesk.md#the-operator).
+        this.trace.add("operator.kept", { kept: "same", why: "answered" });
+        return kept("same");
+      }
+      const relation = o.add ? "similar" : taskRelation(running.task, o.task);
+      if (relation === "same" && !o.replace) {
+        this.trace.add("operator.kept", { kept: "same" });
+        return kept("same");
+      }
+      if (relation !== "different") {
+        const words = o.add ?? `the task is now: ${o.task}`;
+        running.add(words);
+        this.trace.add("operator.kept", { kept: "added", chars: words.length, ...(o.replace ? { replace: true } : {}) });
+        return kept("added");
+      }
       if (!o.replace)
         return Promise.reject(
           new Error(
-            `not started: the Operator is still on ${task}. If the person's words are about that same task (it did not work yet, try again), wait for its report: it is still trying, and its report says how it went. If they want something different now, call operate with replace: true; stop_operating stops it.`,
+            `not started: the Operator is still on ${task}. If the person's words add to or correct that task, call operate with add set to their new words; if they want a different task instead, call operate with replace: true; stop_operating stops it.`,
           ),
         );
+      after = { task: running.task, changed: running.changedSoFar };
+      this.replacedRuns.add(running);
       running.stop("replaced by a new task");
     }
+    return this.launchOperator(o.add && !running ? { ...o, task: o.task === o.add ? o.add : `${o.task} ${o.add}` } : o, callId, signal, after);
+  }
+
+  private launchOperator(o: OperateArgs, callId: string, signal: AbortSignal, after?: { task: string; changed: string[] }): Promise<OperatorReport> {
+    const op = this.opts.operator;
+    if (!op) return Promise.reject(new Error("there is no Operator in this session"));
     const task = this.taskOf.get(callId) ?? this.task;
     const names = op.tools.map((t) => t.decl.name);
     const run: OperatorRun = new OperatorRun(
@@ -1829,6 +1924,7 @@ export class LiveSession {
       ...(op.limits ? { limits: op.limits } : {}),
       },
       o.window,
+      after,
     );
     this.opGrid = undefined;
     this.operatorRun = run;
@@ -1844,7 +1940,7 @@ export class LiveSession {
         }
         this.touch();
         this.updateState();
-        return report;
+        return this.replacedRuns.has(run) ? { ...report, quiet: true } : report;
       },
       (e: unknown) => {
         if (this.operatorRun === run) this.operatorRun = undefined;
@@ -2071,6 +2167,13 @@ export class LiveSession {
   end(reason: string, ok: boolean, code = 1000): void {
     if (this.ended) return;
     for (const t of [this.startTimer, this.idleTimer, this.maxTimer, this.resumeTimer, this.quietTimer, this.nudgeTimer, this.framesTimer, this.checkTimer]) this.clock.clearTimeout(t);
+    // An operate still waiting to start is answered: the session is ending.
+    const pending = this.pendingStart;
+    this.pendingStart = undefined;
+    if (pending) {
+      this.clock.clearTimeout(pending.timer);
+      pending.settle(Promise.reject(new Error("the session is ending")));
+    }
     for (const s of this.shots) this.clock.clearTimeout(s.timer);
     this.shots = [];
     this.heldResults = [];
@@ -2149,6 +2252,19 @@ function saysFailed(result: unknown): boolean {
   if (!result || typeof result !== "object" || Array.isArray(result)) return false;
   const r = result as Record<string, unknown>;
   return r.ok === false || (r.error !== undefined && r.ok !== true);
+}
+
+/** `operate`'s arguments as the tool passes them on. */
+type OperateArgs = { task: string; app?: string; window?: string; replace?: boolean; add?: string };
+
+/** A microphone chunk's loudness: the mean absolute value of its 16-bit samples. */
+export function micLevel(pcm: Uint8Array): number {
+  const n = Math.floor(pcm.byteLength / 2);
+  if (!n) return 0;
+  const v = new DataView(pcm.buffer, pcm.byteOffset, n * 2);
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += Math.abs(v.getInt16(i * 2, true));
+  return sum / n;
 }
 
 /** A held answer sent without its screenshot: the note says so, inside the answer. */

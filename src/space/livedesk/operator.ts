@@ -130,6 +130,64 @@ function nameOf(rest: string | undefined): string | undefined {
   return t.replace(/^["'“”‘’]+|["'“”‘’]+$/g, "").trim() || undefined;
 }
 
+/**
+ * How a new `operate` task stands to the one running (docs/livedesk.md#one-run-per-intent): `same` (the same
+ * words, or a part of the running task: nothing to do), `similar` (the same intent with more or corrected
+ * words: a note for the running run), `different` (another task). The words compared are `taskTokens`: Latin
+ * words and digits lowercased (a few filler words left out), each pair of neighbouring CJK characters (one
+ * character alone says little; unrelated Chinese sentences share many). `similar` is a Jaccard overlap of the
+ * two token sets (shared / all) of at least `SIMILAR_OVERLAP`.
+ */
+export type TaskRelation = "same" | "similar" | "different";
+export const SIMILAR_OVERLAP = 0.5;
+const FILLER = new Set(["the", "an", "to", "of", "and", "on", "in", "into", "at", "it", "then", "please", "for", "with", "this", "that"]);
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+export function taskTokens(text: string): string[] {
+  const out: string[] = [];
+  const flush = (part: string, cjk: boolean) => {
+    if (!part) return;
+    if (!cjk) {
+      if (!FILLER.has(part)) out.push(part);
+      return;
+    }
+    const chars = [...part];
+    if (chars.length === 1) out.push(part);
+    for (let i = 0; i + 1 < chars.length; i++) out.push(chars[i]! + chars[i + 1]!);
+  };
+  for (const m of text.normalize("NFKC").toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)) {
+    // A run may mix scripts ("skydive的替代品"): Latin parts are words, CJK parts bigrams.
+    let part = "";
+    let cjk = false;
+    for (const ch of m[0]) {
+      const c = CJK.test(ch);
+      if (part && c !== cjk) {
+        flush(part, cjk);
+        part = "";
+      }
+      cjk = c;
+      part += ch;
+    }
+    flush(part, cjk);
+  }
+  return out;
+}
+
+export function taskRelation(running: string, next: string): TaskRelation {
+  const a = taskTokens(running);
+  const b = taskTokens(next);
+  const ja = a.join(" ");
+  const jb = b.join(" ");
+  if (!jb || ja === jb || ja.includes(jb)) return "same";
+  const sa = new Set(a);
+  const sb = new Set(b);
+  let both = 0;
+  for (const t of sb) if (sa.has(t)) both++;
+  const union = sa.size + sb.size - both;
+  if (union > 0 && both / union >= SIMILAR_OVERLAP) return "similar";
+  return "different";
+}
+
 /** `finish(outcome, summary)`: the Operator's last call, handled by the run itself. */
 export const FINISH_DECL: ToolDecl = {
   name: "finish",
@@ -190,6 +248,9 @@ export class OperatorRun {
   private stopWhy: string | undefined;
   private steps = 0;
   private readonly changed: string[] = [];
+  /** The person's words added while it runs (`add`), not yet shown to the model; and all of them, for the gate. */
+  private notes: string[] = [];
+  private readonly added: string[] = [];
   readonly startedAt: number;
   /** The step running now, for the voice's claim check. */
   current: string | undefined;
@@ -200,12 +261,35 @@ export class OperatorRun {
     private readonly deps: OperatorDeps,
     /** The window the task is in (part of its title, `operate`'s `window`): made the target before the first step. */
     readonly window?: string,
+    /** The run this one replaced, and what that one changed: the first step is told, so it does not redo them. */
+    private readonly after?: { task: string; changed: string[] },
   ) {
     this.startedAt = deps.now();
   }
 
   get stepsDone(): number {
     return this.steps;
+  }
+
+  /** The steps after which the screen changed, so far (a replacing run is told them). */
+  get changedSoFar(): string[] {
+    return [...this.changed];
+  }
+
+  /** The person's added words (docs/livedesk.md#one-run-per-intent): shown to the model with its next step. */
+  add(text: string): void {
+    const t = text.trim().slice(0, 2000);
+    if (!t || this.stopped) return;
+    this.notes.push(t);
+    this.added.push(t);
+  }
+
+  /** The notes not shown yet, as words for the next step, and taken. */
+  private takeNotes(): string {
+    if (!this.notes.length) return "";
+    const words = this.notes.map((n) => `The person added: ${JSON.stringify(n)}.`).join(" ");
+    this.notes = [];
+    return `${words} Take it into account from this step on (the task is the same run: do not start over or redo what is already done; fix only what the new words change). `;
   }
 
   /** Stops the run now: the model request in flight and the step running are aborted. */
@@ -226,7 +310,9 @@ export class OperatorRun {
     const tools = new Map(d.tools.map((t) => [t.decl.name, t]));
     const decls = [...d.tools.map((t) => t.decl), FINISH_DECL];
     const history: Done[] = [];
-    let last = "This is the first step: nothing was done yet.";
+    let last = this.after
+      ? `This is the first step of this task. It replaced a stopped task ${JSON.stringify(this.after.task.slice(0, 300))}, which already did: ${this.after.changed.length ? this.after.changed.join("; ") : "nothing that changed the screen"}. Do not redo those steps: look at the screenshot, and do only what is still missing.`
+      : "This is the first step: nothing was done yet.";
     let refusedDone = false;
     // The gate (docs/livedesk.md#irreversible-steps): the step a confirm of this run was answered yes after, and the last step that changed the content.
     let yesAt = -1;
@@ -265,7 +351,9 @@ export class OperatorRun {
       if (d.now() - this.startedAt >= wallMs) return end("failed", `Stopped after ${Math.round(wallMs / 1000)} s without finishing.`);
       const shot = await d.screenshot(this.ac.signal).catch(() => undefined);
       if (this.stopped) return stoppedReport();
-      const messages = this.messages(history, last, shot, d.system);
+      const noted = this.takeNotes();
+      if (noted) d.trace("operator.note", { step: this.steps + 1 });
+      const messages = this.messages(history, noted + last, shot, d.system);
       let reply: OperatorReply;
       const t0 = d.now();
       try {
@@ -289,6 +377,12 @@ export class OperatorRun {
       silent = 0;
       // One action per step: any other call of the answer is answered, not run.
       const extra = reply.calls.slice(1).map((c) => ({ call: c, assistant, result: JSON.stringify({ ok: false, error: "not run: one action per step; only the first call of an answer runs" }) }));
+      if (call.name === "finish" && this.notes.length) {
+        // The person added words while this answer was being made: they are read before the run may end.
+        history.push({ call, assistant, result: JSON.stringify({ ok: false, error: "not finished: the person added something meanwhile" }) }, ...extra);
+        last = "finish was not taken: the person added something while you answered. Read it and go on, or finish again if it is already done.";
+        continue;
+      }
       if (call.name === "finish") {
         const outcome = call.args.outcome;
         const summary = typeof call.args.summary === "string" && call.args.summary.trim() ? call.args.summary.trim().slice(0, 400) : "";
@@ -313,7 +407,7 @@ export class OperatorRun {
         last = `There is no tool named ${call.name}.`;
         continue;
       }
-      const look = gateLook(call, this.task);
+      const look = gateLook(call, this.added.length ? `${this.task}\n${this.added.join("\n")}` : this.task);
       // Text typed in the same call before the irreversible line counts unless the question that got the yes quoted it.
       const changesFirst = look.content || (look.typed.length > 0 && !heard(look.typed, yesQuestion));
       if (look.unnamed || (look.needs && (yesAt < 0 || yesAt <= contentAt || changesFirst))) {
