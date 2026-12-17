@@ -163,6 +163,8 @@ The static checks `bun run check` runs (AGENTS.md#validation): `boundaries.ts` (
 
 `package-pilot.ts` (`bun run package-pilot <keep checkout>`: repeatable migration evidence for application packages, the keep app's spec-1 checkout packed, installed, upgraded and rolled back in a fresh temporary workspace, `evidence.json`; docs/package-validation.md).
 
+`livedesk-operator-bench.ts` (`bun run livedesk-bench --picture <screenshot>`: Live Desk's Operator request replayed against its model with variants of the picture, the tools and the request, nothing on the screen touched; docs/livedesk.md#the-operators-budget).
+
 `agents-map.test.ts` keeps AGENTS.md's Repository Map and this file in step with the tree, and AGENTS.md under its size limit. `verify-space.test.ts` imports the verify-space skill's tests so the root `bun test` runs them.
 
 ### skills/

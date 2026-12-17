@@ -2766,6 +2766,9 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
     t.s.clock.advance(CONFIRM_TIMEOUT_MS);
     await flush();
     expect(t.report()).toEqual([expect.objectContaining({ outcome: "needs_person", summary: expect.stringContaining("No answer") })]);
+    // The session's own words lead the report too (docs/livedesk.md#the-report-said-at-once), to be said in the person's language.
+    expect(t.report()[0]).toMatchObject({ say: expect.stringContaining("No answer"), sayHow: expect.stringContaining("in their language"), ok: false });
+    expect(Object.keys(t.report()[0]!)[0]).toBe("say");
     expect(t.act.runs).toEqual([]);
   });
 

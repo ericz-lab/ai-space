@@ -2,13 +2,13 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { createGatewayRoutes, GATEWAY_PREFIX } from "../gateway/api.ts";
 import { parseGatewayYaml } from "../gateway/config.ts";
 import { ModelGateway } from "../gateway/service.ts";
-import { loadLivedeskConfig } from "./config.ts";
+import { loadLivedeskConfig, OPERATOR_SHOT_WIDTH } from "./config.ts";
 import { FakeOperatorModel } from "./fake_model.ts";
 import { resolveOperator } from "./index.ts";
-import { gateLook, gatewayOperatorModel, irreversibleWords, OPERATOR_GATE_REFUSALS, type OperatorDeps, OperatorModelError, OperatorRun, type OperatorRow, parseChat, readBackMismatch, stepLabel, taskRelation, taskTokens } from "./operator.ts";
+import { batchStop, gateLook, gatewayOperatorModel, irreversibleWords, OPERATOR_BATCH_MAX, OPERATOR_GATE_REFUSALS, type OperatorDeps, OperatorModelError, OperatorRun, type OperatorRow, parseChat, readBackMismatch, smallerShot, stepLabel, taskRelation, taskTokens } from "./operator.ts";
 import { GATE_ROLES, publishVerb } from "./tools/guard.ts";
 import { operatorPrompt } from "./prompt.ts";
-import type { Tool } from "./types.ts";
+import type { Tool, ToolCall } from "./types.ts";
 
 const started: { stop: () => void }[] = [];
 afterAll(() => {
@@ -134,17 +134,105 @@ describe("OperatorRun", () => {
     expect(r.steps).toBe(1);
   });
 
-  test("only the first call of an answer runs; the others are answered not run", async () => {
-    let acted = 0;
-    const model = new FakeOperatorModel((n) =>
-      n === 1
-        ? { calls: [{ id: "a", name: "computer", args: { commands: 'click 1 1 "A"' } }, { id: "b", name: "computer", args: { commands: 'click 2 2 "B"' } }] }
-        : { calls: [{ id: "f", name: "finish", args: { outcome: "done", summary: "A." } }] },
-    );
-    const r = await new OperatorRun("t", undefined, deps(model, async () => (acted++, { outcome: { kind: "ok", result: {} }, changed: true, toolMs: 0 }))).run();
-    expect(acted).toBe(1);
-    expect(r).toMatchObject({ outcome: "done", changed: ['computer click 1 1 "A"'] });
-    expect(JSON.stringify(model.requests[1]!.messages)).toContain("one action per step");
+  test("the step's picture goes re-encoded, at most OPERATOR_SHOT_WIDTH wide; bytes that are no picture go as they are", async () => {
+    // A 24-bit BMP (decoded by the system's codecs), stretched to a screen's width and saved at full quality.
+    const bmp = (w: number, h: number) => {
+      const row = Math.ceil((w * 3) / 4) * 4;
+      const out = new Uint8Array(54 + row * h);
+      const dv = new DataView(out.buffer);
+      out.set([0x42, 0x4d]);
+      dv.setUint32(2, out.length, true);
+      dv.setUint32(10, 54, true);
+      dv.setUint32(14, 40, true);
+      dv.setInt32(18, w, true);
+      dv.setInt32(22, h, true);
+      dv.setUint16(26, 1, true);
+      dv.setUint16(28, 24, true);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w * 3; x++) out[54 + y * row + x] = (x * 37 + y * 91) % 256;
+      return out;
+    };
+    const big = await new Bun.Image(bmp(64, 40)).resize(2048, 1280, { fit: "fill" }).jpeg({ quality: 100 }).bytes();
+    const traced: string[] = [];
+    const s = await smallerShot({ jpeg: big, window: "W", inFront: false }, (type) => traced.push(type));
+    expect(s).toMatchObject({ window: "W", inFront: false });
+    expect(await new Bun.Image(s.jpeg).metadata()).toMatchObject({ width: OPERATOR_SHOT_WIDTH, height: 640 });
+    expect(s.jpeg.byteLength).toBeLessThan(big.byteLength);
+    expect(traced).toEqual(["operator.picture"]);
+    expect(await smallerShot(new Uint8Array([9]))).toEqual(new Uint8Array([9]));
+    expect(await smallerShot(undefined)).toBeUndefined();
+  });
+
+  describe("several actions in one step", () => {
+    const click = (id: string, name: string) => ({ id, name: "computer", args: { commands: `click 1 1 "${name}"` } });
+    /** A run whose first answer is `first`, then finish; what ran, how many pictures and requests it took, what it was told. */
+    async function batchOf(first: ToolCall[], changed: (n: number) => boolean = () => true, task = "t", o: { result?: (n: number) => Record<string, unknown> | undefined; during?: (run: OperatorRun, n: number) => void } = {}) {
+      const model = new FakeOperatorModel((n) => (n === 1 ? { calls: first } : { calls: [{ id: "f", name: "finish", args: { outcome: "done", summary: "Done." } }] }));
+      const ran: string[] = [];
+      let shots = 0;
+      let run: OperatorRun | undefined;
+      const d = deps(model, async (call) => {
+        ran.push(String(call.args.commands ?? call.name));
+        o.during?.(run!, ran.length);
+        const result = o.result?.(ran.length);
+        return { outcome: { kind: "ok", result: result ?? { ok: true } }, ...(result ? { result } : {}), changed: changed(ran.length), toolMs: 0 };
+      });
+      d.tools = [tool("computer"), tool("confirm"), tool("ui_act")];
+      d.screenshot = async () => (shots++, new Uint8Array([1]));
+      run = new OperatorRun(task, undefined, d);
+      const report = await run.run();
+      return { report, ran, shots, requests: model.requests.length, said: JSON.stringify(model.requests[1]?.messages ?? []) };
+    }
+
+    test("the sure actions of one answer run in a row, with one picture and one request after them; at most OPERATOR_BATCH_MAX", async () => {
+      const r = await batchOf([click("a", "A"), { id: "b", name: "computer", args: { commands: 'type "hi"' } }, click("c", "C"), click("d", "D"), click("e", "E")]);
+      expect(r.ran).toEqual(['click 1 1 "A"', 'type "hi"', 'click 1 1 "C"', 'click 1 1 "D"']);
+      expect(OPERATOR_BATCH_MAX).toBe(4);
+      expect(r.shots).toBe(2);
+      expect(r.requests).toBe(2);
+      expect(r.report).toMatchObject({ outcome: "done", steps: 4 });
+      expect(r.said).toContain("Results of your 4 actions, in order");
+      expect(r.said).toContain("at most 4 actions in one answer");
+    });
+
+    test("the first action that changes nothing visible stops the rest", async () => {
+      const r = await batchOf([click("a", "A"), click("b", "B"), click("c", "C")], (n) => n !== 2);
+      expect(r.ran).toEqual(['click 1 1 "A"', 'click 1 1 "B"']);
+      expect(r.said).toContain("changed nothing visible");
+      // Every call of the answer has its own result, in order.
+      expect(r.said.match(/"role":"tool"/g)?.length).toBe(3);
+    });
+
+    test("confirm, finish and the like go alone; a click the gate looks at never runs in a batch, even after a yes", async () => {
+      expect((await batchOf([click("a", "A"), { id: "f", name: "finish", args: { outcome: "done", summary: "x" } }])).ran).toEqual(['click 1 1 "A"']);
+      expect((await batchOf([{ id: "q", name: "confirm", args: { question: "Post it?" } }, click("p", "Post")], () => true, "post hi")).ran).toEqual(["confirm"]);
+      const typed = await batchOf([{ id: "t", name: "computer", args: { commands: 'type "hi"' } }, click("p", "Post")], () => true, "post hi");
+      expect(typed.ran).toEqual(['type "hi"']);
+      expect(typed.said).toContain("goes alone, on a fresh screenshot");
+      expect(batchStop({ done: click("a", "A"), tool: tool("computer"), step: { outcome: { kind: "ok", result: {} }, changed: true, toolMs: 0 }, next: click("b", "Delete"), nextTool: tool("computer"), position: 0, task: "t" })).toContain("goes alone");
+    });
+    test("a typed text that reads back otherwise stops the rest: nothing more is done to that field on that answer", async () => {
+      const r = await batchOf([click("a", "Text box"), { id: "b", name: "computer", args: { commands: 'type "hello world"' } }, click("c", "Bold")], () => true, "t", {
+        result: (n) => (n === 2 ? { ok: true, typed: { wanted: "hello world", got: "hello wor", match: false } } : undefined),
+      });
+      expect(r.ran).toEqual(['click 1 1 "Text box"', 'type "hello world"']);
+      expect(r.said).toContain("typed.match is false");
+    });
+
+    test("the person's words added during a batch stop it: the next call is planned again with them", async () => {
+      const r = await batchOf([click("a", "A"), click("b", "B")], () => true, "t", { during: (run, n) => n === 1 && run.add("the other one") });
+      expect(r.ran).toEqual(['click 1 1 "A"']);
+      expect(r.said).toContain("The person added");
+      expect(r.said).toContain("plan again with it");
+    });
+
+    test("after text was typed in a task that posts, Enter or a click with no name never follows in the same answer", async () => {
+      const enter = await batchOf([{ id: "t", name: "computer", args: { commands: 'type "hi"' } }, { id: "k", name: "computer", args: { commands: "key enter" } }], () => true, "post hi on X");
+      expect(enter.ran).toEqual(['type "hi"']);
+      const unnamed = await batchOf([{ id: "t", name: "computer", args: { commands: 'type "hi"' } }, { id: "c", name: "computer", args: { commands: "click 5 5" } }], () => true, "post hi on X");
+      expect(unnamed.ran).toEqual(['type "hi"']);
+      // Without text typed first, an unnamed click in such a task may follow.
+      expect((await batchOf([click("a", "A"), { id: "c", name: "computer", args: { commands: "click 5 5" } }], () => true, "post hi on X")).ran).toEqual(['click 1 1 "A"', "click 5 5"]);
+    });
   });
 
   describe("the gate on irreversible steps", () => {
@@ -307,9 +395,10 @@ describe("OperatorRun", () => {
     expect(stepLabel({ id: "x", name: "computer", args: { commands: 'click 1 2 "F"\ntype "secret"' } })).toBe('computer click 1 2 "F"; type <6 chars>');
   });
 
-  test("its prompt: one action per step, names what it clicks, finish checked against the screen", () => {
+  test("its prompt: one tool per step, up to 4 sure actions, names what it clicks, finish checked against the screen", () => {
     const p = operatorPrompt({ tools: ["computer", "desk", "confirm", "ui_snapshot"] });
-    expect(p).toContain("Call exactly one tool per step");
+    expect(p).toContain("Each step, call one tool");
+    expect(p).toContain("call up to 4 computer or ui_act tools in one answer");
     expect(p).toContain('computer click 470 175 "Show 70 posts"');
     expect(p).toContain("done is refused when no step changed anything");
     expect(p).toContain("desk");

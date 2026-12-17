@@ -97,6 +97,19 @@ export const BUILTIN_DENY_APPS: readonly string[] = [
   "com.apple.Settings",
 ];
 
+/**
+ * The Operator's step picture (docs/livedesk.md#the-operators-budget): asked of the helper this wide, then
+ * re-encoded here at this JPEG quality (`Bun.Image`, about 4 ms) before it goes to the model. Measured on
+ * 2026-12-16 (`bun run livedesk-bench`): the model bills every picture at the same 1,066 tokens whatever its
+ * size, so the bytes only cost the upload, and from this Mac that was 2.4 s for the 243 KB request of a
+ * 1280 px picture at the helper's 0.85 against 1.2 s at 1024 px and 70 (127 KB) and 0.7 s at 768 px and 60;
+ * whole requests 3.0 to 4.4 s against 1.4 to 2.5 s. The clicks it chose on 11 and 12 px labels landed in
+ * the same elements at 1024 as at 1280 (5 targets, 2 to 28 grid units off at 1280, 8 to 19 at 1024); 768
+ * was as good on those but not taken, the margin for smaller text being thin.
+ */
+export const OPERATOR_SHOT_WIDTH = 1024;
+export const OPERATOR_SHOT_QUALITY = 70;
+
 export const DEFAULT_LIVEDESK_IDLE_MS = 2 * 60_000;
 export const DEFAULT_LIVEDESK_MAX_MS = 30 * 60_000;
 /** Shorter than this would end a session while the person is still reading the screen. */

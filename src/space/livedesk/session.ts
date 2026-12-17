@@ -34,6 +34,7 @@ import {
   unionMask,
   WHERE_WORDS,
 } from "./evidence.ts";
+import { OPERATOR_SHOT_WIDTH } from "./config.ts";
 import { OperatorRun, type OperatorShot, type OperatorStep, taskRelation, taskText } from "./operator.ts";
 import { livedeskPrompt, operatorPrompt } from "./prompt.ts";
 import { ActionQueue, type CancelReason, type Job, type Outcome } from "./queue.ts";
@@ -2171,7 +2172,7 @@ export class LiveSession {
     const t0 = this.clock.now();
     const w = this.windowOf(request);
     if (w) {
-      const [s, list] = await Promise.all([this.capped(host.windowShot(w.id, this.sharpWidth), SHOT_TIMEOUT_MS).catch(() => undefined), this.capped(host.appWindows(w.pid), SHOT_TIMEOUT_MS).catch(() => undefined)]);
+      const [s, list] = await Promise.all([this.capped(host.windowShot(w.id, OPERATOR_SHOT_WIDTH), SHOT_TIMEOUT_MS).catch(() => undefined), this.capped(host.appWindows(w.pid), SHOT_TIMEOUT_MS).catch(() => undefined)]);
       if (s) {
         const now = list?.find((x) => x.id === w.id);
         const inFront = !!now && now.onScreen && now.shown >= 0.98;
@@ -2186,7 +2187,7 @@ export class LiveSession {
       this.trace.add("operator.shot", { ms: this.clock.now() - t0, window: w.id, failed: true });
     }
     this.opGrid = undefined;
-    const s = await this.capped(host.screenshot(this.sharpWidth), SHOT_TIMEOUT_MS).catch(() => undefined);
+    const s = await this.capped(host.screenshot(OPERATOR_SHOT_WIDTH), SHOT_TIMEOUT_MS).catch(() => undefined);
     this.trace.add("operator.shot", { ms: this.clock.now() - t0, ...(s ? { bytes: s.jpeg.byteLength } : { failed: true }) });
     return s ? { jpeg: s.jpeg } : undefined;
   }
