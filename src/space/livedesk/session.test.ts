@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CHECK_AFTER_MS, CHECK_DOUBT_NOTICE, EARLY_CHECK_AFTER_MS, CHECK_NOTICE, checkLine, type Clock, CONFIRM_TIMEOUT_MS, doubtLine, FRAMES_HOLD_MAX_MS, FRAMES_RESUME_MS, isChange, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, NUDGE_AFTER_MS, NUDGE_LINE, QUIET_CAP_MS, RESUME_AFTER_MS, SETTLE_MAX_MS, SETTLE_MS, SHARP_WIDTH, type SessionOptions, type SessionRow, type SharpVia, SHOT_TIMEOUT_MS, spokenAnswer } from "./session.ts";
+import { CHECK_AFTER_MS, CHECK_DOUBT_NOTICE, EARLY_CHECK_AFTER_MS, CHECK_NOTICE, checkLine, type Clock, CONFIRM_TIMEOUT_MS, doubtLine, FRAMES_HOLD_MAX_MS, FRAMES_RESUME_MS, isChange, type LiveHost, LiveSession, MAX_UNATTENDED_CALLS, NUDGE_AFTER_MS, NUDGE_LINE, QUIET_CAP_MS, RESUME_AFTER_MS, SETTLE_MAX_MS, SETTLE_MS, SHARP_WIDTH, type SessionOptions, type SessionRow, type SharpVia, SAME_TASK_MS, SHOT_TIMEOUT_MS, spokenAnswer } from "./session.ts";
 import { EVIDENCE_POLL_MS, EVIDENCE_SNAP_CAP_MS, EVIDENCE_WIDTH, EVIDENCE_WINDOW_WIDTH, LATE_NOTE, PROVED_NOTE, SETTLE_TABLE } from "./evidence.ts";
 import type { TraceSink } from "./trace.ts";
 import { screenshotTool } from "./tools/screenshot.ts";
@@ -2536,6 +2536,22 @@ describe("the Operator (docs/livedesk.md#the-operator)", () => {
       await flush();
       expect(t.s.socket.of("confirm.done")).toEqual([expect.objectContaining({ allow: true })]);
     });
+  });
+
+  test("the same task again within 10 s is already running, replace or not (five starts in 7 s on 2026-12-16)", async () => {
+    const t = op(() => call("computer", { commands: 'click 1 1 "A"' }));
+    await t.s.start();
+    t.s.call("v1", "operate", { task: "In the compose modal, select all text, delete it, and type '正在全面评估'" });
+    await flush();
+    t.s.call("v2", "operate", { task: "In the compose modal on X, select all text, delete it completely, and type '正在全面评估'", replace: true });
+    await flush();
+    expect(String((t.s.adapter.last.results().find((r) => r.id === "v2")!.result as Record<string, unknown>).error)).toContain("already running");
+    expect(t.models.length).toBe(1);
+    expect(SAME_TASK_MS).toBe(10_000);
+    t.s.clock.advance(SAME_TASK_MS);
+    t.s.call("v3", "operate", { task: "In the compose modal on X, select all text, delete it completely, and type '正在全面评估'", replace: true });
+    await flush();
+    expect(t.models.length).toBe(2);
   });
 
   test("an Operator question nobody answers ends the run for the person, saying so", async () => {

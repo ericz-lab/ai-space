@@ -125,6 +125,8 @@ export type SessionOptions = {
  * the 30 s ran out while the voice was still talking the new text through with the person).
  */
 export const CONFIRM_TIMEOUT_MS = 60_000;
+/** An `operate` of the task that started less than this ago is "already running", `replace` or not (the same session: five starts in 7 s). */
+export const SAME_TASK_MS = 10_000;
 /** Actions held by the person's own input go on after this long without more of it (docs/livedesk.md#interrupts-and-safety). */
 export const RESUME_AFTER_MS = 3_000;
 /** The first message must come within this. */
@@ -171,8 +173,12 @@ function quotes(line: string): string[] {
 /** Text as quotes are compared: compatibility forms, punctuation, white space and case aside. */
 const quoteNorm = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
 
-/** The text a task quotes (the text to type), if any. */
+/**
+ * The task as "the same task" compares it (`SAME_TASK_MS`): its quoted text when it has one (the text to type
+ * is what matters, not the wording around it), else its words.
+ */
 const textOf = (task: string) => quotes(task.replace(/'([^']{2,})'/g, "“$1”"))[0];
+const taskKey = (task: string) => quoteNorm(textOf(task) ?? task);
 /** A tool's answer held until its batch's screenshot went up (`wantScreenshot`). */
 type HeldResult = { ref: Pick<ToolCall, "id" | "name">; result: unknown; scheduling: Scheduling; gen: number; /** It said "no visible change": the sharp screenshot is checked once more before it goes. */ late?: { ev: CallEvidence; run?: LedgerRun } };
 /** What the evidence of one call found (docs/livedesk.md#did-the-screen-change). */
@@ -557,6 +563,8 @@ export class LiveSession {
    * that question, not to the Operator's (the X session of 2026-12-16).
    */
   private opOwnQuestion = false;
+  /** When the run going now started, for `SAME_TASK_MS`. */
+  private opStartedAt = 0;
   private opAnswered: { at: number; allow: boolean; question: string } | undefined;
   private operatorTold = false;
   /** The last run's report, for the voice's claim check. */
@@ -1881,6 +1889,10 @@ export class LiveSession {
     const running = this.operatorRun;
     if (running) {
       const task = `"${running.task.slice(0, 200)}" (${running.stepsDone} step${running.stepsDone === 1 ? "" : "s"} so far)`;
+      const same = taskKey(o.task) === taskKey(running.task);
+      // The same task again within moments (the X session: five starts in 7 s, each killing the last after 0 or 1 step).
+      if (same && this.clock.now() - this.opStartedAt < SAME_TASK_MS)
+        return Promise.reject(new Error(`already running: the Operator started ${task} ${Math.round((this.clock.now() - this.opStartedAt) / 1000)} s ago. Do not start it again; wait for its report.`));
       // Its question is open and the task now says another text: the question is answered no (the old text is never posted), and the new task starts.
       // A new text, not the answer played back as a task (that loop is refused below): the new task quotes a text the old one did not.
       const newText = textOf(o.task);
@@ -1933,6 +1945,7 @@ export class LiveSession {
     );
     this.opGrid = undefined;
     this.operatorRun = run;
+    this.opStartedAt = this.clock.now();
     this.operatorTold = false;
     signal.addEventListener("abort", () => run.stop(this.ended ? "the session ended" : "cancelled"), { once: true });
     this.touch();
