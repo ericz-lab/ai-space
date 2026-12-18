@@ -3,13 +3,14 @@
 // are web/threads.ts. Relative URLs only.
 import type { Key, Lang } from "./i18n.ts";
 import { webKind } from "./kinds/index.ts";
+import { asSite, previewAt, type SentSite, siteApi, sitesApi } from "./sites.ts";
 import { hooks, S, site, type Route } from "./state.ts";
 import {
   dropThread, escape, framesLoading, phone, refreshChat, renderDock, renderList, renderThreads,
   setSelecting, surfaceEvents, syncFrame, upsertMessage, upsertThread, askPage,
 } from "./threads.ts";
-import type { ChatState, Config, Conversation, Message, Site, Thread, Version } from "./types.ts";
-import { $, agentName, ago, all, api, confirmDialog, copy, el, errorText, icon, ICON_OPEN, root, saved, short, size, slug, t, toast, ui, type Theme } from "./ui.ts";
+import type { ChatState, Config, Conversation, Machine, Message, Site, Thread, Version } from "./types.ts";
+import { $, agentName, ago, all, api, ApiError, confirmDialog, copy, el, errorText, icon, ICON_OPEN, root, saved, short, size, slug, t, toast, ui, type Theme } from "./ui.ts";
 
 type Picked = { path: string; file: File };
 
@@ -54,9 +55,10 @@ function paint() {
 
 function readRoute(): Route {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, ""));
-  const [kind, name] = h.split("/");
-  if (kind === "new") return { view: "new", target: name && S.sites.some((s) => s.name === name) ? name : undefined };
-  if (kind === "p" && name && S.sites.some((s) => s.name === name)) return { view: "page", name };
+  const [kind, ...rest] = h.split("/");
+  const id = rest.join("/");
+  if (kind === "new") return { view: "new", target: S.sites.some((s) => s.id === id && !s.peer) ? id : undefined };
+  if (kind === "p" && S.sites.some((s) => s.id === id)) return { view: "page", id };
   return { view: "home" };
 }
 
@@ -66,9 +68,9 @@ function go(hash: string) {
 }
 
 function onRoute() {
-  const before = S.route.view === "page" ? S.route.name : null;
+  const before = S.route.view === "page" ? S.route.id : null;
   S.route = readRoute();
-  const now = S.route.view === "page" ? S.route.name : null;
+  const now = S.route.view === "page" ? S.route.id : null;
   if (now !== before) {
     S.previewVersion = null;
     S.composer = null;
@@ -82,7 +84,8 @@ function onRoute() {
     S.listOpen = false;
     setSelecting(false);
     closeLive();
-    if (now) void openPage(now);
+    const s = site();
+    if (s) void openPage(s);
   }
   if (S.route.view !== "new" || S.route.target !== draft?.target) clearDraft();
   render();
@@ -92,7 +95,7 @@ function render() {
   $("home").hidden = S.route.view !== "home";
   $("new").hidden = S.route.view !== "new";
   $("viewer").hidden = S.route.view !== "page";
-  document.title = S.route.view === "page" ? `${S.route.name} · ${t("app.title")}` : S.route.view === "new" ? `${t("new.title")} · ${t("app.title")}` : t("app.title");
+  document.title = S.route.view === "page" ? `${site()?.name ?? ""} · ${t("app.title")}` : S.route.view === "new" ? `${t("new.title")} · ${t("app.title")}` : t("app.title");
   if (S.route.view === "home") renderHome();
   if (S.route.view === "new") renderNew();
   const s = site();
@@ -107,11 +110,13 @@ const thumbs = new ResizeObserver((entries) => {
 
 function renderHome() {
   const q = query.trim().toLowerCase();
-  const shown = S.sites.filter((s) => !q || s.name.includes(q) || s.url.toLowerCase().includes(q));
+  renderMachines();
+  const here = S.sites.filter((s) => S.machine === null || (s.peer ?? "") === S.machine);
+  const shown = here.filter((s) => !q || s.id.includes(q) || s.url.toLowerCase().includes(q));
   const ul = $("cards");
   const keep = new Map(Array.from(ul.children, (li) => [(li as HTMLElement).dataset.key ?? "", li as HTMLElement]));
   ul.replaceChildren(...shown.map((s) => {
-    const key = `${s.name}@${s.current}`;
+    const key = `${s.id}@${s.current}`;
     const old = keep.get(key);
     if (old) {
       old.querySelector(".card-when")!.textContent = `${t("card.updated", { when: ago(s.updatedAt) })} · ${t("card.versions", { n: s.versions })}`;
@@ -124,20 +129,52 @@ function renderHome() {
     return card(s, key);
   }));
   $("home-empty").hidden = shown.length > 0;
-  $("home-empty-text").textContent = S.sites.length ? t("home.noMatch", { q: query.trim() }) : t("home.empty");
-  $("home-empty-new").hidden = S.sites.length > 0;
+  $("home-empty-text").textContent = here.length ? t("home.noMatch", { q: query.trim() }) : S.machine ? machineText(S.machine) : t("home.empty");
+  $("home-empty-new").hidden = here.length > 0 || !!S.machine;
 }
+
+/** Why another machine lists nothing. */
+function machineText(name: string): string {
+  const state = S.machines.find((m) => m.name === name)?.state ?? "offline";
+  return t(`machine.${state}`, { machine: name });
+}
+
+/** The machines, when there are others: every page, this machine's, or one other's. */
+function renderMachines() {
+  const bar = $("machines");
+  bar.hidden = !S.machines.length;
+  const count = (name: string) => S.sites.filter((s) => (s.peer ?? "") === name).length;
+  const button = (value: string | null, label: string, n: number | null, title = "") => {
+    const b = el("button", { type: "button", title }, label);
+    if (n !== null) b.append(el("span", { class: "n", textContent: String(n) }));
+    b.classList.toggle("off", n === null);
+    b.setAttribute("aria-pressed", String(S.machine === value));
+    b.addEventListener("click", () => {
+      S.machine = value;
+      renderHome();
+    });
+    return b;
+  };
+  bar.replaceChildren(
+    button(null, t("machine.all"), S.sites.length),
+    button("", t("machine.here"), count("")),
+    ...S.machines.map((m) => button(m.name, m.name, m.state === "ok" ? count(m.name) : null, m.state === "ok" ? "" : machineText(m.name))));
+}
+
+/** A page's address to read; one only reached through this Space is named by its machine instead. */
+const address = (s: Site) => (s.peer && s.url.startsWith(location.origin) ? s.id : short(s.url));
 
 function card(s: Site, key: string): HTMLElement {
   const thumb = el("div", { class: "thumb" });
-  const frame = el("iframe", { src: `/pages/preview/${s.name}@${s.current}/`, loading: "lazy", tabIndex: -1, title: "" });
+  const frame = el("iframe", { src: previewAt(s, s.current), loading: "lazy", tabIndex: -1, title: "" });
   frame.setAttribute("sandbox", "allow-scripts");
   frame.setAttribute("aria-hidden", "true");
   thumb.append(frame);
   thumbs.observe(thumb);
-  const link = el("a", { class: "card-link", href: `#/p/${s.name}` });
+  const link = el("a", { class: "card-link", href: `#/p/${s.id}` });
   link.setAttribute("aria-label", t("card.open", { name: s.name }));
   const tags = el("span", { class: "card-tags" });
+  if (s.peer) tags.append(el("span", { class: "sp-chip", textContent: s.peer }));
   if (s.visibility === "unlisted") tags.append(el("span", { class: "sp-chip", textContent: t("tag.unlisted") }));
   if (s.spa) tags.append(el("span", { class: "sp-chip", textContent: t("tag.spa") }));
   // The kind's tag, with its icon (web/kinds/<id>: tag, icon); a plain page has none.
@@ -152,7 +189,7 @@ function card(s: Site, key: string): HTMLElement {
   browser.setAttribute("aria-label", t("card.browser"));
   const body = el("div", { class: "card-body" },
     el("div", { class: "card-title" }, el("b", { textContent: s.name }), tags),
-    el("div", { class: "card-url", textContent: short(s.url) }),
+    el("div", { class: "card-url", textContent: address(s) }),
     el("div", { class: "card-when sp-hint", textContent: `${t("card.updated", { when: ago(s.updatedAt) })} · ${t("card.versions", { n: s.versions })}` }));
   const li = el("li", { class: "sp-tile card" }, thumb, body, link, browser);
   li.dataset.key = key;
@@ -161,13 +198,16 @@ function card(s: Site, key: string): HTMLElement {
 
 // ---------------------------------------------------------------- the viewer
 
-async function openPage(name: string) {
+/** The page is still the one open. */
+const open = (s: Site) => S.route.view === "page" && S.route.id === s.id;
+
+async function openPage(s: Site) {
   try {
     const [v, c] = await Promise.all([
-      api<{ versions: Version[] }>(`/api/pages/sites/${name}/versions`),
-      api<ChatState>(`/api/pages/sites/${name}/chat`),
+      api<{ versions: Version[] }>(`${siteApi(s)}/versions`),
+      api<ChatState>(`${siteApi(s)}/chat`),
     ]);
-    if (S.route.view !== "page" || S.route.name !== name) return;
+    if (!open(s)) return;
     S.versions = v.versions;
     S.messages = c.messages;
     S.threads = c.threads;
@@ -176,27 +216,27 @@ async function openPage(name: string) {
     if (r && r.thread !== null) S.openThread = r.thread;
     syncFrame();
     render();
-    openLive(name);
+    openLive(s);
   } catch (e) {
     toast(t("toast.failed", { error: errorText(e) }), true);
   }
 }
 
-function openLive(name: string) {
+function openLive(s: Site) {
   closeLive();
-  live = new EventSource(`/api/pages/sites/${name}/live`);
+  live = new EventSource(`${siteApi(s)}/live`);
   live.onmessage = (e) => {
-    let ev: { type: string; message?: Message; site?: Site; name?: string; thread?: Thread; id?: number };
+    let ev: { type: string; message?: Message; site?: SentSite; name?: string; thread?: Thread; id?: number };
     try { ev = JSON.parse(e.data); } catch { return; }
-    if (S.route.view !== "page" || S.route.name !== name) return;
+    if (!open(s)) return;
     if (ev.type === "message" && ev.message) upsertMessage(ev.message);
     else if (ev.type === "thread" && ev.thread) upsertThread(ev.thread);
     else if (ev.type === "thread-gone" && typeof ev.id === "number") dropThread(ev.id);
-    else if (ev.type === "site" && ev.site) void siteChanged(ev.site);
-    else if (ev.type === "gone") void loadSites().then(() => go("#/"));
+    else if (ev.type === "site" && ev.site) void siteChanged(asSite(ev.site, s.peer, location.origin));
+    else if (ev.type === "gone") void loadSites(s.peer).then(() => go("#/"));
   };
   // After a dropped connection (a restart), catch up on what was missed; EventSource reconnects by itself.
-  live.onopen = () => void refreshChat(name);
+  live.onopen = () => void refreshChat(s);
 }
 
 function closeLive() {
@@ -205,13 +245,13 @@ function closeLive() {
 }
 
 async function siteChanged(next: Site) {
-  const i = S.sites.findIndex((s) => s.name === next.name);
+  const i = S.sites.findIndex((s) => s.id === next.id);
   const before = i >= 0 ? S.sites[i]!.current : null;
   if (i >= 0) S.sites[i] = next;
   else S.sites.unshift(next);
   try {
-    S.versions = (await api<{ versions: Version[] }>(`/api/pages/sites/${next.name}/versions`)).versions;
-    S.conversation = (await api<{ conversation: Conversation }>(`/api/pages/sites/${next.name}/chat`)).conversation;
+    S.versions = (await api<{ versions: Version[] }>(`${siteApi(next)}/versions`)).versions;
+    S.conversation = (await api<{ conversation: Conversation }>(`${siteApi(next)}/chat`)).conversation;
   } catch {
     // shown on the next change
   }
@@ -237,7 +277,7 @@ function unmount() {
   if (S.surface) {
     const s = site();
     const state = S.surface.save?.();
-    kept = s && state !== undefined ? { site: s.name, kind: S.kind, state } : kept;
+    kept = s && state !== undefined ? { site: s.id, kind: S.kind, state } : kept;
     S.surface.destroy();
   }
   S.surface = null;
@@ -252,7 +292,7 @@ function unmount() {
 
 /** Show version v of a page with its kind's view; a kind with view data fetches it first. */
 async function mountView(s: Site, v: number) {
-  const key = `${s.name}@${v}`;
+  const key = `${s.id}@${v}`;
   if (mountKey === key) return;
   mountKey = key;
   const ver = S.versions.find((x) => x.num === v);
@@ -260,7 +300,7 @@ async function mountView(s: Site, v: number) {
   let data: unknown = null;
   if (kindId !== "page") {
     try {
-      const r = await api<{ kind: string; data: unknown }>(`/api/pages/sites/${s.name}/view?v=${v}`);
+      const r = await api<{ kind: string; data: unknown }>(`${siteApi(s)}/view?v=${v}`);
       kindId = r.kind;
       data = r.data;
     } catch (e) {
@@ -268,24 +308,25 @@ async function mountView(s: Site, v: number) {
       toast(t("toast.failed", { error: errorText(e) }), true);
       return;
     }
-    if (mountKey !== key || S.route.view !== "page" || S.route.name !== s.name) return;
+    if (mountKey !== key || !open(s)) return;
   }
   const kind = webKind(kindId);
   unmount();
   mountKey = key;
   const old = v !== s.current;
   const file = (f: string) => f.split("/").map(encodeURIComponent).join("/");
-  const previous = kept && kept.site === s.name && kept.kind === kind.id ? kept.state : undefined;
+  const previous = kept && kept.site === s.id && kept.kind === kind.id ? kept.state : undefined;
   S.kind = kind.id;
   S.surface = kind.mount({
     host: $("surface"),
     site: s,
     version: v,
     old,
+    readOnly: !!s.peer,
     data,
     previous,
-    previewUrl: (f) => `/pages/preview/${s.name}@${v}/${file(f)}`,
-    publicUrl: (f) => (old ? `/pages/preview/${s.name}@${v}/${file(f)}` : `${s.url}${file(f)}`),
+    previewUrl: (f) => `${previewAt(s, v)}${file(f)}`,
+    publicUrl: (f) => (old ? `${previewAt(s, v)}${file(f)}` : `${s.url}${file(f)}`),
     sandbox: "allow-scripts allow-forms allow-popups allow-modals",
     t,
     events: surfaceEvents,
@@ -298,9 +339,11 @@ async function mountView(s: Site, v: number) {
 function renderViewer(s: Site) {
   const url = $<HTMLAnchorElement>("v-url");
   url.href = s.url;
-  url.textContent = short(s.url);
+  url.textContent = address(s);
   url.title = s.url;
   $<HTMLAnchorElement>("v-open").href = s.url;
+  // Another machine's page is only looked at here.
+  for (const id of ["comment-mode", "page-ask", "v-update", "v-delete"]) $(id).hidden = !!s.peer;
   const v = S.previewVersion ?? s.current;
   $("v-ver").textContent = t("ver.button", { v });
   $("v-versions").classList.toggle("old", v !== s.current);
@@ -331,7 +374,7 @@ function renderVersions(s: Site) {
       renderViewer(s);
     });
     actions.append(view);
-    if (!v.current) {
+    if (!v.current && !s.peer) {
       const rb = el("button", { class: "sp-btn sm", type: "button", textContent: t("act.rollback") });
       rb.addEventListener("click", () => void rollback(s, v.num));
       actions.append(rb);
@@ -342,7 +385,7 @@ function renderVersions(s: Site) {
 
 async function rollback(s: Site, v: number) {
   try {
-    await api(`/api/pages/sites/${s.name}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ current: v }) });
+    await api(siteApi(s), { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ current: v }) });
     toast(t("toast.rolledBack", { name: s.name, v }));
     S.previewVersion = null;
   } catch (e) {
@@ -354,7 +397,7 @@ async function removeSite(s: Site) {
   if (!(await confirmDialog(t("confirm.deleteTitle", { name: s.name }), t("confirm.delete")))) return;
   try {
     closeLive();
-    await api(`/api/pages/sites/${s.name}`, { method: "DELETE" });
+    await api(siteApi(s), { method: "DELETE" });
     toast(t("toast.deleted", { name: s.name }));
     await loadSites();
     go("#/");
@@ -414,7 +457,7 @@ function setDraft(files: Picked[], target?: string) {
   const first = files[0]!.path;
   $<HTMLInputElement>("name").value = target ?? slug(first.includes("/") ? first.split("/")[0]! : first);
   $<HTMLInputElement>("unlisted").checked = false;
-  $<HTMLInputElement>("spa").checked = target ? !!S.sites.find((s) => s.name === target)?.spa : false;
+  $<HTMLInputElement>("spa").checked = target ? !!S.sites.find((s) => s.id === target)?.spa : false;
   paintDraft();
   if (!target) $<HTMLInputElement>("name").focus();
 }
@@ -484,9 +527,42 @@ async function publish(ev: SubmitEvent) {
 
 // ---------------------------------------------------------------- loading and wiring
 
-async function loadSites() {
-  const r = await api<{ sites: Site[] }>("/api/pages/sites");
-  S.sites = r.sites;
+/** One machine's pages, this one's without a name; the other machines' stay as they are. */
+async function loadSites(peer?: string) {
+  const r = await api<{ sites: SentSite[] }>(sitesApi(peer));
+  setSites(peer, r.sites.map((s) => asSite(s, peer, location.origin)));
+}
+
+function setSites(peer: string | undefined, sites: Site[]) {
+  S.sites = [...S.sites.filter((s) => s.peer !== peer), ...sites].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+/** The other machines' pages, each as it answers: a slow or missing one holds nothing up. */
+async function loadMachines() {
+  const { machines } = await api<{ machines: Machine[] }>("/api/pages/machines");
+  // One that was listed before stays listed while it is asked again.
+  const listed = new Set(S.machines.filter((m) => m.state === "ok").map((m) => m.name));
+  S.machines = machines.map((m) => ({ name: m.name, state: m.state === "ok" && !listed.has(m.name) ? "loading" : m.state }));
+  S.sites = S.sites.filter((s) => !s.peer || S.machines.some((m) => m.name === s.peer && m.state === "ok"));
+  if (S.machine && !S.machines.some((m) => m.name === S.machine)) S.machine = null;
+  settle();
+  await Promise.all(machines.filter((m) => m.state === "ok").map(async ({ name }) => {
+    const m = S.machines.find((x) => x.name === name)!;
+    try {
+      await loadSites(name);
+      m.state = "ok";
+    } catch (e) {
+      m.state = e instanceof ApiError && e.status === 403 ? "refused" : "offline";
+      setSites(name, []);
+    }
+    settle();
+  }));
+}
+
+/** The list changed: a link to a page on another machine opens once that machine's pages are known. */
+function settle() {
+  if (S.route.view === "page" ? !site() : readRoute().view === "page") onRoute();
+  else if (S.route.view === "home") renderHome();
 }
 
 for (const g of all(".langs")) {
@@ -611,7 +687,7 @@ $<HTMLInputElement>("name").addEventListener("input", (e) => {
 window.addEventListener("hashchange", onRoute);
 // Home stays current while it is open: another tab or an agent may publish meanwhile.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && S.route.view === "home") void loadSites().then(renderHome).catch(() => {});
+  if (document.visibilityState === "visible" && S.route.view === "home") void loadSites().then(renderHome).then(loadMachines).catch(() => {});
 });
 
 hooks.rerender = () => {
@@ -628,3 +704,5 @@ try {
 }
 onRoute();
 paint();
+// A Space whose machines cannot be read still shows its own pages.
+void loadMachines().catch(() => {});

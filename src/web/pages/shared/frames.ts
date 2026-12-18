@@ -18,9 +18,9 @@ export type FrameSource = {
   events: SurfaceEvents;
 };
 
-/** A path inside the page: `/pages/preview/<name>@<v>/a.html` -> `/a.html`; the index is `/`. */
+/** A path inside the page: `/pages/open/<signature>/<name>@<v>/a.html` -> `/a.html` (the machine before the name for another machine's page); the index is `/`. */
 export function pagePath(p: string | undefined): string {
-  const x = String(p ?? "/").replace(/^\/pages\/preview\/[^/]+@\d+/, "") || "/";
+  const x = String(p ?? "/").replace(/^\/pages\/(?:preview|open\/[0-9a-f]+)\/(?:[^/@]+\/)?[^/@]+@\d+/, "") || "/";
   return x === "/index.html" ? "/" : x;
 }
 

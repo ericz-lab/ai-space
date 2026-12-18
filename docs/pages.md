@@ -77,7 +77,11 @@ conversation a comment goes to is not pruned under it. The app lost them after t
   `/style.css` is sent to its own `/p/<name>/style.css` by its Referer. When the default port is
   taken the listener takes any free port and logs it (pages' addresses follow it, unless
   `SPACE_PAGES_PUBLIC_URL` is set); `SPACE_PAGES_PORT=off` turns it off.
-- **The preview** (`/pages/preview/<name>@<v>/…`, owner policy) serves a version's files to the
+- **The preview** (`/pages/preview/<name>@<v>/…`, owner policy) sends the browser on to
+  `/pages/open/<signature>/<name>@<v>/…` (`preview.ts`). What a sandboxed page loads (its CSS,
+  images, its next page) carries no session cookie, so the signature, an HMAC over that one version
+  with a key made at each start, is the permission; everything the page links to stays under it. It
+  serves the version's files to the
   view's frame with a `sandbox allow-scripts …` CSP (opaque origin), and injects the overlay
   (`/pages/overlay.js`, public policy: a sandboxed frame sends no cookie) that highlights and
   reports elements. Pins and cards are drawn by the view over the frame, never on the page.
@@ -85,6 +89,28 @@ conversation a comment goes to is not pruned under it. The app lost them after t
   owner route.
 - **No login on the listener.** As the app: the published pages are for the person at this
   computer. Giving them a hostname is the operator's choice (below).
+
+### Pages on other machines
+
+On a hub ([peers.md](peers.md)) the view also lists the pages of every peer that has W-Pages, each
+card with its machine's name, and a row of buttons to show one machine's pages. Nothing is copied:
+the lists, a page's versions, its comments and its files are read from the machine that has them,
+each time, so a page of a machine that is off cannot be opened, and the list says so.
+
+- **Read only.** The page, its older versions and its comments can be looked at. Commenting,
+  updating, rolling back and deleting are done on the page's own machine; the peer has no route for
+  them, whatever the hub asks.
+- **The lists** go through `/api/peers/<peer>/pages/sites…`. `GET /api/pages/machines` names the
+  machines and their state; the view asks each one on its own, so a slow machine holds nothing up.
+  A machine that is off, runs a version without this, or does not grant the `pages` scope
+  ([app-packages.md](app-packages.md#peer-scopes)) gets a note instead of pages.
+- **The files** go through the hub: `/pages/preview/<peer>/<name>@<v>/…` and its signed address
+  (`peers.ts`). The peer's own address is usually `127.0.0.1:8703`, which only that machine can
+  open, so "open in the browser" and "copy the link" give the hub's address, unless the peer's pages
+  have a hostname. The peer writes the hub's signed address into the page's links. The hub sets the
+  sandbox itself whatever the peer sent, forwards no cookie either way, and follows a redirect only
+  inside the page.
+- `space pages` on the command line stays this machine's.
 
 ### A hostname for the pages
 
@@ -198,12 +224,12 @@ old and new address. The old ones work only while the app runs.
 
 - **The router does not route the pages listener**: a hostname is set by hand
   ([above](#a-hostname-for-the-pages)).
-- **Under `SPACE_AUTH=builtin`**, the sandboxed preview's own requests (a page's CSS, images) carry
-  no cookie and may be refused; the preview of a page with subresources has only been checked
-  without auth.
 - **The view is the app's page, framed**, not panel components: it keeps its own i18n tables
   (`src/web/pages/i18n.ts`) and does not appear in the panel's host tabs as more than the window.
-- **Peers**: pages are this machine's; another machine's pages are not listed.
+- **Behind an access layer** (Cloudflare Access in front of the panel's hostname), whether the layer's
+  own cookie goes with a sandboxed page's requests for its CSS and images has not been checked.
+- **Changing a page on another machine**: a hub reads peers' pages; a comment, an update, a rollback
+  or a delete is made on the page's own machine ([above](#pages-on-other-machines)).
 
 ## What goes away
 

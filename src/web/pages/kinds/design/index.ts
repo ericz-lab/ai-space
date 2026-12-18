@@ -48,6 +48,7 @@ export const design: WebKind = {
       aloneHref: (b) => ctx.publicUrl(b.file),
       onLink: (b) => void navigator.clipboard?.writeText(`${ctx.site.url}#board-${b.id}`),
       tools: (b) => {
+        if (ctx.readOnly) return [];
         const c = document.createElement("button");
         c.type = "button";
         c.className = "cv-tool";

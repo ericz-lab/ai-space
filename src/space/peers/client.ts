@@ -29,6 +29,8 @@ export type PeerSnapshot = {
   terminal: boolean;
   /** Whether the peer offers its screen to the hub (docs/desktop.md); absent or false from an older peer. */
   desktop?: boolean;
+  /** Whether the peer has W-Pages a hub can read (docs/pages.md#pages-on-other-machines); absent from an older peer. */
+  pages?: boolean;
   /** What the peer's apps provide, publish and consume (docs/events.md); empty for a peer without the bus. */
   capabilities: AppCapabilities[];
   /** The runtimes the peer answers for other spaces and its status cells (docs/model-machines.md); absent when it offers none. */
@@ -398,6 +400,7 @@ export function parseSnapshot(j: unknown): PeerSnapshot {
     agents: o.agents as AgentView[],
     terminal: o.terminal === true,
     desktop: o.desktop === true,
+    pages: o.pages === true,
     capabilities: Array.isArray(o.capabilities) ? (o.capabilities as AppCapabilities[]) : [],
     ...(parseModelInfo(o.model) ? { model: parseModelInfo(o.model)! } : {}),
     ...(parseInventory(o.inventory) ? { inventory: parseInventory(o.inventory)! } : {}),

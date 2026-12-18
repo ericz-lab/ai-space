@@ -580,7 +580,7 @@ W-Pages built in (docs/pages.md), moved from the wpages app:
 - `store.ts` (bun:sqlite on space.db: `pages_sites`, `pages_versions`, `pages_objects`, `pages_threads`, `pages_messages`, `pages_bindings`; the sessions pinned against retention), `objects.ts` (content-addressed files in `data/pages/objects/`), `zip.ts`
 - `sites.ts` (the listener's handler: path and subdomain mode, secret links, SPA, caching), `shell.ts` (a kind's public page), `overlay.ts` (the preview's selection overlay)
 - `chat.ts` (a message about a page: continue the conversation that published it, else `space/page-editor`; streaming, resume after a restart), `prompt.ts` (the messages and the editor's prompt and tools), `agents.ts` (the agents' routes in process, as the owner), `origin.ts` (who published a version)
-- `api.ts` (`/api/pages/*`, the preview), `export.ts` (a version's files into a folder), `import.ts` (`space pages import wpages`)
+- `api.ts` (`/api/pages/*`, one file of a preview), `preview.ts` (the preview's addresses and their signature), `peers.ts` (other machines' pages on a hub: both sides of the preview, the machines), `export.ts` (a version's files into a folder), `import.ts` (`space pages import wpages`)
 - `kinds/` (one folder per kind: page, design, slides, docs, sheets, data, whiteboard, design-system, motion: checks, view data, public page)
 - `testing.ts` (helpers for the tests, the kinds' included: a store in memory).
 

@@ -217,6 +217,7 @@ Like an app grant, a scope is granted by the Space that serves: it says what **t
 | `desktop` | The desktop's info, sessions and their sockets (the screen and its input), when `SPACE_DESKTOP_ENABLED` is on here ([desktop.md](desktop.md)). |
 | `apps` | The every-app API proxy: GET on any spec-1 app's `/api/` and its sockets. (Sharing one app is what an app grant is for.) |
 | `memory` | The workspace memory's facts: list them with their hashes, read one, write or delete one while unchanged since read; never `local/`, never the generated index. What the hub's memory sync needs ([app-spec.md](app-spec.md#memory-on-several-machines)). |
+| `pages` | W-Pages, read only: the list of pages, their versions, comments and files, secret-link pages included ([pages.md](pages.md#pages-on-other-machines)). |
 | `manage` | What changes this Space: uninstalling an app, an app's model override, the feedback settings and rows, a feedback fix (which runs the Fix Engineer and deploys here). |
 
 Every `/api/peer/*` route is mapped to exactly one scope in one table, `PEER_ROUTES` in `src/space/peers/scopes.ts`; `scopes.test.ts` walks the routes `serve.ts` serves against it, and a route that is not in the table is refused over a connection even with full trust. The table is the authority; the list above summarizes it.

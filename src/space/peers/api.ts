@@ -28,6 +28,7 @@ import { error, json } from "../http.ts";
  *   GET   /api/peers/:peer/tasks/:id/runs               one task's runs (forwarded)
  *   PATCH /api/peers/:peer/tasks/:id/model              {model}: set or clear a task's model on the peer
  *                                                       (forwarded; same-origin browser requests only, like the local route)
+ *   GET   /api/peers/:peer/pages/sites[/:name/(versions|chat|view|live)]  the peer's W-Pages, read only (forwarded)
  *   GET   /api/peers/:peer/apps/:app/icon               forwarded like the routes below, but read whole first
  *   GET   /api/peers/:peer/agents/:app/:agent/avatar    (`picture`): a cut-short image is a 502, never a 200
  *   GET   /api/peers/:peer/apps/:app/appcolor           ┐ forwarded to the peer's /api/peer/... with
@@ -288,6 +289,11 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
         return proxy(FORWARD_TIMEOUT_MS)(req, server);
       },
     },
+    "/api/peers/:peer/pages/sites": { GET: proxy(FORWARD_TIMEOUT_MS) },
+    "/api/peers/:peer/pages/sites/:name/versions": { GET: proxy(FORWARD_TIMEOUT_MS) },
+    "/api/peers/:peer/pages/sites/:name/chat": { GET: proxy(FORWARD_TIMEOUT_MS) },
+    "/api/peers/:peer/pages/sites/:name/view": { GET: proxy(FORWARD_TIMEOUT_MS) },
+    "/api/peers/:peer/pages/sites/:name/live": { GET: proxy() },
     "/api/peers/:peer/apps/:app/icon": { GET: picture(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/apps/:app/appcolor": { GET: proxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/avatar": { GET: picture(FORWARD_TIMEOUT_MS) },

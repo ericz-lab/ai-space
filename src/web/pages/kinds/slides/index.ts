@@ -49,7 +49,7 @@ export const slides: WebKind = {
       host: ctx.host,
       deck,
       text: deckText((k) => ctx.t(k)),
-      tools: [comment],
+      tools: ctx.readOnly ? [] : [comment],
       src: (s) => ctx.previewUrl(s.file),
       sandbox: ctx.sandbox,
       aloneHref: (s) => ctx.publicUrl(`_k/slide/${s.id}`),

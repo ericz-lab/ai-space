@@ -178,7 +178,7 @@ export const motion: WebKind = {
       src: (s) => `${ctx.previewUrl(`_k/scene/${s.id}`)}?player`,
       aloneHref: (s) => ctx.publicUrl(`_k/scene/${s.id}`),
       sandbox: ctx.sandbox,
-      onComment: (s) => ctx.events.commentPart(s.id),
+      ...(ctx.readOnly ? {} : { onComment: (s: TimedScene) => ctx.events.commentPart(s.id) }),
       onMarker: (key) => ctx.events.open(key),
       onLink: (t) => void navigator.clipboard?.writeText(`${ctx.site.url}#t=${t}`),
       onFrames: () => built && tellAll(),
