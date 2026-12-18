@@ -226,12 +226,13 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // No target means backups are off: no task is registered, so none fails or shows as stale.
   const backupsOn = Boolean(config.backupUrl);
   const taskDefaults = backupTaskDefaults(ws, config);
-  const { channels, errors: channelErrors } = loadChannels(env);
+  const { channels, errors: channelErrors, grants } = loadChannels(env);
   const notifyStore = new NotifyStore(config.dbPath);
   const notify = new NotifyService({
     store: notifyStore,
     channels,
     channelErrors,
+    grants,
     imageDir: (app) => join(storage.appDataDir(app), "notify"),
   });
   // The built-in model gateway (docs/model-gateway.md): gateway.yaml's providers, loopback only. No file: off.

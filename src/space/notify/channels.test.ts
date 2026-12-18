@@ -76,9 +76,39 @@ describe("loadChannels", () => {
     expect(errors.get("broken")).toMatch(/bot token|expected telegram/);
   });
 
-  test("an empty environment yields no channels and no errors", () => {
-    const { channels, errors } = loadChannels({});
+  test("an empty environment yields no channels, no errors and no grants", () => {
+    const { channels, errors, grants } = loadChannels({});
     expect(channels.size).toBe(0);
     expect(errors.size).toBe(0);
+    expect(grants.size).toBe(0);
+  });
+
+  test("_APPS lines are grant lists: spaces and empty items dropped, * for every app", () => {
+    const { channels, errors, grants } = loadChannels({
+      SPACE_NOTIFY_AI_LABS: "telegram://1:a@1",
+      SPACE_NOTIFY_AI_LABS_APPS: " task-shelf , ,my-other-app,",
+      SPACE_NOTIFY_OPS_APPS: "a, *",
+      SPACE_NOTIFY_EMPTY_APPS: " , ",
+    });
+    expect([...channels.keys()]).toEqual(["ai-labs"]);
+    expect(errors.size).toBe(0);
+    expect(grants.get("ai-labs")).toEqual(new Set(["task-shelf", "my-other-app"]));
+    expect(grants.get("ops")).toBe("*");
+    expect(grants.has("empty")).toBe(false);
+  });
+
+  test("a value with :// is a channel named ...-apps, not a grant", () => {
+    const { channels, grants } = loadChannels({ SPACE_NOTIFY_OPS_APPS: "stdout://" });
+    expect(channels.get("ops-apps")?.kind).toBe("stdout");
+    expect(grants.size).toBe(0);
+  });
+
+  test("an invalid grant item is reported under the variable while the valid items apply", () => {
+    const { errors, grants } = loadChannels({ SPACE_NOTIFY_OPS_APPS: "task-shelf,Bad!,no way", SPACE_NOTIFY_X_APPS: "@@", SPACE_NOTIFY__APPS: "a" });
+    expect(grants.get("ops")).toEqual(new Set(["task-shelf"]));
+    expect(errors.get("SPACE_NOTIFY_OPS_APPS")).toBe('not an app id: "Bad!", "no way" (the other items apply)');
+    expect(grants.has("x")).toBe(false);
+    expect(errors.get("SPACE_NOTIFY_X_APPS")).toBe('not an app id: "@@"');
+    expect(errors.get("SPACE_NOTIFY__APPS")).toMatch(/invalid channel name/);
   });
 });

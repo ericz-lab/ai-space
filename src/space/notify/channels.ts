@@ -1,10 +1,17 @@
-import { type Channel, type ChannelKind, type ChannelLimits, NAME_PATTERN, isChannelKind } from "./types.ts";
+import { APP_PATTERN, type Channel, type ChannelGrant, type ChannelKind, type ChannelLimits, NAME_PATTERN, isChannelKind } from "./types.ts";
 
 /**
  * Channel configuration: `SPACE_NOTIFY_<NAME>=<kind>://...` lines in the
  * workspace .env, one per channel, plus `SPACE_NOTIFY_<NAME>_ENABLED=false`
  * as a kill switch. NAME is lowercased and `_` becomes `-` to form the
  * channel name (`SPACE_NOTIFY_MY_TEAM` is channel `my-team`).
+ *
+ * `SPACE_NOTIFY_<NAME>_APPS=<app>[,<app>…]` opens channel NAME to apps whose
+ * manifest does not declare it (`*` = every app). It only adds permission. A
+ * value with `://` is a channel URL instead, so a channel named `…-apps` still
+ * works (`SPACE_NOTIFY_OPS_APPS=telegram://…` is channel `ops-apps`). An item
+ * that is not an app id is reported under the variable's own key; the line's
+ * other items still apply.
  *
  * URL grammar per kind (credentials live in the URL, nothing else is needed):
  *
@@ -25,6 +32,7 @@ import { type Channel, type ChannelKind, type ChannelLimits, NAME_PATTERN, isCha
 
 export const ENV_PREFIX = "SPACE_NOTIFY_";
 const ENABLED_SUFFIX = "_ENABLED";
+const APPS_SUFFIX = "_APPS";
 
 export const LIMITS: Record<ChannelKind, ChannelLimits> = {
   telegram: { maxChars: 4096, splitAt: 4000, gapMs: 1000 },
@@ -41,14 +49,21 @@ export const LIMITS: Record<ChannelKind, ChannelLimits> = {
 
 export type ChannelLoad = {
   channels: Map<string, Channel>;
-  /** Channels whose URL failed to parse, with the reason. */
+  /**
+   * Channels whose URL failed to parse, with the reason. A grant line with an
+   * invalid item is here too, under its variable (`SPACE_NOTIFY_OPS_APPS`),
+   * which can never be a channel name.
+   */
   errors: Map<string, string>;
+  /** Apps a channel is open to besides those whose manifest declares it, by channel name. */
+  grants: Map<string, ChannelGrant>;
 };
 
 /** Read every `SPACE_NOTIFY_*` variable from an environment map. */
 export function loadChannels(env: Record<string, string | undefined> = process.env): ChannelLoad {
   const channels = new Map<string, Channel>();
   const errors = new Map<string, string>();
+  const grants = new Map<string, ChannelGrant>();
   const disabled = new Set<string>();
 
   for (const [key, raw] of Object.entries(env)) {
@@ -61,6 +76,17 @@ export function loadChannels(env: Record<string, string | undefined> = process.e
     }
     // Reserved settings that are not channels.
     if (rest === "TASKS") continue;
+    if (rest.endsWith(APPS_SUFFIX) && !raw.includes("://")) {
+      const name = envToName(rest.slice(0, -APPS_SUFFIX.length));
+      if (!name) {
+        errors.set(key, `invalid channel name in ${key}`);
+        continue;
+      }
+      const { grant, invalid } = parseGrant(raw);
+      if (grant) grants.set(name, grant);
+      if (invalid.length) errors.set(key, `not an app id: ${invalid.map((a) => JSON.stringify(a)).join(", ")}${grant ? " (the other items apply)" : ""}`);
+      continue;
+    }
     const name = envToName(rest);
     if (!name) {
       errors.set(rest.toLowerCase(), `invalid channel name in ${key}`);
@@ -78,7 +104,19 @@ export function loadChannels(env: Record<string, string | undefined> = process.e
     const c = channels.get(name);
     if (c) c.enabled = false;
   }
-  return { channels, errors };
+  return { channels, errors, grants };
+}
+
+/** A grant list: comma-separated app ids, `*` for every app. Empty when no item is valid. */
+function parseGrant(raw: string): { grant?: ChannelGrant; invalid: string[] } {
+  const items = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const invalid = items.filter((a) => a !== "*" && !APP_PATTERN.test(a));
+  if (items.includes("*")) return { grant: "*", invalid };
+  const apps = new Set(items.filter((a) => APP_PATTERN.test(a)));
+  return { ...(apps.size ? { grant: apps } : {}), invalid };
 }
 
 function envToName(rest: string): string | undefined {

@@ -6,6 +6,7 @@ import type { NotifyStore } from "./store.ts";
 import { type Fetch, newProgress, TRANSPORTS, TransportError } from "./transports.ts";
 import {
   type Channel,
+  type ChannelGrant,
   type ChannelView,
   DEFAULT_NOTIFY_SPEC,
   type Delivery,
@@ -32,6 +33,8 @@ import {
  * - past CAP notifications per app and channel in CAP_WINDOW_MS, the rest are
  *   skipped and one notice goes out;
  * - queued deliveries older than STALE_MS are skipped instead of arriving late;
+ * - an app may name a channel its manifest declares or the operator opened
+ *   to it (`SPACE_NOTIFY_<NAME>_APPS`);
  * - a disabled or unconfigured channel records `skipped`; enabling it later
  *   does not replay history;
  * - a retry sends only the requests of a message that did not go through yet
@@ -52,6 +55,8 @@ export type NotifyOptions = {
   channels: Map<string, Channel>;
   /** Channels whose URL failed to parse, by name, with the reason. */
   channelErrors?: Map<string, string>;
+  /** Apps a channel is open to besides those that declare it (`SPACE_NOTIFY_<NAME>_APPS`). */
+  grants?: Map<string, ChannelGrant>;
   fetch?: Fetch;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -71,6 +76,7 @@ export class NotifyService {
   private readonly store: NotifyStore;
   private readonly channels: Map<string, Channel>;
   private readonly channelErrors: Map<string, string>;
+  private readonly grants: Map<string, ChannelGrant>;
   private readonly fetch: Fetch;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -85,6 +91,7 @@ export class NotifyService {
     this.store = opts.store;
     this.channels = opts.channels;
     this.channelErrors = opts.channelErrors ?? new Map();
+    this.grants = opts.grants ?? new Map();
     this.fetch = opts.fetch ?? fetch;
     this.now = opts.now ?? Date.now;
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -103,7 +110,11 @@ export class NotifyService {
     for (const name of this.store.queuedChannels()) this.kick(name);
     const configured = [...this.channels.values()];
     this.log(`${configured.length} channel(s): ${configured.map((c) => `${c.name}=${c.kind}${c.enabled ? "" : " (disabled)"}`).join(", ") || "none"}`);
-    for (const [name, err] of this.channelErrors) this.log(`channel ${name} ignored: ${err}`);
+    for (const [name, err] of this.channelErrors) this.log(name.startsWith("SPACE_NOTIFY_") ? `${name}: ${err}` : `channel ${name} ignored: ${err}`);
+    for (const [name, grant] of this.grants) {
+      this.log(`channel ${name} is also open to ${grant === "*" ? "every app" : [...grant].sort().join(", ")}`);
+      if (!this.channels.has(name)) this.log(`channel ${name} is opened to apps but not configured; sends to it will be skipped`);
+    }
   }
 
   /** Stop taking new queue items; the item in flight finishes. */
@@ -141,7 +152,7 @@ export class NotifyService {
     const requested = input.channels?.length ? input.channels : [spec.default];
     if (!opts.internal) {
       for (const name of requested) {
-        if (!spec.channels.includes(name)) throw new Error(`channel "${name}" is not in the app's notify.channels (${spec.channels.join(", ")})`);
+        if (!spec.channels.includes(name) && !this.granted(name, app)) throw new Error(`channel "${name}" is not in the app's notify.channels (${spec.channels.join(", ")})`);
       }
     }
 
@@ -234,6 +245,12 @@ export class NotifyService {
     return { notification, deliveries };
   }
 
+  /** True when the operator opened the channel to the app (`SPACE_NOTIFY_<NAME>_APPS`). */
+  private granted(channel: string, app: string): boolean {
+    const grant = this.grants.get(channel);
+    return grant === "*" || (grant?.has(app) ?? false);
+  }
+
   /**
    * ai-space's own notice (an order that needs the person, a Develop session, a pull request): sent as
    * the Space past the app rules, its key threading it in the inbox without holding back a repeat
@@ -254,12 +271,14 @@ export class NotifyService {
     const views: ChannelView[] = [];
     for (const c of [...this.channels.values()].sort((a, b) => a.name.localeCompare(b.name))) {
       const s = stats.get(c.name);
+      const grant = this.grants.get(c.name);
       views.push({
         name: c.name,
         kind: c.kind,
         enabled: c.enabled,
         ...(s?.lastSentAt ? { lastSentAt: new Date(s.lastSentAt).toISOString() } : {}),
         ...(s?.lastError ? { lastError: s.lastError } : {}),
+        ...(grant ? { apps: grant === "*" ? ["*"] : [...grant].sort() } : {}),
       });
     }
     for (const [name, error] of this.channelErrors) views.push({ name, enabled: false, error });
