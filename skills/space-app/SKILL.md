@@ -166,6 +166,7 @@ Then record what went live in the app's `AGENTS.md` (host, port, unit, deploy co
 - A widget `source` given as a path needs a `service` with a port; an app without one must give a full URL.
 - Manifests edited on the host drift from the repository and are lost on the next deploy. Edit in the repository.
 - `space.env` is generated; hand edits are overwritten at the next sync. Change the manifest instead.
+- A dev server started with `eval "$(space app env <name>)"` or `space.env` opens the installed app's real database and blobs; six apps' dev copies wrote into the person's data that way (2026-12). Start a dev copy with `eval "$(space app env <name> --dev)"`: same token and API URL, `SPACE_APP_DATA_DIR`, `DATABASE_URL*` and `BLOB_URL` in a scratch directory (`--data <dir>` to choose it; a postgres database becomes a SQLite file there, an S3 store a file store).
 - A unit file is not part of what a git hook deploys. Copy it and `systemctl --user daemon-reload` yourself.
 - Ports are unique per workspace; two services on one port fight silently. Check `GET /api/services` first.
 - Task cron expressions live only in `space.yaml`; anything left in a crontab runs twice.

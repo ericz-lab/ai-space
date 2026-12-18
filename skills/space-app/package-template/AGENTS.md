@@ -14,6 +14,12 @@ Rules: Bun and its built-in APIs only (`Bun.serve`, `bun:sqlite`, `fetch`), no `
 data under the directory in `SPACE_APP_DATA_DIR` when the app needs to keep any. After a change, run
 `space app build my-app` and open the app to check it.
 
+A dev copy of the source runs with scratch data, never the installed app's:
+`eval "$(space app env my-app --dev)" && PORT=4791 bun server.ts`. `--dev` keeps the app's token and
+API URL and points `SPACE_APP_DATA_DIR`, `DATABASE_URL*` and `BLOB_URL` at a scratch directory
+(`--data <dir>` to choose it). The plain `space app env my-app` prints the installed app's real data
+paths; a dev server started with it reads and writes the person's data.
+
 Keep what the template already does. Each of these was once fixed by hand in many apps:
 
 - **Usage.** `public/index.html` loads `/_space/usage.js`, so the panel shows the app's time in use.

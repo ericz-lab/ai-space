@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdir, mkdtemp, readFile as readBytes, realpath, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile as readBytes, realpath, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemp } from "../testing.ts";
@@ -10,7 +10,7 @@ import { ChangesError, defaultBranch } from "./changes.ts";
 import { PanelService } from "./panels.ts";
 import { createDevelopPanelRoutes } from "./panels-api.ts";
 import { DevelopError, DevelopService } from "./service.ts";
-import { SNAPSHOT_REFS, list } from "./snapshots.ts";
+import { SNAPSHOT_REFS, list, treeNow } from "./snapshots.ts";
 import { type DevelopSession, DevelopStore } from "./store.ts";
 
 /**
@@ -99,6 +99,19 @@ describe("turn snapshots", () => {
     expect(await git(dir, "show", `${snaps[0]!.tree}:a.txt`)).toBe("one\nTWO\nthree");
     // No branch points at it, and HEAD did not move.
     expect(await git(dir, "branch", "--contains", snaps[0]!.commit)).toBe("");
+  });
+
+  test("a file changed in the tick its index entry was written, at the same size, is seen", async () => {
+    const dir = await repo("snap-racy");
+    // Only the modification time tells then: the change time cannot be set by a test.
+    await git(dir, "config", "core.trustctime", "false");
+    const tick = 1_700_000_000;
+    await utimes(join(dir, "a.txt"), tick, tick);
+    await git(dir, "add", "a.txt");
+    await writeFile(join(dir, "a.txt"), "one\nTWO\nthree\n");
+    await utimes(join(dir, "a.txt"), tick, tick);
+    await utimes(join(dir, ".git", "index"), tick, tick);
+    expect(await git(dir, "show", `${await treeNow(dir)}:a.txt`)).toBe("one\nTWO\nthree");
   });
 
   test("a turn that never starts (a fork, a refusal) keeps nothing; a directory git does not know has none", async () => {

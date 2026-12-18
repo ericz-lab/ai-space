@@ -69,8 +69,23 @@ describe("arguments", () => {
 describe("names and URLs", () => {
   test("path slugs", () => {
     expect(slugPath("/")).toBe("root");
-    expect(slugPath("/Notes/12?x=1#y")).toBe("notes-12");
+    expect(slugPath("/?")).toBe("root");
+    expect(slugPath("/Notes/12")).toBe("notes-12");
     expect(slugPath("/a b/ü")).toBe("a-b");
+  });
+
+  test("a query or hash gets a slug of its own: pages on one path never share a screenshot", () => {
+    const names = ["/", "/?view=words", "/?view=cards", "/#/cellar", "/?q=ü", "/?q=é", "/Notes/12?x=1#y"].map(slugPath);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names[1]).toMatch(/^root--view-words-[a-z0-9]+$/);
+    expect(names[3]).toMatch(/^root--cellar-[a-z0-9]+$/);
+    expect(names[4]).toMatch(/^root--q-[a-z0-9]+$/);
+    expect(names[6]).toMatch(/^notes-12--x-1-y-[a-z0-9]+$/);
+    // The same on every run, bounded and file-name-safe.
+    expect(slugPath("/?view=words")).toBe(names[1]!);
+    const long = slugPath(`/${"p".repeat(200)}?${"q=1&".repeat(100)}#${"h".repeat(100)}`);
+    expect(long.length).toBeLessThanOrEqual(110);
+    expect(long).toMatch(/^[a-z0-9-]+$/);
   });
 
   test("a combination's URL carries the panel's lang and theme hints", () => {
@@ -179,6 +194,19 @@ describe("coverage", () => {
     const full = report("d", [375, 1440].flatMap((w) => ["zh", "en"].flatMap((lang) => ["light", "dark"].map((theme) => ({ ...combo(w, []), lang, theme })))));
     expect(full.partial).toBe(false);
     expect(table(full)).not.toContain("partial run");
+  });
+
+  test("the text says which paths ran, and when / was not one of them", () => {
+    expect(table(report("d", [combo(375, [])]))).toContain("\npaths: /\n");
+    const listed = report("d", [{ ...combo(375, []), path: "/?view=words" }, { ...combo(375, []), path: "/#/cellar" }]);
+    expect(table(listed)).toContain("paths: /?view=words /#/cellar (/ itself was not checked: add --path / for it)");
+  });
+
+  test("a page that did not settle says what kept it busy", () => {
+    const busy = report("d", [{ ...combo(375, []), settled: false, unsettled: "requests still open: GET /poll" }, { ...combo(1440, []), settled: false }]);
+    const lines = table(busy).split("\n");
+    expect(lines[0]).toContain("(did not settle in 15 s: requests still open: GET /poll)");
+    expect(lines[1]).toContain("(did not settle in 15 s)");
   });
 });
 

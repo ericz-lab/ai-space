@@ -139,7 +139,8 @@ How the variables reach the app process:
 | --- | --- |
 | systemd unit | `EnvironmentFile=%h/.ai-space/data/<app>/space.env` next to the app's own `EnvironmentFile`. |
 | scheduler `command` or `agent` target | Merged automatically, the same way the app's `.env` is merged today. |
-| a shell, a script, a test | `bun src/index.ts env <app>` prints the variables in `export` form. |
+| a shell, a script, a test | `space app env <app>` (`bun src/index.ts env <app>`) prints the variables in `export` form; they are the installed app's data, and stderr says so. |
+| a development copy | `space app env <app> --dev [--data <dir>]` prints the same token, API URL and name with `SPACE_APP_DATA_DIR`, every database and the blob store in a scratch directory (default `$TMPDIR/space-dev-<app>`, never inside `data/`): a postgres database becomes a SQLite file there, an S3 store a file store without `S3_*`. |
 | anything else | `GET /api/apps/:app/storage` returns the provisioned names, backends and paths. PostgreSQL passwords are not in the response; they only exist in `space.env`. |
 
 Databases created at runtime, for example a scratch database an agent needs for one conversation, go through `POST /api/apps/:app/databases { name, backend? }`. They are provisioned by the same code, appear in `space.env` on the next write, and are marked `source: api` so a manifest re-sync does not treat them as orphaned. Removing a database is never a side effect of sync or of an API call: a name that disappears from the manifest is marked orphaned and kept, and removing it by command (`storage rm <app> <name>`, planned, see the rollout order) will move the data aside as `<name>.removed-<ts>` rather than delete it.

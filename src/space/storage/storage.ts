@@ -261,6 +261,26 @@ export class StorageService {
   }
 
   /**
+   * The variables for a development copy of an app (`space app env APP --dev`): the installed
+   * app's token, API URL and name, but `SPACE_APP_DATA_DIR`, every database and the blob store
+   * inside `dir`, so a dev server never opens the installed app's data. A postgres database
+   * becomes a SQLite file there (apps write the portable subset, storage.md) and an S3 store a
+   * file store, so no `S3_*` credentials are handed out. Nothing outside `dir` is touched.
+   */
+  async devEnvFor(app: string, dir: string): Promise<Record<string, string>> {
+    assertName(app, "app");
+    await mkdir(join(dir, BLOB_DIR), { recursive: true });
+    const databases = (await this.list(app)).map((d) => {
+      const path = join(dir, `${d.name}.db`);
+      return { ...d, backend: "sqlite" as const, url: sqliteUrl(path) };
+    });
+    for (const d of databases) if (!d.orphaned) new Database(d.url.replace(/^sqlite:\/\//, ""), { create: true }).close();
+    const store = await this.blobStore(app);
+    const blobs = store && { ...store, backend: "file" as const, url: `file://${join(dir, BLOB_DIR)}` };
+    return envVars(app, dir, databases, blobs, undefined, await this.tokenFor(app), this.apiUrl, this.spaceName);
+  }
+
+  /**
    * The app's own bearer token for the Space API (`SPACE_APP_TOKEN`), created on
    * first use and stable afterwards. It identifies the app on routes that act on
    * its behalf, such as `POST /api/notify`.

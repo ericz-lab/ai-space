@@ -746,7 +746,7 @@ stdout:
     hide APP                                                  hide the app on the panel
     unhide APP                                                show the app on the panel again
     uninstall APP [--yes] [--force]                           stop, take out of the workspace, forget (data kept; --force: even with a task running)
-    env APP                                                   the variables storage provisioned, as export lines (eval "$(space app env APP)")
+    env APP [--dev [--data DIR]]                              the variables storage provisioned, as export lines (eval "$(space app env APP)"); --dev points data, databases and blobs at a scratch DIR for a dev server
     new NAME [--dir DIR] [--title T] [--port N] [--no-github]
                                                               a new app from the template: git init, first commit, private GitHub repository when GitHub is set up
 exit 0
@@ -773,6 +773,8 @@ stdout:
   export SPACE_APP_TOKEN='<app token>'
   export SPACE_API_URL='http://127.0.0.1:8700'
   export SPACE_NAME='<machine>'
+stderr:
+  space: notes: these are the INSTALLED app's data paths (<home>/space/data/notes); for a dev server use `space app env notes --dev`
 exit 0
 
 ## env --json
@@ -785,11 +787,39 @@ stdout:
     "SPACE_API_URL": "http://127.0.0.1:8700",
     "SPACE_NAME": "<machine>"
   }
+stderr:
+  space: notes: these are the INSTALLED app's data paths (<home>/space/data/notes); for a dev server use `space app env notes --dev`
 exit 0
 
 ## env: APP is required
 $ space app env
 stderr:
   space: APP is required
-  usage: space app env APP
+  usage: space app env APP [--dev [--data DIR]]
+exit 2
+
+## env --dev: data in a scratch directory
+$ space app env notes --dev --data <home>/scratch
+stdout:
+  export SPACE_APP='notes'
+  export SPACE_APP_DATA_DIR='<home>/scratch'
+  export SPACE_APP_TOKEN='<app token>'
+  export SPACE_API_URL='http://127.0.0.1:8700'
+  export SPACE_NAME='<machine>'
+stderr:
+  space: notes: development variables; SPACE_APP_DATA_DIR, databases and blobs are in <home>/scratch, not the installed app's data
+exit 0
+
+## env --dev: refuses the installed data
+$ space app env notes --dev --data <home>/space/data/notes
+stderr:
+  space: --data <home>/space/data/notes is inside the installed apps' data (<home>/space/data); give a scratch directory
+  usage: space app env APP [--dev [--data DIR]]
+exit 2
+
+## env --data: only with --dev
+$ space app env notes --data <home>/scratch
+stderr:
+  space: --data goes with --dev
+  usage: space app env APP [--dev [--data DIR]]
 exit 2

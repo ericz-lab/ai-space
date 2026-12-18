@@ -191,6 +191,15 @@ describe("StorageService.syncApp blobs", () => {
       S3_SECRET_ACCESS_KEY: "TEST_SECRET_ACCESS_KEY",
     });
 
+    // A dev copy gets a file store in its scratch directory and no S3 credentials.
+    const scratch = join(home, "dev");
+    expect(await svc.devEnvFor("my-app", scratch)).toEqual({
+      SPACE_APP: "my-app",
+      SPACE_APP_DATA_DIR: scratch,
+      SPACE_APP_TOKEN: (await envLines("my-app")).SPACE_APP_TOKEN!,
+      BLOB_URL: `file://${join(scratch, "blobs")}`,
+    });
+
     // A re-sync with the same declaration does not touch the network.
     await svc.syncApp("my-app", { databases: [], blobs: { backend: "s3" } });
     expect(probes.length).toBe(1);
@@ -307,6 +316,31 @@ describe("describe / envFor", () => {
       DATABASE_URL: `sqlite://${join(ws.data, "my-app", "main.db")}`,
     });
     expect(await storage.envFor("unknown")).toEqual({ SPACE_APP: "unknown", SPACE_APP_DATA_DIR: join(ws.data, "unknown"), SPACE_APP_TOKEN: expect.stringMatching(/^sat_/) });
+  });
+
+  test("devEnvFor keeps the token but puts data, every database and blobs in the scratch directory", async () => {
+    await storage.syncApp("my-app", { databases: [{ name: "main", backend: "sqlite" }, { name: "cache", backend: "sqlite" }], blobs: { backend: "file" } });
+    const installed = new Database(join(ws.data, "my-app", "main.db"));
+    installed.run("CREATE TABLE real (x)");
+    installed.close();
+    const scratch = join(home, "dev");
+    const dev = await storage.devEnvFor("my-app", scratch);
+    expect(dev).toEqual({
+      SPACE_APP: "my-app",
+      SPACE_APP_DATA_DIR: scratch,
+      SPACE_APP_TOKEN: (await storage.envFor("my-app")).SPACE_APP_TOKEN!,
+      DATABASE_URL: sqliteUrl(join(scratch, "main.db")),
+      DATABASE_URL_CACHE: sqliteUrl(join(scratch, "cache.db")),
+      BLOB_URL: `file://${join(scratch, "blobs")}`,
+    });
+    expect(JSON.stringify(dev)).not.toContain(ws.data);
+    expect((await readdir(scratch)).sort()).toEqual(["blobs", "cache.db", "main.db"]);
+    // The scratch database is a new one, not a copy of the installed app's.
+    const fresh = new Database(join(scratch, "main.db"));
+    expect(fresh.query("SELECT name FROM sqlite_master").all()).toEqual([]);
+    fresh.close();
+    // The installed app's space.env is not rewritten.
+    expect((await envLines("my-app")).DATABASE_URL).toBe(sqliteUrl(join(ws.data, "my-app", "main.db")));
   });
 });
 

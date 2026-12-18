@@ -24,7 +24,8 @@ export const HELP = `verify-app: screenshot an app page across a matrix and repo
 
 Each combination of path x width x language x theme gets a fresh browser profile, is loaded, waited
 on (network idle and no layout change for 500 ms, at most 15 s), screenshotted full-page to
-<out>/<label>/<path>-<width>-<lang>-<theme>.png and checked for: console errors and uncaught
+<out>/<label>/<path>-<width>-<lang>-<theme>.png (<path> is "root" for /, and a query or hash adds
+its slug and a short hash: /?view=words is root--view-words-<hash>) and checked for: console errors and uncaught
 exceptions, failed requests (4xx/5xx/network), horizontal overflow (with the widest offending
 elements), full-bleed (body margin, a framed or letterboxed app), <html lang> not following the
 language, a page background that does not follow the theme, text below 3:1 contrast (sampled),
@@ -55,7 +56,10 @@ one-use ticket, which becomes a session cookie. --app <name> runs \`space app op
 ticket in its own profile and copies the session cookie into every combination's profile, so each
 one still starts with empty storage. --open-cmd runs any shell command that prints such a URL (on
 another machine: --open-cmd 'ssh host space app open notes'). A ticket URL given as <url> works too,
-for 30 seconds. Paths are on the app's origin; the default is /.
+for 30 seconds. Paths are on the app's origin; the default is /. With --path only the paths given
+run (/ too only when listed); the summary's "paths:" line names them. A combination that did not
+settle in 15 s says what kept it busy (no load event, an open request, polling, a layout that kept
+changing) and is checked as it was.
 
 compare reads both report.json files and lists, per combination, the findings that disappeared,
 the new ones, and whether the screenshot bytes changed.
@@ -190,10 +194,22 @@ export function ticketFromOutput(output: string): string | undefined {
   return lines.at(-1);
 }
 
-/** A file-name-safe name for a page path: "/" is "root", "/notes/12?x=1" is "notes-12". */
+/**
+ * A file-name-safe name for a page path: "/" is "root", "/notes/12" is "notes-12". A query or hash
+ * adds its own slug and a short hash of it, so "/?view=words", "/#/cellar" and "/" never share a
+ * screenshot: "/?view=words" is "root--view-words-<hash>". At most about 110 characters.
+ */
 export function slugPath(path: string): string {
-  const s = path.split(/[?#]/)[0]!.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
-  return s || "root";
+  const slug = (x: string, n: number) => x.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, n).replace(/-+$/, "");
+  const at = path.search(/[?#]/);
+  const name = slug(at < 0 ? path : path.slice(0, at), 60) || "root";
+  const rest = at < 0 ? "" : path.slice(at);
+  if (rest === "?" || rest === "#" || rest === "") return name;
+  // FNV-1a: the same name on every run and machine, so before/after runs pair up.
+  let h = 0x811c9dc5;
+  for (const ch of rest) h = Math.imul(h ^ ch.codePointAt(0)!, 0x01000193) >>> 0;
+  const query = slug(rest, 40);
+  return `${name}--${query ? `${query}-` : ""}${h.toString(36)}`;
 }
 
 /** The URL of one combination: the path on the given origin, with the panel's ?lang and ?theme hints. */
@@ -208,7 +224,7 @@ export type FindingKind =
   | "console" | "exception" | "request" | "overflow" | "full-bleed" | "lang" | "theme" | "input-zoom" | "ime-enter"
   | "icon" | "native-date" | "native-dialog" | "lang-order" | "lang-switch" | "locale-format" | "raw-markdown" | "clipped" | "contrast" | "template-copy";
 export type Finding = { kind: FindingKind; key: string; message: string; detail?: unknown };
-export type Combo = { path: string; width: number; height: number; lang: string; theme: string; url: string; screenshot: string; bytes: number; settled: boolean; findings: Finding[] };
+export type Combo = { path: string; width: number; height: number; lang: string; theme: string; url: string; screenshot: string; bytes: number; settled: boolean; unsettled?: string; findings: Finding[] };
 export type Coverage = { widths: number[]; langs: string[]; themes: string[]; combinations: number; missing: string[] };
 export type Report = { tool: "verify-app"; version: 2; ok: boolean; partial: boolean; coverage: Coverage; label: string; url: string; startedAt: string; chrome: string; dir: string; results: Combo[]; ignored: string[]; notChecked: string[] };
 
@@ -589,8 +605,9 @@ type Ctx = { cdp: Cdp; userAgent: string; ignored: Set<string>; cookies: CookieP
 
 type Tab = {
   s: <T = Record<string, unknown>>(m: string, p?: Record<string, unknown>, t?: number) => Promise<T>;
-  /** Navigate and wait for the page to settle; false when it did not in 15 s. */
+  /** Navigate and wait for the page to settle; false when it did not in 15 s, and `unsettled` says what kept it busy. */
   goto(url: string): Promise<boolean>;
+  unsettled?: string;
   reload(): Promise<boolean>;
   evaluate<T>(expression: string, awaitPromise?: boolean): Promise<T | undefined>;
   /** While set, nothing the page does counts as a finding (and with Fetch on, every request is failed before it leaves). */
@@ -608,6 +625,7 @@ async function openTab(ctx: Ctx, size: Size, lang: string, theme: string, add: (
   const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
   const s = <T = Record<string, unknown>>(m: string, p: Record<string, unknown> = {}, t?: number) => cdp.send<T>(m, p, sessionId, t);
   const requests = new Map<string, { url: string; method: string; long: boolean }>();
+  const open = new Set<string>();
   let inflight = 0, lastNet = Date.now(), loaded = false;
   const tab: Tab = {
     s,
@@ -648,6 +666,11 @@ async function openTab(ctx: Ctx, size: Size, lang: string, theme: string, add: (
       }
       if (inflight === 0 && Date.now() - lastNet >= 500 && Date.now() - stableSince >= 500) return true;
     }
+    const busy = [...open].map((id) => requests.get(id)?.url).filter(Boolean).map((u) => stable(u!));
+    tab.unsettled = !loaded ? "no load event"
+      : busy.length ? `requests still open: ${busy.slice(0, 2).join(", ")}${busy.length > 2 ? ` and ${busy.length - 2} more` : ""} (a long poll or a stream not made with EventSource?)`
+      : Date.now() - lastNet < 500 ? "requests kept starting (polling?)"
+      : "the layout kept changing (an animation or a timer redrawing the page)";
     return false;
   };
   const off = cdp.on((e: CdpEvent) => {
@@ -670,7 +693,7 @@ async function openTab(ctx: Ctx, size: Size, lang: string, theme: string, add: (
         if (requests.has(p.requestId)) break; // a redirect
         const long = p.type === "EventSource";
         requests.set(p.requestId, { url: p.request.url, method: p.request.method, long });
-        if (!long) inflight++;
+        if (!long) { inflight++; open.add(p.requestId); }
         lastNet = Date.now();
         break;
       }
@@ -688,6 +711,7 @@ async function openTab(ctx: Ctx, size: Size, lang: string, theme: string, add: (
       case "Network.loadingFailed": {
         const r = requests.get(p.requestId);
         if (r && !r.long && inflight > 0) inflight--;
+        open.delete(p.requestId);
         lastNet = Date.now();
         if (e.method === "Network.loadingFailed" && r && !p.canceled && !tab.quiet && p.errorText !== "net::ERR_BLOCKED_BY_CLIENT") {
           const why = ignoredRequest(r.url, 0);
@@ -810,7 +834,7 @@ async function runCombo(ctx: Ctx, base: string, path: string, size: Size, lang: 
     }
     await tab.close();
     if (once.langOrder) for (const f of await langOrder(ctx, base, path, size, theme)) add(f);
-    return { path, width: size.w, height: size.h, lang, theme, url, screenshot: file, bytes, settled, findings };
+    return { path, width: size.w, height: size.h, lang, theme, url, screenshot: file, bytes, settled, ...(settled ? {} : { unsettled: tab.unsettled }), findings };
   } finally {
     await tab.close();
   }
@@ -959,16 +983,23 @@ export async function compare(beforeDir: string, afterDir: string): Promise<Comp
 
 /** The text summary; it ends with a line saying so when the run is not a full acceptance run. */
 export function table(r: Report): string {
-  const lines = r.results.map((c) => `${c.findings.length ? "FAIL" : "ok  "}  ${c.path.padEnd(16)} ${String(c.width).padStart(4)}  ${c.lang.padEnd(5)} ${c.theme.padEnd(5)} ${c.findings.length} finding(s)${c.settled ? "" : " (did not settle in 15 s)"}${c.findings.map((f) => `\n        - [${f.kind}] ${f.message}`).join("")}`);
+  const lines = r.results.map((c) => `${c.findings.length ? "FAIL" : "ok  "}  ${c.path.padEnd(16)} ${String(c.width).padStart(4)}  ${c.lang.padEnd(5)} ${c.theme.padEnd(5)} ${c.findings.length} finding(s)${c.settled ? "" : ` (did not settle in 15 s${c.unsettled ? `: ${c.unsettled}` : ""})`}${c.findings.map((f) => `\n        - [${f.kind}] ${f.message}`).join("")}`);
   const cov = r.coverage;
   return [
     ...lines,
     "",
     `${r.ok ? "clean" : `${r.results.reduce((n, c) => n + c.findings.length, 0)} finding(s)`}; not checked: ${r.notChecked.length} rule(s), see report.json`,
     `ran ${cov.combinations} combination(s): widths ${cov.widths.join(",")} x ${cov.langs.join(",")} x ${cov.themes.join(",")}`,
+    pathsLine(r),
     `screenshots and report: ${r.dir}`,
     ...(r.partial ? [`partial run: not a full acceptance run (missing ${cov.missing.join(", ")}; a full run is 375,1440 x zh,en x light,dark)`] : []),
   ].join("\n");
+}
+
+/** Which paths ran; with --path only the listed ones do, so a run without "/" says so. */
+export function pathsLine(r: Pick<Report, "results">): string {
+  const paths = [...new Set(r.results.map((c) => c.path))];
+  return `paths: ${paths.join(" ")}${paths.includes("/") ? "" : " (/ itself was not checked: add --path / for it)"}`;
 }
 
 function compareTable(c: CompareResult): string {

@@ -34,8 +34,9 @@ The contract is docs/app-studio.md of ai-space. In short:
   installed app (patch version + 1) and keeps the previous version for a rollback. A refusal names
   the reason (an invalid `space.yaml`, a symlink, an app that does not start or answer `/healthz`):
   fix it and build again.
-- **Check it:** start the source on a spare port (`PORT=4791 SPACE_APP_DATA_DIR=/tmp/<name>-data
-  bun app-src/<name>/server.ts`, stopped afterwards) and run the app-fix skill's checker, which sits
+- **Check it:** start the source on a spare port with scratch data (`eval "$(space app env <name> --dev)" &&
+  PORT=4791 bun app-src/<name>/server.ts`, stopped afterwards; never the plain `space app env`, whose
+  paths are the installed app's data) and run the app-fix skill's checker, which sits
   next to this skill in ai-space's `skills/` (in the workspace: `.claude/skills/app-fix/`):
   `bun <this skill's dir>/../app-fix/verify-app.ts http://127.0.0.1:4791/ --out /tmp/<name>-check`.
   It screenshots 375 and 1440 px, zh and en, light and dark (add `--path` for every page) and reports
