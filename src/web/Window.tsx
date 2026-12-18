@@ -176,6 +176,8 @@ export type WindowProps = {
   keepMounted?: boolean;
   /** "none": the window draws its own column heads; the close button still stands at its top right. */
   head?: "none";
+  /** The content has a bar of its own: in a host's tab, which shows the name and a close button, the window draws neither. */
+  bareInTab?: boolean;
   className?: string;
   /** The surface's element; "aside" for the chat. */
   as?: "div" | "aside" | "section";
@@ -185,7 +187,10 @@ export type WindowProps = {
 
 export function Window(p: WindowProps) {
   const { t } = useLang();
-  const page = usePage().page != null;
+  const info = usePage();
+  const page = info.page != null;
+  // Only a host's page has a query here (page-context.ts); a browser's tab keeps the head and its way back to the launcher.
+  const bare = !!p.bareInTab && info.search !== undefined;
   const titleId = useId();
   const overlayRef = useRef<HTMLDivElement>(null);
   const ownSurface = useRef<HTMLDivElement>(null);
@@ -258,10 +263,10 @@ export function Window(p: WindowProps) {
         className={`${p.className ? `${p.className} ` : ""}win win-${p.size}`}
         role="dialog"
         aria-modal={page ? undefined : "true"}
-        {...(p.head === "none" ? { "aria-label": p.title } : { "aria-labelledby": titleId })}
+        {...(bare || p.head === "none" ? { "aria-label": p.title } : { "aria-labelledby": titleId })}
         tabIndex={-1}
       >
-        {p.head === "none" ? (
+        {bare ? null : p.head === "none" ? (
           close
         ) : (
           <div className="win-head">

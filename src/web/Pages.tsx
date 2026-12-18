@@ -22,7 +22,7 @@ export default function Pages({ open, onClose, page = null }: { open: boolean; o
   const accent = useAccentParam();
   const src = pagesSrc({ lang, scheme, accent, page });
   return (
-    <Window open={open} onClose={onClose} keepMounted size="xl" className="pages-win" title={t("pages.title")}>
+    <Window open={open} onClose={onClose} keepMounted bareInTab size="xl" className="pages-win" title={t("pages.title")}>
       {/* A new address (another language or scheme) loads the view again; the page shown is in its hash. */}
       <iframe key={src} className="pages-frame" src={src} title={t("pages.title")} />
     </Window>
