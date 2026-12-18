@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { git, gitError } from "../worktrees/git.ts";
@@ -71,7 +71,15 @@ export async function treeNow(top: string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "space-develop-"));
   try {
     const copy = join(dir, "index");
-    if (await stat(index).then((s) => s.isFile(), () => false)) await Bun.write(copy, Bun.file(index));
+    const st = await stat(index).catch(() => null);
+    if (st?.isFile()) {
+      await Bun.write(copy, Bun.file(index));
+      // Git reads a file again when its index entry is not older than the index itself: it may have changed
+      // in the same tick, at the same size. A copy dated now would hide that, so it keeps the index's time,
+      // to the second below (utimes rounds finer ones).
+      const at = Math.floor(st.mtimeMs / 1000);
+      await utimes(copy, at, at);
+    }
     const env = { GIT_INDEX_FILE: copy };
     const add = await git(top, [...RAW_FILES, "add", "--all", "--", "."], SNAPSHOT_TIMEOUT_MS, env);
     if (add.code !== 0) throw new Error(`git add failed: ${gitError(add)}`);
