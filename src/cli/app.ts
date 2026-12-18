@@ -1,6 +1,7 @@
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { openStorage } from "../space/config.ts";
+import { within } from "../space/develop/paths.ts";
 import { parseArgs, need, noMore } from "./args.ts";
 import { confirm, progress } from "./common.ts";
 import { type TaskView, listTasks, scheduleText, taskRef } from "./task-view.ts";
@@ -287,7 +288,7 @@ const env = async (ctx: Ctx, argv: string[]) => {
   try {
     if (flags.dev) {
       const dir = resolve(flags.data ?? join(tmpdir(), `space-dev-${name}`));
-      if (dir === resolve(ws.data) || dir.startsWith(`${resolve(ws.data)}/`)) throw new UsageError(`--data ${dir} is inside the installed apps' data (${ws.data}); give a scratch directory`);
+      if (within(resolve(ws.data), dir)) throw new UsageError(`--data ${dir} is inside the installed apps' data (${ws.data}); give a scratch directory`);
       vars = await storage.devEnvFor(name, dir);
       ctx.io.err(`space: ${name}: development variables; SPACE_APP_DATA_DIR, databases and blobs are in ${dir}, not the installed app's data`);
     } else {
