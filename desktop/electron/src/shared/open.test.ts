@@ -57,10 +57,17 @@ describe("the panel's own pages, as a browser opens them", () => {
     expect(panelAddress("/?page=chat&agent=notes%2Fwriter&session=s1")).toEqual({ page: "chat", search: "?page=chat&agent=notes%2Fwriter&session=s1" });
     expect(panelAddress("/?page=chat")).toEqual({ page: "chat", search: "?page=chat" });
   });
-  test("a link into the panel stays in the panel (the launcher with that window over it); the page itself is the panel", () => {
-    // The real Space's Orders notifications (src/space/orders/types.ts `orderUrl`, service.ts).
-    expect(panelAddress("/#order=12")).toEqual({ hash: "order=12" });
-    expect(panelAddress("/#orders=3")).toEqual({ hash: "orders" });
+  test("a link to an order or a group is the Orders page on it, as a browser's panel turns it; a bad id stays a link", () => {
+    // The real Space's Orders notifications (src/space/orders/types.ts `orderUrl`, service.ts) and an Inbox thread's link.
+    expect(panelAddress("/#order=12")).toEqual({ page: "orders", search: "?page=orders&order=12" });
+    expect(panelAddress("/#group=3")).toEqual({ page: "orders", search: "?page=orders&group=3" });
+    expect(panelAddress("/#orders=3")).toEqual({ page: "orders", search: "?page=orders" });
+    expect(panelAddress("/#orders")).toEqual({ page: "orders", search: "?page=orders" });
+    expect(panelAddress("/#order=0")).toEqual({ hash: "order=0" });
+    expect(panelAddress("/#order=abc")).toEqual({ hash: "order=abc" });
+    expect(panelAddress("/#group=")).toEqual({ hash: "group=" });
+  });
+  test("any other link into the panel stays in the panel (the launcher with that window over it); the page itself is the panel", () => {
     expect(panelAddress("/#inbox")).toEqual({ hash: "inbox" });
     expect(panelAddress("/#chat=notes%2Fwriter&text=hi")).toEqual({ hash: "chat=notes%2Fwriter&text=hi" });
     for (const p of ["/", "/index.html", "/?lang=en", "/?page=nope", "/?pages=inbox", "/#", "/#%3Cscript%3E"]) expect(panelAddress(p)).toEqual({ hash: null });
@@ -71,7 +78,8 @@ describe("the panel's own pages, as a browser opens them", () => {
   test("only on the Space's own origin", () => {
     const space = "http://127.0.0.1:8700/";
     expect(panelUrl("http://127.0.0.1:8700/?page=settings", space)).toEqual({ kind: "page", page: "settings", search: "?page=settings" });
-    expect(panelUrl("http://127.0.0.1:8700/#order=4", space)).toEqual({ kind: "panel", path: "/#order=4" });
+    expect(panelUrl("http://127.0.0.1:8700/#order=4", space)).toEqual({ kind: "page", page: "orders", search: "?page=orders&order=4" });
+    expect(panelUrl("http://127.0.0.1:8700/#inbox", space)).toEqual({ kind: "panel", path: "/#inbox" });
     expect(panelUrl("http://127.0.0.1:8700/", space)).toEqual({ kind: "panel", path: "/" });
     expect(panelUrl("http://127.0.0.1:8700/_space/apps/model-watch", space)).toBeNull();
     expect(panelUrl("http://127.0.0.1:9083/?page=settings", space)).toBeNull();
@@ -94,8 +102,10 @@ describe("the one rule, for every kind of address", () => {
       ["http://127.0.0.1:8700/?page=settings", { kind: "page", page: "settings", search: "?page=settings" }],
       // The chat's "open in a new tab", Orders' Open in chat, the tray's running turn, Quick Chat's link.
       ["http://127.0.0.1:8700/?page=chat&agent=space%2Fassistant&session=abc", { kind: "page", page: "chat", search: "?page=chat&agent=space%2Fassistant&session=abc" }],
-      // A link into the panel (an Orders notification) and the panel itself.
-      ["http://127.0.0.1:8700/#order=7", { kind: "panel", path: "/#order=7" }],
+      // An Orders notification: the Orders tab on that order.
+      ["http://127.0.0.1:8700/#order=7", { kind: "page", page: "orders", search: "?page=orders&order=7" }],
+      // A link into the panel and the panel itself.
+      ["http://127.0.0.1:8700/#inbox", { kind: "panel", path: "/#inbox" }],
       ["http://127.0.0.1:8700/", { kind: "panel", path: "/" }],
       ["http://127.0.0.1:8970/?todo=96", { kind: "tab", id: "app:ai-todo", title: "Todo", url: "http://127.0.0.1:8970/?todo=96" }],
       ["http://127.0.0.1:8700/_space/apps/model-watch", { kind: "tab", id: "app:model-watch", title: "Model Watch", url: "http://127.0.0.1:8700/_space/apps/model-watch" }],

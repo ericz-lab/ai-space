@@ -98,7 +98,7 @@ export type ViewsOptions = {
   /** A link leaving a page: an app's tab, or the system browser. */
   openLink: (connId: string, url: string) => void;
   /**
-   * An address of the Space's own panel page (`/`, `/?page=settings`, `/#order=12`), asked for by a
+   * An address of the Space's own panel page (`/`, `/?page=settings`, `/#order=12`, `/#inbox`), asked for by a
    * page of a tab on the Space's origin (a package app, another page of the Space): the one rule takes
    * it (a built-in's tab, or the client's panel) and answers true, so the Space's own panel page never
    * loads in the tab or a window of its own.

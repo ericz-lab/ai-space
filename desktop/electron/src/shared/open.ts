@@ -9,8 +9,10 @@
  * - a built-in's page (`/?page=settings`) and a chat page (`/?page=chat&agent=&session=`), which a
  *   browser opens in a new tab, are a tab of the client: a page of the panel's own document of that
  *   Space, already running (`pageFragment`, src/web/host-pages.ts), one per built-in (per agent for a chat);
- * - a link into the panel (`/#inbox`, `/#order=12`, `/#chat=…`), which a browser opens as the
- *   launcher with that window over it, and the bare `/`, are the client's panel.
+ * - a link to one order or group (`/#order=12`, `/#group=3`) and `/#orders`, which a browser turns
+ *   into the Orders page (`/?page=orders&order=12`), are the Orders tab, on that order or group;
+ * - any other link into the panel (`/#inbox`, `/#chat=…`), which a browser opens as the launcher
+ *   with that window over it, and the bare `/`, are the client's panel.
  *
  * Pure: the caller acts on the answer (src/main/index.ts `perform`).
  */
@@ -165,9 +167,11 @@ export type PanelAddress = { page: PanelPage; search: string } | { hash: string 
  *
  * - a built-in's page (`/?page=settings`, with whatever else its query says) or a chat page
  *   (`/?page=chat&agent=…&session=…`): that page, which a browser opens in a tab of its own;
- * - a link into the panel (`/#order=12`, `/#inbox`, `/#chat=…`) keeps its fragment, which the panel
- *   reads and opens that window over its launcher; `#orders=<topic>` (an Orders notification without
- *   an order) is the Orders window;
+ * - a link to one order or group (`/#order=12`, `/#group=3`) is the Orders page on it
+ *   (`?page=orders&order=12`), as a browser's panel turns it; `#orders` and `#orders=<topic>` (an
+ *   Inbox thread's) are the Orders page as it is;
+ * - any other link into the panel (`/#inbox`, `/#chat=…`) keeps its fragment, which the panel
+ *   reads and opens that window over its launcher;
  * - the page itself (`/`, `/index.html`, any other query) is the panel, shown as it is: `hash` null.
  */
 export function panelAddress(pathQueryHash: string): PanelAddress | null {
@@ -177,7 +181,13 @@ export function panelAddress(pathQueryHash: string): PanelAddress | null {
   const page = new URLSearchParams(query).get("page");
   if (page === "chat" || (page && isBuiltinPage(page))) return { page, search: `?${query}` };
   const fragment = m[2] ?? "";
-  if (/^orders=/.test(fragment)) return { hash: "orders" };
+  if (/^orders(?:[=&]|$)/.test(fragment)) return { page: "orders", search: "?page=orders" };
+  const link = new URLSearchParams(fragment);
+  const first = [...link.keys()][0];
+  if (first === "order" || first === "group") {
+    const id = Number(link.get(first));
+    if (Number.isInteger(id) && id > 0) return { page: "orders", search: `?page=orders&${first}=${id}` };
+  }
   return { hash: LINK_FRAGMENT.test(fragment) ? fragment : null };
 }
 

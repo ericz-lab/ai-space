@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AgentInfo } from "./api.ts";
-import { linkedAgent, MAX_DRAFT, chatHref, pageAgent, pageHref, pageSection, pageSession, parsePageLink, parsePanelLink, parsePanelPage, withDraft } from "./panel-link.ts";
+import { linkedAgent, MAX_DRAFT, chatHref, orderPageHref, pageAgent, pageHref, pageOrder, pageSection, pageSession, parsePageLink, parsePanelLink, parsePanelPage, withDraft } from "./panel-link.ts";
 
 const agent = (id: string, app: string, name: string, extra: Partial<AgentInfo> = {}): AgentInfo => ({ id, app, name, title: name, avatar: "", appIcon: "", runtime: "claude", ...extra });
 
@@ -37,13 +37,29 @@ test("a Develop link opens the page, on a session when it names one; a bad id is
   expect(parsePanelPage("?page=develop")).toBe("develop");
 });
 
-test("an order's link opens the Orders window on that order; a bad id is left alone", () => {
+test("an order's link opens Orders on that order; a bad id is left alone", () => {
   expect(parsePanelLink("#order=12")).toEqual({ open: "orders", order: 12 });
   expect(parsePanelLink("#order=0")).toBeNull();
   expect(parsePanelLink("#order=abc")).toBeNull();
   expect(parsePanelLink("#group=4")).toEqual({ open: "orders", group: 4 });
   expect(parsePanelLink("#group=x")).toBeNull();
   expect(parsePanelLink("#order=")).toBeNull();
+});
+
+test("an Inbox thread's `#orders=<topic>` opens Orders as `#orders` does", () => {
+  expect(parsePanelLink("#orders=5")).toEqual({ open: "orders" });
+  expect(parsePanelLink("#orders=")).toEqual({ open: "orders" });
+});
+
+test("an Orders page's address may name an order or a group", () => {
+  expect(orderPageHref({ order: 12 })).toBe("/?page=orders&order=12");
+  expect(orderPageHref({ group: 3 })).toBe("/?page=orders&group=3");
+  expect(orderPageHref({})).toBe("/?page=orders");
+  expect(pageOrder(orderPageHref({ order: 12 }).slice(1))).toEqual({ order: 12 });
+  expect(pageOrder(orderPageHref({ group: 3 }).slice(1))).toEqual({ group: 3 });
+  expect(pageOrder("?page=orders")).toBeNull();
+  for (const q of ["?page=orders&order=0", "?page=orders&order=abc", "?page=orders&order=1.5", "?page=orders&group=-2", "?page=orders&order="]) expect(pageOrder(q)).toBeNull();
+  expect(pageOrder("?page=inbox&order=12")).toBeNull();
 });
 
 test("any other fragment is left alone", () => {

@@ -189,8 +189,8 @@ export async function driveBuiltins(d: DriveDeps, sp: Space): Promise<Found> {
     await js(`document.querySelectorAll('.overlay:not(.off)').forEach((o) => o.dispatchEvent(new MouseEvent('click', { bubbles: true })))`);
     await sleep(300);
   };
-  // The real Space's Orders thread (`/#order=7`): its link in the Inbox's tab, and as a notification's.
-  await inPanel("the Inbox tab's Orders thread link", pageWords(lang(), "orders.title"), async () => {
+  // The real Space's Orders thread (`/#order=7`): its link in the Inbox's tab, and as a notification's, open the Orders tab on that order.
+  await check("the Inbox tab's Orders thread link", "orders", async () => {
     perform(builtinPage("inbox"), sp.conn.id);
     await sleep(1200);
     await pageClick(`[...document.querySelectorAll('.overlay:not(.off) :is(.inbox-row, li, button)')].find((e) => (e.innerText || '').includes('Waiting for you'))`);
@@ -198,7 +198,7 @@ export async function driveBuiltins(d: DriveDeps, sp: Space): Promise<Found> {
     return pageClick(`[...document.querySelectorAll('.overlay:not(.off) a.inbox-pill')].find((a) => a.getAttribute('href') === '/#order=7')`);
   });
   ok &&= views.list(d.selected()).some((x) => x.id === "builtin:inbox");
-  await inPanel("notification link /#order=7", pageWords(lang(), "orders.title"), async () => openUrl(new URL("/#order=7", sp.conn.url).href));
+  await check("notification link /#order=7", "orders", async () => openUrl(new URL("/#order=7", sp.conn.url).href));
   await inPanel("link /#inbox", pageWords(lang(), "inbox.title"), async () => openUrl(new URL("/#inbox", sp.conn.url).href));
   // A chat page (the tray's running turn, Quick Chat's link): its tab, resuming the conversation;
   // the fake's running turn of notes/writer is that session ("Tidy up last week's meeting notes").

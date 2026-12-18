@@ -494,7 +494,7 @@ class QuickOrder {
     }
   }
 
-  /** Kept: the order's page (`/#order=12`) in the main window, as an Orders notification's link opens. */
+  /** Kept: the order (`/#order=12`) in the main window's Orders tab, as an Orders notification's link opens. */
   private openOrder(): void {
     const url = this.url;
     const conn = this.conn;

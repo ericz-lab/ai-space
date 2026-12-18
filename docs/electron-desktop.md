@@ -145,7 +145,8 @@ in (`src/shared/open.ts` `panelUrl`, `routeUrl`, `openEntry`, `builtinPage`):
 | --- | --- | --- |
 | a built-in's page, `/?page=settings` (also `inbox`, `shortcuts`, `terminal`, `store`, `orders`, `develop`, `pages`, `desktop`: every window of `src/web/panel-link.ts` `WINDOWS`, which `src/shared/open.ts` `BUILTIN_PAGES` repeats and its test compares) | a new tab of that page | that built-in's tab |
 | a chat page, `/?page=chat&agent=…&session=…` (the floating chat's "Open in a new tab", Orders' Open in chat, the tray's running turn, Quick Chat's link) | a new tab of that page | that agent's chat tab, on that conversation |
-| a link into the panel, `/#order=12` (an Orders notification), `/#inbox`, `/#chat=…` | the launcher, with that window over it | the panel, which reads the fragment; `#orders=<topic>` (an Orders notification without an order) becomes `#orders`, the Orders window with no topic opened |
+| a link to an order or a group, `/#order=12`, `/#group=3` (an Orders notification), and `/#orders`, `/#orders=<topic>` (an Inbox thread's) | the tab becomes the Orders page, `/?page=orders&order=12` | the Orders tab, on that order or group (`?page=orders&order=12`); `#orders=<topic>` opens no topic |
+| any other link into the panel, `/#inbox`, `/#chat=…` | the launcher, with that window over it | the panel, which reads the fragment |
 | the page itself, `/` or `/index.html` | the launcher | the panel |
 | an app (`/_space/apps/<id>`, an app's own origin) | a new tab | the app's tab |
 | any other path of the Space (`/api/…`) | a new tab | a tab of that page |
@@ -185,15 +186,17 @@ mode, socket shim and proxy, since it is the same document. It is never the Spac
   or the page's own) unmounts it: a Terminal's shells end, a chat lets go of its streams.
 - **One per built-in per Space** (`builtin:<name>`; a chat's is one per agent, `chat:<agent>`).
   Opened again, it comes to the front as it is; only an address that says more (a shortcut to run,
-  another conversation) mounts it afresh on that address, and a Settings section moves it there.
+  another conversation) mounts it afresh on that address, and a Settings section, or an order or a
+  group for Orders, moves it there.
 - **Its name and icon** are the built-in's (the client's words, `src/shared/open.ts` `PAGE_WORDS`,
   the Space's `builtinIcons` or `/<name>.svg`; 💬 and the agent's name, as the panel reports it, for
   a chat). A built-in the panel reports that this client does not know yet (a newer Space) keeps the
   name the panel reported (`reportedPage`): it still gets its tab, and the report is never dropped.
 - **Back and Forward** are off. **Reload** mounts that page afresh (`#page-reload=<id>`), not the
   panel; **Open in Browser** opens the Space's `/?page=…`.
-- **Its links** are the panel's own: an app's link is an app's tab, a link into the panel
-  (`/#order=7`) shows the panel with that window over it, another site the browser.
+- **Its links** are the panel's own: an app's link is an app's tab, a link to an order (`/#order=7`)
+  the Orders tab on it, another link into the panel (`/#inbox`) shows the panel with that window
+  over it, another site the browser.
 - **The client's settings** in its Settings page: the panel's frame has no preload, so the client's
   sections there call through the window's page (`src/renderer/panel/frame-bridge.ts`,
   `src/renderer/shell/frame-bridge.ts`), which answers only a panel frame of its own and only the
@@ -840,7 +843,7 @@ picture attached.
   - `id` is made when the box opens and kept across retries. The fallbacks are a spoken note's:
     a picture refused (400, 404, 413) goes once as words, a network error is tried once more.
   - Kept: "Sent: Order #12" with Open, which opens the answer's link (`/#order=12`) in the main
-    window as an Orders notification does; the box hides by itself after 2.5 s. Failed: the reason
+    window's Orders tab, on that order, as an Orders notification does; the box hides by itself after 2.5 s. Failed: the reason
     in one line, the words and the picture kept, Send again.
 - **Ways to open it:**
   - the global shortcut: Off, ⇧⌘ A (the default), ⌃⌘ A, or ⇧⌘ 2 (Ctrl+Shift+A, Ctrl+Alt+A,
@@ -1521,8 +1524,8 @@ no fixture for.
     document, no new WebContents, the same tab and the same mount when opened again, no window and
     no tab of the Space's own panel; the Terminal tab's ＋ opens a session over the socket shim,
     which stays, hidden, while Settings is in front and is there again when its tab comes back, and
-    ✕ in the bar unmounts it and lets its socket go; the Inbox tab's `/#order=7`, a notification's
-    `/#order=7` and `/#inbox` stay in the panel; a chat page link and the floating chat's "Open in a
+    ✕ in the bar unmounts it and lets its socket go; the Inbox tab's `/#order=7` and a notification's
+    `/#order=7` open the Orders tab (the same tab and mount), `/#inbox` stays in the panel; a chat page link and the floating chat's "Open in a
     new tab" open the agent's chat tab; the package app's links to Settings and the Inbox open their
     tabs and its link to `/` shows the panel; a built-in tab's link to an app opens the app's tab;
     ✕ on the Settings page closes its tab and unmounts the page; an app's tile still opens the app's tab; an app whose

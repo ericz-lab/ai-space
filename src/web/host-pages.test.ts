@@ -27,6 +27,12 @@ describe("a host's built-in pages", () => {
     // A Settings page's section moves the page, it does not mount it again.
     r = openHostPage(openHostPage(once, "?page=settings", 3).pages, "?page=settings&section=models", 4);
     expect(r.pages.map((p) => p.key)).toEqual([1, 3]);
+    // An Orders page's order or group moves the page too: what its box holds is kept.
+    const orders = openHostPage(once, "?page=orders", 10).pages;
+    r = openHostPage(orders, "?page=orders&order=12", 11);
+    expect(r).toEqual({ pages: orders, id: "builtin:orders" });
+    expect(openHostPage(orders, "?page=orders&group=3", 12).pages).toBe(orders);
+    expect(openHostPage(once, "?page=orders&order=12", 13).pages[1]).toEqual({ id: "builtin:orders", page: "orders", search: "?page=orders&order=12", key: 13 });
     // Another conversation, a shortcut to run: the page on that address.
     const chat = openHostPage([], "?page=chat&agent=a%2Fb&session=s1", 5).pages;
     expect(openHostPage(chat, "?page=chat&agent=a%2Fb&session=s1", 6).pages).toBe(chat);
