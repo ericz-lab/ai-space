@@ -24,8 +24,8 @@ const ENV = {
 };
 
 function service(env: Record<string, string> = ENV): NotifyService {
-  const { channels, errors } = loadChannels(env);
-  return new NotifyService({ store, channels, channelErrors: errors, fetch: f.fetch, now: () => clock, sleep: sleeper.sleep, log: (m) => logs.push(m), imageDir: (app) => join(dir, app) });
+  const { channels, errors, grants } = loadChannels(env);
+  return new NotifyService({ store, channels, channelErrors: errors, grants, fetch: f.fetch, now: () => clock, sleep: sleeper.sleep, log: (m) => logs.push(m), imageDir: (app) => join(dir, app) });
 }
 
 beforeEach(async () => {
@@ -73,6 +73,41 @@ describe("send", () => {
     expect(r.deliveries).toEqual([expect.objectContaining({ channel: "ops", status: "sent", providerId: "d1" })]);
     expect(f.calls[0]!.body).toEqual({ content: "**[Trader] filled**" });
     await expect(svc.send("my-app", { text: "x", channels: ["default"] })).rejects.toThrow(/channel "default" is not in the app's notify.channels \(ops\)/);
+  });
+
+  test("an operator grant opens a channel to an app that did not declare it, and to no other", async () => {
+    const svc = service({ ...ENV, SPACE_NOTIFY_OPS_APPS: "task-shelf, other-app" });
+    svc.syncApp("task-shelf", { default: "default", channels: ["default"], windowMs: 60_000 });
+    f.reply({ status: 200, body: { id: "d1" } }, tgOk(2));
+    const r = await svc.send("task-shelf", { text: "job done", channels: ["ops"], wait: true });
+    expect(r.deliveries).toEqual([expect.objectContaining({ channel: "ops", status: "sent" })]);
+    // The app's default channel is still its own default.
+    const d = await svc.send("task-shelf", { text: "x", wait: true });
+    expect(d.deliveries).toEqual([expect.objectContaining({ channel: "default", status: "sent" })]);
+    await expect(svc.send("my-app", { text: "x", channels: ["ops"] })).rejects.toThrow(/channel "ops" is not in the app's notify.channels \(default\)/);
+    expect(svc.channelViews().find((v) => v.name === "ops")?.apps).toEqual(["other-app", "task-shelf"]);
+    expect(svc.channelViews().find((v) => v.name === "default")).not.toHaveProperty("apps");
+  });
+
+  test("a * grant opens a channel to every app; a grant does not bypass a disabled or unconfigured channel", async () => {
+    const svc = service({ ...ENV, SPACE_NOTIFY_OFF_APPS: "*", SPACE_NOTIFY_OPS_APPS: "*", SPACE_NOTIFY_GHOST_APPS: "my-app" });
+    f.reply({ status: 200, body: { id: "d1" } });
+    const r = await svc.send("anyone", { text: "x", channels: ["ops"], wait: true });
+    expect(r.deliveries).toEqual([expect.objectContaining({ channel: "ops", status: "sent" })]);
+    const off = await svc.send("anyone", { text: "x", channels: ["off"] });
+    expect(off.deliveries).toEqual([expect.objectContaining({ channel: "off", status: "skipped", lastError: "channel disabled" })]);
+    const ghost = await svc.send("my-app", { text: "x", channels: ["ghost"] });
+    expect(ghost.deliveries).toEqual([expect.objectContaining({ channel: "ghost", status: "skipped", lastError: "channel not configured" })]);
+    expect(svc.channelViews().find((v) => v.name === "ops")?.apps).toEqual(["*"]);
+  });
+
+  test("start logs each grant, a grant of an unconfigured channel and an invalid grant item", () => {
+    const svc = service({ ...ENV, SPACE_NOTIFY_OPS_APPS: "task-shelf,Bad!", SPACE_NOTIFY_GHOST_APPS: "*" });
+    svc.start();
+    expect(logs).toContain("channel ops is also open to task-shelf");
+    expect(logs).toContain("channel ghost is also open to every app");
+    expect(logs).toContain("channel ghost is opened to apps but not configured; sends to it will be skipped");
+    expect(logs).toContain('SPACE_NOTIFY_OPS_APPS: not an app id: "Bad!" (the other items apply)');
   });
 
   test("unconfigured, misconfigured and disabled channels are recorded as skipped and the call succeeds", async () => {

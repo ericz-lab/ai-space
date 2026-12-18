@@ -97,6 +97,8 @@ SPACE_NOTIFY_TEAM=discord://1234567890/abcdefghijkl
 SPACE_NOTIFY_OPS=feishu://open.feishu.cn/open-apis/bot/v2/hook/xxxx?secret=yyyy
 # Disable a channel without deleting it.
 # SPACE_NOTIFY_TEAM_ENABLED=false
+# Apps that may send to a channel besides those whose manifest declares it.
+SPACE_NOTIFY_OPS_APPS=task-shelf,my-other-app
 ```
 
 URL grammar per kind. Credentials sit in the URL; nothing else is needed.
@@ -116,6 +118,8 @@ URL grammar per kind. Credentials sit in the URL; nothing else is needed.
 
 The parsing is strict, like manifests: a malformed URL rejects that one channel with a log line at boot and marks it `error` in `GET /api/notify/channels`. Other channels are unaffected.
 
+`SPACE_NOTIFY_<NAME>_APPS` opens channel NAME to apps whose manifest does not declare it, for an app whose manifest the operator cannot edit (a signed package such as Task Shelf running the operator's own jobs). The value is a comma-separated list of app ids, `*` for every app. It only adds permission: the app's default channel and what its manifest allows stay as they are, and a disabled or unconfigured channel still records `skipped`. A value containing `://` is a channel URL, so `SPACE_NOTIFY_OPS_APPS=telegram://…` is still channel `ops-apps`. An item that is not an app id is logged at boot and shown as `error` under the variable's name in `GET /api/notify/channels`; the line's other items apply. Boot logs every grant, and a grant naming a channel that is not configured. `GET /api/notify/channels` lists a channel's granted apps in `apps` (`["*"]` for every app), and `space notify channels` in its "also open to" column.
+
 Why URLs instead of a YAML file: the operator already edits `.env` for every other secret, `${VAR}` placeholders in manifests already read from it, and the shape is well known from other notification tools. If the list outgrows `.env`, a `notify.yaml` in the workspace can be added with the same fields; the model does not change.
 
 ## Manifest: `space.yaml`
@@ -132,7 +136,7 @@ notify:
 
 Rules:
 
-- A request naming a channel outside `channels` is rejected with 400. This is the only permission model: the operator decides in the manifest which of their chats an app can reach.
+- A request naming a channel outside `channels` is rejected with 400, unless the operator opened that channel to the app in `.env` (`SPACE_NOTIFY_<NAME>_APPS`, see [Channel URLs](#channel-urls)). The operator decides which of their chats an app can reach: in the manifest, or with a grant for an app that did not declare the channel.
 - A channel named in the manifest but not configured in `.env` is a warning at sync, not an error. The app works; sends to it are `skipped`.
 - Tasks may ask for delivery reports (see [Scheduler integration](#scheduler-integration)).
 
@@ -217,7 +221,7 @@ Listens with the other Space routes on `SPACE_HOST:SPACE_PORT`. Mutating routes 
 
 ```
 POST   /api/notify                       send; body as in Sending; 202 or 200 with wait
-GET    /api/notify/channels              every channel: name, kind, enabled, last sent, last error; no credentials
+GET    /api/notify/channels              every channel: name, kind, enabled, last sent, last error, granted apps; no credentials
 POST   /api/notify/channels/:name/test   send a test message to one channel; operator token only
 GET    /api/notifications?app&limit      history, newest first, with deliveries
 GET    /api/notifications/:id            one notification and its deliveries
@@ -317,7 +321,7 @@ tasks:
 
 `notify: true` is shorthand for `when: [error]`. The key is `when`, not `on`, because YAML 1.1 reads a bare `on` as the boolean true. `when: ok` for a task that runs once a day gives the daily "the digest went out" message without the task's own code sending anything.
 
-Rules per event: `error` fires on the first failure of a streak and then at most once per hour while the streak continues (key `task:<id>:error`), so a failing five-minute task produces one alert, not sixty; `recover` fires on the first success after failures; `ok` and `skipped` fire on every run with that status. Task-level messages are sent as the app, so the app's `notify.channels` allow-list applies; a channel the app has not declared is logged and dropped. Workspace-level reports are ai-space's own and bypass it.
+Rules per event: `error` fires on the first failure of a streak and then at most once per hour while the streak continues (key `task:<id>:error`), so a failing five-minute task produces one alert, not sixty; `recover` fires on the first success after failures; `ok` and `skipped` fire on every run with that status. Task-level messages are sent as the app, so the app's `notify.channels` allow-list applies, with the operator's grants; a channel the app has not declared and is not granted is logged and dropped. Workspace-level reports are ai-space's own and bypass it.
 
 ## Two-way later
 
@@ -342,6 +346,7 @@ What two-way will need that this design does not provide: per-sender identity an
 | Image too large or upload fails | Sent as text with a note that the image was dropped. |
 | ai-space restarts with queued messages | Drained on start; anything older than one hour is marked `stale`. |
 | App names a channel it is not allowed | 400 with the channel name; nothing sent. |
+| Operator needs a channel for an app whose manifest cannot be edited | `SPACE_NOTIFY_<NAME>_APPS=<app>` opens it to that app; nothing else changes. |
 | Malformed channel URL in `.env` | That channel is `error` at boot with a log line; others work. |
 
 ## Implementation
@@ -351,7 +356,7 @@ One file per concern in `src/space/notify/`, tests next to each:
 | File | Holds |
 | --- | --- |
 | `types.ts` | The model: channel kinds, levels and their emoji, notification, delivery, `NotifySpec`. |
-| `channels.ts` | `SPACE_NOTIFY_*` loading, the URL grammar per kind, per-kind limits (split size, minimum gap). |
+| `channels.ts` | `SPACE_NOTIFY_*` loading, the URL grammar per kind, per-kind limits (split size, minimum gap), the `_APPS` grants. |
 | `render.ts` | Headline / body / url composition, per-channel escaping styles, line-based splitting with numbered parts. |
 | `transports.ts` | One function per kind: request shape, signing (Feishu, DingTalk), photo upload, response and rate-limit interpretation. All go through an injected `fetch`. |
 | `spec.ts` | The `notify:` manifest section and the request body validation. |

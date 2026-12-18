@@ -76,7 +76,7 @@ const ls = async (ctx: Ctx, argv: string[]) => {
   return 0;
 };
 
-type Channel = { name: string; kind?: string; enabled: boolean; lastSentAt?: string; lastError?: string; error?: string };
+type Channel = { name: string; kind?: string; enabled: boolean; lastSentAt?: string; lastError?: string; error?: string; apps?: string[] };
 
 const channels = async (ctx: Ctx, argv: string[]) => {
   noMore(parseArgs(argv, {}).positional, 0);
@@ -89,6 +89,7 @@ const channels = async (ctx: Ctx, argv: string[]) => {
     { title: "kind", get: (x) => x.kind ?? "" },
     { title: "enabled", get: (x) => x.enabled },
     { title: "last sent", get: (x) => ago(x.lastSentAt, now) },
+    { title: "also open to", get: (x) => x.apps?.join(",") ?? "" },
     { title: "error", get: (x) => x.error ?? x.lastError ?? "" },
   ], "no channels (SPACE_NOTIFY_<NAME> in the workspace .env)");
   return 0;

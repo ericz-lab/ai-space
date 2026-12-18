@@ -505,7 +505,7 @@ Chat notifications:
 
 - `index.ts` (what the rest of ai-space imports)
 - `types.ts` (data model)
-- `channels.ts` (`SPACE_NOTIFY_*` URLs and per-kind limits)
+- `channels.ts` (`SPACE_NOTIFY_*` URLs, per-kind limits and `_APPS` grants)
 - `forms.ts` (what `space setup` asks for each kind and the channel URL it builds from the answers)
 - `render.ts` (text composition, escaping, splitting)
 - `transports.ts` (one sender per chat app)

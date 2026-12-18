@@ -62,6 +62,9 @@ export type Channel = {
   webhook?: { endpoint: string; token?: string };
 };
 
+/** The apps an operator opened a channel to (`SPACE_NOTIFY_<NAME>_APPS`): a list, or every app. */
+export type ChannelGrant = ReadonlySet<string> | "*";
+
 /** What the public API shows about a channel: no URL, no credentials. */
 export type ChannelView = {
   name: string;
@@ -71,6 +74,8 @@ export type ChannelView = {
   error?: string;
   lastSentAt?: string;
   lastError?: string;
+  /** Apps the operator opened the channel to besides those that declare it; `["*"]` for every app. Absent without a grant. */
+  apps?: string[];
 };
 
 export type Image = { url: string } | { data: string; type: string };
