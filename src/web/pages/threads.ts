@@ -3,8 +3,9 @@
 // only through the kind's Surface (web/kinds/types.ts), by part (a design's boards; "" for a page).
 import { isKey, type Key } from "./i18n.ts";
 import type { Surface, SurfaceEvents, Tracked } from "./kinds/types.ts";
+import { siteApi } from "./sites.ts";
 import { rerender, S, site } from "./state.ts";
-import type { Chip, Message, Rect, Thread } from "./types.ts";
+import type { Chip, Message, Rect, Site, Thread } from "./types.ts";
 import { $, agentName, ago, api, confirmDialog, el, errorText, icon, ICON_X, root, t, toast } from "./ui.ts";
 
 // ---------------------------------------------------------------- the shown version: where anchors are
@@ -51,8 +52,14 @@ function rectOf(key: string): Rect | null | undefined {
   return sf.rect(a, key);
 }
 
+/** A page on another machine: its comments are read here, and written there. */
+function readOnly(): boolean {
+  return !!site()?.peer;
+}
+
 /** Comment mode: a click in the page opens a new comment there. */
 export function setSelecting(on: boolean) {
+  if (on && readOnly()) return;
   S.selecting = on;
   $("select-tip").hidden = !on;
   if (on) {
@@ -82,7 +89,7 @@ export function chipLabel(c: Chip): string {
 /** A new comment about a whole part (a design's board), its pin at the part's top right. */
 export function commentPart(id: string) {
   const p = surface()?.part(id);
-  if (!p) return;
+  if (!p || readOnly()) return;
   if (S.selecting) setSelecting(false);
   S.composer = { chips: [{ kind: "part", path: `/${p.file}`, selector: "", part: p.id, partTitle: p.title }], page: false };
   S.openThread = null;
@@ -137,10 +144,10 @@ function outsidePress() {
 
 // ---------------------------------------------------------------- the open page's threads
 
-export async function refreshChat(name: string) {
+export async function refreshChat(s: Site) {
   try {
-    const c = await api<{ messages: Message[]; threads: Thread[]; conversation: typeof S.conversation }>(`/api/pages/sites/${name}/chat`);
-    if (S.route.view !== "page" || S.route.name !== name) return;
+    const c = await api<{ messages: Message[]; threads: Thread[]; conversation: typeof S.conversation }>(`${siteApi(s)}/chat`);
+    if (S.route.view !== "page" || S.route.id !== s.id) return;
     S.messages = c.messages;
     S.threads = c.threads;
     S.conversation = c.conversation;
@@ -160,13 +167,19 @@ export function renderThreads() {
   renderList();
 }
 
+/** The open page's conversation again, when it is the one named. */
+function refresh(name: string) {
+  const s = site();
+  if (s?.name === name) void refreshChat(s);
+}
+
 export function upsertMessage(m: Message) {
   const i = S.messages.findIndex((x) => x.id === m.id);
   const was = i >= 0 ? S.messages[i]! : null;
   if (i >= 0) S.messages[i] = m;
   else S.messages.push(m);
-  if (was?.status === "running" && m.status !== "running") void refreshChat(m.site);
-  if (m.thread !== null && !S.threads.some((x) => x.id === m.thread)) void refreshChat(m.site);
+  if (was?.status === "running" && m.status !== "running") refresh(m.site);
+  if (m.thread !== null && !S.threads.some((x) => x.id === m.thread)) refresh(m.site);
   renderThreads();
 }
 
@@ -464,7 +477,7 @@ export function askPage() {
 export function renderPop() {
   const pop = $("pop");
   const th = S.openThread !== null ? S.threads.find((x) => x.id === S.openThread) ?? null : null;
-  const key = S.composer ? (S.composer.page ? "page" : "new") : th ? `t${th.id}` : "";
+  const key = S.composer ? (S.composer.page ? "page" : "new") : th ? `t${th.id}${site()?.peer ?? ""}` : "";
   if (!key || S.route.view !== "page") {
     pop.hidden = true;
     pop.dataset.key = "";
@@ -492,6 +505,7 @@ export function renderPop() {
       e.preventDefault();
       void sendPop();
     });
+    form.hidden = readOnly();
     pop.replaceChildren(el("div", { class: "pop-head" }), el("div", { class: "pop-body" }), form);
     if (!th) focusPop();
   }
@@ -507,7 +521,8 @@ export function renderPop() {
   close.setAttribute("aria-label", t("nav.close"));
   close.addEventListener("click", closePop);
   const notes: HTMLElement[] = [];
-  if (!S.config.space) notes.push(el("p", { class: "sp-hint pop-note", textContent: `${t("space.off")} ${t("space.offHelp")}` }));
+  if (readOnly()) notes.push(el("p", { class: "sp-hint pop-note", textContent: whereText() }));
+  else if (!S.config.space) notes.push(el("p", { class: "sp-hint pop-note", textContent: `${t("space.off")} ${t("space.offHelp")}` }));
   if (S.composer) {
     const title = S.composer.page ? t("thread.newPage") : t("thread.new");
     pop.setAttribute("aria-label", title);
@@ -545,7 +560,7 @@ export function renderPop() {
       S.menuOpen = !S.menuOpen;
       renderPop();
     });
-    const tools = el("div", { class: "pop-tools" }, resolve, more, close);
+    const tools = el("div", { class: "pop-tools" }, ...(readOnly() ? [] : [resolve, more]), close);
     if (S.menuOpen) {
       const del = el("button", { type: "button", class: "menu-item danger-txt", textContent: t("thread.delete") });
       del.disabled = threadRunning(th.id);
@@ -574,6 +589,8 @@ export function renderPop() {
 
 /** Where messages go, in words, for the first comment on a page. */
 export function whereText(): string {
+  const peer = site()?.peer;
+  if (peer) return t("machine.readOnly", { machine: peer });
   return S.conversation.mode === "continue"
     ? S.conversation.agent ? t("chat.whereContinue", { agent: agentName(S.conversation.agent) }) : t("chat.whereContinueUnknown")
     : t("chat.whereNew");
@@ -602,8 +619,8 @@ function threadEntry(m: Message): HTMLElement[] {
     const now = m.steps.length ? m.steps[m.steps.length - 1]! : t("msg.waiting");
     const row = el("div", { class: "tm-progress" }, el("span", { class: "sp-hint step-now", textContent: now }));
     const stop = el("button", { class: "sp-btn ghost sm", type: "button", textContent: t("chat.stop") });
-    stop.addEventListener("click", () => void api(`/api/pages/sites/${m.site}/chat/stop`, { method: "POST" }).catch((e) => toast(t("toast.failed", { error: errorText(e) }), true)));
-    row.append(stop);
+    stop.addEventListener("click", () => void api(`${siteApi({ name: m.site })}/chat/stop`, { method: "POST" }).catch((e) => toast(t("toast.failed", { error: errorText(e) }), true)));
+    if (!readOnly()) row.append(stop);
     ai.append(row);
   } else if (m.steps.length) {
     ai.append(el("details", { class: "msg-steps" }, el("summary", { textContent: t(m.steps.length === 1 ? "msg.steps.one" : "msg.steps", { n: m.steps.length }) }), el("ol", {}, ...m.steps.map((x) => el("li", { textContent: x })))));
@@ -687,7 +704,7 @@ async function sendPop() {
   sending = true;
   paintPopSend();
   try {
-    const r = await api<{ message: Message }>(`/api/pages/sites/${s.name}/chat`, {
+    const r = await api<{ message: Message }>(`${siteApi(s)}/chat`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -711,7 +728,7 @@ async function sendPop() {
 
 async function resolveThread(th: Thread, resolved: boolean, quiet = false) {
   try {
-    const r = await api<{ thread: Thread }>(`/api/pages/sites/${th.site}/threads/${th.id}`, {
+    const r = await api<{ thread: Thread }>(`${siteApi({ name: th.site })}/threads/${th.id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ resolved }),
@@ -733,7 +750,7 @@ async function deleteThread(th: Thread) {
     return;
   }
   try {
-    await api(`/api/pages/sites/${th.site}/threads/${th.id}`, { method: "DELETE" });
+    await api(`${siteApi({ name: th.site })}/threads/${th.id}`, { method: "DELETE" });
     dropThread(th.id);
     toast(t("thread.deleted"));
   } catch (e) {
@@ -768,9 +785,9 @@ export function renderList() {
   $("list").hidden = !S.listOpen;
   if (!S.listOpen) return;
   $<HTMLInputElement>("list-resolved").checked = S.showResolved;
-  $("no-space").hidden = S.config.space;
+  $("no-space").hidden = S.config.space || readOnly();
   const where = $("where");
-  where.hidden = !S.config.space;
+  where.hidden = !S.config.space && !readOnly();
   where.textContent = whereText();
   const ul = $("threads");
   const all = [...S.threads].sort((a, b) => b.id - a.id);

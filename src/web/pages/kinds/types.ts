@@ -49,6 +49,8 @@ export type MountContext = {
   version: number;
   /** The version shown is not the current one. */
   old: boolean;
+  /** A page on another machine: no comment can be started, so a kind shows no button for it. */
+  readOnly: boolean;
   /** What the server's `viewData` returned for this version (null for a kind without it). */
   data: unknown;
   /** What this kind's last surface for the same page saved (to keep the view across versions). */

@@ -1,12 +1,15 @@
 // What the app page knows and shows: the pages, the route, and the open page's viewer state.
 import type { Surface } from "./kinds/types.ts";
-import type { Chip, Config, Conversation, Message, Site, Thread, Version } from "./types.ts";
+import type { Chip, Config, Conversation, Machine, Message, Site, Thread, Version } from "./types.ts";
 
-export type Route = { view: "home" } | { view: "new"; target?: string } | { view: "page"; name: string };
+export type Route = { view: "home" } | { view: "new"; target?: string } | { view: "page"; id: string };
 
 export const S = {
   config: { mode: "path", domain: "", example: "", maxSiteBytes: 0, space: false } as Config,
   sites: [] as Site[],
+  machines: [] as Machine[],
+  /** The machine whose pages the list shows: "" this one, null every one. */
+  machine: null as string | null,
   route: { view: "home" } as Route,
   // the open page
   previewVersion: null as number | null,
@@ -32,7 +35,7 @@ export const S = {
 /** The open page's site. */
 export function site(): Site | null {
   const r = S.route;
-  return r.view === "page" ? S.sites.find((s) => s.name === r.name) ?? null : null;
+  return r.view === "page" ? S.sites.find((s) => s.id === r.id) ?? null : null;
 }
 
 /** Set by app.ts: draw the viewer again (after the comment layer changed what it shows). */

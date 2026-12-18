@@ -811,7 +811,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const ordersStore = new OrdersStore(store.db, { dataDir: ws.data });
   // A session an order topic points at outlives the chat sessions' retention, for the agent that leads the topic.
   // Pages (docs/pages.md): W-Pages built in; a page's conversation is reached through the agents' routes in process.
-  const pages = new Pages({ db: store.db, data: ws.data, serverPort: config.port, env, agentRoutes });
+  const pages = new Pages({ db: store.db, data: ws.data, serverPort: config.port, env, agentRoutes, peers });
   sessions.exempt((agent) => [...ordersStore.pinnedSessions(agent), ...pages.store.pinnedSessions(agent), ...(develop?.pinnedSessions(agent) ?? [])]);
   /** An agent of this Space: a built-in one, or an app's (a delegate, a topic's lead). */
   const agentExists = (id: string) => {
@@ -1112,7 +1112,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
 
   // This Space as a peer (docs/peers.md): the same /api/peer/* handlers behind SPACE_HUB_TOKEN over HTTPS and behind a
   // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant.
-  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, allowApp: (app: string) => !isPackage(app), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
+  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, allowApp: (app: string) => !isPackage(app), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
   packageLinks.peer = createConnectionPeerServe({ routes: createPeerServeHandlers(peerServe), allows: (id, scope) => packageConnections.allowsScope(id, scope) });
 
   // Every route table with the callers it serves under SPACE_AUTH=builtin (docs/auth.md#access-policy); later tables win a shared key.
@@ -1315,6 +1315,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/_space/feedback": "public",
       // The selection overlay of the pages' preview (docs/pages.md#serving-and-trust): static, loaded by a sandboxed frame that holds no session.
       "/pages/overlay.js": "public",
+      // A preview's own files: the signature in the path is the permission, the sandboxed frame holds no session (src/space/pages/preview.ts).
+      "/pages/open/*": "self",
       // Probed from another Space's panel before any sign-in and with no access layer in front; it only names this Space.
       "/_space/direct": "public",
       "/_space/mesh": "public",

@@ -298,7 +298,6 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
         return live(req.params.name!);
       }),
     },
-    [`${PREVIEW_BASE}/*`]: previewHandler(store),
     [OVERLAY_PATH]: () =>
       new Response(OVERLAY_JS, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" } }),
   };
@@ -306,14 +305,19 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
 
 /** Where the viewer's preview and its overlay are served, on the Server's own port. */
 export const PREVIEW_BASE = "/pages/preview";
-
-/**
- * The viewer's preview: `/pages/preview/<name>@<version>/<path>`, any version, with the selection
- * overlay in every HTML file. The response is sandboxed into an opaque origin, so the page's own
- * scripts cannot use the Server's API. The pages listener never gets the overlay.
- */
-const PREVIEW = /^\/pages\/preview\/([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)@(\d+)(\/.*)?$/;
 export const PREVIEW_CSP = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads";
+
+/** `<name>@<version>/<path>`, or `<peer>/<name>@<version>/<path>` for a page on another machine (peers.ts). */
+const PREVIEW_TAIL = /^(?:([a-z0-9][a-z0-9._-]{0,63})\/)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)@(\d{1,9})(\/.*)?$/;
+export type PreviewPath = { peer?: string; name: string; num: number; rest?: string };
+
+export function previewPath(tail: string): PreviewPath | null {
+  const m = PREVIEW_TAIL.exec(tail);
+  return m ? { ...(m[1] ? { peer: m[1] } : {}), name: m[2]!, num: Number(m[3]), ...(m[4] === undefined ? {} : { rest: m[4] }) } : null;
+}
+
+/** The page version a preview path is about, without the path inside it. */
+export const previewId = (p: PreviewPath) => `${p.peer ? `${p.peer}/` : ""}${p.name}@${p.num}`;
 
 /**
  * A sandboxed document is an opaque origin and sends no Referer, so the rescue that serves a
@@ -327,29 +331,47 @@ export function rootLinks(text: string, prefix: string): string {
     .replace(/(url\(\s*["']?)\/(?![/\\])/gi, `$1${prefix}/`);
 }
 
-/** `GET /pages/preview/*`: a version of a page as the viewer frames it. */
+/**
+ * Where a preview is shown: `base` is the address of the version's root as the browser sees it (its
+ * links are written with it), `tab` a browser tab of its own rather than the viewer's frame: the
+ * page as published, with no overlay and the kind's full viewer.
+ */
+export type PreviewPlace = { base: string; tab?: boolean };
+
+/**
+ * One file of a page's version as the viewer frames it: any version, with the selection overlay in
+ * every HTML file. The response is sandboxed into an opaque origin, so the page's own scripts cannot
+ * use the Server's API. The pages listener never gets the overlay.
+ */
+export async function servePreview(store: Store, req: Request, path: PreviewPath, { base, tab = false }: PreviewPlace): Promise<Response> {
+  const method = req.method;
+  const { search } = new URL(req.url);
+  if (method !== "GET" && method !== "HEAD") return notFound(method);
+  if (path.rest === undefined) return new Response(null, { status: 301, headers: { location: `${base}/${search}` } });
+  const found = store.files(path.name, path.num);
+  if (!found) return notFound(method);
+  // A kind reads the page's address from the request, which must be the one the browser sees.
+  const seen = new Request(new URL(`${base}${path.rest}${search}`, req.url), { method, headers: req.headers });
+  const own = await serveKindPath(store, found.site, found.files, seen, path.rest, !tab, { "content-security-policy": PREVIEW_CSP, "x-robots-tag": "noindex" });
+  if (own) return own;
+  const hit = resolve(found.files, found.site, path.rest);
+  if (!hit) return notFound(method);
+  if ("redirect" in hit) return new Response(null, { status: 301, headers: { ...BASE_HEADERS, location: `${base}${hit.redirect}${search}` } });
+  return serveFile({
+    store, site: found.site, files: found.files, file: hit.file, status: hit.status, req,
+    headers: { "content-security-policy": PREVIEW_CSP, "cache-control": "no-cache", "x-robots-tag": "noindex" },
+    rewrite: (text, kind) => {
+      const fixed = rootLinks(text, base);
+      return kind === "html" && !tab ? injectOverlay(fixed, OVERLAY_PATH) : fixed;
+    },
+  });
+}
+
+/** `GET /pages/preview/<name>@<version>/*` of this machine's pages, without the signed address (preview.ts). */
 export function previewHandler(store: Store) {
   return async (req: Request): Promise<Response> => {
-    const url = new URL(req.url);
-    const method = req.method;
-    const m = PREVIEW.exec(url.pathname);
-    if (!m || (method !== "GET" && method !== "HEAD")) return notFound(method);
-    const [, name, num, rest] = m;
-    if (rest === undefined) return new Response(null, { status: 301, headers: { location: `${url.pathname}/${url.search}` } });
-    const found = store.files(name!, Number(num));
-    if (!found) return notFound(method);
-    const own = await serveKindPath(store, found.site, found.files, req, rest, true, { "content-security-policy": PREVIEW_CSP, "x-robots-tag": "noindex" });
-    if (own) return own;
-    const hit = resolve(found.files, found.site, rest);
-    if (!hit) return notFound(method);
-    if ("redirect" in hit) return new Response(null, { status: 301, headers: { ...BASE_HEADERS, location: `${PREVIEW_BASE}/${name}@${num}${hit.redirect}${url.search}` } });
-    return serveFile({
-      store, site: found.site, files: found.files, file: hit.file, status: hit.status, req,
-      headers: { "content-security-policy": PREVIEW_CSP, "cache-control": "no-cache", "x-robots-tag": "noindex" },
-      rewrite: (text, kind) => {
-        const fixed = rootLinks(text, `${PREVIEW_BASE}/${name}@${num}`);
-        return kind === "html" ? injectOverlay(fixed, OVERLAY_PATH) : fixed;
-      },
-    });
+    const path = previewPath(new URL(req.url).pathname.slice(PREVIEW_BASE.length + 1));
+    if (!path || path.peer) return notFound(req.method);
+    return servePreview(store, req, path, { base: `${PREVIEW_BASE}/${previewId(path)}` });
   };
 }

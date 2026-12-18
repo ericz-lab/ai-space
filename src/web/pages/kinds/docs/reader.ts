@@ -4,6 +4,7 @@
  * tables that scroll sideways, print. Nothing about comments: the app's kind (index.ts) adds
  * those on top through `blockEl`, `show` and the scroller.
  */
+import { showTab } from "../../shared/strip.ts";
 import { dirOf, joinPath, slugify, type DocView } from "../../../../space/pages/kinds/docs/format.ts";
 import { renderMarkdown, type MdBlock, type MdHeading } from "../../../../space/pages/kinds/docs/markdown.ts";
 import "./docs.css";
@@ -264,7 +265,7 @@ export class Reader {
       this.renderNav();
       this.updateTools();
       this.scroller.scrollTop = opts.keep ? (this.scrolls[tab] ?? 0) : 0;
-      (this.strip.querySelector('[aria-selected="true"]') as HTMLElement | null)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      showTab(this.strip, this.strip.querySelector('[aria-selected="true"]'));
     }
     if (opts.slug) {
       const target = this.current().el.querySelector<HTMLElement>(`[data-slug="${cssEsc(opts.slug)}"]`);

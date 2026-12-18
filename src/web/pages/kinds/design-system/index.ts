@@ -70,6 +70,7 @@ export const designSystem: WebKind = {
       ...(kept.width ? { width: kept.width } : {}),
       ...(kept.scroll ? { scroll: kept.scroll } : {}),
       tools: (c) => {
+        if (ctx.readOnly) return [];
         const b = document.createElement("button");
         b.type = "button";
         b.className = "ds-iconb";

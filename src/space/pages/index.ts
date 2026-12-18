@@ -10,6 +10,8 @@ import { type AgentRouteTable, inProcessFetch, spaceClient } from "./agents.ts";
 import { Conversations } from "./chat.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { DiskObjects } from "./objects.ts";
+import { machinesHandler, type PagesPeers, peerPreview, peerPreviewHandler } from "./peers.ts";
+import { previewRoutes } from "./preview.ts";
 import { siteHandler } from "./sites.ts";
 import { Store } from "./store.ts";
 
@@ -22,6 +24,8 @@ export type PagesOptions = {
   env?: Record<string, string | undefined>;
   /** The agents' route table (agents/api.ts), called in process as the owner. */
   agentRoutes: AgentRouteTable;
+  /** The other machines whose pages are shown here (peers/hub.ts). */
+  peers?: PagesPeers;
   log?: (line: string) => void;
 };
 
@@ -30,6 +34,8 @@ export class Pages {
   readonly store: Store;
   readonly chat: Conversations;
   readonly routes: ReturnType<typeof apiRoutes>;
+  /** What a hub may read of these pages, for peers/serve.ts: the read routes above, and the preview. */
+  readonly peerRoutes: ReturnType<typeof apiRoutes>;
   private server: ReturnType<typeof Bun.serve> | null = null;
   private readonly log: (line: string) => void;
   private readonly explicitPort: boolean;
@@ -44,7 +50,12 @@ export class Pages {
     this.store = new Store(opts.db, new DiskObjects(this.config.objectsDir), this.config);
     const space = spaceClient("http://space.local", "", inProcessFetch(opts.agentRoutes));
     this.chat = new Conversations({ store: this.store, config: this.config, space });
-    this.routes = apiRoutes({ store: this.store, config: this.config, chat: this.chat, wpagesData: `${opts.data}/wpages` });
+    this.routes = {
+      ...apiRoutes({ store: this.store, config: this.config, chat: this.chat, wpagesData: `${opts.data}/wpages` }),
+      ...previewRoutes({ store: this.store, ...(opts.peers ? { peer: peerPreview(opts.peers) } : {}) }),
+      "/api/pages/machines": { GET: machinesHandler(opts.peers) },
+    };
+    this.peerRoutes = { ...this.routes, "/api/peer/pages/preview/*": { GET: peerPreviewHandler(this.store) } };
   }
 
   /**

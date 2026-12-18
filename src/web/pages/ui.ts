@@ -23,7 +23,7 @@ export const ui: { lang: Lang; theme: Theme } = {
 export const t = (k: Key | (string & {}), vars?: Record<string, string | number>) => translate(ui.lang, k, vars);
 
 export class ApiError extends Error {
-  constructor(readonly code: string, readonly detail?: string) { super(code); }
+  constructor(readonly code: string, readonly detail?: string, readonly status?: number) { super(code); }
 }
 
 export function errorText(e: unknown): string {
@@ -40,7 +40,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError("network");
   }
   const body = (await res.json().catch(() => ({ ok: false, error: "internal" }))) as T & { ok: boolean; error?: string; detail?: string };
-  if (!res.ok || !body.ok) throw new ApiError(body.error || "internal", body.detail);
+  if (!res.ok || !body.ok) throw new ApiError(body.error || "internal", body.detail, res.status);
   return body;
 }
 

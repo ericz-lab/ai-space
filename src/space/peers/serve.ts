@@ -35,6 +35,8 @@ import { json } from "../http.ts";
  *   GET  /api/peer/memory/:file                    │ written or deleted while unchanged since the hub read it: the
  *   PUT  /api/peer/memory/:file {text, base}       │ hub's memory sync (agents/memory-sync.ts, docs/app-spec.md#memory)
  *   DELETE /api/peer/memory/:file?base             ┘
+ *   GET  /api/peer/pages/sites[/:name/(versions|chat|view|live)]   = /api/pages/sites…: this space's pages, read only
+ *   GET  /api/peer/pages/preview/*                 a page's files for a hub's viewer (pages/peers.ts)
  *   GET  /api/peer/apps/:app/appcolor              = /api/panel/appcolor?app=
  *   GET  /api/peer/agents/:app/:agent/avatar       = /api/agents/:app/:agent/avatar
  *   GET  /api/peer/widgets/:app/:name/embed        = /api/widgets/:app/:name/embed
@@ -120,6 +122,8 @@ export type PeerServeOptions = {
   feedback?: Routes;
   /** The workspace memory's routes for a hub's memory sync (agents/memory-sync.ts `createMemoryPeerRoutes`). */
   memory?: Routes;
+  /** W-Pages for a hub (pages/index.ts `peerRoutes`); present, the snapshot says `pages: true`. */
+  pages?: Routes;
   /**
    * `POST /api/peer/connections/adopt` (adopt.ts `createAdoptHandler`): a hub moving this Space onto a package
    * connection. HTTPS only, behind the token; never one of `createPeerServeHandlers`, so no connection reaches it.
@@ -226,6 +230,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           agents: own(agents.agents as { id: string; peer?: string }[]),
           terminal: opts.terminal !== undefined,
           desktop: opts.desktop !== undefined,
+          pages: opts.pages !== undefined,
           capabilities: (opts.bus?.capabilities() ?? []).filter((c) => opts.allowApp?.(c.app) !== false),
           ...(opts.model && opts.modelInfo?.() ? { model: opts.modelInfo() } : {}),
           ...(opts.inventory ? { inventory: opts.inventory() } : {}),
@@ -332,6 +337,16 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
             PUT: guard(mirror(opts.memory, "/api/peer/memory/:file", "PUT")),
             DELETE: guard(mirror(opts.memory, "/api/peer/memory/:file", "DELETE")),
           },
+        }
+      : {}),
+    ...(opts.pages
+      ? {
+          "/api/peer/pages/sites": { GET: guard(mirror(opts.pages, "/api/pages/sites", "GET")) },
+          "/api/peer/pages/sites/:name/versions": { GET: guard(mirror(opts.pages, "/api/pages/sites/:name/versions", "GET")) },
+          "/api/peer/pages/sites/:name/chat": { GET: guard(mirror(opts.pages, "/api/pages/sites/:name/chat", "GET")) },
+          "/api/peer/pages/sites/:name/view": { GET: guard(mirror(opts.pages, "/api/pages/sites/:name/view", "GET")) },
+          "/api/peer/pages/sites/:name/live": { GET: guard(mirror(opts.pages, "/api/pages/sites/:name/live", "GET")) },
+          "/api/peer/pages/preview/*": { GET: guard(mirror(opts.pages, "/api/peer/pages/preview/*", "GET")) },
         }
       : {}),
     ...(opts.appModels

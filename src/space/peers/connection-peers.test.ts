@@ -3,6 +3,8 @@ import { Database } from "bun:sqlite";
 import { RemoteCatalogue } from "../packages/catalogue.ts";
 import { Connections } from "../packages/connections.ts";
 import { PackageLinks, createConnectionRoutes } from "../packages/links.ts";
+import { PREVIEW_CSP } from "../pages/api.ts";
+import { peerPreview } from "../pages/peers.ts";
 import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import type { WsAttachment } from "../terminal/service.ts";
@@ -71,6 +73,14 @@ function peerOptions(state: { chatAborted: boolean; terminalClosed: boolean; cal
       return server.upgrade(req, { data: { attachment } }) ? undefined : Response.json({ ok: false }, { status: 400 });
     } },
   };
+  const pages: Record<string, unknown> = {
+    "/api/pages/sites": { GET: () => Response.json({ ok: true, sites: [{ name: "plan" }] }) },
+    "/api/peer/pages/preview/*": { GET: (req: Req) => {
+      seen.push({ route: "page preview", authorization: req.headers.get("authorization"), cookie: req.headers.get("cookie"), caller: req.headers.get("x-pages-base") });
+      return new Response("<h1>plan</h1>", { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "none" } });
+    } },
+  };
+  for (const p of ["versions", "chat", "view", "live"]) pages[`/api/pages/sites/:name/${p}`] = { GET: echo(`pages ${p}`) };
   const sse = (text: string) => new Response(`event: done\ndata: ${JSON.stringify({ text, call: { model: "codex/gpt" } })}\n\n`, { headers: { "content-type": "text/event-stream" } });
   return {
     name: "box", id: "box-space-id", panel: panel as never, agents: agents as never, terminal: terminal as never,
@@ -101,6 +111,7 @@ function peerOptions(state: { chatAborted: boolean; terminalClosed: boolean; cal
       "/api/peer/feedback": { GET: () => Response.json({ ok: true, items: [] }) },
       "/api/peer/feedback/fix": { POST: echo("feedback fix") },
     } as never,
+    pages: pages as never,
   };
 }
 
@@ -248,6 +259,30 @@ test("each scope gates its routes; a route not in the table and a path outside /
   }
   // A method the table does not give the path.
   expect((await s.op("POST", "/api/peer/snapshot")).status).toBe(403);
+});
+
+test("the peer's pages travel under the pages scope: lists, and a preview the hub sandboxes itself", async () => {
+  const s = await setup({ scopes: ["panel", "pages"] });
+  await s.peers.get("box")!.refresh();
+  expect(s.peers.get("box")!.snapshot?.pages).toBe(true);
+  expect(await (await fetch(`${s.base}/api/peers/box/pages/sites`)).json()).toMatchObject({ sites: [{ name: "plan" }] });
+  expect(await (await fetch(`${s.base}/api/peers/box/pages/sites/plan/chat`)).json()).toMatchObject({ route: "pages chat", params: { name: "plan" } });
+  // Reading only: no write has a route.
+  expect((await fetch(`${s.base}/api/peers/box/pages/sites/plan/chat`, { method: "POST" })).status).not.toBe(200);
+  expect((await s.op("DELETE", "/api/peer/pages/sites/plan")).status).toBe(403);
+
+  const preview = peerPreview(s.peers);
+  const base = `/pages/open/${"a".repeat(32)}/box/plan@1`;
+  const r = await preview(new Request(`http://hub${base}/`, { headers: { cookie: "space_session=hub" } }), { peer: "box", name: "plan", num: 1, rest: "/" }, { base });
+  expect(await r.text()).toBe("<h1>plan</h1>");
+  expect(r.headers.get("content-security-policy")).toBe(PREVIEW_CSP);
+  expect(seen.at(-1)).toEqual({ route: "page preview", authorization: null, cookie: null, caller: base });
+
+  s.peerConns.update(s.outgoing.id, { scopes: ["panel"] });
+  expect((await fetch(`${s.base}/api/peers/box/pages/sites`)).status).toBe(403);
+  const refused = await preview(new Request(`http://hub${base}/`), { peer: "box", name: "plan", num: 1, rest: "/" }, { base });
+  expect(refused.status).toBe(403);
+  expect(refused.headers.get("content-security-policy")).toBe(PREVIEW_CSP);
 });
 
 test("full trust grants every scope and is told apart from every scope ticked", async () => {
