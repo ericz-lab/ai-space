@@ -6,6 +6,7 @@
  * Used by the pages port's viewer (public.ts) and the app's viewer (index.ts), which adds comments
  * through `commenting` and `onPick`.
  */
+import { showTab } from "../../shared/strip.ts";
 import { type Box, boxName, colName } from "../../../../space/pages/kinds/sheets/a1.ts";
 import type { Workbook } from "../../../../space/pages/kinds/sheets/format.ts";
 import { displayValue, general } from "../../../../space/pages/kinds/sheets/numfmt.ts";
@@ -253,7 +254,7 @@ export class Grid {
         return b;
       }),
     );
-    this.tabsEl.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    showTab(this.tabsEl, this.tabsEl.querySelector('[aria-selected="true"]'));
   }
 
   // ---------------------------------------------------------------- geometry
