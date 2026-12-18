@@ -166,13 +166,18 @@ class QuickOrder {
    * the new screenshot instead of the one it has.
    */
   async press(): Promise<void> {
-    if (this.capturing || this.view.phase === "sending") return;
+    this.ctx.log(`quick order: press (${this.editor.visible() ? "editor" : this.visible() ? "box" : "nothing"} on show, phase ${this.view.phase})`);
+    if (this.capturing || this.view.phase === "sending") {
+      this.ctx.log(`quick order: press ignored (${this.capturing ? "capturing" : "sending"})`);
+      return;
+    }
     this.capturing = true;
     try {
       if (this.editor.visible()) {
         this.editor.hide();
         await sleep(200);
         const shot = await this.capture();
+        this.ctx.log(`quick order: screenshot: ${shotLine(shot)}`);
         if ("picture" in shot) await this.editor.open(shot.picture, { sample: this.sampleRun });
         else await this.editor.reshow();
         return;
@@ -188,6 +193,7 @@ class QuickOrder {
         if (this.view.status !== "ready") void this.check(this.session);
       } else this.fresh();
       const shot = await this.capture();
+      this.ctx.log(`quick order: screenshot: ${shotLine(shot)}`);
       if ("cancelled" in shot) {
         // Esc in the system's selection: nothing opens (the box that was open comes back as it was).
         if (open) await this.present();
@@ -204,6 +210,9 @@ class QuickOrder {
       const { error: _e, ...rest } = this.view;
       this.view = { ...rest, screenDenied: "denied" in shot, shotFailed: "failed" in shot, phase: "idle" };
       await this.present();
+    } catch (e) {
+      this.ctx.log(`quick order: press failed: ${(e as Error).message}`);
+      throw e;
     } finally {
       this.capturing = false;
     }
@@ -214,6 +223,7 @@ class QuickOrder {
     const img = nativeImage.createFromBuffer(Buffer.from(png));
     const jpeg = img.isEmpty() ? null : jpegWithin(img);
     this.flat = { png: png.length, jpeg: jpeg?.length ?? 0, ...img.getSize() };
+    this.ctx.log(`quick order: from the editor: ${this.flat.width}x${this.flat.height}, ${png.length} bytes PNG, ${this.flat.jpeg} bytes JPEG`);
     if (!jpeg) this.ctx.log("quick order: the edited picture could not be made a JPEG");
     this.backToBox = false;
     this.setPicture(jpeg);
@@ -224,6 +234,7 @@ class QuickOrder {
 
   /** The editor's Cancel, Copy, or a Save: the box as it was when it was open, else nothing at all. */
   private editorClosed(): void {
+    this.ctx.log(`quick order: editor closed, ${this.backToBox ? "back to the box" : "dismissed"}`);
     if (this.backToBox) {
       this.backToBox = false;
       void this.present();
@@ -289,6 +300,7 @@ class QuickOrder {
     if (platform === "darwin") {
       const grant = permissions(platform).screen;
       if (grant !== "granted") {
+        this.ctx.log(`quick order: screen recording ${grant}`);
         // Asked once, as voice asks: the system's prompt; until it is allowed the box says so.
         if (grant === "not-determined" && !this.askedScreen) {
           this.askedScreen = true;
@@ -314,10 +326,16 @@ class QuickOrder {
         });
       });
       const png = await readFile(file).catch(() => null);
-      if (!png?.length) return { cancelled: true };
+      if (!png?.length) {
+        this.ctx.log("quick order: screencapture left no picture (taken as cancelled)");
+        return { cancelled: true };
+      }
       // The PNG as it is, at full quality, for the editor; its scale is the display's under the pointer.
       const img = nativeImage.createFromBuffer(png);
-      if (img.isEmpty()) return { failed: true };
+      if (img.isEmpty()) {
+        this.ctx.log(`quick order: the screenshot could not be read (${png.length} bytes)`);
+        return { failed: true };
+      }
       const scale = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).scaleFactor || 1;
       return { picture: { data: new Uint8Array(png), type: "image/png", ...img.getSize(), scale } };
     } finally {
@@ -364,6 +382,7 @@ class QuickOrder {
     win.show();
     win.focus();
     win.webContents.focus();
+    this.ctx.log(`quick order: box shown: ${windowState(win)}`);
   }
 
   private ensure(): BrowserWindow {
@@ -673,6 +692,18 @@ class QuickOrder {
     out(`${this.view.phase}: ${this.view.label ?? this.view.error ?? ""} (${this.last})`);
     app.exit(this.view.phase === "kept" ? 0 : 1);
   }
+}
+
+/** A screenshot's outcome for the log: its size and bytes, never its contents. */
+function shotLine(s: Shot): string {
+  if ("picture" in s) return `${s.picture.width}x${s.picture.height} at scale ${s.picture.scale}, ${s.picture.data.length} bytes`;
+  return "cancelled" in s ? "cancelled" : "denied" in s ? "denied" : "failed";
+}
+
+/** A window's state for the log: shown, focused, where. */
+function windowState(win: BrowserWindow): string {
+  const b = win.getBounds();
+  return `visible ${win.isVisible()}, focused ${win.isFocused()}, at ${b.x},${b.y} ${b.width}x${b.height}`;
 }
 
 /**
