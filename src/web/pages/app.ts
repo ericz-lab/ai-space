@@ -3,6 +3,7 @@
 // are web/threads.ts. Relative URLs only.
 import type { Key, Lang } from "./i18n.ts";
 import { webKind } from "./kinds/index.ts";
+import { placeChildren } from "./place.ts";
 import { asSite, previewAt, type SentSite, siteApi, sitesApi } from "./sites.ts";
 import { hooks, S, site, type Route } from "./state.ts";
 import {
@@ -115,7 +116,7 @@ function renderHome() {
   const shown = here.filter((s) => !q || s.id.includes(q) || s.url.toLowerCase().includes(q));
   const ul = $("cards");
   const keep = new Map(Array.from(ul.children, (li) => [(li as HTMLElement).dataset.key ?? "", li as HTMLElement]));
-  ul.replaceChildren(...shown.map((s) => {
+  placeChildren<Element>(ul, shown.map((s) => {
     const key = `${s.id}@${s.current}`;
     const old = keep.get(key);
     if (old) {
