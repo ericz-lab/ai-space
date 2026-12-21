@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { parseProvidersYaml } from "../speech/config.ts";
+import { SpeechService } from "../speech/service.ts";
+import { SpeechStore } from "../speech/store.ts";
+import type { SpeechAdapter } from "../speech/types.ts";
 import { pcm16Wav, wavLayout } from "../speech/wav.ts";
-import { BARGE_IN_MS, Cascade, CASCADE_AUDIO_RATE, type CascadeOptions, type CascadeSpeech, ChatStream, PLACEHOLDER, resample, speechPcm, takeSentences } from "./cascade.ts";
+import { BARGE_IN_MS, Cascade, CASCADE_AUDIO_RATE, type CascadeOptions, type CascadeSpeech, ChatStream, LIVE_DONE_MS, LIVE_FAILURES, PLACEHOLDER, resample, speechPcm, takeSentences } from "./cascade.ts";
 import type { Clock } from "./session.ts";
 import type { OperatorMessage, RealtimeEvent, RealtimeSession, ToolDecl } from "./types.ts";
 
@@ -121,6 +125,77 @@ function speechWith(o: { heard?: string | string[] | ((n: number) => Promise<str
     },
   } as unknown as CascadeSpeech;
   return { speech, transcribed, spoken };
+}
+
+/**
+ * A live provider behind a real SpeechService (so `openLive` and live.ts's relay run as in the Server): a socket of
+ * the Space's protocol whose answers `mode` picks. `ok`: a partial per frame of audio, on stop the finals and done.
+ * `error`: an error at the start. `silent`: never done.
+ */
+type LiveMode = "ok" | "error" | "silent";
+class LiveSocket {
+  binaryType = "";
+  onopen: (() => void) | null = null;
+  onmessage: ((e: { data: string }) => void) | null = null;
+  onclose: ((e: { code: number; reason: string }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  started: Record<string, unknown> | undefined;
+  bytes = 0;
+  stopped = false;
+  closedBy = "";
+  constructor(private readonly mode: LiveMode, private readonly finals: string[]) {
+    queueMicrotask(() => this.onopen?.());
+  }
+  private say(e: unknown) {
+    queueMicrotask(() => this.onmessage?.({ data: JSON.stringify(e) }));
+  }
+  send(data: string | Uint8Array) {
+    if (typeof data !== "string") {
+      this.bytes += data.byteLength;
+      if (this.mode === "ok") this.say({ type: "partial", segment_id: 0, text: "打开 浏览" });
+      return;
+    }
+    const m = JSON.parse(data);
+    if (m.type === "start") {
+      this.started = m;
+      if (this.mode === "error") {
+        this.say({ type: "error", code: "transcription_failed", message: "the model fell over" });
+        return queueMicrotask(() => queueMicrotask(() => this.onclose?.({ code: 4500, reason: "failed" })));
+      }
+      this.say({ type: "ready", sample_rate: 16000, max_seconds: 600, max_frame_bytes: 3200 });
+    }
+    if (m.type === "stop") {
+      this.stopped = true;
+      if (this.mode !== "ok") return;
+      this.finals.forEach((text, i) => this.say({ type: "final", segment_id: i, text }));
+      this.say({ type: "done" });
+      queueMicrotask(() => queueMicrotask(() => this.onclose?.({ code: 1000, reason: "done" })));
+    }
+  }
+  close(_code?: number, reason = "") {
+    this.closedBy = reason;
+  }
+}
+
+/** The speech layer with a live provider: `speechWith`'s files and speech, a SpeechService's live sessions and ledger. */
+function liveSpeech(o: { mode?: LiveMode; finals?: string[]; heard?: string[]; noLive?: boolean } = {}) {
+  const sockets: LiveSocket[] = [];
+  const adapter: SpeechAdapter = {
+    name: "fast", kind: "gemini", capabilities: new Set(["live"]), selfHosted: false, limits: {},
+    state: () => ({ where: "api.test", machine: "", located: true }),
+    live: () => ({ url: "", headers: {}, machine: "", open: () => {
+      const s = new LiveSocket(o.mode ?? "ok", o.finals ?? ["打开浏览器。", "然后新建一个标签页。"]);
+      sockets.push(s);
+      return s as unknown as WebSocket;
+    } }),
+  };
+  const yaml = o.noLive ? "speech:\n  providers:\n    cloud: { kind: openai-compatible }\n" : "speech:\n  providers:\n    fast: { kind: gemini }\n  terms: [ai-space]\n";
+  const { config } = parseProvidersYaml(yaml, { GEMINI_API_KEY: "k" });
+  const store = new SpeechStore(":memory:");
+  const service = new SpeechService({ config, adapters: o.noLive ? [{ ...adapter, name: "cloud", kind: "openai-compatible", capabilities: new Set(["transcribe"]) }] : [adapter], store, log: () => {} });
+  const files = speechWith({ heard: o.heard ?? ["heard from the file"] });
+  const speech = { transcribe: files.speech.transcribe, speak: files.speech.speak, live: service.live.bind(service), liveUnavailable: service.liveUnavailable.bind(service), get terms() { return service.terms; } } as unknown as CascadeSpeech;
+  return { speech, transcribed: files.transcribed, spoken: files.spoken, sockets, store };
 }
 
 const TOOLS: ToolDecl[] = [{ name: "operate", description: "hand a task over", parameters: { type: "object", properties: { task: { type: "string" } } } }];
@@ -542,5 +617,124 @@ describe("Cascade", () => {
     const last = h.bodies.at(-1)!.messages;
     expect(last.length).toBeLessThanOrEqual(41);
     expect(last[1]!.role).not.toBe("tool");
+  });
+});
+
+describe("Cascade hearing through a live session", () => {
+  const userLines = (h: { of: (t: "transcript") => Extract<RealtimeEvent, { type: "transcript" }>[] }) => h.of("transcript").filter((e) => e.role === "user");
+
+  test("captions while the person speaks, the finals joined are the line and start the turn; no file is transcribed", async () => {
+    const sp = liveSpeech();
+    const h = await harness({ language: "zh-CN", speech: sp, opts: { live: true } });
+    utter(h.session, 600);
+    await h.clock.advance(0);
+    const socket = sp.sockets[0]!;
+    expect(socket.started).toEqual({ type: "start", format: "pcm_s16le", sample_rate: 16000, channels: 1, language: "zh", context: "ai-space" });
+    // The whole utterance, the pre-roll included: 300 ms before the voice, 600 ms of it, the 800 ms of silence that ended it.
+    expect(socket.bytes).toBe((300 + 600 + 800) * 32);
+    expect(socket.stopped).toBe(true);
+    expect(userLines(h)).toEqual([
+      { type: "transcript", role: "user", text: "打开浏览", final: false },
+      { type: "transcript", role: "user", text: "打开浏览器。", final: false },
+      { type: "transcript", role: "user", text: "打开浏览器。然后新建一个标签页。", final: false },
+      { type: "transcript", role: "user", text: "打开浏览器。然后新建一个标签页。", final: true },
+    ]);
+    expect(h.transcribed.length).toBe(0);
+    expect(h.bodies.length).toBe(1);
+    expect(textOf(h.bodies[0]!.messages.at(-1))).toContain("打开浏览器。然后新建一个标签页。");
+    expect(sp.store.recent()).toEqual([expect.objectContaining({ app: "space", tag: "livedesk", capability: "live", provider: "fast", status: "ok", chars: 16 })]);
+  });
+
+  test("a live session that fails: the utterance's WAV is transcribed instead; two in a row and the session only transcribes", async () => {
+    const sp = liveSpeech({ mode: "error", heard: ["first", "second", "third"] });
+    const h = await harness({ speech: sp, opts: { live: true } });
+    utter(h.session);
+    await h.clock.advance(0);
+    expect(h.transcribed.length).toBe(1);
+    expect(userLines(h)).toEqual([{ type: "transcript", role: "user", text: "first", final: true }]);
+    expect(h.logs.some((l) => l.includes("live recognition failed") && l.includes("the model fell over"))).toBe(true);
+    utter(h.session);
+    await h.clock.advance(0);
+    utter(h.session);
+    await h.clock.advance(0);
+    expect(sp.sockets.length).toBe(LIVE_FAILURES);
+    expect(h.transcribed.length).toBe(3);
+    expect(userLines(h).map((e) => e.text)).toEqual(["first", "second", "third"]);
+    expect(h.logs.some((l) => l.includes("only transcribes"))).toBe(true);
+  });
+
+  test("no done in time after the utterance ended: transcribed instead, the live session closed and recorded", async () => {
+    const sp = liveSpeech({ mode: "silent" });
+    const h = await harness({ speech: sp, opts: { live: true } });
+    utter(h.session);
+    await h.clock.advance(0);
+    expect(h.transcribed.length).toBe(0);
+    expect(h.bodies.length).toBe(0);
+    await h.clock.advance(LIVE_DONE_MS);
+    expect(h.transcribed.length).toBe(1);
+    expect(userLines(h).at(-1)).toEqual({ type: "transcript", role: "user", text: "heard from the file", final: true });
+    expect(h.bodies.length).toBe(1);
+    expect(sp.sockets[0]!.closedBy).toBe("client left");
+    expect(sp.store.recent().length).toBe(1);
+  });
+
+  test("an echo over its own speech, and close, end the live session; barge-in keeps it: that utterance is heard live", async () => {
+    const s = liveSpeech();
+    const long = speechWith({ speak: async () => ({ audio: wavOf(5000), contentType: "audio/wav" }) });
+    const echo = await harness({ opts: { speak: true, live: true }, speech: { ...s, speech: { ...s.speech, speak: long.speech.speak } as CascadeSpeech }, script: () => sse(words("A long sentence to speak.")) });
+    echo.session.sendText("talk");
+    await echo.clock.advance(0);
+    say(echo.session, 300);
+    say(echo.session, 200, 5000);
+    say(echo.session, 900);
+    await echo.clock.advance(0);
+    expect(s.sockets.length).toBe(1);
+    expect(s.sockets[0]!.stopped).toBe(false);
+    expect(s.sockets[0]!.closedBy).toBe("client left");
+    expect(s.store.recent().length).toBe(1);
+    expect(echo.transcribed.length).toBe(0);
+
+    const c = liveSpeech();
+    const closing = await harness({ speech: c, opts: { live: true } });
+    say(closing.session, 300);
+    say(closing.session, 400, 5000);
+    await closing.clock.advance(0);
+    expect(c.sockets.length).toBe(1);
+    closing.session.close("bye");
+    await closing.clock.advance(0);
+    expect(c.sockets[0]!.closedBy).toBe("client left");
+    expect(c.store.recent().length).toBe(1);
+
+    const b = liveSpeech({ finals: ["停一下"] });
+    const first = held();
+    const barge = await harness({ opts: { speak: true, live: true }, speech: b, script: (n) => (n === 1 ? first.answer : sse(words("Stopped it now."))) });
+    barge.session.sendText("go");
+    await barge.clock.advance(0);
+    say(barge.session, 300);
+    say(barge.session, 500, 5000);
+    expect(barge.types()).toContain("interrupted");
+    say(barge.session, 900);
+    await barge.clock.advance(0);
+    expect(b.sockets.length).toBe(1);
+    expect(userLines(barge).at(-1)).toEqual({ type: "transcript", role: "user", text: "停一下", final: true });
+    expect(barge.bodies.length).toBe(2);
+  });
+
+  test("setting off, or no live provider: whole-utterance transcription as before, silently", async () => {
+    const off = liveSpeech();
+    const h = await harness({ speech: off, opts: { live: false } });
+    utter(h.session);
+    await h.clock.advance(0);
+    expect(off.sockets.length).toBe(0);
+    expect(h.transcribed.length).toBe(1);
+
+    const none = liveSpeech({ noLive: true });
+    const n = await harness({ speech: none, opts: { live: true } });
+    utter(n.session);
+    await n.clock.advance(0);
+    expect(none.sockets.length).toBe(0);
+    expect(n.transcribed.length).toBe(1);
+    expect(n.logs).toEqual([]);
+    expect(userLines(n)).toEqual([{ type: "transcript", role: "user", text: "heard from the file", final: true }]);
   });
 });

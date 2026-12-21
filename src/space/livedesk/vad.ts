@@ -61,8 +61,8 @@ export function nextFloor(floor: number, level: number, isVoiced: boolean): numb
 }
 
 export type VadEvent =
-  /** The utterance started: `pcm` so far holds the pre-roll and the voiced start. */
-  | { type: "start" }
+  /** The utterance started: `pcm` is its audio so far, the pre-roll and the voiced start (the end's `pcm` begins with it). */
+  | { type: "start"; pcm: Uint8Array }
   /** It ended: its whole audio, pre-roll included; `capped` when `maxMs` cut it. */
   | { type: "end"; pcm: Uint8Array; capped: boolean; voicedMs: number };
 
@@ -111,7 +111,7 @@ export class Endpointer {
         this.speech = true;
         this.silenceMs = 0;
         this.voicedTotalMs = this.candidateMs;
-        out.push({ type: "start" });
+        out.push({ type: "start", pcm: this.joined() });
       } else if (this.candidateMs === 0) {
         this.trimPreRoll();
       }
@@ -136,13 +136,19 @@ export class Endpointer {
     this.voicedTotalMs = 0;
   }
 
-  private finish(capped: boolean): VadEvent {
+  /** What is held, in one piece. */
+  private joined(): Uint8Array {
     const pcm = new Uint8Array(this.bytes);
     let at = 0;
     for (const p of this.pieces) {
       pcm.set(p, at);
       at += p.byteLength;
     }
+    return pcm;
+  }
+
+  private finish(capped: boolean): VadEvent {
+    const pcm = this.joined();
     const voicedMs = this.voicedTotalMs;
     this.reset();
     return { type: "end", pcm, capped, voicedMs };
