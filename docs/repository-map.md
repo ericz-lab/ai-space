@@ -438,7 +438,7 @@ Live Desk (docs/livedesk.md): one realtime model that hears the person, watches 
 - `types.ts` (the contract between the parts: the realtime session, `DeskHost`, the tools, the client socket's messages, `LivedeskStatus`)
 - `index.ts` (what the Server boots: `createLivedesk`, the dry run behind `SPACE_LIVEDESK_FAKE`)
 - `config.ts` (`SPACE_LIVEDESK_*`, the built-in deny list), `prompt.ts` (the model's system prompt)
-- `model.ts` (the realtime model from the gateway and its adapter), `gemini.ts` (the Gemini Live adapter)
+- `model.ts` (the realtime model from the gateway and its adapter, and which voice a session gets), `gemini.ts` (the Gemini Live adapter), `cascade.ts` (the cascade adapter: speech recognition, a chat model through the gateway, speech synthesis; docs/livedesk.md#cascade) with `vad.ts` (its energy endpointer)
 - `host.ts` (`DeskHost` over the desktop helper: the frame gate, `snap`, `ax`, `watchInput`, input; the helpers' side is `src/space/desktop/macos_helper.swift`, `linux_helper.py` and `linux_ax.py`)
 - `session.ts` (one session: the event loop that never awaits a tool, interrupts, pauses, confirms answered by key or aloud, the held screenshot and its settle, the nudge, the ledger row; the person's input pauses foreground work only), `queue.ts` (the serial and background lanes), `trace.ts` (a session's structured trace, in memory and with `SPACE_LIVEDESK_TRACE=1` in a file), `evidence.ts` (whether the screen changed after each action: the small pictures compared, the settle, the repeat guard)
 - `api.ts` (`GET /api/livedesk/status`, `WS /api/livedesk/live`, one session at a time, local only; the ledger row, `delegate` through the model service)
