@@ -727,6 +727,8 @@ export class OperatorModelError extends Error {
   constructor(
     message: string,
     readonly retryAfterMs?: number,
+    /** The answer's HTTP status, when there was an answer. */
+    readonly status?: number,
   ) {
     super(message);
   }
@@ -756,8 +758,6 @@ export function gatewayOperatorModel(o: {
   return {
     model: o.model,
     async step({ messages, tools, signal }) {
-      const base = o.link.base();
-      if (!base) throw new Error("the built-in model gateway is off or does not listen on loopback");
       const body = JSON.stringify({
         model: o.model,
         messages,
@@ -767,13 +767,10 @@ export function gatewayOperatorModel(o: {
       });
       promptChars += body.length;
       const t0 = performance.now();
-      const res = await doFetch(`${base}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` }, body, signal });
+      const res = await postGatewayChat({ link: o.link, token: grant.token, fetch: doFetch }, body, signal);
       const text = await res.text();
       const ms = Math.round(performance.now() - t0);
-      if (!res.ok) {
-        const wait = Number(res.headers.get("retry-after"));
-        throw new OperatorModelError(`API ${res.status}: ${errorText(text)}`, Number.isFinite(wait) && wait > 0 ? wait * 1000 : res.status === 429 ? 5000 : res.status === 503 ? 2000 : undefined);
-      }
+      if (!res.ok) throw chatFailure(res, text);
       outputChars += text.length;
       return { ...parseChat(text), ms };
     },
@@ -793,6 +790,22 @@ export function gatewayOperatorModel(o: {
       });
     },
   };
+}
+
+/**
+ * One chat/completions request through the built-in model gateway (the Operator's, and the cascade's in
+ * cascade.ts): the provider's `openai` base behind the gateway, with a token the gateway issued.
+ */
+export async function postGatewayChat(o: { link: Pick<GatewayLink, "base">; token: string; fetch?: typeof fetch }, body: string, signal: AbortSignal): Promise<Response> {
+  const base = o.link.base();
+  if (!base) throw new Error("the built-in model gateway is off or does not listen on loopback");
+  return (o.fetch ?? fetch)(`${base}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${o.token}` }, body, signal });
+}
+
+/** A chat request's failed answer as an error, with the wait a rate limit named (`retry-after`, else 5 s for 429 and 2 s for 503). */
+export function chatFailure(res: Response, text: string): OperatorModelError {
+  const wait = Number(res.headers.get("retry-after"));
+  return new OperatorModelError(`API ${res.status}: ${errorText(text)}`, Number.isFinite(wait) && wait > 0 ? wait * 1000 : res.status === 429 ? 5000 : res.status === 503 ? 2000 : undefined, res.status);
 }
 
 /** One Operator run's ledger row: the gateway's figures for all its requests. */
