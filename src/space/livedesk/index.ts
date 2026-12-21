@@ -75,7 +75,7 @@ export function createLivedesk(opts: {
     ...(trace ? { trace } : {}),
     log,
   });
-  const heard = fake ? undefined : voice();
+  const heard = fake || !config.enabled ? undefined : voice();
   const voiceLine = !heard ? "" : "error" in heard ? `, no voice (${heard.error})` : `, ${heard.voice} ${heard.model}`;
   if (config.enabled) log(`on${fake ? ", a dry run (SPACE_LIVEDESK_FAKE: no model, the screen untouched)" : ""}${voiceLine}${config.viewOnly ? ", view only" : ""}${config.operatorModel && config.operator ? `, Operator ${config.operatorModel}` : ", single-model"}${trace ? ", traced" : ""}; idle ${config.idleMs / 1000} s, max ${config.maxMs / 60_000} min`);
   return { service, routes: createLivedeskRoutes({ service, localViewer: opts.localViewer }) };
