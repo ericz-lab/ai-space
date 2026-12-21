@@ -9,6 +9,7 @@ import {
   SPEECH_KINDS,
   SPEECH_ROLES,
   VOICE_PATTERN,
+  type GeminiSpec,
   type MinimaxSpec,
   type OpenAiSpec,
   type Price,
@@ -20,6 +21,7 @@ import {
   type SpeechServerSpec,
 } from "./types.ts";
 import { isFields, optionalTrimmed as optionalString } from "../decode.ts";
+import { GEMINI_DEFAULT_MODEL, GEMINI_KEY_ENV, GEMINI_LIVE_URL } from "./gemini.ts";
 
 /**
  * Which speech providers a space has (docs/speech.md#configuration): the `speech:` section of
@@ -191,6 +193,7 @@ function parseProvider(name: string, kind: SpeechKind, raw: Record<string, unkno
     "speech-server": ["kind", "url", "urls", "apiKeyEnv"],
     "openai-compatible": ["kind", "url", "apiKeyEnv", "asrModel", "ttsModel", "voice", "voices", "selfHosted", "responseFormat", "price", "gateway", "provider"],
     minimax: ["kind", "url", "site", "apiKeyEnv", "asrModel", "ttsModel", "voice", "voices", "price", "gateway", "provider"],
+    gemini: ["kind", "apiKeyEnv", "model", "url"],
     dashscope: ["kind", "apiKeyEnv", "url", "asrModel", "ttsModel", "voice", "voices", "price"],
   };
   for (const key of Object.keys(raw)) {
@@ -243,6 +246,8 @@ function parseProvider(name: string, kind: SpeechKind, raw: Record<string, unkno
     }
     case "minimax":
       return parseMinimax(name, raw, ctx, env);
+    case "gemini":
+      return parseGemini(name, raw, ctx, env);
     case "dashscope": {
       const apiKeyEnv = optionalString(raw.apiKeyEnv, `${ctx}: apiKeyEnv`);
       return { spec: { name, kind, ...(apiKeyEnv ? { apiKeyEnv } : {}) }, off: "the dashscope kind is not built yet (docs/speech.md#later)" };
@@ -403,6 +408,34 @@ function parseMinimax(name: string, raw: Record<string, unknown>, ctx: string, e
   if (!apiKeyEnv || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyEnv)) throw new Error(`${ctx}: apiKeyEnv must name the environment variable that holds the key`);
   const apiKey = env[apiKeyEnv]?.trim() || undefined;
   return { spec: { ...common, url, apiKeyEnv, ...(apiKey ? { apiKey } : {}) }, ...(apiKey ? {} : { off: `${apiKeyEnv} is not set` }) };
+}
+
+/**
+ * `kind: gemini` (docs/speech.md#gemini): live transcription through Google's Live API.
+ *
+ *   gemini:
+ *     kind: gemini
+ *     apiKeyEnv: GEMINI_API_KEY        # optional: default shown
+ *     model: gemini-transcribe-live-1  # optional: default shown
+ *     url: wss://…                     # optional: the Live API's socket, default Google's
+ */
+function parseGemini(name: string, raw: Record<string, unknown>, ctx: string, env: Record<string, string | undefined>): { spec: GeminiSpec; off?: string } {
+  const apiKeyEnv = optionalString(raw.apiKeyEnv, `${ctx}: apiKeyEnv`) ?? GEMINI_KEY_ENV;
+  if (!ENV_NAME.test(apiKeyEnv)) throw new Error(`${ctx}: apiKeyEnv must name an environment variable`);
+  const model = (optionalString(raw.model, `${ctx}: model`) ?? GEMINI_DEFAULT_MODEL).replace(/^models\//, "");
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(model)) throw new Error(`${ctx}: model must name a Live API model (gemini-transcribe-live-1)`);
+  const url = optionalString(raw.url, `${ctx}: url`) ?? GEMINI_LIVE_URL;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new Error(`${ctx}: url ${url} is not a URL`);
+  }
+  // The key travels in a header: wss only, except to this machine or the LAN (a test server, a proxy).
+  if (u.protocol !== "wss:" && !(u.protocol === "ws:" && isLocalHost(u.hostname))) throw new Error(`${ctx}: url must be a wss:// address (ws:// only for a loopback or private-range host)`);
+  if (u.username || u.password) throw new Error(`${ctx}: url carries credentials; the key goes in apiKeyEnv`);
+  const apiKey = env[apiKeyEnv]?.trim() || undefined;
+  return { spec: { name, kind: "gemini", apiKeyEnv, model, url, ...(apiKey ? { apiKey } : {}) }, ...(apiKey ? {} : { off: `${apiKeyEnv} is not set` }) };
 }
 
 /**

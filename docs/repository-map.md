@@ -748,13 +748,14 @@ Actions run from the command box and the Shortcuts panel (docs/shortcuts.md):
 Speech for apps and the panel, one contract over several providers (docs/speech.md):
 
 - `index.ts` (what the rest of ai-space imports)
-- `types.ts` (capabilities, kinds, the adapter interface, errors, `languageHint`, `speechContext`: the person's terms merged into a dictation's context)
+- `types.ts` (capabilities, kinds, the adapter interface, errors, `languageHint`, `speechContext`: the person's terms merged into a dictation's context, `tidyTranscript`)
 - `config.ts` (`providers.yaml`'s `speech:` section, its `terms:`, and the built-in one-provider default)
 - `spec.ts` (the manifest's `speech:` section, `local-only`)
 - `voice-studio.ts` (the self-hosted adapter: the app here or on a peer, through the bus and the peer's app proxy)
 - `speech-server.ts` (the `speech-server` kind: a server that speaks the speech-server interface at its own addresses, the identity probe, the address chosen and re-chosen)
 - `openai.ts` (the `openai-compatible` adapter, to a vendor or through a model gateway: `gateway: space | magpie`)
 - `minimax.ts` (the `minimax` kind, docs/speech.md#kinds: MiniMax's own speech API, hex audio inside JSON; through a gateway provider its key and root, the call straight to MiniMax)
+- `gemini.ts` (the `gemini` kind, docs/speech.md#gemini: live transcription through Google's Live API, its frames translated into the Space's live protocol by a socket of this process)
 - `prices.ts` (a provider's `price:`, else the vendor's list price from `src/space/prices/`)
 - `wav.ts` (a WAV's length)
 - `store.ts` (the `speech_calls` ledger and sums)

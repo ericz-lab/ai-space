@@ -28,7 +28,7 @@ const defaultConnect: Connect = (url, headers) => new WebSocket(url, { headers }
 const CLOSE: Record<string, number> = { invalid_request: 4400, local_only: 4403, no_provider: 4404, unavailable: 4503 };
 
 /** `fixedTag`: the caller's tag stands and a `start` that names one is not asked (the assistant's dictation is always `voice-input`). */
-export function liveAttachment(opts: { service: SpeechService; caller: SpeechCaller; fixedTag?: boolean; connect?: Connect; log?: (line: string) => void }): WsAttachment {
+export function liveAttachment(opts: { service: Pick<SpeechService, "live" | "terms">; caller: SpeechCaller; fixedTag?: boolean; connect?: Connect; log?: (line: string) => void }): WsAttachment {
   const connect = opts.connect ?? defaultConnect;
   let client: ServerWebSocket<WsData> | undefined;
   let session: LiveSession | undefined;
@@ -141,8 +141,8 @@ export function liveAttachment(opts: { service: SpeechService; caller: SpeechCal
       else if (event.type === "error") {
         const code = typeof event.code === "string" ? event.code : "error";
         const message = `${candidate.name}: ${code}: ${typeof event.message === "string" ? event.message : "live transcription failed"}`;
-        // A busy GPU is a capacity limit, like a rate limit: the cell rests a minute.
-        providerError = { message, kind: code === "busy" ? "rate" : "other" };
+        // A busy GPU is a capacity limit, like a rate limit: the cell rests a minute. An API's refused key or rate limit (gemini.ts) reads as such.
+        providerError = { message, kind: code === "busy" || code === "rate_limited" ? "rate" : code === "auth" ? "auth" : "other" };
       }
       send(event);
     };
