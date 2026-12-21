@@ -86,6 +86,21 @@ export function livedeskPrompt(o: PromptOptions): string {
 }
 
 /**
+ * What the cascade (docs/livedesk.md#cascade) adds to the voice prompt, where `livedeskPrompt` says what is
+ * true of a realtime model only: the person is heard through speech recognition, the answer is read out by
+ * speech synthesis, and the screen comes as one picture a request (or, with vision off, not at all).
+ */
+export function cascadeLines(o: { vision: boolean }): string {
+  return [
+    "",
+    "In this session the person's words reach you as text from speech recognition, which can be wrong: read them for what was most likely said. Your words are read aloud: plain spoken sentences, no markdown, lists, code or emoji.",
+    o.vision
+      ? "The screen reaches you as one picture with each request (the newest sharp screenshot, else the newest view), not as a stream; older pictures are not kept."
+      : "You cannot see the screen in this session: no picture reaches you, whatever is said above about frames and screenshots. Learn what is on it from tool results and the person's words, and never claim to see it.",
+  ].join("\n");
+}
+
+/**
  * How the voice model acts in operator mode (docs/livedesk.md#the-operator): it hands screen work to the
  * Operator and reports what comes back; only one-shot system actions stay its own (desk).
  */
