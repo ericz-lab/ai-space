@@ -760,7 +760,7 @@ Speech for apps and the panel, one contract over several providers (docs/speech.
 - `wav.ts` (a WAV's length)
 - `store.ts` (the `speech_calls` ledger and sums)
 - `service.ts` (choosing a provider, fallback on account and link failures, voices, local-only, status cells, rows)
-- `live.ts` (`WS /api/speech/live` between the client and a provider's socket)
+- `live.ts` (`WS /api/speech/live` between the client and a provider's socket; `openLive`, the same relay for a session inside this process)
 - `api.ts` (`/api/speech/*` and the older `/api/voice*` routes)
 - `testing.ts` (a WAV for tests).
 

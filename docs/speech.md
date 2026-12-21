@@ -274,6 +274,8 @@ Before a call, the voice is checked against the provider's list: `voice-studio`'
 
 The Space holds at most 640 frames (about a minute of speech) while the provider's socket opens. Each session is one ledger row: the seconds of audio the client sent, the characters of final text, how it ended.
 
+Inside ai-space a session needs no socket of its own: `openLive({ service, caller, start, onEvent, onClose })` in `live.ts` drives the same relay through an in-memory stand-in for the client's socket and answers `{ send(pcm), stop(), cancel(), closed }`, so the provider, the fallback, the terms and the ledger row are those above. `send` takes 16 kHz PCM of any length and cuts it into frames of at most 100 ms; `onEvent` gets each event as the protocol sends it; `cancel` closes the provider's socket and writes the row at once. Live Desk's [cascade](livedesk.md#cascade) hears through it.
+
 A browser socket must come from the panel's origin, as for `/api/voice/realtime`; an app's backend connects with its token in the `Authorization` header (`/api/assistant/speech/live` for the person's dictation through the [assistant](#assistant)).
 
 ## Languages
@@ -348,4 +350,4 @@ Callers in apps, each in its own repository and deployed on its own: an app that
 
 ## Code
 
-`src/space/speech/`: `types.ts` (capabilities, requests and answers, the adapter interface, `SpeechError`, `speechContext`), `config.ts` (`providers.yaml`'s `speech:` section, its `terms:`, and the built-in default), `spec.ts` (the manifest's `speech:` section), `voice-studio.ts`, `speech-server.ts` (the identity probe, the choice of address), `openai.ts`, `minimax.ts` and `gemini.ts` (the adapters), `wav.ts` (a WAV's length, cutting and wrapping one), `prices.ts` (reading vendor list prices from `src/space/prices/`), `store.ts` (the `speech_calls` ledger), `service.ts` (choosing, fallback, voices, local-only, status cells, rows), `live.ts` (the live session between the client and the provider's socket), `api.ts` (the routes, the compatibility routes, the assistant routes).
+`src/space/speech/`: `types.ts` (capabilities, requests and answers, the adapter interface, `SpeechError`, `speechContext`), `config.ts` (`providers.yaml`'s `speech:` section, its `terms:`, and the built-in default), `spec.ts` (the manifest's `speech:` section), `voice-studio.ts`, `speech-server.ts` (the identity probe, the choice of address), `openai.ts`, `minimax.ts` and `gemini.ts` (the adapters), `wav.ts` (a WAV's length, cutting and wrapping one), `prices.ts` (reading vendor list prices from `src/space/prices/`), `store.ts` (the `speech_calls` ledger), `service.ts` (choosing, fallback, voices, local-only, status cells, rows), `live.ts` (the live session between the client and the provider's socket, and `openLive` for a session inside this process), `api.ts` (the routes, the compatibility routes, the assistant routes).
