@@ -5,7 +5,7 @@ import { livedeskPrompt } from "./prompt.ts";
 describe("loadLivedeskConfig", () => {
   test("defaults: off, 2m idle, 30m max, the built-in deny list", () => {
     const { config, warnings } = loadLivedeskConfig({});
-    expect(config).toEqual({ enabled: false, model: "", idleMs: 120_000, maxMs: 1_800_000, denyApps: [...BUILTIN_DENY_APPS], viewOnly: false, foreground: false, privateInput: true, borrowPointer: true, briefFront: true, fake: false, operatorModel: "", operator: true, operatorEffort: "", endSilenceMs: 1200, voice: "auto", cascadeModel: "", cascadeVision: true, cascadeSpeak: true, cascadeEffort: "" });
+    expect(config).toEqual({ enabled: false, model: "", idleMs: 120_000, maxMs: 1_800_000, denyApps: [...BUILTIN_DENY_APPS], viewOnly: false, foreground: false, privateInput: true, borrowPointer: true, briefFront: true, fake: false, operatorModel: "", operator: true, operatorEffort: "", endSilenceMs: 1200, voice: "auto", cascadeModel: "", cascadeVision: true, cascadeSpeak: true, cascadeEffort: "", cascadeLive: true });
     expect(warnings).toEqual([]);
   });
 
@@ -29,9 +29,9 @@ describe("loadLivedeskConfig", () => {
   });
 
   test("the voice: auto by default, realtime or cascade forced; the cascade's model, pictures, speech and effort", () => {
-    const { config, warnings } = loadLivedeskConfig({ SPACE_LIVEDESK_VOICE: "Cascade", SPACE_LIVEDESK_CASCADE_MODEL: "ds/deepseek-chat", SPACE_LIVEDESK_CASCADE_VISION: "0", SPACE_LIVEDESK_CASCADE_SPEAK: "off", SPACE_LIVEDESK_CASCADE_EFFORT: "low" });
+    const { config, warnings } = loadLivedeskConfig({ SPACE_LIVEDESK_VOICE: "Cascade", SPACE_LIVEDESK_CASCADE_MODEL: "ds/deepseek-chat", SPACE_LIVEDESK_CASCADE_VISION: "0", SPACE_LIVEDESK_CASCADE_SPEAK: "off", SPACE_LIVEDESK_CASCADE_EFFORT: "low", SPACE_LIVEDESK_CASCADE_LIVE: "0" });
     expect(warnings).toEqual([]);
-    expect(config).toMatchObject({ voice: "cascade", cascadeModel: "ds/deepseek-chat", cascadeVision: false, cascadeSpeak: false, cascadeEffort: "low" });
+    expect(config).toMatchObject({ voice: "cascade", cascadeModel: "ds/deepseek-chat", cascadeVision: false, cascadeSpeak: false, cascadeEffort: "low", cascadeLive: false });
     expect(loadLivedeskConfig({ SPACE_LIVEDESK_VOICE: "realtime" }).config.voice).toBe("realtime");
     const bad = loadLivedeskConfig({ SPACE_LIVEDESK_VOICE: "phone", SPACE_LIVEDESK_CASCADE_MODEL: "deepseek", SPACE_LIVEDESK_CASCADE_EFFORT: "max" });
     expect(bad.config).toMatchObject({ voice: "auto", cascadeModel: "", cascadeEffort: "" });

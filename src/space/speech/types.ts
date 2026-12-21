@@ -15,7 +15,7 @@ export const SPEECH_ROLES = ["asr", "tts", "live"] as const;
 export type SpeechRole = (typeof SPEECH_ROLES)[number];
 export const ROLE_CAPABILITY: Record<SpeechRole, SpeechCapability> = { asr: "transcribe", tts: "speak", live: "live" };
 
-export const SPEECH_KINDS = ["voice-studio", "speech-server", "openai-compatible", "minimax", "dashscope"] as const;
+export const SPEECH_KINDS = ["voice-studio", "speech-server", "openai-compatible", "minimax", "gemini", "dashscope"] as const;
 export type SpeechKind = (typeof SPEECH_KINDS)[number];
 
 /** The capabilities of each kind, known without calling it, so the file can be checked when it loads. */
@@ -24,6 +24,7 @@ export const KIND_CAPABILITIES: Record<SpeechKind, readonly SpeechCapability[]> 
   "speech-server": ["transcribe", "live", "speak"],
   "openai-compatible": ["transcribe", "speak"],
   minimax: ["transcribe", "speak"],
+  gemini: ["live"],
   // Reserved: a file naming it loads, the provider is off (docs/speech.md#later).
   dashscope: [],
 };
@@ -118,9 +119,26 @@ export type MinimaxSpec = {
   gateway?: { via: "space"; provider: string };
 };
 
+/**
+ * Google's Live API transcription model (docs/speech.md#gemini): live only, its frames translated into the
+ * Space's live protocol by `gemini.ts`. A cloud API, unpriced.
+ */
+export type GeminiSpec = {
+  name: string;
+  kind: "gemini";
+  /** The variable that holds the key; default `GEMINI_API_KEY`. */
+  apiKeyEnv: string;
+  /** The key read from `apiKeyEnv` at load; never written anywhere. */
+  apiKey?: string;
+  /** The Live API model, without `models/`: default `gemini-transcribe-live-1`. */
+  model: string;
+  /** The Live API's socket (`wss://…BidiGenerateContent`); a test or a proxy may give another. */
+  url: string;
+};
+
 export type DashscopeSpec = { name: string; kind: "dashscope"; apiKeyEnv?: string };
 
-export type ProviderSpec = VoiceStudioSpec | SpeechServerSpec | OpenAiSpec | MinimaxSpec | DashscopeSpec;
+export type ProviderSpec = VoiceStudioSpec | SpeechServerSpec | OpenAiSpec | MinimaxSpec | GeminiSpec | DashscopeSpec;
 
 export type SpeechConfig = {
   providers: ProviderSpec[];
@@ -181,6 +199,20 @@ function cut(parts: string[], room: number): string {
     return words ? (out ? `${out}, ${words}` : words) : out;
   }
   return out;
+}
+
+/** A CJK character, or a CJK or full-width mark: no space belongs next to one inside a Chinese or Japanese line. */
+const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\u3000-\\u303f\\uff00-\\uffef";
+const STRAY_SPACE = new RegExp(`(?<=[${CJK},.!?;:])\\s+(?=[${CJK}])|(?<=[${CJK}])\\s+(?=[${CJK},.!?;:])`, "gu");
+
+/**
+ * A transcript's text with its whitespace tidied: runs of it made one space, the ends trimmed, and none left
+ * between two CJK characters (or a CJK character and a mark), where a recognizer's draft puts stray ones
+ * ("然后 打开谷歌浏览器, 新建" → "然后打开谷歌浏览器,新建"). Spaces between Latin words, and between a Latin word
+ * and a CJK one, stay. Joining a session's segments with spaces and tidying gives one line in either script.
+ */
+export function tidyTranscript(text: string): string {
+  return text.replace(/\s+/g, " ").trim().replace(STRAY_SPACE, "");
 }
 
 /** Who is calling, for the ledger and the bus record: an app, or `space` for the operator and the panel. */

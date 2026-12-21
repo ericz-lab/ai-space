@@ -23,6 +23,7 @@ import { DEFAULT_END_SILENCE_MS } from "./gemini.ts";
  *   SPACE_LIVEDESK_CASCADE_VISION=1  0 = the cascade sends no pictures (a text-only model)
  *   SPACE_LIVEDESK_CASCADE_SPEAK=1   0 = the cascade answers in captions only, no speech synthesis
  *   SPACE_LIVEDESK_CASCADE_EFFORT=   the cascade model's reasoning_effort, as the Operator's
+ *   SPACE_LIVEDESK_CASCADE_LIVE=1    0 = the cascade transcribes each utterance whole, never through a live session (captions while speaking)
  *   SPACE_LIVEDESK_FAKE=0            1 = a dry run: a scripted model and a desk that records only (fake_model.ts); turns Live Desk on
  *
  * Parsed the way desktop/config.ts parses its own: a bad value is replaced by the default with a warning,
@@ -79,6 +80,8 @@ export type LivedeskConfig = {
   /** The cascade speaks (off: captions only). */
   cascadeSpeak: boolean;
   cascadeEffort: string;
+  /** The cascade hears through the speech layer's live sessions when a live provider can be used (off: whole-utterance transcription only). */
+  cascadeLive: boolean;
 };
 
 export const VOICE_MODES = ["auto", "realtime", "cascade"] as const;
@@ -232,7 +235,7 @@ export function loadLivedeskConfig(env: Record<string, string | undefined> = pro
 
   return {
     // The dry run is a way to see Live Desk at all: it needs no second switch.
-    config: { enabled: isOn(env.SPACE_LIVEDESK) || fake, model, idleMs, maxMs, denyApps, viewOnly: isOn(env.SPACE_LIVEDESK_VIEW_ONLY), foreground: isOn(env.SPACE_LIVEDESK_FOREGROUND), privateInput: !isOff(env.SPACE_LIVEDESK_PRIVATE_INPUT), borrowPointer: !isOff(env.SPACE_LIVEDESK_BORROW_POINTER), briefFront: !isOff(env.SPACE_LIVEDESK_BRIEF_FRONT), fake, operatorModel, operator: !isOff(env.SPACE_LIVEDESK_OPERATOR), operatorEffort, endSilenceMs, voice, cascadeModel, cascadeVision: !isOff(env.SPACE_LIVEDESK_CASCADE_VISION), cascadeSpeak: !isOff(env.SPACE_LIVEDESK_CASCADE_SPEAK), cascadeEffort },
+    config: { enabled: isOn(env.SPACE_LIVEDESK) || fake, model, idleMs, maxMs, denyApps, viewOnly: isOn(env.SPACE_LIVEDESK_VIEW_ONLY), foreground: isOn(env.SPACE_LIVEDESK_FOREGROUND), privateInput: !isOff(env.SPACE_LIVEDESK_PRIVATE_INPUT), borrowPointer: !isOff(env.SPACE_LIVEDESK_BORROW_POINTER), briefFront: !isOff(env.SPACE_LIVEDESK_BRIEF_FRONT), fake, operatorModel, operator: !isOff(env.SPACE_LIVEDESK_OPERATOR), operatorEffort, endSilenceMs, voice, cascadeModel, cascadeVision: !isOff(env.SPACE_LIVEDESK_CASCADE_VISION), cascadeSpeak: !isOff(env.SPACE_LIVEDESK_CASCADE_SPEAK), cascadeEffort, cascadeLive: !isOff(env.SPACE_LIVEDESK_CASCADE_LIVE) },
     warnings,
   };
 }

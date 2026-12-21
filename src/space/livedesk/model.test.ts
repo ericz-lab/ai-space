@@ -78,7 +78,7 @@ describe("resolveCascade", () => {
   const yaml = "providers:\n  ds:\n    openai: 'http://127.0.0.1:9/v1'\n    apiKeyEnv: K\n    models: [deepseek-chat]\n  claude:\n    messages: 'http://127.0.0.1:9'\n    apiKeyEnv: K\n    models: [sonnet]\n";
   const g = gateway(yaml);
   const gw = { link: g.link, providerOff: (n: string) => g.providerOff(n), realtime: g.realtime.bind(g), realtimeModels: () => [], realtimeFailed: () => {}, priceOf: () => undefined };
-  const cfg = (cascadeModel: string) => ({ cascadeModel, cascadeVision: true, cascadeSpeak: true, cascadeEffort: "", endSilenceMs: 1200 });
+  const cfg = (cascadeModel: string) => ({ cascadeModel, cascadeVision: true, cascadeSpeak: true, cascadeEffort: "", endSilenceMs: 1200, cascadeLive: true });
   const speech = (deaf?: string) => ({ transcribe: async () => ({ result: { text: "", language: "", segments: [] }, call: {} }), speak: async () => ({ audio: new ArrayBuffer(0), contentType: "audio/wav", voices: [], call: {} }), transcribeUnavailable: () => deaf }) as unknown as Parameters<typeof resolveCascade>[2];
 
   test("a usable chat model and a speech layer that hears: the cascade", () => {

@@ -47,7 +47,9 @@ describe("Endpointer", () => {
     const e = new Endpointer(tuning);
     feed(e, 1000);
     const a = feed(e, 1000, 4000);
-    expect(a).toEqual([{ type: "start" }]);
+    expect(a).toEqual([{ type: "start", pcm: expect.any(Uint8Array) }]);
+    // The pre-roll and the voice that started it.
+    expect((a[0] as { pcm: Uint8Array }).pcm.byteLength / VAD_BYTES_PER_MS).toBe(300 + 200);
     expect(e.inSpeech).toBe(true);
     expect(e.voicedMs).toBe(1000);
     const b = feed(e, 1000);

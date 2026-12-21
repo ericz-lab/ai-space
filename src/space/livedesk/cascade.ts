@@ -1,7 +1,8 @@
 import { type Fields, isFields } from "../decode.ts";
 import type { GatewayLink } from "../gateway/types.ts";
+import { type LiveClient, openLive } from "../speech/live.ts";
 import type { SpeechService } from "../speech/service.ts";
-import { languageHint, type SpeechCaller } from "../speech/types.ts";
+import { languageHint, type SpeechCaller, tidyTranscript } from "../speech/types.ts";
 import { pcm16Wav, wavLayout } from "../speech/wav.ts";
 import { chatFailure, OperatorModelError, parseChat, postGatewayChat } from "./operator.ts";
 import { cascadeLines } from "./prompt.ts";
@@ -14,7 +15,8 @@ import { Endpointer, VAD_TUNING, type VadEvent } from "./vad.ts";
  * ordinary chat model with tools, speech synthesis, behind the same `RealtimeAdapter` as Gemini Live, so the
  * session core, the tools, the Operator and the client do not know which one they talk to.
  *
- *   mic PCM ─► Endpointer (vad.ts) ─► utterance WAV ─► SpeechService.transcribe ─► user line
+ *   mic PCM ─► Endpointer (vad.ts) ─► a live session per utterance (openLive): partials as captions, finals ─► user line
+ *                                   └► else, or when it fails: the utterance WAV ─► SpeechService.transcribe ─► user line
  *     ─► chat/completions through the built-in gateway (streamed: words, tool calls, usage)
  *     ─► sentences ─► SpeechService.speak ─► 16-bit PCM WAV ─► 24 kHz pieces of 100 ms ─► `audio`
  *
@@ -23,8 +25,8 @@ import { Endpointer, VAD_TUNING, type VadEvent } from "./vad.ts";
  * placeholder there, and its real result comes later as a line of the person's side that names the call.
  */
 
-/** The speech layer as the cascade uses it. */
-export type CascadeSpeech = Pick<SpeechService, "transcribe" | "speak">;
+/** The speech layer as the cascade uses it: files and speech, and live sessions (`openLive`) when it may. */
+export type CascadeSpeech = Pick<SpeechService, "transcribe" | "speak" | "live" | "liveUnavailable" | "terms">;
 
 /** The ledger's caller of the cascade's speech calls (SpeechService records them itself). */
 export const CASCADE_CALLER: SpeechCaller = { app: "space", tag: "livedesk" };
@@ -53,6 +55,10 @@ export const RETRY_MS = 1000;
 const RETRY_MAX_MS = 5000;
 /** Recognition failures in a row that end the session (the speech layer is not there). */
 export const TRANSCRIBE_FAILURES = 3;
+/** After the utterance ended, how long its live session may take to say `done` before the WAV is transcribed instead. */
+export const LIVE_DONE_MS = 4000;
+/** Live sessions that failed in a row after which the session only transcribes (each one costs the wait). */
+export const LIVE_FAILURES = 2;
 /** The tool message of a call whose result is still to come. */
 export const PLACEHOLDER = JSON.stringify({ status: "running", note: "the result comes later" });
 
@@ -66,6 +72,8 @@ export type CascadeOptions = {
   speak: boolean;
   /** `reasoning_effort`, as the Operator's; absent = the model's default. */
   effort?: string;
+  /** Hear through the speech layer's live sessions when a live provider can be used (`SPACE_LIVEDESK_CASCADE_LIVE`); else, and absent, whole-utterance transcription. */
+  live?: boolean;
   /** The pause that ends the person's utterance; 0 = 800 ms. */
   endSilenceMs: number;
   fetch?: typeof fetch;
@@ -277,6 +285,17 @@ export class ChatStream {
 type Picture = { jpeg: Uint8Array; seq: number };
 type SpeechJob = { text: string; controller: AbortController; state: "waiting" | "running" | "done"; pcm?: Uint8Array };
 type Request = { controller: AbortController; text: string; spokenUpTo: number };
+/** One utterance's live session: its finals and the draft under way; `result` the line once `done`, undefined when it failed or was cancelled. */
+type Hearing = {
+  client?: LiveClient;
+  finals: string[];
+  draft: string;
+  caption: string;
+  state: "open" | "done" | "failed" | "cancelled";
+  result: Promise<string | undefined>;
+  settle: (line: string | undefined) => void;
+  timer?: unknown;
+};
 
 /** A JPEG as an image_url data URL. */
 const dataUrl = (jpeg: Uint8Array) => `data:image/jpeg;base64,${Buffer.from(jpeg).toString("base64")}`;
@@ -324,6 +343,11 @@ class CascadeSession implements RealtimeSession {
   private transcribing = 0;
   private transcribeFailures = 0;
   private readonly hearAbort = new AbortController();
+  /** The live session of the utterance under way, if it has one. */
+  private live: Hearing | undefined;
+  /** Live sessions not ended yet (the one under way and those waiting for `done`): close cancels them. */
+  private lives = new Set<Hearing>();
+  private liveFailures = 0;
   /** The utterance under way started while the cascade was speaking or answering. */
   private overBusy = false;
   private bargedIn = false;
@@ -352,7 +376,11 @@ class CascadeSession implements RealtimeSession {
 
   sendAudio(pcm: Uint8Array): void {
     if (this.closed) return;
-    for (const e of this.vad.push(pcm)) this.heard(e);
+    // A piece of an utterance under way goes to its live session (the piece that starts one comes with its start).
+    const inUtterance = this.vad.inSpeech;
+    const events = this.vad.push(pcm);
+    if (inUtterance && this.live?.state === "open") this.live.client?.send(pcm);
+    for (const e of events) this.heard(e);
     if (this.vad.inSpeech && !this.bargedIn && this.vad.voicedMs >= BARGE_IN_MS && this.busy()) this.bargeIn();
   }
 
@@ -394,6 +422,8 @@ class CascadeSession implements RealtimeSession {
     if (this.closed) return;
     this.cutOwn();
     this.hearAbort.abort();
+    for (const h of [...this.lives]) this.cancelLive(h);
+    this.live = undefined;
     this.vad.reset();
     this.clock.clearTimeout(this.doneTimer);
     this.emit({ type: "closed", reason });
@@ -406,13 +436,108 @@ class CascadeSession implements RealtimeSession {
     if (e.type === "start") {
       this.overBusy = this.busy();
       this.bargedIn = false;
+      this.live = this.canHearLive() ? this.openLive(e.pcm) : undefined;
       return;
     }
+    const live = this.live;
+    this.live = undefined;
     // Over the cascade's own speech, too short to be barge-in: most likely its echo.
-    if (this.overBusy && !this.bargedIn && e.voicedMs < BARGE_IN_MS) return this.maybeIdle();
+    if (this.overBusy && !this.bargedIn && e.voicedMs < BARGE_IN_MS) {
+      if (live) this.cancelLive(live);
+      return this.maybeIdle();
+    }
     this.transcribing++;
+    // The WAV is built either way: it is what is transcribed when the live session gives nothing usable.
     const wav = pcm16Wav(e.pcm, 16_000, 1);
-    this.hearing = this.hearing.then(() => this.transcribe(wav));
+    if (live?.state === "open") {
+      live.client?.stop();
+      live.timer = this.clock.setTimeout(() => this.failLive(live, `no done within ${LIVE_DONE_MS / 1000} s of the end of the utterance`), LIVE_DONE_MS);
+    }
+    this.hearing = this.hearing.then(() => this.hear(wav, live));
+  }
+
+  // ───────────── hearing live ─────────────
+
+  /** Live is on, has not failed too often in this session, and the speech layer has a live provider for Live Desk. */
+  private canHearLive(): boolean {
+    if (!this.opts.live || this.liveFailures >= LIVE_FAILURES) return false;
+    return !this.opts.speech.liveUnavailable(CASCADE_CALLER);
+  }
+
+  /** A live session for the utterance that just started, sent its audio so far (the pre-roll included). */
+  private openLive(pcm: Uint8Array): Hearing {
+    let settle: (line: string | undefined) => void = () => {};
+    const result = new Promise<string | undefined>((r) => (settle = r));
+    const h: Hearing = { finals: [], draft: "", caption: "", state: "open", result, settle };
+    this.lives.add(h);
+    h.client = openLive({
+      service: this.opts.speech,
+      caller: CASCADE_CALLER,
+      start: { language: this.language },
+      onEvent: (e) => this.liveEvent(h, e),
+      onClose: (code, reason) => this.failLive(h, `the live session closed before done (${code}${reason ? ` ${reason}` : ""})`),
+    });
+    if (h.state === "open") h.client.send(pcm);
+    return h;
+  }
+
+  private liveEvent(h: Hearing, e: Fields): void {
+    if (h.state !== "open" || this.closed) return;
+    if (e.type === "partial" && typeof e.text === "string") h.draft = e.text;
+    else if (e.type === "final" && typeof e.text === "string") {
+      if (e.text.trim()) h.finals.push(e.text);
+      h.draft = "";
+    } else if (e.type === "done") return this.endLive(h, tidyTranscript(h.finals.join(" ")));
+    else if (e.type === "error") return this.failLive(h, `${typeof e.code === "string" ? e.code : "error"}: ${typeof e.message === "string" ? e.message : "live recognition failed"}`);
+    else return;
+    // The line so far, while the person speaks: the client shows it as the caption of their turn.
+    const caption = tidyTranscript([...h.finals, h.draft].join(" "));
+    if (caption && caption !== h.caption) {
+      h.caption = caption;
+      this.emit({ type: "transcript", role: "user", text: caption, final: false });
+    }
+  }
+
+  private endLive(h: Hearing, line: string): void {
+    if (h.state !== "open") return;
+    h.state = "done";
+    this.clock.clearTimeout(h.timer);
+    this.lives.delete(h);
+    this.liveFailures = 0;
+    h.settle(line);
+  }
+
+  /** The live session gave nothing usable: the utterance's WAV is transcribed instead. */
+  private failLive(h: Hearing, why: string): void {
+    if (h.state !== "open") return;
+    h.state = "failed";
+    this.clock.clearTimeout(h.timer);
+    this.lives.delete(h);
+    h.client?.cancel();
+    if (!this.closed) {
+      this.liveFailures++;
+      this.log(`cascade: live recognition failed (${why}), transcribing the utterance instead${this.liveFailures >= LIVE_FAILURES ? `; ${LIVE_FAILURES} in a row, so this session only transcribes from now on` : ""}`);
+    }
+    h.settle(undefined);
+  }
+
+  /** Not wanted any more (an echo, the session closed): the provider's socket closed, the row written, nothing heard. */
+  private cancelLive(h: Hearing): void {
+    if (h.state !== "open") return;
+    h.state = "cancelled";
+    this.clock.clearTimeout(h.timer);
+    this.lives.delete(h);
+    h.client?.cancel();
+    h.settle(undefined);
+  }
+
+  /** The utterance's line: its live session's when that gave one, else its WAV transcribed. */
+  private async hear(wav: ArrayBuffer, live: Hearing | undefined): Promise<void> {
+    const line = live ? await live.result : undefined;
+    if (this.closed) return;
+    if (line === undefined) return this.transcribe(wav);
+    this.transcribing--;
+    this.heardLine(line);
   }
 
   private async transcribe(wav: ArrayBuffer): Promise<void> {
@@ -432,6 +557,11 @@ class CascadeSession implements RealtimeSession {
     }
     this.transcribing--;
     if (this.closed) return;
+    this.heardLine(text);
+  }
+
+  /** The person's line: dropped when empty (noise), else their transcript and a new request. */
+  private heardLine(text: string): void {
     if (!text) return this.maybeIdle();
     this.emit({ type: "transcript", role: "user", text, final: true });
     this.startRequest(text);

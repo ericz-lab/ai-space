@@ -19,6 +19,8 @@ const START_DEADLINE_MS = 10_000;
 /** Version 1 of the protocol fixes the audio format. */
 const FORMAT = { format: "pcm_s16le", sample_rate: 16000, channels: 1 } as const;
 const BYTES_PER_SECOND = FORMAT.sample_rate * 2 * FORMAT.channels;
+/** The protocol's largest frame: 100 ms. */
+const MAX_FRAME_BYTES = BYTES_PER_SECOND / 10;
 
 export type Connect = (url: string, headers: Record<string, string>) => WebSocket;
 
@@ -28,7 +30,7 @@ const defaultConnect: Connect = (url, headers) => new WebSocket(url, { headers }
 const CLOSE: Record<string, number> = { invalid_request: 4400, local_only: 4403, no_provider: 4404, unavailable: 4503 };
 
 /** `fixedTag`: the caller's tag stands and a `start` that names one is not asked (the assistant's dictation is always `voice-input`). */
-export function liveAttachment(opts: { service: SpeechService; caller: SpeechCaller; fixedTag?: boolean; connect?: Connect; log?: (line: string) => void }): WsAttachment {
+export function liveAttachment(opts: { service: Pick<SpeechService, "live" | "terms">; caller: SpeechCaller; fixedTag?: boolean; connect?: Connect; log?: (line: string) => void }): WsAttachment {
   const connect = opts.connect ?? defaultConnect;
   let client: ServerWebSocket<WsData> | undefined;
   let session: LiveSession | undefined;
@@ -141,8 +143,8 @@ export function liveAttachment(opts: { service: SpeechService; caller: SpeechCal
       else if (event.type === "error") {
         const code = typeof event.code === "string" ? event.code : "error";
         const message = `${candidate.name}: ${code}: ${typeof event.message === "string" ? event.message : "live transcription failed"}`;
-        // A busy GPU is a capacity limit, like a rate limit: the cell rests a minute.
-        providerError = { message, kind: code === "busy" ? "rate" : "other" };
+        // A busy GPU is a capacity limit, like a rate limit: the cell rests a minute. An API's refused key or rate limit (gemini.ts) reads as such.
+        providerError = { message, kind: code === "busy" || code === "rate_limited" ? "rate" : code === "auth" ? "auth" : "other" };
       }
       send(event);
     };
@@ -244,6 +246,86 @@ export function liveAttachment(opts: { service: SpeechService; caller: SpeechCal
         }
       }
       finish();
+    },
+  };
+}
+
+/** What a session in this process says it starts with: the fields of the protocol's `start` it may set. */
+export type LiveStart = { language?: string; context?: string; provider?: string };
+
+/** One live session driven from this process (`openLive`). */
+export type LiveClient = {
+  /** 16 kHz s16le mono PCM, of any length: sent in frames of at most 100 ms. */
+  send(pcm: Uint8Array): void;
+  /** The audio ended: the remaining finals, then `done` and the close. */
+  stop(): void;
+  /** Abandon the session: the provider's socket is closed and the ledger row written now; no more events. */
+  cancel(): void;
+  /** The session ended: closed by either side. */
+  readonly closed: boolean;
+};
+
+/**
+ * A live session for a caller inside this process (Live Desk's cascade), through the same relay as a client's
+ * socket: `liveAttachment` driven through an in-memory stand-in for that socket, so the provider is chosen,
+ * failed over, held and recorded exactly as for `/api/speech/live`. `onEvent` gets each event of the protocol
+ * (`ready` with `provider`, `partial`, `final`, `done`, `error`) as live.ts sends it; `onClose` the close
+ * code and reason when the session ends on its own (not after `cancel`). The tag stands as the caller's.
+ */
+export function openLive(opts: {
+  service: Pick<SpeechService, "live" | "terms">;
+  caller: SpeechCaller;
+  start?: LiveStart;
+  onEvent: (event: Fields) => void;
+  onClose?: (code: number, reason: string) => void;
+  connect?: Connect;
+}): LiveClient {
+  const attachment = liveAttachment({ service: opts.service, caller: opts.caller, fixedTag: true, ...(opts.connect ? { connect: opts.connect } : {}) });
+  let closed = false;
+  // What live.ts uses of the client's socket: readyState, send, close.
+  const client = {
+    readyState: 1,
+    send(text: string) {
+      if (closed || typeof text !== "string") return;
+      let event: Fields | null = null;
+      try {
+        event = fieldsOrNull(JSON.parse(text));
+      } catch {
+        /* live.ts sends JSON only */
+      }
+      if (event) opts.onEvent(event);
+    },
+    close(code = 1000, reason = "") {
+      if (closed) return;
+      closed = true;
+      client.readyState = 3;
+      // As the server does when the socket closes: the attachment's close, which writes the row once.
+      attachment.close(ws, code, reason);
+      opts.onClose?.(code, reason);
+    },
+  };
+  const ws = client as unknown as ServerWebSocket<WsData>;
+  attachment.open(ws);
+  const s = opts.start ?? {};
+  attachment.message(ws, JSON.stringify({ type: "start", format: FORMAT.format, sample_rate: FORMAT.sample_rate, channels: FORMAT.channels, language: s.language ?? "", ...(s.context ? { context: s.context } : {}), ...(s.provider ? { provider: s.provider } : {}) }));
+  return {
+    send(pcm) {
+      for (let at = 0; at < pcm.byteLength && !closed; at += MAX_FRAME_BYTES) {
+        const piece = pcm.subarray(at, Math.min(pcm.byteLength, at + MAX_FRAME_BYTES));
+        attachment.message(ws, Buffer.from(piece.buffer, piece.byteOffset, piece.byteLength));
+      }
+    },
+    stop() {
+      if (!closed) attachment.message(ws, JSON.stringify({ type: "stop" }));
+    },
+    cancel() {
+      if (closed) return;
+      closed = true;
+      client.readyState = 3;
+      attachment.close(ws, 1000, "cancelled");
+    },
+    get closed() {
+      return closed;
     },
   };
 }

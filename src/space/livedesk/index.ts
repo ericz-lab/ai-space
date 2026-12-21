@@ -116,11 +116,13 @@ function chatModelProblem(gateway: Parameters<typeof createLivedesk>[0]["gateway
 
 /**
  * The cascade (docs/livedesk.md#cascade): `SPACE_LIVEDESK_CASCADE_MODEL` checked as the Operator's model is,
- * and the speech layer able to transcribe for Live Desk (`transcribeUnavailable`); else the reason it cannot run.
+ * and the speech layer able to transcribe for Live Desk (`transcribeUnavailable`); else the reason it cannot run. It hears
+ * through live sessions too (`SPACE_LIVEDESK_CASCADE_LIVE`, default on) when the speech layer has a live provider, but
+ * transcription stays required: it is what an utterance falls back to.
  */
 export function resolveCascade(
   gateway: Parameters<typeof createLivedesk>[0]["gateway"],
-  config: Pick<LivedeskConfig, "cascadeModel" | "cascadeVision" | "cascadeSpeak" | "cascadeEffort" | "endSilenceMs">,
+  config: Pick<LivedeskConfig, "cascadeModel" | "cascadeVision" | "cascadeSpeak" | "cascadeEffort" | "endSilenceMs" | "cascadeLive">,
   speech: Parameters<typeof createLivedesk>[0]["speech"],
   log?: (line: string) => void,
 ): RealtimeChoice {
@@ -131,5 +133,6 @@ export function resolveCascade(
   if (!speech) return { error: "the cascade needs the speech layer to hear the person, and this space has none" };
   const deaf = speech.transcribeUnavailable(CASCADE_CALLER);
   if (deaf) return { error: `the cascade cannot hear the person: ${deaf} (docs/speech.md)` };
-  return { adapter: new Cascade({ link: gateway.link, speech, vision: config.cascadeVision, speak: config.cascadeSpeak, ...(config.cascadeEffort ? { effort: config.cascadeEffort } : {}), endSilenceMs: config.endSilenceMs, ...(log ? { log } : {}) }), model: id };
+  // Live sessions when a live provider can be used (checked per utterance), else whole-utterance transcription as before.
+  return { adapter: new Cascade({ link: gateway.link, speech, vision: config.cascadeVision, speak: config.cascadeSpeak, live: config.cascadeLive, ...(config.cascadeEffort ? { effort: config.cascadeEffort } : {}), endSilenceMs: config.endSilenceMs, ...(log ? { log } : {}) }), model: id };
 }
