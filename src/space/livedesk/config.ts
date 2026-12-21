@@ -18,6 +18,11 @@ import { DEFAULT_END_SILENCE_MS } from "./gemini.ts";
  *   SPACE_LIVEDESK_OPERATOR=         0 = the voice model acts on the screen itself (single-model mode); default on when an Operator model is set
  *   SPACE_LIVEDESK_OPERATOR_EFFORT=  the Operator's reasoning_effort (minimal, low, medium, high); empty = the model's default
  *   SPACE_LIVEDESK_END_SILENCE_MS=1200  the pause in ms that ends the person's turn (the vendor's VAD); 0 = the vendor's default (about 800)
+ *   SPACE_LIVEDESK_VOICE=auto        realtime, cascade, or auto: the realtime model when one resolves, else the cascade when its model is set
+ *   SPACE_LIVEDESK_CASCADE_MODEL=    provider/model of a gateway chat model on an openai base: the cascade's (speech recognition, it, speech synthesis)
+ *   SPACE_LIVEDESK_CASCADE_VISION=1  0 = the cascade sends no pictures (a text-only model)
+ *   SPACE_LIVEDESK_CASCADE_SPEAK=1   0 = the cascade answers in captions only, no speech synthesis
+ *   SPACE_LIVEDESK_CASCADE_EFFORT=   the cascade model's reasoning_effort, as the Operator's
  *   SPACE_LIVEDESK_FAKE=0            1 = a dry run: a scripted model and a desk that records only (fake_model.ts); turns Live Desk on
  *
  * Parsed the way desktop/config.ts parses its own: a bad value is replaced by the default with a warning,
@@ -63,9 +68,21 @@ export type LivedeskConfig = {
   operatorModel: string;
   operator: boolean;
   operatorEffort: string;
-  /** The pause that ends the person's turn, for the realtime model's voice activity detection (gemini.ts `LiveTuning`); 0 = the vendor's default. */
+  /** The pause that ends the person's turn, for the realtime model's voice activity detection (gemini.ts `LiveTuning`); 0 = the vendor's default. The cascade's endpointer uses it too (0 = 800 ms). */
   endSilenceMs: number;
+  /** Which voice (docs/livedesk.md#cascade): `auto` the realtime model when one resolves, else the cascade when `cascadeModel` is set. */
+  voice: VoiceMode;
+  /** The cascade's chat model, `provider/model`; empty when none is set. */
+  cascadeModel: string;
+  /** The cascade sends pictures (off for a text-only model). */
+  cascadeVision: boolean;
+  /** The cascade speaks (off: captions only). */
+  cascadeSpeak: boolean;
+  cascadeEffort: string;
 };
+
+export const VOICE_MODES = ["auto", "realtime", "cascade"] as const;
+export type VoiceMode = (typeof VOICE_MODES)[number];
 
 export type LivedeskLoad = { config: LivedeskConfig; warnings: string[] };
 
@@ -177,6 +194,24 @@ export function loadLivedeskConfig(env: Record<string, string | undefined> = pro
     operatorEffort = "";
   }
 
+  let voice: VoiceMode = "auto";
+  const rawVoice = env.SPACE_LIVEDESK_VOICE?.trim().toLowerCase() ?? "";
+  if (rawVoice) {
+    const mode = VOICE_MODES.find((m) => m === rawVoice);
+    if (mode) voice = mode;
+    else warnings.push(`SPACE_LIVEDESK_VOICE "${rawVoice}" is not one of ${VOICE_MODES.join(", ")}; using auto`);
+  }
+  let cascadeModel = env.SPACE_LIVEDESK_CASCADE_MODEL?.trim() ?? "";
+  if (cascadeModel && !MODEL_PATTERN.test(cascadeModel)) {
+    warnings.push(`SPACE_LIVEDESK_CASCADE_MODEL "${cascadeModel}" is not provider/model; no cascade`);
+    cascadeModel = "";
+  }
+  let cascadeEffort = env.SPACE_LIVEDESK_CASCADE_EFFORT?.trim().toLowerCase() ?? "";
+  if (cascadeEffort && !EFFORTS.includes(cascadeEffort)) {
+    warnings.push(`SPACE_LIVEDESK_CASCADE_EFFORT "${cascadeEffort}" is not one of ${EFFORTS.join(", ")}; using the model's default`);
+    cascadeEffort = "";
+  }
+
   let endSilenceMs = DEFAULT_END_SILENCE_MS;
   const rawSilence = env.SPACE_LIVEDESK_END_SILENCE_MS?.trim();
   if (rawSilence) {
@@ -197,7 +232,7 @@ export function loadLivedeskConfig(env: Record<string, string | undefined> = pro
 
   return {
     // The dry run is a way to see Live Desk at all: it needs no second switch.
-    config: { enabled: isOn(env.SPACE_LIVEDESK) || fake, model, idleMs, maxMs, denyApps, viewOnly: isOn(env.SPACE_LIVEDESK_VIEW_ONLY), foreground: isOn(env.SPACE_LIVEDESK_FOREGROUND), privateInput: !isOff(env.SPACE_LIVEDESK_PRIVATE_INPUT), borrowPointer: !isOff(env.SPACE_LIVEDESK_BORROW_POINTER), briefFront: !isOff(env.SPACE_LIVEDESK_BRIEF_FRONT), fake, operatorModel, operator: !isOff(env.SPACE_LIVEDESK_OPERATOR), operatorEffort, endSilenceMs },
+    config: { enabled: isOn(env.SPACE_LIVEDESK) || fake, model, idleMs, maxMs, denyApps, viewOnly: isOn(env.SPACE_LIVEDESK_VIEW_ONLY), foreground: isOn(env.SPACE_LIVEDESK_FOREGROUND), privateInput: !isOff(env.SPACE_LIVEDESK_PRIVATE_INPUT), borrowPointer: !isOff(env.SPACE_LIVEDESK_BORROW_POINTER), briefFront: !isOff(env.SPACE_LIVEDESK_BRIEF_FRONT), fake, operatorModel, operator: !isOff(env.SPACE_LIVEDESK_OPERATOR), operatorEffort, endSilenceMs, voice, cascadeModel, cascadeVision: !isOff(env.SPACE_LIVEDESK_CASCADE_VISION), cascadeSpeak: !isOff(env.SPACE_LIVEDESK_CASCADE_SPEAK), cascadeEffort },
     warnings,
   };
 }

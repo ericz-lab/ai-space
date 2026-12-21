@@ -1108,7 +1108,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const desktopRoutes = createDesktopRoutes({ service: desktop, name: config.name, hub: peers, link: peerLink, localViewer: (req, server) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) }) });
   // Live Desk (docs/livedesk.md): a realtime model that hears, sees and acts on this machine's screen; off by default,
   // its socket only for a person's client or panel on this machine (the desktop's `here` test).
-  const livedesk = createLivedesk({ env, dataDir: ws.data, gateway: modelGateway, model, delegateModel: () => appModels.resolve(SPACE_APP, LIVEDESK_DELEGATE_TAG).model, localViewer: (req, server) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) }) });
+  const livedesk = createLivedesk({ env, dataDir: ws.data, gateway: modelGateway, model, speech, delegateModel: () => appModels.resolve(SPACE_APP, LIVEDESK_DELEGATE_TAG).model, localViewer: (req, server) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) }) });
 
   // This Space as a peer (docs/peers.md): the same /api/peer/* handlers behind SPACE_HUB_TOKEN over HTTPS and behind a
   // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant.

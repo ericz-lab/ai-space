@@ -683,8 +683,10 @@ export type LivedeskStatus = {
   ok: true;
   /** SPACE_LIVEDESK=1. */
   on: boolean;
-  /** The realtime model a session would use. */
+  /** The voice model a session would use: the realtime model, or the cascade's chat model. */
   model?: string;
+  /** Which voice that is (docs/livedesk.md#cascade): a realtime model, or the cascade of speech recognition, a chat model and speech synthesis. Absent in the dry run. */
+  voice?: "realtime" | "cascade";
   /**
    * The Operator (docs/livedesk.md#the-operator): `on` when the voice model hands screen work to it, its model,
    * and `note` saying why the session runs in single-model mode when it is off.

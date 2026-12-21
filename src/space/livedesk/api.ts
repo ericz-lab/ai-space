@@ -42,7 +42,7 @@ type Handler = (req: Request & { params: Record<string, string> }, server: Serve
 export type LiveAttachment = WsAttachment & { abandon(): void };
 
 /** `provider`: told `modelFailed` when the model failed a session (the gateway rests it). */
-export type RealtimeChoice = { adapter: RealtimeAdapter; model: string; provider?: string } | { error: string };
+export type RealtimeChoice = { adapter: RealtimeAdapter; model: string; provider?: string; /** Which voice (docs/livedesk.md#cascade); absent in the dry run. */ voice?: "realtime" | "cascade" } | { error: string };
 
 /**
  * The Operator (docs/livedesk.md#the-operator): its model and a maker of one per run; `off` with the reason
@@ -102,7 +102,7 @@ export class LivedeskService {
     if ("error" in op) missing.push(op.error);
     if (c.enabled) missing.push(...(await this.hostMissing()));
     const operator = "make" in op ? { on: true, model: op.model } : { on: false, ...("off" in op ? { note: op.off } : {}) };
-    return { ok: true, on: c.enabled, ...("model" in model ? { model: model.model } : {}), operator, viewOnly: c.viewOnly, active: this.taken, idleMs: c.idleMs, maxMs: c.maxMs, missing };
+    return { ok: true, on: c.enabled, ...("model" in model ? { model: model.model, ...(model.voice ? { voice: model.voice } : {}) } : {}), operator, viewOnly: c.viewOnly, active: this.taken, idleMs: c.idleMs, maxMs: c.maxMs, missing };
   }
 
   private operatorChoice(): OperatorChoice {

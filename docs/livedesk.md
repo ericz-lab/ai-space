@@ -29,7 +29,7 @@ The voice model (Gemini Live first) takes the microphone's audio and the screen'
 Three conditions, each checked in the tests of the part that owns it:
 
 1. **Continuous input.** Audio goes up as recorded; the screen goes up as low-rate frames whenever the picture changes, not once per step.
-2. **Native audio.** No speech-to-text step in front of the model, no text-to-speech behind it.
+2. **Native audio.** No speech-to-text step in front of the model, no text-to-speech behind it. A Space without a realtime model can still run the voice as a [cascade](#cascade) of exactly those steps, with what that costs in latency.
 3. **Nothing blocks.** The session's event loop never awaits a tool. Tools run in an action queue beside it; each result goes back when its tool ends, mostly `when_idle` ([Tools](#tools)).
 
 ## Shape
@@ -568,6 +568,29 @@ So `LIVE_TUNING` in gemini.ts now sends `silenceDurationMs: 1200` (`DEFAULT_END_
 - A locked screen ends the session (the desktop's own rule).
 - The socket is local only: this machine's client or panel. A session costs by the minute, so one with no speech and no action for `SPACE_LIVEDESK_IDLE` (2 minutes) is ended, and none runs longer than `SPACE_LIVEDESK_MAX` (30 minutes).
 
+## Cascade
+
+A Space with no realtime model, or one that would rather pay for a cheap text model (DeepSeek, say), runs the voice as a cascade: speech recognition, an ordinary chat model with the session's tools, speech synthesis. It is one more `RealtimeAdapter` (`Cascade` in `cascade.ts`, chosen by `SPACE_LIVEDESK_VOICE`, [Configuration](#configuration)): the session core, the tools, the Operator, the overlay and the client are the same ones, and do not know which voice they talk to. It works in operator mode and in single-model mode, with the tool declarations the session passes in.
+
+```
+mic 16 kHz PCM ─► endpointer (vad.ts) ─► utterance WAV ─► speech layer: transcribe ─► the person's line
+                                                                                          │
+speaker ◄─ 24 kHz PCM, 100 ms pieces ◄─ speech layer: speak, sentence by sentence ◄─ chat/completions through the gateway, streamed
+```
+
+- **Hearing.** The adapter finds the person's utterances itself (`Endpointer` in vad.ts): each microphone piece's RMS against a noise floor that follows the quiet between words; speech starts after 200 ms of voiced audio, an utterance ends after `SPACE_LIVEDESK_END_SILENCE_MS` of non-speech (1200 ms; 0 is 800 ms here), 300 ms from before its start are kept, and one is cut at 60 s. Each utterance goes to the speech layer as a WAV (`SpeechService.transcribe`, caller `space` / `livedesk`, the session's language as the speech layer's hint, no context), one after another in order. An empty result starts nothing. A failed recognition is logged; three in a row end the session (`error`, not retryable).
+- **Thinking.** Each turn is one chat/completions request through the built-in gateway, with the same link and kind of token as the Operator (`postGatewayChat` in operator.ts), streamed (`stream: true`, the usage of the last chunk, the tool calls put together from their pieces; a provider that answers plain JSON is read too) with `tool_choice: auto`. The messages: the voice prompt (`livedeskPrompt` plus `cascadeLines`: the words come from speech recognition and go to speech synthesis, so no markdown; the screen comes as one picture a request, or not at all), then the last 40 messages of the conversation, an assistant's calls never split from their tool messages. A finished utterance and a `sendText` line always start a request and cut off a running one.
+- **Pictures.** `SPACE_LIVEDESK_CASCADE_VISION=1`: the newest picture, the sharp screenshot when it is newer than the last picture sent, else the newest low-rate frame, goes as an `image_url` on the request's last user-side message only; older turns keep their text, never a picture. `sendImage` never starts a request (the contract says so): its picture and its line ride on the next one. With `0` no picture is sent, the screenshot's line alone goes, and the prompt says the model cannot see the screen.
+- **Tool calls** stay non-blocking. OpenAI's chat format wants a tool message for every call before the next request, so: a result that came before the next request is that tool message; a call still running when a request goes out gets `{"status":"running","note":"the result comes later"}` there, and its real result comes later as a line on the person's side that names it (`[result of operate (call c1)]: {...}`). Scheduling as in [Tools](#tools): `silent` is recorded and starts nothing; `when_idle` starts a request once none is running, the speech queue has played out and the person is not mid-utterance; `interrupt` starts one now and cuts off the cascade's own speech. Calls are never withdrawn (`toolCancel`): a request cut off before its end has made none yet.
+- **Speaking.** `SPACE_LIVEDESK_CASCADE_SPEAK=1`: the answer's words are cut into sentences as they stream (CJK and Latin ends; one shorter than 8 characters waits for the next, the last goes whatever its length), each synthesised in order (`SpeechService.speak`, the provider's default voice), two at most at a time, played strictly in order. A 16-bit PCM WAV is decoded (`wavLayout`) and resampled to 24 kHz: the client's speaker plays every piece at the rate `ready` named (`MODEL_AUDIO_RATE`), and the PCM on the socket carries no rate of its own. Pieces of 100 ms are handed to the client at most 0.4 s ahead of where its playback is, estimated from the audio's length, so what is cut off is mostly never sent. An answer that is not PCM WAV (mp3, opus) cannot be played: one log line, then captions only for the session. A failed `speak` loses that sentence's sound, never the turn: the caption shows. `0`: captions only. `turnComplete` comes when the answer and its speech are over.
+- **Barge-in.** The person speaking for 300 ms while a request runs or speech is queued or still playing aborts the request, drops the queued sentences and the synthesis in flight, and sends `interrupted` (the session flushes the client's audio); the utterance is then heard as any other. A shorter sound over the cascade's own speech is taken as its echo and dropped. The cascade cutting itself off (a typed line, an `interrupt` result) sends no `interrupted`: the session would clear the action lane on it; the client plays out at most the 0.4 s it already has.
+- **Errors.** A 429, a 5xx, a cut-off stream or no answer at all is tried once more (after `retry-after`, at most 5 s, else 1 s) when nothing of the answer was said yet, then reported as a retryable `error`, on which the session reconnects once before anything was done (a new cascade, the conversation starts again) and else ends; a refused request (another 4xx) is not retryable.
+- **The ledger.** One row per session, the session's own (`ledgerRow`, app `livedesk`, tag `live`): the cascade's chat model, the tokens summed from each answer's `usage`, priced at the gateway's price of that model; the microphone's seconds are in the row as for a realtime session, and a text model's price has no per-minute part, so they cost nothing. Not a row from the gateway's trace as the Operator writes: the gateway reads no usage from a streamed OpenAI chat answer (only from JSON answers and Messages streams), so that trace would have none. The speech calls are the speech layer's own rows (`space` / `livedesk`, [docs/speech.md](speech.md)). Nothing is counted twice.
+
+How it differs from a realtime voice: the person cannot speak over it mid-word until the endpointer has heard 300 ms of them; their words are recognised once the utterance ended (no caption while they speak); an answer starts after the end silence, the recognition, the model's first sentence and its synthesis, where a realtime model starts in about a second; and the model sees one picture a request, not a stream.
+
+Not built: captions of the person's words while they speak, through the speech layer's `live` socket ([docs/speech.md](speech.md#live-protocol)) in place of one recognition per utterance (the later step); a voice of its own for the cascade (the provider's default is used); a vendor's endpointing.
+
 ## Configuration
 
 In the workspace `.env`:
@@ -587,11 +610,18 @@ SPACE_LIVEDESK_OPERATOR_MODEL=   # provider/model of a gateway text model with p
 SPACE_LIVEDESK_OPERATOR=1        # 0 = single-model mode even with an Operator model set
 SPACE_LIVEDESK_OPERATOR_EFFORT=  # none, minimal, low, medium or high: sent as reasoning_effort; empty = the model's default
 SPACE_LIVEDESK_END_SILENCE_MS=1200  # the pause (ms) that ends the person's turn, the realtime model's voice activity detection; 0 = the vendor's default (#pauses)
+SPACE_LIVEDESK_VOICE=auto        # realtime, cascade or auto: the realtime model when one resolves, else the cascade when its model is set (#cascade)
+SPACE_LIVEDESK_CASCADE_MODEL=    # provider/model of a gateway chat model on an openai base: the cascade's (checked as the Operator's model is)
+SPACE_LIVEDESK_CASCADE_VISION=1  # 0 = the cascade sends no pictures (a text-only model)
+SPACE_LIVEDESK_CASCADE_SPEAK=1   # 0 = the cascade answers in captions only, no speech synthesis
+SPACE_LIVEDESK_CASCADE_EFFORT=   # the cascade model's reasoning_effort, as the Operator's; empty = the model's default
 SPACE_LIVEDESK_FAKE=0            # 1 = the dry run below (turns Live Desk on by itself)
 SPACE_LIVEDESK_TRACE=0           # 1 = each session's trace to <data dir>/livedesk/trace/<session id>.jsonl, the newest 20 kept
 ```
 
 The trace (`trace.ts`) is one JSON line per event with the milliseconds since the start: client messages, the model's events (its speech as one span), each tool run with its lane, its mode (`tool.mode`, `mode` on `tool.end`), what `open_app` opened (`app.opened`: app, pid, launched, windows) and the pid and app of input sent in the background (`targets` on `tool.end`, a count, never the text), the screenshot's steps (asked, settled, taken, sent, failed), the results sent, pauses, nudges, each request of the person (`task`) and claim checks (`claim.check`, `claim.early`, `claim.early.cleared`, [The claim check](#the-claim-check)), what each action did to the screen (`evidence`, `evidence.skip`, `evidence.repeat`, `evidence.late`, `evidence.off`, [Did the screen change](#did-the-screen-change)), a run's effect (`effect` on `tool.end` when it is not `none`) and the end. It never holds audio, keys or picture bytes; text the model types is replaced by its length; the person's typed line keeps its first 80 characters. It is kept in memory always and written only with this switch.
+
+`SPACE_LIVEDESK_END_SILENCE_MS` is the cascade's end silence too. The cascade is refused, with the reason in the status's `missing`, when its model is unusable or the speech layer cannot transcribe for Live Desk (`transcribeUnavailable`); `auto` with neither a realtime model nor a cascade model names both ways. The status says which voice is in use (`voice: realtime` or `cascade`, with `model`), and so does the Server's log line at boot (`cascade ds/deepseek-chat`).
 
 Durations take `90s`, `2m`, `1h` or plain seconds. A bad value (a model that is not `provider/model`, a duration out of range) falls back to the default with a warning in the Server's log; the Server keeps running. The built-in deny list (password managers, Keychain Access and Passwords, System Settings, Seahorse) cannot be emptied from the `.env`.
 
@@ -619,7 +649,7 @@ On start the scripted model says a line (a caption, and a short tone as its "spe
 
 - `src/space/livedesk/types.ts`: the contract.
 - `src/space/livedesk/index.ts`: what the Server boots (`createLivedesk`: the configuration, the model, the host, the tools, the ledger; the dry run).
-- `src/space/livedesk/model.ts`: which realtime model and which adapter. `gemini.ts`: the Gemini Live adapter. `src/space/gateway/`: the `realtime` kind and where its socket and key come from.
+- `src/space/livedesk/model.ts`: which realtime model and which adapter, and which voice (`resolveVoice`; the cascade's own checks are `resolveCascade` in index.ts). `gemini.ts`: the Gemini Live adapter. `cascade.ts`: the cascade adapter ([Cascade](#cascade)), `vad.ts` its endpointer. `src/space/gateway/`: the `realtime` kind and where its socket and key come from.
 - `src/space/livedesk/prompt.ts`: the voice model's system prompt, the Operator's and the delegated task's.
 - `src/space/livedesk/operator.ts`: the Operator's loop (`OperatorRun`), its batches (`batchStop`), its picture (`smallerShot`) and its model through the gateway (`gatewayOperatorModel`); `tools/operate.ts`: `operate` and `stop_operating`. `scripts/livedesk-operator-bench.ts`: the bench of its request.
 - `src/space/livedesk/host.ts`: `DeskHost` over the desktop helper. `src/space/desktop/macos_helper.swift`, `linux_helper.py` with `linux_ax.py` (the tree over AT-SPI): `snap`, `ax`, `watchInput`.
@@ -631,7 +661,7 @@ On start the scripted model says a line (a caption, and a short tone as its "spe
 ## Not built
 
 - Windows (no desktop helper).
-- A cascade fallback (speech-to-text, a text model, text-to-speech) for a Space without a realtime model.
+- The cascade's live captions of the person's words ([Cascade](#cascade)).
 - The web panel as a client (the browser cannot draw over other apps).
 - More `desk` actions: Mission Control and Spotlight (only through private APIs or the person's configurable shortcuts), the lock screen, volume and brightness, undoing `show_desktop` in one step (today `unhide` per app, from the list it answers), `desk` on Linux.
 
@@ -649,3 +679,4 @@ On start the scripted model says a line (a caption, and a short tone as its "spe
 - The macOS accessibility walk, `act`, `focused` and the input watch against real apps (the helper's tests use a stand-in tree; the real path answered `NO_PERMISSION` without the grant).
 - A real Linux desktop: `linux_ax.py` is tested with fake accessibles on a machine without AT-SPI.
 - The overlay's look and its audio (microphone, echo cancellation, the speaker) in a running client; the dry run is the way to see them.
+- The cascade ([Cascade](#cascade)): nothing of it was run against real speech providers or a real chat model, only against stand-ins in `cascade.test.ts`. Not known: whether the energy endpointer's thresholds (about -45 dBFS, three times the noise floor) suit a real microphone behind the client's echo cancellation, whether 300 ms keeps the speaker's echo from cutting the answer off, whether DeepSeek and Gemini's OpenAI endpoint stream tool calls and `stream_options.include_usage` as parsed here, how a chat model follows the voice prompt written for a realtime one, and the real latency.

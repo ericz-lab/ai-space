@@ -32,3 +32,28 @@ export function resolveRealtime(gateway: RealtimeSource | undefined, id?: string
       return { adapter: new GeminiLive({ target, ...(opts.connect ? { connect: opts.connect } : {}), ...(opts.log ? { log: opts.log } : {}), ...(opts.tuning ? { tuning: opts.tuning } : {}) }), model: target.id, provider: target.provider };
   }
 }
+
+/** A voice that can answer, and which kind it is (the status and the boot log say it). */
+export type VoiceChoice = { adapter: RealtimeAdapter; model: string; provider?: string; voice: "realtime" | "cascade" } | { error: string };
+
+/**
+ * Which voice a session gets (docs/livedesk.md#cascade, `SPACE_LIVEDESK_VOICE`): `realtime` and `cascade`
+ * force one, and answer its own error; `auto` takes the realtime model when one resolves, else the cascade
+ * when its model is set, else the realtime model's error with the cascade named as the other way.
+ */
+export function resolveVoice(o: { mode: "auto" | "realtime" | "cascade"; cascadeSet: boolean; realtime: () => ResolvedRealtime | { error: string }; cascade: () => { adapter: RealtimeAdapter; model: string } | { error: string } }): VoiceChoice {
+  const realtime = (): VoiceChoice => {
+    const r = o.realtime();
+    return "error" in r ? r : { ...r, voice: "realtime" };
+  };
+  const cascade = (): VoiceChoice => {
+    const c = o.cascade();
+    return "error" in c ? c : { ...c, voice: "cascade" };
+  };
+  if (o.mode === "realtime") return realtime();
+  if (o.mode === "cascade") return cascade();
+  const r = realtime();
+  if (!("error" in r)) return r;
+  if (o.cascadeSet) return cascade();
+  return { error: `${r.error}; or, with no realtime model, set SPACE_LIVEDESK_CASCADE_MODEL to a gateway chat model for the cascade (speech recognition, the chat model, speech synthesis: docs/livedesk.md#cascade)` };
+}

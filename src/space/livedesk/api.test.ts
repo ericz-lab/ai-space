@@ -77,6 +77,13 @@ describe("GET /api/livedesk/status", () => {
     const s = serve();
     const body = await (await fetch(`${s.http}/api/livedesk/status`)).json();
     expect(body).toMatchObject({ ok: true, on: true, model: "gem/live", active: false, missing: [] });
+    expect(body.voice).toBeUndefined();
+  });
+
+  test("the voice in use: the cascade's chat model", async () => {
+    const s = serve({ model: { adapter, model: "ds/deepseek-chat", voice: "cascade" } });
+    const body = await (await fetch(`${s.http}/api/livedesk/status`)).json();
+    expect(body).toMatchObject({ model: "ds/deepseek-chat", voice: "cascade", missing: [] });
   });
 
   test("off, no model, the host's lacks", async () => {
