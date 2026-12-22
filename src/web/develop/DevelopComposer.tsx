@@ -97,8 +97,14 @@ export default function DevelopComposer({
   const [images, setImages] = useState<ChatImage[]>([]);
   const [lostImages, setLostImages] = useState(0);
   const [loadedFor, setLoadedFor] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
+  // One box serves every session: what a send is still doing, and what went wrong, stay with the session they belong to.
+  const shown = useRef(session.id);
+  shown.current = session.id;
+  const [sending, setSending] = useState<number[]>([]);
+  const busy = sending.includes(session.id);
+  const [errs, setErrs] = useState<Record<number, string>>({});
+  const err = errs[session.id] ?? "";
+  const setErr = (why: string) => setErrs((all) => ({ ...all, [session.id]: why }));
   const [drag, setDrag] = useState(false);
   const [caret, setCaret] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -126,7 +132,6 @@ export default function DevelopComposer({
     setCaret(d.text.length);
     setSent(decodeSent(stored.get(sentKey(session.id))));
     setWalk({ index: -1, draft: "" });
-    setErr("");
     setFiles(null);
     setLoadedFor(session.id);
   }, [session.id]);
@@ -227,7 +232,8 @@ export default function DevelopComposer({
 
   const take = async (picked: File[]) => {
     try {
-      setImages(await readChatImages(picked, images));
+      const next = await readChatImages(picked, images);
+      if (shown.current === session.id) setImages(next);
     } catch {
       setErr(t("chat.imageError"));
     }
@@ -239,14 +245,20 @@ export default function DevelopComposer({
   const remember = (message: string) => {
     if (!message) return;
     const next = [...sent.filter((s) => s !== message), message].slice(-SENT_MAX);
-    setSent(next);
+    if (shown.current === session.id) setSent(next);
     stored.set(sentKey(session.id), JSON.stringify(next));
+  };
+  /** The page's send, this session marked as sending meanwhile. */
+  const sendNow = async (turn: Turn) => {
+    setSending((all) => [...all, session.id]);
+    const failed = await onSend(turn);
+    setSending((all) => all.filter((id) => id !== session.id));
+    return failed;
   };
   const compact = async () => {
     if (running || busy) return;
-    setBusy(true);
-    const failed = await onSend({ message: "/compact", images: [] });
-    setBusy(false);
+    setErr("");
+    const failed = await sendNow({ message: "/compact", images: [] });
     if (failed) setErr(failed);
   };
   const submit = async (alt: boolean) => {
@@ -257,20 +269,20 @@ export default function DevelopComposer({
     if (sendWhen(running, canSteer, alt) === "queue") {
       onQueue(turn);
     } else {
-      setBusy(true);
-      const failed = await onSend(turn);
-      setBusy(false);
+      const failed = await sendNow(turn);
       if (failed) return setErr(failed);
     }
     remember(message);
-    setText("");
-    setImages([]);
     setPicks(session.id, []);
     setConsoleNote(session.id, null);
+    stored.remove(draftKey(session.id));
+    // Another session was opened while this one's message went: the box holds that one's draft now.
+    if (shown.current !== session.id) return;
+    setText("");
+    setImages([]);
     setLostImages(0);
     setCaret(0);
     setWalk({ index: -1, draft: "" });
-    stored.remove(draftKey(session.id));
     input.current?.focus();
   };
   const sendQueued = async (turn: Turn, i: number) => {
