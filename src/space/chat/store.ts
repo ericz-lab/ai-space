@@ -166,13 +166,6 @@ export class ChatStore {
     return paths;
   }
 
-  /** Remove every thread of a scope; returns the attachment paths to unlink. */
-  deleteScope(app: string, scope: string): string[] {
-    const paths: string[] = [];
-    for (const t of this.listThreads(app, scope, 100_000)) paths.push(...(this.deleteThread(app, t.id) ?? []));
-    return paths;
-  }
-
   // ---------------------------------------------------------------- messages
 
   addMessage(threadId: number, m: { role: Role; content: string; error?: string; callId?: number; state?: MessageState }, at = Date.now()): Message {

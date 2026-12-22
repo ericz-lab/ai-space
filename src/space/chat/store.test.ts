@@ -39,9 +39,8 @@ describe("threads and messages", () => {
     expect(u.error).toBeUndefined();
   });
 
-  test("deleting a thread or a scope returns the attachment paths and removes everything", () => {
+  test("deleting a thread returns the attachment paths and removes everything", () => {
     const t = store.createThread("notes", "note:1");
-    const other = store.createThread("notes", "note:1");
     store.addMessage(t.id, { role: "user", content: "q" });
     const a = store.addAttachment({ app: "notes", threadId: t.id, name: "p.png", type: "image/png", size: 3 });
     store.setAttachmentPath(a.id, "/tmp/p.png");
@@ -50,8 +49,6 @@ describe("threads and messages", () => {
     expect(store.getThread("notes", t.id)).toBeUndefined();
     expect(store.listMessages(t.id)).toEqual([]);
     expect(store.getAttachment("notes", a.id)).toBeUndefined();
-    expect(store.deleteScope("notes", "note:1")).toEqual([]);
-    expect(store.getThread("notes", other.id)).toBeUndefined();
   });
 });
 
