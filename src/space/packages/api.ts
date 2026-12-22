@@ -94,7 +94,7 @@ export function createPackageRoutes(opts: { installer: PackageInstaller; token: 
         const runtime = opts.runtime?.status(req.params.app!);
         return runtime ? json({ ok: true, runtime }) : json({ ok: false, error: "package runtime not found" }, 404);
       },
-      // { action: start | stop | restart } and/or { mode: on-demand | background | default }; the mode is set first.
+      // { action: start | stop | restart } and/or { mode: on-demand | background | standalone | default }; the mode is set first.
       POST: async (req) => {
         if (denied(req)) return json({ ok: false, error: "unauthorized" }, 401);
         const app = req.params.app!;

@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { type SpaceId, spaceId } from "./contract.ts";
+import { type SpaceId, spaceId, uuidV4 } from "./contract.ts";
 import { RUNTIME_MODES, type RuntimeSetting } from "./runtime.ts";
 import { addMissingColumns } from "../sqlite.ts";
 
@@ -85,7 +85,7 @@ export class PackageStore {
 
   /** Synchronous transaction also serializes other processes using this workspace database. */
   reserve(id: string, app: string, version: string, digest: string): { operation: InstallOperation; fresh: boolean } {
-    if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)) throw new Error("operation ID must be a UUID v4");
+    uuidV4(id, "operation ID");
     return this.db.transaction(() => {
       if (this.db.query("SELECT 1 FROM package_changes WHERE app=? AND state='pending'").get(app)) throw new Error(`${app} has a lifecycle operation in progress`);
       const same = this.get(id);

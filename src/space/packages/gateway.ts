@@ -535,7 +535,7 @@ export function holdResponse(response: Response, headers: Headers, release: () =
 }
 
 type RequestWithParams = Request & { params: Record<string, string> };
-/** `localViewer`: a caller at this machine (`space package open` there) gets the loopback entry of a local app. */
+/** `localViewer`: a caller at this machine (`space app open` there) gets the loopback entry of a local app. */
 export function createPackageOpenRoutes(gateway: PackageGateway, token: string, localViewer?: (req: Request, server: unknown) => boolean) {
   return {
     "/api/packages/open": { POST: async (req: RequestWithParams, server?: unknown) => {
