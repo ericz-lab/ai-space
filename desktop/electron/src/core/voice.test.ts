@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
-  BYTES_PER_SECOND, FRAME_BYTES, LiveSession, MAX_BACKLOG_BYTES, MAX_SECONDS, PcmFrames, type VoiceFailure, type VoiceIO, VoiceTranscript, appendTranscript, canTranscribe,
-  decodeVoiceEvent, startMessage, tail, tidy, uploadFields, voiceCode, voiceSetting, voiceSpace, wav,
+  BYTES_PER_SECOND, FRAME_BYTES, LiveSession, MAX_BACKLOG_BYTES, MAX_SECONDS, PcmFrames, type VoiceFailure, type VoiceIO, VoiceTranscript, canTranscribe,
+  decodeVoiceEvent, startMessage, tidy, uploadFields, voiceCode, voiceSetting, wav,
 } from "./voice.ts";
 
 describe("voice language (the web's voiceLanguage)", () => {
@@ -31,14 +31,7 @@ describe("voice language (the web's voiceLanguage)", () => {
   });
 });
 
-describe("which Space transcribes", () => {
-  test("the one named under Transcribe with, else the selected one, never another", () => {
-    expect(voiceSpace(["a", "b"], "b", "a")).toBe("b");
-    expect(voiceSpace(["a", "b"], undefined, "a")).toBe("a");
-    expect(voiceSpace(["a", "b"], "gone", "a")).toBe("a");
-    expect(voiceSpace([], undefined, undefined)).toBeUndefined();
-    expect(voiceSpace(["a"], undefined, "removed")).toBeUndefined();
-  });
+describe("whether a Space transcribes", () => {
   test("GET /api/voice says yes only with transcribe: true", () => {
     expect(canTranscribe({ ok: true, transcribe: true })).toBe(true);
     expect(canTranscribe({ ok: true, transcribe: false })).toBe(false);
@@ -66,23 +59,6 @@ describe("transcript text", () => {
     e.update(0, "Hello", true);
     expect(e.update(1, " there ", false)).toBe("Hello there");
     expect(e.update(1, "", true)).toBe("Hello");
-  });
-  test("a transcript after what the field holds", () => {
-    expect(appendTranscript("", "hello")).toBe("hello");
-    expect(appendTranscript("ask ", "hello")).toBe("ask hello");
-    expect(appendTranscript("问一下", "明天天气")).toBe("问一下明天天气");
-    expect(appendTranscript("问一下", "Linux")).toBe("问一下 Linux");
-    expect(appendTranscript("kept", "  ")).toBe("kept");
-  });
-  test("the overlay shows the end of a long transcript", () => {
-    expect(tail("short")).toBe("short");
-    const words = Array.from({ length: 60 }, (_, i) => `w${i}`).join(" ");
-    const shown = tail(words, 40);
-    expect(shown.startsWith("…")).toBe(true);
-    expect(shown.endsWith("w59")).toBe(true);
-    expect(shown.length).toBeLessThanOrEqual(41);
-    expect(shown[1]).not.toBe(" ");
-    expect(tail("字".repeat(200), 120)).toBe(`…${"字".repeat(120)}`);
   });
 });
 

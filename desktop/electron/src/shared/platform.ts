@@ -19,20 +19,6 @@ export function accelerator(shortcut: string, platform: Platform): string {
     .join("+");
 }
 
-/** A shortcut as a tooltip shows it: ⇧⌘H on macOS, Ctrl+Shift+H elsewhere. */
-export function shortcutLabel(shortcut: string, platform: Platform): string {
-  const parts = shortcut.split("+");
-  const key = parts.pop() ?? "";
-  const keyLabel = key === "Left" ? "←" : key === "Right" ? "→" : key === "Comma" || key === "," ? "," : key.length === 1 ? key.toUpperCase() : key;
-  if (platform === "darwin") {
-    const order = ["Ctrl", "Alt", "Shift", "Mod"];
-    const sym: Record<string, string> = { Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Mod: "⌘" };
-    return order.filter((m) => parts.includes(m)).map((m) => sym[m]).join("") + keyLabel;
-  }
-  const name: Record<string, string> = { Mod: "Ctrl", Ctrl: "Ctrl", Alt: "Alt", Shift: "Shift" };
-  return [...parts.map((p) => name[p] ?? p), keyLabel].join("+");
-}
-
 /** A link the client may hand to the system browser: http(s) and mailto only, no credentials in it. */
 export function safeExternalUrl(raw: unknown): string | null {
   if (typeof raw !== "string" || raw.length > 4096) return null;

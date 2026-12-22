@@ -32,7 +32,7 @@ import {
   timerWarns,
   VoiceProbes,
 } from "../shared/dictation.ts";
-import { defaultHoldKey, HOOK_CODE, HoldRules, holdKeyOf, holdKeys, toggleAction } from "../shared/hold-key.ts";
+import { HOOK_CODE, HoldRules, holdKeyOf, holdKeys, toggleAction } from "../shared/hold-key.ts";
 import { en } from "../shared/strings/voice.ts";
 import { type FlowDeps, type MicEvents, VoiceFlow } from "./voice-flow.ts";
 import { cookieHeader, spaceSocketHeaders, spaceSocketUrl } from "./space-socket.ts";
@@ -93,8 +93,8 @@ describe("hold key", () => {
   });
   test("the keys per system", () => {
     expect(holdKeys("darwin", "dictation")).toEqual(["rightCommand", "rightOption"]);
-    expect(defaultHoldKey("darwin", "notes")).toBe("rightOption");
-    expect(defaultHoldKey("win32", "dictation")).toBe("rightCtrl");
+    expect(holdKeys("darwin", "notes")[0]).toBe("rightOption");
+    expect(holdKeys("win32", "dictation")[0]).toBe("rightCtrl");
     expect(holdKeys("win32", "dictation")).not.toContain("rightCommand");
     expect(holdKeys("linux", "dictation")).toContain("pause");
     expect(holdKeyOf("rightCommand", "win32", "dictation")).toBe("rightCtrl");

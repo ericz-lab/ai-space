@@ -25,7 +25,6 @@ import {
   mosaicGrid,
   moveShape,
   type NewShape,
-  nextStep,
   normRect,
   placeEditor,
   SE,
@@ -148,13 +147,11 @@ describe("shot editor: geometry", () => {
   test("numbered markers count in order; removing one renumbers the rest", () => {
     let h = add(emptyHistory(), step(0, 0), rect(0, 0, 50, 50), step(10, 10), step(20, 20));
     expect([...stepNumbers(h.doc.shapes).values()]).toEqual([1, 2, 3]);
-    expect(nextStep(h.doc.shapes)).toBe(4);
     h = edit(h, { type: "remove", id: 3 });
     expect([...stepNumbers(h.doc.shapes).entries()]).toEqual([
       [1, 1],
       [4, 2],
     ]);
-    expect(nextStep(h.doc.shapes)).toBe(3);
   });
 
   test("a crop: inside the picture and the crop already made; too small is none", () => {

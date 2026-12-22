@@ -37,46 +37,9 @@ export function groupAgents<T extends Variant>(agents: T[]): AgentGroup<T>[] {
   return [...byKey.values()];
 }
 
-/** The group whose variant carries this id. */
-export function groupById<T extends Variant>(groups: AgentGroup<T>[], id: string): AgentGroup<T> | undefined {
-  return groups.find((g) => g.machines.some((m) => m.id === id));
-}
-
-/**
- * The variant a tile opens: the machine chosen last time (`""` for this machine) when it is still
- * listed and answering, else the primary. The choice is kept, so it comes back once that machine answers.
- */
-export function preferredMachine<T extends Variant>(g: AgentGroup<T>, remembered: string | undefined): T {
-  if (remembered === undefined) return g.primary;
-  const m = g.machines.find((x) => (x.peer ?? "") === remembered);
-  return m && !m.stale ? m : g.primary;
-}
-
-/** The variants the chat's machine menu lists for an agent: its group's, or the agent alone. */
-export function machinesOf<T extends Variant>(groups: AgentGroup<T>[], agent: T): T[] {
-  const g = groupById(groups, agent.id);
-  return g ? g.machines : [agent];
-}
-
 /** The agent ids every variant stands for: a variant's id maps to its group's primary. */
 export function primaryIds(groups: AgentGroup[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const g of groups) for (const m of g.machines) out.set(m.id, g.primary.id);
-  return out;
-}
-
-/**
- * Screen items with every agent key pointed at its group's primary and repeats dropped, so a
- * screen pinned before the grouping (one key per machine) shows one tile.
- */
-export function canonicalItems(items: string[], groups: AgentGroup[]): string[] {
-  const primary = primaryIds(groups);
-  const out: string[] = [];
-  for (const key of items) {
-    const id = key.startsWith("agent:") ? key.slice("agent:".length) : undefined;
-    const p = id ? primary.get(id) : undefined;
-    const next = p ? `agent:${p}` : key;
-    if (!out.includes(next)) out.push(next);
-  }
   return out;
 }

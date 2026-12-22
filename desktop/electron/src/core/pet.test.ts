@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { BUILTIN } from "../../../../src/web/Pet.tsx";
 import {
-  BUBBLE_ROOM, BUBBLE_WIDTH, CLAUDE, type PetMood, PetMotion, type SpaceMood, bubbleUntilChange, bubbleVisible, decodeMood, deskSprite,
-  deskWindow, opensRight, sayText, shownMood, spotFraction, spotX,
+  CLAUDE, type PetMood, PetMotion, type SpaceMood, bubbleUntilChange, bubbleVisible, decodeMood,
+  opensRight, sayText, shownMood, spotFraction, spotX,
 } from "./pet.ts";
-import type { Rect } from "./floating-ball.ts";
 
 // The cases of the iPhone's PetRulesTests (mobile/ios/AISpaceTests/PetRulesTests.swift), with y pointing down.
 
@@ -167,37 +166,10 @@ describe("the bubble", () => {
 });
 
 describe("on the desktop", () => {
-  // A 1440 × 900 screen's work area under a 25-pixel top bar, above a 70-pixel dock.
-  const area: Rect = { x: 0, y: 25, width: 1440, height: 805 };
-  const pet = { width: 80, height: 80 };
-  const w = 80 + 2 * BUBBLE_WIDTH;
-
-  test("the window follows the pet along the bottom and stays on the screen", () => {
-    const middle = deskWindow(600, pet, area);
-    expect(middle).toEqual({ x: 640 - w / 2, y: 25 + 805 - 80 - BUBBLE_ROOM, width: w, height: 80 + BUBBLE_ROOM });
-    expect(deskSprite(600, pet, middle, area)).toEqual({ x: 600 - (640 - w / 2), y: BUBBLE_ROOM, width: 80, height: 80 });
-    // At the left edge the window stops at the screen; the pet moves inside it.
-    const left = deskWindow(0, pet, area);
-    expect(left.x).toBe(0);
-    expect(deskSprite(0, pet, left, area).x).toBe(0);
-    const right = deskWindow(1360, pet, area);
-    expect(right.x + right.width).toBe(1440);
-    const sprite = deskSprite(1360, pet, right, area);
-    expect(sprite.x + sprite.width).toBe(right.width);
-  });
-
-  test("a second monitor's work area is counted from its own left edge", () => {
-    const second: Rect = { x: 1440, y: 0, width: 1920, height: 1040 };
-    const win = deskWindow(0, pet, second);
-    expect(win.x).toBe(1440);
-    expect(deskSprite(0, pet, win, second).x).toBe(0);
-  });
-
   test("a remembered spot is a fraction of the screen", () => {
     expect(spotFraction(680, 1440, 80)).toBe(0.5);
     expect(spotX(0.5, 1000, 80)).toBe(460);
     expect(spotFraction(9999, 1440, 80)).toBe(1);
     expect(spotFraction(10, 50, 80)).toBe(0);
   });
-
 });
