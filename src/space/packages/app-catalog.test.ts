@@ -406,6 +406,15 @@ describe("catalog sources and the cache", () => {
     expect(stale.apps).toHaveLength(1);
     expect(stale.sources[0]).toMatchObject({ ok: false, stale: true, error: "offline" });
     expect(stale.git).toBe(false);
+    // Still offline: the next views do not wait for another try; a refresh and a minute later do try.
+    expect((await c.view()).sources[0]).toMatchObject({ stale: true, error: "offline" });
+    expect(calls).toBe(2);
+    await c.view(true);
+    expect(calls).toBe(3);
+    now += 60_000;
+    online = true;
+    expect((await c.view()).sources[0]).toMatchObject({ ok: true });
+    expect(calls).toBe(4);
   });
 
   test("the update count never waits for the network: an old copy is counted and read again in the background", async () => {

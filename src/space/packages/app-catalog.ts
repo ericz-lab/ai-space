@@ -45,6 +45,8 @@ import { bodyFields } from "../decode.ts";
 const CACHE_TTL_MS = 6 * 3600_000;
 const MAX_CATALOG_BYTES = 1024 * 1024;
 const MAX_COUNTS_BYTES = 256 * 1024;
+/** After a catalog could not be read, views show the last copy (or the error) this long before trying again; "refresh" tries at once. */
+const CATALOG_RETRY_MS = 60_000;
 /** After download counts could not be read, how long a view goes without trying again (it waits for the read). */
 const COUNTS_RETRY_MS = 15 * 60_000;
 const GIT_TIMEOUT_MS = 5 * 60_000;
@@ -63,7 +65,7 @@ export class CatalogError extends Error {
 // ---------------------------------------------------------------------------------------------
 
 export type SourceState = { url: string; ok: boolean; fetchedAt?: string; stale?: boolean; error?: string; apps: number };
-type Loaded = { url: string; catalog?: Catalog; fetchedAt?: number; error?: string; stale?: boolean };
+type Loaded = { url: string; catalog?: Catalog; fetchedAt?: number; error?: string; stale?: boolean; failedAt?: number };
 type Counts = { url: string; apps?: Map<string, number>; fetchedAt?: number; failedAt?: number };
 type Origin = { app: string; origin: "package" | "source"; catalog: string; ref: string | null; variant: string | null; version: string };
 
@@ -227,6 +229,8 @@ export class AppCatalog {
     // A local file is read every time: it is the operator's own and costs nothing.
     const local = url.startsWith("file:");
     if (cached?.catalog && !refresh && !local && this.now() - (cached.fetchedAt ?? 0) < CACHE_TTL_MS) return cached;
+    // Offline, each try may take the whole timeout: views do not all wait for one.
+    if (cached?.failedAt !== undefined && !refresh && !local && this.now() - cached.failedAt < CATALOG_RETRY_MS) return cached;
     try {
       const body = JSON.parse(new TextDecoder().decode(await this.fetchText(new URL(url), MAX_CATALOG_BYTES, 15_000)));
       const loaded: Loaded = { url, catalog: parseCatalog(body), fetchedAt: this.now() };
@@ -239,7 +243,7 @@ export class AppCatalog {
     } catch (e) {
       const error = (e as Error).message;
       // The last good copy stays usable offline; say it is old.
-      const kept: Loaded = cached?.catalog ? { ...cached, stale: true, error } : { url, error };
+      const kept: Loaded = cached?.catalog ? { ...cached, stale: true, error, failedAt: this.now() } : { url, error, failedAt: this.now() };
       this.memory.set(url, kept);
       return kept;
     }
