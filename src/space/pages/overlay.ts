@@ -166,10 +166,10 @@ export const OVERLAY_JS = String.raw`(function () {
 })();
 `;
 
-/** Puts the overlay's script tag into an HTML document, at the end of the body. */
+/** Puts the overlay's script tag into an HTML document, at the end of the body: before the last `</body>`, as a script may hold one in a string. */
 export function injectOverlay(html: string, src: string): string {
   const tag = `<script src="${src}"></script>`;
-  const i = html.search(/<\/body\s*>/i);
+  const i = [...html.matchAll(/<\/body\s*>/gi)].at(-1)?.index ?? -1;
   if (i >= 0) return html.slice(0, i) + tag + html.slice(i);
   return html + tag;
 }

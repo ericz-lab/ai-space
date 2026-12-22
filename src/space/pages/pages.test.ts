@@ -681,6 +681,8 @@ test("rootLinks rewrites root-relative links only", () => {
 
 test("injectOverlay puts the script before </body>, or at the end", () => {
   expect(injectOverlay("<p>x</p></BODY>", "/o.js")).toBe('<p>x</p><script src="/o.js"></script></BODY>');
+  const page = "<body><script>const t = `<body></body>`;</script>";
+  expect(injectOverlay(`${page}</body></html>`, "/o.js")).toBe(`${page}<script src="/o.js"></script></body></html>`);
   expect(injectOverlay("<p>x</p>", "/o.js")).toBe('<p>x</p><script src="/o.js"></script>');
 });
 
