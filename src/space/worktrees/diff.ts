@@ -77,10 +77,11 @@ const STATUS: Record<string, FileStatus> = { A: "added", M: "modified", D: "dele
 const BINARY_PROBE = 8000;
 
 /**
- * Read the worktree's diff. `only` limits it to these paths (a comment's file and its former path).
+ * Read the worktree's diff. `only` limits it to these paths (a comment's file and its former path);
+ * `counts` leaves every file's hunks out and reads no patch text.
  * 409 `gone` when the directory and the branch are both gone.
  */
-export async function readDiff(w: Pick<Worktree, "id" | "repo" | "path" | "branch" | "baseRef" | "baseSha" | "removedAt">, opts: { only?: string[] } = {}): Promise<WorktreeDiff> {
+export async function readDiff(w: Pick<Worktree, "id" | "repo" | "path" | "branch" | "baseRef" | "baseSha" | "removedAt">, opts: { only?: string[]; counts?: boolean } = {}): Promise<WorktreeDiff> {
   const present = w.removedAt === null && (await isDir(w.path)) && (await git(w.path, ["rev-parse", "--is-inside-work-tree"])).out === "true";
   let cwd: string;
   let range: string[];
@@ -97,7 +98,7 @@ export async function readDiff(w: Pick<Worktree, "id" | "repo" | "path" | "branc
     head = h.out;
     range = [w.baseSha, head];
   }
-  const read = await readRange(cwd, range, { untracked: present, ...(opts.only ? { only: opts.only } : {}) });
+  const read = await readRange(cwd, range, { untracked: present, ...opts });
   return { worktree: w.id, source: present ? "worktree" : "branch", base: { ref: w.baseRef, sha: w.baseSha }, head, ...read };
 }
 
@@ -108,9 +109,9 @@ export type RangeDiff = Pick<WorktreeDiff, "files" | "totals" | "more" | "limits
  * The diff of `range` in the repository at `cwd`, under `DIFF_LIMITS`: one commit or tree (against
  * the working tree, index included) or two (against each other). `untracked` adds the files git
  * does not know yet as added ones; it is meant for a range that ends at the working tree. `only`
- * limits it to these paths.
+ * limits it to these paths, `counts` leaves the hunks out.
  */
-export async function readRange(cwd: string, range: string[], opts: { untracked: boolean; only?: string[] }): Promise<RangeDiff> {
+export async function readRange(cwd: string, range: string[], opts: { untracked: boolean; only?: string[]; counts?: boolean }): Promise<RangeDiff> {
   const spec = opts.only?.length ? ["--", ...opts.only.map(literal)] : ["--"];
   const [names, counts] = await Promise.all([git(cwd, ["diff", ...DIFF_OPTS, "--name-status", "-z", ...range, ...spec]), git(cwd, ["diff", ...DIFF_OPTS, "--numstat", "-z", ...range, ...spec])]);
   if (names.code !== 0) throw new WorktreeError(500, `git diff failed: ${gitError(names)}`, "git");
@@ -131,7 +132,7 @@ export async function readRange(cwd: string, range: string[], opts: { untracked:
   const all = [...tracked, ...untracked].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const files = all.slice(0, DIFF_LIMITS.files);
   const listed = new Set(files);
-  let left = DIFF_LIMITS.totalBytes - (await readPatches(cwd, range, tracked.filter((f) => listed.has(f) && !f.omitted)));
+  let left = opts.counts ? 0 : DIFF_LIMITS.totalBytes - (await readPatches(cwd, range, tracked.filter((f) => listed.has(f) && !f.omitted)));
   for (const f of untracked) if (listed.has(f)) left -= await readUntracked(cwd, f, left);
   const totals = { files: files.length, additions: 0, deletions: 0 };
   for (const f of files) {

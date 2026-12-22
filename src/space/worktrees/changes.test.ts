@@ -135,6 +135,10 @@ describe("the diff", () => {
     expect(file(d.files, "big.txt")).toMatchObject({ omitted: "large", additions: DIFF_LIMITS.fileLines + 10, deletions: 10, hunks: [] });
     expect(file(d.files, "dump.log")).toMatchObject({ omitted: "large", additions: null, hunks: [] });
     expect(d.totals.files).toBe(10);
+    // Counted only: the same totals, no lines.
+    const c = await readDiff(w, { counts: true });
+    expect(c.totals).toEqual(d.totals);
+    expect(c.files.flatMap((f) => f.hunks)).toEqual([]);
   });
 
   test("only names files: a renamed one with its former path", async () => {
