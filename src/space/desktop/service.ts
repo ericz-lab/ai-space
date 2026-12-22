@@ -144,8 +144,8 @@ export type DesktopServiceOptions = {
   store?: DesktopStore;
   env?: Record<string, string | undefined>;
   now?: () => number;
-  /** A fixed probe (tests); default: `probeHost()` once at construction. */
-  probe?: HostProbe;
+  /** A fixed probe, or one still to answer (tests); default: `probeHost()` once at construction. */
+  probe?: HostProbe | Promise<HostProbe>;
   /** The helper command (tests start a fake). */
   helperArgv?: string[];
   /** The screen lock (tests inject a fake); default: loginctl on Linux, nothing elsewhere. A virtual screen has none, whatever is given. */
@@ -229,9 +229,11 @@ export class DesktopService {
     this.screen = opts.config.virtual ? NO_SCREEN_LOCK : (opts.screen ?? screenLockFor(opts.platform ?? process.platform));
     this.virtual = opts.config.virtual ? (opts.virtual ?? virtualScreen({ size: opts.config.virtualSize })) : undefined;
     if (!opts.config.enabled) return;
-    if (opts.probe) this.setProbe(opts.probe);
+    if (opts.probe && !(opts.probe instanceof Promise)) this.setProbe(opts.probe);
     else {
-      this.probing = probeHost(process.platform, opts.env ?? process.env, {}, { virtual: opts.config.virtual }).then((p) => {
+      const probe = opts.probe ?? probeHost(process.platform, opts.env ?? process.env, {}, { virtual: opts.config.virtual });
+      // A probe that throws (the helper's directory not writable, the disk full) is a host that cannot be shown, not the end of the Server.
+      this.probing = probe.catch((e): HostProbe => ({ capture: false, missing: [`the check of this machine's screen failed: ${(e as Error).message ?? String(e)}`] })).then((p) => {
         this.setProbe(p);
         if (!p.capture) this.log(`enabled, but no session can open: ${p.missing.join("; ")}`);
         else this.log(`host ready: ${p.source}, ${p.encoder ?? "pictures only"}${p.missing.length ? ` (${p.missing.join("; ")})` : ""}`);

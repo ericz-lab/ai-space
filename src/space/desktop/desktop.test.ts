@@ -420,6 +420,11 @@ describe("on this machine", () => {
   });
 
   test("a host with nothing to capture has the routes and says why", async () => {
+    // A probe that throws says why; it neither takes the Server down nor fails every status after it.
+    const thrown = new DesktopService({ config: CONFIG, dataDir: dir, probe: Promise.reject(new Error("EACCES: run/desktop")), log: quiet, screen: UNLOCKED });
+    await thrown.ready();
+    expect(thrown.status()).toMatchObject({ enabled: false, probing: false, missing: ["the check of this machine's screen failed: EACCES: run/desktop"] });
+    thrown.stop();
     const none = new DesktopService({ config: CONFIG, dataDir: dir, probe: { capture: false, missing: ["pipewiresrc (gstreamer1.0-pipewire)"] }, log: quiet, screen: UNLOCKED });
     const routes = createDesktopRoutes({ service: none, name: "workstation" });
     const s4 = Bun.serve({ port: 0, hostname: "127.0.0.1", routes, websocket: terminalWebSocket, fetch: () => new Response("404", { status: 404 }) });
