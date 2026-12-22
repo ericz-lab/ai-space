@@ -78,6 +78,16 @@ test("a machines: login joins the catalogue: a tier needs a model every machine 
   expect(registry.resolve("codex/intermediate").model).toBe("gpt-6-sol");
 });
 
+test("a machines: login is asked for `codex` by name, not at this machine's path", async () => {
+  const config = parseRuntimesYaml(yaml.replace("    ssh: ssh-david\n", "    bin: /Users/me/.local/bin/codex\n")).config;
+  const f = fake();
+  await refreshCodexTiers(new RuntimeRegistry(config), config.runtimes, () => {}, f.run, ["bare-alias"]);
+  const far = f.calls.filter((c) => c.startsWith("ssh"));
+  expect(far).toHaveLength(1);
+  expect(far[0]).not.toContain("/Users/me");
+  expect(f.calls.some((c) => !c.startsWith("ssh") && c.includes("/Users/me/.local/bin/codex"))).toBe(true);
+});
+
 describe("codexUpgrade", () => {
   const withHome = async (fn: (home: string) => Promise<void>) => {
     const home = await mkdtemp(join(tmpdir(), "space-codex-upgrade-"));

@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import type { GatewayLink } from "../gateway/types.ts";
 import { createAgyCli } from "./agy-cli.ts";
 import { createAnthropicApi } from "./anthropic-api.ts";
@@ -76,6 +77,17 @@ export const TIER_DEFAULTS: Partial<Record<RuntimeSpec["kind"], TierModels>> = {
   // Antigravity CLI native Gemini 4 models (chat & agent runs only; never complete).
   "agy-cli": { basic: "gemini-4-hydrogen-medium", junior: "gemini-4-carbon-medium", intermediate: "gemini-4-neon-high", advanced: "gemini-4-neon-xhigh" },
 };
+
+/**
+ * A runtime's configuration as it applies on a `machines:` login: without what names this machine's
+ * files or its own ssh host. A `bin` with an absolute path (setup writes the one it found here)
+ * becomes the kind's command name on the far login shell's PATH, and `home` the far CLI's own.
+ */
+export function specOnMachine<T extends RuntimeSpec>(spec: T): T {
+  const { home: _h, sshHost: _s, ...rest } = spec as T & { home?: string; sshHost?: string };
+  if ("bin" in rest && (rest.bin as string[]).some((w) => isAbsolute(w))) rest.bin = [];
+  return rest as unknown as T;
+}
 
 export class RuntimeRegistry {
   private readonly byName = new Map<string, RuntimeAdapter>();
@@ -185,7 +197,7 @@ export class RuntimeRegistry {
     const spec = this.specs.get(runtime);
     if (!spec) throw new Error(`unknown runtime: ${runtime}`);
     if (!runsOverSsh(spec)) throw new Error(`runtime ${runtime} (${spec.kind}${spec.kind === "claude-code" ? " through a model gateway" : ""}) cannot run on another machine`);
-    const { streamCompletions: _, ...rest } = spec as RuntimeSpec & { streamCompletions?: boolean };
+    const { streamCompletions: _, ...rest } = specOnMachine(spec) as RuntimeSpec & { streamCompletions?: boolean };
     const adapter: RuntimeAdapter = { ...createAdapter({ ...rest, sshHost: m.ssh } as RuntimeSpec, this.deps), machine };
     this.machineAdapters.set(key, adapter);
     return adapter;

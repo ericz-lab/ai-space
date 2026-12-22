@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { PriceBook, pricingFrom } from "../prices/index.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml } from "./config.ts";
 import { spawnCollect } from "./process.ts";
-import type { RuntimeRegistry } from "./registry.ts";
+import { specOnMachine, type RuntimeRegistry } from "./registry.ts";
 import { MODEL_TIERS, type CodexCliSpec, type ModelTier, type RuntimeSpec, type TierModels } from "./types.ts";
 import { hostShell } from "../host-tools.ts";
 
@@ -88,9 +88,10 @@ type Machine = { host?: string; bin: string };
 
 /** Agent runs and chat are always local; completions go to the runtime's ssh host and to the `machines:` logins (`hosts`). */
 function machinesOf(spec: CodexCliSpec, hosts: string[] = []): Machine[] {
-  const bin = (spec.bin.length ? spec.bin : ["codex"]).map(quote).join(" ");
-  const remote = [...new Set([...(spec.sshHost ? [spec.sshHost] : []), ...hosts])];
-  return [{ bin }, ...remote.map((host) => ({ host, bin }))];
+  const command = (s: CodexCliSpec) => (s.bin.length ? s.bin : ["codex"]).map(quote).join(" ");
+  const bin = command(spec);
+  const there = command(specOnMachine(spec));
+  return [{ bin }, ...(spec.sshHost ? [{ host: spec.sshHost, bin }] : []), ...[...new Set(hosts)].filter((h) => h !== spec.sshHost).map((host) => ({ host, bin: there }))];
 }
 
 async function readCatalog(run: Run, m: Machine): Promise<CatalogModel[]> {

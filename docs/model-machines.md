@@ -131,7 +131,7 @@ runtimes:
   claude: { kind: claude-code }
 ```
 
-`bare:codex/basic` runs this space's `codex` adapter over `ssh bare-alias`, exactly as `ssh:` does now. A runtime's own `ssh:` key keeps working: its answers run on that host, the ledger names the host as their machine, and the boot log tells the operator to move it into `machines:`. When a name exists both as a peer and under `machines:`, boot fails. A machine is either a space or an ssh login, never both.
+`bare:codex/basic` runs this space's `codex` adapter over `ssh bare-alias`, exactly as `ssh:` does now, except that a path of this machine does not go along: a `bin` with an absolute path becomes the CLI's plain name, which must be on the login shell's `PATH` there, and `home` the far CLI's own. A runtime's own `ssh:` key keeps working: its answers run on that host, the ledger names the host as their machine, and the boot log tells the operator to move it into `machines:`. When a name exists both as a peer and under `machines:`, boot fails. A machine is either a space or an ssh login, never both.
 
 ## Ledger
 
