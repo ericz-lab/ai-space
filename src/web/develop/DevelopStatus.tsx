@@ -11,7 +11,7 @@ import { useLang } from "../i18n.ts";
  */
 
 /** The sidebar's search: Develop sessions by title, then by what was said; a hit opens the session at it. */
-export function SessionSearch({ onOpen, archived = false, inputRef }: { onOpen: (id: number, seq: number | null) => void; /** Archived sessions found too ("Show archived"). */ archived?: boolean; /** The box, for the page's ⌘/Ctrl K. */ inputRef?: React.RefObject<HTMLInputElement | null> }) {
+export function SessionSearch({ onOpen, archived = false }: { onOpen: (id: number, seq: number | null) => void; /** Archived sessions found too ("Show archived"). */ archived?: boolean }) {
   const { t } = useLang();
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[] | null>(null);
@@ -35,8 +35,7 @@ export function SessionSearch({ onOpen, archived = false, inputRef }: { onOpen: 
     onOpen(h.session, h.seq);
   };
   // ↓ from the box goes into the hits, ↑ ↓ between them, Escape back to the box.
-  const own = useRef<HTMLInputElement>(null);
-  const box = inputRef ?? own;
+  const box = useRef<HTMLInputElement>(null);
   const hitKeys = (e: React.KeyboardEvent<HTMLUListElement>) => {
     const list = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
     const at = list.indexOf(document.activeElement as HTMLButtonElement);

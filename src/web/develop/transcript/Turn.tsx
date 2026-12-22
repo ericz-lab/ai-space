@@ -62,14 +62,13 @@ export function useNow(on: boolean): number {
 }
 
 /** The person's message, with Copy on hover or focus (a long press on a phone). */
-export function PersonMessage({ text, queued, extra }: { text: string; queued?: boolean; /** Rewind: more message actions ("Rewind to here"). */ extra?: ReactNode }) {
+export function PersonMessage({ text, extra }: { text: string; /** Rewind: more message actions ("Rewind to here"). */ extra?: ReactNode }) {
   const { t } = useLang();
   // Elements picked in the Preview tab travel as a block after the words: drawn as chips.
   const picked = useMemo(() => parsePicked(text), [text]);
   return (
     <div className="develop-msg-wrap person">
-      <div className={`msg user develop-person${queued ? " queued" : ""}`}>
-        {queued && <small>{t("develop.queued")}</small>}
+      <div className="msg user develop-person">
         {picked ? (
           <>
             {picked.words}
@@ -77,12 +76,10 @@ export function PersonMessage({ text, queued, extra }: { text: string; queued?: 
           </>
         ) : text}
       </div>
-      {!queued && (
-        <div className="develop-actions">
-          <CopyButton text={text} label={t("develop.t.copy")} />
-          {extra}
-        </div>
-      )}
+      <div className="develop-actions">
+        <CopyButton text={text} label={t("develop.t.copy")} />
+        {extra}
+      </div>
     </div>
   );
 }

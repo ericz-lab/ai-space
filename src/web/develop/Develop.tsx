@@ -98,7 +98,6 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   const [palette, setPalette] = useState(false);
   // The sidebar's order (its view options), kept in this browser; the keys follow it.
   const [sort, setSort] = useState<SideSort>(() => sideSort(stored.get(SORT_KEY)));
-  const search = useRef<HTMLInputElement>(null);
   // The centre's tabs and split (docs/develop.md#the-centre): each session's, kept in this browser, and the split's share.
   const [centres, setCentres] = useState<Record<string, Centre>>(storedCentres);
   const [splitAt, setSplitAt] = useState(() => clampSplit(Number(stored.get(SPLIT_KEY)) || SPLIT.initial));
@@ -406,7 +405,6 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
           models={developer?.modelOptions ?? []}
           defaultRuntime={developer?.runtime ?? ""}
           onHide={() => hideSide(true)}
-          searchRef={search}
           sort={sort}
           onSort={(v) => (setSort(v), stored.set(SORT_KEY, v))}
           resizer={<div className="ds-resize" role="separator" aria-orientation="vertical" aria-label={t("develop.sideResize")} aria-valuenow={sideWidth} aria-valuemin={SIDE_WIDTH.min} aria-valuemax={SIDE_WIDTH.max} tabIndex={0} onPointerDown={dragSide} onDoubleClick={() => keepSide(SIDE_WIDTH.initial)} onKeyDown={nudgeSide} />}
@@ -446,13 +444,12 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
               onFocus={(x) => updateCentre((c) => (paneOf(c, x) && c.focus !== paneOf(c, x) ? { ...c, focus: paneOf(c, x)! } : c))}
               props={{ session, facts: null, request: panelRequest, api: panelsApi, onSend: (message) => send({ message, images: [] }), reloadFacts: () => {} }}
               chat={
-            <div className={`develop-chat${cliMode ? " cli-mode" : ""}`}>
+            <div className="develop-chat">
               <SessionNotice session={session} onRecreate={() => recreateWorktree(session.id).then(reload)} onArchive={() => void act(patchSession(session.id, { archived: true }))} />
               <DevelopConversation
                 session={session}
                 transcript={transcript}
                 runError={runError}
-                queued={[] /* the queue shows, editable, above the box */}
                 onAnswer={(rid, decision, answers, scope) => (session.runId ? postAnswer(developerBase, session.runId, rid, decision, answers, scope).then((e) => (e === null ? null : t("chat.approval.failed", { error: e }))) : Promise.resolve(null))}
                 onStop={() => session.runId && (setStopping(true), void stopRunAt(developerBase, session.runId).catch((e: Error) => (setStopping(false), setErr(e.message))))}
                 stopping={stopping}

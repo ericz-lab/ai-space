@@ -68,13 +68,11 @@ function TurnView({ turn, onAnswer, onFork, last, onRewind }: { turn: DevTurn; o
 
 const NO_STRETCHES: Stretch[] = [];
 
-export default function DevelopConversation({ session, transcript, runError, queued, onAnswer, onStop, stopping, onOpenFile = noop, onReview = noop, onFork, cliStretches = NO_STRETCHES, rewinds, onRewind }: {
+export default function DevelopConversation({ session, transcript, runError, onAnswer, onStop, stopping, onOpenFile = noop, onReview = noop, onFork, cliStretches = NO_STRETCHES, rewinds, onRewind }: {
   session: SessionView;
   transcript: Transcript;
   /** The newest run's error, when it failed. */
   runError: string | null;
-  /** Messages waiting for the running turn to end. */
-  queued: string[];
   onAnswer: Answer;
   onStop: () => void;
   stopping: boolean;
@@ -131,7 +129,6 @@ export default function DevelopConversation({ session, transcript, runError, que
             </>
           )}
           {!live && <EndedTurn session={session} error={runError} />}
-          {queued.map((q, i) => <PersonMessage key={i} text={q} queued />)}
         </div>
       </div>
     </TranscriptContext.Provider>
