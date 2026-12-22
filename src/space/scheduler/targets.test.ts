@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { createServer, type Socket } from "node:net";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeOnly, RuntimeRegistry } from "../runtimes/registry.ts";
@@ -336,6 +336,10 @@ describe("env helpers", () => {
 
   test("loadAppEnv parses quotes, comments and export", async () => {
     expect(await loadAppEnv(appDir)).toEqual({ GREETING: "from dotenv", OTHER: "1" });
+    const quoted = join(appDir, "quoted");
+    await mkdir(quoted);
+    await writeFile(join(quoted, ".env"), 'JSON="{\\"a\\": 1}"\nBARE="\n');
+    expect(await loadAppEnv(quoted)).toEqual({ JSON: '{"a": 1}', BARE: '"' });
     expect(await loadAppEnv("/definitely/not/here")).toEqual({});
   });
 });
