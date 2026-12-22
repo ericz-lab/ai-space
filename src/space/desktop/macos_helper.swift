@@ -56,6 +56,8 @@ import VideoToolbox
 // MARK: - output
 
 let outLock = NSLock()
+/// A write to ai-space failed: nothing more is written, and the process is ending. Under `outLock`.
+var outGone = false
 
 func writeAll(_ fd: Int32, _ bytes: UnsafeRawBufferPointer) -> Bool {
   var off = 0
@@ -77,10 +79,12 @@ func record(_ kind: UInt8, _ payload: Data) {
   withUnsafeBytes(of: &len) { buf.append(contentsOf: $0) }
   buf.append(payload)
   outLock.lock()
-  let ok = buf.withUnsafeBytes { writeAll(1, $0) }
+  let ends = !outGone && !buf.withUnsafeBytes { writeAll(1, $0) }
+  if ends { outGone = true }
   outLock.unlock()
-  // The reader is gone (ai-space ended the session or died): nothing left to do.
-  if !ok { exit(0) }
+  // The reader is gone (ai-space ended the session or died): let go of what is held and end. On a thread of
+  // its own, since the caller may be on the input queue or hold a lock that `finish` waits for.
+  if ends { Thread.detachNewThread { finish(0) } }
 }
 
 func event(_ obj: [String: Any]) {
@@ -5917,6 +5921,14 @@ if parent == 1 { exit(0) }
 let parentWatch = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .main)
 parentWatch.setEventHandler { finish(0) }
 parentWatch.resume()
+// SIGTERM (ai-space, when `quit` was not enough) lets go of held keys and buttons too, but never waits long for it.
+signal(SIGTERM, SIG_IGN)
+let termWatch = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+termWatch.setEventHandler {
+  DispatchQueue.global().asyncAfter(deadline: .now() + 1) { exit(0) }
+  Thread.detachNewThread { finish(0) }
+}
+termWatch.resume()
 
 let grantee = identity == "helper" ? "AI Space Screen (the desktop helper)" : "ai-space (bun)"
 if !opts.testPattern && !CGPreflightScreenCaptureAccess() {
