@@ -40,13 +40,9 @@ export function actionText(a: Action, lang: Lang): { title: string; description?
 }
 
 /**
- * The Shortcuts page opened on the action a sentence names (`/?page=shortcuts&run=<text>`): what a
- * client's own command box can open (the retired native desktop clients' did), the Space having read
- * the text (`POST /api/shortcuts/resolve`).
+ * The sentence of a link to the Shortcuts page (`/?page=shortcuts&run=<text>`, docs/shortcuts.md), at
+ * most 4000 characters as the resolver takes; null without one.
  */
-export const shortcutsRunHref = (text: string) => `/?page=shortcuts&run=${encodeURIComponent(text)}`;
-
-/** The sentence of a `run=` link, at most 4000 characters as the resolver takes; null without one. */
 export function runParam(search: string): string | null {
   const text = new URLSearchParams(search).get("run")?.trim();
   return text ? text.slice(0, 4000) : null;
