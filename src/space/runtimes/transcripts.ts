@@ -22,13 +22,16 @@ export const SESSION_ID_RE = /^[a-z0-9-]{8,72}$/i;
 
 export function claudeTranscriptPath(cwd: string, sid: string, home = homedir()): string {
   if (!SESSION_ID_RE.test(sid)) throw new Error("invalid session id");
-  let real = cwd;
+  return join(home, ".claude", "projects", claudeProjectDir(realOf(cwd)), `${sid}.jsonl`);
+}
+
+/** A directory's real path; one that is gone keeps its name as given. */
+function realOf(cwd: string): string {
   try {
-    real = realpathSync(cwd);
+    return realpathSync(cwd);
   } catch {
-    /* a directory that is gone: its name as given */
+    return cwd;
   }
-  return join(home, ".claude", "projects", claudeProjectDir(real), `${sid}.jsonl`);
 }
 
 /** Claude Code keeps a project's directory name to 200 characters, then adds a hash of the whole path. */
@@ -306,7 +309,7 @@ export async function readCodexTurns(cwd: string, sid: string, home = process.en
   return null;
 }
 
-/** One rollout as a transcript; null when it belongs to another session or directory. */
+/** One rollout as a transcript; null when it belongs to another session or directory (named as given or by its real path). */
 export function parseCodexTranscript(jsonl: string, cwd: string, sid: string): TranscriptMessage[] | null {
   const events: { type?: string; payload?: Record<string, any> }[] = [];
   for (const line of jsonl.split("\n")) {
@@ -316,6 +319,7 @@ export function parseCodexTranscript(jsonl: string, cwd: string, sid: string): T
   const messages: TranscriptMessage[] = [];
   const calls = new Map<string, ToolStep>();
   let matches = false;
+  const real = realOf(cwd);
   let previousUser: { source: string; text: string } | undefined;
   // The turn the lines belong to (`task_started` and `turn_context` name it): a message carries its id
   // (docs/develop.md#transcript), and a second message in one turn is one added to it while it ran.
@@ -333,7 +337,7 @@ export function parseCodexTranscript(jsonl: string, cwd: string, sid: string): T
   for (const event of events) {
     const data = event?.payload;
     if (!data) continue;
-    if (event.type === "session_meta") matches = data.id === sid && data.cwd === cwd;
+    if (event.type === "session_meta") matches = data.id === sid && (data.cwd === cwd || data.cwd === real);
     if ((event.type === "turn_context" || (event.type === "event_msg" && data.type === "task_started")) && typeof data.turn_id === "string" && CODEX_TURN_RE.test(data.turn_id)) turnId = data.turn_id;
     // event_msg contains the actual user input, without injected environment instructions.
     if (event.type === "event_msg" && data.type === "user_message" && typeof data.message === "string") user(data.message, "event_msg");
