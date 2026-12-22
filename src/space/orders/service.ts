@@ -952,13 +952,13 @@ export class OrdersService {
     if (!changed) return;
     const last = this.store.ofTopic(topicId).pop();
     this.publish("order.state", { topic: { id: topic.id, title: topic.title }, state, ...(last ? { order: last.id } : {}), ...(topic.summary && state !== "working" ? { summary: clip(topic.summary, MAX_SUMMARY) } : {}) });
-    if (state === "needs-you") void this.notifyWaiting(topic, asked ?? summary ?? topic.summary, last);
+    if (state === "needs-you") void this.notifyWaiting(topic, asked ?? summary ?? topic.summary);
   }
 
-  private async notifyWaiting(topic: Topic, asked: string, last: Order | undefined): Promise<void> {
+  private async notifyWaiting(topic: Topic, asked: string): Promise<void> {
     const setting = this.settings().notify;
     if (setting === "off" || !this.opts.notify) return;
-    const url = `${this.opts.panelBase ?? ""}${last ? orderUrl(last.id) : `/#orders=${topic.id}`}`;
+    const url = `${this.opts.panelBase ?? ""}${this.store.topicUrl(topic.id)}`;
     try {
       const who = this.lead(topic).director ? "The Director" : this.leadView(topic).title;
       await this.opts.notify({ title: `Waiting for you: ${topic.title}`, text: clip(asked.replace(/\s+/g, " ").trim() || `${who} asks you something.`, 300), url, key: `orders:${topic.id}`, topic: topic.id, ...(setting !== "default" ? { channel: setting } : {}) });

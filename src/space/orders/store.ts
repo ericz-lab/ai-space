@@ -5,7 +5,7 @@ import { DIRECTOR_AGENT } from "../agents/builtin.ts";
 import { GoalStore } from "./goals.ts";
 import { GroupStore } from "./group-store.ts";
 import { ScheduleStore } from "./schedules.ts";
-import { DEFAULT_SETTINGS, EXT, MAX_TOPIC_DAYS, MIN_TOPIC_DAYS, type Order, type OrderVia, type OrdersSettings, type RoutedBy, type Topic, type TopicIssue, type TopicMode, type TopicState } from "./types.ts";
+import { DEFAULT_SETTINGS, EXT, MAX_TOPIC_DAYS, MIN_TOPIC_DAYS, type Order, type OrderVia, type OrdersSettings, type RoutedBy, type Topic, type TopicIssue, type TopicMode, type TopicState, orderUrl } from "./types.ts";
 import { addMissingColumns } from "../sqlite.ts";
 
 /**
@@ -173,6 +173,15 @@ export class OrdersStore {
   /** A topic's orders, oldest first. */
   ofTopic(topicId: number): Order[] {
     return this.db.query<OrderRow, [number]>("SELECT * FROM orders WHERE topic_id = ? ORDER BY id").all(topicId).map(orderOf);
+  }
+
+  /**
+   * The panel link that opens a topic: its newest order's. A topic with no order (a fork nothing was
+   * ordered in) has none of its own; its link opens Orders.
+   */
+  topicUrl(topicId: number): string {
+    const id = this.db.query<{ id: number | null }, [number]>("SELECT MAX(id) AS id FROM orders WHERE topic_id = ?").get(topicId)?.id;
+    return id ? orderUrl(id) : `/#orders=${topicId}`;
   }
 
   /** A topic's orders that no turn has taken yet, oldest first. */

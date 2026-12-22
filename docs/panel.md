@@ -268,7 +268,7 @@ A link can open one of the panel's windows once the page is up, through the addr
 [a host's own sections](#a-hosts-own-settings-sections)), `#order=<id>` for one order (Orders opened on its topic; the link an order's capture
 answers with), `#group=<id>` for one group (a group's notification), and `#chat=<app>/<agent>&text=…` for an agent's chat (`#chat` alone opens the chat on the agent it
 shows). Orders is a [page of its own](#built-in-pages) where pages are tabs: `#orders` (also
-`#orders=<topic>`, an Inbox thread's link, which opens no topic), `#order=<id>` and `#group=<id>`
+`#orders=<topic>`, the link of a topic with no order yet, which opens no topic), `#order=<id>` and `#group=<id>`
 turn the tab that reads them into the Orders page, `/?page=orders[&order=<id>|&group=<id>]`
 (`location.replace`, no new tab), or, on the Orders page itself, open that order there; inside a
 host they open the host's Orders page; in the phone app they open the Orders window over the page.

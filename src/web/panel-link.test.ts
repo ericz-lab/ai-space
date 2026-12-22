@@ -46,7 +46,7 @@ test("an order's link opens Orders on that order; a bad id is left alone", () =>
   expect(parsePanelLink("#order=")).toBeNull();
 });
 
-test("an Inbox thread's `#orders=<topic>` opens Orders as `#orders` does", () => {
+test("`#orders=<topic>` opens Orders as `#orders` does", () => {
   expect(parsePanelLink("#orders=5")).toEqual({ open: "orders" });
   expect(parsePanelLink("#orders=")).toEqual({ open: "orders" });
 });

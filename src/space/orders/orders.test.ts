@@ -501,7 +501,9 @@ describe("state, events and the notification", () => {
     t.cb.onEvent(JSON.stringify({ type: "approval_request", id: "a1", tool: "Bash", title: "Run rm -rf old/", detail: "rm -rf old/" }));
     t.cb.onEvent(JSON.stringify({ type: "approval_request", id: "q1", tool: "AskUserQuestion", title: "Ask", questions: [{ id: "which", header: "Pick", question: "Which one?", options: [{ label: "A", description: "the first" }], multiSelect: false }] }));
     const view = await port.view(target);
-    expect(view).toMatchObject({ title: "Clean up", state: "needs-you", url: "/#orders=1" });
+    expect(view).toMatchObject({ title: "Clean up", state: "needs-you", url: "/#order=1" });
+    // A topic nothing was ordered in has no order to open it by.
+    expect(await port.view({ kind: "topic", topic: h.store.addTopic("Bare").id })).toMatchObject({ url: "/#orders=2" });
     expect(view!.waiting).toEqual([
       { run, id: "a1", tool: "Bash", title: "Run rm -rf old/", detail: "rm -rf old/" },
       { run, id: "q1", tool: "AskUserQuestion", title: "Ask", detail: "", questions: [{ id: "which", header: "Pick", question: "Which one?", options: [{ label: "A", description: "the first" }], multiSelect: false }] },
