@@ -10,8 +10,9 @@
 # %USERPROFILE%\.ai-space) with apps, databases and .env is never touched. Then the workspace is
 # initialized, the `space` command is put on the user's Path, the background service (a Task
 # Scheduler task started at logon) is written to run from `current`, and the health check is
-# waited for. If that fails, `current` goes back to the previous release and its service is
-# installed again. The last three releases stay for a manual rollback. It needs no elevation.
+# waited for. If that fails, `current` goes back to the previous release (or the earlier build of
+# this version comes back) and its service is installed again. The last three releases stay for a
+# manual rollback. It needs no elevation.
 #Requires -Version 5.1
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell started from PowerShell 7 inherits PSModulePath with 7's modules first, and
@@ -141,31 +142,64 @@ function Start-Current {
   return $false
 }
 
+# Stops the background service, which holds the files of the release it runs open. `$Root` is the
+# release whose program is asked to do it.
+function Stop-SpaceService([string]$Root) {
+  if (-not $env:AI_SPACE_SKIP_SERVICE) { Invoke-Space $Root @('service', 'stop') | Out-Null }
+}
+
+# Renames a release's directory. A process that has just ended may hold its files a moment longer.
+function Rename-Release([string]$Path, [string]$Name) {
+  foreach ($try in 1..5) {
+    try { Rename-Item -LiteralPath $Path -NewName $Name; return }
+    catch { if ($try -eq 5) { throw } }
+    Start-Sleep -Seconds 1
+  }
+}
+
+# Puts the build that was moved aside back as releases\<version>, in place of the one that failed.
+function Restore-Replaced {
+  [Console]::Error.WriteLine("putting the earlier build of $Version back")
+  if (Test-Path -LiteralPath $Dest) { Rename-Release $Dest "$Version.new" }
+  Rename-Release $Replaced $Version
+  Remove-Item -LiteralPath "$Dest.new" -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 try {
 $Prev = Get-CurrentRelease
+$Replaced = $null
 
-# Copy the release into place unless this very build is already there.
+# Copy the release into place unless this very build is already there. Another build of the same
+# version (the one that may be running) is moved aside, not deleted: it comes back if this one fails.
 $destCommit = $null
 if (Test-Path -LiteralPath (Join-Path $Dest 'RELEASE.json')) { $destCommit = (Get-Content -LiteralPath (Join-Path $Dest 'RELEASE.json') -Raw | ConvertFrom-Json).commit }
 if (($Src.TrimEnd('\') -ne $Dest.TrimEnd('\')) -and ($destCommit -ne $Commit)) {
-  if (Test-Path -LiteralPath $Dest) {
-    # Another build of this version is there, and a running service holds its files open.
-    if ($Prev -eq $Version) { Invoke-Space $Current @('service', 'stop') | Out-Null }
-    Remove-Item -LiteralPath $Dest -Recurse -Force
-  }
-  if (Test-Path -LiteralPath "$Dest.new") { Remove-Item -LiteralPath "$Dest.new" -Recurse -Force }
+  foreach ($left in @("$Dest.new", "$Dest.old")) { if (Test-Path -LiteralPath $left) { Remove-Item -LiteralPath $left -Recurse -Force } }
   Copy-Item -LiteralPath $Src -Destination "$Dest.new" -Recurse
-  Rename-Item -LiteralPath "$Dest.new" -NewName $Version
+  try {
+    if (Test-Path -LiteralPath $Dest) {
+      if ($Prev -eq $Version) { Stop-SpaceService $Current }
+      Rename-Release $Dest "$Version.old"
+      $Replaced = "$Dest.old"
+    }
+    Rename-Release "$Dest.new" $Version
+  } catch {
+    # The earlier build runs again, whether it was moved already or not.
+    if ($Replaced) { Restore-Replaced }
+    if ($Prev -eq $Version) { Start-Current | Out-Null }
+    throw
+  }
 }
 
 Set-CurrentRelease $Version
 Write-Output "ai-space $Version ($Commit) in $Dest"
 
 if (Start-Current) {
+  if ($Replaced) { Remove-Item -LiteralPath $Replaced -Recurse -Force -ErrorAction SilentlyContinue }
   # Keep the three newest releases, and always the one that runs and the one before it.
   $keep = @(Get-ChildItem -LiteralPath $Releases -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 3 | ForEach-Object { $_.Name }) + $Version
   if ($Prev) { $keep += $Prev }
-  Get-ChildItem -LiteralPath $Releases -Directory | Where-Object { $keep -notcontains $_.Name -and $_.Name -notlike '*.new' } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
+  Get-ChildItem -LiteralPath $Releases -Directory | Where-Object { $keep -notcontains $_.Name -and $_.Name -notlike '*.new' -and $_.Name -notlike '*.old' } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
   # Who installed this program directory, when the caller says (`desktop` from AI Space Desktop's
   # first install, `script` from the one-command install); an upgrade that says nothing keeps it.
   if ($env:AI_SPACE_INSTALLED_BY) { Set-Content -LiteralPath (Join-Path $Prefix 'installed-by') -Value $env:AI_SPACE_INSTALLED_BY }
@@ -173,6 +207,15 @@ if (Start-Current) {
 }
 
 [Console]::Error.WriteLine("ai-space $Version did not come up")
+if ($Replaced) {
+  Stop-SpaceService $Replaced
+  Restore-Replaced
+  if ($Prev -eq $Version) {
+    Start-Current | Out-Null
+    [Console]::Error.WriteLine("the earlier build of $Version runs again; the workspace data was not touched")
+    exit 1
+  }
+}
 if ($Prev -and ($Prev -ne $Version) -and (Test-Path -LiteralPath (Join-Path $Releases $Prev))) {
   [Console]::Error.WriteLine("rolling back to $Prev")
   Set-CurrentRelease $Prev

@@ -305,9 +305,9 @@ junction `current`, the workspace `%USERPROFILE%\.ai-space`, the `space` command
 (`%LOCALAPPDATA%\ai-space\bin\space.cmd`, added to the user's `Path`; `AI_SPACE_NO_PATH=1` leaves the
 `Path` alone), and the background service, a Task Scheduler task started at logon
 ([below](#the-background-service)). It needs no elevation, Bun or account, waits for the health
-check, and puts the previous release back when the new one does not answer. Unpack it with Windows'
-own `tar.exe`. Git for Windows is not installed by it: Claude Code needs it, and ai-space runs the
-build commands of apps in its shell.
+check, and puts the previous release (or the earlier build of the same version) back when the new
+one does not answer. Unpack it with Windows' own `tar.exe`. Git for Windows is not installed by it:
+Claude Code needs it, and ai-space runs the build commands of apps in its shell.
 
 | Variable | What it does |
 | --- | --- |

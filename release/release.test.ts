@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmod, cp, mkdir, mkdtemp, readlink, rm } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INSTALLERS, RELEASE_FILES, artifacts, missing, notes, stableName, sums, unexpected } from "./manifest.ts";
@@ -370,6 +370,38 @@ describe("the archive's installer without the background service", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe.skipIf(process.platform !== "win32")("the Windows installer over another build of the same version", () => {
+  test("brings the earlier build back when the new one does not come up, and drops it when it does", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "space-same-version-"));
+    try {
+      const prefix = join(dir, "prefix");
+      const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      // A release whose program only answers what the installer asks: this Bun and a stand-in index.ts.
+      const install = async (commit: string, initExit: number) => {
+        const src = join(dir, commit);
+        await cp(join(import.meta.dir, "install.ps1"), join(src, "install.ps1"));
+        await cp(process.execPath, join(src, "runtime", "bun.exe"));
+        await Bun.write(join(src, "RELEASE.json"), JSON.stringify({ version: "9.9.9", commit, os: "windows" }));
+        await Bun.write(join(src, "src", "index.ts"), `const [a, b] = process.argv.slice(2);\nif (a === "service" && b === "workspace") console.log(process.env.SPACE_HOME);\nprocess.exit(a === "init" ? ${initExit} : 0);\n`);
+        const p = Bun.spawn([powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(src, "install.ps1")], {
+          env: { ...process.env, AI_SPACE_PREFIX: prefix, SPACE_HOME: join(dir, "ws"), AI_SPACE_SKIP_SERVICE: "1", AI_SPACE_NO_PATH: "1" },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited, new Response(p.stdout).text()]);
+        return { err, code, builds: await readdir(join(prefix, "releases")), runs: /"commit":"(\w+)"/.exec(await Bun.file(join(prefix, "current", "RELEASE.json")).text())?.[1] };
+      };
+      expect(await install("first", 0)).toEqual({ err: "", code: 0, builds: ["9.9.9"], runs: "first" });
+      const broken = await install("broken", 1);
+      expect(broken).toMatchObject({ code: 1, builds: ["9.9.9"], runs: "first" });
+      expect(broken.err).toContain("the earlier build of 9.9.9 runs again");
+      expect(await install("fixed", 0)).toEqual({ err: "", code: 0, builds: ["9.9.9"], runs: "fixed" });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
 });
 
 describe("the release's names on each system", () => {
