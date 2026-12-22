@@ -82,7 +82,7 @@ export class Reader {
     const t = o.text;
     const doc = o.doc;
     this.scrolls = { ...(o.scroll ?? {}) };
-    this.root = h("div", { class: "dk" });
+    this.root = h("div", { class: "dc-root" });
     if (doc.tabs.length > 1) this.root.classList.add("dc-multi");
 
     // The side column: tabs with the open tab's outline under it, and the tools.

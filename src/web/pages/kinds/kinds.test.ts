@@ -66,3 +66,18 @@ test("kinds do not share class prefixes (all kinds' CSS loads in the app at once
     }
   }
 });
+
+test("no two kinds style the same bare class", async () => {
+  const { Glob } = await import("bun");
+  const owner = new Map<string, string>();
+  for (const k of WEB_KINDS) {
+    for await (const f of new Glob(`${k.id}/*.css`).scan({ cwd: import.meta.dir })) {
+      const css = await Bun.file(`${import.meta.dir}/${f}`).text();
+      // Rules that begin with an unprefixed class; below a kind's own prefixed class it cannot reach another kind.
+      for (const m of css.matchAll(/^\s*\.([a-z]+)(?=[\s,:{])/gm)) {
+        expect(`${m[1]}: ${owner.get(m[1]!) ?? k.id}`).toBe(`${m[1]}: ${k.id}`);
+        owner.set(m[1]!, k.id);
+      }
+    }
+  }
+});
