@@ -32,6 +32,9 @@ export default function MemorySettings() {
   const { lang, t } = useLang();
   const [scopes, setScopes] = useState<ScopeView[] | null>(null);
   const [scope, setScope] = useState("shared");
+  // The scope shown now: an answer for one left meanwhile is dropped, or its file would be saved into this one.
+  const shown = useRef(scope);
+  shown.current = scope;
   const [view, setView] = useState<ScopeFiles | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -48,7 +51,9 @@ export default function MemorySettings() {
     getJson<{ scopes: ScopeView[] }>("/api/memory").then((d) => setScopes(d.scopes)).catch((e) => setError((e as Error).message));
   }, []);
   const loadFiles = useCallback((key: string) => {
-    getJson<ScopeFiles>(scopePath(key)).then(setView).catch((e) => setError((e as Error).message));
+    getJson<ScopeFiles>(scopePath(key))
+      .then((d) => { if (shown.current === key) setView(d); })
+      .catch((e) => { if (shown.current === key) setError((e as Error).message); });
   }, []);
   useEffect(loadScopes, [loadScopes]);
   useEffect(() => {
@@ -64,9 +69,9 @@ export default function MemorySettings() {
     setError("");
     try {
       const d = await getJson<{ text: string }>(`${scopePath(scope)}/${encodeURIComponent(name)}`);
-      setDraft({ name, text: d.text, isNew: false, saved: d.text });
+      if (shown.current === scope) setDraft({ name, text: d.text, isNew: false, saved: d.text });
     } catch (e) {
-      setError((e as Error).message);
+      if (shown.current === scope) setError((e as Error).message);
     }
   };
   const refresh = () => {
@@ -82,7 +87,7 @@ export default function MemorySettings() {
     setError("");
     try {
       await sendJson("PUT", `${scopePath(scope)}/${encodeURIComponent(name)}`, { text: draft.text });
-      setDraft({ name, text: draft.text, isNew: false, saved: draft.text });
+      if (shown.current === scope) setDraft({ name, text: draft.text, isNew: false, saved: draft.text });
       refresh();
     } catch (e) {
       setError((e as Error).message);
@@ -98,7 +103,7 @@ export default function MemorySettings() {
     setError("");
     try {
       await sendJson("DELETE", `${scopePath(scope)}/${encodeURIComponent(draft.name)}`);
-      setDraft(null);
+      if (shown.current === scope) setDraft(null);
       refresh();
     } catch (e) {
       setError((e as Error).message);
