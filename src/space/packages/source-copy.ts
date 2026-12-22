@@ -62,16 +62,19 @@ export async function sourceCondition(dir: string): Promise<SourceCondition> {
   const changed: string[] = [];
   const present = new Set(await walk(dir));
   for (const [path, sha] of Object.entries(record.files)) {
-    if (!present.delete(path) || digest(path, new Uint8Array(await Bun.file(join(dir, path)).arrayBuffer())) !== sha) changed.push(path);
+    // Read by name: a package may bring files under a name `walk` passes over (a bundled node_modules).
+    present.delete(path);
+    const now = await Bun.file(join(dir, path)).arrayBuffer().then((b) => digest(path, new Uint8Array(b)), () => undefined);
+    if (now !== sha) changed.push(path);
   }
   changed.push(...present);
   return changed.length ? { state: "modified", version: record.version, changed: changed.sort().slice(0, 20) } : { state: "pristine", version: record.version };
 }
 
-/** Copy an installed app's files (its declaration and everything its package index lists) to `dir`, with the record. */
+/** Copy an installed app's files (everything its package index lists, its declaration among them) to `dir`, with the record. */
 async function copyInstalled(installed: { dir: string; index: PackageIndex }, dir: string, app: string, version: string): Promise<void> {
   const files: Record<string, string> = {};
-  for (const path of ["space.yaml", ...installed.index.files.map((f) => f.path)]) {
+  for (const { path } of installed.index.files) {
     const to = join(dir, path);
     await mkdir(dirname(to), { recursive: true });
     await cp(join(installed.dir, path), to);
