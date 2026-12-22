@@ -233,8 +233,8 @@ to open a session ([panel.md](panel.md#panel-links)). Three regions:
   dropped or attached pictures (four at most), the model, effort and permission pills (kept on the
   session), Enter to send; while a turn runs Enter adds the message to it and Alt+Enter queues it
   until the turn ends (a message the turn cannot take is queued too).
-- **The panels** (`DevelopPanels.tsx`): a tab strip, Changes, Files, Terminal and Pull request
-  ([Panels](#panels) below).
+- **The panels** (`DevelopPanels.tsx`): a tab strip, Changes, Files and Pull request ([Panels](#panels)
+  below); the terminal and the preview are tabs of the centre ([The centre](#the-centre)).
 
 The page reads `GET /api/develop` again on each piece of news from `GET /api/develop/watch` while
 it shows ([Usage and status](#usage-and-status)), follows the open session's run
@@ -885,7 +885,7 @@ and `develop:<id>:end`):
 - with the setting `all`, when a turn ends (`success`) or fails (`warn`), except a stopped one.
 
 Not while the session is open in a visible page (the watch stream's `open`). The setting is in
-the sidebar's foot: all, needs-you (default), off. The link is `#develop=<id>` and the reply target
+the sidebar's view options: all, needs-you (default), off. The link is `#develop=<id>` and the reply target
 is `{ kind: "develop", session }` ([notify.md](notify.md#replying-from-the-inbox)): a reply steers
 the running turn or starts the next one, and an approval or question is answered from the inbox,
 with "Allow for this session" when the request offers that scope, as on the page.

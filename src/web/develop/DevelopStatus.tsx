@@ -5,8 +5,8 @@ import { useLang } from "../i18n.ts";
 
 /**
  * Usage and status on the Develop page (docs/develop.md#usage-and-status), the pieces the sidebar and
- * the conversation show: the search box over the sessions, the "Needs you" filter, the limit meter
- * and the notification setting in the sidebar's foot, and the card that says why a session cannot go
+ * the conversation show: the search box over the sessions, the "Needs you" filter, the limit meter,
+ * the notification setting in the sidebar's view options, and the card that says why a session cannot go
  * on (a budget, a limit, its worktree removed) with what the person can do about it.
  */
 

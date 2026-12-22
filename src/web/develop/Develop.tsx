@@ -210,7 +210,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   const drawerWas = useRef(false);
   useEffect(() => {
     const side = body.current?.querySelector<HTMLElement>(".develop-side");
-    // The panels stay mounted (a terminal lives in them): inert, not removed.
+    // The panels stay mounted (their open file or diff is kept): inert, not removed.
     body.current?.querySelector(".develop-panels")?.toggleAttribute("inert", drawer);
     if (drawer) side?.querySelector<HTMLElement>("button, input, select")?.focus({ preventScroll: true });
     else if (drawerWas.current) body.current?.querySelector<HTMLElement>(".develop-drawer-btn")?.focus({ preventScroll: true });

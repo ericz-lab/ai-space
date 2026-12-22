@@ -20,7 +20,7 @@ import { Dialog, IconButton } from "../Window.tsx";
  * its sessions, newest first. A row shows the session's state, its title (bold while unread) and its
  * branch; its menu renames, pins and archives it. "Add project" opens the directory picker; a
  * project's "New session" makes one on its checkout or a new worktree; the New session row at the top
- makes one in the project kept from last time, its chooser beside it. On a phone it is a drawer.
+ * makes one in the project kept from last time, its chooser beside it. On a phone it is a drawer.
  */
 
 type Patch = { title?: string; pinned?: boolean; archived?: boolean };
