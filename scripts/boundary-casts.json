@@ -58,7 +58,7 @@
   "src/space/packages/install.ts": 1,
   "src/space/packages/source-copy.ts": 1,
   "src/space/panel/layout.ts": 1,
-  "src/space/panel/links.ts": 2,
+  "src/space/panel/links.ts": 1,
   "src/space/panel/widgets.ts": 2,
   "src/space/peers/rename.ts": 1,
   "src/space/peers/serve.ts": 6,
