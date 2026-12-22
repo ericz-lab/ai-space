@@ -536,7 +536,7 @@ export class OrdersService {
   /** The person renames, archives or sets the model, mode or effort of a topic; each applies to the next turn that starts. */
   renameTopic(id: number, patch: { title?: unknown; archived?: unknown; model?: unknown; mode?: unknown; effort?: unknown }): Topic {
     const topic = this.store.topic(id);
-    if (!topic) throw new OrdersError(404, `unknown topic ${id}`);
+    if (!topic || topic.kind === "group") throw new OrdersError(404, `unknown topic ${id}`);
     const out: Partial<Topic> = {};
     if (patch.model !== undefined) {
       if (patch.model !== null && typeof patch.model !== "string") throw new OrdersError(400, "model must be null (the Director's setting) or one of this Space's chat models");

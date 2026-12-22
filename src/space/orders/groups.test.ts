@@ -308,6 +308,13 @@ describe("a group", () => {
     expect(show.body.group.state).toBe("done");
   });
 
+  test("a topic's routes do not change a group", async () => {
+    const h = harness();
+    const g = (await h.call("/api/orders/groups", "POST", { title: "Launch", members: ["director", "engineer"] })).body.group;
+    expect((await h.call(`/api/orders/topics/${g.id}`, "PATCH", { title: "Renamed", archived: true })).status).toBe(404);
+    expect(h.store.topic(g.id)).toMatchObject({ title: "Launch", archived: false });
+  });
+
   test("members and lead change; never fewer than two; a member taking its turn is not removed; archived takes no message", async () => {
     const h = harness();
     const g = (await h.call("/api/orders/groups", "POST", { title: "Team", members: ["director", "engineer"] })).body.group;
