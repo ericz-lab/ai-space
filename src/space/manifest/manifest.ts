@@ -19,12 +19,15 @@ import { isFields, optionalNonEmpty as optionalString } from "../decode.ts";
  * The top level (identity, `service`, `agents`, `widgets`) and the `tasks`
  * section are interpreted here; `events` and `provides` by the bus's parser
  * (`src/space/bus/spec.ts`, and a `consumes` entry with `task:` becomes a
- * trigger on that task); `storage`, `notify` and `skills` are passed
- * through raw for their services (`backup` likewise for the backup module). Each task declares when it runs
+ * trigger on that task); `storage` and `notify` are passed
+ * through raw for their services (`backup` likewise for the backup module);
+ * a top-level `skills` is reserved, accepted and ignored. Each task declares when it runs
  * (one schedule form, `at` / `every` / `schedule` for cron, and/or event
  * `triggers`) and one `run` target (`http` / `command` / `agent`). Parsing is
  * strict: an unknown key, a wrong type or a bad value rejects the whole app so
- * nothing partially applies.
+ * nothing partially applies. The exception is a task: an unknown key in one was
+ * ignored in silence for long enough that a deployed app may carry some, so it
+ * goes to `warnings`, which ai-space logs, and the app still loads.
  */
 
 export const MANIFEST_FILE = "space.yaml";
@@ -154,6 +157,8 @@ export type Manifest = {
   deploy?: DeploySpec;
   /** The `pets:` section: desk pets for the panel (docs/app-spec.md#pets). */
   pets?: ManifestPet[];
+  /** What the tasks say that is not applied (an unknown key, a wrong type), for the log; absent when nothing. */
+  warnings?: string[];
 };
 
 export async function loadManifest(dir: string): Promise<Manifest> {
@@ -205,9 +210,10 @@ export function manifestFromDocument(doc: unknown, dir: string): Manifest {
   const rawTasks = doc.tasks ?? [];
   if (!Array.isArray(rawTasks)) throw new Error("tasks must be a list");
   const tasks: ManifestTask[] = [];
+  const warnings: string[] = [];
   const seen = new Set<string>();
   rawTasks.forEach((raw, i) => {
-    const t = parseTask(raw, i, agents);
+    const t = parseTask(raw, i, agents, warnings);
     if (seen.has(t.name)) throw new Error(`duplicate task name: ${t.name}`);
     seen.add(t.name);
     tasks.push(t);
@@ -255,6 +261,7 @@ export function manifestFromDocument(doc: unknown, dir: string): Manifest {
     ...(checks.length ? { checks } : {}),
     ...(deploy ? { deploy } : {}),
     ...(pets.length ? { pets } : {}),
+    ...(warnings.length ? { warnings } : {}),
   };
 }
 
@@ -396,24 +403,33 @@ function parseWidget(raw: unknown, where: string): ManifestWidget {
 
 // ---------------------------------------------------------------- tasks
 
-function parseTask(raw: unknown, index: number, agents: ManifestAgent[]): ManifestTask {
+const TASK_KEYS = ["name", "description", "at", "every", "schedule", "timezone", "tz", "triggers", "run", "model", "timeout", "enabled", "notify"];
+
+function warnUnknownKeys(raw: Record<string, unknown>, known: string[], where: string, warnings: string[]): void {
+  for (const key of Object.keys(raw)) if (!known.includes(key)) warnings.push(`${where}: unknown key "${key}" is ignored`);
+}
+
+function parseTask(raw: unknown, index: number, agents: ManifestAgent[], warnings: string[]): ManifestTask {
   const where = `tasks[${index}]`;
   if (!isFields(raw)) throw new Error(`${where} must be a mapping`);
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
   if (!NAME_RE.test(name)) throw new Error(`${where}: invalid or missing name`);
   const ctx = `task "${name}"`;
+  warnUnknownKeys(raw, TASK_KEYS, ctx, warnings);
 
   const triggers = raw.triggers === undefined ? undefined : parseTriggers(raw.triggers, ctx);
   const schedule = parseSchedule(raw, ctx, triggers !== undefined);
   assertSchedule(schedule);
-  const target = parseTarget(raw.run, ctx, agents);
+  const target = parseTarget(raw.run, ctx, agents, warnings);
   if (raw.model !== undefined) {
     assertTaskModel(raw.model);
     target.model = raw.model;
   }
   const timeoutMs = raw.timeout === undefined ? DEFAULT_TIMEOUT_MS : parseDuration(raw.timeout as string | number);
   const enabled = raw.enabled === undefined ? true : raw.enabled === true;
+  if (raw.enabled !== undefined && typeof raw.enabled !== "boolean") warnings.push(`${ctx}: enabled must be true or false; the task is off`);
   const description = typeof raw.description === "string" ? raw.description : undefined;
+  if (raw.description !== undefined && description === undefined) warnings.push(`${ctx}: description must be a string and is ignored`);
   const notify = raw.notify === undefined ? undefined : parseTaskNotify(raw.notify, ctx);
   return { name, description, schedule, target, timeoutMs, enabled, ...(notify ? { notify } : {}), ...(triggers ? { triggers } : {}) };
 }
@@ -459,10 +475,11 @@ function parseSchedule(raw: Record<string, unknown>, ctx: string, hasTriggers: b
  * `run.agent.use` names an agent of the same manifest's `agents:`; its runtime, model and tools are the
  * target's defaults, and what the task writes itself wins. The agent's prompt, cwd, skills and memory are not taken.
  */
-function parseTarget(run: unknown, ctx: string, agents: ManifestAgent[]): Target {
+function parseTarget(run: unknown, ctx: string, agents: ManifestAgent[], warnings: string[]): Target {
   if (!isFields(run)) throw new Error(`${ctx}: run must be a mapping with http / command / agent`);
   const kinds = ["http", "command", "agent"].filter((k) => run[k] !== undefined);
   if (kinds.length !== 1) throw new Error(`${ctx}: run must declare exactly one of http / command / agent`);
+  warnUnknownKeys(run, kinds[0] === "command" ? ["command", "env"] : kinds, `${ctx}: run`, warnings);
 
   if (run.command !== undefined) {
     if (typeof run.command !== "string" || !run.command.trim()) throw new Error(`${ctx}: run.command must be a string`);
@@ -474,6 +491,7 @@ function parseTarget(run: unknown, ctx: string, agents: ManifestAgent[]): Target
   if (run.http !== undefined) {
     const h = run.http;
     if (!isFields(h) || typeof h.url !== "string") throw new Error(`${ctx}: run.http needs a url`);
+    warnUnknownKeys(h, ["method", "url", "headers", "body"], `${ctx}: run.http`, warnings);
     const method = String(h.method ?? "POST").toUpperCase();
     if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method)) throw new Error(`${ctx}: unsupported method ${method}`);
     if (h.headers !== undefined && !isStringMap(h.headers)) throw new Error(`${ctx}: run.http.headers must map strings to strings`);
@@ -488,6 +506,7 @@ function parseTarget(run: unknown, ctx: string, agents: ManifestAgent[]): Target
 
   const a = run.agent;
   if (!isFields(a) || typeof a.prompt !== "string") throw new Error(`${ctx}: run.agent needs a prompt path`);
+  warnUnknownKeys(a, ["use", "runtime", "prompt", "model", "permissionMode", "tools", "verify"], `${ctx}: run.agent`, warnings);
   if (a.use !== undefined && (typeof a.use !== "string" || !a.use.trim())) throw new Error(`${ctx}: run.agent.use must be the name of an agent under agents`);
   const used = a.use === undefined ? undefined : agents.find((agent) => agent.name === (a.use as string).trim());
   if (a.use !== undefined && !used) throw new Error(`${ctx}: run.agent.use: no agent named "${String(a.use).trim()}" is declared under agents`);

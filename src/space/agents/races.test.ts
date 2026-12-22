@@ -9,7 +9,7 @@ import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { RuntimeRegistry } from "../runtimes/registry.ts";
 import { fakeLiveBin } from "../runtimes/testing-live.ts";
-import type { ChatTurn } from "../runtimes/types.ts";
+import type { ChatCallbacks, ChatTurn, RuntimeAdapter } from "../runtimes/types.ts";
 import { TeamStore } from "../team/store.ts";
 import { removeTemp } from "../testing.ts";
 import { workspacePaths } from "../workspace.ts";
@@ -373,6 +373,19 @@ describe("racers that fail, stop and restart", () => {
     await call(null, "POST", `/api/delegations/races/${id}/stop`);
     await until(() => raceTurns().length === before + 1);
     expect(raceTurns().at(-1)!.message).toStartWith(`〔Race #${id} · engineer · stopped〕\nRace #${id} to Engineer was stopped by the person`);
+  });
+
+  test("a race follows its delegator's session when the runtime renames it", () => {
+    const from = `dir-${crypto.randomUUID()}`;
+    const race = rstore.create({ fromAgent: "space/director", fromSession: from, fromRun: null, topicId: null, toAgent: "space/engineer", toRole: "engineer", toTitle: "Engineer", models: ["claude/advanced", "codex/advanced"], brief: "x" });
+    const renames = { chat: (_turn: ChatTurn, cb: ChatCallbacks) => {
+      cb.onSession?.(`${from}-new`);
+      cb.onFinish(null);
+      return { kill: () => {} };
+    }, name: "fake", kind: "claude-code", capabilities: { chat: true } } as unknown as RuntimeAdapter;
+    runs.start({ agent: "space/director", runtime: renames, turn: { message: "go on", images: [], sessionId: from, interactive: true, cwd: home } });
+    expect(rstore.get(race.id)!.fromSession).toBe(`${from}-new`);
+    rstore.patch(race.id, { state: "ended", delivered: "skipped" });
   });
 
   test("a restart in the middle: racers whose turns did not live end interrupted, the race delivers once", async () => {

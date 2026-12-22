@@ -251,11 +251,18 @@ async function siteChanged(next: Site) {
   if (i >= 0) S.sites[i] = next;
   else S.sites.unshift(next);
   try {
-    S.versions = (await api<{ versions: Version[] }>(`${siteApi(next)}/versions`)).versions;
-    S.conversation = (await api<{ conversation: Conversation }>(`${siteApi(next)}/chat`)).conversation;
+    const [v, c] = await Promise.all([
+      api<{ versions: Version[] }>(`${siteApi(next)}/versions`),
+      api<{ conversation: Conversation }>(`${siteApi(next)}/chat`),
+    ]);
+    if (!open(next)) return;
+    S.versions = v.versions;
+    S.conversation = c.conversation;
   } catch {
     // shown on the next change
   }
+  // Another page was opened meanwhile: nothing here is about it.
+  if (!open(next)) return;
   if (before !== null && before !== next.current) {
     toast(t("toast.newVersion", { v: next.current }));
     if (S.previewVersion === null) reloadFrame();
@@ -330,6 +337,7 @@ async function mountView(s: Site, v: number) {
     publicUrl: (f) => (old ? `${previewAt(s, v)}${file(f)}` : `${s.url}${file(f)}`),
     sandbox: "allow-scripts allow-forms allow-popups allow-modals",
     t,
+    onError: (text) => toast(text, true),
     events: surfaceEvents,
   });
   $("select-tip").textContent = t(S.surface.tipKey);
@@ -386,9 +394,16 @@ function renderVersions(s: Site) {
 
 async function rollback(s: Site, v: number) {
   try {
-    await api(siteApi(s), { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ current: v }) });
+    const r = await api<{ site: SentSite }>(siteApi(s), { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ current: v }) });
     toast(t("toast.rolledBack", { name: s.name, v }));
+    // Drawn here, not left to the page's live event: one that came first found the old version still shown and left it.
+    const next = asSite(r.site, s.peer, location.origin);
+    const i = S.sites.findIndex((x) => x.id === next.id);
+    if (i >= 0) S.sites[i] = next;
+    if (!open(s)) return;
     S.previewVersion = null;
+    reloadFrame();
+    renderViewer(next);
   } catch (e) {
     toast(t("toast.failed", { error: errorText(e) }), true);
   }
@@ -397,8 +412,12 @@ async function rollback(s: Site, v: number) {
 async function removeSite(s: Site) {
   if (!(await confirmDialog(t("confirm.deleteTitle", { name: s.name }), t("confirm.delete")))) return;
   try {
+    // Closed first, or the page's own "gone" event would answer too; a page that is still there goes on hearing its events.
     closeLive();
-    await api(siteApi(s), { method: "DELETE" });
+    await api(siteApi(s), { method: "DELETE" }).catch((e: unknown) => {
+      if (open(s)) openLive(s);
+      throw e;
+    });
     toast(t("toast.deleted", { name: s.name }));
     await loadSites();
     go("#/");

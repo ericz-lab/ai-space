@@ -410,6 +410,21 @@ export function atMatches<M extends { role: string; title: string; i18n?: { zh?:
   return members.filter((m) => m.enabled && (!q || m.role.includes(q) || m.title.toLowerCase().includes(q) || (m.i18n?.zh?.title ?? "").includes(typed)));
 }
 
+/** A member an order cannot be addressed to: one on another machine (the Director is always local). */
+export const memberOff = (m: { director?: boolean; machine?: string | null }) => !m.director && !!m.machine;
+
+/**
+ * The line of a list the keyboard is on: `active`, or the next one after it in `by`'s direction that
+ * can be picked, wrapping around. -1 when none can.
+ */
+export function pickableAt(off: boolean[], active: number, by: 1 | -1 = 1): number {
+  for (let i = 0; i < off.length; i++) {
+    const at = (((active + i * by) % off.length) + off.length) % off.length;
+    if (!off[at]) return at;
+  }
+  return -1;
+}
+
 // ---------------------------------------------------------------- the board
 
 export type BoardColumn = "needs" | "working" | "done";

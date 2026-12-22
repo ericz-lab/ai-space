@@ -60,7 +60,7 @@ async function load(ctx: RootContext): Promise<Placed | null> {
   try {
     return await readBoard(ctx.files, ctx.readFile);
   } catch (e) {
-    console.error(`[wpages] board of ${ctx.site.name}`, e);
+    console.error(`[pages] board of ${ctx.site.name}`, e);
     return null;
   }
 }

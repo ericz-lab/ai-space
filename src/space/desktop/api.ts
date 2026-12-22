@@ -88,6 +88,7 @@ export function createDesktopRoutes(opts: DesktopApiOptions): Routes {
         await service.ready();
         if (!service.enabled) {
           const st = service.status();
+          if (st.probing) return error(503, "still checking what this machine can show; try again in a moment");
           return error(404, service.configured ? `no desktop session can open on this machine: ${st.missing.join("; ") || "nothing to offer"}` : "desktop is not enabled (SPACE_DESKTOP_ENABLED)");
         }
         const pass = service.checkPassphrase(req.headers.get(DESKTOP_PASSPHRASE_HEADER));

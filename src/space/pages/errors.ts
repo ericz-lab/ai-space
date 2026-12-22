@@ -3,7 +3,7 @@
  * language and the CLI to English. `detail` carries machine facts (a path, a limit) and, for a
  * conversation that could not start, what the Space said.
  */
-/** The shared codes; a kind adds its own (src/kinds/<id>, `errors`), so any string is a code. */
+/** The shared codes; a kind adds its own (kinds/<id>, `errors`), so any string is a code. */
 export type BaseErrorCode =
   | "bad_request"
   | "bad_upload"
@@ -27,6 +27,7 @@ export type BaseErrorCode =
   | "interrupted"
   | "reserved_path"
   | "import_source"
+  | "folder_not_empty"
   | "internal";
 
 export type ErrorCode = BaseErrorCode | (string & {});
@@ -37,7 +38,7 @@ export class PageError extends Error {
   }
 }
 
-/** English text for each shared code; src/kinds/index.ts adds the kinds' (ERROR_TEXT). */
+/** English text for each shared code; kinds/index.ts adds the kinds' (ERROR_TEXT). */
 export const BASE_ERROR_TEXT: Record<BaseErrorCode, string> = {
   bad_request: "the request is malformed",
   bad_upload: "send multipart form data, a zip, or text/html",
@@ -61,5 +62,6 @@ export const BASE_ERROR_TEXT: Record<BaseErrorCode, string> = {
   chat_failed: "the conversation could not be started",
   interrupted: "the service restarted while the agent was working",
   import_source: "the import cannot read that source",
+  folder_not_empty: "the export writes only into a new or empty folder; name another one, or empty this one first",
   internal: "internal error",
 };

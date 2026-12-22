@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS develop_comments (
   sent_at     INTEGER
 );
 CREATE INDEX IF NOT EXISTS develop_comments_session ON develop_comments(session_id, id);
+CREATE TRIGGER IF NOT EXISTS develop_comments_gone AFTER DELETE ON develop_sessions BEGIN DELETE FROM develop_comments WHERE session_id = OLD.id; END;
 `;
 
 export type DevelopComment = {

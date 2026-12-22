@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, readLines, tail, type LiveProcess } from "./live.ts";
+import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
 import { quiet } from "./process.ts";
 import type { ApprovalDecision, ChatCallbacks, ChatHandle, ChatTurn } from "./types.ts";
 import { clipOutput } from "./tool-text.ts";
@@ -162,13 +162,19 @@ export class DshLive implements LiveProcess {
     this.dir = mkdtempSync(join(tmpdir(), "space-dsh-acp-"));
     const file = join(this.dir, "patch.yml");
     writeFileSync(file, buildAcpPatch({ persona: opts.turn.systemPrompt, provider: this.model.provider, model: this.model.model }), { mode: 0o600 });
-    this.proc = Bun.spawn([...opts.bin, "--profile", opts.profile, "--patch", file], {
-      cwd: opts.turn.cwd,
-      env: opts.turn.env ?? process.env,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    try {
+      this.proc = Bun.spawn([...opts.bin, "--profile", opts.profile, "--patch", file], {
+        cwd: opts.turn.cwd,
+        env: opts.turn.env ?? process.env,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    } catch (e) {
+      // A missing CLI or directory throws here, before exited() could remove the overlay.
+      rmSync(this.dir, { recursive: true, force: true });
+      throw e;
+    }
     const proc = this.proc;
     this.stderr = tail(proc.stderr);
     void readLines(proc.stdout, (line) => this.line(line))
@@ -196,13 +202,14 @@ export class DshLive implements LiveProcess {
       if (this.current !== t) return;
       cb.onSession?.(sid);
       cb.onEvent(JSON.stringify({ type: "system", subtype: "init", session_id: sid, model: `${this.model.provider}:${this.model.model}` }));
-      if (t.stopping) return this.cancel();
+      if (t.stopping) return this.endTurn("stopped");
       if (turn.images?.length && !this.imageSupport) throw new Error("this model route does not support images");
       const want = acpModel(turn.model ?? defaultAcpModel(this.model.provider), this.model.provider);
       if (want.provider !== this.model.provider || want.model !== this.model.model) {
         await this.call("session/set_config_option", { sessionId: sid, configId: MODEL_CONFIG_ID, value: acpModelValue(want.provider, want.model) });
         if (this.current !== t) return;
         this.model = want;
+        if (t.stopping) return this.endTurn("stopped");
       }
       const prompt = [
         ...(turn.message ? [{ type: "text", text: turn.message }] : []),
@@ -370,7 +377,7 @@ export class DshLive implements LiveProcess {
     }
     if (u.sessionUpdate === "tool_call" && u.toolCallId) {
       const input = u.rawInput ?? {};
-      this.tools.set(u.toolCallId, { title: String(u.title ?? u.name ?? "Tool"), ...(u.name ? { name: u.name } : {}), input });
+      rememberCall(this.tools, u.toolCallId, { title: String(u.title ?? u.name ?? "Tool"), ...(u.name ? { name: u.name } : {}), input });
       emit({ type: "assistant", message: { content: [{ type: "tool_use", id: u.toolCallId, name: u.name ?? u.title ?? "tool", input }] } });
       return;
     }

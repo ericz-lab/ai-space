@@ -1,4 +1,4 @@
-import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, type LiveProcess } from "./live.ts";
+import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
 import { quiet } from "./process.ts";
 import { CHAT_EFFORTS, PERMISSION_MODES, type AgentQuestion, type ApprovalDecision, type ApprovalScope, type BackgroundJob, type ChatCallbacks, type ChatHandle, type ChatTurn, type QuestionAnswers, type SteerInput } from "./types.ts";
 
@@ -456,8 +456,7 @@ export class ClaudeLive implements LiveProcess {
     if (!Array.isArray(content)) return;
     for (const b of content) {
       if (b?.type !== "tool_use" || typeof b.id !== "string") continue;
-      this.toolNames.set(b.id, String(b.name ?? ""));
-      if (this.toolNames.size > 500) this.toolNames.delete(this.toolNames.keys().next().value!);
+      rememberCall(this.toolNames, b.id, String(b.name ?? ""));
     }
   }
 

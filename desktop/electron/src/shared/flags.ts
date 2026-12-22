@@ -6,7 +6,6 @@
  *   --route=<route>        open on a page: /, /panel, /app/<tab id>, /chat/<agent>, /settings/<section>
  *   --page=<id>            the panel's page: library, home, or a screen by its number (1 is home)
  *   --open=<key>           once the catalogue is in, open this entry (`app:<id>`, `builtin:<name>`)
- *   --query=<text>         type this into the command box
  *   --theme=light|dark     force the appearance
  *   --lang=zh|en           force the language
  *   --platform=win32|linux draw the window as on that system (its title bar), for screenshots
@@ -57,7 +56,6 @@ export type Flags = {
   route?: string;
   page?: string;
   open?: string;
-  query?: string;
   theme?: "light" | "dark";
   lang?: "zh" | "en";
   platform?: Platform;
@@ -105,7 +103,6 @@ export function parseFlags(argv: readonly string[]): Flags {
     ...(value("route") ? { route: value("route") } : {}),
     ...(value("page") ? { page: value("page") } : {}),
     ...(value("open") ? { open: value("open") } : {}),
-    ...(value("query") ? { query: value("query") } : {}),
     ...(theme === "light" || theme === "dark" ? { theme } : {}),
     ...(lang === "zh" || lang === "en" ? { lang } : {}),
     ...(platform === "win32" || platform === "linux" || platform === "darwin" ? { platform } : {}),

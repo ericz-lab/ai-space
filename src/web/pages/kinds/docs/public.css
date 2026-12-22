@@ -7,7 +7,7 @@
   html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
   #app { position: static !important; }
   #toast { display: none; }
-  .dk { position: static; display: block; background: #fff; }
+  .dc-root { position: static; display: block; background: #fff; }
   .dc-side, .dc-bar, .dc-scrim, .dc-hlink, .dc-copy { display: none !important; }
   .dc-main { overflow: visible; background: #fff; }
   .dc-paper { max-width: none; margin: 0; padding: 0; border-radius: 0; box-shadow: none; font-size: 11.5pt; line-height: 1.65; }

@@ -125,7 +125,7 @@ export async function serveFile(s: Serve): Promise<Response> {
   if (s.status === 200 && s.req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
   let bytes = await s.store.objects.get(entry.sha);
   if (!bytes) {
-    console.error(`[wpages] missing object ${entry.sha} for ${s.site.name}/${s.file}`);
+    console.error(`[pages] missing object ${entry.sha} for ${s.site.name}/${s.file}`);
     return plain(502, "This file is not available right now", "这个文件暂时不可用", method);
   }
   if (kind && s.rewrite) bytes = new TextEncoder().encode(s.rewrite(new TextDecoder().decode(bytes), kind));

@@ -128,7 +128,10 @@ class Model {
   apply(o: Op) {
     switch (o.op) {
       case "sync": return void this.specs.set(o.app, SPECS[o.app]!);
-      case "forget": return void this.specs.delete(o.app);
+      case "forget":
+        this.specs.delete(o.app);
+        for (const d of this.ds) if (d.app === o.app && (d.status === "pending" || d.status === "sent")) this.end(d, "skipped", "app left the space");
+        return;
       case "consumer": return void this.consumers.set(`consumer:${o.name}`, CONSUMERS[o.name]!);
       case "unconsumer": {
         const key = `consumer:${o.name}`;

@@ -530,6 +530,9 @@ function openMainWindow(): void {
   });
   win.on("closed", () => {
     win = null;
+    // Without the tray nothing leads back here. The hidden helpers (Quick Chat, the screenshot editor, voice's
+    // overlay) and the ornaments are windows too, so `window-all-closed` may never come.
+    if (platform !== "darwin" && !settings.menuBar && !quitting && !quiet) app.quit();
   });
   // The bar follows the window: no room for the traffic lights in full screen, Restore when maximized.
   const w = win;
@@ -733,9 +736,6 @@ ipc.handle("state.get", () => hub.get());
 ipc.handle("nav.go", (_e, route) => {
   if (typeof route === "string" && route.length < 512 && route.startsWith("/")) go(route);
 });
-ipc.handle("space.select", (_e, id) => {
-  if (typeof id === "string") select(id);
-});
 ipc.handle("space.menu", (e, x, y) => {
   const items: MenuItemConstructorOptions[] = connections.all().map((c) => ({ label: c.name, type: "checkbox", checked: c.id === selected, click: () => select(c.id) }));
   items.push({ type: "separator" }, { label: t("editConnections"), click: () => openSettings("connections") });
@@ -761,11 +761,6 @@ ipc.handle("tabs.command", (_e, id, command) => {
     const rest = views.list(selected);
     go(rest.length ? `/app/${encodeURIComponent(rest[Math.min(i, rest.length - 1)]!.id)}` : "/");
   }
-});
-ipc.handle("tabs.closeAll", () => {
-  if (!selected) return;
-  views.closeAll(selected);
-  if (shownTab()) go("/");
 });
 ipc.handle("view.bounds", (_e, rect) => {
   const r = rect && typeof rect === "object" ? (rect as { x: number; y: number; width: number; height: number }) : null;
@@ -940,12 +935,13 @@ async function start(): Promise<void> {
         sockets.closeSpace(sp.conn.id);
         // Its direct sites were confirmed through that Space's panel: gone with it.
         direct.forget(sp.conn.id);
+        // Its apps' pages would go on in the background, or show the address it left.
+        views.forget(sp.conn.id);
       }
     }
     spaces.prune(all);
     for (const c of all) spaces.ensure(c);
     if (selected && !connections.get(selected)) {
-      views.forget(selected);
       selected = connections.default?.id;
       if (selected) select(selected);
     }

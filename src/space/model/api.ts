@@ -47,9 +47,7 @@ export type ModelApiOptions = {
   token?: string;
   /** Resolve an app's own token to its name. */
   appForToken?: (token: string) => Promise<string | undefined>;
-  /** Model when the request names none (SPACE_MODEL_DEFAULT). */
-  defaultModel?: string | (() => string);
-  /** The app's layers when the request names no model (app-models.ts); takes the place of `defaultModel`. */
+  /** The app's layers when the request names no model (app-models.ts); without it such a request is refused. */
   resolveModel?: (app: string, tag: string) => ResolvedModel;
   /** The status table: every machine's runtimes, with the problems of the used ones (docs/model-machines.md#status). */
   machines?: () => MachineCell[];
@@ -121,7 +119,7 @@ export function createModelRoutes(opts: ModelApiOptions): Routes {
             fallback = chosen.model;
             // The layers skipped on the way go into the call's trace.
             source = chosen.skipped ? { source: chosen.source, skipped: chosen.skipped } : chosen.source;
-          } else fallback = typeof opts.defaultModel === "function" ? opts.defaultModel() : opts.defaultModel;
+          }
           input = parseRunInput(body, { model: fallback });
           images = parseImages(body.images);
           // An unknown `runtime/` prefix, or a call that needs this machine sent to another, is the request's mistake, not a model failure.
@@ -163,7 +161,7 @@ export function createModelRoutes(opts: ModelApiOptions): Routes {
             const chosen = opts.resolveModel(app, tag);
             fallback = chosen.model;
             source = chosen.source;
-          } else fallback = typeof opts.defaultModel === "function" ? opts.defaultModel() : opts.defaultModel;
+          }
           input = parseImageInput(body, { model: fallback });
           images = parseImages(body.images);
           service.resolveImage(input.model);
@@ -328,7 +326,9 @@ export function createPeerModelRoutes(opts: { service: ModelService; allow: stri
           return error(400, (e as Error).message ?? String(e));
         }
         // This Space's own budget covers the calls it answers for others too; the caller reads the refusal as a quota.
-        const refused = service.overBudget(caller);
+        // Asking again for a call already under way or answered starts nothing: its work was paid for when it began.
+        const known = typeof body!.ref === "string" && runs.has(caller, body!.ref);
+        const refused = known ? undefined : service.overBudget(caller);
         if (refused) return refuse(service, caller, { tag: input.tag, model: input.model, mode: input.mode ?? (input.tools.length || images.length ? undefined : "slim"), promptChars: input.prompt.length }, refused, { origin: "peer" });
         if (typeof body!.ref === "string") {
           const ready = input;

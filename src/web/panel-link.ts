@@ -11,7 +11,7 @@ import { BUILTINS } from "./screens.ts";
  * text in its message field. The text is a draft: it is never sent, so a link from anywhere cannot
  * make an agent act. `#order=<id>` opens Orders on that order's topic (docs/orders.md): the link
  * a capture answers with; `#group=<id>` opens it on that group (a group's notification); `#orders`
- * (also `#orders=<topic>`, an Inbox thread's) opens it as it is. Where pages are tabs (a browser, a
+ * (also `#orders=<topic>`, the link of a topic with no order) opens it as it is. Where pages are tabs (a browser, a
  * host) these lead to the Orders page, `orderPageHref`, on that order or group; in the phone app
  * they open the Orders window over the page. `#develop=<id>` opens the Develop page on that session
  * (docs/develop.md). The panel clears the fragment once it is read.
@@ -97,7 +97,7 @@ export function parsePanelLink(hash: string): PanelLink | null {
     if (!section) return { open: "settings" };
     return isSectionName(section) ? { open: "settings", section } : null;
   }
-  // An Inbox thread's `#orders=<topic>` opens Orders as `#orders` does; the topic is not opened.
+  // `#orders=<topic>` (a topic with no order to link to) opens Orders as `#orders` does; the topic is not opened.
   if (first === "orders") return { open: "orders" };
   const name = WINDOWS.find((w) => w === first);
   return name && !params.get(name) ? { open: name } : null;

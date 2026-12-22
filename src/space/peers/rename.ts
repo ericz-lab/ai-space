@@ -22,6 +22,10 @@ import type { PeerHub } from "./hub.ts";
  *   bus_calls          calls forwarded to the peer (`old/<app>`) and the ones it made here
  *   shortcut_*         patterns and runs keyed by peer
  *   feedback           where a fix ran, its to-do's peer, and the fix machine in the settings
+ *   assistant_choices  the machine picked for an app's assistant
+ *   team_members       a team member that is the peer's agent (`old/<app>/<agent>`)
+ *   delegations        the machine a delegate runs on; one that is running is followed there under the new name
+ *   speech_calls       the machine a speech call ran on
  *   usage_*            opens and time of the peer's entries (`old/<id>` keys)
  */
 
@@ -138,6 +142,11 @@ export function renamePeerData(db: Database, from: string, to: string, also?: ()
         add("feedback", 1);
       }
     }
+
+    moveValue("assistant", "assistant_choices", "machine");
+    movePrefix("team", "team_members", "agent");
+    moveValue("delegations", "delegations", "to_machine");
+    moveValue("speech", "speech_calls", "machine");
 
     movePrefix("usage", "usage_opens", "key");
     movePrefix("usage", "usage_sessions", "key");

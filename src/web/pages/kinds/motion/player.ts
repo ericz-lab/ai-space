@@ -6,6 +6,7 @@
  * (public.ts) and the app's viewer (index.ts), which adds comments through the hooks.
  */
 import { captionsAt, clock, sceneAt, scenesAt, transitionLook, type Timed, type TimedScene } from "../../../../space/pages/kinds/motion/format.ts";
+import { pressesControl } from "../../shared/keys.ts";
 import { node, svgIcon } from "../../shared/panzoom.ts";
 import "./motion.css";
 
@@ -605,6 +606,7 @@ export class Player {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !this.el.isConnected) return;
     const tgt = e.target as HTMLElement | null;
     if (tgt && (tgt.closest("input, textarea, select, [contenteditable]") || tgt.isContentEditable)) return;
+    if (pressesControl(e)) return;
     const k = e.key;
     if (k === " " || k === "k") this.toggle();
     else if (k === "ArrowLeft") e.shiftKey ? this.seek(this.t - 1) : this.step(-1);

@@ -201,6 +201,34 @@ posix("who has this computer's Space", () => {
     expect((await local(w).inspect()).kind).toBe("unknown");
   });
 
+  test("looks at the same time unpack the payload once, and a repeated look not at all", async () => {
+    const w = await world();
+    await payload(w);
+    const ls = local(w, { sandbox: false });
+    const calls = async () => (await w.marks()).filter((m) => m.startsWith("ai-space-1.1.0")).length;
+    await Promise.all([ls.inspect(), ls.inspect()]);
+    expect(await calls()).toBe(1);
+    // The port is asked all the same: a Space that came up meanwhile is seen.
+    const fake = startFakeSpace({ port: w.port });
+    try {
+      expect(await ls.inspect({ reuse: true })).toMatchObject({ kind: "foreign", url: `http://127.0.0.1:${w.port}/` });
+    } finally {
+      fake.stop();
+    }
+    expect(await calls()).toBe(1);
+    // A look a person asked for asks again; so does a repeated one when the payload is another.
+    expect((await ls.inspect()).kind).toBe("none");
+    expect(await calls()).toBe(2);
+    await payload(w, { version: "1.2.0" });
+    await ls.inspect({ reuse: true });
+    expect((await w.marks()).at(-1)).toBe("ai-space-1.2.0-macos-arm64 service info --json");
+    // A release installed since answers for itself.
+    await installed(w);
+    await w.setInfo(managedInfo(w, { running: false }));
+    expect((await ls.inspect({ reuse: true })).kind).toBe("managed");
+    expect((await w.marks()).at(-1)).toBe("current service info --json");
+  });
+
   test("something answering without a unit is connected to, not managed", async () => {
     const w = await world();
     await payload(w);

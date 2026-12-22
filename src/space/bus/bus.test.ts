@@ -101,6 +101,14 @@ describe("bus deliveries", () => {
     expect(h.calls).toHaveLength(0);
   });
 
+  test("a stream delivery waiting for an app that leaves is skipped", () => {
+    const h = harness();
+    h.bus.syncApp("insight", { events: { publishes: [], consumes: [{ event: "pulse/*", kind: "stream" }] } });
+    const [d] = h.publish("pulse", "tick").deliveries;
+    h.bus.forget("insight");
+    expect(h.store.getDelivery(d!.id)).toMatchObject({ status: "skipped", lastError: "app left the space" });
+  });
+
   test("deliveries to one app go in order, different apps in parallel", async () => {
     const order: string[] = [];
     const h = harness(
@@ -270,6 +278,25 @@ describe("bus calls", () => {
     expect(err).toBeInstanceOf(CallError);
     expect(err).toMatchObject({ status: 502, message: "answer cut off: socket closed" });
     expect(h.store.listCalls()).toEqual([expect.objectContaining({ capability: "research", status: 200, ok: false, error: "answer cut off: socket closed" })]);
+  });
+
+  test("a caller that hangs up is not a provider that timed out", async () => {
+    const waiting = (signal: AbortSignal) => new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    const events = new Store(":memory:"), store = new BusStore(":memory:");
+    const bus = new Bus({ store, events, servicePort: () => 8985, fetch: (_url, init) => waiting(init.signal!), log: () => {} });
+    const provides = (name: string, timeoutMs: number) => ({ name, method: "POST" as const, path: "/x", timeoutMs });
+    bus.syncApp("insight", { provides: [provides("research", 5000), provides("slow", 5)] });
+    bus.syncBuiltin("space", { provides: [provides("ask", 5000), provides("slow", 5)] }, { ask: (req) => waiting(req.signal), slow: (req) => waiting(req.signal) });
+    for (const [app, name] of [["insight", "research"], ["space", "ask"]] as const) {
+      const caller = new AbortController();
+      const answer = bus.call("portfolio", app, name, { signal: caller.signal }).catch((e) => e as CallError);
+      caller.abort();
+      expect(await answer).toMatchObject({ status: 499 });
+      expect(store.listCalls({ app })[0]).toMatchObject({ status: 0, ok: false, error: "the caller went away" });
+      expect(await bus.call("portfolio", app, "slow", { signal: new AbortController().signal }).catch((e) => e as CallError)).toMatchObject({ status: 504 });
+    }
+    store.close();
+    events.close();
   });
 
   test("the catalogue lists what every app provides, publishes and consumes", () => {

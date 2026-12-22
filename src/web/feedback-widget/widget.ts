@@ -334,14 +334,18 @@ function mount(cfg: Config, errors: string[]): void {
   };
 
   // ---- pictures
+  // Pictures still being read count too: one paste can bring several at once.
+  let reading = 0;
   const addImage = (blob: Blob, name: string) => {
-    if (images.length >= 2) { message = { text: t("maxImages") }; render(); return; }
+    if (images.length + reading >= 2) { message = { text: t("maxImages") }; render(); return; }
     if (blob.size > MAX_IMAGE) { message = { text: t("imageTooLarge") }; render(); return; }
+    message = null;
     const reader = new FileReader();
+    reading++;
+    reader.onloadend = () => { reading--; };
     reader.onload = () => {
       const { data, bytes } = base64Of(String(reader.result));
       images.push({ name, type: blob.type, data, bytes });
-      message = null;
       render();
     };
     reader.readAsDataURL(blob);
@@ -468,7 +472,8 @@ function mount(cfg: Config, errors: string[]): void {
       picked = [];
       images = [];
       void loadRecent();
-      setTimeout(() => { if (sent && open) close(); }, 4000);
+      // By now the person may be typing in the page: the keyboard goes to the button only from the card.
+      setTimeout(() => { if (sent && open) close(card.contains(shadow.activeElement)); }, 4000);
     } catch {
       message = { text: t("errNetwork") };
     } finally {

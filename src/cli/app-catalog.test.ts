@@ -69,6 +69,14 @@ g.case("install --ref with a slash still names a catalog app", ["app", "install"
 g.case("install: trust required without the publisher is an error", ["app", "install", "notes"], (t) => t.scripted.reply({ status: 403, body: { ok: false, code: "trust-required", error: "no publisher" } }));
 g.case("install: another refusal", ["app", "install", "notes"], (t) => t.scripted.reply({ status: 404, body: { ok: false, error: "no app notes in the catalog" } }));
 
+const nameConflict = { status: 409, body: { ok: false, code: "name-conflict", error: "the installed notes is not the one Someone publishes", publisher: { name: "Someone", keyId: "ed25519:77" } } };
+g.case("install: another app has the name, no terminal", ["app", "install", "notes"], (t) => t.scripted.reply(nameConflict));
+g.case("install: another app has the name, replaced and trusted on the terminal", ["app", "install", "notes"], (t) => {
+  answers(t, "y");
+  t.scripted.reply(nameConflict, trustRequired, ok({ action: "upgraded" }));
+});
+g.case("install --replace-app", ["app", "install", "notes", "--replace-app"], (t) => t.scripted.reply(ok({ action: "upgraded" })));
+
 g.case("upgrade NAME: the new release", ["app", "upgrade", "notes"], (t) => t.scripted.reply(ok({ action: "upgraded", dir: "/srv/space/app-src/notes", source: { dir: "/srv/space/app-src/notes", action: "updated" } })));
 g.case("upgrade --package", ["app", "upgrade", "notes", "--package"], (t) => t.scripted.reply(ok({ action: "upgraded" })));
 g.case("upgrade: changed source kept", ["app", "upgrade", "notes"], (t) => t.scripted.reply(ok({ action: "upgraded", dir: "/srv/space/app-src/notes", source: { dir: "/srv/space/app-src/notes", action: "kept" } })));

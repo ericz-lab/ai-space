@@ -1,5 +1,5 @@
 /* A document's reader (reader.ts), on the pages port and in the app's viewer. Colors from the --sv-* theme. */
-.dk {
+.dc-root {
   --dc-font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
   --dc-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "PingFang SC", monospace;
   --dc-body: color-mix(in srgb, var(--sv-ink, #1b1b1b) 86%, var(--sv-ui, #fff));
@@ -13,7 +13,7 @@
 .dc-btn { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent;
   color: var(--sv-muted, #6b6b67); font: inherit; font-size: 13.5px; text-decoration: none; white-space: nowrap; cursor: pointer; }
 .dc-btn:hover { background: var(--sv-hover, rgba(0,0,0,.06)); color: var(--sv-ink, #1b1b1b); }
-.dc-btn:focus-visible, .dk a:focus-visible, .dc-hlink:focus-visible, .dc-tabbtn:focus-visible { outline: 2px solid var(--dc-accent); outline-offset: 1px; }
+.dc-btn:focus-visible, .dc-root a:focus-visible, .dc-hlink:focus-visible, .dc-tabbtn:focus-visible { outline: 2px solid var(--dc-accent); outline-offset: 1px; }
 .dc-icon { width: 36px; height: 36px; padding: 0; justify-content: center; }
 
 /* The side column: tabs, the open tab's outline, the tools. */

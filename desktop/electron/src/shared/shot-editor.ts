@@ -261,9 +261,6 @@ export function stepNumbers(shapes: readonly Shape[]): Map<number, number> {
   return out;
 }
 
-/** The number the next marker shows. */
-export const nextStep = (shapes: readonly Shape[]) => stepNumbers(shapes).size + 1;
-
 /** Whether a number on a marker of this colour is drawn dark (on yellow and white) rather than white. */
 export const darkOn = (color: string) => color === "#ffcc00" || color === "#ffffff";
 

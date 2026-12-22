@@ -1,7 +1,7 @@
 /**
  * Design pages: canvas.json at the root lists boards, each an HTML file of the page drawn live at
  * its own size on an infinite canvas (format and layout in format.ts). The reference for a kind
- * with its own viewer: web/kinds/design/ is its app viewer and public page.
+ * with its own viewer: src/web/pages/kinds/design/ is its app viewer and public page.
  */
 import type { Kind } from "../types.ts";
 import { CANVAS_FILE, parseCanvas, place, type Placed } from "./format.ts";
@@ -44,7 +44,7 @@ export const design: Kind = {
     try {
       doc = await read(ctx.files, ctx.readFile);
     } catch (e) {
-      console.error(`[wpages] canvas of ${ctx.site.name}`, e);
+      console.error(`[pages] canvas of ${ctx.site.name}`, e);
     }
     if (!doc) return ctx.notice(502, "This design cannot be shown right now", "这个设计暂时显示不了");
     return ctx.page({ title: doc.title || ctx.site.name, entry: new URL("../../../../web/pages/kinds/design/public.ts", import.meta.url), data: doc });

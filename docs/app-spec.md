@@ -63,7 +63,7 @@ Runtime state never lives in the app directory. ai-space keeps it under `<worksp
 
 This is the active spec-1 contract. The separate [application package contract](app-packages.md) defines spec 2 and its implementation boundary; a legacy sync rejects spec 2 until package activation is supported.
 
-The manifest is a YAML mapping. Parsing is strict: an unknown top-level key, a wrong type or a bad value rejects the whole app, so nothing partially applies. `${VAR}` and `${VAR:-default}` placeholders are resolved from `<workspace>/.env` and the process environment at service reconciliation time (`service.command` and `service.env` under `SPACE_SUPERVISOR=space`) and at task run time (`run.http` and `run.command`), rather than across all manifest fields at sync time.
+The manifest is a YAML mapping. Parsing is strict: an unknown top-level key, a wrong type or a bad value rejects the whole app, so nothing partially applies. Inside a task, an unknown key (in the task, its `run`, `run.http` or `run.agent`), an `enabled` that is not a boolean (the task is off) and a `description` that is not a string are not applied and are logged at every sync as `[space] <app>: space.yaml: ...`; the app still loads. `${VAR}` and `${VAR:-default}` placeholders are resolved from `<workspace>/.env` and the process environment at service reconciliation time (`service.command` and `service.env` under `SPACE_SUPERVISOR=space`) and at task run time (`run.http` and `run.command`), rather than across all manifest fields at sync time.
 
 ### Top level
 

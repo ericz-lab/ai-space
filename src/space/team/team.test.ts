@@ -40,14 +40,13 @@ describe("the team", () => {
     expect(new TeamStore(db).get("engineer")).toMatchObject({ permission: "full", summary: "mine" });
   });
 
-  test("a phase-1 Director row gets the summary that mentions delegation, unless the person changed it", () => {
+  test("an Engineer row with the old seed's summary gets the one that names the pull request, and keeps its settings", () => {
     const db = new Database(":memory:");
-    db.exec("CREATE TABLE team_members (role TEXT PRIMARY KEY, title TEXT NOT NULL, i18n TEXT NOT NULL DEFAULT '{}', agent TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', model TEXT, permission TEXT NOT NULL DEFAULT 'ask', enabled INTEGER NOT NULL DEFAULT 1, builtin INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)");
-    db.query("INSERT INTO team_members VALUES ('director', 'Director', '{}', 'space/director', 'Takes every order: answers, looks things up, records to-dos and asks the person when an order needs more.', 'claude/advanced', 'full', 1, 1, 1)").run();
-    const team = new TeamStore(db);
-    expect(team.director()).toMatchObject({ model: "claude/advanced", permission: "full" });
-    expect(team.director().summary).toContain("delegates");
-    expect(team.get("engineer")).toBeDefined();
+    new TeamStore(db).update("engineer", { permission: "full", model: "claude/advanced" });
+    db.query("UPDATE team_members SET summary = ? WHERE role = 'engineer'").run("Changes an app's source in app-src/<app>/, runs its checks and deploys it through the app's own channel. Give it one app per brief.");
+    const engineer = new TeamStore(db).get("engineer")!;
+    expect(engineer).toMatchObject({ permission: "full", model: "claude/advanced" });
+    expect(engineer.summary).toContain("opens a pull request");
   });
 });
 

@@ -92,8 +92,8 @@ export function extractWhen(text: string, inputs: ActionInput[], tz: string, now
     }
   }
   if (time && date) {
-    // 15:00, 9:30, 15点, 下午3点, 3pm
-    const m = /(上午|下午|晚上)?\s*(\d{1,2})(?::(\d{2})|点(?:(\d{1,2})分?|半)?)\s*(am|pm)?|(\d{1,2})\s*(am|pm)/i.exec(rest);
+    // 15:00, 9:30, 15点, 下午3点, 3pm; am and pm are whole words, so "5 amazing things" is no time
+    const m = /(上午|下午|晚上)?\s*(\d{1,2})(?::(\d{2})|点(?:(\d{1,2})分?|半)?)(?:\s*(am|pm)\b)?|(\d{1,2})\s*(am|pm)\b/i.exec(rest);
     if (m) {
       let h = Number(m[2] ?? m[6]);
       const min = m[3] ? Number(m[3]) : m[4] ? Number(m[4]) : /点半/.test(m[0]) ? 30 : 0;

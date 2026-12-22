@@ -168,7 +168,9 @@ const exists = (path: string) =>
   );
 
 export class LocalSpace {
-  private checked?: { key: string; result: PayloadCheck };
+  private checked?: { key: string; result: Promise<PayloadCheck> };
+  /** The answer of the payload's own `space`, by the payload's SHA-256: asking it again unpacks the whole archive. */
+  private payloadSaid?: { sha256: string; info: Promise<ServiceInfo | undefined>; done: boolean };
   constructor(private readonly o: LocalSpaceOptions) {}
 
   private get exec(): Exec {
@@ -221,9 +223,10 @@ export class LocalSpace {
     if (!st) return { ok: false, reason: "mismatch", detail: `${archive} is missing` };
     const key = `${archive}:${st.size}:${st.mtimeMs}:${info.sha256}`;
     if (this.checked?.key === key) return this.checked.result;
-    const got = await sha256File(archive);
-    const result: PayloadCheck = got === info.sha256 ? { ok: true, payload: { dir, archive, info } } : { ok: false, reason: "mismatch", detail: `${archive}: SHA-256 ${got}, payload.json says ${info.sha256}` };
+    const result = sha256File(archive).then((got): PayloadCheck => (got === info.sha256 ? { ok: true, payload: { dir, archive, info } } : { ok: false, reason: "mismatch", detail: `${archive}: SHA-256 ${got}, payload.json says ${info.sha256}` }));
     this.checked = { key, result };
+    // A read that failed says nothing of the file: the next look reads it again.
+    result.catch(() => (this.checked = undefined));
     return result;
   }
 
@@ -251,8 +254,22 @@ export class LocalSpace {
     return info;
   }
 
+  /** `service info` of the payload's own `space`: looks at the same time share one unpacking, and with `reuse` the last answer stands. */
+  private askPayload(p: Payload, reuse: boolean): Promise<ServiceInfo | undefined> {
+    const said = this.payloadSaid;
+    if (said?.sha256 === p.info.sha256 && (reuse || !said.done)) return said.info;
+    const info = this.unpacked(p, (tree) => this.askInfo(tree)).catch((e) => {
+      this.log((e as Error).message);
+      return undefined;
+    });
+    const now = { sha256: p.info.sha256, info, done: false };
+    this.payloadSaid = now;
+    void info.then(() => (now.done = true));
+    return info;
+  }
+
   /** The `space` that answers `service info`: the installed release's, else the payload's own. */
-  private async info(pay: PayloadCheck): Promise<{ info?: ServiceInfo; asked: boolean }> {
+  private async info(pay: PayloadCheck, reuse: boolean): Promise<{ info?: ServiceInfo; asked: boolean }> {
     let asked = false;
     if (!this.o.sandbox) {
       const current = join(this.prefix(), "current");
@@ -264,12 +281,8 @@ export class LocalSpace {
     }
     if (pay.ok) {
       asked = true;
-      try {
-        const info = await this.unpacked(pay.payload, (tree) => this.askInfo(tree));
-        if (info) return { info, asked };
-      } catch (e) {
-        this.log((e as Error).message);
-      }
+      const info = await this.askPayload(pay.payload, reuse);
+      if (info) return { info, asked };
     }
     return { asked };
   }
@@ -297,10 +310,14 @@ export class LocalSpace {
     }
   }
 
-  /** One look: the unit, what answers, who may manage it, and whether the payload is newer. */
-  async inspect(): Promise<LocalState> {
+  /**
+   * One look: the unit, what answers, who may manage it, and whether the payload is newer. A look
+   * that repeats on a timer passes `reuse`: with no installed release to ask, what the payload's own
+   * `space` said last stands (the port is asked all the same), so it never unpacks the archive again.
+   */
+  async inspect({ reuse = false }: { reuse?: boolean } = {}): Promise<LocalState> {
     const pay = await this.payload();
-    const { info, asked } = await this.info(pay);
+    const { info, asked } = await this.info(pay, reuse);
     const url = await this.find(info);
     const kind = classifyLocal(info, !!url, asked);
     const version = info?.release?.version ?? (url ? await this.versionAt(url) : undefined);

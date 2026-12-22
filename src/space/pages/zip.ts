@@ -40,12 +40,18 @@ export function readZip(bytes: Uint8Array, limits: { maxBytes: number; maxFiles:
     if (csize === 0xffffffff || usize === 0xffffffff) throw new ZipError("zip64 is not supported");
     total += usize;
     if (total > limits.maxBytes) throw new ZipError("the archive is larger than the limit");
-    if (view.getUint32(local, true) !== 0x04034b50) throw new ZipError(`broken entry: ${path}`);
+    if (local + 30 > bytes.length || view.getUint32(local, true) !== 0x04034b50) throw new ZipError(`broken entry: ${path}`);
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
     const raw = bytes.subarray(start, start + csize);
     let data: Uint8Array;
     if (method === 0) data = raw;
-    else if (method === 8) data = new Uint8Array(inflateRawSync(raw, { maxOutputLength: Math.max(usize, 1) }));
+    else if (method === 8) {
+      try {
+        data = new Uint8Array(inflateRawSync(raw, { maxOutputLength: Math.max(usize, 1) }));
+      } catch {
+        throw new ZipError(`broken entry: ${path}`); // damaged data, or more of it than the directory says
+      }
+    }
     else throw new ZipError(`unsupported compression method ${method}: ${path}`);
     if (data.length !== usize) throw new ZipError(`size mismatch: ${path}`);
     out.push({ path, bytes: data });

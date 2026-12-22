@@ -62,16 +62,19 @@ export async function sourceCondition(dir: string): Promise<SourceCondition> {
   const changed: string[] = [];
   const present = new Set(await walk(dir));
   for (const [path, sha] of Object.entries(record.files)) {
-    if (!present.delete(path) || digest(path, new Uint8Array(await Bun.file(join(dir, path)).arrayBuffer())) !== sha) changed.push(path);
+    // Read by name: a package may bring files under a name `walk` passes over (a bundled node_modules).
+    present.delete(path);
+    const now = await Bun.file(join(dir, path)).arrayBuffer().then((b) => digest(path, new Uint8Array(b)), () => undefined);
+    if (now !== sha) changed.push(path);
   }
   changed.push(...present);
   return changed.length ? { state: "modified", version: record.version, changed: changed.sort().slice(0, 20) } : { state: "pristine", version: record.version };
 }
 
-/** Copy an installed app's files (its declaration and everything its package index lists) to `dir`, with the record. */
+/** Copy an installed app's files (everything its package index lists, its declaration among them) to `dir`, with the record. */
 async function copyInstalled(installed: { dir: string; index: PackageIndex }, dir: string, app: string, version: string): Promise<void> {
   const files: Record<string, string> = {};
-  for (const path of ["space.yaml", ...installed.index.files.map((f) => f.path)]) {
+  for (const { path } of installed.index.files) {
     const to = join(dir, path);
     await mkdir(dirname(to), { recursive: true });
     await cp(join(installed.dir, path), to);
@@ -84,8 +87,45 @@ async function copyInstalled(installed: { dir: string; index: PackageIndex }, di
 }
 
 export type SourceOutcome =
-  /** `copied`: first copy. `updated`: an untouched copy replaced by this version's. `kept`: the owner's, left as it is. `replaced`: the owner's moved to `saved`, this version's put in. */
+  /** `copied`: first copy. `updated`: an untouched copy replaced by this version's (`saved` when files of the owner's could not move over). `kept`: the owner's, left as it is. `replaced`: the owner's moved to `saved`, this version's put in. */
   { dir: string; action: "copied" | "updated" | "kept" | "replaced"; saved?: string; changed?: string[] };
+
+const savedName = (dir: string, now = new Date()) => `${dir}.saved-${now.toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-")}`;
+
+/** What `walk` passes over and anyone can make again: nothing to keep. */
+const REMADE = new Set(["node_modules", "dist-packages", ".DS_Store"]);
+
+/** Whether a copy's directory still holds something neither copied by the Space nor made again by a tool. */
+async function holdsOwn(root: string, copied: Record<string, string>, at = ""): Promise<boolean> {
+  for (const entry of await readdir(join(root, at), { withFileTypes: true })) {
+    if (REMADE.has(entry.name) || (at === "" && (entry.name === SOURCE_RECORD || entry.name.endsWith(".spaceapp")))) continue;
+    const path = at ? `${at}/${entry.name}` : entry.name;
+    if (entry.isDirectory() ? await holdsOwn(root, copied, path) : !Object.hasOwn(copied, path)) return true;
+  }
+  return false;
+}
+
+/**
+ * Put `next` in the place of an untouched copy. "Untouched" is about the app's files: the owner's
+ * `.env`, `data/` or `.git` may be there too (`SOURCE_EXCLUDE`), and those are never deleted. They
+ * move to the new copy unless it brings its own; when some stay behind, the old directory is kept
+ * and its path returned. `moved` names what now lies in the new copy.
+ */
+export async function replacePristine(dir: string, next: string, now?: Date): Promise<{ moved: string[]; saved?: string }> {
+  const record = await readSourceRecord(dir);
+  const saved = savedName(dir, now);
+  await rename(dir, saved);
+  try { await rename(next, dir); } catch (e) { await rename(saved, dir); throw e; }
+  const taken = new Set(await readdir(dir));
+  const moved: string[] = [];
+  for (const name of await readdir(saved)) {
+    if (!SOURCE_EXCLUDE.has(name) || name === SOURCE_RECORD || taken.has(name)) continue;
+    if (await rename(join(saved, name), join(dir, name)).then(() => true, () => false)) moved.push(name);
+  }
+  if (await holdsOwn(saved, record?.files ?? {})) return { moved, saved };
+  await rm(saved, { recursive: true, force: true });
+  return { moved };
+}
 
 /**
  * Put the installed version's source at `dir`, unless what is there is the owner's. With `replace`
@@ -102,14 +142,10 @@ export async function placeSource(installed: { dir: string; index: PackageIndex 
     await copyInstalled(installed, temp, app, version);
     if (condition.state === "absent") { await rename(temp, dir); return { dir, action: "copied" }; }
     if (condition.state === "pristine") {
-      // Dependencies and data the owner's tools put there (node_modules, .env, .git) move over to the new copy.
-      for (const name of await readdir(dir)) if (SOURCE_EXCLUDE.has(name) && name !== SOURCE_RECORD) await rename(join(dir, name), join(temp, name)).catch(() => {});
-      const old = `${dir}.old-${crypto.randomUUID().slice(0, 8)}`;
-      await rename(dir, old); await rename(temp, dir); await rm(old, { recursive: true, force: true });
-      return { dir, action: "updated" };
+      const { saved } = await replacePristine(dir, temp, opts.now?.());
+      return { dir, action: "updated", ...(saved ? { saved } : {}) };
     }
-    const stamp = (opts.now?.() ?? new Date()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
-    const saved = `${dir}.saved-${stamp}`;
+    const saved = savedName(dir, opts.now?.());
     await rename(dir, saved); await rename(temp, dir);
     return { dir, action: "replaced", saved };
   } finally { await rm(temp, { recursive: true, force: true }); }

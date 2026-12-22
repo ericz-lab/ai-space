@@ -9,6 +9,7 @@ import type { Where } from "./develop-new-session.ts";
 import { ShortcutSheet } from "../orders/Orders.tsx";
 import type { Key } from "../i18n.ts";
 import DevelopComposer from "./DevelopComposer.tsx";
+import { dueQueues, joinTurns } from "./develop-composer-rules.ts";
 import DevelopPalette from "./DevelopPalette.tsx";
 import DevelopConversation from "./DevelopConversation.tsx";
 import DevelopPanels, { type PanelTab, usePanelsApi } from "./DevelopPanels.tsx";
@@ -25,6 +26,7 @@ import { ArchivedBar, StatusAnnouncer, StatusBar } from "./DevelopStatus.tsx";
 import { type RuntimeFeatures, loadSession } from "./develop-api.ts";
 import { watchWhileVisible } from "../watch-stream.ts";
 import { DevelopWaitingStrip } from "./transcript/ApprovalCard.tsx";
+import { useSessionReport } from "./composer/session-report.ts";
 import { useDevelopHistory, useDevelopRun, useTranscript } from "./transcript/live.ts";
 import { DevelopTodoBar } from "./transcript/TodoTool.tsx";
 import { postAnswer, stopRunAt } from "../run-follow.ts";
@@ -97,7 +99,6 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   const [palette, setPalette] = useState(false);
   // The sidebar's order (its view options), kept in this browser; the keys follow it.
   const [sort, setSort] = useState<SideSort>(() => sideSort(stored.get(SORT_KEY)));
-  const search = useRef<HTMLInputElement>(null);
   // The centre's tabs and split (docs/develop.md#the-centre): each session's, kept in this browser, and the split's share.
   const [centres, setCentres] = useState<Record<string, Centre>>(storedCentres);
   const [splitAt, setSplitAt] = useState(() => clampSplit(Number(stored.get(SPLIT_KEY)) || SPLIT.initial));
@@ -210,7 +211,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   const drawerWas = useRef(false);
   useEffect(() => {
     const side = body.current?.querySelector<HTMLElement>(".develop-side");
-    // The panels stay mounted (a terminal lives in them): inert, not removed.
+    // The panels stay mounted (their open file or diff is kept): inert, not removed.
     body.current?.querySelector(".develop-panels")?.toggleAttribute("inert", drawer);
     if (drawer) side?.querySelector<HTMLElement>("button, input, select")?.focus({ preventScroll: true });
     else if (drawerWas.current) body.current?.querySelector<HTMLElement>(".develop-drawer-btn")?.focus({ preventScroll: true });
@@ -252,7 +253,8 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   };
   useEffect(() => setRwNote(""), [session?.id, session?.runId]);
   // The transcript (docs/develop.md#transcript): the history and the running turn as turns.
-  const run = useDevelopRun(developerBase, session?.runId ?? null, open && running, () => void reload());
+  const { report, tap } = useSessionReport(session?.id ?? null, session?.runId ?? null, running);
+  const run = useDevelopRun(developerBase, session?.runId ?? null, open && running, () => void reload(), tap);
   const transcript = useTranscript(session, useDevelopHistory(session, running), run);
   // A search hit: scroll to its turn once the transcript is drawn.
   useEffect(() => {
@@ -268,17 +270,26 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   useEffect(() => {
     setRunError(null);
     if (session?.state !== "failed" || !session.runId) return;
-    loadRun(session.runId).then((d) => setRunError(d.run.error), () => {});
+    let gone = false;
+    loadRun(session.runId).then((d) => !gone && setRunError(d.run.error), () => {});
+    return () => {
+      gone = true;
+    };
   }, [session?.id, session?.runId, session?.state]);
-  // A queued message goes when the turn it waited for ends.
+  // A queued message goes when the turn it waited for ends, also in a session that is not the open one.
+  // One the Space refuses (a budget, a limit) goes back to its queue, words and pictures.
+  const refused = useRef(new Map<number, string | null>());
   useEffect(() => {
-    if (!session || running || session.missing || session.cli?.open) return;
-    const queue = queues[session.id];
-    if (!queue?.length) return;
-    setQueues((q) => ({ ...q, [session.id]: [] }));
-    const turn = { message: queue.map((x) => x.message).filter(Boolean).join("\n\n"), images: queue.flatMap((x) => x.images).slice(0, 4) };
-    void startTurn(session, turn).then(reload, (e: Error) => setErr(e.message));
-  }, [session?.id, running, session?.cli?.open]);
+    for (const s of dueQueues(lone ? [...sessions, lone] : sessions, queues, refused.current)) {
+      const queue = queues[s.id]!;
+      setQueues((q) => ({ ...q, [s.id]: [] }));
+      void startTurn(s, joinTurns(queue)).then(reload, (e: Error) => {
+        refused.current.set(s.id, s.runId);
+        setQueues((q) => ({ ...q, [s.id]: [...queue, ...(q[s.id] ?? [])] }));
+        setErr(s.id === openRef.current ? e.message : `${s.title || t("develop.untitled")}: ${e.message}`);
+      });
+    }
+  }, [sessions, lone, queues]);
   useEffect(() => setStopping(false), [session?.runId, running]);
 
   const send = async (turn: Turn): Promise<string | null> => {
@@ -396,7 +407,6 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
           models={developer?.modelOptions ?? []}
           defaultRuntime={developer?.runtime ?? ""}
           onHide={() => hideSide(true)}
-          searchRef={search}
           sort={sort}
           onSort={(v) => (setSort(v), stored.set(SORT_KEY, v))}
           resizer={<div className="ds-resize" role="separator" aria-orientation="vertical" aria-label={t("develop.sideResize")} aria-valuenow={sideWidth} aria-valuemin={SIDE_WIDTH.min} aria-valuemax={SIDE_WIDTH.max} tabIndex={0} onPointerDown={dragSide} onDoubleClick={() => keepSide(SIDE_WIDTH.initial)} onKeyDown={nudgeSide} />}
@@ -436,13 +446,12 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
               onFocus={(x) => updateCentre((c) => (paneOf(c, x) && c.focus !== paneOf(c, x) ? { ...c, focus: paneOf(c, x)! } : c))}
               props={{ session, facts: null, request: panelRequest, api: panelsApi, onSend: (message) => send({ message, images: [] }), reloadFacts: () => {} }}
               chat={
-            <div className={`develop-chat${cliMode ? " cli-mode" : ""}`}>
+            <div className="develop-chat">
               <SessionNotice session={session} onRecreate={() => recreateWorktree(session.id).then(reload)} onArchive={() => void act(patchSession(session.id, { archived: true }))} />
               <DevelopConversation
                 session={session}
                 transcript={transcript}
                 runError={runError}
-                queued={[] /* the queue shows, editable, above the box */}
                 onAnswer={(rid, decision, answers, scope) => (session.runId ? postAnswer(developerBase, session.runId, rid, decision, answers, scope).then((e) => (e === null ? null : t("chat.approval.failed", { error: e }))) : Promise.resolve(null))}
                 onStop={() => session.runId && (setStopping(true), void stopRunAt(developerBase, session.runId).catch((e: Error) => (setStopping(false), setErr(e.message))))}
                 stopping={stopping}
@@ -484,6 +493,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
               <DevelopTodoBar turns={[...(transcript.history ?? []), ...(transcript.live ? [transcript.live] : [])]} running={!!transcript.live} />
               <DevelopComposer
                 session={session}
+                report={report}
                 models={developer?.modelOptions ?? []}
                 defaultModel={developer?.runtime ?? ""}
                 onSend={send}
@@ -493,7 +503,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 onSettings={(patch) => void act(patchSession(session.id, patch))}
                 // Composer: the queue edited in place, ↑ history, /new
                 queue={queues[session.id] ?? []}
-                onQueueChange={(q) => setQueues((all) => ({ ...all, [session.id]: q }))}
+                onQueueChange={(next) => setQueues((all) => ({ ...all, [session.id]: typeof next === "function" ? next(all[session.id] ?? []) : next }))}
                 prompts={(transcript.history ?? []).flatMap((turn) => (turn.person ? [turn.person] : []))}
                 usage={session.usage ? { costUsd: session.usage.costUsd ?? undefined, contextTokens: session.usage.contextTokens ?? undefined, contextWindow: session.usage.contextWindow ?? undefined } : undefined}
                 onNewSession={() => newSession(projects?.find((x) => x.id === session.projectId) ?? null)}

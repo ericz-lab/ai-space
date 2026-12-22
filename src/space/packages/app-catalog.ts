@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, rename, rm } from "node:fs/promises";
+import { appendFile, lstat, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isOperator } from "../auth/caller.ts";
@@ -12,8 +12,9 @@ import { allowedLocation } from "./catalog-sources.ts";
 import { inspectPackage, readPackageFile, sha256 } from "./pack.ts";
 import { keyIdOf } from "./publishers.ts";
 import { buildEnv } from "./release.ts";
+import { spawnCollect } from "../runtimes/process.ts";
 import { newerVersion } from "../version-compare.ts";
-import { placeSource, sourceCondition, type SourceOutcome } from "./source-copy.ts";
+import { placeSource, replacePristine, sourceCondition, type SourceOutcome } from "./source-copy.ts";
 import { bodyFields } from "../decode.ts";
 
 /**
@@ -32,6 +33,8 @@ import { bodyFields } from "../decode.ts";
  * `SPACE_PACKAGE_TRUST_KEYS`) installs without a question. Any other publisher the catalog names
  * needs the owner's confirmation once (`trust: true`); the Space then remembers its key. A package
  * that is unsigned, or signed by a key its catalog does not name, never installs from a catalog.
+ * An app is more than its name: an installed app that is not this publisher's is never offered the
+ * catalog's release as an update, and gives way to it only when the owner says so (`replaceApp`).
  *
  * Download counts: for the default catalog only, `downloads.json` beside it (the store's download
  * counter, `{ apps: { <app>: n } }`) is read with the same cache and fallback as the catalog, and
@@ -42,8 +45,11 @@ import { bodyFields } from "../decode.ts";
 const CACHE_TTL_MS = 6 * 3600_000;
 const MAX_CATALOG_BYTES = 1024 * 1024;
 const MAX_COUNTS_BYTES = 256 * 1024;
+/** After a catalog could not be read, views show the last copy (or the error) this long before trying again; "refresh" tries at once. */
+const CATALOG_RETRY_MS = 60_000;
 /** After download counts could not be read, how long a view goes without trying again (it waits for the read). */
 const COUNTS_RETRY_MS = 15 * 60_000;
+const GIT_TIMEOUT_MS = 5 * 60_000;
 
 export class CatalogError extends Error {
   constructor(
@@ -59,7 +65,7 @@ export class CatalogError extends Error {
 // ---------------------------------------------------------------------------------------------
 
 export type SourceState = { url: string; ok: boolean; fetchedAt?: string; stale?: boolean; error?: string; apps: number };
-type Loaded = { url: string; catalog?: Catalog; fetchedAt?: number; error?: string; stale?: boolean };
+type Loaded = { url: string; catalog?: Catalog; fetchedAt?: number; error?: string; stale?: boolean; failedAt?: number };
 type Counts = { url: string; apps?: Map<string, number>; fetchedAt?: number; failedAt?: number };
 type Origin = { app: string; origin: "package" | "source"; catalog: string; ref: string | null; variant: string | null; version: string };
 
@@ -79,8 +85,8 @@ export type CatalogEntryView = {
   downloads?: number;
   publisher: { id: string; name: string; keyId: string; url?: string; trusted: boolean };
   latest: { version: string; tag: string; sourcePackage: boolean; requires: CatalogRelease["requires"] } | null;
-  /** `source`: the copy in app-src the Space made, untouched or changed by the owner; `own` for a directory that is not such a copy (a checkout, an app made here); absent without one. */
-  installed: { version: string; origin: "package" | "source" | "local"; ref: string | null; dev: boolean; source?: "pristine" | "modified" | "own" } | null;
+  /** `source`: the copy in app-src the Space made, untouched or changed by the owner; `own` for a directory that is not such a copy (a checkout, an app made here); absent without one. `other`: not this publisher's app, only one of the same name. */
+  installed: { version: string; origin: "package" | "source" | "local"; ref: string | null; dev: boolean; source?: "pristine" | "modified" | "own"; other?: true } | null;
   state: AppState;
 };
 export type CatalogView = { sources: SourceState[]; apps: CatalogEntryView[]; trusted: { keyId: string; name: string }[]; git: boolean };
@@ -88,9 +94,10 @@ export type CatalogView = { sources: SourceState[]; apps: CatalogEntryView[]; tr
 /**
  * `withSource`: a package install takes the release's source package when it has one, and puts an
  * editable copy in `app-src/<app>`; `false` takes the bundle alone. `replaceSource`: on an upgrade,
- * a copy the owner changed is moved aside and the new release's takes its place.
+ * a copy the owner changed is moved aside and the new release's takes its place. `replaceApp`: the
+ * owner's yes to replacing an installed app that only shares the entry's name.
  */
-export type InstallRequest = { from?: "package" | "source"; withSource?: boolean; replaceSource?: boolean; ref?: string; trust?: boolean };
+export type InstallRequest = { from?: "package" | "source"; withSource?: boolean; replaceSource?: boolean; replaceApp?: boolean; ref?: string; trust?: boolean };
 /** Where an install or upgrade in flight is: the page shows it while the request waits (it answers when everything is done). */
 export type ProgressStage = "download" | "verify" | "install" | "source" | "clone" | "pull" | "build";
 export type Progress = { app: string; kind: "install" | "upgrade"; stage: ProgressStage; received?: number; total?: number; since: string };
@@ -141,7 +148,20 @@ export class AppCatalog {
   }
 
   private origin(app: string): Origin | undefined {
-    return this.d.db.query<Origin, [string]>("SELECT app, origin, catalog, ref, variant, version FROM app_catalog_origins WHERE app=?").get(app) ?? undefined;
+    // An app removed since is gone with its origin: what has the name now came another way.
+    return this.d.db.query<Origin, [string]>(`SELECT app, origin, catalog, ref, variant, version FROM app_catalog_origins o WHERE app=?
+      AND NOT EXISTS (SELECT 1 FROM package_changes c WHERE c.app=o.app AND c.kind='uninstall' AND c.state='done' AND c.updated_at >= o.updated_at)`).get(app) ?? undefined;
+  }
+  /**
+   * Whether the installed app of this name is another one than the catalog's entry: signed by another
+   * key, or built or installed here unsigned and never from this catalog (an origin in a catalog that
+   * is no longer configured counts as this one, moved).
+   */
+  private async otherApp(app: string, keyId: string, catalog: string): Promise<boolean> {
+    const signed = await this.d.studio.installer.publisherOf(app);
+    if (signed) return signed !== keyId;
+    const from = this.origin(app)?.catalog;
+    return from === undefined || (from !== catalog && this.d.sources.includes(from));
   }
   private setOrigin(o: Origin): void {
     this.d.db.query("INSERT INTO app_catalog_origins (app, origin, catalog, ref, variant, version, updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(app) DO UPDATE SET origin=excluded.origin, catalog=excluded.catalog, ref=excluded.ref, variant=excluded.variant, version=excluded.version, updated_at=excluded.updated_at")
@@ -209,6 +229,8 @@ export class AppCatalog {
     // A local file is read every time: it is the operator's own and costs nothing.
     const local = url.startsWith("file:");
     if (cached?.catalog && !refresh && !local && this.now() - (cached.fetchedAt ?? 0) < CACHE_TTL_MS) return cached;
+    // Offline, each try may take the whole timeout: views do not all wait for one.
+    if (cached?.failedAt !== undefined && !refresh && !local && this.now() - cached.failedAt < CATALOG_RETRY_MS) return cached;
     try {
       const body = JSON.parse(new TextDecoder().decode(await this.fetchText(new URL(url), MAX_CATALOG_BYTES, 15_000)));
       const loaded: Loaded = { url, catalog: parseCatalog(body), fetchedAt: this.now() };
@@ -221,7 +243,7 @@ export class AppCatalog {
     } catch (e) {
       const error = (e as Error).message;
       // The last good copy stays usable offline; say it is old.
-      const kept: Loaded = cached?.catalog ? { ...cached, stale: true, error } : { url, error };
+      const kept: Loaded = cached?.catalog ? { ...cached, stale: true, error, failedAt: this.now() } : { url, error, failedAt: this.now() };
       this.memory.set(url, kept);
       return kept;
     }
@@ -299,8 +321,9 @@ export class AppCatalog {
           // A source install that follows a branch rather than the release tag is a development version.
           dev: origin?.origin === "source" && origin.version === op.version && !!origin.ref && origin.ref !== a.latest?.tag,
           ...(condition && condition.state !== "absent" ? { source: condition.state === "unmanaged" ? "own" as const : condition.state } : {}),
+          ...(await this.otherApp(a.name, p.keyId, l.url) ? { other: true as const } : {}),
         } : null;
-        const state: AppState = installed ? (a.latest && newerVersion(a.latest.version, installed.version) ? "update" : "installed")
+        const state: AppState = installed ? (!installed.other && a.latest && newerVersion(a.latest.version, installed.version) ? "update" : "installed")
           : await this.legacy(a.name) ? "legacy" : a.latest ? "available" : "unreleased";
         apps.push({
           name: a.name, title: a.title, description: a.description, ...(a.icon ? { icon: new URL(a.icon, l.url).href } : {}),
@@ -337,7 +360,9 @@ export class AppCatalog {
         if (seen.has(a.name)) continue;
         seen.add(a.name);
         const op = this.d.studio.store.installed(a.name);
-        if (op && a.latest && newerVersion(a.latest.version, op.version)) apps.push({ name: a.name, installed: op.version, latest: a.latest.version });
+        if (!op || !a.latest || !newerVersion(a.latest.version, op.version)) continue;
+        const keyId = l!.catalog!.publishers.find((p) => p.id === a.publisher)!.keyId;
+        if (!(await this.otherApp(a.name, keyId, url))) apps.push({ name: a.name, installed: op.version, latest: a.latest.version });
       }
     }
     return { count: apps.length, apps, ...(oldest !== undefined ? { fetchedAt: new Date(oldest).toISOString() } : {}) };
@@ -418,11 +443,18 @@ export class AppCatalog {
     this.d.db.query("INSERT OR IGNORE INTO app_catalog_trust (key_id, name, public_key, created_at) VALUES (?,?,?,?)").run(publisher.keyId, publisher.name, publisher.publicKey, this.now());
   }
 
+  /** The owner's yes to replacing an app of theirs, or of another publisher, that only shares the name. */
+  private async requireSameApp(entry: CatalogApp, publisher: CatalogPublisher, catalog: string, req: InstallRequest): Promise<void> {
+    if (req.replaceApp || !this.d.studio.store.installed(entry.name) || !(await this.otherApp(entry.name, publisher.keyId, catalog))) return;
+    throw new CatalogError(`the installed ${entry.name} is not the one ${publisher.name} publishes, only one of the same name; replacing it gives the catalog's app the name and the data of the installed one`, 409, "name-conflict", { publisher: { id: publisher.id, name: publisher.name, keyId: publisher.keyId } });
+  }
+
   private async fromPackage({ entry, publisher, catalog }: { entry: CatalogApp; publisher: CatalogPublisher; catalog: string }, req: InstallRequest): Promise<InstallResult> {
     const release = entry.latest;
     if (!release) throw new CatalogError(`${entry.name} has no release yet; install it from source`, 409, "unreleased");
     const installed = this.d.studio.store.installed(entry.name);
     const kind = installed ? "upgrade" : "install";
+    await this.requireSameApp(entry, publisher, catalog, req);
     if (installed && !newerVersion(release.version, installed.version)) throw new CatalogError(`${entry.name} ${installed.version} is installed; the catalog's release is ${release.version}`, 409, "current");
     this.requireTrust(publisher, req, entry.name);
     const variant = req.withSource !== false && release.sourcePackage ? "source" : "bundle";
@@ -477,15 +509,10 @@ export class AppCatalog {
   private async runGit(args: string[], cwd: string): Promise<string> {
     const git = this.git();
     if (!git) throw new CatalogError("installing from source needs git on this machine", 409, "git-missing");
-    const proc = Bun.spawn([git, ...args], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...buildEnv(), GIT_TERMINAL_PROMPT: "0" } });
-    const timer = setTimeout(() => proc.kill("SIGKILL"), 300_000);
-    try {
-      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-      if (code !== 0) throw new CatalogError(`git ${args[0]}: ${err.trim().split("\n").slice(-3).join(" ") || `exit ${code}`}`, 409, "git");
-      return out.trimEnd(); // not trim(): `status --porcelain` lines start with a meaningful space
-    } finally {
-      clearTimeout(timer);
-    }
+    const r = await spawnCollect([git, ...args], { cwd, env: { ...buildEnv(), GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_TIMEOUT_MS });
+    if (r.timedOut) throw new CatalogError(`git ${args[0]}: no answer within ${GIT_TIMEOUT_MS / 60_000} minutes`, 409, "git");
+    if (r.code !== 0) throw new CatalogError(`git ${args[0]}: ${r.stderr.trim().split("\n").slice(-3).join(" ") || `exit ${r.code}`}`, 409, "git");
+    return r.stdout.trimEnd(); // not trim(): `status --porcelain` lines start with a meaningful space
   }
 
   /**
@@ -503,6 +530,7 @@ export class AppCatalog {
   }
 
   private async fromSource({ entry, publisher, catalog }: { entry: CatalogApp; publisher: CatalogPublisher; catalog: string }, req: InstallRequest, upgrade: boolean): Promise<InstallResult> {
+    await this.requireSameApp(entry, publisher, catalog, req);
     // A source build runs the publisher's own build scripts here: the same trust as their package.
     this.requireTrust(publisher, req, `building ${entry.name} from source`);
     if (req.ref !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(req.ref)) throw new CatalogError("ref must be a branch or tag name", 400);
@@ -512,8 +540,7 @@ export class AppCatalog {
     // A copy the Space made from a package is not a checkout: an untouched one gives way to the clone, a changed one is the owner's.
     const copy = await sourceCondition(dir);
     if (copy.state === "modified") throw new CatalogError(`app-src/${entry.name} holds the source you changed, not a checkout of the repository; build it with: space app build ${entry.name}, or move it away to install from the repository`, 409, "source-modified", { changed: copy.changed, dir });
-    if (copy.state === "pristine") await rm(dir, { recursive: true, force: true });
-    const present = await lstat(dir).then(() => true, () => false);
+    const present = copy.state === "unmanaged";
     let ref: string | null = req.ref ?? entry.latest?.tag ?? null;
     if (!present) {
       // Clone beside the final place and move it in, so a failed clone leaves nothing behind.
@@ -524,7 +551,13 @@ export class AppCatalog {
       try {
         await this.runGit(["clone", "--quiet", ...(ref ? ["--branch", ref] : []), "--", entry.repo, temp], parent);
         if (!ref) ref = await this.runGit(["rev-parse", "--abbrev-ref", "HEAD"], temp);
-        await rename(temp, dir);
+        if (copy.state === "pristine") {
+          const { moved, saved } = await replacePristine(dir, temp, new Date(this.now()));
+          if (saved) this.d.studio.log?.(`${entry.name}: files of yours that did not move into the checkout are in ${saved}`);
+          // Not the repository's to ignore: without this the next upgrade would find the checkout changed.
+          const exclude = join(dir, ".git", "info", "exclude");
+          if (moved.length) await mkdir(join(dir, ".git", "info"), { recursive: true }).then(() => appendFile(exclude, `\n${moved.map((name) => `/${name}`).join("\n")}\n`));
+        } else await rename(temp, dir);
       } finally {
         await rm(temp, { recursive: true, force: true });
       }
@@ -568,7 +601,7 @@ const json = (data: unknown, status = 200) => Response.json(data, { status, head
 /**
  *   GET    /api/app-catalog[?refresh=1]                  owner: catalogs, apps with their state, confirmed publishers
  *   POST   /api/app-catalog/:app/install  {from?, withSource?, replaceSource?, ref?, trust?}   owner
- *   POST   /api/app-catalog/:app/upgrade  {from?, ref?, trust?}               owner
+ *   POST   /api/app-catalog/:app/upgrade  {from?, ref?, replaceApp?, trust?}               owner
  *   GET    /api/app-catalog/updates                       owner: installed apps with a newer release, from the cached catalogs (no network wait)
  *   GET    /api/app-catalog/progress                      owner: installs and upgrades in flight, with their step and downloaded bytes
  *   DELETE /api/app-catalog/publishers/:keyId             owner: stop trusting a confirmed publisher
@@ -588,7 +621,7 @@ export function createAppCatalogRoutes(catalog: AppCatalog, token: string) {
     const b = (await bodyFields(req)) ?? {};
     if (b.from !== undefined && b.from !== "package" && b.from !== "source") throw new CatalogError("from is package or source");
     if (b.ref !== undefined && typeof b.ref !== "string") throw new CatalogError("ref must be a string");
-    return { ...(b.from ? { from: b.from as "package" | "source" } : {}), ...(typeof b.withSource === "boolean" ? { withSource: b.withSource } : {}), ...(b.replaceSource === true ? { replaceSource: true } : {}), ...(typeof b.ref === "string" ? { ref: b.ref } : {}), trust: b.trust === true };
+    return { ...(b.from ? { from: b.from as "package" | "source" } : {}), ...(typeof b.withSource === "boolean" ? { withSource: b.withSource } : {}), ...(b.replaceSource === true ? { replaceSource: true } : {}), ...(b.replaceApp === true ? { replaceApp: true } : {}), ...(typeof b.ref === "string" ? { ref: b.ref } : {}), trust: b.trust === true };
   };
   return {
     "/api/app-catalog": {

@@ -194,7 +194,10 @@ class FloatingBall {
     this.win = win;
     this.ready = false;
     win.on("closed", () => {
-      if (this.win === win) this.win = null;
+      if (this.win === win) {
+        this.win = null;
+        this.endPress();
+      }
       this.stopWatch();
     });
     onCall(win, BALL.ready, () => {
@@ -237,6 +240,8 @@ class FloatingBall {
     if (this.morph) clearTimeout(this.morph.timer);
     this.morph = null;
     this.fitted = false;
+    // Hidden while held: the page that would say the press is over goes with the window.
+    this.endPress();
     const w = this.win;
     this.win = null;
     w?.destroy();
@@ -390,6 +395,11 @@ class FloatingBall {
     this.press = p;
   }
 
+  private endPress(): void {
+    if (this.press) clearInterval(this.press.timer);
+    this.press = null;
+  }
+
   private follow(): void {
     const p = this.press;
     const w = this.win;
@@ -412,8 +422,7 @@ class FloatingBall {
   private release(section: Section | undefined): void {
     const p = this.press;
     if (!p) return;
-    clearInterval(p.timer);
-    this.press = null;
+    this.endPress();
     if (p.moved) return void this.settle();
     // The hub and the closed ball do nothing on a click; only a section opens something.
     if (this.open && section) this.openSection(section);

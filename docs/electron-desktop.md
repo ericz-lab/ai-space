@@ -145,7 +145,7 @@ in (`src/shared/open.ts` `panelUrl`, `routeUrl`, `openEntry`, `builtinPage`):
 | --- | --- | --- |
 | a built-in's page, `/?page=settings` (also `inbox`, `shortcuts`, `terminal`, `store`, `orders`, `develop`, `pages`, `desktop`: every window of `src/web/panel-link.ts` `WINDOWS`, which `src/shared/open.ts` `BUILTIN_PAGES` repeats and its test compares) | a new tab of that page | that built-in's tab |
 | a chat page, `/?page=chat&agent=…&session=…` (the floating chat's "Open in a new tab", Orders' Open in chat, the tray's running turn, Quick Chat's link) | a new tab of that page | that agent's chat tab, on that conversation |
-| a link to an order or a group, `/#order=12`, `/#group=3` (an Orders notification), and `/#orders`, `/#orders=<topic>` (an Inbox thread's) | the tab becomes the Orders page, `/?page=orders&order=12` | the Orders tab, on that order or group (`?page=orders&order=12`); `#orders=<topic>` opens no topic |
+| a link to an order or a group, `/#order=12`, `/#group=3` (an Orders notification, an Inbox thread's link), and `/#orders`, `/#orders=<topic>` (a topic with no order yet) | the tab becomes the Orders page, `/?page=orders&order=12` | the Orders tab, on that order or group (`?page=orders&order=12`); `#orders=<topic>` opens no topic |
 | any other link into the panel, `/#inbox`, `/#chat=…` | the launcher, with that window over it | the panel, which reads the fragment |
 | the page itself, `/` or `/index.html` | the launcher | the panel |
 | an app (`/_space/apps/<id>`, an app's own origin) | a new tab | the app's tab |
@@ -478,8 +478,10 @@ edition and no marker in the workspace.
 
 Ownership is decided by the **unit**, never by a folder existing. The client asks
 `space service info --json` of the installed release (`<prefix>/current`, `AI_SPACE_PREFIX` or the
-installers' default), else of the payload's own `space`, unpacked to a temporary folder; the answer
-names the unit, whether it runs, its `root` and its `source` (core's `classifyLocal`):
+installers' default), else of the payload's own `space`, unpacked to a temporary folder (at launch
+and when Settings shows the section; the look every two minutes keeps that answer and asks only the
+port, so it never unpacks the archive again); the answer names the unit, whether it runs, its
+`root` and its `source` (core's `classifyLocal`):
 
 | State on this computer | Client does |
 | --- | --- |
@@ -631,7 +633,8 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   in screen points with `--zoom`, and the window's state pushed to the page for the Windows
   caption's Restore glyph; Magpie keeps its 96 px inset in full screen, this bar does not.
 - **Window.** Closing the window hides it (the client keeps running while the tray icon is on, and
-  always on macOS). The Dock or taskbar opens it again. There is a single instance.
+  always on macOS; on Windows and Linux with the icon off, closing it quits the client, whatever
+  else of it is open). The Dock or taskbar opens it again. There is a single instance.
 - **`aispace://` links.** The client registers for them (`package.ts` declares the scheme too):
   - `show`
   - `open?app=<id>` (a built-in's name, `settings` or `builtin:settings`, opens that built-in's tab)

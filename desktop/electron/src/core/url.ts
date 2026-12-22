@@ -119,11 +119,6 @@ export function resolveUrl(ref: string, base: string): string | undefined {
   return o + dir + r;
 }
 
-/** One path segment, escaped: letters, digits and `-._~` stay, everything else is percent-encoded. */
-export function escapeSegment(s: string): string {
-  return encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-}
-
 /** The query of a URL as pairs, decoded; `+` is a space as in a form. */
 export function queryParams(url: string): Record<string, string> {
   const q = url.includes("?") ? url.slice(url.indexOf("?") + 1).split("#")[0]! : "";

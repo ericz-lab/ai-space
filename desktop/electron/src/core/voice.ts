@@ -47,17 +47,6 @@ export function uploadFields(language: string): Record<string, string> {
   return VOICE_CODES.includes(language) ? { language } : {};
 }
 
-// Which Space
-
-/**
- * The one Space that transcribes: the one named under Transcribe with while it is still saved,
- * else the selected one. Never another: a Space that cannot transcribe is said so, not replaced.
- */
-export function voiceSpace(saved: readonly string[], pinned: string | undefined, selected: string | undefined): string | undefined {
-  if (pinned && saved.includes(pinned)) return pinned;
-  return selected && saved.includes(selected) ? selected : undefined;
-}
-
 /** `GET /api/voice`'s answer: whether the Space's speech provider can transcribe. */
 export function canTranscribe(body: unknown): boolean {
   return Boolean(body && typeof body === "object" && (body as { transcribe?: unknown }).transcribe === true);
@@ -84,26 +73,6 @@ export function tidy(text: string): string {
     out += c;
   });
   return out;
-}
-
-/** A transcript after what a field already holds: a space between them, none between Chinese characters. */
-export function appendTranscript(field: string, text: string): string {
-  const kept = field.trimEnd();
-  const heard = text.trim();
-  if (!kept) return heard;
-  if (!heard) return kept;
-  return wide([...kept].at(-1)) && wide([...heard][0]) ? kept + heard : `${kept} ${heard}`;
-}
-
-/** The end of a long live transcript, which is what is being said, cut at a word when one ends near the cut. */
-export function tail(text: string, limit = 120): string {
-  const trimmed = text.trim();
-  const chars = [...trimmed];
-  if (chars.length <= limit) return trimmed;
-  let kept = chars.slice(-limit);
-  const space = kept.slice(0, Math.floor(limit / 6)).indexOf(" ");
-  if (space >= 0) kept = kept.slice(space + 1);
-  return `…${kept.join("")}`;
 }
 
 /** Provisional text replaces its segment; a final one commits it once, even when empty. */

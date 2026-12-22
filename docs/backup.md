@@ -125,7 +125,7 @@ Retention is counted, not dated, so a machine that was off for a week does not t
 - the first snapshot of each of the newest `monthly` months,
 - the newest snapshot that passed verification,
 
-and deletes the rest, archive and sidecar together. One snapshot can satisfy more than one slot, so the default keeps at most 3 snapshots per app: the newest, the first of this week and the first of this month. A restore can therefore go back to the start of the month at most. Every snapshot is a full copy, so an app costs its size times that count in the bucket; an app that needs more history sets a larger `keep`. A snapshot that failed verification never fills a slot and is dropped, unless it is the only one left. The newest verified snapshot is kept because a new snapshot can fill every slot alone (with the default counts, the first run of a week that is also the first of a month) before any verification has opened it. When a run cannot find the app's manifest while some `space.yaml` in the workspace fails to parse (it may be this app's, half-edited), the snapshot is taken with the default spec but nothing is pruned, so a temporarily broken file never costs snapshots the app's own `keep` would have held.
+and deletes the rest, archive and sidecar together; the index rows of failed runs older than the oldest snapshot kept go too. One snapshot can satisfy more than one slot, so the default keeps at most 3 snapshots per app: the newest, the first of this week and the first of this month. A restore can therefore go back to the start of the month at most. Every snapshot is a full copy, so an app costs its size times that count in the bucket; an app that needs more history sets a larger `keep`. A snapshot that failed verification never fills a slot and is dropped, unless it is the only one left. The newest verified snapshot is kept because a new snapshot can fill every slot alone (with the default counts, the first run of a week that is also the first of a month) before any verification has opened it. When a run cannot find the app's manifest while some `space.yaml` in the workspace fails to parse (it may be this app's, half-edited), the snapshot is taken with the default spec but nothing is pruned, so a temporarily broken file never costs snapshots the app's own `keep` would have held.
 
 The task is a `command` target, so the scheduler's timeout (`SPACE_BACKUP_TIMEOUT_MIN`, default 30), backoff and concurrency limit apply. An app whose snapshot is large, or a machine with a slow upload, sets its own `backup.timeout` (between `1m` and `24h`) rather than raising the workspace value for every app; giving it a `schedule` away from the default hour also keeps its upload from sharing the line with the others. A backup that overruns is killed; the next run removes what it left in staging. `SPACE_NOTIFY_TASKS` alerts after three failures in a row, as for every task.
 
@@ -135,7 +135,7 @@ The task is a `command` target, so the scheduler's timeout (`SPACE_BACKUP_TIMEOU
 
 1. Reads the newest sidecar. Fails the app when there is none, or when the snapshot is older than `SPACE_BACKUP_MAX_AGE_HOURS` (default 48); a snapshot that is only old is still checked, and its age is not held against it.
 2. Downloads the archive and checks its sha256 against the sidecar.
-3. Unpacks it and compares the listing with the manifest inside: nothing missing, nothing extra.
+3. Unpacks it and compares the files with the manifest inside: nothing missing, nothing extra.
 4. Opens each SQLite copy and runs `PRAGMA integrity_check`; runs `pg_restore --list` on each postgres dump; re-hashes every other file.
 5. Records the snapshot's verdict in the `backups` table and rewrites the sidecar with a `verify` field: failed when a check found a defect, ok only when every check that applies ran and passed. When the host kept a check from running (the download failed, `pg_restore` is not on `PATH`) and nothing was found, the app fails but the stored verdict is left as it was.
 
@@ -198,7 +198,7 @@ src/space/storage/backup/
 ├── types.ts      BackupSpec, Keep, SnapshotManifest, SnapshotEntry, BackupRecord; key and stamp helpers
 ├── spec.ts       parse `backup:` (absent, bool or mapping), defaults, per-app minute, scheduleFor
 ├── snapshot.ts   stage one app: VACUUM INTO, pg_dump, file copy with the exclude matcher, manifest.json
-├── archive.ts    tar | zstd via Bun.$, extract, list, hashFile
+├── archive.ts    tar | zstd, extract, unpackedFiles, hashFile
 ├── target.ts     BackupTarget interface; FileTarget and S3Target (Bun S3Client)
 ├── catalog.ts    listSnapshots / readSidecar: what the target holds
 ├── store.ts      the backups table in space.db; summary for the API; index a foreign sidecar

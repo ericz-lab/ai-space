@@ -28,6 +28,8 @@ const UPDATED_MARK = "screen-updated";
 /** The bare binaries of earlier releases. */
 const LEGACY_PREFIX = "macos-helper-";
 const COMPILE_TIMEOUT_MS = 5 * 60_000;
+/** The keychain may be asking the owner to let `codesign` use the key; nobody at the Mac must not hold the probe forever. */
+const SIGN_TIMEOUT_MS = 5 * 60_000;
 const PROBE_TIMEOUT_MS = 15_000;
 
 const SCREEN_PANE = "System Settings → Privacy & Security → Screen & System Audio Recording";
@@ -186,9 +188,12 @@ async function build(source: string, cacheDir: string, version: string, identity
   // matches every rebuild and the owner's grants survive updates; ad hoc, the requirement is the code's
   // hash and a rebuild needs the grants again.
   const sign = Bun.spawn(["/usr/bin/codesign", "--force", "--sign", identity, "--identifier", HELPER_BUNDLE_ID, staged], { stdout: "pipe", stderr: "pipe" });
+  let unanswered = false;
+  const signTimer = setTimeout(() => ((unanswered = true), sign.kill()), SIGN_TIMEOUT_MS);
   const [signErr, signCode] = await Promise.all([new Response(sign.stderr).text(), sign.exited]);
+  clearTimeout(signTimer);
   if (signCode !== 0) {
-    const why = signErr.trim().split("\n").pop()?.slice(0, 300) || `exit ${signCode}`;
+    const why = unanswered ? "codesign did not finish (is the keychain asking on this Mac?)" : signErr.trim().split("\n").pop()?.slice(0, 300) || `exit ${signCode}`;
     return fail(`the desktop helper could not be signed${identity === "-" ? "" : ` with "${identity}" (SPACE_DESKTOP_SIGN_IDENTITY)`}: ${why}`);
   }
   // Swap: the old bundle aside, the new one in, the old one removed. The path is free only between

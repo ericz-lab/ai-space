@@ -1,6 +1,6 @@
 /**
  * Design-system pages: design-system.json at the root holds a brand's tokens, components and
- * assets (format.ts). The root shows the brand book (web/kinds/design-system/); under `_k/` are
+ * assets (format.ts). The root shows the brand book (src/web/pages/kinds/design-system/); under `_k/` are
  * the derived `tokens.css` and `tokens.json`, the font files (with CORS, for sandboxed frames and
  * other origins) and each component's preview with the tokens linked (`_k/component/<id>`).
  */
@@ -18,7 +18,9 @@ const dec = new TextDecoder();
 async function read(files: Files, readFile: (p: string) => Promise<Uint8Array | null>): Promise<SystemView | null> {
   const entry = files[SYSTEM_FILE];
   if (!entry) return null;
-  const hit = cache.get(entry.sha);
+  // The view holds other files' texts and checks the names of more, so every file of the version is in the key.
+  const key = Object.keys(files).sort().map((p) => `${p}:${files[p]!.sha}`).join("|");
+  const hit = cache.get(key);
   if (hit) return hit;
   const bytes = await readFile(SYSTEM_FILE);
   if (!bytes) return null;
@@ -28,7 +30,7 @@ async function read(files: Files, readFile: (p: string) => Promise<Uint8Array | 
   if (sys.guide) view.guideText = await text(sys.guide);
   for (const c of sys.components) if (c.notes) view.notes[c.id] = await text(c.notes);
   if (cache.size > 200) cache.clear();
-  cache.set(entry.sha, view);
+  cache.set(key, view);
   return view;
 }
 
@@ -83,7 +85,7 @@ export const designSystem: Kind = {
     try {
       sys = await read(ctx.files, ctx.readFile);
     } catch (e) {
-      console.error(`[wpages] design system of ${ctx.site.name}`, e);
+      console.error(`[pages] design system of ${ctx.site.name}`, e);
     }
     if (!sys) return ctx.notice(502, "This design system cannot be shown right now", "这个设计系统暂时显示不了");
     return ctx.page({ title: sys.name, entry: new URL("../../../../web/pages/kinds/design-system/public.ts", import.meta.url), data: sys });

@@ -170,6 +170,15 @@ test("the details show every fact and offer what the state allows", () => {
   expect(dev).not.toContain("Update over my changes");
 });
 
+test("an installed app that only shares the name is said to be another one, with a replacement rather than an update", () => {
+  const v = view([entry("mine", { installed: installed("0.9.0", { origin: "local", ref: null, other: true }), state: "installed" })]);
+  const html = detail(v, "mine");
+  expect(html).toContain("another app of this name, not from Acme");
+  expect(html).toContain("Replace with this one");
+  expect(html).not.toContain(">Update<");
+  expect(detail(view([entry("same", { installed: installed("1.0.0"), state: "installed" })]), "same")).not.toContain("Replace with this one");
+});
+
 test("a Space without a catalog says so, and the store speaks the panel's language", () => {
   expect(render({ sources: [], apps: [], git: true })).toContain("No app catalog is set for this Space");
   const stale = render({ sources: [{ url: "https://example.com/c.json", ok: false, stale: true, error: "HTTP 503", apps: 1 }], apps: [entry("one")], git: true });

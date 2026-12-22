@@ -423,6 +423,9 @@ describe("a Develop session's working directory", () => {
       expect((await post(base, "/api/terminal/sessions", { develop: "/etc" }, { origin: base })).status).toBe(400);
       expect((await post(base, "/api/terminal/sessions", { develop: 8 }, { origin: base })).status).toBe(404);
       expect((await post(base, "/api/terminal/sessions", { develop: 7 }, { origin: "https://evil.example.com" })).status).toBe(403);
+      // The hub's mirror hands the request to the same handler: it opens no Develop session's directory.
+      const mirror = createTerminalRoutes({ service, name: "box", developCwd })["/api/terminal/sessions"] as { POST: (req: Request) => Promise<Response> };
+      expect((await mirror.POST(new Request(`${base}/api/peer/terminal/sessions`, { method: "POST", body: JSON.stringify({ develop: 7 }) }))).status).toBe(404);
       expect(asked).toEqual([8]);
       const t = await j(await post(base, "/api/terminal/sessions", { develop: 7 }, { origin: base }));
       expect(t.ok).toBe(true);

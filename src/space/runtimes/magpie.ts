@@ -203,7 +203,7 @@ export function gatewayClaudeEnv(url: string, token: string, models: TierModels 
 
 /**
  * A runtime's tiers through the built-in model gateway: its own `models:` pin, else the tier the
- * gateway defines (`tiers:` in gateway.yaml). `image` is the gateway's picture tier, not a text one.
+ * gateway defines (`tiers:` in gateway.yaml).
  */
 export function overGatewayTiers(pins: TierModels | undefined, gateway: Partial<Record<string, string>> | undefined): TierModels {
   const out: TierModels = {};

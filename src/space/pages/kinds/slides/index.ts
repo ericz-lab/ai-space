@@ -1,6 +1,6 @@
 /**
  * Slide decks: deck.json at the root lists the slides in order, and each slide is its own HTML
- * file drawn at the deck's fixed size (format in format.ts). web/kinds/slides/ is its app viewer
+ * file drawn at the deck's fixed size (format in format.ts). src/web/pages/kinds/slides/ is its app viewer
  * and public page: stage, filmstrip, overview, notes, present mode and print.
  */
 import type { Kind } from "../types.ts";
@@ -44,7 +44,7 @@ export const slides: Kind = {
     try {
       deck = await read(ctx.files, ctx.readFile);
     } catch (e) {
-      console.error(`[wpages] deck of ${ctx.site.name}`, e);
+      console.error(`[pages] deck of ${ctx.site.name}`, e);
     }
     if (!deck) return ctx.notice(502, "This deck cannot be shown right now", "这份幻灯片暂时显示不了");
     return ctx.page({ title: deck.title || ctx.site.name, entry: new URL("../../../../web/pages/kinds/slides/public.ts", import.meta.url), data: deck });

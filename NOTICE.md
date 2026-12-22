@@ -35,8 +35,11 @@ Fetched at build time and shipped inside the downloads:
 | react, react-dom | the web panel, the Electron client | MIT |
 | @xterm/xterm, @xterm/addon-fit | the web terminal, the Electron client | MIT |
 | croner | the scheduler, the Electron client (in the panel it bundles) | MIT |
+| werift, with code ported from libwebrtc in it | the Server archives (the Remote Desktop's UDP path) | MIT, named in its `package.json` only (its source: https://github.com/shinyoshiaki/werift-webrtc); libwebrtc BSD-3-Clause (`THIRD_PARTY_LICENSES_LIBWEBRTC.txt` in the package) |
+| mediabunny, which werift depends on | the Server archives | MPL-2.0 (its source: https://github.com/Vanilagy/mediabunny) |
+| ieee754, which werift depends on through buffer | the Server archives | BSD-3-Clause |
+| buffer, base64-js, multicast-dns, dns-packet, thunky, @leichtgewicht/ip-codec and two `@types` packages, werift's other dependencies | the Server archives | MIT |
 | Electron, with Chromium and Node.js inside it | the Electron client (`desktop/electron`) | MIT; Chromium's and Node.js's own licenses are `LICENSE` and `LICENSES.chromium.html` in every package of it |
-| marked | the Electron client | MIT |
 | uiohook-napi, with libuiohook compiled into its prebuilt `.node` files | the Electron client's key hook, unpacked beside `app.asar` so the library can be replaced | MIT; libuiohook LGPL-3.0-or-later (its source: https://github.com/kwhat/libuiohook) |
 | SwiftTerm | the iPhone client | MIT |
 | AndroidX, Jetpack Compose, kotlinx.coroutines, OkHttp | the Android client | Apache-2.0 |

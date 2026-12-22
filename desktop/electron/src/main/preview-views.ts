@@ -258,11 +258,6 @@ export class PreviewViews {
     this.tell(e);
   }
 
-  drop(conn: string, session: number): void {
-    const e = this.find(conn, session);
-    if (e) this.destroy(e);
-  }
-
   /** A Space's views go (the panel loaded again, the Space removed); with `clear`, its preview data too. */
   forget(conn: string, clear: boolean): void {
     for (const e of [...this.entries.values()]) if (e.conn.toLowerCase() === conn.toLowerCase()) this.destroy(e);

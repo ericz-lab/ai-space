@@ -30,7 +30,7 @@ type Req = Request & { params: Record<string, string> };
 const seen: { route: string; authorization: string | null; cookie: string | null; caller: string | null }[] = [];
 const echo = (route: string) => async (req: Req) => {
   seen.push({ route, authorization: req.headers.get("authorization"), cookie: req.headers.get("cookie"), caller: req.headers.get("x-space-caller") });
-  return Response.json({ ok: true, route, params: req.params }, { headers: { "set-cookie": "peer_session=leak; Path=/", "x-internal": "no" } });
+  return Response.json({ ok: true, route, params: req.params, skip: new URL(req.url).searchParams.get("skip") }, { headers: { "set-cookie": "peer_session=leak; Path=/", "x-internal": "no" } });
 };
 /** A stream that sends `first` and then a tick every 20 ms until it is cancelled; `aborted` says when. */
 function ticking(first: string, onAbort: () => void, signal?: AbortSignal) {
@@ -365,6 +365,17 @@ test("a forwarded model call runs on the peer as the hub's caller", async () => 
   const out = await rt.complete({ prompt: "hi", model: "basic", timeoutMs: 5000, caller: "notes" } as never);
   expect(out).toMatchObject({ ok: true, text: "answer from box", backend: "peer:box" });
   expect(s.state.calls).toContain("model hub/notes");
+});
+
+test("a ledger read leaves out the hub's calls under the label they were recorded with", async () => {
+  const s = await setup({ scopes: ["panel", "model"] });
+  const skipOf = async (path: string) => ((await (await s.op("GET", path)).json()) as { skip: string | null }).skip;
+  expect(await skipOf("/api/peer/model/usage?window=7d&skip=hub")).toBe("hub");
+  // The peer's owner named the hub otherwise: its calls run, and are recorded, as `office/<app>`.
+  s.peerConns.update(s.outgoing.id, { alias: "office" });
+  expect(await skipOf("/api/peer/model/usage?window=7d&skip=hub")).toBe("office");
+  expect(await skipOf("/api/peer/model/calls?limit=5&skip=hub")).toBe("office");
+  expect(await skipOf("/api/peer/model/calls?limit=5")).toBeNull();
 });
 
 test("events are mirrored and bus calls forwarded over the channel, each under its scope", async () => {

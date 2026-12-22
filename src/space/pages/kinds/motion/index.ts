@@ -1,8 +1,8 @@
 /**
  * Motion pages: film.json at the root lists the scenes of a short animated film, each an HTML file
  * of the page drawn as a function of time (format in format.ts, the clock in runtime.ts). The pages
- * port answers the page's root with the player (web/kinds/motion/public.ts) and each scene alone,
- * on the film's clock, at `_k/scene/<id>`; the app's viewer is web/kinds/motion/index.ts.
+ * port answers the page's root with the player (src/web/pages/kinds/motion/public.ts) and each scene alone,
+ * on the film's clock, at `_k/scene/<id>`; the app's viewer is src/web/pages/kinds/motion/index.ts.
  */
 import { injectOverlay, OVERLAY_PATH } from "../../overlay.ts";
 import type { Kind } from "../types.ts";
@@ -47,7 +47,7 @@ export const motion: Kind = {
     try {
       film = await read(ctx.files, ctx.readFile);
     } catch (e) {
-      console.error(`[wpages] film of ${ctx.site.name}`, e);
+      console.error(`[pages] film of ${ctx.site.name}`, e);
     }
     if (!film) return ctx.notice(502, "This film cannot be shown right now", "这部短片暂时显示不了");
     // In the app's preview the root is only a home card's thumbnail: the poster frame, no controls.

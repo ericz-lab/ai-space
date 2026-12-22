@@ -6,8 +6,10 @@ import {
   decodeDraft,
   decodeReport,
   decodeSent,
+  dueQueues,
   editItem,
   encodeDraft,
+  joinTurns,
   mentionText,
   moveItem,
   promptHistory,
@@ -53,9 +55,9 @@ describe("the token under the caret", () => {
 });
 
 describe("earlier prompts", () => {
-  const prompts = promptHistory(["first", "〔Request time: 2026-12-09T10:00:00Z〕\n\nsecond", "first"], ["third", ""]);
+  const prompts = promptHistory(["first", "second", "first"], ["third", ""]);
 
-  test("oldest first, each once at its newest place, stamps taken off", () => {
+  test("oldest first, each once at its newest place", () => {
     expect(prompts).toEqual(["second", "first", "third"]);
     expect(promptHistory([], Array.from({ length: 5 }, (_, i) => `p${i}`), 3)).toEqual(["p2", "p3", "p4"]);
     // A prompt sent here that the transcript holds keeps the transcript's place: a review sent from
@@ -105,6 +107,21 @@ describe("the queue", () => {
     expect(editItem(q, 1, "  ").map((x) => x.message)).toEqual(["a", "c"]);
     // A picture keeps a message whose words were taken out.
     expect(editItem(q, 2, "").map((x) => x.message)).toEqual(["a", "b", ""]);
+  });
+
+  test("every session whose turn ended sends its queue, the open one or not; a refused one waits", () => {
+    const s = (id: number, state: "working" | "needs-you" | "done" | "failed", more: object = {}) => ({ id, state, runId: `r${id}`, missing: false, ...more });
+    const list = [s(1, "done"), s(2, "working"), s(3, "needs-you"), s(4, "failed"), s(5, "done", { missing: true }), s(6, "done", { cli: { open: true } }), s(7, "done")];
+    const queues = { 1: q, 2: q, 3: q, 4: q, 5: q, 6: q, 7: [] };
+    expect(dueQueues(list, queues, new Map()).map((x) => x.id)).toEqual([1, 4]);
+    // Refused after run r1: not again until another run of the session ended.
+    expect(dueQueues(list, queues, new Map([[1, "r1"]])).map((x) => x.id)).toEqual([4]);
+    expect(dueQueues(list, queues, new Map([[1, "r0"]])).map((x) => x.id)).toEqual([1, 4]);
+  });
+
+  test("the queue goes as one turn", () => {
+    const image = (name: string) => ({ name, mediaType: "image/png", data: "" }) as never;
+    expect(joinTurns([{ message: "a", images: [image("1")] }, { message: "", images: [image("2")] }, { message: "b", images: [image("3"), image("4"), image("5")] }])).toEqual({ message: "a\n\nb", images: ["1", "2", "3", "4"].map(image) });
   });
 });
 

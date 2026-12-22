@@ -76,6 +76,16 @@ describe("StorageService.syncApp", () => {
     again.close();
   });
 
+  test("in a workspace that moved, the app gets the database's new path", async () => {
+    const spec = { databases: [{ name: "main", backend: "sqlite" as const }] };
+    await storage.syncApp("my-app", spec);
+    await db.sql`UPDATE storage_databases SET url = ${"sqlite:///old/home/data/my-app/main.db"} WHERE app = ${"my-app"}`;
+    await storage.syncApp("my-app", spec);
+    const url = sqliteUrl(join(ws.data, "my-app", "main.db"));
+    expect((await storage.list("my-app")).map((d) => d.url)).toEqual([url]);
+    expect((await envLines("my-app")).DATABASE_URL).toBe(url);
+  });
+
   test("a pre-existing file at the provisioned path is adopted, not replaced", async () => {
     const dir = join(ws.data, "legacy");
     const path = join(dir, "news.db");

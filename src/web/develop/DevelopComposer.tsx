@@ -6,9 +6,8 @@ import { type CommandsView, type FileHit, PERMISSIONS, type Permission, type Ses
 import { type CommandItem, type PageCommand, allCommands, insertFor, matchCommands } from "./develop-commands.ts";
 import ContextRing from "./composer/ContextRing.tsx";
 import QueueList from "./composer/QueueList.tsx";
-import { useSessionReport } from "./composer/session-report.ts";
 import VoiceButton from "./composer/VoiceButton.tsx";
-import { type Token, type Walk, decodeDraft, decodeSent, draftKey, encodeDraft, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
+import { type SessionReport, type Token, type Walk, decodeDraft, decodeSent, draftKey, encodeDraft, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
 import { PERMISSION_KEYS, isRunning } from "./develop-rules.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { EFFORT_KEY, EFFORTS } from "../run-options.ts";
@@ -55,6 +54,7 @@ type PillName = "model" | "effort" | "perm";
 
 export default function DevelopComposer({
   session,
+  report,
   models,
   defaultModel,
   onSend,
@@ -70,6 +70,8 @@ export default function DevelopComposer({
   usage,
 }: {
   session: SessionView;
+  /** What the session's runs reported: slash commands, skills, context (`useSessionReport`). */
+  report: SessionReport;
   models: ModelChoice[];
   /** What Default stands for: the Developer's own runtime. */
   defaultModel: string;
@@ -82,7 +84,7 @@ export default function DevelopComposer({
   onSettings: (patch: { model?: string | null; permission?: Permission; effort?: string | null }) => void;
   /** The session's queued messages (the page sends them when the turn ends), and their edits. */
   queue?: Turn[];
-  onQueueChange?: (queue: Turn[]) => void;
+  onQueueChange?: (queue: Turn[] | ((now: Turn[]) => Turn[])) => void;
   /** The person's messages of the session's transcript, oldest first, for ↑. */
   prompts?: string[];
   /** `/new`: the page's new-session flow for this project. Absent: not offered. */
@@ -97,8 +99,14 @@ export default function DevelopComposer({
   const [images, setImages] = useState<ChatImage[]>([]);
   const [lostImages, setLostImages] = useState(0);
   const [loadedFor, setLoadedFor] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
+  // One box serves every session: what a send is still doing, and what went wrong, stay with the session they belong to.
+  const shown = useRef(session.id);
+  shown.current = session.id;
+  const [sending, setSending] = useState<number[]>([]);
+  const busy = sending.includes(session.id);
+  const [errs, setErrs] = useState<Record<number, string>>({});
+  const err = errs[session.id] ?? "";
+  const setErr = (why: string) => setErrs((all) => ({ ...all, [session.id]: why }));
   const [drag, setDrag] = useState(false);
   const [caret, setCaret] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -111,7 +119,6 @@ export default function DevelopComposer({
   const input = useRef<HTMLTextAreaElement>(null);
   const pick = useRef<HTMLInputElement>(null);
   const running = isRunning(session);
-  const report = useSessionReport(session.id, session.runId);
   const picks = usePicks(session.id); // elements picked in the Preview tab
   // Preview (desktop client): a picture of the page and its console, handed over by the Preview tab
   const consoleNote = useConsoleNote(session.id);
@@ -126,7 +133,6 @@ export default function DevelopComposer({
     setCaret(d.text.length);
     setSent(decodeSent(stored.get(sentKey(session.id))));
     setWalk({ index: -1, draft: "" });
-    setErr("");
     setFiles(null);
     setLoadedFor(session.id);
   }, [session.id]);
@@ -227,7 +233,8 @@ export default function DevelopComposer({
 
   const take = async (picked: File[]) => {
     try {
-      setImages(await readChatImages(picked, images));
+      const next = await readChatImages(picked, images);
+      if (shown.current === session.id) setImages(next);
     } catch {
       setErr(t("chat.imageError"));
     }
@@ -239,14 +246,20 @@ export default function DevelopComposer({
   const remember = (message: string) => {
     if (!message) return;
     const next = [...sent.filter((s) => s !== message), message].slice(-SENT_MAX);
-    setSent(next);
+    if (shown.current === session.id) setSent(next);
     stored.set(sentKey(session.id), JSON.stringify(next));
+  };
+  /** The page's send, this session marked as sending meanwhile. */
+  const sendNow = async (turn: Turn) => {
+    setSending((all) => [...all, session.id]);
+    const failed = await onSend(turn);
+    setSending((all) => all.filter((id) => id !== session.id));
+    return failed;
   };
   const compact = async () => {
     if (running || busy) return;
-    setBusy(true);
-    const failed = await onSend({ message: "/compact", images: [] });
-    setBusy(false);
+    setErr("");
+    const failed = await sendNow({ message: "/compact", images: [] });
     if (failed) setErr(failed);
   };
   const submit = async (alt: boolean) => {
@@ -257,26 +270,29 @@ export default function DevelopComposer({
     if (sendWhen(running, canSteer, alt) === "queue") {
       onQueue(turn);
     } else {
-      setBusy(true);
-      const failed = await onSend(turn);
-      setBusy(false);
+      const failed = await sendNow(turn);
       if (failed) return setErr(failed);
     }
     remember(message);
-    setText("");
-    setImages([]);
     setPicks(session.id, []);
     setConsoleNote(session.id, null);
+    stored.remove(draftKey(session.id));
+    // Another session was opened while this one's message went: the box holds that one's draft now.
+    if (shown.current !== session.id) return;
+    setText("");
+    setImages([]);
     setLostImages(0);
     setCaret(0);
     setWalk({ index: -1, draft: "" });
-    stored.remove(draftKey(session.id));
     input.current?.focus();
   };
   const sendQueued = async (turn: Turn, i: number) => {
     onQueueChange?.(queue.filter((_, j) => j !== i));
     const failed = await onSend(turn);
-    if (failed) setErr(failed);
+    if (!failed) return;
+    // Not taken: back where it was.
+    onQueueChange?.((now) => [...now.slice(0, i), turn, ...now.slice(i)]);
+    setErr(failed);
   };
 
   const history = promptHistory(prompts, sent);

@@ -57,6 +57,7 @@ export type BackupSummary = {
   lastVerifiedAt?: number;
   lastVerifyOk?: boolean;
   lastVerifyError?: string;
+  /** Snapshots taken; a failed run is not one. */
   count: number;
 };
 
@@ -89,6 +90,11 @@ export class BackupStore {
     await this.db.sql`DELETE FROM backups WHERE key = ${key}`;
   }
 
+  /** Forget the app's failed runs from before `at`. */
+  async removeFailed(app: string, at: number): Promise<void> {
+    await this.db.sql`DELETE FROM backups WHERE app = ${app} AND status = ${"error"} AND at < ${at}`;
+  }
+
   async get(key: string): Promise<BackupRecord | undefined> {
     const rows = (await this.db.sql`SELECT * FROM backups WHERE key = ${key}`) as Row[];
     return rows[0] ? fromRow(rows[0]) : undefined;
@@ -114,7 +120,7 @@ export class BackupStore {
         s = { app: r.app, count: 0 };
         out.set(r.app, s);
       }
-      s.count++;
+      if (r.status === "ok") s.count++;
       if (s.lastAt === undefined) {
         s.lastAt = r.at;
         s.lastStatus = r.status;

@@ -264,6 +264,22 @@ describe("a topic led by a team member", () => {
     expect(h.store.topic(1)!.state).toBe("needs-you");
   });
 
+  test("two members on one agent: the topic keeps the one the order named", async () => {
+    const h = harness();
+    const second = { title: "Engineer (Full)", i18n: {}, agent: engineer, summary: "", model: "claude/basic", permission: "full" as const, enabled: true };
+    h.team.add({ role: "engineer-full", ...second });
+    const r = await h.call("/api/orders", "POST", { text: "rebuild it", to: "engineer-full" });
+    await h.service.idle();
+    expect(h.bodies[0]).toMatchObject({ path: "/api/agents/space/engineer/chat", model: "claude/basic", permissionMode: "bypassPermissions" });
+    const topic = h.store.topic(r.body.order.topic)!;
+    expect(h.service.leadView(topic)).toMatchObject({ role: "engineer-full", title: "Engineer (Full)", permission: "full" });
+    expect((await h.call("/api/orders", "POST", { text: "x", to: "engineer", topic: topic.id })).status).toBe(400);
+    expect((await h.call("/api/orders", "POST", { text: "x", to: "engineer-full", topic: topic.id })).status).toBe(201);
+    // Removed: the topic does not pass to the other member, nor its permission.
+    h.team.remove("engineer-full");
+    expect(h.service.leadView(topic)).toEqual({ agent: engineer, role: "", title: engineer, permission: "ask" });
+  });
+
   test("refusals: an unknown role, a disabled member, another machine's member, an agent that left, a topic led by someone else", async () => {
     const h = harness({ missing: ["notes/writer"] });
     h.team.add({ role: "remote", title: "David's engineer", i18n: {}, agent: "david/space/engineer", summary: "", model: null, permission: "ask", enabled: true });
@@ -385,6 +401,18 @@ describe("queue versus steer", () => {
     await h.service.idle();
     expect(h.turns).toHaveLength(3);
     expect(h.store.get(4)!.queued).toBe(false);
+  });
+
+  test("the list counts each topic's orders and the queued ones among them", async () => {
+    const h = harness();
+    const { topic } = (await h.call("/api/orders", "POST", { text: "one", to: "engineer" })).body.order;
+    await h.service.idle();
+    await h.call("/api/orders", "POST", { text: "two", topic, when: "queue" });
+    await h.service.idle();
+    const bare = h.store.addTopic("Bare").id;
+    const listed = (await h.call("/api/orders")).body.topics.map((t: { id: number; orders: number; queued: number }) => [t.id, t.orders, t.queued]);
+    expect(listed.sort()).toEqual([[topic, 2, 1], [bare, 0, 0]]);
+    expect((await h.call(`/api/orders/topics/${topic}`)).body.topic).toMatchObject({ orders: 2, queued: 1 });
   });
 
   test("POST /api/orders/:id/now steers a queued order into the running turn; 409 when it is not waiting", async () => {

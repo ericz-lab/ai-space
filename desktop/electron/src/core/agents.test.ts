@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as web from "../../../../src/web/agent-groups.ts";
 import type { AgentInfo } from "../../../../src/web/api.ts";
-import { canonicalItems, groupAgents, groupById, machinesOf, preferredMachine } from "./agents.ts";
+import { groupAgents } from "./agents.ts";
 import { decodeCatalogue, entriesByKey } from "./catalogue.ts";
 
 const agent = (id: string, peer?: string, stale?: boolean): AgentInfo => {
@@ -33,31 +33,6 @@ describe("agents across machines", () => {
     const off = agent("a/x/y", "a", true);
     const on = agent("b/x/y", "b");
     expect(groupAgents([off, on])[0]!.primary).toBe(on);
-  });
-
-  test("the remembered machine opens while it answers, else the group's own", () => {
-    const g = groupAgents([local, david, eric])[0]!;
-    expect(preferredMachine(g, undefined)).toBe(local);
-    expect(preferredMachine(g, "eric")).toBe(eric);
-    expect(preferredMachine(g, "")).toBe(local);
-    expect(preferredMachine(g, "gone")).toBe(local);
-    const g2 = groupAgents([local, agent("eric/space-ops/engineer", "eric", true)])[0]!;
-    expect(preferredMachine(g2, "eric")).toBe(local);
-    expect(preferredMachine(g, "eric")).toBe(web.preferredMachine(web.groupAgents([local, david, eric])[0]!, "eric"));
-  });
-
-  test("the machine menu lists the group's variants; an agent outside the catalogue stands alone", () => {
-    const groups = groupAgents([local, david]);
-    expect(machinesOf(groups, david)).toEqual([local, david]);
-    expect(machinesOf(groups, other)).toEqual([other]);
-    expect(groupById(groups, "david/space-ops/engineer")?.key).toBe("space-ops/engineer");
-  });
-
-  test("screens pinned per machine show one tile, other keys untouched", () => {
-    const groups = groupAgents([local, david, eric]);
-    const items = ["app:notes", "agent:david/space-ops/engineer", "agent:space-ops/engineer", "agent:unknown/x", "agent:eric/space-ops/engineer"];
-    expect(canonicalItems(items, groups)).toEqual(["app:notes", "agent:space-ops/engineer", "agent:unknown/x"]);
-    expect(canonicalItems(items, groups)).toEqual(web.canonicalItems(items, web.groupAgents([local, david, eric])));
   });
 
   test("the catalogue lists each agent once and keeps every machine's variant", () => {

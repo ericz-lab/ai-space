@@ -81,6 +81,7 @@ const WORDS = {
   notStarted: { en: "The Fix Engineer could not start: {error}", zh: "修复工程师没能开始：{error}" },
   deployed: { en: "Deployed on {machine} from origin.", zh: "已在 {machine} 从 origin 拉取并部署。" },
   deployFailed: { en: "Not deployed on {machine}: {why}", zh: "没能在 {machine} 部署：{why}" },
+  notPushed: { en: "Not deployed on {machine}: the engineer did not push the fix to origin.", zh: "没能在 {machine} 部署：修复工程师没有把修复推送到 origin。" },
   commit: { en: "Commit {commit}", zh: "提交 {commit}" },
   verified: { en: "Verified with before/after screenshots at `{before}` and `{after}` on {where}: {fixed} finding(s) fixed, {new} new.", zh: "已用修改前后的截图验证，在{where}的 `{before}` 和 `{after}`：修掉 {fixed} 个问题，新增 {new} 个。" },
   verifiedNoEvidence: { en: "The engineer says it verified the fix but gave no before/after screenshots.", zh: "修复工程师说已验证，但没有给出修改前后的截图。" },
@@ -108,8 +109,12 @@ export function verification(lang: Lang, result: Pick<FixResult, "verified" | "e
   return say(lang, "noEvidence");
 }
 
-/** How often the rows waiting on a person look at their tasks, and how long a read waits for that. */
-export const TODO_SYNC = { everyMs: 60_000, waitMs: 2_500, batch: 200, parallel: 6 } as const;
+/**
+ * How often the rows waiting on a person look at their tasks, and how long a read waits for that. A
+ * row nothing happened to for `quietMs` asks once in `quietEveryMs`: every question is a call in the
+ * bus's history, which old rows would otherwise fill.
+ */
+export const TODO_SYNC = { everyMs: 60_000, waitMs: 2_500, batch: 200, parallel: 6, quietMs: 86400_000, quietEveryMs: 3600_000 } as const;
 /** A row whose task could not be made (ai-todo did not answer) is tried again with the sync: this many at a time, for this long. */
 export const TODO_RETRY = { batch: 5, forMs: 7 * 86400_000 } as const;
 /** How such a row's note starts (`submit` writes it); a space with no ai-todo at all is not tried again. */
@@ -124,6 +129,10 @@ export class FeedbackService {
   private readonly now: () => number;
   /** Apps with a fix running, by app. */
   private readonly active = new Map<string, Promise<void>>();
+  /** Rows `submit` is still making the task or keeping the pictures of: no fix takes them yet. */
+  private readonly preparing = new Set<number>();
+  /** When each quiet row last asked for its task (TODO_SYNC.quietEveryMs). */
+  private readonly askedAt = new Map<number, number>();
   private syncing: Promise<void> | null = null;
   private syncedAt = Number.NEGATIVE_INFINITY;
 
@@ -257,7 +266,9 @@ export class FeedbackService {
 
   private async followTodos(): Promise<void> {
     await this.retryTodos();
-    const rows = this.store.list({ status: [...TODO_SYNCED], limit: TODO_SYNC.batch }).filter((r) => r.todoId !== null);
+    const now = this.now();
+    const due = (r: FeedbackRow) => now - r.updatedAt < TODO_SYNC.quietMs || now - (this.askedAt.get(r.id) ?? Number.NEGATIVE_INFINITY) >= TODO_SYNC.quietEveryMs;
+    const rows = this.store.list({ status: [...TODO_SYNCED], withTask: true, limit: 500 }).filter(due).slice(0, TODO_SYNC.batch);
     const sinks = new Map<string, TodoSink | undefined>();
     const sinkAt = (r: FeedbackRow) => {
       if (!sinks.has(r.todoPeer)) sinks.set(r.todoPeer, this.sinkOf(r));
@@ -266,6 +277,7 @@ export class FeedbackService {
     const one = async (r: FeedbackRow) => {
       const sink = sinkAt(r);
       if (!sink) return;
+      this.askedAt.set(r.id, now);
       const status = await sink.taskStatus(r.todoId!);
       const next: Status | null = status === "done" ? "accepted" : status === "dropped" || status === "gone" ? "dropped" : null;
       if (!next) return;
@@ -313,43 +325,55 @@ export class FeedbackService {
     if (repeated) return { id: repeated.id, status: repeated.status, todoId: repeated.todoId, todoUrl: repeated.todoUrl, repeated: true };
     if (this.store.countSince(app, this.now() - 3600_000) >= LIMITS.perHour) throw new FeedbackError(429, `at most ${LIMITS.perHour} requests per app in an hour`);
 
-    let row = this.store.add({ app, text, context, client: clientOf(ua), status: mode === "later" ? "later" : "queued", fixMachine, fixModel });
+    const { id } = this.store.add({ app, text, context, client: clientOf(ua), status: mode === "later" ? "later" : "queued", fixMachine, fixModel });
+    this.preparing.add(id);
+    try {
+      await this.prepare(id, info, images, s);
+    } finally {
+      this.preparing.delete(id);
+    }
+    // As it is now: a batch started from Settings may have taken a `later` one meanwhile.
+    if (this.store.get(id)!.status === "queued") this.schedule(app);
+    const row = this.store.get(id)!;
+    return { id, status: row.status, todoId: row.todoId, todoUrl: row.todoUrl };
+  }
+
+  /** What a stored request needs before a fix can take it: its pictures as files (Orders), or its ai-todo task. */
+  private async prepare(id: number, info: AppInfo, images: FeedbackImage[], s: FeedbackSettings): Promise<void> {
+    let row = this.store.get(id)!;
     // A fix on this machine is an order for the Fix Engineer: no task; the pictures are kept until it is handed over.
     if (this.viaOrders(row, s)) {
-      if (images.length) row = this.store.patch(row.id, { images: await this.keep(row.id, images) })!;
-      if (row.status === "queued") this.schedule(app);
-      return { id: row.id, status: this.store.get(row.id)!.status, todoId: null, todoUrl: null };
+      if (images.length) this.store.patch(id, { images: await this.keep(id, images) });
+      return;
     }
     // The task goes where the engineer will work, so the task and its fix are on one machine's list;
     // a machine without ai-todo leaves it to this space's own, then to any peer's.
-    const runOn = fixMachine ?? s.machine;
+    const runOn = this.machineOf(row, s);
     const sink = (runOn ? this.opts.todoAt?.(runOn) : undefined) ?? this.opts.todo();
     if (!sink) {
-      row = this.store.patch(row.id, { status: "recorded", note: "no ai-todo on this space or its peers" })!;
-      return { id: row.id, status: row.status, todoId: null, todoUrl: null };
+      this.store.patch(id, { status: "recorded", note: "no ai-todo on this space or its peers" });
+      return;
     }
     try {
-      const todoId = await sink.add({ title: todoTitle(row, titleFor(info, row)), notes: this.notes(row, info), tags: ["feedback", app] });
+      const todoId = await sink.add({ title: todoTitle(row, titleFor(info, row)), notes: this.notes(row, info), tags: ["feedback", row.app] });
       row = this.store.patch(row.id, { todoId, todoPeer: sink.peer, todoUrl: sink.url(todoId) })!;
     } catch (e) {
       // The feedback is kept; without a task the engineer has nothing to report to.
       this.log(`#${row.id}: no todo: ${(e as Error).message}`);
-      row = this.store.patch(row.id, { status: "recorded", note: `${TODO_FAILED}${(e as Error).message}`.slice(0, 500) })!;
-      return { id: row.id, status: row.status, todoId: null, todoUrl: null };
+      this.store.patch(id, { status: "recorded", note: `${TODO_FAILED}${(e as Error).message}`.slice(0, 500) });
+      return;
     }
     const fixer = this.fixerLine(row, s);
     await sink.plan(row.todoId!, todoPlan(row, titleFor(info, row), { images: images.length, fixer })).catch((e) => this.log(`#${row.id}: plan: ${(e as Error).message}`));
     if (images.length) await sink.record(row.todoId!, say(langOf(row), "screenshot"), images).catch((e) => this.log(`#${row.id}: picture: ${(e as Error).message}`));
-    if (row.status === "queued") this.schedule(app);
-    return { id: row.id, status: this.store.get(row.id)!.status, todoId: row.todoId, todoUrl: row.todoUrl };
   }
 
   /**
    * Start the waiting feedback now: the `later` ones of one app (or every app), or the given rows
-   * again (a failed fix, or one the person rejected in ai-todo).
+   * again (a failed fix, or one the person rejected in ai-todo). An empty list is no rows, not all.
    */
   fix(sel: { app?: string; ids?: number[] }): { queued: number } {
-    const rows = sel.ids?.length
+    const rows = sel.ids
       ? sel.ids.map((id) => this.store.get(id)).filter((r): r is FeedbackRow => !!r && r.status !== "fixing" && r.status !== "queued" && (r.todoId !== null || this.viaOrders(r)))
       : this.store.list({ status: ["later"], limit: 500, ...(sel.app ? { app: sel.app } : {}) });
     for (const r of rows) this.store.patch(r.id, { status: "queued" });
@@ -448,7 +472,7 @@ export class FeedbackService {
   private schedule(app: string): void {
     if (this.active.has(app)) return;
     const s = this.settings();
-    const queued = this.store.list({ app, status: ["queued"], limit: 100 }).reverse();
+    const queued = this.store.list({ app, status: ["queued"], limit: 100 }).filter((r) => !this.preparing.has(r.id)).reverse();
     if (!queued.length) return;
     const machine = this.machineOf(queued[0]!, s);
     const model = this.modelOf(queued[0]!, s);
@@ -571,7 +595,10 @@ export class FeedbackService {
     }
     // A fix made elsewhere reaches this machine through the app's origin and its deploy remote.
     let deployFailed = false;
-    if (machine && result.items.some((i) => i.status === "fixed") && result.pushed && this.opts.deploy) {
+    if (machine && result.items.some((i) => i.status === "fixed") && !result.pushed) {
+      extra.push(say(lang, "notPushed", { machine: this.opts.name }));
+      deployFailed = true;
+    } else if (machine && result.items.some((i) => i.status === "fixed") && this.opts.deploy) {
       const d = await this.opts.deploy(app).catch((e) => ({ ok: false, log: (e as Error).message }));
       extra.push(d.ok ? say(lang, "deployed", { machine: this.opts.name }) : say(lang, "deployFailed", { machine: this.opts.name, why: d.log.split("\n")[0] ?? "" }));
       if (d.log) extra.push(d.log.split("\n").slice(-12).join("\n"));
@@ -581,8 +608,10 @@ export class FeedbackService {
       const it = result.items.find((i) => i.id === r.id)!;
       // Through Orders nothing is accepted: a fix that is made is done, and what is not right is said in its topic.
       const viaOrder = r.orderId !== null && r.todoId === null;
-      const status: Status = it.status === "fixed" && !deployFailed ? (viaOrder ? "done" : "review") : it.status === "needs-person" ? "skipped" : "failed";
-      const head = it.status === "fixed" ? say(lang, "fixed") : it.status === "needs-person" ? say(lang, "needsPerson") : say(lang, "notFixed");
+      // Fixed on the engineer's machine only is not fixed where the person looks.
+      const shipped = it.status === "fixed" && !deployFailed;
+      const status: Status = shipped ? (viaOrder ? "done" : "review") : it.status === "needs-person" ? "skipped" : "failed";
+      const head = shipped ? say(lang, "fixed") : it.status === "needs-person" ? say(lang, "needsPerson") : say(lang, "notFixed");
       const proof = verification(lang, result, it.status === "fixed", machine);
       const lines = [head, result.summary, it.note ?? "", proof, ...extra, result.commit ? say(lang, "commit", { commit: result.commit }) : "", `run ${runId}${machine ? ` · ${machine}` : ""}`].filter(Boolean);
       this.store.patch(r.id, { status, note: [it.note, result.summary, proof, ...extra].filter(Boolean).join("\n").slice(0, 2000) || null });

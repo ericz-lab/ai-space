@@ -1,5 +1,5 @@
 /**
- * The selection overlay, injected into HTML on the app port's preview route only (never on the
+ * The selection overlay, injected into HTML on the Server port's preview route only (never on the
  * pages port). The preview is sandboxed into an opaque origin, so the overlay and the page can
  * only talk to the viewer through postMessage. The overlay highlights and picks in select mode and
  * reports where tracked elements are; the viewer draws every pin, outline and popover itself, over
@@ -166,10 +166,10 @@ export const OVERLAY_JS = String.raw`(function () {
 })();
 `;
 
-/** Puts the overlay's script tag into an HTML document, at the end of the body. */
+/** Puts the overlay's script tag into an HTML document, at the end of the body: before the last `</body>`, as a script may hold one in a string. */
 export function injectOverlay(html: string, src: string): string {
   const tag = `<script src="${src}"></script>`;
-  const i = html.search(/<\/body\s*>/i);
+  const i = [...html.matchAll(/<\/body\s*>/gi)].at(-1)?.index ?? -1;
   if (i >= 0) return html.slice(0, i) + tag + html.slice(i);
   return html + tag;
 }

@@ -185,7 +185,7 @@ let space: ReturnType<typeof Bun.serve>;
 let provider: ReturnType<typeof Bun.serve>;
 let base = "";
 let api: { bus: Bus; busStore: BusStore; events: Store; scheduler: Scheduler; consumers: Consumers };
-const providerSaw: { path: string; caller: string | null; body: unknown }[] = [];
+const providerSaw: { path: string; caller: string | null; type: string | null; raw: string; body: unknown }[] = [];
 const OPERATOR = { authorization: "Bearer op", "content-type": "application/json" };
 
 beforeAll(() => {
@@ -193,8 +193,14 @@ beforeAll(() => {
     port: 0,
     hostname: "127.0.0.1",
     fetch: async (req) => {
-      const body = await req.json().catch(() => null);
-      providerSaw.push({ path: new URL(req.url).pathname, caller: req.headers.get("x-space-caller"), body });
+      const raw = await req.text();
+      let body: unknown = null;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        // not JSON: the test looks at `raw`
+      }
+      providerSaw.push({ path: new URL(req.url).pathname, caller: req.headers.get("x-space-caller"), type: req.headers.get("content-type"), raw, body });
       return Response.json({ members: ["a", "b"], got: body });
     },
   });
@@ -337,6 +343,17 @@ describe("consumer api", () => {
     expect((await call("/api/call/asset-center/group-members", { method: "POST", headers: as(token), body: JSON.stringify({ groupId: "g1" }) })).status).toBe(401);
     expect(api.busStore.getDelivery(second.id)?.status).toBe("skipped");
     expect((await call("/api/consumers/hub-sync", { method: "DELETE", headers: OPERATOR })).status).toBe(404);
+  });
+
+  test("a filtered call reaches the provider as the JSON that was checked", async () => {
+    const created = await call("/api/consumers", { method: "POST", headers: OPERATOR, body: JSON.stringify({ ...GROUP_CHANGED, name: "sly" }) });
+    const headers = { authorization: `Bearer ${created.body.token as string}`, "content-type": "application/x-www-form-urlencoded" };
+    // Read as a form this names g3; read by a parser that keeps a repeated key's first value, so does the second.
+    for (const body of ['{"groupId":"g1","x":"&groupId=g3&y="}', '{"groupId":"g3","groupId":"g1"}']) {
+      expect((await call("/api/call/asset-center/group-members", { method: "POST", headers, body })).status).toBe(200);
+      expect(providerSaw.at(-1)).toMatchObject({ type: "application/json", raw: JSON.stringify(JSON.parse(body)) });
+    }
+    await call("/api/consumers/sly", { method: "DELETE", headers: OPERATOR });
   });
 
   test("rotation closes the open stream and the old token stops working", async () => {

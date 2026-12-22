@@ -54,6 +54,20 @@ describe("drain", () => {
     expect(store.list({ app: "my-app" })).toHaveLength(1);
   });
 
+  test("an interrupted call keeps its origin and the runtime it ran on", async () => {
+    process.env.FAKE_MODEL_MODE = "hang";
+    // No default runtime: what the call named is all there is to record.
+    const bin = fakeModelBin();
+    service = new ModelService({ store, runtimes: new RuntimeRegistry({ runtimes: [{ name: "cc", kind: "claude-code", bin, chatArgs: [] }] }), log: () => {} });
+    const controller = new AbortController();
+    const running = service.run("hub/notes", { ...input(), model: "cc/haiku" }, controller.signal, undefined, undefined, "peer");
+    await Bun.sleep(30);
+    await service.drain(10);
+    expect(store.list({ app: "hub/notes" })).toEqual([expect.objectContaining({ origin: "peer", runtime: "cc", backend: "local" })]);
+    controller.abort();
+    await running.catch(() => {});
+  });
+
   test("nothing in flight drains at once", async () => {
     expect(await service.drain(60_000)).toEqual({ finished: 0, interrupted: 0 });
   });

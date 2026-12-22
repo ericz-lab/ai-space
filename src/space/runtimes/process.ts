@@ -5,8 +5,9 @@
  * own process group and the group is killed; without it (macOS) the child
  * stays in the service's group, so stopping the service still reaches it, and
  * a kill takes the child and every descendant `ps` shows; on Windows `taskkill /T`
- * takes the tree. After a kill we stop
- * waiting on the pipes: an orphaned grandchild could otherwise hold stdout open.
+ * takes the tree. The process's own exit ends the wait, not the end of its output: a
+ * background child it left behind (`server & echo started`) can hold stdout open for as long as it
+ * lives. What the pipes still carry gets a moment to arrive, then the output collected so far is it.
  */
 
 import { access, constants, stat } from "node:fs/promises";
@@ -21,6 +22,8 @@ export type SpawnOptions = {
   timeoutMs?: number;
   /** Each line of stdout as it arrives (stdout is still collected whole). */
   onLine?: (line: string) => void;
+  /** Each piece of stdout and stderr as it arrives. */
+  onOutput?: (text: string) => void;
 };
 
 export type SpawnResult = {
@@ -31,6 +34,10 @@ export type SpawnResult = {
   timedOut: boolean;
   aborted: boolean;
 };
+
+/** How long the pipes may stay open after the process ended, or was killed, before the output so far is taken. */
+const EXIT_GRACE_MS = 2_000;
+const KILL_GRACE_MS = 200;
 
 /** A write to a process that already exited may fail later, as a rejected promise (EPIPE): drop it, its exit reports it. */
 export function quiet(r: unknown): void {
@@ -65,18 +72,12 @@ export async function spawnCollect(cmd: string[], opts: SpawnOptions = {}): Prom
       }
     }
   }
-  const onLine = opts.onLine;
-  const stdout = onLine
-    ? (async () => {
-        const lines: string[] = [];
-        await pumpLines(proc.stdout, (line) => {
-          lines.push(line);
-          onLine(line);
-        });
-        return lines.join("\n");
-      })()
-    : new Response(proc.stdout).text();
-  const stderr = new Response(proc.stderr).text();
+  const lines: string[] = [];
+  const split = opts.onLine && lineSplitter((line) => (lines.push(line), opts.onLine!(line)));
+  const stdout = collect(proc.stdout, (text) => (split?.push(text), opts.onOutput?.(text)));
+  const stderr = collect(proc.stderr, (text) => opts.onOutput?.(text));
+  const drained = Promise.all([stdout.done, stderr.done]).then(() => true);
+  drained.catch(() => {}); // raced once the process has ended
 
   let timedOut = false;
   let aborted = false;
@@ -100,12 +101,46 @@ export async function spawnCollect(cmd: string[], opts: SpawnOptions = {}): Prom
   clearTimeout(timer);
   opts.signal?.removeEventListener("abort", onAbort);
 
-  if (timedOut || aborted) {
-    // Whatever the pipes still hold within a moment; an orphan may keep them open.
-    const partial = await Promise.race([Promise.all([stdout, stderr]), Bun.sleep(200).then(() => ["", ""] as const)]);
-    return { code: null, stdout: partial[0], stderr: partial[1], timedOut, aborted };
+  const killed = timedOut || aborted;
+  // In steps, so a busy event loop still reads what is in the pipes before the time is up.
+  const step = 50;
+  for (let waited = 0; waited < (killed ? KILL_GRACE_MS : EXIT_GRACE_MS); waited += step) {
+    if (await Promise.race([drained, Bun.sleep(step).then(() => false)])) break;
   }
-  return { code, stdout: await stdout, stderr: await stderr, timedOut: false, aborted: false };
+  const [out, err] = [stdout.end(), stderr.end()];
+  split?.end();
+  return { code: killed ? null : code, stdout: split ? lines.join("\n") : out, stderr: err, timedOut, aborted };
+}
+
+/**
+ * Read a stream as text until it closes or `end` is called. After `end` it is still read but no
+ * longer kept: closing it would break a background process that goes on writing to it.
+ */
+function collect(stream: ReadableStream<Uint8Array>, onText: (text: string) => void): { done: Promise<void>; end(): string } {
+  const dec = new TextDecoder();
+  let text = "";
+  let ended = false;
+  const add = (piece: string) => {
+    if (!piece) return;
+    text += piece;
+    onText(piece);
+  };
+  const done = (async () => {
+    const reader = stream.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!ended) add(dec.decode(value, { stream: true }));
+    }
+  })();
+  return {
+    done,
+    end() {
+      add(dec.decode());
+      ended = true;
+      return text;
+    },
+  };
 }
 
 /**
@@ -151,20 +186,33 @@ export function descendants(root: number): number[] {
   return out;
 }
 
+/** Cut text that arrives in pieces into its lines, blank ones left out; `end` delivers the last partial line. */
+function lineSplitter(onLine: (line: string) => void): { push(text: string): void; end(): void } {
+  let rest = "";
+  return {
+    push(text) {
+      const lines = (rest + text).split("\n");
+      rest = lines.pop() ?? "";
+      for (const line of lines) if (line.trim()) onLine(line);
+    },
+    end() {
+      if (rest.trim()) onLine(rest);
+      rest = "";
+    },
+  };
+}
+
 /** Read newline-delimited output as it arrives; the last partial line is delivered at the end. */
 export async function pumpLines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<void> {
-  let rest = "";
+  const split = lineSplitter(onLine);
   const reader = stream.getReader();
   const dec = new TextDecoder();
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    rest += dec.decode(value, { stream: true });
-    const lines = rest.split("\n");
-    rest = lines.pop() ?? "";
-    for (const line of lines) if (line.trim()) onLine(line);
+    split.push(dec.decode(value, { stream: true }));
   }
-  if (rest.trim()) onLine(rest);
+  split.end();
 }
 
 /** Whether `bin` names a program that can be started: a path to an executable file, or a name on PATH. */

@@ -12,7 +12,7 @@ import { Loading } from "../States.tsx";
 import { DELEGATION_GLYPH, type OrderView, type TopicView, leadOf, orderDelegations, resultLine, stepLine } from "../orders-rules.ts";
 import { dateTime, relTime } from "../format.ts";
 import { chatHref } from "../panel-link.ts";
-import { agentPath, useLiveRun } from "../run-follow.ts";
+import { type LiveRun, agentPath, useLiveRun } from "../run-follow.ts";
 import { EFFORT_KEY, PERM_KEY } from "../run-options.ts";
 import { stored } from "../storage.ts";
 
@@ -57,12 +57,14 @@ export function RailCard({ id, title, count, folded, onFold, children }: { id: s
   );
 }
 
-export default function OrdersRail({ topic, delegations, orders, picked, onPick, act, onChanged, err, onHide, onRename, renameAt, modelName, canFinish, onForked }: {
+export default function OrdersRail({ topic, delegations, orders, picked, pickedRun, onPick, act, onChanged, err, onHide, renameAt, modelName, canFinish, onForked }: {
   topic: TopicView;
   delegations: DelegationView[];
   orders: OrderView[] | null;
   /** The delegation open in the centre, if one is. */
   picked: number | null;
+  /** That delegation's run as the centre follows it, so its card opens no second stream. */
+  pickedRun?: LiveRun;
   onPick: (delegation: number) => void;
   /** Run a change and refresh the window, showing why it failed if it did. */
   act: (p: Promise<unknown>) => void;
@@ -70,7 +72,6 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
   onChanged: () => void;
   err: string;
   onHide: () => void;
-  onRename?: () => void;
   /** `/rename` from the box: start renaming, once per value. */
   renameAt?: number;
   /** The topic waits for the person or failed and nothing of it runs (`canFinish`): Done is shown. */
@@ -91,7 +92,6 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
   const rename = () => {
     if (renaming?.trim() && renaming.trim() !== topic.title) act(sendJson("PATCH", `/api/orders/topics/${topic.id}`, { title: renaming.trim() }));
     setRenaming(null);
-    onRename?.();
   };
   const lead = leadOf(topic);
   return (
@@ -104,7 +104,7 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
         {err && <p className="orders-err" role="alert">{err}</p>}
         {delegations.length > 0 && (
           <RailCard id="agents" title={t("orders.rail.agents")} count={delegations.length} folded={folded.includes("agents")} onFold={() => fold("agents")}>
-            {orderDelegations(delegations).map((d) => <DelegationCard key={d.id} d={d} on={d.id === picked} onPick={() => onPick(d.id)} onChanged={onChanged} />)}
+            {orderDelegations(delegations).map((d) => <DelegationCard key={d.id} d={d} on={d.id === picked} run={d.id === picked ? pickedRun : undefined} onPick={() => onPick(d.id)} onChanged={onChanged} />)}
           </RailCard>
         )}
         <RailCard id="orders" title={t("orders.records")} count={orders?.length} folded={folded.includes("orders")} onFold={() => fold("orders")}>
@@ -196,12 +196,13 @@ export default function OrdersRail({ topic, delegations, orders, picked, onPick,
   );
 }
 
-/** One delegation as a card: who, where, its state, what it asks, and one line of its work (followed while it runs) or its result. */
-export function DelegationCard({ d, on, onPick, onChanged }: { d: DelegationView; on: boolean; onPick: () => void; onChanged: () => void }) {
+/** One delegation as a card: who, where, its state, what it asks, and one line of its work (followed while it runs, here unless `run` is given) or its result. */
+export function DelegationCard({ d, on, run: given, onPick, onChanged }: { d: DelegationView; on: boolean; run?: LiveRun; onPick: () => void; onChanged: () => void }) {
   const { lang, t } = useLang();
   const delegateName = useDelegateName();
   const ended = isEnded(d);
-  const run = useLiveRun(agentPath(d.to.agent, d.to.machine), d.to.runId, !ended, onChanged);
+  const own = useLiveRun(agentPath(d.to.agent, d.to.machine), d.to.runId, !ended && !given, onChanged);
+  const run = given ?? own;
   const line = ended ? resultLine(d) : stepLine(run.steps);
   return (
     <button type="button" className={`orders-card ${d.state}${on ? " on" : ""}`} aria-pressed={on} onClick={onPick}>

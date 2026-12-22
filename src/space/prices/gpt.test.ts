@@ -33,7 +33,7 @@ test("a price that does not fit the table is left out rather than guessed", () =
   expect(rateFromPrice({ input: 1, output: 4 })).toEqual({ input: 1, cacheWrite: null, cacheRead: 1, output: 4, longContext: null });
 });
 
-test("gpt-prices.json wins; only GPT ids it lacks are filled, without a Fast price", () => {
+test("the built-in GPT prices win; only GPT ids it lacks are filled, without a Fast price", () => {
   const m = mergeGptPricing(dev({
     "gpt-6-luna": { input: 99, output: 99 },
     "gpt-9-nova": { input: 3, output: 12, cacheRead: 0.3, cacheWrite: 3.75 },

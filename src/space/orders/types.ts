@@ -34,6 +34,11 @@ export type Topic = {
    * member's; null for the Director (`space/director`). Only the Director's topics are sorting candidates.
    */
   agent: string | null;
+  /**
+   * The role of the member that leads it, since two members may use one agent; null for the Director, and
+   * for a topic from before roles were kept (its lead is the first member with that agent).
+   */
+  leadRole: string | null;
   /** `plan`: the next turns run in plan mode; null: the lead's permission. */
   mode: TopicMode | null;
   /** The effort the next turns run with (one of `CHAT_EFFORTS`); null: the runtime's default. */

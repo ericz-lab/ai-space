@@ -4,8 +4,8 @@ import { mkdir, mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { inspectPackage, readPackageFile } from "./pack.ts";
-import { buildEnv, buildRelease, readSourceManifest, ReleaseError } from "./release.ts";
-import { removeTemp } from "../testing.ts";
+import { buildEnv, buildRelease, readSourceManifest, ReleaseError, runShell } from "./release.ts";
+import { removeTemp, WINDOWS } from "../testing.ts";
 
 const roots: string[] = [];
 afterAll(async () => { for (const r of roots) await removeTemp(r); });
@@ -76,6 +76,19 @@ test("a failed build command packs nothing and returns its output", async () => 
   expect((e as ReleaseError).message).toContain("exit 3");
   expect((e as ReleaseError).log).toContain("broken");
   expect(await readdir(out)).toEqual([]);
+});
+
+test.skipIf(WINDOWS)("a build command that hangs is stopped with everything it started", async () => {
+  const pids = join(await scratch(), "pids");
+  let log = "";
+  const started = Date.now();
+  // The shell waits for a child that holds its output, as a watcher or a stalled download does.
+  expect(await runShell(`sleep 60 & echo $! > ${pids}; wait`, await scratch(), (s) => (log += s), 300)).toBe(137);
+  expect(Date.now() - started).toBeLessThan(10_000);
+  expect(log).toContain("stopped after");
+  const child = Number(await Bun.file(pids).text());
+  await Bun.sleep(100);
+  expect(() => process.kill(child, 0)).toThrow();
 });
 
 test("an include the build did not make is an error", async () => {

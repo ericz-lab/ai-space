@@ -28,7 +28,6 @@ export type SpaceInput = { name: string; url: string };
 export interface Invokes {
   "state.get": () => ClientState;
   "nav.go": (route: string) => void;
-  "space.select": (id: string) => void;
   /** The Space switcher's menu, drawn by the system under the point. */
   "space.menu": (x: number, y: number) => void;
   "space.reload": () => void;
@@ -49,7 +48,6 @@ export interface Invokes {
   "firstLaunch.look": () => void;
   "tabs.select": (id: string) => void;
   "tabs.command": (id: string, command: TabCommand) => void;
-  "tabs.closeAll": () => void;
   /** Where the shown tab's page goes in the window (CSS px); null hides it. */
   "view.bounds": (rect: Rect | null) => void;
   /** The tab in front as a picture (src/main/views.ts `freeze`); its view stays in front until "view.frozen". */

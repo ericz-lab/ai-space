@@ -1,4 +1,4 @@
-import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, readLines, tail, type LiveProcess } from "./live.ts";
+import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
 import { quiet } from "./process.ts";
 import { SESSION_ID_RE, toolHint } from "./transcripts.ts";
 import { clipOutput } from "./tool-text.ts";
@@ -163,7 +163,7 @@ export class AgyLive implements LiveProcess {
       const sid = await this.ready;
       if (this.current !== t) return;
       cb.onSession?.(sid);
-      if (t.stopping) return this.cancel();
+      if (t.stopping) return this.endTurn("stopped");
       if (turn.images?.length && !this.imageSupport) throw new Error("Antigravity ACP server did not advertise image support");
 
       const wantMode = agyAcpMode(turn.permissionMode);
@@ -189,7 +189,7 @@ export class AgyLive implements LiveProcess {
       }
 
       cb.onEvent(JSON.stringify({ type: "system", subtype: "init", session_id: sid, ...(this.model ? { model: this.model } : {}) }));
-      if (t.stopping) return this.cancel();
+      if (t.stopping) return this.endTurn("stopped");
 
       const prompt = [
         ...(turn.message ? [{ type: "text", text: turn.message }] : []),
@@ -367,7 +367,7 @@ export class AgyLive implements LiveProcess {
     if (u.sessionUpdate === "tool_call" && u.toolCallId) {
       this.flushText(t);
       const input = u.rawInput ?? {};
-      this.tools.set(u.toolCallId, { title: String(u.title ?? u.name ?? "Tool"), ...(u.name ? { name: u.name } : {}), input });
+      rememberCall(this.tools, u.toolCallId, { title: String(u.title ?? u.name ?? "Tool"), ...(u.name ? { name: u.name } : {}), input });
       emit({ type: "assistant", message: { content: [{ type: "tool_use", id: u.toolCallId, name: u.name ?? u.title ?? "tool", input }] } });
       return;
     }

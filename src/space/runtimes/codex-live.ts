@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, type LiveProcess } from "./live.ts";
+import { liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
 import type { AgentQuestion, ApprovalDecision, ApprovalScope, ChatCallbacks, ChatHandle, ChatTurn, QuestionAnswers, SteerInput } from "./types.ts";
 import { clipOutput } from "./tool-text.ts";
 
@@ -325,7 +325,7 @@ export class CodexLive implements LiveProcess {
       return emit({ type: "assistant", message: { content: [{ type: "text", text: item.text }] } });
     }
     if (!item.type || !TOOL_ITEMS.has(item.type) || !item.id) return;
-    if (item.type === "fileChange") this.fileChanges.set(item.id, (item.changes ?? []).map((c) => c.path).join(", "));
+    if (item.type === "fileChange") rememberCall(this.fileChanges, item.id, (item.changes ?? []).map((c) => c.path).join(", "));
     const name = item.type === "commandExecution" ? "Bash" : item.type === "fileChange" ? "Edit" : item.type === "webSearch" ? "WebSearch" : item.tool ?? item.type;
     // A file change carries its per-file diffs too, and an MCP call its server, for the page's renderers.
     const input = item.type === "mcpToolCall" ? item.arguments ?? {} : { command: item.command ?? item.query ?? item.changes?.map((c) => c.path).join(", ") ?? "", ...(item.type === "fileChange" && item.changes ? { changes: item.changes } : {}) };

@@ -457,7 +457,7 @@ export class Dashboard {
     }
     if (bs.showData && b.type !== "table") {
       body.classList.add("dk-showdata");
-      body.innerHTML = this.dataTable(b, c, table);
+      body.innerHTML = this.dataTable(b, c);
       return;
     }
     const w = Math.max(160, bs.width || body.clientWidth || 300);
@@ -585,7 +585,7 @@ export class Dashboard {
     return `<div class="dk-tablewrap"><table class="dk-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody>${foot}</table></div>${more}`;
   }
 
-  private dataTable(b: Block, c: Computed, _t: Table): string {
+  private dataTable(b: Block, c: Computed): string {
     const { lang, t } = this.o;
     const v = dataView(b, c, t("data.other"));
     const head = v.header.map((h, i) => `<th class="${v.types[i] === "number" ? "num" : ""}">${esc(h)}</th>`).join("");
@@ -677,9 +677,9 @@ export class Dashboard {
     if (x + tw > base.width - 8) x = cx - base.left - tw - 14;
     if (y < 8) y = cy - base.top + 18;
     this.tip.style.transform = `translate(${Math.round(Math.max(8, x))}px, ${Math.round(y)}px)`;
+    if (this.tipOn !== m) this.tipOn?.classList.remove("dk-on");
     m.classList.add("dk-on");
-    this.tipOn?.classList.remove("dk-on");
-    if (this.tipOn !== m) this.tipOn = m;
+    this.tipOn = m;
   }
 
   private tipOn: Element | null = null;

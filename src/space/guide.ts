@@ -79,7 +79,7 @@ You are in an ai-space workspace: one directory that holds everything a running 
 export function machineSection(m: Machine): string {
   return `## This machine
 
-This is the space host \`${m.name}\` (hostname \`${m.hostname}\`, user \`${m.user}\`), and the workspace is \`${m.home}\`. Every app under \`apps/\`, its data under \`data/\`, and the API on \`127.0.0.1\` are local files and ports here: read them directly, never through \`ssh\`. A skill, prompt or app guide that tells you to ssh somewhere, to look under a home directory, or to use a path outside this workspace was written on another machine; on this one the layout below is what holds, and an app's real paths come from \`data/<app>/space.env\` or \`bun src/index.ts env <app>\` (run in \`core/\`). The other machines are the peers named in \`.env\` and whatever the operator's notes say.
+This is the space host \`${m.name}\` (hostname \`${m.hostname}\`, user \`${m.user}\`), and the workspace is \`${m.home}\`. Every app under \`apps/\`, its data under \`data/\`, and the API on \`127.0.0.1\` are local files and ports here: read them directly, never through \`ssh\`. A skill, prompt or app guide that tells you to ssh somewhere, to look under a home directory, or to use a path outside this workspace was written on another machine; on this one the layout below is what holds, and an app's real paths come from \`data/<app>/space.env\` or \`space app env <app>\`. The other machines are the peers \`space peer ls\` lists and whatever the operator's notes say.
 
 `;
 }
@@ -117,7 +117,7 @@ Mutating routes take \`Authorization: Bearer $SPACE_API_TOKEN\` (the token is in
 - \`POST /api/model/run\`, \`GET /api/model/usage\` for model calls and their cost.
 - \`/api/chat/threads…\` and \`/api/chat/widget.js\` for an AI conversation on an app's page (threads, images, a widget the app embeds through its own \`/space/chat/*\` proxy; \`docs/chat.md\`).
 
-Peers (\`docs/peers.md\`): when \`.env\` lists other ai-space machines as \`SPACE_PEER_<NAME>\`, this one is a hub and \`GET /api/peers\` shows each peer's health and what its panel holds. A peer app is addressed as \`<peer>/<app>\`; through \`/api/peers/<peer>/...\` the hub can chat with the peer's agents, read their sessions, show its widgets and uninstall one of its apps, and nothing else. A peer's tasks, data, backups and files stay on that machine: reach them through that machine's own ai-space or a shell there, not through this one.
+Peers (\`docs/peers.md\`): another ai-space machine this one is a hub for, over a package connection (\`space connection ls\`) or, the older way, a \`SPACE_PEER_<NAME>\` line in \`.env\`. \`space peer ls\` and \`GET /api/peers\` show each one's health and what its panel holds. A peer app is addressed as \`<peer>/<app>\`; through \`/api/peers/<peer>/...\` the hub shows the peer's apps, widgets, agents and tasks, chats with its agents, reads their sessions, sets the model of an app or a task, uninstalls an app, and opens its terminal or desktop where those are enabled there; a package connection allows only the scopes that peer granted. Running, pausing and rescheduling a peer's tasks, its storage, its backups and its notifications stay on that machine: reach them through that machine's own ai-space or a shell there, not through this one.
 
 On this machine without a running ai-space: \`space app env <app>\` (an app's provisioned variables), \`space backup run <app>\`, \`space backup verify\`, \`space backup restore <app> …\`, \`space init\`, \`space setup\`.
 

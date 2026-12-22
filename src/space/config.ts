@@ -205,17 +205,17 @@ export function loadConfig(ws: Workspace, env: Record<string, string | undefined
   };
 }
 
-/**
- * SPACE_SUPERVISOR: `operator` when unset, so a machine whose services are the operator's units keeps
- * them until it is switched on purpose. The two operator templates belong to the operator's units: set
- * together with `space` they would describe units that no longer run the apps, so that is refused.
- */
 /** SPACE_DRAIN_SECONDS: 0 means no drain; unset, empty or not a number falls back to 300. */
 function drainSeconds(raw: string | undefined): number {
   const n = raw?.trim() ? Number(raw) : NaN;
   return Number.isFinite(n) ? Math.max(0, n) : 300;
 }
 
+/**
+ * SPACE_SUPERVISOR: `operator` when unset, so a machine whose services are the operator's units keeps
+ * them until it is switched on purpose. The two operator templates belong to the operator's units: set
+ * together with `space` they would describe units that no longer run the apps, so that is refused.
+ */
 export function loadSupervisor(env: Record<string, string | undefined>): "space" | "operator" {
   const raw = env.SPACE_SUPERVISOR?.trim() || "operator";
   if (raw !== "space" && raw !== "operator") throw new Error(`SPACE_SUPERVISOR must be space or operator, not "${raw}"`);

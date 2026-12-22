@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { deflateRawSync } from "node:zlib";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import { apiRoutes, PREVIEW_CSP, previewHandler, refuseCrossOrigin, rootLinks } from "./api.ts";
@@ -15,7 +15,7 @@ import { continueMessage, describeChips, editorMessage, parseEvent } from "./pro
 import { resolve, siteHandler, siteName } from "./sites.ts";
 import { findOwner, SpaceError, sseEvents, type AgentRef, type ChatStart, type RunStream, type Space } from "./agents.ts";
 import { normalize, slug, Store } from "./store.ts";
-import { readZip } from "./zip.ts";
+import { readZip, ZipError } from "./zip.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array | null) => new TextDecoder().decode(b ?? new Uint8Array());
@@ -91,6 +91,22 @@ describe("zip", () => {
     const out = readZip(makeZip({ "index.html": "<h1>hi</h1>", "a/b.txt": "bee" }), { maxBytes: 1000, maxFiles: 10 });
     expect(out.map((e) => [e.path, dec(e.bytes)])).toEqual([["index.html", "<h1>hi</h1>"], ["a/b.txt", "bee"]]);
   });
+  test("a damaged archive is a ZipError, whatever is damaged", () => {
+    const limits = { maxBytes: 1000, maxFiles: 10 };
+    const text = "hello hello hello hello";
+    const good = makeZip({ "index.html": text });
+    const at = 30 + "index.html".length;
+    const directory = new DataView(good.buffer).getUint32(good.length - 6, true);
+    const damage = (fn: (v: DataView, b: Uint8Array) => void) => {
+      const b = good.slice();
+      fn(new DataView(b.buffer), b);
+      return () => readZip(b, limits);
+    };
+    expect(damage((v) => v.setUint32(directory + 42, 0x7fffffff, true))).toThrow(ZipError); // an entry outside the file
+    expect(damage((_, b) => b.fill(0xff, at, at + 4))).toThrow(ZipError); // data that does not inflate
+    expect(damage((v) => v.setUint32(directory + 24, 3, true))).toThrow(ZipError); // longer than its size says
+    expect(damage(() => {})()[0]!.path).toBe("index.html");
+  });
   test("respects the size limit", () => {
     expect(() => readZip(makeZip({ "index.html": "x".repeat(100) }), { maxBytes: 10, maxFiles: 10 })).toThrow("limit");
   });
@@ -113,6 +129,25 @@ describe("store", () => {
     store.remove("weekly");
     expect(await store.gc()).toBe(3);
     expect(objects.map.size).toBe(0);
+  });
+
+  test("a publish and a cleanup at the same time: no stored file is lost, and two first publishes get two names", async () => {
+    const { store, objects } = setup();
+    // A slow disk: every write lets the other work run.
+    const put = objects.put.bind(objects);
+    objects.put = async (sha, bytes) => {
+      await put(sha, bytes);
+      await Bun.sleep(1);
+    };
+    const upload = (text: string) => ({ hint: "a.html", uploads: [{ path: "index.html", bytes: enc(text) }, { path: "b.css", bytes: enc(`${text} css`) }] });
+    const [one, two] = await Promise.all([store.publish(upload("1")), store.publish(upload("2")), (async () => { for (let i = 0; i < 5; i++) { await Bun.sleep(1); await store.gc(); } })()]);
+    expect([one.name, two.name]).toEqual(["a", "a-2"]);
+    for (const site of [one, two]) for (const f of Object.values(store.files(site.name)!.files)) expect(objects.map.has(f.sha)).toBe(true);
+    // A publish that fails does not hold up the next one.
+    objects.put = async () => { throw new Error("disk full"); };
+    await expect(store.publish(upload("3"))).rejects.toThrow("disk full");
+    objects.put = put;
+    expect((await store.publish(upload("4"))).name).toBe("a-3");
   });
 
   test("names: free from the hint, a random tail for secret links, exact when asked", async () => {
@@ -205,6 +240,17 @@ describe("public side", () => {
     expect(await (await get("/p/demo/")).text()).not.toContain("overlay");
   });
 
+  test("a path named like an Object member is a miss, not a file", async () => {
+    const { store } = setup();
+    await store.publish({ name: "plain", uploads: [{ path: "index.html", bytes: enc("x") }, { path: "a.css", bytes: enc("y") }] });
+    const h = siteHandler(store, { domain: "" });
+    for (const path of ["constructor", "toString", "valueOf", "hasOwnProperty", "__proto__"]) {
+      expect((await h(new Request(`http://127.0.0.1:8703/p/plain/${path}`))).status).toBe(404);
+      expect((await previewHandler(store)(new Request(`http://127.0.0.1:8700/pages/preview/plain@1/${path}`))).status).toBe(404);
+    }
+    expect((await h(new Request("http://127.0.0.1:8703/p/plain/a.css"))).status).toBe(200);
+  });
+
   test("subdomain mode", async () => {
     const { store } = setup();
     await store.publish({ name: "demo", uploads: [{ path: "index.html", bytes: enc("sub") }] });
@@ -268,6 +314,33 @@ describe("admin side", () => {
     const r = await (routes["/api/pages/sites/:name/chat"] as Routes[string]).POST!(req("/api/pages/sites/demo/chat", { method: "POST", body: JSON.stringify({ text: "x" }) }, { name: "demo" }));
     expect(r.status).toBe(503);
     expect(await r.json()).toEqual({ ok: false, error: "space_unavailable" });
+  });
+
+  test("export replaces a working copy, and refuses another folder that holds something", async () => {
+    const home = mkdtempSync(join(tmpdir(), "pages-export-"));
+    try {
+      const { store } = setup();
+      await store.publish({ name: "demo", uploads: [{ path: "index.html", bytes: enc("v1") }] });
+      const config = loadConfig(join(home, "data"), 8700, {});
+      const api = apiRoutes({ store, config, chat: new Conversations({ store, config, space: null }) }) as unknown as Routes;
+      const send = async (body: object) => {
+        const r = await api["/api/pages/sites/:name/export"]!.POST!(req("/api/pages/sites/demo/export", { method: "POST", body: JSON.stringify(body) }, { name: "demo" }));
+        return { status: r.status, body: (await r.json()) as { error?: string; dir?: string } };
+      };
+      expect((await send({})).status).toBe(200);
+      await Bun.write(join(config.workDir, "demo", "old.txt"), "x");
+      expect((await send({})).status).toBe(200);
+      expect(readdirSync(join(config.workDir, "demo"))).toEqual(["index.html"]);
+
+      const mine = join(home, "documents");
+      await Bun.write(join(mine, "thesis.txt"), "years of work");
+      for (const to of [mine, join(mine, "thesis.txt"), config.workDir]) expect(await send({ to })).toMatchObject({ status: 409, body: { error: "folder_not_empty" } });
+      expect(readFileSync(join(mine, "thesis.txt"), "utf8")).toBe("years of work");
+      expect((await send({ to: join(mine, "demo") })).status).toBe(200);
+      expect(readFileSync(join(mine, "demo", "index.html"), "utf8")).toBe("v1");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test("the chat route passes a whole-page request on", async () => {
@@ -471,6 +544,33 @@ describe("conversation", () => {
     expect(seen).toContain("message");
   });
 
+  test("a long turn survives any number of dropped streams while each brings something; four that bring nothing end it", async () => {
+    for (const total of [9, 3]) {
+      const { space } = fakeSpace({ sessions: { "space/page-editor": [] } });
+      let tries = 0;
+      // One event a stream, then it breaks; after `total` events the streams are empty, or the run ends.
+      const from = async function* (last: number) {
+        if (last >= total) {
+          tries++;
+          if (total === 9) yield { seq: last + 1, data: '{"type":"done"}' };
+          return;
+        }
+        yield { seq: last + 1, data: `{"type":"assistant","message":{"content":[{"type":"text","text":"part ${last + 1}"}]}}` };
+        throw new Error("dropped");
+      };
+      space.chat = async () => ({ runId: "run-1", events: from(0) });
+      space.attach = async (_a, runId, last) => ({ runId, events: from(last) });
+      const w = await world(space);
+      await w.store.publish({ name: "demo", uploads: html("<p>a</p>") });
+      const m = await w.chat.send("demo", { text: "go", chips: [] });
+      await w.settle();
+      const end = w.store.message(m.id)!;
+      expect(end.reply).toContain(`part ${total}`);
+      expect(end.status).toBe(total === 9 ? "done" : "failed");
+      if (total === 3) expect(tries).toBe(3);
+    }
+  });
+
   test("no origin: a new editor conversation on exported files, then the second message continues it", async () => {
     const { space, calls } = fakeSpace({ sessions: { "space/page-editor": [] }, sid: "editor-sess-1" });
     const w = await world(space);
@@ -608,6 +708,8 @@ test("rootLinks rewrites root-relative links only", () => {
 
 test("injectOverlay puts the script before </body>, or at the end", () => {
   expect(injectOverlay("<p>x</p></BODY>", "/o.js")).toBe('<p>x</p><script src="/o.js"></script></BODY>');
+  const page = "<body><script>const t = `<body></body>`;</script>";
+  expect(injectOverlay(`${page}</body></html>`, "/o.js")).toBe(`${page}<script src="/o.js"></script></body></html>`);
   expect(injectOverlay("<p>x</p>", "/o.js")).toBe('<p>x</p><script src="/o.js"></script>');
 });
 

@@ -14,7 +14,7 @@ import { json as routeJson, type Handler } from "../http.ts";
  * turn's run token or any other credential is refused (403), and a write from another site's page
  * is refused before it gets here (`guardBrowserWrites`).
  *
- *   GET    /api/develop                       { projects, sessions, runtimes }: the sidebar in one read (only archived sessions with ?archived=1, every session with ?archived=all)
+ *   GET    /api/develop                       { projects, sessions, limits, summary, runtimes }: the sidebar in one read (only archived sessions with ?archived=1, every session with ?archived=all)
  *   GET    /api/develop/projects              { projects }
  *   POST   /api/develop/projects              { path, name? } → 201 { project }: a directory, by its real path, once
  *   PATCH  /api/develop/projects/:id          { name?, pinned? } → { project }
@@ -138,9 +138,9 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
   const files = new FileIndex();
   /** A session's directory as a search root; 409 when it is gone. */
   const sessionDir = async (raw: string | undefined): Promise<string> => {
-    const turn = await service.turn(idOf(raw));
-    if (!turn.ok) throw new DevelopError(turn.status, turn.error);
-    return turn.cwd;
+    const at = await service.dir(idOf(raw));
+    if (!at.ok) throw new DevelopError(at.status, at.error);
+    return at.session.cwd;
   };
   const composerRoutes: Routes = {
     "/api/develop/sessions/:id/files": {

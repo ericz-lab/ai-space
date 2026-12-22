@@ -67,6 +67,28 @@ test("busy apps refuse changes and failed activation restores the last working c
   expect(await Bun.file(join(f.ws.data, "demo/notes.txt")).text()).toBe("user data");
 });
 
+test("a rollback that failed can be tried again; a version whose upgrade failed is no rollback target", async () => {
+  const f = await fixture();
+  const retired = () => f.store.list().filter((o) => o.state === "retired").map((o) => o.version);
+  expect((await f.lifecycle.upgrade(await f.pack("2.0.0"), { allowUnsigned: true })).state).toBe("done");
+  f.fail("3.0.0");
+  const rejected = await f.lifecycle.upgrade(await f.pack("3.0.0"), { allowUnsigned: true });
+  expect(f.store.get(rejected.newId!)).toMatchObject({ state: "failed", error: "activation rejected" });
+  expect(retired()).toEqual(["1.0.0"]);
+
+  f.fail("1.0.0");
+  for (let i = 0; i < 2; i++) {
+    expect(await f.lifecycle.rollback("demo", f.first.id)).toMatchObject({ state: "failed", error: "activation rejected" });
+    expect((await f.installer.load("demo")).manifest.version).toBe("2.0.0");
+    expect(retired()).toEqual(["1.0.0"]);
+  }
+  f.fail("");
+  expect((await f.lifecycle.rollback("demo", f.first.id)).state).toBe("done");
+  expect((await f.installer.load("demo")).manifest.version).toBe("1.0.0");
+  const second = f.store.list().find((o) => o.version === "2.0.0")!;
+  expect((await f.lifecycle.rollback("demo", second.id)).state).toBe("done");
+});
+
 test("restart recovers an interruption after the previous tree was moved", async () => {
   const f = await fixture(); const id = crypto.randomUUID();
   const root = join(f.ws.run, "package-changes", id); await mkdir(root, { recursive: true });
@@ -86,7 +108,7 @@ test("restart restores old code if publication committed but activation completi
   await f.lifecycle.recover();
   expect(f.lifecycle.get(changed.id)?.state).toBe("failed");
   expect((await f.installer.load("demo")).manifest.version).toBe("1.0.0");
-  expect(f.store.get(changed.newId!)?.state).toBe("retired");
+  expect(f.store.get(changed.newId!)?.state).toBe("failed");
   expect(await Bun.file(join(f.ws.run, "package-changes", changed.id, "rejected/web/index.html")).text()).toBe("2.0.0");
 });
 

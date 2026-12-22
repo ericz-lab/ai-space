@@ -10,7 +10,7 @@ import { WorktreeStore } from "../worktrees/store.ts";
 import { createDevelopPanelRoutes } from "./panels-api.ts";
 import { PanelService } from "./panels.ts";
 import { DevelopError } from "./service.ts";
-import type { DevelopSession } from "./store.ts";
+import { type DevelopSession, DevelopStore } from "./store.ts";
 
 /**
  * The Pull request tab's checks by name (docs/develop.md#panels) with a stand-in `gh` answering in the
@@ -18,6 +18,13 @@ import type { DevelopSession } from "./store.ts";
  * link, failing first; the tracker's row and Orders' counts unchanged, the list read only on the tab's
  * refresh; "Send failing checks" with all of them or the ones ticked.
  */
+
+/** A database with the sessions' table, as the Server's. */
+function developDb(): Database {
+  const db = new Database(":memory:");
+  new DevelopStore(db);
+  return db;
+}
 
 const job = (run: number, id: number) => `https://github.com/acme/shop/actions/runs/${run}/job/${id}`;
 /** A rollup with every kind: a pass, two failures in two workflows, one still running (GitHub's zero time for its end), a skip, a commit status pending. */
@@ -88,7 +95,7 @@ describe("the tracker and the tab", () => {
   const session = (id: number, worktreeId: number | null): DevelopSession => ({ id, projectId: 1, cwd: dir, worktreeId, sid: null, forkSid: null, title: "", runtime: null, model: null, permission: "ask", effort: null, state: "idle", runId: null, pinned: false, archived: false, unread: false, createdAt: 0, lastActiveAt: 0 });
 
   test("a worktree: the tracker keeps its counts on the row as before; the list comes with the tab's refresh only", async () => {
-    const db = new Database(":memory:");
+    const db = developDb();
     const store = new WorktreeStore(db);
     const w = store.create({ repo: dir, path: dir, branch: "fix-cart", baseRef: "main", baseSha: "0".repeat(40), topicId: null, delegationId: null, agent: null });
     const s = standIn();
@@ -117,7 +124,7 @@ describe("the tracker and the tab", () => {
   test("a checkout: the list from the same lookup; gh signed out keeps the last list and says so; no pull request clears it", async () => {
     let answer = { code: 0, out: prJson(), err: "" };
     const s = standIn(() => answer);
-    const p = new PanelService({ db: new Database(":memory:"), session: () => session(6, null), worktree: () => undefined, gh: s.gh, log: () => {} });
+    const p = new PanelService({ db: developDb(), session: () => session(6, null), worktree: () => undefined, gh: s.gh, log: () => {} });
     const first = await p.refreshPr(6);
     expect(first.checkList!.checks).toHaveLength(6);
     answer = { code: 4, out: "", err: "To get started with GitHub CLI, please run:  gh auth login" };
@@ -134,7 +141,7 @@ describe("the tracker and the tab", () => {
 
   test("Send failing checks: all of them, or only the ticked ones, through the route", async () => {
     const s = standIn();
-    const p = new PanelService({ db: new Database(":memory:"), session: () => session(7, null), worktree: () => undefined, gh: s.gh, log: () => {} });
+    const p = new PanelService({ db: developDb(), session: () => session(7, null), worktree: () => undefined, gh: s.gh, log: () => {} });
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createDevelopPanelRoutes({ panels: p }) });
     const post = async (body: unknown) => {
       const r = await fetch(`http://127.0.0.1:${server.port}/api/develop/sessions/7/pr/message`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

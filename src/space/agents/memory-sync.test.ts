@@ -242,6 +242,23 @@ test("the same file changed on two machines keeps both: the peer's copy beside i
   expect(await b.has("zh-alpha.md")).toBe(false);
 });
 
+test("a conflict whose write to the peer fails keeps one copy, however many rounds it takes", async () => {
+  const box = await machine("box");
+  let refuse = true;
+  const peer: MemoryPeer = { ...box.peer, request: async (path, init = {}) => (refuse && init.method === "PUT" ? new Response("disk full", { status: 500 }) : box.peer.request(path, init)) };
+  const h = await hub([peer]);
+  await h.write("fact.md", fact("Fact", "These words."));
+  await box.write("fact.md", fact("Fact", "The other words."));
+  for (let i = 0; i < 3; i++) await h.sync.sync();
+  expect(Object.keys(await facts(h.dir)).sort()).toEqual(["fact-box.md", "fact.md"]);
+  refuse = false;
+  await h.sync.sync();
+  await h.sync.sync();
+  expect(await facts(box.dir)).toEqual(await facts(h.dir));
+  expect(await h.read("fact.md")).toContain("These words.");
+  expect(await h.read("fact-box.md")).toContain("The other words.");
+});
+
 test("an edit wins over a deletion on another machine, whichever side deleted", async () => {
   const a = await machine("alpha");
   const h = await hub([a.peer]);

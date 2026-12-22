@@ -85,6 +85,23 @@ test("bare work tree: a failing build is replaced by the previous tree's build o
   expect((await Bun.file(join(dir, "out.txt")).text()).trim()).toBe("built");
 });
 
+test("bare work tree: the first deploy over files that came another way fails without deleting them", async () => {
+  const { src, one } = await source({ manifest: manifest("deploy: { check: test -f missing }") });
+  const bare = join(root, "a.git");
+  const dir = join(root, "apps", "a");
+  await git(root, "clone", "-q", "--bare", src, bare);
+  await git(root, "clone", "-q", src, dir);
+  await git(dir, "reset", "-q", "--hard", one);
+  await rm(join(dir, ".git"), { recursive: true });
+  const log: string[] = [];
+  const r = await prepareDeploy({ app: "a", dir, rev: "main", gitDir: bare, log: (l) => log.push(l) });
+  expect(r).toMatchObject({ ok: false, step: "check" });
+  expect(r).not.toHaveProperty("previous");
+  expect(r).not.toHaveProperty("restored");
+  expect(log.at(-1)).toContain("no earlier version is recorded");
+  for (const file of ["space.yaml", "ok", "v"]) expect(await Bun.file(join(dir, file)).exists()).toBe(true);
+});
+
 test("clone: an invalid manifest is a failure before any command runs, HEAD goes back", async () => {
   const { src, one } = await source({ manifest: "name: a\ndeploy: { prebuild: x }\n" });
   const dir = join(root, "apps", "a");

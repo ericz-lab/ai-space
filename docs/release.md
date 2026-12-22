@@ -102,8 +102,8 @@ The tag must equal `package.json`'s version, or the run stops at its first job. 
    `systemctl --user` answers, the job also runs the archive's `install.sh` twice (an install, then an
    upgrade in place) with a temporary program directory and workspace, and `space uninstall --yes`.
    Then it packages the client, signed, notarized and checked on the Mac when the signing secrets
-   exist (a signed build without notarization credentials fails instead of shipping), and runs
-   `bun release/electron.ts --check-payload desktop/electron/release`. Right after the smoke test it
+   exist (a signed build without notarization credentials fails instead of shipping);
+   `release/electron.ts` then checks the Server inside the finished package. Right after the smoke test it
    uploads the payload archive as the artifact `server-<os>-<arch>`: one
    build serves both, so the standalone Server and the one inside the client are the same file.
    Packaging has a 15-minute limit on Linux, 30 on Windows, and 40 on the Mac (for notarization), and its
@@ -166,7 +166,7 @@ once: the installers and `space upgrade` read `latest/SHA256SUMS` or `manifest.j
 archive from `v<version>/`, and fall back to GitHub when the mirror holds a mismatch. A purge of
 `bucket.ai-space.me/releases/` is still the quickest way to make the download links show the new
 release: `mirror.ts` purges when `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID` are set; the
-repository has neither yet, so the owner's Mac release job purges after the mirror run ends.
+repository has neither yet, so the owner's release job purges after the mirror run ends.
 
 Every step is a script in the repository, so the same commands run locally:
 `bun release/server.ts --out <dir> --os <os> --arch <arch>`, `bun release/smoke.ts <archive>`,
@@ -305,9 +305,9 @@ junction `current`, the workspace `%USERPROFILE%\.ai-space`, the `space` command
 (`%LOCALAPPDATA%\ai-space\bin\space.cmd`, added to the user's `Path`; `AI_SPACE_NO_PATH=1` leaves the
 `Path` alone), and the background service, a Task Scheduler task started at logon
 ([below](#the-background-service)). It needs no elevation, Bun or account, waits for the health
-check, and puts the previous release back when the new one does not answer. Unpack it with Windows'
-own `tar.exe`. Git for Windows is not installed by it: Claude Code needs it, and ai-space runs the
-build commands of apps in its shell.
+check, and puts the previous release (or the earlier build of the same version) back when the new
+one does not answer. Unpack it with Windows' own `tar.exe`. Git for Windows is not installed by it:
+Claude Code needs it, and ai-space runs the build commands of apps in its shell.
 
 | Variable | What it does |
 | --- | --- |
@@ -525,9 +525,9 @@ What has to follow this change, and is not done by it:
   the version>` no longer works (no such file on GitHub) and goes to the release page or the mirror
   instead. From the release after 0.4.1 it lists no Windows Arm client and no Mac `.zip`
   (`ai-space-desktop-windows-arm64.exe`, `ai-space-desktop-macos-<arch>.zip` leave `latest/`).
-- **The owner's Mac release job** (`jobs/github-release/run.ts`, the `github-release` Task Shelf
+- **The owner's release job** (`jobs/github-release/run.ts`, the `github-release` Task Shelf
   job): it publishes the draft and then ran its own `mirror.ts`, which downloaded the whole release
-  and uploaded it again from the Mac. Publishing now starts `mirror.yml`, so the job stops calling
+  and uploaded it again over a home connection. Publishing now starts `mirror.yml`, so the job stops calling
   its `mirror.ts`; it waits for that run (`gh run list -R ericz-lab/ai-space --workflow mirror.yml
   --event release -L 1`, then `gh run watch <id> --exit-status`) and, when it succeeds, purges the
   cache of `bucket.ai-space.me/releases/` as before (`cf cache purge … --body

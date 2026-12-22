@@ -87,6 +87,7 @@ export class Conversation {
     const carried = carriedParts({ context: !!turn.context, attached: turn.attach ?? null });
     if (turn.context) this.set({ anchor: turn.context });
     if (this.state.busy) {
+      const epoch = this.epoch;
       const failed = this.runId ? await steerRun(this.base, this.runId, turn.message, turn.images, turn.attach) : "no run yet";
       if (!failed) {
         // Shown in the running reply only, as the panel does: waiting until the agent reads it, then as the
@@ -95,6 +96,9 @@ export class Conversation {
         if (at >= 0) this.updateAi(at, this.epoch, (m) => ({ ...m, pending: [...(m.pending ?? []), turn.message || `🖼 ×${turn.images?.length ?? 0}`] }));
         return;
       }
+      if (epoch !== this.epoch) return;
+      // The turn ended while it was asked: nothing is left to wait for.
+      if (!this.state.busy) return this.send(turn);
       this.queue.push(turn);
       this.pushUser({ role: "user", text: turn.message, ...(turn.images?.length ? { images: turn.images } : {}), carried, queued: true });
       return;
@@ -123,15 +127,19 @@ export class Conversation {
       const epoch = this.epoch;
       await this.runTurn(next, epoch);
       if (epoch !== this.epoch) return;
-      next = this.queue.shift();
-      if (next) {
-        const queuedText = next.message;
-        const msgs = this.state.msgs.map((m) => (m.role === "user" && m.queued && m.text === queuedText ? { ...m, queued: false } : m));
-        this.set({ msgs });
-      }
+      next = this.nextQueued();
     }
     this.set({ busy: false, stopping: false });
     this.onSettled?.();
+  }
+
+  /** Takes the message that waited longest, its bubble no longer marked; a stop asked of the turn before is over. */
+  private nextQueued(): Turn | undefined {
+    const next = this.queue.shift();
+    if (!next) return undefined;
+    const msgs = this.state.msgs.map((m) => (m.role === "user" && m.queued && m.text === next.message ? { ...m, queued: false } : m));
+    this.set({ msgs, stopping: false });
+    return next;
   }
 
   private async runTurn(turn: Turn, epoch: number) {
@@ -217,8 +225,11 @@ export class Conversation {
   /** Opens a past conversation: its transcript and the anchor it began with; a turn running on it is followed. */
   async restore(sid: string): Promise<void> {
     this.detach();
+    const epoch = this.epoch;
     const r = await fetch(routeAt(this.base, `/sessions/${encodeURIComponent(sid)}`));
     const raw: unknown = await r.json().catch(() => null);
+    // A new conversation, or another past one, was opened meanwhile.
+    if (epoch !== this.epoch) return;
     if (!r.ok) throw new Error((isFields(raw) && typeof raw.error === "string" && raw.error) || `HTTP ${r.status}`);
     const { msgs, anchor } = fromTranscript(raw);
     this.set({ sid, msgs, anchor, started: true, busy: false, stopping: false });
@@ -255,7 +266,11 @@ export class Conversation {
     } catch { /* left or lost: what came is shown */ }
     steps.finish();
     this.updateAi(index, epoch, (m) => ({ ...m, steps: steps.snapshot(), live: false, status: null }));
-    if (epoch === this.epoch) { this.runId = null; this.set({ busy: false }); }
+    if (epoch !== this.epoch) return;
+    this.runId = null;
+    const next = this.nextQueued();
+    if (next) await this.drain(next);
+    else this.set({ busy: false, stopping: false });
   }
 
   /** Lets go of the running turn's stream (the turn goes on on the Space). */

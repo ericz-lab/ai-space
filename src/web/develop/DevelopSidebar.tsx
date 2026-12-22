@@ -20,7 +20,7 @@ import { Dialog, IconButton } from "../Window.tsx";
  * its sessions, newest first. A row shows the session's state, its title (bold while unread) and its
  * branch; its menu renames, pins and archives it. "Add project" opens the directory picker; a
  * project's "New session" makes one on its checkout or a new worktree; the New session row at the top
- makes one in the project kept from last time, its chooser beside it. On a phone it is a drawer.
+ * makes one in the project kept from last time, its chooser beside it. On a phone it is a drawer.
  */
 
 type Patch = { title?: string; pinned?: boolean; archived?: boolean };
@@ -274,7 +274,7 @@ export function NewSessionStart({ projects, start, onPick, onNew, onNewWorktree 
   );
 }
 
-export default function DevelopSidebar({ projects, sessions, openId, archived, onArchived, onOpen, onPatch, onProject, onRemoveProject, onNewSession, onAddProject, limits = [], onOpenAt, onRestorePoints, start = null, onStart, models = [], defaultRuntime = "", onHide, searchRef, resizer, sort = "recent", onSort }: {
+export default function DevelopSidebar({ projects, sessions, openId, archived, onArchived, onOpen, onPatch, onProject, onRemoveProject, onNewSession, onAddProject, limits = [], onOpenAt, onRestorePoints, start = null, onStart, models = [], defaultRuntime = "", onHide, resizer, sort = "recent", onSort }: {
   projects: ProjectView[] | null;
   sessions: SessionView[];
   openId: number | null;
@@ -299,8 +299,6 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
   defaultRuntime?: string;
   /** Hide the sidebar (a wide page; on a phone it is a drawer). */
   onHide?: () => void;
-  /** The search box, for ⌘/Ctrl K. */
-  searchRef?: React.RefObject<HTMLInputElement | null>;
   /** The handle at the right edge that drags the width (the page holds the width). */
   resizer?: React.ReactNode;
   /** The order of the rows, from the view options (the page keeps it, for its keys). */
@@ -325,7 +323,7 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
       </div>
       {onStart && <NewSessionStart projects={projects} start={start} onPick={onStart} onNew={onNewSession} />}
       <div className="develop-side-tools">
-        <SessionSearch inputRef={searchRef} archived={archived} onOpen={(id, seq) => (onOpenAt ? onOpenAt(id, seq) : onOpen(id))} />
+        <SessionSearch archived={archived} onOpen={(id, seq) => (onOpenAt ? onOpenAt(id, seq) : onOpen(id))} />
         <NeedsYouFilter count={waiting} filter={filter} onFilter={setFilter} />
       </div>
       {/* ↑ ↓ Home End move between the sessions, as a list of links does in the repository's other lists */}

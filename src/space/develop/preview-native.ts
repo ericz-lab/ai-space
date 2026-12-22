@@ -13,7 +13,7 @@ import { cleanUrl, redact } from "../feedback/context.ts";
  */
 
 /** The calls a panel frame may make; the window's page passes no other `preview.*`. */
-export const NATIVE_CHANNELS = ["preview.hello", "preview.show", "preview.place", "preview.go", "preview.command", "preview.pick", "preview.capture", "preview.logs", "preview.clearLogs", "preview.frozen", "preview.drop"] as const;
+export const NATIVE_CHANNELS = ["preview.hello", "preview.show", "preview.place", "preview.go", "preview.command", "preview.pick", "preview.capture", "preview.logs", "preview.clearLogs", "preview.frozen"] as const;
 
 export type NativeCommand = "back" | "forward" | "reload" | "stop" | "browser" | "devtools";
 export const NATIVE_COMMANDS: readonly NativeCommand[] = ["back", "forward", "reload", "stop", "browser", "devtools"];

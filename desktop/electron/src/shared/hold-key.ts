@@ -48,8 +48,6 @@ export function holdKeys(platform: Platform, use: "dictation" | "notes"): HoldKe
   return use === "dictation" ? ["rightCtrl", "rightAlt", "rightSuper", "menu", "pause", "scrollLock"] : ["rightAlt", "rightCtrl", "rightSuper", "menu", "pause", "scrollLock"];
 }
 
-export const defaultHoldKey = (platform: Platform, use: "dictation" | "notes"): HoldKeyId => holdKeys(platform, use)[0]!;
-
 /** A saved key, read for this system: one it does not offer is its default. */
 export function holdKeyOf(saved: unknown, platform: Platform, use: "dictation" | "notes"): HoldKeyId {
   const offered = holdKeys(platform, use);

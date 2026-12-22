@@ -11,6 +11,7 @@ import TerminalKeyRow from "./TerminalKeyRow.tsx";
 import { IconButton, Window } from "./Window.tsx";
 import { ConfirmButton, onTabKeys } from "./Controls.tsx";
 import { EmptyState, Loading, Notice } from "./States.tsx";
+import { Passphrases } from "./terminal-pass.ts";
 import { type Modifiers, NO_MODIFIERS, type TerminalKey, keySequence, typedSequence } from "./terminal-keys.ts";
 
 // Terminal window (a floating panel): shells on this machine and on peer machines, in xterm.js.
@@ -18,7 +19,8 @@ import { type Modifiers, NO_MODIFIERS, type TerminalKey, keySequence, typedSeque
 // - One tab per session; each has its own xterm and socket. Keystrokes go as binary frames,
 //   resizes as JSON text frames; output comes back as binary, control messages as JSON.
 // - Opening a session is two requests: POST for a one-time ticket (same-origin, optional
-//   passphrase header), then the socket with the ticket. The passphrase lives in memory only.
+//   passphrase header), then the socket with the ticket. Passphrases live in memory only, one per
+//   machine (terminal-pass.ts).
 // - Nothing here decides what runs: the server picks the shell, the directory and the environment.
 // - On a phone a row of the keys a soft keyboard lacks sits under the terminal (TerminalKeyRow.tsx,
 //   terminal-keys.ts). Its keys go through `term.input`, so they reach the socket the way typing
@@ -68,13 +70,16 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
   const [cur, setCur] = useState<string | null>(null);
   const [machine, setMachine] = useState("");
   const [pass, setPass] = useState("");
-  const [needPass, setNeedPass] = useState<string | null>(null);
+  /** The machine that refused a session for want of its passphrase, and what it said. */
+  const [needPass, setNeedPass] = useState<{ machine: string; error: string } | null>(null);
   const [hist, setHist] = useState(false);
   const [mods, setMods] = useState<Modifiers>(NO_MODIFIERS);
   const modsRef = useRef(mods);
   modsRef.current = mods;
   const panelRef = useRef<HTMLDivElement>(null);
-  const passRef = useRef("");
+  const [passes] = useState(() => new Passphrases());
+  const machineRef = useRef(machine);
+  machineRef.current = machine;
   const counters = useRef<Record<string, number>>({});
   const bodyRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef(tabs);
@@ -184,15 +189,15 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
     try {
       const r = await fetch(`${base}/sessions`, {
         method: "POST",
-        headers: { "content-type": "application/json", ...(passRef.current ? { "x-terminal-passphrase": passRef.current } : {}) },
+        headers: { "content-type": "application/json", ...passes.headers(tab.machine) },
         body: JSON.stringify({ cols: term.cols, rows: term.rows }),
       });
       const j = (await r.json().catch(() => ({}))) as { ok?: boolean; ticket?: string; error?: string };
       if (!r.ok || !j.ok || !j.ticket) {
         if (r.status === 401) {
-          passRef.current = "";
-          setPass("");
-          setNeedPass(j.error || "passphrase required");
+          passes.forget(tab.machine);
+          if (machineRef.current === tab.machine.name) setPass("");
+          setNeedPass({ machine: tab.machine.name, error: j.error || "passphrase required" });
         }
         throw new Error(j.error || `HTTP ${r.status}`);
       }
@@ -262,8 +267,12 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
     });
   };
 
+  // The machine a new session goes to; the passphrase form is about this one.
+  const selected = status?.machines.find((x) => x.name === machine) ?? status?.machines.find((x) => x.enabled);
+  const refused = needPass && needPass.machine === selected?.name ? needPass : null;
+
   const newTab = () => {
-    const m = status?.machines.find((x) => x.name === machine) ?? status?.machines.find((x) => x.enabled);
+    const m = selected;
     if (!m) return;
     if (!m.enabled) {
       setErr(t("term.disabled", { name: m.name }));
@@ -324,8 +333,10 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
   };
 
   const unlock = () => {
-    passRef.current = pass;
-    setNeedPass(null);
+    if (!selected) return;
+    passes.keep(selected, pass);
+    setPass("");
+    setNeedPass((n) => (n?.machine === selected.name ? null : n));
     newTab();
   };
 
@@ -349,7 +360,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
       onEscape={() => !!document.activeElement?.closest(".xterm") || (hist ? (setHist(false), true) : false)}
       actions={
         <>
-          <select className="setselect chat-model" value={machine} onChange={(e) => setMachine(e.target.value)} title={t("term.machine")} aria-label={t("term.machine")} disabled={!machines.length}>
+          <select className="setselect chat-model" value={machine} onChange={(e) => { setMachine(e.target.value); setPass(""); }} title={t("term.machine")} aria-label={t("term.machine")} disabled={!machines.length}>
             {machines.map((m) => (
               <option key={m.name} value={m.name} disabled={!m.enabled || m.health !== "ok"}>
                 {label(m)}
@@ -402,7 +413,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
             ))}
           </div>
         )}
-        {(needPass || (status?.passphrase && !passRef.current && machines.find((m) => m.name === machine && !m.peer))) && (
+        {(refused || (status?.passphrase && selected && !selected.peer && !passes.has(selected))) && (
           <form
             className="term-pass"
             onSubmit={(e) => {
@@ -410,7 +421,7 @@ export default function Terminal({ open, onClose }: { open: boolean; onClose: ()
               unlock();
             }}
           >
-            <span className="setnote">{needPass && needPass !== "passphrase required" ? needPass : t("term.passphraseHint")}</span>
+            <span className="setnote">{refused && refused.error !== "passphrase required" ? refused.error : t("term.passphraseHint")}</span>
             <div className="term-pass-row">
               <input className="field sm" type="password" autoComplete="off" value={pass} placeholder={t("term.passphrase")} aria-label={t("term.passphrase")} onChange={(e) => setPass(e.target.value)} />
               <button type="submit" className="btn2 sm primary" disabled={!pass}>

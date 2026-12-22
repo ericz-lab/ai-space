@@ -218,7 +218,6 @@ test("the Image group: who can draw and why not, the picture model to test with,
   expect(html).toContain("Test with");
   expect(html).toContain('<option value="oa/gpt-image-1" selected="">oa/gpt-image-1</option><option value="oa/dall-e-3">oa/dall-e-3</option>');
   expect(html).not.toContain(">Save</button>");
-  expect(html).not.toContain(`<span>${t("gateway.imageTier")}</span>`);
   expect(html).not.toContain("gw-warn");
   expect(html).toContain(">Make a test picture</button>");
   expect(html).toContain("only over https from a public address");

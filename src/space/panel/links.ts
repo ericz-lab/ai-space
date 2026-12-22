@@ -84,27 +84,3 @@ export function parseLinkAnswer(text: string): Record<string, unknown> {
   if (typeof obj.name === "string") obj.name = obj.name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
   return obj;
 }
-
-/**
- * Ask the claude CLI directly to read a link and propose the identity fields: the fallback of a
- * caller that has no model service at hand (the entry point passes one that goes through the
- * space's runtimes, so a machine without claude resolves links too).
- * Returns whatever JSON object the answer contains; the caller validates it.
- */
-export async function resolveLinkWithAgent(link: string, opts: { bin?: string[]; timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
-  const prompt = linkPrompt(link);
-  const cmd = opts.bin ?? ["claude", "-p", "--output-format", "json", "--allowedTools", "WebFetch"];
-  const proc = Bun.spawn([...cmd, prompt], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: process.env });
-  const timer = setTimeout(() => proc.kill(), opts.timeoutMs ?? 180_000);
-  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  clearTimeout(timer);
-  if (code !== 0) throw new Error(`runtime exited with ${code}: ${stderr.trim().slice(-300)}`);
-  let text = stdout;
-  try {
-    const parsed = JSON.parse(stdout) as { result?: unknown };
-    if (typeof parsed.result === "string") text = parsed.result;
-  } catch {
-    /* plain text answer */
-  }
-  return parseLinkAnswer(text);
-}

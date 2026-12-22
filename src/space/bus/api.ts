@@ -359,8 +359,9 @@ export function createBusRoutes(opts: BusApiOptions): Routes {
           if (length > MAX_CALL_BODY_BYTES) return error(413, `body is ${length} bytes; the limit is ${MAX_CALL_BODY_BYTES}`);
           const body = await req.arrayBuffer();
           if (body.byteLength > MAX_CALL_BODY_BYTES) return error(413, `body is ${body.byteLength} bytes; the limit is ${MAX_CALL_BODY_BYTES}`);
+          let checked: string | undefined;
           try {
-            opts.consumers!.checkCall(consumer, app, name, body);
+            checked = opts.consumers!.checkCall(consumer, app, name, body);
           } catch (e) {
             if (e instanceof ConsumerError) return error(e.status, e.message);
             throw e;
@@ -369,7 +370,11 @@ export function createBusRoutes(opts: BusApiOptions): Routes {
           // its provider to a peer if the local capability disappears.
           if (!bus.capability(app, name)) return error(403, "external consumers may only call local capabilities");
           caller = consumerKey(consumer.name);
-          req = Object.assign(new Request(req.url, { method: req.method, headers: req.headers, body: body.byteLength ? body : null, signal: req.signal }), { params: req.params });
+          const headers = new Headers(req.headers);
+          if (checked !== undefined) headers.set("content-type", "application/json");
+          // The old length may not be that of the body sent on.
+          headers.delete("content-length");
+          req = Object.assign(new Request(req.url, { method: req.method, headers, body: checked ?? (body.byteLength ? body : null), signal: req.signal }), { params: req.params });
         }
         // Not provided here but on exactly one peer: the peer answers. Anything else is the local bus's answer.
         if (opts.remote && !bus.capability(app, name)) {

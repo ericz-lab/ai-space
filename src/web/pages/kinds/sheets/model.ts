@@ -367,10 +367,8 @@ export class SheetModel {
       for (let x = this.bodyStart; x < this.rows; x++) if (this.rowLabel(x) === k.row) found.push(x);
       if (found.length) r = nearest(found, k.r);
       else if (this.rows !== data.n) return null;
-    } else if (this.rows !== data.n && k.r >= this.bodyStart && !k.row) {
-      // A record without a name, in a sheet that changed size: its address is the best guess.
-      r = k.r;
     }
+    // A record without a name, in a sheet that changed size, keeps its address: the best guess.
     if (r >= this.rows) return null;
     return { r, c };
   }

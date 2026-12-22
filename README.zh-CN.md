@@ -119,9 +119,9 @@ git push <host> main      # 检出到 ~/.ai-space/core，运行 deploy/install.s
 | # | 是什么 | 为什么 |
 | --- | --- | --- |
 | 1 | **一个 coding agent**（[Claude Code](https://claude.com/claude-code)、Codex 等）及其登录 | 它安装 ai-space，面板里的 agent 以它运行，你也用它构建 app |
-| 2 | **一台常开的 Linux 服务器**（Debian/Ubuntu，systemd，密钥 SSH） | 1 核 2G 加 swap 能跑核心；多个 app 同时运行时 2 核 4G 更从容（每个 agent 会话约 150 MB） |
+| 2 | **一台运行它的电脑**：你自己的 Mac、Windows 或 Linux 电脑，用 AI Space Desktop；或一台常开的机器（带 systemd 的 Linux、Mac 或 Windows），用 Server | 在服务器上，1 核 2G 加 swap 能跑核心；多个 app 同时运行时 2 核 4G 更从容（每个 agent 会话约 150 MB） |
 
-只有这两样，基础安装就已完成：面板在本机回环地址上，从你的电脑通过 SSH 端口转发打开，新建的 app 是本地 git 仓库。其余的按需添加，每项用 `space setup <名称>`：
+只有这两样，基础安装就已完成：面板在回环地址上，就在那台电脑上打开；如果是远程服务器，则从你的电脑通过 SSH 端口转发打开。新建的 app 是本地 git 仓库。其余的按需添加，每项用 `space setup <名称>`：
 
 | 扩展 | 需要什么 | 带来什么 |
 | --- | --- | --- |
@@ -219,7 +219,7 @@ space backup ls                       # 每个 app 数据的快照
 后续工作，大致按顺序：
 
 - [ ] **资源上限**：受托管应用的 unit 里的资源上限。
-- [ ] **Skills 与记忆挂载**：让 manifest 里的 `memory:` 以及定时 agent 任务上的 `skills:` 生效。共享 skill 和各 app 的 skill 已链接到 `<workspace>/.claude/skills/`，manifest 的 `skills:` 也已解析并注入 agent 对话轮次。
+- [ ] **定时 agent 任务上的 skills 与记忆**：对话轮次已经挂载 manifest 里的 `memory:` 并列出 `skills:`，定时 agent 任务两者都还没有。
 - [ ] **托管 blob API**：在已经开通的对象存储之上加索引表、流式路由和预签名。
 - [ ] **App 工具链**：`schema/space.schema.json`、`validate` 和 `/api/spec`。
 

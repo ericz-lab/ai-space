@@ -8,7 +8,14 @@ import { createDevelopPreviewRoutes, createPreviewCheckRoutes } from "./preview-
 import { CHECK_PATH, PICK_LIMITS, PREVIEW_TAG, PREVIEW_VERSION, type PickedElement, fromParent, parentMessage, trustFrom } from "./preview-protocol.ts";
 import { addressWarning, checkAddress, cleanPick, framingVerdict, fromFrame, pickLabel, picksBlock, withPicks } from "./preview-rules.ts";
 import { DevelopError } from "./service.ts";
-import type { DevelopSession } from "./store.ts";
+import { type DevelopSession, DevelopStore } from "./store.ts";
+
+/** A database with the sessions' table, as the Server's. */
+function developDb(): Database {
+  const db = new Database(":memory:");
+  new DevelopStore(db);
+  return db;
+}
 
 const PANEL = "https://space.example.com";
 const TOKEN = "a".repeat(43);
@@ -234,7 +241,7 @@ describe("service", () => {
 
   const make = (cwd: string, opts: { now?: () => number } = {}) =>
     new PreviewService({
-      db: new Database(":memory:"),
+      db: developDb(),
       session: sessionOf(cwd),
       home,
       apps: (local) => [
@@ -302,7 +309,7 @@ describe("service", () => {
   });
 
   test("a redirect to the Space's own port is not followed", async () => {
-    const s = new PreviewService({ db: new Database(":memory:"), session: sessionOf(home), home, apps: () => [], spacePorts: () => [8700], fetch: async () => new Response(null, { status: 302, headers: { location: "http://localhost:8700/api/develop" } }) });
+    const s = new PreviewService({ db: developDb(), session: sessionOf(home), home, apps: () => [], spacePorts: () => [8700], fetch: async () => new Response(null, { status: 302, headers: { location: "http://localhost:8700/api/develop" } }) });
     await expect(s.probe(1, "http://localhost:5173/", PANEL)).rejects.toThrow("space-port");
   });
 

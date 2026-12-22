@@ -140,3 +140,28 @@ test("refresh: models.dev fetched and cached when the cache is missing; a failur
   await book.refresh();
   expect(await book.lookup({ name: "d", preset: "minimax", messages: "https://api.minimax.io/anthropic" }, "MiniMax-M3")).toMatchObject({ source: "models.dev minimax" });
 });
+
+test("the timer asks an unreachable models.dev once a day, and says the same failure once", async () => {
+  const home = await mkdtemp(join(tmpdir(), "prices-"));
+  const day = 86_400_000;
+  let now = Date.parse("2026-12-10T00:00:00Z");
+  await Bun.write(join(home, MODELS_DEV_CACHE), JSON.stringify(trimModelsDev(MODELS_DEV, new Date(now - 2 * day))));
+  let asked = 0;
+  const lines: string[] = [];
+  const book = new PriceBook({
+    home, now: () => now, env: { SPACE_PRICES_URL: "" }, log: (l) => lines.push(l),
+    fetch: (async (url: string) => (String(url).includes("models.dev") && asked++, new Response("down", { status: 503 }))) as unknown as typeof fetch,
+  });
+  await book.load();
+  book.watch(2);
+  try {
+    await Bun.sleep(40);
+    expect(asked).toBe(1);
+    now += day;
+    await Bun.sleep(40);
+    expect(asked).toBe(2);
+  } finally {
+    book.stop();
+  }
+  expect(lines.filter((l) => l.startsWith("models.dev prices not refreshed"))).toHaveLength(1);
+});

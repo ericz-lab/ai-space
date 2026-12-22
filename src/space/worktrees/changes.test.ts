@@ -1,9 +1,9 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdir, mkdtemp, realpath } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeTemp } from "../testing.ts";
+import { removeTemp, WINDOWS } from "../testing.ts";
 import type { WorktreeCaller } from "./api.ts";
 import { createChangesRoutes } from "./changes-api.ts";
 import { type CommentView, CommentService, CommentStore, reviewMessage } from "./comments.ts";
@@ -135,6 +135,10 @@ describe("the diff", () => {
     expect(file(d.files, "big.txt")).toMatchObject({ omitted: "large", additions: DIFF_LIMITS.fileLines + 10, deletions: 10, hunks: [] });
     expect(file(d.files, "dump.log")).toMatchObject({ omitted: "large", additions: null, hunks: [] });
     expect(d.totals.files).toBe(10);
+    // Counted only: the same totals, no lines.
+    const c = await readDiff(w, { counts: true });
+    expect(c.totals).toEqual(d.totals);
+    expect(c.files.flatMap((f) => f.hunks)).toEqual([]);
   });
 
   test("only names files: a renamed one with its former path", async () => {
@@ -161,6 +165,30 @@ describe("the diff", () => {
     expect(d.files[0]!.omitted).toBeUndefined();
     expect(d.files.at(-1)!.omitted).toBe("budget");
     expect(d.files.every((f) => f.additions === 2000)).toBe(true);
+    // Not added to git yet, the same files stop at the same total.
+    await git(b.path, "reset", "-q");
+    const u = await readDiff(b);
+    expect(u.files.every((f) => f.untracked && f.additions === 2000)).toBe(true);
+    expect(u.files[0]!.hunks).toHaveLength(1);
+    expect(u.files.filter((f) => f.omitted === "budget").map((f) => f.path)).toEqual(["f10.txt", "f11.txt"]);
+  });
+
+  // The stand-in for git is a shell script.
+  test.skipIf(WINDOWS)("a patch git did not finish is not shown as whole", async () => {
+    const real = Bun.which("git")!;
+    const bin = join(root, "bin");
+    await mkdir(bin);
+    // Everything but the patch is git's own; the patch stops in the middle of its last file and git fails.
+    await Bun.write(join(bin, "git"), `#!/bin/sh\ncase " $* " in\n*" --patch "*) "${real}" "$@" | head -n 12; exit 1;;\n*) exec "${real}" "$@";;\nesac\n`);
+    await chmod(join(bin, "git"), 0o755);
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      const d = await readDiff(w, { only: ["app.ts"] });
+      expect(file(d.files, "app.ts")).toMatchObject({ omitted: "budget", hunks: [], additions: 3, deletions: 1 });
+    } finally {
+      process.env.PATH = path;
+    }
   });
 
   test("once the directory is gone, the branch's committed changes; when the branch is gone too, 409", async () => {

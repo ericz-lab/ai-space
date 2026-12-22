@@ -81,6 +81,7 @@ function FramedPreview({ session }: PanelProps) {
   const [probe, setProbe] = useState<ProbeResult | null>(null);
   // The frame waits for the Server's look at the headers, so a refusing page does not flash the browser's error first.
   const [probing, setProbing] = useState(false);
+  const probes = useRef(0);
   const [anyway, setAnyway] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [slow, setSlow] = useState(false);
@@ -206,9 +207,11 @@ function FramedPreview({ session }: PanelProps) {
       return { list, at: list.length - 1 };
     });
     if (o.save ?? true) void sendJson("PUT", at(session.id), { address: c.url }).catch(() => {});
+    // Only the newest address's answer counts: a slower one is about a page no longer shown.
+    const n = ++probes.current;
     getJson<ProbeResult>(`${at(session.id)}/probe?url=${encodeURIComponent(c.url)}&origin=${encodeURIComponent(panelOrigin)}`).then(
-      (p) => (setProbe(p), setProbing(false)),
-      () => (setProbe(null), setProbing(false)),
+      (p) => n === probes.current && (setProbe(p), setProbing(false)),
+      () => n === probes.current && (setProbe(null), setProbing(false)),
     );
   }
   const reload = () => {

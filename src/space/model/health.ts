@@ -112,7 +112,7 @@ export class RuntimeHealth {
   /**
    * Each cell's last limit from the ledger, at boot (`ModelStore.limitFailures`, newest first): the
    * same reading of the same errors a call's outcome gets, so a restart does not forget them, nor a
-   * rest that has not ended yet.
+   * rest that has not ended yet, unless a call was answered since (`seed` runs first).
    */
   seedLimits(failures: { machine: string; runtime: string; at: number; error: string }[]): void {
     for (const f of failures) {
@@ -124,7 +124,8 @@ export class RuntimeHealth {
       const rest = restFor(failure, f.at)!;
       c.lastLimit = { kind, at: new Date(f.at).toISOString(), until: new Date(rest.until).toISOString(), ...(rest.said ? { said: true as const } : {}) };
       // A rest that has not ended yet is the account's state, not the process's: it outlives a restart.
-      if (rest.until > this.now() && !c.limitedUntil) {
+      const answeredSince = c.lastOkAt !== undefined && Date.parse(c.lastOkAt) >= f.at;
+      if (rest.until > this.now() && !c.limitedUntil && !answeredSince) {
         c.limitedUntil = c.lastLimit.until;
         c.restKind = kind;
         if (rest.said) c.restSaid = true;

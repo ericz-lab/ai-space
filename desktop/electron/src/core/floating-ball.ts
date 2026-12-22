@@ -201,26 +201,6 @@ export function resolveDial(catalogue: Catalogue | undefined, slots: string[] | 
   return out;
 }
 
-// Quick Chat beside the ball
-
-/** Quick Chat's width (Design Studio's spec, design 12); it is 96 high while empty and grows up to 420 (`QUICK_CHAT`, src/shared/quick-chat.ts). */
-export const CHAT_WIDTH = 380;
-
-/**
- * Where Quick Chat stands (its top-left) when the ball opened it: 12 beside the ball, on its left
- * when there is room, else its right; its bottom 48 under the ball's middle, so as it grows taller
- * it grows upward past the ball. Kept 8 inside the work area.
- */
-export function chatOrigin(ball: Rect, size: Size, visible: Rect): Point {
-  const gap = 12, edge = 8;
-  const left = ball.x - gap - size.width;
-  let x = left >= visible.x ? left : ball.x + ball.width + gap;
-  let y = ball.y + ball.height / 2 + 48 - size.height;
-  x = Math.min(Math.max(x, visible.x + edge), visible.x + visible.width - size.width - edge);
-  y = Math.min(Math.max(y, visible.y + edge), visible.y + visible.height - size.height - edge);
-  return { x: Math.round(x), y: Math.round(y) };
-}
-
 /** The lead put before the message when an app without an agent hands its work to Space Assistant (once). */
 export function withLead(draft: string, lead: string): string {
   return draft.startsWith(lead) ? draft : `${lead}\n${draft}`;

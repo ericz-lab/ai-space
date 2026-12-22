@@ -378,7 +378,7 @@ export class ModelStore {
   }
 
   /**
-   * The failures of the last `days` that a runtime's account or plan caused (credit, quota, rate),
+   * The failures since `since` (epoch ms) that a runtime's account or plan caused (credit, quota, rate),
    * newest first, as the rows and their traces recorded them: each failed try of a trace, or the
    * row's own error when it ran one try. RuntimeHealth seeds each cell's last limit from them at boot.
    */

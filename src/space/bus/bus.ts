@@ -176,8 +176,11 @@ export class Bus {
     for (const [name, handler] of Object.entries(handlers)) this.inProcess.set(`${app}/${name}`, handler);
   }
 
+  /** The app left the space: what still waits for it is skipped (a stream row is otherwise only looked at on a connect). */
   forget(app: string): void {
     this.specs.delete(app);
+    const n = this.store.skipOpen(app, "app left the space", this.now());
+    if (n) this.log(`${app}: ${n} open deliveries skipped`);
     for (const key of [...this.inProcess.keys()]) if (key.startsWith(`${app}/`)) this.inProcess.delete(key);
   }
 
@@ -506,8 +509,7 @@ export class Bus {
     const startedAt = this.now();
     const record = (status: number, ok: boolean, error?: string): CallRecord =>
       this.store.addCall({ caller, app, capability: name, status, ok, durationMs: Math.max(0, this.now() - startedAt), ...(error ? { error } : {}), at: startedAt });
-    const signals = [AbortSignal.timeout(cap.timeoutMs), ...(req.signal ? [req.signal] : [])];
-    const signal = signals.length === 1 ? signals[0] : AbortSignal.any(signals);
+    const { signal, failure } = callSignal(cap.timeoutMs, req.signal);
     let res: Response | undefined;
     let body: ArrayBuffer;
     try {
@@ -525,12 +527,12 @@ export class Bus {
       // Inside the try: the timeout covers the body too, and a body cut short is a failed call.
       body = await res.arrayBuffer();
     } catch (err) {
-      const timedOut = (err as Error).name === "TimeoutError" || signal?.aborted;
+      const ended = failure(err);
       const reason = (err as Error).message ?? String(err);
-      const error = timedOut ? `no answer within ${Math.round(cap.timeoutMs / 1000)}s` : res ? `answer cut off: ${reason}` : `unreachable: ${reason}`;
+      const error = ended?.error ?? (res ? `answer cut off: ${reason}` : `unreachable: ${reason}`);
       const rec = record(res?.status ?? 0, false, error);
       this.log(`call ${caller} → ${app}/${name}: ${error}`);
-      throw Object.assign(new CallError(timedOut ? 504 : 502, error), { record: rec });
+      throw Object.assign(new CallError(ended?.status ?? 502, error), { record: rec });
     }
     const rec = record(res.status, res.ok, res.ok ? undefined : `${res.status}`);
     this.log(`call ${caller} → ${app}/${name}: ${res.status} in ${rec.durationMs}ms`);
@@ -543,8 +545,7 @@ export class Bus {
     const startedAt = this.now();
     const record = (status: number, ok: boolean, error?: string): CallRecord =>
       this.store.addCall({ caller, app, capability: cap.name, status, ok, durationMs: Math.max(0, this.now() - startedAt), ...(error ? { error } : {}), at: startedAt });
-    const signals = [AbortSignal.timeout(cap.timeoutMs), ...(req.signal ? [req.signal] : [])];
-    const signal = signals.length === 1 ? signals[0]! : AbortSignal.any(signals);
+    const { signal, failure } = callSignal(cap.timeoutMs, req.signal);
     let status: number;
     let contentType: string | undefined;
     let body: ArrayBuffer;
@@ -555,23 +556,39 @@ export class Bus {
         ...(req.body !== undefined && req.body !== null && cap.method !== "GET" ? { body: req.body } : {}),
         signal,
       });
-      const aborted = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "TimeoutError" })), { once: true }));
+      const aborted = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
       const res = await Promise.race([handler(request), aborted]);
       status = res.status;
       contentType = res.headers.get("content-type") ?? undefined;
       body = await res.arrayBuffer();
     } catch (err) {
-      const timedOut = (err as Error).name === "TimeoutError" || signal.aborted;
-      const error = timedOut ? `no answer within ${Math.round(cap.timeoutMs / 1000)}s` : `failed: ${(err as Error).message ?? String(err)}`;
-      const rec = record(timedOut ? 0 : 500, false, error);
+      const ended = failure(err);
+      const error = ended?.error ?? `failed: ${(err as Error).message ?? String(err)}`;
+      const rec = record(ended ? 0 : 500, false, error);
       this.log(`call ${caller} → ${app}/${cap.name}: ${error}`);
-      throw Object.assign(new CallError(timedOut ? 504 : 500, error), { record: rec });
+      throw Object.assign(new CallError(ended?.status ?? 500, error), { record: rec });
     }
     const ok = status >= 200 && status <= 299;
     const rec = record(status, ok, ok ? undefined : String(status));
     this.log(`call ${caller} → ${app}/${cap.name}: ${status} in ${rec.durationMs}ms (in process)`);
     return { status, ...(contentType ? { contentType } : {}), body, record: rec };
   }
+}
+
+/**
+ * What ends a call early: the capability's timeout, or the caller leaving. `failure` says which of
+ * the two an error came from, so a caller that hung up is not recorded as a provider too slow to
+ * answer; undefined when it was neither.
+ */
+function callSignal(timeoutMs: number, caller?: AbortSignal): { signal: AbortSignal; failure: (err: unknown) => { status: number; error: string } | undefined } {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return {
+    signal: caller ? AbortSignal.any([timeout, caller]) : timeout,
+    failure: (err) => {
+      if (caller?.aborted && !timeout.aborted) return { status: 499, error: "the caller went away" };
+      return timeout.aborted || (err as Error).name === "TimeoutError" ? { status: 504, error: `no answer within ${Math.round(timeoutMs / 1000)}s` } : undefined;
+    },
+  };
 }
 
 function retryable(status: number): boolean {

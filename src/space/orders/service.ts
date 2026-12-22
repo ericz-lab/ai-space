@@ -206,6 +206,7 @@ export class OrdersService {
         submit: (input) => this.submit(input),
         sessionRuntime: (topic) => this.sessionRuntime(topic),
         leadFor: (to, filed) => this.leadFor(to, filed),
+        lead: (topic) => this.lead(topic),
         checkModel: (model, topic) => this.checkModel(model, topic),
       },
       propose: opts.propose,
@@ -275,14 +276,17 @@ export class OrdersService {
 
   // ---------------------------------------------------------------- the lead
 
-  /** A topic's lead: the Director, or the member whose agent the topic names. */
-  lead(topic: Pick<Topic, "agent">): Lead {
+  /** A topic's lead: the Director, or the member the topic names (its role; its agent on an older topic). */
+  lead(topic: Pick<Topic, "agent" | "leadRole">): Lead {
     if (!topic.agent || topic.agent === DIRECTOR_AGENT) return { agent: DIRECTOR_AGENT, member: this.opts.team.director(), director: true };
-    return { agent: topic.agent, member: this.opts.team.byAgent(topic.agent), director: false };
+    if (!topic.leadRole) return { agent: topic.agent, member: this.opts.team.byAgent(topic.agent), director: false };
+    // Gone from the team, or given another agent: not another member that happens to use this one.
+    const member = this.opts.team.get(topic.leadRole);
+    return { agent: topic.agent, member: member?.agent === topic.agent ? member : undefined, director: false };
   }
 
   /** The lead as the views show it; a member removed since is named by its agent, with role "" and Ask. */
-  leadView(topic: Pick<Topic, "agent">): LeadView {
+  leadView(topic: Pick<Topic, "agent" | "leadRole">): LeadView {
     const { agent, member } = this.lead(topic);
     if (!member) return { agent, role: "", title: agent, permission: "ask" };
     const zh = member.i18n?.zh?.title;
@@ -291,11 +295,11 @@ export class OrdersService {
 
   /**
    * The lead an order names with `to` (a role of the team): null for the Director, else the member's
-   * agent. Refused (400): an unknown role, a disabled member, a member on another machine, an agent that
+   * agent and role. Refused (400): an unknown role, a disabled member, a member on another machine, an agent that
    * left the Space; with a topic, a role that is not the topic's lead.
    */
-  private async leadFor(to: unknown, filed: Topic | undefined): Promise<string | null> {
-    if (to === undefined || to === null) return filed ? (filed.agent ?? null) : null;
+  private async leadFor(to: unknown, filed: Topic | undefined): Promise<{ agent: string; role: string | null } | null> {
+    if (to === undefined || to === null) return filed?.agent ? { agent: filed.agent, role: filed.leadRole } : null;
     if (typeof to !== "string" || !to.trim()) throw new OrdersError(400, "to must be the role of a team member (director, engineer, ...)");
     const role = to.trim();
     const member = this.opts.team.get(role);
@@ -303,18 +307,18 @@ export class OrdersService {
     if (!member) throw new OrdersError(400, `${role} is not a role of the team; the team has ${roles() || "no one"}`);
     const agent = member.role === DIRECTOR_ROLE || member.agent === DIRECTOR_AGENT ? null : member.agent;
     if (filed) {
-      if ((filed.agent ?? null) !== agent) throw new OrdersError(400, `topic ${filed.id} is led by ${this.leadView(filed).title}; an order for it goes to its lead (leave to out)`);
-      return agent;
+      if ((filed.agent ?? null) !== agent || (agent !== null && this.lead(filed).member?.role !== role)) throw new OrdersError(400, `topic ${filed.id} is led by ${this.leadView(filed).title}; an order for it goes to its lead (leave to out)`);
+      return agent === null ? null : { agent, role };
     }
     if (!member.enabled) throw new OrdersError(400, `${member.title} (${role}) is disabled on the team; enable it in Team, or give the order to the Director`);
     const parts = member.agent.split("/");
     if (parts.length === 3) throw new OrdersError(400, `${member.title} runs on ${parts[0]}; a topic's lead must be an agent of this Space. Give the order to the Director, who can delegate there.`);
     if (agent && this.opts.agentExists && !(await this.opts.agentExists(agent))) throw new OrdersError(400, `${member.title}'s agent ${agent} is not on this Space any more`);
-    return agent;
+    return agent === null ? null : { agent, role };
   }
 
   /** A topic's delegations now: running, waiting for the person, and under full permission. */
-  private delegationActivity(topic: Topic): { running: boolean; waiting: boolean; asking: string[]; full: boolean } {
+  delegationActivity(topic: Topic): { running: boolean; waiting: boolean; asking: string[]; full: boolean } {
     return topic.sessionId && this.opts.delegations ? this.opts.delegations.activity(topic.sessionId) : { running: false, waiting: false, asking: [], full: false };
   }
 
@@ -418,7 +422,7 @@ export class OrdersService {
       // Filed by the person (or opened for its lead) before the sorting can see it.
       if (input.topicId !== undefined) this.file(o, this.store.topic(input.topicId)!, false, "person");
       else if (opens) {
-        opened = this.store.addTopic(opens.title, lead);
+        opened = this.store.addTopic(opens.title, lead?.agent, lead?.role);
         if (input.newTopic?.issue) this.store.setTopicIssue(opened.id, input.newTopic.issue);
         this.file(o, opened, true, opens.by);
         this.publish("order.state", { topic: { id: opened.id, title: opened.title }, state: "working", order: o.id });
@@ -536,7 +540,7 @@ export class OrdersService {
   /** The person renames, archives or sets the model, mode or effort of a topic; each applies to the next turn that starts. */
   renameTopic(id: number, patch: { title?: unknown; archived?: unknown; model?: unknown; mode?: unknown; effort?: unknown }): Topic {
     const topic = this.store.topic(id);
-    if (!topic) throw new OrdersError(404, `unknown topic ${id}`);
+    if (!topic || topic.kind === "group") throw new OrdersError(404, `unknown topic ${id}`);
     const out: Partial<Topic> = {};
     if (patch.model !== undefined) {
       if (patch.model !== null && typeof patch.model !== "string") throw new OrdersError(400, "model must be null (the Director's setting) or one of this Space's chat models");
@@ -761,8 +765,16 @@ export class OrdersService {
           continue; // it ended just now: start the next turn
         }
       }
-      const message = messageOf(waiting);
-      const images = await this.images(waiting);
+      // As many of them, oldest first, as one message takes; the rest wait for this turn's end.
+      const batch = waiting.slice(0, 1);
+      for (const o of waiting.slice(1)) {
+        if (messageOf([...batch, o]).length > MAX_TURN_MESSAGE) break;
+        batch.push(o);
+      }
+      const one = messageOf(batch);
+      // An order as long as an order may be has no room for its label: the words go without it.
+      const message = one.length > MAX_TURN_MESSAGE ? plainTurnMessage(batch) : one;
+      const images = await this.images(batch);
       // The lead's team row: its model for a new conversation and its permission (the Director's, or the member's).
       const model = this.turnModel(topic, lead.member?.model ?? null);
       const { permissionMode, effort } = await this.turnSettings(topic, lead, model);
@@ -791,7 +803,7 @@ export class OrdersService {
         return;
       }
       const { runId } = turn;
-      this.store.taken(waiting.map((o) => o.id), runId);
+      this.store.taken(batch.map((o) => o.id), runId);
       if (room >= 1_000) this.store.transcriptGiven(topicId);
       this.store.patchTopic(topicId, { runId });
       this.store.touch(topicId);
@@ -944,13 +956,13 @@ export class OrdersService {
     if (!changed) return;
     const last = this.store.ofTopic(topicId).pop();
     this.publish("order.state", { topic: { id: topic.id, title: topic.title }, state, ...(last ? { order: last.id } : {}), ...(topic.summary && state !== "working" ? { summary: clip(topic.summary, MAX_SUMMARY) } : {}) });
-    if (state === "needs-you") void this.notifyWaiting(topic, asked ?? summary ?? topic.summary, last);
+    if (state === "needs-you") void this.notifyWaiting(topic, asked ?? summary ?? topic.summary);
   }
 
-  private async notifyWaiting(topic: Topic, asked: string, last: Order | undefined): Promise<void> {
+  private async notifyWaiting(topic: Topic, asked: string): Promise<void> {
     const setting = this.settings().notify;
     if (setting === "off" || !this.opts.notify) return;
-    const url = `${this.opts.panelBase ?? ""}${last ? orderUrl(last.id) : `/#orders=${topic.id}`}`;
+    const url = `${this.opts.panelBase ?? ""}${this.store.topicUrl(topic.id)}`;
     try {
       const who = this.lead(topic).director ? "The Director" : this.leadView(topic).title;
       await this.opts.notify({ title: `Waiting for you: ${topic.title}`, text: clip(asked.replace(/\s+/g, " ").trim() || `${who} asks you something.`, 300), url, key: `orders:${topic.id}`, topic: topic.id, ...(setting !== "default" ? { channel: setting } : {}) });
@@ -975,10 +987,10 @@ export class OrdersService {
   }
 
   /** What a topic's runs wait on now: its lead's approvals and questions, then its delegates'. */
-  asking(topic: Topic): string[] {
+  asking(topic: Topic, activity = this.delegationActivity(topic)): string[] {
     const own: string[] = [];
     for (const [, f] of this.followed) if (f.topicId === topic.id) own.push(...f.asking.values());
-    return [...own, ...this.delegationActivity(topic).asking];
+    return [...own, ...activity.asking];
   }
 
   /**
@@ -1002,8 +1014,8 @@ export class OrdersService {
   }
 
   /** Whether full permission is in force on a topic: its lead's (not in plan mode), or a delegation of it that runs with it. */
-  full(topic: Topic): boolean {
-    return (topic.mode !== "plan" && this.lead(topic).member?.permission === "full") || this.delegationActivity(topic).full;
+  full(topic: Topic, activity = this.delegationActivity(topic)): boolean {
+    return (topic.mode !== "plan" && this.lead(topic).member?.permission === "full") || activity.full;
   }
 }
 

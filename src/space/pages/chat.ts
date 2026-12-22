@@ -100,7 +100,7 @@ export function cleanChips(raw: unknown): Chip[] {
 
 type Target = { sessions: string[]; hint?: string; source?: string };
 
-/** The built-in agent a page's new conversation starts with (docs/pages.md#the-editor). */
+/** The built-in agent a page's new conversation starts with (docs/pages.md#the-conversation). */
 export const PAGE_EDITOR: AgentRef = { app: SPACE_APP, agent: PAGE_EDITOR_NAME };
 
 export type ConversationsOptions = { store: Store; config: Config; space: Space | null; retryMs?: number; editor?: AgentRef; publish?: string };
@@ -295,7 +295,7 @@ export class Conversations {
     return m;
   }
 
-  /** Read a run into its message, attaching again when the stream drops before the run ends. */
+  /** Read a run into its message, attaching again when the stream drops before the run ends; it gives up after tries in a row that brought nothing. */
   private read(id: number, agent: AgentRef, first: RunStream | null) {
     if (this.reading.has(id)) return;
     this.reading.add(id);
@@ -332,7 +332,11 @@ export class Conversations {
           const cur = this.store.message(id)!;
           const p = parseEvent(ev.data);
           const patch: Parameters<Store["patchMessage"]>[1] = {};
-          if (ev.seq !== null) patch.lastSeq = ev.seq;
+          if (ev.seq !== null) {
+            // The stream moved on: only drops in a row count, not every one of a long turn.
+            if (ev.seq > cur.lastSeq) attempt = 0;
+            patch.lastSeq = ev.seq;
+          }
           if (p.session) {
             if (p.session !== cur.session) patch.session = p.session;
             // Follow-ups continue here; a resumed runtime may report a new id for the same conversation.

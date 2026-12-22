@@ -1,42 +1,54 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { developerBase } from "../develop-api.ts";
 import { type SessionReport, decodeReport, readEvent, reportKey } from "../develop-composer-rules.ts";
 import { followRun } from "../../run-follow.ts";
 import { stored } from "../../storage.ts";
 
+/** What the page passes on of the run it follows for the transcript, so the report opens no second stream. */
+export type RunTap = { event: (ev: Record<string, unknown>) => void; whole: (runId: string) => void };
+
 /**
  * What a session's runs reported that the composer shows (docs/develop.md#composer): the runtime's
  * slash commands and skills, and the context report for the ring. Read from the newest run's own
- * events (a run that ended is replayed while the Space keeps it, 10 minutes), and kept in
- * `localStorage` per session so a reload, or a run the Space no longer holds, still shows the
- * last report. Nothing here is estimated: an event that says nothing leaves the report as it was.
+ * events: a running one's as the page follows it (`tap`), a run that ended is replayed while the
+ * Space keeps it (10 minutes) unless the page saw it whole. Kept in `localStorage` per session so
+ * a reload, or a run the Space no longer holds, still shows the last report. Nothing here is
+ * estimated: an event that says nothing leaves the report as it was.
  */
-export function useSessionReport(session: number, runId: string | null): SessionReport {
-  const [report, setReport] = useState<SessionReport>(() => load(session));
-  useEffect(() => setReport(load(session)), [session]);
-  useEffect(() => {
-    if (!runId) return;
-    const ctrl = new AbortController();
+export function useSessionReport(session: number | null, runId: string | null, running: boolean): { report: SessionReport; tap: RunTap } {
+  const [held, setHeld] = useState(() => ({ session, report: load(session) }));
+  let shown = held;
+  if (held.session !== session) {
+    shown = { session, report: load(session) };
+    setHeld(shown);
+  }
+  const whole = useRef<string | null>(null);
+  const tap = useMemo<RunTap>(() => {
     let current = load(session);
-    followRun(
-      developerBase,
-      runId,
-      (ev) => {
-        const next = readEvent(current, ev);
-        if (next === current) return;
+    return {
+      event: (ev) => {
+        const next = session === null ? current : readEvent(current, ev);
+        if (session === null || next === current) return;
         current = next;
         save(session, next);
-        if (!ctrl.signal.aborted) setReport(next);
+        setHeld((h) => (h.session === session ? { session, report: next } : h));
       },
-      { signal: ctrl.signal },
-    ).catch(() => {});
+      whole: (id) => {
+        whole.current = id;
+      },
+    };
+  }, [session]);
+  useEffect(() => {
+    if (session === null || !runId || running || whole.current === runId) return;
+    const ctrl = new AbortController();
+    followRun(developerBase, runId, tap.event, { signal: ctrl.signal }).then(() => tap.whole(runId), () => {});
     return () => ctrl.abort();
-  }, [session, runId]);
-  return report;
+  }, [session, runId, running, tap]);
+  return { report: shown.report, tap };
 }
 
-function load(session: number): SessionReport {
-  return decodeReport(stored.get(reportKey(session)));
+function load(session: number | null): SessionReport {
+  return decodeReport(session === null ? null : stored.get(reportKey(session)));
 }
 
 function save(session: number, r: SessionReport): void {

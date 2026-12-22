@@ -8,6 +8,7 @@ import { StatusGlyph, useDelegateName } from "../OrdersBits.tsx";
 import { ChangesView } from "./OrdersChanges.tsx";
 import { getJson, sendJson } from "../api.ts";
 import { useLang } from "../i18n.ts";
+import { pollWhileVisible } from "../poll.ts";
 import { canPick, compareFiles, racerGlyph, racerStat } from "./race-rules.ts";
 
 /**
@@ -20,7 +21,7 @@ import { canPick, compareFiles, racerGlyph, racerStat } from "./race-rules.ts";
 
 const POLL_MS = 20_000;
 
-export function RaceBlocks({ session, working, refreshKey }: { session: string | null; working: boolean; refreshKey: string }) {
+export function RaceBlocks({ session, working, open, refreshKey }: { session: string | null; working: boolean; /** The window is open: a closed one stays mounted and stops asking. */ open: boolean; refreshKey: string }) {
   const [races, setRaces] = useState<RaceView[]>([]);
   const request = useRef(0);
   const load = () => {
@@ -28,16 +29,16 @@ export function RaceBlocks({ session, working, refreshKey }: { session: string |
     const mine = ++request.current;
     getJson<{ races: RaceView[] }>(`/api/delegations/races?session=${encodeURIComponent(session)}`)
       .then((d) => mine === request.current && setRaces(d.races))
-      .catch(() => mine === request.current && setRaces([]));
+      // Unread this time: the last races stay, and with them an open Changes sheet and the comment being written in it.
+      .catch(() => {});
   };
   useEffect(() => setRaces([]), [session]);
   useEffect(load, [session, refreshKey]);
   const live = working || races.some((r) => r.state === "running" || r.state === "starting");
   useEffect(() => {
-    if (!live) return;
-    const timer = setInterval(load, POLL_MS);
-    return () => clearInterval(timer);
-  }, [session, live]);
+    if (!live || !open) return;
+    return pollWhileVisible(load, POLL_MS);
+  }, [session, live, open]);
   if (!races.length) return null;
   return <>{races.map((r) => <RaceBlock key={r.id} race={r} onChanged={load} />)}</>;
 }

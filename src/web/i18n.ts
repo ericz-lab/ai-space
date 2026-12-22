@@ -93,9 +93,14 @@ export function searchText(x: { title: string; description?: string; i18n?: I18n
   return [...new Set(texts.filter(Boolean))].join(" ");
 }
 
+/** Panel strings in every language, each once and whole. */
+export function keyTexts(...keys: Key[]): string[] {
+  return [...new Set(keys.flatMap((key) => LANGS.map(({ code }) => MESSAGES[code][key])))];
+}
+
 /** A panel string in every language, for searching the panel's own entries the same way. */
 export function searchKeyText(...keys: Key[]): string {
-  return [...new Set(keys.flatMap((key) => LANGS.map(({ code }) => MESSAGES[code][key])))].join(" ");
+  return keyTexts(...keys).join(" ");
 }
 
 /**

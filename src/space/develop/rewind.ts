@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { readRange } from "../worktrees/diff.ts";
 import { git, gitError } from "../worktrees/git.ts";
-import { RAW_FILES, SNAPSHOT_REFS, branchOf, headOf, snapshotTrailers, treeNow } from "./snapshots.ts";
+import { IDENTITY, RAW_FILES, SNAPSHOT_REFS, branchOf, headOf, snapshotTrailers, treeNow } from "./snapshots.ts";
 
 /**
  * Putting a Develop session's files back as a snapshot has them (docs/develop.md#checkpoints-and-rewind).
@@ -60,7 +60,6 @@ export class RewindError extends Error {
   }
 }
 
-const IDENTITY = { GIT_AUTHOR_NAME: "ai-space", GIT_AUTHOR_EMAIL: "develop@ai-space.invalid", GIT_COMMITTER_NAME: "ai-space", GIT_COMMITTER_EMAIL: "develop@ai-space.invalid" };
 const LONG_MS = 120_000;
 
 const trailer = (body: string, key: string): string | undefined => new RegExp(`^${key}: (.*)$`, "m").exec(body)?.[1]?.trim();

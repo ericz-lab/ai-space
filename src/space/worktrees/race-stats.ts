@@ -13,7 +13,7 @@ export async function raceWorktrees(list: Worktree[]): Promise<RaceWorktree[]> {
     list.map(async (w) => {
       const base = { id: w.id, repoName: basename(w.repo), path: w.path, branch: w.branch, baseRef: w.baseRef, removed: w.removedAt !== null };
       try {
-        const d = await readDiff(w);
+        const d = await readDiff(w, { counts: true });
         return { ...base, stat: { files: d.totals.files, additions: d.totals.additions, deletions: d.totals.deletions, more: d.more, paths: d.files.map((f) => ({ path: f.path, status: f.status, additions: f.additions, deletions: f.deletions })) } };
       } catch (e) {
         return { ...base, stat: null, error: (e as Error).message };

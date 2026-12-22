@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { PriceBook, pricingFrom } from "../prices/index.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml } from "./config.ts";
 import { spawnCollect } from "./process.ts";
-import type { RuntimeRegistry } from "./registry.ts";
+import { specOnMachine, type RuntimeRegistry } from "./registry.ts";
 import { MODEL_TIERS, type CodexCliSpec, type ModelTier, type RuntimeSpec, type TierModels } from "./types.ts";
 import { hostShell } from "../host-tools.ts";
 
@@ -88,9 +88,10 @@ type Machine = { host?: string; bin: string };
 
 /** Agent runs and chat are always local; completions go to the runtime's ssh host and to the `machines:` logins (`hosts`). */
 function machinesOf(spec: CodexCliSpec, hosts: string[] = []): Machine[] {
-  const bin = (spec.bin.length ? spec.bin : ["codex"]).map(quote).join(" ");
-  const remote = [...new Set([...(spec.sshHost ? [spec.sshHost] : []), ...hosts])];
-  return [{ bin }, ...remote.map((host) => ({ host, bin }))];
+  const command = (s: CodexCliSpec) => (s.bin.length ? s.bin : ["codex"]).map(quote).join(" ");
+  const bin = command(spec);
+  const there = command(specOnMachine(spec));
+  return [{ bin }, ...(spec.sshHost ? [{ host: spec.sshHost, bin }] : []), ...[...new Set(hosts)].filter((h) => h !== spec.sshHost).map((host) => ({ host, bin: there }))];
 }
 
 async function readCatalog(run: Run, m: Machine): Promise<CatalogModel[]> {
@@ -207,12 +208,8 @@ export async function codexUpgrade(opts: UpgradeOptions): Promise<UpgradeResult>
 
   if (opts.dryRun) return result;
   if (opts.restart) {
-    // With an injected runner (tests), the Server's systemd unit as before; otherwise the
-    // service that runs this workspace, under systemd, launchd or the Task Scheduler.
-    const restart = opts.restartService ?? (opts.run ? async () => {
-      const r = await run(["systemctl", "--user", "restart", "ai-space"], { timeoutMs: 60_000 });
-      if (r.code !== 0) throw new Error(r.stderr.trim() || `exit ${r.code}`);
-    } : async () => {
+    // The service that runs this workspace, under systemd, launchd or the Task Scheduler.
+    const restart = opts.restartService ?? (async () => {
       const { realServiceDeps, serviceRestart } = await import("../services/server.ts");
       await serviceRestart({ ...realServiceDeps(), env: { ...process.env, SPACE_HOME: opts.home } });
     });

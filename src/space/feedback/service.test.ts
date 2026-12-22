@@ -218,6 +218,28 @@ describe("fixing", () => {
     expect([store.get(2)!.status, store.get(3)!.status]).toEqual(["review", "skipped"]);
   });
 
+  test("a fix that ends while a request's task is being made does not take the request without it", async () => {
+    const todo = fakeTodo();
+    let release: (() => void) | undefined;
+    const add = todo.sink.add.bind(todo.sink);
+    const { service, fixer, store } = setup({ todo });
+    await service.submit("ai-todo", body("one"), UA);
+    todo.sink.add = async (draft) => {
+      await new Promise<void>((r) => (release = r));
+      return add(draft);
+    };
+    const second = service.submit("ai-todo", body("two"), UA);
+    await until(() => release !== undefined);
+    await fixer.end("run-1", { text: RESULT("not-fixed") });
+    await service.idle();
+    expect(fixer.starts).toHaveLength(1);
+    expect(store.get(2)).toMatchObject({ status: "queued", todoId: null });
+    release!();
+    await second;
+    await until(() => store.get(2)!.status === "fixing");
+    expect(store.get(2)).toMatchObject({ runId: "run-2", todoId: 302 });
+  });
+
   test("later, then a batch from Settings; a run that errors is not fixed", async () => {
     const { service, fixer, store } = setup();
     store.saveSettings({ mode: "later" });
@@ -369,6 +391,20 @@ describe("fixing", () => {
     await service.idle();
     expect(store.get(1)!.status).toBe("failed");
     expect(store.get(1)!.note).toContain("local changes");
+  });
+
+  test("on a peer: a fix that was not pushed is not ready for review", async () => {
+    const { service, fixer, store, deploys, todo } = setup();
+    store.saveSettings({ machine: "hub" });
+    for (const [i, pushed] of ['"pushed":false', '"commit":"abc1234"'].entries()) {
+      await service.submit("ai-todo", body(`request ${i}`), UA);
+      await fixer.end(`run-${i + 1}`, { text: `RESULT: {"status":"fixed","summary":"did it",${pushed}}` });
+      await service.idle();
+      expect(store.get(i + 1)).toMatchObject({ status: "failed", note: expect.stringContaining("没有把修复推送到 origin") });
+    }
+    expect(deploys).toEqual([]);
+    expect(todo.calls.filter((c) => c.capability === "status").map((c) => (c.body as { status: string }).status)).toEqual(["doing", "doing"]);
+    expect(todo.calls.map((c) => String((c.body as { content?: string }).content ?? "")).join("\n")).not.toContain("等你验收");
   });
 
   test("an engineer that cannot start fails the feedback with the reason; an older ai-todo without status still works", async () => {
@@ -573,5 +609,21 @@ describe("following the task", () => {
     expect(reads).toEqual([1, 1]);
     await service.syncTodos(true);
     expect(reads).toEqual([1, 1, 1]);
+  });
+
+  test("a row nothing happened to for a day asks once an hour, and rows without a task leave the others their place", async () => {
+    let now = Date.now();
+    const { store, service, reads } = make({ 1: "review", 2: "review" }, { now: () => now });
+    rows(store, [{ status: "review", todoId: 1 }]);
+    store["db"].query("UPDATE feedback SET created_at = 1, updated_at = 1").run();
+    rows(store, [...Array.from({ length: 510 }, () => ({ status: "failed", todoId: null })), { status: "review", todoId: 2 }]);
+    for (let i = 0; i < 3; i++) {
+      await service.syncTodos();
+      now += 61_000;
+    }
+    expect(reads).toEqual([2, 1, 2, 2]);
+    now += 3600_000;
+    await service.syncTodos();
+    expect(reads.slice(4)).toEqual([2, 1]);
   });
 });

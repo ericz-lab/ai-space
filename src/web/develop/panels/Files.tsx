@@ -158,7 +158,11 @@ function Viewer({ t, session, path, line, changed, onBack }: { t: T; session: nu
   useEffect(() => {
     setF(null);
     setErr("");
-    loadFile(session, path).then(setF, (e: Error) => setErr(e.message));
+    let gone = false;
+    loadFile(session, path).then((d) => !gone && setF(d), (e: Error) => !gone && setErr(e.message));
+    return () => {
+      gone = true;
+    };
   }, [session, path]);
   // Scrolled to the line asked for, once the text is there.
   useEffect(() => {

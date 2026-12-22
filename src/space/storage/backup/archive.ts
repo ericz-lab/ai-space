@@ -1,4 +1,5 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
+import { join } from "node:path";
 
 /**
  * The archive step: one `tar` stream compressed by `zstd`, both spawned as
@@ -33,14 +34,19 @@ export async function extractArchive(archivePath: string, toDir: string): Promis
   await pipe(["zstd", "-dc", archivePath], ["tar", "-xf", "-", "-C", tarDir(toDir)]);
 }
 
-/** File paths inside the archive, relative, directories left out. */
-export async function listArchive(archivePath: string): Promise<string[]> {
-  const text = await pipe(["zstd", "-dc", archivePath], ["tar", "-tf", "-"]);
-  return text
-    .split("\n")
-    .map((l) => l.trim().replace(/^\.\//, ""))
-    .filter((l) => l && l !== "." && !l.endsWith("/"))
-    .sort();
+/**
+ * The files under an unpacked archive, relative with `/`, directories left out. Read from the disk and
+ * not from `tar -t`: tar prints a name for people, so without a UTF-8 locale (a LaunchAgent, a systemd
+ * unit) every non-ASCII byte comes out as an octal escape and no longer matches the manifest.
+ */
+export async function unpackedFiles(dir: string, at = ""): Promise<string[]> {
+  const out: string[] = [];
+  for (const entry of await readdir(join(dir, at), { withFileTypes: true })) {
+    const path = at ? `${at}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) out.push(...(await unpackedFiles(dir, path)));
+    else out.push(path);
+  }
+  return out.sort();
 }
 
 export async function hashFile(path: string): Promise<{ bytes: number; sha256: string }> {
@@ -58,13 +64,12 @@ export async function hashFile(path: string): Promise<{ bytes: number; sha256: s
 
 /**
  * `first | second`, failing when either side fails (a shell pipeline reports only the second, so a
- * tar that stopped halfway would leave a short archive that looks fine). Returns the second's stdout.
+ * tar that stopped halfway would leave a short archive that looks fine).
  */
-async function pipe(first: string[], second: string[]): Promise<string> {
+async function pipe(first: string[], second: string[]): Promise<void> {
   const a = Bun.spawn(first, { stdout: "pipe", stderr: "pipe" });
-  const b = Bun.spawn(second, { stdin: a.stdout, stdout: "pipe", stderr: "pipe" });
-  const [out, errA, errB, codeA, codeB] = await Promise.all([
-    new Response(b.stdout).text(),
+  const b = Bun.spawn(second, { stdin: a.stdout, stdout: "ignore", stderr: "pipe" });
+  const [errA, errB, codeA, codeB] = await Promise.all([
     new Response(a.stderr).text(),
     new Response(b.stderr).text(),
     a.exited,
@@ -76,5 +81,4 @@ async function pipe(first: string[], second: string[]): Promise<string> {
   if (codeA !== 0 && !brokenPipe) throw new Error(`${first[0]} exited with ${codeA}: ${errA.trim()}`);
   if (codeB !== 0) throw new Error(`${second[0]} exited with ${codeB}: ${errB.trim() || errA.trim()}`);
   if (codeA !== 0) throw new Error(`${first[0]} exited with ${codeA}: ${errA.trim()}`);
-  return out;
 }

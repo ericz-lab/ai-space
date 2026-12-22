@@ -3,7 +3,7 @@ import { createClaudeCode } from "./claude-code.ts";
 import { claudeLiveArgs } from "./claude-live.ts";
 import { createCodexCli } from "./codex-cli.ts";
 import { codexLivePolicy } from "./codex-live.ts";
-import { lineTooLong, readLines } from "./live.ts";
+import { lineTooLong, readLines, rememberCall } from "./live.ts";
 import { fakeLiveBin } from "./testing-live.ts";
 import type { ChatHandle, ChatTurn, RuntimeAdapter } from "./types.ts";
 
@@ -304,4 +304,13 @@ test("Codex: each turn names its id, the context while it runs, and a fork throu
   const fork = turn(rt, { message: "four", sessionId: first.sid!, fork: true });
   await fork.done;
   expect(JSON.stringify(ofType(fork, "assistant"))).not.toContain("[through");
+});
+
+test("a chat remembers its newest tool calls and forgets the oldest past the cap", () => {
+  const calls = new Map<string, number>();
+  for (let i = 0; i < 600; i++) rememberCall(calls, `t${i}`, i);
+  expect(calls.size).toBe(500);
+  expect(calls.has("t99")).toBe(false);
+  expect(calls.get("t100")).toBe(100);
+  expect(calls.get("t599")).toBe(599);
 });

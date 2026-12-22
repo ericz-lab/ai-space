@@ -108,3 +108,84 @@ test("a restored conversation follows its running turn and keeps the marks of th
   expect(c.state.msgs[0]).toMatchObject({ role: "user", text: "wait", carried: ["context"] });
   expect(c.state.msgs).toHaveLength(2);
 });
+
+/** A Space whose session `s1` has a turn running until `end()`, and which takes no steer. */
+function runningSession() {
+  let end: () => void = () => {};
+  const held = new Promise<void>((r) => { end = r; });
+  const sent: string[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (url.includes("/sessions/")) return Response.json({ ok: true, messages: [{ role: "user", text: "wait" }] });
+    if (url.includes("/runs?recent")) return Response.json({ ok: true, runs: [{ id: "r1", sessionId: "s1", status: "running", message: "wait" }] });
+    if (url.includes("/steer")) return Response.json({ error: "no steer" }, { status: 409 });
+    if (url.includes("/stop")) return Response.json({ ok: true });
+    if (url.includes("/chat")) {
+      sent.push(JSON.parse(String(init?.body)).message);
+      return new Response(`data: {"type":"done"}\n\n`, { headers: { "x-run-id": "r2" } });
+    }
+    return new Response(new ReadableStream({
+      async start(c) {
+        await held;
+        c.enqueue(new TextEncoder().encode(`data: {"type":"done"}\n\n`));
+        c.close();
+      },
+    }));
+  }) as typeof fetch;
+  return { end, sent };
+}
+const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await Bun.sleep(5); };
+
+test("a message that waited for a followed turn is sent when that turn ends", async () => {
+  const space = runningSession();
+  const c = new Conversation("/_space/assistant?machine=", () => "", (k) => k);
+  await c.restore("s1");
+  await until(() => c.state.busy);
+  await c.send({ message: "then this" });
+  expect(c.state.msgs.at(-1)).toMatchObject({ role: "user", text: "then this", queued: true });
+  space.end();
+  await until(() => !c.state.busy);
+  expect(space.sent).toEqual(["then this"]);
+  expect(c.state.msgs.find((m) => m.role === "user" && m.text === "then this")).toMatchObject({ queued: false });
+});
+
+test("a followed turn that was stopped leaves the next one stoppable", async () => {
+  const space = runningSession();
+  const c = new Conversation("/_space/assistant?machine=", () => "", (k) => k);
+  await c.restore("s1");
+  await until(() => c.state.busy);
+  await c.stop();
+  expect(c.state.stopping).toBe(true);
+  space.end();
+  await until(() => !c.state.busy);
+  expect(c.state).toMatchObject({ busy: false, stopping: false });
+});
+
+test("a message refused by a turn that ended meanwhile is sent, not left waiting", async () => {
+  const space = runningSession();
+  const c = new Conversation("/_space/assistant?machine=", () => "", (k) => k);
+  await c.restore("s1");
+  await until(() => c.state.busy);
+  const answer = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (url.includes("/steer")) { space.end(); await until(() => !c.state.busy); }
+    return answer(url, init);
+  }) as typeof fetch;
+  await c.send({ message: "late" });
+  expect(space.sent).toEqual(["late"]);
+  expect(c.state.msgs.filter((m) => m.role === "user" && m.text === "late")).toHaveLength(1);
+});
+
+test("a transcript that comes after a new conversation was started is left out", async () => {
+  let answer: () => void = () => {};
+  const held = new Promise<void>((r) => { answer = r; });
+  globalThis.fetch = (async () => {
+    await held;
+    return Response.json({ ok: true, messages: [{ role: "user", text: "old" }] });
+  }) as unknown as typeof fetch;
+  const c = new Conversation("/_space/assistant?machine=", () => "", (k) => k);
+  const restoring = c.restore("s1");
+  c.reset();
+  answer();
+  await restoring;
+  expect(c.state).toMatchObject({ sid: null, msgs: [], started: false });
+});

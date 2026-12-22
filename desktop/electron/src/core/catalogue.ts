@@ -1,10 +1,8 @@
-import { rank, opensByDefault, type Candidate } from "../../../../src/space/shortcuts/ranking.ts";
 import { type CardAction, type WidgetBlock, type WidgetViewDef, dedupeActionIds, sanitizeActions, sanitizeBlocks, sanitizeViews } from "../../../../src/space/panel/blocks.ts";
 import type { Align, Frame } from "../../../../src/web/widgets/widget-layout.ts";
 import type { Screen } from "../../../../src/space/panel/layout.ts";
-import { seedScreens } from "../../../../src/web/screens.ts";
 import { type AgentGroup, groupAgents, primaryIds } from "./agents.ts";
-import { escapeSegment, resolveUrl } from "./url.ts";
+import { resolveUrl } from "./url.ts";
 
 /**
  * The Space's catalogue as the client's main process reads it: `GET /api/apps`, `/api/agents`,
@@ -79,14 +77,6 @@ export type Entry = {
 };
 
 export const entryKey = (e: Pick<Entry, "kind" | "ref">) => `${e.kind}:${e.ref}`;
-
-/** The widest corner the stylesheet has a class for (`.icon-r1` … `.icon-r<max>`, app/style.ts). */
-export const ICON_RADIUS_MAX = 32;
-
-/** The style class of the shape an icon's picture is cut to: a circle for an agent, a rounded square with a corner of 0.26 of its side for the rest. */
-export function iconShape(size: number, round = false): string {
-  return round ? "icon-round" : `icon-r${Math.min(ICON_RADIUS_MAX, Math.max(1, Math.round(size * 0.26)))}`;
-}
 
 export type Catalogue = {
   apps: Entry[];
@@ -257,16 +247,6 @@ export function entriesByKey(c: Catalogue): Map<string, Entry> {
   return byKey;
 }
 
-/** The home screen a panel with no screens yet seeds: its own tiles, then the first apps, agents and widgets. */
-export function seededScreens(c: Catalogue): Screen[] {
-  return seedScreens(c.apps.map((a) => a.ref), c.agents.map((a) => a.ref), c.widgets.map((w) => w.id));
-}
-
-/** The panel's screens as a browser shows them: the stored ones, or the home screen it would seed. */
-export function panelScreens(c: Catalogue): Screen[] {
-  return c.screens ?? seededScreens(c);
-}
-
 /**
  * The page of an app or widget with `{lang}` filled in, resolved against the Space; http(s) only.
  * `{accent}` (docs/ui-kit.md#accent) is filled with nothing: this client follows the desktop's own
@@ -276,80 +256,4 @@ export function pageUrl(link: string | undefined, space: string, lang: string): 
   if (!link) return undefined;
   const url = resolveUrl(link.replace(/\{lang\}/g, lang).replace(/\{accent\}|%7Baccent%7D/g, ""), space);
   return url && /^https?:\/\//i.test(url) ? url : undefined;
-}
-
-/** The route base of an agent's chat: local, or forwarded to the peer that owns it. */
-export function agentBase(a: Pick<Agent, "app" | "name" | "peer">): string {
-  const prefix = a.peer ? `/api/peers/${escapeSegment(a.peer)}` : "/api";
-  return `${prefix}/agents/${escapeSegment(a.app)}/${escapeSegment(a.name)}`;
-}
-
-// Search: every word of the query in the title, description or id, in every language of the entry
-// (as the iPhone's CatalogueSearch), and the command box's ranking shared with the web panel (ranking.ts).
-
-export function fold(s: string): string {
-  return s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLocaleLowerCase();
-}
-
-function candidate(e: Entry): Candidate & { entry: Entry } {
-  const names = [e.title, ...Object.values(e.i18n ?? {}).map((t) => t?.title ?? "").filter(Boolean), e.ref].map(fold);
-  const text = fold([e.detail ?? "", ...Object.values(e.i18n ?? {}).map((t) => t?.description ?? "")].join("\n"));
-  return { names, text, ...(e.peer ? { peer: e.peer } : {}), entry: e };
-}
-
-/** The matching entries, best names first (the web panel's omnibox rules). */
-export function search(query: string, entries: Entry[], limit = 50): Entry[] {
-  return rank(fold(query), entries.map(candidate), limit).map((c) => c.entry);
-}
-
-/** Return opens the best match when its name holds the whole query; anything else asks the assistant. */
-export function opensFirst(query: string, first: Entry | undefined): boolean {
-  return Boolean(first) && opensByDefault(fold(query), candidate(first!));
-}
-
-/** A widget's state in a few short lines: its blocks' values, else the first items of its list. */
-export function widgetLines(w: Widget, lang: string, max = 4): string[] {
-  if (w.error) return [w.error];
-  const text = (t: unknown): string => (typeof t === "string" ? t : isObj(t) ? (str(t[lang]) ?? str(Object.values(t)[0]) ?? "") : "");
-  if (w.blocks?.length) {
-    return w.blocks.slice(0, max).map((b) => {
-      const label = text(b.label);
-      let value = "";
-      switch (b.type) {
-        case "metric":
-          value = text(b.display) || formatNumber(b.value, b.format, b.decimals, b.currency, lang) + (b.unit ? ` ${text(b.unit)}` : "");
-          break;
-        case "progress":
-          value = text(b.display) || (b.value === null ? "—" : `${formatNumber(b.value, b.format, b.decimals, b.currency, lang)} / ${formatNumber(b.max, b.format, b.decimals, b.currency, lang)}`);
-          break;
-        case "gauge":
-          value = text(b.display) || formatNumber(b.value, undefined, undefined, undefined, lang);
-          break;
-        case "status":
-          value = text(b.value);
-          break;
-        case "trend": {
-          const last = [...b.points].reverse().find((p) => p.v !== null);
-          value = last ? formatNumber(last.v, b.format, b.decimals, b.currency, lang) : "—";
-          break;
-        }
-      }
-      return label ? `${label}: ${value}` : value;
-    });
-  }
-  return (w.items ?? []).slice(0, max).map((i) => i.text);
-}
-
-export function formatNumber(v: number | null | undefined, format?: string, decimals?: number, currency?: string, lang = "en"): string {
-  if (v === null || v === undefined || !Number.isFinite(v)) return "—";
-  const locale = lang === "zh" ? "zh-CN" : "en";
-  const opts: Intl.NumberFormatOptions = decimals !== undefined ? { minimumFractionDigits: decimals, maximumFractionDigits: decimals } : { maximumFractionDigits: 2 };
-  try {
-    if (format === "percent") return new Intl.NumberFormat(locale, { ...opts, style: "percent" }).format(v);
-    if (format === "currency" && currency) return new Intl.NumberFormat(locale, { ...opts, style: "currency", currency }).format(v);
-    if (format === "compact") return new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(v);
-    return new Intl.NumberFormat(locale, opts).format(v);
-  } catch {
-    return String(v);
-  }
 }

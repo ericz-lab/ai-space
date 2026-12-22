@@ -3783,7 +3783,6 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-menu.up { top: auto; bottom: calc(100% + 4px); } /* Near the list's foot it opens upwards */
 /* The tab list inside the strip; it scrolls itself, so a tab that does not fit stops short of the window's close button instead of running under it. */
 .develop-tablist { display: flex; align-items: center; gap: inherit; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.develop-side-foot { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--hairline); font-size: 12px; color: var(--muted); }
 /* Archived sessions with the others, the new session's model, the checks by name */
 .develop-tag { flex: none; display: inline-block; margin-inline: 2px 4px; padding: 0 5px; border-radius: 5px; background: var(--fill-on); color: var(--muted); font-size: 10px; font-weight: 600; line-height: 16px; font-family: inherit; white-space: nowrap; vertical-align: 1px; }
 .develop-head-sub > .develop-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* A long branch gives way, so the Archived tag after it stays whole at 375 px */
@@ -3822,8 +3821,6 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .develop-col { width: 100%; max-width: 760px; margin: 0 auto; padding: 20px 24px 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; }
 .develop-first { text-align: center; margin: 40px 0; overflow-wrap: anywhere; }
-.develop-person.queued { opacity: 0.7; border-style: dashed; }
-.develop-person.queued small { display: block; font-size: 11px; color: var(--muted); }
 .develop-agent { width: 100%; }
 .develop-live { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .develop-live .btn2 { margin-left: auto; }
@@ -4063,7 +4060,6 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   .develop-cmd small { display: none; }
   .develop-ring-pop { width: min(250px, calc(100vw - 28px)); }
   .develop-queued-now { padding: 2px 4px; }
-  .develop-hint.develop-draft-lost { display: flex; }
 }
 
 /* ---------- Develop: panels ---------- */
@@ -4076,7 +4072,6 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-tabbody { flex: 1; min-height: 0; overflow: auto; }
 .develop-panel-title { margin: 0 0 6px; font-weight: 600; }
 .develop-panel-where { margin: 12px 0 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-.develop-panel-none { padding: 24px 18px; }
 /* ---------- Develop: the panels' tabs (docs/develop.md#panels; develop/panels/*.tsx) ----------
    The width is dragged at the left edge on a wide page (--develop-panels-w, kept in this browser);
    narrower, the panel lies over the centre or is a sheet and keeps the foundation's size. The Changes
@@ -4157,7 +4152,6 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .dp-image { padding: 12px; }
 .dp-image img { display: block; max-width: 100%; height: auto; margin: 0 auto; background: repeating-conic-gradient(var(--fill-on) 0 25%, transparent 0 50%) 0 0 / 16px 16px; border-radius: 6px; }
 /* Terminal: the shell fills the tab; the key row sits under it on a phone. */
-.develop-tabbody:has(> .dp-term) { overflow: hidden; display: flex; flex-direction: column; }
 .dp-term { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .dp-term-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--hairline); font-size: 12px; }
 .dp-term-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); }
@@ -4301,7 +4295,6 @@ label.dp-check-name { cursor: pointer; }
   .develop-body.has-panels .develop-panels { background: var(--solid); top: auto; left: 0; width: auto; height: min(70%, 520px); border-left: 0; border-top: 1px solid var(--hairline); border-radius: 14px 14px 0 0; }
   .develop-col { padding: 14px 12px 10px; }
   .develop-compose { padding: 0 10px max(10px, env(safe-area-inset-bottom)); }
-  .develop-hint { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .develop-side { transition: none !important; } }
 /* ---- Develop: usage and status (docs/develop.md#usage-and-status) ---- */

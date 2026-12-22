@@ -6,8 +6,8 @@ import type { ChatImage } from "../agents/images.ts";
  * says which of the three operations it supports; the registry names the
  * configured runtimes and resolves a `runtime/model` string to one of them.
  *
- * What a runtime is: a coding agent's CLI (Claude Code today, others next)
- * or a bare model API. A CLI runtime carries the machine's own login, so the
+ * What a runtime is: a coding agent's CLI (Claude Code, Codex, ...) or a bare
+ * model API. A CLI runtime carries the machine's own login, so the
  * transport matters: `complete` may borrow another machine's login over ssh,
  * while agent runs and chats need the app directory and run where ai-space
  * runs.
@@ -25,13 +25,13 @@ export const RUNTIME_NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
  */
 export type Backend = "local" | `ssh:${string}` | "api" | `peer:${string}` | "gateway";
 
+/** An ssh destination: a host, alias or user@host. It must not start with `-`, or ssh reads it as an option. */
+export const SSH_HOST_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._@-]*$/;
+
 /**
  * A machine's name in a model string (`box:codex/basic`, docs/model-machines.md): a peer
  * (`SPACE_PEER_<NAME>`) or an ssh login under `machines:` in runtimes.yaml.
  */
-/** An ssh destination: a host, alias or user@host. It must not start with `-`, or ssh reads it as an option. */
-export const SSH_HOST_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._@-]*$/;
-
 export const MACHINE_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 /** An ssh login that runs this space's runtimes for answers (`machines:` in runtimes.yaml). */

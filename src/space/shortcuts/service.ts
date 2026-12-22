@@ -275,8 +275,10 @@ export class Shortcuts {
     const task = this.opts.scheduler.getTask(run.taskId);
     if (!task) return this.store.patchRun(run.id, { status: "error", error: "the task was removed", endedAt: this.now() })!;
     if (task.state.runningAt === run.taskStartedAt) return run;
-    const done = this.opts.scheduler.listRuns(run.taskId, 50).find((r) => r.startedAt === run.taskStartedAt);
-    if (!done) return run;
+    // Every run the scheduler keeps of the task: a busy one may have run many times since.
+    const done = this.opts.scheduler.listRuns(run.taskId, Infinity).find((r) => r.startedAt === run.taskStartedAt);
+    // The scheduler records a run as it ends, so no record of one that is not going means it was pruned: end the row, or it stays running for good.
+    if (!done) return this.store.patchRun(run.id, { status: "error", error: "how the task ended is not known: its run record is gone", endedAt: this.now() })!;
     const prev = run.result?.kind === "task" ? run.result : undefined;
     const result: RunResult = { kind: "task", taskId: task.id, task: prev?.task ?? `${task.app} · ${task.name}`, startedAt: new Date(done.startedAt).toISOString(), runId: done.id, status: done.status === "error" ? "error" : "ok", ...(done.error ? { error: done.error } : {}), ...(done.output ? { output: done.output.slice(-2000) } : {}) };
     return this.store.patchRun(run.id, { status: done.status === "error" ? "error" : "ok", result, ...(done.error ? { error: done.error } : {}), endedAt: done.endedAt })!;

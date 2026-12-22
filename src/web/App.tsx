@@ -1100,7 +1100,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
       <Library
         apps={apps}
         agents={shownAgents}
-        widgets={widgets}
+        widgets={prefs.noWidget ? [] : widgets}
         builtins={builtins}
         builtinPages={PAGES_IN_TABS}
         screens={rows}

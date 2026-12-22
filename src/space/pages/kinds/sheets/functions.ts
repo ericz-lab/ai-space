@@ -510,6 +510,7 @@ export const FUNCTIONS: Record<string, Fn> = {
     if (args.length < 4) return s.split(from).join(to);
     const k = n1(args, 3, book);
     if (isErr(k)) return k;
+    if (Math.trunc(k) < 1) return err("#VALUE!");
     let at = -1;
     for (let n = 0; n < Math.trunc(k); n++) {
       at = s.indexOf(from, at + 1);

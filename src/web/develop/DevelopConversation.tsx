@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef } from "react";
 import type { SessionView } from "./develop-api.ts";
 import { STATE_GLYPH } from "./develop-rules.ts";
 import type { DevTurn } from "./develop-turns.ts";
@@ -54,7 +54,8 @@ function EndedTurn({ session, error }: { session: SessionView; error: string | n
   );
 }
 
-function TurnView({ turn, onAnswer, onFork, last, onRewind }: { turn: DevTurn; onAnswer?: Answer; onFork?: () => void; last: boolean; onRewind?: (turn: DevTurn) => void }) {
+/** Memoised: a turn of the history keeps its identity while another one runs, so a word that comes draws only that one. */
+const TurnView = memo(function TurnView({ turn, onAnswer, onFork, last, onRewind }: { turn: DevTurn; onAnswer?: Answer; onFork?: () => void; last: boolean; onRewind?: (turn: DevTurn) => void }) {
   const { t } = useLang();
   // Rewind: "Rewind to here" on a message of the person's that the record names.
   const rewind = onRewind && turn.uuid ? <button type="button" className="develop-copy" title={t("develop.rw.hereHint")} onClick={() => onRewind(turn)}>{t("develop.rw.here")}</button> : null;
@@ -64,17 +65,15 @@ function TurnView({ turn, onAnswer, onFork, last, onRewind }: { turn: DevTurn; o
       <AgentTurn turn={turn} onAnswer={onAnswer} onFork={onFork} last={last} />
     </>
   );
-}
+});
 
 const NO_STRETCHES: Stretch[] = [];
 
-export default function DevelopConversation({ session, transcript, runError, queued, onAnswer, onStop, stopping, onOpenFile = noop, onReview = noop, onFork, cliStretches = NO_STRETCHES, rewinds, onRewind }: {
+export default function DevelopConversation({ session, transcript, runError, onAnswer, onStop, stopping, onOpenFile = noop, onReview = noop, onFork, cliStretches = NO_STRETCHES, rewinds, onRewind }: {
   session: SessionView;
   transcript: Transcript;
   /** The newest run's error, when it failed. */
   runError: string | null;
-  /** Messages waiting for the running turn to end. */
-  queued: string[];
   onAnswer: Answer;
   onStop: () => void;
   stopping: boolean;
@@ -94,7 +93,12 @@ export default function DevelopConversation({ session, transcript, runError, que
   const box = useRef<HTMLDivElement>(null);
   const { history, live } = transcript;
   const turns = history ?? [];
-  const actions = useMemo<TranscriptActions>(() => ({ cwd: session.cwd, onOpenFile, onReview }), [session.cwd, onOpenFile, onReview]);
+  // The page's handlers are new on every render; what the turns get stays the same and calls the newest.
+  const handlers = useRef({ onOpenFile, onReview, onFork, onRewind });
+  handlers.current = { onOpenFile, onReview, onFork, onRewind };
+  const actions = useMemo<TranscriptActions>(() => ({ cwd: session.cwd, onOpenFile: (path, line) => handlers.current.onOpenFile(path, line), onReview: (turnId) => handlers.current.onReview(turnId) }), [session.cwd]);
+  const fork = useCallback(() => handlers.current.onFork?.(), []);
+  const rewind = useCallback((turn: DevTurn) => handlers.current.onRewind?.(turn), []);
   const lastSteps = live?.steps ?? [];
   const lastStep = lastSteps.at(-1);
   const size = turns.length + lastSteps.length + (lastStep?.kind === "text" ? lastStep.text.length : 0);
@@ -118,7 +122,7 @@ export default function DevelopConversation({ session, transcript, runError, que
             <Fragment key={turn.id}>
               {marks.before.get(i)?.map((m) => <CliMark key={m.from} stretch={m} />)}
               {markers.get(turn.id)?.map((r) => <RewindMarker key={r.id} record={r} here={r.turnUuid === turn.uuid} />)}
-              <TurnView turn={turn} last={i === lastReply && !session.forkOf} {...(session.sid ? { onFork } : {})} {...(live ? {} : { onRewind })} />
+              <TurnView turn={turn} last={i === lastReply && !session.forkOf} {...(session.sid && onFork ? { onFork: fork } : {})} {...(!live && onRewind ? { onRewind: rewind } : {})} />
             </Fragment>
           ))}
           {marks.after.map((m) => <CliMark key={m.from} stretch={m} />)}
@@ -131,7 +135,6 @@ export default function DevelopConversation({ session, transcript, runError, que
             </>
           )}
           {!live && <EndedTurn session={session} error={runError} />}
-          {queued.map((q, i) => <PersonMessage key={i} text={q} queued />)}
         </div>
       </div>
     </TranscriptContext.Provider>

@@ -89,7 +89,8 @@ read, listed or written by its routes ([Paths](#paths)).
 ## Data
 
 In the Space's SQLite database (`src/space/develop/store.ts`); instants are unix milliseconds in the
-tables and UTC ISO strings in the routes ([time.md](time.md)).
+tables and UTC ISO strings in the routes ([time.md](time.md)), except in the
+[rewind routes](#checkpoints-and-rewind), which answer their records' `at` and `undoneAt` as stored.
 
 | table | columns |
 | --- | --- |
@@ -233,8 +234,8 @@ to open a session ([panel.md](panel.md#panel-links)). Three regions:
   dropped or attached pictures (four at most), the model, effort and permission pills (kept on the
   session), Enter to send; while a turn runs Enter adds the message to it and Alt+Enter queues it
   until the turn ends (a message the turn cannot take is queued too).
-- **The panels** (`DevelopPanels.tsx`): a tab strip, Changes, Files, Terminal and Pull request
-  ([Panels](#panels) below).
+- **The panels** (`DevelopPanels.tsx`): a tab strip, Changes, Files and Pull request ([Panels](#panels)
+  below); the terminal and the preview are tabs of the centre ([The centre](#the-centre)).
 
 The page reads `GET /api/develop` again on each piece of news from `GET /api/develop/watch` while
 it shows ([Usage and status](#usage-and-status)), follows the open session's run
@@ -306,8 +307,8 @@ What each runtime reports, found in the adapters and, for Claude Code 2.1.340, w
   command list (ACP's `available_commands_update` is not read by them), so the group is empty and
   nothing is invented; the project's skills are offered as sentences naming their file.
 
-The composer reads the commands event from the session's newest run (`followRun`, replayed while
-the Space keeps the run, 10 minutes) and keeps it in `localStorage` (`develop.report.<id>`), so the
+The composer reads the commands event from the session's newest run (the stream the
+transcript follows while it runs; one that ended is replayed while the Space keeps it, 10 minutes) and keeps it in `localStorage` (`develop.report.<id>`), so the
 list survives a reload; before the first turn of a session only the page's commands and the
 project's skills show.
 
@@ -317,8 +318,9 @@ While a turn runs, Enter adds the message to it where the runtime takes that (`c
 Alt+Enter queues it; a runtime without steering queues on Enter. The queued messages show above the
 box, each with Send now (added to the running turn, or a new turn when none runs), move up, move
 down, edit in place (Enter saves, Escape cancels; emptied, it goes) and remove. The queue belongs to
-the page (`Develop.tsx`), which sends it, joined, when the turn ends; the conversation no longer
-draws it a second time.
+the page (`Develop.tsx`), which sends it, joined, when the turn ends, also while another session is
+open; the conversation no longer draws it a second time. A queue the Space refuses (a budget, a
+limit) comes back above the box with the reason, and waits for Send now or the end of a later turn.
 
 ### History and drafts
 
@@ -471,7 +473,7 @@ git repository records nothing.
   repository of the session's directory.
 - **The commit**: the whole working tree as it was before the turn, tracked and untracked files
   (ignored ones left out), its parent `HEAD` (none in a repository without commits), author and
-  committer `ai-space <ai-space@localhost>` at the snapshot's time, unsigned, subject
+  committer `ai-space <develop@ai-space.invalid>` at the snapshot's time, unsigned, subject
   `space develop: session <s>, turn <n>, run <runId>`.
 - **How**: a copy of the person's index in a temporary file (`GIT_INDEX_FILE`), `git add --all`
   into it, `write-tree`, `commit-tree`, `update-ref <ref> <commit> ""` (create only). The person's
@@ -884,7 +886,7 @@ and `develop:<id>:end`):
 - with the setting `all`, when a turn ends (`success`) or fails (`warn`), except a stopped one.
 
 Not while the session is open in a visible page (the watch stream's `open`). The setting is in
-the sidebar's foot: all, needs-you (default), off. The link is `#develop=<id>` and the reply target
+the sidebar's view options: all, needs-you (default), off. The link is `#develop=<id>` and the reply target
 is `{ kind: "develop", session }` ([notify.md](notify.md#replying-from-the-inbox)): a reply steers
 the running turn or starts the next one, and an approval or question is answered from the inbox,
 with "Allow for this session" when the request offers that scope, as on the page.

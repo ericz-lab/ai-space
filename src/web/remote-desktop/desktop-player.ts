@@ -606,9 +606,10 @@ export class DesktopPlayer {
       if (down) this.keysDown.add(code);
       else this.keysDown.delete(code);
       this.send({ type: "key", code, key: e.key.length === 1 ? e.key : "", down });
-      // A Mac browser sends no keyup for a key released while ⌘ is down: ⌘C as Ctrl+C would leave C
-      // held on the machine. Letting go of ⌘ lets go of everything.
-      if (!down && this.metaAsCtrl && (e.code === "MetaLeft" || e.code === "MetaRight")) this.releaseKeys();
+      // A Mac browser sends no keyup for a key released while ⌘ is down, whatever ⌘ is sent as: ⌘C would
+      // leave C held on the machine. Letting go of ⌘ lets go of every key but the other modifiers, whose
+      // keyup does come (⇧ kept down between two ⌘Z).
+      if (!down && (e.code === "MetaLeft" || e.code === "MetaRight")) this.releaseKeys(true);
     };
     on("keydown", key);
     on("keyup", key);
@@ -634,8 +635,11 @@ export class DesktopPlayer {
     });
   }
 
-  private releaseKeys(): void {
-    for (const code of this.keysDown) this.send({ type: "key", code, key: "", down: false });
-    this.keysDown.clear();
+  private releaseKeys(keepModifiers = false): void {
+    for (const code of this.keysDown) {
+      if (keepModifiers && /^(Shift|Control|Alt|Meta)(Left|Right)$/.test(code)) continue;
+      this.send({ type: "key", code, key: "", down: false });
+      this.keysDown.delete(code);
+    }
   }
 }

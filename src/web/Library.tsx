@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { BuiltinIcons } from "../space/panel/builtin-icons.ts";
 import { isImgIcon, recordOpen, type AgentInfo, type AppInfo, type UsageRow, type WidgetInfo } from "./api.ts";
 import { appHref, useDirectHref } from "./direct.ts";
-import { type Key, type Lang, localized, searchKeyText, searchText, useLang } from "./i18n.ts";
+import { type Key, type Lang, keyTexts, localized, searchKeyText, searchText, useLang } from "./i18n.ts";
 import { pageHref } from "./panel-link.ts";
 import { BUILTIN_PAGES, BUILTINS, WIDGET_SIZES, type EntryKind, type Screen, entryKey, matches, parseKey } from "./screens.ts";
 import { Icon, Tile, Widget } from "./Tiles.tsx";
@@ -47,7 +47,7 @@ export function libraryEntries(lists: { apps: AppInfo[]; agents: AgentInfo[]; wi
   }
   for (const b of BUILTINS) {
     const x = BUILTIN_PAGES[b];
-    out.push({ key: entryKey("builtin", b), kind: "builtin", icon: lists.builtins[b], fallback: x.fallback, title: t(x.title), names: [...searchKeyText(x.title).split(" "), b], text: [searchKeyText(x.title, x.blurb), b].join(" "), kindLabel: t("status.builtIn"), href: lists.builtinPages ? pageHref(b) : undefined });
+    out.push({ key: entryKey("builtin", b), kind: "builtin", icon: lists.builtins[b], fallback: x.fallback, title: t(x.title), names: [...keyTexts(x.title), b], text: [searchKeyText(x.title, x.blurb), b].join(" "), kindLabel: t("status.builtIn"), href: lists.builtinPages ? pageHref(b) : undefined });
   }
   for (const a of lists.agents) {
     const shown = localized(lang, a);

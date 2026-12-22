@@ -11,7 +11,7 @@ import { jobFor } from "./cli.ts";
 import { listSnapshots, readSidecar } from "./catalog.ts";
 import { restoreSnapshot } from "./restore.ts";
 import { type BackupDeps, pruneApp, runBackup, stagingRoot } from "./run.ts";
-import { createArchive, listArchive } from "./archive.ts";
+import { createArchive, extractArchive, unpackedFiles } from "./archive.ts";
 import { excludeMatcher, splitPassword } from "./snapshot.ts";
 import { parseBackupSpec } from "./spec.ts";
 import { BackupStore } from "./store.ts";
@@ -247,11 +247,12 @@ describe("archive", () => {
     try {
       await expect(createArchive(join(dir, "missing"), join(dir, "a.tar.zst"))).rejects.toThrow(/tar exited/);
       await Bun.write(join(dir, "bad.tar.zst"), "not zstd");
-      await expect(listArchive(join(dir, "bad.tar.zst"))).rejects.toThrow(/zstd exited/);
+      await expect(extractArchive(join(dir, "bad.tar.zst"), join(dir, "bad"))).rejects.toThrow(/zstd exited/);
       await mkdir(join(dir, "stage"));
       await Bun.write(join(dir, "stage", "x.txt"), "x");
       await createArchive(join(dir, "stage"), join(dir, "ok.tar.zst"));
-      expect(await listArchive(join(dir, "ok.tar.zst"))).toEqual(["x.txt"]);
+      await extractArchive(join(dir, "ok.tar.zst"), join(dir, "ok"));
+      expect(await unpackedFiles(join(dir, "ok"))).toEqual(["x.txt"]);
     } finally {
       await removeTemp(dir);
     }
@@ -277,7 +278,13 @@ describe.skipIf(NO_ARCHIVE)("retention in the target", () => {
     expect(refs.map((r) => stamp(r.at))).toEqual(["2026-09-04T03-00-00Z", "2026-09-03T03-00-00Z"]);
     expect(await tree(join(targetDir, "keep"))).toEqual(["2026-09-03T03-00-00Z.json", "2026-09-03T03-00-00Z.tar.zst", "2026-09-04T03-00-00Z.json", "2026-09-04T03-00-00Z.tar.zst", "notes.txt", "stray.tar.zst"]);
     expect((await deps.store.list("keep")).map((r) => r.key)).toEqual(["keep/2026-09-04T03-00-00Z.tar.zst", "keep/2026-09-03T03-00-00Z.tar.zst"]);
+    // A failed run is not a snapshot, and its row goes with the snapshots of its time.
+    const failed = (day: number) => ({ app: "keep", key: `keep/2026-09-0${day}T04-00-00Z.tar.zst`, at: Date.UTC(2026, 8, day, 4), bytes: 0, sha256: "", status: "error" as const, error: "bucket unreachable", durationMs: 1, entries: 0 });
+    await deps.store.record(failed(1));
+    await deps.store.record(failed(3));
     expect(await pruneApp(deps, "keep", spec.keep)).toEqual([]);
+    expect((await deps.store.list("keep")).filter((r) => r.status === "error").map((r) => r.key)).toEqual([failed(3).key]);
+    expect((await deps.store.summary()).find((s) => s.app === "keep")?.count).toBe(2);
   });
 
   test("an unreadable space.yaml keeps every snapshot instead of pruning by the default", async () => {
@@ -318,6 +325,24 @@ describe.skipIf(NO_ARCHIVE)("verify", () => {
     expect(v.checks).toContain("databases/main.db: integrity ok");
     expect((await deps.store.get(r.key))?.verifyOk).toBe(true);
     expect((await readSidecar(deps.target, r.key))?.verify).toEqual({ at: "2026-09-05T05:00:00.000Z", ok: true });
+  });
+
+  // Not on Windows: its tar ends with code 5 on such names whatever the locale, so the backup itself fails there (not fixed).
+  test.skipIf(process.platform === "win32")("passes on file names outside ASCII in a process without a UTF-8 locale", async () => {
+    const dataDir = await seedApp("keep");
+    await Bun.write(join(dataDir, "sessions", "中文 笔记.txt"), "note");
+    const saved = Object.fromEntries(["LC_ALL", "LANG", "LC_CTYPE"].map((k) => [k, process.env[k]]));
+    for (const k of Object.keys(saved)) delete process.env[k];
+    process.env.LC_ALL = "C"; // as under launchd or systemd: tar then prints such names escaped
+    try {
+      const r = await runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec(undefined) });
+      expect((await readSidecar(deps.target, r.key))?.entries.some((e) => e.path.endsWith("中文 笔记.txt"))).toBe(true);
+      expect((await verifyApp(deps, "keep", { maxAgeMs: 48 * 3600_000, now: () => clock })).errors).toEqual([]);
+      expect((await deps.store.get(r.key))?.verifyOk).toBe(true);
+    } finally {
+      delete process.env.LC_ALL;
+      for (const [k, v] of Object.entries(saved)) if (v !== undefined) process.env[k] = v;
+    }
   });
 
   test("fails on a tampered archive and marks the snapshot", async () => {

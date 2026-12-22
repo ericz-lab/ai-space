@@ -186,11 +186,13 @@ export class FeedbackStore {
     return this.get(id);
   }
 
-  list(filter: { app?: string; status?: Status[]; limit?: number } = {}): FeedbackRow[] {
+  /** Newest first; `withTask` leaves out the rows that have no ai-todo task. */
+  list(filter: { app?: string; status?: Status[]; withTask?: boolean; limit?: number } = {}): FeedbackRow[] {
     const where: string[] = [];
     const vals: (string | number)[] = [];
     if (filter.app) { where.push("app = ?"); vals.push(filter.app); }
     if (filter.status?.length) { where.push(`status IN (${filter.status.map(() => "?").join(", ")})`); vals.push(...filter.status); }
+    if (filter.withTask) where.push("todo_id IS NOT NULL");
     const limit = Math.min(Math.max(filter.limit ?? 50, 1), 500);
     return this.db
       .query<Row, (string | number)[]>(`SELECT * FROM feedback ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC, id DESC LIMIT ?`)

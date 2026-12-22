@@ -1,5 +1,6 @@
 import { lstat, mkdir, open, rm, statfs } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { isFields } from "../decode.ts";
 import { executableAgrees, renameToAbsent } from "../host-fs.ts";
 import { SPACE_APP } from "../space-app.ts";
 import type { Workspace } from "../workspace.ts";
@@ -49,6 +50,12 @@ export class PackageInstaller {
     return this.readInstalled(operation);
   }
 
+  /** The key that signed an installed app's package, from its receipt alone; undefined for one built or installed unsigned. */
+  async publisherOf(app: string): Promise<string | undefined> {
+    const receipt: unknown = await Bun.file(join(this.ws.apps, app, RECEIPT)).json().catch(() => undefined);
+    return isFields(receipt) ? publisherKey(receipt.publisher) : undefined;
+  }
+
   async readInstalled(operation: InstallOperation, dir = join(this.ws.apps, operation.app)): Promise<RuntimeApp> {
     if (!(await lstat(dir)).isDirectory()) throw new Error("installed app must be a real directory");
     const receiptPath = join(dir, RECEIPT);
@@ -69,7 +76,7 @@ export class PackageInstaller {
     assertTarget(index.target, this.host);
     assertPackageCompatibility(manifest, this.host.bun);
     // The key a verified signature named at install (an older receipt has none: the package counts as unsigned).
-    const publisher = typeof receipt.publisher === "string" && /^[0-9a-f]{64}$/.test(receipt.publisher) ? receipt.publisher : undefined;
+    const publisher = publisherKey(receipt.publisher);
     return { dir, index, manifest: { ...manifest, dir }, ...(publisher ? { publisher } : {}) };
   }
 
@@ -140,6 +147,8 @@ export class PackageInstaller {
     return recovered;
   }
 }
+
+const publisherKey = (raw: unknown): string | undefined => (typeof raw === "string" && /^[0-9a-f]{64}$/.test(raw) ? raw : undefined);
 
 async function realDirectory(path: string): Promise<void> {
   await mkdir(path, { recursive: true, mode: 0o700 });

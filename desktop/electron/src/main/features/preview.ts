@@ -29,7 +29,6 @@ declare module "../../shared/ipc.ts" {
     "preview.logs": (conn: string, session: number) => Result<{ page: string; logs: NativeLog[] }>;
     "preview.clearLogs": (conn: string, session: number) => void;
     "preview.frozen": (conn: string, session: number) => void;
-    "preview.drop": (conn: string, session: number) => void;
   }
   interface Events {
     preview: { conn: string; event: NativeEvent };
@@ -121,10 +120,6 @@ export const previewFeature: Feature = {
     ctx.ipc.handle("preview.frozen", (_e, conn, session) => {
       const sp = space(conn);
       if (sp && isSessionId(session)) views.frozenDrawn(sp.conn.id, session);
-    });
-    ctx.ipc.handle("preview.drop", (_e, conn, session) => {
-      const sp = space(conn);
-      if (sp && isSessionId(session)) views.drop(sp.conn.id, session);
     });
 
     // The Space on show, an app's tab in front, the route: every view's gates again.

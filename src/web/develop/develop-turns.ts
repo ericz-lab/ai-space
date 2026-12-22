@@ -451,18 +451,38 @@ export function buildTurns(events: unknown[], lastEnd?: "failed"): DevTurn[] {
   return b.turns();
 }
 
-/** A running turn from its message and its stream (each event with the time the page saw it). */
+/** A running turn, built as its stream comes: `apply` takes one event with the time the page saw it, `turn()` is a snapshot. */
+export class LiveTurn {
+  private readonly b = new TurnBuilder();
+
+  constructor(message: string | null, startedAt?: number) {
+    this.b.start(message?.trim() ? message : null, startedAt, "turn:live");
+  }
+
+  apply(ev: unknown, at: number): void {
+    this.b.apply(ev, at);
+  }
+
+  end(end: Exclude<TurnEnd, "running">): void {
+    this.b.end(end);
+  }
+
+  turn(): DevTurn {
+    // A live turn is one turn: a second "start" from a replayed line folds back into it.
+    const all = this.b.turns();
+    const first = all[0]!;
+    for (const t of all.slice(1)) first.steps.push(...t.steps);
+    const last = all.at(-1)!;
+    return { ...first, end: last.end, ...(last.durationMs !== undefined ? { durationMs: last.durationMs } : {}), ...(last.usage ? { usage: last.usage } : {}), ...(last.costUsd !== undefined ? { costUsd: last.costUsd } : {}), ...(last.error ? { error: last.error } : {}), ...(last.model ?? first.model ? { model: last.model ?? first.model } : {}), ...(last.endedAt ?? first.endedAt ? { endedAt: last.endedAt ?? first.endedAt } : {}) };
+  }
+}
+
+/** A running turn from its message and its whole stream. */
 export function buildLiveTurn(message: string | null, startedAt: number | undefined, events: { ev: unknown; at: number }[], ended?: Exclude<TurnEnd, "running">): DevTurn {
-  const b = new TurnBuilder();
-  b.start(message?.trim() ? message : null, startedAt, "turn:live");
-  for (const { ev, at } of events) b.apply(ev, at);
-  if (ended) b.end(ended);
-  // A live turn is one turn: a second "start" from a replayed line folds back into it.
-  const all = b.turns();
-  const first = all[0]!;
-  for (const t of all.slice(1)) first.steps.push(...t.steps);
-  const last = all.at(-1)!;
-  return { ...first, end: last.end, ...(last.durationMs !== undefined ? { durationMs: last.durationMs } : {}), ...(last.usage ? { usage: last.usage } : {}), ...(last.costUsd !== undefined ? { costUsd: last.costUsd } : {}), ...(last.error ? { error: last.error } : {}), ...(last.model ?? first.model ? { model: last.model ?? first.model } : {}), ...(last.endedAt ?? first.endedAt ? { endedAt: last.endedAt ?? first.endedAt } : {}) };
+  const live = new LiveTurn(message, startedAt);
+  for (const { ev, at } of events) live.apply(ev, at);
+  if (ended) live.end(ended);
+  return live.turn();
 }
 
 /**

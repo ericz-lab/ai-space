@@ -22,12 +22,12 @@ export type CatalogEntry = {
   /** Downloads from the default store since its counter started; absent when 0 or unknown. */
   downloads?: number;
   latest: { version: string; tag: string; sourcePackage: boolean } | null;
-  installed: { version: string; origin: "package" | "source" | "local"; ref: string | null; dev: boolean; source?: "pristine" | "modified" | "own" } | null;
+  installed: { version: string; origin: "package" | "source" | "local"; ref: string | null; dev: boolean; source?: "pristine" | "modified" | "own"; other?: true } | null;
   state: "available" | "installed" | "update" | "unreleased" | "legacy";
 };
 export type CatalogView = { sources: { url: string; ok: boolean; stale?: boolean; error?: string; fetchedAt?: string; apps: number }[]; apps: CatalogEntry[]; git: boolean };
 type Answer = { ok: boolean; error?: string; code?: string; publisher?: { name: string; keyId: string; url?: string } };
-export type CatalogRequest = { from?: "package" | "source"; withSource?: boolean; replaceSource?: boolean; trust?: boolean };
+export type CatalogRequest = { from?: "package" | "source"; withSource?: boolean; replaceSource?: boolean; replaceApp?: boolean; trust?: boolean };
 
 export const loc = (l: Localized, lang: string) => (lang === "zh" && l.zh ? l.zh : l.en);
 
@@ -46,6 +46,7 @@ export type CatalogChange = { app: string; action: "installed" | "upgraded" | "r
 export type Working = { app: string; how: "install" | "upgrade" | "source" | "remove" };
 export type TrustAsk = { app: string; publisher: NonNullable<Answer["publisher"]>; resolve: (yes: boolean) => void };
 export type SourceAsk = { app: string; resolve: (yes: boolean) => void };
+export type OtherAsk = { app: string; publisher: string; resolve: (yes: boolean) => void };
 
 /**
  * The catalog and every change to it, one at a time. `initial` is a catalog already read (tests);
@@ -62,6 +63,8 @@ export function useCatalog({ initial, onChange }: { initial?: CatalogView; onCha
   const [ask, setAsk] = useState<TrustAsk | null>(null);
   // Source the owner changed: taking the release over it is theirs to decide.
   const [askSource, setAskSource] = useState<SourceAsk | null>(null);
+  // The installed app only shares the entry's name: replacing it is theirs to decide.
+  const [askOther, setAskOther] = useState<OtherAsk | null>(null);
   const changed = useRef(onChange);
   changed.current = onChange;
   // The step of the change in flight, read every half second while its request waits.
@@ -113,6 +116,14 @@ export function useCatalog({ initial, onChange }: { initial?: CatalogView; onCha
     try {
       const path = `/api/app-catalog/${encodeURIComponent(app)}/${kind}`;
       let a = await post(path, req);
+      if (!a.ok && a.code === "name-conflict" && a.publisher) {
+        const publisher = a.publisher.name;
+        const yes = await new Promise<boolean>((resolve) => setAskOther({ app, publisher, resolve }));
+        setAskOther(null);
+        if (!yes) return false;
+        req = { ...req, replaceApp: true };
+        a = await post(path, req);
+      }
       if (!a.ok && a.code === "trust-required" && a.publisher) {
         const publisher = a.publisher;
         const yes = await new Promise<boolean>((resolve) => setAsk({ app, publisher, resolve }));
@@ -195,6 +206,7 @@ export function useCatalog({ initial, onChange }: { initial?: CatalogView; onCha
     done,
     ask,
     askSource,
+    askOther,
     load,
     install: (app: string, req: CatalogRequest = {}) => run(() => change(app, "install", req)),
     upgrade: (app: string, req: CatalogRequest = {}) => run(() => change(app, "upgrade", req)),

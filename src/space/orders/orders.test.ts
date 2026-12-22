@@ -373,6 +373,26 @@ describe("director turns", () => {
     expect(h.store.waiting(1)).toEqual([]);
   });
 
+  test("waiting orders too long for one message go in turns; one with no room for its label goes without it", async () => {
+    const h = harness({ noSteer: true });
+    await h.service.submit({ text: "start" });
+    await h.service.idle();
+    const [a, b, c] = ["a".repeat(12_000), "b".repeat(12_000), "c".repeat(20_000)];
+    for (const words of [a, b, c]) await h.service.submit({ text: words!, topicId: 1 });
+    await h.service.idle();
+    for (let i = 0; i < 3; i++) {
+      h.turns[i]!.end("ok");
+      await h.service.idle();
+    }
+    expect(h.turns).toHaveLength(4);
+    const messages = h.turns.map((t) => t.turn.message);
+    expect(messages.every((m) => m.length <= 20_000)).toBe(true);
+    expect(messages[1]).toEndWith(`〕\n${a}`);
+    expect(messages[2]).toEndWith(`〕\n${b}`);
+    expect(messages[3]).toBe(c!);
+    expect(h.store.waiting(1)).toEqual([]);
+  });
+
   test("the turn ends between the busy answer and the steer: the order starts the next turn", async () => {
     // The steer finds the turn over: the runtime ended it the moment the message came.
     const h = harness({ decide: () => '{"continue": 1}', steer: (t) => { t.end("done", "sid-r"); throw new Error("the turn has ended"); } });
@@ -481,7 +501,9 @@ describe("state, events and the notification", () => {
     t.cb.onEvent(JSON.stringify({ type: "approval_request", id: "a1", tool: "Bash", title: "Run rm -rf old/", detail: "rm -rf old/" }));
     t.cb.onEvent(JSON.stringify({ type: "approval_request", id: "q1", tool: "AskUserQuestion", title: "Ask", questions: [{ id: "which", header: "Pick", question: "Which one?", options: [{ label: "A", description: "the first" }], multiSelect: false }] }));
     const view = await port.view(target);
-    expect(view).toMatchObject({ title: "Clean up", state: "needs-you", url: "/#orders=1" });
+    expect(view).toMatchObject({ title: "Clean up", state: "needs-you", url: "/#order=1" });
+    // A topic nothing was ordered in has no order to open it by.
+    expect(await port.view({ kind: "topic", topic: h.store.addTopic("Bare").id })).toMatchObject({ url: "/#orders=2" });
     expect(view!.waiting).toEqual([
       { run, id: "a1", tool: "Bash", title: "Run rm -rf old/", detail: "rm -rf old/" },
       { run, id: "q1", tool: "AskUserQuestion", title: "Ask", detail: "", questions: [{ id: "which", header: "Pick", question: "Which one?", options: [{ label: "A", description: "the first" }], multiSelect: false }] },

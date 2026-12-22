@@ -127,8 +127,8 @@ function whyNot(runtime: RuntimeAdapter, input: RunInput): string | undefined {
 /** One candidate of a call: the first choice or a fallback entry, resolved here. */
 type Candidate = { label: string; runtime?: RuntimeAdapter; model?: string; note: TraceCandidate; first?: true };
 
-/** A call in flight; `drained` is the interrupted row `drain` wrote for it, which the call's own write then returns instead of adding a second. */
-type Inflight = { mode?: RunInput["mode"]; app: string; tag: string; model: string; promptChars: number; startedAt: number; drained?: ModelCall };
+/** A call in flight, with the runtime it runs on once that is known; `drained` is the interrupted row `drain` wrote for it, which the call's own write then returns instead of adding a second. */
+type Inflight = { mode?: RunInput["mode"]; app: string; tag: string; model: string; promptChars: number; startedAt: number; origin: Origin; source?: ModelSource; ran?: Pick<ModelCall, "backend" | "runtime" | "machine">; drained?: ModelCall };
 
 export class ModelService {
   readonly store: ModelStore;
@@ -226,7 +226,8 @@ export class ModelService {
    * still carries the whole answer. `source` is recorded with the call: which layer chose the model.
    */
   async run(app: string, input: RunInput, signal?: AbortSignal, onDelta?: OnDelta, source?: CallChoice, origin: Origin = "run"): Promise<RunResult> {
-    const entry: Inflight = { mode: input.mode ?? (input.tools.length || input.files?.length ? undefined : "slim"), app, tag: input.tag, model: input.model, promptChars: input.prompt.length, startedAt: this.now() };
+    const layer = typeof source === "object" ? source.source : source;
+    const entry: Inflight = { mode: input.mode ?? (input.tools.length || input.files?.length ? undefined : "slim"), app, tag: input.tag, model: input.model, promptChars: input.prompt.length, startedAt: this.now(), origin, ...(layer ? { source: layer } : {}) };
     const p = this.execute(app, input, signal, onDelta, source, origin, entry);
     this.inflight.set(p, entry);
     try {
@@ -239,7 +240,7 @@ export class ModelService {
   /** The runtime a request for pictures names; throws when it cannot make them. */
   resolveImage(model: string): { runtime: RuntimeAdapter; model: string } {
     if (this.gatewayModel(model, "image")) return { runtime: this.gatewayModels!, model };
-    const r = this.runtimes.resolve(model, "image");
+    const r = this.runtimes.resolve(model);
     if (!r.runtime.capabilities.image || !r.runtime.image) throw new Error(`runtime ${r.runtime.name} does not make images`);
     return r;
   }
@@ -249,7 +250,7 @@ export class ModelService {
    * tokens the runtime reported for driving its image tool; what the tool itself cost is not reported.
    */
   async image(app: string, input: ImageRunInput, signal?: AbortSignal, source?: ModelSource, origin: Origin = "run"): Promise<ImageResult> {
-    const entry: Inflight = { app, tag: input.tag, model: input.model, promptChars: input.prompt.length, startedAt: this.now() };
+    const entry: Inflight = { app, tag: input.tag, model: input.model, promptChars: input.prompt.length, startedAt: this.now(), origin, ...(source ? { source } : {}) };
     const p = this.executeImage(app, input, signal, source, origin, entry);
     this.inflight.set(p, entry);
     try {
@@ -271,6 +272,7 @@ export class ModelService {
     let target: { runtime: RuntimeAdapter; model: string };
     try {
       target = this.resolveImage(input.model);
+      if (entry) entry.ran = this.ranOn(target.runtime);
     } catch (e) {
       const outcome: ImageRunOutcome = { ok: false, error: (e as Error).message, backend: this.backend as ImageRunOutcome["backend"] };
       return { outcome, call: row(undefined, input.model, outcome, this.now(), 0) };
@@ -315,10 +317,15 @@ export class ModelService {
     const left = [...this.inflight.values()];
     const at = this.now();
     for (const e of left) {
-      e.drained = this.store.add({ mode: e.mode, app: e.app, tag: e.tag, model: e.model, backend: this.backend as ModelCall["backend"], origin: "run", status: "error", error: INTERRUPTED, startedAt: e.startedAt, durationMs: Math.max(0, at - e.startedAt), promptChars: e.promptChars });
+      e.drained = this.store.add({ mode: e.mode, app: e.app, tag: e.tag, model: e.model, backend: this.backend, ...e.ran, origin: e.origin, ...(e.source ? { modelSource: e.source } : {}), status: "error", error: INTERRUPTED, startedAt: e.startedAt, durationMs: Math.max(0, at - e.startedAt), promptChars: e.promptChars });
       this.log(`${e.app}/${e.tag} (${e.model}): ${INTERRUPTED}`);
     }
     return { finished: started - left.length, interrupted: left.length };
+  }
+
+  /** What a ledger row says of the runtime a call ran on; a gateway call names none. */
+  private ranOn(runtime: RuntimeAdapter): Pick<ModelCall, "backend" | "runtime" | "machine"> {
+    return { backend: runtime.backend, ...(this.isGateway(runtime) ? {} : { runtime: runtime.name }), ...(runtime.machine ? { machine: runtime.machine } : {}) };
   }
 
   private async execute(app: string, input: RunInput, signal?: AbortSignal, onDelta?: OnDelta, choice?: CallChoice, origin: Origin = "run", entry?: Inflight): Promise<RunResult> {
@@ -328,6 +335,7 @@ export class ModelService {
     try {
       target = this.resolve(input.model);
       assertTakes(target.runtime, input);
+      if (entry) entry.ran = this.ranOn(target.runtime);
     } catch (e) {
       // Recorded too: an app asking for a runtime this space lacks, or for this machine's environment
       // on another, shows up in the ledger as its own error (under that runtime and machine when known).
@@ -367,6 +375,7 @@ export class ModelService {
           onDelta(text);
         });
         const t0 = this.now();
+        if (entry) entry.ran = this.ranOn(c.runtime);
         let o: RunOutcome;
         try {
           o = await c.runtime.complete({ ...input, model: c.model, caller: app, timeoutMs: tries.length ? deadline - t0 : input.timeoutMs }, signal, relay);

@@ -41,9 +41,8 @@ import { assertCompletionMode, CHAT_EFFORTS, FILE_NAME_PATTERN, PERMISSION_MODES
  * tool: the call gets `Read` among its tools and a note at the end of the
  * prompt naming each file and where it is. Locally that is the path the
  * caller gave. Over ssh the bytes travel on the same stdin as the prompt:
- * the remote command spools the prompt and every file into a directory of
- * its own with one `head -c <size>` each (GNU head reads exactly that many
- * bytes from a pipe), runs the CLI, and removes the directory.
+ * one tar archive (tar.ts), which the remote command unpacks into a directory
+ * of its own; it then runs the CLI and removes the directory.
  *
  * The CLI answers with one json envelope: the text under `result`, token counts
  * under `usage`, its own cost figure; `is_error` marks a failed run, and its
@@ -293,15 +292,32 @@ type CliResult = {
   usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number };
 };
 
-/** Read the CLI's json envelope; undefined when the output is not one. */
-export function parseCliOutput(raw: string): { text?: string; error?: string; usage?: Usage; costUsd?: number } | undefined {
-  let j: CliResult;
-  try {
-    j = JSON.parse(raw) as CliResult;
-  } catch {
-    return undefined;
+/**
+ * The result envelope in the CLI's output: the whole of it, or one line of it, the last such, when
+ * something else wrote to the same stdout (a login profile's banner over ssh).
+ */
+function envelopeOf(raw: string): CliResult | undefined {
+  const read = (text: string): CliResult | undefined => {
+    try {
+      const j = JSON.parse(text) as CliResult;
+      return j && typeof j === "object" && j.type === "result" ? j : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const whole = read(raw);
+  if (whole || !raw.includes("\n")) return whole;
+  for (const line of raw.split("\n").reverse()) {
+    const found = line.startsWith("{") ? read(line) : undefined;
+    if (found) return found;
   }
-  if (!j || typeof j !== "object" || j.type !== "result") return undefined;
+  return undefined;
+}
+
+/** Read the CLI's json envelope; undefined when the output has none. */
+export function parseCliOutput(raw: string): { text?: string; error?: string; usage?: Usage; costUsd?: number } | undefined {
+  const j = envelopeOf(raw);
+  if (!j) return undefined;
   const u = j.usage;
   const usage: Usage | undefined = u
     ? { inputTokens: u.input_tokens ?? 0, cacheWriteTokens: u.cache_creation_input_tokens ?? 0, cacheReadTokens: u.cache_read_input_tokens ?? 0, outputTokens: u.output_tokens ?? 0 }
@@ -319,13 +335,8 @@ export function parseCliOutput(raw: string): { text?: string; error?: string; us
  * failed run's raw output would otherwise be all the caller sees.
  */
 export function reportedError(raw: string): string | undefined {
-  let j: CliResult;
-  try {
-    j = JSON.parse(raw) as CliResult;
-  } catch {
-    return undefined;
-  }
-  if (!j || typeof j !== "object" || j.type !== "result" || !j.is_error) return undefined;
+  const j = envelopeOf(raw);
+  if (!j?.is_error) return undefined;
   return (j.result || j.subtype || "").trim() || undefined;
 }
 

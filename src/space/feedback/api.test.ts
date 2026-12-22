@@ -111,6 +111,10 @@ describe("feedback routes", () => {
     await call("POST", "/_space/feedback", { body: JSON.stringify({ text: "a" }), headers: page });
     const list = (await call("GET", "/api/panel/feedback?limit=5")).json;
     expect(list).toMatchObject({ ok: true, items: [{ id: 1, app: "ai-todo", status: "later", client: "desktop-browser" }], counts: { later: 1 } });
+    // A selection that names nothing, or cannot be read, starts nothing: only a body with neither field means every app.
+    expect((await call("POST", "/api/panel/feedback/fix", { body: JSON.stringify({ ids: [] }), headers: same })).json).toEqual({ ok: true, queued: 0 });
+    for (const bad of [{ ids: ["1"] }, { ids: "1" }, { app: "../x" }]) expect((await call("POST", "/api/panel/feedback/fix", { body: JSON.stringify(bad), headers: same })).status).toBe(400);
+    expect((await call("GET", "/api/panel/feedback?limit=5")).json.counts).toMatchObject({ later: 1 });
     expect((await call("POST", "/api/panel/feedback/fix", { body: JSON.stringify({ app: "ai-todo" }), headers: same })).json).toEqual({ ok: true, queued: 1 });
   });
 });

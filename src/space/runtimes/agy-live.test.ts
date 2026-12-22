@@ -173,6 +173,19 @@ describe("agy-cli ACP live chat", () => {
     expect(textOf(next.events)).toContain("echo: after");
   });
 
+  test("a stop before the prompt is sent ends the turn at once and keeps the process", async () => {
+    const runtime = make();
+    const first = await start(runtime, turn({ message: "hello" })).done;
+    const pid = /\[pid:(\d+)\]/.exec(textOf(first.events))![1];
+    const { done, handle } = start(runtime, turn({ message: "hold", sessionId: first.sid }));
+    handle.kill();
+    const began = Date.now();
+    expect((await done).error).toBe("stopped");
+    expect(Date.now() - began).toBeLessThan(2000);
+    const next = await start(runtime, turn({ message: "after", sessionId: first.sid })).done;
+    expect(textOf(next.events)).toContain(`[pid:${pid}]`);
+  });
+
   test("transcript replays saved history via session/load and returns null for unknown sessions", async () => {
     const runtime = make();
     const msgs = await runtime.transcript!(process.cwd(), "agy-acp-0001");

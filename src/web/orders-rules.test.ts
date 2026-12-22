@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { DelegationView } from "../space/agents/delegation-view.ts";
 import type { ChatStep } from "./chat-steps.ts";
-import { canFinish, groupLine, insertMention, mentionOptions, mentionQuery, searchGroups, type GroupMemberView, type GroupView, plainWords, isInterruptMark, steeredOrders, parseBrief, missingSays, atMatches, delegateLabel, memberName, atQuery, boardCards, boardCounts, defaultTopic, elapsed, emptySeen, endedSplit, featuresOf, firstWords, isUnread, leadRuntime, liveKeys, markSeen, memberState, neighbourTopic, nextNeedsYou, orderDelegations, parseSeen, resolveSelection, resultLine, runningDelegations, searchTopics, SEEN_MAX, sendWhen, slashMatches, slashQuery, slashWithText, stepLine, topicGroups, topicLine, type TopicView } from "./orders-rules.ts";
+import { canFinish, groupLine, insertMention, mentionOptions, mentionQuery, searchGroups, type GroupMemberView, type GroupView, plainWords, isInterruptMark, steeredOrders, parseBrief, missingSays, atMatches, delegateLabel, memberName, atQuery, boardCards, boardCounts, defaultTopic, elapsed, emptySeen, endedSplit, featuresOf, firstWords, isUnread, leadRuntime, liveKeys, markSeen, memberOff, memberState, neighbourTopic, nextNeedsYou, orderDelegations, parseSeen, pickableAt, resolveSelection, resultLine, runningDelegations, searchTopics, SEEN_MAX, sendWhen, slashMatches, slashQuery, slashWithText, stepLine, topicGroups, topicLine, type TopicView } from "./orders-rules.ts";
 
 let next = 0;
 const dlg = (over: Partial<DelegationView> = {}): DelegationView => ({
@@ -198,6 +198,18 @@ test("the `/` commands depend on where the box is; `/cmd words` and `@` are read
   expect(atMatches(members, "").map((m) => m.role)).toEqual(["engineer", "researcher"]);
   expect(atMatches(members, "res").map((m) => m.role)).toEqual(["researcher"]);
   expect(atMatches(members, "研究").map((m) => m.role)).toEqual(["researcher"]);
+});
+
+test("the keyboard passes over a member on another machine", () => {
+  const off = [{ director: true }, { machine: "seoul" }, { machine: null }].map(memberOff);
+  expect(off).toEqual([false, true, false]);
+  expect(pickableAt(off, 0)).toBe(0);
+  expect(pickableAt(off, 1, 1)).toBe(2);
+  expect(pickableAt(off, 1, -1)).toBe(0);
+  expect(pickableAt(off, -1, -1)).toBe(2);
+  expect(pickableAt(off, 3)).toBe(0);
+  expect(pickableAt([true, false], 0)).toBe(1);
+  expect(pickableAt([true], 0)).toBe(-1);
 });
 
 test("the board: delegations by state, a topic's lead turn only when no delegation says it, done within 24 h", () => {

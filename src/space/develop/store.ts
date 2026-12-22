@@ -44,6 +44,8 @@ CREATE INDEX IF NOT EXISTS develop_sessions_run ON develop_sessions(run_id);
 /** What the Developer may do without asking: the chat route's permission modes in the page's words. */
 export const PERMISSIONS = ["ask", "edit", "plan", "full"] as const;
 export type Permission = (typeof PERMISSIONS)[number];
+/** The chat route's permission mode for a session's permission (docs/develop.md#the-agent). */
+export const PERMISSION_MODE: Record<Permission, string | undefined> = { ask: undefined, edit: "acceptEdits", plan: "plan", full: "bypassPermissions" };
 
 /**
  * How a session's last turn ended, kept on the row (the run registry keeps only its newest rows):

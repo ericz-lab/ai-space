@@ -599,7 +599,7 @@ export function formatNumber(v: number | null, format: string | undefined, lang:
     if (compactAuto && abs >= 10_000) o = { ...o, notation: "compact", maximumFractionDigits: 1, minimumFractionDigits: 0 };
     else if (compactAuto && Number.isInteger(v)) o = { ...o, minimumFractionDigits: 0, maximumFractionDigits: 0 };
   } else if (kind === "integer") o = { maximumFractionDigits: 0 };
-  else if (kind === "compact" || (compactAuto && abs >= 10_000 && kind !== "number")) o = { notation: "compact", maximumFractionDigits: abs >= 1e3 && abs < 1e4 ? 1 : 1 };
+  else if (kind === "compact" || (compactAuto && abs >= 10_000 && kind !== "number")) o = { notation: "compact", maximumFractionDigits: 1 };
   else {
     const d = digits(a);
     o = d !== undefined ? { minimumFractionDigits: d, maximumFractionDigits: d } : { maximumFractionDigits: auto };

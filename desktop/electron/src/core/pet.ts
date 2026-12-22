@@ -1,5 +1,3 @@
-import type { Rect, Size } from "./floating-ball.ts";
-
 /**
  * The desk pet (docs/app-spec.md#space-mood): the web panel's Claude, drawn from the same sheet
  * (src/web/public/pet-claude.webp, made by src/web/pets/claude.py) with the same animations and the
@@ -341,22 +339,6 @@ export function bubbleUntilChange(elapsed: number): number {
 
 /** The desktop pet's window holds its bubble too: this much room above the sprite. */
 export const BUBBLE_ROOM = 72;
-/** The widest bubble, which opens to one side of the pet. */
-export const BUBBLE_WIDTH = 220;
-
-/** The window for a pet `pet` big at `x` on a stage along the bottom of the work area `area`: centred on the pet, room for the bubble on either side, kept on the screen. */
-export function deskWindow(x: number, pet: Size, area: Rect): Rect {
-  const width = pet.width + 2 * BUBBLE_WIDTH;
-  const height = pet.height + BUBBLE_ROOM;
-  const left = area.x + x + pet.width / 2 - width / 2;
-  const clamped = Math.min(Math.max(left, area.x), area.x + area.width - width);
-  return { x: Math.round(clamped), y: Math.round(area.y + area.height - height), width, height };
-}
-
-/** The pet's own rectangle inside that window, where clicks land. */
-export function deskSprite(x: number, pet: Size, window: Rect, area: Rect): Rect {
-  return { x: Math.round(area.x + x - window.x), y: window.height - pet.height, width: pet.width, height: pet.height };
-}
 
 /** A remembered place, as a fraction of the stage, so another screen size keeps it. */
 export function spotFraction(x: number, stage: number, width: number): number {

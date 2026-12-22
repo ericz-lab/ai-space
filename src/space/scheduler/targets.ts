@@ -4,6 +4,7 @@ import type { RuntimeRegistry } from "../runtimes/registry.ts";
 import { spawnCollect } from "../runtimes/process.ts";
 import { eventEnv, eventPayload, eventPromptSection } from "./events.ts";
 import type { RunStatus, RunTrigger, SpaceEvent, Target } from "./types.ts";
+import { parseEnvText } from "../env-file.ts";
 import { hostShell } from "../host-tools.ts";
 
 /**
@@ -240,22 +241,9 @@ export function interpolate(text: string, env: Record<string, string | undefined
   });
 }
 
-/** Minimal dotenv reader for an app's `.env`; missing file yields {}. */
+/** An app's `.env`, read as the workspace's is (`parseEnvText`); a missing file yields {}. */
 export async function loadAppEnv(dir: string): Promise<Record<string, string>> {
   const file = Bun.file(join(dir, ".env"));
   if (!(await file.exists())) return {};
-  const out: Record<string, string> = {};
-  for (const raw of (await file.text()).split("\n")) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    const eq = line.indexOf("=");
-    if (eq <= 0) continue;
-    const key = line.slice(0, eq).trim().replace(/^export\s+/, "");
-    let value = line.slice(eq + 1).trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-      value = value.slice(1, -1);
-    }
-    out[key] = value;
-  }
-  return out;
+  return parseEnvText(await file.text());
 }

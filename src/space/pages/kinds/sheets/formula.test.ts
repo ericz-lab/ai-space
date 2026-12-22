@@ -181,6 +181,7 @@ describe("formulas", () => {
     expect(calc('=LEN("héllo")&LEFT("abc",2)&RIGHT("abc")&MID("abcdef",2,3)')).toBe("5abcbcd");
     expect(calc('=UPPER("a")&LOWER("B")&TRIM("  x   y ")')).toBe("aBx y".replace("aB", "Ab"));
     expect(calc('=SUBSTITUTE("a-b-c","-","+")&SUBSTITUTE("a-b-c","-","+",2)')).toBe("a+b+ca-b+c");
+    expect(calc('=SUBSTITUTE("hello","l","X",0)')).toEqual({ e: "#VALUE!" });
     expect(calc('=VALUE("12")+1')).toBe(13);
     expect(calc("=TODAY()")).toBe(TODAY);
     expect(calc("=DATE(2026,13,1)")).toBe(dateSerial(2027, 1, 1));
@@ -214,6 +215,14 @@ describe("formulas", () => {
   test("dates and percents carry into formulas", () => {
     const b = book({ Main: "2026-03-02,=A1+7,=A1-A1,10%,=D1,=MAX(A1:A1),=TODAY()" });
     expect(b.sheets[0]!.cells[0]!.map((c) => (c && typeof c === "object" ? c.t ?? "" : ""))).toEqual(["d", "d", "", "p", "p", "d", "d"]);
+  });
+
+  test("a range open to a column past the last one is a problem of its cell", () => {
+    const spec = parseSpec(JSON.stringify({ sheets: [{ id: "a", file: "a.csv" }] }), () => true);
+    const { book: b, problems } = buildWorkbook(spec, () => "1,=SUM(A1:ZZZ),=SUM(A1:A)", TODAY);
+    expect(problems.map((p) => `${p.cell} ${p.message}`)).toEqual(["B1 ZZZ is not a column"]);
+    expect(cellValue(b.sheets[0]!.cells[0]![1]).v).toEqual({ e: "#ERROR!" });
+    expect(cellValue(b.sheets[0]!.cells[0]![2]).v).toBe(1);
   });
 
   test("problems: unreadable formulas, unknown functions, names and sheets, wrong argument counts", () => {

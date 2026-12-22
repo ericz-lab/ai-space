@@ -7,9 +7,9 @@ import { installCommand, installPath } from "./install.ts";
 import { badgeCount, badgeText, decodeLiveInbox, decodeRuns, writeChangesLive } from "./live.ts";
 import { accelerators, buildMenu } from "./menu.ts";
 import { FILES, nativeDirs, userDataDirs } from "./paths.ts";
-import { accelerator, asPlatform, safeExternalUrl, shortcutLabel } from "./platform.ts";
+import { accelerator, asPlatform, safeExternalUrl } from "./platform.ts";
 import { connOfUrl, isShellUrl, pathOfSchemeUrl, spaceHost, spaceOrigin } from "./scheme.ts";
-import { applyPatch, DEFAULTS, parseSettings, serializeSettings, uiLanguages } from "./settings.ts";
+import { applyPatch, DEFAULTS, parseSettings, serializeSettings } from "./settings.ts";
 import { clientTokens, userAgent } from "./user-agent.ts";
 import { isChannelName } from "./ipc.ts";
 
@@ -18,8 +18,6 @@ describe("platform", () => {
     expect(accelerator("Mod+Shift+H", "darwin")).toBe("Command+Shift+H");
     expect(accelerator("Mod+Alt+Left", "darwin")).toBe("Command+Option+Left");
     expect(accelerator("Mod+Alt+Left", "win32")).toBe("Control+Alt+Left");
-    expect(shortcutLabel("Mod+Shift+H", "darwin")).toBe("⇧⌘H");
-    expect(shortcutLabel("Mod+Shift+H", "linux")).toBe("Ctrl+Shift+H");
     expect(asPlatform("freebsd")).toBe("linux");
   });
   test("only web and mail links leave for the system", () => {
@@ -47,9 +45,7 @@ describe("settings", () => {
     const s = parseSettings(JSON.stringify({ features: { later: { a: 1 } } }));
     expect(parseSettings(serializeSettings(s)).features).toEqual({ later: { a: 1 } });
   });
-  test("the language follows the system unless chosen", () => {
-    expect(uiLanguages({ language: "system" }, ["zh-CN"])).toEqual(["zh-CN"]);
-    expect(uiLanguages({ language: "en" }, ["zh-CN"])).toEqual(["en"]);
+  test("the system's languages pick the client's", () => {
     expect(pickLang(["zh-Hans-CN", "en"])).toBe("zh");
     expect(pickLang(["de", "en"])).toBe("en");
   });

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { parseProvidesSpec } from "../space/bus/spec.ts";
 import type { Action } from "../space/shortcuts/types.ts";
-import { intentToRun, intents, runParam, shortcutsRunHref } from "./shortcuts.ts";
+import { intentToRun, intents, runParam } from "./shortcuts.ts";
 
 const NOW = Date.parse("2026-10-16T23:30:00Z"); // Saturday 17th in Seoul
 const TZ = "Asia/Seoul";
@@ -90,8 +90,7 @@ test("query slots retain period extraction and explicit slots take precedence", 
 });
 
 test("a run= link carries the sentence, and the action it names is what Enter would run", () => {
-  const href = shortcutsRunHref("待办 明天下午3点 写周报");
-  expect(runParam(href.slice(1))).toBe("待办 明天下午3点 写周报");
+  expect(runParam(`?page=shortcuts&run=${encodeURIComponent("待办 明天下午3点 写周报")}`)).toBe("待办 明天下午3点 写周报");
   expect(runParam("?page=shortcuts")).toBeNull();
   expect(runParam("?page=shortcuts&run=%20%20")).toBeNull();
 

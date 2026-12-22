@@ -41,6 +41,8 @@ export function parseImportLine(app: string, raw: unknown, lineNo: number): Mode
   const at = `line ${lineNo}`;
   if (!raw || typeof raw !== "object") throw new Error(`${at}: not an object`);
   const r = raw as Record<string, unknown>;
+  // Without a zone the same file would mean other instants on another machine (docs/time.md).
+  if (typeof r.ts === "string" && Number.isFinite(Date.parse(r.ts)) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(r.ts.trim().replace(/^\d{4}-\d{2}-\d{2}/, ""))) throw new Error(`${at}: ts must end in Z or an offset such as +08:00`);
   const startedAt = typeof r.ts === "string" ? Date.parse(r.ts) : typeof r.ts === "number" ? r.ts : Number.NaN;
   if (!Number.isFinite(startedAt)) throw new Error(`${at}: ts must be an ISO date or epoch milliseconds`);
   const tag = r.tag === undefined ? "other" : r.tag;

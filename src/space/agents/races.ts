@@ -161,8 +161,13 @@ export class RaceStore {
     return row ? raceOf(row) : undefined;
   }
 
-  patch(id: number, p: Partial<Pick<Race, "state" | "stoppedBy" | "delivered" | "picked" | "pickedBy" | "pickedAt" | "endedAt" | "fromSession">>): void {
-    const map: Record<string, string> = { state: "state", stoppedBy: "stopped_by", delivered: "delivered", picked: "picked", pickedBy: "picked_by", pickedAt: "picked_at", endedAt: "ended_at", fromSession: "from_session" };
+  /** A delegator's session got a new id from its runtime: its races follow it, as its delegations do. */
+  renameSession(agent: string, from: string, to: string): void {
+    this.db.query("UPDATE delegation_races SET from_session = ? WHERE from_agent = ? AND from_session = ?").run(to, agent, from);
+  }
+
+  patch(id: number, p: Partial<Pick<Race, "state" | "stoppedBy" | "delivered" | "picked" | "pickedBy" | "pickedAt" | "endedAt">>): void {
+    const map: Record<string, string> = { state: "state", stoppedBy: "stopped_by", delivered: "delivered", picked: "picked", pickedBy: "picked_by", pickedAt: "picked_at", endedAt: "ended_at" };
     const cols: string[] = [];
     const vals: (string | number | null)[] = [];
     for (const [k, v] of Object.entries(p)) {
@@ -207,6 +212,7 @@ export class RaceService {
     this.store = opts.store;
     this.log = opts.log ?? ((l) => console.log(`[races] ${l}`));
     opts.delegations.onRaceEnded((id) => this.check(id));
+    opts.delegations.onSessionRenamed((agent, from, to) => this.store.renameSession(agent, from, to));
   }
 
   /** Told whenever a race starts, a racer of it changes state, it ends or a winner is named. */

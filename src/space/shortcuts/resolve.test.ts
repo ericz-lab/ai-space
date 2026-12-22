@@ -115,6 +115,11 @@ describe("extractWhen", () => {
     }
   });
 
+  test("a word that only starts with am or pm is no time of day", () => {
+    expect(extractWhen("buy 5 amazing things", [DATE, TIME], TZ, NOW)).toEqual({ text: "buy 5 amazing things", args: {} });
+    expect(extractWhen("10:30 amend the doc", [DATE, TIME], TZ, NOW)).toEqual({ text: "amend the doc", args: { d: "today", t: "10:30" } });
+  });
+
   test("day words and ISO dates, anywhere in the text; the first day word wins", () => {
     const days: [string, string][] = [["today", "today"], ["今天", "today"], ["Tomorrow", "tomorrow"], ["明天", "tomorrow"], ["后天", addDays(TODAY, 2)], ["2026-11-02", "2026-11-02"]];
     for (const [word, value] of days) {

@@ -490,6 +490,33 @@ describe("the routes", () => {
     expect(pts).toEqual(["turn:1", "turn:2", "turn:3", "undo:1", "undo:2"]);
   });
 
+  test("a turn that starts after the preview refuses the rewind; a rewind that starts during a turn's snapshot refuses the turn", async () => {
+    const s = await seeded();
+    store.updateSession(s.id, { runId: "late-run" });
+    const before = await files(project);
+    // Not running at the preview's look, running from the next one on.
+    let looks = 0;
+    const late = (what: number) => new RewindService({ store, rewinds: new RewindStore(db), runs: { get: () => (++looks > what ? { status: "running" as const } : undefined) } as unknown as RunRegistry, runtimeKind: () => "claude-code", claudeHome: home });
+    for (const what of ["both", "files", "conversation"] as const) {
+      const others = store.sessions().filter((x) => x.id !== s.id && x.runId).length;
+      looks = 0;
+      await expect(late(1 + others).rewind(s.id, { turn: s.uuids[1]!, what })).rejects.toMatchObject({ status: 409, reason: "running" });
+    }
+    expect(await files(project)).toEqual(before);
+    expect(store.session(s.id)).toMatchObject({ sid: s.sid, forkSid: null });
+
+    let changing: string | null = null;
+    const service = new DevelopService({
+      store,
+      runs,
+      worktrees: { add: async () => { throw new Error("no worktrees here"); }, get: () => undefined },
+      turns: { before: async () => { changing = "a rewind is changing this session's files"; }, started: () => {} },
+      rewind: { busy: () => changing, forkAt: () => null, started: () => {}, removed: async () => {} },
+    });
+    expect(await service.turn(s.id)).toMatchObject({ ok: false, status: 409 });
+    service.close();
+  });
+
   test("a rewound conversation's next turn resumes at the earlier message through the chat route; the strip closes", async () => {
     const s = await seeded();
     expect((await call("POST", `/api/develop/sessions/${s.id}/rewind`, { turn: s.uuids[2], what: "conversation" })).status).toBe(200);

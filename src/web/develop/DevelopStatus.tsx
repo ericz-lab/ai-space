@@ -5,13 +5,13 @@ import { useLang } from "../i18n.ts";
 
 /**
  * Usage and status on the Develop page (docs/develop.md#usage-and-status), the pieces the sidebar and
- * the conversation show: the search box over the sessions, the "Needs you" filter, the limit meter
- * and the notification setting in the sidebar's foot, and the card that says why a session cannot go
+ * the conversation show: the search box over the sessions, the "Needs you" filter, the limit meter,
+ * the notification setting in the sidebar's view options, and the card that says why a session cannot go
  * on (a budget, a limit, its worktree removed) with what the person can do about it.
  */
 
 /** The sidebar's search: Develop sessions by title, then by what was said; a hit opens the session at it. */
-export function SessionSearch({ onOpen, archived = false, inputRef }: { onOpen: (id: number, seq: number | null) => void; /** Archived sessions found too ("Show archived"). */ archived?: boolean; /** The box, for the page's ⌘/Ctrl K. */ inputRef?: React.RefObject<HTMLInputElement | null> }) {
+export function SessionSearch({ onOpen, archived = false }: { onOpen: (id: number, seq: number | null) => void; /** Archived sessions found too ("Show archived"). */ archived?: boolean }) {
   const { t } = useLang();
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<SearchHit[] | null>(null);
@@ -19,12 +19,12 @@ export function SessionSearch({ onOpen, archived = false, inputRef }: { onOpen: 
   const asked = useRef(0);
   useEffect(() => {
     const words = q.trim();
+    const n = ++asked.current;
     if (!words) {
       setHits(null);
       setErr("");
       return;
     }
-    const n = ++asked.current;
     const timer = setTimeout(() => {
       searchSessions(words, archived).then((d) => n === asked.current && (setHits(d.hits), setErr("")), (e: Error) => n === asked.current && setErr(e.message));
     }, 200);
@@ -35,8 +35,7 @@ export function SessionSearch({ onOpen, archived = false, inputRef }: { onOpen: 
     onOpen(h.session, h.seq);
   };
   // ↓ from the box goes into the hits, ↑ ↓ between them, Escape back to the box.
-  const own = useRef<HTMLInputElement>(null);
-  const box = inputRef ?? own;
+  const box = useRef<HTMLInputElement>(null);
   const hitKeys = (e: React.KeyboardEvent<HTMLUListElement>) => {
     const list = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
     const at = list.indexOf(document.activeElement as HTMLButtonElement);

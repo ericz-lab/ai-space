@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseRuntimesYaml } from "../runtimes/config.ts";
-import { RuntimeRegistry, splitMachine } from "../runtimes/registry.ts";
+import { RuntimeRegistry, specOnMachine, splitMachine } from "../runtimes/registry.ts";
 import type { RuntimeSpec } from "../runtimes/types.ts";
 import { PeerHub } from "../peers/hub.ts";
 import { createPeerRuntime, peerRuntimes } from "../peers/model.ts";
@@ -70,6 +70,18 @@ machines:
     expect(reg.resolve("codex/basic").runtime.backend).toBe("local");
     expect(reg.describe()).toContain("machines bare (ssh:bare-alias)");
     expect(reg.machineTierOptions().map((o) => o.value)).toContain("bare:claude/advanced");
+  });
+
+  test("leave this machine's paths behind: an absolute bin and home do not go to the login", () => {
+    const { config } = parseRuntimesYaml("machines:\n  bare: { ssh: bare-alias }\nruntimes:\n  dsh: { kind: deepseek-harness, bin: /Users/me/bin/dsh, home: /Users/me/.dsh, provider: deepseek-account }\n  codex: { kind: codex-cli, bin: [codex-wrapper, --x] }\n");
+    const reg = new RuntimeRegistry(config);
+    const dsh = reg.spec("dsh")!;
+    expect(specOnMachine(dsh)).toMatchObject({ name: "dsh", bin: [], provider: "deepseek-account" });
+    expect(dsh).toMatchObject({ bin: ["/Users/me/bin/dsh"], home: "/Users/me/.dsh" });
+    // A command by name goes along as written; the probe sees what the adapter runs.
+    const far = probeTargets(reg).filter((t) => t.machine === "bare").map((t) => t.spec as { bin: string[]; home?: string });
+    expect(far.map((s) => s.bin)).toEqual([[], ["codex-wrapper", "--x"]]);
+    expect(far[0]!.home).toBeUndefined();
   });
 
   test("an API runtime, an unknown machine or runtime is an error", () => {
@@ -442,6 +454,12 @@ describe("status table", () => {
       const fresh = new RuntimeHealth({ now: () => t0 + 1000 + 60_000, prober: async () => ({}) });
       fresh.seedLimits(store.limitFailures(t0 - 1));
       expect(fresh.resting("", "codex")).toEqual({ until: new Date(t0 + 1000 + 30 * 60_000).toISOString(), kind: "credit" });
+      // A success after the limit ended the rest then, and still does after a restart; the limit stays as history.
+      const answered = new RuntimeHealth({ now: () => t0 + 1000 + 60_000, prober: async () => ({}) });
+      answered.seed(new Map([["|codex", t0 + 30_000]]));
+      answered.seedLimits(store.limitFailures(t0 - 1));
+      expect(answered.resting("", "codex")).toBeUndefined();
+      expect(answered.get("", "codex")!.lastLimit!.kind).toBe("credit");
       // Seeding never overwrites a later limit the cell already knows.
       h.note("", "codex", "usage limit");
       h.seedLimits(store.limitFailures(t0 - 1));

@@ -76,6 +76,8 @@ describe("boot, external sign-in (the default)", () => {
     expect(await (await get("/api/auth/session")).json()).toEqual({ ok: true, mode: "external" });
     // No SPACE_API_TOKEN: a loopback caller is the operator.
     expect((await get("/api/services")).status).toBe(200);
+    // The usage page asks the peers there are at each read: none now, and one that connects later is asked.
+    expect(await (await get("/api/model/usage")).json()).toMatchObject({ ok: true, space: "boot-test", peers: [] });
     // An unknown path is the JSON 404, not Bun's default page.
     const missing = await get("/api/no-such-route");
     expect([missing.status, await missing.json()]).toEqual([404, { ok: false, error: "not found" }]);

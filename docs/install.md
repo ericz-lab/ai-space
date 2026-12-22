@@ -68,7 +68,7 @@ fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /
 ```bash
 # as the space user
 ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519   # only if the machine must push anywhere
-curl -fsSL https://bun.sh/install | bash            # Bun 1.3+ under ~/.bun
+curl -fsSL https://bun.sh/install | bash            # Bun under ~/.bun: the version in .bun-version (1.4.5) or newer
 echo 'export PATH="$HOME/.bun/bin:$HOME/.local/bin:$PATH"' >> ~/.profile && source ~/.profile
 bun --version
 git config --global user.name "Your Name"
@@ -506,12 +506,12 @@ Not there yet on Windows: an app run on its own (`space app mode APP standalone`
 ## What is not covered yet
 
 - **The workspace `.env`.** `~/.ai-space/data/` is snapshotted daily to the R2 bucket once step 7 is done (see [backup.md](backup.md); `bun src/index.ts backups` lists them, `backup-verify` opens the newest). `~/.ai-space/.env` is never in a snapshot: keep a copy in the password manager.
-- **Handing a running machine over to `SPACE_SUPERVISOR=space`.** Done by hand, app by app, as [supervision.md](supervision.md#rollout) describes; a command that does it with a health check and a rollback is still to come. An app installer that writes its own unit must skip that when it sees `SPACE_SUPERVISOR=space` in its environment (`install-defaults` passes it), or its unit and the space's conflict.
+- **Handing a running machine over to `SPACE_SUPERVISOR=space` in one step.** It goes app by app with `space app supervise <app>`, which waits for health and rolls back ([supervision.md](supervision.md#hand-over)). An app installer that writes its own unit must skip that when it sees `SPACE_SUPERVISOR=space` in its environment (`install-defaults` passes it), or its unit and the space's conflict.
 - **PostgreSQL.** Only if an app declares `storage.database: postgres`: install the server, create a superuser for ai-space, set `SPACE_PG_ADMIN_URL`.
 
 ## Outside this repository
 
-A release publishes AI Space Desktop and the Server on its own again (after 0.4.0, whose `install.sh` was a stub); what outside this repository has to follow, and this change does not do, is listed in [release.md](release.md#outside-this-repository): the install command, the two ways and the download links on ai-space.me, the owner's Mac release job (the R2 mirror now runs in GitHub Actions, [release.md](release.md#the-r2-mirror)), and the download counter's names.
+A release publishes AI Space Desktop and the Server on its own again (after 0.4.0, whose `install.sh` was a stub); what outside this repository has to follow, and this change does not do, is listed in [release.md](release.md#outside-this-repository): the install command, the two ways and the download links on ai-space.me, the owner's release job (the R2 mirror now runs in GitHub Actions, [release.md](release.md#the-r2-mirror)), and the download counter's names.
 
 ## Reinstall and recovery
 

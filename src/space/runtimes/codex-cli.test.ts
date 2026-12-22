@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { codexAgentArgs, codexArgs, codexChatArgs, codexImageArgs, codexRemoteCommand, createCodexCli, parseCodexOutput, splitImageOutput } from "./codex-cli.ts";
 import { spawnCollect } from "./process.ts";
@@ -330,6 +330,23 @@ test("Codex history shows the commands, edits, searches and questions of the tur
     { kind: "text", text: "Done." },
   ]);
   expect(parseCodexTranscript(jsonl, "/other", sid)).toBeNull();
+});
+
+test("Codex history is found by the directory's real path when it is opened through a link", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "codex-link-")));
+  try {
+    await mkdir(join(dir, "real"));
+    await symlink(join(dir, "real"), join(dir, "link"));
+    const sid = "019a0000-0000-7000-8000-000000000002";
+    const jsonl = [
+      { type: "session_meta", payload: { id: sid, cwd: join(dir, "real") } },
+      { type: "event_msg", payload: { type: "user_message", message: "hello" } },
+    ].map((e) => JSON.stringify(e)).join("\n");
+    expect(parseCodexTranscript(jsonl, join(dir, "link"), sid)).toEqual([{ role: "user", text: "hello" }]);
+    expect(parseCodexTranscript(jsonl, dir, sid)).toBeNull();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("Codex history without completed items falls back to the raw tool calls and their output", () => {

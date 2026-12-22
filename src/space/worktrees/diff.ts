@@ -14,7 +14,7 @@ import type { Worktree } from "./store.ts";
  *
  * Nothing unbounded is read: a binary file is named and counted, not shown; a file with more
  * changed lines or patch text than `DIFF_LIMITS` allows is named with its counts and no hunks; the
- * patch text read in all stops at `totalBytes`, and the files after that are named only; past
+ * patch text read in all, untracked files' lines included, stops at `totalBytes`, and the files after that are named only; past
  * `files` files the rest are counted in `more`.
  */
 
@@ -77,10 +77,11 @@ const STATUS: Record<string, FileStatus> = { A: "added", M: "modified", D: "dele
 const BINARY_PROBE = 8000;
 
 /**
- * Read the worktree's diff. `only` limits it to these paths (a comment's file and its former path).
+ * Read the worktree's diff. `only` limits it to these paths (a comment's file and its former path);
+ * `counts` leaves every file's hunks out and reads no patch text.
  * 409 `gone` when the directory and the branch are both gone.
  */
-export async function readDiff(w: Pick<Worktree, "id" | "repo" | "path" | "branch" | "baseRef" | "baseSha" | "removedAt">, opts: { only?: string[] } = {}): Promise<WorktreeDiff> {
+export async function readDiff(w: Pick<Worktree, "id" | "repo" | "path" | "branch" | "baseRef" | "baseSha" | "removedAt">, opts: { only?: string[]; counts?: boolean } = {}): Promise<WorktreeDiff> {
   const present = w.removedAt === null && (await isDir(w.path)) && (await git(w.path, ["rev-parse", "--is-inside-work-tree"])).out === "true";
   let cwd: string;
   let range: string[];
@@ -97,7 +98,7 @@ export async function readDiff(w: Pick<Worktree, "id" | "repo" | "path" | "branc
     head = h.out;
     range = [w.baseSha, head];
   }
-  const read = await readRange(cwd, range, { untracked: present, ...(opts.only ? { only: opts.only } : {}) });
+  const read = await readRange(cwd, range, { untracked: present, ...opts });
   return { worktree: w.id, source: present ? "worktree" : "branch", base: { ref: w.baseRef, sha: w.baseSha }, head, ...read };
 }
 
@@ -108,9 +109,9 @@ export type RangeDiff = Pick<WorktreeDiff, "files" | "totals" | "more" | "limits
  * The diff of `range` in the repository at `cwd`, under `DIFF_LIMITS`: one commit or tree (against
  * the working tree, index included) or two (against each other). `untracked` adds the files git
  * does not know yet as added ones; it is meant for a range that ends at the working tree. `only`
- * limits it to these paths.
+ * limits it to these paths, `counts` leaves the hunks out.
  */
-export async function readRange(cwd: string, range: string[], opts: { untracked: boolean; only?: string[] }): Promise<RangeDiff> {
+export async function readRange(cwd: string, range: string[], opts: { untracked: boolean; only?: string[]; counts?: boolean }): Promise<RangeDiff> {
   const spec = opts.only?.length ? ["--", ...opts.only.map(literal)] : ["--"];
   const [names, counts] = await Promise.all([git(cwd, ["diff", ...DIFF_OPTS, "--name-status", "-z", ...range, ...spec]), git(cwd, ["diff", ...DIFF_OPTS, "--numstat", "-z", ...range, ...spec])]);
   if (names.code !== 0) throw new WorktreeError(500, `git diff failed: ${gitError(names)}`, "git");
@@ -131,8 +132,8 @@ export async function readRange(cwd: string, range: string[], opts: { untracked:
   const all = [...tracked, ...untracked].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const files = all.slice(0, DIFF_LIMITS.files);
   const listed = new Set(files);
-  await readPatches(cwd, range, tracked.filter((f) => listed.has(f) && !f.omitted));
-  for (const f of untracked) if (listed.has(f)) await readUntracked(cwd, f);
+  let left = opts.counts ? 0 : DIFF_LIMITS.totalBytes - (await readPatches(cwd, range, tracked.filter((f) => listed.has(f) && !f.omitted)));
+  for (const f of untracked) if (listed.has(f)) left -= await readUntracked(cwd, f, left);
   const totals = { files: files.length, additions: 0, deletions: 0 };
   for (const f of files) {
     totals.additions += f.additions ?? 0;
@@ -141,9 +142,9 @@ export async function readRange(cwd: string, range: string[], opts: { untracked:
   return { files, totals, more: all.length - files.length, limits: DIFF_LIMITS };
 }
 
-/** The hunks of these files, from one `git diff -p`, in git's order; what the total cut off is `budget`. */
-async function readPatches(cwd: string, range: string[], files: DiffFile[]): Promise<void> {
-  if (!files.length) return;
+/** The hunks of these files, from one `git diff -p`, in git's order; what the total cut off is `budget`. Returns the bytes of patch text read. */
+async function readPatches(cwd: string, range: string[], files: DiffFile[]): Promise<number> {
+  if (!files.length) return 0;
   const spec = files.flatMap((f) => (f.oldPath ? [f.oldPath, f.path] : [f.path])).map(literal);
   const r = await readCapped(cwd, ["-c", "core.quotePath=false", "diff", ...DIFF_OPTS, "--patch", "--unified=3", ...range, "--", ...spec], DIFF_LIMITS.totalBytes);
   const sections = splitSections(r.text);
@@ -171,44 +172,54 @@ async function readPatches(cwd: string, range: string[], files: DiffFile[]): Pro
     }
     f.hunks = p.hunks;
   }
+  return r.bytes;
 }
 
-/** An untracked file as an added one: its lines, unless it is binary or too large. */
-async function readUntracked(cwd: string, f: DiffFile): Promise<void> {
+/**
+ * An untracked file as an added one: its lines, unless it is binary, too large, or past the `left`
+ * bytes of the total (then counted only). Returns the bytes of the lines it shows.
+ */
+async function readUntracked(cwd: string, f: DiffFile, left: number): Promise<number> {
   const full = join(cwd, f.path);
   const st = await lstat(full).catch(() => null);
-  if (!st) return;
+  if (!st) return 0;
   let text: string;
   if (st.isSymbolicLink()) text = await readlink(full).catch(() => "");
   else {
-    if (!st.isFile()) return;
+    if (!st.isFile()) return 0;
     if (st.size > DIFF_LIMITS.fileBytes) {
       f.omitted = "large";
-      return;
+      return 0;
     }
     const bytes = new Uint8Array(await Bun.file(full).arrayBuffer());
     if (bytes.subarray(0, BINARY_PROBE).includes(0)) {
       f.binary = true;
       f.omitted = "binary";
       f.deletions = null;
-      return;
+      return 0;
     }
     text = new TextDecoder().decode(bytes);
   }
   if (text === "") {
     f.additions = 0;
-    return;
+    return 0;
   }
   const noEol = !text.endsWith("\n");
   const lines = (noEol ? text : text.slice(0, -1)).split("\n");
   f.additions = lines.length;
   if (lines.length > DIFF_LIMITS.fileLines) {
     f.omitted = "large";
-    return;
+    return 0;
+  }
+  const size = Buffer.byteLength(text);
+  if (size > left) {
+    f.omitted = "budget";
+    return 0;
   }
   const out: DiffLine[] = lines.map((l, i) => ({ kind: "add", old: null, new: i + 1, text: l.replace(/\r$/, "") }));
   if (noEol) out[out.length - 1]!.noEol = true;
   f.hunks = [{ header: `@@ -0,0 +1,${lines.length} @@`, oldStart: 0, oldLines: 0, newStart: 1, newLines: lines.length, lines: out }];
+  return size;
 }
 
 /** `--name-status -z`: `M\0path\0`, `R100\0old\0new\0`. */
@@ -344,10 +355,11 @@ async function isDir(path: string): Promise<boolean> {
 }
 
 /**
- * Git's output up to `maxBytes`; past that the process is stopped and `cut` is set. The same
+ * Git's output up to `maxBytes`; past that the process is stopped and `cut` is set, as it is when git
+ * ran out of time or failed before the end. The same
  * environment as `git()`: no prompt, no hook's repository variables, the C locale, a time limit.
  */
-async function readCapped(cwd: string, args: string[], maxBytes: number, timeoutMs = 30_000): Promise<{ text: string; cut: boolean }> {
+async function readCapped(cwd: string, args: string[], maxBytes: number, timeoutMs = 30_000): Promise<{ text: string; bytes: number; cut: boolean }> {
   let proc;
   try {
     proc = Bun.spawn(["git", ...args], { cwd, stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { ...cleanEnv(), GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", LC_ALL: "C" } });
@@ -375,9 +387,10 @@ async function readCapped(cwd: string, args: string[], maxBytes: number, timeout
       text += decoder.decode(chunk, { stream: true });
     }
     text += decoder.decode();
-    await proc.exited;
+    // Stopped by the time limit, or failed on the way: what it wrote ends anywhere.
+    if ((await proc.exited) !== 0) cut = true;
   } finally {
     clearTimeout(timer);
   }
-  return { text, cut };
+  return { text, bytes: Math.min(bytes, maxBytes), cut };
 }

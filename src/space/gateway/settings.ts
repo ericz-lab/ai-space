@@ -151,6 +151,18 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     return { text, config: parseGatewayYaml(text, o.env).config };
   }
 
+  /** A provider of the file, or a refusal: none of that name, or a file that does not parse. */
+  async function providerNamed(name: string): Promise<GatewayProvider | Response> {
+    const text = await read();
+    let config: GatewayConfig | undefined;
+    try {
+      config = text === undefined ? undefined : parseGatewayYaml(text, o.env).config;
+    } catch (e) {
+      return json({ ok: false, error: (e as Error).message }, 409);
+    }
+    return config?.providers.find((p) => p.name === name) ?? json({ ok: false, error: `no provider ${name}` }, 404);
+  }
+
   const failed = (e: unknown, key?: string) => json({ ok: false, error: redact((e as Error).message, key) }, e instanceof GatewayEditError ? 409 : 400);
 
   /** The fields of a parsed provider the file states itself (a base equal to its preset's is the preset's). */
@@ -391,11 +403,14 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     const variable = p.apiKeyEnv ?? pageKeyVar(name);
     const state = await keyState(variable);
     if (state.state === "environment") return json({ ok: false, error: `${variable} is set by the environment ai-space runs in; change it there` }, 409);
+    const before = o.env[variable];
     setKey(variable, key);
     try {
       if (!p.apiKeyEnv) await apply(setProviderText(f.text, name, { ...entryOf(p), apiKeyEnv: variable }, o.env));
       else reload(f.text);
     } catch (e) {
+      if (before === undefined) deleteKey(variable);
+      else setKey(variable, before);
       return failed(e, key);
     }
     log(`provider ${name}: key replaced from Settings (${variable})`);
@@ -444,9 +459,8 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
     let bases: { messages?: string; openai?: string; auth: GatewayAuth };
     const providerName = str(body.provider);
     if (providerName) {
-      const text = await read();
-      const p = text === undefined ? undefined : parseGatewayYaml(text, o.env).config.providers.find((x) => x.name === providerName);
-      if (!p) return json({ ok: false, error: `no provider ${providerName}` }, 404);
+      const p = await providerNamed(providerName);
+      if (p instanceof Response) return p;
       preset = p.preset;
       bases = { ...(p.messages ? { messages: p.messages } : {}), ...(p.openai ? { openai: p.openai } : {}), auth: p.auth };
       key ??= p.apiKeyEnv ? o.env[p.apiKeyEnv]?.trim() || undefined : undefined;
@@ -474,9 +488,8 @@ export function createGatewaySettingsRoutes(o: GatewaySettingsOptions) {
   async function test(req: Req): Promise<Response> {
     const name = req.params?.name ?? "";
     const body = (await bodyFields(req)) ?? {};
-    const text = await read();
-    const p = text === undefined ? undefined : parseGatewayYaml(text, o.env).config.providers.find((x) => x.name === name);
-    if (!p) return json({ ok: false, error: `no provider ${name}` }, 404);
+    const p = await providerNamed(name);
+    if (p instanceof Response) return p;
     const key = p.apiKeyEnv ? o.env[p.apiKeyEnv]?.trim() || undefined : undefined;
     const model = (typeof body.model === "string" && GATEWAY_MODEL_PATTERN.test(body.model) ? body.model : undefined) ?? p.models[0];
     const results = await testProvider(p, key, model, doFetch);

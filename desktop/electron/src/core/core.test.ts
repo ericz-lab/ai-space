@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { ConnectionUrlError, escapeSegment, isLoopback, normalizeConnectionUrl, origin, queryParams, resolveUrl, sameOrigin } from "./url.ts";
+import { ConnectionUrlError, isLoopback, normalizeConnectionUrl, origin, queryParams, resolveUrl, sameOrigin } from "./url.ts";
 import { ConnectionList, decodeConnections, encodeConnections } from "./connections.ts";
-import { agentBase, allEntries, decodeCatalogue, ICON_RADIUS_MAX, iconShape, NotASpaceError, opensFirst, pageUrl, panelScreens, pickText, search, widgetLines } from "./catalogue.ts";
+import { decodeCatalogue, NotASpaceError, pageUrl, pickText } from "./catalogue.ts";
 import { checkResponse, classifyIdentity, classifyLayout, SpaceError } from "./check.ts";
-import { appForUrl, decodeInbox, inboxClick, InboxSeen, inboxShown, parseDeepLink, visibleTabs } from "./desktop.ts";
+import { appForUrl, decodeInbox, InboxSeen, parseDeepLink } from "./desktop.ts";
 import { crashReload, decideNavigation, grantsMicrophone } from "./navigation.ts";
 
 describe("connection URLs", () => {
@@ -30,7 +30,7 @@ describe("connection URLs", () => {
     expect(isLoopback("127.0.0.256")).toBe(false);
   });
 
-  test("origins, resolution and escaping without the URL class", () => {
+  test("origins and resolution without the URL class", () => {
     expect(origin("https://a.example.com:443/x")).toBe("https://a.example.com");
     expect(origin("http://127.0.0.1:8700/x")).toBe("http://127.0.0.1:8700");
     expect(sameOrigin("https://a.example.com/x", "https://A.example.com:443/y")).toBe(true);
@@ -39,7 +39,6 @@ describe("connection URLs", () => {
     expect(resolveUrl("//cdn.example.com/i.png", "https://s.example.com/")).toBe("https://cdn.example.com/i.png");
     expect(resolveUrl("todo/", "https://s.example.com/apps/")).toBe("https://s.example.com/apps/todo/");
     expect(resolveUrl("https://x.example.com", "https://s.example.com/")).toBe("https://x.example.com");
-    expect(escapeSegment("a b/c!")).toBe("a%20b%2Fc%21");
     expect(queryParams("aispace://chat?agent=space%2Fassistant&text=hello+world&text=again")).toEqual({ agent: "space/assistant", text: "hello world" });
   });
 });
@@ -115,38 +114,20 @@ describe("catalogue", () => {
     expect(c.agents.map((a) => [a.ref, a.reach])).toEqual([["space/assistant", "unknown"], ["seoul/todo/helper", "peer-offline"]]);
     expect(c.domain).toBe("example.com");
     expect(c.builtinIcons).toEqual({ inbox: "/inbox.svg" });
-    expect(panelScreens(c)[0]!.items).toEqual(["app:todo", "agent:space/assistant"]);
-    expect(panelScreens({ ...c, screens: undefined })[0]!.items[0]).toBe("app:todo");
+    expect(c.screens![0]!.items).toEqual(["app:todo", "agent:space/assistant"]);
     expect(() => decodeCatalogue({ ...CATALOGUE, apps: { nope: 1 } })).toThrow(NotASpaceError);
   });
 
-  test("an icon is cut to a corner of 0.26 of its side, a circle for an agent", () => {
-    expect([22, 28, 56, 72].map((size) => iconShape(size))).toEqual(["icon-r6", "icon-r7", "icon-r15", "icon-r19"]);
-    expect(iconShape(56, true)).toBe("icon-round");
-    // No size leaves the classes the stylesheet writes.
-    expect(iconShape(1)).toBe("icon-r1");
-    expect(iconShape(512)).toBe(`icon-r${ICON_RADIUS_MAX}`);
-  });
-
-  test("search finds every language and ranks names first; Return opens a typed name", () => {
-    const c = decodeCatalogue(CATALOGUE);
-    const all = allEntries(c);
-    expect(search("待办", all).map((e) => e.ref)).toEqual(["todo"]);
-    expect(search("today", all).map((e) => e.ref)).toEqual(["todo/today", "todo"]);
-    expect(opensFirst("todo", search("todo", all)[0])).toBe(true);
-    expect(opensFirst("what is due today", search("what is due today", all)[0])).toBe(false);
+  test("a title in a language's own variant", () => {
     expect(pickText("Todo", { "zh-CN": { title: "待办" } }, "title", "zh")).toBe("待办");
   });
 
-  test("pages, agent routes and widget lines", () => {
+  test("the pages of the entries", () => {
     const c = decodeCatalogue(CATALOGUE);
     expect(pageUrl(c.apps[0]!.link, "https://s.example.com/", "en")).toBe("https://s.example.com/apps/todo/");
     expect(pageUrl(c.apps[1]!.link, "https://s.example.com/", "zh")).toBe("https://notes.example.com/zh/");
     expect(pageUrl("javascript:alert(1)", "https://s.example.com/", "en")).toBeUndefined();
     expect(pageUrl("https://todo.example.com/?lang={lang}&accent={accent}", "https://s.example.com/", "zh")).toBe("https://todo.example.com/?lang=zh&accent=");
-    expect(agentBase(c.agentInfo[1]!)).toBe("/api/peers/seoul/agents/todo/helper");
-    expect(widgetLines(c.widgets[0]!, "zh")).toEqual(["Open: 1,235", "同步: ok"]);
-    expect(widgetLines(c.widgets[1]!, "en")).toEqual(["Buy milk"]);
   });
 });
 
@@ -178,25 +159,6 @@ describe("desktop rules", () => {
     expect(decodeInbox({ items: [item("x", "y"), { bad: 1 }] })).toMatchObject({ items: [{ thread: "x" }], summary: { unread: 1, open: 1 } });
   });
 
-  test("the inbox page says when it could not be read instead of showing it empty", () => {
-    const item = (thread: string, done = false) => ({ thread, app: "a", level: "info", text: "t", count: 1, lastAt: "x", unread: true, done });
-    expect(inboxShown([], undefined)).toEqual({ kind: "empty" });
-    expect(inboxShown([item("1", true)], undefined)).toEqual({ kind: "empty" });
-    expect(inboxShown([], "502 Bad Gateway")).toEqual({ kind: "error", message: "502 Bad Gateway" });
-    // Threads already known stay on show when a later look fails.
-    expect(inboxShown([item("1"), item("2", true)], "timed out")).toEqual({ kind: "list", items: [item("1")] });
-  });
-
-  test("a click on a thread opens its link, or unfolds its whole text, one thread at a time", () => {
-    const item = (thread: string, unread: boolean, url?: string) => ({ thread, app: "a", level: "info", text: "t", count: 1, lastAt: "x", unread, done: false, ...(url ? { url } : {}) });
-    expect(inboxClick(item("1", true, "/apps/todo/"), "2")).toEqual({ open: "/apps/todo/", unfolded: "2", markRead: true });
-    expect(inboxClick(item("1", false, "/apps/todo/"), undefined)).toEqual({ open: "/apps/todo/", unfolded: undefined, markRead: false });
-    expect(inboxClick(item("1", true), undefined)).toEqual({ unfolded: "1", markRead: true });
-    expect(inboxClick(item("1", true), "2")).toEqual({ unfolded: "1", markRead: true });
-    // A second click folds it back and marks nothing.
-    expect(inboxClick(item("1", true), "1")).toEqual({ unfolded: undefined, markRead: false });
-  });
-
   test("links fill in a message but never send it", () => {
     expect(parseDeepLink("aispace://chat?agent=space/assistant&text=hi")).toEqual({ kind: "chat", agent: "space/assistant", text: "hi" });
     expect(parseDeepLink("aispace://open?app=todo")).toEqual({ kind: "open", app: "todo" });
@@ -211,7 +173,6 @@ describe("desktop rules", () => {
     expect(appForUrl("https://s.example.com/apps/todo/item/1", c.apps, "https://s.example.com/", "en")?.ref).toBe("todo");
     expect(appForUrl("https://s.example.com/", c.apps, "https://s.example.com/", "en")).toBeUndefined();
     expect(appForUrl("https://notes.example.com/x", c.apps, "https://s.example.com/", "en")?.ref).toBe("seoul/notes");
-    expect(visibleTabs(["a", "b", "c", "d", "e", "f", "g"], "g")).toEqual(["a", "b", "c", "d", "g"]);
   });
 
   test("a page that keeps crashing is reloaded with backoff, then given up on", () => {

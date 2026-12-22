@@ -9,11 +9,11 @@ import { typedCommand } from "./rules.ts";
 import { type Live, xtermLives } from "./xterm-live.ts";
 
 /**
- * The Develop page's Terminal tab (docs/develop.md#terminal): a shell in the session's directory, by
+ * The Develop page's Terminal, a tab of the centre (docs/develop.md#terminal): a shell in the session's directory, by
  * the web terminal's own routes and gate (docs/terminal.md): the page asks for a session naming the
  * Develop session (`develop`), and the Space starts the shell in the directory it resolves for that id;
- * the browser never sends a path. One shell per session, kept while the page is open (the xterm and
- * its socket live outside the tab, so switching tabs or closing the panels keeps them). Off on this
+ * the browser never sends a path. Up to four shells a session, kept while the page is open (the xterm and
+ * its socket of each live outside the tab, so switching tabs or sessions keeps them). Off on this
  * machine: the tab says how to turn it on. On a phone the terminal's key row sits under it.
  */
 

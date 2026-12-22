@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChatSteps } from "../../chat-steps.ts";
 import { loadDevelopTranscript, loadRun, loadTranscript, type SessionView } from "../develop-api.ts";
-import { buildLiveTurn, buildTurns, messagesToEvents, turnsBeforeRun, type DevTurn, type TurnEnd } from "../develop-turns.ts";
+import { LiveTurn, buildTurns, messagesToEvents, turnsBeforeRun, type DevTurn, type TurnEnd } from "../develop-turns.ts";
 import { followRun, type LiveRun } from "../../run-follow.ts";
+import type { RunTap } from "../composer/session-report.ts";
 
 /**
  * The Develop page's transcript as the shell holds it (docs/develop.md#transcript): the session's
@@ -10,27 +10,32 @@ import { followRun, type LiveRun } from "../../run-follow.ts";
  * built from its event stream, and both as turns.
  */
 
-/** A followed run: what `useLiveRun` knows, plus its raw events (each with when the page saw it) and how it ended. */
-export type DevelopRun = LiveRun & { events: { ev: unknown; at: number }[]; ended: DevTurn | null };
+/** A followed run: what `useLiveRun` knows, with the turn it is so far in place of its steps, and the turn it was once it ended. */
+export type DevelopRun = Omit<LiveRun, "steps"> & { turn: DevTurn | null; ended: DevTurn | null };
 
 const endOf = (status: string | undefined): Exclude<TurnEnd, "running"> => (status === "done" ? "done" : status === "stopped" || status === "interrupted" ? "interrupted" : "failed");
 
 /**
- * Follow a run while `active` and it runs on the server, as `useLiveRun` does, keeping its events.
+ * Follow a run while `active` and it runs on the server, as `useLiveRun` does, building its turn.
  * When it ends, `ended` keeps the turn it was (with the result line's duration, tokens and cost,
- * which a transcript does not record) until another run is followed.
+ * which a transcript does not record) until another run is followed. `tap` is given its events too.
  */
-export function useDevelopRun(base: string | null, runId: string | null, active: boolean, onEnd?: () => void): DevelopRun {
-  const [state, setState] = useState<DevelopRun>({ steps: [], live: false, message: null, error: "", events: [], ended: null });
+export function useDevelopRun(base: string | null, runId: string | null, active: boolean, onEnd?: () => void, tap?: RunTap): DevelopRun {
+  const [state, setState] = useState<DevelopRun>({ live: false, message: null, error: "", turn: null, ended: null });
   const endRef = useRef(onEnd);
   endRef.current = onEnd;
+  const tapRef = useRef(tap);
+  tapRef.current = tap;
+  const shown = useRef(runId);
+  shown.current = runId;
   useEffect(() => {
     if (!base || !runId || !active) {
-      setState((s) => ({ steps: [], live: false, message: null, error: "", events: [], ended: s.ended }));
+      setState((s) => ({ live: false, message: null, error: "", turn: null, ended: s.ended }));
       return;
     }
-    setState({ steps: [], live: false, message: null, error: "", events: [], ended: null });
+    setState({ live: false, message: null, error: "", turn: null, ended: null });
     const ctrl = new AbortController();
+    const report = tapRef.current;
     let gone = false;
     (async () => {
       const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}`, { signal: ctrl.signal });
@@ -39,19 +44,30 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       if (gone || run?.status !== "running") return;
       const message = typeof run.message === "string" ? run.message : null;
       const startedAt = typeof run.startedAt === "number" ? run.startedAt : null;
-      const steps = new ChatSteps();
-      const events: { ev: unknown; at: number }[] = [];
-      setState({ steps: [], live: true, message, error: "", startedAt, events: [], ended: null });
+      const turn = new LiveTurn(message, startedAt ?? undefined);
+      setState({ live: true, message, error: "", startedAt, turn: turn.turn(), ended: null });
+      // The events one read of the stream brought (a whole turn, when it is opened late) are drawn once.
+      let due = false;
+      const draw = () => {
+        due = false;
+        if (gone) return;
+        const now = turn.turn();
+        setState((s) => ({ ...s, turn: now }));
+      };
       await followRun(base, runId, (ev) => {
-        steps.apply(ev as Parameters<ChatSteps["apply"]>[0]);
-        events.push({ ev, at: Date.now() });
-        if (!gone) setState((s) => ({ ...s, steps: steps.snapshot(), events: [...events] }));
+        turn.apply(ev, Date.now());
+        report?.event(ev);
+        if (!due) queueMicrotask(draw);
+        due = true;
       }, { signal: ctrl.signal });
-      steps.finish();
+      report?.whole(runId);
       if (gone) return;
       const status = await loadRun(runId).then((d) => d.run.status, () => undefined);
-      const ended = buildLiveTurn(message, startedAt ?? undefined, events, endOf(status));
-      setState((s) => ({ ...s, steps: steps.snapshot(), live: false, ended }));
+      // Another run is followed since: how this one ended is not its state.
+      if (shown.current !== runId) return;
+      turn.end(endOf(status));
+      const ended = turn.turn();
+      setState((s) => ({ ...s, live: false, ended }));
       endRef.current?.();
     })().catch((e) => {
       if (gone || (e as Error).name === "AbortError") return;
@@ -102,7 +118,7 @@ export type Transcript = {
 /** The history and the running turn as turns. A turn that just ended keeps its result line's figures. */
 export function useTranscript(session: SessionView | null, history: unknown[] | null, run: DevelopRun): Transcript {
   const all = useMemo(() => (history ? buildTurns(history, session?.state === "failed" ? "failed" : undefined) : null), [history, session?.state]);
-  const live = useMemo(() => (run.live ? buildLiveTurn(run.message, run.startedAt ?? undefined, run.events) : null), [run.live, run.events, run.message, run.startedAt]);
+  const live = run.live ? run.turn : null;
   return useMemo(() => {
     if (!all) return { history: null, live };
     if (live) return { history: turnsBeforeRun(all, run.message), live };

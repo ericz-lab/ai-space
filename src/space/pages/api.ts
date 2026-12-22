@@ -1,5 +1,5 @@
 /**
- * Pages' routes on the Server's own port (docs/pages.md#routes): the API, the sandboxed preview with
+ * Pages' routes on the Server's own port (docs/pages.md#as-built): the API, the sandboxed preview with
  * the selection overlay, and the conversation about each page. A browser write from another origin,
  * a sandboxed preview (`Origin: null`) included, is refused here as well as by the Server's own
  * guard. Errors are codes (errors.ts).
@@ -7,7 +7,7 @@
 import { messageView, threadView, type Conversations, type LiveEvent } from "./chat.ts";
 import { isAbsolute, join } from "node:path";
 import { siteUrl, type Config } from "./config.ts";
-import { exportVersion } from "./export.ts";
+import { assertExportFolder, exportVersion } from "./export.ts";
 import { importWpages } from "./import.ts";
 import { PageError } from "./errors.ts";
 import { kindById } from "./kinds/index.ts";
@@ -112,11 +112,11 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
       return await h(req);
     } catch (e) {
       if (e instanceof PageError) return fail(e);
-      console.error("[wpages]", e);
+      console.error("[pages]", e);
       return fail(new PageError("internal", 500));
     }
   };
-  const gcLater = () => void store.gc().catch((e) => console.error("[wpages] gc", e));
+  const gcLater = () => void store.gc().catch((e) => console.error("[pages] gc", e));
   const must = (name: string) => {
     const site = store.get(name);
     if (!site) throw new PageError("not_found", 404, name);
@@ -264,7 +264,7 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
         return json({ ok: true, version: found.num, kind: kind.id, data: kind.viewData ? await kind.viewData({ store, files: found.files, readFile }) : null });
       }),
     },
-    // A version's files as a folder: the working copy under the work directory by default (docs/pages.md#working-copies).
+    // A version's files as a folder: the working copy under the work directory by default (docs/pages.md#the-command).
     "/api/pages/sites/:name/export": {
       POST: wrap(async (req) => {
         const name = req.params.name!;
@@ -274,6 +274,7 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
         if (f.version !== undefined && (typeof f.version !== "number" || !Number.isInteger(f.version))) throw new PageError("bad_request", 400, "version: an integer");
         if (f.to !== undefined && (typeof f.to !== "string" || !isAbsolute(f.to))) throw new PageError("bad_request", 400, "to: an absolute path");
         const dir = typeof f.to === "string" ? f.to : join(config.workDir, name);
+        await assertExportFolder(dir, config.workDir);
         const r = await exportVersion(store, name, dir, typeof f.version === "number" ? f.version : undefined);
         return json({ ok: true, dir, ...r });
       }),
@@ -287,7 +288,7 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
         if (f.from !== undefined && (typeof f.from !== "string" || !isAbsolute(f.from))) throw new PageError("bad_request", 400, "from: an absolute path");
         const from = typeof f.from === "string" ? f.from : wpagesData;
         if (!from) throw new PageError("bad_request", 400, "from: the app's data directory");
-        const report = await importWpages({ store, config, from, dryRun: f.dryRun === true });
+        const report = await store.exclusive(() => importWpages({ store, config, from, dryRun: f.dryRun === true }));
         if (!report.dryRun) gcLater();
         return json({ ok: true, report });
       }),

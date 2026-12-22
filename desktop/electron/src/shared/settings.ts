@@ -73,6 +73,3 @@ export function applyPatch(s: Settings, patch: unknown): Settings | null {
 }
 
 export const serializeSettings = (s: Settings) => `${JSON.stringify(s, null, 2)}\n`;
-
-/** The UI's languages in order of preference: the person's choice, else the system's. */
-export const uiLanguages = (s: Pick<Settings, "language">, system: readonly string[]) => (s.language === "system" ? [...system] : [s.language]);

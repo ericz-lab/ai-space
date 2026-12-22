@@ -193,16 +193,35 @@ function spaceAgentPrompt(ws: Workspace): string {
   ].join("\n");
 }
 
-type ResolvedAgent = {
+/** The line before each message of an intent's conversation, for the agent to read relative dates by. */
+const requestTime = (at: Date) => `〔Request time: ${at.toISOString()}〕`;
+const REQUEST_TIME_RE = /^〔Request time: [^〕\n]*〕\n\n/;
+
+/**
+ * A person's message as they wrote it: what the chat route put before it (the page context, the card
+ * changes note, an attachment, the request time) taken off, the blocks' values beside it.
+ */
+function personMessage(text: string): { text: string; context?: Anchor; attached?: Attach } {
+  const context = takeBlock(text, "context");
+  const attached = takeBlock(withoutChangesNote(context.text), "attached");
+  return { text: attached.text.replace(REQUEST_TIME_RE, ""), ...(context.value ? { context: context.value } : {}), ...(attached.value ? { attached: attached.value } : {}) };
+}
+
+/** Which agent it is, where it works and on what: enough to read its sessions. */
+type AgentIdentity = {
   id: string;
   /** The manifest's declaration, for an app agent. */
   runtime?: string;
   model?: string;
   cwd: string;
   appDir?: string;
+  app: string;
+};
+
+/** An agent ready for a turn: its prompt read, its tools listed. */
+type ResolvedAgent = AgentIdentity & {
   systemPrompt?: string;
   tools: string[];
-  app: string;
   /** The memory directory the turn mounts (docs/app-spec.md#memory); its section is already in `systemPrompt`. */
   memoryDir?: string;
 };
@@ -386,38 +405,20 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     return { ...agent, systemPrompt: [agent.systemPrompt, memory.prompt].filter(Boolean).join("\n\n"), memoryDir: memory.dir };
   };
 
-  const resolveBare = async (app: string, name: string): Promise<ResolvedAgent> => {
-    if (app === SPACE_APP && name === ASSISTANT_NAME) {
-      return { id: ASSISTANT_AGENT, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd: opts.ws.home, systemPrompt: withCatalogue(spaceAgentPrompt(opts.ws), SPACE_APP), tools: [], app: SPACE_APP };
-    }
-    if (app === SPACE_APP && name === FIXER_NAME) {
-      const skillDir = opts.sharedSkills ? join(opts.sharedSkills, "app-fix") : undefined;
-      const skill = skillDir ? await Bun.file(join(skillDir, "SKILL.md")).text().catch(() => "") : "";
-      const prompt = [fixerSystemPrompt(opts.ws.home, skillDir ? join(skillDir, "scope.ts") : undefined), skill ? `--- The app-fix skill ---\n${skill.slice(0, MAX_CONTEXT)}` : ""].filter(Boolean).join("\n\n");
-      return { id: FIXER_AGENT, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd: opts.ws.home, systemPrompt: prompt, tools: [], app: SPACE_APP };
-    }
-    if (app === SPACE_APP && name === DIRECTOR_NAME) {
-      const model = opts.teamModel?.(DIRECTOR_AGENT) ?? undefined;
-      return { id: DIRECTOR_AGENT, runtime: model?.includes("/") ? model.slice(0, model.indexOf("/")) : baseRuntime(opts.runtimes, baseDefault()), ...(model ? { model } : {}), cwd: opts.ws.home, systemPrompt: withCatalogue(directorSystemPrompt(opts.ws.home, opts.teamRoster?.() ?? []), SPACE_APP), tools: opts.runTokens ? [...DIRECTOR_TOOLS] : [], app: SPACE_APP };
-    }
-    if (app === SPACE_APP && name === ENGINEER_NAME) {
-      const model = opts.teamModel?.(ENGINEER_AGENT) ?? undefined;
-      const skillDir = opts.sharedSkills ? join(opts.sharedSkills, "app-fix") : undefined;
-      const skill = skillDir ? await Bun.file(join(skillDir, "SKILL.md")).text().catch(() => "") : "";
-      const prompt = [engineerSystemPrompt(opts.ws.home, skillDir ? join(skillDir, "scope.ts") : undefined), skill ? `--- The app-fix skill (how the Fix Engineer changes an app; a brief from the Director replaces the Fix this request, your rules above replace its Source, Scope, Commit and Ship steps where they differ, and the RESULT line is optional) ---\n${skill.slice(0, MAX_CONTEXT)}` : ""].filter(Boolean).join("\n\n");
-      return { id: ENGINEER_AGENT, runtime: model?.includes("/") ? model.slice(0, model.indexOf("/")) : baseRuntime(opts.runtimes, baseDefault()), ...(model ? { model } : {}), cwd: opts.ws.home, systemPrompt: withCatalogue(prompt, SPACE_APP), tools: opts.runTokens ? [...ENGINEER_TOOLS] : [], app: SPACE_APP };
-    }
-    if (app === SPACE_APP && name === PAGE_EDITOR_NAME) {
-      // Its prompt, then the publish-page skill it publishes with; it works in the pages' work directory.
-      const cwd = join(opts.ws.data, "pages", "work");
-      await mkdir(cwd, { recursive: true });
-      const skill = opts.sharedSkills ? await Bun.file(join(opts.sharedSkills, "publish-page", "SKILL.md")).text().catch(() => "") : "";
-      const prompt = [pageEditorSystemPrompt(cwd), skill ? `--- The publish-page skill (its kinds/ files are in ${join(opts.sharedSkills!, "publish-page", "kinds")}) ---\n${skill.slice(0, MAX_CONTEXT)}` : ""].filter(Boolean).join("\n\n");
-      return { id: PAGE_EDITOR_AGENT, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd, systemPrompt: prompt, tools: [...PAGE_EDITOR_TOOLS], app: SPACE_APP };
-    }
-    if (app === SPACE_APP && name === DEVELOPER_NAME) {
-      // Its directory and prompt are the Develop session's, set by the chat route; this is the agent before a session names one.
-      return { id: DEVELOPER_AGENT, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd: opts.ws.home, systemPrompt: developerSystemPrompt(opts.ws.home), tools: [], app: SPACE_APP };
+  /** The agent without its prompt, skills and memory: no file is read or written for it. */
+  const identify = async (app: string, name: string): Promise<AgentIdentity> => {
+    if (app === SPACE_APP) {
+      const builtin = (id: string, cwd = opts.ws.home): AgentIdentity => ({ id, runtime: baseRuntime(opts.runtimes, baseDefault()), cwd, app: SPACE_APP });
+      const member = (id: string): AgentIdentity => {
+        const model = opts.teamModel?.(id) ?? undefined;
+        return { ...builtin(id), ...(model?.includes("/") ? { runtime: model.slice(0, model.indexOf("/")) } : {}), ...(model ? { model } : {}) };
+      };
+      if (name === ASSISTANT_NAME) return builtin(ASSISTANT_AGENT);
+      if (name === FIXER_NAME) return builtin(FIXER_AGENT);
+      if (name === DIRECTOR_NAME) return member(DIRECTOR_AGENT);
+      if (name === ENGINEER_NAME) return member(ENGINEER_AGENT);
+      if (name === PAGE_EDITOR_NAME) return builtin(PAGE_EDITOR_AGENT, join(opts.ws.data, "pages", "work"));
+      if (name === DEVELOPER_NAME) return builtin(DEVELOPER_AGENT);
     }
     const entry = registry.get(app);
     const a = entry?.manifest.agents.find((x) => x.name === name);
@@ -430,14 +431,51 @@ export function createAgents(opts: AgentsApiOptions): Agents {
       // The real path: the runtime files its transcripts under the directory it actually runs in,
       // and an app directory may be a symlink into the repository checkout.
       cwd: await realDir(resolve(entry.manifest.dir, a.cwd)),
-      systemPrompt: [withCatalogue(await systemPromptFor(entry.manifest, a), app), agentSkillsPrompt(await resolveAgentSkills(a.skills, { app, appDir: entry.manifest.dir, ...(opts.sharedSkills ? { shared: opts.sharedSkills } : {}), appDirOf: (other) => registry.get(other)?.manifest.dir }))].filter(Boolean).join("\n\n"),
-      tools: a.tools,
       app,
     };
   };
 
+  const resolveBare = async (app: string, name: string): Promise<ResolvedAgent> => {
+    const who = await identify(app, name);
+    if (app === SPACE_APP && name === ASSISTANT_NAME) return { ...who, systemPrompt: withCatalogue(spaceAgentPrompt(opts.ws), SPACE_APP), tools: [] };
+    if (app === SPACE_APP && name === FIXER_NAME) {
+      const skillDir = opts.sharedSkills ? join(opts.sharedSkills, "app-fix") : undefined;
+      const skill = skillDir ? await Bun.file(join(skillDir, "SKILL.md")).text().catch(() => "") : "";
+      const prompt = [fixerSystemPrompt(opts.ws.home, skillDir ? join(skillDir, "scope.ts") : undefined), skill ? `--- The app-fix skill ---\n${skill.slice(0, MAX_CONTEXT)}` : ""].filter(Boolean).join("\n\n");
+      return { ...who, systemPrompt: prompt, tools: [] };
+    }
+    if (app === SPACE_APP && name === DIRECTOR_NAME) {
+      return { ...who, systemPrompt: withCatalogue(directorSystemPrompt(opts.ws.home, opts.teamRoster?.() ?? []), SPACE_APP), tools: opts.runTokens ? [...DIRECTOR_TOOLS] : [] };
+    }
+    if (app === SPACE_APP && name === ENGINEER_NAME) {
+      const skillDir = opts.sharedSkills ? join(opts.sharedSkills, "app-fix") : undefined;
+      const skill = skillDir ? await Bun.file(join(skillDir, "SKILL.md")).text().catch(() => "") : "";
+      const prompt = [engineerSystemPrompt(opts.ws.home, skillDir ? join(skillDir, "scope.ts") : undefined), skill ? `--- The app-fix skill (how the Fix Engineer changes an app; a brief from the Director replaces the Fix this request, your rules above replace its Source, Scope, Commit and Ship steps where they differ, and the RESULT line is optional) ---\n${skill.slice(0, MAX_CONTEXT)}` : ""].filter(Boolean).join("\n\n");
+      return { ...who, systemPrompt: withCatalogue(prompt, SPACE_APP), tools: opts.runTokens ? [...ENGINEER_TOOLS] : [] };
+    }
+    if (app === SPACE_APP && name === PAGE_EDITOR_NAME) {
+      // Its prompt, then the publish-page skill it publishes with; it works in the pages' work directory.
+      await mkdir(who.cwd, { recursive: true });
+      const skill = opts.sharedSkills ? await Bun.file(join(opts.sharedSkills, "publish-page", "SKILL.md")).text().catch(() => "") : "";
+      const prompt = [pageEditorSystemPrompt(who.cwd), skill ? `--- The publish-page skill (its kinds/ files are in ${join(opts.sharedSkills!, "publish-page", "kinds")}) ---\n${skill.slice(0, MAX_CONTEXT)}` : ""].filter(Boolean).join("\n\n");
+      return { ...who, systemPrompt: prompt, tools: [...PAGE_EDITOR_TOOLS] };
+    }
+    if (app === SPACE_APP && name === DEVELOPER_NAME) {
+      // Its directory and prompt are the Develop session's, set by the chat route; this is the agent before a session names one.
+      return { ...who, systemPrompt: developerSystemPrompt(who.cwd), tools: [] };
+    }
+    const entry = registry.get(app);
+    const a = entry?.manifest.agents.find((x) => x.name === name);
+    if (!entry || !a) throw new NotFound(`unknown agent: ${app}/${name}`);
+    return {
+      ...who,
+      systemPrompt: [withCatalogue(await systemPromptFor(entry.manifest, a), app), agentSkillsPrompt(await resolveAgentSkills(a.skills, { app, appDir: entry.manifest.dir, ...(opts.sharedSkills ? { shared: opts.sharedSkills } : {}), appDirOf: (other) => registry.get(other)?.manifest.dir }))].filter(Boolean).join("\n\n"),
+      tools: a.tools,
+    };
+  };
+
   /** A session's transcript from the runtime that ran it; `home` (tests) reads Claude Code's from elsewhere. */
-  const transcriptOf = async (agent: ResolvedAgent, sid: string): Promise<TranscriptMessage[] | null> => {
+  const transcriptOf = async (agent: AgentIdentity, sid: string): Promise<TranscriptMessage[] | null> => {
     const previous = sessions.get(agent.id, sid);
     const isBase = agent.id === ASSISTANT_AGENT;
     const runtime = opts.runtimes.get(previous?.runtime ?? (isBase ? (previous ? "claude" : agent.runtime!) : agent.runtime ?? "claude"));
@@ -450,8 +488,10 @@ export function createAgents(opts: AgentsApiOptions): Agents {
   const indexer = opts.index?.available
     ? new SessionIndexer(opts.index, async (id, sid) => {
         const [app, name] = id.split("/");
-        const agent = await resolveAgent(app ?? "", name ?? "").catch(() => null);
-        return agent ? transcriptOf(agent, sid) : null;
+        const agent = await identify(app ?? "", name ?? "").catch(() => null);
+        const messages = agent ? await transcriptOf(agent, sid) : null;
+        // What the person wrote is found and shown, not what was put before it.
+        return messages?.map((m) => (m.role === "user" ? { ...m, text: personMessage(m.text).text } : m)) ?? null;
       })
     : null;
   if (indexer) {
@@ -500,11 +540,10 @@ export function createAgents(opts: AgentsApiOptions): Agents {
 
   /**
    * A session's restored transcript with its cards; null without a transcript. A person's message is shown
-   * as they wrote it: the page context, the card changes note and an attachment ai-space put before it are
-   * taken off, the attachment kept as `attached`. `context` is the session's page context: its row's, else
+   * as they wrote it (`personMessage`), an attachment kept as `attached`. `context` is the session's page context: its row's, else
    * the one its first message carries (a session the retention no longer lists).
    */
-  const sessionTranscript = async (agent: ResolvedAgent, sid: string, local: boolean): Promise<{ messages: SessionMessage[]; context: Anchor | null } | null> => {
+  const sessionTranscript = async (agent: AgentIdentity, sid: string, local: boolean): Promise<{ messages: SessionMessage[]; context: Anchor | null } | null> => {
     // The runtime that ran the session keeps its record.
     const messages = await transcriptOf(agent, sid);
     if (!messages) return null;
@@ -512,10 +551,9 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     let carried: Anchor | undefined;
     const shown = messages.map((m): SessionMessage => {
       if (m.role !== "user") return m;
-      const anchored = takeBlock(m.text, "context");
-      carried ??= anchored.value;
-      const attached = takeBlock(withoutChangesNote(anchored.text), "attached");
-      return { ...m, text: attached.text, ...(attached.value ? { attached: attached.value } : {}) };
+      const { context, ...said } = personMessage(m.text);
+      carried ??= context;
+      return { ...m, ...said };
     });
     return { messages: transcriptCards(shown, cardsApp ? cardLink(cardsApp, local) : null), context: storedAnchor(agent.id, sid) ?? carried ?? null };
   };
@@ -531,17 +569,23 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     }
   };
 
-  /** Whether the agent's own output in session `sid` named `path`: a run of it (also one still answering), else its transcript. */
-  const sessionNames = async (agent: ResolvedAgent, sid: string, path: string): Promise<boolean> => {
-    for (const run of runs.list({ agent: agent.id, limit: 200 })) {
-      if (run.sid !== sid && run.sessionId !== sid) continue;
+  /**
+   * Whether the agent's own output in session `sid` named `path`: a run still answering, else its
+   * transcript, else a run that ended (its kept events may be megabytes, so they are read last: a
+   * runtime without a transcript, or an answer the transcript does not hold as the reply's text).
+   */
+  const sessionNames = async (agent: AgentIdentity, sid: string, path: string): Promise<boolean> => {
+    const ofSession = runs.list({ agent: agent.id, limit: 200 }).filter((r) => r.sid === sid || r.sessionId === sid);
+    const runNames = (id: string): boolean => {
       let named = false;
-      const off = runs.subscribe(run.id, 0, { onEvent: (ev) => { if (!named && namesPath(ev.line, path)) named = true; }, onEnd: () => {} });
+      const off = runs.subscribe(id, 0, { onEvent: (ev) => { if (!named && namesPath(ev.line, path)) named = true; }, onEnd: () => {} });
       off?.();
-      if (named) return true;
-    }
+      return named;
+    };
+    if (ofSession.some((r) => r.status === "running" && runNames(r.id))) return true;
     const messages = await transcriptOf(agent, sid).catch(() => null);
-    return !!messages?.some((m) => m.role === "ai" && namesPath(m.text, path));
+    if (messages?.some((m) => m.role === "ai" && namesPath(m.text, path))) return true;
+    return ofSession.some((r) => r.status !== "running" && runNames(r.id));
   };
 
   const routes: Routes = {
@@ -664,7 +708,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
           // The request time travels with the message, not in the system prompt: a system prompt that
           // changes every turn defeats prompt caching and restarts the conversation's live process.
           agent.systemPrompt = [agent.systemPrompt, `User timezone: ${skillIntent.timezone}. Each message starts with its request time. Interpret relative dates in the user's timezone.`, context].filter(Boolean).join("\n\n");
-          stamp = `〔Request time: ${new Date().toISOString()}〕`;
+          stamp = requestTime(new Date());
         }
         // A chat runs where its app lives (docs/model-machines.md): another machine's runtime is that machine's agent.
         const onMachine = typeof body.model === "string" ? splitMachine(body.model) : undefined;
@@ -875,7 +919,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
 
     "/api/agents/:app/:agent/sessions": {
       GET: wrap(async (req) => {
-        const agent = await resolveAgent(req.params.app ?? "", req.params.agent ?? "");
+        const agent = await identify(req.params.app ?? "", req.params.agent ?? "");
         const forkable = (runtime: string | null | undefined) => {
           const r = opts.runtimes.get(runtime ?? agent.runtime ?? "claude");
           return r ? chatFeatures(r).fork : false;
@@ -899,7 +943,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
 
     "/api/agents/:app/:agent/sessions/:sid": {
       GET: wrap(async (req, server) => {
-        const agent = await resolveAgent(req.params.app ?? "", req.params.agent ?? "");
+        const agent = await identify(req.params.app ?? "", req.params.agent ?? "");
         const sid = req.params.sid ?? "";
         if (!SESSION_ID_RE.test(sid)) return error(400, "invalid session id");
         const restored = await sessionTranscript(agent, sid, isLocal(req, server));
@@ -910,7 +954,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
 
     "/api/agents/:app/:agent/sessions/:sid/image": {
       GET: wrap(async (req) => {
-        const agent = await resolveAgent(req.params.app ?? "", req.params.agent ?? "");
+        const agent = await identify(req.params.app ?? "", req.params.agent ?? "");
         const sid = req.params.sid ?? "";
         if (!SESSION_ID_RE.test(sid)) return error(400, "invalid session id");
         const path = new URL(req.url).searchParams.get("path") ?? "";
@@ -943,7 +987,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     // As the route answers: an unknown agent, a malformed session id or a failed read is no transcript.
     sessionMessages: async (app, name, sid) => {
       try {
-        const agent = await resolveAgent(app, name);
+        const agent = await identify(app, name);
         return SESSION_ID_RE.test(sid) ? (await sessionTranscript(agent, sid, false))?.messages ?? null : null;
       } catch {
         return null;

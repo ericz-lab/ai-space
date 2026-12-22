@@ -14,8 +14,10 @@ export class ModelPreferences {
     });
   }
 
+  /** The saved default; one whose runtime is no longer configured is left out, as a layer that cannot run is, so the environment's applies. */
   read(): string | undefined {
-    return this.db.query<{ value: string }, []>("SELECT value FROM model_preferences WHERE key = 'default'").get()?.value;
+    const value = this.db.query<{ value: string }, []>("SELECT value FROM model_preferences WHERE key = 'default'").get()?.value;
+    return value !== undefined && this.runtimes.get(value.split("/")[0]!) ? value : undefined;
   }
 
   update(value: unknown) {

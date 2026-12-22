@@ -461,6 +461,7 @@ export class GroupService {
     if (!started.started) return fail(clip(started.reason || `HTTP ${started.status}`, MAX_SUMMARY));
     const { runId } = started;
     this.store.groups.started(turn.id, runId);
+    // Only what this turn was given: what is said while it runs, or before a turn that does not start, is still to come.
     const lastSeq = said.at(-1)?.seq;
     if (lastSeq) this.store.groups.setSeen(id, role, lastSeq);
     this.store.touch(id);
@@ -523,7 +524,6 @@ export class GroupService {
     const sid = run?.sid ?? run?.sessionId;
     if (sid && this.store.groups.member(topicId, role)) this.store.groups.setSession(topicId, role, sid);
     const said = this.store.groups.ended(turnId, { status, text: reply, error });
-    this.store.groups.setSeen(topicId, role, said.seq!);
     this.store.touch(topicId);
     if (reply) this.store.patchTopic(topicId, { summary: clip(`${this.nameOf(role)}: ${reply}`, MAX_SUMMARY) });
     if (status === "done" && reply) {

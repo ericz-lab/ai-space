@@ -35,6 +35,17 @@ test("without the mapping ⌘ stays the Meta key", () => {
   expect(r.keys()).toEqual(["down MetaLeft", "down KeyA", "up KeyA", "up MetaLeft"]);
 });
 
+test("without the mapping a key whose keyup never came is let go with ⌘ too, a held modifier is not", () => {
+  const r = rig({ metaAsCtrl: false });
+  r.key("keydown", "ShiftLeft", "Shift");
+  r.key("keydown", "MetaLeft", "Meta");
+  r.key("keydown", "KeyZ", "z");
+  r.key("keyup", "MetaLeft", "Meta");
+  expect(r.keys()).toEqual(["down ShiftLeft", "down MetaLeft", "down KeyZ", "up MetaLeft", "up KeyZ"]);
+  r.key("keyup", "ShiftLeft", "Shift");
+  expect(r.keys().at(-1)).toBe("up ShiftLeft");
+});
+
 test("leaving on purpose says bye before the socket closes", () => {
   const r = rig({});
   r.player.close();

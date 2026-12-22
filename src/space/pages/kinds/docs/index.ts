@@ -1,6 +1,6 @@
 /**
  * Document pages: doc.json at the root names the document and its tabs, each tab a Markdown file
- * (format.ts; markdown.ts renders it). The pages port serves the reader (web/kinds/docs/public.ts)
+ * (format.ts; markdown.ts renders it). The pages port serves the reader (src/web/pages/kinds/docs/public.ts)
  * at the root and each tab's Markdown at `_k/md/<tab>`; the app's viewer comments on its blocks.
  */
 import type { Files } from "../../store.ts";
@@ -54,7 +54,7 @@ export const docs: Kind = {
     try {
       doc = await read(ctx.files, ctx.readFile);
     } catch (e) {
-      console.error(`[wpages] doc of ${ctx.site.name}`, e);
+      console.error(`[pages] doc of ${ctx.site.name}`, e);
     }
     if (!doc) return ctx.notice(502, "This document cannot be shown right now", "这份文档暂时显示不了");
     return ctx.page({ title: doc.title || ctx.site.name, entry: new URL("../../../../web/pages/kinds/docs/public.ts", import.meta.url), data: doc });

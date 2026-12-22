@@ -166,7 +166,10 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
   };
   const settingsView = () => ({ ok: true, settings: service.settings(), channels: opts.channels?.() ?? [] });
   /** A topic as the page lists it: its orders' count, what it waits on, its delegations, whether full permission is in force. */
-  const listed = (t: Topic, orders: number) => topicView(t, { lead: service.leadView(t), queued: store.queuedCount(t.id), orders, asking: service.asking(t), full: service.full(t), runtime: service.sessionRuntime(t), goal: service.goals.view(t.id), ...(t.sessionId && opts.delegations ? { delegations: opts.delegations(t.sessionId) } : {}) });
+  const listed = (t: Topic, count: { orders: number; queued: number }) => {
+    const activity = service.delegationActivity(t);
+    return topicView(t, { lead: service.leadView(t), ...count, asking: service.asking(t, activity), full: service.full(t, activity), runtime: service.sessionRuntime(t), goal: service.goals.view(t.id), ...(t.sessionId && opts.delegations ? { delegations: opts.delegations(t.sessionId) } : {}) });
+  };
   /** A topic named beside something else (an order, a patch): its lead and what it is, without its activity. */
   const plain = (t: Topic) => topicView(t, { lead: service.leadView(t), queued: store.queuedCount(t.id), runtime: service.sessionRuntime(t), goal: service.goals.view(t.id) });
   const body = async (req: Request) => {
@@ -188,7 +191,8 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
     "/api/orders": {
       GET: owner((req) => {
         const archived = new URL(req.url).searchParams.get("archived") === "1";
-        const topics = store.topics({ archived }).map((t) => listed(t, store.ofTopic(t.id).length));
+        const counts = store.counts();
+        const topics = store.topics({ archived }).map((t) => listed(t, counts.get(t.id) ?? { orders: 0, queued: 0 }));
         const groups = opts.groups ? store.groupTopics({ archived }).map((t) => groupView(t, opts.groups!, store)) : [];
         return json({ ...settingsView(), topics, groups, sorting: service.sortingCount(), full: opts.team.director().permission === "full", director: director(), capabilities: opts.capabilities?.() ?? {} });
       }),
@@ -272,7 +276,7 @@ export function createOrdersRoutes(opts: OrdersApiOptions): Routes {
         if (!t || t.kind === "group") return error(404, `unknown topic ${req.params.id}`);
         const orders = store.ofTopic(t.id);
         const transcript = store.transcript(t.id);
-        return json({ ok: true, topic: listed(t, orders.length), orders: orders.map(orderView), delegations: t.sessionId && opts.delegations ? opts.delegations(t.sessionId) : [], full: service.full(t), ...(transcript ? { transcript: { source: transcript.source, given: transcript.givenAt !== null, lines: transcript.lines.map((l) => ({ at: new Date(l.at).toISOString(), who: l.who, text: l.text })) } } : {}) });
+        return json({ ok: true, topic: listed(t, { orders: orders.length, queued: store.queuedCount(t.id) }), orders: orders.map(orderView), delegations: t.sessionId && opts.delegations ? opts.delegations(t.sessionId) : [], full: service.full(t), ...(transcript ? { transcript: { source: transcript.source, given: transcript.givenAt !== null, lines: transcript.lines.map((l) => ({ at: new Date(l.at).toISOString(), who: l.who, text: l.text })) } } : {}) });
       }),
       PATCH: owner(async (req) => {
         const body = await bodyFields(req);

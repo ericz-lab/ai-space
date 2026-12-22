@@ -100,7 +100,10 @@ export async function runBackup(deps: BackupDeps, job: BackupJob): Promise<Backu
   }
 }
 
-/** Delete the snapshots retention does not keep. Only keys with a sidecar in this module's format are candidates. */
+/**
+ * Delete the snapshots retention does not keep, and the rows of failed runs older than the oldest one kept.
+ * Only keys with a sidecar in this module's format are candidates.
+ */
 export async function pruneApp(deps: BackupDeps, app: string, keep: Keep): Promise<string[]> {
   const refs = await listSnapshots(deps.target, app);
   const candidates = [];
@@ -114,6 +117,8 @@ export async function pruneApp(deps: BackupDeps, app: string, keep: Keep): Promi
     await deps.target.delete(sidecarKey(key));
     await deps.store.remove(key);
   }
+  const kept = candidates.filter((c) => !drop.includes(c.key)).map((c) => c.at);
+  if (kept.length) await deps.store.removeFailed(app, Math.min(...kept));
   return drop;
 }
 

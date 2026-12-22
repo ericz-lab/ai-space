@@ -2,7 +2,7 @@
  * A page kind on the server: how W-Pages recognises, checks, serves and explains one kind of page.
  * Every page is one kind, decided by the marker file at its root (the highest `precedence` wins
  * when several are there). `page` (index.html) is the plain kind; `design` (canvas.json) is the
- * reference for a kind with its own viewer. Register a kind in `src/kinds/index.ts`.
+ * reference for a kind with its own viewer. Register a kind in all.ts.
  */
 import type { Files, Site, Store } from "../store.ts";
 
@@ -17,7 +17,7 @@ export type RootContext = {
   preview: boolean;
   /** A file's bytes, or null when the version has no such file (or its object is missing). */
   readFile(path: string): Promise<Uint8Array | null>;
-  /** The self-contained public page (src/shell.ts) as a response, with the right headers for where it is served. */
+  /** The self-contained public page (shell.ts) as a response, with the right headers for where it is served. */
   page(input: { title: string; entry: URL; data: unknown }): Promise<Response>;
   /** A small notice page (e.g. 502 when the kind's file cannot be read). */
   notice(status: number, en: string, zh: string): Response;
@@ -55,7 +55,7 @@ export interface Kind {
    * part alone, a derived file. The prefix is reserved, so no published file collides. Null: 404.
    */
   serveExtra?(ctx: RootContext & { path: string }): Promise<Response | null>;
-  /** What the app viewer needs to show a version (`GET /api/sites/:name/view?v=`). */
+  /** What the app viewer needs to show a version (`GET /api/pages/sites/:name/view?v=`). */
   viewData?(ctx: { store: Store; files: Files; readFile(path: string): Promise<Uint8Array | null> }): Promise<unknown>;
   /** Said to the agent in every message about a page of this kind: what the kind is and what to edit. */
   agentNote?: string;

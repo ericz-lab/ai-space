@@ -193,6 +193,22 @@ widgets:
     expect("title" in m).toBe(false);
   });
 
+  test("a task's unknown keys and wrong types are warnings; the app still loads", () => {
+    const task = (body: string) => parseManifest(`tasks:\n  - name: t\n${body}`, "/d");
+    const m = task(`    schedule: "0 9 * * *"\n    timezon: Asia/Seoul\n    timout: 10m\n    enabled: "true"\n    description: 5\n    run: { http: { url: http://x/y, methd: GET }, env: { A: b } }\n`);
+    expect(m.tasks[0]).toMatchObject({ name: "t", enabled: false });
+    expect(m.warnings).toEqual([
+      'task "t": unknown key "timezon" is ignored',
+      'task "t": unknown key "timout" is ignored',
+      'task "t": run: unknown key "env" is ignored',
+      'task "t": run.http: unknown key "methd" is ignored',
+      'task "t": enabled must be true or false; the task is off',
+      'task "t": description must be a string and is ignored',
+    ]);
+    expect(task("    every: 1h\n    run: { agent: { prompt: p.md, promt: x } }\n").warnings).toEqual(['task "t": run.agent: unknown key "promt" is ignored']);
+    expect(task("    every: 1h\n    enabled: false\n    run: { command: x, env: { A: b } }\n").warnings).toBeUndefined();
+  });
+
   test("rejects unknown keys, bad values and duplicates", () => {
     expect(() => parseManifest("nme: x", "/d")).toThrow(/unknown top-level key "nme"/);
     expect(() => parseManifest("spec: 2", "/d")).toThrow(/unsupported spec version/);

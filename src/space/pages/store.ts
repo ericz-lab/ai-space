@@ -57,12 +57,12 @@ export type Site = {
   versions: number;
   bytes: number;
   files: number;
-  /** The current version's kind (src/kinds): "page", "design", ... */
+  /** The current version's kind (kinds/): "page", "design", ... */
   kind: string;
   createdAt: number;
   updatedAt: number;
 };
-/** `kind`: the version's kind (src/kinds), from the marker file at its root. */
+/** `kind`: the version's kind (kinds/), from the marker file at its root. */
 export type Version = { num: number; bytes: number; files: number; note: string; origin: Origin | null; createdAt: number; current: boolean; kind: string };
 export type Upload = { path: string; bytes: Uint8Array };
 
@@ -172,7 +172,7 @@ const JUNK = /(^|\/)(\.DS_Store|Thumbs\.db|__MACOSX(\/.*)?|\.git(\/.*)?)$/;
 
 /**
  * Clean paths, drop junk, strip one shared top folder, and make a lone HTML file the index. The
- * marker file at the root decides the page's kind (src/kinds); that kind checks the files.
+ * marker file at the root decides the page's kind (kinds/); that kind checks the files.
  */
 export function normalize(uploads: Upload[]): Upload[] {
   return checkUpload(uploads).files;
@@ -192,7 +192,7 @@ export function checkUpload(uploads: Upload[]): { files: Upload[]; warnings: War
     htmls[0]!.path = "index.html";
   }
   if (!rooted()) throw new PageError("no_index");
-  // `_k/` belongs to the page's kind (src/kinds: `serveExtra`), never to a published file.
+  // `_k/` belongs to the page's kind (kinds/: `serveExtra`), never to a published file.
   const reserved = files.find((f) => f.path === "_k" || f.path.startsWith("_k/"));
   if (reserved) throw new PageError("reserved_path", 400, reserved.path);
   const byPath = new Map(files.map((f) => [f.path, f.bytes]));
@@ -311,6 +311,17 @@ export class Store {
     return [...out];
   }
 
+  private queue: Promise<unknown> = Promise.resolve();
+  /**
+   * One at a time: whatever stores files before the rows that name them, and the cleanup of files no
+   * row names. Side by side, the cleanup would delete a file the other had just stored or found there.
+   */
+  exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(work);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
   private listeners = new Set<(name: string) => void>();
   /** Told after a page is published, rolled back, changed or removed. */
   onChange(fn: (name: string) => void): () => void {
@@ -322,7 +333,7 @@ export class Store {
       try {
         fn(name);
       } catch (e) {
-        console.error("[wpages] listener", e);
+        console.error("[pages] listener", e);
       }
     }
   }
@@ -349,7 +360,9 @@ export class Store {
     const n = num ?? site.current;
     const r = this.db.query("SELECT files FROM pages_versions WHERE site = ? AND num = ?").get(name, n) as { files: string } | null;
     if (!r) return null;
-    return { site, num: n, files: decode(r.files, FILES, `pages_versions ${name}@${n}`) };
+    // No prototype: readers look a visitor's path up here, and `constructor` is a file only when one was published.
+    const files: Files = Object.assign(Object.create(null) as Files, decode(r.files, FILES, `pages_versions ${name}@${n}`));
+    return { site, num: n, files };
   }
 
   versions(name: string): Version[] {
@@ -394,15 +407,12 @@ export class Store {
     const bytes = files.reduce((s, f) => s + f.bytes.byteLength, 0);
     if (bytes > this.opts.maxSiteBytes) throw new PageError("too_large", 413, `${Math.round(this.opts.maxSiteBytes / 1048576)} MB`);
     if (input.visibility && input.visibility !== "public" && input.visibility !== "unlisted") throw new PageError("bad_request", 400, "visibility");
+    const wanted = input.name ? checkName(input.name) : undefined;
+    return this.exclusive(() => this.write(input, files, bytes, wanted));
+  }
 
-    let name: string;
-    let existing: Site | null = null;
-    if (input.name) {
-      name = checkName(input.name);
-      existing = this.get(name);
-    } else {
-      name = this.freeName(input.hint ?? "page", input.visibility === "unlisted");
-    }
+  private async write(input: { hint?: string; visibility?: Visibility; spa?: boolean; note?: string; origin?: Origin | null }, files: Upload[], bytes: number, wanted: string | undefined): Promise<Site> {
+    const name = wanted ?? this.freeName(input.hint ?? "page", input.visibility === "unlisted");
 
     const map: Files = {};
     for (const f of files) {
@@ -416,6 +426,7 @@ export class Store {
 
     const at = this.now();
     this.db.transaction(() => {
+      const existing = this.get(name);
       const num = existing ? (this.db.query("SELECT MAX(num) AS m FROM pages_versions WHERE site = ?").get(name) as { m: number }).m + 1 : 1;
       if (!existing) {
         this.db.query("INSERT INTO pages_sites (name, visibility, spa, current, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
@@ -460,7 +471,11 @@ export class Store {
   }
 
   /** Delete objects no version refers to any more. Returns how many went. */
-  async gc(): Promise<number> {
+  gc(): Promise<number> {
+    return this.exclusive(() => this.sweep());
+  }
+
+  private async sweep(): Promise<number> {
     const used = new Set<string>();
     for (const r of this.db.query("SELECT files FROM pages_versions").all() as { files: string }[]) {
       for (const f of Object.values(decode(r.files, FILES, "pages_versions"))) used.add(f.sha);

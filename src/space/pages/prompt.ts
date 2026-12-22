@@ -9,7 +9,7 @@ import type { Chip } from "./store.ts";
 /** The command an agent publishes with (the publish-page skill). */
 export const PUBLISH_COMMAND = "space pages publish";
 
-/** `kind`: the page's kind (src/kinds); its note and part noun shape the message. */
+/** `kind`: the page's kind (kinds/); its note and part noun shape the message. */
 export type PageFacts = { name: string; version: number; url: string; kind?: Pick<Kind, "rootFiles" | "agentNote" | "partNoun"> };
 
 const cut = (s: string | undefined, n: number) => {

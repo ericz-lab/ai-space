@@ -28,7 +28,7 @@ import { GOAL_TIMEOUT_MS, GroupService, IssueService, ORDERS_GOAL_TAG, ORDERS_SC
 import { TeamStore } from "./space/team/store.ts";
 import { createTeamRoutes } from "./space/team/api.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
-import { type Manifest, loadManifest } from "./space/manifest/manifest.ts";
+import { MANIFEST_FILE, type Manifest, loadManifest } from "./space/manifest/manifest.ts";
 import { Scheduler, Store, createPeerTaskRoutes, createRoutes, effectiveEnabled, runTarget } from "./space/scheduler/index.ts";
 import { createStorageRoutes, parseStorageSpec } from "./space/storage/index.ts";
 import { BACKUP_TASK, backupTask, createBackupRoutes, parseBackupSpec, spaceManifest } from "./space/storage/backup/index.ts";
@@ -207,6 +207,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       const counterparts = app.manifest.counterparts && app.publisher ? { counterparts: { protocol: app.manifest.counterparts.protocol, publisher: app.publisher } } : {};
       return { app: o.app, title: app.manifest.title ?? o.app, version: o.version, page: !!app.manifest.launch, ...(icon.text ? { icon: icon.text } : {}), ...(icon.file ? { iconFile: true } : {}), ...counterparts };
     }), ...sourceSharedApps(registry.list().map((e) => e.manifest), isPackage)],
+    owns: (app) => {
+      if (isPackage(app)) return packageRuntime.get(app) !== undefined;
+      const source = registry.get(app)?.manifest;
+      return source !== undefined && sourceSharedApps([source], () => false).length > 0;
+    },
     icon: (app) => sharedIconResponse(packageRuntime.get(app)),
   });
   packageGateway = new PackageGateway(packageRuntime, packageLinks, packageStore.spaceId);
@@ -553,6 +558,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Returns the tasks the services contribute for the app: its backup task, unless the manifest opts out.
   const provision = async (manifest: Manifest, localUrl?: string) => {
     if (manifest.app === SPACE_APP) throw new Error(`the app name "${SPACE_APP}" is reserved for ai-space itself`);
+    for (const w of manifest.warnings ?? []) console.error(`[space] ${manifest.app}: ${MANIFEST_FILE}: ${w}`);
     const result = await storage.syncApp(manifest.app, parseStorageSpec(manifest.storage));
     for (const p of result.created) console.log(`[storage] ${manifest.app}: created ${p}`);
     for (const n of result.orphaned) console.log(`[storage] ${manifest.app}: ${n} left the manifest, kept as orphaned`);
@@ -1190,7 +1196,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         onRuntimeAdded: () => probeRuntimes(),
       })],
       ["owner", createModelPreferenceRoutes(modelPreferences, { model: config.model.defaultModel, base: config.chatModel })],
-      ["app", createModelRoutes({ service: model, token: config.apiToken, appForToken: (t) => storage.appForToken(t), resolveModel: (app, tag) => appModels.resolve(app, tag), machines: machineCells, servesPeers: config.peerModel, space: config.name, ...(peers.names().length ? { peerLedgers: new PeerLedgers(peers, config.name) } : {}) })],
+      // The peers' ledgers whatever `peers` holds now: a connection peer joins it once its catalogue is read, after boot.
+      ["app", createModelRoutes({ service: model, token: config.apiToken, appForToken: (t) => storage.appForToken(t), resolveModel: (app, tag) => appModels.resolve(app, tag), machines: machineCells, servesPeers: config.peerModel, space: config.name, peerLedgers: new PeerLedgers(peers, config.name) })],
       ["owner", createAppModelRoutes(appModelRouteOpts)],
       // Apps may read the budgets (the room left today); setting one is the owner's (the route refuses an app's token).
       ["app-read", createBudgetRoutes({ budgets: modelBudgets, knownApp: (app) => Boolean(registry.get(app)), callerApp })],

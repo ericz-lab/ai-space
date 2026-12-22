@@ -95,10 +95,10 @@ export function inProcessFetch(table: AgentRouteTable): typeof fetch {
   return f as typeof fetch;
 }
 
-/** `token` empty: no Authorization header (the owner, in process). */
-export function spaceClient(apiUrl: string, token: string, fetcher: typeof fetch = fetch): Space {
+/** No Authorization header is sent: the routes are called in process, as the owner. */
+export function spaceClient(apiUrl: string, fetcher: typeof fetch): Space {
   const base = (a: AgentRef) => `${apiUrl}/api/agents/${a.app}/${a.agent}`;
-  const headers: Record<string, string> = { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
+  const headers: Record<string, string> = { "content-type": "application/json" };
   const call = async (url: string, init?: RequestInit): Promise<Response> => {
     let res: Response;
     try {

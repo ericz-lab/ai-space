@@ -90,7 +90,7 @@ Content-Type: application/json
 
 ai-space identifies the caller from the token, checks that `insight` provides `research` and that the caller is allowed, forwards the request to `http://127.0.0.1:<insight's port>/api/research` with the method the capability declared, the caller's `content-type` and `accept`, and two headers the provider trusts: `x-space-caller: portfolio` and `x-space-capability: research`. Whatever the provider answers, status, content type and body, comes back unchanged, with `x-space-call-id` and `x-space-call-ms` added. Every call lands in the `bus_calls` table (caller, app, capability, status, duration, error) and in `GET /api/calls`.
 
-Errors the bus itself answers: 401 no valid token, 404 unknown app or capability, 403 the caller is not in `callers`, 503 the provider has no service port, 504 no answer within the capability's timeout, 502 unreachable or an answer cut off mid-body (recorded as a failed call either way), 413 a body over 4 MB.
+Errors the bus itself answers: 401 no valid token, 404 unknown app or capability, 403 the caller is not in `callers`, 503 the provider has no service port, 504 no answer within the capability's timeout, 502 unreachable or an answer cut off mid-body (recorded as a failed call either way; a caller that hangs up is recorded as gone, not as a timeout), 413 a body over 4 MB.
 
 A provider only has to trust requests that come from loopback and carry `x-space-caller`; it no longer hands out push tokens. The operator token calls as `space`. A capability with an `action:` block is also run by the operator from the command box and the Shortcuts panel, as `space` ([shortcuts.md](shortcuts.md)); `callers`, when set, must include `space` for that.
 
@@ -175,7 +175,7 @@ The orders ([orders.md](orders.md#events)). None carries the picture or a path t
 | --- | --- | --- |
 | `space/order.issued` | an order is stored | `{ id, text, via, image?: { mime, bytes }, createdAt, url }` (`url` is `/#order=<id>`, relative to this Space) |
 | `space/order.sorted` | it has a topic | `{ id, topic: { id, title, new }, by: model \| fallback \| person }` |
-| `space/order.state` | a topic's state changes | `{ topic: { id, title }, state: working \| needs-you \| done \| failed, order?, summary? }` |
+| `space/order.state` | a topic's state changes | `{ topic: { id, title }, state: working \| needs-you \| done \| failed, order?, summary?, kind?: group }` (`kind` when the topic is a group) |
 
 `order.issued` comes before the order's `order.sorted`. A repeated client id publishes nothing.
 
@@ -265,7 +265,7 @@ The credential is accepted by exactly three routes, and by nothing else in the A
 
 - `GET /api/events/stream`: the consumer's own deliveries.
 - `POST /api/events/ack`: acks of its own deliveries (another consumer's or an app's delivery is a 404).
-- `POST /api/call/<app>/<capability>`: only local capabilities on its list, only with a body the entry's filter accepts; anything else is a 403 before the provider sees the request. The provider gets `x-space-caller: consumer:<name>`; a capability that restricts `callers` must list that form. Both explicit peer calls and automatic forwarding to a peer are refused. Register a separate consumer on the provider's space when it runs elsewhere.
+- `POST /api/call/<app>/<capability>`: only local capabilities on its list, only with a body the entry's filter accepts; anything else is a 403 before the provider sees the request. A body a filter accepted is sent on as the JSON that was checked, with `content-type: application/json` whatever the consumer declared. The provider gets `x-space-caller: consumer:<name>`; a capability that restricts `callers` must list that form. Both explicit peer calls and automatic forwarding to a peer are refused. Register a separate consumer on the provider's space when it runs elsewhere.
 
 The operator decides what a consumer may call and must list only read-only capabilities: the bus cannot tell a read from a write. Subscriptions and calls are fixed at creation; to change them, remove the consumer and add it again.
 

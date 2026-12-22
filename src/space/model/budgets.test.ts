@@ -169,7 +169,7 @@ describe("over HTTP", () => {
       hostname: "127.0.0.1",
       port: 0,
       routes: {
-        ...createModelRoutes({ service, token: "op-token", appForToken: async (t) => TOKENS[t], defaultModel: "haiku" }),
+        ...createModelRoutes({ service, token: "op-token", appForToken: async (t) => TOKENS[t], resolveModel: () => ({ model: "haiku", source: "default" }) }),
         ...createPeerModelRoutes({ service, allow: ["claude"] }),
         ...createBudgetRoutes({ budgets, knownApp: (a) => a === "notes" || a === "board", callerApp: async (req) => TOKENS[(req.headers.get("authorization") ?? "").replace(/^Bearer /, "")] ?? null }),
       },

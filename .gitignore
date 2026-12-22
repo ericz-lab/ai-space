@@ -44,6 +44,3 @@ data/
 
 # Claude Code worktrees
 .claude/worktrees/
-
-# Hallmark design skill output
-.hallmark/

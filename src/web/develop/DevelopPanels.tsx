@@ -89,29 +89,26 @@ function storedWidth(): number {
   return n > 0 ? n : PANEL_WIDTH.initial;
 }
 
-export default function DevelopPanels({ session, tab, onTab, onClose, request = null, api, onSend, wide = false, onWide }: { session: SessionView | null; tab: PanelTab; onTab: (tab: PanelTab) => void; onClose: () => void; request?: PanelRequest | null; api?: PanelsApi; onSend?: (text: string) => Promise<string | null>; /** Expanded over the conversation (a wide page; Orca opens a diff in the centre). */ wide?: boolean; onWide?: (on: boolean) => void }) {
+export default function DevelopPanels({ session, tab, onTab, onClose, request, api, onSend, wide, onWide }: { session: SessionView; tab: PanelTab; onTab: (tab: PanelTab) => void; onClose: () => void; request: PanelRequest | null; api: PanelsApi; onSend: (text: string) => Promise<string | null>; /** Expanded over the conversation (a wide page; Orca opens a diff in the centre). */ wide: boolean; onWide: (on: boolean) => void }) {
   const { t } = useLang();
-  const strip = useRef<HTMLDivElement>(null);
   const aside = useRef<HTMLElement>(null);
   const current = TABS.find((x) => x.id === tab) ?? TABS[0]!;
   const [facts, setFacts] = useState<Facts | null>(null);
   const [width, setWidth] = useState(storedWidth);
   const loads = useRef(0);
   const reloadFacts = () => {
-    if (!session) return;
     const n = ++loads.current;
     loadFacts(session.id).then((f) => n === loads.current && setFacts(f), () => n === loads.current && setFacts(null));
   };
   useEffect(() => {
     setFacts(null);
-    if (!session) return;
     reloadFacts();
     return pollWhileVisible(reloadFacts, FACTS_MS);
-  }, [session?.id]);
+  }, [session.id]);
   // A turn that ends changes the files: read again at once (so does a rewind, which marks the session active).
   useEffect(() => {
-    if (session) reloadFacts();
-  }, [session?.state, session?.lastActiveAt]);
+    reloadFacts();
+  }, [session.state, session.lastActiveAt]);
 
   // ← → Home End move between the tabs, as the repository's other tab lists do (Controls.tsx `onTabKeys`).
   const onKey = (e: React.KeyboardEvent<HTMLElement>) => onTabKeys(e, (i) => onTab(TABS[i]!.id));
@@ -144,11 +141,10 @@ export default function DevelopPanels({ session, tab, onTab, onClose, request = 
 
   const changed = facts?.git ? facts.changed : 0;
   const failing = facts?.pr?.checks === "failing";
-  const noop: PanelsApi = { openChanges: () => {}, openFile: () => {}, runInTerminal: () => {} };
   return (
     <aside className="develop-panels" aria-label={t("develop.panels")} ref={aside} style={{ "--develop-panels-w": `${clampWidth(width, typeof window === "undefined" ? 1440 : page())}px` } as React.CSSProperties}>
       <div className="dp-resize" role="separator" aria-orientation="vertical" aria-label={t("develop.p.resize")} aria-valuenow={width} aria-valuemin={PANEL_WIDTH.min} aria-valuemax={PANEL_WIDTH.max} tabIndex={0} onPointerDown={drag} onDoubleClick={() => keep(PANEL_WIDTH.initial)} onKeyDown={nudge} />
-      <div className="develop-tabs" ref={strip}>
+      <div className="develop-tabs">
         {/* The tab list holds the tabs only (the close button stands beside it), labelled, each tab tied to the panel */}
         <div className="develop-tablist" role="tablist" aria-label={t("develop.panels")} onKeyDown={onKey}>
         {TABS.map((x) => (
@@ -159,11 +155,11 @@ export default function DevelopPanels({ session, tab, onTab, onClose, request = 
           </button>
         ))}
         </div>
-        {onWide && <IconButton icon="popout" label={t(wide ? "develop.panelsNarrow" : "develop.panelsWide")} pressed={wide} className="develop-panels-wide" onClick={() => onWide(!wide)} />}
+        <IconButton icon="popout" label={t(wide ? "develop.panelsNarrow" : "develop.panelsWide")} pressed={wide} className="develop-panels-wide" onClick={() => onWide(!wide)} />
         <IconButton icon="close" label={t("develop.panelsClose")} className="develop-panels-x" onClick={onClose} />
       </div>
       <div className="develop-tabbody" role="tabpanel" id="develop-tabpanel" aria-labelledby={`develop-tab-${current.id}`}>
-        {session ? <current.Body key={`${session.id}-${current.id}`} session={session} facts={facts} request={request} api={api ?? noop} onSend={onSend ?? (async () => t("develop.p.noSend"))} reloadFacts={reloadFacts} /> : <p className="develop-quiet develop-panel-none">{t("develop.panelsNone")}</p>}
+        <current.Body key={`${session.id}-${current.id}`} session={session} facts={facts} request={request} api={api} onSend={onSend} reloadFacts={reloadFacts} />
       </div>
     </aside>
   );

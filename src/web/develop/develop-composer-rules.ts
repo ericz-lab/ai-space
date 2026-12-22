@@ -1,5 +1,7 @@
 import { array, decodeValue, nullable, number, object, optional, string } from "../../space/decode.ts";
 import type { ChatImage } from "../chat-images.ts";
+import type { SessionView } from "./develop-api.ts";
+import { isRunning } from "./develop-rules.ts";
 
 /**
  * The Develop composer's pure rules (docs/develop.md#composer): the `@` and `/` token under the
@@ -58,16 +60,15 @@ export function replaceToken(text: string, token: Pick<Token, "start" | "end">, 
  */
 export function promptHistory(transcript: string[], sent: string[], max = 100): string[] {
   const out: string[] = [];
-  const clean = (raw: string) => raw.replace(/^〔Request time:[^〕]*〕\s*/, "").trim();
   for (const raw of transcript) {
-    const p = clean(raw);
+    const p = raw.trim();
     if (!p) continue;
     const at = out.indexOf(p);
     if (at >= 0) out.splice(at, 1);
     out.push(p);
   }
   for (const raw of sent) {
-    const p = clean(raw);
+    const p = raw.trim();
     if (p && !out.includes(p)) out.push(p);
   }
   return out.slice(-max);
@@ -112,6 +113,20 @@ export const removeItem = <T>(list: T[], i: number): T[] => list.filter((_, j) =
 export function editItem<T extends { message: string; images: unknown[] }>(list: T[], i: number, message: string): T[] {
   if (!message.trim() && !list[i]?.images.length) return removeItem(list, i);
   return list.map((x, j) => (j === i ? { ...x, message } : x));
+}
+
+/** The queued messages as the one turn they go as: the words joined, four pictures at most. */
+export function joinTurns(queue: { message: string; images: ChatImage[] }[]): { message: string; images: ChatImage[] } {
+  return { message: queue.map((x) => x.message).filter(Boolean).join("\n\n"), images: queue.flatMap((x) => x.images).slice(0, 4) };
+}
+
+/**
+ * The sessions whose queue goes now: every one with messages whose turn ended, the open one or not.
+ * `refused` names the run a queue's last send followed when it failed: that queue waits for the
+ * person, or for the end of a later turn, instead of being tried again on every reading of the list.
+ */
+export function dueQueues<S extends { id: number; state: SessionView["state"]; runId: string | null; missing: boolean; cli?: { open: boolean } | null }>(sessions: S[], queues: Record<number, unknown[]>, refused: ReadonlyMap<number, string | null>): S[] {
+  return sessions.filter((s) => !!queues[s.id]?.length && !isRunning(s) && !s.missing && !s.cli?.open && !(refused.has(s.id) && refused.get(s.id) === s.runId));
 }
 
 // ---------------------------------------------------------------- the context ring

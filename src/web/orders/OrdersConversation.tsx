@@ -196,7 +196,9 @@ export function TopicFacts({ topic, run }: { topic: TopicView; run?: LiveRun }) 
  * lead yet. Never blank: a topic whose transcript cannot be read here shows its orders and the
  * lead's last words. The composer is the window's.
  */
-export function TopicCentre({ topic, messages, imported, orders, known, run, stopping, onStop, err, focusAt, head, composer, onChanged, goalEditAt }: {
+export function TopicCentre({ open, topic, messages, imported, orders, known, run, stopping, onStop, err, focusAt, head, composer, onChanged, goalEditAt }: {
+  /** The Orders window is open; closed, it stays mounted and what is polled here stops. */
+  open: boolean;
   topic: TopicView;
   messages: Message[] | null;
   imported: ImportedTranscript | null;
@@ -238,8 +240,8 @@ export function TopicCentre({ topic, messages, imported, orders, known, run, sto
       <OrdersHead {...head}>
         <TopicFacts topic={topic} run={run} />
       </OrdersHead>
-      <WorktreeChips topicId={topic.id} archived={topic.archived} working={topic.state === "working"} refreshKey={`${topic.lastActiveAt}:${topic.state}`} />
-      <RaceBlocks session={topic.sessionId} working={topic.state === "working"} refreshKey={`${topic.lastActiveAt}:${topic.state}:${(known ?? []).map((d) => d.state).join(",")}`} />
+      <WorktreeChips topicId={topic.id} archived={topic.archived} working={topic.state === "working"} open={open} refreshKey={`${topic.lastActiveAt}:${topic.state}`} />
+      <RaceBlocks session={topic.sessionId} working={topic.state === "working"} open={open} refreshKey={`${topic.lastActiveAt}:${topic.state}:${(known ?? []).map((d) => d.state).join(",")}`} />
       <GoalStrip key={`goal:${topic.id}:${topic.goal?.setAt ?? ""}`} topicId={topic.id} goal={topic.goal} archived={topic.archived} onChanged={() => onChanged?.()} editAt={goalEditAt} />
       <OrdersScroll resetKey={`topic:${topic.id}`} colRef={root}>
         {err && <p className="orders-err" role="alert">{err}</p>}

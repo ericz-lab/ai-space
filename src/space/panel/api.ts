@@ -5,7 +5,7 @@ import type { Workspace } from "../workspace.ts";
 import type { HealthProbe } from "./health.ts";
 import { ICON_HEADERS, type IconPacks, MAX_ICON_BYTES, type Overrides, NotFound as IconNotFound, applyToApp, applyToService, applyToWidget, builtinIcons, isIconKind } from "./icons.ts";
 import { type LayoutStore, orderBy, withLayout } from "./layout.ts";
-import { createLinkApp, parseLinkApp, resolveLinkWithAgent } from "./links.ts";
+import { createLinkApp, parseLinkApp } from "./links.ts";
 import type { AppRegistry, RegisteredApp } from "./registry.ts";
 import { type AppView, type ServiceView, appView, serviceView } from "./view.ts";
 import type { ManifestCheck } from "../checks/spec.ts";
@@ -89,7 +89,7 @@ export type PanelApiOptions = {
   supervision?: { mode: "space" | "operator"; lastOf: (app: string) => { action: string; error?: string; health?: string } | undefined };
   /** Stop an app's service before it is uninstalled (the supervisor's unit, or SPACE_SERVICE_STOP); undefined = nothing stops it. */
   stopService?: (app: string) => Promise<{ ok: boolean; error?: string }>;
-  /** Turn a link into identity fields; default asks the claude runtime. */
+  /** Turn a link into identity fields (index.ts asks a runtime); without it an app is added by its fields only. */
   resolveLink?: (link: string) => Promise<Record<string, unknown>>;
   fetch?: typeof fetch;
   /** Other machines whose panels this one merges. */
@@ -154,7 +154,6 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
   const NONE: Overrides = { app: new Map(), agent: new Map() };
   const overridesFor = async (req: Request): Promise<Overrides> => (icons && new URL(req.url).searchParams.get("icons") !== "manifest" ? icons.overrides() : NONE);
   const tier = (v: { peer?: string }) => (v.peer ? 1 : 0);
-  const resolveLink = opts.resolveLink ?? ((link: string) => resolveLinkWithAgent(link));
   const colorCache = new Map<string, { at: number; color: string }>();
 
   const wrap =
@@ -268,9 +267,10 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
         if (typeof body.link === "string" && body.link.trim() && !body.name) {
           const link = body.link.trim();
           if (!/^https?:\/\//.test(link)) return error(400, "link must start with http:// or https://");
+          if (!opts.resolveLink) return error(503, "this Space cannot read links");
           let resolved: Record<string, unknown>;
           try {
-            resolved = await resolveLink(link);
+            resolved = await opts.resolveLink(link);
           } catch (e) {
             return error(502, `could not resolve the link: ${String((e as Error).message ?? e).slice(0, 200)}`);
           }

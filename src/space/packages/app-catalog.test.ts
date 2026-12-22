@@ -169,6 +169,38 @@ describe("app catalog", () => {
     expect(await f.catalog.install("other").catch((e: CatalogError) => e.code)).toBe("signature");
   });
 
+  test("an installed app that only shares the name is never updated from the catalog without the owner's yes", async () => {
+    const f = await fixture();
+    const notes = async () => (await f.catalog.view()).apps.find((a) => a.name === "notes")!;
+    const refusal = (run: Promise<unknown>) => run.then(() => undefined, (e: CatalogError) => e);
+    // The owner's own "notes", older than the catalog's by its number.
+    const src = join(f.ws.home, "app-src", "notes");
+    await Bun.write(join(src, "space.yaml"), releaseYaml("notes", "0.5.0"));
+    await Bun.write(join(src, "src", "index.html"), "<p>my own notes</p>");
+    await buildSource(f.studio, "notes");
+    expect(await notes()).toMatchObject({ state: "installed", installed: { version: "0.5.0", origin: "local", other: true } });
+    expect((await f.catalog.updates()).count).toBe(0);
+    for (const run of [f.catalog.install("notes"), f.catalog.upgrade("notes"), f.catalog.install("notes", { from: "source" })]) {
+      expect(await refusal(run)).toMatchObject({ code: "name-conflict", status: 409, detail: { publisher: { name: "Our Lab" } } });
+    }
+    expect(await Bun.file(join(f.ws.apps, "notes", "web", "index.html")).text()).toBe("<p>my own notes</p>");
+    // Their yes: the catalog's app has the name now, and is the publisher's from here on.
+    expect(await f.catalog.upgrade("notes", { from: "package", replaceApp: true })).toMatchObject({ version: "1.0.0", action: "upgraded", source: { action: "kept" } });
+    expect((await notes()).installed!.other).toBeUndefined();
+
+    // The same name published by someone else, signed by their own key.
+    f.apps[0]!.publisher = "theirs";
+    await Bun.write(join(f.root, "repos", "notes", "space.release.yaml"), releaseYaml("notes", "2.0.0"));
+    f.apps[0]!.latest = await f.publish("notes", f.theirs);
+    await f.writeCatalog();
+    expect(await notes()).toMatchObject({ state: "installed", installed: { version: "1.0.0", other: true } });
+    expect((await f.catalog.updates()).count).toBe(0);
+    expect(await refusal(f.catalog.upgrade("notes", { trust: true }))).toMatchObject({ code: "name-conflict", detail: { publisher: { name: "Their Lab" } } });
+    // Replacing is not trusting: a publisher this Space does not know is still asked about.
+    expect(await refusal(f.catalog.upgrade("notes", { replaceApp: true }))).toMatchObject({ code: "trust-required" });
+    expect(f.store.installed("notes")!.version).toBe("1.0.0");
+  });
+
   test("an app comes with source the owner can change; a release never overwrites their changes", async () => {
     const f = await fixture();
     const src = join(f.ws.home, "app-src", "notes");
@@ -235,6 +267,33 @@ describe("app catalog", () => {
     expect(r.source).toEqual({ dir: src, action: "kept" });
     expect((await readdir(src)).sort()).toEqual(["README.md"]);
     expect((await f.catalog.view()).apps.find((a) => a.name === "notes")!.installed).toMatchObject({ source: "own" });
+  });
+
+  test("from source over an untouched copy keeps the owner's .env and data", async () => {
+    const f = await fixture();
+    const src = join(f.ws.home, "app-src", "notes");
+    await f.catalog.install("notes");
+    await Bun.write(join(src, ".env"), "KEY=mine");
+    await Bun.write(join(src, "data", "notes.db"), "rows");
+    await Bun.write(join(src, "src", "data", "deep.db"), "deep");
+    await Bun.write(join(src, ".git", "HEAD"), "the owner's own history");
+    await Bun.write(join(src, "node_modules", "dep", "index.js"), "x");
+    expect(await sourceCondition(src)).toEqual({ state: "pristine", version: "1.0.0" });
+
+    // A clone that fails changes nothing.
+    expect(await f.catalog.install("notes", { from: "source", ref: "no-such-branch" }).catch((e: CatalogError) => e.code)).toBe("git");
+    expect(await sourceCondition(src)).toEqual({ state: "pristine", version: "1.0.0" });
+
+    await f.catalog.install("notes", { from: "source" });
+    expect(git(src, "describe", "--tags")).toBe("v1.0.0");
+    expect(await Bun.file(join(src, ".env")).text()).toBe("KEY=mine");
+    expect(await Bun.file(join(src, "data", "notes.db")).text()).toBe("rows");
+    // Not in the way of the next upgrade, which refuses a changed checkout (the build raised the version line).
+    expect(git(src, "status", "--porcelain")).toBe("M space.release.yaml");
+    const saved = (await readdir(join(f.ws.home, "app-src"))).filter((n) => n.startsWith("notes.saved-"));
+    expect(saved).toHaveLength(1);
+    expect(await Bun.file(join(f.ws.home, "app-src", saved[0]!, "src", "data", "deep.db")).text()).toBe("deep");
+    expect(await Bun.file(join(f.ws.home, "app-src", saved[0]!, ".git", "HEAD")).text()).toBe("the owner's own history");
   });
 
   test("installs from source at the release tag, then upgrades the checkout", async () => {
@@ -347,6 +406,15 @@ describe("catalog sources and the cache", () => {
     expect(stale.apps).toHaveLength(1);
     expect(stale.sources[0]).toMatchObject({ ok: false, stale: true, error: "offline" });
     expect(stale.git).toBe(false);
+    // Still offline: the next views do not wait for another try; a refresh and a minute later do try.
+    expect((await c.view()).sources[0]).toMatchObject({ stale: true, error: "offline" });
+    expect(calls).toBe(2);
+    await c.view(true);
+    expect(calls).toBe(3);
+    now += 60_000;
+    online = true;
+    expect((await c.view()).sources[0]).toMatchObject({ ok: true });
+    expect(calls).toBe(4);
   });
 
   test("the update count never waits for the network: an old copy is counted and read again in the background", async () => {
@@ -371,6 +439,7 @@ describe("catalog sources and the cache", () => {
     // "a" 1.0.0 is installed here.
     const installed = { installed: (app: string) => (app === "a" ? { version: "1.0.0" } : undefined) } as unknown as PackageStore;
     const c = new AppCatalog({ db, sources: ["https://example.com/catalog.json"], studio: { ws, store: installed, installer: new PackageInstaller(ws, store), lifecycle: undefined as never, activate: async () => {} }, trustedKeys: [], fetch, now: () => now, git: null });
+    db.query("INSERT INTO app_catalog_origins (app, origin, catalog, ref, variant, version, updated_at) VALUES ('a','package','https://example.com/catalog.json',NULL,'bundle','1.0.0',?)").run(now);
     // No copy yet: nothing to count, and one read starts behind the answer.
     expect(await c.updates()).toEqual({ count: 0, apps: [] });
     // That read must be done (copy kept and written) before the copy can grow old below: while it

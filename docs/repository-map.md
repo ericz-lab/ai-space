@@ -179,7 +179,7 @@ Shared skills apps reference as `space:<name>`; one directory per skill with a `
 
 `notify/` tells an app's agent how to send a notification.
 
-`publish-page/` tells an agent how to publish a page with `space pages` and which of W-Pages' nine kinds to use (`kinds/<kind>.md`), with a complete example of each in `examples/` (docs/pages.md).
+`publish-page/` tells an agent how to publish a page with `space pages` and which of W-Pages' nine kinds to use (`kinds/<kind>.md`, and `SKILL.md` for a plain page), with a complete example of the others but the design in `examples/` (docs/pages.md).
 
 `space-app/templates/` is the spec-1 app `space app new` copies; `space-app/package-template/` is the spec-2 app `space app create` starts from, with `.github/workflows/release.yml`, the release workflow a published app copies.
 
@@ -799,7 +799,7 @@ Design notes in `docs/backup.md`.
 
 ### src/space/team/
 
-The team (docs/orders.md#team): `store.ts` (`team_members` seeded with the Director and the Engineer, permission modes), `api.ts` (`GET/PUT /api/team` and its rules, peers' agents as members).
+The team (docs/orders.md#team): `store.ts` (`team_members` seeded with the Director, the Engineer and the Fix Engineer, permission modes), `api.ts` (`GET/PUT /api/team` and its rules, peers' agents as members).
 
 ### src/space/terminal/
 
@@ -972,7 +972,7 @@ The web UI, bundled by Bun's HTML import:
 - `run-options.ts` (the run options Orders and Develop share and their names: `EFFORTS`, `EFFORT_KEY`, `PERM_KEY`)
 - `remote-desktop/` (the Remote Desktop window, its own section below)
 - `develop/` (the Develop page, its own section below)
-- `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients')
+- `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients'), `terminal-pass.ts` (the passphrases typed, each kept for its own machine)
 - `Auth.tsx` (built-in sign-in card, the signed-out watch, the settings' account rows)
 - `AppModels.tsx` (per-app and per-tag model overrides) with `AppGroupList.tsx` (one machine's apps as lines that open an app's page, the list it shares with `Tasks.tsx`, each giving its own summary)
 - `MachineClis.tsx` (Settings → Models: the agent CLIs on each machine and a link to Settings → Gateway; the shared tier pickers and magpie's row)

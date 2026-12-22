@@ -64,14 +64,15 @@ All start with `sp-`.
 
 | Area | Classes |
 | --- | --- |
-| Shell | `.sp-app` (left column + work), `.sp-side` with `.sp-brand`, `.sp-ngroup`, `.sp-nitem` (`aria-current`), `.sp-side-foot`; `.sp-work` (`.has-aside`), `.sp-center`, `.sp-aside` with `.sp-aside-head`, `.sp-aside-body`, `.sp-composer`; `.sp-mbar` (phone bar) |
-| Tile | `.sp-tile` (`.pad`), `.sp-tt` with `.sp-sq`, `.sp-head`, `.sp-toolbar` |
+| Shell | `.sp-app` (left column + work), `.sp-side` with `.sp-brand` (`.sp-logo`, `.sp-brand-txt`, `.sp-brand-sub`), `.sp-side-scroll` (the part that scrolls), `.sp-ngroup`, `.sp-nlabel` (the group's heading), `.sp-nitem` (`aria-current`) with `.sp-nc` (its count), `.sp-side-foot`; `.sp-work` (`.has-aside`), `.sp-center`, `.sp-aside` with `.sp-aside-head`, `.sp-aside-body`, `.sp-msg-me` (the person's message), `.sp-draft` (an inset draft), `.sp-composer`; `.sp-mbar` (phone bar); shown only where a column is a drawer: `.sp-side-close`, `.sp-aside-close` (its close button), `.sp-only-mid` (the button that opens the right column from 960 to 1199 px) |
+| Tile | `.sp-tile` (`.pad`), `.sp-tt` with `.sp-sq`, `.sp-head` with `.sp-head-sub` (the line under the title) and `.sp-head-actions`, `.sp-toolbar` |
 | Buttons | `.sp-btn` (`.outline`, `.ghost`, `.sm`), `.sp-btn-ink`, `.sp-btn-danger`, `.sp-icon-btn`, `.sp-send` |
-| Choice | `.sp-seg` (`aria-pressed` or `aria-selected`), `.sp-check`, `.sp-switch` with `.sp-track` |
-| Fields | `.sp-search`, `.sp-kbd`, `.sp-field` (`.error`), `.sp-input`, `.sp-select`, `.sp-textarea`, `.sp-err`, `.sp-hint` |
+| Choice | `.sp-seg` (`aria-pressed` or `aria-selected`; `.in-tile` on a tile, `.sm`), `.sp-check`, `.sp-switch` with `.sp-track` |
+| Fields | `.sp-search`, `.sp-kbd`, `.sp-field` (`.error`; its caption a `label` or `.lbl`), `.sp-input`, `.sp-select`, `.sp-textarea`, `.sp-err`, `.sp-hint` |
 | State | `.sp-chip`, `.sp-badge` (`.ok .run .warn .bad .off .ai`), `.sp-dot` |
 | Figures | `.sp-stats`, `.sp-stat`, `.sp-fig` (`.lg`), `.sp-unit`, `.sp-meter` (`--v`), `.sp-bars` (`.b`, `--h`, `.now`) |
 | Data | `.sp-table`, `.sp-rows`, `.sp-row`, `.sp-gh`, `.sp-code`, `.sp-facts` |
+| Text | `.sp-mono`, `.sp-muted`, `.sp-small` (12 px), `.sp-sr` (screen readers only) |
 | Feedback | `.sp-banner` (`.warn .bad`), `.sp-state`, `.sp-sk`, `.sp-toast`, `.sp-scrim`, `dialog.sp-dialog` |
 
 Drawers are classes on `body`: `sp-open-nav` (left column below 960 px), `sp-open-aside` (right column below 1200 px, a bottom sheet below 760 px), `sp-sheet-open` (the scrim). The page toggles them; the kit has no script.

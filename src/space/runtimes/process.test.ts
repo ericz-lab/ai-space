@@ -37,3 +37,29 @@ console.log("done");
     await removeTemp(dir);
   }
 }, 30_000);
+
+posixOnly("a background child holding the pipes does not keep the call after the command ended", async () => {
+  const started = Date.now();
+  const r = await spawnCollect(["sh", "-c", "sleep 30 & echo $!; echo warn >&2; exit 4"]);
+  process.kill(Number(r.stdout));
+  expect(Date.now() - started).toBeLessThan(10_000);
+  expect({ ...r, stdout: "" }).toEqual({ code: 4, stdout: "", stderr: "warn\n", timedOut: false, aborted: false });
+});
+
+posixOnly("onLine gets the last partial line when a background child holds the pipe", async () => {
+  const lines: string[] = [];
+  const r = await spawnCollect(["sh", "-c", "sleep 30 & printf '%s\\n\\nlast' $!"], { onLine: (line) => lines.push(line) });
+  process.kill(Number(lines[0]));
+  expect(lines[1]).toBe("last");
+  expect(r.stdout).toBe(lines.join("\n"));
+});
+
+posixOnly("a timeout still returns the output that came before it", async () => {
+  const r = await spawnCollect(["sh", "-c", "echo first; sleep 30"], { timeoutMs: 300 });
+  expect(r).toEqual({ code: null, stdout: "first\n", stderr: "", timedOut: true, aborted: false });
+});
+
+posixOnly("output larger than a pipe's buffer arrives whole", async () => {
+  const r = await spawnCollect(["sh", "-c", "head -c 5000000 /dev/zero | tr '\\0' x"]);
+  expect(r.stdout.length).toBe(5_000_000);
+});

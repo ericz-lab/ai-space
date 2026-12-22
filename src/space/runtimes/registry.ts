@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import type { GatewayLink } from "../gateway/types.ts";
 import { createAgyCli } from "./agy-cli.ts";
 import { createAnthropicApi } from "./anthropic-api.ts";
@@ -76,6 +77,17 @@ export const TIER_DEFAULTS: Partial<Record<RuntimeSpec["kind"], TierModels>> = {
   // Antigravity CLI native Gemini 4 models (chat & agent runs only; never complete).
   "agy-cli": { basic: "gemini-4-hydrogen-medium", junior: "gemini-4-carbon-medium", intermediate: "gemini-4-neon-high", advanced: "gemini-4-neon-xhigh" },
 };
+
+/**
+ * A runtime's configuration as it applies on a `machines:` login: without what names this machine's
+ * files or its own ssh host. A `bin` with an absolute path (setup writes the one it found here)
+ * becomes the kind's command name on the far login shell's PATH, and `home` the far CLI's own.
+ */
+export function specOnMachine<T extends RuntimeSpec>(spec: T): T {
+  const { home: _h, sshHost: _s, ...rest } = spec as T & { home?: string; sshHost?: string };
+  if ("bin" in rest && (rest.bin as string[]).some((w) => isAbsolute(w))) rest.bin = [];
+  return rest as unknown as T;
+}
 
 export class RuntimeRegistry {
   private readonly byName = new Map<string, RuntimeAdapter>();
@@ -185,27 +197,27 @@ export class RuntimeRegistry {
     const spec = this.specs.get(runtime);
     if (!spec) throw new Error(`unknown runtime: ${runtime}`);
     if (!runsOverSsh(spec)) throw new Error(`runtime ${runtime} (${spec.kind}${spec.kind === "claude-code" ? " through a model gateway" : ""}) cannot run on another machine`);
-    const { streamCompletions: _, ...rest } = spec as RuntimeSpec & { streamCompletions?: boolean };
+    const { streamCompletions: _, ...rest } = specOnMachine(spec) as RuntimeSpec & { streamCompletions?: boolean };
     const adapter: RuntimeAdapter = { ...createAdapter({ ...rest, sshHost: m.ssh } as RuntimeSpec, this.deps), machine };
     this.machineAdapters.set(key, adapter);
     return adapter;
   }
 
   /** `runtime/model` → that runtime and the bare model; `model` → the default runtime. Throws on an unknown runtime. */
-  resolve(model: string, purpose: "text" | "image" = "text"): { runtime: RuntimeAdapter; model: string } {
+  resolve(model: string): { runtime: RuntimeAdapter; model: string } {
     const remote = splitMachine(model);
     if (remote) return this.resolveOn(remote.machine, remote.runtime, remote.model, model);
     const slash = model.indexOf("/");
     if (slash < 0) {
       if (!this.default) throw new Error(`model ${model} names no runtime: write it as ${[...this.byName.keys()].map((n) => `${n}/${model}`).join(" or ")}`);
-      return { runtime: this.default, model: this.tierModel(this.default.name, model, purpose) };
+      return { runtime: this.default, model: this.tierModel(this.default.name, model) };
     }
     const name = model.slice(0, slash);
     const bare = model.slice(slash + 1);
     if (!RUNTIME_NAME_PATTERN.test(name) || !bare) throw new Error(`invalid model: ${model}`);
     const runtime = this.byName.get(name);
     if (!runtime) throw new Error(`unknown runtime: ${name}`);
-    return { runtime, model: this.tierModel(name, bare, purpose) };
+    return { runtime, model: this.tierModel(name, bare) };
   }
 
   private resolveOn(machine: string, name: string, bare: string, model: string): { runtime: RuntimeAdapter; model: string } {
@@ -235,9 +247,8 @@ export class RuntimeRegistry {
     return out;
   }
 
-  private tierModel(name: string, model: string, _purpose: "text" | "image" = "text"): string {
+  private tierModel(name: string, model: string): string {
     if (!(MODEL_TIERS as readonly string[]).includes(model)) return model;
-    // The gateway has no picture tier any more (`tiers.image` is ignored): a tier is the runtime's own, for pictures too.
     const resolved = this.tiersOf(name)[model as ModelTier];
     if (!resolved) throw new Error(`runtime ${name} has no model for tier ${model}`);
     return resolved;

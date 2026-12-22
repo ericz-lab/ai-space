@@ -7,6 +7,7 @@ import { PeerHub } from "../peers/hub.ts";
 import { peerRuntimes } from "../peers/model.ts";
 import { createPeerServeRoutes } from "../peers/serve.ts";
 import { createPeerModelRoutes } from "./api.ts";
+import { ModelBudgets } from "./budgets.ts";
 import { PeerRuns } from "./peer-runs.ts";
 import { ModelService } from "./service.ts";
 import { ModelStore } from "./store.ts";
@@ -51,6 +52,8 @@ type Link = {
   resume?: boolean;
   /** How long the stand-in model takes to answer. */
   answerMs?: number;
+  /** The peer Space's own daily budget. */
+  tokens?: number;
 };
 
 function link(opts: Link = {}) {
@@ -63,7 +66,9 @@ function link(opts: Link = {}) {
     });
     return Response.json({ content: [{ type: "text", text: "pong" }], usage: { input_tokens: 10, output_tokens: 5 } });
   }) as unknown as typeof fetch;
-  const peerService = new ModelService({ store: peerStore, runtimes: new RuntimeRegistry({ default: "api", runtimes: [{ name: "api", kind: "anthropic-api", apiKey: "sk", apiUrl: "" }] }, { fetch: api }), log: () => {} });
+  const budgets = new ModelBudgets(peerStore);
+  if (opts.tokens) budgets.set(undefined, { tokens: opts.tokens }, "UTC");
+  const peerService = new ModelService({ store: peerStore, runtimes: new RuntimeRegistry({ default: "api", runtimes: [{ name: "api", kind: "anthropic-api", apiKey: "sk", apiUrl: "" }] }, { fetch: api }), log: () => {}, ...(opts.tokens ? { budgets } : {}) });
   const runs = new PeerRuns();
   const served = createPeerServeRoutes({ token: "t", name: "box", panel: anyRoutes, agents: anyRoutes, model: createPeerModelRoutes({ service: peerService, allow: ["api"], runs }) }) as Record<string, Record<string, (req: Request & { params: Record<string, string> }, s: unknown) => Promise<Response>>>;
   let runRequests = 0;
@@ -121,6 +126,16 @@ describe("a forwarded call through a dropped link", () => {
     const l = link({ answerMs: 1, run: (n) => (n === 0 ? "cut" : "through") });
     const { outcome } = await l.hub.run("news", input("box:api/haiku"));
     expect(outcome).toMatchObject({ ok: true, text: "pong" });
+    expect(l.apiCalls()).toBe(1);
+  });
+
+  test("a call that used up the peer's budget still gives its answer when asked for again", async () => {
+    const l = link({ answerMs: 1, tokens: 1, run: (n) => (n === 0 ? "cut" : "through") });
+    expect((await l.hub.run("news", input("box:api/haiku"))).outcome).toMatchObject({ ok: true, text: "pong" });
+    expect(l.apiCalls()).toBe(1);
+    expect(peerStore.list().map((c) => c.status)).toEqual(["ok"]);
+    // A new call is refused.
+    expect((await l.hub.run("news", input("box:api/haiku"))).outcome).toMatchObject({ ok: false });
     expect(l.apiCalls()).toBe(1);
   });
 
