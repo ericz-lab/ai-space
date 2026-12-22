@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { homedir } from "node:os";
-import { sep } from "node:path";
+import { resolve, sep } from "node:path";
 import { decode, lenient, nullable, number, object, string } from "../decode.ts";
 import { kindTraits } from "../runtimes/kinds.ts";
 import { claudeTranscriptPath, readCodexTurns } from "../runtimes/transcripts.ts";
@@ -340,7 +340,8 @@ export class RewindService {
     const runningRun = (x: DevelopSession) => !!x.runId && this.opts.runs.get(x.runId)?.status === "running";
     if (runningRun(s)) return "a turn is running: stop it or wait for it to end";
     if (top) {
-      const other = this.opts.store.sessions().find((x) => x.id !== s.id && (x.cwd === top || x.cwd.startsWith(top + sep)) && runningRun(x));
+      const root = resolve(top); // git writes `C:/repo` on Windows, a session's directory is `C:\repo`
+      const other = this.opts.store.sessions().find((x) => x.id !== s.id && (x.cwd === root || x.cwd.startsWith(root + sep)) && runningRun(x));
       if (other) return `a turn of session #${other.id} is running in the same repository: wait for it to end`;
     }
     return null;
