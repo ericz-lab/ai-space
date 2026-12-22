@@ -278,7 +278,13 @@ describe.skipIf(NO_ARCHIVE)("retention in the target", () => {
     expect(refs.map((r) => stamp(r.at))).toEqual(["2026-09-04T03-00-00Z", "2026-09-03T03-00-00Z"]);
     expect(await tree(join(targetDir, "keep"))).toEqual(["2026-09-03T03-00-00Z.json", "2026-09-03T03-00-00Z.tar.zst", "2026-09-04T03-00-00Z.json", "2026-09-04T03-00-00Z.tar.zst", "notes.txt", "stray.tar.zst"]);
     expect((await deps.store.list("keep")).map((r) => r.key)).toEqual(["keep/2026-09-04T03-00-00Z.tar.zst", "keep/2026-09-03T03-00-00Z.tar.zst"]);
+    // A failed run is not a snapshot, and its row goes with the snapshots of its time.
+    const failed = (day: number) => ({ app: "keep", key: `keep/2026-09-0${day}T04-00-00Z.tar.zst`, at: Date.UTC(2026, 8, day, 4), bytes: 0, sha256: "", status: "error" as const, error: "bucket unreachable", durationMs: 1, entries: 0 });
+    await deps.store.record(failed(1));
+    await deps.store.record(failed(3));
     expect(await pruneApp(deps, "keep", spec.keep)).toEqual([]);
+    expect((await deps.store.list("keep")).filter((r) => r.status === "error").map((r) => r.key)).toEqual([failed(3).key]);
+    expect((await deps.store.summary()).find((s) => s.app === "keep")?.count).toBe(2);
   });
 
   test("an unreadable space.yaml keeps every snapshot instead of pruning by the default", async () => {
