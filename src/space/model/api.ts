@@ -328,7 +328,9 @@ export function createPeerModelRoutes(opts: { service: ModelService; allow: stri
           return error(400, (e as Error).message ?? String(e));
         }
         // This Space's own budget covers the calls it answers for others too; the caller reads the refusal as a quota.
-        const refused = service.overBudget(caller);
+        // Asking again for a call already under way or answered starts nothing: its work was paid for when it began.
+        const known = typeof body!.ref === "string" && runs.has(caller, body!.ref);
+        const refused = known ? undefined : service.overBudget(caller);
         if (refused) return refuse(service, caller, { tag: input.tag, model: input.model, mode: input.mode ?? (input.tools.length || images.length ? undefined : "slim"), promptChars: input.prompt.length }, refused, { origin: "peer" });
         if (typeof body!.ref === "string") {
           const ready = input;

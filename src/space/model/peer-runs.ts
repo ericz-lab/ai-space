@@ -35,6 +35,12 @@ export class PeerRuns {
 
   constructor(private readonly opts: { keepMs?: number; maxKept?: number; now?: () => number } = {}) {}
 
+  /** Whether a call is kept under this ref: `open` would attach to it. */
+  has(caller: string, ref: string): boolean {
+    this.sweep();
+    return this.runs.has(`${caller}|${ref}`);
+  }
+
   /** The call under this ref, or a new one run by `start`; `fresh` is true when this request started it. */
   open(caller: string, ref: string, start: (signal: AbortSignal, onDelta: (text: string) => void) => Promise<FinalEvent>): { run: PeerRun; fresh: boolean } {
     this.sweep();
