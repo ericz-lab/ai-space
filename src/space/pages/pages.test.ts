@@ -15,7 +15,7 @@ import { continueMessage, describeChips, editorMessage, parseEvent } from "./pro
 import { resolve, siteHandler, siteName } from "./sites.ts";
 import { findOwner, SpaceError, sseEvents, type AgentRef, type ChatStart, type RunStream, type Space } from "./agents.ts";
 import { normalize, slug, Store } from "./store.ts";
-import { readZip } from "./zip.ts";
+import { readZip, ZipError } from "./zip.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array | null) => new TextDecoder().decode(b ?? new Uint8Array());
@@ -90,6 +90,22 @@ describe("zip", () => {
   test("reads deflated entries", () => {
     const out = readZip(makeZip({ "index.html": "<h1>hi</h1>", "a/b.txt": "bee" }), { maxBytes: 1000, maxFiles: 10 });
     expect(out.map((e) => [e.path, dec(e.bytes)])).toEqual([["index.html", "<h1>hi</h1>"], ["a/b.txt", "bee"]]);
+  });
+  test("a damaged archive is a ZipError, whatever is damaged", () => {
+    const limits = { maxBytes: 1000, maxFiles: 10 };
+    const text = "hello hello hello hello";
+    const good = makeZip({ "index.html": text });
+    const at = 30 + "index.html".length;
+    const directory = new DataView(good.buffer).getUint32(good.length - 6, true);
+    const damage = (fn: (v: DataView, b: Uint8Array) => void) => {
+      const b = good.slice();
+      fn(new DataView(b.buffer), b);
+      return () => readZip(b, limits);
+    };
+    expect(damage((v) => v.setUint32(directory + 42, 0x7fffffff, true))).toThrow(ZipError); // an entry outside the file
+    expect(damage((_, b) => b.fill(0xff, at, at + 4))).toThrow(ZipError); // data that does not inflate
+    expect(damage((v) => v.setUint32(directory + 24, 3, true))).toThrow(ZipError); // longer than its size says
+    expect(damage(() => {})()[0]!.path).toBe("index.html");
   });
   test("respects the size limit", () => {
     expect(() => readZip(makeZip({ "index.html": "x".repeat(100) }), { maxBytes: 10, maxFiles: 10 })).toThrow("limit");
