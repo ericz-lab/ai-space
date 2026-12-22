@@ -55,6 +55,7 @@ export const whiteboard: WebKind = {
         if (commenting) board.mark("hover", it, accent);
       },
       onLink: (it) => void navigator.clipboard?.writeText(`${ctx.site.url}#item-${it.id}`),
+      onError: ctx.onError,
     });
     const part = (id: string) => (id === "" ? { id: "", title: doc.title || ctx.site.name, file: "board.json", w: doc.bounds.w, h: doc.bounds.h } : undefined);
     return {

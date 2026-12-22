@@ -63,6 +63,8 @@ export type MountContext = {
   sandbox: string;
   /** Translate a key (base keys and the kind's own). */
   t(key: string, vars?: Record<string, string | number>): string;
+  /** Tell the person that something the kind tried did not work. */
+  onError(text: string): void;
   events: SurfaceEvents;
 };
 

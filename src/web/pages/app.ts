@@ -337,6 +337,7 @@ async function mountView(s: Site, v: number) {
     publicUrl: (f) => (old ? `${previewAt(s, v)}${file(f)}` : `${s.url}${file(f)}`),
     sandbox: "allow-scripts allow-forms allow-popups allow-modals",
     t,
+    onError: (text) => toast(text, true),
     events: surfaceEvents,
   });
   $("select-tip").textContent = t(S.surface.tipKey);
