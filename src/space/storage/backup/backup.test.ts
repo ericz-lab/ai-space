@@ -332,7 +332,9 @@ describe.skipIf(NO_ARCHIVE)("verify", () => {
     await Bun.write(join(dataDir, "sessions", "中文 笔记.txt"), "note");
     const saved = Object.fromEntries(["LC_ALL", "LANG", "LC_CTYPE"].map((k) => [k, process.env[k]]));
     for (const k of Object.keys(saved)) delete process.env[k];
-    process.env.LC_ALL = "C"; // as under launchd or systemd: tar then prints such names escaped
+    // As under launchd or systemd: tar then prints such names escaped. A Windows service has no such
+    // variable, and its tar ends on an error for these names when one is set.
+    if (process.platform !== "win32") process.env.LC_ALL = "C";
     try {
       const r = await runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec(undefined) });
       expect((await readSidecar(deps.target, r.key))?.entries.some((e) => e.path.endsWith("中文 笔记.txt"))).toBe(true);
