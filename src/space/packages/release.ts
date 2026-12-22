@@ -4,6 +4,7 @@ import { delimiter, dirname, join, relative, sep } from "node:path";
 import { parsePackageManifest, type PackageManifest } from "./manifest.ts";
 import { packApplication } from "./pack.ts";
 import { hostShell } from "../host-tools.ts";
+import { spawnCollect } from "../runtimes/process.ts";
 
 /**
  * A source checkout made into packages (docs/app-catalog.md#building-from-source). The spec-2
@@ -140,23 +141,9 @@ export async function buildRelease(opts: ReleaseOptions): Promise<ReleaseResult>
   }
 }
 
-/** `/bin/sh -c` in the scratch copy with `buildEnv`, output into the log, killed after ten minutes. */
-async function runShell(command: string, cwd: string, log: (chunk: string) => void): Promise<number> {
-  const proc = Bun.spawn([hostShell("/bin/sh"), "-c", command], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: buildEnv() });
-  const timer = setTimeout(() => proc.kill("SIGKILL"), COMMAND_TIMEOUT_MS);
-  const drain = async (stream: ReadableStream<Uint8Array>) => {
-    const decoder = new TextDecoder();
-    const reader = stream.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      log(decoder.decode(value, { stream: true }));
-    }
-  };
-  try {
-    await Promise.all([drain(proc.stdout), drain(proc.stderr)]);
-    return await proc.exited;
-  } finally {
-    clearTimeout(timer);
-  }
+/** `/bin/sh -c` in the scratch copy with `buildEnv`, output into the log, killed with everything it started after ten minutes. */
+export async function runShell(command: string, cwd: string, log: (chunk: string) => void, timeoutMs = COMMAND_TIMEOUT_MS): Promise<number> {
+  const r = await spawnCollect([hostShell("/bin/sh"), "-c", command], { cwd, env: buildEnv(), timeoutMs, onOutput: log });
+  if (r.timedOut) log(`\nstopped after ${Math.round(timeoutMs / 1000)} s\n`);
+  return r.code ?? 137;
 }

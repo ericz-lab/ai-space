@@ -12,6 +12,7 @@ import { allowedLocation } from "./catalog-sources.ts";
 import { inspectPackage, readPackageFile, sha256 } from "./pack.ts";
 import { keyIdOf } from "./publishers.ts";
 import { buildEnv } from "./release.ts";
+import { spawnCollect } from "../runtimes/process.ts";
 import { newerVersion } from "../version-compare.ts";
 import { placeSource, sourceCondition, type SourceOutcome } from "./source-copy.ts";
 import { bodyFields } from "../decode.ts";
@@ -44,6 +45,7 @@ const MAX_CATALOG_BYTES = 1024 * 1024;
 const MAX_COUNTS_BYTES = 256 * 1024;
 /** After download counts could not be read, how long a view goes without trying again (it waits for the read). */
 const COUNTS_RETRY_MS = 15 * 60_000;
+const GIT_TIMEOUT_MS = 5 * 60_000;
 
 export class CatalogError extends Error {
   constructor(
@@ -477,15 +479,10 @@ export class AppCatalog {
   private async runGit(args: string[], cwd: string): Promise<string> {
     const git = this.git();
     if (!git) throw new CatalogError("installing from source needs git on this machine", 409, "git-missing");
-    const proc = Bun.spawn([git, ...args], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...buildEnv(), GIT_TERMINAL_PROMPT: "0" } });
-    const timer = setTimeout(() => proc.kill("SIGKILL"), 300_000);
-    try {
-      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-      if (code !== 0) throw new CatalogError(`git ${args[0]}: ${err.trim().split("\n").slice(-3).join(" ") || `exit ${code}`}`, 409, "git");
-      return out.trimEnd(); // not trim(): `status --porcelain` lines start with a meaningful space
-    } finally {
-      clearTimeout(timer);
-    }
+    const r = await spawnCollect([git, ...args], { cwd, env: { ...buildEnv(), GIT_TERMINAL_PROMPT: "0" }, timeoutMs: GIT_TIMEOUT_MS });
+    if (r.timedOut) throw new CatalogError(`git ${args[0]}: no answer within ${GIT_TIMEOUT_MS / 60_000} minutes`, 409, "git");
+    if (r.code !== 0) throw new CatalogError(`git ${args[0]}: ${r.stderr.trim().split("\n").slice(-3).join(" ") || `exit ${r.code}`}`, 409, "git");
+    return r.stdout.trimEnd(); // not trim(): `status --porcelain` lines start with a meaningful space
   }
 
   /**
