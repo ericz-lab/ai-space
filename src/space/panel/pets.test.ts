@@ -86,6 +86,8 @@ describe("mood", () => {
   test("refuses walk and undeclared animations", () => {
     expect(() => sanitizeMood(manifest(), manifest().pets![0]!, { ok: true, animation: "walk" })).toThrow("unknown animation");
     expect(() => sanitizeMood(manifest(), manifest().pets![0]!, { ok: true, animation: "dance" })).toThrow("unknown animation");
+    // A name every object answers to is not one the manifest declares.
+    expect(() => sanitizeMood(manifest(), manifest().pets![0]!, { ok: true, animation: "toString" })).toThrow("unknown animation");
   });
 });
 

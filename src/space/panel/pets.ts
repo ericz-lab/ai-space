@@ -150,7 +150,7 @@ export function sanitizeMood(m: Manifest, p: ManifestPet, raw: unknown): MoodRes
   const j = (raw ?? {}) as Record<string, unknown>;
   if (j.ok !== true) throw new Error(typeof j.error === "string" ? j.error.slice(0, 200) : "response is not { ok: true, animation }");
   const animation = j.animation;
-  if (typeof animation !== "string" || animation === "walk" || !p.animations[animation]) throw new Error(`unknown animation: ${String(animation).slice(0, 40)}`);
+  if (typeof animation !== "string" || animation === "walk" || !Object.hasOwn(p.animations, animation)) throw new Error(`unknown animation: ${String(animation).slice(0, 40)}`);
   const out: PetMood = { ok: true, animation, move: j.move === "stay" ? "stay" : "roam" };
   const say = typeof j.say === "string" ? { en: j.say } : j.say && typeof j.say === "object" ? (j.say as Record<string, unknown>) : undefined;
   if (say) {
