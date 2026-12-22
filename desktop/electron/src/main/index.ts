@@ -736,9 +736,6 @@ ipc.handle("state.get", () => hub.get());
 ipc.handle("nav.go", (_e, route) => {
   if (typeof route === "string" && route.length < 512 && route.startsWith("/")) go(route);
 });
-ipc.handle("space.select", (_e, id) => {
-  if (typeof id === "string") select(id);
-});
 ipc.handle("space.menu", (e, x, y) => {
   const items: MenuItemConstructorOptions[] = connections.all().map((c) => ({ label: c.name, type: "checkbox", checked: c.id === selected, click: () => select(c.id) }));
   items.push({ type: "separator" }, { label: t("editConnections"), click: () => openSettings("connections") });
@@ -764,11 +761,6 @@ ipc.handle("tabs.command", (_e, id, command) => {
     const rest = views.list(selected);
     go(rest.length ? `/app/${encodeURIComponent(rest[Math.min(i, rest.length - 1)]!.id)}` : "/");
   }
-});
-ipc.handle("tabs.closeAll", () => {
-  if (!selected) return;
-  views.closeAll(selected);
-  if (shownTab()) go("/");
 });
 ipc.handle("view.bounds", (_e, rect) => {
   const r = rect && typeof rect === "object" ? (rect as { x: number; y: number; width: number; height: number }) : null;

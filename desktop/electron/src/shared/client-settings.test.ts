@@ -34,5 +34,5 @@ test("they open in the Space's Settings tab when it answers, else as the window'
 test("a panel's frame may call only the client's sections' channels, never the window's own", () => {
   for (const c of ["state.get", "settings.set", "clientSettings.shown", "voice.set"]) expect(SETTINGS_TAB_CHANNELS.has(c)).toBe(true);
   // The window's own calls: its routes, tabs, bar, menus, screenshots, the pages' reports.
-  for (const c of ["nav.go", "tabs.select", "tabs.command", "space.select", "space.menu", "view.bounds", "window.control", "shell.openExternal", "shot.ready", "panel.page", "pages.report", "downloads.show", "downloads.clear"]) expect(SETTINGS_TAB_CHANNELS.has(c)).toBe(false);
+  for (const c of ["nav.go", "tabs.select", "tabs.command", "space.menu", "view.bounds", "window.control", "shell.openExternal", "shot.ready", "panel.page", "pages.report", "downloads.show", "downloads.clear"]) expect(SETTINGS_TAB_CHANNELS.has(c)).toBe(false);
 });

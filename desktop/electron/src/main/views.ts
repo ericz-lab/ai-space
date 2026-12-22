@@ -356,7 +356,7 @@ export class Views {
     this.o.onChange();
   }
 
-  closeAll(connId: string): void {
+  private closeAll(connId: string): void {
     for (const t of this.list(connId)) this.close(connId, t.id);
   }
 
