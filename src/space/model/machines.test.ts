@@ -454,6 +454,12 @@ describe("status table", () => {
       const fresh = new RuntimeHealth({ now: () => t0 + 1000 + 60_000, prober: async () => ({}) });
       fresh.seedLimits(store.limitFailures(t0 - 1));
       expect(fresh.resting("", "codex")).toEqual({ until: new Date(t0 + 1000 + 30 * 60_000).toISOString(), kind: "credit" });
+      // A success after the limit ended the rest then, and still does after a restart; the limit stays as history.
+      const answered = new RuntimeHealth({ now: () => t0 + 1000 + 60_000, prober: async () => ({}) });
+      answered.seed(new Map([["|codex", t0 + 30_000]]));
+      answered.seedLimits(store.limitFailures(t0 - 1));
+      expect(answered.resting("", "codex")).toBeUndefined();
+      expect(answered.get("", "codex")!.lastLimit!.kind).toBe("credit");
       // Seeding never overwrites a later limit the cell already knows.
       h.note("", "codex", "usage limit");
       h.seedLimits(store.limitFailures(t0 - 1));
