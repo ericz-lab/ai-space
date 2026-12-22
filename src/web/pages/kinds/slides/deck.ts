@@ -10,6 +10,7 @@
  */
 import { sections, type Deck, type Slide } from "../../../../space/pages/kinds/slides/format.ts";
 import { cover } from "../../shared/cover.ts";
+import { pressesControl } from "../../shared/keys.ts";
 import { node, svgIcon } from "../../shared/panzoom.ts";
 import "./slides.css";
 
@@ -463,6 +464,7 @@ export class DeckView {
     if (this.gone || e.altKey) return;
     const tgt = e.target as HTMLElement | null;
     if (tgt && (tgt.closest?.("input, textarea, select, [contenteditable]") || tgt.isContentEditable)) return;
+    if (pressesControl(e)) return;
     // The app's other views (its list, a dialog) keep their keys: only when the deck is on screen.
     if (!this.root.isConnected || !this.root.offsetParent && !this.presenting) return;
     if ((e.metaKey || e.ctrlKey) && (e.key === "p" || e.key === "P") && !this.o.onPrint) {
