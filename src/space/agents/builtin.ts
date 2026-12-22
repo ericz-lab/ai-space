@@ -105,8 +105,8 @@ export function directorAgentView(runtimes?: RuntimeRegistry, defaultModel?: str
 }
 
 /**
- * The space's Engineer (docs/orders.md#built-in-members): changes an app's source in app-src/<app>/,
- * runs its checks and deploys it through the app's own channel, briefed by the Director.
+ * The space's Engineer (docs/orders.md#built-in-members): changes an app's source as the Director
+ * briefs it, up to a pull request; it deploys only when the brief says so.
  */
 export function engineerAgentView(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView {
   return {
@@ -114,8 +114,8 @@ export function engineerAgentView(runtimes?: RuntimeRegistry, defaultModel?: str
     app: SPACE_APP,
     name: ENGINEER_NAME,
     title: "Engineer",
-    description: "Changes an app's source in app-src/<app>/ as the Director briefs it, runs the app's checks and deploys it through the app's own channel.",
-    i18n: { zh: { title: "工程师", description: "按总管的交代改一个 app 的源码（app-src/<app>/），跑它的检查，再按它自己的渠道部署。" } },
+    description: "Changes an app's source in app-src/<app>/ as the Director briefs it: in a worktree, checked, up to a pull request; it deploys only when the brief says so.",
+    i18n: { zh: { title: "工程师", description: "按总管的交代改一个 app 的源码（app-src/<app>/）：在工作树里改、跑检查、开 PR；交代里说了部署才部署。" } },
     avatar: "/assistant.svg",
     appIcon: "🧰",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",

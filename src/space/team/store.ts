@@ -57,6 +57,9 @@ export const MAX_MEMBERS = 30;
 export const MAX_SUMMARY = 400;
 export const MAX_MEMBER_TITLE = 60;
 
+/** The Director's roster quotes it, so it says what the Engineer's own rules do (orders/prompt.ts). */
+const ENGINEER_SUMMARY = "Changes an app's source in a worktree of its own, runs its checks and opens a pull request; merges and deploys only when the brief says to deploy. Give it one app per brief.";
+
 export const SEED: Omit<TeamMember, "updatedAt">[] = [
   {
     role: DIRECTOR_ROLE,
@@ -74,7 +77,7 @@ export const SEED: Omit<TeamMember, "updatedAt">[] = [
     title: "Engineer",
     i18n: { zh: { title: "工程师" } },
     agent: ENGINEER_AGENT,
-    summary: "Changes an app's source in app-src/<app>/, runs its checks and deploys it through the app's own channel. Give it one app per brief.",
+    summary: ENGINEER_SUMMARY,
     model: null,
     permission: "edit",
     enabled: true,
@@ -126,8 +129,8 @@ export class TeamStore {
     // The built-in rows exist on every Space; a seed never overwrites what the person set.
     const seed = db.query("INSERT OR IGNORE INTO team_members (role, title, i18n, agent, summary, model, permission, enabled, builtin, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     for (const m of SEED) seed.run(m.role, m.title, JSON.stringify(m.i18n), m.agent, m.summary, m.model, m.permission, m.enabled ? 1 : 0, m.builtin ? 1 : 0, this.now());
-    // Phase 1 seeded the Director with a summary that said it does not delegate; an untouched one follows the seed.
-    db.query("UPDATE team_members SET summary = ? WHERE role = ? AND summary = ?").run(SEED[0]!.summary, DIRECTOR_ROLE, "Takes every order: answers, looks things up, records to-dos and asks the person when an order needs more.");
+    // An untouched summary follows the seed: up to 0.5.9 the Engineer's said it deploys what it changes.
+    db.query("UPDATE team_members SET summary = ? WHERE role = ? AND summary = ?").run(ENGINEER_SUMMARY, ENGINEER_ROLE, "Changes an app's source in app-src/<app>/, runs its checks and deploys it through the app's own channel. Give it one app per brief.");
   }
 
   list(): TeamMember[] {
