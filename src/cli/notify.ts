@@ -112,7 +112,7 @@ export const notifyNoun: Noun = {
   // `space notify --app x text` (the older spelling) is `send`.
   defaultVerb: "send",
   verbs: {
-    send: { usage: "[--app A] [--level L] [--title T] [--url U] [--channel C] [--key K] [--wait] TEXT…", summary: "send a message (the app comes from SPACE_APP inside a task)", run: send },
+    send: { usage: "[--app A] [--level L] [--title T] [--url U] [--channel C] [--key K [--window D]] [--wait] TEXT…", summary: "send a message (the app comes from SPACE_APP inside a task)", run: send },
     ls: { usage: "[--app APP] [-n 20]", summary: "history with deliveries, newest first", run: ls },
     channels: { usage: "", summary: "every channel: kind, enabled, last sent, last error", run: channels },
     test: { usage: "CHANNEL", summary: "send a test message to one channel", run: test },

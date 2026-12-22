@@ -260,7 +260,7 @@ exit 1
 $ space app upgrade notes --operation-id x
 stderr:
   space: unknown option --operation-id
-  usage: space app upgrade NAME [--source|--package] [--replace-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+  usage: space app upgrade NAME [--source [--ref REF]|--package] [--no-source] [--replace-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
 exit 2
 
 ## upgrade: trusted on the terminal
