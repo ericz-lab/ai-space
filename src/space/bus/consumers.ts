@@ -181,12 +181,14 @@ export class Consumers {
   /**
    * May the consumer call `<app>/<capability>` with this body? Allowed only when the
    * capability is on its list and, when that entry has a filter, the body is a JSON
-   * object whose fields match it.
+   * object whose fields match it. Answers the body to forward when a filter decided: the object
+   * as it was checked, because the provider may read the raw bytes another way (as a form, or a
+   * repeated key's first value). Undefined when nothing was checked: the body goes on as it came.
    */
-  checkCall(consumer: Consumer, app: string, capability: string, body: ArrayBuffer): void {
+  checkCall(consumer: Consumer, app: string, capability: string, body: ArrayBuffer): string | undefined {
     const entries = consumer.calls.filter((c) => c.app === app && c.capability === capability);
     if (!entries.length) throw new ConsumerError(403, `consumer ${consumer.name} may not call ${app}/${capability}`);
-    if (entries.some((c) => !c.filter)) return;
+    if (entries.some((c) => !c.filter)) return undefined;
     let parsed: unknown;
     try {
       parsed = JSON.parse(new TextDecoder().decode(body));
@@ -197,6 +199,7 @@ export class Consumers {
       const allowed = entries.map((c) => JSON.stringify(c.filter)).join(" or ");
       throw new ConsumerError(403, `consumer ${consumer.name} may call ${app}/${capability} only with ${allowed}`);
     }
+    return JSON.stringify(parsed);
   }
 }
 
