@@ -175,6 +175,11 @@ const STATS_MS = 1000;
  * message (packages/socket.ts), the panel's own socket 4 MB. A bigger frame is never sent.
  */
 export const MAX_FRAME_BYTES: Record<DesktopPath, number> = { local: 4 * 1024 * 1024, channel: 1024 * 1024 };
+/**
+ * How long a request waits for the check of the host at boot before it is answered `probing`. On a Mac the check
+ * may compile the helper and wait for the keychain (minutes); a hub gives a peer's status 8 seconds.
+ */
+const PROBE_WAIT_MS = 2000;
 /** How long a reading of the screen lock is reused, so the status poll does not run loginctl every time. */
 const LOCK_CACHE_MS = 5000;
 /** Reasons the viewer maps to its own words (docs/desktop.md#the-socket). */
@@ -254,9 +259,9 @@ export class DesktopService {
     return this.opts.config.enabled && this.probed?.capture === true && this.offered().length > 0;
   }
 
-  /** Wait for the probe (the first status after boot) and a fresh enough reading of the screen lock. */
+  /** Wait a little for the probe (the first status after boot) and for a fresh enough reading of the screen lock. */
   async ready(): Promise<void> {
-    await this.probing;
+    if (this.probing && !this.probed) await Promise.race([this.probing, Bun.sleep(PROBE_WAIT_MS)]);
     await this.screenLocked();
   }
 

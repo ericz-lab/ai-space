@@ -7,6 +7,7 @@ import { PeerHub } from "../peers/hub.ts";
 import { createPeerServeRoutes } from "../peers/serve.ts";
 import { terminalWebSocket } from "../terminal/api.ts";
 import { DESKTOP_PASSPHRASE_HEADER, createDesktopRoutes } from "./api.ts";
+import type { HostProbe } from "./helper.ts";
 import { type DesktopConfig, loadDesktopConfig, parseBitrate } from "./config.ts";
 import { KIND_PICTURE, KIND_VIDEO, Reassembler, chunkFrame, codecFromAnnexB, decodeFrame, encodeFrame } from "./protocol.ts";
 import type { ScreenLock } from "./screen-lock.ts";
@@ -417,6 +418,22 @@ describe("on this machine", () => {
     expect(await get(off("linux"))).toMatchObject({ enabled: false, platform: "linux", supported: true });
     expect(await get(off("linux"))).not.toHaveProperty("program");
     expect(await get(off("win32"))).toMatchObject({ enabled: false, platform: "win32", supported: false });
+  });
+
+  test("a check still running is answered as such, not waited for", async () => {
+    let done!: (p: HostProbe) => void;
+    const service = new DesktopService({ config: CONFIG, dataDir: dir, probe: new Promise<HostProbe>((r) => { done = r; }), log: quiet, screen: UNLOCKED });
+    const routes = createDesktopRoutes({ service, name: "workstation" }) as Record<string, Record<string, (req: Request) => Promise<Response>>>;
+    const status = async () => j(await routes["/api/desktop"]!.GET!(new Request("http://host.test/api/desktop")));
+    try {
+      const open = routes["/api/desktop/sessions"]!.POST!(new Request("http://host.test/api/desktop/sessions", { method: "POST" }));
+      expect(await status()).toMatchObject({ enabled: false, probing: true });
+      expect((await open).status).toBe(503);
+      done(PROBE);
+      expect(await status()).toMatchObject({ enabled: true, probing: false });
+    } finally {
+      service.stop();
+    }
   });
 
   test("a host with nothing to capture has the routes and says why", async () => {
