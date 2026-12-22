@@ -464,7 +464,7 @@ export function DesktopSession(p: SessionProps) {
       <div ref={stageRef} className={`desk-stage scale-${p.prefs.scale}${p.overlay ? " dim" : ""}`}>
         <canvas
           ref={p.canvasRef}
-          className={`desk-canvas${showPicture ? "" : " hidden"}${inputAllowed ? " input" : ""}${focused ? " focused" : ""}`}
+          className={`desk-canvas${showPicture ? "" : " hidden"}${inputAllowed ? " input" : ""}`}
           style={size ? { width: `${size.w}px`, height: `${size.h}px`, ...(cursor ? { cursor } : {}) } : undefined}
           tabIndex={0}
           aria-label={t("desk.screenOf", { name })}
