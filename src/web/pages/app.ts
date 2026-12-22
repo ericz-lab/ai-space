@@ -251,11 +251,18 @@ async function siteChanged(next: Site) {
   if (i >= 0) S.sites[i] = next;
   else S.sites.unshift(next);
   try {
-    S.versions = (await api<{ versions: Version[] }>(`${siteApi(next)}/versions`)).versions;
-    S.conversation = (await api<{ conversation: Conversation }>(`${siteApi(next)}/chat`)).conversation;
+    const [v, c] = await Promise.all([
+      api<{ versions: Version[] }>(`${siteApi(next)}/versions`),
+      api<{ conversation: Conversation }>(`${siteApi(next)}/chat`),
+    ]);
+    if (!open(next)) return;
+    S.versions = v.versions;
+    S.conversation = c.conversation;
   } catch {
     // shown on the next change
   }
+  // Another page was opened meanwhile: nothing here is about it.
+  if (!open(next)) return;
   if (before !== null && before !== next.current) {
     toast(t("toast.newVersion", { v: next.current }));
     if (S.previewVersion === null) reloadFrame();
