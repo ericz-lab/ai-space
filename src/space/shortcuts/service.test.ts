@@ -74,7 +74,7 @@ function harness(answer: Answer, opts: { tasks?: Task[]; runs?: TaskRun[]; rates
     },
     getTask: (id: string) => tasks.find((t) => t.id === id),
     listTasks: () => tasks,
-    listRuns: (id: string) => (opts.runs ?? []).filter((r) => r.taskId === id),
+    listRuns: (id: string, limit = 50) => (opts.runs ?? []).filter((r) => r.taskId === id).slice(0, limit),
   };
   const shortcuts = new Shortcuts({ store, bus, scheduler, now: () => NOW, waitMs: 2_000 });
   return { shortcuts, seen, started, tasks, store, bus, scheduler, close: () => (store.close(), busStore.close(), events.close()) };
@@ -303,6 +303,27 @@ describe("runs", () => {
       expect(done.status).toBe("ok");
       expect(done.result).toMatchObject({ kind: "task", runId: 42, status: "ok", output: "done" });
       expect(h.started).toEqual(["t1"]);
+    } finally {
+      h.close();
+    }
+  });
+
+  test("a task run read long after it ended is still ended", async () => {
+    const task = { id: "t1", app: "daily", name: "report", state: {} } as unknown as Task;
+    const later = (n: number): TaskRun => ({ id: 1_000 - n, taskId: "t1", startedAt: NOW + 100_000 - n, endedAt: NOW + 100_000 - n, status: "ok", trigger: "schedule" });
+    const runs = Array.from({ length: 60 }, (_, n) => later(n));
+    const h = harness(() => ok({}), { tasks: [task], runs });
+    try {
+      const recorded = (await h.shortcuts.start({ action: "space/run-task", args: { task: "t1" } })).run;
+      task.state.runningAt = undefined;
+      runs.push({ id: 1, taskId: "t1", startedAt: NOW, endedAt: NOW + 5_000, status: "ok", trigger: "manual" });
+      expect(h.shortcuts.getRun(recorded.id)).toMatchObject({ status: "ok", result: { runId: 1 } });
+
+      // The scheduler has pruned the record: the row ends instead of running for good.
+      const pruned = (await h.shortcuts.start({ action: "space/run-task", args: { task: "t1" } })).run;
+      task.state.runningAt = undefined;
+      runs.pop();
+      expect(h.shortcuts.getRun(pruned.id)).toMatchObject({ status: "error", error: expect.stringContaining("run record is gone"), endedAt: NOW });
     } finally {
       h.close();
     }
