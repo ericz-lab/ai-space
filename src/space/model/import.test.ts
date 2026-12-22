@@ -46,10 +46,14 @@ describe("parseImportLine", () => {
 
   test("rejects malformed lines with the line number", () => {
     expect(() => parseImportLine("news", { model: "m", ok: true, durationMs: 1 }, 4)).toThrow(/line 4: ts/);
-    expect(() => parseImportLine("news", { ts: "2026-01-01", ok: true, durationMs: 1 }, 5)).toThrow(/model is required/);
-    expect(() => parseImportLine("news", { ts: "2026-01-01", model: "m", ok: "yes", durationMs: 1 }, 6)).toThrow(/ok must be boolean/);
-    expect(() => parseImportLine("news", { ts: "2026-01-01", model: "m", ok: true }, 7)).toThrow(/durationMs is required/);
-    expect(() => parseImportLine("news", { ts: "2026-01-01", model: "m", ok: true, durationMs: 1, tag: "Bad Tag" }, 8)).toThrow(/invalid tag/);
+    expect(() => parseImportLine("news", { ts: "2026-01-01T00:00:00Z", ok: true, durationMs: 1 }, 5)).toThrow(/model is required/);
+    expect(() => parseImportLine("news", { ts: "2026-01-01T00:00:00Z", model: "m", ok: "yes", durationMs: 1 }, 6)).toThrow(/ok must be boolean/);
+    expect(() => parseImportLine("news", { ts: "2026-01-01T00:00:00Z", model: "m", ok: true }, 7)).toThrow(/durationMs is required/);
+    expect(() => parseImportLine("news", { ts: "2026-01-01T00:00:00Z", model: "m", ok: true, durationMs: 1, tag: "Bad Tag" }, 8)).toThrow(/invalid tag/);
+    for (const ts of ["2026-01-01T09:00:00", "2026-01-01 09:00:00", "2026-01-01"]) {
+      expect(() => parseImportLine("news", { ts, model: "m", ok: true, durationMs: 1 }, 9)).toThrow("line 9: ts must end in Z or an offset");
+    }
+    expect(parseImportLine("news", { ts: "2026-01-01T09:00:00+09:00", model: "m", ok: true, durationMs: 1 }, 10).startedAt).toBe(Date.parse("2026-01-01T00:00:00Z"));
   });
 });
 
