@@ -972,7 +972,7 @@ The web UI, bundled by Bun's HTML import:
 - `run-options.ts` (the run options Orders and Develop share and their names: `EFFORTS`, `EFFORT_KEY`, `PERM_KEY`)
 - `remote-desktop/` (the Remote Desktop window, its own section below)
 - `develop/` (the Develop page, its own section below)
-- `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients')
+- `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients'), `terminal-pass.ts` (the passphrases typed, each kept for its own machine)
 - `Auth.tsx` (built-in sign-in card, the signed-out watch, the settings' account rows)
 - `AppModels.tsx` (per-app and per-tag model overrides) with `AppGroupList.tsx` (one machine's apps as lines that open an app's page, the list it shares with `Tasks.tsx`, each giving its own summary)
 - `MachineClis.tsx` (Settings → Models: the agent CLIs on each machine and a link to Settings → Gateway; the shared tier pickers and magpie's row)
