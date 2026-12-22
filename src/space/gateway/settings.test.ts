@@ -251,6 +251,18 @@ describe("providers from the page", () => {
     expect(await Bun.file(join(home, "gateway.yaml")).text()).toBe(text);
   });
 
+  test("a file that does not parse is said so by the model list and the test, and a key that could not be put to use is taken back", async () => {
+    const { call, env } = await setup();
+    await writeFile(join(home, "gateway.yaml"), "providers: [\n");
+    expect((await call("POST", "/api/model/gateway/models", { provider: "a" })).status).toBe(409);
+    expect((await call("POST", "/api/model/gateway/providers/a/test", {})).status).toBe(409);
+    // A provider named like a runtime is refused when the file is written, after the key was.
+    await writeFile(join(home, "gateway.yaml"), "providers:\n  claude:\n    messages: http://127.0.0.1:9\n    models: [x]\n");
+    expect((await call("PUT", "/api/model/gateway/providers/claude/key", { key: KEY })).status).toBe(400);
+    expect(env.SPACE_GATEWAY_CLAUDE_KEY).toBeUndefined();
+    expect(await Bun.file(join(home, ".env")).text().catch(() => "")).not.toContain(KEY);
+  });
+
   test("the editor writes a provider as asked and refuses what it cannot write safely", () => {
     const created = setProviderText(undefined, "oa", { preset: "openai", apiKeyEnv: "K", models: ["gpt-image-1"] }, {});
     expect(parseGatewayYaml(created, {}).config.providers[0]).toMatchObject({ name: "oa", preset: "openai", openai: "https://api.openai.com/v1", apiKeyEnv: "K", models: ["gpt-image-1"] });
