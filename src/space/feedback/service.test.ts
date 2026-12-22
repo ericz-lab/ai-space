@@ -610,4 +610,20 @@ describe("following the task", () => {
     await service.syncTodos(true);
     expect(reads).toEqual([1, 1, 1]);
   });
+
+  test("a row nothing happened to for a day asks once an hour, and rows without a task leave the others their place", async () => {
+    let now = Date.now();
+    const { store, service, reads } = make({ 1: "review", 2: "review" }, { now: () => now });
+    rows(store, [{ status: "review", todoId: 1 }]);
+    store["db"].query("UPDATE feedback SET created_at = 1, updated_at = 1").run();
+    rows(store, [...Array.from({ length: 510 }, () => ({ status: "failed", todoId: null })), { status: "review", todoId: 2 }]);
+    for (let i = 0; i < 3; i++) {
+      await service.syncTodos();
+      now += 61_000;
+    }
+    expect(reads).toEqual([2, 1, 2, 2]);
+    now += 3600_000;
+    await service.syncTodos();
+    expect(reads.slice(4)).toEqual([2, 1]);
+  });
 });

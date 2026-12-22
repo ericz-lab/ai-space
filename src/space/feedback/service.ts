@@ -109,8 +109,12 @@ export function verification(lang: Lang, result: Pick<FixResult, "verified" | "e
   return say(lang, "noEvidence");
 }
 
-/** How often the rows waiting on a person look at their tasks, and how long a read waits for that. */
-export const TODO_SYNC = { everyMs: 60_000, waitMs: 2_500, batch: 200, parallel: 6 } as const;
+/**
+ * How often the rows waiting on a person look at their tasks, and how long a read waits for that. A
+ * row nothing happened to for `quietMs` asks once in `quietEveryMs`: every question is a call in the
+ * bus's history, which old rows would otherwise fill.
+ */
+export const TODO_SYNC = { everyMs: 60_000, waitMs: 2_500, batch: 200, parallel: 6, quietMs: 86400_000, quietEveryMs: 3600_000 } as const;
 /** A row whose task could not be made (ai-todo did not answer) is tried again with the sync: this many at a time, for this long. */
 export const TODO_RETRY = { batch: 5, forMs: 7 * 86400_000 } as const;
 /** How such a row's note starts (`submit` writes it); a space with no ai-todo at all is not tried again. */
@@ -127,6 +131,8 @@ export class FeedbackService {
   private readonly active = new Map<string, Promise<void>>();
   /** Rows `submit` is still making the task or keeping the pictures of: no fix takes them yet. */
   private readonly preparing = new Set<number>();
+  /** When each quiet row last asked for its task (TODO_SYNC.quietEveryMs). */
+  private readonly askedAt = new Map<number, number>();
   private syncing: Promise<void> | null = null;
   private syncedAt = Number.NEGATIVE_INFINITY;
 
@@ -260,7 +266,9 @@ export class FeedbackService {
 
   private async followTodos(): Promise<void> {
     await this.retryTodos();
-    const rows = this.store.list({ status: [...TODO_SYNCED], limit: TODO_SYNC.batch }).filter((r) => r.todoId !== null);
+    const now = this.now();
+    const due = (r: FeedbackRow) => now - r.updatedAt < TODO_SYNC.quietMs || now - (this.askedAt.get(r.id) ?? Number.NEGATIVE_INFINITY) >= TODO_SYNC.quietEveryMs;
+    const rows = this.store.list({ status: [...TODO_SYNCED], withTask: true, limit: 500 }).filter(due).slice(0, TODO_SYNC.batch);
     const sinks = new Map<string, TodoSink | undefined>();
     const sinkAt = (r: FeedbackRow) => {
       if (!sinks.has(r.todoPeer)) sinks.set(r.todoPeer, this.sinkOf(r));
@@ -269,6 +277,7 @@ export class FeedbackService {
     const one = async (r: FeedbackRow) => {
       const sink = sinkAt(r);
       if (!sink) return;
+      this.askedAt.set(r.id, now);
       const status = await sink.taskStatus(r.todoId!);
       const next: Status | null = status === "done" ? "accepted" : status === "dropped" || status === "gone" ? "dropped" : null;
       if (!next) return;
