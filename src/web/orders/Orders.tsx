@@ -85,7 +85,7 @@ function useTopicData(topic: TopicView | null, onChanged: () => void) {
     if (!topic) return;
     const mine = ++request.current;
     getJson<{ orders: OrderView[]; topic?: TopicView; delegations?: DelegationView[]; transcript?: ImportedTranscript }>(`/api/orders/topics/${topic.id}`)
-      .then((d) => { if (mine !== request.current) return; setOrders(d.orders); setDelegations(d.topic?.delegations ?? d.delegations ?? null); setImported(d.transcript ?? null); })
+      .then((d) => { if (mine !== request.current) return; setOrders(d.orders); setDelegations(d.topic?.delegations ?? d.delegations ?? null); setImported(d.transcript ?? null); setErr(""); })
       .catch((e) => mine === request.current && setErr(String((e as Error).message || e)));
     // The conversation is the lead's: the Director's, or the member's the topic was given to.
     if (topic.sessionId)
