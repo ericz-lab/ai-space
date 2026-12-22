@@ -1,8 +1,9 @@
 /**
- * A ustar archive built in memory: what the claude-code adapter sends over ssh
- * when a call carries files, so the prompt and the images arrive in one stdin
- * stream and `tar -xf -` puts them where the command expects them. Plain
- * files only, at most 8 GB each, names under 100 bytes.
+ * A ustar archive built in memory: how the claude-code adapter sends a
+ * call with files over ssh, and the codex-cli adapter its calls over ssh and
+ * every picture request. The prompt and the images arrive in one stdin stream
+ * and `tar -xf -` puts them where the command expects them. Plain files only,
+ * at most 8 GB each, names under 100 bytes.
  */
 
 export type TarEntry = { name: string; bytes: Uint8Array };

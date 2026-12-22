@@ -41,9 +41,8 @@ import { assertCompletionMode, CHAT_EFFORTS, FILE_NAME_PATTERN, PERMISSION_MODES
  * tool: the call gets `Read` among its tools and a note at the end of the
  * prompt naming each file and where it is. Locally that is the path the
  * caller gave. Over ssh the bytes travel on the same stdin as the prompt:
- * the remote command spools the prompt and every file into a directory of
- * its own with one `head -c <size>` each (GNU head reads exactly that many
- * bytes from a pipe), runs the CLI, and removes the directory.
+ * one tar archive (tar.ts), which the remote command unpacks into a directory
+ * of its own; it then runs the CLI and removes the directory.
  *
  * The CLI answers with one json envelope: the text under `result`, token counts
  * under `usage`, its own cost figure; `is_error` marks a failed run, and its
