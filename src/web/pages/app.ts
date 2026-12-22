@@ -393,9 +393,16 @@ function renderVersions(s: Site) {
 
 async function rollback(s: Site, v: number) {
   try {
-    await api(siteApi(s), { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ current: v }) });
+    const r = await api<{ site: SentSite }>(siteApi(s), { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ current: v }) });
     toast(t("toast.rolledBack", { name: s.name, v }));
+    // Drawn here, not left to the page's live event: one that came first found the old version still shown and left it.
+    const next = asSite(r.site, s.peer, location.origin);
+    const i = S.sites.findIndex((x) => x.id === next.id);
+    if (i >= 0) S.sites[i] = next;
+    if (!open(s)) return;
     S.previewVersion = null;
+    reloadFrame();
+    renderViewer(next);
   } catch (e) {
     toast(t("toast.failed", { error: errorText(e) }), true);
   }
