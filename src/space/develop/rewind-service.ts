@@ -331,14 +331,18 @@ export class RewindService {
 
   // ---------------------------------------------------------------- what can be done
 
+  /** Why nothing may change now: a turn on these files, or another rewind of them. */
   private running(s: DevelopSession, top: string | null): string | null {
+    return this.turnRunning(s, top) ?? (top && this.busyTops.has(top) ? "another rewind is changing these files" : null);
+  }
+
+  private turnRunning(s: DevelopSession, top: string | null): string | null {
     const runningRun = (x: DevelopSession) => !!x.runId && this.opts.runs.get(x.runId)?.status === "running";
     if (runningRun(s)) return "a turn is running: stop it or wait for it to end";
     if (top) {
       const other = this.opts.store.sessions().find((x) => x.id !== s.id && (x.cwd === top || x.cwd.startsWith(top + sep)) && runningRun(x));
       if (other) return `a turn of session #${other.id} is running in the same repository: wait for it to end`;
     }
-    if (top && this.busyTops.has(top)) return "another rewind is changing these files";
     return null;
   }
 
@@ -419,8 +423,14 @@ export class RewindService {
 
   // ---------------------------------------------------------------- doing it
 
-  private async withTop<T>(top: string, f: () => Promise<T>): Promise<T> {
+  /**
+   * Change the files of the repository `top` for session `s`: turns are kept out from here on, and one
+   * that started since the preview (planning a large repository takes seconds) refuses it.
+   */
+  private async withTop<T>(s: DevelopSession, top: string, f: () => Promise<T>): Promise<T> {
     if (this.busyTops.has(top)) throw new RewindError(409, "another rewind is changing these files", "running");
+    const turn = this.turnRunning(this.session(s.id), top);
+    if (turn) throw new RewindError(409, turn, "running");
     this.busyTops.add(top);
     try {
       return await f();
@@ -440,8 +450,11 @@ export class RewindService {
     let applied: Awaited<ReturnType<typeof restore>> | null = null;
     if (wantFiles && pre.top && pre.target) {
       const target = pre.target;
-      applied = await this.withTop(pre.top, () => restore(pre.top!, s.cwd, s.id, target, `rewind to before turn ${target.n}`, { ...(req.expect ? { expect: req.expect } : {}), ...(this.opts.now ? { now: this.opts.now } : {}) }));
-      await prune(pre.top, s.id).catch(() => []);
+      applied = await this.withTop(s, pre.top, () => restore(pre.top!, s.cwd, s.id, target, `rewind to before turn ${target.n}`, { ...(req.expect ? { expect: req.expect } : {}), ...(this.opts.now ? { now: this.opts.now } : {}) }));
+    } else {
+      // The conversation alone: the same check, with nothing awaited between it and the change.
+      const turn = this.running(s, pre.top);
+      if (turn) throw new RewindError(409, turn, "running");
     }
     let conversation: RewindRecord["conversation"] = null;
     if (wantConv) {
@@ -467,6 +480,7 @@ export class RewindService {
       exact: applied?.exact ?? true,
       conversation,
     });
+    if (applied && pre.top) await prune(pre.top, s.id).catch(() => []);
     return { record, exact: applied?.exact ?? true, differ: applied?.differ ?? [] };
   }
 
@@ -476,7 +490,7 @@ export class RewindService {
     if (!pre.files.ok) throw new RewindError(409, pre.files.message, pre.files.reason);
     const s = this.session(id);
     const target = pre.target!;
-    const applied = await this.withTop(pre.top!, () => restore(pre.top!, s.cwd, s.id, target, `restore ${target.id}`, { ...(expect ? { expect } : {}), ...(this.opts.now ? { now: this.opts.now } : {}) }));
+    const applied = await this.withTop(s, pre.top!, () => restore(pre.top!, s.cwd, s.id, target, `restore ${target.id}`, { ...(expect ? { expect } : {}), ...(this.opts.now ? { now: this.opts.now } : {}) }));
     await prune(pre.top!, s.id).catch(() => []);
     const record = this.opts.rewinds.add({ sessionId: s.id, turnUuid: null, turnText: target.trigger ?? "", point: target.id, what: "restore", undo: applied.undo.id, commitsAfter: applied.plan.commitsAfter, counts: applied.counts, exact: applied.exact, conversation: null });
     return { record, exact: applied.exact, differ: applied.differ };
@@ -495,8 +509,7 @@ export class RewindService {
     if (last.undo) {
       if (!top) throw new RewindError(409, "the directory is no longer a git repository", "not-git");
       const target = await pointOf(top, s.id, last.undo);
-      const applied = await this.withTop(top, () => restore(top, s.cwd, s.id, target, `undo ${last.what === "restore" ? `restore ${last.point}` : "rewind"}`, this.opts.now ? { now: this.opts.now } : {}));
-      await prune(top, s.id).catch(() => []);
+      const applied = await this.withTop(s, top, () => restore(top, s.cwd, s.id, target, `undo ${last.what === "restore" ? `restore ${last.point}` : "rewind"}`, this.opts.now ? { now: this.opts.now } : {}));
       exact = applied.exact;
       differ = applied.differ;
     }
@@ -505,6 +518,7 @@ export class RewindService {
       this.opts.rewinds.setForkAt(s.id, last.conversation.forkAt);
     }
     this.opts.rewinds.undone(last.id);
+    if (last.undo && top) await prune(top, s.id).catch(() => []);
     return { record: { ...last, open: false, undoneAt: this.now() }, exact, differ };
   }
 

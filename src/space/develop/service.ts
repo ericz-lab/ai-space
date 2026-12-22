@@ -345,6 +345,9 @@ export class DevelopService {
     if (busy) return { ok: false, status: 409, error: busy };
     // Panels: the files before the turn, kept once its run starts (`started`).
     await this.opts.turns?.before(s);
+    // One that began while the snapshot was taken; it did not see this turn either, whose run does not exist yet.
+    const begun = this.opts.rewind?.busy(s);
+    if (begun) return { ok: false, status: 409, error: begun };
     const forkAt = !s.sid && s.forkSid ? this.opts.rewind?.forkAt(id) : null;
     return { ok: true, cwd: s.cwd, sid: s.sid, ...(!s.sid && s.forkSid ? { forkOf: s.forkSid } : {}), ...(forkAt ? { forkAt } : {}) };
   }
