@@ -349,7 +349,9 @@ export class Store {
     const n = num ?? site.current;
     const r = this.db.query("SELECT files FROM pages_versions WHERE site = ? AND num = ?").get(name, n) as { files: string } | null;
     if (!r) return null;
-    return { site, num: n, files: decode(r.files, FILES, `pages_versions ${name}@${n}`) };
+    // No prototype: readers look a visitor's path up here, and `constructor` is a file only when one was published.
+    const files: Files = Object.assign(Object.create(null) as Files, decode(r.files, FILES, `pages_versions ${name}@${n}`));
+    return { site, num: n, files };
   }
 
   versions(name: string): Version[] {

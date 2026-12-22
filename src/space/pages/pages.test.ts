@@ -205,6 +205,17 @@ describe("public side", () => {
     expect(await (await get("/p/demo/")).text()).not.toContain("overlay");
   });
 
+  test("a path named like an Object member is a miss, not a file", async () => {
+    const { store } = setup();
+    await store.publish({ name: "plain", uploads: [{ path: "index.html", bytes: enc("x") }, { path: "a.css", bytes: enc("y") }] });
+    const h = siteHandler(store, { domain: "" });
+    for (const path of ["constructor", "toString", "valueOf", "hasOwnProperty", "__proto__"]) {
+      expect((await h(new Request(`http://127.0.0.1:8703/p/plain/${path}`))).status).toBe(404);
+      expect((await previewHandler(store)(new Request(`http://127.0.0.1:8700/pages/preview/plain@1/${path}`))).status).toBe(404);
+    }
+    expect((await h(new Request("http://127.0.0.1:8703/p/plain/a.css"))).status).toBe(200);
+  });
+
   test("subdomain mode", async () => {
     const { store } = setup();
     await store.publish({ name: "demo", uploads: [{ path: "index.html", bytes: enc("sub") }] });
