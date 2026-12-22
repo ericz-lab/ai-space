@@ -1,5 +1,5 @@
 import { type Bus, CallError } from "../bus/bus.ts";
-import { fieldsOrNull } from "../decode.ts";
+import { array, decodeValue, fieldsOrNull, number, object, string } from "../decode.ts";
 import { MAX_CALL_BODY_BYTES } from "../bus/types.ts";
 import { eventPayload } from "../scheduler/events.ts";
 import type { Store } from "../scheduler/store.ts";
@@ -133,6 +133,10 @@ export type PeerServeOptions = {
 
 const PROXY_TIMEOUT_MS = 60_000;
 
+/** What `sharedFix` reads of the feedback routes' answers. */
+const feedbackRows = object({ items: array(object({ id: number, app: string, status: string })) });
+const fixAnswer = object({ queued: number });
+
 /** The HTTPS peer routes: every handler of `createPeerServeHandlers` behind the `SPACE_HUB_TOKEN` bearer check. */
 export function createPeerServeRoutes(opts: PeerServeOptions): Routes {
   if (!opts.token) return {};
@@ -174,6 +178,44 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
   const mirror = (routes: Routes, path: string, method: Method): Handler => {
     const h = handlerOf(routes, path, method);
     return (req, server) => h(req, server);
+  };
+
+  /** The feedback settings with the choices for apps legacy peers do not share left out of the body. */
+  const sharedSettings: Handler = async (req, server) => {
+    const save = mirror(opts.feedback!, "/api/peer/feedback/settings", "PUT");
+    const text = await req.text();
+    const patch = opts.allowApp ? jsonFields(text) : null;
+    const apps = fieldsOrNull(patch?.apps);
+    if (!apps) return save(withBody(req, text), server);
+    return save(withBody(req, JSON.stringify({ ...patch, apps: Object.fromEntries(Object.entries(apps).filter(([app]) => opts.allowApp!(app))) })), server);
+  };
+
+  /**
+   * Fixes for the apps legacy peers share only. The body names an app, rows, or nothing (all that waits); whose
+   * a row is, and which apps have some waiting, is read from the same list the hub is shown.
+   */
+  const sharedFix: Handler = async (req, server) => {
+    const fix = mirror(opts.feedback!, "/api/peer/feedback/fix", "POST");
+    const text = await req.text();
+    const body = jsonFields(text) ?? {};
+    const ids = Array.isArray(body.ids) && body.ids.length ? body.ids : undefined;
+    if (!opts.allowApp) return fix(withBody(req, text), server);
+    if (!ids && typeof body.app === "string" && body.app) {
+      return opts.allowApp(body.app) ? fix(withBody(req, text), server) : json({ ok: false, error: "application is not shared through legacy peers" }, 403);
+    }
+    const list = await mirror(opts.feedback!, "/api/peer/feedback", "GET")(Object.assign(new Request(new URL("/api/peer/feedback?limit=500", req.url)), { params: {} }), server);
+    if (!list?.ok) return list;
+    const rows = decodeValue(await list.json(), feedbackRows, "feedback").items.filter((r) => opts.allowApp!(r.app));
+    const asked = ids
+      ? [{ ids: ids.filter((id: unknown) => rows.some((r) => r.id === id)) }].filter((b) => b.ids.length)
+      : [...new Set(rows.filter((r) => r.status === "later").map((r) => r.app))].map((app) => ({ app }));
+    let queued = 0;
+    for (const one of asked) {
+      const r = await fix(withBody(req, JSON.stringify(one)), server);
+      if (!r?.ok) return r;
+      queued += decodeValue(await r.json(), fixAnswer, "fix").queued;
+    }
+    return json({ ok: true, queued });
   };
 
   /** A task route by id, refused for a task of an app legacy peers do not share. */
@@ -323,10 +365,10 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
       ? {
           "/api/peer/feedback/settings": {
             GET: guard(async (req, server) => onlyShared(await mirror(opts.feedback!, "/api/peer/feedback/settings", "GET")(req, server))),
-            PUT: guard(async (req, server) => onlyShared(await mirror(opts.feedback!, "/api/peer/feedback/settings", "PUT")(req, server))),
+            PUT: guard(async (req, server) => onlyShared(await sharedSettings(req, server))),
           },
           "/api/peer/feedback": { GET: guard(async (req, server) => onlyShared(await mirror(opts.feedback!, "/api/peer/feedback", "GET")(req, server), "items")) },
-          "/api/peer/feedback/fix": { POST: guard(mirror(opts.feedback, "/api/peer/feedback/fix", "POST")) },
+          "/api/peer/feedback/fix": { POST: guard(sharedFix) },
         }
       : {}),
     ...(opts.memory
@@ -382,15 +424,9 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
     "/api/peer/agents/cards/state": {
       POST: guard(async (req, server) => {
         const text = await req.text();
-        let agent: unknown;
-        try {
-          agent = fieldsOrNull(JSON.parse(text))?.agent;
-        } catch {
-          /* the route answers a bad body */
-        }
+        const agent = jsonFields(text)?.agent;
         if (typeof agent === "string" && opts.allowApp?.(agent.split("/")[0] ?? "") === false) return json({ ok: false, error: "application is not shared through legacy peers" }, 403);
-        const copy = Object.assign(new Request(req.url, { method: "POST", headers: req.headers, body: text }), { params: req.params });
-        return mirror(opts.agents, "/api/agents/cards/state", "POST")(copy, server);
+        return mirror(opts.agents, "/api/agents/cards/state", "POST")(withBody(req, text), server);
       }),
     },
     // Looked up per request: a space whose agent routes have no cards (tests' stubs) still builds its peer routes.
@@ -436,6 +472,20 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
         }
       : {}),
   };
+}
+
+/** The JSON object of a body already read; null for anything else, which the route itself refuses. */
+function jsonFields(text: string): Record<string, unknown> | null {
+  try {
+    return fieldsOrNull(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+
+/** The request again with this body: the one it came with has been read. */
+function withBody(req: Request & { params: Record<string, string> }, body: string): Request & { params: Record<string, string> } {
+  return Object.assign(new Request(req.url, { method: req.method, headers: req.headers, body, signal: req.signal }), { params: req.params });
 }
 
 function handlerOf(routes: Routes, path: string, method: Method): Handler {
