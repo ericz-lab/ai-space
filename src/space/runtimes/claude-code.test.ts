@@ -182,17 +182,22 @@ describe("parseCliOutput", () => {
     expect(parseCliOutput(JSON.stringify({ type: "result", is_error: true, result: "boom" }))).toEqual({ error: "boom", usage: undefined, costUsd: undefined });
     expect(parseCliOutput(JSON.stringify({ type: "result", result: "" }))).toMatchObject({ error: "empty answer" });
     expect(parseCliOutput("plain text")).toBeUndefined();
+    // A login shell's profile may print to the same stdout, before the CLI or after it.
+    const banner = `Welcome to box\n${JSON.stringify({ type: "result", result: "hi", usage: { input_tokens: 1 } })}\nbye`;
+    expect(parseCliOutput(banner)).toMatchObject({ text: "hi", usage: { inputTokens: 1 } });
+    expect(reportedError(`Welcome to box\n${JSON.stringify({ type: "result", is_error: true, result: "signed out" })}`)).toBe("signed out");
+    expect(parseCliOutput('Welcome\n{"type":"system"}')).toBeUndefined();
     expect(parseCliOutput(JSON.stringify({ type: "assistant" }))).toBeUndefined();
   });
 });
 
 describe("reportedError", () => {
-  test("the reason of an is_error envelope, nothing for anything else", () => {
+  test("the reason of an is_error envelope, on its own or as one line; nothing for anything else", () => {
     expect(reportedError(JSON.stringify({ type: "result", is_error: true, result: " Not logged in " }))).toBe("Not logged in");
     expect(reportedError(JSON.stringify({ type: "result", is_error: true, result: "", subtype: "error_max_turns" }))).toBe("error_max_turns");
     expect(reportedError(JSON.stringify({ type: "result", is_error: true }))).toBeUndefined();
     expect(reportedError(JSON.stringify({ type: "result", is_error: false, result: "fine" }))).toBeUndefined();
-    expect(reportedError('{"type":"system"}\n{"type":"result","is_error":true,"result":"x"}')).toBeUndefined();
+    expect(reportedError('{"type":"system"}\n{"type":"result","is_error":true,"result":"x"}')).toBe("x");
     expect(reportedError("plain text")).toBeUndefined();
   });
 });

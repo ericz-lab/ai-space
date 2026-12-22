@@ -87,7 +87,7 @@ Thinking is the other fixed cost. The CLI thinks before every answer; on that sa
 
 `SPACE_MODEL_BIN` replaces the `claude` command (a wrapper script, the test stand-in); with a `runtimes.yaml` the runtime's `bin` does. `SPACE_MODEL_MAX_CONCURRENCY` (default 4) caps the calls running at once; the rest wait in order, and one whose request is cancelled while waiting leaves the queue at once, recorded as `aborted`. `SPACE_MODEL_DEFAULT` (default `sonnet`) is the model when a request names none. `SPACE_MODEL_RETENTION_DAYS` limits how much ledger is kept (older rows are pruned on insert); the default, 0, keeps everything, since the panel's history reads from the ledger.
 
-The CLI answers with one JSON envelope (`type: result`): the text under `result`, token counts under `usage`, and its own cost figure under `total_cost_usd`. `is_error` in the envelope is a failure even though the process exited 0. A CLI that answers in plain text (an older one, or one started without the json flag) still works: the text is the answer and no usage is recorded.
+The CLI answers with one JSON envelope (`type: result`): the text under `result`, token counts under `usage`, and its own cost figure under `total_cost_usd`. `is_error` in the envelope is a failure even though the process exited 0. The envelope is found also when a login shell's profile printed lines around it. A CLI that answers in plain text (an older one, or one started without the json flag) still works: the text is the answer and no usage is recorded.
 
 ## Model
 
