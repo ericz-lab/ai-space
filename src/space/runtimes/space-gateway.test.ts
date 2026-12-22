@@ -267,19 +267,16 @@ describe("the built-in gateway's tiers (docs/model-gateway.md#tiers)", () => {
     expect(reg.resolve("api/advanced").model).toBe("ds/deepseek-v4-pro");
     expect(reg.resolve("api/basic").model).toBe("fast");
     expect(() => reg.resolve("api/junior")).toThrow(/no model for tier junior/);
-    // tiers.image is read by nothing: a tier is the runtime's own for pictures too.
-    expect(reg.resolve("api/advanced", "image").model).toBe("ds/deepseek-v4-pro");
-    expect(reg.resolve("api/ds/deepseek-chat", "image").model).toBe("ds/deepseek-chat");
+    expect(reg.resolve("api/ds/deepseek-chat").model).toBe("ds/deepseek-chat");
     // A runtime not through the gateway keeps its own tiers.
     expect(reg.resolve("plain/basic").model).toBe("claude-haiku");
-    expect(reg.resolve("plain/basic", "image").model).toBe("claude-haiku");
     // The choices pickers list follow the gateway too.
     expect(reg.tierOptions({ all: true }).filter((o) => o.runtime === "api").map((o) => [o.tier, o.model])).toEqual([["basic", "fast"], ["advanced", "ds/deepseek-v4-pro"]]);
     // Saved in Settings: the next call resolves the new tiers, no restart.
     gateway.setTiers({ junior: "glm/glm-4.6" });
     expect(reg.resolve("api/junior").model).toBe("glm/glm-4.6");
     expect(() => reg.resolve("api/basic")).toThrow(/no model for tier basic/);
-    expect(reg.resolve("api/advanced", "image").model).toBe("ds/deepseek-v4-pro");
+    expect(reg.resolve("api/advanced").model).toBe("ds/deepseek-v4-pro");
   });
 
   test("Claude Code: its own pin, else the gateway's tier, else the nearest of those; read per process", async () => {

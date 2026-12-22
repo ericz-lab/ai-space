@@ -204,20 +204,20 @@ export class RuntimeRegistry {
   }
 
   /** `runtime/model` → that runtime and the bare model; `model` → the default runtime. Throws on an unknown runtime. */
-  resolve(model: string, purpose: "text" | "image" = "text"): { runtime: RuntimeAdapter; model: string } {
+  resolve(model: string): { runtime: RuntimeAdapter; model: string } {
     const remote = splitMachine(model);
     if (remote) return this.resolveOn(remote.machine, remote.runtime, remote.model, model);
     const slash = model.indexOf("/");
     if (slash < 0) {
       if (!this.default) throw new Error(`model ${model} names no runtime: write it as ${[...this.byName.keys()].map((n) => `${n}/${model}`).join(" or ")}`);
-      return { runtime: this.default, model: this.tierModel(this.default.name, model, purpose) };
+      return { runtime: this.default, model: this.tierModel(this.default.name, model) };
     }
     const name = model.slice(0, slash);
     const bare = model.slice(slash + 1);
     if (!RUNTIME_NAME_PATTERN.test(name) || !bare) throw new Error(`invalid model: ${model}`);
     const runtime = this.byName.get(name);
     if (!runtime) throw new Error(`unknown runtime: ${name}`);
-    return { runtime, model: this.tierModel(name, bare, purpose) };
+    return { runtime, model: this.tierModel(name, bare) };
   }
 
   private resolveOn(machine: string, name: string, bare: string, model: string): { runtime: RuntimeAdapter; model: string } {
@@ -247,9 +247,8 @@ export class RuntimeRegistry {
     return out;
   }
 
-  private tierModel(name: string, model: string, _purpose: "text" | "image" = "text"): string {
+  private tierModel(name: string, model: string): string {
     if (!(MODEL_TIERS as readonly string[]).includes(model)) return model;
-    // The gateway has no picture tier any more (`tiers.image` is ignored): a tier is the runtime's own, for pictures too.
     const resolved = this.tiersOf(name)[model as ModelTier];
     if (!resolved) throw new Error(`runtime ${name} has no model for tier ${model}`);
     return resolved;

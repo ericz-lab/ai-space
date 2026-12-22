@@ -239,7 +239,7 @@ export class ModelService {
   /** The runtime a request for pictures names; throws when it cannot make them. */
   resolveImage(model: string): { runtime: RuntimeAdapter; model: string } {
     if (this.gatewayModel(model, "image")) return { runtime: this.gatewayModels!, model };
-    const r = this.runtimes.resolve(model, "image");
+    const r = this.runtimes.resolve(model);
     if (!r.runtime.capabilities.image || !r.runtime.image) throw new Error(`runtime ${r.runtime.name} does not make images`);
     return r;
   }
