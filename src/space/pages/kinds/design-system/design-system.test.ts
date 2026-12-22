@@ -9,7 +9,7 @@ import { siteHandler } from "../../sites.ts";
 import { enc, memoryStore as setup } from "../../testing.ts";
 import { markdown } from "../../../../web/pages/kinds/design-system/markdown.ts";
 import { allTokens, contrast, describeToken, inferPairs, level, parseColor, parseSystem, tokensCss, tokensJson } from "./format.ts";
-import { componentHtml, designSystem } from "./index.ts";
+import { componentHtml, designSystem, type SystemView } from "./index.ts";
 
 const EXAMPLE = new URL("../../../../../skills/publish-page/examples/design-system/", import.meta.url);
 
@@ -202,6 +202,24 @@ describe("publishing and serving", () => {
     expect(comp).toContain("/pages/overlay.js");
     expect(comp).toContain('<base href="/pages/preview/tidewell@1/components/">');
     expect(comp).toContain('href="/pages/preview/tidewell@1/_k/tokens.css"');
+  });
+
+  test("a version that changes only the guide or a component's notes shows the new text", async () => {
+    const { store } = setup();
+    const files = await example();
+    const data = async () => {
+      const { files: f } = store.files("tidewell")!;
+      return (await designSystem.viewData!({ store, files: f, readFile: async (p) => (f[p] ? store.objects.get(f[p].sha) : null) })) as SystemView;
+    };
+    await store.publish({ name: "tidewell", uploads: files });
+    const before = await data();
+    const noted = before.components.find((c) => c.notes)!;
+    const edited = files.map((f) => (f.path === before.guide ? { ...f, bytes: enc("# New guide") } : f.path === noted.notes ? { ...f, bytes: enc("New note text") } : f));
+    await store.publish({ name: "tidewell", uploads: edited });
+    const after = await data();
+    expect(after.guideText).toBe("# New guide");
+    expect(after.notes[noted.id]).toBe("New note text");
+    expect(await data()).toBe(after);
   });
 
   test("a broken design-system.json is refused at publish with its code", async () => {

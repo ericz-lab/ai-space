@@ -18,7 +18,9 @@ const dec = new TextDecoder();
 async function read(files: Files, readFile: (p: string) => Promise<Uint8Array | null>): Promise<SystemView | null> {
   const entry = files[SYSTEM_FILE];
   if (!entry) return null;
-  const hit = cache.get(entry.sha);
+  // The view holds other files' texts and checks the names of more, so every file of the version is in the key.
+  const key = Object.keys(files).sort().map((p) => `${p}:${files[p]!.sha}`).join("|");
+  const hit = cache.get(key);
   if (hit) return hit;
   const bytes = await readFile(SYSTEM_FILE);
   if (!bytes) return null;
@@ -28,7 +30,7 @@ async function read(files: Files, readFile: (p: string) => Promise<Uint8Array | 
   if (sys.guide) view.guideText = await text(sys.guide);
   for (const c of sys.components) if (c.notes) view.notes[c.id] = await text(c.notes);
   if (cache.size > 200) cache.clear();
-  cache.set(entry.sha, view);
+  cache.set(key, view);
   return view;
 }
 
