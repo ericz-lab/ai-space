@@ -127,8 +127,6 @@ jobs:
         # Signed ad hoc (named -unsigned) unless the keychain step set SIGN_IDENTITY; then Developer ID, notarized. Both are verified.
         timeout-minutes: 40
         run: bun release/electron.ts --out dist --arch ${{ matrix.arch }} </dev/null
-      - name: the Server inside the package
-        run: bun release/electron.ts --check-payload desktop/electron/release
       - uses: actions/upload-artifact@v4
         with:
           name: electron-macos-${{ matrix.arch }}
@@ -193,8 +191,6 @@ jobs:
       - name: package
         timeout-minutes: 30
         run: bun release/electron.ts --out dist --arch ${{ matrix.arch }} </dev/null
-      - name: the Server inside the package
-        run: bun release/electron.ts --check-payload desktop/electron/release
       - uses: actions/upload-artifact@v4
         with:
           name: electron-windows-${{ matrix.arch }}
@@ -283,8 +279,6 @@ jobs:
         # Both take about 3 minutes; the limit makes any hang a failure of this step, with its log.
         timeout-minutes: 15
         run: xvfb-run -a bun release/electron.ts --out dist --arch ${{ matrix.arch }} </dev/null
-      - name: the Server inside the package
-        run: bun release/electron.ts --check-payload desktop/electron/release
       - uses: actions/upload-artifact@v4
         with:
           name: electron-linux-${{ matrix.arch }}

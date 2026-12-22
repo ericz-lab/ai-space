@@ -102,8 +102,8 @@ The tag must equal `package.json`'s version, or the run stops at its first job. 
    `systemctl --user` answers, the job also runs the archive's `install.sh` twice (an install, then an
    upgrade in place) with a temporary program directory and workspace, and `space uninstall --yes`.
    Then it packages the client, signed, notarized and checked on the Mac when the signing secrets
-   exist (a signed build without notarization credentials fails instead of shipping), and runs
-   `bun release/electron.ts --check-payload desktop/electron/release`. Right after the smoke test it
+   exist (a signed build without notarization credentials fails instead of shipping);
+   `release/electron.ts` then checks the Server inside the finished package. Right after the smoke test it
    uploads the payload archive as the artifact `server-<os>-<arch>`: one
    build serves both, so the standalone Server and the one inside the client are the same file.
    Packaging has a 15-minute limit on Linux, 30 on Windows, and 40 on the Mac (for notarization), and its
