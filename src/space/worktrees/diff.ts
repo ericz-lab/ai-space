@@ -344,7 +344,8 @@ async function isDir(path: string): Promise<boolean> {
 }
 
 /**
- * Git's output up to `maxBytes`; past that the process is stopped and `cut` is set. The same
+ * Git's output up to `maxBytes`; past that the process is stopped and `cut` is set, as it is when git
+ * ran out of time or failed before the end. The same
  * environment as `git()`: no prompt, no hook's repository variables, the C locale, a time limit.
  */
 async function readCapped(cwd: string, args: string[], maxBytes: number, timeoutMs = 30_000): Promise<{ text: string; cut: boolean }> {
@@ -375,7 +376,8 @@ async function readCapped(cwd: string, args: string[], maxBytes: number, timeout
       text += decoder.decode(chunk, { stream: true });
     }
     text += decoder.decode();
-    await proc.exited;
+    // Stopped by the time limit, or failed on the way: what it wrote ends anywhere.
+    if ((await proc.exited) !== 0) cut = true;
   } finally {
     clearTimeout(timer);
   }
