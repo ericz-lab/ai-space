@@ -468,7 +468,8 @@ function mount(cfg: Config, errors: string[]): void {
       picked = [];
       images = [];
       void loadRecent();
-      setTimeout(() => { if (sent && open) close(); }, 4000);
+      // By now the person may be typing in the page: the keyboard goes to the button only from the card.
+      setTimeout(() => { if (sent && open) close(card.contains(shadow.activeElement)); }, 4000);
     } catch {
       message = { text: t("errNetwork") };
     } finally {
