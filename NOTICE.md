@@ -36,7 +36,6 @@ Fetched at build time and shipped inside the downloads:
 | @xterm/xterm, @xterm/addon-fit | the web terminal, the Electron client | MIT |
 | croner | the scheduler, the Electron client (in the panel it bundles) | MIT |
 | Electron, with Chromium and Node.js inside it | the Electron client (`desktop/electron`) | MIT; Chromium's and Node.js's own licenses are `LICENSE` and `LICENSES.chromium.html` in every package of it |
-| marked | the Electron client | MIT |
 | uiohook-napi, with libuiohook compiled into its prebuilt `.node` files | the Electron client's key hook, unpacked beside `app.asar` so the library can be replaced | MIT; libuiohook LGPL-3.0-or-later (its source: https://github.com/kwhat/libuiohook) |
 | SwiftTerm | the iPhone client | MIT |
 | AndroidX, Jetpack Compose, kotlinx.coroutines, OkHttp | the Android client | Apache-2.0 |
