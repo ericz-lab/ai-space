@@ -23,6 +23,8 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
   const [state, setState] = useState<DevelopRun>({ live: false, message: null, error: "", turn: null, ended: null });
   const endRef = useRef(onEnd);
   endRef.current = onEnd;
+  const shown = useRef(runId);
+  shown.current = runId;
   useEffect(() => {
     if (!base || !runId || !active) {
       setState((s) => ({ live: false, message: null, error: "", turn: null, ended: s.ended }));
@@ -55,6 +57,8 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       }, { signal: ctrl.signal });
       if (gone) return;
       const status = await loadRun(runId).then((d) => d.run.status, () => undefined);
+      // Another run is followed since: how this one ended is not its state.
+      if (shown.current !== runId) return;
       turn.end(endOf(status));
       const ended = turn.turn();
       setState((s) => ({ ...s, live: false, ended }));
