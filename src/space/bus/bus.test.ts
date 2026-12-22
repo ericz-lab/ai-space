@@ -272,6 +272,25 @@ describe("bus calls", () => {
     expect(h.store.listCalls()).toEqual([expect.objectContaining({ capability: "research", status: 200, ok: false, error: "answer cut off: socket closed" })]);
   });
 
+  test("a caller that hangs up is not a provider that timed out", async () => {
+    const waiting = (signal: AbortSignal) => new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    const events = new Store(":memory:"), store = new BusStore(":memory:");
+    const bus = new Bus({ store, events, servicePort: () => 8985, fetch: (_url, init) => waiting(init.signal!), log: () => {} });
+    const provides = (name: string, timeoutMs: number) => ({ name, method: "POST" as const, path: "/x", timeoutMs });
+    bus.syncApp("insight", { provides: [provides("research", 5000), provides("slow", 5)] });
+    bus.syncBuiltin("space", { provides: [provides("ask", 5000), provides("slow", 5)] }, { ask: (req) => waiting(req.signal), slow: (req) => waiting(req.signal) });
+    for (const [app, name] of [["insight", "research"], ["space", "ask"]] as const) {
+      const caller = new AbortController();
+      const answer = bus.call("portfolio", app, name, { signal: caller.signal }).catch((e) => e as CallError);
+      caller.abort();
+      expect(await answer).toMatchObject({ status: 499 });
+      expect(store.listCalls({ app })[0]).toMatchObject({ status: 0, ok: false, error: "the caller went away" });
+      expect(await bus.call("portfolio", app, "slow", { signal: new AbortController().signal }).catch((e) => e as CallError)).toMatchObject({ status: 504 });
+    }
+    store.close();
+    events.close();
+  });
+
   test("the catalogue lists what every app provides, publishes and consumes", () => {
     const h = harness();
     h.bus.syncApp("b", { events: { publishes: [{ name: "x" }], consumes: [{ event: "a/y", kind: "stream" }] } });

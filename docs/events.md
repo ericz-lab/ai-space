@@ -90,7 +90,7 @@ Content-Type: application/json
 
 ai-space identifies the caller from the token, checks that `insight` provides `research` and that the caller is allowed, forwards the request to `http://127.0.0.1:<insight's port>/api/research` with the method the capability declared, the caller's `content-type` and `accept`, and two headers the provider trusts: `x-space-caller: portfolio` and `x-space-capability: research`. Whatever the provider answers, status, content type and body, comes back unchanged, with `x-space-call-id` and `x-space-call-ms` added. Every call lands in the `bus_calls` table (caller, app, capability, status, duration, error) and in `GET /api/calls`.
 
-Errors the bus itself answers: 401 no valid token, 404 unknown app or capability, 403 the caller is not in `callers`, 503 the provider has no service port, 504 no answer within the capability's timeout, 502 unreachable or an answer cut off mid-body (recorded as a failed call either way), 413 a body over 4 MB.
+Errors the bus itself answers: 401 no valid token, 404 unknown app or capability, 403 the caller is not in `callers`, 503 the provider has no service port, 504 no answer within the capability's timeout, 502 unreachable or an answer cut off mid-body (recorded as a failed call either way; a caller that hangs up is recorded as gone, not as a timeout), 413 a body over 4 MB.
 
 A provider only has to trust requests that come from loopback and carry `x-space-caller`; it no longer hands out push tokens. The operator token calls as `space`. A capability with an `action:` block is also run by the operator from the command box and the Shortcuts panel, as `space` ([shortcuts.md](shortcuts.md)); `callers`, when set, must include `space` for that.
 
