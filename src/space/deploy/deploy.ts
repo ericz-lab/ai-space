@@ -91,6 +91,7 @@ export async function prepareDeploy(opts: PrepareOptions): Promise<PrepareResult
 
   const fail = async (step: DeployStep, error: string): Promise<PrepareResult> => {
     const base = { ok: false as const, step, error, ...(rev ? { rev } : {}), ...(previous ? { previous } : {}) };
+    if (source && !previous) log(`${step} failed: no earlier version is recorded in ${source.where}, so the files of ${rev?.slice(0, 12)} stay`);
     if (!source || !previous) return base;
     log(`${step} failed: putting ${previous.slice(0, 12)} back`);
     const undo = await source.apply(previous);
@@ -144,6 +145,9 @@ type Source = {
   apply: (rev: string) => Promise<string | undefined>;
 };
 
+/** Git's id of the tree without files, in SHA-1 and SHA-256 repositories. */
+const EMPTY_TREES = new Set(["4b825dc642cb6eb9a060e54bf8d69288fbee4904", "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"]);
+
 function gitSource(opts: PrepareOptions, exec: Exec): Source | string {
   const { dir, gitDir } = opts;
   const git = async (args: string[]) => {
@@ -160,8 +164,10 @@ function gitSource(opts: PrepareOptions, exec: Exec): Source | string {
       where: gitDir,
       resolve: (rev) => commit(g, rev),
       current: async () => {
+        // An empty index is not an empty deployment: this repository never put a tree here (the files came
+        // by rsync or another checkout), and "restoring" the empty tree would delete them.
         const r = await git([...g, "write-tree"]);
-        return r.ok && r.out ? r.out : undefined;
+        return r.ok && r.out && !EMPTY_TREES.has(r.out) ? r.out : undefined;
       },
       // read-tree, not checkout: the bare repository's HEAD stays on its branch.
       apply: async (rev) => {
