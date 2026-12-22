@@ -349,7 +349,6 @@ export class Supervisor {
       return { app, action: "conflict", at, error: `${unitPath} exists and was not written by ai-space for this workspace; move it away` };
     }
     if (!m.service || m.status !== "active") {
-      if (onDisk === undefined) return { app, action: "absent", at };
       await this.teardown(app);
       this.log(`${app}: ${m.service ? `status ${m.status}` : "no service"}, unit removed`);
       return { app, action: "removed", at };
