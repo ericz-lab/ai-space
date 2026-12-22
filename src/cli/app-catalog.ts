@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { need, noMore, parseArgs } from "./args.ts";
 import { installPackageVerb } from "./app-package.ts";
@@ -55,9 +55,9 @@ function target(argv: string[]): string | undefined {
   return undefined;
 }
 
-/** A package file, by its look or because it exists; anything else is a catalog app name. */
+/** A package file, by its look or because such a file exists (not a folder: an app is often installed from beside its checkout); anything else is a catalog app name. */
 export function namesPackageFile(arg: string, cwd: string): boolean {
-  return arg.endsWith(".spaceapp") || arg.includes("/") || existsSync(resolve(cwd, arg));
+  return arg.endsWith(".spaceapp") || arg.includes("/") || statSync(resolve(cwd, arg), { throwIfNoEntry: false })?.isFile() === true;
 }
 
 const catalogChange = (upgrade: boolean) => async (ctx: Ctx, argv: string[]): Promise<number> => {

@@ -90,6 +90,19 @@ test("install and upgrade take a catalog app by name and a package file by path"
   expect(file.calls).toHaveLength(0);
 });
 
+test("install NAME beside a folder of that name is still the catalog app", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "space-app-src-"));
+  try {
+    await Bun.write(join(dir, "notes/space.yaml"), "name: notes\n");
+    const result = { app: "notes", version: "1.0.0", action: "installed", from: "package" };
+    const r = await runCli(["app", "install", "notes"], (t) => t.scripted.reply({ status: 200, body: { ok: true, result } }), { cwd: dir });
+    expect(r.code).toBe(0);
+    expect(r.calls[0]).toMatchObject({ method: "POST", url: expect.stringMatching(/\/api\/app-catalog\/notes\/install$/) });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("a publisher the Space does not trust is named, and --trust is needed without a terminal", async () => {
   const publisher = { id: "lab", name: "Some Lab", keyId: "a".repeat(64) };
   const r = await runCli(["app", "install", "other"], (t) => t.scripted.reply({ status: 409, body: { ok: false, code: "trust-required", error: "not trusted", publisher } }));
