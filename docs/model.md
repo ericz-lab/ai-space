@@ -166,7 +166,7 @@ A call that names no `model` runs on the first of these layers that this space c
 | `override-app` | Settings → Models, on the app's page, for the app as a whole |
 | `manifest-tag` | `model.tags.<tag>` in the app's `space.yaml` |
 | `manifest-default` | `model.default` in the app's `space.yaml` |
-| `default` | Settings → Default model, else `SPACE_MODEL_DEFAULT` |
+| `default` | Settings → Default model (left out while its runtime is not configured), else `SPACE_MODEL_DEFAULT` |
 
 A model named in the request (`request`) is above all of them: the panel does not overrule an app that asked for a specific model, so an app should name one only when the call cannot work on another. A task's model choice reaches the app as `x-space-model` / `SPACE_TASK_MODEL` and the app sends it as `model`, so it counts as the request's.
 

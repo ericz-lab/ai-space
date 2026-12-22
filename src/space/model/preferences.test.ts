@@ -34,6 +34,17 @@ test("preferences persist, validate eight tiers, and reset to environment defaul
   } finally { db.close(); }
 });
 
+test("a saved default whose runtime was removed gives way to the environment's", () => {
+  const db = new Database(":memory:");
+  try {
+    new ModelPreferences(db, runtimes()).update("codex/advanced");
+    const without = new RuntimeRegistry({ default: "claude", runtimes: [{ name: "claude", kind: "claude-code", bin: fakeModelBin(), chatArgs: [] }] });
+    expect(new ModelPreferences(db, without).read()).toBeUndefined();
+    // It is kept: the runtime configured again, it applies again.
+    expect(new ModelPreferences(db, runtimes()).read()).toBe("codex/advanced");
+  } finally { db.close(); }
+});
+
 test("all three apps inherit changes immediately and explicit model choices win", async () => {
   const db = new Database(":memory:");
   const registry = runtimes();
