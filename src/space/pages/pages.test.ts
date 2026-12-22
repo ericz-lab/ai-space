@@ -544,6 +544,33 @@ describe("conversation", () => {
     expect(seen).toContain("message");
   });
 
+  test("a long turn survives any number of dropped streams while each brings something; four that bring nothing end it", async () => {
+    for (const total of [9, 3]) {
+      const { space } = fakeSpace({ sessions: { "space/page-editor": [] } });
+      let tries = 0;
+      // One event a stream, then it breaks; after `total` events the streams are empty, or the run ends.
+      const from = async function* (last: number) {
+        if (last >= total) {
+          tries++;
+          if (total === 9) yield { seq: last + 1, data: '{"type":"done"}' };
+          return;
+        }
+        yield { seq: last + 1, data: `{"type":"assistant","message":{"content":[{"type":"text","text":"part ${last + 1}"}]}}` };
+        throw new Error("dropped");
+      };
+      space.chat = async () => ({ runId: "run-1", events: from(0) });
+      space.attach = async (_a, runId, last) => ({ runId, events: from(last) });
+      const w = await world(space);
+      await w.store.publish({ name: "demo", uploads: html("<p>a</p>") });
+      const m = await w.chat.send("demo", { text: "go", chips: [] });
+      await w.settle();
+      const end = w.store.message(m.id)!;
+      expect(end.reply).toContain(`part ${total}`);
+      expect(end.status).toBe(total === 9 ? "done" : "failed");
+      if (total === 3) expect(tries).toBe(3);
+    }
+  });
+
   test("no origin: a new editor conversation on exported files, then the second message continues it", async () => {
     const { space, calls } = fakeSpace({ sessions: { "space/page-editor": [] }, sid: "editor-sess-1" });
     const w = await world(space);
