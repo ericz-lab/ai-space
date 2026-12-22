@@ -68,7 +68,7 @@ fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /
 ```bash
 # as the space user
 ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_ed25519   # only if the machine must push anywhere
-curl -fsSL https://bun.sh/install | bash            # Bun 1.3+ under ~/.bun
+curl -fsSL https://bun.sh/install | bash            # Bun under ~/.bun: the version in .bun-version (1.4.5) or newer
 echo 'export PATH="$HOME/.bun/bin:$HOME/.local/bin:$PATH"' >> ~/.profile && source ~/.profile
 bun --version
 git config --global user.name "Your Name"

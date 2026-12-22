@@ -54,7 +54,7 @@ echo 'export PATH="$HOME/.bun/bin:$HOME/.local/bin:$PATH"' >> ~/.profile && sour
 git config --global user.name "<name>" && git config --global user.email "<email>" && git config --global init.defaultBranch main
 ```
 
-Proof: `bun --version` prints 1.3 or newer.
+Proof: `bun --version` prints 1.4.5 (the version in `.bun-version`) or newer.
 
 ### Phase 3: Claude Code (step 2)
 
@@ -135,7 +135,7 @@ Base, required on every install:
 
 - [ ] Non-root user owns ai-space; `sudo` works for it; only port 22 is open (`sudo ufw status`)
 - [ ] Time zone set (`timedatectl`)
-- [ ] `bun --version` is 1.3 or newer, on PATH in a fresh login shell
+- [ ] `bun --version` is 1.4.5 or newer, on PATH in a fresh login shell
 - [ ] git identity set (`git config --global -l`)
 - [ ] One runtime logged in: `claude -p "Say ok" --output-format json` returns `"is_error":false`, `codex login status` exits 0, or `dsh` / `agy` is signed in ([runtimes.md](runtimes.md))
 - [ ] `~/.ai-space/core` is a clean checkout of the intended branch (`git status`, `git log -1`)
