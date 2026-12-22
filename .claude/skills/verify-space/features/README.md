@@ -17,7 +17,7 @@ Behaviour-level cards for the web panel (`src/web/`), for a coding agent that ha
 - Drive every entry point the card lists for the sub-feature under change (tile, link fragment, `/?page=` address, command box, keyboard), and the success, cancel, error, empty and persistence (reload) paths the change can affect.
 - Run each check in English and Chinese (`lang en`, `lang zh`) when the change touches text, and at `viewport 1440` and `viewport 375` when it touches layout; `theme dark` when it touches colour.
 - Prefer handles cited from source: `data-entry` on tiles (`builtin:settings`, `app:<id>`, `agent:<id>`), `data-widget`, `data-section`, `data-view`, `role` plus the accessible name from `t()` (both languages are given in the cards), and link fragments. Class names are a fallback, coordinates never.
-- Panel links (`src/web/panel-link.ts`): `#inbox`, `#terminal`, `#desktop`, `#settings`, `#settings=<section>`, `#shortcuts`, `#store`, `#orders`, `#order=<id>`, `#chat`, `#chat=<app>/<agent>&text=…`; page links `#library`, `#screen=<n>` (1 is home), `#screen`, `#new-screen`. The panel clears the fragment once read. A built-in's own page is `/?page=<name>` (`store`, `orders`, `inbox`, `shortcuts`, `terminal`, `desktop`, `settings`, `chat`).
+- Panel links (`src/web/panel-link.ts`): `#inbox`, `#terminal`, `#desktop`, `#settings`, `#settings=<section>`, `#shortcuts`, `#store`, `#pages`, `#orders`, `#order=<id>`, `#group=<id>`, `#develop`, `#develop=<id>`, `#chat`, `#chat=<app>/<agent>&text=…`; page links `#library`, `#screen=<n>` (1 is home), `#screen`, `#new-screen`. The panel clears the fragment once read. A built-in's own page is `/?page=<name>` (`store`, `orders`, `develop`, `pages`, `inbox`, `shortcuts`, `terminal`, `desktop`, `settings`, `chat`).
 - In a browser a built-in tile opens a new tab; the driver stays on its page. Use `goto '#<name>'` (window over the launcher) or `goto '/?page=<name>'` (the page) instead of clicking the tile and following the tab.
 - Several windows (chat, Orders, Inbox, Terminal, Shortcuts) stay mounted when closed and are hidden by `.overlay.off`; assert visibility, not presence. Settings and the App Store mount only while open (and for the 140 ms exit). Every window is the shell in `src/web/Window.tsx`: the surface has `win win-<size>`, `role=dialog` named by its title, and a close button `role=button[name="Close"]`; confirmations are `Dialog`s (`.win-dialog`, `role=alertdialog`, Cancel carries `data-cancel`) above every window.
 - Many actions change the real Space (layout, orders, team, gateway files, installed apps) and some spend tokens. Each card's Gotchas says which; record and restore what a test changes.
@@ -44,6 +44,8 @@ Surfaces seen while writing these cards, with their main file, for a later pass:
 - Library and add mode: `src/web/Library.tsx`.
 - Command box (omnibox), actions and voice input: `src/web/Omnibox.tsx`, `src/space/shortcuts/ranking.ts`, `src/web/ActionRunner.tsx` (Cmd/Ctrl+K).
 - Shortcuts window: `src/web/Shortcuts.tsx`.
+- Develop page: `src/web/develop/`, `docs/develop.md` (`#develop`).
+- W-Pages: `src/web/pages/`, `docs/pages.md` (`#pages`).
 - Inbox: `src/web/Inbox.tsx` (`#inbox`).
 - Terminal: `src/web/Terminal.tsx`, `src/web/TerminalKeyRow.tsx` (`#terminal`; off unless `SPACE_TERMINAL_ENABLED=1`).
 - Remote desktop viewer: `src/web/remote-desktop/Desktop.tsx` (`#desktop`).
