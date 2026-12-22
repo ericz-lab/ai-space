@@ -163,7 +163,7 @@ export class AgyLive implements LiveProcess {
       const sid = await this.ready;
       if (this.current !== t) return;
       cb.onSession?.(sid);
-      if (t.stopping) return this.cancel();
+      if (t.stopping) return this.endTurn("stopped");
       if (turn.images?.length && !this.imageSupport) throw new Error("Antigravity ACP server did not advertise image support");
 
       const wantMode = agyAcpMode(turn.permissionMode);
@@ -189,7 +189,7 @@ export class AgyLive implements LiveProcess {
       }
 
       cb.onEvent(JSON.stringify({ type: "system", subtype: "init", session_id: sid, ...(this.model ? { model: this.model } : {}) }));
-      if (t.stopping) return this.cancel();
+      if (t.stopping) return this.endTurn("stopped");
 
       const prompt = [
         ...(turn.message ? [{ type: "text", text: turn.message }] : []),

@@ -112,6 +112,25 @@ describe("ACP live chat", () => {
     expect(error).toContain("does not support images");
   });
 
+  test("a stop before the prompt is sent ends the turn at once and keeps the process", async () => {
+    const runtime = make();
+    const first = await start(runtime, turn()).done;
+    const pid = /\[pid: (\d+)\]/.exec(textOf(first.events))![1];
+    const { done, handle } = start(runtime, turn({ message: "wait", sessionId: first.sid }));
+    handle.kill();
+    const began = Date.now();
+    const stopped = await done;
+    expect(stopped.error).toBe("stopped");
+    expect(Date.now() - began).toBeLessThan(2000);
+    // The same while the model is being switched: the prompt is not sent after the stop.
+    const switching = start(runtime, turn({ message: "wait", sessionId: first.sid, model: "deepseek-v4-pro" }));
+    await until(() => switching.events.some((e) => e.type === "system"));
+    switching.handle.kill();
+    expect((await switching.done).error).toBe("stopped");
+    const next = await start(runtime, turn({ message: "after", sessionId: first.sid })).done;
+    expect(textOf(next.events)).toContain(`[pid: ${pid}]`);
+  });
+
   test("an approval request allows the tool call and reports the decision", async () => {
     const runtime = make();
     const { done } = start(runtime, turn({ message: "approve:echo hi" }), (ev, handle) => {

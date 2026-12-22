@@ -196,13 +196,14 @@ export class DshLive implements LiveProcess {
       if (this.current !== t) return;
       cb.onSession?.(sid);
       cb.onEvent(JSON.stringify({ type: "system", subtype: "init", session_id: sid, model: `${this.model.provider}:${this.model.model}` }));
-      if (t.stopping) return this.cancel();
+      if (t.stopping) return this.endTurn("stopped");
       if (turn.images?.length && !this.imageSupport) throw new Error("this model route does not support images");
       const want = acpModel(turn.model ?? defaultAcpModel(this.model.provider), this.model.provider);
       if (want.provider !== this.model.provider || want.model !== this.model.model) {
         await this.call("session/set_config_option", { sessionId: sid, configId: MODEL_CONFIG_ID, value: acpModelValue(want.provider, want.model) });
         if (this.current !== t) return;
         this.model = want;
+        if (t.stopping) return this.endTurn("stopped");
       }
       const prompt = [
         ...(turn.message ? [{ type: "text", text: turn.message }] : []),
