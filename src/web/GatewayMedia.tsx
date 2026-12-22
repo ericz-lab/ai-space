@@ -11,7 +11,7 @@ import type { T } from "./MachineClis.tsx";
  * after it. Nothing here names a provider the space does not have: the names come from the server's
  * view, which lists the built-in default's provider only when it is really there. Live is shown,
  * read-only, when a provider can do it; it never goes through the gateway.
- * Image: the picture tier, which providers can draw and why others cannot, and a test picture.
+ * Image: which providers can draw and why others cannot, and a test picture. There is no picture tier.
  * Every test runs on click only and costs a little at the vendor.
  */
 

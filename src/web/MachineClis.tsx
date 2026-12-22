@@ -159,11 +159,10 @@ const TYPE_ID = "_type";
 /**
  * One picker per tier, from a model gateway's list: its routing groups first, then its models. A
  * saved value the gateway no longer lists stays, marked and warned; while it does not answer the
- * saved values are only shown. `typed` adds a choice to type a `provider/model` id by hand;
- * `image` adds a picture tier picked from those ids (a text model cannot draw). Used by magpie
- * (per runtime) and by the built-in model gateway (its own tiers).
+ * saved values are only shown. `typed` adds a choice to type a `provider/model` id by hand. Used by
+ * magpie (per runtime) and by the built-in model gateway (its own tiers).
  */
-export function TierPickers({ list, start, heading, empty, stale, save, typed, image, busy, onSave, t }: {
+export function TierPickers({ list, start, heading, empty, stale, save, typed, busy, onSave, t }: {
   list: PickList;
   start: GatewayTiers;
   heading?: ReactNode;
@@ -174,44 +173,41 @@ export function TierPickers({ list, start, heading, empty, stale, save, typed, i
   /** The button: its label, whether it waits for a change, whether it needs one tier set. */
   save: { label: string; mustChange: boolean; needOne: boolean };
   typed?: boolean;
-  image?: string[];
   busy: boolean;
   onSave: (tiers: GatewayTiers) => void;
   t: T;
 }) {
   const [picked, setPicked] = useState<GatewayTiers>(start);
   const [typing, setTyping] = useState<Partial<Record<keyof GatewayTiers, boolean>>>({});
-  const tiers: (keyof GatewayTiers)[] = image ? [...TIERS, "image"] : [...TIERS];
   const groups = list.models.filter((id) => list.groups.includes(id));
   const plain = list.models.filter((id) => !list.groups.includes(id));
-  const changed = tiers.some((tier) => (picked[tier] ?? "") !== (start[tier] ?? ""));
+  const changed = TIERS.some((tier) => (picked[tier] ?? "") !== (start[tier] ?? ""));
   const none = TIERS.every((tier) => !picked[tier]);
   const down = !list.running;
   return (
     <div className="magpie-tiers">
       {heading && <span className="magpie-runtime">{heading}</span>}
-      {tiers.map((tier) => {
+      {TIERS.map((tier) => {
         const value = picked[tier] ?? "";
-        const offered = tier === "image" ? image! : list.models;
-        const stalePin = Boolean(value) && list.running && !offered.includes(value);
+        const stalePin = Boolean(value) && list.running && !list.models.includes(value);
         const set = (v: string) => setPicked((p) => ({ ...p, [tier]: v.trim() }));
         return (
           <label key={tier} className="magpie-tier">
-            <span>{tier === "image" ? t("gateway.imageTier") : t(`modelTier.${tier}`)}</span>
+            <span>{t(`modelTier.${tier}`)}</span>
             {typing[tier] ? (
               <input className="field sm" value={value} placeholder="provider/model" aria-label={t("gateway.typeId")} disabled={busy} spellCheck={false} autoCapitalize="off" onChange={(e) => set(e.target.value)} />
             ) : (
               <select className="setselect" value={value} disabled={busy || down} onChange={(e) => (e.target.value === TYPE_ID ? setTyping((x) => ({ ...x, [tier]: true })) : set(e.target.value))}>
                 <option value="">{empty}</option>
-                {value && !offered.includes(value) && <option value={value}>{down ? value : t("magpie.notListed", { model: value })}</option>}
-                {tier !== "image" && groups.length > 0 && (
+                {value && !list.models.includes(value) && <option value={value}>{down ? value : t("magpie.notListed", { model: value })}</option>}
+                {groups.length > 0 && (
                   <optgroup label={t("magpie.groups")}>
                     {groups.map((id) => <option key={id} value={id}>{t("magpie.groupOption", { model: id })}</option>)}
                   </optgroup>
                 )}
-                {(tier === "image" ? offered : plain).length > 0 && (
+                {plain.length > 0 && (
                   <optgroup label={t("magpie.models")}>
-                    {(tier === "image" ? offered : plain).map((id) => <option key={id} value={id}>{list.groups.includes(id) ? t("magpie.groupOption", { model: id }) : id}</option>)}
+                    {plain.map((id) => <option key={id} value={id}>{id}</option>)}
                   </optgroup>
                 )}
                 {typed && <option value={TYPE_ID}>{t("gateway.typeId")}</option>}
