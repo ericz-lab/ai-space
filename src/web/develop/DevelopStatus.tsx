@@ -19,12 +19,12 @@ export function SessionSearch({ onOpen, archived = false, inputRef }: { onOpen: 
   const asked = useRef(0);
   useEffect(() => {
     const words = q.trim();
+    const n = ++asked.current;
     if (!words) {
       setHits(null);
       setErr("");
       return;
     }
-    const n = ++asked.current;
     const timer = setTimeout(() => {
       searchSessions(words, archived).then((d) => n === asked.current && (setHits(d.hits), setErr("")), (e: Error) => n === asked.current && setErr(e.message));
     }, 200);

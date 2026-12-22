@@ -269,7 +269,11 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   useEffect(() => {
     setRunError(null);
     if (session?.state !== "failed" || !session.runId) return;
-    loadRun(session.runId).then((d) => setRunError(d.run.error), () => {});
+    let gone = false;
+    loadRun(session.runId).then((d) => !gone && setRunError(d.run.error), () => {});
+    return () => {
+      gone = true;
+    };
   }, [session?.id, session?.runId, session?.state]);
   // A queued message goes when the turn it waited for ends, also in a session that is not the open one.
   // One the Space refuses (a budget, a limit) goes back to its queue, words and pictures.

@@ -186,7 +186,13 @@ export function RestorePoints({ session, onClose, onDone }: { session: SessionVi
   useEffect(() => {
     setPreview(null);
     setErr("");
-    if (picked) previewRewind(session.id, { point: picked.id }).then((d) => setPreview(d.preview), (e: Error) => setErr(e.message));
+    if (!picked) return;
+    // A slower answer for a point left meanwhile must not be shown, or restored with, under this one.
+    let gone = false;
+    previewRewind(session.id, { point: picked.id }).then((d) => !gone && setPreview(d.preview), (e: Error) => !gone && setErr(e.message));
+    return () => {
+      gone = true;
+    };
   }, [picked?.id]);
   const when = (at: string) => new Date(at).toLocaleString(LOCALE[lang], { dateStyle: "short", timeStyle: "medium" });
   const label = (p: RestorePoint) => (p.kind === "turn" ? t("develop.rw.pointTurn", { n: p.n }) : t("develop.rw.pointUndo", { n: p.n }));

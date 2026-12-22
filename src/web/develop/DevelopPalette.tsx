@@ -35,11 +35,11 @@ export default function DevelopPalette({ sessions, projects, start, onOpen, onNe
   // What was said: the same route as the sidebar's search, after a pause, for two characters or more.
   useEffect(() => {
     const words = q.trim();
+    const n = ++asked.current;
     if (words.length < 2) {
       setHits([]);
       return;
     }
-    const n = ++asked.current;
     const timer = setTimeout(() => {
       searchSessions(words).then((d) => n === asked.current && setHits(d.hits.filter((h) => h.seq !== null)), () => n === asked.current && setHits([]));
     }, 200);
