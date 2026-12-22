@@ -88,8 +88,8 @@ export function limitOf(ev: Record<string, unknown>): LimitReport | undefined {
   const status = info.status === "rejected" ? "rejected" : info.status === "allowed_warning" ? "warning" : "allowed";
   const resets = num(info.resetsAt);
   const used = num(info.utilization);
-  // The CLI's instants are unix seconds; one already in milliseconds is taken as it is.
-  return { window, status, utilization: used === undefined ? null : Math.min(1, used > 1 ? used / 100 : used), resetsAt: resets === undefined ? null : resets < 1e12 ? resets * 1000 : resets };
+  // The CLI's instants are unix seconds.
+  return { window, status, utilization: used === undefined ? null : Math.min(1, used > 1 ? used / 100 : used), resetsAt: resets === undefined ? null : resets * 1000 };
 }
 
 /** Read a turn's lines, oldest first. */

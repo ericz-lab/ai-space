@@ -89,7 +89,8 @@ read, listed or written by its routes ([Paths](#paths)).
 ## Data
 
 In the Space's SQLite database (`src/space/develop/store.ts`); instants are unix milliseconds in the
-tables and UTC ISO strings in the routes ([time.md](time.md)).
+tables and UTC ISO strings in the routes ([time.md](time.md)), except in the
+[rewind routes](#checkpoints-and-rewind), which answer their records' `at` and `undoneAt` as stored.
 
 | table | columns |
 | --- | --- |
@@ -472,7 +473,7 @@ git repository records nothing.
   repository of the session's directory.
 - **The commit**: the whole working tree as it was before the turn, tracked and untracked files
   (ignored ones left out), its parent `HEAD` (none in a repository without commits), author and
-  committer `ai-space <ai-space@localhost>` at the snapshot's time, unsigned, subject
+  committer `ai-space <develop@ai-space.invalid>` at the snapshot's time, unsigned, subject
   `space develop: session <s>, turn <n>, run <runId>`.
 - **How**: a copy of the person's index in a temporary file (`GIT_INDEX_FILE`), `git add --all`
   into it, `write-tree`, `commit-tree`, `update-ref <ref> <commit> ""` (create only). The person's

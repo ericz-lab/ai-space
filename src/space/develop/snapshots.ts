@@ -32,7 +32,7 @@ export type Prepared = { top: string; tree: string; head: string | null; at: num
 
 const SNAPSHOT_TIMEOUT_MS = 120_000;
 /** Who the snapshot commits are by: a name of the Space's own, so no git identity is needed. */
-const IDENTITY = { GIT_AUTHOR_NAME: "ai-space", GIT_AUTHOR_EMAIL: "develop@ai-space.invalid", GIT_COMMITTER_NAME: "ai-space", GIT_COMMITTER_EMAIL: "develop@ai-space.invalid" };
+export const IDENTITY = { GIT_AUTHOR_NAME: "ai-space", GIT_AUTHOR_EMAIL: "develop@ai-space.invalid", GIT_COMMITTER_NAME: "ai-space", GIT_COMMITTER_EMAIL: "develop@ai-space.invalid" };
 
 /**
  * Git without its line-ending conversion, for writing a snapshot and for writing its files back: a

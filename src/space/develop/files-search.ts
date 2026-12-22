@@ -188,15 +188,15 @@ export class FileIndex {
     return list;
   }
 
-  /**
-   * The best matches of `query` in `cwd`, each checked to lie inside `roots` (the session's) once
-   * resolved; one that does not (a symlink out of the project) is left out.
-   */
   /** The lines of the files of `cwd` that hold `query` (Files' search; `grepFiles`). */
   async grep(cwd: string, roots: string[], query: string): Promise<GrepResult> {
     return grepFiles(await this.list(cwd), cwd, roots, query);
   }
 
+  /**
+   * The best matches of `query` in `cwd`, each checked to lie inside `roots` (the session's) once
+   * resolved; one that does not (a symlink out of the project) is left out.
+   */
   async search(cwd: string, roots: string[], query: string): Promise<FileSearch> {
     const list = await this.list(cwd);
     const ranked = rankPaths(list.entries, query.slice(0, SEARCH_LIMITS.query), SEARCH_LIMITS.results * 2);

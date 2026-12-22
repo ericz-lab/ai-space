@@ -4,10 +4,8 @@ import { RunStateError } from "../agents/runs.ts";
 import type { ApprovalScope } from "../runtimes/types.ts";
 import { type PendingRequest, type ReplyPort, type ReplyTarget, pendingOf } from "../notify/reply.ts";
 import type { DevelopService, RunsPort } from "./service.ts";
+import { PERMISSION_MODE } from "./store.ts";
 import type { Handler as ChatHandler } from "../http.ts";
-
-/** The chat route's permission mode for a session's permission (docs/develop.md#the-agent). */
-const MODE: Record<string, string | undefined> = { ask: undefined, edit: "acceptEdits", plan: "plan", full: "bypassPermissions" };
 
 /**
  * A Develop session as a notification's reply target (docs/notify.md#replying-from-the-inbox,
@@ -58,7 +56,7 @@ export function developReplyPort(opts: { chat: ChatHandler; runs: RunsPort & { o
           if (!(e instanceof RunStateError) || runs.get(run.id)?.status === "running") throw e;
         }
       }
-      const mode = MODE[s.permission];
+      const mode = PERMISSION_MODE[s.permission];
       const body = { develop: id, message: text, interactive: true, ...(s.model ? { model: s.model } : {}), ...(mode ? { permissionMode: mode } : {}), ...(s.effort ? { effort: s.effort } : {}) };
       const turn = await startTurn(chat, DEVELOPER_AGENT, body);
       if (!turn.started) throw Object.assign(new Error(turn.reason.slice(0, 300) || `HTTP ${turn.status}`), { status: turn.status });

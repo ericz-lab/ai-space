@@ -3,7 +3,7 @@ import { type CliLaunch, MODEL_TIERS, type RuntimeAdapter, type TranscriptMessag
 import type { DevelopCliStart } from "../terminal/api.ts";
 import { type Launcher, sweepLaunchers, writeLauncher } from "./cli-launch.ts";
 import { DEVELOPER_AGENT } from "../agents/builtin.ts";
-import type { DevelopSession, DevelopStore } from "./store.ts";
+import { type DevelopSession, type DevelopStore, PERMISSION_MODE } from "./store.ts";
 
 /**
  * Chat or CLI (docs/develop.md#chat-or-cli): a Develop session opened as its runtime's own
@@ -57,9 +57,6 @@ export const CLI_EXIT_WAIT_MS = 3_000;
 export const CLI_TERM_WAIT_MS = 2_000;
 /** Stretches a session's view carries, newest kept. */
 const MAX_STRETCHES = 50;
-
-/** The page's permission as the chat route's mode (inbox.ts, develop-api.ts). */
-const MODE: Record<string, string | undefined> = { ask: undefined, edit: "acceptEdits", plan: "plan", full: "bypassPermissions" };
 
 type Open = {
   session: number;
@@ -213,7 +210,7 @@ export class DevelopCli {
         cwd: s.cwd,
         ...(s.sid ? { sessionId: s.sid } : { newSessionId: crypto.randomUUID() }),
         ...(t.model ? { model: t.model } : {}),
-        ...(MODE[s.permission] ? { permissionMode: MODE[s.permission] } : {}),
+        ...(PERMISSION_MODE[s.permission] ? { permissionMode: PERMISSION_MODE[s.permission] } : {}),
         ...(s.effort ? { effort: s.effort } : {}),
         systemPrompt: this.opts.systemPrompt(s.cwd),
         env: { ...this.opts.chatEnv(), SPACE_AGENT_ID: DEVELOPER_AGENT },
