@@ -437,6 +437,8 @@ export class MemorySync {
 
     /** Both changed apart: the peer's version beside the hub's under `<name>-<peer>.md`, then the hub's to the peer. */
     const conflict = async (name: string, theirs: string): Promise<void> => {
+      // A round before this one kept this very version, but the hub's could not be sent: only that is left to do.
+      if (s.conflicts.some((c) => c.file === name && c.machine === peer.name && local.get(c.copy)?.sha256 === theirs)) return push(name, theirs);
       const text = await fetchText(name, theirs);
       if (text === undefined || !holdOk(name, peer.name, text)) return;
       const copy = conflictName(name, peer.name, (n) => local.has(n) || remote.has(n));
