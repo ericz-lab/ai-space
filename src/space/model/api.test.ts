@@ -25,7 +25,7 @@ beforeEach(async () => {
   service = new ModelService({ store, runtimes: claudeOnly(fakeModelBin()), maxConcurrency: 2, log: () => {} });
   server = Bun.serve({ hostname: "127.0.0.1",
     port: 0,
-    routes: createModelRoutes({ service, token: "op-token", appForToken: async (t) => TOKENS[t], defaultModel: "haiku" }),
+    routes: createModelRoutes({ service, token: "op-token", appForToken: async (t) => TOKENS[t], resolveModel: () => ({ model: "haiku", source: "default" }) }),
     fetch: () => new Response("nf", { status: 404 }),
   });
   base = `http://127.0.0.1:${server.port}`;

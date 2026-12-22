@@ -180,7 +180,7 @@ describe("/api/model/run and /api/model/image with a gateway model", () => {
   test("an app names ds/... or a runtime per call; a picture with no model goes where it went before", async () => {
     const v = vendor();
     const service = new ModelService({ store, runtimes: claudeOnly(fakeModelBin()), log: () => {}, gateway: { link: gatewayOver(v.url).link } });
-    const routes = createModelRoutes({ service, token: "op", appForToken: async (t) => (t === "app-token" ? "notes" : undefined), defaultModel: "haiku" });
+    const routes = createModelRoutes({ service, token: "op", appForToken: async (t) => (t === "app-token" ? "notes" : undefined), resolveModel: () => ({ model: "haiku", source: "default" }) });
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes, fetch: () => new Response("nf", { status: 404 }) });
     stops.push(() => server.stop(true));
     const post = async (path: string, body: unknown) => {

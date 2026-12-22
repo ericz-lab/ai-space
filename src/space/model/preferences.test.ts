@@ -51,7 +51,7 @@ test("all three apps inherit changes immediately and explicit model choices win"
   const prefs = new ModelPreferences(db, registry);
   const store = new ModelStore(":memory:");
   const service = new ModelService({ store, runtimes: registry, log: () => {} });
-  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createModelRoutes({ service, defaultModel: () => prefs.read() ?? "haiku" }) });
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createModelRoutes({ service, resolveModel: () => ({ model: prefs.read() ?? "haiku", source: "default" }) }) });
   const run = async (app: string, model?: string, tools?: string[]) => {
     const response = await fetch(`http://127.0.0.1:${server.port}/api/model/run`, { method: "POST", body: JSON.stringify({ app, prompt: "hello", model, tools }) });
     expect(response.status).toBe(200);
