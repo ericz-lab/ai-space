@@ -478,8 +478,10 @@ edition and no marker in the workspace.
 
 Ownership is decided by the **unit**, never by a folder existing. The client asks
 `space service info --json` of the installed release (`<prefix>/current`, `AI_SPACE_PREFIX` or the
-installers' default), else of the payload's own `space`, unpacked to a temporary folder; the answer
-names the unit, whether it runs, its `root` and its `source` (core's `classifyLocal`):
+installers' default), else of the payload's own `space`, unpacked to a temporary folder (at launch
+and when Settings shows the section; the look every two minutes keeps that answer and asks only the
+port, so it never unpacks the archive again); the answer names the unit, whether it runs, its
+`root` and its `source` (core's `classifyLocal`):
 
 | State on this computer | Client does |
 | --- | --- |

@@ -42,20 +42,24 @@ export function payloadDirOf(ctx: Pick<Ctx, "flags">): string | undefined {
   return app.isPackaged ? join(process.resourcesPath, "space") : undefined;
 }
 
+let shared: LocalSpace | undefined;
+
 /**
- * The client's LocalSpace. A run with `--local-ports` (screenshots, tests) is a sandbox: it asks
+ * The client's one LocalSpace (the first launch's too: their looks at launch hash and unpack the
+ * payload once between them). A run with `--local-ports` (screenshots, tests) is a sandbox: it asks
  * only those ports and the payload's own `space`, never this computer's installed release.
  */
 export function localSpaceOf(ctx: Pick<Ctx, "flags" | "platform" | "log">): LocalSpace {
+  if (shared) return shared;
   const dir = payloadDirOf(ctx);
-  return new LocalSpace({
+  return (shared = new LocalSpace({
     platform: ctx.platform,
     home: homedir(),
     env: process.env,
     ...(dir ? { payloadDir: dir } : {}),
     ...(ctx.flags.localPorts ? { ports: ctx.flags.localPorts, sandbox: true } : {}),
     log: ctx.log,
-  });
+  }));
 }
 
 /** How often the client looks again while it runs, for the tray's line. */
@@ -75,9 +79,9 @@ export const localSpaceFeature: Feature = {
     publish();
 
     let looking: Promise<LocalState> | undefined;
-    const look = () =>
+    const look = (reuse = false) =>
       (looking ??= local
-        .inspect()
+        .inspect({ reuse })
         .then((st) => {
           last = st;
           // The update was installed by someone else, or the payload is no longer newer.
@@ -178,7 +182,7 @@ export const localSpaceFeature: Feature = {
       // Screenshots show the states; they never install.
       if (st.update && !ctx.flags.screenshot) void upgrade(true);
     });
-    const timer = setInterval(() => void (action || update?.state === "updating" ? undefined : look()), LOOK_EVERY_MS);
+    const timer = setInterval(() => void (action || update?.state === "updating" ? undefined : look(true)), LOOK_EVERY_MS);
     timer.unref?.();
   },
 };
