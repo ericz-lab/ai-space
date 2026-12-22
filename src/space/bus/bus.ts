@@ -176,8 +176,11 @@ export class Bus {
     for (const [name, handler] of Object.entries(handlers)) this.inProcess.set(`${app}/${name}`, handler);
   }
 
+  /** The app left the space: what still waits for it is skipped (a stream row is otherwise only looked at on a connect). */
   forget(app: string): void {
     this.specs.delete(app);
+    const n = this.store.skipOpen(app, "app left the space", this.now());
+    if (n) this.log(`${app}: ${n} open deliveries skipped`);
     for (const key of [...this.inProcess.keys()]) if (key.startsWith(`${app}/`)) this.inProcess.delete(key);
   }
 

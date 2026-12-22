@@ -101,6 +101,14 @@ describe("bus deliveries", () => {
     expect(h.calls).toHaveLength(0);
   });
 
+  test("a stream delivery waiting for an app that leaves is skipped", () => {
+    const h = harness();
+    h.bus.syncApp("insight", { events: { publishes: [], consumes: [{ event: "pulse/*", kind: "stream" }] } });
+    const [d] = h.publish("pulse", "tick").deliveries;
+    h.bus.forget("insight");
+    expect(h.store.getDelivery(d!.id)).toMatchObject({ status: "skipped", lastError: "app left the space" });
+  });
+
   test("deliveries to one app go in order, different apps in parallel", async () => {
     const order: string[] = [];
     const h = harness(
