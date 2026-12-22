@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, rename, rm } from "node:fs/promises";
+import { appendFile, lstat, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isOperator } from "../auth/caller.ts";
@@ -14,7 +14,7 @@ import { keyIdOf } from "./publishers.ts";
 import { buildEnv } from "./release.ts";
 import { spawnCollect } from "../runtimes/process.ts";
 import { newerVersion } from "../version-compare.ts";
-import { placeSource, sourceCondition, type SourceOutcome } from "./source-copy.ts";
+import { placeSource, replacePristine, sourceCondition, type SourceOutcome } from "./source-copy.ts";
 import { bodyFields } from "../decode.ts";
 
 /**
@@ -509,8 +509,7 @@ export class AppCatalog {
     // A copy the Space made from a package is not a checkout: an untouched one gives way to the clone, a changed one is the owner's.
     const copy = await sourceCondition(dir);
     if (copy.state === "modified") throw new CatalogError(`app-src/${entry.name} holds the source you changed, not a checkout of the repository; build it with: space app build ${entry.name}, or move it away to install from the repository`, 409, "source-modified", { changed: copy.changed, dir });
-    if (copy.state === "pristine") await rm(dir, { recursive: true, force: true });
-    const present = await lstat(dir).then(() => true, () => false);
+    const present = copy.state === "unmanaged";
     let ref: string | null = req.ref ?? entry.latest?.tag ?? null;
     if (!present) {
       // Clone beside the final place and move it in, so a failed clone leaves nothing behind.
@@ -521,7 +520,13 @@ export class AppCatalog {
       try {
         await this.runGit(["clone", "--quiet", ...(ref ? ["--branch", ref] : []), "--", entry.repo, temp], parent);
         if (!ref) ref = await this.runGit(["rev-parse", "--abbrev-ref", "HEAD"], temp);
-        await rename(temp, dir);
+        if (copy.state === "pristine") {
+          const { moved, saved } = await replacePristine(dir, temp, new Date(this.now()));
+          if (saved) this.d.studio.log?.(`${entry.name}: files of yours that did not move into the checkout are in ${saved}`);
+          // Not the repository's to ignore: without this the next upgrade would find the checkout changed.
+          const exclude = join(dir, ".git", "info", "exclude");
+          if (moved.length) await mkdir(join(dir, ".git", "info"), { recursive: true }).then(() => appendFile(exclude, `\n${moved.map((name) => `/${name}`).join("\n")}\n`));
+        } else await rename(temp, dir);
       } finally {
         await rm(temp, { recursive: true, force: true });
       }

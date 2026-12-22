@@ -237,6 +237,33 @@ describe("app catalog", () => {
     expect((await f.catalog.view()).apps.find((a) => a.name === "notes")!.installed).toMatchObject({ source: "own" });
   });
 
+  test("from source over an untouched copy keeps the owner's .env and data", async () => {
+    const f = await fixture();
+    const src = join(f.ws.home, "app-src", "notes");
+    await f.catalog.install("notes");
+    await Bun.write(join(src, ".env"), "KEY=mine");
+    await Bun.write(join(src, "data", "notes.db"), "rows");
+    await Bun.write(join(src, "src", "data", "deep.db"), "deep");
+    await Bun.write(join(src, ".git", "HEAD"), "the owner's own history");
+    await Bun.write(join(src, "node_modules", "dep", "index.js"), "x");
+    expect(await sourceCondition(src)).toEqual({ state: "pristine", version: "1.0.0" });
+
+    // A clone that fails changes nothing.
+    expect(await f.catalog.install("notes", { from: "source", ref: "no-such-branch" }).catch((e: CatalogError) => e.code)).toBe("git");
+    expect(await sourceCondition(src)).toEqual({ state: "pristine", version: "1.0.0" });
+
+    await f.catalog.install("notes", { from: "source" });
+    expect(git(src, "describe", "--tags")).toBe("v1.0.0");
+    expect(await Bun.file(join(src, ".env")).text()).toBe("KEY=mine");
+    expect(await Bun.file(join(src, "data", "notes.db")).text()).toBe("rows");
+    // Not in the way of the next upgrade, which refuses a changed checkout (the build raised the version line).
+    expect(git(src, "status", "--porcelain")).toBe("M space.release.yaml");
+    const saved = (await readdir(join(f.ws.home, "app-src"))).filter((n) => n.startsWith("notes.saved-"));
+    expect(saved).toHaveLength(1);
+    expect(await Bun.file(join(f.ws.home, "app-src", saved[0]!, "src", "data", "deep.db")).text()).toBe("deep");
+    expect(await Bun.file(join(f.ws.home, "app-src", saved[0]!, ".git", "HEAD")).text()).toBe("the owner's own history");
+  });
+
   test("installs from source at the release tag, then upgrades the checkout", async () => {
     const f = await fixture();
     await f.catalog.install("notes");

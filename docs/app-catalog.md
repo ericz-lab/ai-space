@@ -108,13 +108,13 @@ without git whether it was touched. Dependency and data directories (`node_modul
 | `app-src/<app>` is | On a package install or upgrade |
 | --- | --- |
 | absent | the release's source is copied in |
-| the Space's copy, untouched | replaced by the new release's; `node_modules`, `.git`, `.env`, `data` beside it stay |
+| the Space's copy, untouched | replaced by the new release's; `node_modules`, `.git`, `.env`, `data` beside it stay. Files of yours that cannot move over (a `data/` inside a subdirectory) are kept in `app-src/<app>.saved-<date>-<time>` |
 | the Space's copy, changed by you | an upgrade is refused with `source-modified` and the changed paths, and nothing is touched: keep running yours (`space app build`), or repeat with `replaceSource` (`--replace-source`, the panel's **Take the update**): your copy is moved, whole, to `app-src/<app>.saved-<date>-<time>` and the release's takes its place |
 | anything else (a git checkout, an app made in the Space) | left alone; the install goes on and says so |
 
 A release without a source package, or `withSource: false`, installs the bundle and copies
-nothing. **From source** over a copy removes an untouched one for the clone and refuses a changed
-one the same way.
+nothing. **From source** over a copy puts the clone in the place of an untouched one, under the
+same rule for your files, and refuses a changed one the same way.
 
 ## Trust
 
