@@ -119,9 +119,9 @@ Two things are required:
 | # | What | Why |
 | --- | --- | --- |
 | 1 | **A coding agent** ([Claude Code](https://claude.com/claude-code), Codex, …) with its login | It installs ai-space, the panel's agents run as it, and you build apps with it |
-| 2 | **A Linux server** (Debian/Ubuntu, systemd, SSH key) that stays on | 1 vCPU / 2 GB runs the core with swap; 2 vCPU / 4 GB is comfortable with several apps (each agent session is about 150 MB) |
+| 2 | **A computer to run it on**: your own (Mac, Windows or Linux) with AI Space Desktop, or a machine that stays on (Linux with systemd, a Mac or Windows) with the Server | On a server, 1 vCPU / 2 GB runs the core with swap; 2 vCPU / 4 GB is comfortable with several apps (each agent session is about 150 MB) |
 
-With only these, the basic install is complete: the panel is on loopback, opened from your laptop through an SSH port forward, and new apps are local git repositories. Add the rest when you need it, each with `space setup <name>`:
+With only these, the basic install is complete: the panel is on loopback, opened on that computer itself or, for a remote server, from your laptop through an SSH port forward, and new apps are local git repositories. Add the rest when you need it, each with `space setup <name>`:
 
 | Extension | What it takes | What it gives |
 | --- | --- | --- |
