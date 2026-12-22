@@ -289,9 +289,12 @@ export function roundMessage(goal: Pick<GoalInput, "text" | "doneWhen">, round: 
   ].join("\n");
 }
 
-/** A round's order id: the same for the same goal and round, so a restart cannot start it twice. */
-export function roundClientId(goalId: number, round: number): string {
-  const h = new Bun.CryptoHasher("sha256").update(`order-goal:${goalId}:${round}`).digest("hex");
+/**
+ * The order id of the round a check asks for: the same for the same goal and checked turn, so a restart
+ * cannot start it twice. Not the round's number: the person's order counts the rounds from 0 again.
+ */
+export function roundClientId(goalId: number, runId: string): string {
+  const h = new Bun.CryptoHasher("sha256").update(`order-goal:${goalId}:${runId}`).digest("hex");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h[16]!, 16) & 0x3) | 0x8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
@@ -400,7 +403,7 @@ export class GoalLoop {
   /** After a restart: a check cut short runs again, once, unless its round's order was made already. */
   start(): void {
     for (const goal of this.store.checking()) {
-      const next = this.opts.orders.byClientId(roundClientId(goal.id, goal.rounds + 1));
+      const next = goal.checkedRun ? this.opts.orders.byClientId(roundClientId(goal.id, goal.checkedRun)) : undefined;
       if (next) {
         this.store.patch(goal.id, { rounds: goal.rounds + 1, status: "active", checkedRun: null });
         continue;
@@ -486,9 +489,9 @@ export class GoalLoop {
       this.opts.host.needsYou(topicId, `Goal not met after ${round} round${round === 1 ? "" : "s"}: ${v.reason}`);
       return;
     }
-    // One more round, as an order of the goal's: the same id for the same round, so it is made once.
+    // One more round, as an order of the goal's: the same id for the same checked turn, so it is made once.
     const next = round + 1;
-    const { order, created } = await this.opts.orders.add({ clientId: roundClientId(goalId, next), text: roundMessage(now, next, now.maxRounds, v.reason), via: "goal" });
+    const { order, created } = await this.opts.orders.add({ clientId: roundClientId(goalId, runId), text: roundMessage(now, next, now.maxRounds, v.reason), via: "goal" });
     if (created) {
       this.opts.orders.sort(order.id, topicId, "goal");
       this.opts.orders.touch(topicId);

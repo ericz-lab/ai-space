@@ -147,8 +147,8 @@ describe("the goal's words", () => {
     expect(goalPrompt(GOAL, "y".repeat(20_000), []).length).toBeLessThan(7_000);
     expect(GOAL_SYSTEM).toContain('{"met": true or false, "reason"');
     expect(roundMessage(GOAL, 2, 3, "lint fails")).toStartWith(`${roundHeader(2, 3)}\nThe goal is not met yet: lint fails\nGoal: ${GOAL.text}`);
-    expect(roundClientId(4, 1)).toBe(roundClientId(4, 1));
-    expect(roundClientId(4, 1)).not.toBe(roundClientId(4, 2));
+    expect(roundClientId(4, "run-a")).toBe(roundClientId(4, "run-a"));
+    expect(roundClientId(4, "run-a")).not.toBe(roundClientId(4, "run-b"));
   });
 });
 
@@ -285,12 +285,32 @@ describe("the loop", () => {
     expect(h.service.goals.view(topic)).toMatchObject({ status: "active", rounds: 0, checks: [] });
   });
 
+  test("after the person's order the rounds count from 0 again, and the next not met starts one", async () => {
+    const h = harness({ evaluate: () => notMet() });
+    const topic = await withGoal(h);
+    h.turns[0]!.end("Done.", "sid-eng");
+    await h.settle();
+    expect(h.turns).toHaveLength(2);
+    // Round 1 ends in a question; the person answers, and that turn's end is not met either.
+    h.turns[1]!.end(`Which linter?\n${statusLine("needs-you")}`, "sid-eng");
+    await h.settle();
+    await h.service.submit({ clientId: uuid(), text: "Biome", topicId: topic });
+    await h.settle();
+    expect(h.turns).toHaveLength(3);
+    h.turns[2]!.end("Linted.", "sid-eng");
+    await h.settle();
+    expect(h.turns).toHaveLength(4);
+    expect(String(h.turns[3]!.turn.message)).toStartWith(roundHeader(1, 3));
+    expect(h.store.ofTopic(topic).filter((o) => o.via === "goal")).toHaveLength(2);
+    expect(h.service.goals.view(topic)).toMatchObject({ status: "active", rounds: 1 });
+  });
+
   test("a round still waiting gives way to the person's order", async () => {
     const h = harness();
     const topic = await withGoal(h);
     h.turns[0]!.end("Done.");
     await h.settle();
-    const { order: round } = await h.store.add({ clientId: roundClientId(1, 1), text: roundMessage(GOAL, 1, 3, "x"), via: "goal" });
+    const { order: round } = await h.store.add({ clientId: roundClientId(1, "run-a"), text: roundMessage(GOAL, 1, 3, "x"), via: "goal" });
     h.store.sort(round.id, topic, "goal");
     const { order: person } = await h.store.add({ clientId: uuid(), text: "stop, do this instead", via: "type" });
     h.store.sort(person.id, topic, "person");
@@ -298,7 +318,7 @@ describe("the loop", () => {
     expect(waiting.map((o) => o.id)).toEqual([person.id]);
     expect(h.store.get(round.id)).toBeUndefined();
     // Alone, a round goes.
-    const alone = await h.store.add({ clientId: roundClientId(1, 2), text: "r", via: "goal" });
+    const alone = await h.store.add({ clientId: roundClientId(1, "run-b"), text: "r", via: "goal" });
     expect((await h.service.goals.yieldToPerson(topic, [alone.order])).length).toBe(1);
   });
 
@@ -334,6 +354,7 @@ describe("the loop", () => {
     first.turns[0]!.end("Done.", "sid-eng");
     await first.service.idle();
     expect(first.service.goals.view(topic)!.status).toBe("checking");
+    const { checkedRun } = first.store.goals.get(topic)!;
     first.service.stop();
     // The next start checks it again: not met, round 1.
     const second = harness({ db, data, evaluate: () => notMet("no proof") });
@@ -345,7 +366,7 @@ describe("the loop", () => {
     second.service.stop();
     // Cut again after its round's order was made: the round is counted, not made or checked again.
     const goal = second.store.goals.get(topic)!;
-    second.store.goals.patch(goal.id, { status: "checking", rounds: 0, checkedRun: "gone" });
+    second.store.goals.patch(goal.id, { status: "checking", rounds: 0, checkedRun });
     const third = harness({ db, data, evaluate: () => notMet() });
     await third.settle();
     expect(third.prompts).toHaveLength(0);
