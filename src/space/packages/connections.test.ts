@@ -122,7 +122,9 @@ test("bodies of several MiB cross a real socket intact in both directions as bin
   // Every byte value, so a text or encoding mistake shows; each app echoes the body it is sent.
   const big = new Uint8Array(5 * 1024 ** 2 + 123).map((_, i) => (i * 7 + (i >> 11)) & 0xff);
   const echo = async (_c: unknown, _meta: unknown, body: ReadableStream<Uint8Array>) => new Response(new Uint8Array(await new Response(body).arrayBuffer()));
-  const hub = new PackageLinks(hubStore, { env: {}, apps: () => [{ app: "hub-app", title: "Hub", version: "1.0.0" }], handle: echo });
+  // A proxied request asks whether the app is this Space's own; it does not build the list of shared apps.
+  let listed = 0;
+  const hub = new PackageLinks(hubStore, { env: {}, apps: () => { listed++; return []; }, owns: (app) => app === "hub-app", handle: echo });
   cleanups.push(() => hub.close());
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, routes: createConnectionRoutes({ links: hub, token: "operator" }), websocket: terminalWebSocket, fetch: () => new Response("missing", { status: 404 }) });
   cleanups.push(() => server.stop(true));
@@ -136,6 +138,7 @@ test("bodies of several MiB cross a real socket intact in both directions as bin
     hub.request(incoming.connection.id, { operation: "fetch", app: "peer-app", path: "/" }, new Response(big).body),
   ]);
   const [a, b] = await Promise.all([up.arrayBuffer(), down.arrayBuffer()]);
+  expect(listed).toBe(0);
   expect(Buffer.from(a).equals(Buffer.from(big))).toBe(true);
   expect(Buffer.from(b).equals(Buffer.from(big))).toBe(true);
   expect(peer.status()[0]?.connected).toBe(true);

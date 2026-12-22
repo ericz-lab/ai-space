@@ -120,6 +120,8 @@ export class PackageLinks {
   constructor(readonly connections: Connections, private readonly options: {
     env: Record<string, string | undefined>;
     apps: () => SharedApp[];
+    /** Whether `apps` lists this app, answered without building the list: every proxied request asks. Unset, the list is searched. */
+    owns?: (app: string) => boolean;
     /** This Space's name (`SPACE_NAME`), sent with the catalogue as the label of its tiles elsewhere. */
     name?: string;
     /** The icon image of a locally owned app, for the tile a connected Space shows. */
@@ -475,9 +477,9 @@ export class PackageLinks {
     // are not on the grant (`counterparts`: listed for those copies only, never as a tile).
     if (m.operation === "catalogue") {
       const meshOrigin = this.options.meshOrigin?.(), directOrigin = this.options.directOrigin?.();
-      const all = this.options.apps();
-      const counterparts = c.sameApp ? all.filter((a) => a.counterparts && !this.connections.allows(id, a.app)).map((a) => ({ app: a.app, version: a.version, ...a.counterparts })) : [];
-      return Response.json({ spaceId: this.connections.spaceId, ...(this.options.name ? { name: this.options.name } : {}), apps: all.filter((a) => this.connections.allows(id, a.app)), peer: { scopes: grantedScopes(c), fullTrust: c.fullTrust }, ...(meshOrigin ? { meshOrigin } : {}), ...(directOrigin ? { directOrigin } : {}), ...(counterparts.length ? { counterparts } : {}) });
+      const all = this.options.apps(), granted = new Set(c.apps);
+      const counterparts = c.sameApp ? all.filter((a) => a.counterparts && !granted.has(a.app)).map((a) => ({ app: a.app, version: a.version, ...a.counterparts })) : [];
+      return Response.json({ spaceId: this.connections.spaceId, ...(this.options.name ? { name: this.options.name } : {}), apps: all.filter((a) => granted.has(a.app)), peer: { scopes: grantedScopes(c), fullTrust: c.fullTrust }, ...(meshOrigin ? { meshOrigin } : {}), ...(directOrigin ? { directOrigin } : {}), ...(counterparts.length ? { counterparts } : {}) });
     }
     if (m.operation === "peer") return this.peer ? this.peer(c, m, body, signal) : Response.json({ ok: false, error: "peer API not available" }, { status: 404 });
     // A service token is asked for and used apart from the app grant: the token handler checks the switch or the grant itself.
@@ -487,11 +489,12 @@ export class PackageLinks {
       if (m.operation !== "fetch" && m.operation !== "socket") return Response.json({ error: "operation not allowed" }, { status: 403 });
       return this.service.request(c, m, body, signal);
     }
-    if (typeof m.app !== "string" || !this.connections.allows(id, m.app)) return Response.json({ error: "application access denied" }, { status: 403 });
+    if (typeof m.app !== "string" || !c.apps.includes(m.app)) return Response.json({ error: "application access denied" }, { status: 403 });
     if (m.operation !== "icon" && m.operation !== "fetch" && m.operation !== "socket" && !(m.operation === "open" && this.options.open)) return Response.json({ error: "operation not allowed" }, { status: 403 });
     // Only locally owned apps are dispatched. No forwarding to another connection or admin API.
-    const owned = this.options.apps().some((a) => a.app === m.app);
-    if (m.operation === "icon") return (owned && await this.options.icon?.(m.app)) || Response.json({ error: "application has no icon" }, { status: 404 });
+    const { app } = m;
+    const owned = this.options.owns ? this.options.owns(app) : this.options.apps().some((a) => a.app === app);
+    if (m.operation === "icon") return (owned && await this.options.icon?.(app)) || Response.json({ error: "application has no icon" }, { status: 404 });
     if (!owned) return Response.json({ error: "application not found" }, { status: 404 });
     if (m.operation === "open") return this.options.open!(c, m);
     if (!this.options.handle) return Response.json({ error: "application gateway not available" }, { status: 503 });

@@ -207,6 +207,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       const counterparts = app.manifest.counterparts && app.publisher ? { counterparts: { protocol: app.manifest.counterparts.protocol, publisher: app.publisher } } : {};
       return { app: o.app, title: app.manifest.title ?? o.app, version: o.version, page: !!app.manifest.launch, ...(icon.text ? { icon: icon.text } : {}), ...(icon.file ? { iconFile: true } : {}), ...counterparts };
     }), ...sourceSharedApps(registry.list().map((e) => e.manifest), isPackage)],
+    owns: (app) => {
+      if (isPackage(app)) return packageRuntime.get(app) !== undefined;
+      const source = registry.get(app)?.manifest;
+      return source !== undefined && sourceSharedApps([source], () => false).length > 0;
+    },
     icon: (app) => sharedIconResponse(packageRuntime.get(app)),
   });
   packageGateway = new PackageGateway(packageRuntime, packageLinks, packageStore.spaceId);
@@ -1190,7 +1195,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         onRuntimeAdded: () => probeRuntimes(),
       })],
       ["owner", createModelPreferenceRoutes(modelPreferences, { model: config.model.defaultModel, base: config.chatModel })],
-      ["app", createModelRoutes({ service: model, token: config.apiToken, appForToken: (t) => storage.appForToken(t), resolveModel: (app, tag) => appModels.resolve(app, tag), machines: machineCells, servesPeers: config.peerModel, space: config.name, ...(peers.names().length ? { peerLedgers: new PeerLedgers(peers, config.name) } : {}) })],
+      // The peers' ledgers whatever `peers` holds now: a connection peer joins it once its catalogue is read, after boot.
+      ["app", createModelRoutes({ service: model, token: config.apiToken, appForToken: (t) => storage.appForToken(t), resolveModel: (app, tag) => appModels.resolve(app, tag), machines: machineCells, servesPeers: config.peerModel, space: config.name, peerLedgers: new PeerLedgers(peers, config.name) })],
       ["owner", createAppModelRoutes(appModelRouteOpts)],
       // Apps may read the budgets (the room left today); setting one is the owner's (the route refuses an app's token).
       ["app-read", createBudgetRoutes({ budgets: modelBudgets, knownApp: (app) => Boolean(registry.get(app)), callerApp })],
