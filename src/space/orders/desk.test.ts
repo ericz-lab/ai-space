@@ -264,6 +264,22 @@ describe("a topic led by a team member", () => {
     expect(h.store.topic(1)!.state).toBe("needs-you");
   });
 
+  test("two members on one agent: the topic keeps the one the order named", async () => {
+    const h = harness();
+    const second = { title: "Engineer (Full)", i18n: {}, agent: engineer, summary: "", model: "claude/basic", permission: "full" as const, enabled: true };
+    h.team.add({ role: "engineer-full", ...second });
+    const r = await h.call("/api/orders", "POST", { text: "rebuild it", to: "engineer-full" });
+    await h.service.idle();
+    expect(h.bodies[0]).toMatchObject({ path: "/api/agents/space/engineer/chat", model: "claude/basic", permissionMode: "bypassPermissions" });
+    const topic = h.store.topic(r.body.order.topic)!;
+    expect(h.service.leadView(topic)).toMatchObject({ role: "engineer-full", title: "Engineer (Full)", permission: "full" });
+    expect((await h.call("/api/orders", "POST", { text: "x", to: "engineer", topic: topic.id })).status).toBe(400);
+    expect((await h.call("/api/orders", "POST", { text: "x", to: "engineer-full", topic: topic.id })).status).toBe(201);
+    // Removed: the topic does not pass to the other member, nor its permission.
+    h.team.remove("engineer-full");
+    expect(h.service.leadView(topic)).toEqual({ agent: engineer, role: "", title: engineer, permission: "ask" });
+  });
+
   test("refusals: an unknown role, a disabled member, another machine's member, an agent that left, a topic led by someone else", async () => {
     const h = harness({ missing: ["notes/writer"] });
     h.team.add({ role: "remote", title: "David's engineer", i18n: {}, agent: "david/space/engineer", summary: "", model: null, permission: "ask", enabled: true });

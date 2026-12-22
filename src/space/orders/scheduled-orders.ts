@@ -20,7 +20,8 @@ export type ScheduledOrdersOptions = {
   host: {
     submit: (input: { clientId: string; text: string; via: "schedule"; to?: string; model?: string; topicId?: number; newTopic?: { title: string; by: "schedule" } }) => Promise<{ order: Order }>;
     sessionRuntime: (topic: Topic | undefined) => string | undefined;
-    leadFor: (to: unknown, filed: Topic | undefined) => Promise<string | null>;
+    leadFor: (to: unknown, filed: Topic | undefined) => Promise<{ agent: string } | null>;
+    lead: (topic: Topic) => { member: { role: string } | undefined; director: boolean };
     checkModel: (model: string, topic: Topic | undefined) => void;
   };
   /** The proposal call of a scheduled order (`orders.schedule`): the model's answer, or undefined when it failed. */
@@ -156,10 +157,14 @@ export class ScheduledOrders {
 
   /** Give a schedule's order: into its topic (`same`, while it is there, open and led by the same lead), else a new topic of its own. */
   private async runScheduled(s: OrderSchedule, clientId: string, at: number): Promise<Order> {
-    const leadAgent = s.to ? (this.opts.team.get(s.to)?.agent ?? null) : null;
-    const lead = leadAgent === DIRECTOR_AGENT ? null : leadAgent;
+    // Null for the Director, whether the schedule names it or no one.
+    const role = s.to && (this.opts.team.get(s.to)?.agent ?? DIRECTOR_AGENT) !== DIRECTOR_AGENT ? s.to : null;
+    const ledBy = (t: Topic) => {
+      const { member, director } = this.opts.host.lead(t);
+      return role === null ? director : member?.role === role;
+    };
     const kept = s.into === "same" && s.topicId !== null ? this.store.topic(s.topicId) : undefined;
-    const topic = kept && !kept.archived && (kept.agent ?? null) === lead ? kept : undefined;
+    const topic = kept && !kept.archived && ledBy(kept) ? kept : undefined;
     // A model of another runtime than the kept topic's conversation is left out: the session cannot switch.
     const runtime = this.opts.host.sessionRuntime(topic);
     const model = s.model && !(runtime && runtimeOf(s.model) !== runtime) ? s.model : undefined;
@@ -213,8 +218,8 @@ export class ScheduledOrders {
 
   private async scheduleTo(raw: unknown): Promise<string | null> {
     if (raw === undefined || raw === null) return null;
-    const agent = await this.opts.host.leadFor(raw, undefined);
-    return agent === null ? null : (raw as string).trim();
+    const lead = await this.opts.host.leadFor(raw, undefined);
+    return lead === null ? null : (raw as string).trim();
   }
 
   private scheduleModel(raw: unknown): string | null {

@@ -83,12 +83,13 @@ const ADDED: [table: string, column: string, decl: string][] = [
   ["order_topics", "issue_url", "TEXT"],
   ["order_topics", "issue_repo", "TEXT"],
   ["order_topics", "issue_number", "INTEGER"],
+  ["order_topics", "lead_role", "TEXT"],
 ];
 
 /** The lead a topic without `agent` has. */
 const DIRECTOR = DIRECTOR_AGENT;
 
-type TopicRow = { id: number; title: string; session_id: string | null; run_id: string | null; created_at: number; last_active_at: number; state: string; summary: string; archived: number; model: string | null; agent: string | null; mode: string | null; effort: string | null; kind: string | null; group_lead: string | null; forked_from: number | null; fork_session: string | null; issue_url: string | null; issue_repo: string | null; issue_number: number | null };
+type TopicRow = { id: number; title: string; session_id: string | null; run_id: string | null; created_at: number; last_active_at: number; state: string; summary: string; archived: number; model: string | null; agent: string | null; mode: string | null; effort: string | null; kind: string | null; group_lead: string | null; forked_from: number | null; fork_session: string | null; issue_url: string | null; issue_repo: string | null; issue_number: number | null; lead_role: string | null };
 
 /** The rows that are topics: every row but a group's (docs/orders.md#groups), whose `kind` is `group`. */
 const IS_TOPIC = "(kind IS NULL OR kind != 'group')";
@@ -225,11 +226,11 @@ export class OrdersStore {
 
   // ---------------------------------------------------------------- topics
 
-  /** A new topic; `agent` names its lead when that is not the Director. */
-  addTopic(title: string, agent: string | null = null): Topic {
+  /** A new topic; `agent` names its lead when that is not the Director, `role` the member it is on the team. */
+  addTopic(title: string, agent: string | null = null, role: string | null = null): Topic {
     const now = this.now();
     const lead = agent === DIRECTOR ? null : agent;
-    return topicOf(this.db.query<TopicRow, [string, number, number, string | null]>("INSERT INTO order_topics (title, created_at, last_active_at, state, agent) VALUES (?, ?, ?, 'working', ?) RETURNING *").get(title, now, now, lead)!);
+    return topicOf(this.db.query<TopicRow, [string, number, number, string | null, string | null]>("INSERT INTO order_topics (title, created_at, last_active_at, state, agent, lead_role) VALUES (?, ?, ?, 'working', ?, ?) RETURNING *").get(title, now, now, lead, lead === null ? null : role)!);
   }
 
   /**
@@ -240,10 +241,10 @@ export class OrdersStore {
     const now = this.now();
     return topicOf(
       this.db
-        .query<TopicRow, [string, number, number, string | null, string | null, string | null, string | null, number, string | null]>(
-          "INSERT INTO order_topics (title, created_at, last_active_at, state, agent, model, mode, effort, forked_from, fork_session) VALUES (?, ?, ?, 'done', ?, ?, ?, ?, ?, ?) RETURNING *",
+        .query<TopicRow, [string, number, number, string | null, string | null, string | null, string | null, string | null, number, string | null]>(
+          "INSERT INTO order_topics (title, created_at, last_active_at, state, agent, lead_role, model, mode, effort, forked_from, fork_session) VALUES (?, ?, ?, 'done', ?, ?, ?, ?, ?, ?, ?) RETURNING *",
         )
-        .get(title, now, now, from.agent, from.model, from.mode, from.effort, from.id, from.sessionId)!,
+        .get(title, now, now, from.agent, from.leadRole, from.model, from.mode, from.effort, from.id, from.sessionId)!,
     );
   }
 
@@ -428,6 +429,7 @@ function topicOf(r: TopicRow): Topic {
     sessionId: r.session_id,
     runId: r.run_id,
     agent: r.agent ?? null,
+    leadRole: r.lead_role ?? null,
     mode: r.mode === "plan" ? (r.mode as TopicMode) : null,
     effort: r.effort ?? null,
     createdAt: r.created_at,
