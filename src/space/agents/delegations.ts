@@ -152,6 +152,7 @@ export class DelegationService {
   private readonly listeners = new Set<(d: DelegationView) => void>();
   private readonly heldListeners = new Set<(d: DelegationView) => void>();
   private raceListener: ((raceId: number) => void) | null = null;
+  private sessionRenamed: ((agent: string, from: string, to: string) => void) | null = null;
   private unwatch: (() => void) | null = null;
   private pending: Promise<unknown>[] = [];
 
@@ -201,6 +202,7 @@ export class DelegationService {
       const r = news.run;
       if (!(DELEGATORS as readonly string[]).includes(r.agent) || !r.sessionId || !r.sid || r.sessionId === r.sid) return;
       this.store.renameSession(r.agent, r.sessionId, r.sid);
+      this.sessionRenamed?.(r.agent, r.sessionId, r.sid);
     });
   }
 
@@ -782,6 +784,11 @@ export class DelegationService {
   /** Told when a racer ends (or its result was never handled, after a restart): its race (races.ts) looks whether all ended. */
   onRaceEnded(fn: (raceId: number) => void): void {
     this.raceListener = fn;
+  }
+
+  /** Told when a delegator's session got a new id from its runtime. */
+  onSessionRenamed(fn: (agent: string, from: string, to: string) => void): void {
+    this.sessionRenamed = fn;
   }
 
   private raceEnded(raceId: number): void {

@@ -161,10 +161,10 @@ export class DelegationStore {
     return this.db.query<Row, [number]>("SELECT * FROM delegations ORDER BY id DESC LIMIT ?").all(limit).map(delegationOf);
   }
 
-  patch(id: number, p: Partial<Pick<Delegation, "toSession" | "runId" | "state" | "delivered" | "endedAt" | "fromSession" | "toSeq" | "unreachableSince">>): void {
+  patch(id: number, p: Partial<Pick<Delegation, "toSession" | "runId" | "state" | "delivered" | "endedAt" | "toSeq" | "unreachableSince">>): void {
     const cols: string[] = [];
     const vals: (string | number | null)[] = [];
-    const map: Record<string, string> = { toSession: "to_session", runId: "run_id", state: "state", delivered: "delivered", endedAt: "ended_at", fromSession: "from_session", toSeq: "to_seq", unreachableSince: "unreachable_since" };
+    const map: Record<string, string> = { toSession: "to_session", runId: "run_id", state: "state", delivered: "delivered", endedAt: "ended_at", toSeq: "to_seq", unreachableSince: "unreachable_since" };
     for (const [k, v] of Object.entries(p)) {
       if (v === undefined) continue;
       cols.push(`${map[k]} = ?`);
