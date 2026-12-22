@@ -418,10 +418,10 @@ export class StorageService {
   private async upsert(d: Omit<ProvisionedDatabase, "createdAt" | "updatedAt">, current: ProvisionedDatabase | undefined): Promise<void> {
     const now = Date.now();
     if (current) {
-      // Keep the URL of an existing database unless the backend re-provisioned it (a postgres
-      // password reset, or a new host in SPACE_PG_ADMIN_URL).
-      const url = current.backend === "postgres" ? d.url : current.url;
-      await this.db.sql`UPDATE storage_databases SET url = ${url}, source = ${d.source}, orphaned = ${false}, updated_at = ${now} WHERE app = ${d.app} AND name = ${d.name}`;
+      // The URL is where the database is now: a postgres password reset or a new host in
+      // SPACE_PG_ADMIN_URL, or a SQLite file under a workspace that was moved or restored elsewhere.
+      if (d.backend === "sqlite" && current.url !== d.url) this.log(`[storage] ${d.app}: database ${d.name} moved from ${current.url} to ${d.url}; nothing was copied`);
+      await this.db.sql`UPDATE storage_databases SET url = ${d.url}, source = ${d.source}, orphaned = ${false}, updated_at = ${now} WHERE app = ${d.app} AND name = ${d.name}`;
       return;
     }
     await this.db.sql`INSERT INTO storage_databases (app, name, backend, url, source, orphaned, created_at, updated_at)
