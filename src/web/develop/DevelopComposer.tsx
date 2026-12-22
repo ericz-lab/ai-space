@@ -6,9 +6,8 @@ import { type CommandsView, type FileHit, PERMISSIONS, type Permission, type Ses
 import { type CommandItem, type PageCommand, allCommands, insertFor, matchCommands } from "./develop-commands.ts";
 import ContextRing from "./composer/ContextRing.tsx";
 import QueueList from "./composer/QueueList.tsx";
-import { useSessionReport } from "./composer/session-report.ts";
 import VoiceButton from "./composer/VoiceButton.tsx";
-import { type Token, type Walk, decodeDraft, decodeSent, draftKey, encodeDraft, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
+import { type SessionReport, type Token, type Walk, decodeDraft, decodeSent, draftKey, encodeDraft, mentionText, promptHistory, replaceToken, sentKey, tokenAt, walkHistory, walksHistory } from "./develop-composer-rules.ts";
 import { PERMISSION_KEYS, isRunning } from "./develop-rules.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { EFFORT_KEY, EFFORTS } from "../run-options.ts";
@@ -55,6 +54,7 @@ type PillName = "model" | "effort" | "perm";
 
 export default function DevelopComposer({
   session,
+  report,
   models,
   defaultModel,
   onSend,
@@ -70,6 +70,8 @@ export default function DevelopComposer({
   usage,
 }: {
   session: SessionView;
+  /** What the session's runs reported: slash commands, skills, context (`useSessionReport`). */
+  report: SessionReport;
   models: ModelChoice[];
   /** What Default stands for: the Developer's own runtime. */
   defaultModel: string;
@@ -117,7 +119,6 @@ export default function DevelopComposer({
   const input = useRef<HTMLTextAreaElement>(null);
   const pick = useRef<HTMLInputElement>(null);
   const running = isRunning(session);
-  const report = useSessionReport(session.id, session.runId);
   const picks = usePicks(session.id); // elements picked in the Preview tab
   // Preview (desktop client): a picture of the page and its console, handed over by the Preview tab
   const consoleNote = useConsoleNote(session.id);

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { loadDevelopTranscript, loadRun, loadTranscript, type SessionView } from "../develop-api.ts";
 import { LiveTurn, buildTurns, messagesToEvents, turnsBeforeRun, type DevTurn, type TurnEnd } from "../develop-turns.ts";
 import { followRun, type LiveRun } from "../../run-follow.ts";
+import type { RunTap } from "../composer/session-report.ts";
 
 /**
  * The Develop page's transcript as the shell holds it (docs/develop.md#transcript): the session's
@@ -17,12 +18,14 @@ const endOf = (status: string | undefined): Exclude<TurnEnd, "running"> => (stat
 /**
  * Follow a run while `active` and it runs on the server, as `useLiveRun` does, building its turn.
  * When it ends, `ended` keeps the turn it was (with the result line's duration, tokens and cost,
- * which a transcript does not record) until another run is followed.
+ * which a transcript does not record) until another run is followed. `tap` is given its events too.
  */
-export function useDevelopRun(base: string | null, runId: string | null, active: boolean, onEnd?: () => void): DevelopRun {
+export function useDevelopRun(base: string | null, runId: string | null, active: boolean, onEnd?: () => void, tap?: RunTap): DevelopRun {
   const [state, setState] = useState<DevelopRun>({ live: false, message: null, error: "", turn: null, ended: null });
   const endRef = useRef(onEnd);
   endRef.current = onEnd;
+  const tapRef = useRef(tap);
+  tapRef.current = tap;
   const shown = useRef(runId);
   shown.current = runId;
   useEffect(() => {
@@ -32,6 +35,7 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
     }
     setState({ live: false, message: null, error: "", turn: null, ended: null });
     const ctrl = new AbortController();
+    const report = tapRef.current;
     let gone = false;
     (async () => {
       const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}`, { signal: ctrl.signal });
@@ -52,9 +56,11 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       };
       await followRun(base, runId, (ev) => {
         turn.apply(ev, Date.now());
+        report?.event(ev);
         if (!due) queueMicrotask(draw);
         due = true;
       }, { signal: ctrl.signal });
+      report?.whole(runId);
       if (gone) return;
       const status = await loadRun(runId).then((d) => d.run.status, () => undefined);
       // Another run is followed since: how this one ended is not its state.

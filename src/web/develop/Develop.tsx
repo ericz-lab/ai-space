@@ -26,6 +26,7 @@ import { ArchivedBar, StatusAnnouncer, StatusBar } from "./DevelopStatus.tsx";
 import { type RuntimeFeatures, loadSession } from "./develop-api.ts";
 import { watchWhileVisible } from "../watch-stream.ts";
 import { DevelopWaitingStrip } from "./transcript/ApprovalCard.tsx";
+import { useSessionReport } from "./composer/session-report.ts";
 import { useDevelopHistory, useDevelopRun, useTranscript } from "./transcript/live.ts";
 import { DevelopTodoBar } from "./transcript/TodoTool.tsx";
 import { postAnswer, stopRunAt } from "../run-follow.ts";
@@ -252,7 +253,8 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   };
   useEffect(() => setRwNote(""), [session?.id, session?.runId]);
   // The transcript (docs/develop.md#transcript): the history and the running turn as turns.
-  const run = useDevelopRun(developerBase, session?.runId ?? null, open && running, () => void reload());
+  const { report, tap } = useSessionReport(session?.id ?? null, session?.runId ?? null, running);
+  const run = useDevelopRun(developerBase, session?.runId ?? null, open && running, () => void reload(), tap);
   const transcript = useTranscript(session, useDevelopHistory(session, running), run);
   // A search hit: scroll to its turn once the transcript is drawn.
   useEffect(() => {
@@ -491,6 +493,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
               <DevelopTodoBar turns={[...(transcript.history ?? []), ...(transcript.live ? [transcript.live] : [])]} running={!!transcript.live} />
               <DevelopComposer
                 session={session}
+                report={report}
                 models={developer?.modelOptions ?? []}
                 defaultModel={developer?.runtime ?? ""}
                 onSend={send}

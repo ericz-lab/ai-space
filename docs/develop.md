@@ -306,8 +306,8 @@ What each runtime reports, found in the adapters and, for Claude Code 2.1.340, w
   command list (ACP's `available_commands_update` is not read by them), so the group is empty and
   nothing is invented; the project's skills are offered as sentences naming their file.
 
-The composer reads the commands event from the session's newest run (`followRun`, replayed while
-the Space keeps the run, 10 minutes) and keeps it in `localStorage` (`develop.report.<id>`), so the
+The composer reads the commands event from the session's newest run (the stream the
+transcript follows while it runs; one that ended is replayed while the Space keeps it, 10 minutes) and keeps it in `localStorage` (`develop.report.<id>`), so the
 list survives a reload; before the first turn of a session only the page's commands and the
 project's skills show.
 
