@@ -28,7 +28,7 @@ import { GOAL_TIMEOUT_MS, GroupService, IssueService, ORDERS_GOAL_TAG, ORDERS_SC
 import { TeamStore } from "./space/team/store.ts";
 import { createTeamRoutes } from "./space/team/api.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
-import { type Manifest, loadManifest } from "./space/manifest/manifest.ts";
+import { MANIFEST_FILE, type Manifest, loadManifest } from "./space/manifest/manifest.ts";
 import { Scheduler, Store, createPeerTaskRoutes, createRoutes, effectiveEnabled, runTarget } from "./space/scheduler/index.ts";
 import { createStorageRoutes, parseStorageSpec } from "./space/storage/index.ts";
 import { BACKUP_TASK, backupTask, createBackupRoutes, parseBackupSpec, spaceManifest } from "./space/storage/backup/index.ts";
@@ -558,6 +558,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Returns the tasks the services contribute for the app: its backup task, unless the manifest opts out.
   const provision = async (manifest: Manifest, localUrl?: string) => {
     if (manifest.app === SPACE_APP) throw new Error(`the app name "${SPACE_APP}" is reserved for ai-space itself`);
+    for (const w of manifest.warnings ?? []) console.error(`[space] ${manifest.app}: ${MANIFEST_FILE}: ${w}`);
     const result = await storage.syncApp(manifest.app, parseStorageSpec(manifest.storage));
     for (const p of result.created) console.log(`[storage] ${manifest.app}: created ${p}`);
     for (const n of result.orphaned) console.log(`[storage] ${manifest.app}: ${n} left the manifest, kept as orphaned`);
