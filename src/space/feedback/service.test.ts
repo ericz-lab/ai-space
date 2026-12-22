@@ -393,6 +393,20 @@ describe("fixing", () => {
     expect(store.get(1)!.note).toContain("local changes");
   });
 
+  test("on a peer: a fix that was not pushed is not ready for review", async () => {
+    const { service, fixer, store, deploys, todo } = setup();
+    store.saveSettings({ machine: "hub" });
+    for (const [i, pushed] of ['"pushed":false', '"commit":"abc1234"'].entries()) {
+      await service.submit("ai-todo", body(`request ${i}`), UA);
+      await fixer.end(`run-${i + 1}`, { text: `RESULT: {"status":"fixed","summary":"did it",${pushed}}` });
+      await service.idle();
+      expect(store.get(i + 1)).toMatchObject({ status: "failed", note: expect.stringContaining("没有把修复推送到 origin") });
+    }
+    expect(deploys).toEqual([]);
+    expect(todo.calls.filter((c) => c.capability === "status").map((c) => (c.body as { status: string }).status)).toEqual(["doing", "doing"]);
+    expect(todo.calls.map((c) => String((c.body as { content?: string }).content ?? "")).join("\n")).not.toContain("等你验收");
+  });
+
   test("an engineer that cannot start fails the feedback with the reason; an older ai-todo without status still works", async () => {
     const { service, fixer, store, todo } = setup({ todo: fakeTodo({ status: false }) });
     fixer.failWith("hub has no Fix Engineer yet");
