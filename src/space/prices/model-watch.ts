@@ -6,7 +6,7 @@ import type { GatewayProvider } from "../gateway/types.ts";
  * The prices Model Watch reads off the vendors' pricing pages (docs/model-gateway.md#from-model-watch),
  * the second place a gateway price is looked for, after gateway-prices.yaml and before models.dev.
  *
- * They ship with ai-space: `model-watch-prices.json` next to this file is written on the machine
+ * They ship with ai-space: `tables/model-watch.json` is written on the machine
  * that runs Model Watch by `bun run sync-prices` (scripts/sync-model-watch-prices.ts) and committed;
  * ai-space never asks Model Watch at run time. A row is used only when all of these hold:
  *
