@@ -1,7 +1,6 @@
 /** The assistant widget's own words, in the page's language (docs/assistant.md#the-widget). The reply's steps use the panel's (messages.ts). */
 
 const en = {
-  assistant: "Assistant",
   close: "Close",
   newConversation: "New conversation",
   conversations: "Conversations",
@@ -30,7 +29,6 @@ const en = {
   micFailed: "Dictation failed: {msg}",
   thisConversation: "This conversation",
   currentPage: "Current page",
-  pageShared: "Page context",
   pageWillShare: "This page goes with your first message",
   pageNotShared: "Starts without page context",
   dropContext: "Start without page context",
@@ -41,7 +39,6 @@ const en = {
   attached: "Attached: {what}",
   newFromPage: "New conversation",
   selection: "Selection: {text}",
-  attachSelection: "Attach selection",
   removeAttach: "Remove",
   carried: "Carried: {what}",
   "carried.context": "page context",
@@ -65,7 +62,6 @@ const en = {
   "tier.advanced": "Advanced",
   hello: "Ask about what you see here.",
   errGeneric: "Something went wrong: {msg}",
-  stoppedNote: "Stopped.",
   queued: "Sent after the current turn.",
 } as const;
 
@@ -73,7 +69,6 @@ export type Key = keyof typeof en;
 export type Lang = "en" | "zh";
 
 const zh: Record<Key, string> = {
-  assistant: "助手",
   close: "关闭",
   newConversation: "新会话",
   conversations: "会话",
@@ -102,7 +97,6 @@ const zh: Record<Key, string> = {
   micFailed: "语音输入失败：{msg}",
   thisConversation: "本会话",
   currentPage: "当前页面",
-  pageShared: "页面上下文",
   pageWillShare: "第一句会带上这个页面",
   pageNotShared: "这个会话不带页面",
   dropContext: "不带页面开始",
@@ -113,7 +107,6 @@ const zh: Record<Key, string> = {
   attached: "已附上：{what}",
   newFromPage: "新会话",
   selection: "选中的内容：{text}",
-  attachSelection: "附上选中内容",
   removeAttach: "移除",
   carried: "带了：{what}",
   "carried.context": "页面上下文",
@@ -137,7 +130,6 @@ const zh: Record<Key, string> = {
   "tier.advanced": "高级",
   hello: "问问眼前这个页面的事。",
   errGeneric: "出错了：{msg}",
-  stoppedNote: "已停止。",
   queued: "当前回合结束后发送。",
 };
 
