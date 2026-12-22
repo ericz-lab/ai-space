@@ -259,6 +259,27 @@ describe("listing and the routes", () => {
     caller = null;
   });
 
+  test("reading a session's files prepares no turn, and is not refused while its CLI is open", async () => {
+    const asked: string[] = [];
+    const service = new DevelopService({
+      store: new DevelopStore(db),
+      runs,
+      worktrees: { add: async () => { throw new Error("no worktrees here"); }, get: () => undefined },
+      cli: { isOpen: () => true } as never,
+      hooks: { gate: () => { asked.push("budget"); return undefined; } } as never,
+      turns: { before: async () => { asked.push("snapshot"); }, started: () => {} },
+    });
+    const routes = createDevelopRoutes({ service, callerApp: async () => null });
+    for (const what of ["files?q=api", "grep?q=rate", "commands"]) {
+      const route = routes[`/api/develop/sessions/:id/${what.split("?")[0]}`]!.GET!;
+      const r = await route(Object.assign(new Request(`http://x/api/develop/sessions/${ids.repo}/${what}`), { params: { id: String(ids.repo) } }) as never, server as never);
+      expect([what, r.status]).toEqual([what, 200]);
+    }
+    expect(asked).toEqual([]);
+    expect((await service.turn(ids.repo)).ok).toBe(false);
+    service.close();
+  });
+
   test("GET …/commands: the project's skills, read safely, and what each runtime can do", async () => {
     const r = await get<{ skills: { name: string; description: string; file: string }[]; runtimes: Record<string, unknown> }>(`/api/develop/sessions/${ids.repo}/commands`);
     expect(r.status).toBe(200);

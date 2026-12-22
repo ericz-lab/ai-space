@@ -138,9 +138,9 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
   const files = new FileIndex();
   /** A session's directory as a search root; 409 when it is gone. */
   const sessionDir = async (raw: string | undefined): Promise<string> => {
-    const turn = await service.turn(idOf(raw));
-    if (!turn.ok) throw new DevelopError(turn.status, turn.error);
-    return turn.cwd;
+    const at = await service.dir(idOf(raw));
+    if (!at.ok) throw new DevelopError(at.status, at.error);
+    return at.session.cwd;
   };
   const composerRoutes: Routes = {
     "/api/develop/sessions/:id/files": {

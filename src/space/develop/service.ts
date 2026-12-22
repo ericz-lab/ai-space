@@ -317,16 +317,25 @@ export class DevelopService {
 
   // ------------------------------------------------------------------ the chat route's side
 
-  /**
-   * The directory of a Developer turn on session `id`, with the runtime session it continues; or why
-   * it cannot run (an unknown session 404, a project or directory that is gone 409).
-   */
-  async turn(id: number): Promise<TurnDir> {
+  /** The directory session `id` works in, to read from; or why there is none (an unknown session 404, a project or directory that is gone 409). */
+  async dir(id: number): Promise<{ ok: true; session: DevelopSession } | Extract<TurnDir, { ok: false }>> {
     const s = this.store.session(id);
     if (!s) return { ok: false, status: 404, error: `no develop session #${id}` };
     const p = this.store.project(s.projectId);
     if (!p) return { ok: false, status: 409, error: `the project of develop session #${id} was removed` };
     if (!(await isDir(s.cwd))) return { ok: false, status: 409, error: `the directory ${s.cwd} of develop session #${id} no longer exists` };
+    return { ok: true, session: s };
+  }
+
+  /**
+   * The directory of a Developer turn on session `id`, with the runtime session it continues; or why
+   * it cannot run (`dir`'s refusals, an open CLI, the budget, a rewind). It prepares the turn (the
+   * snapshot before it), so it is only for a turn about to start.
+   */
+  async turn(id: number): Promise<TurnDir> {
+    const at = await this.dir(id);
+    if (!at.ok) return at;
+    const s = at.session;
     // Chat or CLI: one writer at a time.
     if (this.opts.cli?.isOpen(id)) return { ok: false, status: 409, error: "This session is open in the CLI" };
     const refused = this.opts.hooks?.gate(id);
