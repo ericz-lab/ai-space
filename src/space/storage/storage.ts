@@ -528,7 +528,6 @@ function assertName(v: string, what: string): void {
   if (!NAME_PATTERN.test(v)) throw new Error(`invalid ${what}: ${v}`);
 }
 
-/** The password in a recorded postgres URL, when it belongs to `role`. */
 /** The role (and database) a recorded postgres URL names. */
 function postgresRole(url: string): string | undefined {
   try {
@@ -538,6 +537,7 @@ function postgresRole(url: string): string | undefined {
   }
 }
 
+/** The password in a recorded postgres URL, when it belongs to `role`. */
 function recordedPassword(url: string | undefined, role: string): string | undefined {
   if (!url) return undefined;
   try {

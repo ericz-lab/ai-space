@@ -586,7 +586,6 @@ export type UninstallStep = { what: "app-service" | "service" | "link" | "progra
 
 export type UninstallPlan = { workspace: string; steps: UninstallStep[]; kept: string[] };
 
-/** The release installation a tree belongs to: `<prefix>/releases/<version>` with `<prefix>/current`. */
 /**
  * Who installed a release's program directory: `desktop` (AI Space Desktop's first install),
  * `script` (the one-command install, release/get.sh and get.ps1), or another word a caller of the
@@ -601,6 +600,7 @@ export async function installedBy(prefix: string): Promise<InstalledBy | undefin
   return /^[a-z][a-z0-9-]{0,31}$/.test(text) ? text : undefined;
 }
 
+/** The release installation a tree belongs to: `<prefix>/releases/<version>` with `<prefix>/current`. */
 export async function releasePrefix(root: string): Promise<string | undefined> {
   const real = await realpath(root).catch(() => root);
   if (!(await readRelease(real))) return undefined;
