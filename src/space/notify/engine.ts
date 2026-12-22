@@ -106,7 +106,9 @@ export class NotifyService {
     this.stopped = false;
     const now = this.now();
     const stale = this.store.skipStale(now - STALE_MS, now);
-    if (stale) this.log(`skipped ${stale} queued deliver${stale === 1 ? "y" : "ies"} older than an hour`);
+    if (stale.length) this.log(`skipped ${stale.length} queued deliver${stale.length === 1 ? "y" : "ies"} older than an hour`);
+    // No worker sees these again, so none would remove their parked images.
+    for (const id of new Set(stale)) void this.cleanupImage(id);
     for (const name of this.store.queuedChannels()) this.kick(name);
     const configured = [...this.channels.values()];
     this.log(`${configured.length} channel(s): ${configured.map((c) => `${c.name}=${c.kind}${c.enabled ? "" : " (disabled)"}`).join(", ") || "none"}`);
@@ -216,7 +218,13 @@ export class NotifyService {
       plan.push({ name, status: "queued" });
     }
 
-    const deliveries = this.store.addNotification(notification, plan);
+    let deliveries: Delivery[];
+    try {
+      deliveries = this.store.addNotification(notification, plan);
+    } catch (e) {
+      if (notification.imagePath) await unlink(notification.imagePath).catch(() => {});
+      throw e;
+    }
     for (const d of deliveries) if (d.status === "queued") this.kick(d.channel);
     // No worker will pick this one up, so none will remove its parked image.
     if (!deliveries.some((d) => d.status === "queued")) await this.cleanupImage(notification.id);

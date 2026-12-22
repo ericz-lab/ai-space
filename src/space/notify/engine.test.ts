@@ -275,6 +275,24 @@ describe("delivery", () => {
     expect(logs.some((l) => /channel broken ignored/.test(l))).toBe(true);
   });
 
+  test("the parked image of a delivery skipped on start, or of a notification not stored, is removed", async () => {
+    const svc = service();
+    svc.stop();
+    const image = { data: Buffer.from("PNGDATA").toString("base64"), type: "image/png" as const };
+    await svc.send("my-app", { text: "chart", image });
+    expect(await readdir(join(dir, "my-app"))).toHaveLength(1);
+    clock += STALE_MS + 1;
+    service().start();
+    await Bun.sleep(20);
+    expect(await readdir(join(dir, "my-app"))).toEqual([]);
+
+    store.addNotification = () => {
+      throw new Error("database is locked");
+    };
+    await expect(svc.send("my-app", { text: "chart", image })).rejects.toThrow("database is locked");
+    expect(await readdir(join(dir, "my-app"))).toEqual([]);
+  });
+
   test("channels drain in order with one worker each, so a slow channel does not hold another", async () => {
     const svc = service();
     svc.syncApp("my-app", { default: "default", channels: ["default", "ops"], windowMs: 1 });

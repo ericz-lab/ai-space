@@ -213,15 +213,16 @@ export class NotifyStore {
       .run(next.status, next.attempts, next.lastError ?? null, next.providerId ?? null, next.sentAt ?? null, now, id);
   }
 
-  /** Mark queued deliveries created before `before` as skipped. Returns how many. */
-  skipStale(before: number, now: number, reason = "stale"): number {
-    const r = this.db
-      .query(
+  /** Mark queued deliveries created before `before` as skipped. Returns the notification of each. */
+  skipStale(before: number, now: number, reason = "stale"): string[] {
+    return this.db
+      .query<{ notification_id: string }, [string, number, number]>(
         `UPDATE deliveries SET status = 'skipped', last_error = ?, updated_at = ?
-         WHERE status = 'queued' AND notification_id IN (SELECT id FROM notifications WHERE created_at < ?)`,
+         WHERE status = 'queued' AND notification_id IN (SELECT id FROM notifications WHERE created_at < ?)
+         RETURNING notification_id`,
       )
-      .run(reason, now, before);
-    return r.changes;
+      .all(reason, now, before)
+      .map((r) => r.notification_id);
   }
 
   /** Latest send and error per channel, for the channel listing. */
