@@ -72,9 +72,7 @@ export class PackageLifecycle {
       }
       const target = this.store.get(operationId);
       if (!target || target.app !== app || target.state !== "retired") throw new Error("rollback target is not a retained version of this app");
-      const source = this.list().findLast((c) => c.app === app && c.oldId === operationId && c.state === "done");
-      if (!source) throw new Error("retained version has no completed change receipt");
-      const path = join(this.root(source.id), "previous");
+      const path = await this.retained(app, operationId);
       await this.installer.readInstalled(target, path);
       const change = this.reserve(id, app, "rollback", operationId);
       try { await this.makeRoot(this.root(id)); return await this.switch(change, path); }
@@ -107,6 +105,7 @@ export class PackageLifecycle {
    */
   async recover(): Promise<{ change: Change; error: string }[]> {
     const blocked: { change: Change; error: string }[] = [];
+    this.store.rejectFailedUpgrades();
     for (const change of this.list().filter((c) => c.state === "pending")) {
       try {
         await this.restore(change);
@@ -114,6 +113,22 @@ export class PackageLifecycle {
       } catch (e) { blocked.push({ change, error: (e as Error).message }); }
     }
     return blocked;
+  }
+
+  /**
+   * Where a retained version's files are: beside the change that replaced it, or beside a later
+   * rollback to it that failed and set it aside again. A version whose upgrade failed never ran here
+   * and is not a rollback target.
+   */
+  private async retained(app: string, operationId: string): Promise<string> {
+    const at = this.list().flatMap((c) => {
+      if (c.app !== app) return [];
+      if (c.state === "done" && c.oldId === operationId) return [join(this.root(c.id), "previous")];
+      return c.state === "failed" && c.kind === "rollback" && c.newId === operationId ? [join(this.root(c.id), "rejected")] : [];
+    });
+    if (!at.length) throw new Error("retained version has no completed change receipt");
+    for (const path of at.reverse()) if (await exists(path)) return path;
+    throw new Error("the retained version's files are gone");
   }
 
   private async switch(change: Change, source?: string): Promise<Change> {
@@ -170,6 +185,7 @@ export class PackageLifecycle {
   }
   private finish(id: string, state: Change["state"], error: string | null = null): Change {
     this.store.db.query("UPDATE package_changes SET state=?,error=?,updated_at=? WHERE id=?").run(state, error, Date.now(), id);
+    if (state === "failed") this.store.rejectFailedUpgrades();
     return this.get(id)!;
   }
   private async fail(id: string, error: unknown): Promise<Change> {

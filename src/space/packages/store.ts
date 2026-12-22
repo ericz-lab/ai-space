@@ -115,6 +115,12 @@ export class PackageStore {
       .run(operation.id, operation.app, operation.version, operation.digest, Date.parse(operation.createdAt), Date.now());
   }
 
+  /** A version whose upgrade failed was never kept to go back to: it is not `retired`, which offers it for rollback. */
+  rejectFailedUpgrades(): void {
+    this.db.query(`UPDATE package_operations SET state='failed', error=(SELECT error FROM package_changes WHERE new_id=package_operations.id)
+      WHERE state='retired' AND id IN (SELECT new_id FROM package_changes WHERE kind='upgrade' AND state='failed')`).run();
+  }
+
   switchInstalled(app: string, id?: string): void {
     this.db.transaction(() => {
       if (id && this.get(id)?.app !== app) throw new Error("replacement belongs to a different app");
