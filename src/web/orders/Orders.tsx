@@ -560,7 +560,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   ) : topic && delegation ? (
     <DelegationCentre key={`d${delegation.id}`} topic={topic} d={delegation} messages={delegate.messages} unread={delegate.unread} run={delegate.run} focusAt={focusAt} onTopic={() => select({ kind: "topic", topic: topic.id })} onChanged={load} head={head} />
   ) : topic ? (
-    <TopicCentre key={`t${topic.id}`} topic={topic} messages={data.messages} imported={data.imported} orders={data.orders} known={shownDelegations} run={run} stopping={stopping} onStop={stop} err={data.err} focusAt={focusAt} head={head} composer={composer} onChanged={() => { void load(); data.reload(); }} goalEditAt={goalEditAt} />
+    <TopicCentre key={`t${topic.id}`} open={open} topic={topic} messages={data.messages} imported={data.imported} orders={data.orders} known={shownDelegations} run={run} stopping={stopping} onStop={stop} err={data.err} focusAt={focusAt} head={head} composer={composer} onChanged={() => { void load(); data.reload(); }} goalEditAt={goalEditAt} />
   ) : (
     <NewCentre head={head} composer={composer} quick={quick} onQuick={setNewTo} onExample={(text) => setSeed({ text, at: Date.now() })} onSchedule={(text) => { setView("scheduled"); setSchedulePrefill({ text, at: Date.now() }); }} archivedEmpty={archived && !!list && !topics.length} extra={<FromIssue onOpened={(id) => void load().then(() => select({ kind: "topic", topic: id }))} />} />
   );

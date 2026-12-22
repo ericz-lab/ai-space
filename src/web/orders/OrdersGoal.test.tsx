@@ -66,7 +66,7 @@ test("in the conversation a round is the goal check, not the person's words; a w
   const msg = roundMessage({ text: "g", doneWhen: "d" }, 1, 3, "The tests were not run.");
   expect(render(h(GoalCheckNote, { round: 1, max: 3, reason: "The tests were not run." }), "zh")).toContain("目标检查 · 第 1/3 轮");
   const tp: TopicView = { id: 7, title: "Notes tests", sessionId: "s7", runId: null, state: "done", summary: "", createdAt: "2026-12-09T09:00:00Z", lastActiveAt: "2026-12-09T09:10:00Z", archived: false, goal: goal() };
-  const html = render(h(TopicCentre, {
+  const html = render(h(TopicCentre, { open: true,
     topic: tp,
     messages: [{ role: "user", text: "make the tests pass" }, { role: "ai", text: "Changed the parser." }, { role: "user", text: msg }, { role: "ai", text: "Ran them: 2 fail." }],
     imported: null,

@@ -343,7 +343,7 @@ test("while the lead's turn runs: Queue beside Send, a hint for the keys, and St
 
 test("the topic centre is never blank: without a transcript the orders show as bubbles and the summary as the lead's reply", () => {
   const tp = topic(7, "Budget", "needs-you", "2026-12-01T10:00:00Z", [], { summary: "Which **file**?", asking: ["Which file?"] });
-  const html = render(h(TopicCentre, { topic: tp, messages: [], imported: null, orders: [{ id: 1, label: "Order #1", topic: 7, text: "Sum up the budget", via: "voice", createdAt: "2026-12-01T09:00:00Z", routedBy: "model", waiting: false }], known: [], run: { steps: [], live: false, message: null, error: "" }, stopping: false, onStop: noop, err: "", focusAt: null, head: headA, composer: h("p", null, "BOX") }));
+  const html = render(h(TopicCentre, { open: true, topic: tp, messages: [], imported: null, orders: [{ id: 1, label: "Order #1", topic: 7, text: "Sum up the budget", via: "voice", createdAt: "2026-12-01T09:00:00Z", routedBy: "model", waiting: false }], known: [], run: { steps: [], live: false, message: null, error: "" }, stopping: false, onStop: noop, err: "", focusAt: null, head: headA, composer: h("p", null, "BOX") }));
   expect(html).toContain("Sum up the budget");
   expect(html).toContain("<strong>file</strong>");
   expect(html).toContain("orders-asking");

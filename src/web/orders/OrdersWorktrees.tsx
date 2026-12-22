@@ -7,6 +7,7 @@ import { WorktreePrChip } from "./WorktreePr.tsx";
 import { ChangesView } from "./OrdersChanges.tsx";
 import { getJson, sendJson } from "../api.ts";
 import { useLang } from "../i18n.ts";
+import { pollWhileVisible } from "../poll.ts";
 
 /**
  * A topic's worktrees as a row of chips under its title bar (docs/worktrees.md#in-the-panel): the
@@ -17,7 +18,7 @@ import { useLang } from "../i18n.ts";
 
 const POLL_MS = 20_000;
 
-export function WorktreeChips({ topicId, archived, working, refreshKey }: { topicId: number; archived: boolean; working: boolean; refreshKey: string }) {
+export function WorktreeChips({ topicId, archived, working, open, refreshKey }: { topicId: number; archived: boolean; working: boolean; /** The window is open: a closed one stays mounted and stops asking. */ open: boolean; refreshKey: string }) {
   const { t } = useLang();
   const [rows, setRows] = useState<WorktreeView[]>([]);
   const [err, setErr] = useState("");
@@ -38,10 +39,9 @@ export function WorktreeChips({ topicId, archived, working, refreshKey }: { topi
   }, [topicId]);
   useEffect(load, [topicId, refreshKey]);
   useEffect(() => {
-    if (!working) return;
-    const timer = setInterval(load, POLL_MS);
-    return () => clearInterval(timer);
-  }, [topicId, working]);
+    if (!working || !open) return;
+    return pollWhileVisible(load, POLL_MS);
+  }, [topicId, working, open]);
   if (!rows.length) return null;
   const remove = (id: number) =>
     sendJson("DELETE", `/api/worktrees/${id}`)
