@@ -660,8 +660,11 @@ function paintPopSend() {
   const ta = pop.querySelector("textarea");
   const b = pop.querySelector<HTMLButtonElement>(".pop-send");
   if (!ta || !b) return;
-  b.disabled = sending || !S.config.space || !!running() || !ta.value.trim();
+  b.disabled = !canSend() || !ta.value.trim();
 }
+
+/** A message can go out now: the Space answers, and no message of the page is being worked on. */
+const canSend = () => !sending && S.config.space && !running();
 
 /** Beside its pin (right, else left), kept in view; a bottom sheet on a phone; near the top when it has no pin. */
 export function placePop() {
@@ -694,7 +697,7 @@ export function placePop() {
 async function sendPop() {
   const s = site();
   const ta = $("pop").querySelector("textarea");
-  if (!s || !ta || sending) return;
+  if (!s || !ta || !canSend()) return;
   const text = ta.value.trim();
   if (!text) return;
   const body = S.composer
