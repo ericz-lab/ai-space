@@ -181,6 +181,7 @@ describe("formulas", () => {
     expect(calc('=LEN("héllo")&LEFT("abc",2)&RIGHT("abc")&MID("abcdef",2,3)')).toBe("5abcbcd");
     expect(calc('=UPPER("a")&LOWER("B")&TRIM("  x   y ")')).toBe("aBx y".replace("aB", "Ab"));
     expect(calc('=SUBSTITUTE("a-b-c","-","+")&SUBSTITUTE("a-b-c","-","+",2)')).toBe("a+b+ca-b+c");
+    expect(calc('=SUBSTITUTE("hello","l","X",0)')).toEqual({ e: "#VALUE!" });
     expect(calc('=VALUE("12")+1')).toBe(13);
     expect(calc("=TODAY()")).toBe(TODAY);
     expect(calc("=DATE(2026,13,1)")).toBe(dateSerial(2027, 1, 1));
