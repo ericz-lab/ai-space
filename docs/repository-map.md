@@ -799,7 +799,7 @@ Design notes in `docs/backup.md`.
 
 ### src/space/team/
 
-The team (docs/orders.md#team): `store.ts` (`team_members` seeded with the Director and the Engineer, permission modes), `api.ts` (`GET/PUT /api/team` and its rules, peers' agents as members).
+The team (docs/orders.md#team): `store.ts` (`team_members` seeded with the Director, the Engineer and the Fix Engineer, permission modes), `api.ts` (`GET/PUT /api/team` and its rules, peers' agents as members).
 
 ### src/space/terminal/
 

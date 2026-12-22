@@ -36,9 +36,9 @@ POST /api/agents/:app/:agent/chat  { message, sessionId: <the session to copy>, 
   runs (an order topic, a delegation) mistakes the fork's turn for one of its own.
 - A live process (docs/runtimes.md#live-chat) is never reused for a fork: the fork opens a process of
   its own, and the parent's process stays the parent's.
-- The fork is from the conversation's **latest point**. Forking from an earlier message is not
-  offered: only Codex can (`thread/fork` with `lastTurnId`), and a choice that works on one runtime
-  only is left out until the others can.
+- The fork in the chat is from the conversation's **latest point**. From an earlier message only the
+  Develop page forks, on Claude Code and Codex, when a conversation is rewound
+  ([develop.md](develop.md#checkpoints-and-rewind)).
 
 ### Which runtimes fork
 
@@ -141,7 +141,7 @@ Read for behaviour, nothing copied: `earendil-works/pi` (MIT), its coding agent'
 | idea | from | here |
 | --- | --- | --- |
 | a fork is a new session that records its parent (`parentSession` in the session header) | pi | `parent_sid` on the session row; "forked from" in the chat |
-| `/fork` and `/clone`: a copy goes on, the original stays | pi | fork from the latest point (pi's `/clone`); pi's `/fork` from an earlier message is left out, see above |
+| `/fork` and `/clone`: a copy goes on, the original stays | pi | fork from the latest point (pi's `/clone`); from an earlier message, pi's `/fork`, only as the Develop page's rewind, see above |
 | the resume picker searches all message text, quoted phrases as one token, every token must match | pi (`session-selector-search.ts`) | the same query rules, but over an FTS5 index in SQLite instead of every session's text in memory: ai-space's sessions are spread over runtimes and machines' homes and are read back slowly (Antigravity spawns its CLI to replay one) |
 | `--fork-session` | Claude Code | the Claude Code fork |
 | `thread/fork`, `exec fork` | Codex | the Codex fork |

@@ -175,7 +175,7 @@ The orders ([orders.md](orders.md#events)). None carries the picture or a path t
 | --- | --- | --- |
 | `space/order.issued` | an order is stored | `{ id, text, via, image?: { mime, bytes }, createdAt, url }` (`url` is `/#order=<id>`, relative to this Space) |
 | `space/order.sorted` | it has a topic | `{ id, topic: { id, title, new }, by: model \| fallback \| person }` |
-| `space/order.state` | a topic's state changes | `{ topic: { id, title }, state: working \| needs-you \| done \| failed, order?, summary? }` |
+| `space/order.state` | a topic's state changes | `{ topic: { id, title }, state: working \| needs-you \| done \| failed, order?, summary?, kind?: group }` (`kind` when the topic is a group) |
 
 `order.issued` comes before the order's `order.sorted`. A repeated client id publishes nothing.
 

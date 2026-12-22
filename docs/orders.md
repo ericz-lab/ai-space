@@ -160,7 +160,7 @@ The Space publishes these on the bus as its own (`space/…`), so that an app ca
 | --- | --- | --- |
 | `space/order.issued` | an order is stored | `{ id, text, via, image?: { mime, bytes }, createdAt, url }` |
 | `space/order.sorted` | it has a topic | `{ id, topic: { id, title, new }, by }` |
-| `space/order.state` | its topic's state changes | `{ topic, state, order?, summary? }` |
+| `space/order.state` | its topic's state changes | `{ topic, state, order?, summary?, kind?: group }` |
 | `space/delegation.started` | a delegation starts | `{ id, order?, topic?, from, to, role }` |
 | `space/delegation.noted` | a message is added or it is stopped | `{ id, kind, taken? }` |
 | `space/delegation.ended` | it ends | `{ id, state, summary }` |
@@ -211,7 +211,7 @@ Any agent of this Space (phase 4: or of a peer), for example `ai-design/designer
 | `permission` | see below |
 | `enabled` | a disabled member is not offered to the Director |
 
-Table `team_members` in `space.db` (`src/space/team/store.ts`), seeded with the two built-in rows; routes `GET/PUT /api/team` (owner only). Only the Director delegates in this proposal, so the team is flat: no reporting lines are stored. The organisation chart `agent-org` draws is not carried over.
+Table `team_members` in `space.db` (`src/space/team/store.ts`), seeded with the three built-in rows (the Director, the Engineer, the Fix Engineer); routes `GET/PUT /api/team` (owner only). Only the Director delegates in this proposal, so the team is flat: no reporting lines are stored. The organisation chart `agent-org` draws is not carried over.
 
 ### Permission
 
