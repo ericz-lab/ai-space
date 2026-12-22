@@ -84,6 +84,7 @@ space app install NAME --source               # cloned at the release tag, built
 space app install NAME --source --ref main    # the same, following main
 space app upgrade NAME                        # the new release, or the checkout pulled and built again
 space app upgrade NAME --replace-source       # the new release over source you changed: your copy is moved aside
+space app install NAME --replace-app          # over an installed app that only shares the name
 space app upgrade NAME --package              # the next release's package, also over a source build
 space app install ./notes-1.0.0.spaceapp      # a package file, as before
 ```
@@ -132,6 +133,14 @@ terminal and otherwise wants `--trust`. The Space then remembers that key (table
 `app_catalog_trust`); `DELETE /api/app-catalog/publishers/<keyId>` forgets it. A source install
 asks the same question before anything of the publisher's runs, since it runs their build
 commands on this machine.
+
+An app is more than its name. An installed app counts as the catalog's when its package is signed by
+that publisher's key, or when it is unsigned and came from that catalog (a source install, your own
+build over the catalog's app). Any other app of the same name, one you made here or one signed by
+someone else, is marked `other`: its version is not compared, no update is offered, and installing or
+upgrading is refused with `name-conflict` until the owner says to replace it (`replaceApp`; the panel
+and the CLI ask, `--replace-app` answers beforehand). The replacement takes over the name, and with it
+the data directory of the app it replaces.
 
 Building from source does not change what the installed app may do: the result is a package like
 any other, checked by the same installer, under the same storage and network rules.
@@ -257,15 +266,16 @@ directory when it runs from a bundle.
 
 | Route | Policy | Body / answer |
 | --- | --- | --- |
-| `GET /api/app-catalog[?refresh=1]` | owner | `{ sources, apps, trusted, git }`: each app with `latest`, `downloads` (default catalog only; absent when 0 or unknown), `installed` (`version`, `origin` package / source / local, `ref`, `dev`, `source` pristine / modified / own when `app-src/<app>` exists), `state` (available, installed, update, unreleased, legacy) and its publisher's `trusted` |
-| `POST /api/app-catalog/:app/install` | owner | `{ from?: "package" \| "source", withSource?, replaceSource?, ref?, trust? }` (`withSource` defaults to true) → `{ result: { app, version, action, from, ref, dir?, source?: { dir, action: "copied" \| "updated" \| "kept" \| "replaced", saved? } } }` |
-| `POST /api/app-catalog/:app/upgrade` | owner | `{ from?, ref?, trust?, withSource?, replaceSource? }`, same answer |
+| `GET /api/app-catalog[?refresh=1]` | owner | `{ sources, apps, trusted, git }`: each app with `latest`, `downloads` (default catalog only; absent when 0 or unknown), `installed` (`version`, `origin` package / source / local, `ref`, `dev`, `source` pristine / modified / own when `app-src/<app>` exists, `other` true for an app that only shares the name), `state` (available, installed, update, unreleased, legacy) and its publisher's `trusted` |
+| `POST /api/app-catalog/:app/install` | owner | `{ from?: "package" \| "source", withSource?, replaceSource?, replaceApp?, ref?, trust? }` (`withSource` defaults to true) → `{ result: { app, version, action, from, ref, dir?, source?: { dir, action: "copied" \| "updated" \| "kept" \| "replaced", saved? } } }` |
+| `POST /api/app-catalog/:app/upgrade` | owner | `{ from?, ref?, trust?, withSource?, replaceSource?, replaceApp? }`, same answer |
 | `GET /api/app-catalog/updates` | owner | `{ count, apps: [{ name, installed, latest }], fetchedAt? }`: installed apps with a newer release in the cached catalogs; never waits for the network (an old or missing copy is read again in the background) |
 | `GET /api/app-catalog/progress` | owner | `{ progress: [{ app, kind: "install" \| "upgrade", stage, received?, total?, since }] }`: changes in flight; `stage` is `download` (with bytes), `verify`, `install`, `source`, `clone`, `pull` or `build` |
 | `DELETE /api/app-catalog/publishers/:keyId` | owner | `{ removed }` |
 
 A refusal is `{ ok: false, error, code }`; `code` is one of `trust-required` (with `publisher`:
-ask, then repeat with `trust: true`), `invalid`, `not-found`, `legacy`, `not-installed`, `unreleased`,
+ask, then repeat with `trust: true`), `name-conflict` (with `publisher`: the installed app only shares
+the name; ask, then repeat with `replaceApp: true`), `invalid`, `not-found`, `legacy`, `not-installed`, `unreleased`,
 `current`, `location`, `download`, `checksum`, `invalid-package`, `signature`, `mismatch`,
 `upgrade-failed`, `install-failed`, `source-modified` (with `changed` and `dir`: the owner changed the app's source; repeat with `replaceSource`, or build theirs), `git-missing`, `git`, `dirty` (the checkout has changes of the
 owner's: commit them, or build them as they are), `build`.

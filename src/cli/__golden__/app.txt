@@ -718,9 +718,9 @@ stdout:
     create NAME [--title T] [--description D]                 make a new app inside the Space: source in app-src/NAME from the template, packed and installed (no GitHub)
     build NAME                                                pack app-src/NAME and install it, or upgrade the installed app (patch version +1)
     catalog [--refresh]                                       apps of the app catalog: release, what is installed, whether an update waits, what each needs
-    install NAME [--source [--ref REF]] [--no-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+    install NAME [--source [--ref REF]] [--no-source] [--replace-app] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
                                                               install an app of the catalog (signed package, or --source: cloned to app-src and built here), or a package file
-    upgrade NAME [--source [--ref REF]|--package] [--no-source] [--replace-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+    upgrade NAME [--source [--ref REF]|--package] [--no-source] [--replace-source] [--replace-app] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
                                                               bring a catalog app to its new release (or its checkout forward), or replace a package from a file; code and data are retained
     packages                                                  Space identity and package installation history
     open APP [--space-id UUID --connection UUID] [--mesh]     print a one-use URL for a local or authorized remote package app (--mesh: on the mesh origin)

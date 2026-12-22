@@ -18,7 +18,7 @@ type EntryView = {
   needs: string[];
   publisher: { id: string; name: string; keyId: string; trusted: boolean };
   latest: { version: string; tag: string; sourcePackage: boolean } | null;
-  installed: { version: string; origin: string; ref: string | null; dev: boolean } | null;
+  installed: { version: string; origin: string; ref: string | null; dev: boolean; other?: true } | null;
   state: string;
 };
 type CatalogView = { sources: { url: string; ok: boolean; stale?: boolean; error?: string; apps: number }[]; apps: EntryView[]; git: boolean };
@@ -36,7 +36,7 @@ export const catalogVerb = async (ctx: Ctx, argv: string[]): Promise<number> => 
     { title: "name", get: (a) => a.name },
     { title: "title", get: (a) => a.title.en },
     { title: "release", get: (a) => a.latest?.version ?? "" },
-    { title: "installed", get: (a) => (a.installed ? `${a.installed.version} (${a.installed.origin}${a.installed.dev ? `, ${a.installed.ref}` : ""})` : "") },
+    { title: "installed", get: (a) => (a.installed ? `${a.installed.version} (${a.installed.origin}${a.installed.dev ? `, ${a.installed.ref}` : ""}${a.installed.other ? ", another app of this name" : ""})` : "") },
     { title: "state", get: (a) => a.state },
     { title: "needs", get: (a) => a.needs.join(", ") },
     { title: "publisher", get: (a) => `${a.publisher.name}${a.publisher.trusted ? "" : " (not trusted yet)"}` },
@@ -61,31 +61,40 @@ export function namesPackageFile(arg: string, cwd: string): boolean {
 }
 
 const catalogChange = (upgrade: boolean) => async (ctx: Ctx, argv: string[]): Promise<number> => {
-  const p = parseArgs(argv, { source: { kind: "bool" }, package: { kind: "bool" }, ref: { kind: "value" }, "with-source": { kind: "bool" }, "no-source": { kind: "bool" }, "replace-source": { kind: "bool" }, trust: { kind: "bool" } });
+  const p = parseArgs(argv, { source: { kind: "bool" }, package: { kind: "bool" }, ref: { kind: "value" }, "with-source": { kind: "bool" }, "no-source": { kind: "bool" }, "replace-source": { kind: "bool" }, "replace-app": { kind: "bool" }, trust: { kind: "bool" } });
   const name = need(p.positional, 0, "NAME");
   noMore(p.positional, 1);
   if (p.flags.source && p.flags.package) throw new UsageError("--source and --package exclude each other");
   const from = p.flags.source ? "source" : p.flags.package ? "package" : undefined;
-  const body = { ...(from ? { from } : {}), ...(p.flags["with-source"] ? { withSource: true } : {}), ...(p.flags["no-source"] ? { withSource: false } : {}), ...(p.flags["replace-source"] ? { replaceSource: true } : {}), ...(p.flags.ref ? { ref: String(p.flags.ref), from: "source" } : {}), ...(p.flags.trust ? { trust: true } : {}) };
+  const body = { ...(from ? { from } : {}), ...(p.flags["with-source"] ? { withSource: true } : {}), ...(p.flags["no-source"] ? { withSource: false } : {}), ...(p.flags["replace-source"] ? { replaceSource: true } : {}), ...(p.flags["replace-app"] ? { replaceApp: true } : {}), ...(p.flags.ref ? { ref: String(p.flags.ref), from: "source" } : {}), ...(p.flags.trust ? { trust: true } : {}) };
   const c = await ctx.client();
   const path = `/api/app-catalog/${encodeURIComponent(name)}/${upgrade ? "upgrade" : "install"}`;
   const fromSource = from === "source" || Boolean(p.flags.ref);
   progress(ctx, `${upgrade ? "upgrading" : "installing"} ${name}${fromSource ? " from source; building can take a few minutes" : ""}...`);
-  let res: { result: Result };
-  try {
-    res = await c.post<{ result: Result }>(path, body, { timeoutMs: 15 * 60_000 });
-  } catch (e) {
-    const b = (e as ApiError).body as { code?: string; error?: string; publisher?: { name: string; keyId: string; url?: string } } | undefined;
-    if (e instanceof ApiError && b?.code === "source-modified") {
-      ctx.io.err(b.error ?? e.message);
-      if (from !== "source" && !p.flags.ref) ctx.io.err(`keep yours: space app build ${name}    take the release: space app upgrade ${name} --replace-source`);
-      return 1;
+  const yes: { replaceApp?: true; trust?: true } = {};
+  let res: { result: Result } | undefined;
+  while (!res) {
+    try {
+      res = await c.post<{ result: Result }>(path, { ...body, ...yes }, { timeoutMs: 15 * 60_000 });
+    } catch (e) {
+      const b = (e as ApiError).body as { code?: string; error?: string; publisher?: { name: string; keyId: string; url?: string } } | undefined;
+      if (e instanceof ApiError && b?.code === "source-modified") {
+        ctx.io.err(b.error ?? e.message);
+        if (from !== "source" && !p.flags.ref) ctx.io.err(`keep yours: space app build ${name}    take the release: space app upgrade ${name} --replace-source`);
+        return 1;
+      }
+      const who = b?.publisher;
+      if (!(e instanceof ApiError) || !who) throw e;
+      if (b.code === "name-conflict" && !yes.replaceApp) {
+        ctx.io.err(b.error ?? e.message);
+        if (!(await confirm(ctx, false, `Replace the installed ${name} with the one from ${who.name}?`, "--replace-app"))) return 1;
+        yes.replaceApp = true;
+      } else if (b.code === "trust-required" && !yes.trust) {
+        ctx.io.err(`${name} is published by ${who.name}${who.url ? ` (${who.url})` : ""}, key ${who.keyId}; this Space does not trust them yet.`);
+        if (!(await confirm(ctx, false, `Trust ${who.name} and ${upgrade ? "upgrade" : "install"} ${name}?`, "--trust"))) return 1;
+        yes.trust = true;
+      } else throw e;
     }
-    if (!(e instanceof ApiError) || b?.code !== "trust-required" || !b.publisher) throw e;
-    const who = b.publisher;
-    ctx.io.err(`${name} is published by ${who.name}${who.url ? ` (${who.url})` : ""}, key ${who.keyId}; this Space does not trust them yet.`);
-    if (!(await confirm(ctx, false, `Trust ${who.name} and ${upgrade ? "upgrade" : "install"} ${name}?`, "--trust"))) return 1;
-    res = await c.post<{ result: Result }>(path, { ...body, trust: true }, { timeoutMs: 15 * 60_000 });
   }
   if (ctx.flags.json) return ctx.print.data(res), 0;
   const r = res.result;

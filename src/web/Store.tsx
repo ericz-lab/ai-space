@@ -277,7 +277,7 @@ export function Detail({ a, cat, git, openUrl, onBack }: { a: CatalogEntry; cat:
   const url = i ? openUrl?.(a.name) : undefined;
   const canInstall = a.state === "available";
   const fromSource = git && (canInstall || a.state === "unreleased" || (i && i.origin !== "source"));
-  const originText = i ? (i.origin === "source" ? (i.dev ? t("catalog.dev", { ref: i.ref ?? "" }) : t("catalog.fromSource")) : i.origin === "package" ? t("store.origin.package") : t("store.origin.local")) : "";
+  const originText = i ? i.other ? t("store.origin.other", { publisher: a.publisher.name }) : (i.origin === "source" ? (i.dev ? t("catalog.dev", { ref: i.ref ?? "" }) : t("catalog.fromSource")) : i.origin === "package" ? t("store.origin.package") : t("store.origin.local")) : "";
   const sourceText = i?.source === "modified" ? t("store.source.modified", { app: a.name }) : i?.source === "pristine" ? t("store.source.pristine", { app: a.name }) : i?.source === "own" ? t("store.source.own", { app: a.name }) : t("store.noSource");
 
   return (
@@ -315,6 +315,11 @@ export function Detail({ a, cat, git, openUrl, onBack }: { a: CatalogEntry; cat:
         {a.state === "update" && (
           <button className="btn2 primary" disabled={cat.busy} onClick={() => void cat.upgrade(a.name)}>
             {doing === "upgrade" ? t("catalog.upgrading") : t("catalog.upgrade", { version: a.latest!.version })}
+          </button>
+        )}
+        {i?.other && a.latest && (
+          <button className="btn2" disabled={cat.busy} onClick={() => void cat.upgrade(a.name, { from: "package" })}>
+            {doing === "upgrade" ? t("catalog.upgrading") : t("catalog.otherReplace")}
           </button>
         )}
         {a.state === "update" && i?.source === "modified" && (
@@ -464,6 +469,18 @@ function Asks({ cat }: { cat: Catalog }) {
         confirmLabel={t("catalog.trust")}
         onConfirm={() => cat.ask!.resolve(true)}
         onCancel={() => cat.ask!.resolve(false)}
+      />
+    );
+  if (cat.askOther)
+    return (
+      <ConfirmDialog
+        title={t("catalog.otherTitle", { app: cat.askOther.app })}
+        body={t("catalog.otherAsk", { app: cat.askOther.app, publisher: cat.askOther.publisher })}
+        cancelLabel={t("catalog.sourceKeep")}
+        confirmLabel={t("catalog.otherReplace")}
+        danger
+        onConfirm={() => cat.askOther!.resolve(true)}
+        onCancel={() => cat.askOther!.resolve(false)}
       />
     );
   if (cat.askSource)

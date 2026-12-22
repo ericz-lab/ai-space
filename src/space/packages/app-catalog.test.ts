@@ -169,6 +169,38 @@ describe("app catalog", () => {
     expect(await f.catalog.install("other").catch((e: CatalogError) => e.code)).toBe("signature");
   });
 
+  test("an installed app that only shares the name is never updated from the catalog without the owner's yes", async () => {
+    const f = await fixture();
+    const notes = async () => (await f.catalog.view()).apps.find((a) => a.name === "notes")!;
+    const refusal = (run: Promise<unknown>) => run.then(() => undefined, (e: CatalogError) => e);
+    // The owner's own "notes", older than the catalog's by its number.
+    const src = join(f.ws.home, "app-src", "notes");
+    await Bun.write(join(src, "space.yaml"), releaseYaml("notes", "0.5.0"));
+    await Bun.write(join(src, "src", "index.html"), "<p>my own notes</p>");
+    await buildSource(f.studio, "notes");
+    expect(await notes()).toMatchObject({ state: "installed", installed: { version: "0.5.0", origin: "local", other: true } });
+    expect((await f.catalog.updates()).count).toBe(0);
+    for (const run of [f.catalog.install("notes"), f.catalog.upgrade("notes"), f.catalog.install("notes", { from: "source" })]) {
+      expect(await refusal(run)).toMatchObject({ code: "name-conflict", status: 409, detail: { publisher: { name: "Our Lab" } } });
+    }
+    expect(await Bun.file(join(f.ws.apps, "notes", "web", "index.html")).text()).toBe("<p>my own notes</p>");
+    // Their yes: the catalog's app has the name now, and is the publisher's from here on.
+    expect(await f.catalog.upgrade("notes", { from: "package", replaceApp: true })).toMatchObject({ version: "1.0.0", action: "upgraded", source: { action: "kept" } });
+    expect((await notes()).installed!.other).toBeUndefined();
+
+    // The same name published by someone else, signed by their own key.
+    f.apps[0]!.publisher = "theirs";
+    await Bun.write(join(f.root, "repos", "notes", "space.release.yaml"), releaseYaml("notes", "2.0.0"));
+    f.apps[0]!.latest = await f.publish("notes", f.theirs);
+    await f.writeCatalog();
+    expect(await notes()).toMatchObject({ state: "installed", installed: { version: "1.0.0", other: true } });
+    expect((await f.catalog.updates()).count).toBe(0);
+    expect(await refusal(f.catalog.upgrade("notes", { trust: true }))).toMatchObject({ code: "name-conflict", detail: { publisher: { name: "Their Lab" } } });
+    // Replacing is not trusting: a publisher this Space does not know is still asked about.
+    expect(await refusal(f.catalog.upgrade("notes", { replaceApp: true }))).toMatchObject({ code: "trust-required" });
+    expect(f.store.installed("notes")!.version).toBe("1.0.0");
+  });
+
   test("an app comes with source the owner can change; a release never overwrites their changes", async () => {
     const f = await fixture();
     const src = join(f.ws.home, "app-src", "notes");
@@ -398,6 +430,7 @@ describe("catalog sources and the cache", () => {
     // "a" 1.0.0 is installed here.
     const installed = { installed: (app: string) => (app === "a" ? { version: "1.0.0" } : undefined) } as unknown as PackageStore;
     const c = new AppCatalog({ db, sources: ["https://example.com/catalog.json"], studio: { ws, store: installed, installer: new PackageInstaller(ws, store), lifecycle: undefined as never, activate: async () => {} }, trustedKeys: [], fetch, now: () => now, git: null });
+    db.query("INSERT INTO app_catalog_origins (app, origin, catalog, ref, variant, version, updated_at) VALUES ('a','package','https://example.com/catalog.json',NULL,'bundle','1.0.0',?)").run(now);
     // No copy yet: nothing to count, and one read starts behind the answer.
     expect(await c.updates()).toEqual({ count: 0, apps: [] });
     // That read must be done (copy kept and written) before the copy can grow old below: while it

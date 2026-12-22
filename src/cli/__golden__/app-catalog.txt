@@ -115,21 +115,21 @@ exit 0
 $ space app install notes --source --package
 stderr:
   space: --source and --package exclude each other
-  usage: space app install NAME [--source [--ref REF]] [--no-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+  usage: space app install NAME [--source [--ref REF]] [--no-source] [--replace-app] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
 exit 2
 
 ## install: NAME is required
 $ space app install
 stderr:
   space: NAME is required
-  usage: space app install NAME [--source [--ref REF]] [--no-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+  usage: space app install NAME [--source [--ref REF]] [--no-source] [--replace-app] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
 exit 2
 
 ## install: one NAME only
 $ space app install notes board
 stderr:
   space: unexpected argument: board
-  usage: space app install NAME [--source [--ref REF]] [--no-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+  usage: space app install NAME [--source [--ref REF]] [--no-source] [--replace-app] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
 exit 2
 
 ## install: a publisher not trusted, no terminal
@@ -139,7 +139,7 @@ stderr:
   installing notes...
   notes is published by Eric Z Lab (https://ericz.example), key ed25519:4f2a; this Space does not trust them yet.
   space: Trust Eric Z Lab and install notes? --trust to proceed without a terminal
-  usage: space app install NAME [--source [--ref REF]] [--no-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+  usage: space app install NAME [--source [--ref REF]] [--no-source] [--replace-app] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
 exit 2
 
 ## install: a publisher not trusted, trusted on the terminal
@@ -171,7 +171,7 @@ stderr:
   installing notes...
   notes is published by Someone, key ed25519:77; this Space does not trust them yet.
   space: Trust Someone and install notes? --trust to proceed without a terminal
-  usage: space app install NAME [--source [--ref REF]] [--no-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+  usage: space app install NAME [--source [--ref REF]] [--no-source] [--replace-app] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
 exit 2
 
 ## install --ref with a slash still names a catalog app
@@ -198,6 +198,40 @@ stderr:
   installing notes...
   space: app install: 404: no app notes in the catalog
 exit 1
+
+## install: another app has the name, no terminal
+$ space app install notes
+> POST /api/app-catalog/notes/install {}
+stderr:
+  installing notes...
+  the installed notes is not the one Someone publishes
+  space: Replace the installed notes with the one from Someone? --replace-app to proceed without a terminal
+  usage: space app install NAME [--source [--ref REF]] [--no-source] [--replace-app] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+exit 2
+
+## install: another app has the name, replaced and trusted on the terminal
+$ space app install notes
+> POST /api/app-catalog/notes/install {}
+> POST /api/app-catalog/notes/install {"replaceApp":true}
+> POST /api/app-catalog/notes/install {"replaceApp":true,"trust":true}
+stdout:
+  notes 1.2.0 upgraded from package
+stderr:
+  installing notes...
+  the installed notes is not the one Someone publishes
+  Replace the installed notes with the one from Someone? [y/N] y
+  notes is published by Eric Z Lab (https://ericz.example), key ed25519:4f2a; this Space does not trust them yet.
+  Trust Eric Z Lab and install notes? [y/N] y
+exit 0
+
+## install --replace-app
+$ space app install notes --replace-app
+> POST /api/app-catalog/notes/install {"replaceApp":true}
+stdout:
+  notes 1.2.0 upgraded from package
+stderr:
+  installing notes...
+exit 0
 
 ## upgrade NAME: the new release
 $ space app upgrade notes
@@ -260,7 +294,7 @@ exit 1
 $ space app upgrade notes --operation-id x
 stderr:
   space: unknown option --operation-id
-  usage: space app upgrade NAME [--source [--ref REF]|--package] [--no-source] [--replace-source] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
+  usage: space app upgrade NAME [--source [--ref REF]|--package] [--no-source] [--replace-source] [--replace-app] [--trust] | FILE [--allow-unsigned] [--operation-id UUID]
 exit 2
 
 ## upgrade: trusted on the terminal
