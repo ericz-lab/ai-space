@@ -411,8 +411,12 @@ async function rollback(s: Site, v: number) {
 async function removeSite(s: Site) {
   if (!(await confirmDialog(t("confirm.deleteTitle", { name: s.name }), t("confirm.delete")))) return;
   try {
+    // Closed first, or the page's own "gone" event would answer too; a page that is still there goes on hearing its events.
     closeLive();
-    await api(siteApi(s), { method: "DELETE" });
+    await api(siteApi(s), { method: "DELETE" }).catch((e: unknown) => {
+      if (open(s)) openLive(s);
+      throw e;
+    });
     toast(t("toast.deleted", { name: s.name }));
     await loadSites();
     go("#/");
