@@ -8,7 +8,7 @@ import { Avatar, type MenuItem, PillMenu } from "../OrdersBits.tsx";
 import { GoalForm, emptyDraft } from "./OrdersGoal.tsx";
 import { type GoalDraft, draftBody } from "./orders-goal.ts";
 import { EFFORT_KEY, PERM_KEY } from "../run-options.ts";
-import { EFFORTS, type LeadView, type OrderView, type Permission, type SlashCommand, atMatches, atQuery, nameIn, sendWhen, slashMatches, slashQuery, slashWithText } from "../orders-rules.ts";
+import { EFFORTS, type LeadView, type OrderView, type Permission, type SlashCommand, atMatches, atQuery, memberOff, nameIn, pickableAt, sendWhen, slashMatches, slashQuery, slashWithText } from "../orders-rules.ts";
 import { requestId } from "../request-id.ts";
 import { steerRun } from "../run-follow.ts";
 
@@ -156,7 +156,8 @@ export function Composer(p: ComposerProps) {
   const commands = slash !== null ? slashMatches(slash, { inTopic, running, effort: !!p.effort, canFinish: p.canFinish }) : [];
   const people = at !== null && p.to ? atMatches(p.to.options, at) : [];
   const listOpen = (slash !== null && commands.length > 0) || (at !== null && people.length > 0);
-  const count = slash !== null ? commands.length : people.length;
+  const off = slash !== null ? commands.map(() => false) : people.map(memberOff);
+  const on = pickableAt(off, active);
   useEffect(() => setActive(0), [slash, at]);
 
   const take = async (files: File[]) => {
@@ -226,13 +227,14 @@ export function Composer(p: ComposerProps) {
     if (listOpen) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        setActive((a) => (a + (e.key === "ArrowDown" ? 1 : count - 1)) % count);
+        const by = e.key === "ArrowDown" ? 1 : -1;
+        setActive(pickableAt(off, on + by, by));
         return;
       }
       if (e.key === "Enter" || e.key === "Tab") {
         e.preventDefault();
-        if (slash !== null) runCommand(commands[Math.min(active, commands.length - 1)]!);
-        else pickMember(people[Math.min(active, people.length - 1)]!.role);
+        if (slash !== null) runCommand(commands[on]!);
+        else if (people[on]) pickMember(people[on].role);
         return;
       }
       if (e.key === "Escape") {
@@ -364,13 +366,13 @@ export function Composer(p: ComposerProps) {
           <div className="orders-slash" role="listbox" aria-label={slash !== null ? t("orders.cmd.title") : t("orders.to")}>
             {slash !== null
               ? commands.map((c, i) => (
-                  <button key={c} type="button" role="option" aria-selected={i === active} className={`orders-slash-opt${i === active ? " on" : ""}`} onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand(c)}>
+                  <button key={c} type="button" role="option" aria-selected={i === on} className={`orders-slash-opt${i === on ? " on" : ""}`} onMouseDown={(e) => e.preventDefault()} onClick={() => runCommand(c)}>
                     <code>/{c}</code>
                     <span>{t(SLASH_KEY[c])}</span>
                   </button>
                 ))
               : people.map((m, i) => (
-                  <button key={m.role} type="button" role="option" aria-selected={i === active} disabled={!m.director && !!m.machine} className={`orders-slash-opt${i === active ? " on" : ""}`} onMouseDown={(e) => e.preventDefault()} onClick={() => pickMember(m.role)}>
+                  <button key={m.role} type="button" role="option" aria-selected={i === on} disabled={memberOff(m)} className={`orders-slash-opt${i === on ? " on" : ""}`} onMouseDown={(e) => e.preventDefault()} onClick={() => pickMember(m.role)}>
                     <Avatar name={nameIn(lang, m)} size="sm" />
                     <span>{nameIn(lang, m)}</span>
                     <small>{m.director ? t("orders.to.directorHint") : m.machine ? t("orders.to.remote", { machine: m.machine }) : `@${m.role}`}</small>
