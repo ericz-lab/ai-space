@@ -5,22 +5,22 @@
  * computed numbers, with the filters given in the query) and `check` (blocks that cannot be drawn).
  */
 import type { Kind, Warning } from "../types.ts";
-import { applyQuery, blockRows, checkBlocks, compute, dataView, defaultFilters, hydrate, loadData, problemOf, problemText, readSource, toCsv, type DashData } from "./engine.ts";
+import { applyQuery, blockRows, checkBlocks, compute, dataView, defaultFilters, hydrate, loadData, problemOf, problemText, readSource, toCsv, type DashData, type Wire } from "./engine.ts";
 import { DASH_FILE, MAX_SOURCE_BYTES, parseDash } from "./format.ts";
 import { PageError } from "../../errors.ts";
 
 const cache = new Map<string, DashData>();
 
-/** dash.json and its sources read, cached by the files' content. */
+/** dash.json and its sources read, cached by the files' names and content. */
 async function read(files: Record<string, { sha: string }>, readFile: (p: string) => Promise<Uint8Array | null>): Promise<DashData | null> {
   const entry = files[DASH_FILE];
   if (!entry) return null;
+  const k = Object.keys(files).sort().map((p) => `${p}:${files[p]!.sha}`).join("|");
+  const hit = cache.get(k);
+  if (hit) return hit;
   const bytes = await readFile(DASH_FILE);
   if (!bytes) return null;
   const dash = parseDash(new TextDecoder().decode(bytes), (p) => p in files);
-  const k = [entry.sha, ...dash.sources.map((s) => files[s.file]?.sha ?? "")].join(":");
-  const hit = cache.get(k);
-  if (hit) return hit;
   const data = await loadData(dash, readFile);
   if (cache.size > 50) cache.clear();
   cache.set(k, data);
@@ -51,20 +51,21 @@ export const data: Kind = {
     const dash = parseDash(new TextDecoder().decode(files.get(DASH_FILE)!), (p) => files.has(p));
     let bytes = 0;
     let rows = 0;
+    const columns = new Map<string, Wire["columns"]>();
     for (const s of dash.sources) {
       const b = files.get(s.file)!;
       bytes += b.byteLength;
       if (bytes > MAX_SOURCE_BYTES) throw new PageError("data_too_large", 400, `more than ${MAX_SOURCE_BYTES} bytes of data`);
-      rows += readSource(s, new TextDecoder().decode(b)).rows.length;
+      const w = readSource(s, new TextDecoder().decode(b));
+      rows += w.rows.length;
+      columns.set(s.id, w.columns);
     }
     if (rows > 60_000) throw new PageError("data_too_large", 400, `${rows} rows across sources`);
     for (const f of dash.filters) {
-      const src = dash.sources.find((s) => s.id === f.source)!;
-      const cols = readSource(src, new TextDecoder().decode(files.get(src.file)!)).columns;
-      for (const c of f.columns) if (!cols.some((x) => x.name === c)) throw new PageError("data_unknown_column", 400, `filter ${f.id}: ${c} is not in ${src.id}`);
+      const cols = columns.get(f.source)!;
+      for (const c of f.columns) if (!cols.some((x) => x.name === c)) throw new PageError("data_unknown_column", 400, `filter ${f.id}: ${c} is not in ${f.source}`);
     }
     // A block that cannot be drawn still publishes (its box says why); say so now.
-    const columns = new Map(dash.sources.map((s) => [s.id, readSource(s, new TextDecoder().decode(files.get(s.file)!)).columns]));
     const warnings: Warning[] = [];
     for (const b of dash.blocks) {
       const p = problemOf(b, dash, (id) => columns.get(id));
