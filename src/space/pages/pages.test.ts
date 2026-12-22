@@ -115,6 +115,25 @@ describe("store", () => {
     expect(objects.map.size).toBe(0);
   });
 
+  test("a publish and a cleanup at the same time: no stored file is lost, and two first publishes get two names", async () => {
+    const { store, objects } = setup();
+    // A slow disk: every write lets the other work run.
+    const put = objects.put.bind(objects);
+    objects.put = async (sha, bytes) => {
+      await put(sha, bytes);
+      await Bun.sleep(1);
+    };
+    const upload = (text: string) => ({ hint: "a.html", uploads: [{ path: "index.html", bytes: enc(text) }, { path: "b.css", bytes: enc(`${text} css`) }] });
+    const [one, two] = await Promise.all([store.publish(upload("1")), store.publish(upload("2")), (async () => { for (let i = 0; i < 5; i++) { await Bun.sleep(1); await store.gc(); } })()]);
+    expect([one.name, two.name]).toEqual(["a", "a-2"]);
+    for (const site of [one, two]) for (const f of Object.values(store.files(site.name)!.files)) expect(objects.map.has(f.sha)).toBe(true);
+    // A publish that fails does not hold up the next one.
+    objects.put = async () => { throw new Error("disk full"); };
+    await expect(store.publish(upload("3"))).rejects.toThrow("disk full");
+    objects.put = put;
+    expect((await store.publish(upload("4"))).name).toBe("a-3");
+  });
+
   test("names: free from the hint, a random tail for secret links, exact when asked", async () => {
     const { store } = setup();
     const up = () => [{ path: "index.html", bytes: enc("x") }];

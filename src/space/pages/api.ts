@@ -287,7 +287,7 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
         if (f.from !== undefined && (typeof f.from !== "string" || !isAbsolute(f.from))) throw new PageError("bad_request", 400, "from: an absolute path");
         const from = typeof f.from === "string" ? f.from : wpagesData;
         if (!from) throw new PageError("bad_request", 400, "from: the app's data directory");
-        const report = await importWpages({ store, config, from, dryRun: f.dryRun === true });
+        const report = await store.exclusive(() => importWpages({ store, config, from, dryRun: f.dryRun === true }));
         if (!report.dryRun) gcLater();
         return json({ ok: true, report });
       }),
