@@ -219,7 +219,7 @@ space backup ls                       # 每个 app 数据的快照
 后续工作，大致按顺序：
 
 - [ ] **资源上限**：受托管应用的 unit 里的资源上限。
-- [ ] **Skills 与记忆挂载**：让 manifest 里的 `memory:` 以及定时 agent 任务上的 `skills:` 生效。共享 skill 和各 app 的 skill 已链接到 `<workspace>/.claude/skills/`，manifest 的 `skills:` 也已解析并注入 agent 对话轮次。
+- [ ] **定时 agent 任务上的 skills 与记忆**：对话轮次已经挂载 manifest 里的 `memory:` 并列出 `skills:`，定时 agent 任务两者都还没有。
 - [ ] **托管 blob API**：在已经开通的对象存储之上加索引表、流式路由和预签名。
 - [ ] **App 工具链**：`schema/space.schema.json`、`validate` 和 `/api/spec`。
 

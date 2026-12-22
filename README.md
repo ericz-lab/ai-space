@@ -219,7 +219,7 @@ In place: the scheduler (schedules and event triggers), the bus, storage (databa
 Next, roughly in order:
 
 - [ ] **Resource limits** in the unit of a supervised app.
-- [ ] **Skills and memory mounting**: apply `memory:` from the manifest and `skills:` on scheduled agent tasks. Shared and app skills are already linked into `<workspace>/.claude/skills/`, and manifest `skills:` is resolved and injected into agent chat turns.
+- [ ] **Skills and memory on scheduled agent tasks**: chat turns already mount the manifest's `memory:` and list its `skills:`; scheduled agent tasks do neither yet.
 - [ ] **Managed blob API**: index table, streaming routes and presigning on top of the blob stores that are already provisioned.
 - [ ] **App tooling**: `schema/space.schema.json`, `validate` and `/api/spec`.
 
