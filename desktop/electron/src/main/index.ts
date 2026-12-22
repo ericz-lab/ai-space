@@ -530,6 +530,9 @@ function openMainWindow(): void {
   });
   win.on("closed", () => {
     win = null;
+    // Without the tray nothing leads back here. The hidden helpers (Quick Chat, the screenshot editor, voice's
+    // overlay) and the ornaments are windows too, so `window-all-closed` may never come.
+    if (platform !== "darwin" && !settings.menuBar && !quitting && !quiet) app.quit();
   });
   // The bar follows the window: no room for the traffic lights in full screen, Restore when maximized.
   const w = win;

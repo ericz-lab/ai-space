@@ -631,7 +631,8 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   in screen points with `--zoom`, and the window's state pushed to the page for the Windows
   caption's Restore glyph; Magpie keeps its 96 px inset in full screen, this bar does not.
 - **Window.** Closing the window hides it (the client keeps running while the tray icon is on, and
-  always on macOS). The Dock or taskbar opens it again. There is a single instance.
+  always on macOS; on Windows and Linux with the icon off, closing it quits the client, whatever
+  else of it is open). The Dock or taskbar opens it again. There is a single instance.
 - **`aispace://` links.** The client registers for them (`package.ts` declares the scheme too):
   - `show`
   - `open?app=<id>` (a built-in's name, `settings` or `builtin:settings`, opens that built-in's tab)
