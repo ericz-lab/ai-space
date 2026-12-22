@@ -29,7 +29,8 @@ export function WorktreeChips({ topicId, archived, working, refreshKey }: { topi
     const mine = ++request.current;
     getJson<{ worktrees: WorktreeView[] }>(`/api/worktrees?topic=${topicId}`)
       .then((d) => mine === request.current && setRows(d.worktrees))
-      .catch(() => mine === request.current && setRows([]));
+      // Unread this time: the last rows stay, and with them an open Changes sheet and the comment being written in it.
+      .catch(() => {});
   };
   useEffect(() => {
     setRows([]);

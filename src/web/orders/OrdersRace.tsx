@@ -28,7 +28,8 @@ export function RaceBlocks({ session, working, refreshKey }: { session: string |
     const mine = ++request.current;
     getJson<{ races: RaceView[] }>(`/api/delegations/races?session=${encodeURIComponent(session)}`)
       .then((d) => mine === request.current && setRaces(d.races))
-      .catch(() => mine === request.current && setRaces([]));
+      // Unread this time: the last races stay, and with them an open Changes sheet and the comment being written in it.
+      .catch(() => {});
   };
   useEffect(() => setRaces([]), [session]);
   useEffect(load, [session, refreshKey]);
