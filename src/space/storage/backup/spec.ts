@@ -27,6 +27,11 @@ export function parseBackupSpec(raw: unknown, ctx = "backup"): BackupSpec {
   if (r.timezone !== undefined) {
     if (typeof r.timezone !== "string" || !r.timezone.trim()) throw new Error(`${ctx}.timezone must be an IANA name`);
     timezone = r.timezone.trim();
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+    } catch {
+      throw new Error(`${ctx}.timezone: no time zone "${timezone}"; it must be an IANA name such as Europe/Berlin`);
+    }
   }
   let schedule: string | undefined;
   if (r.schedule !== undefined) {
