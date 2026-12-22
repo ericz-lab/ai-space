@@ -135,7 +135,6 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   // Which conversations were told to stop, and one whose stop did not reach the Space.
   const [stopping, setStopping] = useState<Record<string, boolean>>({});
   const [stopFailed, setStopFailed] = useState("");
-  const [recentFailed, setRecentFailed] = useState(false);
   const [histFailed, setHistFailed] = useState(false);
   const [imageDrafts, setImageDrafts] = useState<Record<string, ChatImage[]>>({});
   const [imageError, setImageError] = useState("");
@@ -170,7 +169,9 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   const histRef = useRef(hist);
   histRef.current = hist;
   // The sidebar's recent sessions of the shown agent; refreshed when it changes and when a turn ends.
-  const [recent, setRecent] = useState<ChatSession[] | null>(null);
+  // Kept with the agent they were read for: another agent's never show, also when its own cannot be read.
+  const [recentOf, setRecentOf] = useState<{ key: string; sessions: ChatSession[]; failed: boolean } | null>(null);
+  const recent = recentOf?.key === agent.id ? recentOf.sessions : null;
   const modelRef = useRef(model);
   const permRef = useRef(perm);
   useEffect(() => {
@@ -799,11 +800,11 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   };
 
   useEffect(() => {
-    if (!open || conv.busy) return;
+    if (!open || (conv.busy && recent)) return;
     let live = true;
     getJson<{ sessions: ChatSession[] }>(`${base}/sessions`)
-      .then((j) => { if (live) { setRecent(j.sessions); setRecentFailed(false); } })
-      .catch(() => { if (live) { setRecent((cur) => cur ?? []); setRecentFailed(true); } });
+      .then((j) => { if (live) setRecentOf({ key, sessions: j.sessions, failed: false }); })
+      .catch(() => { if (live) setRecentOf((cur) => ({ key, sessions: cur?.key === key ? cur.sessions : [], failed: true })); });
     return () => { live = false; };
   }, [open, key, base, conv.busy, conv.sid]);
 
@@ -969,7 +970,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
         <ChatSearch agents={agents} current={key} onOpen={(hit) => void openHit(hit)} onActive={setSearching} className="chat-side-search" />
         {!searching && <p className="chat-side-head">{t("chat.recent")}</p>}
         {!searching && <div className="chat-side-sessions">
-          {recent?.length === 0 && (recentFailed ? <Notice tone="danger" className="hist-empty">{t("chat.sessionsFailed")}</Notice> : <EmptyState small className="hist-empty" title={t("chat.noSessions")} />)}
+          {recent?.length === 0 && (recentOf?.failed ? <Notice tone="danger" className="hist-empty">{t("chat.sessionsFailed")}</Notice> : <EmptyState small className="hist-empty" title={t("chat.noSessions")} />)}
           {recent?.map((s) => (
             <button key={s.sid} type="button" className={`chat-side-item${s.sid === conv.sid ? " on" : ""}`} aria-current={s.sid === conv.sid ? "page" : undefined} title={s.title || t("chat.untitled")} onClick={() => pickSession(s)}>
               {s.parent && <span className="chat-side-fork" title={t("chat.forked")} aria-label={t("chat.forked")}><Glyph name="fork" size={12} weight={1.3} /></span>}
