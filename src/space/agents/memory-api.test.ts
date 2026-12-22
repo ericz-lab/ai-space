@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdtemp, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -109,7 +110,13 @@ console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
     expect(helper.memory).not.toContain("laptop.md");
     expect(helper.memory).toContain("1 more fact is about other machines: laptop");
     expect(helper.memory).toContain(`(this machine is "box")`);
+    // Reading an agent's sessions mounts nothing: its memory directory is made by its first turn.
+    const memoryDir = join(f.home, "data", "notes", "memory");
+    expect((await fetch(new URL("/api/agents/notes/librarian/sessions", server.url))).status).toBe(200);
+    expect((await fetch(new URL("/api/agents/notes/librarian/sessions/s-0000001", server.url))).status).toBe(404);
+    expect(existsSync(memoryDir)).toBe(false);
     const own = await turn("notes/librarian");
+    expect(existsSync(memoryDir)).toBe(true);
     expect(own.addDir).toBe(join(f.home, "data", "notes", "memory"));
     expect(own.memory).toContain("(empty: no memories yet)");
     expect(await turn("notes/quiet")).toEqual({ addDir: null, tools: null, memory: null });
