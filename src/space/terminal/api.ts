@@ -7,6 +7,9 @@ import { error, json } from "../http.ts";
 
 export { sameOrigin };
 
+/** Through the hub's mirror (/api/peer/terminal/…). A Develop session is of this machine's own panel only: its shell and its CLI are not opened there. */
+const mirrored = (req: Request): boolean => new URL(req.url).pathname.startsWith("/api/peer/");
+
 /**
  * HTTP surface of the terminal, shaped as a Bun.serve `routes` table, plus
  * the one `websocket` handler the server needs.
@@ -118,8 +121,7 @@ export function createTerminalRoutes(opts: TerminalApiOptions): Routes {
         // Develop: chat or CLI
         if (body.cli !== undefined) {
           if (body.cli !== true || typeof body.develop !== "number" || !Number.isSafeInteger(body.develop) || body.develop <= 0) return error(400, "cli needs develop: a Develop session's id");
-          // This machine's own panel only: the hub's mirror (/api/peer/terminal/…) never starts one.
-          if (!opts.developCli || new URL(req.url).pathname.startsWith("/api/peer/")) return error(404, "the Develop page's CLI is not served here");
+          if (!opts.developCli || mirrored(req)) return error(404, "the Develop page's CLI is not served here");
           const cli = await opts.developCli(body.develop);
           if (!cli.ok) return error(cli.status, cli.error);
           let t: { id: string; ticket: string; expiresIn: number };
@@ -134,7 +136,7 @@ export function createTerminalRoutes(opts: TerminalApiOptions): Routes {
         }
         if (body.develop !== undefined) {
           if (typeof body.develop !== "number" || !Number.isSafeInteger(body.develop) || body.develop <= 0) return error(400, "develop must be a Develop session's id");
-          const dir = opts.developCwd ? await opts.developCwd(body.develop) : null;
+          const dir = opts.developCwd && !mirrored(req) ? await opts.developCwd(body.develop) : null;
           if (!dir) return error(404, `no Develop session #${body.develop} with a directory on this machine`);
           cwd = dir;
         }
