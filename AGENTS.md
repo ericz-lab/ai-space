@@ -30,7 +30,7 @@ An app is read and changed in its source checkout, never in a deployed copy, als
 ## Stack And Conventions
 
 - TypeScript, ESM imports; local imports include the `.ts` extension.
-- Bun 1.4.5+ (`.bun-version`) as runtime and package manager: `bun install`, `bun run`, `bun test`. Do not use npm, yarn, pnpm, node, ts-node, jest, or vitest.
+- Bun 1.4.5+ as runtime and package manager: `bun install`, `bun run`, `bun test`. Do not use npm, yarn, pnpm, node, ts-node, jest, or vitest.
 - Prefer Bun built-in APIs over packages (`Bun.serve`, `bun:sqlite`, `Bun.file`, `Bun.$`; Bun loads `.env` itself); the full list is in [CLAUDE.md](CLAUDE.md).
 - Configuration and secrets go through environment variables or `.env` (ignored by git).
 - Scripts and commands live in `package.json`, not only in chat history.
