@@ -218,6 +218,28 @@ describe("fixing", () => {
     expect([store.get(2)!.status, store.get(3)!.status]).toEqual(["review", "skipped"]);
   });
 
+  test("a fix that ends while a request's task is being made does not take the request without it", async () => {
+    const todo = fakeTodo();
+    let release: (() => void) | undefined;
+    const add = todo.sink.add.bind(todo.sink);
+    const { service, fixer, store } = setup({ todo });
+    await service.submit("ai-todo", body("one"), UA);
+    todo.sink.add = async (draft) => {
+      await new Promise<void>((r) => (release = r));
+      return add(draft);
+    };
+    const second = service.submit("ai-todo", body("two"), UA);
+    await until(() => release !== undefined);
+    await fixer.end("run-1", { text: RESULT("not-fixed") });
+    await service.idle();
+    expect(fixer.starts).toHaveLength(1);
+    expect(store.get(2)).toMatchObject({ status: "queued", todoId: null });
+    release!();
+    await second;
+    await until(() => store.get(2)!.status === "fixing");
+    expect(store.get(2)).toMatchObject({ runId: "run-2", todoId: 302 });
+  });
+
   test("later, then a batch from Settings; a run that errors is not fixed", async () => {
     const { service, fixer, store } = setup();
     store.saveSettings({ mode: "later" });

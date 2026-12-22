@@ -124,6 +124,8 @@ export class FeedbackService {
   private readonly now: () => number;
   /** Apps with a fix running, by app. */
   private readonly active = new Map<string, Promise<void>>();
+  /** Rows `submit` is still making the task or keeping the pictures of: no fix takes them yet. */
+  private readonly preparing = new Set<number>();
   private syncing: Promise<void> | null = null;
   private syncedAt = Number.NEGATIVE_INFINITY;
 
@@ -313,35 +315,47 @@ export class FeedbackService {
     if (repeated) return { id: repeated.id, status: repeated.status, todoId: repeated.todoId, todoUrl: repeated.todoUrl, repeated: true };
     if (this.store.countSince(app, this.now() - 3600_000) >= LIMITS.perHour) throw new FeedbackError(429, `at most ${LIMITS.perHour} requests per app in an hour`);
 
-    let row = this.store.add({ app, text, context, client: clientOf(ua), status: mode === "later" ? "later" : "queued", fixMachine, fixModel });
+    const { id } = this.store.add({ app, text, context, client: clientOf(ua), status: mode === "later" ? "later" : "queued", fixMachine, fixModel });
+    this.preparing.add(id);
+    try {
+      await this.prepare(id, info, images, s);
+    } finally {
+      this.preparing.delete(id);
+    }
+    // As it is now: a batch started from Settings may have taken a `later` one meanwhile.
+    if (this.store.get(id)!.status === "queued") this.schedule(app);
+    const row = this.store.get(id)!;
+    return { id, status: row.status, todoId: row.todoId, todoUrl: row.todoUrl };
+  }
+
+  /** What a stored request needs before a fix can take it: its pictures as files (Orders), or its ai-todo task. */
+  private async prepare(id: number, info: AppInfo, images: FeedbackImage[], s: FeedbackSettings): Promise<void> {
+    let row = this.store.get(id)!;
     // A fix on this machine is an order for the Fix Engineer: no task; the pictures are kept until it is handed over.
     if (this.viaOrders(row, s)) {
-      if (images.length) row = this.store.patch(row.id, { images: await this.keep(row.id, images) })!;
-      if (row.status === "queued") this.schedule(app);
-      return { id: row.id, status: this.store.get(row.id)!.status, todoId: null, todoUrl: null };
+      if (images.length) this.store.patch(id, { images: await this.keep(id, images) });
+      return;
     }
     // The task goes where the engineer will work, so the task and its fix are on one machine's list;
     // a machine without ai-todo leaves it to this space's own, then to any peer's.
-    const runOn = fixMachine ?? s.machine;
+    const runOn = this.machineOf(row, s);
     const sink = (runOn ? this.opts.todoAt?.(runOn) : undefined) ?? this.opts.todo();
     if (!sink) {
-      row = this.store.patch(row.id, { status: "recorded", note: "no ai-todo on this space or its peers" })!;
-      return { id: row.id, status: row.status, todoId: null, todoUrl: null };
+      this.store.patch(id, { status: "recorded", note: "no ai-todo on this space or its peers" });
+      return;
     }
     try {
-      const todoId = await sink.add({ title: todoTitle(row, titleFor(info, row)), notes: this.notes(row, info), tags: ["feedback", app] });
+      const todoId = await sink.add({ title: todoTitle(row, titleFor(info, row)), notes: this.notes(row, info), tags: ["feedback", row.app] });
       row = this.store.patch(row.id, { todoId, todoPeer: sink.peer, todoUrl: sink.url(todoId) })!;
     } catch (e) {
       // The feedback is kept; without a task the engineer has nothing to report to.
       this.log(`#${row.id}: no todo: ${(e as Error).message}`);
-      row = this.store.patch(row.id, { status: "recorded", note: `${TODO_FAILED}${(e as Error).message}`.slice(0, 500) })!;
-      return { id: row.id, status: row.status, todoId: null, todoUrl: null };
+      this.store.patch(id, { status: "recorded", note: `${TODO_FAILED}${(e as Error).message}`.slice(0, 500) });
+      return;
     }
     const fixer = this.fixerLine(row, s);
     await sink.plan(row.todoId!, todoPlan(row, titleFor(info, row), { images: images.length, fixer })).catch((e) => this.log(`#${row.id}: plan: ${(e as Error).message}`));
     if (images.length) await sink.record(row.todoId!, say(langOf(row), "screenshot"), images).catch((e) => this.log(`#${row.id}: picture: ${(e as Error).message}`));
-    if (row.status === "queued") this.schedule(app);
-    return { id: row.id, status: this.store.get(row.id)!.status, todoId: row.todoId, todoUrl: row.todoUrl };
   }
 
   /**
@@ -448,7 +462,7 @@ export class FeedbackService {
   private schedule(app: string): void {
     if (this.active.has(app)) return;
     const s = this.settings();
-    const queued = this.store.list({ app, status: ["queued"], limit: 100 }).reverse();
+    const queued = this.store.list({ app, status: ["queued"], limit: 100 }).filter((r) => !this.preparing.has(r.id)).reverse();
     if (!queued.length) return;
     const machine = this.machineOf(queued[0]!, s);
     const model = this.modelOf(queued[0]!, s);
