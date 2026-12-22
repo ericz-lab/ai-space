@@ -318,6 +318,7 @@ describe("files", () => {
       await symlink(join(root, "secret.txt"), join(dir, "out-link"));
       await symlink(root, join(dir, "out-dir"));
       await symlink(join(dir, "a.txt"), join(dir, "in-link"));
+      await symlink(join(dir, ".git"), join(dir, "src", "deep", "meta"));
     }
     p = service({ 970: { cwd: dir } });
   });
@@ -349,7 +350,7 @@ describe("files", () => {
   });
 
   test("traversal, .git and absolute paths outside are refused", async () => {
-    for (const bad of ["../secret.txt", "src/../../secret.txt", join(root, "secret.txt"), ".git/config", "src/\0x"]) {
+    for (const bad of ["../secret.txt", "src/../../secret.txt", join(root, "secret.txt"), ".git/config", ".GIT/config", "src/\0x"]) {
       await expect(p.file(970, bad)).rejects.toMatchObject({ status: 404 });
     }
     await expect(p.tree(970, "..")).rejects.toMatchObject({ status: 404 });
@@ -363,6 +364,8 @@ describe("files", () => {
     await expect(p.file(970, "out-link")).rejects.toMatchObject({ status: 404 });
     await expect(p.tree(970, "out-dir")).rejects.toMatchObject({ status: 404 });
     await expect(p.file(970, "out-dir/secret.txt")).rejects.toMatchObject({ status: 404 });
+    await expect(p.file(970, "src/deep/meta/config")).rejects.toMatchObject({ status: 404 });
+    await expect(p.tree(970, "src/deep/meta")).rejects.toMatchObject({ status: 404 });
     expect((await p.file(970, "in-link")).text).toBe("one\ntwo\nthree\n");
   });
 });

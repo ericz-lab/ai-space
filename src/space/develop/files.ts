@@ -42,14 +42,17 @@ export const FILE_LIMITS = {
 const IMAGES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif", ".bmp": "image/bmp", ".ico": "image/x-icon" };
 const BINARY_PROBE = 8000;
 
-const isGitDir = (rel: string) => rel.split(/[\\/]/).includes(".git");
+/** Any case: macOS and Windows find `.git` under `.GIT` too. */
+const isGitName = (name: string) => name.toLowerCase() === ".git";
+const isGitDir = (rel: string) => rel.split(/[\\/]/).some(isGitName);
 
 /** A path from the browser, relative to the session's directory, resolved and checked; the error never says why. */
 async function resolveIn(root: string, rel: string): Promise<string> {
   const clean = rel.replace(/^[\\/]+/, "");
   if (isGitDir(clean)) throw new PathError(404, `no such path in the session's directory: ${rel}`);
   const real = await inside([root], clean || ".");
-  if (!real) throw new PathError(404, `no such path in the session's directory: ${rel}`);
+  // The path it leads to as well: a symlink of another name may point into `.git`.
+  if (!real || isGitDir(relative((await inside([root], "."))!, real))) throw new PathError(404, `no such path in the session's directory: ${rel}`);
   return real;
 }
 
@@ -73,7 +76,7 @@ export async function listTree(root: string, rel: string): Promise<TreeListing> 
   if (!(await stat(dir)).isDirectory()) throw new PathError(400, `not a directory: ${rel}`);
   let names: string[];
   try {
-    names = (await readdir(dir)).filter((n) => n !== ".git");
+    names = (await readdir(dir)).filter((n) => !isGitName(n));
   } catch (e) {
     throw new PathError(403, `cannot read ${rel || "."}: ${(e as Error).message}`);
   }
