@@ -761,8 +761,16 @@ export class OrdersService {
           continue; // it ended just now: start the next turn
         }
       }
-      const message = messageOf(waiting);
-      const images = await this.images(waiting);
+      // As many of them, oldest first, as one message takes; the rest wait for this turn's end.
+      const batch = waiting.slice(0, 1);
+      for (const o of waiting.slice(1)) {
+        if (messageOf([...batch, o]).length > MAX_TURN_MESSAGE) break;
+        batch.push(o);
+      }
+      const one = messageOf(batch);
+      // An order as long as an order may be has no room for its label: the words go without it.
+      const message = one.length > MAX_TURN_MESSAGE ? plainTurnMessage(batch) : one;
+      const images = await this.images(batch);
       // The lead's team row: its model for a new conversation and its permission (the Director's, or the member's).
       const model = this.turnModel(topic, lead.member?.model ?? null);
       const { permissionMode, effort } = await this.turnSettings(topic, lead, model);
@@ -791,7 +799,7 @@ export class OrdersService {
         return;
       }
       const { runId } = turn;
-      this.store.taken(waiting.map((o) => o.id), runId);
+      this.store.taken(batch.map((o) => o.id), runId);
       if (room >= 1_000) this.store.transcriptGiven(topicId);
       this.store.patchTopic(topicId, { runId });
       this.store.touch(topicId);

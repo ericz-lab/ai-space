@@ -373,6 +373,26 @@ describe("director turns", () => {
     expect(h.store.waiting(1)).toEqual([]);
   });
 
+  test("waiting orders too long for one message go in turns; one with no room for its label goes without it", async () => {
+    const h = harness({ noSteer: true });
+    await h.service.submit({ text: "start" });
+    await h.service.idle();
+    const [a, b, c] = ["a".repeat(12_000), "b".repeat(12_000), "c".repeat(20_000)];
+    for (const words of [a, b, c]) await h.service.submit({ text: words!, topicId: 1 });
+    await h.service.idle();
+    for (let i = 0; i < 3; i++) {
+      h.turns[i]!.end("ok");
+      await h.service.idle();
+    }
+    expect(h.turns).toHaveLength(4);
+    const messages = h.turns.map((t) => t.turn.message);
+    expect(messages.every((m) => m.length <= 20_000)).toBe(true);
+    expect(messages[1]).toEndWith(`〕\n${a}`);
+    expect(messages[2]).toEndWith(`〕\n${b}`);
+    expect(messages[3]).toBe(c!);
+    expect(h.store.waiting(1)).toEqual([]);
+  });
+
   test("the turn ends between the busy answer and the steer: the order starts the next turn", async () => {
     // The steer finds the turn over: the runtime ended it the moment the message came.
     const h = harness({ decide: () => '{"continue": 1}', steer: (t) => { t.end("done", "sid-r"); throw new Error("the turn has ended"); } });
