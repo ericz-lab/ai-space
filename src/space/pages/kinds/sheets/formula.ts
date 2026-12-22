@@ -89,6 +89,7 @@ export function parseFormula(text: string, ctx: ParseContext): Parsed {
     if ((m = at(RE_OPEN))) {
       const a = cellAt(m[1]!);
       const c = colIndex(m[2]!.replace("$", ""));
+      if (c < 0) throw new FormulaError(`${m[2]} is not a column`);
       return node(a.r, a.c, MAX_ROW, c, true);
     }
     if ((m = at(RE_CELL))) {

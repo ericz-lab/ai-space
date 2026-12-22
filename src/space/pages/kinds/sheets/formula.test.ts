@@ -216,6 +216,14 @@ describe("formulas", () => {
     expect(b.sheets[0]!.cells[0]!.map((c) => (c && typeof c === "object" ? c.t ?? "" : ""))).toEqual(["d", "d", "", "p", "p", "d", "d"]);
   });
 
+  test("a range open to a column past the last one is a problem of its cell", () => {
+    const spec = parseSpec(JSON.stringify({ sheets: [{ id: "a", file: "a.csv" }] }), () => true);
+    const { book: b, problems } = buildWorkbook(spec, () => "1,=SUM(A1:ZZZ),=SUM(A1:A)", TODAY);
+    expect(problems.map((p) => `${p.cell} ${p.message}`)).toEqual(["B1 ZZZ is not a column"]);
+    expect(cellValue(b.sheets[0]!.cells[0]![1]).v).toEqual({ e: "#ERROR!" });
+    expect(cellValue(b.sheets[0]!.cells[0]![2]).v).toBe(1);
+  });
+
   test("problems: unreadable formulas, unknown functions, names and sheets, wrong argument counts", () => {
     const spec = parseSpec(JSON.stringify({ sheets: [{ id: "a", file: "a.csv" }] }), () => true);
     const { book: b, problems } = buildWorkbook(spec, () => `=SUM(1,,"=FOO(1)",=Nope!A1,=1+,=foo,=ROUND(),"=IF(1,2,3,4)"\n=SUM(A1,B1),x`, TODAY);
