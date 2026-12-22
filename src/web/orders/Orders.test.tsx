@@ -236,6 +236,13 @@ test("the rail: folding cards for the agents, the orders and the topic's facts a
   expect(rail()).not.toContain(">Agents<");
 });
 
+test("the picked delegation's card shows the run the centre follows", () => {
+  const pickedRun: LiveRun = { live: true, message: null, error: "", steps: [{ id: "tool:1", kind: "tool", name: "Bash", text: "bun test", output: "", state: "running" }] };
+  const html = rail({ delegations: [view(1), view(2)], picked: 1, pickedRun });
+  expect(html.match(/orders-card-line/g)).toHaveLength(1);
+  expect(html).toContain("Bash");
+});
+
 test("the rail's topic card shows Done only when the window says the topic can be marked done, in both languages", () => {
   expect(rail()).not.toContain(">Done<");
   const html = rail({ canFinish: true });
