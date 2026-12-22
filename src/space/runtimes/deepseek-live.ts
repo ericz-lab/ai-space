@@ -162,13 +162,19 @@ export class DshLive implements LiveProcess {
     this.dir = mkdtempSync(join(tmpdir(), "space-dsh-acp-"));
     const file = join(this.dir, "patch.yml");
     writeFileSync(file, buildAcpPatch({ persona: opts.turn.systemPrompt, provider: this.model.provider, model: this.model.model }), { mode: 0o600 });
-    this.proc = Bun.spawn([...opts.bin, "--profile", opts.profile, "--patch", file], {
-      cwd: opts.turn.cwd,
-      env: opts.turn.env ?? process.env,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    try {
+      this.proc = Bun.spawn([...opts.bin, "--profile", opts.profile, "--patch", file], {
+        cwd: opts.turn.cwd,
+        env: opts.turn.env ?? process.env,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    } catch (e) {
+      // A missing CLI or directory throws here, before exited() could remove the overlay.
+      rmSync(this.dir, { recursive: true, force: true });
+      throw e;
+    }
     const proc = this.proc;
     this.stderr = tail(proc.stderr);
     void readLines(proc.stdout, (line) => this.line(line))

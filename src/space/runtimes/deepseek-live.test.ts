@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createDeepseekHarness } from "./deepseek-harness.ts";
 import { acpModel, acpModelValue, buildAcpPatch, contentText, defaultAcpModel } from "./deepseek-live.ts";
 import { fakeDshBin } from "./testing-dsh.ts";
@@ -110,6 +113,20 @@ describe("ACP live chat", () => {
     const { done } = start(runtime, turn({ message: "look", images: [{ name: "probe.png", mediaType: "image/png", data }], env }));
     const { error } = await done;
     expect(error).toContain("does not support images");
+  });
+
+  test("a harness that cannot be started leaves no overlay directory behind", async () => {
+    const own = mkdtempSync(join(tmpdir(), "dsh-live-test-"));
+    const saved = process.env.TMPDIR;
+    process.env.TMPDIR = own;
+    try {
+      expect(() => start(make({ bin: ["/nonexistent/dsh"] }), turn({ systemPrompt: "secret persona" }))).toThrow();
+      expect(readdirSync(own)).toEqual([]);
+    } finally {
+      if (saved === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = saved;
+      rmSync(own, { recursive: true, force: true });
+    }
   });
 
   test("a stop before the prompt is sent ends the turn at once and keeps the process", async () => {
