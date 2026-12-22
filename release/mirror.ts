@@ -25,7 +25,7 @@
  * Environment: R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (a token for this one
  * bucket), and GH_TOKEN (or a signed-in `gh`). The cache purge of bucket.ai-space.me/releases/ runs
  * only when CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID are set; without them it is left to whoever
- * runs this (today the owner's Mac release job, after this run ends).
+ * runs this (today the owner's release job, after this run ends).
  *
  * `--dry-run` prints the plan and changes nothing; it reads the release from GitHub only and, when
  * the R2 variables are set, lists the bucket too (what is already there, what would be deleted).

@@ -13,7 +13,7 @@
 #
 # The Cloudflare cache purge of bucket.ai-space.me/releases/ is not done here: the repository has no
 # Cloudflare token. latest/ objects carry Cache-Control max-age=300, so the CDN serves the new ones
-# within five minutes anyway; whoever wants it at once (the owner's Mac release job) waits for this
+# within five minutes anyway; whoever wants it at once (the owner's release job) waits for this
 # run and purges then. Setting CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID in the environment below
 # makes mirror.ts purge itself.
 name: mirror

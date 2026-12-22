@@ -166,7 +166,7 @@ once: the installers and `space upgrade` read `latest/SHA256SUMS` or `manifest.j
 archive from `v<version>/`, and fall back to GitHub when the mirror holds a mismatch. A purge of
 `bucket.ai-space.me/releases/` is still the quickest way to make the download links show the new
 release: `mirror.ts` purges when `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID` are set; the
-repository has neither yet, so the owner's Mac release job purges after the mirror run ends.
+repository has neither yet, so the owner's release job purges after the mirror run ends.
 
 Every step is a script in the repository, so the same commands run locally:
 `bun release/server.ts --out <dir> --os <os> --arch <arch>`, `bun release/smoke.ts <archive>`,
@@ -525,9 +525,9 @@ What has to follow this change, and is not done by it:
   the version>` no longer works (no such file on GitHub) and goes to the release page or the mirror
   instead. From the release after 0.4.1 it lists no Windows Arm client and no Mac `.zip`
   (`ai-space-desktop-windows-arm64.exe`, `ai-space-desktop-macos-<arch>.zip` leave `latest/`).
-- **The owner's Mac release job** (`jobs/github-release/run.ts`, the `github-release` Task Shelf
+- **The owner's release job** (`jobs/github-release/run.ts`, the `github-release` Task Shelf
   job): it publishes the draft and then ran its own `mirror.ts`, which downloaded the whole release
-  and uploaded it again from the Mac. Publishing now starts `mirror.yml`, so the job stops calling
+  and uploaded it again over a home connection. Publishing now starts `mirror.yml`, so the job stops calling
   its `mirror.ts`; it waits for that run (`gh run list -R ericz-lab/ai-space --workflow mirror.yml
   --event release -L 1`, then `gh run watch <id> --exit-status`) and, when it succeeds, purges the
   cache of `bucket.ai-space.me/releases/` as before (`cf cache purge … --body

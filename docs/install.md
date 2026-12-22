@@ -511,7 +511,7 @@ Not there yet on Windows: an app run on its own (`space app mode APP standalone`
 
 ## Outside this repository
 
-A release publishes AI Space Desktop and the Server on its own again (after 0.4.0, whose `install.sh` was a stub); what outside this repository has to follow, and this change does not do, is listed in [release.md](release.md#outside-this-repository): the install command, the two ways and the download links on ai-space.me, the owner's Mac release job (the R2 mirror now runs in GitHub Actions, [release.md](release.md#the-r2-mirror)), and the download counter's names.
+A release publishes AI Space Desktop and the Server on its own again (after 0.4.0, whose `install.sh` was a stub); what outside this repository has to follow, and this change does not do, is listed in [release.md](release.md#outside-this-repository): the install command, the two ways and the download links on ai-space.me, the owner's release job (the R2 mirror now runs in GitHub Actions, [release.md](release.md#the-r2-mirror)), and the download counter's names.
 
 ## Reinstall and recovery
 
