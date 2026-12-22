@@ -284,3 +284,12 @@ export function approvalTitle(input: unknown): string {
   const value = i.command ?? i.file_path ?? i.notebook_path ?? i.path ?? i.url ?? i.query ?? i.pattern ?? i.plan;
   return (typeof value === "string" ? value : JSON.stringify(input)).slice(0, 2000);
 }
+
+/** Tool calls a chat process remembers for a later event that names one (an approval, a job): the newest, as a chat can live for days. */
+const MAX_REMEMBERED_CALLS = 500;
+
+/** Remember a tool call by its id; past the cap the oldest is forgotten. */
+export function rememberCall<T>(calls: Map<string, T>, id: string, call: T): void {
+  calls.set(id, call);
+  if (calls.size > MAX_REMEMBERED_CALLS) calls.delete(calls.keys().next().value!);
+}

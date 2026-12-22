@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, readLines, tail, type LiveProcess } from "./live.ts";
+import { approvalTitle, liveFingerprint, LIVE_STOP_GRACE_MS, PendingApprovals, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
 import { quiet } from "./process.ts";
 import type { ApprovalDecision, ChatCallbacks, ChatHandle, ChatTurn } from "./types.ts";
 import { clipOutput } from "./tool-text.ts";
@@ -377,7 +377,7 @@ export class DshLive implements LiveProcess {
     }
     if (u.sessionUpdate === "tool_call" && u.toolCallId) {
       const input = u.rawInput ?? {};
-      this.tools.set(u.toolCallId, { title: String(u.title ?? u.name ?? "Tool"), ...(u.name ? { name: u.name } : {}), input });
+      rememberCall(this.tools, u.toolCallId, { title: String(u.title ?? u.name ?? "Tool"), ...(u.name ? { name: u.name } : {}), input });
       emit({ type: "assistant", message: { content: [{ type: "tool_use", id: u.toolCallId, name: u.name ?? u.title ?? "tool", input }] } });
       return;
     }
