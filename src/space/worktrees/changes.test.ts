@@ -161,6 +161,12 @@ describe("the diff", () => {
     expect(d.files[0]!.omitted).toBeUndefined();
     expect(d.files.at(-1)!.omitted).toBe("budget");
     expect(d.files.every((f) => f.additions === 2000)).toBe(true);
+    // Not added to git yet, the same files stop at the same total.
+    await git(b.path, "reset", "-q");
+    const u = await readDiff(b);
+    expect(u.files.every((f) => f.untracked && f.additions === 2000)).toBe(true);
+    expect(u.files[0]!.hunks).toHaveLength(1);
+    expect(u.files.filter((f) => f.omitted === "budget").map((f) => f.path)).toEqual(["f10.txt", "f11.txt"]);
   });
 
   // The stand-in for git is a shell script.

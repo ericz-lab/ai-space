@@ -14,7 +14,7 @@ import type { Worktree } from "./store.ts";
  *
  * Nothing unbounded is read: a binary file is named and counted, not shown; a file with more
  * changed lines or patch text than `DIFF_LIMITS` allows is named with its counts and no hunks; the
- * patch text read in all stops at `totalBytes`, and the files after that are named only; past
+ * patch text read in all, untracked files' lines included, stops at `totalBytes`, and the files after that are named only; past
  * `files` files the rest are counted in `more`.
  */
 
@@ -131,8 +131,8 @@ export async function readRange(cwd: string, range: string[], opts: { untracked:
   const all = [...tracked, ...untracked].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const files = all.slice(0, DIFF_LIMITS.files);
   const listed = new Set(files);
-  await readPatches(cwd, range, tracked.filter((f) => listed.has(f) && !f.omitted));
-  for (const f of untracked) if (listed.has(f)) await readUntracked(cwd, f);
+  let left = DIFF_LIMITS.totalBytes - (await readPatches(cwd, range, tracked.filter((f) => listed.has(f) && !f.omitted)));
+  for (const f of untracked) if (listed.has(f)) left -= await readUntracked(cwd, f, left);
   const totals = { files: files.length, additions: 0, deletions: 0 };
   for (const f of files) {
     totals.additions += f.additions ?? 0;
@@ -141,9 +141,9 @@ export async function readRange(cwd: string, range: string[], opts: { untracked:
   return { files, totals, more: all.length - files.length, limits: DIFF_LIMITS };
 }
 
-/** The hunks of these files, from one `git diff -p`, in git's order; what the total cut off is `budget`. */
-async function readPatches(cwd: string, range: string[], files: DiffFile[]): Promise<void> {
-  if (!files.length) return;
+/** The hunks of these files, from one `git diff -p`, in git's order; what the total cut off is `budget`. Returns the bytes of patch text read. */
+async function readPatches(cwd: string, range: string[], files: DiffFile[]): Promise<number> {
+  if (!files.length) return 0;
   const spec = files.flatMap((f) => (f.oldPath ? [f.oldPath, f.path] : [f.path])).map(literal);
   const r = await readCapped(cwd, ["-c", "core.quotePath=false", "diff", ...DIFF_OPTS, "--patch", "--unified=3", ...range, "--", ...spec], DIFF_LIMITS.totalBytes);
   const sections = splitSections(r.text);
@@ -171,44 +171,54 @@ async function readPatches(cwd: string, range: string[], files: DiffFile[]): Pro
     }
     f.hunks = p.hunks;
   }
+  return r.bytes;
 }
 
-/** An untracked file as an added one: its lines, unless it is binary or too large. */
-async function readUntracked(cwd: string, f: DiffFile): Promise<void> {
+/**
+ * An untracked file as an added one: its lines, unless it is binary, too large, or past the `left`
+ * bytes of the total (then counted only). Returns the bytes of the lines it shows.
+ */
+async function readUntracked(cwd: string, f: DiffFile, left: number): Promise<number> {
   const full = join(cwd, f.path);
   const st = await lstat(full).catch(() => null);
-  if (!st) return;
+  if (!st) return 0;
   let text: string;
   if (st.isSymbolicLink()) text = await readlink(full).catch(() => "");
   else {
-    if (!st.isFile()) return;
+    if (!st.isFile()) return 0;
     if (st.size > DIFF_LIMITS.fileBytes) {
       f.omitted = "large";
-      return;
+      return 0;
     }
     const bytes = new Uint8Array(await Bun.file(full).arrayBuffer());
     if (bytes.subarray(0, BINARY_PROBE).includes(0)) {
       f.binary = true;
       f.omitted = "binary";
       f.deletions = null;
-      return;
+      return 0;
     }
     text = new TextDecoder().decode(bytes);
   }
   if (text === "") {
     f.additions = 0;
-    return;
+    return 0;
   }
   const noEol = !text.endsWith("\n");
   const lines = (noEol ? text : text.slice(0, -1)).split("\n");
   f.additions = lines.length;
   if (lines.length > DIFF_LIMITS.fileLines) {
     f.omitted = "large";
-    return;
+    return 0;
+  }
+  const size = Buffer.byteLength(text);
+  if (size > left) {
+    f.omitted = "budget";
+    return 0;
   }
   const out: DiffLine[] = lines.map((l, i) => ({ kind: "add", old: null, new: i + 1, text: l.replace(/\r$/, "") }));
   if (noEol) out[out.length - 1]!.noEol = true;
   f.hunks = [{ header: `@@ -0,0 +1,${lines.length} @@`, oldStart: 0, oldLines: 0, newStart: 1, newLines: lines.length, lines: out }];
+  return size;
 }
 
 /** `--name-status -z`: `M\0path\0`, `R100\0old\0new\0`. */
@@ -348,7 +358,7 @@ async function isDir(path: string): Promise<boolean> {
  * ran out of time or failed before the end. The same
  * environment as `git()`: no prompt, no hook's repository variables, the C locale, a time limit.
  */
-async function readCapped(cwd: string, args: string[], maxBytes: number, timeoutMs = 30_000): Promise<{ text: string; cut: boolean }> {
+async function readCapped(cwd: string, args: string[], maxBytes: number, timeoutMs = 30_000): Promise<{ text: string; bytes: number; cut: boolean }> {
   let proc;
   try {
     proc = Bun.spawn(["git", ...args], { cwd, stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { ...cleanEnv(), GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", LC_ALL: "C" } });
@@ -381,5 +391,5 @@ async function readCapped(cwd: string, args: string[], maxBytes: number, timeout
   } finally {
     clearTimeout(timer);
   }
-  return { text, cut };
+  return { text, bytes: Math.min(bytes, maxBytes), cut };
 }
