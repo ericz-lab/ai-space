@@ -334,14 +334,18 @@ function mount(cfg: Config, errors: string[]): void {
   };
 
   // ---- pictures
+  // Pictures still being read count too: one paste can bring several at once.
+  let reading = 0;
   const addImage = (blob: Blob, name: string) => {
-    if (images.length >= 2) { message = { text: t("maxImages") }; render(); return; }
+    if (images.length + reading >= 2) { message = { text: t("maxImages") }; render(); return; }
     if (blob.size > MAX_IMAGE) { message = { text: t("imageTooLarge") }; render(); return; }
+    message = null;
     const reader = new FileReader();
+    reading++;
+    reader.onloadend = () => { reading--; };
     reader.onload = () => {
       const { data, bytes } = base64Of(String(reader.result));
       images.push({ name, type: blob.type, data, bytes });
-      message = null;
       render();
     };
     reader.readAsDataURL(blob);
