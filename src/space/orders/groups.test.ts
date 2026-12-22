@@ -335,6 +335,34 @@ describe("a group", () => {
     expect((await h.call("/api/orders/groups?archived=1")).body.groups.map((x: { id: number }) => x.id)).toEqual([g.id]);
   });
 
+  test("what a member was not given comes with its next turn: said while it answered, or before a turn that did not start", async () => {
+    const opts: Parameters<typeof harness>[0] = {};
+    const h = harness(opts);
+    const g = (await h.call("/api/orders/groups", "POST", { title: "Launch", members: ["director", "engineer", "designer"] })).body.group;
+    const say = async (text: string) => {
+      await h.call(`/api/orders/groups/${g.id}/messages`, "POST", { text });
+      await h.settle();
+    };
+    await say("plan the launch");
+    await say("@engineer keep it under 100 KB");
+    h.turns[0]!.end("Planned.", "dir-sid");
+    await h.settle();
+    h.turns[1]!.end("Noted.");
+    await h.settle();
+    opts.busy = true;
+    await say("@designer draw a red hero");
+    opts.busy = false;
+    await say("@designer try again");
+    expect(String(h.bodies.at(-1)!.message)).toContain("[Person] @designer draw a red hero");
+    h.turns.at(-1)!.end("Drawn.");
+    await h.settle();
+    await say("@director wrap up");
+    const wrap = String(h.bodies.at(-1)!.message);
+    expect(wrap).toContain("[Person] @engineer keep it under 100 KB");
+    expect(wrap).not.toContain("plan the launch");
+    expect(wrap).not.toContain("Planned.");
+  });
+
   test("a repeated id answers the first message; a turn that cannot start is recorded and the next one is taken", async () => {
     const h = harness({ busy: true });
     const g = (await h.call("/api/orders/groups", "POST", { title: "Busy", members: ["director", "engineer"] })).body.group;
