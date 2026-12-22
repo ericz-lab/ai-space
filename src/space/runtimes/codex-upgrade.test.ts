@@ -101,12 +101,14 @@ describe("codexUpgrade", () => {
 
   test("updates both machines, probes every tier there, never touches runtimes.yaml, restarts", () => withHome(async (home) => {
     const { run, calls } = fake();
-    const r = await codexUpgrade({ home, restart: true, log: () => {}, run });
+    let restarts = 0;
+    const r = await codexUpgrade({ home, restart: true, restartService: async () => void restarts++, log: () => {}, run });
     expect(r.failures).toEqual([]);
     expect(r.tiers.codex).toEqual({ basic: "my-luna", junior: "gpt-5.6-terra", intermediate: "gpt-6.1-sol", advanced: "gpt-6-astra" });
     expect(calls.filter((c) => c.includes(" update")).length).toBe(2);
     expect(calls.filter((c) => c.includes(" exec ")).length).toBe(8);
     expect(r.restarted).toBe(true);
+    expect(restarts).toBe(1);
     expect(await Bun.file(join(home, "runtimes.yaml")).text()).toBe(yaml);
   }));
 
@@ -114,8 +116,10 @@ describe("codexUpgrade", () => {
     const refused = await codexUpgrade({ home, log: () => {}, run: fake({ refuse: ["gpt-6.1-sol"] }).run });
     expect(refused.failures.map((f) => f.split(":")[0])).toEqual(["codex/intermediate", "codex/intermediate"]);
     const { run, calls } = fake();
-    await codexUpgrade({ home, dryRun: true, restart: true, log: () => {}, run });
-    expect(calls.some((c) => c.includes(" update") || c.includes(" exec ") || c.includes("systemctl"))).toBe(false);
+    let restarts = 0;
+    await codexUpgrade({ home, dryRun: true, restart: true, restartService: async () => void restarts++, log: () => {}, run });
+    expect(calls.some((c) => c.includes(" update") || c.includes(" exec "))).toBe(false);
+    expect(restarts).toBe(0);
   }));
 
   test("a tier model only models.dev prices is not unpriced; one neither prices is", () => withHome(async (home) => {
