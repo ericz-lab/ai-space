@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createPeerRoutes } from "./api.ts";
+import { PeerClient } from "./client.ts";
 import type { PeerHub } from "./hub.ts";
 import type { LayoutStore } from "../panel/layout.ts";
 import type { AppRegistry } from "../panel/registry.ts";
@@ -56,10 +57,19 @@ describe("a peer's icons and avatars arrive whole or not at all", () => {
   });
 
   test("fewer bytes than the peer declared is a 502", async () => {
-    const { routes } = routesAnswering(() => new Response(PNG.slice(0, 100), { headers: { "content-type": "image/png", "content-length": "4096" } }));
-    const res = await get(routes, ICON, { peer: "box", app: "ai-draw" }, "/api/peers/box/apps/ai-draw/icon");
-    expect(res.status).toBe(502);
-    expect((await res.json()).error).toContain("cut short");
+    // A peer whose connection closes after the first 100 of 4096 bytes, through the real client.
+    const head = "HTTP/1.1 200 OK\r\ncontent-type: image/png\r\ncontent-length: 4096\r\n\r\n";
+    const peer = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data(s) { s.write(head); s.write(PNG.slice(0, 100)); s.end(); } } });
+    try {
+      const client = new PeerClient({ name: "box", url: `http://127.0.0.1:${peer.port}`, token: "t", headers: {}, refreshMs: 30_000 }, {});
+      const hub = { get: () => client } as unknown as PeerHub;
+      const routes = createPeerRoutes({ hub, layout: {} as LayoutStore, registry: {} as AppRegistry });
+      const res = await get(routes, ICON, { peer: "box", app: "ai-draw" }, "/api/peers/box/apps/ai-draw/icon");
+      expect(res.status).toBe(502);
+      expect((await res.json()).error).toContain("peer box unreachable");
+    } finally {
+      peer.stop(true);
+    }
   });
 
   test("the peer's own errors and an unknown peer keep their status", async () => {

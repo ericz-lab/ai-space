@@ -126,9 +126,10 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
 
   /**
    * An icon or an avatar: the whole picture or an error. Through `relayed` a body the link cuts short
-   * still ends as a complete 200, and a client that caches pictures (the Mac's and iPhone's icon
-   * stores) keeps the top part of an icon with nothing below for a day. A picture is small, so it
-   * is read here before anything is answered, and sent with its length.
+   * still ends as a complete 200, and a client that caches pictures (the iPhone's icon store) keeps the
+   * top part of an icon with nothing below for a day. A picture is small, so it is read here before
+   * anything is answered, where a cut body fails the read (over HTTPS and over a connection's channel
+   * alike), and sent with its length.
    */
   const picture =
     (timeoutMs: number): Handler =>
@@ -144,10 +145,8 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
       const path = u.pathname.replace(/^\/api\/peers\/[^/]+/, "/api/peer") + u.search;
       try {
         const up = await client.forward(req, path, { timeoutMs });
-        const declared = Number(up.headers.get("content-length") ?? NaN);
         const bytes = new Uint8Array(await up.arrayBuffer());
         if (bytes.byteLength > MAX_PICTURE_BYTES) return error(502, `peer ${client.name} answered a picture larger than ${MAX_PICTURE_BYTES} bytes`);
-        if (Number.isFinite(declared) && declared !== bytes.byteLength) throw new Error(`picture cut short: ${bytes.byteLength} of ${declared} bytes`);
         const headers = new Headers(up.headers);
         headers.set("content-length", String(bytes.byteLength));
         return new Response(bytes, { status: up.status, statusText: up.statusText, headers });
