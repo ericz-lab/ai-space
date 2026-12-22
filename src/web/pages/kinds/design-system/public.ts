@@ -11,7 +11,7 @@ import { STRINGS } from "./strings.ts";
 const sys = readData<SystemView>();
 const s = STRINGS[publicLang()];
 const file = (f: string) => f.split("/").map(encodeURIComponent).join("/");
-const book = new Book({
+new Book({
   host: document.getElementById("app")!,
   sys,
   t: (key, vars) => (s[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (vars && k in vars ? String(vars[k]) : m)),
@@ -25,6 +25,3 @@ const show = () => {
 };
 if (location.hash) requestAnimationFrame(() => requestAnimationFrame(show));
 window.addEventListener("hashchange", show);
-// Printing shows the book in the reader's mode as it is; frames print as they are drawn.
-window.addEventListener("beforeprint", () => book.root.classList.add("printing"));
-window.addEventListener("afterprint", () => book.root.classList.remove("printing"));

@@ -457,7 +457,7 @@ export class Dashboard {
     }
     if (bs.showData && b.type !== "table") {
       body.classList.add("dk-showdata");
-      body.innerHTML = this.dataTable(b, c, table);
+      body.innerHTML = this.dataTable(b, c);
       return;
     }
     const w = Math.max(160, bs.width || body.clientWidth || 300);
@@ -585,7 +585,7 @@ export class Dashboard {
     return `<div class="dk-tablewrap"><table class="dk-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody>${foot}</table></div>${more}`;
   }
 
-  private dataTable(b: Block, c: Computed, _t: Table): string {
+  private dataTable(b: Block, c: Computed): string {
     const { lang, t } = this.o;
     const v = dataView(b, c, t("data.other"));
     const head = v.header.map((h, i) => `<th class="${v.types[i] === "number" ? "num" : ""}">${esc(h)}</th>`).join("");

@@ -85,7 +85,6 @@
   .old-bar { display: flex; align-items: center; gap: 10px; padding: 6px 16px; background: var(--warn-bg); color: var(--warn-tx); font-size: 12px; }
   .old-bar span { flex: 1; }
 
-  .chips { list-style: none; margin: 0; padding: 0; display: contents; }
   .chip { display: inline-flex; align-items: center; gap: 6px; max-width: min(240px, 100%); height: 26px; padding: 0 4px 0 4px; border-radius: var(--r-pill); background: var(--accent-wash); color: var(--ink); font-size: 12px; }
   .chip.sm { height: 22px; padding-right: 8px; }
   .chip-n { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: var(--r-pill); background: var(--accent); color: var(--on-accent); font-weight: 500; flex: none; }
@@ -154,7 +153,6 @@
   .pop-chips .chip { padding-left: 8px; }
   .pop-note { margin: 0; font-size: 12px; }
   .anchor { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .anchor .chip { max-width: 100%; padding-left: 8px; }
   .tm { display: flex; flex-direction: column; gap: 6px; }
   .tm-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
   .tm-text { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
@@ -168,10 +166,6 @@
   .pop-send { width: 30px; height: 30px; flex: none; }
   .pop-send .ic { width: 16px; height: 16px; }
   .pop.sheet { left: 0 !important; right: 0; bottom: 0; top: auto !important; width: auto; max-height: 72%; border-radius: 16px 16px 0 0; }
-  .thread-link { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; align-self: flex-start; height: 24px; padding: 0 8px; border: 0; border-radius: var(--r-pill);
-    background: var(--accent-wash); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
-  .thread-link:hover { box-shadow: inset 0 0 0 1px var(--accent); }
-  .thread-link .sp-badge { height: 18px; font-size: 11px; }
 
   /* panels over the page: the conversation and the versions */
   .panel { position: absolute; z-index: 4; display: flex; flex-direction: column; max-height: calc(100% - 20px); box-shadow: var(--pop-shadow), 0 0 0 1px var(--line); }
@@ -186,14 +180,7 @@
   .sp-banner b { font-weight: 500; }
   .sp-banner p { margin: 2px 0 0; }
 
-  .msgs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
-  .msgs-empty { padding: 4px 0; }
-  .msg { display: flex; flex-direction: column; gap: 8px; }
-  .msg .sp-msg-me { display: flex; flex-direction: column; gap: 6px; white-space: pre-wrap; }
   .msg-chips { display: flex; flex-wrap: wrap; gap: 4px; white-space: normal; }
-  .msg-agent { display: flex; flex-direction: column; gap: 6px; }
-  .msg-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .msg-head .sp-hint { font-size: 12px; }
   .msg-reply { color: var(--body); line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
   .msg-reply a { color: var(--accent); }
   .msg-reply code { font-family: var(--font-mono); font-size: 12px; padding: 1px 4px; border-radius: var(--r-mark); background: var(--well); }
