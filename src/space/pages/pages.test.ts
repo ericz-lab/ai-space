@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { deflateRawSync } from "node:zlib";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import { apiRoutes, PREVIEW_CSP, previewHandler, refuseCrossOrigin, rootLinks } from "./api.ts";
@@ -298,6 +298,33 @@ describe("admin side", () => {
     const r = await (routes["/api/pages/sites/:name/chat"] as Routes[string]).POST!(req("/api/pages/sites/demo/chat", { method: "POST", body: JSON.stringify({ text: "x" }) }, { name: "demo" }));
     expect(r.status).toBe(503);
     expect(await r.json()).toEqual({ ok: false, error: "space_unavailable" });
+  });
+
+  test("export replaces a working copy, and refuses another folder that holds something", async () => {
+    const home = mkdtempSync(join(tmpdir(), "pages-export-"));
+    try {
+      const { store } = setup();
+      await store.publish({ name: "demo", uploads: [{ path: "index.html", bytes: enc("v1") }] });
+      const config = loadConfig(join(home, "data"), 8700, {});
+      const api = apiRoutes({ store, config, chat: new Conversations({ store, config, space: null }) }) as unknown as Routes;
+      const send = async (body: object) => {
+        const r = await api["/api/pages/sites/:name/export"]!.POST!(req("/api/pages/sites/demo/export", { method: "POST", body: JSON.stringify(body) }, { name: "demo" }));
+        return { status: r.status, body: (await r.json()) as { error?: string; dir?: string } };
+      };
+      expect((await send({})).status).toBe(200);
+      await Bun.write(join(config.workDir, "demo", "old.txt"), "x");
+      expect((await send({})).status).toBe(200);
+      expect(readdirSync(join(config.workDir, "demo"))).toEqual(["index.html"]);
+
+      const mine = join(home, "documents");
+      await Bun.write(join(mine, "thesis.txt"), "years of work");
+      for (const to of [mine, join(mine, "thesis.txt"), config.workDir]) expect(await send({ to })).toMatchObject({ status: 409, body: { error: "folder_not_empty" } });
+      expect(readFileSync(join(mine, "thesis.txt"), "utf8")).toBe("years of work");
+      expect((await send({ to: join(mine, "demo") })).status).toBe(200);
+      expect(readFileSync(join(mine, "demo", "index.html"), "utf8")).toBe("v1");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test("the chat route passes a whole-page request on", async () => {

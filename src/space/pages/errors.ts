@@ -27,6 +27,7 @@ export type BaseErrorCode =
   | "interrupted"
   | "reserved_path"
   | "import_source"
+  | "folder_not_empty"
   | "internal";
 
 export type ErrorCode = BaseErrorCode | (string & {});
@@ -61,5 +62,6 @@ export const BASE_ERROR_TEXT: Record<BaseErrorCode, string> = {
   chat_failed: "the conversation could not be started",
   interrupted: "the service restarted while the agent was working",
   import_source: "the import cannot read that source",
+  folder_not_empty: "the export writes only into a new or empty folder; name another one, or empty this one first",
   internal: "internal error",
 };

@@ -178,7 +178,7 @@ the screen with the view:
 | `show NAME` | one page: address, kind, versions, comments, where a message about it goes |
 | `versions NAME` | the versions kept, newest first, the current one marked, and who published each |
 | `rollback NAME VERSION` | the page's address shows VERSION |
-| `export NAME [--version N] [--to DIR]` | a version's files into a folder, by default `data/pages/work/NAME` (replaced), to edit and publish again |
+| `export NAME [--version N] [--to DIR]` | a version's files into a folder, by default `data/pages/work/NAME` (replaced), to edit and publish again; another DIR must be new or empty |
 | `rm NAME [--yes]` | delete the page and its versions |
 | `import wpages [--from DIR] [--dry-run]` | the app's pages into the Space (below) |
 

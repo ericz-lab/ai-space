@@ -7,7 +7,7 @@
 import { messageView, threadView, type Conversations, type LiveEvent } from "./chat.ts";
 import { isAbsolute, join } from "node:path";
 import { siteUrl, type Config } from "./config.ts";
-import { exportVersion } from "./export.ts";
+import { assertExportFolder, exportVersion } from "./export.ts";
 import { importWpages } from "./import.ts";
 import { PageError } from "./errors.ts";
 import { kindById } from "./kinds/index.ts";
@@ -274,6 +274,7 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
         if (f.version !== undefined && (typeof f.version !== "number" || !Number.isInteger(f.version))) throw new PageError("bad_request", 400, "version: an integer");
         if (f.to !== undefined && (typeof f.to !== "string" || !isAbsolute(f.to))) throw new PageError("bad_request", 400, "to: an absolute path");
         const dir = typeof f.to === "string" ? f.to : join(config.workDir, name);
+        await assertExportFolder(dir, config.workDir);
         const r = await exportVersion(store, name, dir, typeof f.version === "number" ? f.version : undefined);
         return json({ ok: true, dir, ...r });
       }),
