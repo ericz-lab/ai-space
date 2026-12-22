@@ -60,16 +60,15 @@ export function replaceToken(text: string, token: Pick<Token, "start" | "end">, 
  */
 export function promptHistory(transcript: string[], sent: string[], max = 100): string[] {
   const out: string[] = [];
-  const clean = (raw: string) => raw.replace(/^〔Request time:[^〕]*〕\s*/, "").trim();
   for (const raw of transcript) {
-    const p = clean(raw);
+    const p = raw.trim();
     if (!p) continue;
     const at = out.indexOf(p);
     if (at >= 0) out.splice(at, 1);
     out.push(p);
   }
   for (const raw of sent) {
-    const p = clean(raw);
+    const p = raw.trim();
     if (p && !out.includes(p)) out.push(p);
   }
   return out.slice(-max);

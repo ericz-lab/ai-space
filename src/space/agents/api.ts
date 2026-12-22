@@ -193,6 +193,20 @@ function spaceAgentPrompt(ws: Workspace): string {
   ].join("\n");
 }
 
+/** The line before each message of an intent's conversation, for the agent to read relative dates by. */
+const requestTime = (at: Date) => `〔Request time: ${at.toISOString()}〕`;
+const REQUEST_TIME_RE = /^〔Request time: [^〕\n]*〕\n\n/;
+
+/**
+ * A person's message as they wrote it: what the chat route put before it (the page context, the card
+ * changes note, an attachment, the request time) taken off, the blocks' values beside it.
+ */
+function personMessage(text: string): { text: string; context?: Anchor; attached?: Attach } {
+  const context = takeBlock(text, "context");
+  const attached = takeBlock(withoutChangesNote(context.text), "attached");
+  return { text: attached.text.replace(REQUEST_TIME_RE, ""), ...(context.value ? { context: context.value } : {}), ...(attached.value ? { attached: attached.value } : {}) };
+}
+
 type ResolvedAgent = {
   id: string;
   /** The manifest's declaration, for an app agent. */
@@ -451,7 +465,9 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     ? new SessionIndexer(opts.index, async (id, sid) => {
         const [app, name] = id.split("/");
         const agent = await resolveAgent(app ?? "", name ?? "").catch(() => null);
-        return agent ? transcriptOf(agent, sid) : null;
+        const messages = agent ? await transcriptOf(agent, sid) : null;
+        // What the person wrote is found and shown, not what was put before it.
+        return messages?.map((m) => (m.role === "user" ? { ...m, text: personMessage(m.text).text } : m)) ?? null;
       })
     : null;
   if (indexer) {
@@ -500,8 +516,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
 
   /**
    * A session's restored transcript with its cards; null without a transcript. A person's message is shown
-   * as they wrote it: the page context, the card changes note and an attachment ai-space put before it are
-   * taken off, the attachment kept as `attached`. `context` is the session's page context: its row's, else
+   * as they wrote it (`personMessage`), an attachment kept as `attached`. `context` is the session's page context: its row's, else
    * the one its first message carries (a session the retention no longer lists).
    */
   const sessionTranscript = async (agent: ResolvedAgent, sid: string, local: boolean): Promise<{ messages: SessionMessage[]; context: Anchor | null } | null> => {
@@ -512,10 +527,9 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     let carried: Anchor | undefined;
     const shown = messages.map((m): SessionMessage => {
       if (m.role !== "user") return m;
-      const anchored = takeBlock(m.text, "context");
-      carried ??= anchored.value;
-      const attached = takeBlock(withoutChangesNote(anchored.text), "attached");
-      return { ...m, text: attached.text, ...(attached.value ? { attached: attached.value } : {}) };
+      const { context, ...said } = personMessage(m.text);
+      carried ??= context;
+      return { ...m, ...said };
     });
     return { messages: transcriptCards(shown, cardsApp ? cardLink(cardsApp, local) : null), context: storedAnchor(agent.id, sid) ?? carried ?? null };
   };
@@ -664,7 +678,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
           // The request time travels with the message, not in the system prompt: a system prompt that
           // changes every turn defeats prompt caching and restarts the conversation's live process.
           agent.systemPrompt = [agent.systemPrompt, `User timezone: ${skillIntent.timezone}. Each message starts with its request time. Interpret relative dates in the user's timezone.`, context].filter(Boolean).join("\n\n");
-          stamp = `〔Request time: ${new Date().toISOString()}〕`;
+          stamp = requestTime(new Date());
         }
         // A chat runs where its app lives (docs/model-machines.md): another machine's runtime is that machine's agent.
         const onMachine = typeof body.model === "string" ? splitMachine(body.model) : undefined;

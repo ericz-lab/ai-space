@@ -55,9 +55,9 @@ describe("the token under the caret", () => {
 });
 
 describe("earlier prompts", () => {
-  const prompts = promptHistory(["first", "〔Request time: 2026-12-09T10:00:00Z〕\n\nsecond", "first"], ["third", ""]);
+  const prompts = promptHistory(["first", "second", "first"], ["third", ""]);
 
-  test("oldest first, each once at its newest place, stamps taken off", () => {
+  test("oldest first, each once at its newest place", () => {
     expect(prompts).toEqual(["second", "first", "third"]);
     expect(promptHistory([], Array.from({ length: 5 }, (_, i) => `p${i}`), 3)).toEqual(["p2", "p3", "p4"]);
     // A prompt sent here that the transcript holds keeps the transcript's place: a review sent from

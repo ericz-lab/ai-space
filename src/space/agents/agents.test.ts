@@ -175,6 +175,16 @@ describe("agents api", () => {
     ]);
   });
 
+  test("a restored message is the person's words, without the request time the turn carried", async () => {
+    const sid = "cafe0012-0000-4000-8000-000000000000";
+    const file = claudeTranscriptPath(appDir, sid, home);
+    await mkdir(join(file, ".."), { recursive: true });
+    const said = ["〔Request time: 2026-12-09T10:00:00.000Z〕\n\ntoday's news", "why does it say 〔Request time: x〕?"];
+    await writeFile(file, said.map((content) => JSON.stringify({ type: "user", message: { content } })).join("\n"));
+    const t = (await (await fetch(`${base}/api/agents/notes/librarian/sessions/${sid}`)).json()) as { messages: { text: string }[] };
+    expect(t.messages.map((m) => m.text)).toEqual(["today's news", said[1]!]);
+  });
+
   test("a picture the agent's reply named is served through its conversation, and no other file", async () => {
     const sid = "cafe0003-0000-4000-8000-000000000000";
     const picture = join(home, "work", "map 1.png");
