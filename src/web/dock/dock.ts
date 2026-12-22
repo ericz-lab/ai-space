@@ -206,6 +206,8 @@ function drawDock(core: ReturnType<typeof createDockCore>): void {
     place();
     movedOpen();
   });
+  // When a press last ended here: its own click, which follows at once, was already answered.
+  let releasedAt = -Infinity;
   const clickMain = () => {
     const primary = core.primary();
     if (primary) core.toggle(primary.id);
@@ -214,6 +216,7 @@ function drawDock(core: ReturnType<typeof createDockCore>): void {
     if (!drag || e.pointerId !== drag.id) return;
     const moved = drag.moved;
     drag = null;
+    releasedAt = performance.now();
     group.classList.remove("dragging");
     const app = core.app();
     if (moved) { if (app) write(positionKey(app), JSON.stringify(pos)); }
@@ -222,6 +225,12 @@ function drawDock(core: ReturnType<typeof createDockCore>): void {
   fab.addEventListener("pointercancel", (e) => { if (drag && e.pointerId === drag.id) { drag = null; group.classList.remove("dragging"); } });
   fab.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); clickMain(); }
+  });
+  // Firefox makes a click of space when it is let go, whatever its keydown did.
+  fab.addEventListener("keyup", (e) => { if (e.key === " ") e.preventDefault(); });
+  // A click without a press or a key: a screen reader, voice control, a script.
+  fab.addEventListener("click", (e) => {
+    if (e.detail === 0 && performance.now() - releasedAt > 500) clickMain();
   });
   // Double-click puts it back in its corner.
   fab.addEventListener("dblclick", () => {

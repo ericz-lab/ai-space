@@ -19,8 +19,12 @@ describe.skipIf(process.env.VERIFY_APP_E2E !== "1")("the dock in Chrome", () => 
       .bar input { flex: 1; } #send { width: 44px; height: 44px; }
       .toast { position: fixed; right: 12px; bottom: 80px; width: 220px; padding: 12px; background: #222; color: #fff; }
     </style></head><body><div class="bar"><input placeholder="Message"><button id="send">Send</button></div><script type="module">import { spaceDock } from "/dock.js";
+      // The dock's shadow root is closed: kept here for the tests to reach the button.
+      const attach = Element.prototype.attachShadow;
+      Element.prototype.attachShadow = function (init) { return (window.dockRoot = attach.call(this, init)); };
+      window.opened = 0;
       // One action, registered the way Fix this does.
-      spaceDock().register({ id: "fix", icon: "<svg></svg>", label: () => "Fix this", priority: 1, open() {}, close() {}, isOpen: () => false }, { app: "e2e" });
+      spaceDock().register({ id: "fix", icon: "<svg></svg>", label: () => "Fix this", priority: 1, open() { window.opened++; }, close() {}, isOpen: () => false }, { app: "e2e" });
     </script></body></html>`;
     server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => new URL(req.url).pathname === "/dock.js" ? new Response(js, { headers: { "content-type": "text/javascript" } }) : new Response(page, { headers: { "content-type": "text/html" } }) });
     browser = await launch((await findChrome())!);
@@ -39,7 +43,8 @@ describe.skipIf(process.env.VERIFY_APP_E2E !== "1")("the dock in Chrome", () => 
     const evaluate = async <T>(expression: string): Promise<T> =>
       (await browser.cdp.send<{ result: { value: T } }>("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId)).result.value;
     await evaluate(`new Promise((r) => { const t = () => window.__spaceDock?.anchor() ? setTimeout(r, 400) : setTimeout(t, 50); t(); })`);
-    return evaluate;
+    const input = (method: string, params: Record<string, unknown>) => browser.cdp.send(method, params, sessionId);
+    return Object.assign(evaluate, { input });
   };
   // What the button covers: the page element under its centre (the dock's own host when it covers nothing of the page's).
   const probe = `(() => { const a = window.__spaceDock.anchor(); const x = innerWidth - a.right - a.size / 2, y = innerHeight - a.bottom - a.size / 2;
@@ -66,6 +71,24 @@ describe.skipIf(process.env.VERIFY_APP_E2E !== "1")("the dock in Chrome", () => 
       expect((await evaluate<{ bottom: number }>(probe)).bottom).toBe(first.bottom);
     }, 30_000);
   }
+
+  test("a mouse press, a tap, a key and a bare click each open it once", async () => {
+    const page = await open(1440, 900);
+    const { x, y } = await page<{ x: number; y: number }>(`(() => { const a = window.__spaceDock.anchor(); return { x: innerWidth - a.right - a.size / 2, y: innerHeight - a.bottom - a.size / 2 }; })()`);
+    const opened = async () => { await Bun.sleep(100); return page<number>("window.opened"); };
+
+    await page(`window.dockRoot.querySelector(".fab").click()`);
+    expect(await opened()).toBe(1);
+    for (const type of ["mousePressed", "mouseReleased"]) await page.input("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    expect(await opened()).toBe(2);
+    await page.input("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await page.input("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await Bun.sleep(400);
+    expect(await opened()).toBe(3);
+    await page(`window.dockRoot.querySelector(".fab").focus()`);
+    for (const type of ["keyDown", "keyUp"]) await page.input("Input.dispatchKeyEvent", { type, key: " ", code: "Space", text: type === "keyDown" ? " " : undefined, windowsVirtualKeyCode: 32 });
+    expect(await opened()).toBe(4);
+  }, 30_000);
 
   test("a spot the person dragged it to is kept, controls or not", async () => {
     const evaluate = await open(375, 812);
