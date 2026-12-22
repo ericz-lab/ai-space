@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
-import { extractArchive, hashFile, listArchive } from "./archive.ts";
+import { extractArchive, hashFile, unpackedFiles } from "./archive.ts";
 import { listSnapshots, readSidecar } from "./catalog.ts";
 import type { BackupDeps } from "./run.ts";
 import { stagingRoot } from "./run.ts";
@@ -68,7 +68,7 @@ export async function verifyApp(deps: BackupDeps, app: string, opts: VerifyOptio
 
     const dir = join(work, "unpacked");
     await extractArchive(archivePath, dir);
-    const listed = new Set(await listArchive(archivePath));
+    const listed = new Set(await unpackedFiles(dir));
     const expected = new Set(sidecar.entries.map((e) => e.path));
     for (const p of expected) if (!listed.has(p)) defect(`missing from archive: ${p}`);
     for (const p of listed) if (!expected.has(p) && p !== MANIFEST_NAME) defect(`not in manifest: ${p}`);

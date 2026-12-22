@@ -11,7 +11,7 @@ import { jobFor } from "./cli.ts";
 import { listSnapshots, readSidecar } from "./catalog.ts";
 import { restoreSnapshot } from "./restore.ts";
 import { type BackupDeps, pruneApp, runBackup, stagingRoot } from "./run.ts";
-import { createArchive, listArchive } from "./archive.ts";
+import { createArchive, extractArchive, unpackedFiles } from "./archive.ts";
 import { excludeMatcher, splitPassword } from "./snapshot.ts";
 import { parseBackupSpec } from "./spec.ts";
 import { BackupStore } from "./store.ts";
@@ -247,11 +247,12 @@ describe("archive", () => {
     try {
       await expect(createArchive(join(dir, "missing"), join(dir, "a.tar.zst"))).rejects.toThrow(/tar exited/);
       await Bun.write(join(dir, "bad.tar.zst"), "not zstd");
-      await expect(listArchive(join(dir, "bad.tar.zst"))).rejects.toThrow(/zstd exited/);
+      await expect(extractArchive(join(dir, "bad.tar.zst"), join(dir, "bad"))).rejects.toThrow(/zstd exited/);
       await mkdir(join(dir, "stage"));
       await Bun.write(join(dir, "stage", "x.txt"), "x");
       await createArchive(join(dir, "stage"), join(dir, "ok.tar.zst"));
-      expect(await listArchive(join(dir, "ok.tar.zst"))).toEqual(["x.txt"]);
+      await extractArchive(join(dir, "ok.tar.zst"), join(dir, "ok"));
+      expect(await unpackedFiles(join(dir, "ok"))).toEqual(["x.txt"]);
     } finally {
       await removeTemp(dir);
     }
@@ -318,6 +319,23 @@ describe.skipIf(NO_ARCHIVE)("verify", () => {
     expect(v.checks).toContain("databases/main.db: integrity ok");
     expect((await deps.store.get(r.key))?.verifyOk).toBe(true);
     expect((await readSidecar(deps.target, r.key))?.verify).toEqual({ at: "2026-09-05T05:00:00.000Z", ok: true });
+  });
+
+  test("passes on file names outside ASCII in a process without a UTF-8 locale", async () => {
+    const dataDir = await seedApp("keep");
+    await Bun.write(join(dataDir, "sessions", "中文 笔记.txt"), "note");
+    const saved = Object.fromEntries(["LC_ALL", "LANG", "LC_CTYPE"].map((k) => [k, process.env[k]]));
+    for (const k of Object.keys(saved)) delete process.env[k];
+    process.env.LC_ALL = "C"; // as under launchd or systemd: tar then prints such names escaped
+    try {
+      const r = await runBackup(deps, { app: "keep", dataDir, spec: parseBackupSpec(undefined) });
+      expect((await readSidecar(deps.target, r.key))?.entries.some((e) => e.path.endsWith("中文 笔记.txt"))).toBe(true);
+      expect((await verifyApp(deps, "keep", { maxAgeMs: 48 * 3600_000, now: () => clock })).errors).toEqual([]);
+      expect((await deps.store.get(r.key))?.verifyOk).toBe(true);
+    } finally {
+      delete process.env.LC_ALL;
+      for (const [k, v] of Object.entries(saved)) if (v !== undefined) process.env[k] = v;
+    }
   });
 
   test("fails on a tampered archive and marks the snapshot", async () => {
