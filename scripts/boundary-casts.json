@@ -68,7 +68,7 @@
   "src/space/runtimes/agy-cli.ts": 1,
   "src/space/runtimes/agy-live.ts": 2,
   "src/space/runtimes/anthropic-api.ts": 2,
-  "src/space/runtimes/claude-code.ts": 4,
+  "src/space/runtimes/claude-code.ts": 3,
   "src/space/runtimes/codex-upgrade.ts": 1,
   "src/space/runtimes/deepseek-harness.ts": 1,
   "src/space/runtimes/deepseek-live.ts": 1,
