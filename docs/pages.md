@@ -183,7 +183,7 @@ the screen with the view:
 | `import wpages [--from DIR] [--dry-run]` | the app's pages into the Space (below) |
 
 The publish-page skill (`skills/publish-page/`, with one file per kind in `kinds/` and a complete
-example of each in `examples/`) is a shared skill of the platform now, linked into the workspace's `.claude/skills/` on boot; an
+example of each but the design in `examples/`; `kinds/design.md` holds a whole `canvas.json`) is a shared skill of the platform now, linked into the workspace's `.claude/skills/` on boot; an
 app's agent lists it as `space:publish-page`.
 
 ## Importing the app's pages

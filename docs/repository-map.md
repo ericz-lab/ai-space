@@ -179,7 +179,7 @@ Shared skills apps reference as `space:<name>`; one directory per skill with a `
 
 `notify/` tells an app's agent how to send a notification.
 
-`publish-page/` tells an agent how to publish a page with `space pages` and which of W-Pages' nine kinds to use (`kinds/<kind>.md`), with a complete example of each in `examples/` (docs/pages.md).
+`publish-page/` tells an agent how to publish a page with `space pages` and which of W-Pages' nine kinds to use (`kinds/<kind>.md`, and `SKILL.md` for a plain page), with a complete example of the others but the design in `examples/` (docs/pages.md).
 
 `space-app/templates/` is the spec-1 app `space app new` copies; `space-app/package-template/` is the spec-2 app `space app create` starts from, with `.github/workflows/release.yml`, the release workflow a published app copies.
 
