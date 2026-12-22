@@ -1,7 +1,7 @@
 /**
  * Data pages (dashboards and data reports): a page whose root has `dash.json` is drawn from data
  * files in the folder. The marker is declarative: the agent writes the data and what to show, the
- * viewer computes every number and chart from the rows (engine.ts) and draws them (web/kinds/data).
+ * viewer computes every number and chart from the rows (engine.ts) and draws them (src/web/pages/kinds/data).
  *
  * ```json
  * {

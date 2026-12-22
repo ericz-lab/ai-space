@@ -3,7 +3,7 @@
  * language and the CLI to English. `detail` carries machine facts (a path, a limit) and, for a
  * conversation that could not start, what the Space said.
  */
-/** The shared codes; a kind adds its own (src/kinds/<id>, `errors`), so any string is a code. */
+/** The shared codes; a kind adds its own (kinds/<id>, `errors`), so any string is a code. */
 export type BaseErrorCode =
   | "bad_request"
   | "bad_upload"
@@ -38,7 +38,7 @@ export class PageError extends Error {
   }
 }
 
-/** English text for each shared code; src/kinds/index.ts adds the kinds' (ERROR_TEXT). */
+/** English text for each shared code; kinds/index.ts adds the kinds' (ERROR_TEXT). */
 export const BASE_ERROR_TEXT: Record<BaseErrorCode, string> = {
   bad_request: "the request is malformed",
   bad_upload: "send multipart form data, a zip, or text/html",

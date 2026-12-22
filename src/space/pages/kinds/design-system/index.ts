@@ -1,6 +1,6 @@
 /**
  * Design-system pages: design-system.json at the root holds a brand's tokens, components and
- * assets (format.ts). The root shows the brand book (web/kinds/design-system/); under `_k/` are
+ * assets (format.ts). The root shows the brand book (src/web/pages/kinds/design-system/); under `_k/` are
  * the derived `tokens.css` and `tokens.json`, the font files (with CORS, for sandboxed frames and
  * other origins) and each component's preview with the tokens linked (`_k/component/<id>`).
  */
@@ -85,7 +85,7 @@ export const designSystem: Kind = {
     try {
       sys = await read(ctx.files, ctx.readFile);
     } catch (e) {
-      console.error(`[wpages] design system of ${ctx.site.name}`, e);
+      console.error(`[pages] design system of ${ctx.site.name}`, e);
     }
     if (!sys) return ctx.notice(502, "This design system cannot be shown right now", "这个设计系统暂时显示不了");
     return ctx.page({ title: sys.name, entry: new URL("../../../../web/pages/kinds/design-system/public.ts", import.meta.url), data: sys });

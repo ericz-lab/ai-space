@@ -29,7 +29,7 @@ export const ENGINEER_AGENT = `${SPACE_APP}/${ENGINEER_NAME}` as const;
 export const FIXER_NAME = "ui-fixer";
 export const FIXER_AGENT = `${SPACE_APP}/${FIXER_NAME}` as const;
 
-/** The page editor (docs/pages.md#the-editor): changes a page published in W-Pages. */
+/** The page editor (docs/pages.md#the-conversation): changes a page published in W-Pages. */
 export const PAGE_EDITOR_NAME = "page-editor";
 export const PAGE_EDITOR_AGENT = `${SPACE_APP}/${PAGE_EDITOR_NAME}` as const;
 
@@ -124,7 +124,7 @@ export function engineerAgentView(runtimes?: RuntimeRegistry, defaultModel?: str
 }
 
 /**
- * The space's page editor (docs/pages.md#the-editor): changes a page published in W-Pages when the
+ * The space's page editor (docs/pages.md#the-conversation): changes a page published in W-Pages when the
  * conversation that published it cannot be continued, on the page's files exported under
  * `data/pages/work/<name>/`. The pages service starts its turns; the person can chat with it too.
  */

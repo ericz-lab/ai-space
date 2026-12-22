@@ -1,6 +1,6 @@
 // Every page kind on the server: one line each, with its precedence (the highest marker present
-// wins). A new kind uncomments its reserved line; the blank lines around each keep branches that
-// add different kinds from conflicting. web/kinds/all.ts lists the same kinds.
+// wins). A new kind adds its line; the blank lines around each keep branches that
+// add different kinds from conflicting. src/web/pages/kinds/all.ts lists the same kinds.
 
 export { page } from "./page.ts"; // precedence 0, index.html
 

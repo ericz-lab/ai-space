@@ -1,7 +1,7 @@
 /**
  * Where a version came from: what the publishing CLI could see of its caller. An agent CLI exports
  * its conversation to the commands it runs (Claude Code `CLAUDE_CODE_SESSION_ID`, Codex
- * `CODEX_THREAD_ID`); ai-space may one day name the agent itself (`SPACE_AGENT_ID`, `<app>/<agent>`).
+ * `CODEX_THREAD_ID`); ai-space names the agent itself in the turns it runs (`SPACE_AGENT_ID`, `<app>/<agent>`).
  * W-Pages uses it to send a change request back into the conversation that made the page.
  */
 import { resolve } from "node:path";

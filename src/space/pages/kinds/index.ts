@@ -1,6 +1,6 @@
 /**
- * The page kinds, server side. To add a kind: write `src/kinds/<id>/index.ts` exporting a `Kind`
- * and list it in all.ts (one line). Its web side is listed in web/kinds/all.ts.
+ * The page kinds, server side. To add a kind: write `<id>/index.ts` here exporting a `Kind`
+ * and list it in all.ts (one line). Its web side is listed in src/web/pages/kinds/all.ts.
  */
 import { BASE_ERROR_TEXT } from "../errors.ts";
 import * as all from "./all.ts";

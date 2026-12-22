@@ -1,7 +1,7 @@
 /**
  * Motion pages: a page whose root has `film.json` is a short animated film. Each scene is an
  * ordinary HTML file of the page, drawn as a function of time: the player holds the clock and
- * seeks every scene to the exact moment it shows (src/kinds/motion/runtime.ts), so any time can be
+ * seeks every scene to the exact moment it shows (runtime.ts), so any time can be
  * shown again, frame for frame.
  *
  * ```json

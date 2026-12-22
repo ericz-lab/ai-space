@@ -100,7 +100,7 @@ export function cleanChips(raw: unknown): Chip[] {
 
 type Target = { sessions: string[]; hint?: string; source?: string };
 
-/** The built-in agent a page's new conversation starts with (docs/pages.md#the-editor). */
+/** The built-in agent a page's new conversation starts with (docs/pages.md#the-conversation). */
 export const PAGE_EDITOR: AgentRef = { app: SPACE_APP, agent: PAGE_EDITOR_NAME };
 
 export type ConversationsOptions = { store: Store; config: Config; space: Space | null; retryMs?: number; editor?: AgentRef; publish?: string };

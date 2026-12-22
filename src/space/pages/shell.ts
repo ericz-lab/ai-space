@@ -2,7 +2,7 @@
  * The public viewer shell: the self-contained page a kind serves at a page's root on the pages
  * port (and in the preview). It brings the theme (light and dark from the browser, as `--sv-*`
  * colors), the title chip, a toast, and the kind's script and CSS bundled from its web entry and
- * inlined; the kind's data goes in as JSON (`#wp-data`, read with web/shared/public.ts). Nothing
+ * inlined; the kind's data goes in as JSON (`#wp-data`, read with src/web/pages/shared/public.ts). Nothing
  * about comments or the app is in it.
  */
 const bundles = new Map<string, Promise<{ js: string; css: string }>>();

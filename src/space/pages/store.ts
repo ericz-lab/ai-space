@@ -57,12 +57,12 @@ export type Site = {
   versions: number;
   bytes: number;
   files: number;
-  /** The current version's kind (src/kinds): "page", "design", ... */
+  /** The current version's kind (kinds/): "page", "design", ... */
   kind: string;
   createdAt: number;
   updatedAt: number;
 };
-/** `kind`: the version's kind (src/kinds), from the marker file at its root. */
+/** `kind`: the version's kind (kinds/), from the marker file at its root. */
 export type Version = { num: number; bytes: number; files: number; note: string; origin: Origin | null; createdAt: number; current: boolean; kind: string };
 export type Upload = { path: string; bytes: Uint8Array };
 
@@ -172,7 +172,7 @@ const JUNK = /(^|\/)(\.DS_Store|Thumbs\.db|__MACOSX(\/.*)?|\.git(\/.*)?)$/;
 
 /**
  * Clean paths, drop junk, strip one shared top folder, and make a lone HTML file the index. The
- * marker file at the root decides the page's kind (src/kinds); that kind checks the files.
+ * marker file at the root decides the page's kind (kinds/); that kind checks the files.
  */
 export function normalize(uploads: Upload[]): Upload[] {
   return checkUpload(uploads).files;
@@ -192,7 +192,7 @@ export function checkUpload(uploads: Upload[]): { files: Upload[]; warnings: War
     htmls[0]!.path = "index.html";
   }
   if (!rooted()) throw new PageError("no_index");
-  // `_k/` belongs to the page's kind (src/kinds: `serveExtra`), never to a published file.
+  // `_k/` belongs to the page's kind (kinds/: `serveExtra`), never to a published file.
   const reserved = files.find((f) => f.path === "_k" || f.path.startsWith("_k/"));
   if (reserved) throw new PageError("reserved_path", 400, reserved.path);
   const byPath = new Map(files.map((f) => [f.path, f.bytes]));
@@ -333,7 +333,7 @@ export class Store {
       try {
         fn(name);
       } catch (e) {
-        console.error("[wpages] listener", e);
+        console.error("[pages] listener", e);
       }
     }
   }

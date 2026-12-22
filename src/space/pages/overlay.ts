@@ -1,5 +1,5 @@
 /**
- * The selection overlay, injected into HTML on the app port's preview route only (never on the
+ * The selection overlay, injected into HTML on the Server port's preview route only (never on the
  * pages port). The preview is sandboxed into an opaque origin, so the overlay and the page can
  * only talk to the viewer through postMessage. The overlay highlights and picks in select mode and
  * reports where tracked elements are; the viewer draws every pin, outline and popover itself, over

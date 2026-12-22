@@ -1,5 +1,5 @@
 /**
- * Pages' routes on the Server's own port (docs/pages.md#routes): the API, the sandboxed preview with
+ * Pages' routes on the Server's own port (docs/pages.md#as-built): the API, the sandboxed preview with
  * the selection overlay, and the conversation about each page. A browser write from another origin,
  * a sandboxed preview (`Origin: null`) included, is refused here as well as by the Server's own
  * guard. Errors are codes (errors.ts).
@@ -112,11 +112,11 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
       return await h(req);
     } catch (e) {
       if (e instanceof PageError) return fail(e);
-      console.error("[wpages]", e);
+      console.error("[pages]", e);
       return fail(new PageError("internal", 500));
     }
   };
-  const gcLater = () => void store.gc().catch((e) => console.error("[wpages] gc", e));
+  const gcLater = () => void store.gc().catch((e) => console.error("[pages] gc", e));
   const must = (name: string) => {
     const site = store.get(name);
     if (!site) throw new PageError("not_found", 404, name);
@@ -264,7 +264,7 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
         return json({ ok: true, version: found.num, kind: kind.id, data: kind.viewData ? await kind.viewData({ store, files: found.files, readFile }) : null });
       }),
     },
-    // A version's files as a folder: the working copy under the work directory by default (docs/pages.md#working-copies).
+    // A version's files as a folder: the working copy under the work directory by default (docs/pages.md#the-command).
     "/api/pages/sites/:name/export": {
       POST: wrap(async (req) => {
         const name = req.params.name!;

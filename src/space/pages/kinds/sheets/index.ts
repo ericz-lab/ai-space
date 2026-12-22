@@ -1,7 +1,7 @@
 /**
  * Spreadsheet pages: sheet.json at the root lists the sheets, each a CSV file of the page; cells
  * starting with `=` are formulas, worked out here (format.ts). The pages port shows the workbook
- * in its own viewer (web/kinds/sheets/public.ts) and `_k/csv/<sheet>.csv` gives a sheet with its
+ * in its own viewer (src/web/pages/kinds/sheets/public.ts) and `_k/csv/<sheet>.csv` gives a sheet with its
  * computed values.
  */
 import type { Kind, RootContext } from "../types.ts";
@@ -52,7 +52,7 @@ async function load(ctx: Pick<RootContext, "files" | "readFile" | "site">): Prom
   try {
     return await read(ctx.files, ctx.readFile);
   } catch (e) {
-    console.error(`[wpages] sheets of ${ctx.site.name}`, e);
+    console.error(`[pages] sheets of ${ctx.site.name}`, e);
     return null;
   }
 }

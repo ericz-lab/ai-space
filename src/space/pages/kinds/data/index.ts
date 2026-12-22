@@ -1,7 +1,7 @@
 /**
  * Data pages: dash.json at the root declares sources (CSV, TSV or JSON files of the folder),
  * filters and blocks; the viewer computes and draws every block from the rows (format.ts, engine.ts,
- * web/kinds/data). Under `_k/`: `source/<id>` (the file as published), `block/<id>.csv` (a block's
+ * src/web/pages/kinds/data). Under `_k/`: `source/<id>` (the file as published), `block/<id>.csv` (a block's
  * computed numbers, with the filters given in the query) and `check` (blocks that cannot be drawn).
  */
 import type { Kind, Warning } from "../types.ts";
@@ -77,7 +77,7 @@ export const data: Kind = {
     try {
       d = await read(ctx.files, ctx.readFile);
     } catch (e) {
-      console.error(`[wpages] dashboard of ${ctx.site.name}`, e);
+      console.error(`[pages] dashboard of ${ctx.site.name}`, e);
     }
     if (!d) return ctx.notice(502, "This dashboard cannot be shown right now", "这个看板暂时显示不了");
     return ctx.page({ title: d.dash.title || ctx.site.name, entry: new URL("../../../../web/pages/kinds/data/public.ts", import.meta.url), data: d });

@@ -1,5 +1,5 @@
 /**
- * `space pages import wpages` (docs/pages.md#import): the wpages app's pages, versions, files,
+ * `space pages import wpages` (docs/pages.md#importing-the-apps-pages): the wpages app's pages, versions, files,
  * comment threads, messages and conversation bindings, brought into the Space's own tables. The
  * app's database is copied (with its `-wal` and `-shm`) to a temporary directory and the copy is
  * read, so a running wpages is never written to; its files are read from `<from>/objects/`. Nothing
