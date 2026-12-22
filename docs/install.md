@@ -506,7 +506,7 @@ Not there yet on Windows: an app run on its own (`space app mode APP standalone`
 ## What is not covered yet
 
 - **The workspace `.env`.** `~/.ai-space/data/` is snapshotted daily to the R2 bucket once step 7 is done (see [backup.md](backup.md); `bun src/index.ts backups` lists them, `backup-verify` opens the newest). `~/.ai-space/.env` is never in a snapshot: keep a copy in the password manager.
-- **Handing a running machine over to `SPACE_SUPERVISOR=space`.** Done by hand, app by app, as [supervision.md](supervision.md#rollout) describes; a command that does it with a health check and a rollback is still to come. An app installer that writes its own unit must skip that when it sees `SPACE_SUPERVISOR=space` in its environment (`install-defaults` passes it), or its unit and the space's conflict.
+- **Handing a running machine over to `SPACE_SUPERVISOR=space` in one step.** It goes app by app with `space app supervise <app>`, which waits for health and rolls back ([supervision.md](supervision.md#hand-over)). An app installer that writes its own unit must skip that when it sees `SPACE_SUPERVISOR=space` in its environment (`install-defaults` passes it), or its unit and the space's conflict.
 - **PostgreSQL.** Only if an app declares `storage.database: postgres`: install the server, create a superuser for ai-space, set `SPACE_PG_ADMIN_URL`.
 
 ## Outside this repository
