@@ -19,8 +19,9 @@ import { isFields, optionalNonEmpty as optionalString } from "../decode.ts";
  * The top level (identity, `service`, `agents`, `widgets`) and the `tasks`
  * section are interpreted here; `events` and `provides` by the bus's parser
  * (`src/space/bus/spec.ts`, and a `consumes` entry with `task:` becomes a
- * trigger on that task); `storage`, `notify` and `skills` are passed
- * through raw for their services (`backup` likewise for the backup module). Each task declares when it runs
+ * trigger on that task); `storage` and `notify` are passed
+ * through raw for their services (`backup` likewise for the backup module);
+ * a top-level `skills` is reserved, accepted and ignored. Each task declares when it runs
  * (one schedule form, `at` / `every` / `schedule` for cron, and/or event
  * `triggers`) and one `run` target (`http` / `command` / `agent`). Parsing is
  * strict: an unknown key, a wrong type or a bad value rejects the whole app so
