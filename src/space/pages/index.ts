@@ -48,7 +48,7 @@ export class Pages {
     this.explicitPort = Boolean(env.SPACE_PAGES_PORT?.trim());
     this.explicitUrl = Boolean(env.SPACE_PAGES_PUBLIC_URL?.trim());
     this.store = new Store(opts.db, new DiskObjects(this.config.objectsDir), this.config);
-    const space = spaceClient("http://space.local", "", inProcessFetch(opts.agentRoutes));
+    const space = spaceClient("http://space.local", inProcessFetch(opts.agentRoutes));
     this.chat = new Conversations({ store: this.store, config: this.config, space });
     this.routes = {
       ...apiRoutes({ store: this.store, config: this.config, chat: this.chat, wpagesData: `${opts.data}/wpages` }),
