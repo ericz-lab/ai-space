@@ -677,9 +677,9 @@ export class Dashboard {
     if (x + tw > base.width - 8) x = cx - base.left - tw - 14;
     if (y < 8) y = cy - base.top + 18;
     this.tip.style.transform = `translate(${Math.round(Math.max(8, x))}px, ${Math.round(y)}px)`;
+    if (this.tipOn !== m) this.tipOn?.classList.remove("dk-on");
     m.classList.add("dk-on");
-    this.tipOn?.classList.remove("dk-on");
-    if (this.tipOn !== m) this.tipOn = m;
+    this.tipOn = m;
   }
 
   private tipOn: Element | null = null;
