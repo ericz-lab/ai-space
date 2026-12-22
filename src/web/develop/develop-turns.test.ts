@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { claudeHistory, claudeLive, claudeLiveEnd, codexLive } from "./transcript/testing-streams.ts";
 import {
-  buildLiveTurn, buildTurns, editDiff, exitCode, foldTurn, lastLines, latestTodos, lineDiff, messagesToEvents, parseApplyPatch, parseUnifiedDiff,
+  LiveTurn, buildLiveTurn, buildTurns, editDiff, exitCode, foldTurn, lastLines, latestTodos, lineDiff, messagesToEvents, parseApplyPatch, parseUnifiedDiff,
   resultCount, shortPath, todoItems, todoProgress, toolKind, turnChanges, turnCounts, turnDuration, turnsBeforeRun, waitingFor, type DevStep, type ToolStep,
 } from "./develop-turns.ts";
 
@@ -211,4 +211,22 @@ describe("small rules", () => {
     expect(shortPath("C:\\work\\notes\\src\\a.ts", "C:\\work\\notes")).toBe("src/a.ts");
     expect(shortPath("/elsewhere/a.ts", "/work/notes")).toBe("/elsewhere/a.ts");
   });
+});
+
+test("a running turn read event by event is the turn its whole stream gives, and an earlier snapshot stays as it was", () => {
+  for (const events of [claudeLive, codexLive]) {
+    const turn = new LiveTurn("Push the release", 1000);
+    const seen: { at: number; now: unknown; json: string }[] = [];
+    events.forEach((ev, i) => {
+      turn.apply(ev, 1000 + i * 1000);
+      const now = turn.turn();
+      seen.push({ at: i, now, json: JSON.stringify(now) });
+    });
+    for (const s of seen) {
+      expect(JSON.stringify(s.now)).toBe(s.json);
+      expect(s.now).toEqual(live(events.slice(0, s.at + 1)));
+    }
+    turn.end("done");
+    expect(turn.turn()).toEqual(live(events, "done"));
+  }
 });
