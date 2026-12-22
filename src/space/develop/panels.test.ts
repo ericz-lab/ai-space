@@ -7,8 +7,10 @@ import { removeTemp } from "../testing.ts";
 import type { GhRunner } from "../worktrees/pr.ts";
 import type { Worktree } from "../worktrees/store.ts";
 import { ChangesError, defaultBranch } from "./changes.ts";
+import { DevelopCli } from "./cli.ts";
 import { PanelService } from "./panels.ts";
 import { createDevelopPanelRoutes } from "./panels-api.ts";
+import { PreviewService } from "./preview.ts";
 import { DevelopError, DevelopService } from "./service.ts";
 import { SNAPSHOT_REFS, list, treeNow } from "./snapshots.ts";
 import { type DevelopSession, DevelopStore } from "./store.ts";
@@ -51,6 +53,7 @@ async function repo(name: string): Promise<string> {
 /** A panel service over sessions in `cwds` (ids 1, 2, …), with a worktree record for some. */
 function service(sessions: Record<number, { cwd: string; worktree?: Worktree }>, gh?: GhRunner) {
   const db = new Database(":memory:");
+  new DevelopStore(db); // the sessions' table
   const session = (id: number): DevelopSession => {
     const s = sessions[id];
     if (!s) throw new DevelopError(404, `no develop session #${id}`);
@@ -298,6 +301,31 @@ describe("comments", () => {
     expect(p.editComment(960, c.id, "Again").state).toBe("draft");
     expect(() => p.removeComment(961, c.id)).toThrow();
   });
+});
+
+test("a session's comments, preview address and CLI stretches go with it, with its project too", () => {
+  const db = new Database(":memory:");
+  const store = new DevelopStore(db);
+  const opts = { db, session: (id: number) => store.session(id)!, worktree: () => undefined, log: () => {} };
+  const { comments } = new PanelService(opts);
+  const preview = new PreviewService({ ...opts, home: root, apps: () => [], spacePorts: () => [] });
+  new DevelopCli({ db, store, dataDir: root, log: () => {} } as unknown as ConstructorParameters<typeof DevelopCli>[0]);
+  const project = store.addProject(root, "p");
+  const add = () => {
+    const s = store.addSession({ projectId: project.id, cwd: root, worktreeId: null, title: "", model: null, permission: "ask", effort: null });
+    comments.create({ sessionId: s.id, scope: "uncommitted", turn: null, path: "a.txt", oldPath: null, side: "new", startLine: 1, endLine: 1, body: "why?", hunk: "+one" });
+    preview.setAddress(s.id, "http://localhost:5173/");
+    db.run("INSERT INTO develop_cli (session_id, started_at, runtime) VALUES (?, 1, 'claude')", [s.id]);
+    return s.id;
+  };
+  const left = () => ["develop_comments", "develop_preview", "develop_cli"].map((t) => db.query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM ${t}`).get()!.n);
+  const first = add();
+  add();
+  store.removeSession(first);
+  expect(left()).toEqual([1, 1, 1]);
+  store.removeProject(project.id);
+  expect(left()).toEqual([0, 0, 0]);
+  db.close();
 });
 
 describe("files", () => {

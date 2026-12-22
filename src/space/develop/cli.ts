@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS develop_cli (
   ended_how   TEXT
 );
 CREATE INDEX IF NOT EXISTS develop_cli_session ON develop_cli(session_id, started_at);
+CREATE TRIGGER IF NOT EXISTS develop_cli_gone AFTER DELETE ON develop_sessions BEGIN DELETE FROM develop_cli WHERE session_id = OLD.id; END;
 `;
 
 /** Why the switch cannot open the CLI. */

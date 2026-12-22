@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS develop_preview (
   address     TEXT NOT NULL,
   updated_at  INTEGER NOT NULL
 );
+CREATE TRIGGER IF NOT EXISTS develop_preview_gone AFTER DELETE ON develop_sessions BEGIN DELETE FROM develop_preview WHERE session_id = OLD.id; END;
 `;
 
 /** How long a token is good for; the tab asks for a new one well before. */
