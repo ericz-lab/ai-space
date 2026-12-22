@@ -318,7 +318,7 @@ export class OrdersService {
   }
 
   /** A topic's delegations now: running, waiting for the person, and under full permission. */
-  private delegationActivity(topic: Topic): { running: boolean; waiting: boolean; asking: string[]; full: boolean } {
+  delegationActivity(topic: Topic): { running: boolean; waiting: boolean; asking: string[]; full: boolean } {
     return topic.sessionId && this.opts.delegations ? this.opts.delegations.activity(topic.sessionId) : { running: false, waiting: false, asking: [], full: false };
   }
 
@@ -987,10 +987,10 @@ export class OrdersService {
   }
 
   /** What a topic's runs wait on now: its lead's approvals and questions, then its delegates'. */
-  asking(topic: Topic): string[] {
+  asking(topic: Topic, activity = this.delegationActivity(topic)): string[] {
     const own: string[] = [];
     for (const [, f] of this.followed) if (f.topicId === topic.id) own.push(...f.asking.values());
-    return [...own, ...this.delegationActivity(topic).asking];
+    return [...own, ...activity.asking];
   }
 
   /**
@@ -1014,8 +1014,8 @@ export class OrdersService {
   }
 
   /** Whether full permission is in force on a topic: its lead's (not in plan mode), or a delegation of it that runs with it. */
-  full(topic: Topic): boolean {
-    return (topic.mode !== "plan" && this.lead(topic).member?.permission === "full") || this.delegationActivity(topic).full;
+  full(topic: Topic, activity = this.delegationActivity(topic)): boolean {
+    return (topic.mode !== "plan" && this.lead(topic).member?.permission === "full") || activity.full;
   }
 }
 

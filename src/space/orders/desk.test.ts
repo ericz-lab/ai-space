@@ -403,6 +403,18 @@ describe("queue versus steer", () => {
     expect(h.store.get(4)!.queued).toBe(false);
   });
 
+  test("the list counts each topic's orders and the queued ones among them", async () => {
+    const h = harness();
+    const { topic } = (await h.call("/api/orders", "POST", { text: "one", to: "engineer" })).body.order;
+    await h.service.idle();
+    await h.call("/api/orders", "POST", { text: "two", topic, when: "queue" });
+    await h.service.idle();
+    const bare = h.store.addTopic("Bare").id;
+    const listed = (await h.call("/api/orders")).body.topics.map((t: { id: number; orders: number; queued: number }) => [t.id, t.orders, t.queued]);
+    expect(listed.sort()).toEqual([[topic, 2, 1], [bare, 0, 0]]);
+    expect((await h.call(`/api/orders/topics/${topic}`)).body.topic).toMatchObject({ orders: 2, queued: 1 });
+  });
+
   test("POST /api/orders/:id/now steers a queued order into the running turn; 409 when it is not waiting", async () => {
     const h = harness();
     await h.service.submit({ clientId: uuid(), text: "first" });

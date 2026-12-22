@@ -215,6 +215,12 @@ export class OrdersStore {
     return this.db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM orders WHERE topic_id = ? AND run_id IS NULL AND queued = 1").get(topicId)?.n ?? 0;
   }
 
+  /** How many orders each topic has, and how many of them wait queued: one read for the whole list, none of the words. */
+  counts(): Map<number, { orders: number; queued: number }> {
+    const rows = this.db.query<{ topic_id: number; orders: number; queued: number }, []>("SELECT topic_id, COUNT(*) AS orders, SUM(run_id IS NULL AND queued = 1) AS queued FROM orders WHERE topic_id IS NOT NULL GROUP BY topic_id").all();
+    return new Map(rows.map((r) => [r.topic_id, { orders: r.orders, queued: r.queued }]));
+  }
+
   /** Delete an order and its screenshot's file. */
   async remove(id: number): Promise<boolean> {
     const order = this.get(id);
