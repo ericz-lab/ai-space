@@ -247,6 +247,10 @@ The running hub does it in one step, without a restart: it checks the new name (
 | `bus_calls` | calls forwarded to the peer's apps and the ones it made here (`old/<app>`) |
 | `shortcut_patterns`, `shortcut_runs` | rows keyed by the peer |
 | `feedback` | the to-do's peer, the run and fix machines, and the fix machine in the settings |
+| `assistant_choices` | the machine picked for an app's assistant |
+| `team_members` | a team member that is the peer's agent (`old/<app>/<agent>`) |
+| `delegations` | the machine a delegate runs on; one that is running is followed there under the new name |
+| `speech_calls` | the machine a speech call ran on |
 | `usage_*` | opens and time of the peer's entries (`old/<id>`) |
 
 Then a new client starts under the new name from the moved snapshot, and the hub publishes `space/peer.renamed` `{ from, to, id }` ([events.md](events.md#peerrenamed)). `id` is the peer's stable id from its snapshot, `null` for an older peer that sends none.

@@ -3,6 +3,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DelegationStore } from "../agents/delegation-store.ts";
+import { AssistantChoices } from "../assistant/store.ts";
 import { BusStore } from "../bus/store.ts";
 import { ChatStore } from "../chat/store.ts";
 import { FeedbackStore } from "../feedback/store.ts";
@@ -11,6 +13,8 @@ import { LayoutStore } from "../panel/layout.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { Store } from "../scheduler/store.ts";
 import { ShortcutStore } from "../shortcuts/store.ts";
+import { SpeechStore } from "../speech/store.ts";
+import { TeamStore } from "../team/store.ts";
 import { UsageStore } from "../usage/store.ts";
 import { createPeerRoutes } from "./api.ts";
 import { loadPeers } from "./config.ts";
@@ -39,6 +43,10 @@ async function spaceDb() {
   new LayoutStore(db);
   new FeedbackStore(db);
   new UsageStore(db);
+  new AssistantChoices(db);
+  new TeamStore(db);
+  new DelegationStore(db);
+  new SpeechStore(db);
   db.exec("CREATE TABLE IF NOT EXISTS model_overrides (app TEXT NOT NULL, tag TEXT NOT NULL, model TEXT NOT NULL, PRIMARY KEY (app, tag))");
   db.exec("CREATE TABLE IF NOT EXISTS model_preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   return { path, db, store };
@@ -113,8 +121,20 @@ describe("peer rename: data", () => {
     db.query("INSERT INTO feedback_settings (key, value) VALUES ('settings', ?)").run(JSON.stringify({ enabled: true, machine: "box" }));
     db.query("INSERT INTO usage_opens (kind, key, source, at) VALUES ('app', 'box/media', 'tile', 0), ('app', 'notes', 'tile', 0)").run();
 
+    new AssistantChoices(db).set("notes", "helper", { machine: "box", model: "codex/basic" });
+    db.query("UPDATE team_members SET agent = 'box/media/helper' WHERE role = 'engineer'").run();
+    const delegation = (toMachine: string) => new DelegationStore(db).create({ fromAgent: "space/director", fromSession: null, fromRun: null, toAgent: "media/helper", toMachine, toRole: "engineer", toTitle: "Engineer", permission: "ask", orderId: null, continued: null }, "do it");
+    delegation("box");
+    delegation("");
+    new SpeechStore(db).add({ app: "notes", tag: "", capability: "transcribe", provider: "gpu", kind: "voice-studio", machine: "box", status: "ok", startedAt: 0, durationMs: 0 });
+
     const moved = renamePeerData(db, "box", "work-box");
 
+    expect(moved).toMatchObject({ assistant: 1, team: 1, delegations: 1, speech: 1 });
+    expect(new AssistantChoices(db).get("notes", "helper")).toMatchObject({ machine: "work-box", model: "codex/basic" });
+    expect(db.query("SELECT agent FROM team_members WHERE role = 'engineer'").get()).toEqual({ agent: "work-box/media/helper" });
+    expect(db.query("SELECT to_machine FROM delegations ORDER BY id").all()).toEqual([{ to_machine: "work-box" }, { to_machine: "" }]);
+    expect(db.query("SELECT machine FROM speech_calls").all()).toEqual([{ machine: "work-box" }]);
     expect(moved).toMatchObject({ snapshots: 1, cursors: 1, events: 1, "model ledger": 3, "model choices": 3, "bus calls": 2, shortcuts: 1, feedback: 4, usage: 1 });
     expect(moved.layout).toBe(5);
     const after = new PeerStore(db);
