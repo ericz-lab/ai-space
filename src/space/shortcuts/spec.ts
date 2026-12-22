@@ -1,4 +1,5 @@
 import { validatePatterns } from "./pattern.ts";
+import { isDate, isTime } from "./time.ts";
 import { type ActionI18n, type ActionInput, type ActionOption, type ActionSpec, type Effect, INPUT_TYPES, type InputType, PERIODS, RELATIVE_DATES, RESULT_KINDS, type ResultKind, TEMPLATES, TEMPLATE_RESULTS, type Template } from "./types.ts";
 import { isFields, optionalNonEmpty as optionalString } from "../decode.ts";
 
@@ -32,7 +33,6 @@ const ACTION_KEYS = ["title", "description", "keywords", "patterns", "template",
 const INPUT_KEYS = ["name", "type", "label", "required", "default", "options", "min", "max", "query"];
 const NAME_RE = /^[a-z][a-zA-Z0-9_]*$/;
 const LANG_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function parseActionSpec(raw: unknown, ctx: string): ActionSpec {
   if (!isFields(raw)) throw new Error(`${ctx} must be a mapping with title / effect / result / inputs`);
@@ -136,11 +136,11 @@ function checkDefault(input: ActionInput, d: string | number): string | undefine
     case "number":
       return typeof d === "number" ? undefined : "must be a number";
     case "date":
-      return typeof d === "string" && ((RELATIVE_DATES as readonly string[]).includes(d) || DATE_RE.test(d)) ? undefined : `must be YYYY-MM-DD or ${RELATIVE_DATES.join(", ")}`;
+      return typeof d === "string" && ((RELATIVE_DATES as readonly string[]).includes(d) || isDate(d)) ? undefined : `must be YYYY-MM-DD or ${RELATIVE_DATES.join(", ")}`;
     case "period":
       return typeof d === "string" && (PERIODS as readonly string[]).includes(d) ? undefined : `must be ${PERIODS.join(", ")}`;
     case "time":
-      return typeof d === "string" && /^\d{2}:\d{2}$/.test(d) ? undefined : "must be HH:MM";
+      return isTime(d) ? undefined : "must be HH:MM";
     case "choice":
       return input.options!.some((o) => o.value === String(d)) ? undefined : "must be one of the options";
     default:
