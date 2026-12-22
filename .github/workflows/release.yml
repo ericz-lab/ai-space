@@ -105,12 +105,18 @@ jobs:
           name: server-macos-${{ matrix.arch }}
           path: desktop/electron/build/space/mac-${{ matrix.arch }}/ai-space-*.tar.gz
           if-no-files-found: error
+      # Electron and electron-builder's downloads. A tag's run restores main's caches only, never another
+      # tag's: the paths and the key are check.yml's (electron-package), so it finds what that job saved.
       - uses: actions/cache@v4
         with:
           path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
-          key: electron-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('desktop/electron/bun.lock') }}
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/electron/bun.lock') }}
       - name: signing keychain
         uses: ./.github/actions/macos-signing
         with:
@@ -177,9 +183,13 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
             ~/AppData/Local/electron/Cache
             ~/AppData/Local/electron-builder/Cache
-          key: electron-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('desktop/electron/bun.lock') }}
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/electron/bun.lock') }}
       - name: package
         timeout-minutes: 30
         run: bun release/electron.ts --out dist --arch ${{ matrix.arch }} </dev/null
@@ -258,7 +268,11 @@ jobs:
           path: |
             ~/.cache/electron
             ~/.cache/electron-builder
-          key: electron-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('desktop/electron/bun.lock') }}
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/electron/bun.lock') }}
       - name: let Electron start
         # package.ts draws the icons with Electron: a display (xvfb-run) and Chromium's sandbox, which
         # Ubuntu 24.04's AppArmor keeps from unprivileged user namespaces.
