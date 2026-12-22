@@ -73,6 +73,9 @@ export class PriceBook {
   private ownError: string | undefined;
   private catalog: PriceCatalog | undefined;
   private refreshing: Promise<void> | undefined;
+  /** When models.dev was last asked, answered or not: a site that does not answer is asked again a day later. */
+  private lastTry = Number.NEGATIVE_INFINITY;
+  private lastError: string | undefined;
   private readonly listeners: (() => void)[] = [];
   private timer: ReturnType<typeof setInterval> | undefined;
   /** Bumped on every change of a price: what derives from prices (the ledger's SQL) rebuilds on it. */
@@ -113,9 +116,14 @@ export class PriceBook {
     await this.feed.load();
     this.version++;
     if (this.offline) return;
-    const age = this.catalog ? this.now() - Date.parse(this.catalog.fetchedAt) : Infinity;
-    if (!(age < DAY_MS)) void this.refresh();
+    if (this.due()) void this.refresh();
     if (this.feed.due()) void this.refreshCatalogue();
+  }
+
+  /** Whether models.dev's daily fetch is due: the copy is a day old (or there is none) and no fetch was tried in the last day. */
+  private due(): boolean {
+    const age = this.catalog ? this.now() - Date.parse(this.catalog.fetchedAt) : Infinity;
+    return !(age < DAY_MS) && this.now() - this.lastTry >= DAY_MS;
   }
 
   /** Fetch models.dev now; one at a time. */
@@ -123,6 +131,7 @@ export class PriceBook {
     if (!this.cache) return Promise.resolve();
     const cache = this.cache;
     this.refreshing ??= (async () => {
+      this.lastTry = this.now();
       try {
         const res = await this.doFetch(MODELS_DEV_URL, { signal: AbortSignal.timeout(60_000) });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -131,10 +140,14 @@ export class PriceBook {
         await writeFileAtomic(cache, JSON.stringify(catalog));
         const changed = JSON.stringify(catalog.providers) !== JSON.stringify(this.catalog?.providers);
         this.catalog = catalog;
+        this.lastError = undefined;
         this.log(`models.dev prices: ${Object.keys(catalog.providers).length} providers`);
         if (changed) this.changed();
       } catch (e) {
-        this.log(`models.dev prices not refreshed (${(e as Error).message}); ${this.catalog ? `keeping those of ${this.catalog.fetchedAt}` : "calls priced nowhere else stay unpriced"}`);
+        const again = this.lastError === (e as Error).message;
+        this.lastError = (e as Error).message;
+        // The same failure as last time is said once, as the catalogue's is.
+        if (!again) this.log(`models.dev prices not refreshed (${this.lastError}); ${this.catalog ? `keeping those of ${this.catalog.fetchedAt}` : "calls priced nowhere else stay unpriced"}`);
       } finally {
         this.refreshing = undefined;
       }
@@ -158,14 +171,10 @@ export class PriceBook {
    */
   watch(fileMs = 60_000): void {
     if (this.timer) return;
-    let last = this.now();
     this.timer = setInterval(() => {
       void this.readOwn();
       if (this.offline) return;
-      if (this.now() - last >= DAY_MS || (this.catalog && this.now() - Date.parse(this.catalog.fetchedAt) >= DAY_MS)) {
-        last = this.now();
-        void this.refresh();
-      }
+      if (this.due()) void this.refresh();
       if (this.feed.due()) void this.refreshCatalogue();
     }, fileMs);
     (this.timer as { unref?: () => void }).unref?.();
