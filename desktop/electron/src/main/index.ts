@@ -940,12 +940,13 @@ async function start(): Promise<void> {
         sockets.closeSpace(sp.conn.id);
         // Its direct sites were confirmed through that Space's panel: gone with it.
         direct.forget(sp.conn.id);
+        // Its apps' pages would go on in the background, or show the address it left.
+        views.forget(sp.conn.id);
       }
     }
     spaces.prune(all);
     for (const c of all) spaces.ensure(c);
     if (selected && !connections.get(selected)) {
-      views.forget(selected);
       selected = connections.default?.id;
       if (selected) select(selected);
     }
