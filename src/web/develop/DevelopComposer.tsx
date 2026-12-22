@@ -82,7 +82,7 @@ export default function DevelopComposer({
   onSettings: (patch: { model?: string | null; permission?: Permission; effort?: string | null }) => void;
   /** The session's queued messages (the page sends them when the turn ends), and their edits. */
   queue?: Turn[];
-  onQueueChange?: (queue: Turn[]) => void;
+  onQueueChange?: (queue: Turn[] | ((now: Turn[]) => Turn[])) => void;
   /** The person's messages of the session's transcript, oldest first, for ↑. */
   prompts?: string[];
   /** `/new`: the page's new-session flow for this project. Absent: not offered. */
@@ -288,7 +288,10 @@ export default function DevelopComposer({
   const sendQueued = async (turn: Turn, i: number) => {
     onQueueChange?.(queue.filter((_, j) => j !== i));
     const failed = await onSend(turn);
-    if (failed) setErr(failed);
+    if (!failed) return;
+    // Not taken: back where it was.
+    onQueueChange?.((now) => [...now.slice(0, i), turn, ...now.slice(i)]);
+    setErr(failed);
   };
 
   const history = promptHistory(prompts, sent);

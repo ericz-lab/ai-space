@@ -9,6 +9,7 @@ import type { Where } from "./develop-new-session.ts";
 import { ShortcutSheet } from "../orders/Orders.tsx";
 import type { Key } from "../i18n.ts";
 import DevelopComposer from "./DevelopComposer.tsx";
+import { dueQueues, joinTurns } from "./develop-composer-rules.ts";
 import DevelopPalette from "./DevelopPalette.tsx";
 import DevelopConversation from "./DevelopConversation.tsx";
 import DevelopPanels, { type PanelTab, usePanelsApi } from "./DevelopPanels.tsx";
@@ -270,15 +271,20 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
     if (session?.state !== "failed" || !session.runId) return;
     loadRun(session.runId).then((d) => setRunError(d.run.error), () => {});
   }, [session?.id, session?.runId, session?.state]);
-  // A queued message goes when the turn it waited for ends.
+  // A queued message goes when the turn it waited for ends, also in a session that is not the open one.
+  // One the Space refuses (a budget, a limit) goes back to its queue, words and pictures.
+  const refused = useRef(new Map<number, string | null>());
   useEffect(() => {
-    if (!session || running || session.missing || session.cli?.open) return;
-    const queue = queues[session.id];
-    if (!queue?.length) return;
-    setQueues((q) => ({ ...q, [session.id]: [] }));
-    const turn = { message: queue.map((x) => x.message).filter(Boolean).join("\n\n"), images: queue.flatMap((x) => x.images).slice(0, 4) };
-    void startTurn(session, turn).then(reload, (e: Error) => setErr(e.message));
-  }, [session?.id, running, session?.cli?.open]);
+    for (const s of dueQueues(lone ? [...sessions, lone] : sessions, queues, refused.current)) {
+      const queue = queues[s.id]!;
+      setQueues((q) => ({ ...q, [s.id]: [] }));
+      void startTurn(s, joinTurns(queue)).then(reload, (e: Error) => {
+        refused.current.set(s.id, s.runId);
+        setQueues((q) => ({ ...q, [s.id]: [...queue, ...(q[s.id] ?? [])] }));
+        setErr(s.id === openRef.current ? e.message : `${s.title || t("develop.untitled")}: ${e.message}`);
+      });
+    }
+  }, [sessions, lone, queues]);
   useEffect(() => setStopping(false), [session?.runId, running]);
 
   const send = async (turn: Turn): Promise<string | null> => {
@@ -493,7 +499,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 onSettings={(patch) => void act(patchSession(session.id, patch))}
                 // Composer: the queue edited in place, ↑ history, /new
                 queue={queues[session.id] ?? []}
-                onQueueChange={(q) => setQueues((all) => ({ ...all, [session.id]: q }))}
+                onQueueChange={(next) => setQueues((all) => ({ ...all, [session.id]: typeof next === "function" ? next(all[session.id] ?? []) : next }))}
                 prompts={(transcript.history ?? []).flatMap((turn) => (turn.person ? [turn.person] : []))}
                 usage={session.usage ? { costUsd: session.usage.costUsd ?? undefined, contextTokens: session.usage.contextTokens ?? undefined, contextWindow: session.usage.contextWindow ?? undefined } : undefined}
                 onNewSession={() => newSession(projects?.find((x) => x.id === session.projectId) ?? null)}
