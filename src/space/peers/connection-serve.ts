@@ -19,13 +19,16 @@ import type { PeerRoutes } from "./serve.ts";
  * nothing on another connection. Of the caller's headers only those the routes read pass (`PASS_HEADERS`);
  * of the answer's only those a hub uses come back (`ANSWER_HEADERS`), never a cookie. `x-space-caller` is not taken
  * as sent: it becomes `<the connection's label>/<the app it names>`, so a bus call runs as the other Space's app
- * (docs/events.md), never as `space` or an app of this Space. A `socket` request is
+ * (docs/events.md), never as `space` or an app of this Space; a ledger read's `skip` becomes that label too, so
+ * the calls the hub sent here are left out under the name they were recorded with. A `socket` request is
  * a route that upgrades (the terminal's socket, an app socket through the proxy): its handler runs against a
  * socket made of the stream's frames (packages/socket.ts `attachmentResponse`).
  */
 
 /** What a hub's request may carry into a route: its body's type, what it accepts, who calls, the terminal's and the desktop's passphrases, a page preview's address on the hub. */
 const PASS_HEADERS = ["accept", "content-type", "x-space-caller", "x-terminal-passphrase", "x-desktop-passphrase", "x-pages-base", "x-pages-tab", "last-event-id", "sec-websocket-protocol", "user-agent"];
+/** The ledger reads whose `skip` names the hub (docs/model-machines.md#the-hubs-usage-page). */
+const LEDGER_ROUTES = ["/api/peer/model/usage", "/api/peer/model/calls"];
 /** What a route's answer carries back: its type and caching, a chat's run id, a call's record, an embed's sandbox, where a page preview redirects. */
 const ANSWER_HEADERS = ["content-type", "cache-control", "content-disposition", "content-security-policy", "location", "x-content-type-options", "x-run-id", "x-space-call-id", "x-space-call-ms", "x-space-socket-protocol"];
 
@@ -67,6 +70,8 @@ export function createConnectionPeerServe(opts: ConnectionPeerServeOptions): Lin
         if (app) headers.set(name, `${peerLabel(connection)}/${app}`);
       }
     }
+    // The hub asks to leave out the calls it sent here by its own name for itself; they are recorded here under its label.
+    if (LEDGER_ROUTES.includes(route.path) && url.searchParams.has("skip")) url.searchParams.set("skip", peerLabel(connection));
     if (socket) { headers.set("upgrade", "websocket"); headers.set("connection", "Upgrade"); }
     const req = Object.assign(new Request(url, { method, headers, signal, ...(method === "GET" || method === "HEAD" || socket ? {} : { body }) }), { params: route.params });
 
