@@ -206,10 +206,13 @@ function rowView(r: ReturnType<FeedbackService["list"]>[number]) {
   };
 }
 
+/** Which rows to fix. With neither field it is every waiting one, so a field that cannot be read is refused rather than left out. */
 function fixBody(b: { app?: unknown; ids?: unknown }): { app?: string; ids?: number[] } {
-  const app = typeof b.app === "string" && APP_PATTERN.test(b.app) ? b.app : undefined;
-  const ids = Array.isArray(b.ids) ? b.ids.filter((x): x is number => Number.isInteger(x)).slice(0, 100) : undefined;
-  return { ...(app ? { app } : {}), ...(ids ? { ids } : {}) };
+  const app = b.app ?? undefined;
+  if (app !== undefined && !(typeof app === "string" && APP_PATTERN.test(app))) throw new FeedbackError(400, "app must be an app's name");
+  const ids = b.ids ?? undefined;
+  if (ids !== undefined && !(Array.isArray(ids) && ids.every((x): x is number => Number.isInteger(x)))) throw new FeedbackError(400, "ids must be a list of request numbers");
+  return { ...(app ? { app } : {}), ...(ids ? { ids: ids.slice(0, 100) } : {}) };
 }
 
 function limitOf(req: Request): number {

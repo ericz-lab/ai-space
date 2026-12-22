@@ -346,10 +346,10 @@ export class FeedbackService {
 
   /**
    * Start the waiting feedback now: the `later` ones of one app (or every app), or the given rows
-   * again (a failed fix, or one the person rejected in ai-todo).
+   * again (a failed fix, or one the person rejected in ai-todo). An empty list is no rows, not all.
    */
   fix(sel: { app?: string; ids?: number[] }): { queued: number } {
-    const rows = sel.ids?.length
+    const rows = sel.ids
       ? sel.ids.map((id) => this.store.get(id)).filter((r): r is FeedbackRow => !!r && r.status !== "fixing" && r.status !== "queued" && (r.todoId !== null || this.viaOrders(r)))
       : this.store.list({ status: ["later"], limit: 500, ...(sel.app ? { app: sel.app } : {}) });
     for (const r of rows) this.store.patch(r.id, { status: "queued" });
