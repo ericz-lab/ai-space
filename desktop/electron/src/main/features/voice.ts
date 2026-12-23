@@ -32,6 +32,7 @@ import { voiceCode } from "../../core/voice.ts";
 import { applyVoicePatch, type CaptureTarget, captureTarget, keysClash, type OverlayState, overlayView, type OverlayWords, parseVoiceSettings, pasteKeys, takesShot, targetTitle, textTargets, type VoiceSettings } from "../../shared/dictation.ts";
 import { HOOK_CODE, holdKeyLabel, holdKeys, type HoldKeyId, toggleAction } from "../../shared/hold-key.ts";
 import { keyMechanism, type KeySession, keySession } from "../../shared/key-modes.ts";
+import { helps, PERMISSION_HELP, type PermissionHelp } from "../../shared/permission-helper.ts";
 import { BRAND } from "../../brand.ts";
 import { DBusConnection } from "../linux/dbus.ts";
 import type { PortalState } from "../linux/global-shortcuts.ts";
@@ -352,6 +353,8 @@ export const voiceFeature: Feature = {
     ctx.ipc.handle("voice.permission", async (_e, kind, action) => {
       if (!["accessibility", "microphone", "screen"].includes(kind)) return { ok: false, error: "unknown permission" };
       if (action === "ask") await ask(platform, kind);
+      // macOS: the pane with this app's icon beside it to drag in (features/permission-helper.ts); elsewhere, and for the microphone, the pane alone.
+      else if (helps(ctx.platform, kind)) ctx.commands.run(PERMISSION_HELP, { kind, done: () => publish() } satisfies PermissionHelp);
       else if (!openPane(platform, kind)) return { ok: false, error: "no settings pane" };
       publish();
       return { ok: true, data: true };
