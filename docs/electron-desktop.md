@@ -784,7 +784,7 @@ looked at, the client waits for the answer, for up to five seconds (`settingsPla
 `src/renderer/quick-order/` (快捷口谕); the screenshot editor `src/main/shot-editor.ts`, rules
 `src/shared/shot-editor.ts`, page `src/renderer/shot-editor/`. A screenshot taken over any app,
 marked up in an editor, then a small box to write an order ([orders.md](orders.md)) with the
-picture attached.
+picture attached, or a note with it to another app that takes both.
 
 - **The screenshot** is taken at the press:
   - macOS: the system's own selection (`screencapture -i -x`): drag a region, or press Space to
@@ -816,9 +816,10 @@ picture attached.
     drawn with the field's font, size, weight, line height and colour.
   - **Undo / Redo**: Mod+Z, Shift+Mod+Z (Ctrl+Y too off macOS); each mark, move, removal and crop
     is one step.
-  - **Send to Orders** (发给口谕; Enter or Mod+Enter when no words are being typed) flattens the
+  - **Next** (下一步; Enter or Mod+Enter when no words are being typed) flattens the
     picture with its marks at its natural size (the crop applied), hides the editor and opens the
-    box with it. It is offered whatever the Space's state: the box says what is wrong.
+    box with it, where the person picks whom it goes to. It is offered whatever the Space's state:
+    the box says what is wrong.
   - **Copy** (Mod+C) puts the flattened picture on the clipboard, **Save…** (Mod+S) asks where to
     write it as a PNG (Downloads, `Screenshot 2026-12-09 at 14.03.22.png`, 截屏 … in Chinese); both
     then close the editor as Cancel does, and a cancelled Save dialog leaves it open.
@@ -828,25 +829,41 @@ picture attached.
 - **The box.** 420 px wide, frameless, always on top, on every desktop, in the upper middle of the
   display under the pointer; it takes the keyboard. It is the client's own page (not the panel's
   chat), in the panel's tokens, following the client's theme and language. It shows "Order to
-  <Space>" (口谕 · <Space>), the picture with Edit (标注) and × to remove it, a field (Enter
+  <Space>" (口谕 · <Space>; "<app> · <Space>" for another target), the choice of targets when there
+  is one, the picture with Edit (标注) and × to remove it, a field (Enter
   sends, Shift+Enter is a new line, nothing while an input method composes), Send and a hint. Esc
   or × hides it and drops the picture, the marks and the words; a click elsewhere does not hide it.
+- **Whom it goes to.** "Send to" lists the targets of the Space's `GET /api/capture` that take both
+  words and a picture, titles in the client's language: the Space's own Orders first, then apps,
+  here and on peers (a peer's says its machine when another has the same title). Another machine's
+  Orders (`<peer>/space/order`) is left out. With one target there is no choice to show.
+  - A click picks one, or Cmd+1…9 (Ctrl elsewhere), taken before the menu, where the same keys pick a
+    Space; the words, the picture and the field's keyboard stay.
+  - Every new box starts on Orders, on purpose: a bug's screenshot must not go to the last app picked.
+    The pick lasts as long as the box, through another screenshot or Edit.
+  - The box's words name the app picked: its title, the field's placeholder, "Sent to <app>: <label>".
 - **Again.** Pressed while the box is open: the box is hidden and the new screenshot goes to the
-  editor; Send to Orders there replaces the picture and the words stay, Cancel brings the box back
+  editor; Next there replaces the picture and the words stay, Cancel brings the box back
   as it was. Edit on the box's picture shows the editor again with its marks (kept while it is
-  hidden); Send to Orders replaces the picture, the words kept. Pressed while the editor is open:
+  hidden); Next replaces the picture, the words kept. Pressed while the editor is open:
   the editor gets the new screenshot, its marks dropped.
 - **Where it goes.** The Space a spoken note goes to: the one on show. Its `GET /api/capture` must
-  list `space/order`; with no Space, one to sign in to, one out of reach or one without Orders the
-  box says so instead of offering Send.
-  - With the picture: `POST /api/capture/image?to=space/order`, multipart `file` (`screen.jpg`),
+  list a target (above; without Orders the first app is the one it starts on); with no Space, one to
+  sign in to, one out of reach or one with no target the box says so instead of offering Send.
+  `<target>` is `space/order` unless another is picked.
+  - With the picture: `POST /api/capture/image?to=<target>`, multipart `file` (`screen.jpg`),
     `text`, `via: screenshot`, `id`.
-  - Without it: `POST /api/capture/text?to=space/order`, `{ text, via: "type", id }`.
+  - Without it: `POST /api/capture/text?to=<target>`, `{ text, via: "type", id }`.
   - No words, no Send: Orders refuses a picture alone.
-  - `id` is made when the box opens and kept across retries. The fallbacks are a spoken note's:
+  - `id` is made at the first try to a target and kept across retries there; another target gets one
+    of its own. The fallbacks are a spoken note's:
     a picture refused (400, 404, 413) goes once as words, a network error is tried once more.
   - Kept: "Sent: Order #12" with Open, which opens the answer's link (`/#order=12`) in the main
-    window's Orders tab, on that order, as an Orders notification does; the box hides by itself after 2.5 s. Failed: the reason
+    window's Orders tab, on that order, as an Orders notification does; the box hides by itself after 2.5 s. An app's
+    answer opens in the app's tab: a relative `url`, or one on the app's own loopback or package
+    origin, is that path under the app's address in the Space's list (a package's through its entry's
+    `path`, which carries no `#fragment`); another http(s) address is opened as it is. When the app
+    is not in the list, or the address is none of these, there is no Open. Failed: the reason
     in one line, the words and the picture kept, Send again.
 - **Ways to open it:**
   - the global shortcut: Off, ⇧⌘ A (the default), ⌃⌘ A, or ⇧⌘ 2 (Ctrl+Shift+A, Ctrl+Alt+A,
@@ -857,8 +874,8 @@ picture attached.
     to a key in the desktop's settings;
   - the command `quickOrder.open` for other features.
 - **Developer runs** never read the real screen (the stand-in picture): `--quick-order-shot=<state>`
-  draws the box in a state, sent on through the editor untouched, or the editor itself with sample
-  marks on a mock app (`editor`); `--quick-order-drive=image|text|fallback` draws in the editor
+  draws the box in a state (`<state>-other`: with the second target picked), sent on through the editor untouched, or the editor itself with sample
+  marks on a mock app (`editor`); `--quick-order-drive=image|text|fallback|other` draws in the editor
   with pointer events and sends it on with its own button before the box's flow
   ([Testing](#testing), Quick Order pictures).
 
@@ -1625,17 +1642,20 @@ no fixture for.
   the one before, nor the one after, nor on the way between. Same needs as Flicker.
 - **Quick Order pictures** (`--only='^quick-order-'`, `--quick-order-shot=<state>`) show the box
   with the picture and words, without a picture (Screen Recording not allowed), sending, kept,
-  failed and on a Space without Orders, and the screenshot editor with sample marks (a rectangle, an arrow, words, a mosaic, numbered steps) on
+  failed and on a Space without Orders, with 2 and 4 targets (`2-targets-…`, `4-targets-…`), and the screenshot editor with sample marks (a rectangle, an arrow, words, a mosaic, numbered steps) on
   a mock app (`editor`), in light, dark and Chinese. The picture is the stand-in screen: a hidden
   run never reads the real one, never runs `screencapture`, registers no shortcut, never writes
   the clipboard and asks for no file. `bun run voice --only=order` drives the editor and the box
-  against the fake Space (`--quick-order-drive=image|text|fallback`): a rectangle drawn on the
-  editor's canvas with pointer events and its Send to Orders clicked (printing the picture's size,
+  against the fake Space (`--quick-order-drive=image|text|fallback|other`): a rectangle drawn on the
+  editor's canvas with pointer events and its Next clicked (printing the picture's size,
   the marks and the flattened bytes); for `image` also Edit from the box (the marks kept, another
   drawn, words typed with the text tool, the order's words kept) and a press while the box is
   open followed by Cancel (the box back as it was); then words typed, the picture kept or
   removed, Send clicked on the page; each run checks what `space/order` got (`via: screenshot`
-  with the JPEG, or `via: type`, also after a 413).
+  with the JPEG, or `via: type`, also after a 413). `other` picks an app's target with its key,
+  keeps it through Edit and another screenshot, has a try refused, goes to Orders and back with
+  clicks (the first try's `id` kept), sends, opens the answer's page in the app's tab, and checks
+  that the next box starts on Orders.
 - **Quick Chat pictures** (`--only='^quick-chat-'`) show it empty, with a draft, streaming, at an
   approval, replied, and with the agent list, in light and dark. They come from hidden runs that
   drive the real page against the fake Space's scripted chat ("slow" streams, "approval" asks).

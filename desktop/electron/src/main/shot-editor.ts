@@ -2,7 +2,7 @@
  * Quick Order's screenshot editor's window (docs/electron-desktop.md#quick-order), owned by
  * src/main/features/quick-order.ts: the screenshot at full quality, marked up on the client's own
  * page (src/renderer/shot-editor/, loaded from disk with its own preload, src/preload/shot-editor.ts),
- * then handed back flattened (a PNG at the picture's natural size) for Send to Orders, or copied to
+ * then handed back flattened (a PNG at the picture's natural size) for Next, or copied to
  * the clipboard, or saved to a file. The rules are src/shared/shot-editor.ts.
  *
  * - Frameless, always on top, on every desktop; it takes the keyboard. Sized to the picture at its
@@ -28,7 +28,7 @@ export type ShotEditorDeps = {
   ctx: Ctx;
   /** A hidden run: never shown, no clipboard, no file dialog. */
   quiet: boolean;
-  /** Send to Orders: the flattened PNG (checked). The editor is hidden already. */
+  /** Next: the flattened PNG (checked). The editor is hidden already. */
   onSend(png: Uint8Array): void;
   /** Cancel, Copy, or a Save that went through. The editor is hidden already. */
   onCancel(): void;

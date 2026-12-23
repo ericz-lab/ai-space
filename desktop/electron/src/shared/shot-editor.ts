@@ -1,7 +1,7 @@
 /**
  * Quick Order's screenshot editor (docs/electron-desktop.md#quick-order): the rules of the window a
  * screenshot opens in before it becomes an order, where it can be marked up (shapes, arrows, words,
- * a mosaic, numbered steps, a crop) and then sent to the box (Send to Orders), copied or saved.
+ * a mosaic, numbered steps, a crop) and then sent to the box (Next), copied or saved.
  *
  * The shapes, the edit history (undo, redo), which shape a point hits, moving one, an arrow's head,
  * a mosaic's blocks, the crop, where the window goes and how the picture fits it, the numbered
@@ -384,7 +384,7 @@ export function shotFileName(d: Date, lang: "en" | "zh"): string {
 export const MAX_FLAT = 40 * 1024 * 1024;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
-/** What the page hands the main process for Send to Orders, Copy and Save: a PNG, at most `MAX_FLAT` bytes. */
+/** What the page hands the main process for Next, Copy and Save: a PNG, at most `MAX_FLAT` bytes. */
 export function isFlatPng(v: unknown): v is Uint8Array {
   if (!(v instanceof Uint8Array) || v.length <= PNG_SIGNATURE.length || v.length > MAX_FLAT) return false;
   return PNG_SIGNATURE.every((b, i) => v[i] === b);
@@ -410,7 +410,7 @@ export type ShotEditorView = {
 export type ShotEditorBridge = {
   onView(fn: (v: ShotEditorView) => void): void;
   onPicture(fn: (p: EditorPicture | null) => void): void;
-  /** Send to Orders: the flattened PNG becomes the box's picture. */
+  /** Next: the flattened PNG becomes the box's picture. */
   send(png: Uint8Array): void;
   /** The flattened PNG to the clipboard; the editor closes as Cancel does. */
   copy(png: Uint8Array): void;

@@ -2,7 +2,8 @@
  * Quick Order (docs/electron-desktop.md#quick-order): a screenshot taken over any app, marked up in
  * the screenshot editor, then a small box to write an order (口谕) for the Space's Director with the
  * picture attached. The order goes to the Space's own capture target `space/order`
- * (docs/orders.md#the-capture-target), the same Space a spoken note goes to: the one on show. The
+ * (docs/orders.md#the-capture-target), or to another app's target picked in the box, of the Space a
+ * spoken note goes to: the one on show. The
  * rules are src/shared/quick-order.ts and src/shared/shot-editor.ts; the box's page is
  * src/renderer/quick-order/, the editor's window src/main/shot-editor.ts with its page
  * src/renderer/shot-editor/ (the client's own pages, loaded from disk, not the web panel's).
@@ -13,17 +14,20 @@
  *   region, Space picks a window; Esc takes none and nothing opens), only once Screen Recording is
  *   allowed (else the box opens without a picture and says so); on Windows and Linux the whole
  *   display under the pointer (voice's `screenImage`).
- * - The picture goes to the editor first, at full quality. Its Send to Orders hands back the marked
+ * - The picture goes to the editor first, at full quality. Its Next hands back the marked
  *   picture, made a JPEG within the capture budget (`jpegWithin`), and only then the box shows.
  *   Cancel, Copy or a Save there bring back the box as it was when it was open, else end it all.
- * - A press while the box is open hides it, takes another screenshot into the editor, and Send to
- *   Orders shows the box again with the new picture and the words kept. Edit on the box's picture
+ * - A press while the box is open hides it, takes another screenshot into the editor, and Next
+ *   shows the box again with the new picture and the words kept. Edit on the box's picture
  *   shows the editor again with its marks.
+ * - The box starts on Orders every time; another target (a click, Cmd/Ctrl+1…9) lasts as long as the
+ *   box, through another screenshot or Edit. It is not remembered on purpose: a bug's screenshot
+ *   must not go to the last app picked.
  * - Esc or Close hides the box and drops the picture, the marks and the words; a click elsewhere does not.
  * - Every hidden `--screenshot` run registers no shortcut and reads no screen: the picture is the
  *   stand-in (`fakeScreen`). `--quick-order-shot=<state>` draws the box in a state (through the
  *   editor, untouched), or the editor with a few sample marks (`editor`);
- *   `--quick-order-drive=image|text|fallback` (with AI_SPACE_DEV_DRIVE=1, dev/voice-drive.ts runs
+ *   `--quick-order-drive=image|text|fallback|other` (with AI_SPACE_DEV_DRIVE=1, dev/voice-drive.ts runs
  *   it) draws a mark in the editor and sends it to the box with the editor's own button, types an
  *   order and sends it with the box's own Send button, printing `[quick-order] …`.
  */
@@ -32,17 +36,22 @@ import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveUrl } from "../../core/url.ts";
-import type { CaptureTarget } from "../../shared/dictation.ts";
+import { type CaptureTarget, ORDERS_TARGET, targetTitle } from "../../shared/dictation.ts";
 import { isString } from "../../shared/ipc.ts";
 import {
+  answerPage,
+  canPick,
   canSend,
+  choiceKey,
   fitQuickOrder,
   KEPT_MS,
   MAX_ORDER,
   ORDER_SHORTCUTS,
   orderAccelerator,
-  ordersTarget,
+  orderChoices,
+  orderId,
+  orderTarget,
+  orderTargets,
   parseQuickOrderSettings,
   placeQuickOrder,
   QO,
@@ -102,9 +111,12 @@ class QuickOrder {
   private askedScreen = false;
   private session = 0;
   private focusSeq = 0;
-  private id = "";
+  /** One id per target (`orderId`), of this box. */
+  private readonly ids = new Map<string, string>();
   private conn: string | undefined;
-  private target: CaptureTarget | undefined;
+  /** Whom this box can be sent to, and the one picked in it (none: the first). */
+  private targets: CaptureTarget[] = [];
+  private picked: string | undefined;
   private picture: Uint8Array | null = null;
   private url: string | undefined;
   private keptTimer: ReturnType<typeof setTimeout> | null = null;
@@ -200,7 +212,7 @@ class QuickOrder {
         return;
       }
       if ("picture" in shot) {
-        // Marked up first; the box (back as it was, or new) follows the editor's Send to Orders.
+        // Marked up first; the box (back as it was, or new) follows the editor's Next.
         this.backToBox = open;
         await this.editor.open(shot.picture, { sample: this.sampleRun });
         return;
@@ -218,7 +230,7 @@ class QuickOrder {
     }
   }
 
-  /** The editor's Send to Orders: its picture, made a JPEG within the budget, is the box's; the box shows, its words kept. */
+  /** The editor's Next: its picture, made a JPEG within the budget, is the box's; the box shows, its words kept. */
   private async fromEditor(png: Uint8Array): Promise<void> {
     const img = nativeImage.createFromBuffer(Buffer.from(png));
     const jpeg = img.isEmpty() ? null : jpegWithin(img);
@@ -245,12 +257,17 @@ class QuickOrder {
   private fresh(): void {
     this.clearKept();
     this.session++;
-    this.id = crypto.randomUUID();
+    this.forgetTargets();
     this.picture = null;
     this.url = undefined;
-    this.target = undefined;
     this.view = { session: this.session, focus: this.focusSeq, status: "checking", phase: "idle" };
     void this.check(this.session);
+  }
+
+  private forgetTargets(): void {
+    this.ids.clear();
+    this.targets = [];
+    this.picked = undefined;
   }
 
   private setPicture(data: Uint8Array | null): void {
@@ -264,7 +281,7 @@ class QuickOrder {
     this.view = { ...rest, picture: { src: `data:image/jpeg;base64,${Buffer.from(data).toString("base64")}`, width: size.width, height: size.height } };
   }
 
-  /** The Space on show, and whether it offers `space/order` (`GET /api/capture`). */
+  /** The Space on show, and whom it offers to send to (`GET /api/capture`). */
   private async check(session: number): Promise<void> {
     const sp = this.ctx.spaces.selected();
     this.conn = sp?.conn.id;
@@ -274,10 +291,10 @@ class QuickOrder {
     this.push();
     if (status !== "checking" || !sp) return;
     try {
-      const target = ordersTarget(await sp.client.get("/api/capture"));
+      const targets = orderTargets(await sp.client.get("/api/capture"));
       if (session !== this.session) return;
-      this.target = target;
-      status = target ? "ready" : "no-orders";
+      this.targets = targets;
+      status = targets.length ? "ready" : "no-orders";
     } catch (e) {
       if (session !== this.session) return;
       this.ctx.log(`quick order: ${sp.conn.name}: ${(e as Error).message}`);
@@ -345,9 +362,25 @@ class QuickOrder {
 
   // ------------------------------------------------------------ the window
 
-  /** The view as the page gets it, with the client's language and appearance, and whether the editor can show the picture again. */
+  private target(): CaptureTarget | undefined {
+    return orderTarget(this.targets, this.picked);
+  }
+
+  /** Another target, the words and the picture kept; what a failed try to the last one said is gone. */
+  private pick(id: string): void {
+    if (!canPick(this.view) || !this.targets.some((t) => t.id === id) || this.target()?.id === id) return;
+    this.picked = id;
+    const { error: _e, ...rest } = this.view;
+    this.view = { ...rest, phase: "idle" };
+    this.push();
+  }
+
+  /** The view as the page gets it, with the client's language and appearance, the targets, and whether the editor can show the picture again. */
   private full(): QuickOrderView {
-    return { ...this.view, ...(this.view.picture && this.editor.has() ? { editable: true } : {}), lang: this.ctx.i18n.lang(), dark: nativeTheme.shouldUseDarkColors, platform: this.ctx.platform };
+    const choices = orderChoices(this.targets, this.ctx.i18n.lang());
+    const to = choices.find((c) => c.id === this.target()?.id);
+    const targets = { ...(to ? { to: { ...to, orders: to.id === ORDERS_TARGET } } : {}), ...(choices.length > 1 ? { choices } : {}) };
+    return { ...this.view, ...targets, ...(this.view.picture && this.editor.has() ? { editable: true } : {}), lang: this.ctx.i18n.lang(), dark: nativeTheme.shouldUseDarkColors, platform: this.ctx.platform };
   }
 
   /** Sends the view to the page (nothing before its window was made), and the editor's to its page. */
@@ -422,6 +455,14 @@ class QuickOrder {
     });
     win.setAlwaysOnTop(true, mac ? "floating" : "pop-up-menu");
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    // Before the page and the menu, whose Cmd/Ctrl+1…9 pick a Space: here they pick a target while there is a choice.
+    win.webContents.on("before-input-event", (e, input) => {
+      const n = this.targets.length > 1 ? choiceKey(input, this.ctx.platform) : null;
+      if (n === null) return;
+      e.preventDefault();
+      const t = this.targets[n];
+      if (t) this.pick(t.id);
+    });
     win.webContents.on("will-navigate", (e) => e.preventDefault());
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-attach-webview", (e) => e.preventDefault());
@@ -443,7 +484,7 @@ class QuickOrder {
     this.clearKept();
     this.backToBox = false;
     this.editor.drop();
-    this.target = undefined;
+    this.forgetTargets();
     if (this.visible()) this.win!.hide();
     this.session++;
     this.picture = null;
@@ -461,7 +502,7 @@ class QuickOrder {
 
   private async send(text: string): Promise<void> {
     const sp = this.conn ? this.ctx.spaces.get(this.conn) : undefined;
-    const target = this.target;
+    const target = this.target();
     if (!sp || !target || !canSend({ status: this.view.status, phase: this.view.phase, text })) return;
     const session = this.session;
     const { error: _e, ...rest } = this.view;
@@ -472,16 +513,16 @@ class QuickOrder {
       {
         postJson: (path, body) => sp.client.send("POST", path, body),
         postForm: (path, fields, file) => postForm(sp.fetch, sp.conn.url, path, fields, file),
-        refused: this.ctx.i18n.t("quickOrderRefused"),
+        refused: target.id === ORDERS_TARGET ? this.ctx.i18n.t("quickOrderRefused") : this.ctx.i18n.t("quickOrderRefusedBy", { target: targetTitle(target, this.ctx.i18n.lang()) }),
         log: this.ctx.log,
       },
-      { text: text.slice(0, MAX_ORDER), picture, id: this.id, target },
+      { text: text.slice(0, MAX_ORDER), picture, id: orderId(this.ids, target.id), target },
     );
     if (session !== this.session) return;
     if (r.ok) {
       this.last = `${r.route}${r.route === "image" && picture ? `, ${picture.length} bytes` : ""}`;
-      this.url = r.url ? resolveUrl(r.url, sp.conn.url) : undefined;
-      this.ctx.log(`quick order: kept by ${sp.conn.name}${r.label ? ` as ${r.label}` : ""} (${this.last})`);
+      this.url = answerPage(r.url, target, { space: sp.conn.url, apps: sp.monitor.apps, lang: this.ctx.i18n.lang() });
+      this.ctx.log(`quick order: kept by ${sp.conn.name} (${target.id})${r.label ? ` as ${r.label}` : ""} (${this.last})`);
       this.view = { ...this.view, phase: "kept", ...(r.label ? { label: r.label } : {}), canOpen: !!this.url };
       this.push();
       this.clearKept();
@@ -494,7 +535,7 @@ class QuickOrder {
     }
   }
 
-  /** Kept: the order (`/#order=12`) in the main window's Orders tab, as an Orders notification's link opens. */
+  /** Kept: the order (`/#order=12`) in the main window's Orders tab, as an Orders notification's link opens; an app's page in the app's tab. */
   private openOrder(): void {
     const url = this.url;
     const conn = this.conn;
@@ -517,6 +558,9 @@ class QuickOrder {
     });
     ipcMain.on(QO.send, (e, text) => {
       if (own(e) && isString(text, MAX_ORDER * 2)) void this.send(text);
+    });
+    ipcMain.on(QO.pick, (e, id) => {
+      if (own(e) && isString(id, 256)) this.pick(id);
     });
     ipcMain.on(QO.remove, (e) => {
       if (!own(e) || this.view.phase === "sending") return;
@@ -572,7 +616,7 @@ class QuickOrder {
   /**
    * The editor in a hidden run: waits for its page to have the picture, draws a rectangle on its
    * canvas with pointer events (`draw`), types words with the text tool into its field and commits
-   * them with Mod+Enter (`words`), clicks its own Send to Orders, and waits for the box. Prints
+   * them with Mod+Enter (`words`), clicks its own Next, and waits for the box. Prints
    * `[quick-order] editor: …` when `out` is given; false when a step did not happen.
    */
   private async throughEditor(draw: boolean, out?: (l: string) => void, words?: string): Promise<boolean> {
@@ -600,7 +644,10 @@ class QuickOrder {
   }
 
   /** A hidden run (`--quick-order-shot=<state>`): the box in a state (or the editor), its picture saved, the client quits. */
-  async shot(state: string, file: string): Promise<void> {
+  async shot(named: string, file: string): Promise<void> {
+    // `<state>-other`: the second target picked.
+    const other = named.endsWith("-other");
+    const state = other ? named.slice(0, -"-other".length) : named;
     const zh = this.ctx.i18n.lang() === "zh";
     await this.until(() => !!this.ctx.spaces.selected() && this.ctx.spaces.selected()!.monitor.status.kind === "ready", 10_000);
     if (state === "editor") {
@@ -617,13 +664,14 @@ class QuickOrder {
     await this.press();
     if (!(await this.throughEditor(false))) console.error("[quick-order] the editor did not send the picture on");
     await this.until(() => this.view.status !== "checking", 8000);
+    if (other && this.targets[1]) this.pick(this.targets[1].id);
     const draft = zh ? "把这个按钮的颜色改成和标题一致，再检查一下深色模式" : "Make this button the same colour as the title, and check it in dark mode too";
     if (state === "denied") {
       this.editor.drop();
       this.setPicture(null);
       this.view = { ...this.view, screenDenied: true };
     } else if (state === "sending") this.view = { ...this.view, phase: "sending" };
-    else if (state === "kept") this.view = { ...this.view, phase: "kept", label: zh ? "口谕 #12" : "Order #12", canOpen: true };
+    else if (state === "kept") this.view = { ...this.view, phase: "kept", label: other ? "Look #12" : zh ? "口谕 #12" : "Order #12", canOpen: true };
     else if (state === "failed") this.view = { ...this.view, phase: "failed", error: this.ctx.i18n.t("quickOrderFailed", { reason: "database is locked" }) };
     else if (state === "no-orders") this.view = { ...this.view, status: "no-orders" };
     else if (state === "empty") this.view = { ...this.view };
@@ -637,9 +685,41 @@ class QuickOrder {
   }
 
   /**
-   * The developer drive (`--quick-order-drive=image|text|fallback`): the editor opened on the stand-in
-   * screen, a rectangle drawn on its canvas, its Send to Orders clicked; then in the box words typed,
-   * the picture removed for `text`, Send clicked on the page; it prints what was kept and exits 0
+   * `other`: the second target picked with its key, kept through Edit and another screenshot; a try
+   * the fake Space refuses, then the first target and the second again with clicks on the page.
+   */
+  private async driveOther(words: string, out: (l: string) => void): Promise<void> {
+    const pressed = () => this.run(`[...document.querySelectorAll('.qo-choice')].map((b) => (b.getAttribute('aria-pressed') === 'true' ? '*' : '') + b.querySelector('.qo-choice-title').textContent).join(', ')`);
+    const typed = async () => (await this.run(`document.querySelector('.qo-field')?.value`)) === words;
+    const line = async (what: string) => out(`${what}: ${this.target()?.id} (${await pressed()}), the words kept: ${await typed()}, a picture: ${!!this.picture}`);
+    await line("starts on");
+    this.win!.webContents.sendInputEvent({ type: "keyDown", keyCode: "2", modifiers: [this.ctx.platform === "darwin" ? "meta" : "control"] });
+    await this.until(() => this.target()?.id === this.targets[1]?.id, 2000);
+    await sleep(200);
+    await line("the second one's key");
+    await this.run(`document.querySelector('.qo-edit')?.click()`);
+    await this.throughEditor(true);
+    await line("after Edit");
+    void this.press();
+    await this.throughEditor(true);
+    await line("after another screenshot");
+    await this.run(`document.querySelector('.qo-send')?.click()`);
+    await this.until(() => this.view.phase === "failed", 20_000);
+    out(`${this.view.phase}: ${this.view.error ?? ""}`);
+    const id = this.ids.get(this.targets[1]!.id);
+    for (const i of [0, 1]) {
+      await this.run(`document.querySelectorAll('.qo-choice')[${i}]?.click()`);
+      await this.until(() => this.target()?.id === this.targets[i]?.id, 2000);
+      await sleep(200);
+      await line(`clicked, ${this.view.phase}`);
+    }
+    out(`the id of the failed try: ${id && this.ids.get(this.targets[1]!.id) === id ? "kept" : "lost"}`);
+  }
+
+  /**
+   * The developer drive (`--quick-order-drive=image|text|fallback|other`): the editor opened on the stand-in
+   * screen, a rectangle drawn on its canvas, its Next clicked; then in the box words typed,
+   * the picture removed for `text`, another target picked for `other`, Send clicked on the page; it prints what was kept and exits 0
    * only when the order was kept.
    */
   async drive(flow: string): Promise<void> {
@@ -680,6 +760,7 @@ class QuickOrder {
       const back = await this.until(() => this.visible() && !this.editor.visible(), 8000);
       out(`retake, then Cancel: editor ${fresh ? "opened" : "did not open"} with ${marks} marks; the box back: ${back}, the same picture: ${this.picture?.length === before}, the words kept: ${(await this.run(`document.querySelector('.qo-field')?.value`)) === words}`);
     }
+    if (flow === "other") await this.driveOther(words, out);
     if (flow === "text") {
       await this.run(`document.querySelector('.qo-remove')?.click()`);
       await this.until(() => !this.picture, 2000);
@@ -690,6 +771,18 @@ class QuickOrder {
     await this.run(`document.querySelector('.qo-send')?.click()`);
     await this.until(() => this.view.phase === "kept" || this.view.phase === "failed", 20_000);
     out(`${this.view.phase}: ${this.view.label ?? this.view.error ?? ""} (${this.last})`);
+    if (flow === "other" && this.view.phase === "kept") {
+      // Open, on the page: the app's tab, at the page of what was kept. Then a new box, on the first target again.
+      const url = this.url;
+      await this.run(`document.querySelector('.qo-kept button')?.click()`);
+      await this.until(() => this.ctx.nav.route().startsWith("/app/"), 8000);
+      out(`open: ${url ? new URL(url).pathname + new URL(url).search : "no page"} at ${decodeURIComponent(this.ctx.nav.route())}`);
+      await this.press();
+      const again = await this.throughEditor(false);
+      await this.until(() => this.view.status !== "checking", 8000);
+      out(`a new box: ${again ? "open" : "not open"}, to ${this.target()?.id}`);
+      return app.exit(url && again && this.target()?.id === this.targets[0]?.id ? 0 : 1);
+    }
     app.exit(this.view.phase === "kept" ? 0 : 1);
   }
 }

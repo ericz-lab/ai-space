@@ -26,6 +26,22 @@ body { margin: 0; }
 }
 .qo-x:hover { background: var(--fill-hover); color: var(--text); }
 
+/* Whom it goes to, when there is a choice: a chip each, wrapping; many scroll in their own box. */
+.qo-to { display: flex; align-items: flex-start; gap: 8px; }
+.qo-to-label { flex: none; font-size: 12px; line-height: 26px; color: var(--muted); }
+.qo-choices { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; max-height: 122px; overflow-y: auto; }
+.qo-choice {
+  display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 26px; box-sizing: border-box; padding: 3px 10px;
+  border: 1px solid var(--hairline); border-radius: 13px; cursor: pointer;
+  background: transparent; color: var(--muted); font: inherit; font-size: 12px; line-height: 18px; text-align: left;
+}
+.qo-choice:hover { background: var(--fill-hover); color: var(--text); }
+.qo-choice[aria-pressed="true"] { border-color: color-mix(in srgb, var(--focus) 55%, transparent); background: color-mix(in srgb, var(--focus) 14%, transparent); color: var(--text); }
+.qo-choice:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.qo-choice:disabled { cursor: default; opacity: 0.6; }
+.qo-choice-title { min-width: 0; overflow-wrap: anywhere; }
+.qo-choice kbd { flex: none; font: inherit; font-size: 10.5px; color: var(--faint); }
+
 /* The screenshot: its whole picture, at most 180 px high, with × on its corner. */
 .qo-shot {
   position: relative; display: flex; justify-content: center;

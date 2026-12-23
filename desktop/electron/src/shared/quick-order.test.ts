@@ -1,7 +1,7 @@
 /**
  * Quick Order's rules (src/shared/quick-order.ts): the shortcut's choices and that none of them is
- * another shortcut of the client's, its settings, where the box goes, whether the Space takes orders,
- * the request for each case and what follows a failed try. Pure; no Electron, no Space.
+ * another shortcut of the client's, its settings, where the box goes, whom it can be sent to and the
+ * key for each, the page an answer opens, the request for each case and what follows a failed try. Pure; no Electron, no Space.
  */
 import { describe, expect, test } from "bun:test";
 import { SpaceError } from "../core/check.ts";
@@ -10,7 +10,11 @@ import { accelerators, buildMenu } from "./menu.ts";
 import { accelerator } from "./platform.ts";
 import { SHORTCUTS, shortcutAccelerator } from "./quick-chat.ts";
 import {
+  answerPage,
+  canPick,
   canSend,
+  choiceKey,
+  choiceKeyText,
   clampOrderHeight,
   DEFAULT_ORDER_SHORTCUT,
   fitQuickOrder,
@@ -18,9 +22,12 @@ import {
   ORDER_SHORTCUTS,
   type OrderFile,
   orderAccelerator,
+  orderChoices,
+  orderId,
   orderRequest,
   orderShortcutText,
-  ordersTarget,
+  orderTarget,
+  orderTargets,
   parseQuickOrderSettings,
   placeQuickOrder,
   QUICK_ORDER,
@@ -101,12 +108,91 @@ describe("quick order: the Space", () => {
   });
   test("it takes orders when GET /api/capture lists space/order among the text targets", () => {
     const body = { ok: true, textTargets: [{ id: "notes/keep", title: "Notes", kinds: ["text"] }, { id: "space/order", title: "Orders", kinds: ["text", "image"] }] };
-    expect(ordersTarget(body)?.kinds).toEqual(["text", "image"]);
-    expect(ordersTarget({ ok: true, textTargets: [{ id: "notes/keep", title: "Notes" }] })).toBeUndefined();
+    expect(orderTargets(body).map((t) => t.id)).toEqual(["space/order"]);
+    expect(orderTargets({ ok: true, textTargets: [{ id: "notes/keep", title: "Notes" }] })).toEqual([]);
     // A peer's Orders is that machine's, not this Space's.
-    expect(ordersTarget({ textTargets: [{ id: "david/space/order", title: "Orders" }] })).toBeUndefined();
-    expect(ordersTarget({ ok: true })).toBeUndefined();
-    expect(ordersTarget("nope")).toBeUndefined();
+    expect(orderTargets({ textTargets: [{ id: "david/space/order", title: "Orders", kinds: ["text", "image"], peer: "david" }] })).toEqual([]);
+    expect(orderTargets({ ok: true })).toEqual([]);
+    expect(orderTargets("nope")).toEqual([]);
+  });
+});
+
+describe("quick order: whom it goes to", () => {
+  const both = ["text", "image"];
+  const LOOK = { id: "content-cockpit/look-into", title: "Topic Researcher", i18n: { zh: { title: "选题调研" } }, kinds: both };
+  const PEER = { id: "david/content-cockpit/look-into", title: "Topic Researcher", i18n: { zh: { title: "选题调研" } }, kinds: both, peer: "david" };
+  const body = { textTargets: [PEER, { id: "david/space/order", title: "Orders", kinds: both, peer: "david" }, LOOK, { id: "notes/keep", title: "Notes", kinds: ["text"] }, ORDERS] };
+
+  test("Orders first, then every app that takes words and pictures, a peer's too; not another machine's Orders", () => {
+    expect(orderTargets(body).map((t) => t.id)).toEqual(["space/order", "david/content-cockpit/look-into", "content-cockpit/look-into"]);
+  });
+  test("a new box is on Orders; the one picked counts while it is offered; without Orders the first app", () => {
+    const all = orderTargets(body);
+    expect(orderTarget(all, undefined)?.id).toBe("space/order");
+    expect(orderTarget(all, LOOK.id)?.id).toBe(LOOK.id);
+    expect(orderTarget(all, "gone/app")?.id).toBe("space/order");
+    expect(orderTarget(orderTargets({ textTargets: [LOOK] }), undefined)?.id).toBe(LOOK.id);
+    expect(orderTarget([], undefined)).toBeUndefined();
+  });
+  test("the titles are in the client's language; two of the same name are told apart by the machine", () => {
+    expect(orderChoices([ORDERS, LOOK], "zh")).toEqual([{ id: "space/order", title: "Orders" }, { id: LOOK.id, title: "选题调研" }]);
+    expect(orderChoices([ORDERS, LOOK, PEER], "en").map((c) => c.title)).toEqual(["Orders", "Topic Researcher", "Topic Researcher · david"]);
+    expect(orderChoices([ORDERS, PEER], "en").map((c) => c.title)).toEqual(["Orders", "Topic Researcher"]);
+  });
+  test("Cmd+1…9 on macOS, Ctrl+1…9 elsewhere, and nothing else", () => {
+    const key = { type: "keyDown", code: "Digit2", meta: true, control: false, alt: false, shift: false };
+    expect(choiceKey(key, "darwin")).toBe(1);
+    expect(choiceKey({ ...key, code: "Numpad1" }, "darwin")).toBe(0);
+    expect(choiceKey({ ...key, meta: false, control: true }, "win32")).toBe(1);
+    expect(choiceKey({ ...key, meta: false, control: true }, "darwin")).toBeNull();
+    expect(choiceKey(key, "linux")).toBeNull();
+    for (const other of [{ type: "keyUp" }, { shift: true }, { alt: true }, { meta: false }, { code: "Digit0" }, { code: "KeyV" }, { code: "Enter" }]) expect(choiceKey({ ...key, ...other }, "darwin")).toBeNull();
+    expect([choiceKeyText(0, "darwin"), choiceKeyText(1, "win32"), choiceKeyText(9, "darwin")]).toEqual(["⌘1", "Ctrl+2", ""]);
+  });
+  test("another one can be picked before a send and after a failed one, not while it is on its way or kept", () => {
+    expect(canPick({ status: "ready", phase: "idle" })).toBe(true);
+    expect(canPick({ status: "ready", phase: "failed" })).toBe(true);
+    expect(canPick({ status: "ready", phase: "sending" })).toBe(false);
+    expect(canPick({ status: "ready", phase: "kept" })).toBe(false);
+    expect(canPick({ status: "checking", phase: "idle" })).toBe(false);
+  });
+  test("each target has an id of its own, the same on every try there", () => {
+    const ids = new Map<string, string>();
+    let n = 0;
+    const make = () => `id-${++n}`;
+    expect(orderId(ids, "space/order", make)).toBe("id-1");
+    expect(orderId(ids, LOOK.id, make)).toBe("id-2");
+    expect(orderId(ids, "space/order", make)).toBe("id-1");
+    expect(orderId(new Map(), "space/order")).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
+
+describe("quick order: the page an answer opens", () => {
+  const SPACE = "https://seoul.example.com";
+  const at = (id: string, url: string | undefined, link?: string) => answerPage(url, { id, title: "x" }, { space: SPACE, apps: link ? [{ ref: id.slice(0, id.lastIndexOf("/")), link }] : [], lang: "zh" });
+  const PACKAGE = "/_space/apps/cockpit?lang={lang}&accent={accent}";
+
+  test("Orders' link is the Space's, as any /_space/ address", () => {
+    expect(at("space/order", "/#order=12")).toBe(`${SPACE}/#order=12`);
+    expect(at("cockpit/look", "/_space/apps/cockpit?path=%2Fa")).toBe(`${SPACE}/_space/apps/cockpit?path=%2Fa`);
+    expect(at("space/order", undefined)).toBeUndefined();
+  });
+  test("a package's page, relative or on its own origin, goes through the Space's entry", () => {
+    for (const url of ["/?look=3", "?look=3", "http://127.0.0.1:41233/?look=3", "http://cockpit-23b413959cf23b0a.localhost:8702/?look=3", "https://cockpit-23b413959cf23b0a.apps.example.com/?look=3"])
+      expect(at("cockpit/look", url, PACKAGE)).toBe(`${SPACE}/_space/apps/cockpit?lang=zh&accent=&path=%2F%3Flook%3D3`);
+    expect(at("david/cockpit/look", "/looks/3#top", "/_space/connections/c1/apps/cockpit")).toBe(`${SPACE}/_space/connections/c1/apps/cockpit?path=%2Flooks%2F3`);
+  });
+  test("an app with an address of its own: its path there; under a path of the Space, that path first", () => {
+    expect(at("spark/keep", "/ideas/3#x", "https://spark.example.com/?lang={lang}")).toBe("https://spark.example.com/ideas/3#x");
+    expect(at("notes/keep", "/n/3", "/apps/notes/")).toBe(`${SPACE}/apps/notes/n/3`);
+    expect(at("notes/keep", "/apps/notes/#3", "/apps/notes/")).toBe(`${SPACE}/apps/notes/#3`);
+  });
+  test("another web address is opened as it is; no page when the app's is not known, or it is not a web address", () => {
+    expect(at("spark/keep", "https://spark.example.com/?idea=1", "https://spark.example.com/")).toBe("https://spark.example.com/?idea=1");
+    expect(at("spark/keep", "/ideas/3")).toBeUndefined();
+    expect(at("spark/keep", "http://localhost:9000/ideas/3")).toBeUndefined();
+    for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "//evil.example/x", "http://127.0.0.1:1:2/", " "]) expect(at("spark/keep", bad, "https://spark.example.com/")).toBeUndefined();
+    expect(at("space/order", "javascript:alert(1)")).toBeUndefined();
   });
 });
 
