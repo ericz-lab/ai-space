@@ -12,7 +12,8 @@
  *   Space menu and the tray (Screenshot Order…), `--quick-order`, and `ctx.commands.run("quickOrder.open")`.
  * - The screenshot, at the press: on macOS the system's own selection (`screencapture -i`: drag a
  *   region, Space picks a window; Esc takes none and nothing opens), only once Screen Recording is
- *   allowed (else the box opens without a picture and says so); on Windows and Linux the whole
+ *   allowed (else the box opens without a picture and says so, with a button to the permission
+ *   helper, features/permission-helper.ts); on Windows and Linux the whole
  *   display under the pointer (voice's `screenImage`).
  * - The picture goes to the editor first, at full quality. Its Next hands back the marked
  *   picture, made a JPEG within the capture budget (`jpegWithin`), and only then the box shows.
@@ -38,6 +39,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type CaptureTarget, ORDERS_TARGET, targetTitle } from "../../shared/dictation.ts";
 import { isString } from "../../shared/ipc.ts";
+import { PERMISSION_HELP, type PermissionHelp } from "../../shared/permission-helper.ts";
 import {
   answerPage,
   canPick,
@@ -67,7 +69,7 @@ import type { Ctx, Feature } from "../ctx.ts";
 import { devDrive } from "../drive/selftest-hooks.ts";
 import { ShotEditor, type ShotPicture } from "../shot-editor.ts";
 import { postForm } from "../voice-space.ts";
-import { ask, fakeScreen, jpegWithin, openPane, permissions, screenImage } from "../voice-system.ts";
+import { ask, fakeScreen, jpegWithin, permissions, screenImage } from "../voice-system.ts";
 
 const NAME = "quick-order";
 const PARTITION = "quick-order";
@@ -535,6 +537,23 @@ class QuickOrder {
     }
   }
 
+  /**
+   * macOS: the permission helper (features/permission-helper.ts) for Screen Recording. The box, which
+   * would stand over System Settings, is hidden meanwhile and comes back with its words when the
+   * helper is gone, without the notice once it is allowed: the next press takes the screenshot.
+   */
+  private allowScreen(): void {
+    if (this.view.phase === "sending") return;
+    const session = this.session;
+    this.win!.hide();
+    const done = (granted: boolean) => {
+      if (session !== this.session || this.capturing || this.visible() || this.editor.visible()) return;
+      if (granted) this.view = { ...this.view, screenDenied: false };
+      void this.present();
+    };
+    this.ctx.commands.run(PERMISSION_HELP, { kind: "screen", done } satisfies PermissionHelp);
+  }
+
   /** Kept: the order (`/#order=12`) in the main window's Orders tab, as an Orders notification's link opens; an app's page in the app's tab. */
   private openOrder(): void {
     const url = this.url;
@@ -582,7 +601,7 @@ class QuickOrder {
       if (own(e)) this.openOrder();
     });
     ipcMain.on(QO.screen, (e) => {
-      if (own(e)) openPane(this.ctx.platform, "screen");
+      if (own(e)) this.allowScreen();
     });
     ipcMain.on(QO.showMain, (e) => {
       if (!own(e)) return;
