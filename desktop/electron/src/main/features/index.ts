@@ -15,6 +15,7 @@ import { liveFeature } from "./live.ts";
 import { liveDeskFeature } from "./livedesk.ts";
 import { localSpaceFeature } from "./local-space.ts";
 import { notificationsFeature } from "./notifications.ts";
+import { permissionHelperFeature } from "./permission-helper.ts";
 import { preferencesFeature } from "./preferences.ts";
 import { previewFeature } from "./preview.ts";
 import { quickChatFeature } from "./quick-chat.ts";
@@ -22,4 +23,4 @@ import { quickOrderFeature } from "./quick-order.ts";
 import { trayFeature } from "./tray.ts";
 import { voiceFeature } from "./voice.ts";
 
-export const FEATURES: Feature[] = [preferencesFeature, connectionsFeature, firstLaunchFeature, localSpaceFeature, liveFeature, quickChatFeature, quickOrderFeature, notificationsFeature, downloadsFeature, deviceUsageFeature, trayFeature, deepLinksFeature, voiceFeature, liveDeskFeature, floatingBallFeature, deskPetFeature, desktopSelftestFeature, previewFeature];
+export const FEATURES: Feature[] = [preferencesFeature, connectionsFeature, firstLaunchFeature, localSpaceFeature, liveFeature, quickChatFeature, quickOrderFeature, notificationsFeature, downloadsFeature, deviceUsageFeature, trayFeature, deepLinksFeature, permissionHelperFeature, voiceFeature, liveDeskFeature, floatingBallFeature, deskPetFeature, desktopSelftestFeature, previewFeature];

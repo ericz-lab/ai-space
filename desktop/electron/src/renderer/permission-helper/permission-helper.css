@@ -1,0 +1,58 @@
+/* The permission helper's panel (index.tsx): one card filling a frameless window, in the web panel's
+   tokens and buttons (src/web/styles.css, imported first), laid out as Quick Order's card. Own
+   classes start with `ph`. */
+
+html, body { background: transparent !important; min-height: 0; overflow: hidden; }
+body { margin: 0; }
+
+.ph-card {
+  display: flex; flex-direction: column;
+  padding: 10px 14px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--hairline);
+  background: linear-gradient(var(--panel), var(--panel)), var(--bg);
+  color: var(--text);
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+  user-select: none; -webkit-user-select: none; cursor: default;
+}
+
+/* The header drags the window; its button stays clickable. */
+.ph-head { display: flex; align-items: center; gap: 8px; min-height: 26px; -webkit-app-region: drag; }
+.ph-title { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ph-x {
+  -webkit-app-region: no-drag;
+  width: 26px; height: 26px; margin-right: -4px; flex: none; display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer;
+}
+.ph-x:hover { background: var(--fill-hover); color: var(--text); }
+
+/* The icon to drag, with the arrow on the side System Settings is. */
+.ph-stage { position: relative; display: flex; justify-content: center; padding: 12px 0 10px; }
+.ph-app {
+  -webkit-app-region: no-drag;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  max-width: 132px; box-sizing: border-box; padding: 8px 14px 7px;
+  border-radius: 14px; cursor: grab;
+  transition: background-color var(--dur-1) ease;
+}
+.ph-app:hover { background: var(--fill-hover); }
+.ph-app:active { cursor: grabbing; }
+.ph-app img, .ph-noicon { width: 72px; height: 72px; display: block; pointer-events: none; }
+/* Seen only on an icon with no shape of its own. */
+.ph-app img { border-radius: 16px; }
+.ph-name { max-width: 100%; font-size: 12px; line-height: 16px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ph-arrow { position: absolute; display: grid; place-items: center; color: var(--focus); }
+.ph-arrow.right { left: 14px; top: calc(50% - 20px); animation: ph-left 1.8s ease-in-out infinite; }
+.ph-arrow.left { right: 14px; top: calc(50% - 20px); rotate: 180deg; animation: ph-left 1.8s ease-in-out infinite; }
+.ph-arrow.below { left: 14px; top: calc(50% - 20px); rotate: 90deg; animation: ph-left 1.8s ease-in-out infinite; }
+/* Along the arrow's own direction: `rotate` turns the move with it. */
+@keyframes ph-left { 0%, 100% { transform: translateX(3px); } 50% { transform: translateX(-3px); } }
+@media (prefers-reduced-motion: reduce) { .ph-arrow { animation: none !important; } }
+
+.ph-do { margin: 0; text-align: center; font-weight: 500; text-wrap: balance; }
+.ph-stale { margin: 6px 0 0; text-align: center; font-size: 11.5px; line-height: 1.45; color: var(--muted); text-wrap: balance; }
+
+.ph-allowed { display: flex; align-items: center; gap: 10px; padding: 8px 0 2px; }
+.ph-allowed-glyph { flex: none; display: grid; place-items: center; color: var(--success); }
+.ph-allowed-text { flex: 1; min-width: 0; font-weight: 500; text-wrap: balance; }
+.ph-restart { align-self: stretch; margin-top: 10px; }

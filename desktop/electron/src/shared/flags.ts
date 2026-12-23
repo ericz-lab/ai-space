@@ -41,6 +41,9 @@
  *   --quick-order-shot=<s> with --screenshot: the picture is of Quick Order's box in a state (idle,
  *                          denied, sending, kept, failed, no-orders; the stand-in screen, never the real one),
  *                          or of its screenshot editor with sample marks (editor)
+ *   --permission-helper-shot=<s>  with --screenshot: the picture is of the permission helper's panel
+ *                          (macOS) in a state (accessibility, screen, left, below, allowed, restart),
+ *                          beside a made-up System Settings; drive: it follows that window and leaves with it
  *
  * Not developer flags: `--dictate` toggles voice input and `--note` a spoken note (features/voice.ts);
  * `--livedesk` is Live Desk's shortcut (features/livedesk.ts: start, interrupt, twice to end);
@@ -80,6 +83,7 @@ export type Flags = {
   quickChatShot?: string;
   quickOrder: boolean;
   quickOrderShot?: string;
+  permissionHelperShot?: string;
 };
 
 export function parseFlags(argv: readonly string[]): Flags {
@@ -127,6 +131,7 @@ export function parseFlags(argv: readonly string[]): Flags {
     ...(/^[a-z-]{1,32}$/.test(value("quick-chat-shot") ?? "") ? { quickChatShot: value("quick-chat-shot") } : {}),
     quickOrder: has("quick-order"),
     ...(/^[a-z-]{1,32}$/.test(value("quick-order-shot") ?? "") ? { quickOrderShot: value("quick-order-shot") } : {}),
+    ...(/^[a-z-]{1,32}$/.test(value("permission-helper-shot") ?? "") ? { permissionHelperShot: value("permission-helper-shot") } : {}),
   };
 }
 
