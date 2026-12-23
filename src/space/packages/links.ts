@@ -7,13 +7,15 @@ import { CHANNEL_PROTOCOL, PackageChannel, type RequestOptions } from "./channel
 import { meshNode, type MeshPath, type MeshStatus } from "../mesh/status.ts";
 import { Connections, grantedScopes, loopbackHost, type Connection, type OutgoingConnection } from "./connections.ts";
 import { decode, mapping, object, unknown } from "../decode.ts";
+import type { ViewI18n } from "../panel/view.ts";
 import { clientAddress, sameNetwork } from "../router/near.ts";
 
 /**
  * `icon` is a short text icon (an emoji); `iconFile` says the `icon` operation returns an image. `counterparts`: the app
  * declares `counterparts` and its package is signed, by the key `publisher` (docs/cross-machine.md#apps-that-find-themselves).
+ * `i18n`: its title and description in other languages, by language tag; an older Space sends none.
  */
-export type SharedApp = { app: string; title: string; version: string; page?: boolean; icon?: string; iconFile?: boolean; counterparts?: AppCounterparts };
+export type SharedApp = { app: string; title: string; i18n?: ViewI18n; version: string; page?: boolean; icon?: string; iconFile?: boolean; counterparts?: AppCounterparts };
 /** What a catalogue says of an app open to its copies elsewhere: its `counterparts.protocol` and its publisher's key id. */
 export type AppCounterparts = { protocol: number; publisher: string };
 /** The owning side of service tokens (service.ts `ServiceTokens`): the `service` operation, and a request that carries a token. */
