@@ -1,7 +1,7 @@
 /**
  * Quick Order's screenshot editor (src/main/shot-editor.ts): the screenshot on a canvas, a toolbar of
  * tools (select, rectangle, ellipse, arrow, line, pen, marker, text, mosaic, numbered step, crop),
- * colours and sizes, Undo and Redo, and the actions: Send to Orders (to the box), Copy, Save…,
+ * colours and sizes, Undo and Redo, and the actions: Next (to the box), Copy, Save…,
  * Cancel. The client's own page, in the web panel's tokens and buttons (src/web/styles.css) and the
  * client's words (src/shared/strings/shot-editor.ts), following the theme and language the main
  * process sends (`ShotEditorView`). The rules are src/shared/shot-editor.ts; one paint function
