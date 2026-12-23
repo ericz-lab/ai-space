@@ -790,7 +790,9 @@ picture attached, or a note with it to another app that takes both.
   - macOS: the system's own selection (`screencapture -i -x`): drag a region, or press Space to
     pick a window. Esc there takes none, and nothing opens. The file goes to a temporary folder and
     is removed once read. Without Screen Recording it is not run: the system is asked once (as
-    voice asks), and the box opens straight away without a picture, saying so, with Open Settings.
+    voice asks), and the box opens straight away without a picture, saying so, with Open Settings:
+    the [permission helper](#the-permission-helper), the box hidden meanwhile and back with its
+    words when the helper is gone.
   - Windows and Linux: the whole display under the pointer (at most 2560 px on its long side), as
     a spoken note's screenshot. When it cannot be had the box opens without a picture, saying so.
   - The picture goes to the editor as it was taken (a PNG, at full quality, with the display's
@@ -1111,10 +1113,60 @@ It shows:
 - The note's app, "attach a screenshot", and (when standalone, with no Space connected) the voice language; when connected, Voice language lives in the Space's Settings › General.
 - Permissions:
   - macOS: Accessibility, Microphone and Screen Recording, each with Open Settings (the
-    microphone offers Allow while the system has not asked yet).
+    microphone offers Allow while the system has not asked yet). For Accessibility and Screen
+    Recording that is the [permission helper](#the-permission-helper).
   - Windows: the microphone switch.
   - Every OS: the key hook's state.
 - **Try it**: records and shows what was heard, without pasting.
+
+## The permission helper
+
+macOS only. A click on a missing Accessibility or Screen Recording opens System Settings at its list
+and, beside that window, a small panel with this app's icon to drag into the list: the app is added
+and allowed, with no hunting for it through "+". `src/main/features/permission-helper.ts` (the window
+and the drag), the flow `src/main/permission-helper.ts`, the rules `src/shared/permission-helper.ts`,
+the page `src/renderer/permission-helper/`.
+
+- **Where it is asked for**: Settings › Voice (Permissions, and Accessibility in Set up) and Quick
+  Order's box without a picture. Another feature runs the command `permission.help` with
+  `{ kind, done }`, only from a person's click: the client never opens it by itself.
+  - The microphone keeps its own way (the system's prompt, then the pane): its list takes no
+    dropped app.
+  - Live Desk does not use it. Its Accessibility and Screen Recording are not this app's but those of
+    the Server's helper, "AI Space Screen"
+    ([desktop.md](desktop.md#the-helpers-own-identity-on-macos)); allowing AI Space would change
+    nothing there. The client itself needs only the microphone for it.
+- **The panel**: 264 px wide, always on top, on every Space, never focused, so System Settings keeps
+  the keyboard and its password sheet. It shows the icon with an arrow towards the window, "Drag this
+  icon into the list in System Settings", and a line for an app that is listed but does not work (an
+  update that changed the signature leaves such an entry): remove it with "−", then drag it in again.
+  × closes it; so does Esc, a global shortcut only while the pointer is over the panel.
+- **What is dragged**: the .app bundle this process runs from, a file as from Finder. The main
+  process works it out from its own executable; the page names no path, and its calls are taken only
+  from the panel's own top frame. In a development run it is `Electron.app`. A copy macOS runs from a
+  stand-in place (App Translocation: opened from the downloads without being moved) has no lasting
+  path, so only the pane opens.
+- **Where it stands**: right of the window, level with its middle; else left; else below; inside the
+  display's work area. It follows the window, and once the person moved the panel it keeps that place
+  relative to it. It waits up to 2.5 s for the window to show; when none is found it stands at the
+  right edge of the display under the pointer. The window is found with
+  `CGWindowListCopyWindowInfo`, which needs no permission for owners and bounds, through
+  `osascript -l JavaScript` as the key's release probe ([The keys](#the-keys)):
+  `src/main/mac/settings-watch.ts`, five looks a second while the panel is open. Nothing is scripted.
+- **When it goes**: the permission is looked at once a second; allowed, it says so for 1.6 s and
+  closes. It closes with System Settings: 1.5 s after it quit, 10 s after its window left the screen
+  (closed, minimized, on another Space), or when it has not started within 15 s. There is one panel;
+  asked for the other permission it turns to that.
+- **Screen Recording and a restart**: `getMediaAccessStatus("screen")` is
+  `CGPreflightScreenCaptureAccess`, which answers a running process from what it knew at first, so a
+  grant given now may not show. While the panel is open a new process is asked too (every 2 s,
+  without a prompt; macOS judges it by the app that started it). Allowed there and not here, the
+  panel offers Restart AI Space, stays until that or ×, also after System Settings is closed, and
+  never restarts without the click. The restart leaves out what this run was asked once (`--hidden`,
+  `--quick-order`, a link).
+
+Not checked yet on a machine: a real drag into each list, the panel beside a real System Settings, Esc
+over it, and the restart after a real Screen Recording grant.
 
 ## Live Desk
 
@@ -1656,6 +1708,13 @@ no fixture for.
   keeps it through Edit and another screenshot, has a try refused, goes to Orders and back with
   clicks (the first try's `id` kept), sends, opens the answer's page in the app's tab, and checks
   that the next box starts on Orders.
+- **Permission helper pictures** (macOS, `--only='permission-helper'`,
+  `--permission-helper-shot=<state>`) show the panel for each permission, on each side of a made-up
+  System Settings, allowed, and allowed but for a restart, in light, dark and Chinese, with the
+  product's icon in place of Electron's. `drive-permission-helper` moves that window and the panel,
+  starts the page's drag, asks for the other permission through Settings › Voice's call, and quits
+  the window, printing `[permission-helper] …`. A hidden run opens no System Settings, reads no
+  permission and drags nothing.
 - **Quick Chat pictures** (`--only='^quick-chat-'`) show it empty, with a draft, streaming, at an
   approval, replied, and with the agent list, in light and dark. They come from hidden runs that
   drive the real page against the fake Space's scripted chat ("slow" streams, "approval" asks).
@@ -1727,7 +1786,8 @@ no fixture for.
   the keyboard (a synthetic key event does not reach the system's menu), a link opened from another
   app, the system's microphone prompt, a real two-finger swipe on a trackpad, real full screen
   (the traffic lights gone), right ⌥ held on a Mac (the hook and the flags probe), Quick Order's shortcut pressed over
-  another app with the system's selection and its Screen Recording prompt, the editor with a real
+  another app with the system's selection and its Screen Recording prompt, the permission helper's icon
+  dragged into System Settings' lists, the editor with a real
   mouse and an input method, its Copy (the clipboard) and Save… (the dialog), an AltGr layout
   and an elevated window on Windows, a real Wayland desktop's shortcut dialog (KDE Plasma 6,
   GNOME 48+), and a picture dragged from another app onto the ball.
