@@ -157,14 +157,14 @@ test("a socket on the app's /api/ is bridged over the connection", async () => {
 test("only spec-1 apps with a service port, not archived and not a package, are shareable, API only", () => {
   const m = (app: string, extra: Record<string, unknown>) => ({ app, dir: "/x", spec: 1, status: "active", agents: [], widgets: [], tasks: [], ...extra }) as unknown as Manifest;
   const shared = sourceSharedApps([
-    m("svc", { service: { port: 4100 }, title: "Service", icon: "🛰" }),
+    m("svc", { service: { port: 4100 }, title: "Service", icon: "🛰", i18n: { zh: { title: "服务", agents: {} } } }),
     m("no-port", {}),
     m("old", { service: { port: 4101 }, status: "archived" }),
     m("pkg", { spec: 2, service: { port: 4102 } }),
     m("both", { service: { port: 4103 } }),
     m("file-icon", { service: { port: 4104 }, icon: "assets/icon.svg" }),
   ], (app) => app === "both");
-  expect(shared).toEqual([{ app: "svc", title: "Service", version: "", page: false, icon: "🛰" }, { app: "file-icon", title: "file-icon", version: "", page: false }]);
+  expect(shared).toEqual([{ app: "svc", title: "Service", i18n: { zh: { title: "服务" } }, version: "", page: false, icon: "🛰" }, { app: "file-icon", title: "file-icon", version: "", page: false }]);
 });
 
 test("a granted spec-1 app's /api/ is served from its service port; other paths and the page are refused", async () => {

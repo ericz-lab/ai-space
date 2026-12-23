@@ -2,8 +2,8 @@ import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeValue, object, unknown } from "../decode.ts";
 import { ICON_TYPES, MAX_ICON_BYTES } from "../panel/icons.ts";
-import type { AppView } from "../panel/view.ts";
-import type { Manifest } from "../manifest/manifest.ts";
+import { appI18n, type AppView, type ViewI18n } from "../panel/view.ts";
+import { LANG_TAG_RE, type Manifest } from "../manifest/manifest.ts";
 import { PEER_SCOPES, type PeerScope } from "../peers/scopes.ts";
 import { peerLabel } from "./connections.ts";
 import { spaceId as spaceIdOf } from "./contract.ts";
@@ -50,7 +50,7 @@ export function sharedIcon(app: RuntimeApp): { text?: string; file?: { path: str
  */
 export function sourceSharedApps(manifests: readonly Manifest[], isPackage: (app: string) => boolean): SharedApp[] {
   return manifests.filter((m) => m.spec !== 2 && m.service?.port && m.status !== "archived" && !isPackage(m.app)).map((m) => ({
-    app: m.app, title: m.title ?? m.app, version: "", page: false,
+    app: m.app, title: m.title ?? m.app, ...appI18n(m), version: "", page: false,
     ...(m.icon && m.icon.length <= 16 && !/[\/\\.<>:]/.test(m.icon) ? { icon: m.icon } : {}),
   }));
 }
@@ -132,7 +132,7 @@ export class RemoteCatalogue {
         const mesh = e.mesh && a.page !== false ? siteUnder(e.mesh, e.spaceId, a.app) : undefined;
         const direct = e.direct && a.page !== false ? siteUnder(e.direct, e.spaceId, a.app) : undefined;
         out.push({
-          id, name: a.app, peer: label, connection, spaceId: e.spaceId, stale: !e.ok, title: a.title,
+          id, name: a.app, peer: label, connection, spaceId: e.spaceId, stale: !e.ok, title: a.title, ...(a.i18n ? { i18n: a.i18n } : {}),
           icon: e.icons.has(a.app) ? `/api/panel/shared-apps/${connection}/${encodeURIComponent(a.app)}/icon?v=${encodeURIComponent(a.version)}` : a.icon ?? "",
           ...(a.page === false ? {} : { url: `/_space/connections/${connection}/apps/${encodeURIComponent(a.app)}?${ENTRY_HINTS}` }),
           ...(mesh ? { mesh: { url: mesh, space: e.spaceId } } : {}),
@@ -184,9 +184,9 @@ export class RemoteCatalogue {
         const data = decodeValue(await response.json(), catalogueAnswer, "catalogue");
         // The connection is bound to one Space identity; an answer from another is not its catalogue.
         if (data.spaceId !== c.remoteSpaceId || !Array.isArray(data.apps)) throw new Error("catalogue does not match the connection");
-        const apps = data.apps.filter(isSharedApp).slice(0, 1000).map(({ counterparts: raw, ...a }): SharedApp => {
-          const counterparts = appCounterparts(raw);
-          return counterparts ? { ...a, counterparts } : a;
+        const apps = data.apps.filter(isSharedApp).slice(0, 1000).map(({ counterparts: raw, i18n: texts, ...a }): SharedApp => {
+          const counterparts = appCounterparts(raw), i18n = sharedI18n(texts);
+          return { ...a, ...(i18n ? { i18n } : {}), ...(counterparts ? { counterparts } : {}) };
         });
         // Granted apps carry theirs; the same-app switch lists the others apart, never as tiles.
         const counterparts = new Map<string, RemoteCounterpart>();
@@ -261,6 +261,19 @@ function peerGrant(raw: unknown): RemotePeerGrant {
   const p = raw as { scopes?: unknown; fullTrust?: unknown } | null;
   const scopes = Array.isArray(p?.scopes) ? PEER_SCOPES.filter((s) => (p!.scopes as unknown[]).includes(s)) : [];
   return { scopes, fullTrust: p?.fullTrust === true };
+}
+
+/** The translated title and description of a shared app; what does not look like them is left out, never the app. */
+function sharedI18n(raw: unknown): ViewI18n | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: ViewI18n = {};
+  for (const [lang, entry] of Object.entries(raw).slice(0, 50)) {
+    if (!LANG_TAG_RE.test(lang) || !entry || typeof entry !== "object") continue;
+    const { title, description } = entry as { title?: unknown; description?: unknown };
+    const text = { ...(typeof title === "string" && title && title.length <= 300 ? { title } : {}), ...(typeof description === "string" && description && description.length <= 2000 ? { description } : {}) };
+    if (Object.keys(text).length) out[lang] = text;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 function isSharedApp(raw: unknown): raw is SharedApp {

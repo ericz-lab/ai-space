@@ -38,6 +38,24 @@ test("lists a connected Space's shared apps as tiles named after that Space", as
   } finally { catalogue.close(); }
 });
 
+test("a shared app keeps its translated title; a malformed translation is left out, not the app", async () => {
+  const { links } = fake([{ id: "c1", remoteSpaceId: SPACE, enabled: true }], () => Response.json({
+    spaceId: SPACE, name: "mac",
+    apps: [
+      { app: "cockpit", title: "Content Cockpit", version: "0.1.0", i18n: { zh: { title: "内容驾驶舱", description: "运营账号", agents: {} }, "../x": { title: "bad" }, fr: { title: 5 } } },
+      { app: "plain", title: "Plain", version: "0.1.0", i18n: ["zh"] },
+    ],
+  }));
+  const catalogue = new RemoteCatalogue(links, { refreshMs: 3_600_000 });
+  try {
+    await catalogue.refresh();
+    const [cockpit, plain] = catalogue.views(new Set());
+    expect(cockpit!.i18n).toEqual({ zh: { title: "内容驾驶舱", description: "运营账号" } });
+    expect(plain!.title).toBe("Plain");
+    expect(plain!.i18n).toBeUndefined();
+  } finally { catalogue.close(); }
+});
+
 test("a Space's mesh origin gives each of its shared pages a site to probe there; an older Space or a bad value gives none", async () => {
   let mesh: unknown = "https://box.mesh.example.com:8443";
   const { links } = fake([{ id: "c1", remoteSpaceId: SPACE, enabled: true }], () => Response.json({

@@ -36,7 +36,7 @@ export const SPEC_VERSION = 1;
 const NAME_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 const TOP_LEVEL_KEYS = ["spec", "name", "title", "description", "icon", "url", "status", "repo", "i18n", "service", "agents", "widgets", "skills", "tasks", "storage", "notify", "backup", "events", "provides", "model", "speech", "assistant", "checks", "deploy", "pets"];
 /** A language tag as `i18n:` keys use it: a primary tag and optional subtags (`zh`, `zh-Hant`, `pt-BR`). */
-const LANG_TAG_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+export const LANG_TAG_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
 
 export type AppStatus = "active" | "paused" | "archived";
 /** Name of a runtime in the space's registry (`claude`, `dsh`, …); its existence is checked when an agent is used. */
