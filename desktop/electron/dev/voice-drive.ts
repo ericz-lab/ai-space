@@ -11,7 +11,8 @@
  *
  * Quick Order's box (src/main/features/quick-order.ts `drive`) is driven here too, as it sends to
  * the same capture routes: opened on the stand-in screen (never the real one), words typed, Send
- * clicked on its page; each run checks what the fake Space's `space/order` got (`--only=order`).
+ * clicked on its page, once to another app picked in the box; each run checks what the fake Space's
+ * targets got (`--only=order`).
  */
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,6 +21,7 @@ import { wav } from "../src/core/voice.ts";
 import { buildElectron } from "../build.ts";
 import { pcm16FromFloat } from "../src/shared/audio.ts";
 import { type FakeMode, startFakeSpace } from "./fake-space.ts";
+import { captureTargets } from "./fake-voice.ts";
 
 const HERE = resolve(import.meta.dir, "..");
 const argv = process.argv.slice(2);
@@ -47,7 +49,7 @@ const wavFile = join(tmp, "speech.wav");
 }
 
 type Note = { route: string; to: string; via: string; fileType?: string };
-type Run = { quickOrder?: string; expect?: Note[]; mode?: FakeMode; speech?: "live" | "clip" | "none"; flow?: string; voice?: Record<string, unknown>; cookie?: string; lang?: string; theme?: string; shots?: string; captureFail?: number[]; noTargets?: boolean };
+type Run = { quickOrder?: string; expect?: Note[]; mode?: FakeMode; speech?: "live" | "clip" | "none"; flow?: string; voice?: Record<string, unknown>; cookie?: string; lang?: string; theme?: string; shots?: string; captureFail?: number[]; noTargets?: boolean; targets?: number; noOrders?: boolean };
 
 async function run(name: string, r: Run): Promise<boolean> {
   if (only && !new RegExp(only).test(name)) return true;
@@ -55,6 +57,7 @@ async function run(name: string, r: Run): Promise<boolean> {
   fake.voice.speech = r.speech ?? "live";
   fake.voice.captureFail = r.captureFail ?? [];
   fake.voice.noTargets = !!r.noTargets;
+  if (r.targets) fake.voice.targets = captureTargets(r.targets).filter((t) => !r.noOrders || t.id !== "space/order");
   const userData = await mkdtemp(join(tmpdir(), "ai-space-voice-run-"));
   try {
     await Bun.write(join(userData, "config", "connections.json"), JSON.stringify([{ id: CONN, name: "Studio", url: fake.url, isDefault: true }]));
@@ -121,6 +124,8 @@ if (argv.includes("--shots")) {
   ok = (await run("screenshot order: picture and words", { quickOrder: "image", expect: order("image", "screenshot", "image/jpeg") })) && ok;
   ok = (await run("screenshot order: the picture removed", { quickOrder: "text", expect: order("text", "type") })) && ok;
   ok = (await run("screenshot order: the picture refused (413), the words alone", { quickOrder: "fallback", captureFail: [413], expect: order("text", "type") })) && ok;
+  ok = (await run("screenshot order: a Space without Orders, to the app it has", { quickOrder: "image", targets: 2, noOrders: true, expect: [{ route: "image", to: "digest/look-into", via: "screenshot", fileType: "image/jpeg" }] })) && ok;
+  ok = (await run("screenshot order: another app's target, a refused try, Open", { quickOrder: "other", targets: 2, captureFail: [500], expect: [{ route: "image", to: "digest/look-into", via: "screenshot", fileType: "image/jpeg" }] })) && ok;
 }
 await rm(tmp, { recursive: true, force: true });
 process.exit(ok ? 0 : 1);

@@ -9,8 +9,8 @@
  * Quick Chat's window is drawn on its own (`--quick-chat-shot`): empty, with a draft, a streaming
  * reply, an approval card, a reply, and the agent list. Quick Order's box likewise
  * (`--quick-order-shot`, the stand-in screen as its picture, sent on through the editor): with the
- * picture and words, without a picture (Screen Recording not allowed), sending, kept, failed, and
- * on a Space without Orders; and its screenshot editor with sample marks on a mock app; in light,
+ * picture and words, without a picture (Screen Recording not allowed), sending, kept, failed, on
+ * a Space without Orders, and with 2 and 4 places to send to (Orders or an app picked); and its screenshot editor with sample marks on a mock app; in light,
  * dark and Chinese.
  *
  * Every run is hidden (no window shown, no focus taken, no Dock icon: src/main/index.ts) and keeps
@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildElectron } from "../build.ts";
 import { type FakeMode, startFakeSpace } from "./fake-space.ts";
+import { captureTargets } from "./fake-voice.ts";
 import { stubPayload } from "./stub-payload.ts";
 
 const HERE = resolve(import.meta.dir, "..");
@@ -41,6 +42,8 @@ await mkdir(out, { recursive: true });
 const electron = packaged ?? String(require(join(HERE, "node_modules", "electron", "index.js")));
 /** Quick Order's box in each of its states, and its screenshot editor with sample marks (src/main/features/quick-order.ts `shot`). */
 const QUICK_ORDER_STATES = ["idle", "denied", "sending", "kept", "failed", "no-orders", "editor"];
+/** And with a choice of whom it goes to: how many, and the state (`-other`: the second one picked). */
+const QUICK_ORDER_CHOICES: [number, string][] = [[2, "idle"], [2, "idle-other"], [2, "empty-other"], [2, "kept-other"], [4, "idle"], [4, "failed-other"], [4, "sending-other"]];
 /** A port nothing listens on: the first launch finds no Space there. */
 const NO_SPACE = "1";
 
@@ -73,6 +76,8 @@ type Shot = {
   quickChat?: string;
   /** A picture of Quick Order's box in this state instead of the window (src/main/features/quick-order.ts `shot`). */
   quickOrder?: string;
+  /** How many places Quick Order can send to (dev/fake-voice.ts `captureTargets`); 1 when not given. */
+  targets?: number;
   /**
    * This computer's Space, from a stub payload (dev/stub-payload.ts): what its `space service info`
    * says, the payload's version, and whether the fake Space answers as the local one.
@@ -86,6 +91,7 @@ async function shot(name: string, s: Shot): Promise<void> {
   if (only && !only.test(name)) return;
   const mode = s.mode ?? "ready";
   const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local, appOrigin: !!s.appOrigin, files: !!s.files, ...(s.latency ? { latency: s.latency } : {}) });
+  if (fake && s.targets) fake.voice.targets = captureTargets(s.targets);
   const userData = await mkdtemp(join(tmpdir(), "ai-space-shot-"));
   try {
     if (mode !== "none") {
@@ -197,8 +203,11 @@ for (const portal of ["bound", "unavailable"] as const)
   await shot(`settings-voice-wayland-${portal}`, { platform: "linux", route: "/settings/voice", wait: 2500, extra: ["--key-session=wayland", `--portal-shot=${portal}`], settings: { features: { voice: { dictation: true, notes: true } } } });
 for (const theme of ["light", "dark"] as const) {
   for (const state of ["empty", "draft", "streaming", "approval", "replied", "picker"]) await shot(`quick-chat-${state}-${theme}`, { theme, quickChat: state, two: state === "picker" });
-  for (const l of ["en", "zh"] as const)
-    for (const state of QUICK_ORDER_STATES) await shot(`quick-order-${state}-${theme}${l === "zh" ? "-zh" : ""}`, { theme, lang: l, quickOrder: state });
+  for (const l of ["en", "zh"] as const) {
+    const end = `${theme}${l === "zh" ? "-zh" : ""}`;
+    for (const state of QUICK_ORDER_STATES) await shot(`quick-order-${state}-${end}`, { theme, lang: l, quickOrder: state });
+    for (const [targets, state] of QUICK_ORDER_CHOICES) await shot(`quick-order-${targets}-targets-${state}-${end}`, { theme, lang: l, quickOrder: state, targets });
+  }
 }
 // Flows, driven as a person would, each ending in a picture of where it got to.
 await shot("drive-signin-builtin", { mode: "builtin", drive: "signin-builtin" });

@@ -1,9 +1,10 @@
 /**
  * Quick Order's box (src/main/features/quick-order.ts): the screenshot (with Edit, back to the
- * screenshot editor, and × to remove it), a field for the order's words, Send. The client's own page, in the web panel's tokens and buttons (src/web/styles.css) and
+ * screenshot editor, and × to remove it), whom it goes to when the Space offers a choice, a field for the words, Send. The client's own page, in the web panel's tokens and buttons (src/web/styles.css) and
  * the client's words (src/shared/strings/quick-order.ts); it draws what the main process sends
  * (`QuickOrderView`) and keeps only the words typed. Enter sends, Shift+Enter is a new line,
- * nothing while an input method composes; Esc closes.
+ * nothing while an input method composes; Cmd/Ctrl+1…9 pick whom it goes to (taken in the main
+ * process, before the menu); Esc closes.
  */
 import "../../../../../src/web/styles.css";
 import "./quick-order.css";
@@ -11,7 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BRAND } from "../../brand.ts";
 import { type Key, t as clientT, type Vars } from "../../shared/i18n.ts";
-import { canSend, MAX_ORDER, type QuickOrderBridge, type QuickOrderView } from "../../shared/quick-order.ts";
+import { canSend, choiceKeyText, MAX_ORDER, type QuickOrderBridge, type QuickOrderView } from "../../shared/quick-order.ts";
 
 declare global {
   interface Window {
@@ -74,6 +75,11 @@ function Box() {
     if (v) field.current?.focus();
   }, [v?.focus, v?.status]);
 
+  // Many targets scroll: the one picked with a key comes into view.
+  useEffect(() => {
+    card.current?.querySelector('.qo-choice[aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [v?.to?.id]);
+
   // The window follows the card's height.
   useLayoutEffect(() => {
     const el = card.current;
@@ -102,6 +108,17 @@ function Box() {
   const sending = v.phase === "sending";
   const kept = v.phase === "kept";
   const ready = v.status === "ready";
+  // The words for Orders are its own; another target's name it.
+  const other = v.to && !v.to.orders ? v.to.title : null;
+  const keptText = other
+    ? v.label && !v.label.includes(other)
+      ? t("quickOrderKeptTo", { target: other, label: v.label })
+      : v.label
+        ? t("quickOrderKept", { label: v.label })
+        : t("quickOrderKeptPlainTo", { target: other })
+    : v.label
+      ? t("quickOrderKept", { label: v.label })
+      : t("quickOrderKeptPlain");
   const sendable = canSend({ status: v.status, phase: v.phase, text });
   const send = () => {
     if (sendable) bridge.send(text);
@@ -123,11 +140,28 @@ function Box() {
         <span className="qo-icon">
           <OrderGlyph />
         </span>
-        <b className="qo-title">{space ? t("quickOrderTitle", { space }) : t("quickOrder")}</b>
+        <b className="qo-title">{space ? (other ? t("quickOrderTitleTo", { target: other, space }) : t("quickOrderTitle", { space })) : t("quickOrder")}</b>
         <button className="qo-x" title={t("quickOrderClose")} aria-label={t("quickOrderClose")} onClick={() => bridge.close()}>
           <Close />
         </button>
       </header>
+
+      {v.choices && !kept && !blocked && (
+        <div className="qo-to" role="group" aria-label={t("quickOrderTo")}>
+          <span className="qo-to-label" aria-hidden="true">
+            {t("quickOrderTo")}
+          </span>
+          <div className="qo-choices">
+            {v.choices.map((c, i) => (
+              // The press leaves the keyboard in the field.
+              <button key={c.id} className="qo-choice" aria-pressed={c.id === v.to?.id} disabled={sending} onMouseDown={(e) => e.preventDefault()} onClick={() => bridge.pick(c.id)}>
+                <span className="qo-choice-title">{c.title}</span>
+                {choiceKeyText(i, v.platform) && <kbd>{choiceKeyText(i, v.platform)}</kbd>}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {v.picture && !kept && !blocked && (
         <div className="qo-shot">
@@ -164,7 +198,7 @@ function Box() {
           <span className="qo-kept-glyph">
             <Check />
           </span>
-          <span className="qo-kept-text">{v.label ? t("quickOrderKept", { label: v.label }) : t("quickOrderKeptPlain")}</span>
+          <span className="qo-kept-text">{keptText}</span>
           {v.canOpen && (
             <button className="btn2 sm ghost" onClick={() => bridge.open()}>
               {t("quickOrderOpen")}
@@ -190,7 +224,7 @@ function Box() {
             maxLength={MAX_ORDER}
             autoFocus
             readOnly={sending}
-            placeholder={v.status === "checking" ? t("quickOrderChecking", { space }) : t("quickOrderPlaceholder")}
+            placeholder={v.status === "checking" ? t("quickOrderChecking", { space }) : other ? t("quickOrderPlaceholderTo", { target: other }) : t("quickOrderPlaceholder")}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -200,7 +234,7 @@ function Box() {
           />
           <footer className="qo-foot">
             <span className={`qo-hint${v.phase === "failed" ? " error" : ""}`} role={v.phase === "failed" ? "alert" : undefined}>
-              {v.phase === "failed" && v.error ? v.error : v.picture && !text.trim() && ready ? t("quickOrderNeedsWords") : t("quickOrderHint")}
+              {v.phase === "failed" && v.error ? v.error : v.picture && !text.trim() && ready ? t(other ? "quickOrderNeedsWordsTo" : "quickOrderNeedsWords") : t("quickOrderHint")}
             </span>
             <button className="btn2 sm primary qo-send" disabled={!sendable} onClick={send}>
               {sending ? t("quickOrderSending") : t("quickOrderSend")}

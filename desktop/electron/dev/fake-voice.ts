@@ -10,8 +10,9 @@
  *                                    `speech` is "clip" (a provider without a live socket)
  *   POST /api/voice/transcribe       multipart `file` + `language` → { ok, text }
  *   GET  /api/capture                the targets (docs/events.md#capture): Orders (text, image) and
- *                                    Notes (text)
- *   POST /api/capture/text?to=       { text, via, id } → { ok, url, label }; a repeated id answers the first
+ *                                    Notes (text); `targets` sets others (`captureTargets(n)`)
+ *   POST /api/capture/text?to=       { text, via, id } → { ok, url, label }; a repeated id answers the first; an app's
+ *                                    url is relative to its own page (`/?look=12`), Orders' to the Space
  *   POST /api/capture/image?to=      multipart file, text, via, id; 404 for a target without `image`
  *
  * `captureFail` answers the next capture calls with those statuses (0 drops the connection).
@@ -27,6 +28,8 @@ export type VoiceState = {
   clips: { bytes: number; language: string | null }[];
   notes: NoteRec[];
   captureFail: number[];
+  /** What the Space offers (`captureTargets`). */
+  targets: FakeTarget[];
   /** No targets at all (an older Space, or no app takes notes). */
   noTargets: boolean;
   /** Frames between partials. */
@@ -36,7 +39,7 @@ export type VoiceState = {
 /** A live socket's data; `kind` lets dev/fake-space.ts tell it from its own sockets in one handler. */
 export type WsData = { kind: "realtime"; i: number; rec: LiveRec; lang: "zh" | "en"; frames: number; seg: number; text: string };
 
-export const newVoiceState = (): VoiceState => ({ speech: "live", live: [], clips: [], notes: [], captureFail: [], noTargets: false, framesPerPartial: 4 });
+export const newVoiceState = (): VoiceState => ({ speech: "live", live: [], clips: [], notes: [], captureFail: [], targets: TARGETS, noTargets: false, framesPerPartial: 4 });
 
 /** What the fake transcriber "hears", by the language of the `start`. */
 export const FAKE_HEARD = {
@@ -44,9 +47,27 @@ export const FAKE_HEARD = {
   zh: ["周五订去杭州的高铁", "把行程发我"],
 };
 
-const TARGETS = [
+export type FakeTarget = { id: string; app: string; capability: string; peer?: string; title: string; i18n: { zh: { title: string } }; kinds: string[] };
+
+const TARGETS: FakeTarget[] = [
   { id: "space/order", app: "space", capability: "order", title: "Orders", i18n: { zh: { title: "口谕" } }, kinds: ["text", "image"] },
   { id: "notes/keep", app: "notes", capability: "keep", title: "Notes", i18n: { zh: { title: "笔记" } }, kinds: ["text"] },
+];
+
+/** Apps that take words with a picture, as Quick Order offers beside Orders: the package app Digest's first. */
+const APP_TARGETS: FakeTarget[] = [
+  { id: "digest/look-into", app: "digest", capability: "look-into", title: "Topic Researcher", i18n: { zh: { title: "选题调研" } }, kinds: ["text", "image"] },
+  { id: "photos/clip", app: "photos", capability: "clip", title: "Reading Notes and Newspaper Clippings", i18n: { zh: { title: "读书笔记与剪报收藏夹" } }, kinds: ["text", "image"] },
+  { id: "david/rivals/watch", app: "rivals", capability: "watch", peer: "david", title: "Competitor and Market Research Desk for the Whole Team", i18n: { zh: { title: "竞品与市场调研台（全团队共用的长期跟踪清单）" } }, kinds: ["text", "image"] },
+];
+
+/**
+ * A Space where Quick Order has `n` places to go (1 to 4): Orders first, then apps; with a target
+ * for words alone and, from 2, another machine's Orders, which it leaves out.
+ */
+export const captureTargets = (n: number): FakeTarget[] => [
+  ...(n > 1 ? [{ ...TARGETS[0]!, id: "david/space/order", peer: "david" }, ...APP_TARGETS.slice(0, n - 1)] : []),
+  ...TARGETS,
 ];
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -79,7 +100,7 @@ export async function voiceRoute(req: Request, srv: VoiceServer, st: VoiceState,
     return json({ ok: true, text: bytes > 44 + 3200 ? heard.join(language === "zh" ? "" : " ") : "" });
   }
   if (path === "/api/capture" && req.method === "GET") {
-    const t = st.noTargets ? [] : TARGETS;
+    const t = st.noTargets ? [] : st.targets;
     return json({ ok: true, image: true, targets: t.filter((x) => x.kinds.includes("image")), text: true, textTargets: t.filter((x) => x.kinds.includes("text")) });
   }
   const cap = /^\/api\/capture\/(text|image)$/.exec(path);
@@ -92,7 +113,7 @@ export async function voiceRoute(req: Request, srv: VoiceServer, st: VoiceState,
     }
     if (fail) return json({ ok: false, error: fail === 404 ? "not a target" : fail === 413 ? "too large" : "database is locked" }, fail);
     const to = u.searchParams.get("to") ?? "";
-    const target = TARGETS.find((x) => x.id === to);
+    const target = st.targets.find((x) => x.id === to);
     const kind = cap[1] as "text" | "image";
     if (!target || !target.kinds.includes(kind)) return json({ ok: false, error: "not a target" }, 404);
     if (req.headers.get("origin") !== spaceUrl) return json({ ok: false, error: "forbidden origin" }, 403);
@@ -110,7 +131,8 @@ export async function voiceRoute(req: Request, srv: VoiceServer, st: VoiceState,
     const first = st.notes.findIndex((n) => n.id === rec.id);
     if (first < 0) st.notes.push(rec);
     const n = (first < 0 ? st.notes.length : first + 1) + 11;
-    return json({ ok: true, url: `/#order=${n}`, label: target.id === "space/order" ? `Order #${n}` : `Note #${n}` });
+    if (target.id === "space/order") return json({ ok: true, url: `/#order=${n}`, label: `Order #${n}` });
+    return json({ ok: true, url: `/?look=${n}`, label: `Note #${n}` });
   }
   return undefined;
 }
