@@ -45,7 +45,7 @@ src/main/                    the main process: index.ts wires it; spaces, proxy,
 src/main/features/           the features, one file each, listed in features/index.ts
 src/main/drive/              what only test runs use: the driven flows (--drive=<flow>, flows.ts), the screenshot,
                              the recorders (flicker, bar tint, the ball's), --selftest, the desktop self-test's hooks
-src/main/{mac,win,linux}/    per-system pieces with injected dependencies: macOS's key-release probe, Windows'
+src/main/{mac,win,linux}/    per-system pieces with injected dependencies: macOS's key-release probe and the look at System Settings' window, Windows'
                              elevated-window watch, Linux's XWayland relaunch, D-Bus and GlobalShortcuts portal
 src/preload/index.ts         window.space: invoke(<feature>.<call>, …) and on("state")
 src/preload/{overlay,quick-chat,voice-overlay}.ts  narrow preloads for the ornaments, Quick Chat and the voice overlay
@@ -65,6 +65,8 @@ src/renderer/quick-order/    Quick Order's box: a screenshot and an order's word
                              preload/quick-order.ts, the rules shared/quick-order.ts)
 src/renderer/shot-editor/    Quick Order's screenshot editor: marks on the picture before the box (main/shot-editor.ts,
                              preload/shot-editor.ts, the rules shared/shot-editor.ts; paint.ts draws view and output)
+src/renderer/permission-helper/  the panel with the app's icon to drag into System Settings (macOS; features/permission-helper.ts,
+                             main/permission-helper.ts, main/mac/settings-watch.ts, the rules shared/permission-helper.ts)
 src/renderer/preview-pick/   the Develop preview's picker, run in an isolated world of the previewed page (bundled to
                              dist/preview-pick.js; main/preview-views.ts, the rules shared/preview.ts)
 native/<os>/                 helpers run beside the client, copied by build.ts to dist/native and unpacked

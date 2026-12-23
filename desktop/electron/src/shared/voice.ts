@@ -46,7 +46,7 @@ export type VoiceView = {
 declare module "./ipc.ts" {
   interface Invokes {
     "voice.set": (patch: VoicePatch) => Result<VoiceSettings>;
-    /** Opens the system's settings pane for a permission (`open`), or shows the system's prompt (`ask`). */
+    /** Opens the system's settings pane for a permission (`open`; on macOS with the permission helper where it takes a dropped app), or shows the system's prompt (`ask`). */
     "voice.permission": (kind: PermissionKind, action: "open" | "ask") => Result<true>;
     "voice.try": (action: "start" | "stop") => Result<true>;
     "voice.targets": () => Result<true>;

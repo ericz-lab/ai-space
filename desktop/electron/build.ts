@@ -31,6 +31,10 @@
  *                             Quick Order's screenshot editor: its bridge and page
  *                             (src/preload/shot-editor.ts, src/renderer/shot-editor/), loaded from
  *                             disk in the box's session
+ *   permission-helper-preload.cjs, renderer/permission-helper/
+ *                             the permission helper's panel (macOS): its bridge and page
+ *                             (src/preload/permission-helper.ts, src/renderer/permission-helper/),
+ *                             loaded from disk in a session of its own
  *
  * The panel's files import react, react-dom, @xterm and croner from the repository's root; this folder has
  * its own node_modules, so those names resolve here (one React for the whole bundle). The version
@@ -101,6 +105,10 @@ export async function buildElectron(opts: { minify?: boolean } = {}): Promise<st
   await rename(DIST, "shot-editor-preload.js", "shot-editor-preload.cjs");
   await bundle(join(src, "renderer", "shot-editor", "index.tsx"), join(DIST, "renderer", "shot-editor"), "index", { ...o, target: "browser", format: "iife" });
   await cp(join(src, "renderer", "shot-editor", "index.html"), join(DIST, "renderer", "shot-editor", "index.html"));
+  await bundle(join(src, "preload", "permission-helper.ts"), DIST, "permission-helper-preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
+  await rename(DIST, "permission-helper-preload.js", "permission-helper-preload.cjs");
+  await bundle(join(src, "renderer", "permission-helper", "index.tsx"), join(DIST, "renderer", "permission-helper"), "index", { ...o, target: "browser", format: "iife" });
+  await cp(join(src, "renderer", "permission-helper", "index.html"), join(DIST, "renderer", "permission-helper", "index.html"));
   await bundle(join(src, "preload", "quick-chat.ts"), DIST, "quick-chat-preload", { ...o, minify: false, target: "node", format: "cjs", external: ["electron"] });
   await rename(DIST, "quick-chat-preload.js", "quick-chat-preload.cjs");
   // The Develop page's Preview picker, run in an isolated world of a preview view (src/main/preview-views.ts); its stylesheet goes in as text.

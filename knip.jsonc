@@ -49,6 +49,7 @@
         "src/renderer/quick-chat/index.tsx",
         "src/renderer/quick-order/index.tsx",
         "src/renderer/shot-editor/index.tsx",
+        "src/renderer/permission-helper/index.tsx",
         "src/renderer/voice/overlay.tsx",
         "src/renderer/livedesk/overlay.tsx",
         "src/renderer/overlay/{ball,pet}.tsx",

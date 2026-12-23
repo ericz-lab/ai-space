@@ -324,7 +324,7 @@ export type QuickOrderBridge = {
   close(): void;
   /** Kept: the page of what was kept, in the main window. */
   open(): void;
-  /** macOS: System Settings at Screen Recording. */
+  /** macOS: the permission helper for Screen Recording; the box is back once it is gone. */
   screenSettings(): void;
   /** No Space, or one to sign in to: the main window. */
   showMain(): void;

@@ -11,7 +11,9 @@
  * (`--quick-order-shot`, the stand-in screen as its picture, sent on through the editor): with the
  * picture and words, without a picture (Screen Recording not allowed), sending, kept, failed, on
  * a Space without Orders, and with 2 and 4 places to send to (Orders or an app picked); and its screenshot editor with sample marks on a mock app; in light,
- * dark and Chinese.
+ * dark and Chinese. The permission helper's panel (macOS) likewise (`--permission-helper-shot`):
+ * for each permission, on each side of a made-up System Settings, allowed, and allowed but for a
+ * restart.
  *
  * Every run is hidden (no window shown, no focus taken, no Dock icon: src/main/index.ts) and keeps
  * all its files in a throwaway `--user-data` folder; the first launch asks only an unused port
@@ -44,6 +46,8 @@ const electron = packaged ?? String(require(join(HERE, "node_modules", "electron
 const QUICK_ORDER_STATES = ["idle", "denied", "sending", "kept", "failed", "no-orders", "editor"];
 /** And with a choice of whom it goes to: how many, and the state (`-other`: the second one picked). */
 const QUICK_ORDER_CHOICES: [number, string][] = [[2, "idle"], [2, "idle-other"], [2, "empty-other"], [2, "kept-other"], [4, "idle"], [4, "failed-other"], [4, "sending-other"]];
+/** The permission helper's panel in each of its states (src/main/features/permission-helper.ts `shot`). */
+const PERMISSION_HELPER_STATES = ["accessibility", "screen", "left", "below", "allowed", "restart"];
 /** A port nothing listens on: the first launch finds no Space there. */
 const NO_SPACE = "1";
 
@@ -76,6 +80,8 @@ type Shot = {
   quickChat?: string;
   /** A picture of Quick Order's box in this state instead of the window (src/main/features/quick-order.ts `shot`). */
   quickOrder?: string;
+  /** A picture of the permission helper's panel in this state instead of the window (src/main/features/permission-helper.ts `shot`). */
+  permissionHelper?: string;
   /** How many places Quick Order can send to (dev/fake-voice.ts `captureTargets`); 1 when not given. */
   targets?: number;
   /**
@@ -126,9 +132,10 @@ async function shot(name: string, s: Shot): Promise<void> {
         "--size=1280x800",
         ...(localFlags.some((f) => f.startsWith("--local-ports=")) ? [] : [`--local-ports=${NO_SPACE}`]),
         ...localFlags,
-        `--shot-wait=${s.quickChat || s.quickOrder ? 60_000 : (s.wait ?? 1200)}`,
+        `--shot-wait=${s.quickChat || s.quickOrder || s.permissionHelper ? 60_000 : (s.wait ?? 1200)}`,
         ...(s.quickChat ? [`--quick-chat-shot=${s.quickChat}`] : []),
         ...(s.quickOrder ? [`--quick-order-shot=${s.quickOrder}`] : []),
+        ...(s.permissionHelper ? [`--permission-helper-shot=${s.permissionHelper}`] : []),
         ...(s.route ? [`--route=${s.route}`] : []),
         ...(s.page ? [`--page=${s.page}`] : []),
         ...(s.open ? [`--open=${s.open}`] : []),
@@ -207,8 +214,11 @@ for (const theme of ["light", "dark"] as const) {
     const end = `${theme}${l === "zh" ? "-zh" : ""}`;
     for (const state of QUICK_ORDER_STATES) await shot(`quick-order-${state}-${end}`, { theme, lang: l, quickOrder: state });
     for (const [targets, state] of QUICK_ORDER_CHOICES) await shot(`quick-order-${targets}-targets-${state}-${end}`, { theme, lang: l, quickOrder: state, targets });
+    if (process.platform === "darwin") for (const state of PERMISSION_HELPER_STATES) await shot(`permission-helper-${state}-${end}`, { theme, lang: l, permissionHelper: state });
   }
 }
+// The permission helper beside a made-up System Settings that moves and quits: it prints where it stands, and saves no picture.
+if (process.platform === "darwin") await shot("drive-permission-helper", { permissionHelper: "drive" });
 // Flows, driven as a person would, each ending in a picture of where it got to.
 await shot("drive-signin-builtin", { mode: "builtin", drive: "signin-builtin" });
 await shot("drive-signin-access", { mode: "access", drive: "signin-access" });
