@@ -141,6 +141,8 @@ export type AgentsApiOptions = {
    * `space/engineer`): a new conversation with it runs on this; absent or undefined, the default.
    */
   teamModel?: (agent: string) => string | null | undefined;
+  /** The mode an app's turn runs in: what it asked for, held to the level the person set (docs/permissions.md#the-level). Absent: as asked. */
+  clipMode?: (agent: string, mode: string | undefined) => string | undefined;
   /**
    * The run tokens of agents that may delegate (docs/orders.md#who-may-call): a turn of such an agent gets
    * `SPACE_RUN_TOKEN` and `SPACE_API_URL` (`apiUrl`) in its environment. Absent: no turn delegates.
@@ -745,7 +747,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         // A tier the runtime has no model for (DeepSeek Harness) leaves the runtime's own default.
         const tier = (MODEL_TIERS as readonly string[]).includes(selected.slice(selectedName.length + 1));
         const model = tier && !opts.runtimes.tierOptions({ all: true }).some((o) => o.value === selected) ? undefined : opts.runtimes.resolve(selected).model;
-        const permissionMode = typeof body.permissionMode === "string" ? body.permissionMode : undefined;
+        const asked = typeof body.permissionMode === "string" ? body.permissionMode : undefined;
+        const permissionMode = opts.clipMode && (await opts.callerApp?.(req)) ? opts.clipMode(agent.id, asked) : asked;
         if (body.effort !== undefined && !(CHAT_EFFORTS as readonly unknown[]).includes(body.effort)) return error(400, `effort must be one of ${CHAT_EFFORTS.join(", ")}`);
         const effort = body.effort as ChatEffort | undefined;
         const env: Record<string, string | undefined> = {

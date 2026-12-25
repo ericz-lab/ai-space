@@ -142,3 +142,34 @@ console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
     await removeTemp(f.home);
   }
 });
+
+test("an app's turn runs in the mode the person's level leaves of it; the owner's runs in the one they picked", async () => {
+  const f = await fixture();
+  const cli = join(f.home, "fake.ts");
+  await Bun.write(cli, `const args=process.argv.slice(2); const sid=crypto.randomUUID(); const i=args.indexOf("--permission-mode");
+console.log(JSON.stringify({type:"system",subtype:"init",session_id:sid}));
+console.log(JSON.stringify({type:"assistant",message:{content:[{type:"text",text:"MODE="+(args.includes("--dangerously-skip-permissions")?"bypassPermissions":i<0?"none":args[i+1])}]}}));
+console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
+  const registry = new AppRegistry();
+  await registry.set(await loadManifest(f.board));
+  const db = new Database(":memory:");
+  const clipped: [string, string | undefined][] = [];
+  const server = Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    routes: createAgentRoutes({
+      ws: f.ws, registry, layout: new LayoutStore(db), sessions: new SessionStore(db), runs: new RunRegistry(db), runtimes: claudeOnly([process.execPath, cli]), sharedSkills: f.shared,
+      callerApp: async (req) => (req.headers.has("authorization") ? "board" : null),
+      clipMode: (agent, mode) => (clipped.push([agent, mode]), "acceptEdits"),
+    }),
+  });
+  const mode = async (headers: Record<string, string>) =>
+    /MODE=(\w+)/.exec(await (await fetch(new URL("/api/agents/board/analyst/chat", server.url), { method: "POST", headers, body: JSON.stringify({ message: "hi", permissionMode: "bypassPermissions" }) })).text())?.[1];
+  try {
+    expect(await mode({ authorization: "Bearer tok-board" })).toBe("acceptEdits");
+    expect(await mode({})).toBe("bypassPermissions");
+    expect(clipped).toEqual([["board/analyst", "bypassPermissions"]]);
+  } finally {
+    server.stop(true);
+    await removeTemp(f.home);
+  }
+});
