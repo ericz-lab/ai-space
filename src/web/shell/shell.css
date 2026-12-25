@@ -228,6 +228,7 @@
 .phone .sh-app .sh-bar-items { order: 1; flex: 1 0 100%; margin: 0 0 0 calc(-8px - var(--sh-lead)); }
 .phone .sh-app .sh-bar-items::after { display: none; }
 .phone .sh-bar-items :is(button, .btn2, .icon-btn, select, .sh-bar-search) { height: 36px; }
+.phone .sh-bar-items .sh-bar-search { flex: 1 1 110px; width: auto; min-width: 110px; }
 .phone .sh-bar-search input { font-size: 16px; }
 .phone .sh-talk span { display: none; }
 .phone .sh-head .sh-talk { width: 28px; padding: 0; border: 0; }
