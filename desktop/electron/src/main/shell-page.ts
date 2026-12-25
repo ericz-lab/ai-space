@@ -6,7 +6,7 @@
  */
 import { type WebContents, WebContentsView } from "electron";
 import { spaceOrigin } from "../shared/scheme.ts";
-import { CARRIED_SCRIPT, carryScript, isPanelAddress, keptChoices, NO_PET_CSS, readSay, type ShellSay, takeScript, watchScript } from "../shared/shell-page.ts";
+import { CARRIED_SCRIPT, carryScript, isPanelAddress, keptChoices, NO_PET_CSS, readSay, type ShellSay, type ShellWindow, takeScript, watchScript, windowScript } from "../shared/shell-page.ts";
 
 export type ShellWants = { mode: "system" | "light" | "dark"; lang: "zh" | "en" | null; noPet: boolean };
 
@@ -14,6 +14,8 @@ export type FollowOptions = {
   space: string;
   connId: string;
   wants: () => ShellWants;
+  /** The window's top, when this page is to draw it. */
+  window: () => ShellWindow | null;
   /** What the page says, first as it loads and then at each change; `picked`: what the person changed there since. */
   said: (say: ShellSay, picked: { mode?: ShellSay["mode"]; lang?: "zh" | "en"; voiceLang?: string }) => void;
 };
@@ -21,7 +23,7 @@ export type FollowOptions = {
 /** The least time between two looks at a page that changes without pause. */
 const EVERY_MS = 100;
 
-export type Followed = { take(): void };
+export type Followed = { take(): void; top(): void };
 
 /**
  * What the person chose in this Space's bundled panel (its theme, its pet, how Develop is laid out):
@@ -63,6 +65,9 @@ export function followShell(wc: WebContents, o: FollowOptions): Followed {
     void wc.executeJavaScript(takeScript({ mode: w.mode, lang: w.lang })).catch(() => {});
     void pet(w.noPet);
   };
+  const top = () => {
+    if (here()) void wc.executeJavaScript(windowScript(o.window())).catch(() => {});
+  };
   /** The first time the shell stands in for the bundled panel: what was chosen there comes along. */
   const carry = async () => {
     if ((await wc.executeJavaScript(CARRIED_SCRIPT).catch(() => true)) !== false) return;
@@ -94,7 +99,9 @@ export function followShell(wc: WebContents, o: FollowOptions): Followed {
     if (here()) void carry();
   });
   wc.on("dom-ready", () => {
-    if (here()) void listen(doc);
+    if (!here()) return;
+    top();
+    void listen(doc);
   });
-  return { take };
+  return { take, top };
 }

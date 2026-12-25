@@ -124,6 +124,8 @@ export type ViewsOptions = {
   /** The shell's page answered, with that status, on the Space's origin. */
   onShellPage: (connId: string, status: number) => void;
   shellWants: FollowOptions["wants"];
+  /** The window's top as the Space's shell is to draw it; null while the bar stays. */
+  shellWindow: (connId: string) => ReturnType<FollowOptions["window"]>;
   shellSaid: (connId: string, ...said: Parameters<FollowOptions["said"]>) => void;
   /** An address of the Space or one of its apps: a frame there gets what the app's own tab would. */
   ofSpace: (connId: string, url: string) => boolean;
@@ -236,6 +238,16 @@ export class Views {
   /** The client's mode, language or pet changed: every page of a shell takes them. */
   shellTake(): void {
     for (const t of this.all()) t.shell?.take();
+  }
+
+  /** The window's top changed, for the shell in front. */
+  shellTop(): void {
+    for (const t of this.shells.values()) t.shell?.top();
+  }
+
+  /** How large the Space's shell is drawn. */
+  shellZoom(connId: string): number {
+    return this.shellPage(connId)?.getZoomFactor() ?? 1;
   }
 
   list(connId: string | undefined): TabView[] {
@@ -756,7 +768,7 @@ export class Views {
     const wc = view.webContents;
     const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
     if (t.shell) {
-      tab.shell = followShell(wc, { space: space.conn.url, connId: space.conn.id, wants: this.o.shellWants, said: (...said) => this.o.shellSaid(space.conn.id, ...said) });
+      tab.shell = followShell(wc, { space: space.conn.url, connId: space.conn.id, wants: this.o.shellWants, window: () => (t.id === SHELL_TAB ? this.o.shellWindow(space.conn.id) : null), said: (...said) => this.o.shellSaid(space.conn.id, ...said) });
       this.shellRules(space, tab, wc, leave);
     } else this.appRules(space, tab, wc, t, leave);
     this.tintOf(tab, wc);

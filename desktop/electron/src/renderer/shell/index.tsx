@@ -80,7 +80,7 @@ function Shell() {
   return (
     <StateContext.Provider value={{ s, w }}>
       <div className="dk-window">
-        <TopBar />
+        {!s.shellHead && <TopBar />}
         <main className="dk-body">
           <Panels shown={panelShown} onDrawn={drawn} />
           {entry?.render(route, s)}

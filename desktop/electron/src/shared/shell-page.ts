@@ -32,8 +32,18 @@ export const shellUrl = (space: string, hash?: string | null) => `${origin(space
 /** The fragment of an app's page inside the shell (src/web/shell/route.ts). */
 export const appRoute = (id: string) => `/app/${encodeURIComponent(id)}`;
 
-/** What a page of the shell says of itself. `appearance` and `boot` are its saved theme, as Quick Chat paints from it. */
-export type ShellSay = { look: PanelLook | null; mode: "system" | "light" | "dark"; lang: "zh" | "en" | null; voiceLang: string; appearance: string; boot: string };
+/**
+ * The window around the page, given to it to draw its top (src/web/shell/client-window.ts, whose attributes these are):
+ * the client's bar goes once the page says how high its own head is. Null takes it back.
+ */
+export type ShellWindow = { name: string; state: "ok" | "wait" | "warn" | "bad"; status: string; room: number; back: boolean; forward: boolean };
+const WINDOW_ATTR = "data-client-window";
+const HEAD_ATTR = "data-window-head";
+export const windowScript = (w: ShellWindow | null) => `(() => { const r = document.documentElement, v = ${JSON.stringify(w && JSON.stringify(w))};
+  if (v === null) r.removeAttribute("${WINDOW_ATTR}"); else if (r.getAttribute("${WINDOW_ATTR}") !== v) r.setAttribute("${WINDOW_ATTR}", v); })()`;
+
+/** What a page of the shell says of itself. `appearance` and `boot` are its saved theme, as Quick Chat paints from it; `head` is the height in px of the window's top it draws, 0 for none. */
+export type ShellSay = { look: PanelLook | null; mode: "system" | "light" | "dark"; lang: "zh" | "en" | null; voiceLang: string; appearance: string; boot: string; head: number };
 
 const SAVED_MAX = 40_000;
 const text = (v: unknown, max: number) => (typeof v === "string" && v.length <= max ? v : "");
@@ -44,7 +54,7 @@ export function readSay(raw: unknown): ShellSay | null {
   const mode = r.mode === "light" || r.mode === "dark" ? r.mode : "system";
   const lang = r.lang === "zh" || r.lang === "en" ? r.lang : null;
   const voice = text(r.voiceLang, 8);
-  return { look: cleanLook(r.look), mode, lang, voiceLang: ["auto", "zh", "en", "ja", "ko"].includes(voice) ? voice : "", appearance: text(r.appearance, SAVED_MAX), boot: text(r.boot, SAVED_MAX) };
+  return { look: cleanLook(r.look), mode, lang, voiceLang: ["auto", "zh", "en", "ja", "ko"].includes(voice) ? voice : "", appearance: text(r.appearance, SAVED_MAX), boot: text(r.boot, SAVED_MAX), head: typeof r.head === "number" && r.head >= 30 && r.head <= 200 ? r.head : 0 };
 }
 
 // The page's own keys (src/web/theme.ts, i18n.ts, voice.ts), as src/renderer/panel/host-rules.ts has them.
@@ -57,7 +67,7 @@ const SAY = `function say() {
   let mode = "system";
   try { mode = (JSON.parse(kept("panel-appearance") || "null") || {}).mode || "system"; } catch {}
   const lang = kept("panel-lang") || (r.lang ? (/^zh\\b/i.test(r.lang) ? "zh" : "en") : null);
-  return { look: { scheme: r.dataset.theme === "dark" ? "dark" : "light", vars }, mode, lang, voiceLang: kept("panel-voice-language"), appearance: kept("panel-appearance"), boot: kept("panel-appearance-boot") };
+  return { look: { scheme: r.dataset.theme === "dark" ? "dark" : "light", vars }, mode, lang, voiceLang: kept("panel-voice-language"), appearance: kept("panel-appearance"), boot: kept("panel-appearance-boot"), head: Number(r.getAttribute("${HEAD_ATTR}")) || 0 };
 }`;
 
 /** Answers with what the page says as soon as it is not `was`, what it said last. */
@@ -67,7 +77,7 @@ export const watchScript = (was: unknown) => `new Promise((done) => { ${SAY};
   let queued = false;
   const look = () => { queued = false; const now = say(); if (JSON.stringify(now) === was) return; mo.disconnect(); for (const e of ["change", "click"]) document.removeEventListener(e, soon, true); done(now); };
   const soon = () => { if (!queued) { queued = true; setTimeout(look, 0); } };
-  mo.observe(root, { attributes: true, attributeFilter: ["lang", "style", "data-theme"] });
+  mo.observe(root, { attributes: true, attributeFilter: ["lang", "style", "data-theme", "${HEAD_ATTR}"] });
   for (const e of ["change", "click"]) document.addEventListener(e, soon, true);
   look();
 })`;

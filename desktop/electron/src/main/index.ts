@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import { resolveUrl } from "../core/url.ts";
 import { BRAND } from "../brand.ts";
 import { parseFlags, windowless } from "../shared/flags.ts";
+import type { DownloadsView } from "../shared/downloads.ts";
 import { type Key, pickLang, t as translate, type Vars } from "../shared/i18n.ts";
 import { totalUnread } from "../shared/notifications.ts";
 import { buildMenu, type MenuSpec } from "../shared/menu.ts";
@@ -26,7 +27,7 @@ import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../shared/scheme.ts";
 import { DirectCheck } from "./direct.ts";
 import { applyPatch, parseSettings, serializeSettings, type Settings } from "../shared/settings.ts";
 import { EMPTY_LIVE, writeChangesLive } from "../shared/live.ts";
-import { appRoute, SHELL_TAB, type ShellSay } from "../shared/shell-page.ts";
+import { appRoute, SHELL_TAB, type ShellSay, type ShellWindow } from "../shared/shell-page.ts";
 import type { ClientState, Front } from "../shared/state.ts";
 import { Connections } from "./connections.ts";
 import type { Command, Ctx, PanelCommand } from "./ctx.ts";
@@ -166,6 +167,7 @@ const hub = new StateHub({
   live: {},
   tabs: [],
   fronts: {},
+  shellHead: false,
   looks: {},
   firstLaunch: { phase: "looking" },
   panelEpoch: {},
@@ -204,6 +206,10 @@ const views = new Views({
   // The one link the shell's page has for the client itself (src/web/SettingsNav.tsx).
   clientLink: (url) => {
     if (/^aispace:\/\/settings\/?$/i.test(url)) openSettings();
+    // The Space's name in the top the shell draws: its menu, under it.
+    const at = /^aispace:\/\/spaces\/?\?x=(\d{1,5})&y=(\d{1,5})$/i.exec(url);
+    const zoom = selected ? views.shellZoom(selected) : 1;
+    if (at && win) spacesMenu(win, Number(at[1]) * zoom, Number(at[2]) * zoom);
   },
   onShellPage: (connId, status) => {
     const monitor = spaces.get(connId)?.monitor;
@@ -215,8 +221,11 @@ const views = new Views({
     lang: flags.lang ?? (settings.language === "system" ? null : settings.language),
     noPet: !!(hub.get().features.deskPet as { panelPetHidden?: boolean } | undefined)?.panelPetHidden,
   }),
+  shellWindow: (connId) => shellTop(connId),
   shellSaid: (connId, say, picked) => {
+    const was = shellSays.get(connId.toLowerCase());
     shellSays.set(connId.toLowerCase(), say);
+    if (was?.head !== say.head) publish();
     if (say.look) hub.set({ looks: { ...hub.get().looks, [connId]: say.look } });
     if (picked.mode) takeMode(picked.mode);
     if (picked.lang) takeLang(picked.lang);
@@ -240,6 +249,44 @@ const views = new Views({
 });
 /** The route shown before a tab was opened: where the window goes back to when the tab only carried a download. */
 const tabBack = new Map<string, string>();
+
+/** px the window's buttons take at the left of the bar, and where they stand in one 44 px high. */
+const LIGHTS = { room: 84, x: 16, y: 16 };
+
+/**
+ * The window's top as the shell in front is to draw it, in the place of the bar (docs/electron-desktop.md#one-head).
+ * The bar stays where it says or holds what the page cannot: tabs, downloads, a line over the page, and the
+ * window's own buttons on Windows and Linux.
+ */
+function shellTop(connId: string): ShellWindow | null {
+  const s = hub.get();
+  const status = s.status[connId];
+  const page = views.shellView(connId);
+  if (platform !== "darwin" || connId !== selected || !inShell(connId) || !page || page.problem || !views.shellPage(connId) || views.list(connId).length) return null;
+  if (!status || status.kind === "unreachable" || status.kind === "incompatible" || (status.kind === "signin" && status.via === "access")) return null;
+  if ((s.features.downloads as DownloadsView | undefined)?.items.length) return null;
+  const say = status.kind === "ready" ? (["ok", "statusConnected"] as const) : status.kind === "signin" ? (["warn", "statusSignedOut"] as const) : (["wait", "statusConnecting"] as const);
+  const room = s.window.fullScreen ? 10 : LIGHTS.room / views.shellZoom(connId);
+  return { name: spaces.get(connId)?.conn.name ?? "", state: say[0], status: t(say[1]), room: Math.round(room), back: page.canGoBack, forward: page.canGoForward };
+}
+
+/** Told on every change of the state: the page has the top as it is now, the bar and the window's buttons follow what it draws. */
+let toldTop = "";
+function followTop(): void {
+  const top = selected ? shellTop(selected) : null;
+  const now = JSON.stringify([selected, top]);
+  if (now !== toldTop) {
+    toldTop = now;
+    views.shellTop();
+  }
+  const high = top && selected ? (shellSays.get(selected.toLowerCase())?.head ?? 0) * views.shellZoom(selected) : 0;
+  const shellHead = high > 0 && hub.get().route === "/";
+  if (shellHead !== hub.get().shellHead) hub.set({ shellHead });
+  if (platform === "darwin" && process.platform === "darwin" && win && !win.isDestroyed()) {
+    const y = shellHead ? Math.round(high / 2) - 6 : LIGHTS.y;
+    if (win.getWindowButtonPosition()?.y !== y) win.setWindowButtonPosition({ x: LIGHTS.x, y });
+  }
+}
 
 /** What each Space's shell last said of itself: Quick Chat takes its theme from here. */
 const shellSays = new Map<string, ShellSay>();
@@ -886,14 +933,15 @@ ipc.handle("state.get", () => hub.get());
 ipc.handle("nav.go", (_e, route) => {
   if (typeof route === "string" && route.length < 512 && route.startsWith("/")) go(route);
 });
-ipc.handle("space.menu", (e, x, y) => {
+/** The Spaces to choose from, and what is the client's own. */
+function spacesMenu(window: BrowserWindow | null, x: number, y: number): void {
   const items: MenuItemConstructorOptions[] = connections.all().map((c) => ({ label: c.name, type: "checkbox", checked: c.id === selected, click: () => select(c.id) }));
   items.push({ type: "separator" }, { label: t("editConnections"), click: () => openSettings("connections") });
   // The shell's Settings are the Space's; the client's own are the window's page, led to from here too.
   if (inShell(selected)) items.push({ label: t("clientSettingsMenu"), click: () => openSettings() });
-  const w = BrowserWindow.fromWebContents(e.sender);
-  Menu.buildFromTemplate(items).popup({ ...(w ? { window: w } : {}), x: Math.round(Number(x) || 0), y: Math.round(Number(y) || 0) });
-});
+  Menu.buildFromTemplate(items).popup({ ...(window ? { window } : {}), x: Math.round(Number(x) || 0), y: Math.round(Number(y) || 0) });
+}
+ipc.handle("space.menu", (e, x, y) => spacesMenu(BrowserWindow.fromWebContents(e.sender), x, y));
 ipc.handle("space.reload", () => runCommand("reload"));
 ipc.handle("space.look", () => void spaces.get(selected)?.monitor.look());
 ipc.handle("space.signIn", () => signInTo(spaces.get(selected)));
@@ -1111,6 +1159,7 @@ async function start(): Promise<void> {
   if (selected) void spaces.get(selected)?.monitor.look();
   // Started at login (`--hidden`): the window is made but stays hidden until asked for.
   openMainWindow();
+  hub.onChange(followTop);
   hub.onChange((s) => push(win, "state", s));
   go(start === "/signin" ? "/" : start);
   if (start === "/signin") whenLooked(signInTo);

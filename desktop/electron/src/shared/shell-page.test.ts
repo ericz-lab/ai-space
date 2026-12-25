@@ -28,7 +28,8 @@ test("which addresses the shell's view stays on", () => {
 test("what a page says of itself is taken only in its shape", () => {
   expect(readSay(null)).toBeNull();
   expect(readSay({ look: { scheme: "dark", vars: { "--bg": "#111", "--x": "url(https://evil.example/)" } }, mode: "dark", lang: "zh", voiceLang: "ja", appearance: "{}", boot: 4 })).toMatchObject({ mode: "dark", lang: "zh", voiceLang: "ja", appearance: "{}", boot: "", look: { scheme: "dark" } });
-  expect(readSay({ mode: "neon", lang: "xx", voiceLang: "nope", appearance: "a".repeat(50_000) })).toEqual({ look: null, mode: "system", lang: null, voiceLang: "", appearance: "", boot: "" });
+  expect(readSay({ mode: "neon", lang: "xx", voiceLang: "nope", appearance: "a".repeat(50_000) })).toEqual({ look: null, mode: "system", lang: null, voiceLang: "", appearance: "", boot: "", head: 0 });
+  expect([44, 9, 4000, "44"].map((head) => readSay({ head })?.head)).toEqual([44, 0, 0, 0]);
 });
 
 test("the client's mode and language become the page's, which is told only of a change", () => {

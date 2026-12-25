@@ -92,6 +92,8 @@ export type ClientState = {
   fronts: Record<string, Front | undefined>;
   /** With the new shell: its page of the selected Space (docs/electron-desktop.md#a-space-with-the-new-shell). */
   shell?: TabView | undefined;
+  /** That page draws the window's top itself, so there is no bar (docs/electron-desktop.md#one-head). */
+  shellHead: boolean;
   /** Each such page's look, for the window to wear (a panel frame reports its own, panel-reports.ts). */
   looks: Record<string, PanelLook>;
   firstLaunch: FirstLaunchView;
