@@ -26,7 +26,7 @@ import { personText, turnOfMessage } from "./talk-turns.ts";
  * Any conversation (docs/unified-shell.md#the-shell): a chat with an agent here or on a peer, an
  * Orders topic, a Develop session; without an id, the start. One transcript, one box.
  */
-export default function Talk({ id, agent, machine, compact = false }: { id: string | null; agent?: string; machine?: string; compact?: boolean }) {
+export default function Talk({ id, agent, machine, compact = false, slot = null }: { id: string | null; agent?: string; machine?: string; compact?: boolean; /** `compact`: where its menu goes, the tab above having its name. */ slot?: HTMLElement | null }) {
   const { t } = useLang();
   const shell = useShell();
   // A Space that names no conversation for a chat's answer: shown here until its row is in the list.
@@ -54,7 +54,7 @@ export default function Talk({ id, agent, machine, compact = false }: { id: stri
   // Just archived, it stays as it is while its row is read.
   const view = listed ?? fresh ?? (found === undefined && last.current?.id === shown ? last.current : found);
   if (view?.group) return <Group view={view} />;
-  if (view) return <Conversation key={view.id} view={view} compact={compact} />;
+  if (view) return <Conversation key={view.id} view={view} compact={compact} slot={slot} />;
   if (found === undefined) return <div className="tk"><Loading /></div>;
   return <div className="tk"><EmptyState title={t("talk.gone")} hint={t("talk.goneHint")} action={{ label: t("talk.startNew"), onClick: () => shell.go({ at: "start" }) }} /></div>;
 }
@@ -85,7 +85,7 @@ function Group({ view }: { view: ConversationView }) {
 /** Words added to a running turn, until the agent has read them. */
 type Added = { text: string; run: string };
 
-function Conversation({ view, compact }: { view: ConversationView; compact: boolean }) {
+function Conversation({ view, compact, slot }: { view: ConversationView; compact: boolean; slot: HTMLElement | null }) {
   const { t } = useLang();
   const shell = useShell();
   const k = useKnown(view.id);
@@ -237,7 +237,7 @@ function Conversation({ view, compact }: { view: ConversationView; compact: bool
   const key = view.source === "develop" && view.ref !== null && !view.machine ? view.ref : view.id;
   return (
     <div className={`tk${compact ? " compact" : ""}`}>
-      <TalkHead view={view} agent={agent} compact={compact} settings={settings} onSettings={change} session={session ?? sessionModel} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} menuAt={menuAt} onMenuAt={setMenuAt} />
+      <TalkHead view={view} agent={agent} compact={compact} slot={slot} settings={settings} onSettings={change} session={session ?? sessionModel} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} menuAt={menuAt} onMenuAt={setMenuAt} />
       <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} onAnswer={answer} onAllow={allow} {...(session ? { onRewind: setRewinding, rewinds: rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
         {view.source === "topic" && !reach.sid && view.ref !== null && !view.machine && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}
         {waiting.map((a, i) => (

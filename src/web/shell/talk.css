@@ -24,6 +24,9 @@
 
 .tk-beside svg { transform: scaleX(-1); }
 
+/* A conversation in the right pane: its menu, in the pane's head. */
+.tk.tk-paneacts { flex: none; flex-direction: row; align-items: center; gap: 4px; width: auto; height: auto; container: none; }
+
 /* Square = an app, circle = an agent. */
 .tk-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 50%; background: var(--fill-on); color: var(--text); font-weight: 600; line-height: 1; }
 .tk-mark.app { border-radius: 26%; }
