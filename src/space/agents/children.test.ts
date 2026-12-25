@@ -72,7 +72,7 @@ let server: ReturnType<typeof Bun.serve>;
 let base = "";
 let turns: Turn[] = [];
 /** What the owner set: per agent, or for the Space. */
-let policy: { level?: Level; children?: SwitchValue; machines?: SwitchValue; agents?: Record<string, Level> } = {};
+let policy: { level?: Level; children?: SwitchValue; machines?: SwitchValue; machinesFor?: string; agents?: Record<string, Level> } = {};
 let asked: { runId: string; title: string; detail?: string; answer: (a: "allow" | "deny") => void }[] = [];
 let held: number[] = [];
 const far: { path: string; body: (TurnBody & { delegated?: boolean }) | undefined }[] = [];
@@ -80,7 +80,7 @@ const far: { path: string; body: (TurnBody & { delegated?: boolean }) | undefine
 const permissions: ChildPermissions = {
   resolve: ({ agent }): ResolvedPolicy => {
     const own = policy.agents?.[agent];
-    return { ...DEFAULT_POLICY, ...(policy.level ? { level: policy.level } : {}), ...(own ? { level: own } : {}), ...(policy.children ? { children: policy.children } : {}), ...(policy.machines ? { machines: policy.machines } : {}), from: { ...DEFAULT_RESOLVED.from, ...(own ? { level: { kind: "agent" as const, ref: agent } } : {}) } };
+    return { ...DEFAULT_POLICY, ...(policy.level ? { level: policy.level } : {}), ...(own ? { level: own } : {}), ...(policy.children ? { children: policy.children } : {}), ...(policy.machines ? { machines: policy.machines } : {}), from: { ...DEFAULT_RESOLVED.from, ...(own ? { level: { kind: "agent" as const, ref: agent } } : {}), ...(policy.machinesFor === agent ? { machines: { kind: "agent" as const, ref: agent } } : {}) } };
   },
   askPerson: (runId, ask) => new Promise((answer) => asked.push({ runId, ...ask, answer })),
 };
@@ -281,6 +281,21 @@ describe("another machine", () => {
     const waiting = start(a, "box/notes/assistant");
     await until(() => asked.length === 1);
     expect(asked[0]).toMatchObject({ title: "Start box/notes/assistant on box?", detail: "Goal: x" });
+    asked[0]!.answer("allow");
+    expect((await waiting).status).toBe(201);
+  });
+});
+
+describe("the Director's member on another machine", () => {
+  test("was put on the team by the owner: only an ask set for the Director itself asks", async () => {
+    team.add({ role: "far", title: "Far", agent: "box/notes/assistant", summary: "", i18n: {}, model: null, permission: "ask", enabled: true });
+    const d = await says("space/director");
+    policy.machines = "ask";
+    expect((await start(d, "far")).status).toBe(201);
+    policy.machinesFor = "space/director";
+    const waiting = start(d, "far");
+    await until(() => asked.length === 1);
+    expect(asked[0]!.title).toBe("Start Far on box?");
     asked[0]!.answer("allow");
     expect((await waiting).status).toBe(201);
   });

@@ -257,7 +257,7 @@ A conversation the person opened is the **root**. What it starts is at depth 1; 
 
 ### The owner's switches
 
-Two switches of the permission settings hold for whoever starts: `children` (start other conversations) and, for a target elsewhere, `machines` (work on another machine). `off` refuses with a plain reason (403 `children-off`, `machines-off`); `ask` puts the question in the running turn as an approval, and the start answers once the person has (`denied` when they said no; the same start sent again joins the question). The Director's members on another machine were put on the team by the owner, so `ask` does not ask again for those. The service takes them through `permissions: { resolve, askPerson }`; without it children start and another machine is refused, except the Director's members.
+Two switches of the permission settings hold for whoever starts: `children` (start other conversations) and, for a target elsewhere, `machines` (work on another machine). `off` refuses with a plain reason (403 `children-off`, `machines-off`); `ask` puts the question in the running turn as an approval, and the start answers once the person has (`denied` when they said no; the same start sent again joins the question). The Director's members on another machine were put on the team by the owner, so the Space's `ask` does not ask again for those; an `ask` set for the Director itself does. The service takes them through `permissions: { resolve, askPerson }`; without it children start and another machine is refused, except the Director's members.
 
 ### What the agents are told
 

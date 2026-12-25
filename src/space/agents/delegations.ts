@@ -442,14 +442,15 @@ export class DelegationService {
   /**
    * What the owner's switches say about a start: a refusal when one is off, else the question the
    * person answers first when one asks. The Director's members were put on the team by the owner,
-   * their machine included, so only `off` stops those from running elsewhere.
+   * their machine included: the Space's `ask` does not ask again for those, one set for the
+   * Director itself does.
    */
   private switchesFor(caller: RunCaller, target: ChildTarget, brief: string): Ready["ask"] {
     const policy = this.opts.permissions?.resolve({ agent: caller.agent }) ?? DEFAULT_RESOLVED;
     const names = target.where.machine ? (["children", "machines"] as const) : (["children"] as const);
     const off = names.find((n) => policy[n] === "off");
     if (off) throw new DelegationError(403, `the person's settings do not let ${caller.agent} ${SWITCH_WORDS[off]}; do the work here, or tell the person what you would hand over`, `${off}-off`);
-    const asks = names.filter((n) => policy[n] === "ask" && !(n === "machines" && target.team && caller.agent === DIRECTOR_AGENT));
+    const asks = names.filter((n) => policy[n] === "ask" && !(n === "machines" && target.team && caller.agent === DIRECTOR_AGENT && policy.from.machines.kind !== "agent"));
     if (!asks.length) return undefined;
     if (!this.opts.permissions) throw new DelegationError(403, `to ${SWITCH_WORDS[asks[0]!]} the person must allow it, and this Space cannot ask them here`, `${asks[0]}-off`);
     const who = target.member.title;
