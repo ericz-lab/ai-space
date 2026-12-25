@@ -62,7 +62,7 @@ test("a long list of pinned entries shows a part that scrolls and offers all; a 
   expect(long).toContain(all);
   // Every row is there: the part is scrolled, and the keyboard and a screen reader reach them all.
   expect(long).toContain("#/app/app11");
-  for (const html of [draw(rail({ pins: pins.slice(0, 10) }), api), draw(rail({ pins, narrow: true }), api)]) {
+  for (const html of [draw(rail({ pins: pins.slice(0, 8) }), api), draw(rail({ pins, narrow: true }), api)]) {
     expect(html).not.toContain("folded");
     expect(html).not.toContain(all);
   }

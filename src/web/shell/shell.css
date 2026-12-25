@@ -27,8 +27,9 @@
 .sh-narrow { position: relative; display: inline-flex; }
 .sh-rail-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .sh-rows { list-style: none; padding: 0; margin: 0; }
-/* A part of many: half a row and a fade say that it scrolls; at its end the rail scrolls on. */
-.sh-rows.folded { position: relative; max-height: calc(var(--ctl-m) * var(--rows)); padding-bottom: 20px; box-sizing: border-box; overflow-y: auto; scrollbar-width: thin; mask-image: linear-gradient(#000 calc(100% - 20px), transparent); }
+/* A part of many: whole rows, also after a scroll; "Show all" right under it says there are more. At its end the rail scrolls on. */
+.sh-rows.folded { position: relative; max-height: calc(var(--ctl-m) * var(--rows)); overflow-y: auto; scrollbar-width: thin; scroll-snap-type: y proximity; }
+.sh-rows.folded > .sh-row { scroll-snap-align: start; }
 .sh-row { position: relative; display: flex; align-items: center; -webkit-touch-callout: none; }
 .sh-row.dragged { opacity: var(--disabled); }
 .sh-row.offline { color: var(--muted); }
