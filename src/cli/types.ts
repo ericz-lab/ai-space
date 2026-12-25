@@ -56,6 +56,8 @@ export type Verb = {
   /** The arguments after the verb, for the help line: `APP [--all]`. */
   usage: string;
   summary: string;
+  /** One command as typed, for the noun's help: `space dashboard create "This week"`. */
+  example?: string;
   run: (ctx: Ctx, argv: string[]) => Promise<number>;
 };
 

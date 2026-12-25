@@ -1,0 +1,64 @@
+import type { FrameLook } from "./bridge.ts";
+
+/**
+ * A component's frame (docs/dashboards.md#the-frame). The answer is a page of ours that holds the
+ * component in a second sandboxed frame. The Content-Security-Policy covers both: scripts and styles
+ * written in the document run, pictures only from `data:`, and nothing reaches a network. The second
+ * frame is what stops a component from carrying its data away by navigating: a frame's navigation is
+ * checked against its parent's `frame-src`, which is `'none'`.
+ *
+ * The policy is in the page as well as in the header: the desktop client puts a header of its own on
+ * every page of a Space (desktop/electron/src/main/proxy.ts), which would leave the network open.
+ */
+const POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; frame-src 'none'; base-uri 'none'; form-action 'none'";
+export const FRAME_CSP = `sandbox allow-scripts; ${POLICY}`;
+
+const attribute = (s: string) => s.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
+/** JSON inside a `<script>`: no `</script>` and no comment can end it early. */
+const inScript = (v: unknown) => JSON.stringify(v).replaceAll("<", "\\u003c").replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
+
+/** `state` is JSON text. The component's own document follows the bridge, so its styles win over the base ones. */
+export function frameDocument(c: { html: string; state: string; rev: number }, look: FrameLook): string {
+  const vars = Object.entries(look.vars).map(([k, v]) => `${k}:${v}`).join(";");
+  const inner = `<!doctype html><html lang="${look.lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>:root{color-scheme:${look.scheme};${vars}}html{background:transparent}body{margin:0;padding:0 14px 14px;color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}</style><script>(${bridge.toString()})(${inScript(JSON.parse(c.state))},${c.rev},${inScript(look)})</script>\n${c.html}`;
+  return `<!doctype html><html lang="${look.lang}"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><title></title><style>:root{color-scheme:${look.scheme}}html,body{height:100%;margin:0;background:transparent}iframe{display:block;width:100%;height:100%;border:0}</style><iframe sandbox="allow-scripts" srcdoc="${attribute(inner)}"></iframe>`;
+}
+
+/**
+ * `window.space` in a component. It runs in the frame, sent as text, so it uses nothing from this
+ * module. The page that shows the frame is two windows up; it checks every message (bridge.ts).
+ */
+function bridge(first: unknown, rev: number, look: { lang: string; scheme: string }): void {
+  const page = window.parent.parent;
+  const tell = (m: object) => page.postMessage({ space: 1, ...m }, "*");
+  const copy = (v: unknown): unknown => (v === undefined ? null : JSON.parse(JSON.stringify(v)));
+  const listeners = new Set<(state: unknown) => void>();
+  let state = first;
+  const space = {
+    lang: look.lang,
+    theme: look.scheme,
+    state: {
+      get: () => copy(state),
+      set(next: unknown) {
+        const value = copy(next);
+        if (new Blob([JSON.stringify(value)]).size > 1048576) throw new Error("the state must be at most 1 MiB");
+        state = value;
+        tell({ type: "state", state: value });
+      },
+    },
+    onState(fn: (state: unknown) => void) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    send: (text: unknown) => tell({ type: "send", text: String(text) }),
+  };
+  Object.defineProperty(window, "space", { value: Object.freeze(space) });
+  addEventListener("message", (e) => {
+    if (e.source !== page || !e.data || e.data.space !== 1 || e.data.type !== "state") return;
+    state = e.data.state;
+    for (const fn of listeners) fn(copy(state));
+  });
+  const height = () => tell({ type: "height", height: Math.ceil(document.documentElement.getBoundingClientRect().height) });
+  new ResizeObserver(height).observe(document.documentElement);
+  tell({ type: "ready", rev });
+}

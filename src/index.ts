@@ -63,6 +63,8 @@ import { RewindService, RewindStore } from "./space/develop/rewind-service.ts";
 import { CommentService, CommentStore, WorktreePrs, WorktreeService, WorktreeStore, createChangesRoutes, createWorktreePrRoutes, createWorktreeRoutes, raceWorktrees } from "./space/worktrees/index.ts";
 import { MeshRoad, Router, applyEnvOverrides, createDirectProbeRoutes, createNearRoutes, createRouterRoutes, directOriginRule, loopbackUrl, panelOrigin } from "./space/router/index.ts";
 import { createLogsRoutes } from "./space/logs/index.ts";
+import { DashboardService, DashboardStore, createDashboardRoutes, panelCatalogue } from "./space/dashboards/index.ts";
+import { ComponentService, ComponentStore, createComponentRoutes } from "./space/components/index.ts";
 import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRoutes } from "./space/usage/index.ts";
 import { FeedbackService, FeedbackStore, PeerFeedbackSync, createFeedbackPeerServeRoutes, createFeedbackRoutes, deployFromOrigin, fixOrders, fixerModels, fixerPort, localFixer, peerFixer, todoSinkFor } from "./space/feedback/index.ts";
 import { TODO_APP } from "./space/feedback/todo.ts";
@@ -776,6 +778,10 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     if (refused) return refused;
     return (await callerApp(req)) === null ? undefined : new Response(JSON.stringify({ ok: false, error: refusal }), { status: 403, headers: { "content-type": "application/json" } });
   };
+  // Dashboards and the components agents make for them (docs/dashboards.md).
+  const componentStore = new ComponentStore(store.db);
+  const dashboards = new DashboardService({ store: new DashboardStore(store.db), screens: () => layout.read().screens, catalogue: () => panelCatalogue({ registry, layout, peers, shared: (hidden) => packageCatalogue.views(hidden) }), componentExists: (id) => componentStore.get(id) !== null });
+  const components = new ComponentService({ store: componentStore, tell: (news) => dashboards.tell(news), forget: (ref) => dashboards.forget(ref) });
   // The Develop page (docs/develop.md): made once the worktrees service exists, below; the chat route asks it for a Developer turn's directory.
   let develop: DevelopService | undefined;
   const developTurns = {
@@ -1322,6 +1328,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         runCaller: worktreeCaller,
         owner: selfOwner("worktrees are the owner's or the turn's that works in them"),
       })],
+      // Dashboards and components: the owner, or an agent's turn with its run token (docs/dashboards.md#who-may-call).
+      ["self", createDashboardRoutes({ service: dashboards, runCaller: (t) => runTokens.callerOf(t), owner: selfOwner("dashboards are the owner's or a turn's") })],
+      ["self", createComponentRoutes({ service: components, runCaller: (t) => runTokens.callerOf(t), owner: selfOwner("components are the owner's or a turn's") })],
       ["self", createWorktreePrRoutes({
         prs: worktreePrs,
         worktree: (id) => worktrees.get(id),
