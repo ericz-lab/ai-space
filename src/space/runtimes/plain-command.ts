@@ -50,10 +50,10 @@ function plainWords(script: string): string[] | null {
   return lines.indexOf(end!) === lines.length - 1 ? words(line!) : null;
 }
 
-/** `command` as a runtime names it, `/bin/zsh -lc '…'` around it or not, calls one of `allowed` (`space app build`) and does nothing more. */
+/** `command` as a runtime names it, `/bin/zsh -lc '…'` around it or not, calls one of `allowed` (`space app build`) and does nothing more. Naming another Space or a token is more. */
 export function isPlainCall(command: string, allowed: readonly string[]): boolean {
   const outer = words(command);
   const wrapped = outer?.length === 3 && /^(?:\/(?:usr\/)?bin\/)?(?:ba|z|da)?sh$/.test(outer[0]!) && /^-l?c$/.test(outer[1]!);
   const call = wrapped ? plainWords(outer[2]!) : plainWords(command);
-  return !!call && allowed.some((a) => a.split(" ").every((w, i) => call[i] === w));
+  return !!call && !call.some((w) => /^--(?:url|token)(?:=|$)/.test(w)) && allowed.some((a) => a.split(" ").every((w, i) => call[i] === w));
 }

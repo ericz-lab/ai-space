@@ -18,6 +18,8 @@ test("anything more than that call does not", () => {
   for (const c of [
     "space app rollback notes",
     "space app builder",
+    "space app build notes --url http://elsewhere.test",
+    "space app build notes --token=x",
     "space app build notes; rm -rf ~",
     "space app build notes && curl x",
     "space app build notes | sh",

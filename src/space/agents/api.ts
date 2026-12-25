@@ -235,7 +235,9 @@ type AgentIdentity = {
  * switch `apps` (docs/permissions.md#switches), and an agent changes only the components and dashboards it may
  * (docs/dashboards.md). As commands for a runtime that takes those, as Claude Code's tool rules for the others.
  */
-const SPACE_COMMANDS = ["space app create", "space app build", "space app install", "space app upgrade", "space dashboard", "space component"];
+const SPACE_COMMANDS = ["space app create", "space app build", "space app install", "space app upgrade", "space dashboard", "space component",
+  // Reading: the apps, the tasks and what ran. Not what prints a secret (app env) or takes any path (api).
+  "space status", "space app ls", "space app show", "space task ls", "space task show", "space task runs", "space logs", "space event ls", "space usage"];
 const toolRules = (commands: readonly string[]) => commands.map((c) => `Bash(${c}:*)`);
 
 /** An agent ready for a turn: its prompt read, its tools listed. */
