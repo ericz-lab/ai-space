@@ -16,6 +16,7 @@ import DevelopPanels, { type PanelTab, usePanelsApi } from "./DevelopPanels.tsx"
 import { CentrePanes, CentreStrip } from "./DevelopCentre.tsx";
 import { type Centre, SPLIT, clampSplit, closeTab, initialCentre, keepCentre, paneOf, pickTab, readCentre, showTab, toggleSplit } from "./centre-rules.ts";
 import DevelopSidebar, { DirectoryPicker, NewSession, NewSessionStart } from "./DevelopSidebar.tsx";
+import { keyIsElsewhere, usePage } from "../page-context.ts";
 import { stored } from "../storage.ts";
 import { LAST_PROJECT_KEY, LAST_SESSION_KEY, reopenSession, startProject, storedId } from "./develop-new-session.ts";
 import { useLang } from "../i18n.ts";
@@ -208,6 +209,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   };
   // The phone's drawer takes the focus while open (the page behind it is inert) and gives it back to its button.
   const body = useRef<HTMLDivElement>(null);
+  const page = usePage();
   const drawerWas = useRef(false);
   useEffect(() => {
     const side = body.current?.querySelector<HTMLElement>(".develop-side");
@@ -217,10 +219,10 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
     else if (drawerWas.current) body.current?.querySelector<HTMLElement>(".develop-drawer-btn")?.focus({ preventScroll: true });
     drawerWas.current = drawer;
   }, [drawer]);
-  // The tab's title carries how many sessions need the person while the page is open.
+  // The tab's title carries how many sessions need the person while the page is open; the shell writes its own.
   const waiting = needsYou(sessions);
   useEffect(() => {
-    if (!open) return;
+    if (!open || page.embedded) return;
     document.title = withCount(document.title, waiting);
     return () => void (document.title = withCount(document.title, 0));
   }, [open, waiting]);
@@ -363,7 +365,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   // The page's keys while it shows (docs/develop.md#keys); a dialog over it keeps its own.
   const keys = useRef((_e: KeyboardEvent) => {});
   keys.current = (e) => {
-    if (picking || making || help || palette || rewinding || pointsOf !== null) return;
+    if (picking || making || help || palette || rewinding || pointsOf !== null || keyIsElsewhere(page, body.current, e.target)) return;
     if (document.querySelector(".develop .dialog, .overlay .dialog")) return;
     const k = developKey(e, typing(e.target));
     if (!k) return;
