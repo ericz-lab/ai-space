@@ -4,6 +4,7 @@
  */
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { FRAME_PATH } from "../../space/packages/frame-protocol.ts";
+import { LOOPBACK, siteOf } from "../../space/app-bar.ts";
 import { type Decoder, array, integer, object, record, tagged, text } from "../../space/decode.ts";
 import type { AgentInfo } from "../api.ts";
 import { groupKeyOf } from "../agent-groups.ts";
@@ -195,10 +196,6 @@ export function orderFocus(ref: string | undefined): { order?: number; group?: n
 }
 
 // ------------------------------------------------------------------ frames
-
-const LOOPBACK = /^(?:localhost|.+\.localhost|127(?:\.\d+){3}|\[::1\])$/;
-/** The site a host is on, as cookies see it: near enough for one's own domain; an address is its own. */
-const siteOf = (host: string) => (/^[\d.]+$/.test(host) || host.startsWith("[") ? host : host.split(".").slice(-2).join("."));
 
 /**
  * Whether a frame on this page can show an app at `href`. A refused frame tells the page nothing, so

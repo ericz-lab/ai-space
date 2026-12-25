@@ -70,6 +70,8 @@ import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRou
 import { FeedbackService, FeedbackStore, PeerFeedbackSync, createFeedbackPeerServeRoutes, createFeedbackRoutes, deployFromOrigin, fixOrders, fixerModels, fixerPort, localFixer, peerFixer, todoSinkFor } from "./space/feedback/index.ts";
 import { TODO_APP } from "./space/feedback/todo.ts";
 import { buildFeedbackScript } from "./web/feedback-widget/build.ts";
+import { buildBarScript } from "./web/app-bar/build.ts";
+import { BAR_PATH, barResponse } from "./space/app-bar.ts";
 import { buildAssistantScript } from "./web/assistant-widget/build.ts";
 import { Launchctl, Supervisor, createServiceRoutes, hostManager } from "./space/services/index.ts";
 import { createWebRoutes } from "./web/routes.ts";
@@ -1110,6 +1112,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const feedbackScript = buildFeedbackScript({ dev });
   const uiKit = loadUiKit({ dev });
   packageGateway.uiKit = (req) => uiKitResponse(req, uiKit);
+  const barScript = buildBarScript({ dev });
+  packageGateway.barScript = (req, embedder) => barResponse(req, barScript, embedder);
   const feedbackLists = {
     service: feedback,
     apps: () =>
@@ -1384,6 +1388,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["self", createPeerServeRoutes({ token: config.hubToken, ...peerServe, adopt: createAdoptHandler({ connections: packageConnections, links: packageLinks, env, envFile: ws.envFile, isPeer: (id) => peers.names().some((n) => peers.get(n)?.config.spaceId === id || peers.get(n)?.snapshot?.id === id), log: (l) => console.log(l) }) })],
       ["public", createWebRoutes()],
       ["public", createUiKitRoutes(uiKit)],
+      ["public", { [BAR_PATH]: { GET: (req: Request) => barResponse(req, barScript, null) } }],
       ["owner", createAuthRoutes({ mode: config.auth, auth, onLogout: () => assistantSessions.endAll() })],
       // The panel's entry that opens an app signed in on its direct origin (docs/assistant.md#signing-in-on-the-direct-origin).
       ["owner", handoff ? createAssistantOpenRoutes({ mode: handoff, app: (name) => registry.get(name), origins: () => router.directOrigins(), sessions: assistantSessions, panelSession: (req) => auth.verify(cookieValue(req, SESSION_COOKIE))?.id, localViewer: isLocalViewer }) : {}],
@@ -1397,6 +1402,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/_space/usage.js": "public",
       // The built-in apps' stylesheet (docs/ui-kit.md): static, the same for every app.
       "/_space/ui.css": "public",
+      // The system bar on a source app's page (docs/app-spec.md#the-system-bar): static; it answers a page of the app's own site only.
+      [BAR_PATH]: "public",
       // Heartbeats arrive through the router from app pages, which hold no panel session; they only count time in use.
       "/_space/usage/beat": "public",
       // The feedback button on app pages (docs/feedback.md): the router names the app, the page holds no session;

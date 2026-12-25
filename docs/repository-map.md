@@ -1165,6 +1165,10 @@ The Remote Desktop window: another machine's screen in the panel (docs/desktop.m
 - `desktop-player.ts` (WebCodecs or pictures to a canvas, input, acknowledgements)
 - `desktop-preview.tsx` with `desktop-preview-client.tsx` and `desktop-preview-fixtures.ts` (local visual review with fixed data, `bun run preview:desktop`)
 
+### src/web/app-bar/
+
+The system bar over an app in the shell (docs/app-spec.md#the-system-bar). The shared `src/space/app-bar.ts` is what the app's page and the shell say to each other, whom a page answers, and the response of `/_space/bar.js`; `src/web/app-bar/bar.ts` is that script (folds the marked header, tells its controls, passes a press on), bundled by its `src/web/app-bar/build.ts`; the shell's side is `src/web/shell/AppBar.tsx`.
+
 ### src/web/ui-kit/kit.css
 
 Space Tiles, the built-in apps' stylesheet (docs/ui-kit.md); `src/space/ui-kit.ts` serves it at `/_space/ui.css`, and the package gateway answers the same path.

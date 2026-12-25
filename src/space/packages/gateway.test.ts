@@ -323,6 +323,7 @@ test("an owner with a public gateway hands the opener a ticket on its own origin
   owner.gateway.feedback = (app) => new Response(`feedback ${app}`);
   owner.gateway.assistant = (app, req) => new Response(`assistant ${app} ${new URL(req.url).pathname}`);
   owner.gateway.uiKit = () => new Response("kit");
+  owner.gateway.barScript = (_req, embedder) => new Response(`bar for ${embedder}`);
   const b = await browser(opener.gateway, l.target, owner.port);
   expect(b.url.origin).toBe(url.origin);
   expect(await (await b.request("/api/echo", { method: "POST", headers: { origin: b.url.origin }, body: "direct" })).json()).toMatchObject({ label: "owner", body: "direct", cookie: null });
@@ -333,6 +334,8 @@ test("an owner with a public gateway hands the opener a ticket on its own origin
   expect((await b.request("/_space/assistant.js")).status).toBe(404);
   expect((await b.request("/_space/assistant/chat", { method: "POST", headers: { origin: b.url.origin }, body: "{}" })).status).toBe(404);
   expect(await (await b.request("/_space/ui.css")).text()).toBe("kit");
+  // A page in a tab of its own has no system bar over it.
+  expect((await b.request("/_space/bar.js")).status).toBe(404);
   // The owner's own operator on the same origin keeps its own session, with usage and feedback.
   owner.gateway.usageBeat = () => {};
   const own = await browser(owner.gateway, { app: "notes", spaceId: owner.connections.spaceId }, owner.port);
@@ -675,6 +678,8 @@ test("a framed app opens inside the panel that asked and nowhere else, with a se
   expect(policyOf(write)).toBe(`frame-ancestors 'self' ${PANEL}`);
   expect((await f.request("/cookies", OWN_PAGE)).headers.getSetCookie()).toHaveLength(2);
   expect((await f.request("/_space/package-frame", OWN_PAGE)).status).toBe(204);
+  m.gateway.barScript = (_req, embedder) => new Response(`bar for ${embedder}`);
+  expect(await (await f.request("/_space/bar.js", OWN_PAGE)).text()).toBe(`bar for ${PANEL}`);
   // One site: the browser itself keeps the cookie from every other one.
   const near = (await frame(m.gateway, target, { site: "same-site", panel: "https://hub.example.com" })).response.headers.get("set-cookie")!;
   expect(near).toContain("SameSite=Strict"); expect(near).not.toContain("Partitioned");

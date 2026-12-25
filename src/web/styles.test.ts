@@ -53,6 +53,7 @@ const ALLOWED: Record<string, [typeof RING, string] | [typeof REASON, string]> =
   ".omni-field": [RING, ".omni-bar:focus-within"],
   ".search input": [RING, ".search:focus-within"],
   ".develop-pal-box input:focus-visible": [RING, ".develop-pal-box:focus-within"],
+  ".sh-bar-search input": [RING, ".sh-bar-search:focus-within"],
   ".composer :is(textarea, input)": [RING, ".composer:focus-within"],
   ".tile:focus, .tile:focus-visible": [RING, ".tile:focus-visible .tile-icon"],
   ".edge:focus-visible": [RING, ".edge:focus-visible .edge-btn"],

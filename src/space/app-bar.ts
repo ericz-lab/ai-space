@@ -1,0 +1,97 @@
+/**
+ * The system bar over an app in the shell (docs/app-spec.md#the-system-bar): what the app's page and the
+ * shell around it say to each other. The page marks its own header, `/_space/bar.js` folds it away inside
+ * the shell, and the controls marked in it are drawn in the shell's bar; a press there is a press here.
+ * Shared by the script (src/web/app-bar/), the Server that hands it out and the shell. Pure.
+ *
+ * The page asks first (`hello`) and tells nothing before a parent it may trust answers. The shell reads a
+ * message only from its own frame and draws what it says as text and masks, never as markup.
+ */
+import { type Decoded, type Decoder, array, boolean, lenient, object, oneOf, optional, refine, string } from "./decode.ts";
+
+export const BAR_PATH = "/_space/bar.js";
+/**
+ * The name of a frame whose place draws the bar: the page reads it before its first paint, and it outlives
+ * the page's own navigations. Any page may use the name; only a parent that answers and is trusted gets the controls.
+ */
+export const barFrameName = (theme: "light" | "dark") => `space-bar ${theme}`;
+export const barTheme = (frameName: string): "light" | "dark" | null => (frameName === barFrameName("light") ? "light" : frameName === barFrameName("dark") ? "dark" : null);
+const TAG = "space-bar" as const;
+
+export const BAR_LIMITS = { items: 16, options: 24, text: 60, value: 500, icon: 12_000, href: 2000 } as const;
+
+const upTo = (max: number): Decoder<string> => refine(string, (s) => s.length <= max, `must be at most ${max} characters`);
+const id = upTo(20);
+const option = object({ id, label: upTo(BAR_LIMITS.text), on: optional(boolean), disabled: optional(boolean) });
+const item = object({
+  id,
+  kind: oneOf(["button", "search", "select", "tabs", "note"]),
+  /** Its name, for a screen reader and as the tooltip. */
+  label: upTo(BAR_LIMITS.text),
+  /** The words drawn on it; none: the icon alone. */
+  text: optional(upTo(BAR_LIMITS.text)),
+  /** An `<svg>`, drawn as a mask in the bar's own colour. */
+  icon: optional(upTo(BAR_LIMITS.icon)),
+  /** Pressed, for a button that can be. */
+  on: optional(boolean),
+  disabled: optional(boolean),
+  /** `main`: the page's main action. `back`: the way out of what is open, drawn beside the title. */
+  role: optional(oneOf(["main", "back"])),
+  /** A link that opens a tab: only the shell's own click may open one. */
+  href: optional(upTo(BAR_LIMITS.href)),
+  value: optional(upTo(BAR_LIMITS.value)),
+  options: optional(array(option)),
+});
+export type BarOption = Decoded<typeof option>;
+export type BarItem = Decoded<typeof item>;
+
+const fromPage = object({ tag: oneOf([TAG]), type: oneOf(["hello", "items", "bye"]), items: optional(array(lenient(item))) });
+export type PageMessage = { type: "hello" | "bye" } | { type: "items"; items: BarItem[] };
+export const pageMessage = (m: PageMessage) => ({ tag: TAG, ...m });
+/** What a frame's page said, or null for anything else; an item that does not read is left out. */
+export function readPage(raw: unknown): PageMessage | null {
+  const m = lenient(fromPage)(raw, "message");
+  if (!m) return null;
+  if (m.type !== "items") return { type: m.type };
+  const items = (m.items ?? []).flatMap((i) => (i ? [{ ...i, ...(i.options ? { options: i.options.slice(0, BAR_LIMITS.options) } : {}) }] : []));
+  return { type: "items", items: items.slice(0, BAR_LIMITS.items) };
+}
+
+const fromShell = object({ tag: oneOf([TAG]), type: oneOf(["welcome", "press", "value", "enter"]), id: optional(id), value: optional(upTo(BAR_LIMITS.value)), lang: optional(oneOf(["en", "zh"])), theme: optional(oneOf(["light", "dark"])) });
+/** `welcome`: this is the shell, in this language and theme; sent again when either changes. */
+export type ShellMessage = { type: "welcome"; lang: "en" | "zh"; theme: "light" | "dark" } | { type: "press" | "enter"; id: string } | { type: "value"; id: string; value: string };
+export const shellMessage = (m: ShellMessage) => ({ tag: TAG, ...m });
+export function readShell(raw: unknown): ShellMessage | null {
+  const m = lenient(fromShell)(raw, "message");
+  if (!m) return null;
+  if (m.type === "welcome") return m.lang && m.theme ? { type: m.type, lang: m.lang, theme: m.theme } : null;
+  if (m.id === undefined) return null;
+  if (m.type === "value") return m.value === undefined ? null : { type: m.type, id: m.id, value: m.value };
+  return { type: m.type, id: m.id };
+}
+
+export const LOOPBACK = /^(?:localhost|.+\.localhost|127(?:\.\d+){3}|\[::1\])$/;
+/** The site a host is on, as cookies see it: near enough for one's own domain; an address is its own. */
+export const siteOf = (host: string) => (/^[\d.]+$/.test(host) || host.startsWith("[") ? host : host.split(".").slice(-2).join("."));
+
+/**
+ * Whether a page at `own` answers a parent at `parent`. An installed package's script names the one panel its
+ * session was made for (`embedder`); a source app's, which any page of its site may frame, goes by the site.
+ */
+export function trustsParent(own: string, parent: string, embedder: string | null): boolean {
+  if (embedder) return parent === embedder;
+  if (!URL.canParse(own) || !URL.canParse(parent)) return false;
+  const a = new URL(own), b = new URL(parent);
+  if (LOOPBACK.test(a.hostname) && LOOPBACK.test(b.hostname)) return true;
+  return a.protocol === "https:" && b.protocol === "https:" && siteOf(a.hostname) === siteOf(b.hostname);
+}
+
+/** Where the bundle has the panel's origin put in. */
+export const EMBEDDER_SLOT = "%SPACE_BAR_EMBEDDER%";
+
+/** The script for a page framed by `embedder`; null: whoever its site allows. */
+export async function barResponse(req: Request, script: () => Promise<string>, embedder: string | null): Promise<Response> {
+  if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
+  const js = (await script()).replaceAll(EMBEDDER_SLOT, embedder && URL.canParse(embedder) ? new URL(embedder).origin : "");
+  return new Response(req.method === "HEAD" ? null : js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+}

@@ -92,6 +92,24 @@
 .sh-head { flex: none; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 12px 0 calc(20px + var(--sh-lead, 0px)); }
 .sh-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 650; }
 .sh-head-actions { flex: none; display: flex; align-items: center; gap: 4px; margin-left: auto; }
+/* What the app puts in the bar (docs/app-spec.md#the-system-bar), in the shell's look; what does not fit scrolls. */
+.sh-bar-items { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 4px; margin-left: 8px; overflow-x: auto; scrollbar-width: none; }
+.sh-bar-items > * { flex: none; }
+.sh-bar-items .sh-bar-gap { flex: 1 0 8px; }
+.sh-bar-items:not(:last-child)::after { content: ""; flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--hairline); }
+.sh-bar-items .sh-bar-note { flex: 0 1 auto; min-width: 60px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
+.sh-bar-tabs { display: flex; gap: 2px; }
+.sh-bar-tabs button { height: var(--ctl-s); padding: 0 10px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.sh-bar-tabs button:hover:not(:disabled) { color: var(--text); }
+.sh-bar-tabs button[aria-pressed="true"] { background: var(--fill-on); color: var(--text); }
+.sh-bar-tabs button:focus-visible, .sh-bar-items :is(.btn2, .icon-btn):focus-visible { outline-offset: -2px; }
+.sh-bar-items .btn2 { gap: 6px; white-space: nowrap; }
+.sh-bar-items :is(.btn2.ghost, .icon-btn)[aria-pressed="true"] { background: var(--fill-on); color: var(--text); }
+.sh-bar-icon { flex: none; width: 16px; height: 16px; background: currentColor; mask: center / contain no-repeat; }
+.sh-bar-search { display: flex; align-items: center; gap: 6px; width: 200px; height: var(--ctl-s); padding: 0 8px; box-sizing: border-box; border-radius: var(--radius-xs); background: var(--fill-hover); color: var(--muted); }
+.sh-bar-search:focus-within { outline: 2px solid var(--focus); outline-offset: -2px; }
+.sh-bar-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--text); font-size: 13px; }
+.sh-bar-select { height: var(--ctl-s); max-width: 160px; padding: 0 6px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); font-size: 13px; }
 .sh-app { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .sh-app > :not(.sh-head) { flex: 1; min-height: 0; }
 .sh-app .sh-frame { border-top: 1px solid var(--hairline); }
@@ -200,6 +218,13 @@
 .phone .sh-grid { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); }
 .phone .sh-pane { position: absolute; z-index: 4; inset: 0; width: auto; border: 0; padding-top: env(safe-area-inset-top); background: var(--solid); }
 .phone .sh-pane-edge { display: none; }
+/* The same bar, on a second line. */
+.phone .sh-app .sh-head:has(.sh-bar-items) { flex-wrap: wrap; height: auto; min-height: 52px; padding-bottom: 6px; row-gap: 0; }
+.phone .sh-app .sh-head > :not(.sh-bar-items) { margin-block: 10px; }
+.phone .sh-app .sh-bar-items { order: 1; flex: 1 0 100%; margin: 0 0 0 calc(-8px - var(--sh-lead)); }
+.phone .sh-app .sh-bar-items::after { display: none; }
+.phone .sh-bar-items :is(button, .btn2, .icon-btn, select, .sh-bar-search) { height: 36px; }
+.phone .sh-bar-search input { font-size: 16px; }
 .phone .sh-talk span { display: none; }
 .phone .sh-head .sh-talk { width: 28px; padding: 0; border: 0; }
 .phone .sh-drawer { position: fixed; z-index: 30; inset: 0; display: flex; background: var(--scrim); animation: fadeIn var(--dur-1) ease; }

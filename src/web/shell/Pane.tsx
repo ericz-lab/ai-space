@@ -127,7 +127,7 @@ export default function Pane({ pane, share, onShare, onPane, onAdd, onClose }: {
       </header>
       {pane.tabs.filter((tab) => tab === front || seen.has(tabKey(tab))).map((tab) => (
         <div key={`${tabKey(tab)} ${fresh[tabKey(tab)] ?? 0}`} className="sh-pane-body" role="tabpanel" hidden={tab !== front}>
-          {tab.kind === "app" ? <AppView id={tab.id} bare /> : tab.kind === "component" ? <ComponentFrame id={tab.id} /> : tab.kind === "talk" ? <Talk id={tab.id} compact slot={tab === front ? slot : null} /> : <CodeTab tab={tab} />}
+          {tab.kind === "app" ? <AppView id={tab.id} bare slot={tab === front ? slot : null} /> : tab.kind === "component" ? <ComponentFrame id={tab.id} /> : tab.kind === "talk" ? <Talk id={tab.id} compact slot={tab === front ? slot : null} /> : <CodeTab tab={tab} />}
         </div>
       ))}
     </aside>

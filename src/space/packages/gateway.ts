@@ -12,6 +12,7 @@ import { sha256 } from "./pack.ts";
 import type { PackageRuntime } from "./runtime.ts";
 import { processSocket, safeCloseCode, socketFrames, socketMessage, socketQueue } from "./socket.ts";
 import { USAGE_PATH, USAGE_SCRIPT } from "../usage/script.ts";
+import { BAR_PATH } from "../app-bar.ts";
 
 /** Whether a cookie, as either side writes it, is one of the gateway's own. */
 const gatewayCookie = (raw: string) => { const name = raw.split("=", 1)[0]!.trim(); return name === COOKIE || name.startsWith(FRAME_COOKIE); };
@@ -76,6 +77,8 @@ export class PackageGateway {
   assistant?: (app: string, req: Request, server: Server<WsData>) => Response | undefined | Promise<Response | undefined>;
   /** Answers `/_space/ui.css`, the built-in apps' stylesheet (docs/ui-kit.md): static, so a remote app gets this Space's too; unset, it is 404. */
   uiKit?: (req: Request) => Response | Promise<Response>;
+  /** Answers `/_space/bar.js`, the system bar's script (docs/app-spec.md#the-system-bar), for the panel a framed session was made for. */
+  barScript?: (req: Request, embedder: string) => Response | Promise<Response>;
   /**
    * The loopback port of a local spec-1 app's service (`service.port`), for a connection that shares it;
    * unset or undefined, the app is not served. Only its `/api/` paths: a spec-1 page is not built to run
@@ -384,6 +387,7 @@ export class PackageGateway {
     if (origin && origin !== entry.origin || !origin && site && site !== "same-origin" && site !== "none" && req.headers.get("sec-fetch-mode") !== "navigate") return new Response("Cross-origin application request refused", { status: 403 });
     if (!origin && !["GET", "HEAD"].includes(req.method) && site !== "same-origin") return new Response("Application write requires same origin", { status: 403 });
     if (url.pathname === "/_space/ui.css") return this.uiKit ? this.uiKit(req) : new Response("Not found", { status: 404 });
+    if (url.pathname === BAR_PATH) return this.barScript && session.frame ? this.barScript(req, session.frame) : new Response("Not found", { status: 404 });
     const usage = this.usageResponse(req, entry, url.pathname, remote);
     if (usage) return usage;
     if (url.pathname === "/_space/feedback.js" || url.pathname === "/_space/feedback" || url.pathname.startsWith("/_space/feedback/")) {

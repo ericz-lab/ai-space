@@ -860,6 +860,35 @@ The `<head>` part, before any stylesheet that paints (the rest, the dictionary a
 </script>
 ```
 
+### The system bar
+
+Inside the shell an app has one header, the shell's: its icon and name, the app's own controls, then what every app has (talk about it, reload, its own tab). The app keeps its header for its own tab and marks it, so that the shell can fold it away and draw its controls:
+
+```html
+<!-- In <head>, before the stylesheet: runs only in a frame that has the bar over it. -->
+<script>if (self !== top && /^space-bar /.test(name)) document.write('<script src="/_space/bar.js"><\/script>');</script>
+
+<header class="bar" data-space-bar>
+  <img class="logo" src="icon.svg" alt="" /><h1>Notes</h1>
+  <a href="#" aria-label="Back" data-space-item="back">…</a>
+  <span id="count" data-space-item>12 notes</span>
+  <div role="tablist" aria-label="View" data-space-item><button role="tab" aria-selected="true">All</button>…</div>
+  <input type="search" placeholder="Search" data-space-item />
+  <button aria-label="Refresh" data-space-item><svg>…</svg></button>
+  <button data-space-item="main"><svg>…</svg><span>New note</span></button>
+  <div class="prefs">…the 中 / EN switch and the theme button, not marked…</div>
+</header>
+```
+
+- **`data-space-bar`** marks what folds away: the header, and anywhere else the page repeats its logo, its name or the two switches. A page with a header per view marks each; the one in view speaks.
+- **`data-space-item`** marks a control inside it that moves to the shell's bar. A button or a link shows its first `<svg>` and its words (`aria-label` alone when it has none); `aria-pressed`, `aria-selected` and `disabled` are followed. A group of buttons is drawn as places to switch between. A text or search field, a `<select>` and plain words (what is open, how many) work as they are. `="main"` is the page's one main action, `="back"` the way out of what is open: mark that only while something is open.
+- **Mark every control the person needs**, at most 16: what is in a folded header and not marked cannot be reached in the shell. A second row of controls belongs in the page, under the header, and stays there. The logo, the name, the language switch and the theme button are not marked: the shell shows its own.
+- A press in the bar is a `click` on the page's own control, and typing sets the field and fires `input` (`Enter` fires `keydown`, then submits its form), so the page keeps its handlers. A menu the page opens under a marked button lands at the top of the page.
+- **Language and theme follow the shell** while its bar is there, and change while the page is open. The script sets `data-theme` on `<html>` and fires `space-bar` on `window` with `detail: { lang: "zh" | "en", theme: "light" | "dark" }`; the page repaints with them and does not save them.
+- `<html data-bar="space">` is set while the header is folded. What sticks under the header (`top: 56px`, `calc(100vh - 56px)`) reads the height from a variable that is `0px` then.
+
+In a tab of its own, in an older ai-space or when the shell does not answer within 3 seconds the page has its own header. The page tells its controls only to the panel its framed session was made for (a package) or to a page of its own site (a source app), and the shell draws what it says as text and masks, never as markup (`src/space/app-bar.ts`, `src/web/app-bar/bar.ts`, `src/web/shell/AppBar.tsx`).
+
 The built-in apps share one stylesheet, served at `/_space/ui.css`; a page that wants the same look links it as [ui-kit.md](ui-kit.md) describes.
 
 The desktop client's bar takes the colour of the app in front, as Safari's tab bar and Android Chrome do ([electron-desktop.md](electron-desktop.md#the-bar-follows-the-app)). Without anything declared it takes the page's background; to choose the colour, declare `<meta name="theme-color">`, one per scheme with `media`: `<meta name="theme-color" content="#f6ead8" media="(prefers-color-scheme: light)">` and `<meta name="theme-color" content="#2b2118" media="(prefers-color-scheme: dark)">`. A page whose theme button overrides the system scheme sets the meta's `content` to match when it switches; the bar follows the change. Use an opaque colour (one with transparency is ignored).

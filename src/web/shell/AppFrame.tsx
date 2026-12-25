@@ -4,7 +4,7 @@
  * that is over is opened again where it was. When the Server came back, and well before the session's term, it is renewed
  * in a second, unseen frame, so the page and what is written in it stay.
  */
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { FRAME_PATH, readFrameState } from "../../space/packages/frame-protocol.ts";
 import { useShell } from "./context.ts";
 import { frameHref } from "./shell-rules.ts";
@@ -23,20 +23,24 @@ const AGAIN = 3;
 /** Why there is no page: `blocked`, this browser keeps no session for it; else it did not open now, and `again` tries once more. */
 export type NoFrame = { blocked: boolean; again: () => void };
 
-export default function AppFrame({ url, title, stale, className, fallback }: {
+export default function AppFrame({ url, title, stale, className, frameRef, name, fallback }: {
   /** The app's entry in this panel (`isPackage`). */
   url: string;
   title: string;
   /** Its machine does not answer now. */
   stale?: boolean;
   className?: string;
+  /** The frame shown, for a place that talks with the page (AppBar.tsx). */
+  frameRef?: RefObject<HTMLIFrameElement | null>;
+  /** What the page finds as its window's name. */
+  name?: string;
   fallback: (no: NoFrame) => ReactNode;
 }) {
   const { returns } = useShell();
   const [page, setPage] = useState<{ n: number; path?: string }>({ n: 0 });
   const [state, setState] = useState<"opening" | "ready" | "blocked" | "failed">("opening");
   const [renewal, setRenewal] = useState(0);
-  const frame = useRef<HTMLIFrameElement>(null);
+  const own = useRef<HTMLIFrameElement>(null), frame = frameRef ?? own;
   const unseen = useRef<HTMLIFrameElement>(null);
   const times = useRef<number[]>([]);
 
@@ -84,6 +88,7 @@ export default function AppFrame({ url, title, stale, className, fallback }: {
       <iframe
         key={page.n}
         ref={frame}
+        name={name}
         className={className}
         src={frameHref(url, page.path)}
         title={title}

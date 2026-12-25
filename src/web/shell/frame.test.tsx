@@ -6,6 +6,7 @@ import { BUILTIN_ICONS } from "../../space/panel/builtin-icons.ts";
 import { type Key, type Lang, LangContext, translate } from "../i18n.ts";
 import { keyIsElsewhere } from "../page-context.ts";
 import All from "./All.tsx";
+import { BarItems } from "./AppBar.tsx";
 import AppView from "./AppView.tsx";
 import { type ShellApi, ShellContext } from "./context.ts";
 import { entries } from "./entries.tsx";
@@ -84,7 +85,7 @@ const view = (over: Parameters<typeof app>[1], api: Partial<ShellApi> = {}) => {
 };
 
 test("an app is framed; one that refuses frames offers a tab in one line, and never a dead frame", () => {
-  expect(view({})).toContain('<iframe class="sh-frame" src="https://todo.example.com/"');
+  expect(view({})).toContain('<iframe name="space-bar light" class="sh-frame" src="https://todo.example.com/"');
   // An installed package goes through its framed entry, in a sandbox that cannot send this page elsewhere; its tab keeps the plain one.
   const packaged = view({ url: "/_space/apps/todo?lang=en" });
   expect(packaged).toContain('src="/_space/apps/todo?lang=en&amp;frame=1"');
@@ -97,9 +98,9 @@ test("an app is framed; one that refuses frames offers a tab in one line, and ne
   expect(own).toContain(translate("en", "shell.app.ownTab", { name: "To-do" }));
 });
 
-test("an app is said to be gone only once the lists were read, and an unreachable machine is named", () => {
+test("an app missing from the lists is looked for again before it is called gone, and an unreachable machine is named", () => {
   const gone = translate("en", "shell.app.gone");
-  expect(view({}, { apps: [], loaded: true })).toContain(gone);
+  expect(view({}, { apps: [], loaded: true })).not.toContain(gone);
   expect(view({}, { apps: [], loaded: false })).not.toContain(gone);
   expect(view({ peer: "david", stale: true })).toContain(translate("en", "shell.app.offline", { name: "david" }));
 });
@@ -126,4 +127,25 @@ test("an embedded window leaves the keys of the shell around it alone", () => {
   expect(keyIsElsewhere({ page: "orders", embedded: true }, other, target)).toBe(true);
   expect(keyIsElsewhere({ page: "orders", embedded: true }, own, target)).toBe(false);
   expect(keyIsElsewhere({ page: "orders" }, other, target)).toBe(false);
+});
+
+test("the system bar draws an app's controls in its own order: the way back, words, places, search, then actions", () => {
+  const html = draw(
+    <BarItems
+      send={noop}
+      items={[
+        { id: "add", kind: "button", label: "Add", text: "Add", role: "main" },
+        { id: "q", kind: "search", label: "Find" },
+        { id: "view", kind: "tabs", label: "", options: [{ id: "a", label: "All", on: true }, { id: "b", label: "Done", on: false }] },
+        { id: "where", kind: "note", label: "<Kyoto>" },
+        { id: "out", kind: "button", label: "Library", role: "back" },
+        { id: "site", kind: "button", label: "Site", text: "Site", href: "javascript:alert(1)" },
+      ]}
+    />,
+  );
+  const at = ['aria-label="Library"', "&lt;Kyoto&gt;", 'aria-pressed="true"', 'type="search"', "primary"].map((s) => html.indexOf(s));
+  expect(at.every((n) => n > 0)).toBe(true);
+  expect([...at].sort((a, b) => a - b)).toEqual(at);
+  expect(html).not.toContain("javascript:");
+  expect(draw(<BarItems send={noop} items={[]} />)).toBe("");
 });

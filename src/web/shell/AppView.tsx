@@ -1,14 +1,18 @@
 /**
  * An app inside the shell (docs/unified-shell.md): its page in a frame under one quiet head. An app
  * that cannot be framed says so and offers a tab; one with no page shows its conversation. `bare`
- * is the frame alone, for the right pane and a dashboard's card, which draw heads of their own.
+ * is the frame alone, for the right pane, which has a head of its own and gives the app a `slot` in it.
  */
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { type AppInfo, recordOpen } from "../api.ts";
 import { Glyph } from "../Glyph.tsx";
+import { barFrameName } from "../../space/app-bar.ts";
 import { localized, useLang } from "../i18n.ts";
 import { EmptyState, Loading } from "../States.tsx";
+import { useAppearance } from "../theme.ts";
 import { IconButton } from "../Window.tsx";
+import { BarItems, useAppBar } from "./AppBar.tsx";
 import AppFrame, { type NoFrame } from "./AppFrame.tsx";
 import { useShell } from "./context.ts";
 import { EntryIcon, appAgent, appEntry } from "./entries.tsx";
@@ -18,9 +22,15 @@ import Talk from "./Talk.tsx";
 /** What a source app may ask the browser for from inside its frame; a package gets less (AppFrame.tsx). The browser asks in this page's name, so only the person's own apps are framed (`canFrame`). */
 const ALLOW = "clipboard-read; clipboard-write; microphone; camera; fullscreen; autoplay; geolocation; display-capture; web-share";
 
-export default function AppView({ id, bare, onTalk }: { id: string; bare?: boolean; /** Opens a conversation with the app's own agent beside it. */ onTalk?: (app: AppInfo) => void }) {
+/** How long a list read again may take before an app missing from it is called gone. */
+const LATE_MS = 2500;
+
+export default function AppView({ id, bare, slot, onTalk }: { id: string; bare?: boolean; /** Where the app's controls go while the pane shows it. */ slot?: HTMLElement | null; /** Opens a conversation with the app's own agent beside it. */ onTalk?: (app: AppInfo) => void }) {
   const { lang, t } = useLang();
-  const { apps, loaded, appUrl } = useShell();
+  const { apps, loaded, appUrl, reload } = useShell();
+  const { scheme } = useAppearance();
+  const frame = useRef<HTMLIFrameElement>(null);
+  const bar = useAppBar(frame, true);
   const app = apps.find((a) => a.id === id);
   const url = appUrl(id);
   // The address stays as it first was: a better road found later, or another accent, must not reload what the person is doing.
@@ -30,13 +40,22 @@ export default function AppView({ id, bare, onTalk }: { id: string; bare?: boole
   useEffect(() => {
     if (ready && !shown) setShown({ url: ready, n: 0 });
   }, [ready]);
+  // One this page has not heard of may have been installed since the list was read: read it again before saying it is gone.
+  const missing = !app && loaded !== false;
+  const [asked, setAsked] = useState("");
+  useEffect(() => {
+    if (!missing || asked === id) return;
+    reload();
+    const timer = setTimeout(() => setAsked(id), LATE_MS);
+    return () => clearTimeout(timer);
+  }, [missing, id]);
   const counted = useRef(false);
   useEffect(() => {
     if (!app?.url || counted.current) return;
     counted.current = true;
     recordOpen("app", app.id, "panel");
   }, [app?.url]);
-  if (!app) return loaded === false || (loaded === undefined && !apps.length) ? <Loading /> : <EmptyState title={t("shell.app.gone")} />;
+  if (!app) return loaded === false || (loaded === undefined && !apps.length) || (loaded && asked !== id) ? <Loading /> : <EmptyState title={t("shell.app.gone")} />;
 
   const title = localized(lang, app).title;
   const framed = !!url && canFrame(app, url, location);
@@ -61,19 +80,20 @@ export default function AppView({ id, bare, onTalk }: { id: string; bare?: boole
   ) : app.stale && !shown ? (
     <EmptyState title={t("shell.app.offline", { name: app.peer ?? title })} />
   ) : framed && shown && isPackage(shown.url) ? (
-    <AppFrame key={shown.n} className="sh-frame" url={shown.url} title={title} stale={app.stale === true} fallback={ownTab} />
+    <AppFrame key={shown.n} className="sh-frame" frameRef={frame} name={barFrameName(scheme)} url={shown.url} title={title} stale={app.stale === true} fallback={ownTab} />
   ) : framed && shown ? (
-    <iframe key={shown.n} className="sh-frame" src={shown.url} title={title} allow={ALLOW} />
+    <iframe key={shown.n} ref={frame} name={barFrameName(scheme)} className="sh-frame" src={shown.url} title={title} allow={ALLOW} />
   ) : (
     ownTab()
   );
-  if (bare) return body;
+  if (bare) return <>{slot && createPortal(<BarItems {...bar} />, slot)}{body}</>;
   return (
     <div className="sh-app">
       <header className="sh-head">
         <EntryIcon entry={appEntry(app, lang)} />
         <h1>{title}</h1>
         {app.peer && <span className="sh-machine">{app.peer}</span>}
+        <BarItems {...bar} />
         <span className="sh-head-actions">
           {app.url && !app.connection && onTalk && (
             <button type="button" className="btn2 sm ghost sh-talk" aria-label={t("shell.app.talk")} title={t("shell.app.talk")} onClick={() => onTalk(app)}>
