@@ -16,7 +16,7 @@ export type BoardCaller = { agent: string; runId: string } | null;
 
 const MAX_DASHBOARDS = 100;
 const MAX_ITEMS = 60;
-const MAX_RAIL = 50;
+export const MAX_RAIL = 50;
 const RAIL_REF = /^(app|agent|dashboard|builtin):[^\s]{1,300}$/;
 
 export type DashboardServiceOptions = {
@@ -108,12 +108,28 @@ export class DashboardService {
     this.tell({ type: "dashboards" });
   }
 
-  setRail(raw: unknown): string[] {
+  has(id: string): boolean {
     this.seed(false);
-    if (!Array.isArray(raw) || !raw.every((r): r is string => typeof r === "string" && RAIL_REF.test(r))) throw new BoardError(400, "refs must be a list of app:, agent:, dashboard: or builtin: refs");
+    return this.opts.store.get(id) !== null;
+  }
+
+  rail(): string[] {
+    this.seed(false);
+    return this.opts.store.rail();
+  }
+
+  /** The rail as sent, checked. */
+  railOf(raw: unknown): string[] {
+    this.seed(false);
+    if (!Array.isArray(raw) || !raw.every((r): r is string => typeof r === "string" && RAIL_REF.test(r))) throw new BoardError(400, "the rail must be a list of app:, agent:, dashboard: or builtin: refs");
     // A page that has not heard of a deletion yet must not put the deleted dashboard back.
     const refs = [...new Set(raw)].filter((r) => !r.startsWith("dashboard:") || this.opts.store.get(r.slice("dashboard:".length)));
     if (refs.length > MAX_RAIL) throw new BoardError(400, `at most ${MAX_RAIL} entries`);
+    return refs;
+  }
+
+  setRail(raw: unknown): string[] {
+    const refs = this.railOf(raw);
     this.opts.store.atomic(() => this.opts.store.setRail(refs));
     this.tell({ type: "dashboards" });
     return refs;

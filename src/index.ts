@@ -65,6 +65,7 @@ import { MeshRoad, Router, applyEnvOverrides, createDirectProbeRoutes, createNea
 import { createLogsRoutes } from "./space/logs/index.ts";
 import { DashboardService, DashboardStore, createDashboardRoutes, panelCatalogue } from "./space/dashboards/index.ts";
 import { ComponentService, ComponentStore, createComponentRoutes } from "./space/components/index.ts";
+import { InterfaceService, InterfaceStore, createInterfaceRoutes } from "./space/interface/index.ts";
 import { APP_HEADER, ROUTER_KEY_HEADER, UsageService, UsageStore, createUsageRoutes } from "./space/usage/index.ts";
 import { FeedbackService, FeedbackStore, PeerFeedbackSync, createFeedbackPeerServeRoutes, createFeedbackRoutes, deployFromOrigin, fixOrders, fixerModels, fixerPort, localFixer, peerFixer, todoSinkFor } from "./space/feedback/index.ts";
 import { TODO_APP } from "./space/feedback/todo.ts";
@@ -783,9 +784,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     if (refused) return refused;
     return (await callerApp(req)) === null ? undefined : new Response(JSON.stringify({ ok: false, error: refusal }), { status: 403, headers: { "content-type": "application/json" } });
   };
-  // Dashboards and the components agents make for them (docs/dashboards.md).
+  // Dashboards and the components agents make for them (docs/dashboards.md), and how the shell around them looks (docs/interface.md).
   const componentStore = new ComponentStore(store.db);
-  const dashboards = new DashboardService({ store: new DashboardStore(store.db), screens: () => layout.read().screens, catalogue: () => panelCatalogue({ registry, layout, peers, shared: (hidden) => packageCatalogue.views(hidden) }), componentExists: (id) => componentStore.get(id) !== null });
+  const componentExists = (id: string) => componentStore.get(id) !== null;
+  const dashboards = new DashboardService({ store: new DashboardStore(store.db), screens: () => layout.read().screens, catalogue: () => panelCatalogue({ registry, layout, peers, shared: (hidden) => packageCatalogue.views(hidden) }), componentExists });
+  const shellInterface = new InterfaceService({ store: new InterfaceStore(store.db), dashboards, componentExists });
   const components = new ComponentService({ store: componentStore, tell: (news) => dashboards.tell(news), forget: (ref) => dashboards.forget(ref), conversationOf: (runId) => {
     const run = agentRuns.get(runId);
     return (run && conversations?.ofRun(run)) ?? null;
@@ -1339,6 +1342,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // Dashboards and components: the owner, or an agent's turn with its run token (docs/dashboards.md#who-may-call).
       ["self", createDashboardRoutes({ service: dashboards, runCaller: (t) => runTokens.callerOf(t), owner: selfOwner("dashboards are the owner's or a turn's") })],
       ["self", createComponentRoutes({ service: components, runCaller: (t) => runTokens.callerOf(t), owner: selfOwner("components are the owner's or a turn's") })],
+      ["self", createInterfaceRoutes({ service: shellInterface, runCaller: (t) => runTokens.callerOf(t), owner: selfOwner("the interface is the owner's or a turn's") })],
       ["self", createWorktreePrRoutes({
         prs: worktreePrs,
         worktree: (id) => worktrees.get(id),

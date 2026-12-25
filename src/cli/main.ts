@@ -36,6 +36,7 @@ import { worktreeNoun } from "./worktree.ts";
 import { developNoun } from "./develop.ts";
 import { dashboardNoun } from "./dashboard.ts";
 import { componentNoun } from "./component.ts";
+import { interfaceNoun } from "./interface.ts";
 
 /**
  * The `space` command: nouns, then verbs (docs/cli.md).
@@ -47,7 +48,7 @@ import { componentNoun } from "./component.ts";
  * the docs and the scheduler's tasks spell keeps working.
  */
 
-export const NOUNS: Noun[] = [statusNoun, authNoun, appNoun, taskNoun, logsNoun, modelNoun, usageNoun, notifyNoun, backupNoun, chatNoun, delegateNoun, worktreeNoun, developNoun, ordersNoun, dashboardNoun, componentNoun, pagesNoun, eventNoun, consumerNoun, peerNoun, connectionNoun, meshNoun, memoryNoun, routerNoun, apiNoun, serviceNoun, upgradeNoun, uninstallNoun, openNoun, ...lifecycleNouns, completionNoun];
+export const NOUNS: Noun[] = [statusNoun, authNoun, appNoun, taskNoun, logsNoun, modelNoun, usageNoun, notifyNoun, backupNoun, chatNoun, delegateNoun, worktreeNoun, developNoun, ordersNoun, dashboardNoun, componentNoun, interfaceNoun, pagesNoun, eventNoun, consumerNoun, peerNoun, connectionNoun, meshNoun, memoryNoun, routerNoun, apiNoun, serviceNoun, upgradeNoun, uninstallNoun, openNoun, ...lifecycleNouns, completionNoun];
 
 /** Older spellings of `src/index.ts`: word → noun and verb. */
 export const ALIASES: Record<string, string[]> = {
@@ -254,7 +255,7 @@ export function nounHelp(noun: Noun): string[] {
     return left.length > MAX ? [`  ${left}`, `  ${"".padEnd(width)}  ${v.summary}`] : [`  ${left.padEnd(width)}  ${v.summary}`];
   });
   const examples = entries.flatMap(([, v]) => (v.example ? [`  ${v.example}`] : []));
-  return [`usage: space ${noun.name} <verb> [args]`, "", `  ${noun.summary}`, "", ...lines, ...(examples.length ? ["", "Examples:", ...examples] : [])];
+  return [`usage: space ${noun.name} <verb> [args]`, "", `  ${noun.summary}`, "", ...lines, ...(examples.length ? ["", "Examples:", ...examples] : []), ...(noun.notes ? ["", ...noun.notes] : [])];
 }
 
 /** One line from the terminal without echoing it (a password). */

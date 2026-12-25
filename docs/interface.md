@@ -1,6 +1,6 @@
 # Interface
 
-How the shell looks and what stands where, changed by the person in Settings or by asking an agent ("make it green", "only apps in the rail", "put today's todos at the bottom of the rail"). One document for the Space, so every browser shows the same. Code: `src/space/interface/` (the shapes in `types.ts`), drawn by `src/web/shell/`.
+How the shell looks and what stands where, changed by the person in Settings or by asking an agent ("make it green", "only apps in the rail", "put today's todos at the bottom of the rail"). One document for the Space, so every browser shows the same. Code: `src/space/interface/` (the shapes in `types.ts`), `src/cli/interface.ts`, drawn by `src/web/shell/`.
 
 ## Three layers
 
@@ -23,5 +23,42 @@ With no `theme` and no colours each browser keeps its own choice of Settings, Ap
 ## The way back
 
 - Every change of an agent shows a notice with **Undo**. The last 20 changes can be undone one after another, in Settings, Appearance or by asking.
-- **Restore defaults** takes everything back, and can itself be undone.
+- **Restore defaults** puts look, layout and parts back, and can itself be undone. The rail's pinned entries have no default and stay.
 - `/?interface=default` opens the shell without any of this, for a layout that cannot be used.
+
+## History
+
+Each change keeps the interface as it was, who made it (an agent, or the person) and what it touched. A change that changes nothing leaves no entry.
+
+- **The rail's pinned entries** stay the dashboards' ([dashboards.md](dashboards.md)). A change here may set them too; both are written, and undone, together. What the person pinned or took off since stays so.
+- **A deleted component** leaves its places, and a deleted dashboard is not opened any more. An undo does not bring them back. A widget keeps its place while its app or its machine is away.
+- **A change carries `base`**, the `rev` it was made on. If the interface changed since, the answer is 409 with the present one, and the page and the command make their change again on that. The pinned entries, when the person moves them in the rail, do not raise `rev`.
+- **A document of another version** is read field by field: what does not hold gets its default.
+
+## Commands
+
+`space interface show | set | rail | add | remove | undo | reset`; `--help` has every field, place and rule. In an agent's turn they use its run token, and run without the runtime's approval, as the dashboards' do.
+
+```bash
+space interface set --theme plain --light "ground=#f3f7f4,sheet=#ffffff,text=#16211b,accent=#1f7a4d"
+space interface set --density compact --hide inbox,all --title default
+space interface rail add app:calendar --at 1
+space interface add rail-bottom component:3f9a --height 200
+```
+
+## Routes
+
+Who may call is as for the dashboards ([dashboards.md](dashboards.md#who-may-call)): the person, also through their hub, and an agent's turn. An app's token or another Space's is refused. Each answers `{ok, interface, rail, rev, changes}` after it. What is refused names the field (400).
+
+| Route | |
+| --- | --- |
+| `GET /api/interface` | the interface, the pinned entries, and the changes that can be undone, newest first |
+| `PATCH /api/interface` | `{look?, layout?, parts?, rail?, base?}`: only the named fields of `look` and `layout` change; `parts` and `rail` are whole lists. 409 with the present one as `view` when `base` is old |
+| `POST /api/interface/undo` | `{base?}`: takes the newest change back; 409 when there is none |
+| `DELETE /api/interface` | the defaults again |
+
+`GET /api/dashboards/watch` tells the open pages with `{type: "interface", rev}`.
+
+## Data
+
+`space.db`: `interface` (one row), `interface_changes`.

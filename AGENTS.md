@@ -56,7 +56,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/cli/setup/` - the `space setup` wizard
 - `src/space/` - Space services, one directory or file each
 - `src/space/agents/` - chat with agents, runs, delegations, sessions, page context; docs/chat-cards.md, docs/sessions.md
-- `src/space/assistant/` - app pages' assistant and its picks; docs/assistant.md
+- `src/space/assistant/` - app pages' assistant; docs/assistant.md
 - `src/space/auth/` - API callers, Host names, built-in sign-in; docs/auth.md
 - `src/space/bus/` - events and calls between apps; docs/events.md
 - `src/space/chat/` - conversations for apps' pages; docs/chat.md
@@ -65,10 +65,11 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/conversations/` - the conversation list; docs/unified-shell.md
 - `src/space/dashboards/` - dashboards and the rail; docs/dashboards.md
 - `src/space/deploy/` - the `deploy:` manifest section and `space app deploy`; docs/app-spec.md
-- `src/space/desktop/` - another machine's screen in the panel; docs/desktop.md
-- `src/space/develop/` - the Develop page's projects and sessions; docs/develop.md
-- `src/space/feedback/` - the Fix this button and the Fix Engineer; docs/feedback.md
+- `src/space/desktop/` - another machine's screen; docs/desktop.md
+- `src/space/develop/` - the Develop page's data; docs/develop.md
+- `src/space/feedback/` - Fix this and the Fix Engineer; docs/feedback.md
 - `src/space/gateway/` - the built-in model gateway; docs/model-gateway.md
+- `src/space/interface/` - the shell's look, layout and parts; docs/interface.md
 - `src/space/livedesk/` - Live Desk; docs/livedesk.md
 - `src/space/logs/` - an app's log; docs/cli.md
 - `src/space/manifest/` - `space.yaml` parsing; docs/app-spec.md
@@ -92,7 +93,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/team/` - the team of agents; docs/orders.md
 - `src/space/terminal/` - the web terminal; docs/terminal.md
 - `src/space/usage/` - opens and time in use; docs/usage.md
-- `src/space/worktrees/` - the git worktree of a piece of work; docs/worktrees.md
+- `src/space/worktrees/` - a task's git worktree; docs/worktrees.md
 - `src/web/` - the web panel (React); docs/panel.md, docs/i18n.md
 - `src/web/assistant-widget/` - app pages' assistant; docs/assistant.md
 - `src/web/chat-widget/` - the chat widget apps embed; docs/chat.md
@@ -119,7 +120,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 
 Types: `feat` (a new feature), `fix` (a bug fix), `docs` (documentation only), `chore` (build, release, dependency bumps, tooling config, housekeeping), `refactor` (neither fixes a bug nor adds a feature), `perf`, `test`, `style` (formatting only), `ci` (CI configuration and scripts), `build` (build system or external dependencies), `hardening` (security hardening, permission tightening, path isolation), `revert`.
 
-Examples: `feat(zai): add GLM-5.3-Flash Coding Plan support (#2185)`, `docs: add security policy`.
+Examples: `feat(zai): add GLM-5.3 support (#2185)`, `docs: add security policy`.
 
 ## Validation
 
