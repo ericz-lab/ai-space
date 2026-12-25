@@ -96,7 +96,7 @@ export const MAX_IMPORT_BYTES = 16 * 1024;
 /**
  * Aurora, the look the panel always had: the base every preset lists its differences from and
  * every missing token falls back to. Mirrors styles.css. Not the default preset any more: a
- * browser that stored nothing gets DEFAULT_PRESET_ID (Window Light) over this base.
+ * browser that stored nothing gets DEFAULT_PRESET_ID (Plain) over this base.
  */
 export const DEFAULT_THEME: ThemeDefinition & { light: ResolvedTokens; dark: ResolvedTokens } = {
   version: 1,
@@ -169,6 +169,57 @@ export const DEFAULT_THEME: ThemeDefinition & { light: ResolvedTokens; dark: Res
 /** Built-in presets. A preset lists only what differs from the default; the rest falls back. */
 export const PRESETS: ThemeDefinition[] = [
   DEFAULT_THEME,
+  {
+    // The default preset for a browser that never chose one (DEFAULT_PRESET_ID): greys without a hue, white
+    // sheets, ink for the main action, and one blue for links, focus and selection.
+    version: 1,
+    id: "plain",
+    name: "Plain",
+    light: {
+      background: "#f7f7f7",
+      text: "#1a1c1f",
+      muted: "rgba(26, 28, 31, 0.66)",
+      surface: "rgba(255, 255, 255, 0.7)",
+      surfaceStrong: "#ffffff",
+      panel: "#ffffff",
+      solid: "#ffffff",
+      border: "rgba(26, 28, 31, 0.09)",
+      hairline: "rgba(26, 28, 31, 0.08)",
+      shadow: "rgba(26, 28, 31, 0.06)",
+      accent: "#0169cc",
+      link: "#0169cc",
+      focus: "#0169cc",
+      selection: "rgba(1, 105, 204, 0.18)",
+      terminal: "#ffffff",
+      terminalText: "#1a1c1f",
+      radius: 14,
+      blur: 0,
+      glow: false,
+    },
+    dark: {
+      background: "#101010",
+      text: "#e6e6e6",
+      muted: "rgba(230, 230, 230, 0.64)",
+      surface: "rgba(255, 255, 255, 0.06)",
+      surfaceStrong: "#1b1b1b",
+      panel: "#1b1b1b",
+      solid: "#1b1b1b",
+      border: "rgba(255, 255, 255, 0.09)",
+      hairline: "rgba(255, 255, 255, 0.1)",
+      shadow: "rgba(0, 0, 0, 0.35)",
+      accent: "#7cbcff",
+      onAccent: "#0b1520",
+      link: "#7cbcff",
+      focus: "#7cbcff",
+      selection: "rgba(124, 188, 255, 0.3)",
+      terminal: "#101010",
+      terminalText: "#e6e6e6",
+      inverse: "#181818",
+      radius: 14,
+      blur: 0,
+      glow: false,
+    },
+  },
   {
     version: 1,
     id: "simple",
@@ -315,7 +366,6 @@ export const PRESETS: ThemeDefinition[] = [
     },
   },
   // Three more with a backdrop; the artwork paints the ground as a gradient from `background` down.
-  // Window Light is the default preset for a browser that never chose one (DEFAULT_PRESET_ID).
   {
     version: 1,
     id: "window",
@@ -437,14 +487,14 @@ export const PRESETS: ThemeDefinition[] = [
 export const presetById = (id: string) => PRESETS.find((p) => p.id === id);
 
 /**
- * The preset of a browser that stored nothing (docs/panel.md#appearance): Window Light since
- * 2026-12-08, by the owner's decision. Its tokens still resolve over DEFAULT_THEME (Aurora), the
+ * The preset of a browser that stored nothing (docs/panel.md#appearance): Plain since
+ * 2026-12-24, by the owner's decision (Window Light before it). Its tokens still resolve over DEFAULT_THEME (Aurora), the
  * base every preset lists its differences from.
  */
-export const DEFAULT_PRESET_ID = "window";
+export const DEFAULT_PRESET_ID = "plain";
 /**
  * The preset of stored data that names none, or that cannot be read: Aurora, which is what such
- * data showed before Window Light became the default, so nothing saved changes its look.
+ * data showed before the default was another preset, so nothing saved changes its look.
  */
 export const STORED_FALLBACK_PRESET_ID = DEFAULT_THEME.id;
 

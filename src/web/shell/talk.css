@@ -154,9 +154,12 @@
 .tk .orders-pill-chev { display: none; }
 .tk .orders-composer .orders-pill-perm .orders-menu { left: 0; right: auto; }
 .tk .orders-menu-opt small { flex: 1 1 auto; }
+/* Send is the page's main action: ink, as every primary button (design-guidelines.md 4.2). */
+.tk .chat-send:not(:disabled) { background: var(--text); color: var(--inverse); }
+.tk .chat-send:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 86%, var(--solid)); }
 /* With nothing typed, the one round button is the microphone. */
 .tk .orders-composer-send:has(.develop-mic) .chat-send:disabled:not(.orders-stop) { display: none; }
-.tk .orders-composer-send:has(.chat-send:disabled:not(.orders-stop)) .develop-mic:not(.live) { width: 32px; height: 32px; border-radius: 50%; background: var(--accent); color: var(--on-accent); opacity: 1; }
+.tk .orders-composer-send:has(.chat-send:disabled:not(.orders-stop)) .develop-mic:not(.live) { width: 32px; height: 32px; border-radius: 50%; background: var(--text); color: var(--inverse); opacity: 1; }
 
 /* The start. */
 .tk-start { align-items: center; justify-content: center; overflow-y: auto; }

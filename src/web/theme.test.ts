@@ -238,7 +238,7 @@ describe("resolution", () => {
 describe("accent for app pages", () => {
   const RE = /^[0-9a-f]{6}\.[0-9a-f]{6}$/;
   test("is the resolved light and dark accent of the chosen preset, six hex digits each", () => {
-    expect(accentParam(defaultPreferences())).toBe("3560d8.8fb0ff");
+    expect(accentParam(defaultPreferences())).toBe("0169cc.7cbcff");
     expect(accentParam({ ...defaultPreferences(), presetId: "aurora" })).toBe("8b5cf6.8b5cf6");
     expect(accentParam({ ...defaultPreferences(), presetId: "simple" })).toBe("2563eb.3b82f6");
     for (const p of PRESETS) expect(accentParam({ ...defaultPreferences(), presetId: p.id })).toMatch(RE);
@@ -255,7 +255,7 @@ describe("accent for app pages", () => {
   });
 });
 
-/** Stored data that names no usable preset: Aurora, what it showed before Window Light became the default. */
+/** Stored data that names no usable preset: Aurora, what it showed before the default was another preset. */
 const aurora = (mode: "system" | "light" | "dark" = "system") => ({ ...defaultPreferences(mode), presetId: "aurora" });
 
 describe("validation", () => {
@@ -269,7 +269,7 @@ describe("validation", () => {
     );
   });
 
-  test("a different version or shape is Aurora, what stored data showed before Window Light became the default", () => {
+  test("a different version or shape is Aurora, what stored data showed before the default was another preset", () => {
     expect(validatePreferences({ version: 2, mode: "dark" })).toEqual({ prefs: aurora(), issues: [{ code: "version", path: "version" }] });
     expect(validatePreferences([]).issues[0]!.code).toBe("notObject");
   });
@@ -284,9 +284,9 @@ describe("persistence and migration", () => {
     expect(loadPreferences(memory())).toEqual({ prefs: defaultPreferences("system"), problem: null });
   });
 
-  test("the default is Window Light over the Aurora base; a stored choice keeps what it showed", () => {
-    expect(DEFAULT_PRESET_ID).toBe("window");
-    expect(defaultPreferences().presetId).toBe("window");
+  test("the default is Plain over the Aurora base; a stored choice keeps what it showed", () => {
+    expect(DEFAULT_PRESET_ID).toBe("plain");
+    expect(defaultPreferences().presetId).toBe("plain");
     expect(DEFAULT_THEME.id).toBe("aurora");
     // Saved Aurora, with or without an accent override, stays Aurora.
     const saved = { version: 1, mode: "light", presetId: "aurora", overrides: { light: { accent: "#0ea5e9" }, dark: {} } };
@@ -363,7 +363,7 @@ describe("first paint with nothing stored", () => {
     const { mode: _mode, widgetStyle, ...record } = bootRecord(defaultPreferences());
     expect(widgetStyle).toBe("color");
     expect(first(file)).toEqual(record);
-    expect(record.backdrop).toEqual({ light: "window", dark: "window" });
+    expect(record.backdrop).toEqual({ light: null, dark: null });
   });
 });
 
