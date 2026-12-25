@@ -38,13 +38,13 @@ function Board({ saved }: { saved: DashboardView }) {
   useEffect(() => draft.heard(saved), [draft, saved]);
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
-  // Edit and Done take each other's place, so the keyboard stays there.
+  // Edit and Done take each other's place, and the empty page's Add leaves with Edit mode: the keyboard stays in the bar.
   const toggle = useRef<HTMLButtonElement>(null);
-  const wasEditing = useRef(false);
+  const drawn = useRef(false);
   useEffect(() => {
-    if (wasEditing.current !== editing && document.activeElement === document.body) toggle.current?.focus({ preventScroll: true });
-    wasEditing.current = editing;
-  }, [editing]);
+    if (drawn.current && document.activeElement === document.body) toggle.current?.focus({ preventScroll: true });
+    drawn.current = true;
+  }, [editing, adding]);
   const { ask, dialog } = useConfirm();
   const [said, say] = useState("");
   const [notDeleted, setNotDeleted] = useState<string | null>(null);
