@@ -172,7 +172,7 @@ class SharedState {
 
   add(frame: object, to: { state: (v: unknown) => void; error: (e: string | null) => void }): () => void {
     this.frames.set(frame, to);
-    this.stop ??= watchBoards({ news: (n) => void (n.type === "state" && n.id === this.id && this.heard(n.rev, n.by)), again: () => void this.read() });
+    this.stop ??= watchBoards({ news: (n) => void (n.type === "state" && n.id === this.id && this.heard(n.rev, n.by)), again: () => void (this.unsent ? this.send() : this.read()) });
     return () => {
       this.frames.delete(frame);
       if (this.frames.size) return;
