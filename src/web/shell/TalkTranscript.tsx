@@ -120,8 +120,11 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
               return <Markdown key={b.id} text={b.text} live={b.live} />;
             case "show":
               return <div key={b.id} className="tk-show"><ShowCard kind={b.show.kind} id={b.show.id} /></div>;
-            case "child":
-              return <Child key={b.id} parent={view} delegation={b.view ?? delegations.get(b.delegation)} />;
+            case "child": {
+              // Known by its number alone (a peer's, one that is gone): its conversation stands under the turn it began in, if there is one.
+              const of = b.view ?? delegations.get(b.delegation);
+              return of && <Child key={b.id} parent={view} delegation={of} />;
+            }
             case "ask":
               return onAnswer ? <div key={b.id} className="tk-alone"><Ask step={b.step} onAnswer={onAnswer} /></div> : null;
             case "added":
@@ -258,7 +261,10 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
   const unread = [...past, ...(now ? [now] : [])].flatMap((l) => l.blocks.flatMap((b) => (b.kind === "child" && !b.view ? [b.delegation] : [])));
   const delegations = useDelegations(unread, !view.machine);
   const born = shell.conversations.filter((c) => c.parentId === view.id && !c.archived);
-  const named = new Set([...past, ...(now ? [now] : [])].flatMap((l) => l.blocks.flatMap((b) => (b.kind === "child" ? [(b.view ?? delegations.known.get(b.delegation))?.to.session ?? ""] : []))));
+  const named = new Set([...past, ...(now ? [now] : [])].flatMap((l) => l.blocks.flatMap((b) => {
+    const to = b.kind === "child" ? (b.view ?? delegations.known.get(b.delegation))?.to : undefined;
+    return [to?.session, to?.runId].flatMap((x) => x ?? []);
+  })));
   const placed = delegations.all && born.length ? placeChildren(born, named, all) : new Map<string, ConversationView[]>();
   // An app is offered under the newest turn that touched it.
   const offers = new Map<string, AppInfo[]>();

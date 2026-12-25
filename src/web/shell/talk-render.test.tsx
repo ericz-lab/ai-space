@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createElement as h, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import type { AgentInfo } from "../api.ts";
 import type { DevStep } from "../develop/develop-turns.ts";
@@ -32,6 +33,13 @@ test("a child is one block with who works on it and how it stands, in the person
   expect(words(html)).toBe("工 工程师 The week view");
   expect(html).toContain("tk-state needs-you");
   expect(html).toContain('aria-label="打开工程师"');
+});
+
+test("work given away unfolds here only when the list has no conversation to open for it", () => {
+  const d: DelegationView = { id: 4, label: "Delegation #4", from: { agent: "space/director", session: "p" }, to: { agent: "space/engineer", role: "engineer", title: "Engineer", machine: "", session: null, runId: "r" }, state: "running", permission: "ask", orderId: null, continued: null, createdAt: "2026-12-24T00:00:00Z", endedAt: null, notes: [], delivered: null, asking: [], unreachableSince: null };
+  const html = (conversations: ConversationView[]) => render(h(ShellContext.Provider, { value: { ...shell, conversations } }, h(Child, { parent: { ...conv, id: "p" }, delegation: d })));
+  expect(html([])).toContain('aria-label="Details"');
+  expect(html([conv])).not.toContain('aria-label="Details"');
 });
 
 test("a result handed to the agent is folded under who it came from", () => {

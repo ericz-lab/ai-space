@@ -153,13 +153,13 @@ export function turnOfMessage(messages: HistoryMessage[], seq: number, turns: De
 
 /**
  * Children no turn names (started from elsewhere, or by a command the transcript does not mark): under
- * the turn that was going when each began, else under the newest. `named`: the sessions the turns name.
+ * the turn that was going when each began, else under the newest. `named`: the sessions and runs the turns name.
  */
 export function placeChildren(children: ConversationView[], named: ReadonlySet<string>, turns: DevTurn[]): Map<string, ConversationView[]> {
   const by = new Map<string, ConversationView[]>();
   if (!turns.length) return by;
   for (const c of children.toSorted((a, b) => a.createdAt - b.createdAt)) {
-    if (c.sid && named.has(c.sid)) continue;
+    if (named.has(c.sid ?? "") || named.has(c.runId ?? "")) continue;
     const at = turns.findLast((t) => t.startedAt !== undefined && t.startedAt <= c.createdAt) ?? turns.at(-1)!;
     by.set(at.id, [...(by.get(at.id) ?? []), c]);
   }

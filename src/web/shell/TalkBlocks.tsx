@@ -97,13 +97,13 @@ const DELEGATION_STATE: Record<DelegationView["state"], ChildState> = { running:
 
 /**
  * A child conversation, one block: who works on it and how it stands; a click opens it beside this
- * one. What it asks is answered here, on its own run, without opening it.
+ * one, and one the list does not have unfolds here. What it asks is answered here, on its own run.
  */
 export function Child({ parent, delegation: d, conversation }: { parent: ConversationView; delegation?: DelegationView; conversation?: ConversationView }) {
   const { t, lang } = useLang();
   const shell = useShell();
   const [more, setMore] = useState(false);
-  const conv = conversation ?? (d?.to.session ? shell.conversations.find((c) => c.sid === d.to.session && c.machine === (d.to.machine || parent.machine)) : undefined);
+  const conv = conversation ?? (d ? shell.conversations.find((c) => c.machine === (d.to.machine || parent.machine) && ((!!d.to.session && c.sid === d.to.session) || (!!d.to.runId && c.runId === d.to.runId))) : undefined);
   const run = useAsking(conv);
   const asks = waitingFor(run.turn);
   const agent = conv ? agentOf(shell.agents, conv) : shell.agents.find((a) => `${a.app}/${a.name}` === d?.to.agent && (a.peer ?? "") === (d?.to.machine ?? ""));
@@ -122,10 +122,10 @@ export function Child({ parent, delegation: d, conversation }: { parent: Convers
           </span>
           {!asks.length && <StateMark state={state} />}
         </button>
-        {d && <button type="button" className="tk-icon" aria-expanded={more} aria-label={t("talk.child.more")} title={t("talk.child.more")} onClick={() => setMore(!more)}><Glyph name="chevron" size={12} weight={1.6} /></button>}
+        {d && !conv && <button type="button" className="tk-icon" aria-expanded={more} aria-label={t("talk.child.more")} title={t("talk.child.more")} onClick={() => setMore(!more)}><Glyph name="chevron" size={12} weight={1.6} /></button>}
       </div>
       {asks.map((step) => <Ask key={step.id} step={step} onAnswer={answer} />)}
-      {more && d && <div className="tk-child-more"><DelegationStep delegation={d} /></div>}
+      {more && d && !conv && <div className="tk-child-more"><DelegationStep delegation={d} /></div>}
     </section>
   );
 }
