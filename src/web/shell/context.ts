@@ -23,6 +23,11 @@ export type ShellApi = {
   openTab: (t: PaneTab) => void;
   /** The address to open an app at (theme, language, the near origin). */
   appUrl: (id: string) => string | undefined;
+  /**
+   * Put text into a conversation's message box as the person's draft; it is never sent by itself. `conversation`
+   * null: the one that is open, else a new one. Absent: a component's `space.send` does nothing.
+   */
+  putDraft?: (text: string, conversation: string | null) => void;
 };
 
 export const ShellContext = createContext<ShellApi | null>(null);
