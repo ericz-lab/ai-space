@@ -9,6 +9,7 @@ import type { Card } from "../../space/agents/cards.ts";
 import { type ChatStep, ChatSteps, historySteps, type HistoryStep, ReplyActivity } from "../chat-steps.ts";
 import type { ShownCard } from "../ChatCards.tsx";
 import { isFields } from "../../space/decode.ts";
+import type { ApprovalScope } from "../../space/runtimes/types.ts";
 import { followRun, postAnswer, routeAt, steerRun, stopRunAt } from "../run-follow.ts";
 import { type Anchor, type ChatImage, carriedParts, chatBody, parseAnchor, parseAttached, type Turn } from "./rules.ts";
 
@@ -217,9 +218,9 @@ export class Conversation {
     try { await stopRunAt(this.base, this.runId); return null; } catch (e) { this.set({ stopping: false }); return (e as Error).message; }
   }
 
-  answer(requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>): Promise<string | null> {
+  answer(requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: ApprovalScope): Promise<string | null> {
     if (!this.runId) return Promise.resolve("no run");
-    return postAnswer(this.base, this.runId, requestId, decision, answers);
+    return postAnswer(this.base, this.runId, requestId, decision, answers, scope);
   }
 
   /** Opens a past conversation: its transcript and the anchor it began with; a turn running on it is followed. */

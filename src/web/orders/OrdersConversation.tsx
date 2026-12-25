@@ -272,7 +272,7 @@ export function TopicCentre({ open, topic, messages, imported, orders, known, ru
             {run.message && <GivenMessage text={run.message} />}
             {steered.live.map((o) => <PersonBubble key={`s${o.id}`} text={o.text} note={t("orders.steered")} added />)}
             <div className="msg ai orders-ai">
-              <RunSteps steps={run.steps} live={run.live} text={liveWords} onAnswer={(rid, decision, answers) => postAnswer(base, topic.runId!, rid, decision, answers).then((e) => (e === null ? null : t("chat.approval.failed", { error: e })))} />
+              <RunSteps steps={run.steps} live={run.live} text={liveWords} onAnswer={(rid, decision, answers, scope) => postAnswer(base, topic.runId!, rid, decision, answers, scope).then((e) => (e === null ? null : t("chat.approval.failed", { error: e })))} />
               <div className="orders-live-foot">
                 <span className="orders-live-line">
                   <StatusGlyph kind={waits ? "needs" : "working"} />
@@ -414,7 +414,7 @@ export function DelegationCentre({ topic, d, messages, unread, run, focusAt, onT
             {run.message && userLine(run.message)}
             {added}
             <div className="msg ai orders-ai">
-              <RunSteps steps={run.steps} live={run.live} steerBy={(text) => (all.some((n) => n.text.trim() === text.trim()) ? delegator : t("chat.steerYou"))} onAnswer={(rid, decision, answers) => postAnswer(base, d.to.runId!, rid, decision, answers).then((e) => (e === null ? null : t("chat.approval.failed", { error: e })))} />
+              <RunSteps steps={run.steps} live={run.live} steerBy={(text) => (all.some((n) => n.text.trim() === text.trim()) ? delegator : t("chat.steerYou"))} onAnswer={(rid, decision, answers, scope) => postAnswer(base, d.to.runId!, rid, decision, answers, scope).then((e) => (e === null ? null : t("chat.approval.failed", { error: e })))} />
               <div className="orders-live-foot">
                 <span className="orders-live-line">
                   <StatusGlyph kind={waits ? "needs" : "working"} />

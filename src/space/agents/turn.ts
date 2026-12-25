@@ -41,13 +41,18 @@ export type TurnOptions = {
   delegation?: number;
   /** No run token at all: a group's turn, where a member hands over with @, not by delegating (orders/groups.ts). */
   noRunToken?: boolean;
+  /** A turn ai-space starts itself, in a mode nobody picked in a message box: held to the level the person set (docs/permissions.md#the-level). */
+  held?: boolean;
   /** Why the run started, when the person did not start it (a delegation's result). */
   trigger?: RunTrigger;
 };
 
 /** Where the options sit on the request (tests read them there too). */
-const KEYS = { delegation: "spaceDelegation", noRunToken: "spaceNoRunToken", trigger: "spaceTrigger" } as const;
+const KEYS = { delegation: "spaceDelegation", noRunToken: "spaceNoRunToken", trigger: "spaceTrigger", held: "spaceHeld" } as const;
 const TRIGGERS: readonly RunTrigger[] = ["user", "background", "delegation"];
+
+/** The chat route for a service of ai-space whose turns are all `held`. */
+export const heldChat = (chat: Handler): Handler => (req, server) => chat(Object.assign(req, { [KEYS.held]: true }), server);
 
 /** The options a caller in process set on `req`; none on a request from outside. */
 export function turnOptions(req: Request): TurnOptions {
@@ -56,6 +61,7 @@ export function turnOptions(req: Request): TurnOptions {
   return {
     ...(typeof delegation === "number" ? { delegation } : {}),
     ...(Reflect.get(req, KEYS.noRunToken) === true ? { noRunToken: true } : {}),
+    ...(Reflect.get(req, KEYS.held) === true ? { held: true } : {}),
     ...(trigger ? { trigger } : {}),
   };
 }

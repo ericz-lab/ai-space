@@ -13,6 +13,8 @@ import { agentSkillsPrompt, resolveAgentSkills, skillMeta } from "../skills.ts";
 import { createAgentRoutes } from "./api.ts";
 import { RunRegistry } from "./runs.ts";
 import { SessionStore } from "./sessions.ts";
+import { heldChat } from "./turn.ts";
+import type { Handler } from "../http.ts";
 
 const skill = (dir: string, name: string, description: string) => Bun.write(join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: "${description}"\n---\n# ${name}\n`);
 
@@ -137,6 +139,73 @@ console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
     // An app not on the list keeps its own agents only.
     expect((await chat("board/analyst", "tok-other")).status).toBe(403);
     expect((await chat("board/analyst", "not-an-app")).status).toBe(403);
+  } finally {
+    server.stop(true);
+    await removeTemp(f.home);
+  }
+});
+
+test("an app's turn runs in the mode the person's level leaves of it; the owner's runs in the one they picked", async () => {
+  const f = await fixture();
+  const cli = join(f.home, "fake.ts");
+  await Bun.write(cli, `const args=process.argv.slice(2); const sid=crypto.randomUUID(); const i=args.indexOf("--permission-mode");
+console.log(JSON.stringify({type:"system",subtype:"init",session_id:sid}));
+console.log(JSON.stringify({type:"assistant",message:{content:[{type:"text",text:"MODE="+(args.includes("--dangerously-skip-permissions")?"bypassPermissions":i<0?"none":args[i+1])}]}}));
+console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
+  const registry = new AppRegistry();
+  await registry.set(await loadManifest(f.board));
+  const db = new Database(":memory:");
+  const clipped: [string, string | undefined][] = [];
+  const routes = createAgentRoutes({
+      ws: f.ws, registry, layout: new LayoutStore(db), sessions: new SessionStore(db), runs: new RunRegistry(db), runtimes: claudeOnly([process.execPath, cli]), sharedSkills: f.shared,
+      callerApp: async (req) => (req.headers.has("authorization") ? "board" : null),
+      clipMode: (agent, mode) => (clipped.push([agent, mode]), "acceptEdits"),
+  });
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes });
+  const mode = async (headers: Record<string, string>) =>
+    /MODE=(\w+)/.exec(await (await fetch(new URL("/api/agents/board/analyst/chat", server.url), { method: "POST", headers, body: JSON.stringify({ message: "hi", permissionMode: "bypassPermissions" }) })).text())?.[1];
+  try {
+    expect(await mode({ authorization: "Bearer tok-board" })).toBe("acceptEdits");
+    expect(await mode({})).toBe("bypassPermissions");
+    expect(clipped).toEqual([["board/analyst", "bypassPermissions"]]);
+    // A turn ai-space starts itself (an order, "Fix this") is held as well; one with a person's pick is not.
+    const chat = (routes["/api/agents/:app/:agent/chat"] as { POST: Handler }).POST;
+    const started = async (h: Handler) => {
+      const req = Object.assign(new Request("http://space.local/", { method: "POST", body: JSON.stringify({ message: "hi", permissionMode: "bypassPermissions" }) }), { params: { app: "board", agent: "analyst" } });
+      return /MODE=(\w+)/.exec(await (await h(req)).text())?.[1];
+    };
+    expect(await started(heldChat(chat))).toBe("acceptEdits");
+    expect(await started(chat)).toBe("bypassPermissions");
+  } finally {
+    server.stop(true);
+    await removeTemp(f.home);
+  }
+});
+
+test("ai-space's own question in an app's turn is answered by the person, not with the app's token", async () => {
+  const f = await fixture();
+  const cli = join(f.home, "fake.ts");
+  await Bun.write(cli, `console.log(JSON.stringify({type:"system",subtype:"init",session_id:crypto.randomUUID()})); await Bun.sleep(30_000);`);
+  const registry = new AppRegistry();
+  await registry.set(await loadManifest(f.board));
+  const db = new Database(":memory:");
+  const runs = new RunRegistry(db);
+  const routes = createAgentRoutes({
+    ws: f.ws, registry, layout: new LayoutStore(db), sessions: new SessionStore(db), runs, runtimes: claudeOnly([process.execPath, cli]), sharedSkills: f.shared,
+    callerApp: async (req) => (req.headers.has("authorization") ? "board" : null),
+  });
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes });
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) => fetch(new URL(`/api/agents/board/analyst/${path}`, server.url), { method: "POST", headers, body: JSON.stringify(body) });
+  try {
+    const id = (await post("chat", { message: "hi" })).headers.get("x-run-id")!;
+    let always = 0;
+    const asked = runs.askPerson(id, { title: "Install Board", always: () => always++ });
+    const path = `runs/${id}/approvals/${runs.askingOf(id)[0]}`;
+    expect((await post(path, { decision: "allow", scope: "always" }, { authorization: "Bearer tok-board" })).status).toBe(403);
+    expect(always).toBe(0);
+    expect((await post(path, { decision: "allow" })).status).toBe(200);
+    expect(await asked).toBe("allow");
+    runs.stop(id);
   } finally {
     server.stop(true);
     await removeTemp(f.home);

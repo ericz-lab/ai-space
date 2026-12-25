@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { basename, join, relative } from "node:path";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, MemorySync, memoryDir, sessionReplyPort } from "./space/agents/index.ts";
+import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, MemorySync, memoryDir, sessionReplyPort, heldChat } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { appI18n } from "./space/panel/view.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
@@ -28,6 +28,12 @@ import { Pages } from "./space/pages/index.ts";
 import { GOAL_TIMEOUT_MS, GroupService, IssueService, ORDERS_GOAL_TAG, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createIssueRoutes, createOrdersRoutes, topicReplyPort } from "./space/orders/index.ts";
 import { TeamStore } from "./space/team/store.ts";
 import { createTeamRoutes } from "./space/team/api.ts";
+import { PermissionStore } from "./space/permissions/store.ts";
+import { PermissionService } from "./space/permissions/service.ts";
+import { createPermissionRoutes } from "./space/permissions/api.ts";
+import { policySubjects } from "./space/permissions/subjects.ts";
+import { appRules, elsewhereRoutes } from "./space/permissions/app-rules.ts";
+import { openToRuns } from "./space/permissions/run-gate.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
 import { MANIFEST_FILE, type Manifest, loadManifest } from "./space/manifest/manifest.ts";
 import { Scheduler, Store, createPeerTaskRoutes, createRoutes, effectiveEnabled, runTarget } from "./space/scheduler/index.ts";
@@ -745,6 +751,14 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   });
   // The team (docs/orders.md#team): the built-in Director and Engineer and the members the person adds.
   const team = new TeamStore(store.db);
+  // What an agent may do (docs/permissions.md): the person's levels and switches, beside the team's rows.
+  const permissions = new PermissionService({
+    store: new PermissionStore(store.db, (agent) => team.byAgent(agent)?.permission),
+    team,
+    subjects: async () => policySubjects({ apps: registry.list(), projects: developStore.projects(), icons: await icons.overrides() }),
+    machines: () => peers.names(),
+    runs: agentRuns,
+  });
   /** An event of ai-space itself (docs/events.md#events-of-ai-space-itself), published as the app `space`. */
   const publishSpace = (name: string, data: Record<string, unknown>) => scheduler.publish({ app: SPACE_APP, name, data });
   // `space/counterparts.changed` when an app's copies on connected Spaces change (docs/events.md#events-of-ai-space-itself).
@@ -776,7 +790,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     interpret: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: "basic", mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, { signal })),
     shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
     conversations: () => conversations,
-    callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model,
+    callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model, clipMode: (agent, mode) => permissions.clip(agent, mode),
     runTokens, apiUrl: `http://${config.host === "0.0.0.0" || config.host === "::" ? "127.0.0.1" : config.host}:${config.port}`, teamRoster: () => team.list(),
     // Search over every agent's sessions (docs/sessions.md#search).
     index: sessionIndex,
@@ -813,7 +827,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
     todo: () => todoSinkFor(todoPlaces),
     todoAt: (peer) => todoSinkFor(todoPlaces, peer),
-    fixer: fixerPort(localFixer(chatRoute, agentRuns), peerFixer((name) => {
+    fixer: fixerPort(localFixer(heldChat(chatRoute), agentRuns), peerFixer((name) => {
       const c = peers.get(name);
       return c ? (path, init) => c.request(path, init) : undefined;
     })),
@@ -845,7 +859,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     store: delegationStore,
     team,
     runs: agentRuns,
-    chat: chatRoute,
+    chat: heldChat(chatRoute),
     machines: delegateMachines,
     agentExists,
     orders: {
@@ -887,7 +901,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     store: ordersStore,
     team,
     runs: agentRuns,
-    chat: chatRoute,
+    chat: heldChat(chatRoute),
     decide: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: appModels.resolve(SPACE_APP, ORDERS_TOPIC_TAG).model, mode: "slim", tag: ORDERS_TOPIC_TAG, tools: [], timeoutMs: SORT_TIMEOUT_MS, maxTokens: 300, thinking: 0 }, { signal })),
     // A topic's goal check (docs/orders.md#goals): not the person's own call but a loop's, so the Space's daily budget may refuse it.
     evaluateGoal: (prompt, system, signal) => spaceCall(model, { prompt, system, model: appModels.resolve(SPACE_APP, ORDERS_GOAL_TAG).model, mode: "slim", tag: ORDERS_GOAL_TAG, tools: [], timeoutMs: GOAL_TIMEOUT_MS, maxTokens: 300, thinking: 0 }, { signal, budget: true }),
@@ -908,7 +922,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     store: ordersStore,
     team,
     runs: agentRuns,
-    chat: chatRoute,
+    chat: heldChat(chatRoute),
     agentExists,
     publish: publishSpace,
     notify: async (n) => {
@@ -1108,6 +1122,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     peerAgents: peerRoutes,
     panel: panelRoutes,
     cardApp: (token) => agents.cardTokenApp(token),
+    clipMode: (agent, mode) => permissions.clip(agent, mode),
     speech: { service: speech, token: config.apiToken, appForToken: (t) => storage.appForToken(t) },
     script: buildAssistantScript({ dev }),
     // A direct site (no access layer) runs the assistant only where loopback without a credential is the operator already.
@@ -1145,6 +1160,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   packageLinks.peer = createConnectionPeerServe({ routes: createPeerServeHandlers(peerServe), allows: (id, scope) => packageConnections.allowsScope(id, scope) });
 
   // Every route table with the callers it serves under SPACE_AUTH=builtin (docs/auth.md#access-policy); later tables win a shared key.
+  const packageRoutes = createPackageRoutes({ installer: packageInstaller, token: config.apiToken, trustedKeys: packageTrustKeys, runtime: packageRuntime, lifecycle: packageLifecycle, activate: activatePackage });
+  const studioRoutes = createStudioRoutes({ ...studioDeps, token: config.apiToken });
+  const catalogRoutes = createAppCatalogRoutes(appCatalog, config.apiToken);
   const { routes, policies } = composeRoutes(
     [
       ["app", createRoutes({
@@ -1232,10 +1250,17 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", panelRoutes],
       // Which Spaces dial this one from the browser's network, for the panel's direct probe (docs/router.md#the-near-hint).
       ["owner", createNearRoutes({ on: config.directAuto, client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }), spaces: (address) => packageLinks.near(address) })],
-      ["owner", createPackageRoutes({ installer: packageInstaller, token: config.apiToken, trustedKeys: packageTrustKeys, runtime: packageRuntime, lifecycle: packageLifecycle, activate: activatePackage })],
+      ["owner", packageRoutes],
       ["owner", createActivityRoutes({ token: config.apiToken, tasks: () => scheduler.running(), modelCalls: () => model.inFlight(), agentTurns: () => agentRuns.running(), terminals: () => terminal.status().active, packageChanges: () => packageInstaller.busy + packageLifecycle.busy })],
-      ["owner", createStudioRoutes({ ...studioDeps, token: config.apiToken })],
-      ["owner", createAppCatalogRoutes(appCatalog, config.apiToken)],
+      ["owner", studioRoutes],
+      ["owner", catalogRoutes],
+      // Of those, making and changing apps is open to a turn too, under the switch `apps`; the wrapper checks for the owner itself (docs/permissions.md#switches).
+      ["self", openToRuns({ ...packageRoutes, ...studioRoutes, ...catalogRoutes, ...elsewhereRoutes }, appRules({ ws, store: packageStore, titleOf: (app, lang) => { const m = registry.get(app)?.manifest; return (lang === "zh" ? m?.i18n?.zh?.title : undefined) ?? m?.title; }, trustedKeys: packageTrustKeys }), {
+        tokens: runTokens,
+        allow: (run, name, ask, gone) => permissions.allow(run, name, ask, gone),
+        projectOf: (runId) => developStore.sessionOfRun(runId, null)?.projectId,
+        owner: selfOwner("apps are made and installed by the owner, or by a turn with its run token"),
+      })],
       ["owner", createPackagePanelRoutes({ installer: packageInstaller, token: config.apiToken, trustedKeys: packageTrustKeys, runtime: packageRuntime, lifecycle: packageLifecycle, activate: activatePackage, gateway: packageGateway, links: packageLinks, localViewer: isLocalViewer })],
       ["owner", createConnectionRoutes({ links: packageLinks, token: config.apiToken })],
       // Counterparts and service tokens for apps (docs/cross-machine.md#service-tokens); a request under a token checks the token itself.
@@ -1254,6 +1279,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", pages.routes],
       ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_AGENT)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
       ["owner", createIssueRoutes({ issues: orderIssues, orders, store: ordersStore, callerApp })],
+      ["owner", createPermissionRoutes({ service: permissions, callerApp })],
       ["owner", createTeamRoutes({
         team,
         callerApp,

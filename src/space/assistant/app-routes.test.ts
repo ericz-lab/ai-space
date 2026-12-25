@@ -41,7 +41,7 @@ const peerAgent = (runtime: string, values: string[]): AgentView => ({
   modelOptions: values.map((value) => ({ value, runtime: value.split("/")[0]!, tier: value.split("/")[1] as "basic", model: "m" })),
 });
 
-function setup(o: { yaml?: string; manifest?: (m: Manifest) => Manifest; directTrusted?: boolean; liveDown?: string; sessions?: AssistantSessions } = {}) {
+function setup(o: { yaml?: string; manifest?: (m: Manifest) => Manifest; directTrusted?: boolean; liveDown?: string; sessions?: AssistantSessions; clipMode?: (agent: string, mode: string | undefined) => string | undefined } = {}) {
   const parsed = parseManifest(o.yaml ?? YAML, "/apps/board");
   const manifests: Record<string, Manifest> = { board: o.manifest ? o.manifest(parsed) : parsed, plain: parseManifest("name: plain\nagents: [{ name: helper }]\n", "/apps/plain") };
   const calls: Call[] = [];
@@ -102,6 +102,7 @@ function setup(o: { yaml?: string; manifest?: (m: Manifest) => Manifest; directT
     script: async (bundle) => ({ js: `/* ${bundle} */`, etag: `"${bundle}-1"` }),
     trust: { directDomain: "lan.example.com", directTrusted: o.directTrusted ?? false },
     ...(o.sessions ? { sessions: o.sessions } : {}),
+    ...(o.clipMode ? { clipMode: o.clipMode } : {}),
   });
   return { app, calls, forwarded, choices, speechSeen, manifests };
 }
@@ -179,6 +180,15 @@ describe("config", () => {
 });
 
 describe("the binding to the manifest's agent and tier", () => {
+  test("the level the person set for the agent holds the manifest's tier, for the turn and in what the page is told", async () => {
+    const asked: [string, string | undefined][] = [];
+    const { app, calls } = setup({ clipMode: (agent, mode) => (asked.push([agent, mode]), undefined) });
+    await send(app.routes, "/_space/assistant/chat", { body: { message: "hello" } });
+    expect(calls[0]!.body).toEqual({ message: "hello" });
+    expect(asked[0]).toEqual(["board/analyst", "acceptEdits"]);
+    expect(await (await send(app.routes, "/_space/assistant/config")).json()).toMatchObject({ permission: "default" });
+  });
+
   test("a chat runs on the manifest's agent at the manifest's tier, as the owner, with nothing of the page's credentials", async () => {
     const { app, calls } = setup();
     const r = await send(app.routes, "/_space/assistant/chat", { body: { message: "hello", interactive: true }, headers: { cookie: "CF_Authorization=abc" } });
@@ -207,6 +217,8 @@ describe("the binding to the manifest's agent and tier", () => {
     // The same for the routes of a running turn.
     expect((await send(app.routes, "/_space/assistant/runs/r1/steer", { body: { message: "more", permissionMode: "bypassPermissions" } })).status).toBe(400);
     expect((await send(app.routes, "/_space/assistant/runs/r1/approvals/q1", { body: { decision: "allow", tools: ["Bash"] } })).status).toBe(400);
+    // ai-space's own question, whose answer decides what an agent may do, is not the page's to answer.
+    expect((await send(app.routes, "/_space/assistant/runs/r1/approvals/space-1", { body: { decision: "allow", scope: "always" } })).status).toBe(403);
     expect(calls).toHaveLength(0);
     // No path names an agent: another agent's routes do not exist here.
     expect((await send(app.routes, "/_space/assistant/other/chat", { body: { message: "hi" } })).status).toBe(404);

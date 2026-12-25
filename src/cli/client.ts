@@ -51,6 +51,12 @@ function originOf(url: string): string {
   }
 }
 
+/** Whether two API addresses are one Space: the same origin, or this machine's loopback by another name on the same port. */
+export function sameSpace(a: string, b: string): boolean {
+  if (originOf(a) === originOf(b)) return true;
+  return isLoopback(a) && isLoopback(b) && new URL(a).port === new URL(b).port;
+}
+
 /** The next step when nothing answers: the service on this machine, or the address used for another one. */
 export function unreachableHint(url: string): string {
   return isLoopback(url)
@@ -119,7 +125,7 @@ export class Client {
       parsed = { raw: text };
     }
     const ok = res.ok || opts.accept?.includes(res.status);
-    if (!ok) throw new ApiError(res.status, describe(res.status, parsed), parsed);
+    if (!ok) throw new ApiError(res.status, describe(res.status, parsed, this.target.token), parsed);
     return parsed as T;
   }
 
@@ -209,10 +215,10 @@ export async function* chunks(stream: ReadableStream<Uint8Array>): AsyncGenerato
   }
 }
 
-function describe(status: number, body: unknown): string {
+function describe(status: number, body: unknown, token = ""): string {
   const b = body as { error?: unknown; raw?: unknown } | null;
   const msg = b && typeof b === "object" ? (typeof b.error === "string" ? b.error : typeof b.raw === "string" ? b.raw.slice(0, 200) : "") : "";
   const text = msg ? `${status}: ${msg}` : `${status}`;
-  // An operator route without the operator token: name where the token comes from.
-  return status === 401 ? `${text} (pass the operator token with --token or SPACE_API_TOKEN)` : text;
+  // An operator route without the operator token: name where the token comes from, except to a turn, whose token ended with it.
+  return status === 401 && !token.startsWith("srt_") ? `${text} (pass the operator token with --token or SPACE_API_TOKEN)` : text;
 }

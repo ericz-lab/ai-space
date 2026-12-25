@@ -43,6 +43,13 @@ describe("peer agent routes and SPACE_AGENT_CALLERS", () => {
     expect(res.status).toBe(403);
   });
 
+  test("a listed app answers a runtime's approval, never ai-space's own question", async () => {
+    const answer = (rid: string, token: string) => call("/api/peers/:peer/agents/:app/:agent/runs/:id/approvals/:rid", "POST", { ...params, id: "r1", rid }, `/api/peers/box/agents/ai-design/designer/runs/r1/approvals/${rid}`, token);
+    expect((await answer("toolu_1", "hq")).status).toBe(200);
+    expect((await answer("space-1", "hq")).status).toBe(403);
+    expect((await answer("space-1", "owner")).status).toBe(200);
+  });
+
   test("runs and their events follow the same rule", async () => {
     const runParams = { ...params, id: "r1" };
     expect((await call("/api/peers/:peer/agents/:app/:agent/runs/:id/events", "GET", runParams, "/api/peers/box/agents/ai-design/designer/runs/r1/events", "hq")).status).toBe(200);

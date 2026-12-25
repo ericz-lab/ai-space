@@ -4,6 +4,7 @@ import { applyJobs, ChatSteps, historySteps, ReplyActivity, stepGroups, submitsC
 import { JobsBadge, NoticeStep, ToolGroup, WorkStep } from "./ChatToolRow.tsx";
 import { Glyph } from "./Glyph.tsx";
 import { ApprovalStep, DelegationResult, DelegationStep, QuestionStep } from "./ChatWork.tsx";
+import type { ApprovalScope } from "../space/runtimes/types.ts";
 import { agentPath, followRun, historyBeforeRun, postAnswer, steerRun, stopRunAt } from "./run-follow.ts";
 import { parseResultHeader } from "../space/agents/delegation-view.ts";
 import { cardApp, ChatCards, type ShownCard } from "./ChatCards.tsx";
@@ -741,10 +742,10 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
   };
 
   // The person's answer to an approval or question card of the running turn; the run's stream then reports it.
-  const answer = async (k: string, id: string, decision: "allow" | "deny", answers?: Record<string, string[]>): Promise<string | null> => {
+  const answer = async (k: string, id: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: ApprovalScope): Promise<string | null> => {
     const a = runner(k).active;
     if (!a?.runId) return t("chat.approval.failed", { error: "no run" });
-    const error = await postAnswer(a.base, a.runId, id, decision, answers);
+    const error = await postAnswer(a.base, a.runId, id, decision, answers, scope);
     return error === null ? null : t("chat.approval.failed", { error });
   };
 
@@ -1074,7 +1075,7 @@ export default function Chat({ open, agent, agents = [], apps = [], onClose, onS
                   step.kind === "text" ?
                   <div key={step.id} className={`md ${step.state === "running" ? "live" : ""}`} dangerouslySetInnerHTML={{ __html: mdHtml(step.text, md) }} /> :
                   step.kind === "approval" && step.questions ? <QuestionStep key={step.id} step={step} onAnswer={m.live ? (answers) => answer(key, step.id.slice("approval:".length), answers ? "allow" : "deny", answers ?? undefined) : undefined} /> :
-                  step.kind === "approval" ? <ApprovalStep key={step.id} step={step} onAnswer={m.live ? (decision) => answer(key, step.id.slice("approval:".length), decision) : undefined} /> :
+                  step.kind === "approval" ? <ApprovalStep key={step.id} step={step} onAnswer={m.live ? (decision, scope) => answer(key, step.id.slice("approval:".length), decision, undefined, scope) : undefined} /> :
                   step.kind === "notice" ? <NoticeStep key={step.id} step={step} /> :
                   step.kind === "delegation" ? <DelegationStep key={step.id} delegation={step.delegation} id={step.delegationId} /> :
                   parseResultHeader(step.text) ? <DelegationResult key={step.id} text={step.text} /> :

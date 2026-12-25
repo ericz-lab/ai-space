@@ -28,7 +28,7 @@ import { MODEL_RE, SESSION_ID_RE, runResponse, watchResponse } from "./runtime.t
 import { kindTraits } from "../runtimes/kinds.ts";
 import { splitMachine } from "../runtimes/registry.ts";
 import { readClaudeTranscript } from "../runtimes/transcripts.ts";
-import { RunBusyError, RunClosedError, RunRegistry, RunStateError } from "./runs.ts";
+import { ANSWERED_IN_SPACE, RunBusyError, RunClosedError, RunRegistry, RunStateError, isOwnRequest } from "./runs.ts";
 import type { SessionStore } from "./sessions.ts";
 import { type SessionIndex, SessionIndexer } from "./search.ts";
 import { type Card, CardBook, parseCard, parseItemStates, transcriptCards, withoutChangesNote } from "./cards.ts";
@@ -145,6 +145,8 @@ export type AgentsApiOptions = {
    * `space/engineer`): a new conversation with it runs on this; absent or undefined, the default.
    */
   teamModel?: (agent: string) => string | null | undefined;
+  /** The mode a turn runs in that an app or ai-space itself started (`TurnOptions.held`): what it asked for, held to the level the person set (docs/permissions.md#the-level). Absent: as asked. */
+  clipMode?: (agent: string, mode: string | undefined) => string | undefined;
   /**
    * The run tokens of agents that may delegate (docs/orders.md#who-may-call): a turn of such an agent gets
    * `SPACE_RUN_TOKEN` and `SPACE_API_URL` (`apiUrl`) in its environment. Absent: no turn delegates.
@@ -226,6 +228,9 @@ type AgentIdentity = {
   appDir?: string;
   app: string;
 };
+
+/** What a turn with a run token may run without the runtime's approval: ai-space asks about these itself, by the switch `apps` (docs/permissions.md#switches). */
+const APP_TOOLS = ["create", "build", "install", "upgrade"].map((verb) => `Bash(space app ${verb}:*)`);
 
 /** An agent ready for a turn: its prompt read, its tools listed. */
 type ResolvedAgent = AgentIdentity & {
@@ -766,14 +771,17 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const traits = kindTraits(runtime.kind);
         if (resumeAt && traits?.resumeAt !== "always" && !(traits?.resumeAt === "interactive" && body.interactive === true)) return error(501, `runtime ${runtime.name} cannot resume a conversation at an earlier message`);
         // The client answers approvals and may steer the turn: a live process (docs/runtimes.md#live-chat).
-        const interactive = body.interactive === true;
+        const asked = typeof body.permissionMode === "string" ? body.permissionMode : undefined;
+        const held = turnOptions(req).held === true;
+        const permissionMode = opts.clipMode && (held || (await opts.callerApp?.(req))) ? opts.clipMode(agent.id, asked) : asked;
+        // ai-space's own turn that gets less than it asked for has to be able to ask the person.
+        const interactive = body.interactive === true || (held && permissionMode !== asked);
         if (images.length && !supportsChatImages(runtime.kind, interactive)) {
           return error(400, traits?.chatImagesRefusal ?? "This runtime does not support chat images");
         }
         // A tier the runtime has no model for (DeepSeek Harness) leaves the runtime's own default.
         const tier = (MODEL_TIERS as readonly string[]).includes(selected.slice(selectedName.length + 1));
         const model = tier && !opts.runtimes.tierOptions({ all: true }).some((o) => o.value === selected) ? undefined : opts.runtimes.resolve(selected).model;
-        const permissionMode = typeof body.permissionMode === "string" ? body.permissionMode : undefined;
         if (body.effort !== undefined && !(CHAT_EFFORTS as readonly unknown[]).includes(body.effort)) return error(400, `effort must be one of ${CHAT_EFFORTS.join(", ")}`);
         const effort = body.effort as ChatEffort | undefined;
         const env: Record<string, string | undefined> = {
@@ -812,7 +820,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
             ...(trigger ? { trigger } : {}),
             ...(changes || stamp || anchor || attach ? { message } : {}),
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
-            turn: { message: [anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: traits?.manifestTools ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
+            turn: { message: [anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: traits?.manifestTools ? [...agent.tools, ...(minted && permissionMode !== "plan" ? APP_TOOLS : [])] : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
             // A fork is a session of its own beside the one it copied, which it names as its parent. A runtime that reports
             // another id later (a turn it starts by itself) renames the session it is on now, not the one the turn began with.
             onSession: (sid) => {
@@ -942,6 +950,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     "/api/agents/:app/:agent/runs/:id/approvals/:rid": {
       POST: wrap(async (req) => {
         const run = runOf(req);
+        if (isOwnRequest(req.params.rid) && opts.callerApp && (await opts.callerApp(req)) !== null) return error(403, ANSWERED_IN_SPACE);
         const body = await bodyFields(req);
         const decision = body?.decision;
         if (!(APPROVAL_DECISIONS as readonly unknown[]).includes(decision)) return error(400, `decision must be one of ${APPROVAL_DECISIONS.join(", ")}`);
