@@ -1,8 +1,9 @@
 /**
- * The new shell as the panel (docs/electron-desktop.md#the-shell), driven against the fake Space with
+ * The new shell as the panel (docs/electron-desktop.md#a-space-with-the-new-shell), driven against the fake Space with
  * `shell`: `shell`, every way in and out of it; `shell-signin-*`, `shell-offline`, `shell-away` and
  * `shell-unreachable`, the states where the Space does not simply answer; `shell-<place>`, one place for its picture.
  */
+import { webContents } from "electron";
 import { SHELL_TAB } from "../../shared/shell-page.ts";
 import type { Space } from "../spaces.ts";
 import { cdpClick, type DriveDeps, type Found, pages, sleep, within } from "./helpers.ts";
@@ -54,8 +55,7 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
     const ready = await until(() => sp.monitor.status.kind === "ready");
     return { ok: inside && said.includes("Studio") && login && signing.includes("127.0.0.1") && back && ready && hub.get().route === "/", detail: `shell after the sign-in ${inside}; signed out: "${said.replace(/\s+/g, " ")}"; its page in the view ${login}, "${signing}"; back ${back}; status ${sp.monitor.status.kind}` };
   }
-  // The list of conversations is a drawer in a narrow window.
-  const inside = await until(async () => (await js("!!document.querySelector('.sh-row, .sh.phone .sh-sheet')")) === true, 10_000);
+  const inside = await until(async () => (await js("!!document.querySelector('.sh-sheet')")) === true, 10_000);
   if (!inside) return { ok: false, detail: `the shell did not show: ${url()} ${(await text()).slice(0, 200)}` };
   if (["shell-offline", "shell-away", "shell-unreachable"].includes(name)) {
     // Everything of the Space's session goes to a port nothing listens on, its loopback Space included: no way to it.
@@ -155,7 +155,7 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   await open("/#/talk/sess-plan");
   check("a conversation's own tab", await until(() => hub.get().route.startsWith("/app/page%3A")), hub.get().route);
   await until(async () => (await barTabs()).some((x) => x.includes("Plan the week")), 4000);
-  check("the bar", (await barTabs()).length === 3 && (await barTabs())[0]!.startsWith("Home"), (await barTabs()).join(" | "));
+  check("the bar", (await barTabs()).length === 3 && (await barTabs())[0]!.startsWith("Space"), (await barTabs()).join(" | "));
   go("/");
   await sleep(400);
   await open("https://example.com/away");
@@ -183,6 +183,9 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   await js("(() => { localStorage.setItem('panel-appearance', JSON.stringify({ version: 1, presetId: 'aurora', mode: 'dark', overrides: { light: {}, dark: {} }, widgetStyle: 'color' })); dispatchEvent(new StorageEvent('storage', { key: 'panel-appearance' })); })()");
   check("mode from the page", await until(() => d.settings().appearance === "dark"), d.settings().appearance);
   check("the window wears it", await until(async () => (await d.win()!.webContents.executeJavaScript("document.documentElement.dataset.theme")) === "dark"));
+  runCommand("quickChat.open");
+  const quick = () => webContents.getAllWebContents().find((w) => w.getURL().includes("quick-chat"));
+  check("Quick Chat wears its theme", await until(async () => (await within(quick()?.executeJavaScript("JSON.parse(localStorage.getItem('panel-appearance') || '{}').presetId") ?? Promise.resolve(), 1000)) === "aurora"));
   await ctx.settings.set({ appearance: "light" });
   check("mode to the page", await until(async () => (await js("document.documentElement.dataset.theme")) === "light"));
   const pet = async () => (await js("(() => { const p = document.querySelector('.pet'); return p ? getComputedStyle(p).display : 'none'; })()")) !== "none";
@@ -192,7 +195,11 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   ctx.state.feature("deskPet", { ...(hub.get().features.deskPet as object), panelPetHidden: false });
   check("one pet", hidden && (!had || (await until(pet))), `had ${had}, hidden ${hidden}`);
 
-  // A Reload keeps the place; a Space put back to an older Server has its bundled panel again.
+  // What is read in the page leaves the client's counts at once.
+  const unread = sp.monitor.live.unread;
+  await js("fetch('/api/inbox/read-all', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).then((r) => r.status)");
+  check("counts after a write", unread > 0 && (await until(() => sp.monitor.live.unread === 0, 3000)), `${unread} → ${sp.monitor.live.unread}`);
+
   runCommand("reload");
   await sleep(1500);
   check("reload keeps the place", await at("/inbox"), hash());
