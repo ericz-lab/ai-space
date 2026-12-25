@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DecodeError, decodeValue } from "../../space/decode.ts";
-import { MAX_PANES, NO_PANE, type Panes, canFrame, markOf, moveRef, oldLink, oldPage, orderFocus, paneKey, panes, railConversations, somethingWaits, withPane, withTab, withoutTab } from "./shell-rules.ts";
+import { MAX_PANES, NO_PANE, type Panes, canFrame, markOf, mergeRail, moveRef, oldLink, oldPage, orderFocus, paneKey, panes, railConversations, somethingWaits, withPane, withTab, withoutTab } from "./shell-rules.ts";
 import { agent, talk } from "./test-lists.ts";
 
 test("the rail lists the pinned first, then the newest, without archived ones and children", () => {
@@ -45,6 +45,15 @@ test("a pin moves up, down and no further than the ends; a move to its own place
   expect(moveRef(refs, "a", 99)).toEqual(["b", "c", "a"]);
   expect(moveRef(refs, "b", 1)).toBe(refs);
   expect(moveRef(refs, "x", 0)).toBe(refs);
+});
+
+test("a changed rail is saved over the Server's: what another window did stays done", () => {
+  expect(mergeRail(["a", "b"], ["b", "a"], ["a", "b"])).toEqual(["b", "a"]);
+  expect(mergeRail(["a", "b"], ["a", "b", "c"], ["a", "b", "new"])).toEqual(["a", "b", "c", "new"]);
+  expect(mergeRail(["a", "b"], ["b", "a", "c"], ["b"])).toEqual(["b", "c"]);
+  expect(mergeRail(["a", "b"], ["b"], ["a", "b"])).toEqual(["b"]);
+  // The rail was never read here: a pin adds to it, and empties nothing.
+  expect(mergeRail([], ["c"], ["a", "b"])).toEqual(["c", "a", "b"]);
 });
 
 test("a tab opens once; closing the one in front shows its neighbour", () => {

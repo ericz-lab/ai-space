@@ -47,6 +47,16 @@ export function moveRef(refs: string[], ref: string, to: number): string[] {
   return out;
 }
 
+/**
+ * The refs to save: the order asked for, over the rail as the Server has it now. `known` is what this
+ * page showed as the person changed it, so a ref pinned meanwhile (another window, an agent) stays,
+ * and one unpinned meanwhile does not come back.
+ */
+export function mergeRail(known: string[], wanted: string[], now: string[]): string[] {
+  const gone = new Set(known.filter((r) => !now.includes(r)));
+  return [...wanted.filter((r) => !gone.has(r)), ...now.filter((r) => !known.includes(r) && !wanted.includes(r))];
+}
+
 // ------------------------------------------------------------------ the right pane
 
 /** A page's tabs in the right pane, and which one is in front. */

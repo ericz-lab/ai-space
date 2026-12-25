@@ -12,6 +12,7 @@ import { BUILTIN_ICONS, type BuiltinIcons } from "../../space/panel/builtin-icon
 import { type AgentInfo, type AppInfo, getJson, sendJson } from "../api.ts";
 import { pollWhileVisible } from "../poll.ts";
 import { watchWhileVisible } from "../watch-stream.ts";
+import { mergeRail } from "./shell-rules.ts";
 
 const conversation: Decoder<ConversationView> = object({
   id: string,
@@ -45,6 +46,7 @@ const rows = <T extends object | string>(d: Decoder<T>): Decoder<T[]> => (raw, p
 
 export const conversationList = object({ conversations: rows(conversation), machines: rows(machine) });
 export const dashboardList = object({ dashboards: rows(dashboard), rail: rows(string) });
+const railSaved = object({ rail: rows(string) });
 export const dashboardMade: Decoder<DashboardView> = (raw, path) => dashboard(fields(raw, path).dashboard, `${path}.dashboard`);
 
 const read = async <T>(path: string, d: Decoder<T>): Promise<T> => decodeValue(await getJson<unknown>(path), d, path);
@@ -139,17 +141,30 @@ export function useShellData() {
 
   const railRef = useRef(rail);
   railRef.current = rail;
-  /** The new order shows at once; one that cannot be saved goes back to the old. */
-  const setRail = useCallback(async (refs: string[]) => {
+  /**
+   * The new order shows at once; one that cannot be saved goes back to the old. A save replaces the
+   * whole rail, so it is made over the rail read just before (`mergeRail`): the one shown may be old,
+   * or empty because its read failed. One save at a time, so each reads what the one before it left.
+   */
+  const lastSave = useRef<Promise<void>>(Promise.resolve());
+  const setRail = useCallback((refs: string[]) => {
     const before = railRef.current;
     const n = ++saving.current;
+    railRef.current = refs;
     setRailState(refs);
-    try {
-      await sendJson<unknown>("PUT", "/api/dashboards/rail", { refs });
-    } catch (e) {
-      if (n === saving.current) setRailState(before);
-      setFailed(message(e));
-    }
+    const save = async () => {
+      try {
+        const now = (await read("/api/dashboards", dashboardList)).rail;
+        const saved = decodeValue(await sendJson<unknown>("PUT", "/api/dashboards/rail", { refs: mergeRail(before, refs, now) }), railSaved, "/api/dashboards/rail");
+        if (n !== saving.current) return;
+        saving.current++; // a list asked for before the save holds the old order
+        setRailState(saved.rail);
+      } catch (e) {
+        if (n === saving.current) setRailState(before);
+        setFailed(message(e));
+      }
+    };
+    return (lastSave.current = lastSave.current.then(save));
   }, []);
 
   /** Rename, pin, archive or mark read: shown at once, and read again when the Server refuses it. */
