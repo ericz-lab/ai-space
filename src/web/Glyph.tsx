@@ -49,6 +49,12 @@ const GLYPHS = {
   fork: <><circle cx="4.5" cy="3.2" r="1.6" /><circle cx="4.5" cy="12.8" r="1.6" /><circle cx="11.5" cy="3.2" r="1.6" /><path d="M4.5 4.8V11.2" /><path d="M11.5 4.8V6.4C11.5 8.2 10.1 9.2 8.3 9.2H6.6C5.4 9.2 4.5 10 4.5 11.2" /></>,
   goal: <><circle cx="8" cy="8" r="6.2" /><circle cx="8" cy="8" r="3.4" /><circle cx="8" cy="8" r=".7" fill="currentColor" /></>,
   shield: <><path d="M6.8 2.1C7.7 1.8 8.7 1.8 9.6 2.1L14.1 3.8V7.1C14.1 11.6 10.8 13.6 8.2 14.6C5.6 13.6 2.3 11.6 2.3 7.1V3.8L6.8 2.1Z" /><path d="M8.2 5.5V8.6" /><path d="M8.2 10.6V10.7" /></>,
+  // The shell's rail (shell/Rail.tsx)
+  menu: <><path d="M2.5 5.6H13.5" /><path d="M2.5 10.4H13.5" /></>,
+  grid: <><rect x="2.4" y="2.4" width="4.4" height="4.4" rx="1" /><rect x="9.2" y="2.4" width="4.4" height="4.4" rx="1" /><rect x="2.4" y="9.2" width="4.4" height="4.4" rx="1" /><rect x="9.2" y="9.2" width="4.4" height="4.4" rx="1" /></>,
+  inbox: <><path d="M2.2 9L4 3.6C4.2 3 4.7 2.6 5.3 2.6H10.7C11.3 2.6 11.8 3 12 3.6L13.8 9V12C13.8 12.8 13.2 13.4 12.4 13.4H3.6C2.8 13.4 2.2 12.8 2.2 12Z" /><path d="M2.2 9H5.4L6.4 10.8H9.6L10.6 9H13.8" /></>,
+  more: <><path d="M3.4 8H3.5" /><path d="M8 8H8.1" /><path d="M12.6 8H12.7" /></>,
+  pin: <><path d="M5.4 2.4H10.6" /><path d="M6.4 2.4V6.6L4.2 9.4H11.8L9.6 6.6V2.4" /><path d="M8 9.4V14" /></>,
 } satisfies Record<string, ReactNode>;
 /** A glyph's name. */
 export type GlyphName = keyof typeof GLYPHS;
