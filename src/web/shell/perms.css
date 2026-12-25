@@ -2,9 +2,13 @@
 .pm { max-width: 640px; color: var(--text); font-size: 13px; line-height: 1.45; }
 .pm-lead { margin: 0 0 8px; color: var(--muted); }
 .seg.pm-scale > button { flex: 1 1 0; min-width: 0; height: var(--ctl-m); padding: 0 6px; font-size: 13px; }
-.pm-says { margin: 10px 0 0; color: var(--muted); }
-.pm-says.full, .pm-sub.full { color: var(--text); }
+.pm-says { min-height: 1.45em; margin: 10px 0 0; color: var(--muted); }
+.pm-sub.full { color: var(--text); }
 .pm-head { margin: 32px 0 4px; font-size: 14px; font-weight: 600; }
+.pm > .pm-head:first-child { margin-top: 0; }
+/* Full is on: the scale steps back, and a step still takes over when it is picked. */
+.pm-scale.over { opacity: 0.55; }
+.pm-full { margin-top: 12px; cursor: pointer; }
 
 .pm-list { margin: 0; padding: 0; list-style: none; }
 .pm-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 0; border-bottom: 1px solid var(--hairline); }

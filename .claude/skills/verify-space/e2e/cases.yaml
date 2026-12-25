@@ -445,6 +445,11 @@ cases:
       - js: "[...document.querySelectorAll('main [role=radio][aria-checked=true], main input[type=radio]:checked')].some((r) => (r.closest('label') ?? r).textContent.includes('Edit files') || r.getAttribute('aria-label') === 'Edit files')"
       - click: role=radio[name="Ask first"]
       - api: { path: /api/permissions, has: '"space":{"level":"ask"' }
+      # Full asks first. It is not turned on here: the cases run at once on one Server, and another waits for a question.
+      - click: role=switch[name^="Full by default"]
+      - click: role=button[name="Cancel"]
+      - gone: role=alertdialog
+      - js: "document.querySelector('main [role=switch]').checked === false"
 
   - id: shell-approval
     title: A turn asks before it runs a command; Allow lets it go on
