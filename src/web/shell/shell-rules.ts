@@ -6,7 +6,9 @@ import type { ConversationView } from "../../space/conversations/types.ts";
 import { type Decoder, array, integer, object, record, tagged, text } from "../../space/decode.ts";
 import type { AgentInfo } from "../api.ts";
 import { groupKeyOf } from "../agent-groups.ts";
+import { CLASSIC, NEXT } from "../front.ts";
 import { linkedAgent, pageAgent, pageOrder, pageSection, pageSession, parsePageLink, parsePanelLink, parsePanelPage } from "../panel-link.ts";
+import { runParam } from "../shortcuts.ts";
 import { type PaneTab, type Route, TOOLS } from "./route.ts";
 
 // ------------------------------------------------------------------ the rail
@@ -113,40 +115,74 @@ export function startWith(agents: AgentInfo[], ref: string | null): Route {
   return { at: "start", ...(ref ? { agent: ref } : {}) };
 }
 
-const asPage = (name: string): Route => {
+/** A built-in page's name here; null for one the shell does not have. */
+const asPage = (name: string): Route | null => {
   const tool = TOOLS.find((x) => x === name);
-  return tool ? { at: "tool", name: tool } : name === "inbox" ? { at: "inbox" } : name === "settings" ? { at: "settings" } : { at: "start" };
+  return tool ? { at: "tool", name: tool } : name === "inbox" || name === "settings" ? { at: name } : null;
 };
 
 const orderRef = (o: { order?: number; group?: number }) => (o.order ? { ref: String(o.order) } : o.group ? { ref: `group-${o.group}` } : {});
 
-/** Where a fragment of the old panel leads (panel-link.ts): its page here, and the text for the message box. Null for any other fragment. */
-export function oldLink(hash: string, agents: AgentInfo[]): { route: Route; text?: string } | null {
+/**
+ * Where an address of the old panel leads: a page here (`text`: words for its message box; `run`: the
+ * sentence the Shortcuts page acts on), or the old panel itself at `/classic`, for what has no page here.
+ */
+export type Led = { route: Route; text?: string; run?: string } | { classic: string };
+
+/** Where a fragment of the old panel leads (panel-link.ts); null for any other fragment. */
+export function oldLink(hash: string, agents: AgentInfo[]): Led | null {
+  const classic = { classic: `${CLASSIC}${hash}` };
   const p = parsePageLink(hash);
-  if (p) return { route: p.to === "library" ? { at: "all" } : { at: "start" } };
+  // A screen of one's own is not a page here; its home and the library are.
+  if (p) return p.to === "library" ? { route: { at: "all" } } : p.to === "screen" && (p.n ?? 1) === 1 ? { route: { at: "start" } } : classic;
   const l = parsePanelLink(hash);
   if (!l) return null;
   if (l.open === "chat") return { route: startWith(agents, l.agent), ...(l.text ? { text: l.text } : {}) };
   if (l.open === "orders") return { route: { at: "tool", name: "orders", ...orderRef(l) } };
   if (l.open === "develop") return { route: { at: "tool", name: "develop", ...(l.session ? { ref: String(l.session) } : {}) } };
   if (l.open === "settings") return { route: { at: "settings", ...(l.section ? { section: l.section } : {}) } };
-  return { route: asPage(l.open) };
+  const route = asPage(l.open);
+  return route ? { route } : classic;
 }
 
-/** Where a built-in page's address of the old panel leads (`/?page=orders&order=12`); null for an address that is none. */
-export function oldPage(href: string, origin: string, agents: AgentInfo[], conversations: ConversationView[]): Route | null {
+/** The address of a document that shows the shell or the old panel, whichever its host picks (front.ts). */
+const ownAddress = (href: string, origin: string): URL | null => {
   const u = URL.canParse(href, origin) ? new URL(href, origin) : null;
-  if (!u || u.origin !== origin || u.pathname !== "/") return null;
+  return u && u.origin === origin && (u.pathname === "/" || u.pathname === NEXT) ? u : null;
+};
+
+/** Whether an old address names an agent or a conversation, so it is read once the lists are here. */
+export function namesChat(href: string, origin: string): boolean {
+  const u = ownAddress(href, origin);
+  return !!u && (parsePanelLink(u.hash)?.open === "chat" || parsePanelPage(u.search) === "chat");
+}
+
+/**
+ * Where an address of the old panel leads: its fragment (`/#order=12`), else the built-in page it names
+ * (`/?page=orders&order=12`). Null for any other address, the shell's own (`/#/inbox`) included.
+ */
+export function oldAddress(href: string, origin: string, agents: AgentInfo[], conversations: ConversationView[]): Led | null {
+  const u = ownAddress(href, origin);
+  if (!u) return null;
+  const link = oldLink(u.hash, agents);
+  if (link || u.hash.startsWith("#/")) return link;
   const page = parsePanelPage(u.search);
   if (!page) return null;
+  const classic = { classic: `${CLASSIC}${u.search}` };
   if (page === "chat") {
-    const sid = pageSession(u.search), open = sid ? conversations.find((c) => c.sid === sid) : undefined;
-    return open ? { at: "talk", id: open.id } : startWith(agents, pageAgent(u.search));
+    const sid = pageSession(u.search);
+    if (!sid) return { route: startWith(agents, pageAgent(u.search)) };
+    // A session no conversation holds (an older one, one that was archived) can still be read in the old chat.
+    const open = conversations.find((c) => c.sid === sid);
+    return open ? { route: { at: "talk", id: open.id } } : classic;
   }
-  const section = pageSection(u.search);
-  if (page === "settings") return { at: "settings", ...(section ? { section } : {}) };
-  if (page === "orders") return { at: "tool", name: "orders", ...orderRef(pageOrder(u.search) ?? {}) };
-  return asPage(page);
+  if (page === "settings") {
+    const section = pageSection(u.search);
+    return { route: { at: "settings", ...(section ? { section } : {}) } };
+  }
+  if (page === "orders") return { route: { at: "tool", name: "orders", ...orderRef(pageOrder(u.search) ?? {}) } };
+  const route = asPage(page), run = page === "shortcuts" ? runParam(u.search) : null;
+  return route ? { route, ...(run ? { run } : {}) } : classic;
 }
 
 /** What an Orders route's ref opens: an order's number, or `group-<id>`. */
