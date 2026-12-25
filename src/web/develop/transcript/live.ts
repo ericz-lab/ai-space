@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadDevelopTranscript, loadRun, loadTranscript, type SessionView } from "../develop-api.ts";
 import { LiveTurn, buildTurns, messagesToEvents, turnsBeforeRun, type DevTurn, type TurnEnd } from "../develop-turns.ts";
-import { followRun, type LiveRun } from "../../run-follow.ts";
+import { followRun, type LiveRun, routeAt } from "../../run-follow.ts";
+import { fieldsOrNull } from "../../../space/decode.ts";
 import type { RunTap } from "../composer/session-report.ts";
 
 /**
@@ -11,7 +12,7 @@ import type { RunTap } from "../composer/session-report.ts";
  */
 
 /** A followed run: what `useLiveRun` knows, with the turn it is so far in place of its steps, and the turn it was once it ended. */
-export type DevelopRun = Omit<LiveRun, "steps"> & { turn: DevTurn | null; ended: DevTurn | null };
+export type DevelopRun = Omit<LiveRun, "steps"> & { turn: DevTurn | null; ended: DevTurn | null; /** The stream dropped and is being had again. */ retrying?: boolean };
 
 const endOf = (status: string | undefined): Exclude<TurnEnd, "running"> => (status === "done" ? "done" : status === "stopped" || status === "interrupted" ? "interrupted" : "failed");
 
@@ -38,9 +39,8 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
     const report = tapRef.current;
     let gone = false;
     (async () => {
-      const r = await fetch(`${base}/runs/${encodeURIComponent(runId)}`, { signal: ctrl.signal });
-      const j: unknown = await r.json().catch(() => null);
-      const run = j && typeof j === "object" && "run" in j && j.run && typeof j.run === "object" ? (j.run as Record<string, unknown>) : null;
+      const r = await fetch(routeAt(base, `/runs/${encodeURIComponent(runId)}`), { signal: ctrl.signal });
+      const run = fieldsOrNull(fieldsOrNull(await r.json().catch(() => null))?.run);
       if (gone || run?.status !== "running") return;
       const message = typeof run.message === "string" ? run.message : null;
       const startedAt = typeof run.startedAt === "number" ? run.startedAt : null;
@@ -59,10 +59,14 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
         report?.event(ev);
         if (!due) queueMicrotask(draw);
         due = true;
-      }, { signal: ctrl.signal });
+      }, {
+        signal: ctrl.signal,
+        onResponse: () => !gone && setState((s) => (s.retrying ? { ...s, retrying: false } : s)),
+        onRetry: () => !gone && setState((s) => ({ ...s, retrying: true })),
+      });
       report?.whole(runId);
       if (gone) return;
-      const status = await loadRun(runId).then((d) => d.run.status, () => undefined);
+      const status = await loadRun(runId, base).then((d) => d.run.status, () => undefined);
       // Another run is followed since: how this one ended is not its state.
       if (shown.current !== runId) return;
       turn.end(endOf(status));

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { PICK_MAX, type PickedElement } from "../../../space/develop/preview-protocol.ts";
 import { samePick } from "../../../space/develop/preview-rules.ts";
+import type { SessionKey } from "../develop-api.ts";
 
 /**
  * The elements picked in the Preview tab and waiting for the next message, per session
@@ -8,7 +9,7 @@ import { samePick } from "../../../space/develop/preview-rules.ts";
  * message, then empties the list. Kept while the page is open, not across a reload.
  */
 
-const lists = new Map<number, readonly PickedElement[]>();
+const lists = new Map<SessionKey, readonly PickedElement[]>();
 const listeners = new Set<() => void>();
 const EMPTY: readonly PickedElement[] = [];
 
@@ -16,12 +17,12 @@ const tell = () => {
   for (const l of listeners) l();
 };
 
-export function picksOf(session: number): readonly PickedElement[] {
+export function picksOf(session: SessionKey): readonly PickedElement[] {
   return lists.get(session) ?? EMPTY;
 }
 
 /** Add one; the same element of the same page is not added twice. False when five are waiting already. */
-export function addPick(session: number, p: PickedElement): boolean {
+export function addPick(session: SessionKey, p: PickedElement): boolean {
   const now = picksOf(session);
   if (now.some((x) => samePick(x, p))) return true;
   if (now.length >= PICK_MAX) return false;
@@ -30,7 +31,7 @@ export function addPick(session: number, p: PickedElement): boolean {
   return true;
 }
 
-export function setPicks(session: number, next: readonly PickedElement[]): void {
+export function setPicks(session: SessionKey, next: readonly PickedElement[]): void {
   if (next.length) lists.set(session, next.slice(0, PICK_MAX));
   else lists.delete(session);
   tell();
@@ -42,7 +43,7 @@ const subscribe = (l: () => void) => {
 };
 
 /** The session's waiting elements, kept current. */
-export function usePicks(session: number): readonly PickedElement[] {
+export function usePicks(session: SessionKey): readonly PickedElement[] {
   return useSyncExternalStore(
     subscribe,
     () => picksOf(session),
@@ -59,24 +60,24 @@ export function usePicks(session: number): readonly PickedElement[] {
  * (`setConsoleNote`; sent after the words and the elements, then emptied). Per session, kept while
  * the page is open.
  */
-const offered = new Map<number, readonly File[]>();
-const notes = new Map<number, { label: string; block: string }>();
+const offered = new Map<SessionKey, readonly File[]>();
+const notes = new Map<SessionKey, { label: string; block: string }>();
 const NO_FILES: readonly File[] = [];
 
-export function offerImages(session: number, files: readonly File[]): void {
+export function offerImages(session: SessionKey, files: readonly File[]): void {
   offered.set(session, [...(offered.get(session) ?? []), ...files]);
   tell();
 }
 
 /** The pictures waiting, taken: the composer attaches them. */
-export function takeOffered(session: number): File[] {
+export function takeOffered(session: SessionKey): File[] {
   const list = [...(offered.get(session) ?? [])];
   offered.delete(session);
   if (list.length) tell();
   return list;
 }
 
-export function useOffered(session: number): readonly File[] {
+export function useOffered(session: SessionKey): readonly File[] {
   return useSyncExternalStore(
     subscribe,
     () => offered.get(session) ?? NO_FILES,
@@ -84,15 +85,15 @@ export function useOffered(session: number): readonly File[] {
   );
 }
 
-export function setConsoleNote(session: number, note: { label: string; block: string } | null): void {
+export function setConsoleNote(session: SessionKey, note: { label: string; block: string } | null): void {
   if (note?.block) notes.set(session, note);
   else notes.delete(session);
   tell();
 }
 
-export const consoleNoteOf = (session: number): { label: string; block: string } | null => notes.get(session) ?? null;
+export const consoleNoteOf = (session: SessionKey): { label: string; block: string } | null => notes.get(session) ?? null;
 
-export function useConsoleNote(session: number): { label: string; block: string } | null {
+export function useConsoleNote(session: SessionKey): { label: string; block: string } | null {
   return useSyncExternalStore(
     subscribe,
     () => consoleNoteOf(session),
