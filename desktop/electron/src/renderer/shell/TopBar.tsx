@@ -53,7 +53,7 @@ export function TopBar() {
   const statusWord = status ? w.t(({ ready: "statusConnected", connecting: "statusConnecting", signin: "statusSignedOut", unreachable: "statusUnreachable", incompatible: "statusIncompatible" } as const)[status.kind]) : "";
 
   return (
-    <header className={`dk-bar${mac ? " mac" : ""}${fullScreen ? " full" : ""}`} data-tint={tint?.tone} style={tint ? ({ "--dk-tint": tint.color, ...(tint.fade ? { "--dk-tint-fade": `${tint.fade.ms}ms`, "--dk-tint-ease": tint.fade.ease } : {}) } as CSSProperties) : undefined}>
+    <header className={`dk-bar${mac ? " mac" : ""}${fullScreen ? " full" : ""}${inShell ? " rail-ground" : ""}`} data-tint={tint?.tone} style={tint ? ({ "--dk-tint": tint.color, ...(tint.fade ? { "--dk-tint-fade": `${tint.fade.ms}ms`, "--dk-tint-ease": tint.fade.ease } : {}) } as CSSProperties) : undefined}>
       {!welcome && conn && (
         <button className="dk-switch" onClick={openSwitcher} title={`${conn.name} · ${statusWord}`} aria-haspopup="menu">
           <i className={`dk-dot ${STATUS_CLASS[status?.kind ?? "connecting"]}`} aria-label={statusWord} />

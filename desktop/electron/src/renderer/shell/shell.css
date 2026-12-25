@@ -20,6 +20,8 @@ input, textarea, select, .dk-tail { user-select: text; -webkit-user-select: text
   border-bottom: 1px solid var(--hairline);
   font-size: 13px; color: var(--text);
 }
+/* Over a Space's own shell the bar is the ground of its rail: the one bar there is the shell's. */
+.dk-bar.rail-ground { background: var(--bg); border-bottom-color: transparent; }
 /* The app in front's colour (TopBar.tsx, src/shared/tint.ts): the bar takes it, and the tokens its
    content reads are set for that ground, dark ink on a light one and light ink on a dark one. The
    downloads notice sits in the bar on the panel's own card, so it keeps the panel's tokens. */
