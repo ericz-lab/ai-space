@@ -58,6 +58,14 @@ describe("peer agent routes and SPACE_AGENT_CALLERS", () => {
     expect((await answer("space-1", "owner")).status).toBe(200);
   });
 
+  test("a peer's Develop projects, folders and sessions are the owner's only, whatever app is listed", async () => {
+    for (const [key, method] of [["projects", "GET"], ["projects", "POST"], ["dirs", "GET"], ["sessions", "POST"]] as const) {
+      const ask = (token: string) => call(`/api/peers/:peer/develop/${key}`, method, { peer: "box" }, `/api/peers/box/develop/${key}`, token);
+      expect(await (await ask("owner")).text()).toBe(`/api/peer/develop/${key}`);
+      for (const token of ["hq", "other", "stranger"]) expect((await ask(token)).status).toBe(403);
+    }
+  });
+
   test("runs and their events follow the same rule", async () => {
     const runParams = { ...params, id: "r1" };
     expect((await call("/api/peers/:peer/agents/:app/:agent/runs/:id/events", "GET", runParams, "/api/peers/box/agents/ai-design/designer/runs/r1/events", "hq")).status).toBe(200);

@@ -164,6 +164,15 @@ A Developer turn started from the Chat window (no `develop`) is refused with 400
 - `newDirectory(parent, name)`: a new project's folder, one name in a directory the owner chose. `mkdir`
   without `recursive`, so a folder or file of that name is refused, never taken or emptied.
 
+## From another machine
+
+A hub's start page begins a Developer's conversation on a peer ([unified-shell.md](unified-shell.md#as-built-the-start)). Four
+routes are served to it as `/api/peer/develop/…` with the handlers below, under the `agents` scope, which
+already runs the peer's agents ([peers.md](peers.md#peer-side-apipeer)): the projects (list, add, make),
+`dirs`, and making a session. The first turn then names the session (`develop`) on the peer's chat route.
+On the hub they are `/api/peers/:peer/develop/…`, the owner's only. Files, changes, the terminal and the
+rest of the page stay on the machine that has the project.
+
 ## Routes
 
 The owner's only (an app's token, a turn's run token or any other credential: 403); writes from
