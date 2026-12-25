@@ -24,7 +24,7 @@ import ShowCard from "./ShowCard.tsx";
 import { AppOffer, Ask, Child, Result, StateMark } from "./TalkBlocks.tsx";
 import type { Live } from "./talk-live.ts";
 import { type Reach, askFile } from "./talk-state.ts";
-import { type LaidTurn, cleanFor, deniedTools, layTurns, personText, placeChildren, stepAbout, touchedApps } from "./talk-turns.ts";
+import { type LaidTurn, cleanFor, deniedTools, layTurns, personText, placeChildren, refusedCalls, stepAbout, touchedApps } from "./talk-turns.ts";
 
 /**
  * A conversation's turns as the shell shows them (docs/unified-shell.md#the-shell): what the person
@@ -46,8 +46,10 @@ const COUNT_KEY: Record<keyof TurnCounts, [Key, Key]> = {
 export function useWorkWords(laid: LaidTurn): string {
   const { t, lang } = useLang();
   const { turn, work } = laid;
-  const counts = turnCounts(work);
+  const refused = refusedCalls(work);
+  const counts = turnCounts(work.filter((s) => !refused.some((r) => r === s)));
   const did = COUNT_ORDER.filter((k) => counts[k] > 0).map((k) => t(COUNT_KEY[k][counts[k] === 1 ? 0 : 1], { n: counts[k] }));
+  if (refused.length) did.push(t(refused.length === 1 ? "talk.refused1" : "talk.refused", { n: refused.length }));
   const ms = turnDuration(turn);
   const head = turn.end === "interrupted" ? [t("talk.stopped")] : turn.end === "failed" ? [t("talk.failed")] : did.length ? [] : [t("talk.thought")];
   const words = [...head, ...did, ...(ms !== undefined && ms >= 1000 ? [fmtDuration(ms, lang)] : [])].join(t("talk.sep"));

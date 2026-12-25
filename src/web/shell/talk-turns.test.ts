@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import type { DevStep, DevTurn } from "../develop/develop-turns.ts";
-import { askWords, deniedTools, layTurn, layTurns, placeChildren, showLines, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
+import { askWords, deniedTools, layTurn, layTurns, placeChildren, refusedCalls, showLines, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
 
 const C1 = "component:0b9d5a10-0000-4000-8000-000000000001";
 let n = 0;
@@ -100,4 +100,12 @@ test("a search hit finds its turn, the second time the words were said too", () 
   const turns = [turn("hi", [text("hello")], { id: "t1" }), turn("hi", [text("again")], { id: "t2" })];
   const messages = [{ role: "user" as const, text: "hi" }, { role: "ai" as const, text: "hello" }, { role: "user" as const, text: "hi" }, { role: "ai" as const, text: "again" }];
   expect([0, 1, 2, 3, 9].map((i) => turnOfMessage(messages, i, turns))).toEqual(["t1", "t1", "t2", "t2", null]);
+});
+
+test("a command the person refused did not run, as the stream tells it and as the transcript does", () => {
+  const rm = (state: "completed" | "failed", output = "") => tool("Bash", { command: "rm -rf x" }, output, state);
+  const asked = (state: "allowed" | "denied"): DevStep => ({ kind: "approval", id: "a", name: "Bash", title: "rm -rf x", detail: "", state, scopes: [] });
+  expect(refusedCalls([rm("failed"), asked("denied")])).toHaveLength(1);
+  expect(refusedCalls([rm("failed", "The user declined this action.")])).toHaveLength(1);
+  expect(refusedCalls([rm("failed", "rm: x: No such file"), asked("allowed")])).toHaveLength(0);
 });

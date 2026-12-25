@@ -173,6 +173,12 @@ export function deniedTools(turn: DevTurn): string[] {
   return answered ? [] : [...new Set(refused.map((s) => s.name))];
 }
 
+/** The calls the person refused, or that were stopped while they still asked: nothing of them ran. Live the request tells it, in a transcript the words the agent was given (runtimes/claude-live.ts). */
+export function refusedCalls(steps: DevStep[]): ToolStep[] {
+  const asked = steps.flatMap((s) => (s.kind === "approval" && !s.questions?.length && (s.state === "denied" || s.state === "cancelled") ? [s.title] : []));
+  return steps.filter((s): s is ToolStep => s.kind === "tool" && s.state !== "completed" && (s.output.startsWith("The user declined this action") || asked.some((what) => !!what && (what === s.input.command || what === filePath(s.input)))));
+}
+
 /**
  * The apps a turn made, built or changed, for "open it beside": a file under the app's source or
  * package, or a `space app` command that names it. Only apps the panel lists.
