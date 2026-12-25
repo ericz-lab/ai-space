@@ -1,0 +1,111 @@
+import { expect, test } from "bun:test";
+import { DecodeError, decodeValue } from "../../space/decode.ts";
+import { MAX_PANES, NO_PANE, type Panes, canFrame, markOf, moveRef, oldLink, oldPage, orderFocus, paneKey, panes, railConversations, somethingWaits, withPane, withTab, withoutTab } from "./shell-rules.ts";
+import { agent, talk } from "./test-lists.ts";
+
+test("the rail lists the pinned first, then the newest, without archived ones and children", () => {
+  const all = [
+    talk("old", { lastActiveAt: 1 }),
+    talk("new", { lastActiveAt: 9 }),
+    talk("kept", { pinned: true }),
+    talk("gone", { archived: true, lastActiveAt: 20 }),
+    talk("child", { parentId: "old", lastActiveAt: 30 }),
+    talk("orphan", { parentId: "not-listed", lastActiveAt: 5 }),
+  ];
+  expect(railConversations(all).map((c) => c.id)).toEqual(["kept", "new", "orphan", "old"]);
+});
+
+test("a peer's child is found under its parent, whose id carries the machine", () => {
+  const all = [talk("david/p", { machine: "david" }), talk("david/c", { machine: "david", parentId: "p", state: "needs-you" })];
+  expect(railConversations(all).map((c) => c.id)).toEqual(["david/p"]);
+  expect(markOf(all[0]!, all)).toBe("needs-you");
+});
+
+test("one mark per row: waiting before working and failed, then news, then nothing", () => {
+  const mark = (over: Parameters<typeof talk>[1]) => markOf(talk("a", over), []);
+  expect(mark({ state: "needs-you", unread: true })).toBe("needs-you");
+  expect(mark({ state: "working", unread: true })).toBe("working");
+  expect(mark({ state: "failed", unread: true })).toBe("failed");
+  expect(mark({ state: "done" })).toBe("new");
+  expect(mark({ state: "idle", unread: true })).toBe("new");
+  expect(mark({})).toBeNull();
+  const waiting = [talk("p", { state: "working" }), talk("c", { parentId: "p", state: "needs-you" })];
+  expect(markOf(waiting[0]!, waiting)).toBe("needs-you");
+});
+
+test("an archived conversation waits for nobody", () => {
+  expect(somethingWaits([talk("a", { state: "needs-you", archived: true })])).toBe(false);
+  expect(somethingWaits([talk("a", { state: "needs-you" })])).toBe(true);
+});
+
+test("a pin moves up, down and no further than the ends; a move to its own place changes nothing", () => {
+  const refs = ["a", "b", "c"];
+  expect(moveRef(refs, "c", 0)).toEqual(["c", "a", "b"]);
+  expect(moveRef(refs, "a", 1)).toEqual(["b", "a", "c"]);
+  expect(moveRef(refs, "a", 99)).toEqual(["b", "c", "a"]);
+  expect(moveRef(refs, "b", 1)).toBe(refs);
+  expect(moveRef(refs, "x", 0)).toBe(refs);
+});
+
+test("a tab opens once; closing the one in front shows its neighbour", () => {
+  const two = withTab(withTab(NO_PANE, { kind: "app", id: "todo" }), { kind: "files", session: 3 });
+  expect(two.at).toBe(1);
+  const again = withTab(two, { kind: "app", id: "todo" });
+  expect(again).toEqual({ tabs: two.tabs, at: 0 });
+  expect(withoutTab(two, 1)).toEqual({ tabs: [{ kind: "app", id: "todo" }], at: 0 });
+  expect(withoutTab(two, 0)).toEqual({ tabs: [{ kind: "files", session: 3 }], at: 0 });
+  expect(withoutTab(withoutTab(two, 0), 0)).toEqual(NO_PANE);
+});
+
+test("the kept panes are read back, and anything else is refused", () => {
+  const kept: Panes = { c1: { tabs: [{ kind: "app", id: "todo" }, { kind: "preview", session: 2 }], at: 1 } };
+  expect(decodeValue(JSON.parse(JSON.stringify(kept)), panes, "panes")).toEqual(kept);
+  expect(() => decodeValue({ c1: { tabs: [{ kind: "movie", id: "x" }], at: 0 } }, panes, "panes")).toThrow(DecodeError);
+});
+
+test("a page without tabs is forgotten, and the page used longest ago makes room", () => {
+  const one = { tabs: [{ kind: "app" as const, id: "todo" }], at: 0 };
+  let all: Panes = {};
+  for (let i = 0; i <= MAX_PANES; i++) all = withPane(all, `c${i}`, one);
+  expect(Object.keys(all)).toHaveLength(MAX_PANES);
+  expect(all.c0).toBeUndefined();
+  expect(withPane(all, "c5", NO_PANE).c5).toBeUndefined();
+  expect(paneKey({ at: "talk", id: "david/3" })).toBe("david/3");
+  expect(paneKey({ at: "start", agent: "space/director" })).toBe("start");
+});
+
+const agents = [agent("space/director"), agent("david/space/engineer", { peer: "david" })];
+
+test("the old panel's fragments lead to their pages here", () => {
+  expect(oldLink("#order=12", agents)?.route).toEqual({ at: "tool", name: "orders", ref: "12" });
+  expect(oldLink("#develop=3", agents)?.route).toEqual({ at: "tool", name: "develop", ref: "3" });
+  expect(oldLink("#inbox", agents)?.route).toEqual({ at: "inbox" });
+  expect(oldLink("#settings=models", agents)?.route).toEqual({ at: "settings", section: "models" });
+  expect(oldLink("#chat=space/director&text=hi", agents)).toEqual({ route: { at: "start", agent: "space/director" }, text: "hi" });
+  expect(oldLink("#/talk/c1", agents)).toBeNull();
+});
+
+test("a built-in page's address leads there too; another site's or another path's does not", () => {
+  const at = (href: string) => oldPage(href, "https://hub.example.com", agents, [talk("c1", { sid: "s-1" })]);
+  expect(at("/?page=orders&order=12")).toEqual({ at: "tool", name: "orders", ref: "12" });
+  expect(at("https://hub.example.com/?page=inbox")).toEqual({ at: "inbox" });
+  expect(at("https://other.example.com/?page=inbox")).toBeNull();
+  expect(at("/docs?page=inbox")).toBeNull();
+  expect(at("/")).toBeNull();
+});
+
+test("an Orders address names an order or a group", () => {
+  expect(orderFocus("12")).toEqual({ order: 12 });
+  expect(orderFocus("group-3")).toEqual({ group: 3 });
+  for (const bad of [undefined, "", "0", "group-", "1x"]) expect(orderFocus(bad)).toBeNull();
+});
+
+test("a frame takes no page behind the gateway's sign-in, and no plain http inside https except this machine's", () => {
+  const https = { origin: "https://hub.example.com", protocol: "https:" }, http = { origin: "http://127.0.0.1:8700", protocol: "http:" };
+  expect(canFrame("https://todo.example.com/", https)).toBe(true);
+  expect(canFrame("/p/notes/", https)).toBe(true);
+  expect(canFrame("http://todo.example.com/", https)).toBe(false);
+  expect(canFrame("http://todo.localhost:8701/", https)).toBe(true);
+  expect(canFrame("http://todo.example.com/", http)).toBe(true);
+  for (const p of ["/_space/apps/todo?lang=en", "/_space/connections/c/apps/todo", "/_space/open/x"]) expect(canFrame(p, http)).toBe(false);
+});

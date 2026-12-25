@@ -21,6 +21,10 @@ export type ShellApi = {
   reload: () => void;
   /** Show a tab in the right pane beside the conversation; a phone shows it over the page. */
   openTab: (t: PaneTab) => void;
+  /** The lists have been read once: an app that is not among them is gone, not still coming. */
+  loaded?: boolean;
+  /** Text for a new conversation's message box, from Search, a link or "New app"; `send` when the person already asked for it to go. A new `id` is a new text. */
+  draft?: { id: number; text: string; send: boolean } | null;
   /** The address to open an app at (theme, language, the near origin). */
   appUrl: (id: string) => string | undefined;
 };
