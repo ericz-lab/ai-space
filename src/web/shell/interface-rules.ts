@@ -41,6 +41,10 @@ const between = (min: number, max: number): Decoder<number> => (raw, path) => Ma
 
 export const RAIL_WIDTH = { min: 200, max: 420, step: 8 };
 export const PART_HEIGHT = { min: 40, max: 480 };
+/** What Settings offers; one asked for in a conversation may stand between them. */
+export const CORNERS = [0, 8, 16, 28] as const;
+export const HEIGHTS = [{ name: "low", px: 88 }, { name: "middle", px: 168 }, { name: "tall", px: 320 }] as const;
+export const nearest = <T extends number>(of: readonly T[], n: number): T => of.reduce((a, b) => (Math.abs(b - n) < Math.abs(a - n) ? b : a));
 
 const hex = refine(string, isHex, "must be #rrggbb");
 const palette: Decoder<Palette> = object({ ground: hex, sheet: hex, text: hex, accent: hex });

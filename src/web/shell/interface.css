@@ -15,7 +15,7 @@
 
 /* The rail on the right, and the drawer that comes from its side. */
 .sh.rail-right { flex-direction: row-reverse; }
-.rail-right .sh-sheet { margin: 8px 0 8px 8px; }
+.rail-right:not(.phone) .sh-sheet { margin: 8px 0 8px 8px; }
 .rail-right .sh-drawer { justify-content: flex-end; }
 .sh-rail-edge { position: absolute; z-index: 2; top: 0; bottom: 0; right: -4px; width: 8px; cursor: col-resize; touch-action: none; }
 .rail-right .sh-rail-edge { right: auto; left: -4px; }
@@ -43,7 +43,9 @@
 .if-parts.rail-top { margin-bottom: 8px; }
 .if-parts.rail-bottom { flex: 0 1 auto; max-height: 45%; margin-top: 8px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .if-parts.start { margin: 24px 28px 0; gap: 12px; }
+.phone .if-parts.start { margin: 24px 16px 0; }
 /* Above the message box: it gives way before the box does, so the box stays on a small screen. */
+.phone .if-parts.talk { width: calc(100% - 32px); }
 .if-parts.talk { flex: 0 1 auto; width: calc(100% - 56px); max-width: 704px; min-height: 0; max-height: 40%; margin: 0 auto 8px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .if-menu { position: absolute; z-index: 2; top: 4px; right: 4px; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: var(--radius-xs); background: var(--solid); box-shadow: 0 0 0 1px var(--hairline); color: var(--muted); cursor: pointer; }
 .if-menu:hover { color: var(--text); }
@@ -51,10 +53,28 @@
   .if-menu { opacity: 0; }
   .if-part:is(:hover, :focus-within) .if-menu { opacity: 1; }
 }
-/* A finger's press inside a frame is the frame's, so there the button always stands, quietly. */
-@media (hover: none) { .if-menu { background: none; box-shadow: none; } }
+/* A finger's press inside a frame is the frame's, so there the button always stands, beside the part. */
+@media (hover: none) {
+  .if-part { padding-right: 32px; }
+  .if-menu { right: 0; background: none; box-shadow: none; }
+}
 
 /* The line over a page drawn without the document. */
 .if-plain { position: fixed; z-index: 5; inset: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 8px; height: calc(44px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 12px 0; background: var(--bg); color: var(--muted); font-size: 13px; }
 .if-plain span { min-width: 0; margin-right: 4px; }
 .if-plain + .sh { top: calc(44px + env(safe-area-inset-top)); }
+
+/* Settings, Appearance: the rows of the shell's own interface. */
+.if-settings > .sethead:first-child { border-top: 0; }
+.if-settings .if-acts { flex: none; display: flex; align-items: center; gap: 8px; }
+.if-settings .if-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.if-settings .if-name small { display: block; font-size: 12px; color: var(--muted); }
+.if-settings .if-shows { flex-wrap: wrap; cursor: default; }
+.if-place { border-top: 1px solid var(--hairline); }
+.if-place .setrow { cursor: default; }
+.if-settings .if-place .if-partrow { padding-top: 4px; padding-left: 32px; min-height: 40px; }
+.if-earlier ul { list-style: none; margin: 0; padding: 0 16px 12px; }
+.if-earlier li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 13px; color: var(--muted); }
+.if-earlier time { flex: none; font-size: 12px; }
+.setcard .if-ask { margin: 12px 16px; }
+.if-up svg { rotate: 180deg; }

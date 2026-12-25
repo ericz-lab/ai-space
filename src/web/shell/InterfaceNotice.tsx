@@ -5,7 +5,8 @@
 import { useEffect } from "react";
 import type { Change } from "../../space/interface/types.ts";
 import { Toast } from "../Controls.tsx";
-import { type Key, useLang } from "../i18n.ts";
+import { type Key, localized, useLang } from "../i18n.ts";
+import { useShell } from "./context.ts";
 import { PLAIN_ASKED, PLAIN_PARAM, closeInterfaceFailed, closeInterfaceNotice, interfaceNow, restoreInterface, undoInterface, useInterface } from "./interface-data.ts";
 import { isDefault, named } from "./interface-rules.ts";
 
@@ -18,8 +19,19 @@ export const PLAIN_SEARCH = PLAIN_ASKED ? `?${PLAIN_PARAM}=default` : "";
 export const changeText = (t: (k: Key, vars?: Record<string, string>) => string, c: Change, who: (agent: string) => string) =>
   t("iface.changed", { who: c.by === null ? t("iface.you") : who(c.by), what: named(c.what)?.map((w) => t(`iface.what.${w}`)).join(t("iface.and")) ?? t("iface.what") });
 
-export function ChangeNotice({ who }: { who: (agent: string) => string }) {
+/** An agent's name as the shell shows it. */
+export function useAgentName(): (agent: string) => string {
+  const { lang } = useLang();
+  const { agents } = useShell();
+  return (id) => {
+    const a = agents.find((x) => x.id === id);
+    return a ? localized(lang, a).title : id;
+  };
+}
+
+export function ChangeNotice() {
   const { t } = useLang();
+  const who = useAgentName();
   const { notice, failed } = useInterface();
   useEffect(() => {
     if (!notice && !failed) return;

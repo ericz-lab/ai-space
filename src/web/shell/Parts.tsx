@@ -52,7 +52,7 @@ function PartBox({ part: p, thing, ready, first, last }: { part: Part; thing: Th
   const w = ref?.kind === "widget" ? widgets.data?.find((x) => x.id === ref.id) : undefined;
   const app = w && apps.find((a) => a.id === (w.peer ? `${w.peer}/${w.app}` : w.app));
   const items: MenuItem[] = [
-    ...(app ? [{ key: "open", label: t("iface.part.open"), run: () => go({ at: "app", id: app.id }) }] : []),
+    ...(app ? [{ key: "open", label: t("board.open"), run: () => go({ at: "app", id: app.id }) }] : []),
     ...(first ? [] : [{ key: "up", label: t("shell.moveUp"), run: () => stepPart(p.id, -1) }]),
     ...(last ? [] : [{ key: "down", label: t("shell.moveDown"), run: () => stepPart(p.id, 1) }]),
     { key: "remove", label: t("iface.part.remove"), run: () => removePart(p.id) },

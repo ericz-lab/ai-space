@@ -22,12 +22,14 @@ import {
   useAppearance,
   WIDGET_STYLES,
 } from "./theme.ts";
+import { spaceColours } from "./shell/interface-rules.ts";
 
 /**
  * The appearance rows of the settings (docs/panel.md#appearance). The mode and the widget style are
  * saved at once, the mode like the dark switch it replaces; the theme and the adjustments are edited as a draft that the page
  * previews live, then saved or cancelled. Adjustments belong to the scheme on screen, so light and
- * dark keep their own. Unsaved edits are dropped when the settings close.
+ * dark keep their own. Unsaved edits are dropped when the settings close. While the Space has a theme or
+ * colours of its own (docs/interface.md), the theme row is the Space's and there is nothing to adjust here.
  */
 
 const MODES: { mode: Mode; key: Key }[] = [
@@ -38,11 +40,15 @@ const MODES: { mode: Mode; key: Key }[] = [
 const presetKey = (id: string) => `preset.${id}` as Key;
 const WIDGET_STYLE_KEY: Record<WidgetStyle, Key> = { color: "appearance.widgetColor", mono: "appearance.widgetMono" };
 
-export default function ThemeSettings() {
+export default function ThemeSettings({ onSpace }: {
+  /** Sets the whole Space's theme; null gives each browser its own again. */
+  onSpace?: (theme: string | null) => void;
+}) {
   const { t } = useLang();
   const a = useAppearance();
   const draft = a.draft ?? a.saved;
   const dirty = a.draft !== null && !samePreferences(a.draft, a.saved);
+  const space = onSpace && spaceColours(a.look) ? a.look : null;
   const [open, setOpen] = useState(false);
   const [pendingPreset, setPendingPreset] = useState<string | null>(null);
   const [note, setNote] = useState<{ err: boolean; text: string } | null>(null);
@@ -132,6 +138,12 @@ export default function ThemeSettings() {
     </label>
   );
 
+  const presets = PRESETS.map((p) => (
+    <option key={p.id} value={p.id}>
+      {t(presetKey(p.id))}
+    </option>
+  ));
+
   return (
     <>
       {a.problem && (
@@ -152,21 +164,34 @@ export default function ThemeSettings() {
           ))}
         </select>
       </label>
-      <label className="setrow">
+      {space && (
+        <>
+          <label className="setrow">
+            {t("appearance.preset")}
+            <select className="setselect" value={space.light || space.dark ? "own" : (space.theme ?? "")} onChange={(e) => onSpace?.(e.target.value || null)}>
+              {(space.light || space.dark) && (
+                <option value="own" disabled>
+                  {t("iface.theme.own")}
+                </option>
+              )}
+              <option value="">{t("iface.theme.each")}</option>
+              {presets}
+            </select>
+          </label>
+          <p className="setnote">{t("iface.theme.all")}</p>
+        </>
+      )}
+      {!space && <label className="setrow">
         {t("appearance.preset")}
         <select
           className="setselect"
           value={pendingPreset ?? draft.presetId}
           onChange={(e) => (hasOverrides(draft) ? setPendingPreset(e.target.value) : pickPreset(e.target.value, false))}
         >
-          {PRESETS.map((p) => (
-            <option key={p.id} value={p.id}>
-              {t(presetKey(p.id))}
-            </option>
-          ))}
+          {presets}
         </select>
-      </label>
-      {pendingPreset && (
+      </label>}
+      {pendingPreset && !space && (
         <div className="setnote">
           {t("appearance.presetPrompt", { name: t(presetKey(pendingPreset)) })}
           <div className="setbtns">
@@ -192,16 +217,16 @@ export default function ThemeSettings() {
           ))}
         </select>
       </label>
-      <button className="setrow setlink" aria-expanded={open} onClick={() => setOpen((x) => !x)}>
+      {!space && <button className="setrow setlink" aria-expanded={open} onClick={() => setOpen((x) => !x)}>
         {t("appearance.customize")}
         <span className={`setchev${open ? " open" : ""}`}>›</span>
-      </button>
-      {open && (
+      </button>}
+      {open && !space && (
         <div className="setgroup">
           <p className="setnote">{t("appearance.editing", { scheme: t(a.scheme === "dark" ? "appearance.schemeDark" : "appearance.schemeLight") })}</p>
           {color("appearance.accent", "accent")}
           {color("appearance.background", "background")}
-          {range("appearance.radius", r.radius, NUMBER_BOUNDS.radius[0], NUMBER_BOUNDS.radius[1], (v) => setOverride("radius", v), "px")}
+          {typeof a.look?.radius !== "number" && range("appearance.radius", r.radius, NUMBER_BOUNDS.radius[0], NUMBER_BOUNDS.radius[1], (v) => setOverride("radius", v), "px")}
           {range("appearance.blur", r.blur, NUMBER_BOUNDS.blur[0], NUMBER_BOUNDS.blur[1], (v) => setOverride("blur", v), "px")}
           {range("appearance.opacity", Math.round(alphaOf(r.surface) * 100), 0, 100, (v) => setOverride("surfaceAlpha", v / 100), "%")}
           <label className="setrow">
@@ -228,7 +253,7 @@ export default function ThemeSettings() {
           {note.text}
         </p>
       )}
-      {dirty && (
+      {dirty && !space && (
         <div className="setbtns">
           <span className="setnote">{t("appearance.unsaved")}</span>
           <span className="setbtns-gap" />

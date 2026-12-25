@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import MachineClis from "./MachineClis.tsx";
 import GatewaySettings from "./GatewaySettings.tsx";
 import ModelPreference from "./ModelPreference.tsx";
@@ -154,6 +154,9 @@ export default function Settings(props: {
   onModelSaved: () => void;
   /** A package was installed or removed. */
   onPackagesChange: () => void;
+  /** The shell's rows under Appearance (docs/interface.md), and how a theme set for the whole Space is changed there. */
+  interface?: ReactNode;
+  onSpaceTheme?: (theme: string | null) => void;
   /** An entry's title for the App usage page. */
   nameOf: (kind: UsageKind, key: string) => string;
 }) {
@@ -261,9 +264,12 @@ export default function Settings(props: {
             </div>
           )}
           {section === "appearance" && (
-            <div className="setcard">
-              <ThemeSettings />
-            </div>
+            <>
+              <div className="setcard">
+                <ThemeSettings {...(p.onSpaceTheme ? { onSpace: p.onSpaceTheme } : {})} />
+              </div>
+              {p.interface}
+            </>
           )}
           {section === "permissions" && <Permissions />}
           {section === "models" && (

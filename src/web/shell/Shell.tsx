@@ -28,6 +28,7 @@ import { type ShellApi, ShellContext } from "./context.ts";
 import Dashboard from "./Dashboard.tsx";
 import { type Entry, appAgent, entries as allEntries, pageOfAll, pinnedEntries, settingsEntries } from "./entries.tsx";
 import { changeInterface, interfaceNow, useInterface } from "./interface-data.ts";
+import InterfaceSettings, { setSpaceTheme } from "./InterfaceSettings.tsx";
 import { ChangeNotice, PLAIN_SEARCH, PlainLine } from "./InterfaceNotice.tsx";
 import { openHere, openRoute } from "./interface-rules.ts";
 import Pane, { PANE, clampShare } from "./Pane.tsx";
@@ -516,6 +517,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
                   onModelSaved: reload,
                   onPackagesChange: reload,
                   nameOf,
+                  ...(iface.view ? { interface: <InterfaceSettings unread={badges.inbox?.unread ?? 0} />, onSpaceTheme: setSpaceTheme } : {}),
                 }}
               />
             </main>
@@ -584,7 +586,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
         )}
         {archived && <Toast action={{ label: t("shell.undo"), onClick: () => (void patch(archived, { archived: false }), setArchived(null)) }}>{t("shell.archived")}</Toast>}
         {data.failed && !archived && <Toast>{t("shell.notSaved", { error: data.failed })}</Toast>}
-        {!archived && !data.failed && <ChangeNotice who={(agent) => nameOf("agent", agent)} />}
+        {!archived && !data.failed && <ChangeNotice />}
         {!prefs.noPet && !phone && besideTalk && <ShellPet name={pet} page={key} />}
       </ShellContext.Provider>
     </DirectContext.Provider>
