@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { embedderOf, frameOrigin, framedHeaders } from "./frame.ts";
-import { readFrameState } from "./frame-protocol.ts";
+import { embedderOf, frameOrigin, framedHeaders, framedTicketPage } from "./frame.ts";
+import { FRAME_PATH, readFrameState } from "./frame-protocol.ts";
 
 const ask = (host: string, headers: Record<string, string> = {}, url = `http://${host}/_space/apps/x?frame=1`) => embedderOf(new Request(url, { headers: { host, "sec-fetch-site": "same-origin", "sec-fetch-dest": "iframe", ...headers } }));
 
@@ -32,4 +32,12 @@ test("the frame's policy takes the place of the app's word on framing and leaves
 test("the shell reads the gateway's three messages and nothing else", () => {
   expect(readFrameState({ tag: "space-app-frame", state: "ended", path: "/a?b=1" })).toEqual({ tag: "space-app-frame", state: "ended", path: "/a?b=1" });
   for (const bad of [null, "ready", {}, { tag: "x", state: "ready" }, { tag: "space-app-frame", state: "open" }, { tag: "space-app-frame", state: "ended", path: 1 }]) expect(readFrameState(bad)).toBeNull();
+});
+
+test("the ticket's page is drawn before it goes on, as Chrome may never paint a frame left earlier", async () => {
+  const html = await framedTicketPage("/", "https://mac.example.com", "a=b").text();
+  const drawn = html.indexOf("requestAnimationFrame(() => requestAnimationFrame(");
+  expect(drawn).toBeGreaterThan(0);
+  expect(html.indexOf("location.replace(")).toBeGreaterThan(drawn);
+  expect(await framedTicketPage(FRAME_PATH, "https://mac.example.com", "a=b").text()).not.toContain("location.replace(");
 });

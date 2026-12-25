@@ -92,13 +92,19 @@ ${script}</script>`, {
 const say = (state: FrameState) => `tell(${inScript(frameMessage(state))})`;
 
 /**
+ * Two drawn frames, or 100 ms where none are drawn (a card below the fold). Chrome (159, measured) may never paint a
+ * cross-site frame whose page leaves before its first paint: the app then runs, answers clicks and stays blank.
+ */
+const AFTER_PAINT = "Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), new Promise((r) => setTimeout(r, 100))])";
+
+/**
  * A framed ticket's page: it looks whether the browser kept the cookie, tells the panel, and goes on to the app's page in
  * place of itself, so the panel's Back button does not lead to a spent ticket. A renewal (`FRAME_PATH`) ends here.
  */
 export function framedTicketPage(path: string, embedder: string, cookie: string): Response {
   return page(200, "", `fetch(${inScript(FRAME_PATH)}, { cache: "no-store" }).then((r) => r.status === 204, () => false).then((kept) => {
   if (!kept) return ${say("blocked")};
-  ${say("ready")};${path.split("?")[0] === FRAME_PATH ? "" : `\n  location.replace(${inScript(path)});`}
+  ${say("ready")};${path.split("?")[0] === FRAME_PATH ? "" : `\n  ${AFTER_PAINT}.then(() => location.replace(${inScript(path)}));`}
 });`, [embedder], { "set-cookie": cookie });
 }
 
