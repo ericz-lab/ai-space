@@ -1,6 +1,6 @@
 # Interface
 
-How the shell looks and what stands where, changed by the person in Settings or by asking an agent ("make it green", "only apps in the rail", "put today's todos at the bottom of the rail"). One document for the Space, so every browser shows the same. Code: `src/space/interface/` (the shapes in `types.ts`), drawn by `src/web/shell/`.
+How the shell looks and what stands where, changed by the person in Settings or by asking an agent ("make it green", "only apps in the rail", "put today's todos at the bottom of the rail"). One document for the Space, so every browser shows the same. Code: `src/space/interface/` (the shapes in `types.ts`), `src/cli/interface.ts`, drawn by `src/web/shell/`.
 
 ## Three layers
 
@@ -34,6 +34,17 @@ Each change keeps the interface as it was, who made it (an agent, or the person)
 - **A deleted component** leaves its places, and a deleted dashboard is not opened any more. An undo does not bring them back. A widget keeps its place while its app or its machine is away.
 - **A change carries `base`**, the `rev` it was made on. If the interface changed since, the answer is 409 with the present one, and the page and the command make their change again on that. The pinned entries, when the person moves them in the rail, do not raise `rev`.
 - **A document of another version** is read field by field: what does not hold gets its default.
+
+## Commands
+
+`space interface show | set | rail | add | remove | undo | reset`; `--help` has every field, place and rule. In an agent's turn they use its run token, and run without the runtime's approval, as the dashboards' do.
+
+```bash
+space interface set --theme plain --light "ground=#f3f7f4,sheet=#ffffff,text=#16211b,accent=#1f7a4d"
+space interface set --density compact --hide inbox,all --title default
+space interface rail add app:calendar --at 1
+space interface add rail-bottom component:3f9a --height 200
+```
 
 ## Routes
 
