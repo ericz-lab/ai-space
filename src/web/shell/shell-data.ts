@@ -22,6 +22,8 @@ const conversation: Decoder<ConversationView> = object({
   agent: string,
   sid: nullable(string),
   ref: nullable(number),
+  // An Orders group, which has no session of its own and is written to in Orders.
+  group: optional((): true => true),
   app: nullable(string),
   title: string,
   state: oneOf(["working", "needs-you", "failed", "done", "idle"]),
