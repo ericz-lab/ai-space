@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import type { DevStep, DevTurn } from "../develop/develop-turns.ts";
-import { askWords, deniedTools, layTurn, layTurns, personText, placeChildren, refusedCalls, showLines, splitAtRuns, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
+import { askWords, bareCommand, deniedTools, layTurn, layTurns, personText, placeChildren, refusedCalls, showLines, splitAtRuns, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
 
 const C1 = "component:0b9d5a10-0000-4000-8000-000000000001";
 let n = 0;
@@ -91,9 +91,20 @@ test("a refused call offers another try, but not one the person refused", () => 
 });
 
 test("a request is headed by what it would do; the Space's own by its question", () => {
-  expect(askWords({ name: "Bash", title: "ls", detail: "List" })).toMatchObject({ head: "run", what: "ls", why: "List" });
+  expect(askWords({ name: "Bash", title: "ls", detail: "" })).toEqual({ head: "run", name: "Bash", what: "ls", why: "" });
+  // The runtime's own sentence heads the card, the command stands under it.
+  expect(askWords({ name: "Bash", title: '/bin/zsh -lc "space app create timer"', detail: "May I make a timer?" })).toEqual({ head: "title", name: "May I make a timer?", what: "space app create timer", why: "" });
+  expect(askWords({ name: "mcp__mail__send", title: "to Ann", detail: "Sends mail.\nUse it when\u2026" })).toMatchObject({ head: "use", why: "Sends mail.\nUse it when\u2026" });
   expect(askWords({ name: "Edit", title: "/a.ts", detail: "" }).head).toBe("change");
   expect(askWords({ name: "mcp__mail__send", title: "to Ann", detail: "" })).toMatchObject({ head: "use", name: "mail · send" });
+});
+
+test("the shell around a command is left out, and only that", () => {
+  expect(bareCommand("/bin/zsh -lc 'space app create timer'")).toBe("space app create timer");
+  expect(bareCommand('bash -lc "echo \\"hi\\" \\$HOME"')).toBe('echo "hi" $HOME');
+  expect(bareCommand("/bin/zsh -lc 'echo '\\''hi'\\'''")).toBe("echo 'hi'");
+  expect(bareCommand("sh -c ls")).toBe("ls");
+  for (const same of ["bash run.sh", "bash -lc 'ls' && date", 'sh -c "ls" "$0"', "git push"]) expect(bareCommand(same)).toBe(same);
 });
 
 test("a search hit finds its turn, the second time the words were said too", () => {

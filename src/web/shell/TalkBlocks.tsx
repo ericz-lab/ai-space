@@ -77,7 +77,7 @@ export function Ask({ step, onAnswer }: { step: Approval; onAnswer: Answer }) {
     <section id={askId(step.id)} className="tk-ask" aria-label={head}>
       <div className="tk-ask-words">
         <strong>{head}</strong>
-        {words.what && <pre>{words.what}</pre>}
+        {words.what && <pre title={step.title}>{words.what}</pre>}
         {words.why && <p>{words.why}</p>}
         {error && <p className="tk-error" role="alert">{error}</p>}
       </div>
