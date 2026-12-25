@@ -3,7 +3,7 @@ import type { ConversationView } from "../../space/conversations/types.ts";
 import { groupAgents, preferredMachine, rememberMachine } from "../agent-groups.ts";
 import { type AgentInfo, getJson, sendJson } from "../api.ts";
 import type { AssistantOptionsAnswer } from "../assistant-choice.ts";
-import { DEVELOPER, type Permission, type ProjectView, type Turn, createSession } from "../develop/develop-api.ts";
+import { DEVELOPER, type Permission, type ProjectView, type Turn, createSession, patchSession } from "../develop/develop-api.ts";
 import type { PlainBar } from "../develop/DevelopComposer.tsx";
 import { DirectoryPicker } from "../develop/DevelopSidebar.tsx";
 import { browserZone } from "../format.ts";
@@ -76,10 +76,17 @@ export default function Start({ agent, machine, onStandIn }: {
     sendJson("PUT", "/api/assistant/choice", { app, agent: name, machine: answering.machine ?? "", model: patch.model ?? "" }).catch((e: Error) => setSaveError(t("chat.modelSaveFailed", { error: e.message })));
   };
 
+  // The session made for a first message that was refused takes the next try, too.
+  const made = useRef<{ project: number; session: number } | null>(null);
   const send = async (turn: Turn, intentId?: string): Promise<string | null> => {
     try {
       let ref: number | null = null;
-      if (project) ref = (await createSession({ project: project.id, mode: "checkout", model: settings.model, permission: settings.permission, effort: settings.effort })).session.id;
+      if (project) {
+        const chosen = { model: settings.model, permission: settings.permission, effort: settings.effort };
+        if (made.current?.project === project.id) await patchSession(made.current.session, chosen);
+        else made.current = { project: project.id, session: (await createSession({ project: project.id, mode: "checkout", ...chosen })).session.id };
+        ref = made.current.session;
+      }
       const row: Pick<ConversationView, "id" | "source" | "agent" | "machine" | "sid" | "ref"> = { id: "", source: project ? "develop" : "chat", agent: answering.agent, machine: answering.machine, sid: null, ref };
       const r = await startOn(reachOf(row, forkOf?.sid ?? null), settings, turn, intentId ? { intentId, timezone: browserZone() } : {});
       const id = r.conversation ?? `${STAND_IN}${r.run}`;
