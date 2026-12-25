@@ -90,7 +90,7 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       endRef.current?.();
     })().catch((e) => {
       if (gone || (e as Error).name === "AbortError") return;
-      setState((s) => ({ ...s, live: false, error: (e as Error).message || String(e) }));
+      setState((s) => ({ ...s, live: false, retrying: false, error: (e as Error).message || String(e) }));
     });
     return () => {
       gone = true;
