@@ -17,6 +17,7 @@ import type { UsageKind } from "./api.ts";
 import { LANGS, type Lang, saveLang, useLang } from "./i18n.ts";
 import { loadVoiceLanguage, saveVoiceLanguage, VOICE_LANGUAGES, type VoiceLanguageSetting } from "./voice.ts";
 import SettingsStatus from "./SettingsStatus.tsx";
+import Permissions from "./shell/Permissions.tsx";
 import { SECTION_LABEL, type SettingsSection, SettingsNav, saveSection, savedSection } from "./SettingsNav.tsx";
 import Packages from "./Packages.tsx";
 import FeedbackSettings from "./FeedbackSettings.tsx";
@@ -65,9 +66,10 @@ const HostRows = ({ slot, slots }: { slot: HostSlot; slots: HostSlot[] }) => (sl
  * Which section and sub-page Settings shows, kept by the launcher once for every place the window
  * is drawn (over the launcher, a browser's tab of its own, a host's page), so they all agree.
  * `open` is whether any of them is: an appearance draft is previewed only then, and the account
- * section is looked for each time they open. `pick` shows a section, as the navigation does.
+ * section is looked for each time they open. `pick` shows a section, as the navigation does. The
+ * shell (docs/unified-shell.md) asks for its Permissions section too, right after General.
  */
-export function useSettings(open: boolean) {
+export function useSettings(open: boolean, own: { permissions?: boolean } = {}) {
   // An appearance draft is previewed while the settings are open, whichever section is shown, and dropped when they close.
   useEffect(() => {
     if (!open) previewAppearance(null);
@@ -77,7 +79,7 @@ export function useSettings(open: boolean) {
   useEffect(() => {
     if (open) void loadAuth().then((s) => setHasAccount(s.mode === "builtin" && !!s.signedIn)).catch(() => {});
   }, [open]);
-  const sections: SettingsSection[] = ["general", "appearance", "models", "gateway", "automation", "feedback", "notifications", "memory", "usage", "status", "packages", ...(hasAccount ? ["account" as const] : [])];
+  const sections: SettingsSection[] = ["general", ...(own.permissions ? ["permissions" as const] : []), "appearance", "models", "gateway", "automation", "feedback", "notifications", "memory", "usage", "status", "packages", ...(hasAccount ? ["account" as const] : [])];
   // What a host adds to the navigation (settings-host.ts; the desktop client's own sections), none in a browser.
   const [hostSets, setHostSets] = useState(hostGroups);
   const [hostRows, setHostRows] = useState(hostSlots);
@@ -288,6 +290,7 @@ export default function Settings(props: {
               </button>
             </div>
           )}
+          {section === "permissions" && <Permissions />}
           {section === "feedback" && <FeedbackSettings />}
           {section === "notifications" && <NotifySettings />}
           {section === "memory" && <MemorySettings />}

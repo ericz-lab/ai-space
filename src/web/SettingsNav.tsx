@@ -4,7 +4,7 @@ import { type HostGroup, hostKey, isSectionName } from "./settings-host.ts";
 import { stored } from "./storage.ts";
 
 // The settings dialog's sections: a list on the left, one section's cards on the right.
-export type SettingsSection = "general" | "appearance" | "models" | "gateway" | "automation" | "feedback" | "notifications" | "memory" | "usage" | "status" | "packages" | "account";
+export type SettingsSection = "general" | "appearance" | "models" | "gateway" | "automation" | "feedback" | "notifications" | "memory" | "usage" | "status" | "packages" | "account" | "permissions";
 
 const ICONS: Record<SettingsSection, ReactNode> = {
   general: <><circle cx="8" cy="8" r="2.2" /><path d="M8 1.6V3.2M8 12.8V14.4M1.6 8H3.2M12.8 8H14.4M3.5 3.5L4.6 4.6M11.4 11.4L12.5 12.5M3.5 12.5L4.6 11.4M11.4 4.6L12.5 3.5" /></>,
@@ -21,6 +21,8 @@ const ICONS: Record<SettingsSection, ReactNode> = {
   usage: <><path d="M2.4 13.6H13.6" /><path d="M4.4 11V7.6" /><path d="M8 11V3.8" /><path d="M11.6 11V6" /></>,
   status: <path d="M1.8 8.4H4.6L6.4 4L9.4 12.4L11.2 8.4H14.2" />,
   packages: <><path d="M8 1.8L13.6 4.6V11.4L8 14.2L2.4 11.4V4.6Z" /><path d="M2.4 4.6L8 7.4L13.6 4.6" /><path d="M8 7.4V14.2" /></>,
+  // A shield: what the agents may do on their own.
+  permissions: <><path d="M8 1.8L13 3.6V7.4C13 10.8 10.8 13 8 14.2C5.2 13 3 10.8 3 7.4V3.6Z" /><path d="M5.8 7.8L7.4 9.4L10.4 6.2" /></>,
   account: <><circle cx="8" cy="5.6" r="2.8" /><path d="M2.8 14C3.4 11.4 5.5 9.9 8 9.9S12.6 11.4 13.2 14" /></>,
 };
 
@@ -37,6 +39,7 @@ export const SECTION_LABEL: Record<SettingsSection, Key> = {
   status: "settings.status",
   packages: "settings.section.packages",
   account: "auth.account",
+  permissions: "shell.permissions",
 };
 
 export const SectionIcon = ({ name }: { name: SettingsSection }) => (
