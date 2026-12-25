@@ -130,7 +130,7 @@ export type SettingsState = ReturnType<typeof useSettings>;
 
 /** The Settings window: over the launcher, the whole page in a browser's tab of its own, or a host's page (`open` while in front). */
 /** The way to the other front end (front.ts): none in a host whose `/` is the old panel. */
-const OTHER_FRONT = FRONT === "shell" ? ({ href: CLASSIC, label: "settings.classicPanel" } as const) : PANEL_PATH === CLASSIC ? ({ href: SHELL_PATH, label: "settings.newPanel" } as const) : null;
+const OTHER_FRONT = SHELL_PATH !== "/" ? null : FRONT === "shell" ? ({ href: CLASSIC, label: "settings.classicPanel" } as const) : PANEL_PATH === CLASSIC ? ({ href: SHELL_PATH, label: "settings.newPanel" } as const) : null;
 
 export default function Settings(props: {
   state: SettingsState;

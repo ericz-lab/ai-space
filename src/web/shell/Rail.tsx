@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ConversationPatch, ConversationView } from "../../space/conversations/types.ts";
 import { DEFAULT_INTERFACE, type LayoutOf } from "../../space/interface/types.ts";
+import { IN_PHONE_APP } from "../front.ts";
 import { Glyph, type GlyphName } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
 import { IconButton } from "../Window.tsx";
@@ -178,6 +179,13 @@ export function Rail(p: RailProps) {
         {!hidden.has("all") && foot({ at: "all" }, "grid", t("shell.all"))}
         {!hidden.has("inbox") && foot({ at: "inbox" }, "inbox", t("inbox.title"), p.unread)}
         {foot({ at: "settings" }, "sliders", t("shell.settings"))}
+        {IN_PHONE_APP && (
+          // The client's own sheet: its Spaces, and what it keeps on the phone.
+          <a className="sh-foot-item" href="aispace://spaces">
+            <Glyph name="screen" size={16} weight={1.3} />
+            <span className="sh-label">{t("shell.spaces")}</span>
+          </a>
+        )}
       </div>
       <span className="sr-only" role="status">
         {said}
