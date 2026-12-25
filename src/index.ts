@@ -781,7 +781,10 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // Dashboards and the components agents make for them (docs/dashboards.md).
   const componentStore = new ComponentStore(store.db);
   const dashboards = new DashboardService({ store: new DashboardStore(store.db), screens: () => layout.read().screens, catalogue: () => panelCatalogue({ registry, layout, peers, shared: (hidden) => packageCatalogue.views(hidden) }), componentExists: (id) => componentStore.get(id) !== null });
-  const components = new ComponentService({ store: componentStore, tell: (news) => dashboards.tell(news), forget: (ref) => dashboards.forget(ref) });
+  const components = new ComponentService({ store: componentStore, tell: (news) => dashboards.tell(news), forget: (ref) => dashboards.forget(ref), conversationOf: (runId) => {
+    const run = agentRuns.get(runId);
+    return (run && conversations?.ofRun(run)) ?? null;
+  } });
   // The Develop page (docs/develop.md): made once the worktrees service exists, below; the chat route asks it for a Developer turn's directory.
   let develop: DevelopService | undefined;
   const developTurns = {

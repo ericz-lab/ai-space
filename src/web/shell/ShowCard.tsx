@@ -10,19 +10,28 @@ import { TallComponent } from "./ComponentFrame.tsx";
 import { useShell } from "./context.ts";
 
 /** One live card in a conversation, from a `[[show …]]` line (docs/dashboards.md#a-card-in-a-conversation). */
-export default function ShowCard({ kind, id }: { kind: "widget" | "component" | "dashboard" | "app"; id: string }) {
+export default function ShowCard({ kind, id: named, machine }: {
+  kind: "widget" | "component" | "dashboard" | "app";
+  id: string;
+  /** The machine the conversation runs on, whose thing it is; null: this one. */
+  machine: string | null;
+}) {
   const { t } = useLang();
   const shell = useShell();
   const { things, ready } = useThings();
+  const id = machine ? `${machine}/${named}` : named;
   const ref = `${kind}:${id}`;
   const thing = things.get(ref);
+  // Another machine lends its apps and widgets; its components and dashboards stay there.
+  const elsewhere = machine !== null && (kind === "component" || kind === "dashboard");
   // A dashboard or app made a moment ago may not be in the shell's lists yet.
-  const missing = !thing && (kind === "dashboard" || kind === "app");
+  const missing = !thing && !elsewhere && (kind === "dashboard" || kind === "app");
   useEffect(() => {
     if (missing) shell.reload();
     // Once: a thing that is really gone must not be asked for again and again.
   }, [missing]);
 
+  if (elsewhere) return <Notice>{t("board.elsewhere", { machine })}</Notice>;
   if (!thing) return ready ? <BoardCard item={{ ref, w: 1, h: 1 }} thing={undefined} ready /> : <Loading small />;
   const app = kind === "widget" ? shell.apps.find((a) => a.widgets.some((w) => w.id === id))?.id : id;
   const open = () => {

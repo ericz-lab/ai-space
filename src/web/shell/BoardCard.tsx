@@ -8,10 +8,10 @@ import { Loading, Notice } from "../States.tsx";
 import { useAppearance } from "../theme.ts";
 import { Icon, Widget } from "../Tiles.tsx";
 import { updateWidget, useComponents, useWidgets } from "./board-data.ts";
-import { canFrame } from "./board-rules.ts";
 import ComponentFrame, { TallComponent } from "./ComponentFrame.tsx";
 import { type ShellApi, useShell } from "./context.ts";
 import type { Route } from "./route.ts";
+import { canFrame } from "./shell-rules.ts";
 
 /** One card of a dashboard: a widget, an app, a component, a conversation or another dashboard. */
 
@@ -167,8 +167,10 @@ const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-
 /** A whole app: its live frame, or its icon with Open; a tab where it cannot be framed. */
 function AppCard({ thing, live, onLive, onOpen }: { thing: Thing; live: boolean; onLive?: () => void; onOpen?: () => void }) {
   const { t } = useLang();
-  const url = useShell().appUrl(thing.id);
-  const framed = url !== undefined && canFrame(url, location.href);
+  const { apps, appUrl } = useShell();
+  const url = appUrl(thing.id);
+  const app = apps.find((a) => a.id === thing.id);
+  const framed = !!app && url !== undefined && canFrame(app, url, location);
   // The address stays as it first was: another accent or a nearer road must not reload what the person is doing.
   const first = useRef(url);
   return (

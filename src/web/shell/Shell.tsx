@@ -34,6 +34,7 @@ import Search from "./Search.tsx";
 import { useShellData } from "./shell-data.ts";
 import { NO_PANE, type PaneState, type Panes, oldLink, oldPage, paneKey, panes as panesOf, somethingWaits, withPane, withTab } from "./shell-rules.ts";
 import Talk from "./Talk.tsx";
+import { primeStart, putWords, revealIn } from "./talk-state.ts";
 import ToolView from "./ToolView.tsx";
 
 /** Below this the rail is a drawer and the right pane covers the page (shell.css has the same width). */
@@ -48,7 +49,7 @@ const KEPT_APPS = 4;
  * Pages whose own head leaves room for the phone's menu button (`--sh-lead`, shell.css); the others
  * get a row for it above them.
  */
-const OWN_HEAD = (r: Route) => r.at === "app" || r.at === "all" || r.at === "inbox" || r.at === "settings" || (r.at === "tool" && r.name !== "orders" && r.name !== "develop" && r.name !== "pages");
+const OWN_HEAD = (r: Route) => r.at === "start" || r.at === "talk" || r.at === "dashboard" || r.at === "app" || r.at === "all" || r.at === "inbox" || r.at === "settings" || (r.at === "tool" && r.name !== "orders" && r.name !== "develop" && r.name !== "pages");
 
 function usePhone(): boolean {
   const [phone, setPhone] = useState(() => typeof matchMedia === "function" && matchMedia(PHONE).matches);
@@ -84,12 +85,10 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   const [route, setRoute] = useState<Route>(() => parseRoute(location.hash) ?? { at: "start" });
   const routeRef = useRef(route);
   const [drawer, setDrawer] = useState(false);
-  const [draft, setDraft] = useState<ShellApi["draft"]>(null);
   const show = useCallback((r: Route) => {
     routeRef.current = r;
     setRoute(r);
     setDrawer(false);
-    if (r.at !== "start") setDraft(null);
   }, []);
   const go = useCallback((r: Route) => {
     const hash = routeHash(r);
@@ -99,7 +98,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   /** A new conversation with words for its box; `send` when the person already asked for them to go. */
   const compose = useCallback((r: Route, text: string, send: boolean) => {
     go(r);
-    setDraft((d) => ({ id: (d?.id ?? 0) + 1, text, send }));
+    primeStart({ text, send });
   }, []);
   // A fragment that is not a route is a link of the old panel's: it waits for the agents, which it may name.
   const [link, setLink] = useState<string | null>(null);
@@ -249,7 +248,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
 
   const openNew = () => {
     savePane("start", () => NO_PANE);
-    setDraft(null);
+    primeStart(null);
     go({ at: "start" });
   };
   const open = (e: Entry) => go(e.route);
@@ -377,7 +376,13 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     wasDrawer.current = drawer;
   }, [drawer]);
 
-  const api: ShellApi = { route, go, apps, agents, conversations, machines: data.machines, dashboards, rail, setRail, reload, openTab, loaded, draft, appUrl };
+  const putDraft = (text: string, conversation: string | null) => {
+    const to = conversation ?? (route.at === "talk" ? route.id : null);
+    if (!to) return compose({ at: "start" }, text, false);
+    go({ at: "talk", id: to });
+    putWords(to, text);
+  };
+  const api: ShellApi = { route, go, apps, agents, conversations, machines: data.machines, dashboards, rail, setRail, reload, openTab, loaded, putDraft, appUrl };
   const waits = somethingWaits(conversations);
   const railBox = (
     <Rail
@@ -477,7 +482,11 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
             pins={pins}
             beside={searching === "beside"}
             onClose={() => setSearching(null)}
-            onPick={(e) => (searching !== "beside" ? open(e) : e.kind === "app" || e.kind === "talk" ? openTab({ kind: e.kind, id: e.id }) : undefined)}
+            onPick={(e, seq) => {
+              if (seq !== undefined) revealIn(e.id, seq);
+              if (searching !== "beside") open(e);
+              else if (e.kind === "app" || e.kind === "talk") openTab({ kind: e.kind, id: e.id });
+            }}
           />
         )}
         {adding && (

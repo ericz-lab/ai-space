@@ -27,7 +27,8 @@ export default function Search({ entries, pins, beside, onPick, onClose }: {
   pins: Entry[];
   /** Choosing what to open beside the page: apps and conversations only. */
   beside?: boolean;
-  onPick: (e: Entry) => void;
+  /** `seq`: the message the words were found in. */
+  onPick: (e: Entry, seq?: number) => void;
   onClose: () => void;
 }) {
   const { t } = useLang();
@@ -74,7 +75,7 @@ export default function Search({ entries, pins, beside, onPick, onClose }: {
   const pick = (r: SearchRow | undefined) => {
     if (!r) return;
     onClose();
-    onPick(r.entry);
+    onPick(r.entry, r.seq);
   };
   const label = t(beside ? "shell.search.beside" : "shell.search.placeholder");
   return (

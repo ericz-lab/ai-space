@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DashboardView } from "../../space/dashboards/types.ts";
-import { BoardDraft, type SaveAnswer, addItem, canFrame, columnsFor, moveItem, openLive, resizeItem } from "./board-rules.ts";
+import { BoardDraft, type SaveAnswer, addItem, columnsFor, moveItem, openLive, resizeItem } from "./board-rules.ts";
 
 const item = (id: string) => ({ id, ref: `app:${id}`, w: 1, h: 1 });
 const board = (ids: string[], updatedAt: number): DashboardView => ({ id: "home", title: "Home", items: ids.map(item), createdAt: 1, updatedAt });
@@ -21,22 +21,6 @@ test("a card moves within the ends of the list, and a size within the grid", () 
 test("a fifth whole app takes the place of the one opened longest ago", () => {
   expect(openLive(["a", "b", "c", "d"], "e")).toEqual(["b", "c", "d", "e"]);
   expect(openLive(["a", "b", "c", "d"], "a")).toEqual(["b", "c", "d", "a"]);
-});
-
-test("an app is framed only on the page's own site", () => {
-  const cases: [string, string, boolean][] = [
-    ["/_space/apps/todo", "https://space.example.com/next", false],
-    ["/_space/connections/c/apps/todo", "http://127.0.0.1:8700/next", false],
-    ["https://todo.example.com/", "https://space.example.com/next", true],
-    ["https://todo.lan.example.com:8443/", "https://space.example.com/next", true],
-    ["https://example.org/", "https://space.example.com/next", false],
-    ["http://127.0.0.1:4010/", "http://127.0.0.1:8700/next", true],
-    ["http://127.0.0.1:4010/", "http://localhost:8700/next", false],
-    ["http://todo.example.com/", "https://space.example.com/next", false],
-    ["/_space/apps/todo", "aispace-ui://space-1/next", false],
-    ["javascript:alert(1)", "https://space.example.com/next", false],
-  ];
-  for (const [href, page, ok] of cases) expect([href, page, canFrame(href, page)]).toEqual([href, page, ok]);
 });
 
 describe("editing", () => {

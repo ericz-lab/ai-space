@@ -5,8 +5,8 @@ import { score } from "../../space/shortcuts/ranking.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import type { Entry } from "./entries.tsx";
 
-/** `snippet`: the message that holds the words, when no name does. */
-export type SearchRow = { entry: Entry; snippet?: string };
+/** `snippet`: the message that holds the words, when no name does; `seq`: its place in the conversation. */
+export type SearchRow = { entry: Entry; snippet?: string; seq?: number };
 
 /** Named entries, best first, at most this many; then the messages. */
 const MAX_NAMED = 12;
@@ -31,7 +31,7 @@ export function hitRows(hits: SessionHit[], conversations: ConversationView[], e
   const out = new Map<string, SearchRow>();
   for (const h of hits) {
     const c = conversations.find((x) => !x.machine && x.sid === h.sid && x.agent === h.agent);
-    if (c && !out.has(c.id)) out.set(c.id, { entry: entry(c), snippet: h.snippet });
+    if (c && !out.has(c.id)) out.set(c.id, { entry: entry(c), snippet: h.snippet, seq: h.seq });
   }
   return [...out.values()];
 }

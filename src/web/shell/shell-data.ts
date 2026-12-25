@@ -13,6 +13,7 @@ import { BUILTIN_ICONS, type BuiltinIcons } from "../../space/panel/builtin-icon
 import { type AgentInfo, type AppInfo, getJson, sendJson } from "../api.ts";
 import { pollWhileVisible } from "../poll.ts";
 import { watchWhileVisible } from "../watch-stream.ts";
+import { useBoardNews } from "./board-data.ts";
 import { mergeRail } from "./shell-rules.ts";
 
 const conversation: Decoder<ConversationView> = object({
@@ -173,6 +174,9 @@ export function useShellData() {
       unpoll();
     };
   }, []);
+
+  // An agent, or another window, changed a dashboard or the rail.
+  useBoardNews(() => void readDashboards());
 
   const railRef = useRef(rail);
   railRef.current = rail;

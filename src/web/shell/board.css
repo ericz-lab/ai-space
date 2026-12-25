@@ -1,6 +1,6 @@
 /* The shell's dashboards, the cards on them and in conversations (docs/dashboards.md). Imported by ../styles.css. */
 .bd { height: 100%; overflow: auto; box-sizing: border-box; padding: 20px 28px 48px; }
-.bd-bar { display: flex; align-items: center; gap: 14px; min-height: 40px; margin-bottom: 16px; }
+.bd-bar { display: flex; align-items: center; gap: 14px; min-height: 40px; margin-bottom: 16px; padding-left: var(--sh-lead, 0px); }
 .bd-bar h1, .bd-name { margin: 0; font: inherit; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.3; color: var(--text); min-width: 0; }
 .bd-bar h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bd-name { padding: 0; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 24%, transparent); border-radius: 0; background: none; field-sizing: content; max-width: 40vw; }

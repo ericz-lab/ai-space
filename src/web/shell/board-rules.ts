@@ -29,23 +29,6 @@ export const MAX_LIVE = 4;
 /** The live cards after `id` was opened: the one opened longest ago gives way. */
 export const openLive = (live: string[], id: string): string[] => [...live.filter((x) => x !== id), id].slice(-MAX_LIVE);
 
-const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/;
-/** The last two labels of a host name, a close stand-in for its registrable domain; an address is itself. */
-const siteOf = (host: string) => (LOOPBACK.test(host) || /^[\d.]+$/.test(host) || host.startsWith("[") ? host : host.split(".").slice(-2).join("."));
-
-/**
- * Whether the app at `href` can run in a frame of this page. An app's own sign-in is a cookie that is
- * sent only when both are on one site. An installed app (`/_space/…`) opens through the gateway's
- * sign-in page, which refuses every frame (packages/gateway.ts). A refused frame tells the page
- * nothing, so it is decided here.
- */
-export function canFrame(href: string, page: string): boolean {
-  if (!URL.canParse(href, page)) return false;
-  const at = new URL(page);
-  const to = new URL(href, at);
-  return /^https?:$/.test(at.protocol) && to.protocol === at.protocol && !to.pathname.startsWith("/_space/") && siteOf(to.hostname) === siteOf(at.hostname);
-}
-
 export type Edit = (d: { title: string; items: DashboardItem[] }) => { title: string; items: DashboardItem[] };
 /** The Server's answer to a save: the new dashboard, the newer one that was there already, a refusal, or no answer. */
 export type SaveAnswer = { saved: DashboardView } | { newer: DashboardView } | { refused: string } | { failed: string };

@@ -1087,7 +1087,11 @@ The unified shell (docs/unified-shell.md), served at `/next` by the panel's own 
 - `shell-data.ts` (apps, agents, conversations with their stream, dashboards and the rail, read and kept fresh), `entries.tsx` (everything that can be opened as one list, and its icon)
 - its rules without React: `shell-rules.ts` (marks, order, panes, old links, which address a frame can show), `search-rules.ts` (what Search lists)
 - `Rail.tsx` with `RailMenu.tsx` (the row menu, long press, arrow keys), `All.tsx`, `Search.tsx`, `Pane.tsx` (tabs, drag edge), `AppView.tsx` (an app in a frame, or why not), `ToolView.tsx` (the built-in tools and Settings with the props App.tsx gives them)
-- `Talk.tsx`, `ShowCard.tsx`, `CodeTab.tsx`, `ComponentFrame.tsx`, `Dashboard.tsx`, `Permissions.tsx` (the regions)
+- `Talk.tsx` (any conversation by its id: its stream, messages, record and rewind; without an id the start), `Start.tsx` (the start: who answers, the first message, App, Dashboard and Project), `TalkHead.tsx` (the title and its menu), `TalkMenu.tsx` (a menu with sub-menus and its keys), `TalkComposer.tsx` (Develop's message box with one permission and one round button), `CodeTab.tsx` (Changes, Files, Terminal and Preview of a Develop session in the pane)
+- `TalkTranscript.tsx` (the turns, the line of their work, follow and jump to newest), `TalkBlocks.tsx` (a request to allow, a child conversation, a delivered result, an app to open; an agent's and an app's mark)
+- `talk-turns.ts` (how a turn is laid out: pure), `talk-state.ts` (what the page knows beyond the list: runs begun here, ended turns, the queue, sending, a conversation's choices, words and hits handed over), `talk-live.ts` (hooks: transcript, running turn, a child's questions, level, models, background work)
+- `Dashboard.tsx` (a dashboard and its editing), `BoardCard.tsx` (one card), `BoardAdd.tsx` (the Add list), `ShowCard.tsx` (a `[[show …]]` card in a conversation), `ComponentFrame.tsx` (a component's sandboxed frame), `board-data.ts` (reads, saves, the news), `board-rules.ts` (the grid and a draft: pure)
+- `Permissions.tsx` with `perms-rules.ts` (Settings › Permissions; also in the older Settings)
 - `shell.css`, `talk.css`, `board.css`, `perms.css`; `strings/` (each part's words, en and zh, merged into the panel's dictionary); `test-lists.ts` (small lists for the tests)
 
 ### src/web/assistant-widget/
@@ -1143,15 +1147,6 @@ The Remote Desktop window: another machine's screen in the panel (docs/desktop.m
 ### src/web/ui-kit/kit.css
 
 Space Tiles, the built-in apps' stylesheet (docs/ui-kit.md); `src/space/ui-kit.ts` serves it at `/_space/ui.css`, and the package gateway answers the same path.
-
-### src/web/shell/
-
-The conversation of the shell (docs/unified-shell.md#as-built-the-conversation), drawn with Develop's transcript, message box and panels:
-
-- `Talk.tsx` (any conversation by its id: its stream, messages, record and rewind; without an id the start), `Start.tsx` (the start: who answers, the first message, App, Dashboard and Project), `TalkHead.tsx` (the title and its menu), `TalkMenu.tsx` (a menu with sub-menus and its keys), `TalkComposer.tsx` (Develop's message box with one permission and one round button), `CodeTab.tsx` (Changes, Files, Terminal and Preview of a Develop session in the pane)
-- `TalkTranscript.tsx` (the turns, the line of their work, follow and jump to newest), `TalkBlocks.tsx` (a request to allow, a child conversation, a delivered result, an app to open; an agent's and an app's mark)
-- `talk-turns.ts` (how a turn is laid out: pure), `talk-state.ts` (what the page knows beyond the list: runs begun here, ended turns, the queue, sending, a conversation's choices, words and hits handed over), `talk-live.ts` (hooks: transcript, running turn, a child's questions, level, models, background work)
-- `talk.css` (`tk-`), `strings/talk.ts` (`talk.`)
 
 ### src/web/widgets/
 

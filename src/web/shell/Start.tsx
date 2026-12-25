@@ -22,9 +22,6 @@ const ASSISTANT = "space/assistant";
 /** Agents a person does not begin with: they answer from a page of their own. */
 const BEHIND = new Set([DEVELOPER, "space/ui-fixer", "space/page-editor"]);
 
-/** The shell's drafts already taken: coming back to the start does not send one again. */
-const taken = new WeakSet<object>();
-
 /**
  * A new conversation: the question, the box, and one line of beginnings. The first message makes the
  * conversation and gives it its address; the answer goes on streaming there.
@@ -114,13 +111,6 @@ export default function Start({ agent, machine, onStandIn }: {
     if (prime.send && prime.text) void send({ message: prime.text, images: [] }, prime.intentId).then((e) => setError(e ?? ""));
     else if (prime.text) setPrefill({ text: prime.text });
   }, [prime]);
-  const drafted = shell.draft;
-  useEffect(() => {
-    if (!drafted || taken.has(drafted)) return;
-    taken.add(drafted);
-    if (drafted.send) void send({ message: drafted.text, images: [] }).then((e) => setError(e ?? ""));
-    else setPrefill({ text: drafted.text });
-  }, [drafted]);
 
   const begin = (key: Key) => {
     primeStart(null);

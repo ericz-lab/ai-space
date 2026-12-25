@@ -1,6 +1,6 @@
 # AGENTS.md - AI Agent Coding Guide
 
-Read this before changing code in the ai-space repository. Human contributors follow the same rules. It holds only what every task needs; the detail lives in `docs/`.
+Read this before changing code in the ai-space repository. Human contributors follow the same rules. The detail lives in `docs/`.
 
 ## Project Snapshot
 
@@ -15,11 +15,11 @@ English is the default language of this repository. Write code identifiers, comm
 ## Work Style
 
 - Keep changes focused on one problem.
-- Prefer existing patterns in the file or nearby module over new abstractions.
+- Prefer the patterns nearby over new abstractions.
 - Avoid unrelated formatting, renames, dependency changes, or broad rewrites.
 - Add or update tests when behavior changes.
 - Update docs when setup, commands, or user-facing behavior changes.
-- Follow [docs/time.md](docs/time.md) when creating or changing time fields, date inputs, scheduling or calendar-based reports, including app-facing contracts.
+- Follow [docs/time.md](docs/time.md) when creating or changing time fields, date inputs, scheduling or calendar-based reports, also in contracts for apps.
 - For new features, larger refactors, new dependencies, or runtime changes, open an issue or state the motivation in the PR description before starting.
 - Run the local checks in [Validation](#validation) before every push. Do not push unverified code.
 
@@ -61,7 +61,9 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/bus/` - events and calls between apps; docs/events.md
 - `src/space/chat/` - conversations for apps' pages; docs/chat.md
 - `src/space/checks/` - the `checks:` manifest section; docs/app-spec.md
+- `src/space/components/` - components agents make; docs/dashboards.md
 - `src/space/conversations/` - the conversation list; docs/unified-shell.md
+- `src/space/dashboards/` - dashboards and the rail; docs/dashboards.md
 - `src/space/deploy/` - the `deploy:` manifest section and `space app deploy`; docs/app-spec.md
 - `src/space/desktop/` - another machine's screen in the panel; docs/desktop.md
 - `src/space/develop/` - the Develop page's projects and sessions; docs/develop.md
@@ -117,7 +119,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 
 Types: `feat` (a new feature), `fix` (a bug fix), `docs` (documentation only), `chore` (build, release, dependency bumps, tooling config, housekeeping), `refactor` (neither fixes a bug nor adds a feature), `perf`, `test`, `style` (formatting only), `ci` (CI configuration and scripts), `build` (build system or external dependencies), `hardening` (security hardening, permission tightening, path isolation), `revert`.
 
-Examples: `feat(zai): add GLM-5.3-Flash Coding Plan support (#2185)`, `docs: add security policy`. Not: `update stuff`, `Fix: Bug`.
+Examples: `feat(zai): add GLM-5.3-Flash Coding Plan support (#2185)`, `docs: add security policy`.
 
 ## Validation
 
@@ -152,5 +154,4 @@ Some directories have checks of their own, outside `bun run check`; their caveat
 - Do not add dependencies without clear project benefit.
 - Do not commit `.env` files, secrets, tokens, or personal data.
 - Do not overwrite remote branches with `git push --force`; use `--force-with-lease` when a rewrite is intended.
-- Do not ignore review feedback; decline out-of-scope suggestions with a reason, never silently.
-- Do not surface-patch recurring review findings; repeated fix requests usually indicate a design issue, so find and fix the root cause.
+- Do not ignore review feedback; decline out-of-scope suggestions with a reason. A finding that recurs usually indicates a design issue: fix the root cause.

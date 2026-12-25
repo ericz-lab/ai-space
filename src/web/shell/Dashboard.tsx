@@ -8,8 +8,9 @@ import { useConfirm } from "../Window.tsx";
 import BoardAdd from "./BoardAdd.tsx";
 import BoardCard, { type Thing, useThings } from "./BoardCard.tsx";
 import { newItemId, saveBoard, useBoardNews } from "./board-data.ts";
-import { BoardDraft, MAX_LIVE, addItem, canFrame, columnsFor, moveItem, openLive, resizeItem } from "./board-rules.ts";
+import { BoardDraft, MAX_LIVE, addItem, columnsFor, moveItem, openLive, resizeItem } from "./board-rules.ts";
 import { useShell } from "./context.ts";
+import { canFrame } from "./shell-rules.ts";
 
 /** A row's height and the gap, as board.css has them. */
 const ROW = 132;
@@ -72,7 +73,10 @@ function Board({ saved }: { saved: DashboardView }) {
   // The first whole apps run at once; opening another lets the oldest one go.
   const whole = items.filter((i) => i.ref.startsWith("app:") && (i.w > 1 || i.h > 1));
   const [opened, setOpened] = useState<string[] | null>(null);
-  const framed = whole.filter((i) => canFrame(shell.appUrl(i.ref.slice(4)) ?? "javascript:", location.href)).map((i) => i.id);
+  const framed = whole.filter((i) => {
+    const app = shell.apps.find((a) => a.id === i.ref.slice(4)), url = shell.appUrl(i.ref.slice(4));
+    return app && url && canFrame(app, url, location);
+  }).map((i) => i.id);
   const live = opened ?? framed.slice(0, MAX_LIVE);
 
   const move = (i: DashboardItem, to: number) => {

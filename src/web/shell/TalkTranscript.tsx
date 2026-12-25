@@ -121,7 +121,7 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
             case "text":
               return <Markdown key={b.id} text={b.text} live={b.live} />;
             case "show":
-              return <div key={b.id} className="tk-show"><ShowCard kind={b.show.kind} id={b.show.id} /></div>;
+              return <div key={b.id} className="tk-show"><ShowCard kind={b.show.kind} id={b.show.id} machine={view.machine} /></div>;
             case "child": {
               // Known by its number alone (a peer's, one that is gone): its conversation stands under the turn it began in, if there is one.
               const of = b.view ?? delegations.get(b.delegation);
