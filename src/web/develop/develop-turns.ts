@@ -239,10 +239,14 @@ export class TurnBuilder {
       // The transcript route's marks (docs/develop.md#transcript): added to a running run, or the start of one.
       const steered = ev.steer === true;
       const own = !steered && (rec(ev.turn) !== undefined || num(ev.snapshot) !== undefined);
+      // What Claude Code writes to the model itself (a picture's size, a skill's text): `isMeta` in its
+      // record, `isSynthetic` in its live stream. A job's report comes marked the same and is shown.
+      const ownNote = ev.isSynthetic === true;
       if (typeof content === "string") {
         const notice = taskNotice(content);
         if (notice) return void this.current(at).steps.push({ kind: "notice", id: `notice:${++this.serial}`, text: notice.line, detail: notice.detail });
         if (INTERRUPTED.test(content.trim())) return this.interrupted(at);
+        if (ownNote) return;
         if (isPersonText(content)) {
           if (steered) return this.steer(content, at);
           this.markStarted(this.person(content, at, own), ev);
@@ -267,6 +271,7 @@ export class TurnBuilder {
       if (results.length || parent) return;
       const text = blocks.filter((b) => b.type === "text").map((b) => str(b.text) ?? "").join("");
       if (INTERRUPTED.test(text.trim())) return this.interrupted(at);
+      if (ownNote) return;
       const pictures = blocks.filter((b) => b.type === "image").length;
       if (isPersonText(text) || pictures) {
         const said = text || `[${pictures} image${pictures > 1 ? "s" : ""}]`;
