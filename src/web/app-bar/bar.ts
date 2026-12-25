@@ -9,7 +9,9 @@
 import { BAR_LIMITS, PRESS_MS, type BarItem, type BarOption, EMBEDDER_SLOT, barTheme, pageMessage, readShell, trustsParent } from "../../space/app-bar.ts";
 
 const OFF = ':disabled, [aria-disabled="true"]';
-const PARTS = "button, a[href], [role=tab], [role=button]";
+const PARTS = "button, a[href], summary, [role=tab], [role=button]";
+/** Fields a line of the bar can stand for; a date or a range stays the page's own. */
+const WRITTEN = ["text", "search", "email", "url", "tel", "number"];
 const SEARCHES = "[type=search], [enterkeyhint=search], [role=searchbox], [role=search] *";
 /** How long the page waits for the shell before it shows its own header again. */
 const WAIT_MS = 3000;
@@ -49,7 +51,14 @@ const words = (el: HTMLElement): string => {
   while (walk.nextNode()) if (!walk.currentNode.parentElement?.closest('[aria-hidden="true"], [hidden]')) said.push(walk.currentNode.nodeValue ?? "");
   return clip(said.join(" "));
 };
-const labelOf = (el: HTMLElement) => clip(el.getAttribute("aria-label") || words(el) || el.title || el.getAttribute("placeholder"));
+/** What the control is called; a list's choices are not its name, and a field may be named by its label. */
+const labelOf = (el: HTMLElement) => {
+  const field = el instanceof HTMLSelectElement || el instanceof HTMLInputElement, named = field ? el.labels?.[0] : undefined;
+  const own = el instanceof HTMLSelectElement ? "" : words(el);
+  // A label around a list holds its choices too.
+  const said = named ? [...named.childNodes].filter((n) => !n.contains(el)).map((n) => (n instanceof HTMLElement ? words(n) : n.textContent)).join(" ") : "";
+  return clip(el.getAttribute("aria-label") || own || said || el.title || el.getAttribute("placeholder"));
+};
 /** Not hidden by the page itself: a folded header still lays its controls out. */
 const shown = (el: Element): boolean => el.getClientRects().length > 0;
 const pressed = (el: Element): boolean | undefined => {
@@ -95,7 +104,10 @@ function optionOf(el: HTMLElement): BarOption {
 function itemOf(el: HTMLElement): BarItem | null {
   const base = { id: idOf(el), label: labelOf(el), ...(el.matches(OFF) ? { disabled: true } : {}) };
   // A secret stays in the page, which draws it as dots.
-  if (el instanceof HTMLInputElement && el.type === "password") return null;
+  if (el instanceof HTMLInputElement && !WRITTEN.includes(el.type)) {
+    const text = labelOf(el) || clip(el.value), tick = el.type === "checkbox" || el.type === "radio";
+    return tick || el.type === "file" || el.type === "button" || el.type === "submit" ? { ...base, label: text, kind: "button", text, ...(tick ? { on: el.checked } : {}) } : null;
+  }
   if (el instanceof HTMLInputElement) return { ...base, kind: el.matches(SEARCHES) ? "search" : "field", hint: clip(el.placeholder), value: el.value.slice(0, BAR_LIMITS.value) };
   if (el instanceof HTMLSelectElement) return { ...base, label: labelOf(el), kind: "select", options: [...el.options].slice(0, BAR_LIMITS.options).map((o, i) => ({ id: String(i), label: clip(o.label), on: o.selected, ...(o.disabled ? { disabled: true } : {}) })) };
   if (!el.matches(PARTS)) {
@@ -308,6 +320,7 @@ addEventListener("message", (e) => {
 });
 // What a width hides or shows changes no attribute.
 addEventListener("resize", soon);
+addEventListener("change", soon);
 addEventListener("pagehide", () => shell && parent.postMessage(pageMessage({ type: "bye" }), shell));
 // Kept in the back/forward cache: the shell was told goodbye.
 addEventListener("pageshow", (e: PageTransitionEvent) => e.persisted && parent.postMessage(pageMessage({ type: "hello" }), "*"));
