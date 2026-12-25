@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadDevelopTranscript, loadRun, loadTranscript, type SessionView } from "../develop-api.ts";
 import { LiveTurn, buildTurns, messagesToEvents, turnsBeforeRun, type DevTurn, type TurnEnd } from "../develop-turns.ts";
 import { followRun, type LiveRun, routeAt } from "../../run-follow.ts";
@@ -12,9 +12,18 @@ import type { RunTap } from "../composer/session-report.ts";
  */
 
 /** A followed run: what `useLiveRun` knows, with the turn it is so far in place of its steps, and the turn it was once it ended. */
-export type DevelopRun = Omit<LiveRun, "steps"> & { turn: DevTurn | null; ended: DevTurn | null; /** The stream dropped and is being had again. */ retrying?: boolean; /** The run whose end is known here: `ended` is its turn, or null when the Space holds nothing of it any more. */ over?: string };
+export type DevelopRun = Omit<LiveRun, "steps"> & { turn: DevTurn | null; ended: DevTurn | null; /** The stream dropped and is being had again. */ retrying?: boolean; /** The run whose end is known here: `ended` is its turn, or null when the Space holds nothing of it any more. */ over?: string; /** Follow it again after `error`. */ again: () => void };
+type Followed = Omit<DevelopRun, "again">;
 
 const endOf = (status: string | undefined): Exclude<TurnEnd, "running"> => (status === "done" ? "done" : status === "stopped" || status === "interrupted" ? "interrupted" : "failed");
+
+/** The run as its Space keeps it; null when that Space has none of the id. A Space that could not say (a peer that is away) is an error, not an end. */
+export async function readRun(base: string, runId: string, signal?: AbortSignal): Promise<Record<string, unknown> | null> {
+  const r = await fetch(routeAt(base, `/runs/${encodeURIComponent(runId)}`), { signal });
+  const body = fieldsOrNull(await r.json().catch(() => null));
+  if (!r.ok && r.status !== 404) throw new Error(typeof body?.error === "string" ? body.error : `HTTP ${r.status}`);
+  return fieldsOrNull(body?.run);
+}
 
 /**
  * Follow a run while `active` and it runs on the server, as `useLiveRun` does, building its turn.
@@ -23,13 +32,15 @@ const endOf = (status: string | undefined): Exclude<TurnEnd, "running"> => (stat
  * `late`: a run that already ended is played from its kept events all the same.
  */
 export function useDevelopRun(base: string | null, runId: string | null, active: boolean, onEnd?: () => void, tap?: RunTap, late = false): DevelopRun {
-  const [state, setState] = useState<DevelopRun>({ live: false, message: null, error: "", turn: null, ended: null });
+  const [state, setState] = useState<Followed>({ live: false, message: null, error: "", turn: null, ended: null });
   const endRef = useRef(onEnd);
   endRef.current = onEnd;
   const tapRef = useRef(tap);
   tapRef.current = tap;
   const shown = useRef(runId);
   shown.current = runId;
+  const [tries, setTries] = useState(0);
+  const again = useCallback(() => setTries((n) => n + 1), []);
   useEffect(() => {
     if (!base || !runId || !active) {
       setState((s) => ({ live: false, message: null, error: "", turn: null, ended: s.ended, over: s.over }));
@@ -40,8 +51,7 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
     const report = tapRef.current;
     let gone = false;
     (async () => {
-      const r = await fetch(routeAt(base, `/runs/${encodeURIComponent(runId)}`), { signal: ctrl.signal });
-      const run = fieldsOrNull(fieldsOrNull(await r.json().catch(() => null))?.run);
+      const run = await readRun(base, runId, ctrl.signal);
       if (gone) return;
       if (run?.status !== "running" && !(late && run)) {
         if (late) setState((s) => ({ ...s, over: runId }));
@@ -86,8 +96,8 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       gone = true;
       ctrl.abort();
     };
-  }, [base, runId, active]);
-  return state;
+  }, [base, runId, active, tries]);
+  return { ...state, again };
 }
 
 /**

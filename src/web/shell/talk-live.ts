@@ -66,6 +66,8 @@ export type Live = {
   runId: string | null;
   /** The stream dropped and is being had again, or was lost. */
   link: "ok" | "retrying" | "lost";
+  /** Have a lost stream again. */
+  again: () => void;
   /** Its runtime no longer has it: the words may be read, not gone on with. */
   kept: boolean;
   /** Why there is no transcript, or how the newest turn failed. */
@@ -93,7 +95,10 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
   useEffect(() => {
     if (run.over) sawEnd(view.id, run.over, run.ended);
   }, [run.over]);
-  // A run the list calls working that this Space no longer has going: over, though nobody saw its end.
+  // A lost run the list says is over: nobody here saw its end, and the transcript tells it.
+  useEffect(() => {
+    if (run.error && runId && runId === view.runId && view.state !== "working" && view.state !== "needs-you") sawEnd(view.id, runId, null);
+  }, [run.error, runId, view.runId, view.state]);
   const [failure, setFailure] = useState("");
   useEffect(() => {
     setFailure("");
@@ -110,7 +115,7 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
   }, [history, k.ended, sid, error, jobs]);
   const live = run.live ? run.turn : null;
   const before = useMemo(() => (turns && run.live ? turnsBeforeRun(turns, run.message) : turns), [turns, run.live, run.message]);
-  return { history: before, messages: history?.messages ?? [], live, running, runId, link: run.retrying ? "retrying" : run.error ? "lost" : "ok", kept: !!history?.kept, error: history ? failure : error || failure, report };
+  return { history: before, messages: history?.messages ?? [], live, running, runId, link: run.retrying ? "retrying" : run.error ? "lost" : "ok", again: run.again, kept: !!history?.kept, error: history ? failure : error || failure, report };
 }
 
 /** A child's running turn, followed only while it waits for the person: its questions are answered in the parent. */
