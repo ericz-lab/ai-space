@@ -154,6 +154,19 @@ test("a turn an app starts is held to a level the person set, and left alone whe
   expect(service.clip("notes/librarian", undefined)).toBe("plan");
 });
 
+test("a member held to the level the person gave it, or gave up for the Space's", () => {
+  const { service } = setup();
+  // As ai-space came: "Fix this" runs with Full.
+  expect(service.clip(FIXER, "bypassPermissions")).toBe("bypassPermissions");
+  service.set(agent(FIXER), { level: "edit" });
+  expect(service.clip(FIXER, "bypassPermissions")).toBe("acceptEdits");
+  service.set(agent(FIXER), { level: null });
+  expect(service.clip(FIXER, "bypassPermissions")).toBeUndefined();
+  // The team row says ask, the nearest it has to plan.
+  service.set(agent(ENGINEER), { level: "plan" });
+  expect(service.clip(ENGINEER, undefined)).toBe("plan");
+});
+
 describe("a switch in a running turn", () => {
   const run = { agent: "notes/librarian", runId: "r1" };
   const ask = { title: "Install Notes" };

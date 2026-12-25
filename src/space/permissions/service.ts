@@ -55,12 +55,12 @@ export class PermissionService {
   }
 
   /**
-   * The mode a turn an app asked for runs in: the app's, but no wider than a level the person set for the
-   * agent, its app or the Space. Where nobody set one, the mode stays what the app says, as it always was.
+   * The mode a turn that an app or ai-space itself asked for runs in: the one asked, but no wider than a level the person set for the
+   * agent, its app or the Space. Where nobody set one, the mode stays as asked, as it always was.
    */
   clip(agent: string, mode: string | undefined): string | undefined {
     const { level, from } = this.resolve({ agent });
-    if (!this.decided(from.level)) return mode;
+    if (!this.decided(from.level) && !this.tookBack({ kind: "agent", ref: agent })) return mode;
     const asked = LEVELS.find((l) => LEVEL_MODE[l] !== undefined && LEVEL_MODE[l] === mode) ?? "ask";
     const clipped = narrower(asked, level);
     return clipped === asked ? mode : LEVEL_MODE[clipped];
@@ -185,6 +185,12 @@ export class PermissionService {
     const row = this.deps.store.get(scope);
     const member = this.member(scope);
     return !!row?.policy.level && (!member || row.memberLevel === member.permission);
+  }
+
+  /** Whether the person gave a team member's own level up for the Space's, which counts also where that is still the default. */
+  private tookBack(scope: Scope): boolean {
+    const row = this.deps.store.get(scope);
+    return !!row?.changed && row.policy.level === null && row.memberLevel !== null && row.memberLevel === this.member(scope)?.permission;
   }
 
   /** The Space's or an app's level changed: write it to the team rows of the members that go with it. */

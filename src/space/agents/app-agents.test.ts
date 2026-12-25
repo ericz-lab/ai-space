@@ -13,6 +13,8 @@ import { agentSkillsPrompt, resolveAgentSkills, skillMeta } from "../skills.ts";
 import { createAgentRoutes } from "./api.ts";
 import { RunRegistry } from "./runs.ts";
 import { SessionStore } from "./sessions.ts";
+import { heldChat } from "./turn.ts";
+import type { Handler } from "../http.ts";
 
 const skill = (dir: string, name: string, description: string) => Bun.write(join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: "${description}"\n---\n# ${name}\n`);
 
@@ -154,20 +156,26 @@ console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
   await registry.set(await loadManifest(f.board));
   const db = new Database(":memory:");
   const clipped: [string, string | undefined][] = [];
-  const server = Bun.serve({
-    port: 0, hostname: "127.0.0.1",
-    routes: createAgentRoutes({
+  const routes = createAgentRoutes({
       ws: f.ws, registry, layout: new LayoutStore(db), sessions: new SessionStore(db), runs: new RunRegistry(db), runtimes: claudeOnly([process.execPath, cli]), sharedSkills: f.shared,
       callerApp: async (req) => (req.headers.has("authorization") ? "board" : null),
       clipMode: (agent, mode) => (clipped.push([agent, mode]), "acceptEdits"),
-    }),
   });
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes });
   const mode = async (headers: Record<string, string>) =>
     /MODE=(\w+)/.exec(await (await fetch(new URL("/api/agents/board/analyst/chat", server.url), { method: "POST", headers, body: JSON.stringify({ message: "hi", permissionMode: "bypassPermissions" }) })).text())?.[1];
   try {
     expect(await mode({ authorization: "Bearer tok-board" })).toBe("acceptEdits");
     expect(await mode({})).toBe("bypassPermissions");
     expect(clipped).toEqual([["board/analyst", "bypassPermissions"]]);
+    // A turn ai-space starts itself (an order, "Fix this") is held as well; one with a person's pick is not.
+    const chat = (routes["/api/agents/:app/:agent/chat"] as { POST: Handler }).POST;
+    const started = async (h: Handler) => {
+      const req = Object.assign(new Request("http://space.local/", { method: "POST", body: JSON.stringify({ message: "hi", permissionMode: "bypassPermissions" }) }), { params: { app: "board", agent: "analyst" } });
+      return /MODE=(\w+)/.exec(await (await h(req)).text())?.[1];
+    };
+    expect(await started(heldChat(chat))).toBe("acceptEdits");
+    expect(await started(chat)).toBe("bypassPermissions");
   } finally {
     server.stop(true);
     await removeTemp(f.home);

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { basename, join, relative } from "node:path";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, MemorySync, memoryDir, sessionReplyPort } from "./space/agents/index.ts";
+import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, MemorySync, memoryDir, sessionReplyPort, heldChat } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { appI18n } from "./space/panel/view.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
@@ -816,7 +816,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
     todo: () => todoSinkFor(todoPlaces),
     todoAt: (peer) => todoSinkFor(todoPlaces, peer),
-    fixer: fixerPort(localFixer(chatRoute, agentRuns), peerFixer((name) => {
+    fixer: fixerPort(localFixer(heldChat(chatRoute), agentRuns), peerFixer((name) => {
       const c = peers.get(name);
       return c ? (path, init) => c.request(path, init) : undefined;
     })),
@@ -848,7 +848,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     store: delegationStore,
     team,
     runs: agentRuns,
-    chat: chatRoute,
+    chat: heldChat(chatRoute),
     machines: delegateMachines,
     agentExists,
     orders: {
@@ -890,7 +890,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     store: ordersStore,
     team,
     runs: agentRuns,
-    chat: chatRoute,
+    chat: heldChat(chatRoute),
     decide: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: appModels.resolve(SPACE_APP, ORDERS_TOPIC_TAG).model, mode: "slim", tag: ORDERS_TOPIC_TAG, tools: [], timeoutMs: SORT_TIMEOUT_MS, maxTokens: 300, thinking: 0 }, { signal })),
     // A topic's goal check (docs/orders.md#goals): not the person's own call but a loop's, so the Space's daily budget may refuse it.
     evaluateGoal: (prompt, system, signal) => spaceCall(model, { prompt, system, model: appModels.resolve(SPACE_APP, ORDERS_GOAL_TAG).model, mode: "slim", tag: ORDERS_GOAL_TAG, tools: [], timeoutMs: GOAL_TIMEOUT_MS, maxTokens: 300, thinking: 0 }, { signal, budget: true }),
@@ -911,7 +911,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     store: ordersStore,
     team,
     runs: agentRuns,
-    chat: chatRoute,
+    chat: heldChat(chatRoute),
     agentExists,
     publish: publishSpace,
     notify: async (n) => {

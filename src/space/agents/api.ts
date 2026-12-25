@@ -141,7 +141,7 @@ export type AgentsApiOptions = {
    * `space/engineer`): a new conversation with it runs on this; absent or undefined, the default.
    */
   teamModel?: (agent: string) => string | null | undefined;
-  /** The mode an app's turn runs in: what it asked for, held to the level the person set (docs/permissions.md#the-level). Absent: as asked. */
+  /** The mode a turn runs in that an app or ai-space itself started (`TurnOptions.held`): what it asked for, held to the level the person set (docs/permissions.md#the-level). Absent: as asked. */
   clipMode?: (agent: string, mode: string | undefined) => string | undefined;
   /**
    * The run tokens of agents that may delegate (docs/orders.md#who-may-call): a turn of such an agent gets
@@ -743,15 +743,17 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const traits = kindTraits(runtime.kind);
         if (resumeAt && traits?.resumeAt !== "always" && !(traits?.resumeAt === "interactive" && body.interactive === true)) return error(501, `runtime ${runtime.name} cannot resume a conversation at an earlier message`);
         // The client answers approvals and may steer the turn: a live process (docs/runtimes.md#live-chat).
-        const interactive = body.interactive === true;
+        const asked = typeof body.permissionMode === "string" ? body.permissionMode : undefined;
+        const held = turnOptions(req).held === true;
+        const permissionMode = opts.clipMode && (held || (await opts.callerApp?.(req))) ? opts.clipMode(agent.id, asked) : asked;
+        // ai-space's own turn that gets less than it asked for has to be able to ask the person.
+        const interactive = body.interactive === true || (held && permissionMode !== asked);
         if (images.length && !supportsChatImages(runtime.kind, interactive)) {
           return error(400, traits?.chatImagesRefusal ?? "This runtime does not support chat images");
         }
         // A tier the runtime has no model for (DeepSeek Harness) leaves the runtime's own default.
         const tier = (MODEL_TIERS as readonly string[]).includes(selected.slice(selectedName.length + 1));
         const model = tier && !opts.runtimes.tierOptions({ all: true }).some((o) => o.value === selected) ? undefined : opts.runtimes.resolve(selected).model;
-        const asked = typeof body.permissionMode === "string" ? body.permissionMode : undefined;
-        const permissionMode = opts.clipMode && (await opts.callerApp?.(req)) ? opts.clipMode(agent.id, asked) : asked;
         if (body.effort !== undefined && !(CHAT_EFFORTS as readonly unknown[]).includes(body.effort)) return error(400, `effort must be one of ${CHAT_EFFORTS.join(", ")}`);
         const effort = body.effort as ChatEffort | undefined;
         const env: Record<string, string | undefined> = {
