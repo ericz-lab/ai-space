@@ -14,3 +14,11 @@ export type PageInfo = { page: PanelPage | "chat" | null; search?: string; embed
 export const PageContext = createContext<PageInfo>({ page: PAGE });
 
 export const usePage = () => useContext(PageContext);
+
+/**
+ * Whether a key pressed on `target` is not this window's: embedded, it shares the document with the
+ * shell's rail and right pane, whose keys its document-wide listener must leave alone. With the
+ * focus nowhere (the body) they stay the window's.
+ */
+export const keyIsElsewhere = (info: PageInfo, root: Pick<Element, "contains"> | null, target: EventTarget | null): boolean =>
+  !!info.embedded && target instanceof Element && target !== target.ownerDocument.body && !root?.contains(target);

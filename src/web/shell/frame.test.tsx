@@ -1,0 +1,113 @@
+import { afterAll, expect, test } from "bun:test";
+import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { BUILTIN_ICONS } from "../../space/panel/builtin-icons.ts";
+import { type Key, type Lang, LangContext, translate } from "../i18n.ts";
+import { keyIsElsewhere } from "../page-context.ts";
+import All from "./All.tsx";
+import AppView from "./AppView.tsx";
+import { type ShellApi, ShellContext } from "./context.ts";
+import { entries } from "./entries.tsx";
+import { clampShare, PANE } from "./Pane.tsx";
+import { Rail, type RailProps } from "./Rail.tsx";
+import { menuPlace } from "./RailMenu.tsx";
+import { RAIL_ROWS } from "./shell-rules.ts";
+import { agent, app, shell, talk } from "./test-lists.ts";
+
+const draw = (node: ReactNode, api: ShellApi = shell(), lang: Lang = "en") =>
+  renderToStaticMarkup(
+    <LangContext.Provider value={lang}>
+      <ShellContext.Provider value={api}>{node}</ShellContext.Provider>
+    </LangContext.Provider>,
+  );
+const noop = () => {};
+
+// Browser globals a test here stands in for; other test files run in the same process without them.
+const before = { location: Reflect.get(globalThis, "location"), Element: Reflect.get(globalThis, "Element") };
+afterAll(() => void Object.assign(globalThis, before));
+
+const list = (api: ShellApi) => entries({ apps: api.apps, agents: api.agents, dashboards: api.dashboards, builtins: BUILTIN_ICONS }, "en", (k: Key) => translate("en", k));
+const rail = (over: Partial<RailProps> = {}) => (
+  <Rail pins={[]} badges={{}} unread={0} narrow={false} onNarrow={noop} onNew={noop} onSearch={noop} onOpen={noop} entryMenu={() => []} talkMenu={() => []} openMenu={noop} patch={noop} renaming={null} onRenamed={noop} {...over} />
+);
+
+test("a rail row says its state in words and names a machine only when it is another one", () => {
+  const html = draw(rail(), shell({ conversations: [talk("here", { state: "needs-you" }), talk("david/there", { machine: "david", state: "working" })], machines: [{ name: "david", online: false, heardAt: 1 }] }));
+  expect(html).toContain('aria-label="Needs you"');
+  expect(html.match(/sh-machine/g)).toHaveLength(1);
+  expect(html).toContain('sh-row offline');
+});
+
+test("the rail starts with thirty conversations and offers more", () => {
+  const many = Array.from({ length: RAIL_ROWS + 1 }, (_, i) => talk(`c${i}`));
+  const more = translate("en", "shell.showMore");
+  const html = draw(rail(), shell({ conversations: many }));
+  expect(html.match(/class="sh-row"/g)).toHaveLength(RAIL_ROWS);
+  expect(html).toContain(more);
+  expect(draw(rail(), shell({ conversations: many.slice(1) }))).not.toContain(more);
+});
+
+test("a narrow rail keeps the pins, hides the conversations and shows that one waits", () => {
+  const api = shell({ apps: [app("todo")], rail: ["app:todo"], conversations: [talk("c1", { state: "needs-you" })] });
+  const html = draw(rail({ narrow: true, pins: list(api).filter((e) => e.ref === "app:todo") }), api);
+  expect(html).toContain("#/app/todo");
+  expect(html).not.toContain("#/talk/c1");
+  expect(html).toContain("sh-dot");
+});
+
+test("All shows a section per kind, new app and dashboard first, and filters every section at once", () => {
+  const api = shell({ apps: [app("gems", { title: "Gems" }), app("todo", { title: "To-do" })], agents: [agent("space/director")], rail: ["app:todo"] });
+  const page = (initialQuery: string) => draw(<All entries={list(api)} badges={{}} onOpen={noop} onPin={noop} entryMenu={() => []} openMenu={noop} onNewApp={noop} onNewDashboard={noop} initialQuery={initialQuery} />, api);
+  const whole = page("");
+  for (const k of ["shell.apps", "shell.agents", "shell.dashboards", "shell.tools"] as const) expect(whole).toContain(`<h2>${translate("en", k)}</h2>`);
+  expect(whole.indexOf(translate("en", "shell.newApp"))).toBeLessThan(whole.indexOf("#/app/gems"));
+  const some = page("gem");
+  expect(some).toContain("#/app/gems");
+  expect(some).not.toContain("#/app/todo");
+  expect(some).not.toContain(translate("en", "shell.newApp"));
+});
+
+const view = (over: Parameters<typeof app>[1], api: Partial<ShellApi> = {}) => {
+  Object.assign(globalThis, { location: new URL("https://hub.example.com/next") });
+  const a = app("todo", { title: "To-do", ...over });
+  return draw(<AppView id="todo" onTalk={noop} />, shell({ apps: [a], appUrl: () => a.url, ...api }));
+};
+
+test("an app is framed; one that refuses frames offers a tab in one line, and never a dead frame", () => {
+  expect(view({})).toContain('<iframe class="sh-frame" src="https://todo.example.com/"');
+  const own = view({ url: "/_space/apps/todo" });
+  expect(own).not.toContain("<iframe");
+  expect(own).toContain('href="/_space/apps/todo" target="_blank"');
+  expect(own).toContain(translate("en", "shell.app.ownTab", { name: "To-do" }));
+});
+
+test("an app is said to be gone only once the lists were read, and an unreachable machine is named", () => {
+  const gone = translate("en", "shell.app.gone");
+  expect(view({}, { apps: [], loaded: true })).toContain(gone);
+  expect(view({}, { apps: [], loaded: false })).not.toContain(gone);
+  expect(view({ peer: "david", stale: true })).toContain(translate("en", "shell.app.offline", { name: "david" }));
+});
+
+test("the pane's edge stops where both sides are still usable", () => {
+  expect([0, 0.5, 1, Number.NaN].map(clampShare)).toEqual([PANE.min, 0.5, PANE.max, PANE.share]);
+});
+
+test("a menu stays on the page: moved left at the right edge, above the pointer at the foot", () => {
+  const box = { w: 200, h: 180 }, page = { w: 1000, h: 800 };
+  expect(menuPlace({ x: 100, y: 100 }, box, page)).toEqual({ left: 100, top: 100 });
+  expect(menuPlace({ x: 990, y: 790 }, box, page)).toEqual({ left: 792, top: 610 });
+});
+
+test("an embedded window leaves the keys of the shell around it alone", () => {
+  class El {
+    body: El | null = null;
+    get ownerDocument() {
+      return { body: this.body };
+    }
+  }
+  Object.assign(globalThis, { Element: El });
+  const target = new El() as unknown as Element, own = { contains: () => true }, other = { contains: () => false };
+  expect(keyIsElsewhere({ page: "orders", embedded: true }, other, target)).toBe(true);
+  expect(keyIsElsewhere({ page: "orders", embedded: true }, own, target)).toBe(false);
+  expect(keyIsElsewhere({ page: "orders" }, other, target)).toBe(false);
+});

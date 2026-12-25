@@ -16,6 +16,7 @@ import OrdersList from "./OrdersList.tsx";
 import OrdersRail from "./OrdersRail.tsx";
 import OrdersSchedules from "./OrdersSchedules.tsx";
 import { type ChatFeatures, DIRECTOR_AGENT, type GroupMessageView, type GroupView, type ImportedTranscript, type Member, type Message, type OrderView, type OrdersView, type Permission, SEEN_KEY, type SeenRecord, type Selection, type SlashCommand, type TopicView, canFinish, defaultTopic, featuresOf, leadOf, leadRuntime, machineOf, markSeen, nameIn, neighbourTopic, nextNeedsYou, parseSeen, resolveSelection } from "../orders-rules.ts";
+import { keyIsElsewhere, usePage } from "../page-context.ts";
 import { pollWhileVisible } from "../poll.ts";
 import { IconButton, Window } from "../Window.tsx";
 import { type LiveRun, agentPath, stopRunAt, useLiveRun } from "../run-follow.ts";
@@ -213,6 +214,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   const [boxErr, setBoxErr] = useState("");
   const [permErr, setPermErr] = useState("");
   const win = useRef<HTMLDivElement>(null);
+  const page = usePage();
   const search = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   // Whether this opening already chose what to show (the default topic, or a link's).
@@ -398,7 +400,7 @@ export default function Orders({ open, onClose, focus }: { open: boolean; onClos
   // The window's keys. None fires while an IME composes, or (the bare ones) while typing in a field.
   const keys = useRef((_e: KeyboardEvent) => {});
   keys.current = (e) => {
-    if (e.isComposing || e.keyCode === 229) return;
+    if (e.isComposing || e.keyCode === 229 || keyIsElsewhere(page, win.current, e.target)) return;
     const stopIt = () => {
       e.preventDefault();
       e.stopPropagation();
