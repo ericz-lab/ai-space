@@ -63,7 +63,7 @@ export type DevStep =
   | { kind: "text"; id: string; text: string; live: boolean }
   | { kind: "thinking"; id: string; text: string; ms?: number }
   | ToolStep
-  | { kind: "approval"; id: string; name: string; title: string; detail: string; state: ApprovalState; questions?: Question[]; answers?: Record<string, string[]>; scopes: string[] }
+  | { kind: "approval"; id: string; name: string; title: string; detail: string; state: ApprovalState; questions?: Question[]; answers?: Record<string, string[]>; scopes: string[]; zh?: { title: string; detail?: string } }
   | { kind: "steer"; id: string; text: string }
   | { kind: "notice"; id: string; text: string; detail: string }
   | { kind: "compact"; id: string; trigger: string; preTokens?: number };
@@ -368,7 +368,8 @@ export class TurnBuilder {
       const turn = this.current(at);
       if (turn.steps.some((s) => s.kind === "approval" && s.id === ev.id)) return;
       const questions = list(ev.questions).map(questionOf).filter((q): q is Question => !!q);
-      turn.steps.push({ kind: "approval", id: ev.id, name: str(ev.tool) ?? "tool", title: str(ev.title) ?? "", detail: str(ev.detail) ?? "", state: "waiting", scopes: list(ev.scopes).filter((s): s is string => typeof s === "string"), ...(questions.length ? { questions } : {}) });
+      const zh = rec(ev.zh), zhTitle = str(zh?.title), zhDetail = str(zh?.detail);
+      turn.steps.push({ kind: "approval", id: ev.id, name: str(ev.tool) ?? "tool", title: str(ev.title) ?? "", detail: str(ev.detail) ?? "", state: "waiting", scopes: list(ev.scopes).filter((s): s is string => typeof s === "string"), ...(zhTitle ? { zh: { title: zhTitle, ...(zhDetail ? { detail: zhDetail } : {}) } } : {}), ...(questions.length ? { questions } : {}) });
       return;
     }
     if (type === "approval_resolved" && typeof ev.id === "string") {

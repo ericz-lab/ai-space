@@ -28,6 +28,8 @@ export type ChatStep = {
   state: "running" | "background" | "completed" | "failed" | "incomplete" | "stopped" | "waiting" | "allowed" | "denied" | "cancelled";
   questions?: ChatQuestion[];
   answers?: Record<string, string[]>;
+  /** `approval`: `text` and `output` in Chinese, for a question of ai-space's own. */
+  zh?: { title: string; detail?: string };
   /** `approval`: it may be answered with "always" (docs/permissions.md#asking). */
   always?: boolean;
   /** `delegation`: the delegation's id, and its view when the stream carried one. */
@@ -48,6 +50,7 @@ type Event = {
   detail?: string;
   decision?: string;
   scopes?: string[];
+  zh?: { title: string; detail?: string };
   text?: string;
   questions?: ChatQuestion[];
   answers?: Record<string, string[]>;
@@ -91,7 +94,7 @@ export class ChatSteps {
 
   apply(event: Event) {
     if (event.type === "approval_request" && event.id) {
-      if (!this.steps.some((s) => s.id === `approval:${event.id}`)) this.steps.push({ id: `approval:${event.id}`, kind: "approval", name: event.tool ?? "tool", text: event.title ?? "", output: event.detail ?? "", state: "waiting", ...(event.questions?.length ? { questions: event.questions } : {}), ...(event.scopes?.includes("always") ? { always: true } : {}) });
+      if (!this.steps.some((s) => s.id === `approval:${event.id}`)) this.steps.push({ id: `approval:${event.id}`, kind: "approval", name: event.tool ?? "tool", text: event.title ?? "", output: event.detail ?? "", state: "waiting", ...(event.questions?.length ? { questions: event.questions } : {}), ...(event.zh ? { zh: event.zh } : {}), ...(event.scopes?.includes("always") ? { always: true } : {}) });
     }
     if (event.type === "approval_resolved" && event.id) {
       const current = this.steps.find((s) => s.id === `approval:${event.id}`);

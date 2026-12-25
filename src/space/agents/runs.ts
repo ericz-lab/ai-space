@@ -74,11 +74,11 @@ export type StartRun = {
  */
 export type LineTransform = (run: RunInfo, line: string) => string[] | null;
 
+/** What the person is asked: what the agent wants to do in one line, and more about it. `zh`: the same in Chinese. */
+export type AskWords = { title: string; detail?: string; zh?: { title: string; detail?: string } };
+
 /** A question of ai-space's own to the person, asked in a running turn (`askPerson`). */
-export type PersonAsk = {
-  /** What the agent wants to do, in one line. */
-  title: string;
-  detail?: string;
+export type PersonAsk = AskWords & {
   /** Offers "Always allow" (scope `always`); called when the person picks it, before the turn goes on. */
   always?: () => void;
 };
@@ -377,7 +377,7 @@ export class RunRegistry {
     return new Promise((settle) => {
       const request = `${OWN_REQUEST}${crypto.randomUUID()}`;
       r.own.set(request, { settle, ...(ask.always ? { always: ask.always } : {}) });
-      this.keep(r, JSON.stringify({ type: "approval_request", id: request, tool: "AI Space", title: ask.title, ...(ask.detail ? { detail: ask.detail } : {}), ...(ask.always ? { scopes: ["always"] } : {}) }));
+      this.keep(r, JSON.stringify({ type: "approval_request", id: request, tool: "AI Space", title: ask.title, ...(ask.detail ? { detail: ask.detail } : {}), ...(ask.zh ? { zh: ask.zh } : {}), ...(ask.always ? { scopes: ["always"] } : {}) }));
     });
   }
 

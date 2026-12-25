@@ -68,5 +68,9 @@ test("develop/fix-ui: Allow for this session shows exactly when the request offe
   const own = render(h(ApprovalStep, { step: stepOf({ ...p, scopes: ["always"] }), onAnswer: async () => null }));
   expect(own).toContain(">Always allow</button>");
   expect(own).not.toContain("this session");
+  // Its words are ai-space's, so they come in the person's language.
+  const zh = stepOf({ ...p, scopes: ["always"], zh: { title: "升级宝石匣", detail: "来自应用目录" } });
+  expect(render(h(ApprovalStep, { step: zh, onAnswer: async () => null }), "zh")).toMatch(/升级宝石匣.*来自应用目录.*总是允许/s);
+  expect(render(h(ApprovalStep, { step: zh, onAnswer: async () => null }))).not.toContain("升级");
   expect(replyWords(reply({ kind: "answer", text: "allow:always" }), item(), "en", t)).toBe("always allowed");
 });

@@ -1233,7 +1233,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", studioRoutes],
       ["owner", catalogRoutes],
       // Of those, making and changing apps is open to a turn too, under the switch `apps`; the wrapper checks for the owner itself (docs/permissions.md#switches).
-      ["self", openToRuns({ ...packageRoutes, ...studioRoutes, ...catalogRoutes, ...elsewhereRoutes }, appRules({ ws, store: packageStore, titleOf: (app) => registry.get(app)?.manifest.title, trustedKeys: packageTrustKeys }), {
+      ["self", openToRuns({ ...packageRoutes, ...studioRoutes, ...catalogRoutes, ...elsewhereRoutes }, appRules({ ws, store: packageStore, titleOf: (app, lang) => { const m = registry.get(app)?.manifest; return (lang === "zh" ? m?.i18n?.zh?.title : undefined) ?? m?.title; }, trustedKeys: packageTrustKeys }), {
         tokens: runTokens,
         allow: (run, name, ask, gone) => permissions.allow(run, name, ask, gone),
         projectOf: (runId) => developStore.sessionOfRun(runId, null)?.projectId,

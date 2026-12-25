@@ -19,7 +19,8 @@ import { chatHref } from "./panel-link.ts";
 
 /** An action the agent waits on: what it wants to do, and the person's answer while the turn runs. */
 export function ApprovalStep({ step, onAnswer, sessionScope = false }: { step: ChatStep; onAnswer?: (decision: "allow" | "deny", scope?: ApprovalScope) => Promise<string | null>; /** The request offers "Allow for this session" (its `scopes`); the inbox thread passes it. */ sessionScope?: boolean }) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
+  const said = lang === "zh" && step.zh ? step.zh : { title: step.text, detail: step.output };
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const reply = async (decision: "allow" | "deny", scope?: ApprovalScope) => {
@@ -32,8 +33,8 @@ export function ApprovalStep({ step, onAnswer, sessionScope = false }: { step: C
   const waiting = step.state === "waiting" && !!onAnswer;
   return <section className={`chat-work chat-approval ${step.state}`} aria-label={step.name}>
     <div className="chat-work-head"><span className="chat-work-icon" aria-hidden="true"><Glyph name="shield" /></span><strong>{step.name}</strong><span className="chat-work-state">{t(`chat.step.${step.state}`)}</span></div>
-    {step.text && <pre className="chat-work-input">{step.text}</pre>}
-    {step.output && <p className="chat-approval-why">{step.output}</p>}
+    {said.title && <pre className="chat-work-input">{said.title}</pre>}
+    {said.detail && <p className="chat-approval-why">{said.detail}</p>}
     {waiting && <div className="chat-approval-actions">
       <button type="button" className="btn2 sm" disabled={sending} onClick={() => void reply("deny")}>{t("chat.approval.deny")}</button>
       {sessionScope && <button type="button" className="btn2 sm" disabled={sending} onClick={() => void reply("allow", "session")}>{t("develop.t.allowSession")}</button>}

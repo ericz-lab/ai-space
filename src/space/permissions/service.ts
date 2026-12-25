@@ -1,5 +1,5 @@
 import { SPACE_APP } from "../space-app.ts";
-import type { PersonAsk } from "../agents/runs.ts";
+import type { AskWords, PersonAsk } from "../agents/runs.ts";
 import type { ApprovalDecision } from "../runtimes/types.ts";
 import type { TeamMember, TeamPermission, TeamStore } from "../team/store.ts";
 import { NOTHING, type PermissionStore, type StoredPolicy } from "./store.ts";
@@ -72,7 +72,7 @@ export class PermissionService {
    * open, and the same command run again goes on with it. The same when the command goes away (`gone`)
    * before the answer: a yes is not used up by one that is no longer there.
    */
-  async allow(run: AskingRun, name: SwitchName, ask: { title: string; detail?: string }, gone?: AbortSignal): Promise<Allowed> {
+  async allow(run: AskingRun, name: SwitchName, ask: AskWords, gone?: AbortSignal): Promise<Allowed> {
     const value = this.resolve(run)[name];
     if (value === "allow") return { ok: true };
     if (value === "off") return { ok: false, reason: "off", error: `the person does not let ${run.agent} ${DOING[name]}. They can change this in Settings, Permissions; do not try another way` };

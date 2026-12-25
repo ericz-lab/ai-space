@@ -22,7 +22,8 @@ export const askId = (requestId: string) => `develop-ask-${requestId.replace(/[^
  * rules, Codex's session approval), "Always allow" (ai-space's own question: docs/permissions.md#asking) and Deny. A question is the chat's question card.
  */
 export default function ApprovalCard({ step, onAnswer }: { step: Approval; onAnswer?: Answer }) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
+  const said = lang === "zh" && step.zh ? step.zh : step;
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   if (step.questions?.length) {
@@ -48,8 +49,8 @@ export default function ApprovalCard({ step, onAnswer }: { step: Approval; onAns
         <strong>{step.name}</strong>
         <span className="chat-work-state">{t(`chat.step.${step.state}`)}</span>
       </div>
-      {step.title && <pre className="chat-work-input">{step.title}</pre>}
-      {step.detail && <p className="chat-approval-why">{step.detail}</p>}
+      {said.title && <pre className="chat-work-input">{said.title}</pre>}
+      {said.detail && <p className="chat-approval-why">{said.detail}</p>}
       {waiting && (
         <div className="chat-approval-actions">
           <button type="button" className="btn2 sm" disabled={sending} onClick={() => void reply("deny")}>{t("chat.approval.deny")}</button>

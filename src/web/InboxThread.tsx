@@ -174,7 +174,7 @@ export function InboxThread({ item, appTitle, version = 0, onChange }: { item: I
 
 /** A request the target waits on, as the chat's approval or question card draws it. */
 export function stepOf(p: PendingRequest): ChatStep {
-  return { id: `approval:${p.id}`, kind: "approval", name: p.tool || "tool", text: p.title, output: p.detail, state: "waiting", ...(p.questions?.length ? { questions: p.questions } : {}), ...(p.scopes?.includes("always") ? { always: true } : {}) };
+  return { id: `approval:${p.id}`, kind: "approval", name: p.tool || "tool", text: p.title, output: p.detail, state: "waiting", ...(p.questions?.length ? { questions: p.questions } : {}), ...(p.zh ? { zh: p.zh } : {}), ...(p.scopes?.includes("always") ? { always: true } : {}) };
 }
 
 type T = ReturnType<typeof useLang>["t"];

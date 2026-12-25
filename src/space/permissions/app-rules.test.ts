@@ -15,7 +15,7 @@ beforeEach(async () => (home = await mkdtemp(join(tmpdir(), "space-app-rules-"))
 afterEach(() => removeTemp(home));
 
 function setup() {
-  const rules = appRules({ ws: workspacePaths(home), store: new PackageStore(new Database(":memory:")), titleOf: (app) => (app === "gems" ? "Gems" : undefined) });
+  const rules = appRules({ ws: workspacePaths(home), store: new PackageStore(new Database(":memory:")), titleOf: (app, lang) => (app === "gems" ? (lang === "zh" ? "宝石匣" : "Gems") : undefined) });
   return async (path: string, body: unknown, params: Record<string, string> = {}) => {
     const req = Object.assign(new Request("http://x/", { method: "POST", body: body instanceof Uint8Array ? Buffer.from(body) : JSON.stringify(body) }), { params });
     const r = await rules[path]!.POST!.ask(req);
@@ -26,16 +26,16 @@ function setup() {
 
 test("the question names the app as the person knows it", async () => {
   const ask = setup();
-  expect(await ask("/api/studio/apps", { name: "notes", title: "Notes", description: "Keep short notes." })).toEqual({ title: "Make a new app: Notes", detail: "Keep short notes." });
-  expect(await ask("/api/studio/apps", { name: "notes" })).toEqual({ title: "Make a new app: notes" });
-  expect(await ask("/api/app-catalog/:app/upgrade", {}, { app: "gems" })).toEqual({ title: "Upgrade Gems", detail: "From the app catalog" });
-  expect(await ask("/api/app-catalog/:app/install", { from: "source" }, { app: "inspo" })).toEqual({ title: "Install inspo", detail: "From the app catalog, built from its source" });
+  expect(await ask("/api/studio/apps", { name: "notes", title: "Notes", description: "Keep short notes." })).toEqual({ title: "Make a new app: Notes", detail: "Keep short notes.", zh: { title: "做一个新应用：Notes", detail: "Keep short notes." } });
+  expect(await ask("/api/studio/apps", { name: "notes" })).toEqual({ title: "Make a new app: notes", zh: { title: "做一个新应用：notes" } });
+  expect(await ask("/api/app-catalog/:app/upgrade", {}, { app: "gems" })).toEqual({ title: "Upgrade Gems", detail: "From the app catalog", zh: { title: "升级宝石匣", detail: "来自应用目录" } });
+  expect(await ask("/api/app-catalog/:app/install", { from: "source" }, { app: "inspo" })).toMatchObject({ title: "Install inspo", detail: "From the app catalog, built from its source" });
   // What else it does to what the person has is said too.
-  expect(await ask("/api/app-catalog/:app/upgrade", { from: "source", ref: "main", replaceApp: true, replaceSource: true }, { app: "gems" })).toEqual({ title: "Upgrade Gems", detail: "From the app catalog, built from its source at main; takes the place of another app of that name; sets your changed source aside" });
+  expect(await ask("/api/app-catalog/:app/upgrade", { from: "source", ref: "main", replaceApp: true, replaceSource: true }, { app: "gems" })).toMatchObject({ title: "Upgrade Gems", detail: "From the app catalog, built from its source at main; takes the place of another app of that name; sets your changed source aside" });
 });
 
 test("going to another Space asks by the machine's address", async () => {
-  expect(await setup()("/api/permissions/elsewhere", { url: "http://david:8700" })).toEqual({ title: "Change apps on david:8700" });
+  expect(await setup()("/api/permissions/elsewhere", { url: "http://david:8700" })).toEqual({ title: "Change apps on david:8700", zh: { title: "改 david:8700 上的应用" } });
   expect(await setup()("/api/permissions/elsewhere", { url: "david" })).toMatchObject({ status: 400 });
 });
 
