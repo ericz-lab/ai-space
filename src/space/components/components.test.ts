@@ -71,13 +71,13 @@ describe("components", () => {
     expect((await send("GET", `/api/components/${id}/frame`, undefined, "srt_a")).status).toBe(403);
     const res = await send("GET", `/api/components/${id}/frame?lang=zh&scheme=dark&text=%23fff&accent=red%3B%7D%3C%2Fstyle%3E`);
     const csp = res.headers.get("content-security-policy")!;
-    expect(csp).toContain("sandbox allow-scripts;");
+    expect(csp).toContain("sandbox allow-scripts allow-forms;");
     expect(csp).toContain("default-src 'none'");
     expect(csp).toContain("frame-src 'none'");
     expect(csp).not.toMatch(/allow-same-origin|https?:|connect-src/);
     const text = await res.text();
     // The page carries the policy too: the desktop client replaces the header on every page of a Space.
-    expect(text.indexOf(`content="${csp.replace("sandbox allow-scripts; ", "")}"`)).toBeGreaterThan(0);
+    expect(text.indexOf(`content="${csp.replace("sandbox allow-scripts allow-forms; ", "")}"`)).toBeGreaterThan(0);
     expect(text.indexOf("Content-Security-Policy")).toBeLessThan(text.indexOf("<style"));
     // Everything of the component is inside one attribute: the outer page holds no script and one frame.
     const outer = text.replace(/srcdoc="[^"]*"/, "srcdoc");

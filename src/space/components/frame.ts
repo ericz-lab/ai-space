@@ -5,13 +5,14 @@ import type { FrameLook } from "./bridge.ts";
  * component in a second sandboxed frame. The Content-Security-Policy covers both: scripts and styles
  * written in the document run, pictures only from `data:`, and nothing reaches a network. The second
  * frame is what stops a component from carrying its data away by navigating: a frame's navigation is
- * checked against its parent's `frame-src`, which is `'none'`.
+ * checked against its parent's `frame-src`, which is `'none'`. A form may be submitted, so that a component hears
+ * its `submit` (without `allow-forms` a browser drops it unsaid), but to nowhere: `form-action` is `'none'`.
  *
  * The policy is in the page as well as in the header: the desktop client puts a header of its own on
  * every page of a Space (desktop/electron/src/main/proxy.ts), which would leave the network open.
  */
 const POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; frame-src 'none'; base-uri 'none'; form-action 'none'";
-export const FRAME_CSP = `sandbox allow-scripts; ${POLICY}`;
+export const FRAME_CSP = `sandbox allow-scripts allow-forms; ${POLICY}`;
 
 const attribute = (s: string) => s.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
 /** JSON inside a `<script>`: no `</script>` and no comment can end it early. */
@@ -21,7 +22,7 @@ const inScript = (v: unknown) => JSON.stringify(v).replaceAll("<", "\\u003c").re
 export function frameDocument(c: { html: string; state: string; rev: number }, look: FrameLook): string {
   const vars = Object.entries(look.vars).map(([k, v]) => `${k}:${v}`).join(";");
   const inner = `<!doctype html><html lang="${look.lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>:root{color-scheme:${look.scheme};${vars}}html{background:transparent}body{margin:0;padding:0 14px 14px;color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}</style><script>(${bridge.toString()})(${inScript(JSON.parse(c.state))},${c.rev},${inScript(look)})</script>\n${c.html}`;
-  return `<!doctype html><html lang="${look.lang}"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><title></title><style>:root{color-scheme:${look.scheme}}html,body{height:100%;margin:0;background:transparent}iframe{display:block;width:100%;height:100%;border:0}</style><iframe sandbox="allow-scripts" srcdoc="${attribute(inner)}"></iframe>`;
+  return `<!doctype html><html lang="${look.lang}"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><title></title><style>:root{color-scheme:${look.scheme}}html,body{height:100%;margin:0;background:transparent}iframe{display:block;width:100%;height:100%;border:0}</style><iframe sandbox="allow-scripts allow-forms" srcdoc="${attribute(inner)}"></iframe>`;
 }
 
 /**
@@ -53,6 +54,8 @@ function bridge(first: unknown, rev: number, look: { lang: string; scheme: strin
     send: (text: unknown) => tell({ type: "send", text: String(text) }),
   };
   Object.defineProperty(window, "space", { value: Object.freeze(space) });
+  // A submit the component does not stop itself would be refused, and the refusal's page put in its place.
+  addEventListener("submit", (e) => e.preventDefault());
   addEventListener("message", (e) => {
     if (e.source !== page || !e.data || e.data.space !== 1 || e.data.type !== "state") return;
     state = e.data.state;

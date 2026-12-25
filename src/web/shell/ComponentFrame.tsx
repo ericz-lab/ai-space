@@ -57,7 +57,7 @@ export default function ComponentFrame({ id, onHeight }: { id: string; /** The h
   const src = `/api/components/${encodeURIComponent(id)}/frame?v=${c.version}&${look}`;
   return (
     <div className="bd-component">
-      <iframe key={src} ref={frame} title={c.title} src={src} sandbox="allow-scripts" />
+      <iframe key={src} ref={frame} title={c.title} src={src} sandbox="allow-scripts allow-forms" />
       {unsaved && (
         <Notice tone="danger" action={{ label: t("board.retry"), onClick: () => void sharedState(id).send() }}>
           {t("board.unsaved")}
