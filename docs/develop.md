@@ -1138,7 +1138,7 @@ prompt for the directory. Checked against the installed CLIs' `--help` (Claude C
 
 | Runtime | Command | A conversation with none yet |
 | --- | --- | --- |
-| Claude Code | `<bin> --resume <sid> [--model m] [--permission-mode acceptEdits\|plan\|bypassPermissions] [--effort e] --append-system-prompt <prompt>`; through magpie or the built-in gateway, `<bin>` carries its `--settings` as for chat | `--session-id <uuid>` instead of `--resume`: the Server picks the id, and adopts it once the CLI wrote that record |
+| Claude Code | `<bin> --resume <sid> [--model m] [--permission-mode acceptEdits\|plan\|bypassPermissions] [--effort e] --append-system-prompt <prompt>`; through a model gateway, `<bin>` carries its `--settings` as for chat | `--session-id <uuid>` instead of `--resume`: the Server picks the id, and adopts it once the CLI wrote that record |
 | Codex | `<bin> [resume <sid>] [-m model] -s <sandbox> -a <approval> -c web_search="live"`; the permission as the live chat maps it: ask read-only and on-request, edit workspace-write and on-request, plan read-only and never, full danger-full-access and never | the CLI picks the id; it is read afterwards from the `session_meta` of the rollout it wrote in this directory since the CLI opened |
 | DeepSeek Harness, Antigravity | none: their adapters talk ACP (`dsh --profile acp`, `agy acp`) and use no interactive resume; the switch says the runtime cannot | |
 
@@ -1157,7 +1157,7 @@ of the process group the pseudo-terminal made), prints the command with the valu
 `--append-system-prompt` and anything holding a credential's value replaced by `…`, sets the
 variables the CLI's environment has that the terminal's does not (and unsets the reverse), and
 `exec`s the CLI. The environment is the adapter's for a chat turn: the Server's (the chat route's
-`process.env` with `SPACE_AGENT_ID`), and through magpie or the built-in gateway its base URL, token
+`process.env` with `SPACE_AGENT_ID`), and through a model gateway its base URL, token
 and tier pins (`gatewayClaudeEnv`), the same values `--settings` carries. The terminal session runs
 `/bin/sh <launcher>`; the browser names only the Develop session. The launcher and its pid file are
 removed when the CLI ends whatever way, and any left by a Server that stopped are removed at boot.
@@ -1233,7 +1233,7 @@ Verified:
 
 - `bun test src/space/runtimes/cli-handoff.test.ts`: the command per runtime from a configuration
   (bin, resume or a given id, model, permission, effort, prompt; Codex's sandbox and approval per
-  permission); magpie's and the built-in gateway's address and token in the CLI's environment; the
+  permission); a model gateway's address and token in the CLI's environment; the
   conversation found in Claude Code's and Codex's records (expected, renamed, another session's left
   out); the live pool closing an idle process and refusing a busy one.
 - `bun test src/space/develop/cli.test.ts`: the visible command without `--settings`, the prompt or a
