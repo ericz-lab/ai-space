@@ -38,12 +38,16 @@ export type PermissionDeps = {
 
 /** A turn that wants to do something a switch decides. `project`: the Develop project it works in. */
 export type AskingRun = { agent: string; runId: string; project?: number };
+/** `makes`: a yes also covers what the same turn does later to the thing it names, asked with it as `made`: an app it was let make, it may install. */
+export type SwitchAsk = AskWords & { makes?: string; made?: string };
 export type Allowed = { ok: true } | { ok: false; reason: "off" | "denied" | "waiting"; error: string };
 
 export class PermissionService {
   private readonly now: () => number;
   /** Questions asked in a running turn, by run, switch and words: a command run again waits on the same one, or takes its answer. */
   private readonly questions = new Map<string, { runId: string; answer: Promise<ApprovalDecision> }>();
+  /** What the person let a running turn make, by run and switch (`SwitchAsk.makes`). */
+  private readonly making = new Map<string, { runId: string }>();
 
   constructor(private readonly deps: PermissionDeps) {
     this.now = deps.now ?? Date.now;
@@ -72,11 +76,13 @@ export class PermissionService {
    * open, and the same command run again goes on with it. The same when the command goes away (`gone`)
    * before the answer: a yes is not used up by one that is no longer there.
    */
-  async allow(run: AskingRun, name: SwitchName, ask: AskWords, gone?: AbortSignal): Promise<Allowed> {
+  async allow(run: AskingRun, name: SwitchName, { makes, made, ...ask }: SwitchAsk, gone?: AbortSignal): Promise<Allowed> {
     const value = this.resolve(run)[name];
     if (value === "allow") return { ok: true };
     if (value === "off") return { ok: false, reason: "off", error: `the person does not let ${run.agent} ${DOING[name]}. They can change this in Settings, Permissions; do not try another way` };
     this.forgetEnded();
+    const covered = (thing: string) => [run.runId, name, thing].join("\n");
+    if (made !== undefined && this.making.has(covered(made))) return { ok: true };
     const key = [run.runId, name, ask.title, ask.detail ?? ""].join("\n");
     const question = this.questions.get(key) ?? {
       runId: run.runId,
@@ -93,6 +99,7 @@ export class PermissionService {
     if (answer === "waiting" || gone?.aborted) return { ok: false, reason: "waiting", error: `the person has not answered yet: "${ask.title}" is waiting for them in this conversation. Run the same command again to go on waiting; nothing was done so far` };
     // One answer is for one go: the next time the switch asks again.
     if (this.questions.get(key) === question) this.questions.delete(key);
+    if (answer === "allow" && makes !== undefined) this.making.set(covered(makes), { runId: run.runId });
     return answer === "allow" ? { ok: true } : { ok: false, reason: "denied", error: `the person said no to "${ask.title}". Do not try another way; ask them how to go on` };
   }
 
@@ -219,6 +226,6 @@ export class PermissionService {
 
   private forgetEnded(): void {
     const running = new Set(this.deps.runs.running().map((r) => r.id));
-    for (const [key, q] of this.questions) if (!running.has(q.runId)) this.questions.delete(key);
+    for (const map of [this.questions, this.making]) for (const [key, q] of map) if (!running.has(q.runId)) map.delete(key);
   }
 }

@@ -32,7 +32,7 @@ export function appRules(d: AppRuleDeps): RunRules {
           const name = newAppName(d, b.name);
           const title = typeof b.title === "string" && b.title.trim() ? b.title.trim().slice(0, 80) : name;
           const about = typeof b.description === "string" && b.description.trim() ? { detail: b.description.trim().slice(0, 300) } : {};
-          return { title: `Make a new app: ${title}`, ...about, zh: { title: `做一个新应用：${title}`, ...about } };
+          return { title: `Make and install a new app: ${title}`, ...about, zh: { title: `做一个新应用并装上：${title}`, ...about }, makes: name };
         }),
       },
     },
@@ -44,7 +44,7 @@ export function appRules(d: AppRuleDeps): RunRules {
           const title = manifest.title ?? manifest.app;
           const zhTitle = manifest.i18n?.zh?.title ?? title;
           const changed = !!d.store.installed(manifest.app);
-          return { title: changed ? `Install the changed ${title}` : `Install ${title}`, detail: `Built from app-src/${manifest.app}`, zh: { title: changed ? `装上改过的${zhTitle}` : `安装${zhTitle}`, detail: `源码在 app-src/${manifest.app}` } };
+          return { title: changed ? `Install the changed ${title}` : `Install ${title}`, detail: `Built from app-src/${manifest.app}`, zh: { title: changed ? `装上改过的${zhTitle}` : `安装${zhTitle}`, detail: `源码在 app-src/${manifest.app}` }, made: manifest.app };
         }),
       },
     },

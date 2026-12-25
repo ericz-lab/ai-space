@@ -1,8 +1,7 @@
 import type { RunCaller } from "../agents/run-tokens.ts";
-import type { AskWords } from "../agents/runs.ts";
 import { bearer, markOwner } from "../auth/caller.ts";
 import { type Handler, type RouteRequest, error, json } from "../http.ts";
-import type { Allowed, AskingRun } from "./service.ts";
+import type { Allowed, AskingRun, SwitchAsk } from "./service.ts";
 import type { SwitchName } from "./types.ts";
 
 /**
@@ -13,7 +12,7 @@ import type { SwitchName } from "./types.ts";
  */
 
 /** What a turn's request asks the person: the question, or the answer of a request that would fail anyway. */
-type Question = AskWords | Response;
+type Question = SwitchAsk | Response;
 /** A method with no rule is the owner's alone. */
 export type RunRule = { needs: SwitchName; ask: (req: RouteRequest) => Question | Promise<Question> };
 /** By route and method: `{ "/api/studio/apps": { POST: … } }`. */
@@ -21,7 +20,7 @@ export type RunRules = Record<string, Record<string, RunRule>>;
 
 export type RunGateOptions = {
   tokens: { callerOf(token: string): RunCaller | "stale" | undefined };
-  allow: (run: AskingRun, name: SwitchName, ask: AskWords, gone: AbortSignal) => Promise<Allowed>;
+  allow: (run: AskingRun, name: SwitchName, ask: SwitchAsk, gone: AbortSignal) => Promise<Allowed>;
   /** The Develop project a run works in. */
   projectOf?: (runId: string) => number | undefined;
   /** Undefined for the owner, else the refusal. */

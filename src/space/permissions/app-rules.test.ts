@@ -26,8 +26,8 @@ function setup() {
 
 test("the question names the app as the person knows it", async () => {
   const ask = setup();
-  expect(await ask("/api/studio/apps", { name: "notes", title: "Notes", description: "Keep short notes." })).toEqual({ title: "Make a new app: Notes", detail: "Keep short notes.", zh: { title: "做一个新应用：Notes", detail: "Keep short notes." } });
-  expect(await ask("/api/studio/apps", { name: "notes" })).toEqual({ title: "Make a new app: notes", zh: { title: "做一个新应用：notes" } });
+  expect(await ask("/api/studio/apps", { name: "notes", title: "Notes", description: "Keep short notes." })).toEqual({ title: "Make and install a new app: Notes", detail: "Keep short notes.", zh: { title: "做一个新应用并装上：Notes", detail: "Keep short notes." }, makes: "notes" });
+  expect(await ask("/api/studio/apps", { name: "notes" })).toEqual({ title: "Make and install a new app: notes", zh: { title: "做一个新应用并装上：notes" }, makes: "notes" });
   expect(await ask("/api/app-catalog/:app/upgrade", {}, { app: "gems" })).toEqual({ title: "Upgrade Gems", detail: "From the app catalog", zh: { title: "升级宝石匣", detail: "来自应用目录" } });
   expect(await ask("/api/app-catalog/:app/install", { from: "source" }, { app: "inspo" })).toMatchObject({ title: "Install inspo", detail: "From the app catalog, built from its source" });
   // What else it does to what the person has is said too.
@@ -41,7 +41,7 @@ test("going to another Space asks by the machine's address", async () => {
 
 test("a build is asked for by the app's name in the person's language, not by a long path", async () => {
   await Bun.write(join(home, "app-src", "notes", "space.yaml"), "spec: 2\nname: notes\nversion: 1.0.0\nrequires: { spaceApi: 1 }\noffline: { features: [], online: [] }\nlaunch: { kind: static, root: web }\ntitle: Notes\ni18n:\n  zh: { title: 便笺 }\n");
-  expect(await setup()("/api/studio/apps/:app/build", {}, { app: "notes" })).toEqual({ title: "Install Notes", detail: "Built from app-src/notes", zh: { title: "安装便笺", detail: "源码在 app-src/notes" } });
+  expect(await setup()("/api/studio/apps/:app/build", {}, { app: "notes" })).toEqual({ title: "Install Notes", detail: "Built from app-src/notes", zh: { title: "安装便笺", detail: "源码在 app-src/notes" }, made: "notes" });
 });
 
 test("nobody is asked for what cannot work", async () => {

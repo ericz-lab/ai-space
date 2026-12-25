@@ -220,6 +220,31 @@ describe("a switch in a running turn", () => {
     expect(asks).toHaveLength(1);
   });
 
+  test("a yes to making something covers what the same turn does to it, and nothing else", async () => {
+    const { service, asks, running } = setup();
+    const made = service.allow(run, "apps", { ...ask, makes: "water" });
+    asks[0]!.answer("allow");
+    expect(await made).toEqual({ ok: true });
+    expect(await service.allow(run, "apps", { title: "Install Water", made: "water" })).toEqual({ ok: true });
+    expect(asks).toHaveLength(1);
+    // Another app, another switch, another turn, and the same turn once it has ended all ask.
+    void service.allow(run, "apps", { title: "Install Notes", made: "notes" });
+    void service.allow(run, "machines", { title: "Install Water", made: "water" });
+    void service.allow({ ...run, runId: "r0" }, "apps", { title: "Install Water", made: "water" });
+    running.delete("r1");
+    void service.allow(run, "apps", { title: "Install Water", made: "water" });
+    expect(asks).toHaveLength(5);
+  });
+
+  test("a no to making something covers nothing", async () => {
+    const { service, asks } = setup();
+    const made = service.allow(run, "apps", { ...ask, makes: "water" });
+    asks[0]!.answer("deny");
+    expect(await made).toMatchObject({ reason: "denied" });
+    void service.allow(run, "apps", { title: "Install Water", made: "water" });
+    expect(asks).toHaveLength(2);
+  });
+
   test("always sets that agent's switch, and only its", async () => {
     const { service, asks, exception } = setup();
     void service.allow(run, "apps", ask);
