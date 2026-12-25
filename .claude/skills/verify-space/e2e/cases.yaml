@@ -525,6 +525,19 @@ cases:
       - js: location.pathname === '/classic'
       - see: role=textbox[name="Message"]
 
+  - id: shell-old-chat-link
+    title: The old address of a conversation opens that conversation in the shell
+    tags: [shell, links, chat]
+    timeout: 20000
+    steps:
+      - goto: "/#/?agent=space%2Fpage-editor"
+      - type: { into: main textarea, text: "linked from before e2e" }
+      - press: Enter
+      - text: "echo: linked from before e2e"
+      - js: fetch('/api/conversations').then((r) => r.json()).then((d) => { const c = d.conversations.find((x) => location.hash.endsWith(encodeURIComponent(x.id)) || decodeURIComponent(location.hash).endsWith(x.id)); if (!c?.sid) return false; location.assign('/?page=chat&agent=space/page-editor&session=' + c.sid); return true; })
+      - js: /^#\/talk\/.+/.test(location.hash) && location.search === ''
+      - text: "echo: linked from before e2e"
+
   - id: shell-and-classic
     title: Settings › General leads from the shell to the classic panel and back
     tags: [shell, settings]
