@@ -53,9 +53,11 @@ const item = object({
 export type BarOption = Decoded<typeof option>;
 export type BarItem = Decoded<typeof item>;
 
-const fromPage = object({ tag: oneOf([TAG]), type: oneOf(["hello", "items", "bye", "pick", "copy", "open"]), items: optional(array(lenient(item))), id: optional(id), accept: optional(upTo(500)), multiple: optional(boolean), text: optional(upTo(BAR_LIMITS.copy)), href: optional(upTo(BAR_LIMITS.href)) });
+const fromPage = object({ tag: oneOf([TAG]), type: oneOf(["hello", "items", "bye", "focus", "pick", "copy", "open"]), items: optional(array(lenient(item))), id: optional(id), accept: optional(upTo(500)), multiple: optional(boolean), text: optional(upTo(BAR_LIMITS.copy)), href: optional(upTo(BAR_LIMITS.href)) });
 export type PageMessage =
   | { type: "hello" | "bye" }
+  /** A press put the caret in the page: the keys belong there now. */
+  | { type: "focus" }
   | { type: "items"; items: BarItem[] }
   /** Choose files for a file field; answered by `files`. */
   | { type: "pick"; id: string; accept: string; multiple: boolean }

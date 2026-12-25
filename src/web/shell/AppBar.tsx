@@ -32,9 +32,15 @@ export function useAppBar(frame: RefObject<HTMLIFrameElement | null>, on: boolea
     const m = readPage(e.data);
     if (!m) return;
     if (m.type === "items") return setItems(m.items);
+    // Only for a control the person pressed in this bar just now.
+    const pressed = page.current?.origin === e.origin && performance.now() - pressedAt.current < PRESS_MS;
+    if (m.type === "focus") {
+      // Not once they have gone on to something else.
+      const at = document.activeElement;
+      return void (pressed && (!at || at === document.body || at.closest(".sh-bar-items")) && frame.current?.focus());
+    }
     if (m.type === "pick" || m.type === "copy" || m.type === "open") {
-      // Only for a control the person pressed in this bar just now, and once for each press.
-      const pressed = page.current?.origin === e.origin && performance.now() - pressedAt.current < PRESS_MS;
+      // Once for each press.
       pressedAt.current = Number.NEGATIVE_INFINITY;
       return void allow(m, pressed, send);
     }

@@ -8,6 +8,7 @@
  */
 import { BAR_LIMITS, PRESS_MS, type BarItem, type BarOption, EMBEDDER_SLOT, barTheme, pageMessage, readShell, trustsParent } from "../../space/app-bar.ts";
 
+const OFF = ':disabled, [aria-disabled="true"]';
 const PARTS = "button, a[href], [role=tab], [role=button]";
 const SEARCHES = "[type=search], [enterkeyhint=search], [role=searchbox], [role=search] *";
 /** How long the page waits for the shell before it shows its own header again. */
@@ -88,11 +89,11 @@ function iconOf(el: HTMLElement): string | undefined {
 
 function optionOf(el: HTMLElement): BarOption {
   const on = pressed(el);
-  return { id: idOf(el), label: labelOf(el), ...(on === undefined ? {} : { on }), ...(el.matches(":disabled") ? { disabled: true } : {}) };
+  return { id: idOf(el), label: labelOf(el), ...(on === undefined ? {} : { on }), ...(el.matches(OFF) ? { disabled: true } : {}) };
 }
 
 function itemOf(el: HTMLElement): BarItem | null {
-  const base = { id: idOf(el), label: labelOf(el), ...(el.matches(":disabled") ? { disabled: true } : {}) };
+  const base = { id: idOf(el), label: labelOf(el), ...(el.matches(OFF) ? { disabled: true } : {}) };
   if (el instanceof HTMLInputElement) return { ...base, kind: el.matches(SEARCHES) ? "search" : "field", hint: clip(el.placeholder), value: el.value.slice(0, BAR_LIMITS.value) };
   if (el instanceof HTMLSelectElement) return { ...base, label: labelOf(el), kind: "select", options: [...el.options].slice(0, BAR_LIMITS.options).map((o, i) => ({ id: String(i), label: clip(o.label), on: o.selected, ...(o.disabled ? { disabled: true } : {}) })) };
   if (!el.matches(PARTS)) {
@@ -119,8 +120,9 @@ let told = "";
 let timer: ReturnType<typeof setTimeout> | undefined;
 const tell = () => {
   timer = undefined;
-  // The shell keeps an app it does not show: nothing in the page has a size then, and its bar stays as told.
-  if (!shell || !shown(root)) return;
+  if (!shell) return;
+  // The shell keeps an app it does not show: nothing in the page has a size then. A frame is drawn once it shows again.
+  if (!shown(root)) return void requestAnimationFrame(soon);
   // A page of several views may have a header in each; the one in view speaks.
   const items = [...document.querySelectorAll<HTMLElement>("[data-space-bar] [data-space-item]")].filter(shown).flatMap((el) => itemOf(el) ?? []).slice(0, BAR_LIMITS.items);
   const now = JSON.stringify(items);
@@ -172,6 +174,19 @@ const copy = (text: string): Promise<boolean> =>
     ask({ type: "copy", id, text });
   });
 
+// A browser ignores `focus()` in a frame that has no focus, which after a press the shell's bar has.
+let wanted: HTMLElement | null = null;
+const focusOf = HTMLElement.prototype.focus;
+const wantCaret = (el: HTMLElement | null) => {
+  if (!el || document.hasFocus() || !helped() || el.closest("[data-space-bar]")) return;
+  wanted = el;
+  ask({ type: "focus" });
+};
+addEventListener("focus", () => {
+  if (wanted?.isConnected) focusOf.call(wanted);
+  wanted = null;
+});
+
 /** What `execCommand("copy")` would copy: what the page's own copy handler gives, else the selection, in a field or in the page. */
 const selected = (): string => {
   const copied = new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData: new DataTransfer() });
@@ -184,6 +199,16 @@ const selected = (): string => {
 };
 
 function help() {
+  HTMLElement.prototype.focus = function (options) {
+    focusOf.call(this, options);
+    wantCaret(this);
+  };
+  const { showModal } = HTMLDialogElement.prototype;
+  HTMLDialogElement.prototype.showModal = function () {
+    showModal.call(this);
+    // What the dialog itself gives the focus: its own choice, else the first field or button.
+    wantCaret(this.querySelector<HTMLElement>("[autofocus]") ?? this.querySelector<HTMLElement>("input, textarea, select, button"));
+  };
   const click = HTMLElement.prototype.click;
   HTMLInputElement.prototype.click = function () {
     if (!pick(this)) click.call(this);
@@ -224,7 +249,7 @@ addEventListener("message", (e) => {
   if (!m) return;
   if (m.type === "welcome") {
     if (!shell) help();
-    if (!shell) new MutationObserver(soon).observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden", "disabled", "title", "placeholder", "href", "aria-label", "aria-pressed", "aria-selected", "aria-current", "data-space-item"] });
+    if (!shell) new MutationObserver(soon).observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden", "disabled", "title", "placeholder", "href", "aria-label", "aria-pressed", "aria-selected", "aria-current", "aria-disabled", "data-space-item"] });
     clearTimeout(wait);
     shell = e.origin;
     told = "";
@@ -262,8 +287,7 @@ addEventListener("message", (e) => {
   }
   soon();
 });
-// What a width hides or shows changes no attribute, nor does being shown again.
-new ResizeObserver(soon).observe(root);
+// What a width hides or shows changes no attribute.
 addEventListener("resize", soon);
 addEventListener("pagehide", () => shell && parent.postMessage(pageMessage({ type: "bye" }), shell));
 // Kept in the back/forward cache: the shell was told goodbye.
