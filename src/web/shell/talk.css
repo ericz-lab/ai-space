@@ -41,7 +41,7 @@
 /* A menu. */
 .tk-menuwrap { position: relative; display: inline-flex; min-width: 0; }
 .tk-menu {
-  position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; width: max-content; min-width: 200px; max-width: min(320px, calc(100vw - 32px)); max-height: min(480px, 75vh); overflow: auto; overscroll-behavior: contain;
+  position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; width: max-content; min-width: 200px; max-width: min(320px, calc(100vw / var(--sh-zoom) - 32px)); max-height: min(480px, 75vh / var(--sh-zoom)); overflow: auto; overscroll-behavior: contain;
   box-sizing: border-box; padding: 4px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--solid); box-shadow: var(--shadow); animation: menuIn var(--dur-2) var(--ease-out);
 }
 .tk-menu.end { left: auto; right: 0; }
@@ -62,11 +62,11 @@
 /* The turns. */
 .tk-scrollwrap { position: relative; flex: 1; display: flex; min-height: 0; }
 .tk-scroll { width: 100%; }
-.tk-col { display: flex; flex-direction: column; gap: 32px; width: 100%; max-width: 760px; margin: 0 auto; padding: 16px 28px 24px; box-sizing: border-box; }
-.tk-row, .tk-turn { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.tk-col { display: flex; flex-direction: column; gap: calc(32px * var(--sh-gap, 1)); width: 100%; max-width: 760px; margin: 0 auto; padding: 16px 28px 24px; box-sizing: border-box; }
+.tk-row, .tk-turn { display: flex; flex-direction: column; gap: calc(24px * var(--sh-gap, 1)); min-width: 0; }
 .tk-turn { scroll-margin-top: 16px; border-radius: var(--radius-sm); transition: background-color var(--dur-3, 300ms) ease; }
 .tk-turn.tk-hit { background: var(--fill-on); }
-.tk-answer { display: flex; flex-direction: column; gap: 16px; min-width: 0; font-size: 15px; line-height: 1.6; }
+.tk-answer { display: flex; flex-direction: column; gap: calc(16px * var(--sh-gap, 1)); min-width: 0; font-size: 15px; line-height: 1.6; }
 .tk .msg.develop-person { max-width: min(85%, 560px); padding: 10px 16px; border: 0; border-radius: var(--radius-sm); border-bottom-right-radius: 4px; background: color-mix(in srgb, var(--text) 6%, transparent); font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
 /* Copy, under the person's words: in the space below them, which it must not widen. */
 .tk .develop-msg-wrap.person .develop-actions { position: absolute; top: 100%; right: 0; }
@@ -163,11 +163,11 @@
 
 /* The start. */
 .tk-start { align-items: center; justify-content: center; overflow-y: auto; }
-.tk-start-col { width: 100%; max-width: 716px; margin: auto; padding: 24px 0 10vh; box-sizing: border-box; }
+.tk-start-col { width: 100%; max-width: 716px; margin: auto; padding: 24px 0 calc(10vh / var(--sh-zoom)); box-sizing: border-box; }
 .tk-start h1 { margin: 0 0 24px; padding: 0 28px; text-align: center; font-size: 22px; font-weight: 600; line-height: 1.35; text-wrap: balance; }
 .tk-start-col > .tk-error { justify-content: center; margin: 0 28px 8px; }
 .tk-from { display: flex; align-items: center; justify-content: center; gap: 4px; margin: -12px 28px 16px; text-align: center; font-size: 13px; line-height: 1.5; color: var(--muted); }
-.tk-begin { display: flex; justify-content: center; gap: 8px; }
+.tk-begin { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .tk.tk-start .orders-composer textarea { min-height: 72px; }
 .tk.tk-start .orders-composer .orders-pill-perm .orders-menu { left: auto; right: 0; }
 .tk .tk-begin button { height: var(--ctl-m); padding: 0 12px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
@@ -182,7 +182,7 @@
 /* Narrow: a phone, or the pane beside another page. */
 @container develop (max-width: 560px) {
   .tk-head { padding: 0 8px 0 calc(12px + var(--sh-lead, 0px)); }
-  .tk-col { padding: 12px 16px 20px; gap: 24px; }
+  .tk-col { padding: 12px 16px 20px; gap: calc(24px * var(--sh-gap, 1)); }
   .tk-foot > :is(.tk-error, .develop-rw-strip) { width: calc(100% - 32px); }
   .tk .develop-todobar { width: calc(100% - 24px); }
   .tk .develop-compose { padding: 0 12px max(12px, env(safe-area-inset-bottom)); }

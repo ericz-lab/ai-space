@@ -10,6 +10,7 @@ import { pollWhileVisible } from "../poll.ts";
 import { IconButton } from "../Window.tsx";
 import { onTabKeys } from "../Controls.tsx";
 import { stored } from "../storage.ts";
+import { pageZoom } from "../zoom.ts";
 
 /**
  * The Develop page's right panel (docs/develop.md#panels): a tab strip over one tab's body. Each
@@ -120,15 +121,15 @@ export default function DevelopPanels({ session, tab, onTab, onClose, request, a
   };
   const drag = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
-    const startX = e.clientX;
+    const startX = e.clientX, z = pageZoom();
     const startW = clampWidth(width, page());
     const el = e.currentTarget;
     el.setPointerCapture(e.pointerId);
-    const move = (m: PointerEvent) => setWidth(clampWidth(startW + startX - m.clientX, page()));
+    const move = (m: PointerEvent) => setWidth(clampWidth(startW + (startX - m.clientX) / z, page()));
     const up = (m: PointerEvent) => {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
-      keep(clampWidth(startW + startX - m.clientX, page()));
+      keep(clampWidth(startW + (startX - m.clientX) / z, page()));
     };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);

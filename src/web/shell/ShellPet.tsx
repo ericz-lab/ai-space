@@ -5,9 +5,12 @@
  */
 import { useEffect, useState } from "react";
 import Pet, { PET_ROOM, type PetStrip } from "../Pet.tsx";
+import { pageZoom } from "../zoom.ts";
 
 type Box = { left: number; right: number; top: number; bottom: number };
 const GAP = 8;
+
+const inPage = (b: Box, z: number): Box => ({ left: b.left / z, right: b.right / z, top: b.top / z, bottom: b.bottom / z });
 
 /** The rightmost stretch of the page's floor that nothing of `taken` reaches, wide enough for the pet; null when there is none. */
 export function freeStrip(page: Box, taken: Box[], windowHeight: number): PetStrip | null {
@@ -23,11 +26,13 @@ export function freeStrip(page: Box, taken: Box[], windowHeight: number): PetStr
 /** `page`: what is shown, so it is measured anew when that changes. */
 export default function ShellPet({ name, page }: { name: string; page: string }) {
   const [strip, setStrip] = useState<PetStrip | null>(null);
+  // The strip is where the pet is drawn, so it is counted in the page's own pixels.
+  const zoom = pageZoom();
   useEffect(() => {
     const main = document.querySelector(".sh-main");
     if (!main) return;
     const measure = () => {
-      const next = freeStrip(main.getBoundingClientRect(), [...main.querySelectorAll(".tk-foot :is(.orders-composer, .develop-todobar, .develop-rw-strip, .tk-error, .tk-note), .tk-start-col")].map((e) => e.getBoundingClientRect()), innerHeight);
+      const next = freeStrip(inPage(main.getBoundingClientRect(), zoom), [...main.querySelectorAll(".tk-foot :is(.orders-composer, .develop-todobar, .develop-rw-strip, .tk-error, .tk-note), .tk-start-col")].map((e) => inPage(e.getBoundingClientRect(), zoom)), innerHeight / zoom);
       setStrip((s) => (s?.left === next?.left && s?.right === next?.right && s?.bottom === next?.bottom ? s : next));
     };
     const sizes = new ResizeObserver(measure);
@@ -46,6 +51,6 @@ export default function ShellPet({ name, page }: { name: string; page: string })
       sizes.disconnect();
       parts.disconnect();
     };
-  }, [page]);
+  }, [page, zoom]);
   return strip && <Pet name={name} strip={strip} quiet />;
 }

@@ -1,0 +1,14 @@
+/* How the interface document (docs/interface.md) shows: sizes, the rail's place, parts and what is said about it. Imported by ../styles.css. */
+
+/*
+ * Text size is the page's own zoom: everything grows with its text, so nothing is cut, and a page laid out
+ * in px needs no second set of sizes. `--sh-text` is set by theme.ts and only in the shell. A narrow phone
+ * stops at the scale that leaves 320 px. What counts in the window's units (`vw`, `dvh`) divides by
+ * `--sh-zoom`; what draws at its own scale (an app's page, a terminal) takes the zoom back.
+ */
+:root { --sh-zoom: var(--sh-text, 1); zoom: var(--sh-zoom); }
+@media (max-width: 440px) { :root { --sh-zoom: min(var(--sh-text, 1), 1.17); } }
+.term-pane, .dp-term-host, .dcli-term-host, .desk-session { zoom: calc(1 / var(--sh-zoom)); }
+
+/* Spacing: the controls' height, and the gaps that shell.css and talk.css multiply by `--sh-gap`. */
+.sh { --ctl-m: calc(34px * var(--sh-row, 1)); }
