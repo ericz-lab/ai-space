@@ -59,12 +59,14 @@ export function watchBoards(l: Listener): () => void {
 // ------------------------------------------------------------------ a list read once for every card
 
 /** One answer of the Server kept for the page: read when first shown, again on `every` ms or news, and kept on screen meanwhile. */
-class Shared<T> {
+export class Shared<T> {
   private snap: { data: T | null; error: string | null } = { data: null, error: null };
   private readonly subs = new Set<() => void>();
   private at = 0;
   private stop: (() => void) | undefined;
   private reading: Promise<void> | undefined;
+  /** Something changed while a read was under way, which may have missed it. */
+  private behind = false;
 
   constructor(
     private readonly read: () => Promise<T>,
@@ -89,13 +91,21 @@ class Shared<T> {
   readonly get = () => this.snap;
 
   load(): Promise<void> {
-    return (this.reading ??= this.read()
+    if (this.reading) {
+      this.behind = true;
+      return this.reading;
+    }
+    this.behind = false;
+    return (this.reading = this.read()
       .then((data) => {
         this.at = Date.now();
         this.set({ data, error: null });
       })
       .catch((e: Error) => this.set({ data: this.snap.data, error: e.message }))
-      .finally(() => (this.reading = undefined)));
+      .then(() => {
+        this.reading = undefined;
+        if (this.behind) return this.load();
+      }));
   }
 
   change(fn: (data: T) => T): void {
