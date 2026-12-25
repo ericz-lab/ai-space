@@ -308,14 +308,19 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     if (!phone) openTab({ kind: "app", id: app.id });
   };
 
-  // An opened conversation is read; once per turn, so a Server that refuses it is not asked again and again.
+  // An opened conversation is read once the page is seen; once per turn, so a Server that refuses it is not asked again and again.
   const talk = route.at === "talk" ? conversations.find((c) => c.id === route.id) : undefined;
   const readAt = useRef("");
   const turn = talk && (talk.unread || talk.state === "done") ? `${talk.id} ${talk.lastActiveAt}` : "";
   useEffect(() => {
-    if (!turn || !talk || turn === readAt.current || document.visibilityState !== "visible") return;
-    readAt.current = turn;
-    void patch(talk.id, { read: true }, true);
+    const seen = () => {
+      if (!turn || !talk || turn === readAt.current || document.visibilityState !== "visible") return;
+      readAt.current = turn;
+      void patch(talk.id, { read: true }, true);
+    };
+    seen();
+    document.addEventListener("visibilitychange", seen);
+    return () => document.removeEventListener("visibilitychange", seen);
   }, [turn]);
 
   // ---------------------------------------------------------------- keys
