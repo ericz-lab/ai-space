@@ -85,7 +85,7 @@ export function Rail(p: RailProps) {
     // The open entry shows in the part; scrollIntoView would move the rail as well.
     const ul = list.current, row = ul?.querySelector<HTMLElement>("[aria-current]")?.parentElement;
     if (!folded || !ul || !row) return;
-    const top = row.offsetTop, end = top + row.offsetHeight * 1.5;
+    const top = row.offsetTop, end = top + row.offsetHeight;
     if (top < ul.scrollTop) ul.scrollTop = top;
     else if (end > ul.scrollTop + ul.clientHeight) ul.scrollTop = end - ul.clientHeight;
   }, [folded, here]);
@@ -139,7 +139,7 @@ export function Rail(p: RailProps) {
       <div className="sh-rail-body">
         {!p.narrow && <Parts place="rail-top" />}
         {pins.length > 0 && (
-          <ul ref={list} className={`sh-rows${folded ? " folded" : ""}`} style={folded ? ({ "--rows": PIN_ROWS + 0.5 } as React.CSSProperties) : undefined} aria-label={t("shell.pinned")} onDragOver={(e) => drag && e.preventDefault()} onDrop={(e) => {
+          <ul ref={list} className={`sh-rows${folded ? " folded" : ""}`} style={folded ? ({ "--rows": PIN_ROWS } as React.CSSProperties) : undefined} aria-label={t("shell.pinned")} onDragOver={(e) => drag && e.preventDefault()} onDrop={(e) => {
             e.preventDefault();
             const e0 = drag && p.pins.find((x) => x.ref === drag.ref);
             if (e0 && drag) place(e0, drag.to);
