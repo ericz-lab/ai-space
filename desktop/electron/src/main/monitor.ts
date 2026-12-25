@@ -3,17 +3,26 @@
  * runs: where it stands (core's
  * `classifyIdentity` and `classifyLayout`: ready, sign in, unreachable, incompatible), its apps (so a
  * link or an `aispace://open` finds its tab, and the tray lists them), and its live counts (unread
- * and open inbox threads, agents running) for the badge and the tray. The panel itself reads
- * everything else on its own. No Electron here.
+ * and open inbox threads, agents running) for the badge and the tray, and which front end the Space
+ * has (`front`). The panel itself reads everything else on its own. No Electron here.
  */
 import { classifyIdentity, classifyLayout, SpaceError, type Identity } from "../core/check.ts";
 import { decodeCatalogue, type Entry } from "../core/catalogue.ts";
 import { decodeLiveInbox, decodeRuns, EMPTY_LIVE, type LiveView } from "../shared/live.ts";
-import type { SpaceStatus } from "../shared/state.ts";
+import type { Front, SpaceStatus } from "../shared/state.ts";
 import type { ProxyCache } from "./proxy.ts";
 import type { SpaceClient } from "./space-client.ts";
 
-export type MonitorView = { status: SpaceStatus; apps: Entry[]; domain?: string; identity?: Identity; live: LiveView };
+/** The new shell's address: an older Server has no such path. */
+const FRONT_PATH = "/next";
+
+/** What an answer to `GET /next` says; undefined for one that says nothing (an access layer's redirect, an error on the way). */
+export function frontOf(status: number, contentType: string): Front | undefined {
+  if (status === 200 && /^text\/html\b/i.test(contentType)) return "shell";
+  return status === 404 ? "classic" : undefined;
+}
+
+export type MonitorView = { front?: Front;  status: SpaceStatus; apps: Entry[]; domain?: string; identity?: Identity; live: LiveView };
 
 /** The access layer (if any) lets this client through: the Space is ready, or asks for its own sign-in (the panel's card). */
 export const pastAccess = (s: SpaceStatus): boolean => s.kind === "ready" || (s.kind === "signin" && s.via === "space");
@@ -26,6 +35,9 @@ export class SpaceMonitor {
   builtinIcons: Record<string, string> = {};
   identity?: Identity;
   live: LiveView = EMPTY_LIVE;
+  front?: Front;
+  /** The Server `front` was asked of: another version is asked again. */
+  private frontAt?: string;
   private running: Promise<void> | null = null;
 
   constructor(
@@ -34,7 +46,7 @@ export class SpaceMonitor {
   ) {}
 
   view(): MonitorView {
-    return { status: this.status, apps: this.apps, ...(this.domain ? { domain: this.domain } : {}), ...(this.identity ? { identity: this.identity } : {}), live: this.live };
+    return { ...(this.front ? { front: this.front } : {}), status: this.status, apps: this.apps, ...(this.domain ? { domain: this.domain } : {}), ...(this.identity ? { identity: this.identity } : {}), live: this.live };
   }
 
   private lastNudge = 0;
@@ -74,8 +86,40 @@ export class SpaceMonitor {
     if (changed) this.o.onChange?.();
   }
 
+  /** The Space's page answered as if it had no shell: asked again at the next look. */
+  doubtFront(): void {
+    this.frontAt = undefined;
+    this.nudge();
+  }
+
+  /**
+   * Asks the Space which front end it has, once per version of its Server (and at every look while it
+   * has the older one: a Server deployed from a branch keeps its version). The answer is kept with the
+   * panel's last answers, so the next start knows before the Space has answered.
+   */
+  private async askFront(): Promise<void> {
+    if (this.front === "shell" && this.frontAt === (this.identity?.version ?? "")) return;
+    const a = await this.client.answer("GET", FRONT_PATH).catch(() => undefined);
+    const front = a && frontOf(a.status, a.contentType);
+    if (!front) return;
+    this.frontAt = this.identity?.version ?? "";
+    if (front === this.front) return;
+    this.front = front;
+    await this.o.cache?.put(FRONT_PATH, { at: (this.o.now ?? Date.now)(), status: a.status, type: a.contentType, body: new Uint8Array() }).catch(() => {});
+  }
+
+  private async recallFront(): Promise<void> {
+    if (this.front) return;
+    const kept = await this.o.cache?.get(FRONT_PATH).catch(() => undefined);
+    const front = kept && frontOf(kept.status, kept.type);
+    if (!front || this.front) return;
+    this.front = front;
+    this.o.onChange?.();
+  }
+
   private async lookOnce(): Promise<void> {
     const c = this.client;
+    await this.recallFront();
     const before = JSON.stringify(this.view());
     try {
       const id = await c.answer("GET", "/api/space");
@@ -84,6 +128,7 @@ export class SpaceMonitor {
       // An access layer in front of the whole Space already turns /api/space away.
       if ("state" in verdict && id.status >= 300 && id.status < 400) return this.set({ kind: "signin", via: "access" });
       if ("identity" in verdict) this.identity = verdict.identity;
+      await this.askFront();
       const layout = await c.answer("GET", "/api/panel/layout");
       const state = classifyLayout(layout.status, layout.contentType, layout.body);
       if (state.kind === "signin") return this.set({ kind: "signin", via: layout.status >= 300 && layout.status < 400 ? "access" : "space" });

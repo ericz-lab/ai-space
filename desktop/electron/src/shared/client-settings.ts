@@ -65,8 +65,11 @@ export function settingsRoute(route: string): { section: ClientSection | null } 
  * and is signed in; the window's own page when there is no Space, it wants a sign-in, it cannot be
  * reached or is not an ai-space (there is no Settings page to host them); `wait` while it is still
  * being looked at, so a start with a route does not settle on the window's page for nothing.
+ * A Space with the new shell draws its own Settings, a page of the Space that never gets the client's
+ * settings bridge: the client's are always the window's page then.
  */
-export function settingsPlace(state: SpaceState["kind"] | undefined): "tab" | "window" | "wait" {
+export function settingsPlace(state: SpaceState["kind"] | undefined, shell = false): "tab" | "window" | "wait" {
+  if (shell) return "window";
   if (state === "ready") return "tab";
   if (state === "connecting") return "wait";
   return "window";

@@ -55,7 +55,7 @@ export class InboxSeen {
  * `aispace://` links, for scripts, desktop shortcuts and other apps. A link may fill in a message
  * but never sends it: any web page can open such a link, so sending always waits for the person.
  */
-export type DeepLink = { kind: "chat"; agent?: string; text?: string } | { kind: "open"; app: string } | { kind: "inbox" } | { kind: "show" };
+export type DeepLink = { kind: "chat"; agent?: string; text?: string } | { kind: "open"; app: string } | { kind: "inbox" } | { kind: "settings" } | { kind: "show" };
 
 export function parseDeepLink(link: string): DeepLink | undefined {
   const m = /^aispace:(?:\/\/)?([^/?#]*)/i.exec(link.trim());
@@ -74,6 +74,8 @@ export function parseDeepLink(link: string): DeepLink | undefined {
     }
     case "inbox":
       return { kind: "inbox" };
+    case "settings":
+      return { kind: "settings" };
     case "":
     case "show":
       return { kind: "show" };

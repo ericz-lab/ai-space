@@ -6,7 +6,7 @@
 import { app, screen } from "electron";
 import { writeFile } from "node:fs/promises";
 import { drive } from "./flows.ts";
-import { composeShot, type DriveDeps } from "./helpers.ts";
+import { composeShot, type DriveDeps, sleep } from "./helpers.ts";
 
 export async function screenshot(d: DriveDeps, file: string): Promise<void> {
   const { flags, views } = d;
@@ -24,7 +24,7 @@ export async function screenshot(d: DriveDeps, file: string): Promise<void> {
     console.log(`[drive] ${r.ok ? "ok" : "fail"} ${flags.drive}: ${r.detail}`);
   }
   let image = await w.webContents.capturePage();
-  const shown = views.shown ? await views.capture() : null;
+  const shown = views.shown ? await views.capture().catch(() => sleep(1000).then(() => views.capture())) : null;
   if (shown) image = composeShot(image, shown.image, shown.rect, screen.getDisplayMatching(w.getBounds()).scaleFactor);
   await writeFile(file, image.toPNG());
   console.log(`[screenshot] ${file}`);

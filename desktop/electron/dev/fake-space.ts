@@ -2,7 +2,7 @@
  * A stand-in Space for tests and screenshots: what the client and the web panel read, answered from
  * fixtures; it never talks to a real Space.
  *
- *   bun desktop/electron/dev/fake-space.ts [--port=8790] [--mode=ready|access|builtin|both|not-a-space]
+ *   bun desktop/electron/dev/fake-space.ts [--port=8790] [--mode=ready|access|builtin|both|not-a-space] [--shell]
  *
  * Modes (also `space.setMode()` while it runs):
  *   ready        signed in as far as the Space cares (no sign-in anywhere)
@@ -26,6 +26,8 @@
  * own (`http://decks-<label>.localhost:<port>`, a second server), which sets the app's cookie and
  * goes on to its page; there Present is a relative `target=_blank rel="noopener noreferrer"` link and
  * Elsewhere a link to another site in the tab.
+ * `--shell` (`{ shell: true }`, `space.shell = …` while it runs): the Space has the new shell, served at `/next`,
+ * `/` and `/classic`, with what it reads (dev/fake-shell.ts); without, it is an older Server that has none of them.
  * `--files` (`{ files: true }`): the app Files on an origin of its own, with each way a page can
  * start a download, a file on the Space's origin (`/files/<name>`), and a server as another site's
  * storage (dev/fake-files.ts).
@@ -69,6 +71,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Screen, seedScreens } from "../../../src/web/screens.ts";
 import { BUILTIN_PAGES } from "../src/shared/open.ts";
+import { framed, isFrameRenewal, SHELL_PAGES, shellRoute } from "./fake-shell.ts";
 import { type FakeFiles, spaceFileRoute, startFiles } from "./fake-files.ts";
 import { newVoiceState, type VoiceState, voiceRoute, voiceSocket, type WsData } from "./fake-voice.ts";
 
@@ -112,6 +115,8 @@ export type FakeSpace = {
   writes: { method: string; path: string; body: unknown }[];
   mode: FakeMode;
   setMode(m: FakeMode): void;
+  /** The Space has the new shell. */
+  shell: boolean;
   /** Unread threads in the inbox. */
   unread: number;
   /** With `appOrigin`: the package app Decks' own origin, the one its catalogue address redirects to. */
@@ -364,7 +369,7 @@ const parseCookies = (h: string | null) => Object.fromEntries((h ?? "").split(/;
 
 const FORWARDED = ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"];
 
-export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood; appOrigin?: boolean; files?: boolean; latency?: number; pace?: number } = {}): FakeSpace {
+export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood; appOrigin?: boolean; files?: boolean; latency?: number; pace?: number; shell?: boolean } = {}): FakeSpace {
   const files: FakeFiles | undefined = o.files ? startFiles(() => spaceUrl) : undefined;
   const filesApp = files && { id: "files", name: "files", title: "Files", description: "Each way to download a file", icon: "🗂️", url: files.url, status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] };
   // The package app Decks' own origin (`appOrigin`): a ticket from the Space's entry becomes its cookie.
@@ -381,6 +386,8 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
             if (!decksTickets.delete(t)) return new Response("Invalid or expired application ticket", { status: 403 });
             return html(`<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/"><title>Opening application</title>`, { "set-cookie": "fake_app_session=1; HttpOnly; SameSite=Strict; Path=/" });
           }
+          // A frame of the shell: the page at once, without a cookie, which a frame on another site keeps only partitioned.
+          if (u.searchParams.has("framed")) return html(framed(decksPage(u.pathname, spaceUrl)));
           if (!parseCookies(req.headers.get("cookie")).fake_app_session) return new Response("Open this application from Space", { status: 401 });
           return html(decksPage(u.pathname, spaceUrl));
         },
@@ -415,7 +422,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
     { ...seeded[0]!, items: [...seeded[0]!.items.filter((k) => k !== "builtin:orders"), "widget:digest/today"] },
     { id: "desk", name: "", items: ["app:ai-design", "app:ledger", "builtin:orders", "app:digest", "widget:ledger/month"] },
   ];
-  const state = { mode: o.mode ?? "ready", unread: o.unread ?? 3, mood: o.mood ?? ("idle" as FakeMood) };
+  const state = { mode: o.mode ?? "ready", unread: o.unread ?? 3, mood: o.mood ?? ("idle" as FakeMood), shell: !!o.shell };
   // The real inbox's Orders thread: its link is the panel's `/#order=<id>` (src/space/orders/service.ts).
   const extra: Thread[] = [{ thread: "orders:3", app: "space", level: "warn", title: "Waiting for you: Tidy the build", text: "The Director asks which folder to keep.", url: "/#order=7", count: 1, lastAt: iso(5 * 60_000), unread: false, done: false }];
   const marks = new Map<string, { read?: boolean; done?: boolean }>();
@@ -570,6 +577,8 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         const f = Bun.file(join(PUBLIC, pub[1]!));
         if (await f.exists()) return new Response(f);
       }
+      const own = shellRoute(req, path, state.shell);
+      if (own) return own;
       switch (path) {
         case "/api/panel/layout": {
           const put = req.method === "PUT" ? (writes[writes.length - 1]?.body as { screens?: unknown } | null) : null;
@@ -602,7 +611,15 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         case "/api/agents/runs":
           return json({ ok: true, runs: [{ id: "r1", agent: "notes/writer", status: "running", message: "Tidy up last week's meeting notes", sessionId: "sess-r1", sid: "sess-r1", trigger: "chat" }] });
         case "/api/team":
-          return json({ ok: true, members: [] });
+          return json({ ok: true, members: [], options: [], permissions: ["ask", "edit", "full"], agents: [] });
+        case "/api/orders":
+          return json({ ok: true, topics: [], groups: [], sorting: 0, settings: { topicDays: 3, notify: "default" }, channels: [], full: false });
+        case "/api/orders/7":
+          return json({ ok: true, order: null, topic: null });
+        case "/api/develop":
+          return json({ ok: true, projects: [], sessions: [] });
+        case "/api/develop/summary":
+          return json({ ok: true, summary: { running: 0, needsYou: 0, failed: 0, changed: 0 } });
         case "/api/peers":
           return json({ ok: true, peers: [] });
         case "/api/router":
@@ -690,6 +707,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         return json({ ok: false, error: "not found" }, 404);
       }
       if (decksOrigin && (path === "/_space/apps/decks" || path.startsWith("/_space/apps/decks/"))) {
+        if (u.searchParams.has("frame")) return isFrameRenewal(u) ? new Response(null, { status: 204 }) : new Response(null, { status: 302, headers: { location: `${decksOrigin}/?framed=1` } });
         const t = `ticket-${++ticket}`;
         decksTickets.add(t);
         return new Response(null, { status: 302, headers: { location: `${decksOrigin}/_space/package-session?ticket=${t}` } });
@@ -706,7 +724,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
       }
       // The Space's own panel page, as a real Space serves it (src/web/index.html, built): the access
       // layer's sign-in view loads it, and the builtins flow checks that no tab ever does.
-      if (path === "/" || path === "/index.html") return new Response(Bun.file(join(await webPanel(), "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (path === "/" || path === "/index.html" || SHELL_PAGES.has(path)) return new Response(Bun.file(join(await webPanel(), "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
       const built = /^\/([a-z0-9-]+\.(?:js|css|svg|png|webmanifest))$/.exec(path);
       if (built && /^(chunk|favicon|apple|manifest)-/.test(built[1]!)) {
         const f = Bun.file(join(await webPanel(), built[1]!));
@@ -741,6 +759,12 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
     setMode(m) {
       state.mode = m;
     },
+    get shell() {
+      return state.shell;
+    },
+    set shell(on: boolean) {
+      state.shell = on;
+    },
     get unread() {
       return state.unread;
     },
@@ -773,6 +797,6 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
 
 if (import.meta.main) {
   const arg = (n: string) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
-  const s = startFakeSpace({ port: Number(arg("port") ?? 8790), mode: (arg("mode") as FakeMode | undefined) ?? "ready", local: process.argv.includes("--local"), appOrigin: process.argv.includes("--app-origin"), files: process.argv.includes("--files"), mood: (arg("mood") as FakeMood | undefined) ?? "idle" });
+  const s = startFakeSpace({ port: Number(arg("port") ?? 8790), mode: (arg("mode") as FakeMode | undefined) ?? "ready", local: process.argv.includes("--local"), appOrigin: process.argv.includes("--app-origin"), files: process.argv.includes("--files"), shell: process.argv.includes("--shell"), mood: (arg("mood") as FakeMood | undefined) ?? "idle" });
   console.log(`fake Space at ${s.url} (mode ${s.mode}; access layer at ${s.accessUrl})`);
 }

@@ -14,6 +14,7 @@ import type { OpenAction } from "../shared/open.ts";
 import type { Dirs } from "../shared/paths.ts";
 import type { Platform } from "../shared/platform.ts";
 import type { Settings, SettingsPatch } from "../shared/settings.ts";
+import type { ShellSay } from "../shared/shell-page.ts";
 import type { ClientState } from "../shared/state.ts";
 import type { Connections } from "./connections.ts";
 import type { Handler } from "./ipc.ts";
@@ -70,6 +71,8 @@ export type Ctx = {
     /** Looks at the Space again (state, apps, live counts); all of them without an id. */
     refresh(connId?: string): Promise<void>;
     signOut(connId: string): Promise<void>;
+    /** What that Space's page, the new shell, last said of its look and choices. */
+    shellSay(connId: string): ShellSay | undefined;
     live(connId: string): LiveView;
     onChange(fn: (connId: string) => void): () => void;
   };
@@ -85,7 +88,7 @@ export type Ctx = {
     go(route: string): void;
     /** What an open action does, done: a tab, the browser, a route, the panel. */
     perform(a: OpenAction, connId?: string): void;
-    /** A link leaving a page or arriving from outside: its app's tab, else the browser. */
+    /** A link arriving from outside the pages (a notification, another program): its app (in the shell, or its tab), else the browser. */
     openUrl(url: string, connId?: string): void;
     /** The panel of the selected Space, shown, with a command run in it (a window by its fragment, a key, a page). */
     panel(cmd?: PanelCommand): void;

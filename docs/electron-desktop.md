@@ -38,6 +38,51 @@ The window is the web panel (`src/web`), with a bar above it.
   - the client's own sections of Settings ([Settings](#settings));
   - the card over the panel when the Space cannot help itself.
 
+The rest of this chapter is the bundled panel, for a Space whose Server is older than the new shell.
+A Space that has it is shown as described next.
+
+### A Space with the new shell
+
+The panel of such a Space is its own page, [the shell](unified-shell.md), as a browser shows it. It
+is a `WebContentsView` in the Space's session, as an app's tab is, under the same rules: no preload,
+no `window.space`, the same permissions, links and popups. So the shell frames apps, source and
+package, under its one head, and its sign-in, cookies and package sessions are a browser's. Framed in
+the bundled page instead, on the `aispace-ui` scheme, none of them would work.
+
+- **Which one.** `src/main/monitor.ts` asks the Space for `/next` once per Server version: a page is
+  the shell, 404 the bundled panel, asked again at each look so that an upgrade shows while the client
+  runs. The answer is kept for the next start. Until it is known the bundled panel's cards show.
+- **The bar** has the Space switcher and Back and Forward, which move in the shell. Tabs appear only
+  once something is open beside it: "Space" (with the unread count while it is not in front) and one
+  tab for each app or page opened in a tab of its own.
+- **Where things open.** What the client itself is asked to open (menus, tray, notifications,
+  `aispace://` links, `--open`, Quick Chat) goes into the shell by its links (`#page=inbox`,
+  `#order=7`, `#chat=…`, `#/app/<id>`). An app goes inside by its first page; another page of it, and
+  an app the shell cannot frame (on another site), opens in its tab. What a page opens beside itself
+  (`target=_blank`, `window.open`, "Open in a new tab") is a tab of the client, another site the browser.
+- **The Space menu** has All Apps in place of Library, Back and Forward in place of the two page items,
+  New Conversation in place of Chat, and no Screens, New Screen or Web Panel.
+- **The client's own settings** never go to a page of a Space. They are the window's own page
+  (`/settings`): ⌘, or Ctrl+comma, the switcher's menu, `aispace://settings`, and the Desktop Client
+  row the shell's Settings show in this client (`src/web/SettingsNav.tsx`). The Space's settings are ⇧⌘,.
+- **In step without a bridge** (`src/shared/shell-page.ts`, `src/main/shell-page.ts`). The client runs
+  a small script in the page, as DevTools would. The client's mode and language are written where the
+  page keeps its own; the page's look, mode, language and voice language are read at each change and
+  checked as any page's word. The bar and Quick Chat wear that look. The page's pet is hidden while the
+  desk pet is on the desktop. The choices kept by the bundled panel (theme, pet, Develop's layout) are
+  copied once, never over the shell's own.
+- **Signed out.** The Space's own sign-in is the page's card. An access layer's is in the same view,
+  under a line that names the site; a Space never seen before starts with the card and view of
+  [Signing in](#signing-in).
+- **Out of reach.** What is open stays, under a line with Retry. A page that could not load is a card,
+  and loads by itself when the Space is back. A start without the Space shows that card, where the
+  bundled panel shows its last answers.
+- **Narrow.** Under 900 px the shell's list is a drawer, as in a browser; the window is at least 820.
+
+Not as in the bundled panel: Develop's Preview is the browser's frame
+([The Develop preview](#the-develop-preview) needs the client's bridge), and an app of this computer
+opens through the Space unless the person turns the shell's own switch for it on.
+
 ### The panel inside the window
 
 Each saved Space gets its own origin, `aispace-ui://space-<id>/`. That origin is served by the
@@ -639,6 +684,7 @@ Bun needs (`allow-jit`, `allow-unsigned-executable-memory`, `disable-library-val
   - `show`
   - `open?app=<id>` (a built-in's name, `settings` or `builtin:settings`, opens that built-in's tab)
   - `inbox` (the Inbox's tab)
+  - `settings` (the client's own [Settings](#settings))
   - `chat?agent=&text=` opens Quick Chat with that agent. The text goes into the field without
     being sent (at most 20,000 characters).
 - **Second launch.** A second launch hands over its `aispace://` link, `--route`, `--open`,
@@ -670,7 +716,8 @@ The client has one settings place: the panel's own Settings page in the Settings
 Space's sections, as in a browser, plus one item at the end, **Desktop Client** (桌面客户端), in the
 client only. That item is one scrolling page: a note that these settings belong to this computer,
 a row of chips that jump to each part, then one headed card group per part, in this order. They are
-kept in `desktop-settings.json`.
+kept in `desktop-settings.json`. Over [the new shell](#a-space-with-the-new-shell) it is the window's
+own page.
 - **Connections**: the list, Make Default, Sign Out, Edit, Add, and Remove with "also remove its
   saved sign-in".
 - **This Computer's Space**: the Server on this computer
@@ -1554,6 +1601,8 @@ has the Space's sockets (a terminal that echoes, live dictation), refused for an
 a local mode with an app on its own loopback port. `FAKE_LOG_FALLBACK=1` names the routes it has
 no fixture for.
 
+`--shell` (or `{ shell: true }`) makes it a Space with the new shell (`dev/fake-shell.ts`).
+
 - **Tests** (`bun run electron:check`) check the pure rules and the main services against the fake
   Space. They run without Electron.
 - **Screenshots** (`bun run electron:shots`) draw every page in light and dark, with the Windows
@@ -1579,6 +1628,14 @@ no fixture for.
     in front leaves the Panel unmarked), Escape in the library back to the screen shown last, New
     Screen, no dock or hint, the Panel tab marked in the library too and plain (no popup, a click
     with a screen in front stays put), and no Settings button in the bar;
+  - `shell` (a fake Space with the new shell, `src/main/drive/shell.ts`): a source and a package app
+    asked for from outside each in a frame of the shell under one head and in no tab, no bridge in
+    the page, every menu command, `aispace://inbox`, an order's and an app's notification, Back and
+    Forward, search; an app's and a conversation's own tab, another site in the browser, an old
+    `/?page=` link; the client's settings from the menu and from the shell's Settings; mode and
+    language both ways, one pet, and a reload that keeps the place. `shell-signin-builtin`,
+    `shell-signin-access` and `shell-offline` are its sign-ins and the Space going away and coming
+    back; `shell-<place>-*` are the pictures;
   - `language` (`drive-language-zh`, `-system`, no forced language: `--lang` leaves the panel's
     report out): a client saved in Chinese, and one on "system", start in that language; English and
     Chinese picked in turn in Settings, two picks at once, and the client's own setting each change

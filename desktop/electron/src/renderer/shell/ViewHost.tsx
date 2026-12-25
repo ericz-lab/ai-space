@@ -4,7 +4,8 @@
  * page has drawn) what was shown before stays visible through it. A tab whose page failed shows why
  * here instead (the view is taken away), with Try Again and Open in Browser.
  */
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
+import { hostOf, isLoopback, sameOrigin } from "../../core/url.ts";
 import type { LoadProblem } from "../../shared/app-view.ts";
 import type { Key } from "../../shared/i18n.ts";
 import type { TabView } from "../../shared/state.ts";
@@ -14,7 +15,7 @@ import { useFrozenView } from "./frozen-tab.ts";
 
 const PROBLEM: Record<LoadProblem, Key> = { offline: "pageOffline", signin: "pageSignIn", error: "pageError", crashed: "pageCrashedTitle", empty: "pageEmpty", hung: "pageHung" };
 
-export function ViewHost({ tab }: { tab?: TabView | undefined }) {
+export function ViewHost({ tab, card }: { tab?: TabView | undefined; /** In place of the tab's own card, while it has a problem. */ card?: ReactNode }) {
   const { w } = useShell();
   const ref = useRef<HTMLDivElement>(null);
   // The tab's picture while a card of the window's page is open over it (its view is off the window then).
@@ -39,7 +40,7 @@ export function ViewHost({ tab }: { tab?: TabView | undefined }) {
   return (
     <div className={`dk-view${tab?.problem ? " problem" : ""}`} ref={ref}>
       {frozen && tab && !tab.problem && <img className="dk-view-frozen" src={frozen} alt="" draggable={false} />}
-      {tab?.problem && (
+      {tab?.problem && (card || (
         <Card title={w.t(PROBLEM[tab.problem])} body={tab.problem === "crashed" ? w.t("pageCrashed") : tab.url}>
           <button className="btn2" onClick={() => void space.invoke("tabs.command", tab.id, "browser")}>
             {w.t("openInBrowser")}
@@ -48,7 +49,53 @@ export function ViewHost({ tab }: { tab?: TabView | undefined }) {
             {w.t("tryAgain")}
           </button>
         </Card>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The Space's own page, the new shell, as its panel (docs/electron-desktop.md#a-space-with-the-new-shell). A line over
+ * it says what the page cannot: that the Space went out of reach (what is open stays), that its access
+ * layer wants a sign-in, or whose page asks for one. One that could not load at all is a card.
+ */
+export function ShellHost() {
+  const { s, w } = useShell();
+  const conn = s.connections.find((c) => c.id === s.selected);
+  const tab = s.shell;
+  if (!conn || !tab) return null;
+  const status = s.status[conn.id];
+  const name = conn.name;
+  const away = !tab.problem && /^https?:/.test(tab.url) && !sameOrigin(tab.url, conn.url);
+  const line = away
+    ? { say: `${w.t("signingIn", { name })} · ${hostOf(tab.url)}` }
+    : tab.problem
+      ? null
+      : status?.kind === "unreachable"
+        ? { say: w.t("outOfReach", { name }), act: w.t("retry"), run: () => void space.invoke("space.look") }
+        : status?.kind === "signin" && status.via === "access"
+          ? { say: w.t("signedOutOf", { name }), act: w.t("signIn"), run: () => void space.invoke("space.signIn") }
+          : null;
+  const unreachable = (tab.problem === "offline" || (tab.problem === "error" && status?.kind === "unreachable")) && (
+    <Card title={w.t("unreachableTitle")} body={status?.kind === "unreachable" ? status.detail : conn.url} hint={isLoopback(hostOf(conn.url)) ? w.t("unreachableLocalHint") : undefined}>
+      <button className="btn2 primary" onClick={() => void space.invoke("space.reload")}>
+        {w.t("tryAgain")}
+      </button>
+    </Card>
+  );
+  return (
+    <div className="dk-signin">
+      {line && (
+        <div className="dk-signin-head" role="status">
+          <span>{line.say}</span>
+          {line.act && (
+            <button className="btn2" onClick={line.run}>
+              {line.act}
+            </button>
+          )}
+        </div>
       )}
+      <ViewHost key={conn.id} tab={tab} card={unreachable} />
     </div>
   );
 }
