@@ -38,12 +38,16 @@ export const SHELL_PAGES: ReadonlySet<string> = new Set(["/next", "/classic"]);
 
 /** A route only a Space with the shell has: its answer with `shell`, 404 without; null for any other route. */
 export function shellRoute(req: Request, path: string, on: boolean): Response | null {
-  if (!SHELL_PAGES.has(path) && !/^\/api\/(?:conversations|dashboards|interface|components)(?:\/|$)/.test(path)) return null;
+  if (!SHELL_PAGES.has(path) && !/^\/api\/(?:conversations|dashboards|interface|components|orders|permissions|develop\/summary)(?:\/|$)/.test(path)) return null;
   if (!on) return Response.json({ ok: false, error: "not found" }, { status: 404 });
   if (path.endsWith("/watch")) return null;
   if (path === "/api/conversations") return Response.json({ ok: true, conversations: TALKS, machines: [] });
   if (path === "/api/dashboards" && req.method === "GET") return Response.json({ ok: true, dashboards: [], rail: ["app:notes", "app:ledger"] });
   if (path === "/api/interface" && req.method === "GET") return Response.json({ ok: true, interface: DEFAULT_INTERFACE, rail: ["app:notes", "app:ledger"], rev: 0, changes: [] });
+  if (path === "/api/permissions/resolve") return Response.json({ ok: true, resolved: { level: "ask" } });
+  if (path === "/api/orders") return Response.json({ ok: true, topics: [], groups: [], sorting: 0, settings: { topicDays: 7, notify: "all" }, channels: [], full: false });
+  if (/^\/api\/orders\/\d+$/.test(path)) return Response.json({ ok: true, order: null, topic: null });
+  if (path === "/api/develop/summary") return Response.json({ ok: true, summary: { running: 0, needsYou: 0, failed: 0, changed: 0 } });
   if (path === "/api/components") return Response.json({ ok: true, components: [] });
   return null;
 }
