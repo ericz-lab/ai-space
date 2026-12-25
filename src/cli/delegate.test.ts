@@ -16,6 +16,22 @@ describe("space delegate", () => {
     expect(r.out[0]).toStartWith("Delegation #3 started: Engineer (space/engineer), permission edit.");
   });
 
+  test("an agent that is not on the team is named by its id, in the list too; stop says what goes on", async () => {
+    const to = { agent: "notes/assistant", role: "agent", title: "Notes", session: null };
+    const r = await runCli(["delegate", "start", "notes/assistant", "--brief", "x"], (t) => t.scripted.reply({ status: 201, body: { ok: true, delegation: { ...delegation, to } } }), { env });
+    expect(r.calls[0]!.body).toEqual({ to: "notes/assistant", brief: "x" });
+    const ls = await runCli(["delegate", "ls"], (t) => t.scripted.reply({ status: 200, body: { ok: true, delegations: [{ ...delegation, to }] } }), { env });
+    expect(ls.out.join("\n")).toContain("notes/assistant");
+    const stop = await runCli(["delegate", "stop", "3"], (t) => t.scripted.reply({ status: 200, body: { ok: true, stopped: true, last: "", children: 2 } }), { env });
+    expect(stop.out.at(-1)).toBe("2 it had started still run.");
+  });
+
+  test("a refused run token is not answered with a hint at the operator's", async () => {
+    const r = await runCli(["delegate", "ls"], (t) => t.scripted.reply({ status: 401, body: { ok: false, error: "this run token is not valid any more: it works only while its turn runs" } }), { env });
+    expect(r.err.join("\n")).toContain("not valid any more");
+    expect(r.err.join("\n")).not.toContain("operator token");
+  });
+
   test("start and say need the run token; the brief is given once", async () => {
     expect((await runCli(["delegate", "start", "engineer", "--brief", "x"], () => {}, { env: { SPACE_HOME: env.SPACE_HOME } })).code).toBe(EXIT.usage);
     expect((await runCli(["delegate", "say", "3", "x"], () => {}, { env: { SPACE_HOME: env.SPACE_HOME } })).code).toBe(EXIT.usage);

@@ -213,6 +213,6 @@ function describe(status: number, body: unknown): string {
   const b = body as { error?: unknown; raw?: unknown } | null;
   const msg = b && typeof b === "object" ? (typeof b.error === "string" ? b.error : typeof b.raw === "string" ? b.raw.slice(0, 200) : "") : "";
   const text = msg ? `${status}: ${msg}` : `${status}`;
-  // An operator route without the operator token: name where the token comes from.
-  return status === 401 ? `${text} (pass the operator token with --token or SPACE_API_TOKEN)` : text;
+  // An operator route without the operator token: name where the token comes from (an agent's run token has none to pass).
+  return status === 401 && !msg.includes("run token") ? `${text} (pass the operator token with --token or SPACE_API_TOKEN)` : text;
 }

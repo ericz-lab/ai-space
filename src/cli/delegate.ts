@@ -1,11 +1,12 @@
+import { delegateName } from "../space/agents/delegation-view.ts";
 import { need, noMore, parseArgs } from "./args.ts";
 import { Client } from "./client.ts";
 import { ago } from "./output.ts";
 import { type Ctx, type Noun, UsageError } from "./types.ts";
 
 /**
- * `space delegate` (docs/orders.md#routes-and-commands): a delegating agent's turn hands work to a
- * team member, adds to it, stops it and looks at it. The turn's `SPACE_RUN_TOKEN` (and
+ * `space delegate` (docs/orders.md#routes-and-commands): an agent's turn hands work to a team member
+ * or another agent, adds to it, stops it and looks at it. The turn's `SPACE_RUN_TOKEN` (and
  * `SPACE_API_URL`) come from its environment; `start` and `say` need it, `show`, `ls` and `stop`
  * also work with the operator's token.
  */
@@ -17,12 +18,14 @@ type Racer = { lane: number; model: string; delegation: { id: number; label: str
 type Race = { id: number; label: string; to: { agent: string; role: string; title: string }; models: string[]; state: string; createdAt: string; stoppedBy: string | null; delivered: string | null; picked: { delegation: number; by: string } | null; racers: Racer[] };
 
 const MAX_BRIEF = 20_000;
+/** A start answers after the person did, when the settings say to ask them first. */
+const START_TIMEOUT_MS = 10 * 60_000;
 
 /** The client with the turn's run token when there is one, else the operator's. */
 async function client(ctx: Ctx, needToken: boolean): Promise<Client> {
   const base = await ctx.client();
   const token = ctx.io.env.SPACE_RUN_TOKEN?.trim();
-  if (!token && needToken) throw new UsageError("SPACE_RUN_TOKEN is not set: only a turn of an agent that may delegate (the Director) can start a delegation or add to one");
+  if (!token && needToken) throw new UsageError("SPACE_RUN_TOKEN is not set: only an agent's running turn can start a delegation or add to one");
   return token ? new Client({ ...base.target, token }, ctx.io.fetch) : base;
 }
 
@@ -34,7 +37,7 @@ const idOf = (raw: string): number => {
 
 const start = async (ctx: Ctx, argv: string[]) => {
   const { flags, positional } = parseArgs(argv, { "brief-file": { kind: "value" }, brief: { kind: "value" }, continue: { kind: "value" }, image: { kind: "list" } });
-  const to = need(positional, 0, "ROLE");
+  const to = need(positional, 0, "ROLE|AGENT");
   noMore(positional, 1);
   const brief = await briefOf(ctx, flags);
   const images = (flags.image ?? []).map((x) => {
@@ -43,7 +46,7 @@ const start = async (ctx: Ctx, argv: string[]) => {
     return n;
   });
   const c = await client(ctx, true);
-  const r = await c.post<{ delegation: Delegation }>("/api/delegations", { to, brief, ...(flags.continue ? { continue: idOf(flags.continue) } : {}), ...(images.length ? { images } : {}) });
+  const r = await c.post<{ delegation: Delegation }>("/api/delegations", { to, brief, ...(flags.continue ? { continue: idOf(flags.continue) } : {}), ...(images.length ? { images } : {}) }, { timeoutMs: START_TIMEOUT_MS });
   if (ctx.flags.json) return ctx.print.data(r), 0;
   const d = r.delegation;
   ctx.print.line(`${d.label} started: ${d.to.title || d.to.role} (${d.to.agent}), permission ${d.permission}. The result comes back to this conversation when it ends; end your turn now.`);
@@ -68,10 +71,11 @@ const stop = async (ctx: Ctx, argv: string[]) => {
   const id = idOf(need(positional, 0, "ID"));
   noMore(positional, 1);
   const c = await client(ctx, false);
-  const r = await c.post<{ stopped: boolean; last: string }>(`/api/delegations/${id}/stop`);
+  const r = await c.post<{ stopped: boolean; last: string; children?: number }>(`/api/delegations/${id}/stop`);
   if (ctx.flags.json) return ctx.print.data(r), 0;
   ctx.print.line(r.stopped ? `Delegation #${id} stopped. Files it changed stay changed. What it had said:` : `Delegation #${id} had already ended. Its result:`);
   ctx.print.line(r.last || "(nothing)");
+  if (r.children) ctx.print.line(`${r.children} it had started still run${r.children === 1 ? "s" : ""}.`);
   return 0;
 };
 
@@ -170,20 +174,20 @@ const race = async (ctx: Ctx, argv: string[]) => {
     const r = await c.post<{ race: Race; winner: Racer; losers: Racer[] }>(`/api/delegations/races/${id}/pick`, { delegation: winner });
     if (ctx.flags.json) return ctx.print.data(r), 0;
     const where = (x: Racer) => (x.worktrees.length ? x.worktrees.map((w) => `#${w.id} ${w.path}`).join(", ") : "no worktree");
-    ctx.print.line(`Race #${id}: ${r.winner.delegation.label} (${r.winner.model}) is the winner. Continue it with: space delegate start ${r.race.to.role} --continue ${r.winner.delegation.id} --brief-file - (open the pull request from ${where(r.winner)}).`);
+    ctx.print.line(`Race #${id}: ${r.winner.delegation.label} (${r.winner.model}) is the winner. Continue it with: space delegate start ${delegateName(r.race.to)} --continue ${r.winner.delegation.id} --brief-file - (open the pull request from ${where(r.winner)}).`);
     if (r.losers.length) ctx.print.line("The other racers' worktrees, for the person to remove (never removed by themselves):");
     for (const x of r.losers) ctx.print.line(`  ${x.delegation.label} (${x.model}): ${where(x)}`);
     return 0;
   }
   const { flags, positional } = parseArgs(argv, { models: { kind: "value" }, "brief-file": { kind: "value" }, brief: { kind: "value" } });
-  const to = need(positional, 0, "ROLE");
+  const to = need(positional, 0, "ROLE|AGENT");
   noMore(positional, 1);
   if (!flags.models) throw new UsageError("name two or three models: --models runtime/tier,runtime/tier[,runtime/tier]");
   const models = flags.models.split(",").map((m) => m.trim()).filter(Boolean);
   if (models.length < 2 || models.length > 3) throw new UsageError(`a race takes two or three models, not ${models.length}`);
   const brief = await briefOf(ctx, flags);
   const c = await client(ctx, true);
-  const r = await c.post<{ race: Race }>("/api/delegations/races", { to, models, brief });
+  const r = await c.post<{ race: Race }>("/api/delegations/races", { to, models, brief }, { timeoutMs: START_TIMEOUT_MS });
   if (ctx.flags.json) return ctx.print.data(r), 0;
   const x = r.race;
   ctx.print.line(`${x.label} started: ${x.to.title || x.to.role} (${x.to.agent}) on ${x.models.join(", ")}: ${x.racers.map((y) => `${y.delegation.label} ${y.model}${y.delegation.state === "running" ? "" : ` (${y.delegation.state})`}`).join(", ")}. The results come back to this conversation together, as one message, when every racer has ended; end your turn now.`);
@@ -199,7 +203,7 @@ const ls = async (ctx: Ctx, argv: string[]) => {
   const now = Date.now();
   ctx.print.table(r.delegations, [
     { title: "id", get: (d) => d.id, align: "right" },
-    { title: "to", get: (d) => d.to.role },
+    { title: "to", get: (d) => delegateName(d.to) },
     { title: "state", get: (d) => d.state },
     { title: "race", get: (d) => (d.race ? `#${d.race.id} ${d.race.lane}/${d.race.of} ${d.race.model}` : "") },
     { title: "started", get: (d) => ago(d.createdAt, now) },
@@ -210,13 +214,13 @@ const ls = async (ctx: Ctx, argv: string[]) => {
 
 export const delegateNoun: Noun = {
   name: "delegate",
-  summary: "hand work to a team member from an agent's turn, add to it, stop it (docs/orders.md)",
+  summary: "hand work to a team member or another agent from an agent's turn, add to it, stop it (docs/orders.md)",
   verbs: {
-    start: { usage: "ROLE --brief-file PATH|- [--continue ID] [--image ORDER]...", summary: "start a delegation (also --brief \"<text>\"); answers at once", run: start },
+    start: { usage: "ROLE|AGENT --brief-file PATH|- [--continue ID] [--image ORDER]...", summary: "start one (also --brief \"<text>\"); AGENT: [<machine>/]<app>/<agent>", run: start },
     say: { usage: "ID MESSAGE", summary: "add a message to the delegate's running turn", run: say },
     stop: { usage: "ID", summary: "stop the delegate's turn; prints what it had said", run: stop },
     show: { usage: "ID", summary: "the delegation's record and the delegate's last steps", run: show },
     ls: { usage: "[--session SID]", summary: "this conversation's delegations (the operator: every recent one)", run: ls },
-    race: { usage: "ROLE --models A,B[,C] --brief-file PATH|- | show ID | stop ID | pick ID DELEGATION | ls", summary: "the same brief on two or three models, each in its own worktree; the results come back together", run: race },
+    race: { usage: "ROLE|AGENT --models A,B[,C] --brief-file PATH|- | show ID | stop ID | pick ID DELEGATION | ls", summary: "the same brief on two or three models, each in its own worktree; the results come back together", run: race },
   },
 };
