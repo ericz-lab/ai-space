@@ -53,7 +53,7 @@ import WebKit
 ///   AISPACE_SIGN_OUT   1 signs the selected Space out after the screen is up
 ///   AISPACE_LOG_EXTERNAL 1 logs the addresses that would go to Safari instead of opening them
 ///   AISPACE_APP_MENU   1 expands the app browser menu for layout checks
-///   AISPACE_PAGE_JS    a script to run in the open app page three seconds after launch
+///   AISPACE_PAGE_JS    a script to run in the open app page, else in the Space's shell, three seconds after launch
 ///   AISPACE_STYLE      light | dark, whatever the system uses
 ///   AISPACE_THEME      a theme's id, for this launch only
 ///   AISPACE_SNAPSHOT_BARE 1 leaves the pages' own content out of that PNG, to see what is drawn over them
@@ -249,7 +249,7 @@ enum DebugLaunch {
         }
         if let js = env["AISPACE_PAGE_JS"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                model.page?.session.webView.evaluateJavaScript(js) { _, error in
+                (model.page?.session ?? model.selected.map(model.shell(for:)))?.webView.evaluateJavaScript(js) { _, error in
                     if let error { NSLog("ai-space: page script failed: %@", error.localizedDescription) }
                 }
             }
@@ -330,6 +330,14 @@ enum DebugLaunch {
             // The shots cover whatever the app draws over a page; AISPACE_SNAPSHOT_BARE=1 leaves them out.
             if ProcessInfo.processInfo.environment["AISPACE_SNAPSHOT_BARE"] != "1" {
                 for (frame, shot) in webShots { shot.draw(in: frame) }
+            }
+            // A sheet's own drawing is missing from its window's; it goes over the page it covers.
+            var over = window.rootViewController?.presentedViewController
+            while let sheet = over {
+                if sheet.sheetPresentationController != nil, let view = sheet.view, !sheet.isBeingDismissed {
+                    view.drawHierarchy(in: view.convert(view.bounds, to: window), afterScreenUpdates: true)
+                }
+                over = sheet.presentedViewController
             }
         }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

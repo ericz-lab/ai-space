@@ -1,0 +1,122 @@
+import SwiftUI
+import UIKit
+
+/// The main screen of a Space: its web shell (docs/unified-shell.md) from edge to edge, with nothing of
+/// the app's own over it. What stands in for it is drawn here: the first load, a page that did not
+/// load, and the name of the host while the view is on an access layer's sign-in.
+struct ShellView: View {
+    @ObservedObject var model: AppModel
+    let connection: Connection
+    @ObservedObject var session: WebSession
+    @ObservedObject var fronts: SpaceFronts
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let failed = session.state.isFailure
+        // A sign-in in front of the Space is a page like any other: it keeps clear of the bars and scrolls.
+        let away = session.hasContent && !failed && !session.showsSpacePage
+        // An older Space has no page here; what it is asked for the first time is not shown before it answered.
+        let waiting = !failed && (!session.hasContent || (fronts.asking.contains(connection.id) && !away))
+        VStack(spacing: 0) {
+            if away {
+                HStack(spacing: 0) {
+                    SignInBar(host: session.currentURL?.host ?? "")
+                    spacesButton.font(.footnote).padding(.trailing, 16)
+                }
+                .background(.bar)
+            }
+            ZStack {
+                Color(uiColor: session.pageBackground).ignoresSafeArea()
+                ShellContainer(session: session)
+                    .ignoresSafeArea(edges: away ? .bottom : .all)
+                    .opacity(failed ? 0 : 1)
+                if waiting {
+                    VStack(spacing: 14) {
+                        ConnectingMark()
+                        Text("Connecting…").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.ground.ignoresSafeArea())
+                    .accessibilityElement(children: .combine)
+                    .transition(.opacity)
+                }
+                if failed {
+                    // Another Space may answer where this one does not.
+                    WebFailure(session: session)
+                        .safeAreaInset(edge: .bottom) { spacesButton.padding(.bottom, 24) }
+                        .background(Theme.ground.ignoresSafeArea())
+                }
+            }
+        }
+        .ignoresSafeArea(.keyboard)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: waiting)
+        .modifier(DownloadOutcome(session: session))
+        .modifier(SpaceCovers(model: model, connection: connection, loader: model.loader(for: connection), scheme: scheme))
+        .sheet(isPresented: $model.showingSpaces, onDismiss: { model.spacesClosed() }) {
+            SpacesSheet(model: model, connection: connection).preferredColorScheme(scheme)
+        }
+        // The bars and the app's own screens are in the light or dark the shell is in, whatever it follows.
+        .preferredColorScheme(scheme)
+    }
+
+    private var scheme: ColorScheme? { session.pageIsDark.map { $0 ? .dark : .light } }
+
+    private var spacesButton: some View {
+        Button("Spaces") { model.showingSpaces = true }
+    }
+}
+
+/// Hosts the shell's web view, which ends where the keyboard begins: the page is laid out in what is
+/// left, so its message box stays above the keyboard and nothing is scrolled out of sight for it.
+private struct ShellContainer: UIViewRepresentable {
+    let session: WebSession
+
+    func makeUIView(context: Context) -> ShellHost {
+        let host = ShellHost()
+        host.show(session)
+        return host
+    }
+
+    func updateUIView(_ host: ShellHost, context: Context) {
+        if session.webView.superview !== host { host.show(session) }
+    }
+}
+
+private final class ShellHost: UIView {
+    private weak var web: UIView?
+    private var schemeWatch: (any UITraitChangeRegistration)?
+    private weak var watched: UIWindowScene?
+
+    func show(_ session: WebSession) {
+        let web = session.webView
+        subviews.forEach { $0.removeFromSuperview() }
+        web.removeFromSuperview()
+        web.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(web)
+        keyboardLayoutGuide.usesBottomSafeArea = false
+        NSLayoutConstraint.activate([
+            web.topAnchor.constraint(equalTo: topAnchor),
+            web.leadingAnchor.constraint(equalTo: leadingAnchor),
+            web.trailingAnchor.constraint(equalTo: trailingAnchor),
+            web.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor),
+        ])
+        self.web = web
+        followSystem()
+        session.start()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if let watched, let schemeWatch { watched.unregisterForTraitChanges(schemeWatch) }
+        watched = window?.windowScene
+        schemeWatch = watched?.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (_: UIWindowScene, _) in self?.followSystem() }
+        followSystem()
+    }
+
+    /// The window is in the page's light or dark; the page itself must keep seeing the system's, or a page
+    /// that follows the system would follow itself.
+    private func followSystem() {
+        guard let scene = window?.windowScene else { return }
+        web?.overrideUserInterfaceStyle = scene.traitCollection.userInterfaceStyle
+    }
+}

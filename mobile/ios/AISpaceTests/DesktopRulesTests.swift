@@ -90,6 +90,9 @@ struct DesktopRulesTests {
         #expect(DeepLink(URL(string: "aispace://open?app=ai-todo")!) == .open(app: "ai-todo"))
         #expect(DeepLink(URL(string: "aispace://open")!) == nil)
         #expect(DeepLink(URL(string: "aispace://inbox")!) == .inbox)
+        #expect(DeepLink(URL(string: "aispace://spaces")!) == .spaces)
+        #expect(DeepLink(URL(string: "aispace://terminal")!) == .terminal)
+        #expect(DeepLink(URL(string: "aispace://desktop")!) == .desktop)
         #expect(DeepLink(URL(string: "aispace://run?cmd=rm")!) == nil)
         #expect(DeepLink(URL(string: "https://chat")!) == nil)
     }

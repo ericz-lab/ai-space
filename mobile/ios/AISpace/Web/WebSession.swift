@@ -2,7 +2,7 @@ import Combine
 import UIKit
 import WebKit
 
-/// One web view and its state: a Space's panel, or one app's page. Its cookies live in the
+/// One web view and its state: a Space's shell, its old panel, or one app's page. Its cookies live in the
 /// Space's own WebKit store, apart from Safari and from every other saved Space, and the native
 /// catalogue calls read the same store, so one sign-in serves both. Nothing here is exposed to
 /// page scripts: there is no message handler and no bridge.
@@ -14,12 +14,23 @@ final class WebSession: NSObject, ObservableObject {
     let home: URL
     /// The panel's session confirms the page is ai-space; an app's page is whatever the app serves.
     let verifiesSpace: Bool
+    /// The Space's web shell, the app's main screen (Views/ShellView.swift).
+    let isShell: Bool
     let webView: WKWebView
     /// The Space's hostnames as of now; read on every navigation, so a refreshed catalogue applies at once.
     var hosts: () -> SpaceHosts
     /// Where a link leaving the view goes; the default is the system browser.
     var openExternally: (URL) -> Void = { UIApplication.shared.open($0) }
     var onStateChange: ((SpaceState) -> Void)?
+    /// Takes a navigation that belongs somewhere else in the app (ShellLinks); false leaves it to this view.
+    var redirect: (NavigationRequest) -> Bool = { _ in false }
+    /// The place in the shell this view was last at, where a view that lost its page starts again.
+    private var lastPlace: URL?
+    /// A place in the shell asked for while its page was not there to go to it.
+    private(set) var pendingPlace: String?
+    /// A shell under the light or dark its page is in; nil until one has said.
+    @Published private(set) var pageIsDark: Bool?
+    private var signInWatch: Task<Void, Never>?
 
     @Published private(set) var state: SpaceState = .connecting {
         didSet {
@@ -73,16 +84,29 @@ final class WebSession: NSObject, ObservableObject {
     private var watchers: Set<AnyCancellable> = []
     private var started = false
 
-    init(space: URL, home: URL? = nil, dataStore: WKWebsiteDataStore, hosts: @escaping () -> SpaceHosts) {
+    init(space: URL, home: URL? = nil, isShell: Bool = false, dataStore: WKWebsiteDataStore, hosts: @escaping () -> SpaceHosts) {
         self.space = space
-        self.home = home ?? space
+        self.home = isShell ? ShellAddress.url(space) : home ?? space
         self.hosts = hosts
-        verifiesSpace = home == nil
+        self.isShell = isShell
+        let isPanel = home == nil && !isShell
+        verifiesSpace = isShell || isPanel
         let config = WKWebViewConfiguration()
         config.websiteDataStore = dataStore
         config.applicationNameForUserAgent = "AISpaceMobile/\(Bundle.main.shortVersion)"
         config.allowsInlineMediaPlayback = true
-        if home == nil {
+        if isShell {
+            // The shell is laid out for the screen it has. Focusing a field with text under 16 pt would
+            // zoom the page and leave it zoomed, so it keeps its scale; the text's size is in its Settings.
+            let script = """
+            if (location.pathname === "\(ShellAddress.path)") {
+              const m = document.querySelector('meta[name="viewport"]');
+              if (m && !/maximum-scale/.test(m.content)) m.content += ", maximum-scale=1";
+            }
+            """
+            config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
+        if isPanel {
             // The panel page has its own ways between its screens (src/web/ScreenNav.tsx). The app
             // has its own screens and tab bar, so they are left out. A newer Space leaves them out
             // itself, by the user agent; this covers one that does not yet.
@@ -106,8 +130,23 @@ final class WebSession: NSObject, ObservableObject {
         webView.scrollView.keyboardDismissMode = .interactive
         // Leave app views opaque with WebKit's automatic background. A custom UIView
         // background overrides the page-derived color, even when observing WebKit's value.
-        webView.isOpaque = home != nil
-        if home == nil { webView.backgroundColor = .clear }
+        webView.isOpaque = !isPanel
+        if isPanel { webView.backgroundColor = .clear }
+        if isShell {
+            // The shell keeps clear of the status bar and the home indicator itself (env(safe-area-inset-*)),
+            // and its page never scrolls, only the lists in it do.
+            webView.scrollView.contentInsetAdjustmentBehavior = .never
+            webView.scrollView.bounces = false
+            webView.scrollView.publisher(for: \.contentOffset).sink { [weak self] offset in
+                guard let self, offset != .zero, self.showsShell else { return }
+                // WebKit scrolls to a focused field before the view has made room for the keyboard.
+                self.webView.scrollView.contentOffset = .zero
+            }.store(in: &watchers)
+            webView.publisher(for: \.themeColor).sink { [weak self] color in
+                guard let self, let color, self.showsShell else { return }
+                self.pageIsDark = color.isDark
+            }.store(in: &watchers)
+        }
         webView.publisher(for: \.underPageBackgroundColor).sink { [weak self] color in
             self?.pageBackground = color ?? .systemBackground
         }.store(in: &watchers)
@@ -116,7 +155,11 @@ final class WebSession: NSObject, ObservableObject {
         #endif
         webView.publisher(for: \.canGoBack).sink { [weak self] v in self?.canGoBack = v }.store(in: &watchers)
         webView.publisher(for: \.canGoForward).sink { [weak self] v in self?.canGoForward = v }.store(in: &watchers)
-        webView.publisher(for: \.url).sink { [weak self] v in self?.currentURL = v }.store(in: &watchers)
+        webView.publisher(for: \.url).sink { [weak self] v in
+            guard let self else { return }
+            self.currentURL = v
+            if self.showsShell { self.lastPlace = v }
+        }.store(in: &watchers)
         webView.publisher(for: \.title).sink { [weak self] v in self?.pageTitle = v ?? "" }.store(in: &watchers)
         webView.publisher(for: \.estimatedProgress).sink { [weak self] v in self?.progress = v }.store(in: &watchers)
     }
@@ -132,8 +175,27 @@ final class WebSession: NSObject, ObservableObject {
         started = true
         state = .connecting
         hasContent = false
-        webView.load(URLRequest(url: home))
+        // Asked for an address it is already at, WebKit would only move in the page it has.
+        if showsShell { webView.reload(); return }
+        webView.load(URLRequest(url: pendingPlace.map { ShellAddress.url(space, $0) } ?? lastPlace ?? home))
     }
+
+    /// Goes to a place in the shell: at once when its page is up, else as soon as it is, a sign-in in between or not.
+    func show(_ fragment: String) {
+        pendingPlace = fragment
+        if state == .ready { goToPending() } else if started, state.isFailure { load() }
+    }
+
+    private func goToPending() {
+        guard isShell, let fragment = pendingPlace else { return }
+        guard showsShell else { return load() }
+        pendingPlace = nil
+        // A change of the fragment is a step in the page's own history, so a back swipe undoes it.
+        webView.callAsyncJavaScript("location.hash = place", arguments: ["place": fragment], in: nil, in: .defaultClient)
+    }
+
+    /// True while the view shows the shell itself, not a sign-in in front of it.
+    var showsShell: Bool { isShell && ShellAddress.isShell(webView.url, space: space) }
 
     /// Reloads the current page; after a failure, starts again from the session's own page.
     func reload() {
@@ -141,6 +203,7 @@ final class WebSession: NSObject, ObservableObject {
     }
 
     func stop() {
+        signInWatch?.cancel()
         webView.stopLoading()
         isLoading = false
     }
@@ -176,6 +239,18 @@ final class WebSession: NSObject, ObservableObject {
             case .success(let value): self.state = SpaceCheck.classify(scriptResult: value)
             case .failure(let error): self.state = .incompatible(error.localizedDescription)
             }
+            if self.state == .ready { self.goToPending() } else if self.state == .authenticationRequired { self.watchSignIn() }
+        }
+    }
+
+    /// The Space's own sign-in card (docs/auth.md) finishes without loading a page, so nothing would say it did.
+    private func watchSignIn() {
+        guard isShell else { return }
+        signInWatch?.cancel()
+        signInWatch = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self, self.state == .authenticationRequired, self.showsSpacePage, !self.isLoading else { return }
+            self.check()
         }
     }
 
@@ -197,13 +272,8 @@ extension WebSession: WKNavigationDelegate {
                  decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.cancel, preferences) }
         let list = hosts()
-        let request = NavigationRequest(
-            url: url,
-            isMainFrame: action.targetFrame?.isMainFrame ?? true,
-            isLinkActivation: action.navigationType == .linkActivated,
-            opensNewWindow: action.targetFrame == nil,
-            shouldDownload: action.shouldPerformDownload,
-            fromConnectionPage: showsSpacePage)
+        let request = asked(for: url, by: action)
+        if redirect(request) { return decisionHandler(.cancel, preferences) }
         switch MobileNavigation.decide(request, hosts: list, space: space) {
         case .allow: decisionHandler(.allow, preferences)
         case .download: decisionHandler(.download, preferences)
@@ -212,6 +282,16 @@ extension WebSession: WKNavigationDelegate {
             decisionHandler(.cancel, preferences)
             route(url, hosts: list)
         }
+    }
+
+    private func asked(for url: URL, by action: WKNavigationAction) -> NavigationRequest {
+        NavigationRequest(
+            url: url,
+            isMainFrame: action.targetFrame?.isMainFrame ?? true,
+            isLinkActivation: action.navigationType == .linkActivated,
+            opensNewWindow: action.targetFrame == nil,
+            shouldDownload: action.shouldPerformDownload,
+            fromConnectionPage: showsSpacePage)
     }
 
     private func route(_ url: URL, hosts list: SpaceHosts) {
@@ -234,7 +314,9 @@ extension WebSession: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        if showsSpacePage { hasContent = true }
+        // The shell draws once its script has run, which is by the time the page is whole.
+        if showsSpacePage && !isShell { hasContent = true }
+        if showsShell, let place = pendingPlace, webView.url.flatMap({ ShellAddress.fragment(of: $0, space: space) }) == place { pendingPlace = nil }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -254,7 +336,7 @@ extension WebSession: WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         // iOS ends the page's process under memory pressure; the page restores itself from the server.
         state = .connecting
-        if webView.url == nil { load() } else { webView.reload() }
+        if webView.url == nil || isShell { load() } else { webView.reload() }
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -298,7 +380,8 @@ extension WebSession: WKUIDelegate {
     /// one, another site goes to Safari.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+        // A script's window.open comes here without the policy question a link is asked.
+        if let url = action.request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), !redirect(asked(for: url, by: action)) {
             route(url, hosts: hosts())
         }
         return nil
@@ -380,4 +463,14 @@ struct BrowserControlGesture {
 extension WebSession: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+}
+
+extension UIColor {
+    /// Whether text on this colour is light (relative luminance under that of a middle grey).
+    var isDark: Bool {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard getRed(&r, green: &g, blue: &b, alpha: &a) else { return false }
+        func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) < 0.2
+    }
 }

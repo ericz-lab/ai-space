@@ -209,16 +209,18 @@
 /* A phone, or a narrow window: one page at a time, the rail a drawer, the pane over the page. */
 .sh-bar, .sh-drawer { display: none; }
 .sh.phone { --sh-lead: 36px; }
-.phone .sh-sheet { flex-direction: column; margin: 0; border-radius: 0; box-shadow: none; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+.phone .sh-sheet { flex-direction: column; margin: 0; border-radius: 0; box-shadow: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+/* A phone on its side can be wide enough for the rail, and a tablet has a status bar: the page keeps clear of both. */
+.sh:not(.phone) { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .phone .sh-bar { flex: none; display: flex; justify-content: space-between; height: 44px; padding: 8px 12px; }
-.phone .own-head .sh-bar { position: absolute; z-index: 3; top: calc(4px + env(safe-area-inset-top)); left: 0; }
+.phone .own-head .sh-bar { position: absolute; z-index: 3; top: calc(4px + env(safe-area-inset-top)); left: env(safe-area-inset-left); }
 .phone .sh-all .sh-head { padding: 8px 16px 8px calc(16px + var(--sh-lead)); }
 .phone .own-head:has(.sh-all) .sh-bar { top: calc(7px + env(safe-area-inset-top)); }
 .phone .sh-all-body { padding: 16px 16px 48px; }
 .phone .sh-group { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .phone .sh-group h2 { padding-top: 0; }
 .phone .sh-grid { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); }
-.phone .sh-pane { position: absolute; z-index: 4; inset: 0; width: auto; border: 0; padding-top: env(safe-area-inset-top); background: var(--solid); }
+.phone .sh-pane { position: absolute; z-index: 4; inset: 0; width: auto; border: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--solid); }
 .phone .sh-pane-edge { display: none; }
 /* The same bar, on a second line. */
 .phone .sh-app .sh-head:has(.sh-bar-items) { flex-wrap: wrap; height: auto; min-height: 52px; padding-bottom: 6px; row-gap: 0; }
@@ -230,10 +232,13 @@
 .phone .sh-talk span { display: none; }
 .phone .sh-head .sh-talk { width: 28px; padding: 0; border: 0; }
 .phone .sh-drawer { position: fixed; z-index: 30; inset: 0; display: flex; background: var(--scrim); animation: fadeIn var(--dur-1) ease; }
-.sh-drawer > div { display: flex; width: min(304px, 84vw / var(--sh-zoom)); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); background: var(--bg); }
+.sh-drawer > div { display: flex; box-sizing: content-box; width: min(304px, 84vw / var(--sh-zoom)); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--bg); }
+.rail-right .sh-drawer > div { padding-right: env(safe-area-inset-right); padding-left: 0; }
 .sh-drawer .sh-rail { flex: 1; width: auto; }
 .phone :is(.sh-row-main, .sh-new, .sh-foot-item) { height: 44px; }
-/* Four in the foot (a phone app adds its Spaces) have no room for icons beside their names. */
-.phone .sh-rail-foot:has(> :nth-child(4)) .sh-foot-item { padding: 0 4px; }
-.phone .sh-rail-foot:has(> :nth-child(4)) .sh-foot-item svg { display: none; }
+/* The phone clients' foot has a fourth item: each name goes under its icon, since beside it none would fit. */
+.sh-rail:not(.narrow) .sh-rail-foot:has(> :nth-child(4)) .sh-foot-item { position: relative; flex: 1 1 0; flex-direction: column; gap: 4px; height: 48px; padding: 0 2px; font-size: 11px; }
+.sh-rail:not(.narrow) .sh-rail-foot:has(> :nth-child(4)) .sh-foot-item svg { display: block; }
+.sh-rail:not(.narrow) .sh-rail-foot:has(> :nth-child(4)) .sh-label { flex: none; max-width: 100%; }
+.sh-rail:not(.narrow) .sh-rail-foot:has(> :nth-child(4)) b { position: absolute; top: 4px; left: calc(50% + 11px); font-size: 11px; line-height: 14px; }
 @media (prefers-reduced-motion: reduce) { .phone .sh-drawer { animation: none; } }

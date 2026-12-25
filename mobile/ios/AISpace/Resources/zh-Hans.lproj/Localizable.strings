@@ -56,7 +56,7 @@
 "Open in Safari" = "在 Safari 中打开";
 "Copy Link" = "拷贝链接";
 "Switch Space" = "切换 Space";
-"Add a Space" = "添加 Space";
+"Add a Space" = "添加空间";
 
 /* Status */
 "Connecting…" = "正在连接…";
@@ -99,7 +99,7 @@
 "OK" = "好";
 
 /* Settings */
-"Spaces" = "Space";
+"Spaces" = "空间";
 "Selected" = "已选中";
 "Remove" = "移除";
 "Manage Spaces" = "管理 Space";
@@ -1587,3 +1587,9 @@
 "Ask before changes" = "改动前询问";
 "Edit files" = "可改文件";
 "All permissions" = "全部权限";
+
+/* The sheet over the web shell */
+"On this iPhone" = "这台 iPhone 上";
+"Language and permissions" = "语言和权限";
+"Remove %@?" = "移除“%@”？";
+"Its address and sign-in are forgotten on this iPhone. Nothing changes on the server." = "这台 iPhone 会忘记它的地址和登录状态，服务器上不会有任何变化。";

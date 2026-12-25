@@ -99,6 +99,8 @@ One page, `index.html`, answers `/`, `/next` and `/classic`, and `src/web/front.
 
 The desktop client is told by `data-panel-host="desktop"` on the root, the phone clients by `AISpaceMobile/` in the user agent. Settings › General has the way from each to the other: "Classic panel" in the shell, "New panel" at `/classic`; neither row shows in a client.
 
+The iPhone client opens `/next` as its main screen and keeps the native launcher for a Space that answers `GET /api/conversations` with 404 ([mobile/ios/README.md](../mobile/ios/README.md#the-shell-as-the-main-screen)). `/` stays the old panel for copies installed before that.
+
 Addresses made for the old panel ([panel links](panel.md#panel-links), [built-in pages](panel.md#built-in-pages)) keep working at `/`, in a notification, an order's link or a bookmark, and when one is clicked in the shell (`oldLink` and `oldAddress` in `src/web/shell/shell-rules.ts`):
 
 | Old address | In the shell |
@@ -267,8 +269,8 @@ Merging is one level, as in [peers.md](peers.md#shape): a machine shows its own 
 Nothing about how a person reaches a Space changes: the tunnel, sign-in, the mesh, the desktop client and the phone apps stay. Two consequences:
 
 - The desktop client ships its own copy of the panel, so the new shell reaches it with a client release. Until then it can be opened there as a page.
-- The phone apps are native and keep the old routes until they get a conversation list of their own.
 - The Android client's main screen is the shell at `/next`, with its Spaces, terminal, remote desktop and shares around it (mobile/android/README.md#the-shell); an older Space keeps its native launcher.
+- The iPhone app shows the shell of the Space itself, so a Server update changes it without a new app. Spaces, the terminal, the remote desktop, sharing and app tabs stay native. An app installed earlier keeps the old routes.
 
 ## Where the code goes
 
