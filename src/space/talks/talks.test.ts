@@ -205,7 +205,7 @@ test("a project's folder is asked for by itself, and the Developer works there; 
   expect(talk.state).toBe("needs-you");
   const c = s.conversations.local()[0]!;
   expect(c).toMatchObject({ id: talk.id, source: "develop", agent: DEVELOPER_AGENT });
-  expect(JSON.parse(s.runs.openRequests(c.runId!)[0]!)).toMatchObject({ title: "Let To Do work in work?", detail: `${s.work}\nIt asks you before it changes anything.` });
+  expect(JSON.parse(s.runs.openRequests(c.runId!)[0]!)).toMatchObject({ title: "Let To Do work in work?", detail: `${s.work} · It asks you before it changes anything.` });
   // A Develop session that waits tells of itself, once.
   expect([s.told.length, s.developTold.length]).toEqual([0, 1]);
   await s.answer(talk.id, "allow", { scope: "always" });

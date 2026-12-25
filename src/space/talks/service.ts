@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import { ASSISTANT_AGENT, DEVELOPER_AGENT } from "../agents/builtin.ts";
 import { type RunInfo, type RunRegistry, isOwnRequest } from "../agents/runs.ts";
 import { NO_RUNTIME, type TurnStart, agentParts, startTurn } from "../agents/turn.ts";
@@ -114,7 +115,7 @@ export class TalkService {
     const { store, conversations, develop } = this.opts;
     const known = this.opts.app(app);
     if (!known) throw new TalkError(404, `no app ${app} on this Space`);
-    const project = input.project === undefined ? null : (this.opts.projects.projectAt(input.project.replace(/(?<=.)\/+$/, "")) ?? null);
+    const project = input.project === undefined ? null : (this.opts.projects.projectAt(await realpath(input.project).catch(() => "")) ?? null);
     if (input.project !== undefined && !project) throw new TalkError(400, `${input.project} is not a Develop project of this Space: the person adds a folder there first`);
     const agent = this.agentFor(app, known, input.agent, project !== null);
     const may = this.may(app, project?.id ?? null);
@@ -268,8 +269,8 @@ export class TalkService {
       message: t.text,
       ask: {
         title: folder ? `Let ${app.title} work in ${folder.name}?` : `Let ${app.title} start this conversation?`,
-        detail: [folder?.path, `It ${level}.`].filter(Boolean).join("\n"),
-        zh: { title: folder ? `让「${zhApp}」在 ${folder.name} 里干活？` : `让「${zhApp}」开始这段对话？`, detail: [folder?.path, `它${zhLevel}。`].filter(Boolean).join("\n") },
+        detail: [folder?.path, `It ${level}.`].filter(Boolean).join(" · "),
+        zh: { title: folder ? `让「${zhApp}」在 ${folder.name} 里干活？` : `让「${zhApp}」开始这段对话？`, detail: [folder?.path, `它${zhLevel}。`].filter(Boolean).join(" · ") },
         always: () => this.opts.store.setGrant(t.app, t.projectId, "allow", this.now()),
       },
       onEnd: (run: RunInfo) => {
