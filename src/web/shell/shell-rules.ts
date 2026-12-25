@@ -21,6 +21,8 @@ export type Mark = "working" | "needs-you" | "failed" | "new" | null;
 
 /** Rows "Show more" adds; the interface says how many the list starts with. */
 export const RAIL_ROWS = 30;
+/** Pinned entries the rail shows of a longer list, before "Show all". */
+export const PIN_ROWS = 8;
 
 const parentKey = (c: ConversationView) => (c.parentId && c.machine && !c.parentId.startsWith(`${c.machine}/`) ? `${c.machine}/${c.parentId}` : c.parentId);
 
