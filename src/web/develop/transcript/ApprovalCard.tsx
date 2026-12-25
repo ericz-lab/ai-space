@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Glyph } from "../../Glyph.tsx";
+import type { ApprovalScope } from "../../../space/runtimes/types.ts";
 import type { ChatStep } from "../../chat-steps.ts";
 import { QuestionStep } from "../../ChatWork.tsx";
 import type { DevStep, DevTurn } from "../develop-turns.ts";
@@ -9,8 +10,8 @@ import { scrollBehavior } from "../../motion.ts";
 
 type Approval = Extract<DevStep, { kind: "approval" }>;
 
-/** Answer a request: `scope: "session"` allows for the rest of the session (only when the request offered it). */
-export type Answer = (requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: "session") => Promise<string | null>;
+/** Answer a request: `scope: "session"` allows for the rest of the session, `"always"` from now on (only when the request offered it). */
+export type Answer = (requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: ApprovalScope) => Promise<string | null>;
 
 /** The DOM id of a request's card, for the strip above the message box to scroll to. */
 export const askId = (requestId: string) => `develop-ask-${requestId.replace(/[^A-Za-z0-9_-]/g, "_")}`;

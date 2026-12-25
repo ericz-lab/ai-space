@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { fieldsOrNull } from "../space/decode.ts";
+import type { ApprovalScope } from "../space/runtimes/types.ts";
 import { peerApi } from "./api.ts";
 import { ChatSteps, type ChatStep } from "./chat-steps.ts";
 
@@ -169,7 +170,7 @@ export async function steerRun(base: string, runId: string, message: string, ima
  * Answer a run's approval or question; null when it went through, else why not. `scope: "session"`
  * allows for the rest of the session, when the request offered it (docs/develop.md#transcript).
  */
-export async function postAnswer(base: string, runId: string, requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: "session"): Promise<string | null> {
+export async function postAnswer(base: string, runId: string, requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: ApprovalScope): Promise<string | null> {
   try {
     const r = await fetch(routeAt(base, `/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(requestId)}`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision, ...(answers ? { answers } : {}), ...(scope ? { scope } : {}) }) });
     // The body is read either way: an answer left unread keeps the request open for the browser and its tools.
