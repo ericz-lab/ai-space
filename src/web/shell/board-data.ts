@@ -124,7 +124,6 @@ const components = new Shared(async () => (await getJson<{ components: Component
 /** The widgets with their data, as the panel's own cards have them; refreshed every five minutes. */
 export const useWidgets = () => useSyncExternalStore(widgets.subscribe, widgets.get, widgets.get);
 export const updateWidget = (w: WidgetInfo) => widgets.change((all) => all.map((x) => (x.id === w.id ? { ...x, ...w } : x)));
-export const loadWidgets = () => widgets.load();
 export const useComponents = () => useSyncExternalStore(components.subscribe, components.get, components.get);
 
 // ------------------------------------------------------------------ dashboards
