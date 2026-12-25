@@ -118,10 +118,13 @@ export default function Start({ agent, machine, onStandIn }: {
     setPrefill({ text: t(key), before: true, at: Date.now() });
   };
   const name = project ? project.name : info ? localized(lang, info).title : who.agent;
+  // Another agent than the usual one says what it is for.
+  const about = !project && !forkOf && who.agent !== ASSISTANT && info ? localized(lang, info).description : "";
   return (
     <div className="tk tk-start">
       <div className="tk-start-col">
         <h1>{t("talk.start")}</h1>
+        {about && <p className="tk-from">{about}</p>}
         {forkOf && (
           <p className="tk-from">
             {t("talk.copyOf", { title: forkOf.title || t("talk.untitled") })}
