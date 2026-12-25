@@ -67,7 +67,6 @@ import dev.aispace.android.core.GatewayModelList
 import dev.aispace.android.core.GatewayPreset
 import dev.aispace.android.core.GatewayProvider
 import dev.aispace.android.core.GatewaySite
-import dev.aispace.android.core.MagpieInfo
 import dev.aispace.android.core.SpaceApi
 import dev.aispace.android.live.GatewayStore
 import dev.aispace.android.ui.theme.AiTheme
@@ -78,7 +77,7 @@ import kotlinx.coroutines.launch
  * Settings → Gateway (src/web/GatewaySettings.tsx): the built-in model gateway end to end, on the
  * translucent sheet like the other settings pages. Where the panel opens a form in place (a
  * provider's edit, adding one, the groups, speech, pictures) the phone goes one page in, on the
- * cover's own back stack; the tiers, the runtime and magpie stay on the first page.
+ * cover's own back stack; the tiers and the runtime stay on the first page.
  */
 sealed class GatewayScreen {
     data object Main : GatewayScreen()
@@ -158,11 +157,6 @@ private fun GatewayMain(store: GatewayStore) {
                     TierPickers(
                         list = Gateway.textPickList(g),
                         start = g.tiers.filterKeys { it in Gateway.TIER_NAMES },
-                        empty = stringResource(R.string.gwm_no_tier),
-                        stale = stringResource(R.string.gw_stale_warn),
-                        saveLabel = stringResource(R.string.gwm_save),
-                        mustChange = true,
-                        needOne = false,
                         typed = g.editable,
                         busy = store.isSaving || !g.editable,
                     ) { picked -> scope.launch { store.saveTiers(picked) } }
@@ -212,12 +206,6 @@ private fun GatewayMain(store: GatewayStore) {
                         }
                     }
                     Messages(store, GatewayStore.Card.Runtimes)
-                }
-            }
-            store.magpie?.let { m ->
-                group(key = "magpie", header = "magpie") {
-                    MagpieRow(m, store.isSaving, onAdd = { scope.launch { store.addMagpie(it) } }, onSave = { r, t -> scope.launch { store.saveMagpie(r, t) } })
-                    Messages(store, GatewayStore.Card.Magpie)
                 }
             }
         }
@@ -847,7 +835,7 @@ internal fun Order(i: Int, size: Int, busy: Boolean, onMove: (Int) -> Unit, remo
 // Tiers
 
 /**
- * One picker per tier, from a gateway's list: its routing groups first, then its models. A saved
+ * One picker per tier, from the gateway's list: its routing groups first, then its models. A saved
  * value the gateway no longer lists stays, marked and warned; while it does not answer the saved
  * values are only shown. [typed] adds a choice to type an id by hand (MachineClis.tsx `TierPickers`).
  */
@@ -855,14 +843,8 @@ internal fun Order(i: Int, size: Int, busy: Boolean, onMove: (Int) -> Unit, remo
 internal fun TierPickers(
     list: Gateway.PickList,
     start: Map<String, String>,
-    empty: String,
-    stale: String,
-    saveLabel: String,
-    mustChange: Boolean,
-    needOne: Boolean,
     typed: Boolean,
     busy: Boolean,
-    heading: String? = null,
     onSave: (Map<String, String>) -> Unit,
 ) {
     var picked by remember(start) { mutableStateOf(start) }
@@ -870,8 +852,8 @@ internal fun TierPickers(
     val groupsHeader = stringResource(R.string.gwm_groups)
     val modelsHeader = stringResource(R.string.gwm_models)
     val typeId = stringResource(R.string.gw_type_id)
+    val empty = stringResource(R.string.gwm_no_tier)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        heading?.let { Text(it, color = AiTheme.tokens.text, fontWeight = FontWeight.Medium) }
         for (tier in Gateway.TIER_NAMES) {
             val value = picked[tier] ?: ""
             val label = tierName(tier)
@@ -900,65 +882,18 @@ internal fun TierPickers(
                 PickRow(label, shown, enabled = !busy && list.running, options = options, selected = value) { v ->
                     if (v == TYPE_ID) typing = typing + tier else picked = picked + (tier to v)
                 }
-                if (list.stale(value)) WarnText(stale)
+                if (list.stale(value)) WarnText(stringResource(R.string.gw_stale_warn))
             }
         }
         Row {
             Spacer(Modifier.weight(1f))
-            Button(enabled = !busy && Gateway.tiersSavable(picked, start, list, mustChange, needOne, typed), onClick = { onSave(picked) }) { Text(saveLabel) }
+            Button(enabled = !busy && Gateway.tiersSavable(picked, start, list, typed), onClick = { onSave(picked) }) { Text(stringResource(R.string.gwm_save)) }
         }
     }
 }
 
 /** The value a picker takes to show a text field, for an id typed by hand (no model id starts with `_`). */
 private const val TYPE_ID = "_type"
-
-// magpie
-
-/**
- * magpie on this machine: absent (a pointer), installed but not answering, answering (the tier
- * pickers and add), or used by runtimes (their tier pickers, saved to runtimes.yaml).
- */
-@Composable
-private fun MagpieRow(m: MagpieInfo, busy: Boolean, onAdd: (Map<String, String>) -> Unit, onSave: (String, Map<String, String>) -> Unit) {
-    val pad = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
-    when (m.state) {
-        MagpieInfo.State.Absent -> Box(pad) { Small(stringResource(R.string.gwm_absent)) }
-        MagpieInfo.State.Down -> Box(pad) { Small(listOfNotNull(stringResource(R.string.gwm_down, m.url), m.error).joinToString(" · ")) }
-        MagpieInfo.State.NoModels -> Box(pad) { Small(stringResource(R.string.gwm_no_models, m.url)) }
-        MagpieInfo.State.Up -> {
-            Box(pad) { Small(stringResource(R.string.gwm_up, m.url, m.models.size), AiTheme.tokens.text) }
-            MagpieTiers(m, null, busy) { onAdd(it) }
-            Box(pad) { Small(stringResource(if (m.adds == "claude-code") R.string.gwm_adds_claude else R.string.gwm_adds_api)) }
-        }
-        MagpieInfo.State.Used -> {
-            Box(pad) {
-                Small(if (m.running) stringResource(R.string.gwm_used, m.url, m.runtimes.joinToString(", ")) else stringResource(R.string.gwm_down_saved, m.url), AiTheme.tokens.text)
-            }
-            for (pins in m.pins) MagpieTiers(m, pins, busy) { onSave(pins.runtime, it) }
-        }
-    }
-}
-
-/** magpie's pickers: a runtime's saved pins, or what adding it writes, from the suggested groups. */
-@Composable
-private fun MagpieTiers(m: MagpieInfo, pins: dev.aispace.android.core.GatewayPins?, busy: Boolean, onSave: (Map<String, String>) -> Unit) {
-    val claude = (pins?.kind ?: m.adds) == "claude-code"
-    val pending = stringResource(R.string.gwm_pending)
-    TierPickers(
-        list = m.pickList,
-        start = pins?.models ?: m.suggested,
-        heading = pins?.let { stringResource(R.string.gwm_runtime, it.runtime) + if (it.loaded) "" else " · $pending" },
-        empty = stringResource(if (claude) R.string.gwm_claude_default else R.string.gwm_no_tier),
-        stale = stringResource(R.string.gwm_stale_warn),
-        saveLabel = stringResource(if (pins != null) R.string.gwm_save else R.string.gwm_add),
-        mustChange = pins != null,
-        needOne = !claude,
-        typed = false,
-        busy = busy,
-        onSave = onSave,
-    )
-}
 
 // Shared pieces
 

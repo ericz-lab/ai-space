@@ -227,16 +227,10 @@ class GatewayTests {
         assertTrue(Gateway.tiersChanged(picked, start))
         // The picture tier is never sent; a cleared tier is left out.
         assertJson("""{"tiers":{"basic":"fast","junior":"glm/b"}}""", Gateway.tiersBody(picked))
-        assertFalse(Gateway.tiersSavable(start, start, list, mustChange = true, needOne = false, typed = true))
-        assertTrue(Gateway.tiersSavable(picked, start, list.copy(running = false), mustChange = true, needOne = false, typed = true))
-        // magpie: nothing can be picked while it does not answer, and its API runtime needs a tier.
-        assertFalse(Gateway.tiersSavable(picked, start, list.copy(running = false), mustChange = false, needOne = false, typed = false))
-        assertFalse(Gateway.tiersSavable(emptyMap(), emptyMap(), list, mustChange = false, needOne = true, typed = false))
-        assertJson("""{"kind":"magpie","models":{"basic":"fast"}}""", Gateway.magpieAddBody(mapOf("basic" to "fast")))
-        val save = Gateway.magpieSaveBody("magpie", mapOf("basic" to "glm"))
-        assertEquals("magpie", save.getString("runtime"))
-        assertEquals("", save.getJSONObject("models").getString("advanced"))
-        assertEquals("glm", save.getJSONObject("models").getString("basic"))
+        assertFalse(Gateway.tiersSavable(start, start, list, typed = true))
+        assertTrue(Gateway.tiersSavable(picked, start, list.copy(running = false), typed = true))
+        // While the gateway does not answer, only a typed id can be saved.
+        assertFalse(Gateway.tiersSavable(picked, start, list.copy(running = false), typed = false))
     }
 
     @Test fun claudeCodeThroughTheGatewayIsOfferedOnce() {
@@ -246,24 +240,10 @@ class GatewayTests {
         assertJson("""{"kind":"claude-code"}""", Gateway.runtimeBody())
     }
 
-    @Test fun magpiesRowAbsentDownUpOrUsed() {
-        fun m(json: String) = MagpieInfo.inInventory("""{"ok":true,"machines":[],"magpie":$json}""")!!
-        assertEquals(MagpieInfo.State.Absent, m("""{"url":"http://127.0.0.1:8080","running":false,"models":[],"groups":[],"configured":false,"runtimes":[],"pins":[],"suggested":{},"adds":"claude-code"}""").state)
-        assertEquals(MagpieInfo.State.Down, m("""{"bin":"/usr/bin/magpie","url":"u","running":false,"models":[],"groups":[],"runtimes":[],"pins":[],"suggested":{}}""").state)
-        assertEquals(MagpieInfo.State.NoModels, m("""{"bin":"b","url":"u","running":true,"models":[],"groups":[],"pins":[]}""").state)
-        val up = m("""{"bin":"b","url":"u","running":true,"models":["glm","fast"],"groups":["fast"],"pins":[],"suggested":{"basic":"fast"},"adds":"anthropic-api"}""")
-        assertEquals(MagpieInfo.State.Up, up.state)
-        assertEquals(mapOf("basic" to "fast"), up.suggested)
-        assertEquals(listOf("fast"), up.pickList.groupChoices)
-        val used = m("""{"url":"u","running":true,"models":["glm"],"groups":[],"runtimes":["magpie"],"pins":[{"runtime":"magpie","kind":"claude-code","models":{"basic":"glm"},"loaded":true}]}""")
-        assertEquals(MagpieInfo.State.Used, used.state)
-        assertEquals(mapOf("basic" to "glm"), used.pins.single().models)
-        assertNull(MagpieInfo.inInventory("""{"ok":true,"machines":[]}"""))
-    }
-
     @Test fun theCliPageNamesTheRuntimesThroughAGateway() {
         assertEquals(
-            listOf("claude-gw", "magpie"),
+            listOf("claude-gw"),
+            // An older Space also sends `magpie`: read past.
             Gateway.through("""{"ok":true,"machines":[],"gatewayRuntimes":["claude-gw"],"magpie":{"url":"u","running":true,"runtimes":["magpie"],"pins":[]}}"""),
         )
         assertEquals(emptyList<String>(), Gateway.through("""{"ok":true,"machines":[]}"""))

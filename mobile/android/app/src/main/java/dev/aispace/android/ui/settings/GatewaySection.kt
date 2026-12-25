@@ -8,7 +8,7 @@ import dev.aispace.android.AppModel
 import dev.aispace.android.HubPage
 import dev.aispace.android.R
 
-/** Gateway: the built-in model gateway and magpie, after Models as the panel's settings have it (src/web/SettingsNav.tsx). */
+/** Gateway: the built-in model gateway, after Models as the panel's settings have it (src/web/SettingsNav.tsx). */
 internal fun LazyListScope.gateway(model: AppModel) {
     section(
         "gateway",
