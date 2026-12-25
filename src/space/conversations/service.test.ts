@@ -1,0 +1,234 @@
+import { Database } from "bun:sqlite";
+import { afterEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createAgentRoutes } from "../agents/api.ts";
+import { DEVELOPER_AGENT, DIRECTOR_AGENT } from "../agents/builtin.ts";
+import { DelegationStore } from "../agents/delegation-store.ts";
+import { RunRegistry } from "../agents/runs.ts";
+import { SessionStore } from "../agents/sessions.ts";
+import { DevelopStore } from "../develop/store.ts";
+import type { Handler } from "../http.ts";
+import { OrdersStore } from "../orders/store.ts";
+import { LayoutStore } from "../panel/layout.ts";
+import { AppRegistry } from "../panel/registry.ts";
+import { claudeOnly } from "../runtimes/registry.ts";
+import { fakeLiveBin } from "../runtimes/testing-live.ts";
+import type { ChatCallbacks, RuntimeAdapter } from "../runtimes/types.ts";
+import { removeTemp } from "../testing.ts";
+import { workspacePaths } from "../workspace.ts";
+import { createConversationRoutes } from "./api.ts";
+import { ConversationService } from "./service.ts";
+import { ConversationStore } from "./store.ts";
+
+/** The conversation record over the real stores of the three kinds, their turns driven by the test. */
+
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const f of cleanups.splice(0).reverse()) await f();
+});
+
+const ASSISTANT = "space/assistant";
+
+function space(db = new Database(":memory:")) {
+  const turns: ChatCallbacks[] = [];
+  const runtime = { name: "fake", kind: "claude-code", capabilities: { chat: true }, chat: (_: unknown, cb: ChatCallbacks) => (turns.push(cb), { kill: () => queueMicrotask(() => cb.onFinish("aborted")) }) } as unknown as RuntimeAdapter;
+  const runs = new RunRegistry(db);
+  const sessions = new SessionStore(db);
+  const orders = new OrdersStore(db, { dataDir: "/nonexistent" });
+  const develop = new DevelopStore(db);
+  const delegations = new DelegationStore(db);
+  const make = () => {
+    const service = new ConversationService({
+      store: new ConversationStore(db),
+      runs,
+      sessions,
+      orders,
+      patchTopic: (t, p) => orders.patchTopic(t.id, p),
+      develop,
+      developService: { updateSession: (id: number, p: { title?: string; pinned?: boolean; archived?: boolean; read?: boolean }) => void develop.updateSession(id, { ...(p.title ? { title: p.title } : {}), ...(p.pinned !== undefined ? { pinned: p.pinned } : {}), ...(p.archived !== undefined ? { archived: p.archived } : {}), ...(p.read !== undefined ? { unread: !p.read } : {}) }) } as never,
+    });
+    cleanups.push(() => service.close());
+    return service;
+  };
+  /** A turn as the chat route runs it: its session recorded as the runtime names it. */
+  const start = (agent: string, message: string, sessionId?: string) => {
+    let current = sessionId;
+    const run = runs.start({ agent, runtime, turn: { message, cwd: "/", ...(sessionId ? { sessionId } : {}) }, onSession: (sid) => { sessions.record(agent, sid, current, message, "fake"); current = sid; } });
+    const cb = turns.at(-1)!;
+    return { run, cb, end: async () => { cb.onFinish(null); await Bun.sleep(1); } };
+  };
+  return { db, runs, sessions, orders, develop, delegations, make, start };
+}
+const all = (s: ConversationService) => s.list({ archived: true }).conversations;
+
+test("a new chat is listed before the runtime names its session, and keeps its id through every session id", async () => {
+  const s = space();
+  const service = s.make();
+  const t = s.start(ASSISTANT, "Plan the week");
+  const [c] = all(service);
+  expect(c).toMatchObject({ source: "chat", agent: ASSISTANT, sid: null, app: null, title: "Plan the week", state: "working", runId: t.run.id, unread: false, machine: null });
+  t.cb.onSession?.("one");
+  t.cb.onSession?.("two");
+  expect(all(service)).toEqual([expect.objectContaining({ id: c!.id, sid: "two" })]);
+  t.cb.onEvent(JSON.stringify({ type: "approval_request", id: "a", tool: "Bash" }));
+  expect(all(service)[0]!.state).toBe("needs-you");
+  t.cb.onEvent(JSON.stringify({ type: "approval_resolved", id: "a" }));
+  expect(all(service)[0]!.state).toBe("working");
+  await t.end();
+  expect(all(service)[0]).toMatchObject({ state: "done", unread: true });
+  expect(await service.patch(c!.id, { read: true })).toMatchObject({ state: "idle", unread: false });
+  // The next turn, from a window that knows the session only, is in the same conversation.
+  const next = s.start(ASSISTANT, "and Sunday", "two");
+  next.cb.onSession?.("three");
+  expect(all(service)).toEqual([expect.objectContaining({ id: c!.id, sid: "three", title: "Plan the week", state: "working" })]);
+  expect(service.ofRun(next.run)).toBe(c!.id);
+});
+
+test("what was there before is taken in once: no doubles for the sessions of topics, groups and Develop", () => {
+  const s = space();
+  const say = (agent: string, sid: string) => s.sessions.record(agent, sid, undefined, `about ${sid}`);
+  for (const sid of ["mine", "topic-sid", "member-sid"]) say(DIRECTOR_AGENT, sid);
+  say(DEVELOPER_AGENT, "dev-sid");
+  say(DEVELOPER_AGENT, "left-of-a-removed-session");
+  const topic = s.orders.addTopic("The topic");
+  s.orders.patchTopic(topic.id, { sessionId: "topic-sid", state: "done" });
+  const group = s.orders.addGroup("The group", "director");
+  s.orders.groups.addMember(group.id, "director", DIRECTOR_AGENT);
+  s.orders.groups.setSession(group.id, "director", "member-sid");
+  const project = s.develop.addProject("/p", "p");
+  const dev = s.develop.addSession({ projectId: project.id, cwd: "/p", worktreeId: null, title: "Fix it", model: null, permission: "ask", effort: null });
+  s.develop.updateSession(dev.id, { sid: "dev-sid" });
+  const first = all(s.make());
+  expect(first.map((c) => `${c.source} ${c.title}`).sort()).toEqual(["chat about mine", "develop Fix it", "topic The group", "topic The topic"]);
+  expect(first.find((c) => c.title === "The group")).toMatchObject({ group: true, sid: null, ref: group.id });
+  expect(first.find((c) => c.source === "develop")).toMatchObject({ ref: dev.id, sid: "dev-sid", agent: DEVELOPER_AGENT });
+  // Another boot gives the same records the same ids.
+  const ids = (cs: typeof first) => cs.map((c) => c.id).sort();
+  expect(ids(all(s.make()))).toEqual(ids(first));
+});
+
+test("a topic's first turn, which it claims after the turn began, is not a chat beside it", async () => {
+  const s = space();
+  const service = s.make();
+  const topic = s.orders.addTopic("Ship it");
+  const t = s.start(DIRECTOR_AGENT, "Ship it, please");
+  s.orders.patchTopic(topic.id, { runId: t.run.id });
+  expect(all(service)).toEqual([expect.objectContaining({ source: "topic", ref: topic.id, state: "working" })]);
+  const id = all(service)[0]!.id;
+  expect(service.ofRun(t.run)).toBe(id);
+  t.cb.onSession?.("sid");
+  s.orders.patchTopic(topic.id, { sessionId: "sid" });
+  s.orders.patchTopic(topic.id, { state: "done" });
+  await t.end();
+  expect(all(service)).toEqual([expect.objectContaining({ id, state: "done", unread: true, sid: "sid" })]);
+});
+
+test("a change to a topic or a Develop session is made in its own store; a chat's title in its session", async () => {
+  const s = space();
+  const topic = s.orders.addTopic("Old");
+  const dev = s.develop.addSession({ projectId: s.develop.addProject("/p", "p").id, cwd: "/p", worktreeId: null, title: "Old", model: null, permission: "ask", effort: null });
+  s.sessions.record(ASSISTANT, "sid", undefined, "Old");
+  const service = s.make();
+  for (const c of all(service)) expect(await service.patch(c.id, { title: " New ", pinned: true, archived: true })).toMatchObject({ id: c.id, title: "New", pinned: true, archived: true });
+  expect(s.orders.topic(topic.id)).toMatchObject({ title: "New", archived: true });
+  expect(s.develop.session(dev.id)).toMatchObject({ title: "New", archived: true, pinned: true });
+  expect(s.sessions.get(ASSISTANT, "sid")?.title).toBe("New");
+  expect(service.list().conversations).toEqual([]);
+  // Writing in an archived chat brings it back.
+  s.start(ASSISTANT, "again", "sid");
+  expect(service.list().conversations.map((c) => c.source)).toEqual(["chat"]);
+});
+
+test("a session an agent started for another is its child, also after the delegation is gone", () => {
+  const s = space();
+  const service = s.make();
+  const parent = s.start(DIRECTOR_AGENT, "Get it done");
+  parent.cb.onSession?.("boss");
+  const child = s.start("space/engineer", "Do the work");
+  const d = s.delegations.create({ fromAgent: DIRECTOR_AGENT, fromSession: "boss", fromRun: parent.run.id, toAgent: "space/engineer", toRole: "engineer", toTitle: "Engineer", permission: "ask", orderId: null, continued: 0 }, "Do the work");
+  s.delegations.patch(d.id, { runId: child.run.id });
+  const of = (agent: string) => all(service).find((c) => c.agent === agent)!;
+  expect(of("space/engineer").parentId).toBe(of(DIRECTOR_AGENT).id);
+  expect(of(DIRECTOR_AGENT).parentId).toBeNull();
+  s.db.exec("DELETE FROM delegations");
+  expect(of("space/engineer").parentId).toBe(of(DIRECTOR_AGENT).id);
+});
+
+test("a turn the last process left running reads as failed after a restart, in Develop too", () => {
+  const s = space();
+  const before = s.make();
+  s.start(ASSISTANT, "Long work").cb.onSession?.("sid");
+  const dev = s.develop.addSession({ projectId: s.develop.addProject("/p", "p").id, cwd: "/p", worktreeId: null, title: "Build", model: null, permission: "ask", effort: null });
+  s.develop.updateSession(dev.id, { runId: s.start(DEVELOPER_AGENT, "Build").run.id });
+  const ids = all(before).map((c) => c.id).sort();
+  before.close();
+  const after = all(space(s.db).make());
+  expect(after.map((c) => c.id).sort()).toEqual(ids);
+  expect(after.map((c) => [c.state, c.unread])).toEqual([["failed", true], ["failed", true]]);
+});
+
+test("the watch tells of a change once, also of one made in another window, and not of a write that changes nothing", async () => {
+  const s = space();
+  const topic = s.orders.addTopic("Old");
+  const service = s.make();
+  let told = 0;
+  const stop = service.watch(() => told++);
+  s.orders.patchTopic(topic.id, { title: "Renamed in Orders" });
+  const until = Date.now() + 4000;
+  while (!told && Date.now() < until) await Bun.sleep(20);
+  expect(told).toBe(1);
+  s.db.exec("CREATE TABLE elsewhere (n INTEGER)");
+  s.db.exec("INSERT INTO elsewhere VALUES (1)");
+  await Bun.sleep(1200);
+  expect(told).toBe(1);
+  stop();
+});
+
+test("over the routes: a chat learns its conversation, goes on in it by id alone, and the list is the owner's", async () => {
+  const home = await mkdtemp(join(tmpdir(), "space-conversations-"));
+  cleanups.push(() => removeTemp(home));
+  await mkdir(workspacePaths(home).apps, { recursive: true });
+  const s = space();
+  const service = s.make();
+  const runtimes = claudeOnly(fakeLiveBin("claude"));
+  cleanups.push(() => runtimes.closeLive());
+  let caller: string | null = null;
+  const routes = {
+    ...createAgentRoutes({ ws: workspacePaths(home), registry: new AppRegistry(), layout: new LayoutStore(s.db), sessions: s.sessions, runtimes, runs: s.runs, conversations: () => service }),
+    ...createConversationRoutes({ service, callerApp: async () => caller }),
+  } as Record<string, Partial<Record<string, Handler>>>;
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, routes: routes as never });
+  cleanups.push(() => server.stop(true));
+  const base = `http://127.0.0.1:${server.port}`;
+  const send = (path: string, method: string, body?: unknown) => fetch(base + path, { method, ...(body ? { body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}) });
+  const chat = (body: unknown) => send(`/api/agents/${ASSISTANT}/chat`, "POST", body);
+
+  const watch = await send("/api/conversations/watch", "GET");
+  const lines = watch.body!.pipeThrough(new TextDecoderStream()).getReader();
+  expect((await lines.read()).value).toBe(": watching\n\n");
+
+  const first = await chat({ interactive: true, message: "hello" });
+  const id = first.headers.get("x-conversation-id")!;
+  expect(id).toMatch(/^[0-9a-f-]{36}$/);
+  expect(await first.text()).toContain("echo: hello");
+  expect((await lines.read()).value).toBe('data: {"type":"changed"}\n\n');
+  await lines.cancel();
+
+  // A session id the client kept from before is not what decides; a hub's name for the conversation works too.
+  const second = await chat({ interactive: true, message: "more", conversationId: `mac/${id}`, sessionId: "stale" });
+  expect(second.headers.get("x-conversation-id")).toBe(id);
+  await second.text();
+  const list = (await (await send("/api/conversations", "GET")).json()) as { ok: boolean; conversations: { id: string }[]; machines: unknown[] };
+  expect(list).toMatchObject({ ok: true, conversations: [{ id, sid: "live-session", title: "hello" }], machines: [] });
+  expect((await chat({ interactive: true, message: "x", conversationId: crypto.randomUUID() })).status).toBe(404);
+
+  expect((await send(`/api/conversations/${id}`, "PATCH", { pinned: true })).status).toBe(200);
+  for (const wrong of [{ pinned: "yes" }, { title: " " }, { read: false }, { colour: "red" }, [1]]) expect((await send(`/api/conversations/${id}`, "PATCH", wrong)).status).toBe(400);
+  expect((await send("/api/conversations/nope", "PATCH", { pinned: true })).status).toBe(404);
+
+  caller = "notes";
+  expect((await send("/api/conversations", "GET")).status).toBe(403);
+  expect((await send(`/api/conversations/${id}`, "PATCH", { pinned: false })).status).toBe(403);
+});

@@ -40,6 +40,7 @@ import { developerSystemPrompt } from "../develop/prompt.ts";
 import type { RunTokens } from "./run-tokens.ts";
 import { turnOptions } from "./turn.ts";
 import { bodyFields } from "../decode.ts";
+import type { ConversationService } from "../conversations/service.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { namesPath, replyImage, replyImageType } from "./reply-images.ts";
 import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, DIRECTOR_TOOLS, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions } from "./builtin.ts";
@@ -52,6 +53,8 @@ import { error, json, type Handler } from "../http.ts";
  *   GET  /api/agents                              every agent of every visible app, plus the space's own (Space Assistant,
  *                                                 the Director, the Engineer, the Fix Engineer), then the peers' agents
  *   POST /api/agents/:app/:agent/chat             { message, sessionId?, fork?, model?, permissionMode?, effort?, interactive?, context?, attach? } → SSE of a new background run (x-run-id);
+ *                                                 `conversationId` instead of `sessionId` goes on with a conversation of the list (conversations/service.ts), whose
+ *                                                 id a turn's answer names as x-conversation-id;
  *                                                 `fork: true` runs the turn on a copy of `sessionId` (docs/sessions.md#fork), 501 where the runtime cannot;
  *                                                 `context` (a new conversation only) and `attach`: what the person is looking at, as data (agents/anchor.ts)
  *   GET  /api/agents/runs?recent=<s>&agent=        runs newest first: running ones and those that ended in the last `recent` seconds
@@ -161,6 +164,11 @@ export type AgentsApiOptions = {
    * (`develop` in the body) and runs in its directory. Absent: the Developer's turns are refused.
    */
   develop?: DevelopTurns;
+  /**
+   * The person's conversations (docs/unified-shell.md#as-built-the-record-beside-the-stores): a turn may name the one it goes on with, and is
+   * answered with the one it is in. Absent: turns name sessions only.
+   */
+  conversations?: () => Pick<ConversationService, "turn" | "expect" | "ofRun"> | undefined;
 };
 
 /** One runtime/tier value an agent's chat may pick, with whether a turn on it may carry images (the panel's and the widget's turns are interactive). */
@@ -669,6 +677,18 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         if (!message) message = images.length ? "Please inspect the attached images." : "Please look at what I attached.";
         if (message.length > MAX_MESSAGE) return error(400, `message is longer than ${MAX_MESSAGE} characters`);
         let sessionId = typeof body.sessionId === "string" && SESSION_ID_RE.test(body.sessionId) ? body.sessionId : undefined;
+        // A conversation of the list: its session as the runtime names it now, whatever one the client last saw.
+        const conversations = opts.conversations?.();
+        let conversation: string | undefined;
+        if (body.conversationId !== undefined) {
+          if (typeof body.conversationId !== "string") return error(400, "conversationId must be a string");
+          if (!conversations) return error(501, "this Space keeps no conversation list");
+          const turn = conversations.turn(body.conversationId, agent.id);
+          if (!turn.ok) return error(turn.status, turn.error);
+          sessionId = turn.sessionId;
+          conversation = turn.expect;
+          if (turn.develop !== undefined) body.develop = turn.develop;
+        }
         if (body.fork !== undefined && typeof body.fork !== "boolean") return error(400, "fork must be true or false");
         let fork = body.fork === true;
         // A Developer turn runs in the directory of the Develop session it names, on that session's
@@ -784,6 +804,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         let current = fork ? undefined : sessionId;
         const release = await opts.holdApp?.(agent.app);
         try {
+          conversations?.expect(fork ? null : conversation ?? null);
           run = runs.start({
             agent: agent.id,
             runtime,
@@ -813,8 +834,13 @@ export function createAgents(opts: AgentsApiOptions): Agents {
           if (e instanceof RunBusyError) return error(409, e.message);
           if (e instanceof RunClosedError) return error(503, e.message);
           throw e;
+        } finally {
+          conversations?.expect(null);
         }
-        return runResponse(runs, run.id, 0, { heartbeatMs: opts.heartbeatMs })!;
+        const res = runResponse(runs, run.id, 0, { heartbeatMs: opts.heartbeatMs })!;
+        const inConversation = conversations?.ofRun(run);
+        if (inConversation) res.headers.set("x-conversation-id", inConversation);
+        return res;
       }),
     },
 

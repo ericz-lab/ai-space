@@ -1,6 +1,6 @@
 # AGENTS.md - AI Agent Coding Guide
 
-This guide is for AI coding agents working in the ai-space repository. Read it before changing code. Human contributors follow the same rules. It holds only what every task needs; the detail lives in `docs/`.
+Read this before changing code in the ai-space repository. Human contributors follow the same rules. It holds only what every task needs; the detail lives in `docs/`.
 
 ## Project Snapshot
 
@@ -33,7 +33,7 @@ An app is read and changed in its source checkout, never in a deployed copy, als
 - Bun 1.4.5+ as runtime and package manager: `bun install`, `bun run`, `bun test`. Do not use npm, yarn, pnpm, node, ts-node, jest, or vitest.
 - Prefer Bun built-in APIs over packages (`Bun.serve`, `bun:sqlite`, `Bun.file`, `Bun.$`; Bun loads `.env` itself); the full list is in [CLAUDE.md](CLAUDE.md).
 - Configuration and secrets go through environment variables or `.env` (ignored by git).
-- Scripts and commands live in `package.json`, not only in chat history.
+- Scripts and commands live in `package.json`.
 
 ## Repository Map
 
@@ -61,6 +61,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/bus/` - events and calls between apps; docs/events.md
 - `src/space/chat/` - conversations for apps' pages; docs/chat.md
 - `src/space/checks/` - the `checks:` manifest section; docs/app-spec.md
+- `src/space/conversations/` - the conversation list; docs/unified-shell.md
 - `src/space/deploy/` - the `deploy:` manifest section and `space app deploy`; docs/app-spec.md
 - `src/space/desktop/` - another machine's screen in the panel; docs/desktop.md
 - `src/space/develop/` - the Develop page's projects and sessions; docs/develop.md
@@ -130,7 +131,7 @@ bun run deadcode    # unused files, exports and dependencies (knip.jsonc)
 bun run test        # the test files in parallel (docs/testing.md); test:serial in one process
 ```
 
-Or run all of it with `bun run check`. A lint rule that only flags deliberate code is turned off in `biome.jsonc` with its reason; a known boundary exception goes in `ALLOWED` in `scripts/boundaries.ts` with its reason; data parsed from outside the process (`JSON.parse`, `.json()`, YAML) is decoded with `src/space/decode.ts`, not cast, and `scripts/boundary-casts.json` only goes down; an export kept with no caller in this repository (a shape apps or docs name) is marked `/** @public ... */`. Pushing to a server's deploy remote (`deploy/post-receive`) deploys with no CI gate, so enable the pre-push hook once per clone with `bun run hooks`. While iterating, run `bun test ./src/path/to/file.test.ts` (every `bun test` gets a temporary home of its own), but run the full check before pushing. Do not bypass failing checks. If a failure is pre-existing, verify it against the current base and document the evidence in the PR.
+Or all of it: `bun run check`. A lint rule that only flags deliberate code is turned off in `biome.jsonc` with its reason; a known boundary exception goes in `ALLOWED` in `scripts/boundaries.ts` with its reason; data parsed from outside the process (`JSON.parse`, `.json()`, YAML) is decoded with `src/space/decode.ts`, not cast, and `scripts/boundary-casts.json` only goes down; an export kept with no caller in this repository (a shape apps or docs name) is marked `/** @public ... */`. Pushing to a server's deploy remote (`deploy/post-receive`) deploys with no CI gate, so enable the pre-push hook once per clone with `bun run hooks`. While iterating, run `bun test ./src/path/to/file.test.ts` (every `bun test` gets a temporary home of its own), but run the full check before pushing. Do not bypass failing checks. If a failure is pre-existing, verify it against the current base and document the evidence in the PR.
 
 A change the web panel shows (`src/web/`, or a route it draws) is proved in the panel itself with the `verify-space` skill (`.claude/skills/verify-space/SKILL.md`): `bun run control-space up` starts an isolated Server and headless Chrome (temp HOME), then drive, screenshot at 1440 and 375 in both languages and themes, and `bun run control-space down`.
 
