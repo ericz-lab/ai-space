@@ -55,8 +55,8 @@ export const developerBase = agentPath(DEVELOPER);
 /** With `archived`, the archived sessions come with the others (`?archived=all`); `runtimes` is what each runtime's chat can do. */
 export const loadDevelop = (archived = false) => getJson<{ projects: ProjectView[]; sessions: SessionView[]; limits?: LimitView[]; summary?: StatusSummary; runtimes?: Record<string, RuntimeFeatures> }>(`/api/develop${archived ? "?archived=all" : ""}`);
 // `machine`: the same on a peer, by its name (docs/develop.md#from-another-machine).
-const project: Decoder<ProjectView> = object({ id: number, path: string, name: string, pinned: boolean, createdAt: string, missing: boolean, sessions: number, lastUsedAt: string });
-export const loadProjects = (machine: string | null): Promise<PeerAnswer<{ projects: ProjectView[] }>> => loadPeer(machine ?? "", "/develop/projects", (d) => ({ projects: decodeValue(d.projects, array(project), "GET /api/develop/projects") }));
+export const projectRow: Decoder<ProjectView> = object({ id: number, path: string, name: string, pinned: boolean, createdAt: string, missing: boolean, sessions: number, lastUsedAt: string });
+export const loadProjects = (machine: string | null): Promise<PeerAnswer<{ projects: ProjectView[] }>> => loadPeer(machine ?? "", "/develop/projects", (d) => ({ projects: decodeValue(d.projects, array(projectRow), "GET /api/develop/projects") }));
 export const addProject = (path: string, machine: string | null = null) => sendJson<{ project: ProjectView }>("POST", peerApi(machine, "/develop/projects"), { path });
 /** A project in a new folder `name`, made in the directory `parent`. */
 export const makeProject = (parent: string, name: string, machine: string | null = null) => sendJson<{ project: ProjectView }>("POST", peerApi(machine, "/develop/projects"), { in: parent, name });

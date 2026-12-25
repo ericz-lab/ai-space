@@ -14,7 +14,7 @@ const FIRST = 5;
 type Read = { machine: string | null; projects: ProjectView[] | null; old?: boolean; error?: string };
 
 /** A machine's projects; what was read stays while they are read again. */
-function useProjects(machine: string | null): { read: Read; reload: () => void } {
+export function useProjects(machine: string | null): { read: Read; reload: () => void } {
   const [held, setHeld] = useState<Read>({ machine, projects: null });
   const newest = useRef(0);
   const reload = useCallback(() => {
@@ -29,7 +29,10 @@ function useProjects(machine: string | null): { read: Read; reload: () => void }
 }
 
 /** Where a first message goes: the project it is about, or none, and the machine. Two quiet menus under the box. */
-export default function StartPlace({ machines, agents, machine, project, fixed, open, onOpen, onMachine, onProject }: {
+export default function StartPlace({ read, reload, machines, agents, machine, project, fixed, open, onOpen, onMachine, onProject }: {
+  /** The projects of `machine`. */
+  read: Read;
+  reload: () => void;
   machines: ConversationMachine[];
   agents: AgentInfo[];
   machine: string | null;
@@ -43,7 +46,6 @@ export default function StartPlace({ machines, agents, machine, project, fixed, 
   onProject: (p: ProjectView | null) => void;
 }) {
   const { t } = useLang();
-  const { read, reload } = useProjects(machine);
   const [dialog, setDialog] = useState<"new" | "folder" | null>(null);
   // Another window, or an agent, may have added one since.
   useEffect(() => {

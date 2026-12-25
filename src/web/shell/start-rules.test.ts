@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentInfo } from "../api.ts";
 import type { ProjectView } from "../develop/develop-api.ts";
-import { agentOn, parentOf, recentProjects, shortPath } from "./start-rules.ts";
+import { type Place, agentOn, firstPlace, parentOf, readLast, recentProjects, settle, shortPath, writeLast } from "./start-rules.ts";
 import { findItems } from "./TalkMenu.tsx";
 
 const project = (id: number, day: number, missing = false): ProjectView => ({ id, path: `/Users/ada/code/p${id}`, name: `p${id}`, pinned: false, createdAt: "2026-01-01T00:00:00Z", missing, sessions: 0, lastUsedAt: `2026-02-${String(day).padStart(2, "0")}T00:00:00Z` });
@@ -39,4 +39,55 @@ test("another machine keeps the agent it has, else takes the usual one, else any
   expect(to("store", "notes/helper")).toBe("shop/clerk");
   expect(to("closed", "notes/helper")).toBeNull();
   expect(to(null, "notes/helper")).toBe("notes/helper");
+});
+
+describe("a new conversation begins", () => {
+  const usual = "space/assistant";
+  const none: Place = { agent: usual, machine: null, project: null, settled: true };
+  const read = (...projects: ProjectView[]) => ({ projects, failed: false });
+  const p = project(4, 5);
+  const onLab = firstPlace({}, usual, { machine: "lab", project: p });
+
+  test("in the last project, on its machine, before anything is read", () => {
+    expect(onLab).toEqual({ agent: usual, machine: "lab", project: p, settled: false });
+    expect(settle(onLab, { projects: null, failed: false }, true, usual)).toBe(onLab);
+    const renamed = { ...p, name: "shop" };
+    expect(settle(onLab, read(project(1, 9), renamed), true, usual)).toEqual({ ...onLab, project: renamed, settled: true });
+  });
+  test("without one after no project was chosen, whatever was worked in since", () => {
+    const place = firstPlace({}, usual, { machine: null, project: null });
+    expect(place).toEqual(none);
+    expect(settle(place, read(p), true, usual)).toBe(place);
+  });
+  test("with whom the address names, never in the last project", () => {
+    const last = { machine: "lab", project: p };
+    expect(firstPlace({ agent: "space/engineer" }, usual, last)).toEqual({ ...none, agent: "space/engineer" });
+    expect(firstPlace({ machine: "den" }, usual, last)).toEqual({ ...none, machine: "den" });
+  });
+  test("with the assistant here when that project is gone, or its machine does not answer", () => {
+    expect(settle(onLab, read({ ...p, missing: true }), true, usual)).toEqual(none);
+    expect(settle(onLab, read(project(1, 9)), true, usual)).toEqual(none);
+    expect(settle(onLab, read({ ...p, path: "/another" }), true, usual)).toEqual(none);
+    expect(settle(onLab, read(p), false, usual)).toEqual(none);
+    expect(settle(onLab, { projects: null, failed: true }, true, usual)).toEqual(none);
+  });
+  test("where nothing was chosen in this browser, in the newest project worked in", () => {
+    const place = firstPlace({}, usual, undefined);
+    expect(place).toEqual({ ...none, settled: false });
+    const unused = { ...project(7, 28), createdAt: "2026-02-28T00:00:00Z" };
+    expect(settle(place, read(project(1, 3), unused), true, usual)).toEqual({ ...none, project: project(1, 3) });
+    expect(settle(place, read(project(3, 20, true)), true, usual)).toEqual(none);
+    expect(settle(place, read(), true, usual)).toEqual(none);
+  });
+  test("the choice is kept in the browser; what cannot be read is no choice", () => {
+    const m = new Map<string, string>();
+    const kv = () => ({ getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) });
+    expect(readLast(kv)).toBeUndefined();
+    writeLast({ machine: "lab", project: p }, kv);
+    expect(readLast(kv)).toEqual({ machine: "lab", project: p });
+    writeLast({ machine: null, project: null }, kv);
+    expect(readLast(kv)).toEqual({ machine: null, project: null });
+    for (const k of m.keys()) m.set(k, '{"project":3}');
+    expect(readLast(kv)).toBeUndefined();
+  });
 });

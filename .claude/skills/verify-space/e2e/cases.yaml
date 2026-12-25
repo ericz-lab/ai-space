@@ -379,7 +379,7 @@ cases:
       - api: { path: /api/conversations, has: "hello from the shell e2e" }
 
   - id: shell-start-project
-    title: The start makes a project in a folder, begins a conversation in it, and offers it again
+    title: The start makes a project, begins in it the next time, and in none once that was chosen
     tags: [shell, develop]
     timeout: 20000
     steps:
@@ -395,14 +395,22 @@ cases:
       - press: Enter
       - text: "echo: hello from a project e2e"
       - js: /^#\/talk\/.+/.test(location.hash)
-      - goto: "/#/"
-      - click: '.tk-place [aria-label="Project: No project"]'
+      - click: role=link[name="New"]
+      - click: '.tk-place [aria-label="Project: e2e-start-project"]'
       - click: role=menuitem[name="New project…"]
       - type: { into: "#develop-project-name", text: e2e-start-project }
       - text: "is there already"
       - click: role=button[name="Cancel"]
+      - click: '.tk-place [aria-label="Project: e2e-start-project"]'
+      - click: role=menuitemradio[name="No project"]
+      - see: '.tk-who [aria-label="Who answers: Space Assistant"]'
+      - reload: true
       - click: '.tk-place [aria-label="Project: No project"]'
       - click: role=menuitemradio[name^="e2e-start-project"]
+      - goto: "/#/?agent=space%2Fengineer"
+      - see: '.tk-who [aria-label="Who answers: Engineer"]'
+      - see: '.tk-place [aria-label="Project: No project"]'
+      - click: role=link[name="New"]
       - see: '.tk-place [aria-label="Project: e2e-start-project"]'
       - api: { path: /api/develop/projects, has: e2e-start-project }
 

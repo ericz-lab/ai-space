@@ -55,6 +55,7 @@ const ALLOWED: Record<string, [typeof RING, string] | [typeof REASON, string]> =
   ".develop-pal-box input:focus-visible": [RING, ".develop-pal-box:focus-within"],
   ".sh-bar-search input": [RING, ".sh-bar-search:focus-within"],
   ".composer :is(textarea, input)": [RING, ".composer:focus-within"],
+  ".tk .tk-menu-find input": [RING, ".tk-menu-find:focus-within"],
   ".tile:focus, .tile:focus-visible": [RING, ".tile:focus-visible .tile-icon"],
   ".edge:focus-visible": [RING, ".edge:focus-visible .edge-btn"],
   "select option:hover, select option:focus-visible": [REASON, "a picker's option is marked by its background, in the same rule"],
