@@ -1,4 +1,5 @@
 import type { AgentInfo } from "./api.ts";
+import type { ConversationView } from "../space/conversations/types.ts";
 import { stored } from "./storage.ts";
 
 /**
@@ -38,6 +39,26 @@ export function groupAgents(agents: AgentInfo[]): AgentGroup[] {
     }
   }
   return [...byKey.values()];
+}
+
+/** A conversation counts half as much after this long. */
+const HALF_LIFE = 7 * 86_400_000;
+
+/**
+ * The agents the person uses most first, by their conversations on every machine: how many, and how
+ * lately. One another agent started does not count. Those never used keep their order. `keep`
+ * (the usual agent, the chosen one) are always among the first `top`.
+ */
+export function byUse<T extends { key: string }>(groups: T[], talks: Pick<ConversationView, "agent" | "parentId" | "lastActiveAt">[], now: number, top: number, keep: string[]): T[] {
+  const use = new Map<string, number>();
+  for (const c of talks) if (c.parentId === null) use.set(c.agent, (use.get(c.agent) ?? 0) + 0.5 ** (Math.max(0, now - c.lastActiveAt) / HALF_LIFE));
+  const order = [...groups].sort((a, b) => (use.get(b.key) ?? 0) - (use.get(a.key) ?? 0));
+  const held = order.slice(top).filter((g) => keep.includes(g.key));
+  if (!held.length) return order;
+  const first = order.slice(0, top);
+  for (let i = first.length - 1, out = held.length; i >= 0 && out > 0; i--) if (!keep.includes(first[i]!.key)) (first.splice(i, 1), out--);
+  first.push(...held);
+  return [...first, ...order.filter((g) => !first.includes(g))];
 }
 
 /** The group an agent (any of its variants) belongs to, or a group of itself alone when it is outside the catalogue. */

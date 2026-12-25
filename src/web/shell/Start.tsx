@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ConversationView } from "../../space/conversations/types.ts";
-import { groupAgents, preferredMachine, rememberMachine } from "../agent-groups.ts";
+import { byUse, groupAgents, preferredMachine, rememberMachine } from "../agent-groups.ts";
 import { type AgentInfo, getJson, sendJson } from "../api.ts";
 import type { AssistantOptionsAnswer } from "../assistant-choice.ts";
 import { DEVELOPER, type Permission, type ProjectView, type Turn, createSession, patchSession } from "../develop/develop-api.ts";
@@ -20,6 +20,8 @@ import { STAND_IN, type Choice, primeStart, reachOf, setFresh, startOn, started,
 import { talkTitle } from "./talk-title.ts";
 
 const ASSISTANT = "space/assistant";
+/** How many agents the list shows before "More". */
+const FIRST = 5;
 /** Agents a person does not begin with: they answer from a page of their own. */
 const BEHIND = new Set([DEVELOPER, "space/ui-fixer", "space/page-editor"]);
 
@@ -149,7 +151,7 @@ export default function Start({ agent, machine, onStandIn }: {
           prefill={prefill}
           onSend={(turn) => send(turn)}
           onSettings={change}
-          before={<Who agents={shell.agents} who={who} project={project} info={info} fixed={!!forkOf} onWho={(w) => (setProject(null), setWho(w))} onNoProject={() => setProject(null)} />}
+          before={<Who agents={shell.agents} talks={shell.conversations} who={who} project={project} info={info} fixed={!!forkOf} onWho={(w) => (setProject(null), setWho(w))} onNoProject={() => setProject(null)} />}
         />
         {(error || saveError) && <p className="tk-error" role="alert">{error || saveError}</p>}
         {shortcuts.length > 0 && (
@@ -168,8 +170,9 @@ export default function Start({ agent, machine, onStandIn }: {
 }
 
 /** Who answers: the agents, on which machine, before the first message. */
-function Who({ agents, who, project, info, fixed, onWho, onNoProject }: {
+function Who({ agents, talks, who, project, info, fixed, onWho, onNoProject }: {
   agents: AgentInfo[];
+  talks: ConversationView[];
   who: { agent: string; machine: string | null };
   project: ProjectView | null;
   info: AgentInfo | undefined;
@@ -179,7 +182,9 @@ function Who({ agents, who, project, info, fixed, onWho, onNoProject }: {
   onNoProject: () => void;
 }) {
   const { t, lang } = useLang();
-  const groups = groupAgents(agents.filter((a) => !BEHIND.has(`${a.app}/${a.name}`)));
+  const title = (g: { primary: AgentInfo }) => localized(lang, g.primary).title;
+  const named = groupAgents(agents.filter((a) => !BEHIND.has(`${a.app}/${a.name}`))).sort((a, b) => title(a).localeCompare(title(b), lang));
+  const groups = byUse(named, talks, Date.now(), FIRST, [ASSISTANT, who.agent]);
   const name = project ? project.name : info ? localized(lang, info).title : who.agent;
   const mark = (a: AgentInfo, size: number) => <AgentMark icon={a.avatar} name={localized(lang, a).title} size={size} />;
   const people: TalkMenuItem[] = groups.map((g) => {
@@ -210,6 +215,7 @@ function Who({ agents, who, project, info, fixed, onWho, onNoProject }: {
       label={`${t("talk.who")}: ${name}`}
       button={<>{project ? <Glyph name="branch" size={16} /> : info ? mark(info, 20) : null}<span>{name}</span>{who.machine && !project && <small>{who.machine}</small>}</>}
       items={items}
+      first={FIRST + (project ? 1 : 0)}
     />
   );
 }
