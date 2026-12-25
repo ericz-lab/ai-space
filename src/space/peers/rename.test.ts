@@ -124,6 +124,8 @@ describe("peer rename: data", () => {
 
     new AssistantChoices(db).set("notes", "helper", { machine: "box", model: "codex/basic" });
     db.query("UPDATE team_members SET agent = 'box/media/helper' WHERE role = 'engineer'").run();
+    // The first is left from an earlier peer of the new name.
+    new PermissionStore(db).put({ scope: { kind: "agent", ref: "work-box/media/helper" }, policy: { level: "full", children: null, apps: "allow", machines: null }, memberLevel: null, changed: null });
     new PermissionStore(db).put({ scope: { kind: "agent", ref: "box/media/helper" }, policy: { level: null, children: null, apps: "off", machines: null }, memberLevel: null, changed: null });
     const delegation = (toMachine: string) => new DelegationStore(db).create({ fromAgent: "space/director", fromSession: null, fromRun: null, toAgent: "media/helper", toMachine, toRole: "engineer", toTitle: "Engineer", permission: "ask", orderId: null, continued: null }, "do it");
     delegation("box");

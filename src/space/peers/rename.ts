@@ -146,6 +146,8 @@ export function renamePeerData(db: Database, from: string, to: string, also?: ()
 
     moveValue("assistant", "assistant_choices", "machine");
     movePrefix("team", "team_members", "agent");
+    // As above: a policy left from an earlier peer of the new name would hold up the rename.
+    if (has("permission_policies")) run("DELETE FROM permission_policies WHERE kind = 'agent' AND substr(ref, 1, ?) = ?", to.length + 1, `${to}/`);
     movePrefix("permissions", "permission_policies", "ref");
     moveValue("delegations", "delegations", "to_machine");
     moveValue("speech", "speech_calls", "machine");
