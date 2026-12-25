@@ -839,7 +839,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     agentExists,
     agentTitle: (id) => {
       const { app, name } = agentParts(id);
-      return app === SPACE_APP ? builtinAgentViews().find((v) => v.id === id)?.title : registry.get(app)?.manifest.agents.find((a) => a.name === name)?.title;
+      if (app === SPACE_APP) return builtinAgentViews().find((v) => v.id === id)?.title;
+      const m = registry.get(app)?.manifest;
+      const own = m?.agents.find((a) => a.name === name)?.title;
+      // An app's assistant without a name of its own goes by the app's.
+      return own && own !== name ? own : (m?.title ?? undefined);
     },
     // A Developer turn needs the Develop session its conversation belongs to.
     turnBody: (agent, session) => {
