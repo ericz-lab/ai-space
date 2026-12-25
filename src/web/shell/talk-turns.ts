@@ -225,15 +225,34 @@ export function stepAbout(step: DevStep | undefined): string {
   if (step?.kind !== "tool") return "";
   const first = (v: unknown) => (typeof v === "string" ? (v.split("\n").find((l) => l.trim())?.trim() ?? "") : "");
   const path = filePath(step.input);
-  const about = first(step.input.description) || (path ? path.replace(/\\/g, "/").split("/").pop()! : "") || first(step.input.command) || first(step.input.pattern) || first(step.input.query) || first(step.input.url) || step.name.replace(/^mcp__(.+?)__/, "$1 ");
+  const about = first(step.input.description) || (path ? path.replace(/\\/g, "/").split("/").pop()! : "") || first(typeof step.input.command === "string" ? bareCommand(step.input.command) : "") || first(step.input.pattern) || first(step.input.query) || first(step.input.url) || step.name.replace(/^mcp__(.+?)__/, "$1 ");
   return about.length > 80 ? `${about.slice(0, 79)}…` : about;
 }
 
-/** How a request reads: which question heads it, the thing it is about, and why. */
+/** The command inside the shell a runtime wraps it in (`/bin/zsh -lc '\u2026'`); any other command as it is. */
+export function bareCommand(command: string): string {
+  const m = /^\s*(?:\S*\/)?(?:ba|z|da)?sh\s+-l?i?c\s+([\s\S]+?)\s*$/.exec(command);
+  if (!m) return command;
+  const arg = m[1]!;
+  const single = /^'((?:[^']|'\\''|'"'"')*)'$/.exec(arg);
+  if (single) return single[1]!.replace(/'\\''|'"'"'/g, "'");
+  const double = /^"((?:[^"\\]|\\[\s\S])*)"$/.exec(arg);
+  if (double) return double[1]!.replace(/\\(["\\$`])/g, "$1");
+  return /^[\w./:@%+=,-]+$/.test(arg) ? arg : command;
+}
+
+/** A sentence short enough to head a card; a tool's long description is not. */
+const HEADS = 160;
+
+/** How a request reads: the question that heads it (`title`: its own words, in `name`), the thing it is about, and why. */
 export type AskWords = { head: "run" | "change" | "open" | "use" | "title"; name: string; what: string; why: string };
 export function askWords(step: Pick<Step<"approval">, "name" | "title" | "detail">): AskWords {
   const kind = toolKind(step.name);
-  const rest = { name: step.name, what: step.title, why: step.detail };
+  const what = kind === "bash" ? bareCommand(step.title) : step.title;
+  const said = step.detail.trim();
+  // The runtime's own sentence says more than "Run this command?"; "Edit README.md" says no more than its path.
+  if (said && what && kind !== "edit" && kind !== "write" && said.length <= HEADS && !said.includes("\n")) return { head: "title", name: said, what, why: "" };
+  const rest = { name: step.name, what, why: step.detail };
   if (kind === "bash") return { head: "run", ...rest };
   if (kind === "edit" || kind === "write") return { head: "change", ...rest };
   if (kind === "web") return { head: "open", ...rest };

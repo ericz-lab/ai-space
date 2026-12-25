@@ -87,7 +87,7 @@ button.bd-title:hover { text-decoration: underline; text-underline-offset: 3px; 
 .bd-pick-on { flex: none; width: 16px; color: var(--accent); display: inline-flex; }
 
 /* A card in a conversation. */
-.bd-show { position: relative; margin: 8px 0; }
+.bd-show { position: relative; }
 .bd-show > .bd-widget > .widget { border: 0; background: none; padding-bottom: 12px; }
 .bd-show :is(.bd-head, .widget-head) { padding-right: 76px; }
 .bd-show .widget-head { min-height: 24px; }

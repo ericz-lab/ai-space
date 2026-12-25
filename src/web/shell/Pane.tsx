@@ -5,9 +5,10 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { decodeValue, object, string } from "../../space/decode.ts";
+import type { ConversationView } from "../../space/conversations/types.ts";
 import { getJson } from "../api.ts";
 import { onTabKeys } from "../Controls.tsx";
-import { useLang } from "../i18n.ts";
+import { localized, useLang } from "../i18n.ts";
 import { IconButton } from "../Window.tsx";
 import AppView from "./AppView.tsx";
 import CodeTab from "./CodeTab.tsx";
@@ -17,6 +18,9 @@ import { EntryIcon, appEntry } from "./entries.tsx";
 import type { PaneTab } from "./route.ts";
 import { type PaneState, canFrame, tabKey, withoutTab } from "./shell-rules.ts";
 import Talk from "./Talk.tsx";
+import { AgentMark } from "./TalkBlocks.tsx";
+import { agentOf } from "./talk-live.ts";
+import { talkTitle } from "./talk-title.ts";
 
 /** The pane's share of the sheet, and how far its edge goes. */
 export const PANE = { share: 0.5, min: 0.25, max: 0.7, step: 0.04 };
@@ -27,7 +31,7 @@ const component = object({ component: object({ title: string }) });
 /** A tab's name: an app's, a conversation's, a component's title once it is read, or what a code tab shows. */
 function useTabName(tab: PaneTab): string {
   const { lang, t } = useLang();
-  const { apps, conversations } = useShell();
+  const { apps, agents, conversations } = useShell();
   const [title, setTitle] = useState("");
   const id = tab.kind === "component" ? tab.id : "";
   useEffect(() => {
@@ -39,7 +43,11 @@ function useTabName(tab: PaneTab): string {
     const app = apps.find((a) => a.id === tab.id);
     return app ? appEntry(app, lang).title : tab.id;
   }
-  if (tab.kind === "talk") return conversations.find((c) => c.id === tab.id)?.title || t("shell.untitled");
+  if (tab.kind === "talk") {
+    // A child is known by who does the work; what it is about stands in its menu and the tooltip.
+    const c = conversations.find((x) => x.id === tab.id), who = c?.parentId ? agentOf(agents, c) : undefined;
+    return who ? localized(lang, who).title : (c && talkTitle(c)) || t("shell.untitled");
+  }
   return title || t(`shell.tab.${tab.kind}`);
 }
 
@@ -58,6 +66,8 @@ export default function Pane({ pane, share, onShare, onPane, onAdd, onClose }: {
   const [fresh, setFresh] = useState<Record<string, number>>({});
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   const [dragging, setDragging] = useState(false);
+  /** Where the conversation in front puts its menu, the tab having its name already. */
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   const key = front ? tabKey(front) : "";
   useEffect(() => {
     if (key) setSeen((s) => (s.has(key) ? s : new Set(s).add(key)));
@@ -109,6 +119,7 @@ export default function Pane({ pane, share, onShare, onPane, onAdd, onClose }: {
         </div>
         <IconButton icon="plus" label={t("shell.pane.add")} onClick={onAdd} />
         <span className="sh-head-actions">
+          <span ref={setSlot} className="sh-pane-slot" />
           {app && url && canFrame(app, url, location) && <IconButton icon="refresh" label={t("shell.app.reload")} onClick={() => setFresh((f) => ({ ...f, [key]: (f[key] ?? 0) + 1 }))} />}
           {url && <IconButton icon="popout" label={t("shell.openTab")} href={url} />}
           <IconButton icon="close" label={t("shell.pane.close")} onClick={onClose} />
@@ -116,7 +127,7 @@ export default function Pane({ pane, share, onShare, onPane, onAdd, onClose }: {
       </header>
       {pane.tabs.filter((tab) => tab === front || seen.has(tabKey(tab))).map((tab) => (
         <div key={`${tabKey(tab)} ${fresh[tabKey(tab)] ?? 0}`} className="sh-pane-body" role="tabpanel" hidden={tab !== front}>
-          {tab.kind === "app" ? <AppView id={tab.id} bare /> : tab.kind === "component" ? <ComponentFrame id={tab.id} /> : tab.kind === "talk" ? <Talk id={tab.id} compact /> : <CodeTab tab={tab} />}
+          {tab.kind === "app" ? <AppView id={tab.id} bare /> : tab.kind === "component" ? <ComponentFrame id={tab.id} /> : tab.kind === "talk" ? <Talk id={tab.id} compact slot={tab === front ? slot : null} /> : <CodeTab tab={tab} />}
         </div>
       ))}
     </aside>
@@ -125,13 +136,15 @@ export default function Pane({ pane, share, onShare, onPane, onAdd, onClose }: {
 
 function Tab({ tab, on, onPick, onClose }: { tab: PaneTab; on: boolean; onPick: () => void; onClose: () => void }) {
   const { lang, t } = useLang();
-  const { apps } = useShell();
+  const { apps, agents, conversations } = useShell();
   const name = useTabName(tab);
   const app = tab.kind === "app" ? apps.find((a) => a.id === tab.id) : undefined;
+  const talk: ConversationView | undefined = tab.kind === "talk" ? conversations.find((c) => c.id === tab.id) : undefined;
   return (
     <span className={`sh-tab${on ? " on" : ""}`}>
-      <button type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} title={name} onClick={onPick}>
+      <button type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} title={talk?.title || name} onClick={onPick}>
         {app && <EntryIcon entry={appEntry(app, lang)} />}
+        {talk && <AgentMark icon={agentOf(agents, talk)?.avatar} name={talk.agent} size={18} />}
         <span>{name}</span>
       </button>
       <IconButton icon="close" className="sh-tab-x" label={t("shell.pane.closeTab", { name })} onClick={onClose} />

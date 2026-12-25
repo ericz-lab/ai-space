@@ -32,7 +32,7 @@ export default function All({ entries, badges, onOpen, onPin, entryMenu, openMen
   initialQuery?: string;
 }) {
   const { t } = useLang();
-  const { rail, go } = useShell();
+  const { rail, go, loaded } = useShell();
   const [q, setQ] = useState(initialQuery);
   // The Inbox and Settings stand at the rail's foot on every page.
   const shown = entries.filter((e) => e.id !== "inbox" && e.id !== "settings" && (!q.trim() || entryMatches(q, e)));
@@ -46,7 +46,7 @@ export default function All({ entries, badges, onOpen, onPin, entryMenu, openMen
         }} />
       </header>
       <div className="sh-all-body">
-        {!q.trim() && <CatalogWelcome onOpen={() => go({ at: "tool", name: "store" })} />}
+        {!q.trim() && loaded && !entries.some((e) => e.kind === "app") && <CatalogWelcome onOpen={() => go({ at: "tool", name: "store" })} />}
         {SECTIONS.map((s) => {
           const list = shown.filter((e) => e.kind === s.kind);
           const add = "add" in s && !q.trim() ? s.add : null;

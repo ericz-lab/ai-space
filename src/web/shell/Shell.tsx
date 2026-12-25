@@ -16,7 +16,7 @@ import { SHELL_PATH } from "../front.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type Lang, localized, useLang } from "../i18n.ts";
 import { useLauncherBadges } from "../launcher-badges.ts";
-import Pet, { BUILTIN, DEFAULT_PET } from "../Pet.tsx";
+import { BUILTIN, DEFAULT_PET } from "../Pet.tsx";
 import { BUILTIN_PAGES, isBuiltin } from "../screens.ts";
 import { type Prefs, useSettings } from "../Settings.tsx";
 import { SECTION_LABEL, type SettingsSection } from "../SettingsNav.tsx";
@@ -33,10 +33,12 @@ import { type MenuItem, useMenu } from "./RailMenu.tsx";
 import { parsePanelPage } from "../panel-link.ts";
 import { type PaneTab, type Route, parseRoute, routeHash } from "./route.ts";
 import Search from "./Search.tsx";
+import ShellPet from "./ShellPet.tsx";
 import { useShellData } from "./shell-data.ts";
 import { type Led, NO_PANE, type PaneState, type Panes, namesChat, oldAddress, paneKey, panes as panesOf, somethingWaits, withPane, withTab } from "./shell-rules.ts";
 import Talk from "./Talk.tsx";
 import { primeStart, putWords, revealIn } from "./talk-state.ts";
+import { talkTitle } from "./talk-title.ts";
 import ToolView from "./ToolView.tsx";
 
 /** Below this the rail is a drawer and the right pane covers the page (shell.css has the same width). */
@@ -376,7 +378,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
 
   // ---------------------------------------------------------------- the page
 
-  const title = route.at === "talk" ? talk?.title : route.at === "all" ? t("shell.all") : route.at === "settings" ? (settings.sections.includes(settings.picked as SettingsSection) ? t(SECTION_LABEL[settings.picked as SettingsSection]) : t("settings.title")) : route.at === "start" ? "" : list.find((e) => routeHash(e.route) === routeHash(route.at === "tool" ? { at: "tool", name: route.name } : route))?.title;
+  const title = route.at === "talk" ? talk && talkTitle(talk) : route.at === "all" ? t("shell.all") : route.at === "settings" ? (settings.sections.includes(settings.picked as SettingsSection) ? t(SECTION_LABEL[settings.picked as SettingsSection]) : t("settings.title")) : route.at === "start" ? "" : list.find((e) => routeHash(e.route) === routeHash(route.at === "tool" ? { at: "tool", name: route.name } : route))?.title;
   useEffect(() => {
     document.title = title ? `${title} · ai-space` : "ai-space";
   }, [title]);
@@ -560,7 +562,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
         )}
         {archived && <Toast action={{ label: t("shell.undo"), onClick: () => (void patch(archived, { archived: false }), setArchived(null)) }}>{t("shell.archived")}</Toast>}
         {data.failed && !archived && <Toast>{t("shell.notSaved", { error: data.failed })}</Toast>}
-        {!prefs.noPet && <Pet name={pet} />}
+        {!prefs.noPet && !phone && besideTalk && <ShellPet name={pet} page={key} />}
       </ShellContext.Provider>
     </DirectContext.Provider>
   );

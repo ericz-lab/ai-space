@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { decodeValue, lenient, nullable, object, oneOf, optional, string } from "../../space/decode.ts";
+import { array, decodeValue, lenient, nullable, object, oneOf, optional, string } from "../../space/decode.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { LEVELS, type Level } from "../../space/permissions/types.ts";
 import { type SessionView, type Turn, type TurnSettings, startChat, startTurn } from "../develop/develop-api.ts";
@@ -193,6 +193,12 @@ export function writeChoice(key: string, c: Choice, kv: () => KV | null = browse
   if (Object.keys(c).length) store.setJson(choiceKey(key), c);
   else store.remove(choiceKey(key));
 }
+
+/** `GET /api/delegations`, as far as a child's level needs it. */
+export const delegated = object({ delegations: array(object({ permission: oneOf(LEVELS), to: object({ machine: string, session: nullable(string), runId: nullable(string) }) })) });
+/** The level the newest delegation gave this child; null when none of them is its. */
+export const childLevel = (all: ReturnType<typeof delegated>["delegations"], v: Pick<ConversationView, "sid" | "runId">): Level | null =>
+  all.findLast((d) => !d.to.machine && ((!!v.sid && d.to.session === v.sid) || (!!v.runId && d.to.runId === v.runId)))?.permission ?? null;
 
 /** A Develop session holds its own settings; any other conversation the person's choice over the Space's level. */
 export function settingsOf(session: Pick<SessionView, "model" | "permission" | "effort"> | null, c: Choice, level: Level): TurnSettings {

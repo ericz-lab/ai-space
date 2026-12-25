@@ -49,6 +49,9 @@ export function useWorkWords(laid: LaidTurn): string {
   const refused = refusedCalls(work);
   const counts = turnCounts(work.filter((s) => !refused.some((r) => r === s)));
   const did = COUNT_ORDER.filter((k) => counts[k] > 0).map((k) => t(COUNT_KEY[k][counts[k] === 1 ? 0 : 1], { n: counts[k] }));
+  // Nothing but helpers sent out: say that, not that it thought.
+  const sent = laid.blocks.filter((b) => b.kind === "child").length;
+  if (!did.length && sent) did.push(t(COUNT_KEY.agents[sent === 1 ? 0 : 1], { n: sent }));
   if (refused.length) did.push(t(refused.length === 1 ? "talk.refused1" : "talk.refused", { n: refused.length }));
   const ms = turnDuration(turn);
   const head = turn.end === "interrupted" ? [t("talk.stopped")] : turn.end === "failed" ? [t("talk.failed")] : did.length ? [] : [t("talk.thought")];

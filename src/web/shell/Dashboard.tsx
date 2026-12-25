@@ -1,5 +1,5 @@
 import { type CSSProperties, type KeyboardEvent, type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type DashboardItem, type DashboardView, HOME_DASHBOARD, defaultSize, parseRef } from "../../space/dashboards/types.ts";
+import { type DashboardItem, type DashboardView, HOME_DASHBOARD, boardTitle, defaultSize, parseRef } from "../../space/dashboards/types.ts";
 import { sendJson } from "../api.ts";
 import { Glyph } from "../Glyph.tsx";
 import { LOCALE, useLang } from "../i18n.ts";
@@ -66,6 +66,7 @@ function Board({ saved }: { saved: DashboardView }) {
   }, []);
 
   const view = draft.view;
+  const title = boardTitle(view, lang === "zh");
   const items = trial ?? view.items;
   const nameOf = (i: DashboardItem) => things.get(i.ref)?.title ?? parseRef(i.ref)?.id ?? i.ref;
   const change = (fn: (items: DashboardItem[]) => DashboardItem[]) => draft.edit((b) => ({ ...b, items: fn(b.items) }));
@@ -177,7 +178,7 @@ function Board({ saved }: { saved: DashboardView }) {
   };
 
   const del = async () => {
-    if (!(await ask({ title: t("board.deleteAsk", { name: view.title }), body: t("board.deleteBody"), confirmLabel: t("board.delete"), danger: true }))) return;
+    if (!(await ask({ title: t("board.deleteAsk", { name: title }), body: t("board.deleteBody"), confirmLabel: t("board.delete"), danger: true }))) return;
     try {
       setNotDeleted(null);
       await sendJson("DELETE", `/api/dashboards/${encodeURIComponent(view.id)}`);
@@ -192,7 +193,7 @@ function Board({ saved }: { saved: DashboardView }) {
   return (
     <div className="bd" ref={page}>
       <header className="bd-bar">
-        {editing ? <TitleField title={view.title} onChange={(title) => draft.edit((b) => ({ ...b, title }))} /> : <h1>{view.title}</h1>}
+        {editing ? <TitleField title={title} onChange={(next) => draft.edit((b) => ({ ...b, title: next }))} /> : <h1>{title}</h1>}
         {view.id === HOME_DASHBOARD && <span className="bd-date">{today}</span>}
         <div className="bd-bar-end">
           {editing ? (

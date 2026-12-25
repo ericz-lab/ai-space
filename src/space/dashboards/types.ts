@@ -18,6 +18,18 @@ export type DashboardList = { ok: true; dashboards: DashboardView[]; rail: strin
 
 /** The dashboard every Space has; it cannot be deleted. */
 export const HOME_DASHBOARD = "home";
+
+/** The titles the first dashboards get (seed.ts) when their screen has no name: Home's, then by number. */
+export const firstTitle = (zh: boolean, n?: number): string => (n === undefined ? (zh ? "主页" : "Home") : `${zh ? "仪表盘" : "Dashboard"} ${n}`);
+
+/** A dashboard's title to show: one it was made with follows the reader's language, one a person wrote stays. */
+export function boardTitle(d: { id: string; title: string }, zh: boolean): string {
+  const is = (n?: number) => d.title === firstTitle(true, n) || d.title === firstTitle(false, n);
+  if (d.id === HOME_DASHBOARD && is()) return firstTitle(zh);
+  const n = Number(/ (\d+)$/.exec(d.title)?.[1]);
+  return n && is(n) ? firstTitle(zh, n) : d.title;
+}
+
 /** The tallest card, in rows. */
 export const DASHBOARD_ROWS = 8;
 export const REF_KINDS = ["widget", "app", "component", "conversation", "dashboard"] as const;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { type DashboardView, defaultSize } from "../../space/dashboards/types.ts";
+import { type DashboardView, boardTitle, defaultSize } from "../../space/dashboards/types.ts";
 import { sendJson } from "../api.ts";
 import { Glyph } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
@@ -65,7 +65,7 @@ const PinIcon = () => (
 
 /** A dashboard goes to the rail; anything else asks which dashboards it is on. */
 function Pin({ thing }: { thing: { ref: string; kind: Parameters<typeof defaultSize>[0]; title: string; widgetSize?: string } }) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const { dashboards, rail, setRail, reload } = useShell();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -142,7 +142,7 @@ function Pin({ thing }: { thing: { ref: string; kind: Parameters<typeof defaultS
           {dashboards.map((d) => (
             <button key={d.id} type="button" role="menuitemcheckbox" aria-checked={has(d)} tabIndex={-1} onClick={() => (void toggle(d), close())}>
               <span className="menu-check">{has(d) && <Glyph name="check" size={14} weight={1.8} />}</span>
-              <span>{d.title}</span>
+              <span>{boardTitle(d, lang === "zh")}</span>
             </button>
           ))}
           <button type="button" role="menuitem" tabIndex={-1} className="bd-menu-new" onClick={() => (void attempt(() => sendJson("POST", "/api/dashboards", { title: thing.title.slice(0, 60), items: [card()] })), close())}>

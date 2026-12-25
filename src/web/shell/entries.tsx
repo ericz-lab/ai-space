@@ -5,7 +5,7 @@
  * read the same list.
  */
 import type { ConversationView } from "../../space/conversations/types.ts";
-import type { DashboardView } from "../../space/dashboards/types.ts";
+import { type DashboardView, boardTitle } from "../../space/dashboards/types.ts";
 import type { BuiltinIcons } from "../../space/panel/builtin-icons.ts";
 import type { AgentInfo, AppInfo } from "../api.ts";
 import { type AgentGroup, groupAgents, groupKeyOf, preferredMachine } from "../agent-groups.ts";
@@ -15,6 +15,7 @@ import { BUILTIN_PAGES, isBuiltin } from "../screens.ts";
 import { SECTION_LABEL, SectionIcon, type SettingsSection } from "../SettingsNav.tsx";
 import { Icon } from "../Tiles.tsx";
 import { type Route, TOOLS, type Tool } from "./route.ts";
+import { talkTitle } from "./talk-title.ts";
 
 export type EntryKind = "app" | "agent" | "dashboard" | "tool" | "settings" | "talk";
 
@@ -59,7 +60,7 @@ function agentEntry(g: AgentGroup, lang: Lang): Entry {
   return { ref: `agent:${a.id}`, kind: "agent", id: a.id, title: localized(lang, a).title, ...said(a, a.id), route: { at: "start", agent: groupKeyOf(open), ...(open.peer ? { machine: open.peer } : {}) }, ...on(a), icon: a.avatar, fallback: a.title.slice(0, 1) };
 }
 
-export const dashboardEntry = (d: DashboardView): Entry => ({ ref: `dashboard:${d.id}`, kind: "dashboard", id: d.id, title: d.title, names: [d.title, d.id], text: d.title, route: { at: "dashboard", id: d.id }, icon: "", fallback: "" });
+const dashboardEntry = (d: DashboardView, lang: Lang): Entry => ({ ref: `dashboard:${d.id}`, kind: "dashboard", id: d.id, title: boardTitle(d, lang === "zh"), names: [boardTitle(d, true), boardTitle(d, false), d.id], text: `${boardTitle(d, true)} ${boardTitle(d, false)}`, route: { at: "dashboard", id: d.id }, icon: "", fallback: "" });
 
 /** The tasks list has no tile in the old panel, so it is named here. */
 const toolTitle = (name: Tool | "inbox" | "settings"): Key => (isBuiltin(name) ? BUILTIN_PAGES[name].title : "tasks.title");
@@ -71,7 +72,7 @@ export function toolEntry(name: Tool | "inbox" | "settings", builtins: BuiltinIc
 
 const settingsEntry = (s: SettingsSection, t: (k: Key) => string): Entry => ({ ref: `settings:${s}`, kind: "settings", id: s, title: t(SECTION_LABEL[s]), names: keyTexts(SECTION_LABEL[s]), text: searchKeyText(SECTION_LABEL[s], "settings.title"), route: { at: "settings", section: s }, icon: "", fallback: "" });
 
-export const talkEntry = (c: ConversationView, untitled: string): Entry => ({ ref: `talk:${c.id}`, kind: "talk", id: c.id, title: c.title || untitled, names: [c.title], text: `${c.title} ${c.agent} ${c.app ?? ""}`, route: { at: "talk", id: c.id }, ...(c.machine ? { peer: c.machine } : {}), icon: "", fallback: "" });
+export const talkEntry = (c: ConversationView, untitled: string): Entry => ({ ref: `talk:${c.id}`, kind: "talk", id: c.id, title: talkTitle(c) || untitled, names: [c.title], text: `${c.title} ${c.agent} ${c.app ?? ""}`, route: { at: "talk", id: c.id }, ...(c.machine ? { peer: c.machine } : {}), icon: "", fallback: "" });
 
 export type EntryLists = { apps: AppInfo[]; agents: AgentInfo[]; dashboards: DashboardView[]; builtins: BuiltinIcons };
 
@@ -80,7 +81,7 @@ export function entries(lists: EntryLists, lang: Lang, t: (k: Key) => string): E
   return [
     ...lists.apps.map((a) => appEntry(a, lang)),
     ...listedAgents(lists.agents, lists.apps).map((g) => agentEntry(g, lang)),
-    ...lists.dashboards.map(dashboardEntry),
+    ...lists.dashboards.map((d) => dashboardEntry(d, lang)),
     ...TOOLS.map((x) => toolEntry(x, lists.builtins, t)),
     toolEntry("inbox", lists.builtins, t),
     toolEntry("settings", lists.builtins, t),

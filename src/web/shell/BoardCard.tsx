@@ -1,6 +1,6 @@
 import { type MouseEvent, type ReactNode, useRef } from "react";
 import type { ConversationView } from "../../space/conversations/types.ts";
-import { type DashboardItem, type RefKind, parseRef } from "../../space/dashboards/types.ts";
+import { type DashboardItem, type RefKind, boardTitle, parseRef } from "../../space/dashboards/types.ts";
 import { relTime } from "../format.ts";
 import { Glyph } from "../Glyph.tsx";
 import { localized, searchText, useLang } from "../i18n.ts";
@@ -12,6 +12,7 @@ import ComponentFrame, { TallComponent } from "./ComponentFrame.tsx";
 import { type ShellApi, useShell } from "./context.ts";
 import type { Route } from "./route.ts";
 import { canFrame } from "./shell-rules.ts";
+import { talkTitle } from "./talk-title.ts";
 
 /** One card of a dashboard: a widget, an app, a component, a conversation or another dashboard. */
 
@@ -38,8 +39,8 @@ export function useThings(): { things: Map<string, Thing>; ready: boolean } {
   for (const w of widgets.data ?? []) put("widget", w.id, { title: localized(lang, w).title, icon: <Icon icon={w.icon} fallback="" />, find: `${searchText(w)} ${w.app}`, widgetSize: w.size });
   for (const c of components.data ?? []) put("component", c.id, { title: c.title, icon: <Glyph name="task" size={14} weight={1.4} />, find: c.title });
   for (const a of shell.apps) if (a.url && !a.hidden) put("app", a.id, { title: localized(lang, a).title, icon: <Icon icon={a.icon} fallback="" />, find: `${searchText(a)} ${a.name} ${a.peer ?? ""}` });
-  for (const d of shell.dashboards) put("dashboard", d.id, { title: d.title, icon: <GridIcon />, find: d.title });
-  for (const c of shell.conversations) if (!c.archived) put("conversation", c.id, { title: c.title, icon: <AgentIcon c={c} shell={shell} />, find: `${c.title} ${c.agent} ${c.machine ?? ""}` });
+  for (const d of shell.dashboards) put("dashboard", d.id, { title: boardTitle(d, lang === "zh"), icon: <GridIcon />, find: `${boardTitle(d, true)} ${boardTitle(d, false)}` });
+  for (const c of shell.conversations) if (!c.archived) put("conversation", c.id, { title: talkTitle(c), icon: <AgentIcon c={c} shell={shell} />, find: `${c.title} ${c.agent} ${c.machine ?? ""}` });
   return { things, ready: (widgets.data !== null || widgets.error !== null) && (components.data !== null || components.error !== null) };
 }
 
@@ -126,7 +127,7 @@ export default function BoardCard({ item, thing, ready, flow, live, onLive }: {
             <span className="bd-title">{agent ? localized(lang, agent).title : c.agent}</span>
             <StateMark c={c} />
           </span>
-          <span className="bd-talk-title">{c.title}</span>
+          <span className="bd-talk-title" title={c.title}>{thing.title}</span>
           <span className="bd-quiet">{[c.machine, relTime(c.lastActiveAt, lang)].filter(Boolean).join(" · ")}</span>
         </button>
       );

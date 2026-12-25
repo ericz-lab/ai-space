@@ -1,4 +1,4 @@
-import { type DashboardItem, type DashboardList, type DashboardView, parseRef } from "../space/dashboards/types.ts";
+import { type DashboardItem, type DashboardList, type DashboardView, boardTitle, parseRef } from "../space/dashboards/types.ts";
 import { showLine } from "../space/components/types.ts";
 import { need, noMore, parseArgs } from "./args.ts";
 import { Client } from "./client.ts";
@@ -23,7 +23,7 @@ async function find(c: Client, name: string): Promise<DashboardView> {
   const { dashboards } = await c.get<DashboardList>("/api/dashboards");
   const byId = dashboards.find((d) => d.id === name);
   if (byId) return byId;
-  const byTitle = dashboards.filter((d) => d.title.toLowerCase() === name.trim().toLowerCase());
+  const byTitle = dashboards.filter((d) => [d.title, boardTitle(d, true), boardTitle(d, false)].some((title) => title.toLowerCase() === name.trim().toLowerCase()));
   if (byTitle.length > 1) throw new UsageError(`${byTitle.length} dashboards are called ${name}; use an id: ${byTitle.map((d) => d.id).join(", ")}`);
   if (!byTitle[0]) throw new UsageError(`no dashboard ${name}; space dashboard list shows them`);
   return byTitle[0];

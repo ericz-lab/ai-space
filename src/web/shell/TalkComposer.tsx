@@ -45,7 +45,7 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
   const tools: ComposerTools = develop !== null ? { files: (q) => searchFiles(develop, q), commands: () => loadCommands(develop) } : { files: null, commands: null };
   const plain: PlainBar = {
     placeholder,
-    permissions: LEVELS.map((value) => ({ value, label: t(`talk.perm.${value}`), hint: t(`talk.perm.${value}Hint`) })),
+    permissions: LEVELS.map((value) => ({ value, label: t(`perms.level.${value}`), hint: t(`perms.says.${value}`) })),
     onPill,
     before,
     prefill,

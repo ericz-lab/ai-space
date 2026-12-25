@@ -5,7 +5,7 @@ import { createDashboardRoutes } from "./api.ts";
 import { type Catalogue, seedDashboards } from "./seed.ts";
 import { DashboardService } from "./service.ts";
 import { DashboardStore } from "./store.ts";
-import type { BoardNews, DashboardList, DashboardView } from "./types.ts";
+import { type BoardNews, type DashboardList, type DashboardView, boardTitle } from "./types.ts";
 
 const CATALOGUE: Catalogue = {
   apps: ["todo", "calendar", "mac/notes", ...Array.from({ length: 12 }, (_, i) => `app${i}`)],
@@ -27,7 +27,7 @@ describe("the first dashboards", () => {
       ["Work", [["widget:w/1", 1, 2], ["app:todo", 1, 1]]],
       ["Dashboard 3", [["app:gone", 1, 1]]],
     ]);
-    expect(s.rail).toEqual(["dashboard:home", "agent:space/assistant", "agent:space/director", "agent:space/engineer", "app:calendar"]);
+    expect(s.rail).toEqual(["dashboard:home", "agent:space/director", "agent:space/engineer", "app:calendar"]);
   });
 
   test("without screens, or without widgets on the home screen, Home takes the first six widgets and the rail the first apps, ten entries in all", () => {
@@ -37,8 +37,18 @@ describe("the first dashboards", () => {
       expect(s.dashboards[0]!.title).toBe("主页");
       expect(s.dashboards[0]!.items.map((i) => i.ref)).toEqual(CATALOGUE.widgets.slice(0, 6).map((w) => `widget:${w.id}`));
       expect(s.rail).toHaveLength(10);
-      expect(s.rail[4]).toBe("app:todo");
+      expect(s.rail[3]).toBe("app:todo");
     }
+  });
+
+  test("a title they were made with follows the reader's language, a person's own stays", () => {
+    const shown = (id: string, title: string) => [boardTitle({ id, title }, false), boardTitle({ id, title }, true)];
+    expect(shown("home", "Home")).toEqual(["Home", "主页"]);
+    expect(shown("home", "主页")).toEqual(["Home", "主页"]);
+    expect(shown("x1", "Dashboard 3")).toEqual(["Dashboard 3", "仪表盘 3"]);
+    expect(shown("home", "Our house")).toEqual(["Our house", "Our house"]);
+    expect(shown("x1", "Home")).toEqual(["Home", "Home"]);
+    expect(shown("x1", "Dashboard 2 b")).toEqual(["Dashboard 2 b", "Dashboard 2 b"]);
   });
 });
 

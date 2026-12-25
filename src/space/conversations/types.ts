@@ -25,6 +25,8 @@ export type ConversationView = {
   /** The app it is about; null for the Space's own agents. */
   app: string | null;
   title: string;
+  /** The title is the first message, cut: nobody gave it one. */
+  derived?: true;
   state: ConversationState;
   /** The newest turn's run; followed while `working` or `needs-you`. */
   runId: string | null;
