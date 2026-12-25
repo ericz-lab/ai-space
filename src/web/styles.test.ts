@@ -34,7 +34,9 @@ function readCss(text: string): { rules: Rule[]; keyframes: { name: string; body
   return { rules, keyframes };
 }
 
-const css = await Bun.file(new URL("./styles.css", import.meta.url)).text();
+// The shell's sheets are imported by styles.css and keep its rules.
+const SHEETS = ["./styles.css", "./shell/shell.css", "./shell/talk.css", "./shell/board.css", "./shell/perms.css"];
+const css = (await Promise.all(SHEETS.map((f) => Bun.file(new URL(f, import.meta.url)).text()))).join("\n");
 const { rules, keyframes } = readCss(css);
 
 test("one spinner: a single rotating keyframe, named spin", () => {

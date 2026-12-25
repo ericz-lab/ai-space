@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { startDeviceUsage } from "./device-usage.ts";
 import App from "./App.tsx";
+import Shell from "./shell/Shell.tsx";
 import { type AuthState, SIGNED_OUT, SignIn, loadAuth, safeNext, watchSignOut } from "./Auth.tsx";
 import { LOCALE, LangContext, STORAGE_KEY as LANG_KEY, loadLang } from "./i18n.ts";
 import { markRelColorMath } from "./widgets/mono-accent.ts";
@@ -10,6 +11,8 @@ import { initAppearance } from "./theme.ts";
 // The saved appearance is applied before the first render; index.html's inline script has
 // already painted it from the boot record, so this confirms it and starts listening.
 initAppearance();
+// The shell (docs/unified-shell.md) is served beside the panel until it replaces it.
+const SHELL = location.pathname === "/next";
 // Before the first render too, so a mono card never shows the fallback mark first.
 markRelColorMath();
 watchSignOut();
@@ -48,7 +51,7 @@ function Root() {
   };
   return (
     <LangContext.Provider value={lang}>
-      {ready && <App onLang={setLang} />}
+      {ready && (SHELL ? <Shell onLang={setLang} /> : <App onLang={setLang} />)}
       {auth && auth.mode === "builtin" && (!auth.signedIn || expired) && <SignIn state={auth} onSignedIn={signedIn} />}
     </LangContext.Provider>
   );

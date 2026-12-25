@@ -38,7 +38,7 @@ type WebRoutes = Record<string, typeof index | (() => Response)>;
 
 export function createWebRoutes(): WebRoutes {
   // W-Pages' own page (docs/pages.md#the-page), framed by the panel's window (Pages.tsx).
-  const routes: WebRoutes = { "/": index, "/pages/": pagesView };
+  const routes: WebRoutes = { "/": index, "/next": index, "/pages/": pagesView };
   for (const [path, file] of Object.entries(PUBLIC)) {
     // Backdrop URLs stay stable across artwork edits, so revalidate on every load.
     const cacheControl = path.startsWith("/backdrops/") ? "no-cache" : "public, max-age=86400";

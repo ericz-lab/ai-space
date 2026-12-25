@@ -1,0 +1,45 @@
+/**
+ * The conversation list's wire shapes (docs/unified-shell.md#conversations), shared with the shell.
+ * A conversation is one record over what holds it today: an agent's chat session, an Orders topic or
+ * a Develop session. Its id never changes, also when the runtime renames its session.
+ */
+
+/** `idle`: read and at rest; `done`: ended and not read yet. */
+export type ConversationState = "working" | "needs-you" | "failed" | "done" | "idle";
+export type ConversationSource = "chat" | "topic" | "develop";
+
+export type ConversationView = {
+  /** A UUID here; `<machine>/<uuid>` for a peer's. */
+  id: string;
+  /** The peer's name; null on this machine. */
+  machine: string | null;
+  source: ConversationSource;
+  /** Who answers, `<app>/<agent>`, as its own machine names it. */
+  agent: string;
+  /** The runtime's session id; null before the runtime reported one. */
+  sid: string | null;
+  /** The topic's or Develop session's own number; null for a chat. */
+  ref: number | null;
+  /** The app it is about; null for the Space's own agents. */
+  app: string | null;
+  title: string;
+  state: ConversationState;
+  /** The newest turn's run; followed while `working` or `needs-you`. */
+  runId: string | null;
+  unread: boolean;
+  pinned: boolean;
+  archived: boolean;
+  /** The conversation that started it (a child), on the same machine. */
+  parentId: string | null;
+  createdAt: number;
+  lastActiveAt: number;
+};
+
+/** A machine in the list; `online: false` keeps its rows as last heard at `heardAt`. */
+export type ConversationMachine = { name: string; online: boolean; heardAt: number | null; error?: string };
+
+/** `GET /api/conversations`: newest activity first; archived ones only with `?archived=1`. */
+export type ConversationList = { ok: true; conversations: ConversationView[]; machines: ConversationMachine[] };
+
+/** `PATCH /api/conversations/:id` (a peer's id is one path segment, encoded). `read: true` marks it read. */
+export type ConversationPatch = { title?: string; pinned?: boolean; archived?: boolean; read?: true };

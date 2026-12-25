@@ -1,3 +1,7 @@
+@import "./shell/shell.css";
+@import "./shell/talk.css";
+@import "./shell/board.css";
+@import "./shell/perms.css";
 /* Launcher-style panel, glassmorphism: translucent glass (rgba + blur + saturate), hairline
    borders, soft shadows, low-saturation aurora blobs behind. Details show in a glass pop-over
    on hover; the settings, chat and tasks are floating panels over a dimmed page; edit mode jiggles

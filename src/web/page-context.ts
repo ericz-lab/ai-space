@@ -8,7 +8,8 @@ import { createContext, useContext } from "react";
 import { PAGE, type PanelPage } from "./panel-link.ts";
 
 /** `search`: a host page's query; none in a browser's tab, whose address (`location.search`) is read where it is needed. */
-export type PageInfo = { page: PanelPage | "chat" | null; search?: string };
+/** `embedded`: the window is drawn inside a region of the shell (docs/unified-shell.md): no scrim, no focus trap, no close button, no Escape of its own. */
+export type PageInfo = { page: PanelPage | "chat" | null; search?: string; embedded?: true };
 
 export const PageContext = createContext<PageInfo>({ page: PAGE });
 

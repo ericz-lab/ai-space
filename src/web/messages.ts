@@ -4,6 +4,11 @@
  * it so a missing key fails `tsc`. `{name}` placeholders are filled by `translate`.
  */
 
+import { en as boardEn, zh as boardZh } from "./shell/strings/board.ts";
+import { en as permsEn, zh as permsZh } from "./shell/strings/perms.ts";
+import { en as shellEn, zh as shellZh } from "./shell/strings/shell.ts";
+import { en as talkEn, zh as talkZh } from "./shell/strings/talk.ts";
+
 export type Lang = "en" | "zh";
 /** The languages the Settings row offers, with their native names. */
 export const LANGS: { code: Lang; label: string }[] = [
@@ -14,6 +19,11 @@ export const LANGS: { code: Lang; label: string }[] = [
 export const LOCALE: Record<Lang, string> = { en: "en", zh: "zh-CN" };
 
 const en = {
+  // The shell's words live beside it, by region (shell/strings/).
+  ...shellEn,
+  ...talkEn,
+  ...boardEn,
+  ...permsEn,
   "packages.runtime.static": "Static page · no process",
   "packages.runtime.idle": "On demand · idle",
   "packages.runtime.starting": "Starting",
@@ -2526,6 +2536,10 @@ const en = {
 export type Key = keyof typeof en;
 
 const zh: Record<Key, string> = {
+  ...shellZh,
+  ...talkZh,
+  ...boardZh,
+  ...permsZh,
   "packages.runtime.static": "静态页面 · 无进程",
   "packages.runtime.idle": "按需运行 · 空闲",
   "packages.runtime.starting": "正在启动",
