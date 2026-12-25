@@ -22,6 +22,8 @@ type Entry = Target & { label: string; origin: string };
  */
 type Session = { entry: Entry; expires: number; path?: string; via?: string };
 /** In-flight work of a `via` session: aborted when its connection or its app grant goes. */
+/** A spec-1 app's service as a lease that holds nothing. */
+type SourceService = { port: number; release: () => void; reconnects?: undefined };
 type Work = { via: string; app: string; controller: AbortController };
 const COOKIE = "__space_package_session";
 const TICKET_PATH = "/_space/package-session";
@@ -260,7 +262,9 @@ export class PackageGateway {
         if (target.origin === origin) output.set("location", target.pathname + target.search + target.hash);
       }
       output.delete("transfer-encoding"); output.delete("connection");
-      return holdResponse(response, output, release, signal);
+      // An event stream opened by a page (EventSource is always a GET) is opened again by it after a version change.
+      const reopened = method === "GET" && output.get("content-type")?.startsWith("text/event-stream");
+      return holdResponse(response, output, release, signal, reopened ? lease.reconnects : undefined);
     } catch (e) { release(); throw e; }
   }
 
@@ -274,7 +278,7 @@ export class PackageGateway {
    * A spec-1 app served through `servicePort`: its port with a no-op release, a 404 for a path outside
    * its `/api/`, or undefined for an installed package (or an app with no service), which keeps its own path.
    */
-  private sourceService(app: string, path: string): { port: number; release: () => void } | Response | undefined {
+  private sourceService(app: string, path: string): SourceService | Response | undefined {
     if (this.runtime.get(app)) return undefined;
     const port = this.servicePort?.(app);
     if (!port) return undefined;
@@ -282,13 +286,13 @@ export class PackageGateway {
     return { port, release: () => {} };
   }
 
-  private async localSocket(app: string, path: string, rawHeaders: unknown, body: ReadableStream<Uint8Array> | null, signal: AbortSignal, service?: { port: number; release: () => void }, extra: [string, string][] = []): Promise<Response> {
+  private async localSocket(app: string, path: string, rawHeaders: unknown, body: ReadableStream<Uint8Array> | null, signal: AbortSignal, service?: SourceService, extra: [string, string][] = []): Promise<Response> {
     if (!service && this.runtime.get(app)?.manifest.launch?.kind !== "process") return new Response("Application has no socket service", { status: 404 });
     const lease = service ?? await this.runtime.acquire(app);
     const headers = appHeaders(rawHeaders);
     for (const [name, value] of extra) headers.set(name, value);
     headers.set("origin", `http://127.0.0.1:${lease.port}`);
-    return processSocket(`ws://127.0.0.1:${lease.port}${path}`, headers, body, signal, lease.release);
+    return processSocket(`ws://127.0.0.1:${lease.port}${path}`, headers, body, signal, lease.release, lease.reconnects);
   }
 
   private async fetch(req: Request, server: Server<WsData>): Promise<Response | undefined> {
@@ -511,8 +515,9 @@ function requestPath(raw: unknown): string {
  * called once when the body ends, fails, is cancelled by its reader or is cut by `signal`. `signal` ends the body at
  * once: Bun's fetch keeps delivering what it already buffered after its own signal aborts, so a body read through it
  * would otherwise run on past a revocation. The upstream reader is cancelled and the body errors.
+ * `ending` is given the way to end the body in order, as if upstream had finished.
  */
-export function holdResponse(response: Response, headers: Headers, release: () => void, signal?: AbortSignal): Response {
+export function holdResponse(response: Response, headers: Headers, release: () => void, signal?: AbortSignal, ending?: (end: () => void) => void): Response {
   let released = false;
   const done = () => { if (released) return; released = true; signal?.removeEventListener("abort", cut); release(); };
   let cut = () => {};
@@ -522,6 +527,7 @@ export function holdResponse(response: Response, headers: Headers, release: () =
     start(controller) {
       cut = () => { if (released) return; controller.error(signal!.reason); void reader.cancel(signal!.reason).catch(() => {}); done(); };
       if (signal?.aborted) cut(); else signal?.addEventListener("abort", cut, { once: true });
+      ending?.(() => { if (released) return; controller.close(); void reader.cancel().catch(() => {}); done(); });
     },
     async pull(controller) {
       try {

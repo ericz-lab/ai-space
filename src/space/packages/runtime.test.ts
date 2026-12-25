@@ -276,3 +276,22 @@ test("a standalone app is the system's: it survives the Space closing, is found 
   expect(log.slice(-2)).toEqual(["stop demo", "remove demo"]);
   expect(saved.has("demo")).toBe(false);
 });
+
+test("a version change ends a page's open streams, and still waits for work that cannot be opened again", async () => {
+  const f = fake();
+  await f.runtime.register(app());
+  const cuts: string[] = [];
+  const page = await f.runtime.acquire("demo");
+  page.reconnects(() => { cuts.push("page"); page.release(); });
+  const gone = await f.runtime.acquire("demo");
+  gone.reconnects(() => { cuts.push("gone"); gone.release(); });
+  gone.release();
+  const task = await f.runtime.acquire("demo");
+  await expect(f.runtime.suspend("demo")).rejects.toThrow("still in use");
+  expect(cuts).toEqual([]); // refused, so the page keeps its stream
+  task.release();
+  const resume = await f.runtime.suspend("demo");
+  expect(cuts).toEqual(["page"]);
+  resume();
+  (await f.runtime.acquire("demo")).release();
+});

@@ -48,7 +48,7 @@ export type RuntimeStatus = {
   startedAt?: string;
 };
 type State = {
-  app: RuntimeApp; leases: number; lastUsed: number; child?: Child; starting?: Promise<void>;
+  app: RuntimeApp; leases: number; streams: Set<() => void>; lastUsed: number; child?: Child; starting?: Promise<void>;
   port?: number; error?: string; retryAt: number; failures: number; stopping?: Promise<void>;
   setting: RuntimeSetting; startedAt?: number; checkedAt?: number;
 };
@@ -122,7 +122,7 @@ export class PackageRuntime {
     if (old && JSON.stringify(old.app) === JSON.stringify(app)) return;
     if (old?.leases) throw new Error(`${name} is still in use`);
     if (old) await this.stop(old);
-    const state: State = { app, leases: 0, lastUsed: this.now(), failures: 0, retryAt: 0, setting: this.opts.settings?.get(name) ?? old?.setting ?? {} };
+    const state: State = { app, leases: 0, streams: new Set(), lastUsed: this.now(), failures: 0, retryAt: 0, setting: this.opts.settings?.get(name) ?? old?.setting ?? {} };
     this.apps.set(name, state);
     if (app.manifest.status === "active" && this.keptRunning(state) && !state.setting.stopped) await this.ensure(state);
   }
@@ -207,7 +207,11 @@ export class PackageRuntime {
     };
   }
 
-  async acquire(app: string, startProcess = true): Promise<{ port?: number; release: () => void }> {
+  /**
+   * `reconnects` marks the work as an open page's stream or socket, which its page opens again: a version change
+   * ends it with `cut` (which must release the lease) instead of waiting for the page to close.
+   */
+  async acquire(app: string, startProcess = true): Promise<{ port?: number; release: () => void; reconnects: (cut: () => void) => void }> {
     if (this.closing) throw new Error("application runtime is shutting down");
     if (this.suspended.has(app)) throw new Error(`${app} is changing version`);
     const s = this.apps.get(app);
@@ -216,12 +220,14 @@ export class PackageRuntime {
     if (startProcess && s.setting.stopped && s.app.manifest.launch?.kind === "process") throw new Error(`${app} is stopped; start it in Settings or with: space app start ${app}`);
     s.leases++;
     let released = false;
+    let stream: (() => void) | undefined;
     const release = () => {
       if (released) return;
       released = true;
+      if (stream) s.streams.delete(stream);
       s.leases--; s.lastUsed = this.now();
     };
-    try { if (startProcess) await this.ensure(s); return { port: s.port, release }; }
+    try { if (startProcess) await this.ensure(s); return { port: s.port, release, reconnects: (cut) => { if (!released) s.streams.add(stream = cut); } }; }
     catch (e) { release(); throw e; }
   }
 
@@ -305,6 +311,8 @@ export class PackageRuntime {
   async suspend(app: string): Promise<() => void> {
     if (this.suspended.has(app)) throw new Error(`${app} is already changing version`);
     const state = this.apps.get(app);
+    // Pages left open with a stream or a socket do not keep the app at its version; requests, tasks and turns do.
+    if (state && state.leases === state.streams.size) for (const cut of [...state.streams]) cut();
     if (state?.leases) throw new Error(`${app} is still in use`);
     this.suspended.add(app);
     try { if (state) await this.stop(state); }
