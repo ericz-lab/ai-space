@@ -1017,6 +1017,7 @@ The web UI, bundled by Bun's HTML import:
 - `Packages.tsx` (package installation, version changes and directional sharing)
 - `theme.ts` (panel appearance: presets and their backdrops, light/dark/system mode, per-mode overrides, the widget style, storage and migration, import/export)
 - `ThemeSettings.tsx` (the appearance rows of the settings)
+- `zoom.ts` (the page's own zoom, which the shell's text size sets, for code that mixes a pointer's position with a style's px)
 - `Chat.tsx` (chat panel with runtime/model-tier selection for every agent) with `agent-groups.ts` (one tile and one chat entry per agent, whatever the number of machines it runs on; docs/peers.md#agents-on-several-machines)
 - `ChatCards.tsx` (the cards under an agent's reply, each item's current state read from its app, Undo while the token is good; docs/chat-cards.md)
 - `chat-steps.ts` (a turn's ordered work from Claude's and Codex's normalized events: tool calls, approvals and questions, added messages, background jobs)
@@ -1108,8 +1109,11 @@ The unified shell (docs/unified-shell.md), what a browser gets at `/`, in one bu
 - `TalkTranscript.tsx` (the turns, the line of their work, follow and jump to newest), `TalkBlocks.tsx` (a request to allow, a child conversation, a delivered result, an app to open; an agent's and an app's mark)
 - `talk-title.ts` (a title taken from a first message, cut to its first clause: pure), `talk-turns.ts` (how a turn is laid out: pure), `talk-state.ts` (what the page knows beyond the list: runs begun here, ended turns, the queue, sending, a conversation's choices, words and hits handed over), `talk-live.ts` (hooks: transcript, running turn, a child's questions, level, models, background work)
 - `Dashboard.tsx` (a dashboard and its editing), `BoardCard.tsx` (one card), `BoardAdd.tsx` (the Add list), `ShowCard.tsx` (a `[[show …]]` card in a conversation), `ComponentFrame.tsx` (a component's sandboxed frame), `board-data.ts` (reads, saves, the news), `board-rules.ts` (the grid and a draft: pure)
+- `ShellPage.tsx` (the page's entry: the shell once the interface document is known, drawn again with the defaults when it breaks) with `Guard.tsx` (the error boundary, also around each part)
+- `interface-data.ts` (the interface document in this page, docs/interface.md: kept, read, changed, undone, its news and notice) with `interface-rules.ts` (reading it, what opens first, moving a part, what is told: pure)
+- `Parts.tsx` (what stands in the four places), `InterfaceNotice.tsx` (an agent's change with Undo, the line of `?interface=default`), `InterfaceSettings.tsx` (its rows in Settings, Appearance)
 - `Permissions.tsx` with `perms-rules.ts` (Settings › Permissions; also in the older Settings)
-- `shell.css`, `talk.css`, `board.css`, `perms.css`; `strings/` (each part's words, en and zh, merged into the panel's dictionary); `test-lists.ts` (small lists for the tests)
+- `shell.css`, `talk.css`, `board.css`, `perms.css`, `interface.css` (text size, spacing, the rail's side and edge, parts); `strings/` (each part's words, en and zh, merged into the panel's dictionary); `test-lists.ts` (small lists for the tests)
 
 ### src/web/assistant-widget/
 

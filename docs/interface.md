@@ -20,11 +20,19 @@ A scheme's colours are four: `ground`, `sheet`, `text` and `accent`; the rest is
 
 With no `theme` and no colours each browser keeps its own choice of Settings, Appearance. One set here holds for all of them. Light, dark or following the system stays the browser's.
 
+## Text size and spacing
+
+Text size is the zoom of the whole page (`src/web/shell/interface.css`), 0.92, 1, 1.12 or 1.25, so everything keeps its proportions, frames included; a phone stops at 1.17, which leaves 320 px. Terminals and the remote desktop have their own scale. CSS that counts in `vw` or `dvh` divides by `--sh-zoom`, and code that mixes a pointer's position with a style's px divides by `pageZoom()` (`src/web/zoom.ts`). Spacing changes the height of rows and controls and the gaps of lists and conversations.
+
+## In the browser
+
+The page keeps the last answer (`shell-interface` in `localStorage`) and paints it before the first frame, beside the browser's own choice and never in it. The old panel at `/classic`, the desktop client and the phone apps do not read it. While the Space has a theme or colours, the Theme row of Settings, Appearance is the Space's; "Each browser's own" gives it back.
+
 ## The way back
 
 - Every change of an agent shows a notice with **Undo**. The last 20 changes can be undone one after another, in Settings, Appearance or by asking.
 - **Restore defaults** puts look, layout and parts back, and can itself be undone. The rail's pinned entries have no default and stay.
-- `/?interface=default` opens the shell without any of this, for a layout that cannot be used.
+- `/?interface=default` opens the shell without any of this, for a layout that cannot be used. The parameter stays in the address until Leave or Restore defaults. A document the page cannot be drawn with is left out the same way.
 
 ## History
 
