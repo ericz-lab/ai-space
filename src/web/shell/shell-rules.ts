@@ -24,7 +24,9 @@ const parentKey = (c: ConversationView) => (c.parentId && c.machine && !c.parent
 /** A conversation's mark; a child that waits for the person marks its parent, since the rail does not list it. */
 export function markOf(c: ConversationView, all: ConversationView[]): Mark {
   if (c.state === "needs-you" || all.some((x) => x.state === "needs-you" && !x.archived && parentKey(x) === c.id)) return "needs-you";
-  if (c.state === "working" || c.state === "failed") return c.state;
+  if (c.state === "working") return c.state;
+  // A failure the person has looked at is history: red is for one they have not.
+  if (c.state === "failed") return c.unread ? "failed" : null;
   return c.unread || c.state === "done" ? "new" : null;
 }
 

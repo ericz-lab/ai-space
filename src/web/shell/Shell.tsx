@@ -84,7 +84,9 @@ const savedPanes = (): Panes => {
 };
 const savedPrefs = (): Prefs => {
   const p = fieldsOrNull(stored.getJson("panel-prefs")) ?? {};
-  return { noPop: p.noPop === true, noPet: p.noPet === true, noWidget: p.noWidget === true, ...(typeof p.petBuiltin === "string" ? { petBuiltin: p.petBuiltin } : {}) };
+  // The pet is the brightest thing on the page, so here it comes when the person asks for it or has picked one.
+  const noPet = p.noPet === true || (p.noPet !== false && typeof p.petBuiltin !== "string");
+  return { noPop: p.noPop === true, noPet, noWidget: p.noWidget === true, ...(typeof p.petBuiltin === "string" ? { petBuiltin: p.petBuiltin } : {}) };
 };
 
 export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {

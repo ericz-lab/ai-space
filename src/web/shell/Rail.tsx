@@ -259,7 +259,7 @@ function TalkRow({ talk: c, mark, current, offline, onOpen, onMenu, renaming, on
     );
   return (
     <li className={`sh-row${offline ? " offline" : ""}`} title={offline && c.machine ? t("shell.offline", { name: c.machine }) : c.title} {...hold}>
-      <a ref={row} className={`sh-row-main talk${mark === "new" ? " unread" : ""}`} href={routeHash({ at: "talk", id: c.id })} aria-current={current ? "page" : undefined} draggable={false} onClick={(e) => plainClick(e, onOpen)}>
+      <a ref={row} className={`sh-row-main talk${mark === "new" || mark === "failed" ? " unread" : ""}`} href={routeHash({ at: "talk", id: c.id })} aria-current={current ? "page" : undefined} draggable={false} onClick={(e) => plainClick(e, onOpen)}>
         <span className="sh-label">{title}</span>
         {c.machine && <span className="sh-machine">{c.machine}</span>}
         <StateMark mark={mark} />

@@ -1,13 +1,33 @@
 import { expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
 import { BUILTIN_ICONS } from "../../space/panel/builtin-icons.ts";
 import { type Key, translate } from "../i18n.ts";
-import { appAgent, entries, isCurrent, pinnedEntries } from "./entries.tsx";
+import { EntryIcon, appAgent, entries, isCurrent, pinnedEntries } from "./entries.tsx";
 import { agent, app } from "./test-lists.ts";
 
 const t = (k: Key) => translate("en", k);
 const notes = app("notes"), todo = app("todo", { agents: [agent("todo/keeper")] });
 const agents = [agent("space/assistant"), agent("todo/keeper"), agent("notes/assistant"), agent("space/engineer"), agent("david/space/engineer", { peer: "david" })];
 const all = entries({ apps: [notes, todo], agents, dashboards: [], builtins: BUILTIN_ICONS }, "en", t);
+
+test("the panel's own things are drawn in the text's colour, here and on a peer; an app and an icon pack bring a picture", () => {
+  const html = (kind: "agent" | "tool" | "app" | "dashboard", id: string, icon: string) => renderToStaticMarkup(<EntryIcon entry={{ kind, id, icon, fallback: "" }} />);
+  for (const drawn of [
+    html("dashboard", "home", ""),
+    html("tool", "store", BUILTIN_ICONS.store),
+    html("agent", "space/director", "/api/agents/space/director/avatar"),
+    html("agent", "david/space/engineer", "/api/peers/david/agents/space/engineer/avatar"),
+  ]) {
+    expect(drawn).toContain("currentColor");
+    expect(drawn).not.toMatch(/<img|#[0-9a-f]{3}|var\(--(accent|warning|danger|success)/);
+  }
+  for (const picture of [
+    html("app", "notes", "/api/apps/notes/icon"),
+    html("agent", "todo/keeper", "/api/agents/todo/keeper/avatar"),
+    html("agent", "space/director", "/api/panel/icons/paper/agent?id=space/director"),
+    html("tool", "store", "/api/panel/icons/paper/app?id=space/store"),
+  ]) expect(picture).toContain("<img");
+});
 
 test("an app is talked to through its first agent, else its assistant, on its own machine", () => {
   expect(appAgent(todo)).toEqual({ at: "start", agent: "todo/keeper" });

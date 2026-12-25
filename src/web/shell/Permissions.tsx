@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { markOfIcon } from "../../space/agents/builtin-marks.ts";
 import { LEVELS, type Level, type PermissionsView, type Policy, type PolicyRow, type PolicySubject, type ResolvedPolicy, SWITCHES, SWITCH_VALUES, type Scope } from "../../space/permissions/types.ts";
 import { getJson, sendJson } from "../api.ts";
 import { SearchField, segStep } from "../Controls.tsx";
@@ -6,6 +7,7 @@ import { Glyph } from "../Glyph.tsx";
 import { type Key, type Lang, localized, searchText, useLang } from "../i18n.ts";
 import { Loading, Notice } from "../States.tsx";
 import { Icon } from "../Tiles.tsx";
+import { AgentGlyph } from "./entries.tsx";
 import { FIELDS, type Field, above, changed, inPlace, plainRow, scopeKey, setsNothing, shown } from "./perms-rules.ts";
 
 /**
@@ -285,10 +287,11 @@ function origin(t: T, lang: Lang, row: PolicyRow): string {
 function Who({ subject, sub }: { subject: PolicySubject; sub: string }) {
   const { lang } = useLang();
   const { title } = localized(lang, subject);
+  const mark = markOfIcon(subject.icon);
   return (
     <>
       <span className={`pm-icon ${subject.scope.kind}`} aria-hidden="true">
-        {subject.scope.kind === "project" ? <Glyph name="branch" size={14} /> : <Icon icon={subject.icon ?? ""} fallback={[...title][0] ?? ""} />}
+        {subject.scope.kind === "project" ? <Glyph name="branch" size={14} /> : mark ? <AgentGlyph name={mark} /> : <Icon icon={subject.icon ?? ""} fallback={[...title][0] ?? ""} />}
       </span>
       <span className="pm-text">
         <span className="pm-name">

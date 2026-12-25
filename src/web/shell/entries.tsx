@@ -1,15 +1,15 @@
 /**
  * Everything the shell can open, one entry each (docs/unified-shell.md): apps, agents, dashboards,
- * the built-in tools, settings sections and conversations, with the icon that says which it is: a
- * square is an app or a tool, a circle an agent, a small grid a dashboard. The rail, Search and All
- * read the same list.
+ * the built-in tools, settings sections and conversations, with an icon each: the panel's own are line
+ * drawings, an app has its picture. The rail, Search and All read the same list.
  */
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type DashboardView, boardTitle } from "../../space/dashboards/types.ts";
-import type { BuiltinIcons } from "../../space/panel/builtin-icons.ts";
+import { BUILTIN_MARKS, markOfIcon } from "../../space/agents/builtin-marks.ts";
+import { BUILTIN_ICONS, type BuiltinIcons } from "../../space/panel/builtin-icons.ts";
 import type { AgentInfo, AppInfo } from "../api.ts";
 import { type AgentGroup, groupAgents, groupKeyOf, preferredMachine } from "../agent-groups.ts";
-import { Glyph } from "../Glyph.tsx";
+import { Glyph, type GlyphName } from "../Glyph.tsx";
 import { type I18n, type Key, type Lang, keyTexts, localized, searchKeyText, searchText } from "../i18n.ts";
 import { BUILTIN_PAGES, isBuiltin } from "../screens.ts";
 import { SECTION_LABEL, SectionIcon, type SettingsSection } from "../SettingsNav.tsx";
@@ -112,21 +112,33 @@ export function isCurrent(e: Entry, r: Route): boolean {
   return !("id" in r) || ("id" in e.route && e.route.id === r.id);
 }
 
-/** A small page of cards, in the theme's own colours: every dashboard's mark. */
-const DashboardMark = () => (
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <rect x="4" y="5" width="9" height="6.5" rx="1.6" fill="var(--accent)" />
-    <rect x="15" y="5" width="5" height="6.5" rx="1.6" fill="var(--warning)" />
-    <rect x="4" y="13.5" width="5" height="5.5" rx="1.6" fill="var(--danger)" />
-    <rect x="11" y="13.5" width="9" height="5.5" rx="1.6" fill="var(--success)" />
-  </svg>
+/** A built-in agent's mark in the text's colour. */
+export const AgentGlyph = ({ name }: { name: string }) => (
+  // The drawings are constants of ours (builtin-marks.ts), never a person's or an app's.
+  <svg className="sh-glyph" viewBox="4 4 56 56" fill="none" stroke="currentColor" strokeWidth="4.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" dangerouslySetInnerHTML={{ __html: BUILTIN_MARKS[name] ?? "" }} />
 );
+
+const TOOL_GLYPHS: Record<Tool | "inbox" | "settings", GlyphName> = { store: "store", orders: "goal", develop: "branch", pages: "web", shortcuts: "keyboard", terminal: "bash", desktop: "screen", tasks: "calendar", inbox: "inbox", settings: "sliders" };
+/** A tool that an icon pack covers shows the pack's picture. */
+const toolGlyph = (id: string, icon: string): GlyphName | undefined => (!icon || Object.values<string>(BUILTIN_ICONS).includes(icon) ? Object.entries(TOOL_GLYPHS).find(([k]) => k === id)?.[1] : undefined);
+
+/** The panel's own things (dashboards, tools, built-in agents) are line drawings in the text's colour; only an app brings a picture. */
+function Drawing({ entry: e }: { entry: Pick<Entry, "kind" | "id" | "icon" | "fallback"> }) {
+  if (e.kind === "dashboard") return <Glyph name="dashboard" size={16} weight={1.3} />;
+  if (e.kind === "talk") return <Glyph name="topics" size={16} />;
+  if (e.kind === "settings") return <SectionIcon name={e.id as SettingsSection} />;
+  const tool = e.kind === "tool" ? toolGlyph(e.id, e.icon) : undefined;
+  if (tool) return <Glyph name={tool} size={16} weight={1.3} />;
+  const mark = e.kind === "agent" ? markOfIcon(e.icon) : undefined;
+  return mark ? <AgentGlyph name={mark} /> : null;
+}
 
 /** An entry's icon; its box's size is the place's (shell.css). Decorative: the name stands beside it. */
 export function EntryIcon({ entry: e }: { entry: Pick<Entry, "kind" | "id" | "icon" | "fallback"> }) {
+  const drawing = Drawing({ entry: e });
   return (
-    <span className={`sh-icon ${e.kind}`} aria-hidden="true">
-      {e.kind === "dashboard" ? <DashboardMark /> : e.kind === "talk" ? <Glyph name="topics" size={16} /> : e.kind === "settings" ? <SectionIcon name={e.id as SettingsSection} /> : e.icon ? <Icon icon={e.icon} fallback={e.fallback} /> : <Glyph name="plan" size={16} />}
+    <span className={`sh-icon ${e.kind}${drawing ? " drawn" : ""}`} aria-hidden="true">
+      {drawing ?? (e.icon ? <Icon icon={e.icon} fallback={e.fallback} /> : <Glyph name="plan" size={16} />)}
     </span>
   );
 }

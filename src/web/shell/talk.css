@@ -29,13 +29,14 @@
 
 /* Square = an app, circle = an agent. */
 .tk-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 50%; background: var(--fill-on); color: var(--text); font-weight: 600; line-height: 1; }
+.tk-mark .sh-glyph { width: 62%; height: 62%; }
 .tk-mark.app { border-radius: 26%; }
 .tk-mark img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .tk-state { flex: none; display: inline-block; width: 8px; height: 8px; box-sizing: border-box; border-radius: 50%; }
 .tk-state.working { width: 11px; height: 11px; border: 1.5px solid color-mix(in srgb, var(--text) 22%, transparent); border-top-color: var(--text); animation: spin 1s linear infinite; }
 .tk-state.needs-you { background: var(--warning); }
 .tk-state.failed { border-radius: 1px; background: var(--danger); transform: rotate(45deg); }
-.tk-state.done { background: var(--link); }
+.tk-state.done { width: 6px; height: 6px; background: var(--muted); }
 
 /* A menu. */
 .tk-menuwrap { position: relative; display: inline-flex; min-width: 0; }

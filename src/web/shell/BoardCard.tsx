@@ -1,4 +1,5 @@
 import { type MouseEvent, type ReactNode, useRef } from "react";
+import { markOfIcon } from "../../space/agents/builtin-marks.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type DashboardItem, type RefKind, boardTitle, parseRef } from "../../space/dashboards/types.ts";
 import { relTime } from "../format.ts";
@@ -10,6 +11,7 @@ import { Icon, Widget } from "../Tiles.tsx";
 import { updateWidget, useComponents, useWidgets } from "./board-data.ts";
 import ComponentFrame, { TallComponent } from "./ComponentFrame.tsx";
 import { type ShellApi, useShell } from "./context.ts";
+import { AgentGlyph } from "./entries.tsx";
 import type { Route } from "./route.ts";
 import { canFrame } from "./shell-rules.ts";
 import { talkTitle } from "./talk-title.ts";
@@ -19,14 +21,7 @@ import { talkTitle } from "./talk-title.ts";
 /** What a ref names, as a list row or a card's head shows it. */
 export type Thing = { ref: string; kind: RefKind; id: string; title: string; icon: ReactNode; find: string; widgetSize?: string };
 
-const GridIcon = () => (
-  <svg viewBox="0 0 16 16" aria-hidden="true" className="bd-grid-ico">
-    <rect x="2" y="2" width="5" height="5" rx="1.4" />
-    <rect x="9" y="2" width="5" height="5" rx="1.4" />
-    <rect x="2" y="9" width="5" height="5" rx="1.4" />
-    <rect x="9" y="9" width="5" height="5" rx="1.4" />
-  </svg>
-);
+const GridIcon = () => <Glyph name="dashboard" size={16} weight={1.3} />;
 
 /** Everything a dashboard can show, in the order the lists give; `ready` once each list was read. */
 export function useThings(): { things: Map<string, Thing>; ready: boolean } {
@@ -46,7 +41,8 @@ export function useThings(): { things: Map<string, Thing>; ready: boolean } {
 
 const agentOf = (c: ConversationView, shell: ShellApi) => shell.agents.find((a) => a.id === (c.machine ? `${c.machine}/${c.agent}` : c.agent));
 function AgentIcon({ c, shell }: { c: ConversationView; shell: ShellApi }) {
-  return <Icon icon={agentOf(c, shell)?.avatar ?? ""} fallback="" />;
+  const icon = agentOf(c, shell)?.avatar ?? "", mark = markOfIcon(icon);
+  return mark ? <AgentGlyph name={mark} /> : <Icon icon={icon} fallback="" />;
 }
 
 /** Where a thing is opened: a page of the shell. */
@@ -60,7 +56,7 @@ export function routeOf(kind: RefKind, id: string): Route | null {
 /** Working, needs you, failed or unread, by shape and colour, with its word for a screen reader. */
 function StateMark({ c }: { c: ConversationView }) {
   const { t } = useLang();
-  const state = c.state === "idle" ? (c.unread ? "done" : null) : c.state;
+  const state = c.state === "idle" ? (c.unread ? "done" : null) : c.state === "failed" && !c.unread ? null : c.state;
   return state && <span className={`bd-mark ${state}`} role="img" aria-label={t(`board.state.${state}`)} title={t(`board.state.${state}`)} />;
 }
 

@@ -27,6 +27,7 @@
 
 .pm-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; overflow: hidden; border-radius: 8px; background: var(--fill-hover); font-size: 16px; }
 .pm-icon.agent { border-radius: 50%; }
+.pm-icon .sh-glyph { width: 60%; height: 60%; }
 .pm-icon img { width: 100%; height: 100%; object-fit: cover; }
 
 /* The system's list, drawn as the chosen word and a chevron; the fill shows where it can be pressed. */

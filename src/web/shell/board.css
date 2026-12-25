@@ -30,7 +30,7 @@
 .bd-ico[data-kind="conversation"] { border-radius: 50%; }
 .bd-ico img, .bd-tile-ico img { width: 100%; height: 100%; object-fit: cover; }
 .bd-ico:empty { background: var(--fill-on); }
-.bd-grid-ico { width: 72%; height: 72%; fill: none; stroke: currentColor; stroke-width: 1.4; }
+.bd-ico .sh-glyph { width: 72%; height: 72%; }
 .bd-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; font-size: 14px; font-weight: 600; color: var(--text); text-align: left; }
 button.bd-title { padding: 0; border: 0; background: none; cursor: pointer; border-radius: 4px; }
 button.bd-title:hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -62,7 +62,7 @@ button.bd-title:hover { text-decoration: underline; text-underline-offset: 3px; 
 /* The states differ by shape as well as colour. */
 .bd-mark { flex: none; width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; }
 .bd-mark.needs-you { background: var(--warning); }
-.bd-mark.done { background: var(--accent); }
+.bd-mark.done { width: 6px; height: 6px; background: var(--text); }
 .bd-mark.failed { background: var(--danger); border-radius: 1px; rotate: 45deg; }
 .bd-mark.working { width: 12px; height: 12px; border: 1.5px solid var(--hairline); border-top-color: var(--muted); animation: spin 1s linear infinite; }
 

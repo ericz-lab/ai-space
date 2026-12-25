@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState } from "react";
+import { markOfIcon } from "../../space/agents/builtin-marks.ts";
 import { type DelegationView, parseResultHeader } from "../../space/agents/delegation-view.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { APPROVAL_SCOPES } from "../../space/runtimes/types.ts";
@@ -15,6 +16,7 @@ import { type Key, localized, useLang } from "../i18n.ts";
 import { monogram } from "../orders-rules.ts";
 import { agentPath, postAnswer } from "../run-follow.ts";
 import { useShell } from "./context.ts";
+import { AgentGlyph } from "./entries.tsx";
 import { TalkMenu } from "./TalkMenu.tsx";
 import { agentOf, useAsking } from "./talk-live.ts";
 import { talkTitle } from "./talk-title.ts";
@@ -22,13 +24,14 @@ import { askWords } from "./talk-turns.ts";
 
 /** The things in a conversation that stand on their own: a question for the person, a child, an app to open. */
 
-/** An agent: a circle with its picture, else its first letter. */
+/** An agent: a circle with its drawing when it is a built-in one, its picture, else its first letter. */
 export function AgentMark({ icon, name, size = 24 }: { icon?: string; name: string; size?: number }) {
   const [broken, setBroken] = useState(false);
+  const mark = markOfIcon(icon);
   useEffect(() => setBroken(false), [icon]);
   return (
     <span className="tk-mark" style={{ width: size, height: size, fontSize: Math.round(size * 0.46) }} aria-hidden="true">
-      {isImgIcon(icon) && !broken ? <img src={icon} alt="" onError={() => setBroken(true)} /> : monogram(name)}
+      {mark ? <AgentGlyph name={mark} /> : isImgIcon(icon) && !broken ? <img src={icon} alt="" onError={() => setBroken(true)} /> : monogram(name)}
     </span>
   );
 }

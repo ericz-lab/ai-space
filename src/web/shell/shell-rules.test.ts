@@ -28,6 +28,7 @@ test("one mark per row: waiting before working and failed, then news, then nothi
   expect(mark({ state: "needs-you", unread: true })).toBe("needs-you");
   expect(mark({ state: "working", unread: true })).toBe("working");
   expect(mark({ state: "failed", unread: true })).toBe("failed");
+  expect(mark({ state: "failed" })).toBeNull();
   expect(mark({ state: "done" })).toBe("new");
   expect(mark({ state: "idle", unread: true })).toBe("new");
   expect(mark({})).toBeNull();
