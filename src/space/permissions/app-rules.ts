@@ -40,11 +40,11 @@ export function appRules(d: AppRuleDeps): RunRules {
       POST: {
         needs: "apps",
         ask: refusing(async (req) => {
-          const { manifest, dir } = await sourceOf(d.ws, req.params.app ?? "");
+          const { manifest } = await sourceOf(d.ws, req.params.app ?? "");
           const title = manifest.title ?? manifest.app;
           const zhTitle = manifest.i18n?.zh?.title ?? title;
           const changed = !!d.store.installed(manifest.app);
-          return { title: changed ? `Install the changed ${title}` : `Install ${title}`, detail: `Built from ${dir}`, zh: { title: changed ? `装上改过的${zhTitle}` : `安装${zhTitle}`, detail: `源码在 ${dir}` } };
+          return { title: changed ? `Install the changed ${title}` : `Install ${title}`, detail: `Built from app-src/${manifest.app}`, zh: { title: changed ? `装上改过的${zhTitle}` : `安装${zhTitle}`, detail: `源码在 app-src/${manifest.app}` } };
         }),
       },
     },

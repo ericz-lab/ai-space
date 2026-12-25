@@ -39,6 +39,11 @@ test("going to another Space asks by the machine's address", async () => {
   expect(await setup()("/api/permissions/elsewhere", { url: "david" })).toMatchObject({ status: 400 });
 });
 
+test("a build is asked for by the app's name in the person's language, not by a long path", async () => {
+  await Bun.write(join(home, "app-src", "notes", "space.yaml"), "spec: 2\nname: notes\nversion: 1.0.0\nrequires: { spaceApi: 1 }\noffline: { features: [], online: [] }\nlaunch: { kind: static, root: web }\ntitle: Notes\ni18n:\n  zh: { title: 便笺 }\n");
+  expect(await setup()("/api/studio/apps/:app/build", {}, { app: "notes" })).toEqual({ title: "Install Notes", detail: "Built from app-src/notes", zh: { title: "安装便笺", detail: "源码在 app-src/notes" } });
+});
+
 test("nobody is asked for what cannot work", async () => {
   const ask = setup();
   await Bun.write(join(home, "app-src", "notes", "space.yaml"), "spec: 2\nname: notes\n");
