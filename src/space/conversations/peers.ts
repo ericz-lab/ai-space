@@ -200,7 +200,9 @@ export class PeerConversations {
         const error = fieldsOrNull(await r.json().catch(() => null))?.error;
         // Over HTTPS a route it lacks is 404; over a connection it is a 403 that says so, unlike a scope not granted.
         if (r.status === 404 || (typeof error === "string" && error.includes("is not available over a connection"))) return await this.askOlder(name, before);
-        // Not shared with this Space (any more): nothing of it is shown.
+        // Not shared with this Space (any more): nothing of it is shown, nor kept.
+        const space = this.spaceOf(name);
+        if (space && before.rows.length) this.store.setPeerRows(space, "[]");
         return this.set(name, { rows: [], digest: "", heardAt: before.heardAt, askedAt: before.askedAt, online: true, older: false, error: typeof error === "string" ? error : "refused" });
       }
       if (!r.ok) throw new Error(await httpError(r));

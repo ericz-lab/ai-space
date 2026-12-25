@@ -70,6 +70,8 @@ test("a peer that no longer shares its agents loses its rows, and says why", asy
   peer.answer = () => refused("this connection does not grant the agents scope", 403);
   await p.refresh("david");
   expect(p.read()).toMatchObject({ conversations: [], machines: [{ online: true, error: "this connection does not grant the agents scope" }] });
+  // Nor do they come back from the disk after a restart here.
+  expect(open().read().conversations).toEqual([]);
 });
 
 for (const [over, error, status] of [["HTTPS", "not found", 404], ["a connection", "/api/peer/conversations is not available over a connection", 403]] as const) {
