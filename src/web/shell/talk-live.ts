@@ -222,8 +222,9 @@ function useDeveloper(wanted: boolean): AgentInfo | undefined {
 }
 /** Who answers a conversation, the Developer included. */
 export function useAgent(agents: AgentInfo[], view: Pick<ConversationView, "agent" | "machine">): AgentInfo | undefined {
-  const dev = useDeveloper(view.agent === DEVELOPER && !view.machine);
-  return agentOf(agents, view) ?? dev;
+  const dev = useDeveloper(view.agent === DEVELOPER);
+  // A peer's goes by the same name and picture; its models are that machine's, which it does not tell.
+  return agentOf(agents, view) ?? (dev && view.machine ? { ...dev, peer: view.machine, runtime: "", modelOptions: undefined } : dev);
 }
 
 /** The runtime and model an agent's session runs on, read when the title's menu is first opened. */
