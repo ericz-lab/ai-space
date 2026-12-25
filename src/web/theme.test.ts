@@ -30,6 +30,7 @@ import {
   withAccent,
   withAlpha,
 } from "./theme.ts";
+import { THEME_IDS } from "../space/interface/themes.ts";
 
 const memory = (init: Record<string, string> = {}): KV & { data: Record<string, string> } => {
   const data = { ...init };
@@ -438,4 +439,8 @@ describe("import and export", () => {
     expect(codes(file({ widgetStyle: "neon" }))).toEqual(["notWidgetStyle"]);
     expect(codes(file({ pad: "x".repeat(MAX_IMPORT_BYTES) }))).toEqual(["tooLarge"]);
   });
+});
+
+test("the Server knows every preset by its id", () => {
+  expect([...THEME_IDS].sort()).toEqual(PRESETS.map((p) => p.id).sort());
 });
