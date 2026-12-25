@@ -1,0 +1,181 @@
+/**
+ * The shell's lists, read from the Server and kept fresh: apps, agents and dashboards on load and
+ * when the page comes back; conversations also as the Server says they changed
+ * (`/api/conversations/watch`), and by asking now and then where that stream does not reach. A route
+ * that does not answer leaves its list as it was, empty at first.
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ConversationMachine, ConversationPatch, ConversationView } from "../../space/conversations/types.ts";
+import type { DashboardView } from "../../space/dashboards/types.ts";
+import { type Decoder, array, boolean, decodeValue, fields, int, lenient, nullable, number, object, oneOf, optional, string } from "../../space/decode.ts";
+import { BUILTIN_ICONS, type BuiltinIcons } from "../../space/panel/builtin-icons.ts";
+import { type AgentInfo, type AppInfo, getJson, sendJson } from "../api.ts";
+import { pollWhileVisible } from "../poll.ts";
+import { watchWhileVisible } from "../watch-stream.ts";
+
+const conversation: Decoder<ConversationView> = object({
+  id: string,
+  machine: nullable(string),
+  source: oneOf(["chat", "topic", "develop"]),
+  agent: string,
+  sid: nullable(string),
+  ref: nullable(number),
+  app: nullable(string),
+  title: string,
+  state: oneOf(["working", "needs-you", "failed", "done", "idle"]),
+  runId: nullable(string),
+  unread: boolean,
+  pinned: boolean,
+  archived: boolean,
+  parentId: nullable(string),
+  createdAt: number,
+  lastActiveAt: number,
+});
+const machine: Decoder<ConversationMachine> = object({ name: string, online: boolean, heardAt: nullable(number), error: optional(string) });
+const dashboard: Decoder<DashboardView> = object({
+  id: string,
+  title: string,
+  items: array(object({ id: string, ref: string, w: int(1), h: int(1) })),
+  createdAt: number,
+  updatedAt: number,
+});
+
+/** A list whose rows this shell cannot read are left out: a newer peer's row must not empty the rail. */
+const rows = <T extends object | string>(d: Decoder<T>): Decoder<T[]> => (raw, path) => array(lenient(d))(raw, path).flatMap((x) => (x === undefined ? [] : [x]));
+
+export const conversationList = object({ conversations: rows(conversation), machines: rows(machine) });
+export const dashboardList = object({ dashboards: rows(dashboard), rail: rows(string) });
+export const dashboardMade: Decoder<DashboardView> = (raw, path) => dashboard(fields(raw, path).dashboard, `${path}.dashboard`);
+
+const read = async <T>(path: string, d: Decoder<T>): Promise<T> => decodeValue(await getJson<unknown>(path), d, path);
+
+/** How often the conversations are asked for besides the stream: what another machine's stream missed, or all of it when none answers. */
+export const CONVERSATIONS_MS = 20_000;
+/** News that come together are one read. */
+const NEWS_MS = 300;
+/** An app whose health the Server has not probed yet is asked for once more after its probes' timeout. */
+const PROBE_MS = 2_500;
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export function useShellData() {
+  const [apps, setApps] = useState<AppInfo[]>([]);
+  const [builtins, setBuiltins] = useState<BuiltinIcons>(BUILTIN_ICONS);
+  const [agents, setAgents] = useState<AgentInfo[]>([]);
+  const [conversations, setConversations] = useState<ConversationView[]>([]);
+  const [machines, setMachines] = useState<ConversationMachine[]>([]);
+  const [dashboards, setDashboards] = useState<DashboardView[]>([]);
+  const [rail, setRailState] = useState<string[]>([]);
+  /** The apps and agents answered, or failed to: a link that names an agent waits for it. */
+  const [loaded, setLoaded] = useState(false);
+  /** A change that was not saved, said once at the page's foot. */
+  const [failed, setFailed] = useState<string | null>(null);
+
+  const readApps = () =>
+    getJson<{ apps: AppInfo[]; builtins?: Partial<BuiltinIcons> }>("/api/apps").then((d) => {
+      setApps(d.apps);
+      if (d.builtins) setBuiltins({ ...BUILTIN_ICONS, ...d.builtins });
+      return d.apps;
+    });
+  // Each read has a number: an answer older than one already shown (or than a change made here) is dropped.
+  const asked = useRef(0);
+  const readConversations = useCallback(async () => {
+    const n = ++asked.current;
+    try {
+      const d = await read("/api/conversations", conversationList);
+      if (n !== asked.current) return;
+      setConversations(d.conversations);
+      setMachines(d.machines);
+    } catch {
+      /* the list stays as it was */
+    }
+  }, []);
+  const saving = useRef(0);
+  const readDashboards = async () => {
+    const n = saving.current;
+    try {
+      const d = await read("/api/dashboards", dashboardList);
+      if (n !== saving.current) return;
+      setDashboards(d.dashboards);
+      setRailState(d.rail);
+    } catch {
+      /* the list stays as it was */
+    }
+  };
+  const reload = useCallback(() => {
+    const list = readApps().then((got) => {
+      if (got.some((a) => a.service?.health === "unknown")) setTimeout(() => void readApps().catch(() => {}), PROBE_MS);
+    });
+    const all = getJson<{ agents: AgentInfo[] }>("/api/agents?implicit=1").then((d) => setAgents(d.agents));
+    void Promise.allSettled([list, all]).then(() => setLoaded(true));
+    void readDashboards();
+    void readConversations();
+  }, []);
+
+  useEffect(() => {
+    reload();
+    const back = () => {
+      if (document.visibilityState === "visible") reload();
+    };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("focus", back);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const news = () => {
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        void readConversations();
+      }, NEWS_MS);
+    };
+    const unwatch = watchWhileVisible("/api/conversations/watch", { news, resync: news });
+    const unpoll = pollWhileVisible(readConversations, CONVERSATIONS_MS);
+    return () => {
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("focus", back);
+      clearTimeout(timer);
+      unwatch();
+      unpoll();
+    };
+  }, []);
+
+  const railRef = useRef(rail);
+  railRef.current = rail;
+  /** The new order shows at once; one that cannot be saved goes back to the old. */
+  const setRail = useCallback(async (refs: string[]) => {
+    const before = railRef.current;
+    const n = ++saving.current;
+    setRailState(refs);
+    try {
+      await sendJson<unknown>("PUT", "/api/dashboards/rail", { refs });
+    } catch (e) {
+      if (n === saving.current) setRailState(before);
+      setFailed(message(e));
+    }
+  }, []);
+
+  /** Rename, pin, archive or mark read: shown at once, and read again when the Server refuses it. */
+  const patch = useCallback(async (id: string, change: ConversationPatch, quiet = false) => {
+    asked.current++;
+    const { read: seen, ...rest } = change;
+    setConversations((all) => all.map((c) => (c.id === id ? { ...c, ...rest, ...(seen ? { unread: false, state: c.state === "done" ? "idle" : c.state } : {}) } : c)));
+    try {
+      await sendJson<unknown>("PATCH", `/api/conversations/${encodeURIComponent(id)}`, change);
+    } catch (e) {
+      if (!quiet) setFailed(message(e));
+      void readConversations();
+    }
+  }, []);
+
+  const addDashboard = useCallback(async (title: string): Promise<DashboardView | null> => {
+    try {
+      const made = decodeValue(await sendJson<unknown>("POST", "/api/dashboards", { title, items: [] }), dashboardMade, "/api/dashboards");
+      setDashboards((all) => [...all.filter((d) => d.id !== made.id), made]);
+      return made;
+    } catch (e) {
+      setFailed(message(e));
+      return null;
+    }
+  }, []);
+
+  return { apps, builtins, agents, conversations, machines, dashboards, rail, loaded, failed, setFailed, setRail, reload, patch, addDashboard };
+}
+
