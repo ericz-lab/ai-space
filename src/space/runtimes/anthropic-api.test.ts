@@ -69,20 +69,26 @@ describe("anthropic-api runtime", () => {
   });
 });
 
-describe("a gateway that speaks the Messages API (magpie, docs/model-gateway.md#magpie)", () => {
+describe("a gateway that speaks the Messages API (docs/model-gateway.md#other-gateways)", () => {
   const answer = (status: number, body: unknown, headers: Record<string, string> = {}) =>
     (async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } })) as unknown as typeof fetch;
-  const gateway = (f: typeof fetch) => createAnthropicApi({ name: "magpie", kind: "anthropic-api", apiKey: "magpie-ai-space", apiUrl: "http://127.0.0.1:3425/v1/messages" }, { fetch: f });
+  const gateway = (f: typeof fetch) => createAnthropicApi({ name: "other", kind: "anthropic-api", apiKey: "k", apiUrl: "http://127.0.0.1:4000/v1/messages" }, { fetch: f });
 
-  test("its provider/model id is sent as is, and what it says served the call comes back", async () => {
+  test("its provider/model id is sent as is, and the model its answer names comes back as served", async () => {
     let sent: Record<string, unknown> = {};
+    let answered = "anthropic/claude-haiku-4-5";
     const f = (async (_url: string, init?: RequestInit) => {
       sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
-      return new Response(JSON.stringify({ content: [{ type: "text", text: "hi" }], usage: { input_tokens: 3, output_tokens: 1 } }), { headers: { "x-magpie-provider": "anthropic", "x-magpie-model": "anthropic/claude-haiku-4-5" } });
+      return new Response(JSON.stringify({ model: answered, content: [{ type: "text", text: "hi" }], usage: { input_tokens: 3, output_tokens: 1 } }));
     }) as unknown as typeof fetch;
     const r = await gateway(f).complete(input({ model: "cheap-group" }));
     expect(sent.model).toBe("cheap-group");
     expect(r).toMatchObject({ ok: true, text: "hi", served: "anthropic/claude-haiku-4-5", costUsd: undefined });
+    // Nothing new when it names the model asked for, nor from the API itself (an alias answered with its dated id).
+    answered = "cheap-group";
+    expect(await gateway(f).complete(input({ model: "cheap-group" }))).not.toHaveProperty("served");
+    answered = "claude-haiku-4-5-20251001";
+    expect(await createAnthropicApi({ name: "api", kind: "anthropic-api", apiKey: "k", apiUrl: "" }, { fetch: f }).complete(input({ model: "haiku" }))).not.toHaveProperty("served");
   });
 
   test("a refusal keeps its Retry-After, in seconds or as a date, where the failure reader finds it", async () => {

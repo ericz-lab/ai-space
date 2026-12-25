@@ -91,11 +91,11 @@ export type OpenAiSpec = {
   responseFormat?: "json" | "verbose_json";
   price?: Price;
   /**
-   * Through a model gateway (docs/model-gateway.md#speech): the built-in one (`space`) or magpie,
+   * Through the built-in model gateway (`space`, docs/model-gateway.md#speech)
    * and the provider behind it; the models are then `<provider>/<model>`, and the address and the
-   * key are the gateway's, so a key is configured once, in gateway.yaml (or magpie).
+   * key are the gateway's, so a key is configured once, in gateway.yaml.
    */
-  gateway?: { via: "space" | "magpie"; provider: string };
+  gateway?: { via: "space"; provider: string };
 };
 
 /**

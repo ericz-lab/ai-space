@@ -140,7 +140,7 @@ export type TraceTry = {
   ms: number;
   /** Output had reached the caller when it failed, so the call could not move on. */
   streamed?: boolean;
-  /** What an upstream gateway said answered it (magpie's `provider/model`). */
+  /** What a gateway said answered it (`provider/model`). */
   served?: string;
 };
 

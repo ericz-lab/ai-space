@@ -245,7 +245,7 @@ export class ModelGateway {
     return undefined;
   }
 
-  /** The model list, in the OpenAI-style shape magpie's `/v1/models` answers (`readCatalog` reads it). */
+  /** The model list, in the OpenAI-style shape of `/v1/models`. */
   models(): { object: "list"; data: Record<string, unknown>[] } {
     const data: Record<string, unknown>[] = [];
     if (!this.config) return { object: "list", data };
@@ -260,7 +260,7 @@ export class ModelGateway {
       for (const id of ids) {
         if (seen.has(id)) continue;
         seen.add(id);
-        // `kind` says what the model is for (text, asr, tts, image); magpie's reader takes only `kind: "group"` as a group.
+        // `kind` says what the model is for (text, asr, tts, image).
         data.push({ id, object: "model", owned_by: p.name, bases: (["messages", "openai", "realtime"] as const).filter((b) => p[b]), kind: kindOf(p, id.slice(p.name.length + 1)) });
       }
     }

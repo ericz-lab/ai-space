@@ -115,7 +115,7 @@ export type OnDelta = (text: string) => void;
 
 /**
  * `model`: the concrete model, when another space resolved the tier (a peer runtime). `served`: what
- * an upstream gateway said answered the call (magpie's `X-Magpie-Model`, `provider/model`), recorded
+ * a gateway said answered the call (`provider/model`), recorded
  * in the call's trace. `truncated`: the answer stopped at the output cap, so the text is cut short.
  */
 export type CompleteOutcome =
@@ -439,12 +439,16 @@ export type ClaudeCodeSpec = {
   /** Home directory whose `.claude/projects` holds the transcripts; default the process's (tests). */
   transcriptHome?: string;
   /**
-   * An external model gateway's address, magpie's (`http://127.0.0.1:3425`) or another that is
-   * set up the same way: the CLI answers through it, with ai-space's caller key and the `models:`
-   * pins as its models (docs/model-gateway.md#magpie). `magpie:` or `gateway: magpie | <url>` in
-   * runtimes.yaml. Such a runtime runs on this machine only, never over ssh.
+   * Another model gateway's address (`gateway: http://127.0.0.1:4000` in runtimes.yaml): the CLI
+   * answers through it, with ai-space's caller key and the `models:` pins as its models
+   * (docs/model-gateway.md#other-gateways). Such a runtime runs on this machine only, never over ssh.
    */
-  magpie?: string;
+  gatewayUrl?: string;
+  /**
+   * Why the gateway runtimes.yaml names cannot be used (`gateway: magpie`, a name ai-space no longer
+   * resolves): the runtime stays listed, and every call on it fails with this text.
+   */
+  gatewayProblem?: string;
   /**
    * `space`: the CLI answers through the built-in model gateway (`gateway: space`,
    * docs/model-gateway.md), each process with a token of its own. This machine only.

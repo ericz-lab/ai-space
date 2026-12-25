@@ -1,3 +1,5 @@
+import { GATEWAY_CALLER_KEY } from "./gateway-env.ts";
+
 /**
  * A stand-in for `claude -p --output-format json` for tests: reads the prompt on
  * stdin and answers with the CLI's result envelope. FAKE_MODEL_MODE picks the
@@ -11,7 +13,7 @@
  * an init line, the answer in two text deltas and the same result envelope last.
  * A prompt that ends with an "Attached files" block makes it report each file's
  * size on disk (`[files: a1.png=812 a2.jpg=missing]`), so a test can prove the
- * bytes reached the runtime. Started with magpie's caller key (a runtime through magpie), it appends
+ * bytes reached the runtime. Started with ai-space's caller key (a runtime through a gateway named by its address), it appends
  * that address, its token and the alias models it was given.
  *
  * Used as the `bin` of a claude-code runtime in tests; `fakeModelBin()` builds the command.
@@ -44,9 +46,9 @@ if (import.meta.main) {
     process.exit(1);
   }
   const files = [...prompt.matchAll(/^- ([a-z0-9]+\.[a-z]+): (.+)$/gm)].map(([, name, path]) => `${name}=${Bun.file(path!).size || "missing"}`);
-  // Through a gateway (magpie): what the process was given, so a test sees where it would send its calls.
+  // Through a gateway named by its address: what the process was given, so a test sees where it would send its calls.
   const e = process.env;
-  let gateway = e.ANTHROPIC_AUTH_TOKEN?.startsWith("magpie-") ? ` [gateway: ${e.ANTHROPIC_BASE_URL} token=${e.ANTHROPIC_AUTH_TOKEN ?? ""} haiku=${e.ANTHROPIC_DEFAULT_HAIKU_MODEL ?? ""} opus=${e.ANTHROPIC_DEFAULT_OPUS_MODEL ?? ""} apikey=${e.ANTHROPIC_API_KEY ? "set" : "unset"}]` : "";
+  let gateway = e.ANTHROPIC_AUTH_TOKEN === GATEWAY_CALLER_KEY ? ` [gateway: ${e.ANTHROPIC_BASE_URL} token=${e.ANTHROPIC_AUTH_TOKEN ?? ""} haiku=${e.ANTHROPIC_DEFAULT_HAIKU_MODEL ?? ""} opus=${e.ANTHROPIC_DEFAULT_OPUS_MODEL ?? ""} apikey=${e.ANTHROPIC_API_KEY ? "set" : "unset"}]` : "";
   // Through the built-in model gateway (a token ai-space issued): one Messages call to it, as the CLI would make,
   // the alias resolved through the variables it was given.
   if (e.ANTHROPIC_AUTH_TOKEN?.startsWith("sgw-")) {

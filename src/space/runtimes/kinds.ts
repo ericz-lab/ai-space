@@ -6,7 +6,7 @@ import type { RuntimeKind } from "./types.ts";
 /**
  * What ai-space knows about each runtime kind, in one place (docs/runtimes.md#adding-a-kind): the modules
  * that only use runtimes ask this table instead of comparing kind strings. Only what follows from the
- * kind alone is here; a condition that also depends on a runtime's configuration (`gateway:`, `magpie:`,
+ * kind alone is here; a condition that also depends on a runtime's configuration (`gateway:`,
  * `provider:`), its model or its capabilities stays with its caller. The chat route's four chat features
  * are `chatFeatures` in types.ts, which the panel imports too; this table imports the adapters' vendor
  * names, so it is server-only.

@@ -253,7 +253,7 @@ describe("minimax in providers.yaml", () => {
     expect(one("site: cn, url: 'https://api.minimaxi.com', apiKeyEnv: MM")).toThrow("not both");
     expect(one("url: 'https://api.minimaxi.com/v1', apiKeyEnv: MM")).toThrow("without a path");
     expect(one("site: cn")).toThrow("apiKeyEnv must name");
-    expect(one("gateway: magpie, provider: minimax")).toThrow("gateway: space");
+    expect(one("gateway: other, provider: minimax")).toThrow("gateway: space");
     expect(one("gateway: space, provider: minimax, site: cn")).toThrow("drop url, site and apiKeyEnv");
     expect(one("gateway: space, provider: minimax, selfHosted: true")).toThrow('unknown key "selfHosted"');
     const off = parseProvidersYaml("speech:\n  providers:\n    m: { kind: minimax, site: intl, apiKeyEnv: MM }\n", {});
