@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { createAgentRoutes } from "../agents/api.ts";
@@ -18,7 +18,7 @@ import { WorktreeStore } from "../worktrees/store.ts";
 import { createDevelopRoutes } from "./api.ts";
 import { inside, listDirs, within } from "./paths.ts";
 import { DEVELOPER_AGENT } from "../agents/builtin.ts";
-import { DevelopService, type SessionView, sessionState, titleFrom } from "./service.ts";
+import { DevelopService, type ProjectView, type SessionView, sessionState, titleFrom } from "./service.ts";
 import { DevelopStore } from "./store.ts";
 
 /**
@@ -202,6 +202,31 @@ describe("projects, sessions and the Developer's turns", () => {
     expect(dirs.body.entries).toEqual([{ name: "shop", hidden: false, git: true }]);
   });
 
+  test("a new project's folder is made in a chosen one, and nothing that is there is touched", async () => {
+    const make = (body: Record<string, unknown>) => call<{ project: ProjectView; error?: string }>("POST", "/api/develop/projects", body);
+    const inside = join(root, "code");
+    const r = await make({ in: inside, name: " bakery site " });
+    expect(r.status).toBe(201);
+    expect(r.body.project).toMatchObject({ path: join(inside, "bakery site"), name: "bakery site", missing: false, sessions: 0 });
+    expect(r.body.project.lastUsedAt).toBe(r.body.project.createdAt);
+    expect(await readdir(join(inside, "bakery site"))).toEqual([]);
+    // A folder with something in it, an empty one, and a file: each stays as it is, and none becomes a project.
+    await mkdir(join(inside, "empty"));
+    await writeFile(join(inside, "notes"), "mine");
+    for (const name of ["shop", "bakery site", "empty", "notes"]) expect((await make({ in: inside, name })).status).toBe(409);
+    expect(await Bun.file(join(project, "README.md")).text()).toBe("shop\n");
+    expect(await Bun.file(join(inside, "notes")).text()).toBe("mine");
+    for (const name of ["", " ", ".", "..", "a/b", "a\\b", "../up", "a\nb"]) expect((await make({ in: inside, name })).status).toBe(400);
+    expect((await make({ in: "code", name: "x" })).status).toBe(400);
+    expect((await make({ in: join(root, "nowhere"), name: "x" })).status).toBe(404);
+    expect((await make({ in: inside, path: project, name: "x" })).status).toBe(400);
+    // A project whose folder went away gets it again.
+    await rm(join(inside, "bakery site"), { recursive: true });
+    expect((await make({ in: inside, name: "bakery site" })).body.project.id).toBe(r.body.project.id);
+    expect((await call("DELETE", `/api/develop/projects/${r.body.project.id}`)).status).toBe(200);
+    for (const name of ["bakery site", "empty", "notes"]) await rm(join(inside, name), { recursive: true });
+  });
+
   test("a session on the checkout works in the project's directory; one on a new worktree in the worktree", async () => {
     const a = await call<{ session: SessionView }>("POST", "/api/develop/sessions", { project: projectId, mode: "checkout", permission: "edit", effort: "high" });
     expect(a.status).toBe(201);
@@ -213,6 +238,12 @@ describe("projects, sessions and the Developer's turns", () => {
     expect(worktree).toMatchObject({ kind: "worktree", branch: "try-cart", permission: "ask" });
     expect(worktree.cwd).toBe(`${project}-try-cart`);
     expect(await git(worktree.cwd, "branch", "--show-current")).toBe("try-cart");
+    // The project was last used with its newest session, also once that is archived.
+    const lastUsed = async () => (await call<{ projects: ProjectView[] }>("GET", "/api/develop/projects")).body.projects[0]!;
+    expect(await lastUsed()).toMatchObject({ sessions: 2, lastUsedAt: worktree.lastActiveAt });
+    await call("PATCH", `/api/develop/sessions/${worktree.id}`, { archived: true });
+    expect(await lastUsed()).toMatchObject({ sessions: 1, lastUsedAt: worktree.lastActiveAt });
+    await call("PATCH", `/api/develop/sessions/${worktree.id}`, { archived: false });
     expect((await call("POST", "/api/develop/sessions", { project: projectId, mode: "elsewhere" })).status).toBe(400);
     expect((await call("POST", "/api/develop/sessions", { project: projectId, mode: "checkout", permission: "root" })).status).toBe(400);
     expect((await call("POST", "/api/develop/sessions", { project: 999, mode: "checkout" })).status).toBe(404);
