@@ -7,11 +7,12 @@ import { localized, searchText, useLang } from "../i18n.ts";
 import { Loading, Notice } from "../States.tsx";
 import { useAppearance } from "../theme.ts";
 import { Icon, Widget } from "../Tiles.tsx";
+import AppFrame, { type NoFrame, SANDBOX } from "./AppFrame.tsx";
 import { updateWidget, useComponents, useWidgets } from "./board-data.ts";
 import ComponentFrame, { TallComponent } from "./ComponentFrame.tsx";
 import { type ShellApi, useShell } from "./context.ts";
 import type { Route } from "./route.ts";
-import { canFrame } from "./shell-rules.ts";
+import { canFrame, isPackage } from "./shell-rules.ts";
 
 /** One card of a dashboard: a widget, an app, a component, a conversation or another dashboard. */
 
@@ -162,8 +163,6 @@ export function WidgetCard({ id, size }: { id: string; size?: string }) {
   );
 }
 
-const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads";
-
 /** A whole app: its live frame, or its icon with Open; a tab where it cannot be framed. */
 function AppCard({ thing, live, onLive, onOpen }: { thing: Thing; live: boolean; onLive?: () => void; onOpen?: () => void }) {
   const { t } = useLang();
@@ -173,27 +172,36 @@ function AppCard({ thing, live, onLive, onOpen }: { thing: Thing; live: boolean;
   const framed = !!app && url !== undefined && canFrame(app, url, location);
   // The address stays as it first was: another accent or a nearer road must not reload what the person is doing.
   const first = useRef(url);
+  /** The icon with one button: run it here, try again (`no`), or a tab. */
+  const still = (no?: NoFrame) => (
+    <div className="bd-still">
+      <span className="bd-tile-ico" data-kind="app">{thing.icon}</span>
+      {framed && !no?.blocked ? (
+        <>
+          {no && <span className="bd-quiet">{t("shell.app.notNow", { name: thing.title })}</span>}
+          <button type="button" className="btn2 sm" onClick={no ? no.again : onLive}>
+            {t(no ? "shell.app.reload" : "board.open")}
+          </button>
+        </>
+      ) : (
+        <>
+          <span className="bd-quiet">{t("board.noFrame")}</span>
+          <a className="btn2 sm" href={url} target="_blank" rel="noopener noreferrer">
+            {t("board.openTab")}
+          </a>
+        </>
+      )}
+    </div>
+  );
   return (
     <div className="bd-sheet bd-app">
       <CardHead thing={thing} onOpen={onOpen} />
-      {framed && live ? (
+      {framed && live && first.current && isPackage(first.current) ? (
+        <AppFrame url={first.current} title={thing.title} stale={app.stale === true} fallback={still} />
+      ) : framed && live ? (
         <iframe title={thing.title} src={first.current} sandbox={SANDBOX} allow="clipboard-write; fullscreen" loading="lazy" />
       ) : (
-        <div className="bd-still">
-          <span className="bd-tile-ico" data-kind="app">{thing.icon}</span>
-          {framed ? (
-            <button type="button" className="btn2 sm" onClick={onLive}>
-              {t("board.open")}
-            </button>
-          ) : (
-            <>
-              <span className="bd-quiet">{t("board.noFrame")}</span>
-              <a className="btn2 sm" href={url} target="_blank" rel="noopener noreferrer">
-                {t("board.openTab")}
-              </a>
-            </>
-          )}
-        </div>
+        still()
       )}
     </div>
   );

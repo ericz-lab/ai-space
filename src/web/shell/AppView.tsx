@@ -9,12 +9,13 @@ import { Glyph } from "../Glyph.tsx";
 import { localized, useLang } from "../i18n.ts";
 import { EmptyState, Loading } from "../States.tsx";
 import { IconButton } from "../Window.tsx";
+import AppFrame, { type NoFrame } from "./AppFrame.tsx";
 import { useShell } from "./context.ts";
 import { EntryIcon, appAgent, appEntry } from "./entries.tsx";
-import { canFrame } from "./shell-rules.ts";
+import { canFrame, isPackage } from "./shell-rules.ts";
 import Talk from "./Talk.tsx";
 
-/** What an app may ask the browser for from inside its frame. The browser asks in this page's name, so only the person's own apps are framed (`canFrame`). */
+/** What a source app may ask the browser for from inside its frame; a package gets less (AppFrame.tsx). The browser asks in this page's name, so only the person's own apps are framed (`canFrame`). */
 const ALLOW = "clipboard-read; clipboard-write; microphone; camera; fullscreen; autoplay; geolocation; display-capture; web-share";
 
 export default function AppView({ id, bare, onTalk }: { id: string; bare?: boolean; /** Opens a conversation with the app's own agent beside it. */ onTalk?: (app: AppInfo) => void }) {
@@ -39,20 +40,32 @@ export default function AppView({ id, bare, onTalk }: { id: string; bare?: boole
 
   const title = localized(lang, app).title;
   const framed = !!url && canFrame(app, url, location);
+  const ownTab = (no?: NoFrame) => (
+    <div className="sh-own-tab">
+      <EntryIcon entry={appEntry(app, lang)} />
+      <p>{t(no && !no.blocked ? "shell.app.notNow" : "shell.app.ownTab", { name: title })}</p>
+      <div className="sh-own-acts">
+        {no && !no.blocked && (
+          <button type="button" className="btn2" onClick={no.again}>
+            {t("shell.app.reload")}
+          </button>
+        )}
+        <a className="btn2 primary" href={url} target="_blank" rel="noopener noreferrer">
+          {t("shell.app.open")}
+        </a>
+      </div>
+    </div>
+  );
   const body = !app.url ? (
     <Talk id={null} {...appStart(app)} />
   ) : app.stale && !shown ? (
     <EmptyState title={t("shell.app.offline", { name: app.peer ?? title })} />
+  ) : framed && shown && isPackage(shown.url) ? (
+    <AppFrame key={shown.n} className="sh-frame" url={shown.url} title={title} stale={app.stale === true} fallback={ownTab} />
   ) : framed && shown ? (
     <iframe key={shown.n} className="sh-frame" src={shown.url} title={title} allow={ALLOW} />
   ) : (
-    <div className="sh-own-tab">
-      <EntryIcon entry={appEntry(app, lang)} />
-      <p>{t("shell.app.ownTab", { name: title })}</p>
-      <a className="btn2 primary" href={url} target="_blank" rel="noopener noreferrer">
-        {t("shell.app.open")}
-      </a>
-    </div>
+    ownTab()
   );
   if (bare) return body;
   return (

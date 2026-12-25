@@ -23,6 +23,8 @@ export type ShellApi = {
   openTab: (t: PaneTab) => void;
   /** The lists have been read once: an app that is not among them is gone, not still coming. */
   loaded?: boolean;
+  /** How often this page met the Server again after a gap (it restarted, the page was hidden): sessions made before may be gone. */
+  returns?: number;
   /** The address to open an app at (theme, language, the near origin). */
   appUrl: (id: string) => string | undefined;
   /**
