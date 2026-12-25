@@ -104,6 +104,13 @@ Orders' voice capture, schedules, goals and races stay features of the Server. A
 
 How the shell looks, what its rail and start page show, and what stands in four fixed places of it can be changed in Settings or by asking an agent: [interface.md](interface.md).
 
+### As built: how it looks
+
+- **One colour of its own.** The default scheme, Plain, is greys with a single accent; an icon has its colours only where its app is open. Other schemes are in Settings ([interface.md](interface.md#colours)).
+- **One header.** An app's name and controls stand in the shell's bar, drawn by the shell from what the page marks ([app-spec.md](app-spec.md#the-system-bar)). Nothing floats over an app. An app that marks nothing keeps its own header under the bar.
+- **Start** is a question and a box to write in, for the Space's assistant or another agent, with a few shortcuts.
+- **Clients** show this same page, so a Server update changes them all; what is native in each is in its own document ([electron-desktop.md](electron-desktop.md), [iOS](../mobile/ios/README.md), [Android](../mobile/android/README.md)).
+
 ### Where each one opens
 
 One page, `index.html`, answers `/`, `/next` and `/classic`, and `src/web/front.ts` decides which front end it draws before the first render:
