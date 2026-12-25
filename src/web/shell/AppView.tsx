@@ -14,7 +14,7 @@ import { EntryIcon, appAgent, appEntry } from "./entries.tsx";
 import { canFrame } from "./shell-rules.ts";
 import Talk from "./Talk.tsx";
 
-/** What an app may ask the browser for from inside its frame, as it could in a tab of its own. */
+/** What an app may ask the browser for from inside its frame. The browser asks in this page's name, so only the person's own apps are framed (`canFrame`). */
 const ALLOW = "clipboard-read; clipboard-write; microphone; camera; fullscreen; autoplay; geolocation; display-capture; web-share";
 
 export default function AppView({ id, bare, onTalk }: { id: string; bare?: boolean; /** Opens a conversation with the app's own agent beside it. */ onTalk?: (app: AppInfo) => void }) {
@@ -38,7 +38,7 @@ export default function AppView({ id, bare, onTalk }: { id: string; bare?: boole
   if (!app) return loaded === false || (loaded === undefined && !apps.length) ? <Loading /> : <EmptyState title={t("shell.app.gone")} />;
 
   const title = localized(lang, app).title;
-  const framed = !!url && canFrame(url, location);
+  const framed = !!url && canFrame(app, url, location);
   const body = !app.url ? (
     <Talk id={null} {...appStart(app)} />
   ) : app.stale && !shown ? (

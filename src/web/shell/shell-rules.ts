@@ -158,16 +158,22 @@ export function orderFocus(ref: string | undefined): { order?: number; group?: n
 // ------------------------------------------------------------------ frames
 
 const LOOPBACK = /^(?:localhost|.+\.localhost|127(?:\.\d+){3}|\[::1\])$/;
+/** The site a host is on, as cookies see it: near enough for one's own domain; an address is its own. */
+const siteOf = (host: string) => (/^[\d.]+$/.test(host) || host.startsWith("[") ? host : host.split(".").slice(-2).join("."));
 
 /**
- * Whether a frame on this page can show `href`. A package's page cannot: it is reached over the
- * gateway's sign-in step, which refuses every frame (packages/gateway.ts). Nor can a plain-http
- * address inside an https page, which the browser blocks. A blocked frame tells the page nothing, so
- * it is decided here, before.
+ * Whether a frame on this page can show an app at `href`. A refused frame tells the page nothing, so
+ * it is decided here, before. These open in a tab:
+ * - an installed package: its gateway's sign-in step refuses every frame (packages/gateway.ts);
+ * - a website added by its link: most refuse frames, and one that does not would be lent what the
+ *   browser allows this page (the microphone);
+ * - an app on another site, a peer's on a domain of its own: its sign-in cookie does not reach a frame
+ *   here (docs/auth.md), nor does a browser show plain http inside https. This machine's own
+ *   addresses ask for no sign-in and count as safe.
  */
-export function canFrame(href: string, page: { origin: string; protocol: string }): boolean {
-  if (!URL.canParse(href, page.origin)) return false;
-  const u = new URL(href, page.origin);
-  if (/^\/_space\/(?:apps|connections|open)\//.test(u.pathname)) return false;
-  return !(page.protocol === "https:" && u.protocol === "http:" && !LOOPBACK.test(u.hostname));
+export function canFrame(app: { manifestOnly: boolean }, href: string, page: { origin: string }): boolean {
+  if (app.manifestOnly || !URL.canParse(href, page.origin)) return false;
+  const u = new URL(href, page.origin), here = new URL(page.origin);
+  if (!/^https?:$/.test(u.protocol) || /^\/_space\/(?:apps|connections|open)\//.test(u.pathname)) return false;
+  return LOOPBACK.test(u.hostname) || (u.protocol === here.protocol && siteOf(u.hostname) === siteOf(here.hostname));
 }

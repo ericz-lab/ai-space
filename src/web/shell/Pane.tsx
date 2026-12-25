@@ -52,7 +52,7 @@ export default function Pane({ pane, share, onShare, onPane, onAdd, onClose }: {
   onClose: () => void;
 }) {
   const { t } = useLang();
-  const { appUrl } = useShell();
+  const { apps, appUrl } = useShell();
   const root = useRef<HTMLElement>(null);
   const front = pane.tabs[pane.at] ?? pane.tabs[0];
   const [fresh, setFresh] = useState<Record<string, number>>({});
@@ -80,7 +80,8 @@ export default function Pane({ pane, share, onShare, onPane, onAdd, onClose }: {
     el.addEventListener("pointermove", move);
     el.addEventListener("lostpointercapture", end);
   };
-  const url = front.kind === "app" ? appUrl(front.id) : undefined;
+  const app = front.kind === "app" ? apps.find((a) => a.id === front.id) : undefined;
+  const url = app && appUrl(app.id);
   return (
     <aside ref={root} className={`sh-pane${dragging ? " dragging" : ""}`} aria-label={t("shell.pane")} style={{ "--sh-share": `${share * 100}%` } as React.CSSProperties}>
       <div
@@ -108,7 +109,7 @@ export default function Pane({ pane, share, onShare, onPane, onAdd, onClose }: {
         </div>
         <IconButton icon="plus" label={t("shell.pane.add")} onClick={onAdd} />
         <span className="sh-head-actions">
-          {url && canFrame(url, location) && <IconButton icon="refresh" label={t("shell.app.reload")} onClick={() => setFresh((f) => ({ ...f, [key]: (f[key] ?? 0) + 1 }))} />}
+          {app && url && canFrame(app, url, location) && <IconButton icon="refresh" label={t("shell.app.reload")} onClick={() => setFresh((f) => ({ ...f, [key]: (f[key] ?? 0) + 1 }))} />}
           {url && <IconButton icon="popout" label={t("shell.openTab")} href={url} />}
           <IconButton icon="close" label={t("shell.pane.close")} onClick={onClose} />
         </span>

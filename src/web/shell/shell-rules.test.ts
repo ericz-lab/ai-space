@@ -109,12 +109,18 @@ test("an Orders address names an order or a group", () => {
   for (const bad of [undefined, "", "0", "group-", "1x"]) expect(orderFocus(bad)).toBeNull();
 });
 
-test("a frame takes no page behind the gateway's sign-in, and no plain http inside https except this machine's", () => {
-  const https = { origin: "https://hub.example.com", protocol: "https:" }, http = { origin: "http://127.0.0.1:8700", protocol: "http:" };
-  expect(canFrame("https://todo.example.com/", https)).toBe(true);
-  expect(canFrame("/p/notes/", https)).toBe(true);
-  expect(canFrame("http://todo.example.com/", https)).toBe(false);
-  expect(canFrame("http://todo.localhost:8701/", https)).toBe(true);
-  expect(canFrame("http://todo.example.com/", http)).toBe(true);
-  for (const p of ["/_space/apps/todo?lang=en", "/_space/connections/c/apps/todo", "/_space/open/x"]) expect(canFrame(p, http)).toBe(false);
+test("a frame shows the person's own apps on this site or this machine, and nothing that would stay blank", () => {
+  const own = { manifestOnly: false }, https = { origin: "https://hub.example.com" }, http = { origin: "http://127.0.0.1:8700" };
+  expect(canFrame(own, "https://todo.example.com/", https)).toBe(true);
+  expect(canFrame(own, "/p/notes/", https)).toBe(true);
+  expect(canFrame(own, "http://todo.localhost:8701/", https)).toBe(true);
+  expect(canFrame(own, "http://127.0.0.1:9000/", http)).toBe(true);
+  // A peer's app on another domain, plain http inside https, and the other way round.
+  expect(canFrame(own, "https://todo.other.net/", https)).toBe(false);
+  expect(canFrame(own, "http://todo.example.com/", https)).toBe(false);
+  expect(canFrame(own, "https://todo.example.com/", http)).toBe(false);
+  // A website added by its link, an address that is no page, and what the package gateway opens.
+  expect(canFrame({ manifestOnly: true }, "https://todo.example.com/", https)).toBe(false);
+  expect(canFrame(own, "javascript:alert(1)", https)).toBe(false);
+  for (const p of ["/_space/apps/todo?lang=en", "/_space/connections/c/apps/todo", "/_space/open/x"]) expect(canFrame(own, p, http)).toBe(false);
 });
