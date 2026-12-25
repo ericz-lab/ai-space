@@ -179,6 +179,12 @@ test("a no puts the conversation away and nothing ran; the app cannot go on with
   expect(s.conversations.local()[0]).toMatchObject({ id: talk.id, archived: true });
   expect((await s.call(`/api/talks/${talk.id}/messages`, { as: "todo-token", body: { text: "please" } })).status).toBe(409);
   expect(s.turns).toEqual([]);
+  // The person goes on with it alone: the app hears nothing of that.
+  const before = s.conversations.local()[0]!.runId;
+  const said = await s.call("/api/agents/space/assistant/chat", { body: { message: "between us", conversationId: talk.id, interactive: true } });
+  expect(said.text).toContain("between us");
+  await s.until("the person's own turn", () => { const c = s.conversations.local()[0]!; return c.runId !== before && c.state === "done"; });
+  expect(await s.talk(talk.id)).toMatchObject({ state: "failed", summary: "" });
   expect((await s.start()).talk.id).not.toBe(talk.id);
 });
 
@@ -368,6 +374,12 @@ test("an app that is removed leaves no word behind, and what it asked is no", as
   s.service.forget("todo");
   await s.over(talk.id);
   expect(((await s.call("/api/permissions/talks")).body as TalkGrantsView).apps[0]!.grants.map((g) => g.value)).toEqual(["ask"]);
+  // One of the same name later is another app: the yes to a conversation was not to it.
+  const agreed = (await s.start({ ref: "todo/8" })).talk;
+  await s.answer(agreed.id, "allow");
+  await s.over(agreed.id);
+  s.service.forget("todo");
+  expect((await s.call(`/api/talks/${agreed.id}/messages`, { as: "todo-token", body: { text: "go on" } })).status).toBe(409);
 });
 
 test("wrong input is refused by name", async () => {

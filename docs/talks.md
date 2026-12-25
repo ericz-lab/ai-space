@@ -57,7 +57,8 @@ The first time, ai-space asks the person, in the conversation itself and in its 
 - Always also answers what else the app has waiting for the same place.
 - Settings › Permissions lists the apps that ever asked, with Allow, Ask first or Off for each and for each folder. Off for an app is off everywhere: nothing starts, what waits is refused, and it cannot write to the conversations it has.
 - When a started turn waits for the person for a minute, the inbox says so.
-- Removing an app takes its answers with it.
+- A conversation the person refused and then went on with themselves stays closed to the app: it reads `failed`, with nothing of what was said.
+- Removing an app takes its answers with it, and its way into the conversations it started: an app of the same name later begins its own.
 
 ## The level
 

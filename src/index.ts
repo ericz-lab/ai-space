@@ -178,7 +178,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // The conversations apps start (docs/talks.md); the service is made with the conversations below.
   const talkStore = new TalkStore(store.db);
   let talks: TalkService | undefined;
-  const forgetTalks = (app: string) => (talks ? talks.forget(app) : talkStore.forgetGrants(app));
+  const forgetTalks = (app: string) => (talks ? talks.forget(app) : talkStore.forget(app));
   const packageLifecycle = new PackageLifecycle(packageInstaller, {
     suspend: (app) => packageRuntime.suspend(app),
     activate: activatePackage,

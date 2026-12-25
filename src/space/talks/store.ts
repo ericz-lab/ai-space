@@ -113,8 +113,10 @@ export class TalkStore {
     this.db.query("INSERT INTO app_talk_grants (app, project_id, value, changed_at) VALUES (?, ?, ?, ?) ON CONFLICT (app, project_id) DO UPDATE SET value = excluded.value, changed_at = excluded.changed_at").run(app, project ?? 0, value, at);
   }
 
-  forgetGrants(app: string): void {
+  /** The app is gone: its word, and its way into the conversations it started; one of the same name later begins its own. */
+  forget(app: string): void {
     this.db.query("DELETE FROM app_talk_grants WHERE app = ?").run(app);
+    this.db.query("UPDATE app_talks SET error = 'the app was removed since' WHERE app = ? AND status = 'started'").run(app);
   }
 
   /** Every place an app asked for or has a word for: `project` null is anywhere but a project's folder. */

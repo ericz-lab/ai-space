@@ -158,7 +158,7 @@ export class TalkService {
     const talk = this.own(app, id);
     if (this.may(app, talk.projectId) === "off" || this.may(app, null) === "off") throw new TalkError(403, `the person does not let ${app} go on with this. They can change this in Settings, Permissions`);
     if (talk.status === "asking") throw new TalkError(409, "the person has not said yet whether this conversation may start");
-    if (talk.status !== "started") throw new TalkError(409, talk.error ?? "this conversation did not start");
+    if (talk.status !== "started" || talk.error) throw new TalkError(409, talk.error ?? "this conversation did not start");
     const now = this.opts.conversations.local().find((c) => c.id === id);
     if (!now) throw new TalkError(404, "the conversation is gone");
     if (now.archived) throw new TalkError(409, "the person put this conversation away");
@@ -207,7 +207,7 @@ export class TalkService {
 
   /** The app was removed: one of the same name later is another app, and asks again. */
   forget(app: string): void {
-    this.opts.store.forgetGrants(app);
+    this.opts.store.forget(app);
     for (const t of this.opts.store.asking(app)) this.answer(t.id, "deny");
   }
 
@@ -375,7 +375,8 @@ export class TalkService {
   private follow(run: RunInfo): void {
     const id = this.opts.conversations.ofRun(run);
     const talk = id ? this.opts.store.get(id) : undefined;
-    if (!talk) return;
+    // One they refused and went on with themselves is no business of the app's.
+    if (!talk || talk.status === "refused") return;
     // The person tried again where the first turn could not start.
     if (run.status === "running") return void (talk.status === "failed" && this.opts.store.setStatus(talk.id, "started"));
     const lines: string[] = [];
