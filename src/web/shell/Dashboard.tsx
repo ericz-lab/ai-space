@@ -261,14 +261,15 @@ function Board({ saved }: { saved: DashboardView }) {
   );
 }
 
-/** The dashboard's name while editing: saved on Enter and on leaving the field. */
+/** The dashboard's name while editing: saved on Enter and on leaving the field. Untouched, it follows a rename made elsewhere. */
 function TitleField({ title, onChange }: { title: string; onChange: (t: string) => void }) {
   const { t } = useLang();
-  const [text, setText] = useState(title);
+  const [typed, setTyped] = useState<string | null>(null);
+  const text = typed ?? title;
   const keep = () => {
-    const next = text.replace(/\s+/g, " ").trim();
-    if (!next) setText(title);
-    else if (next !== title) onChange(next);
+    const next = typed?.replace(/\s+/g, " ").trim();
+    if (next && next !== title) onChange(next);
+    setTyped(null);
   };
   // Leaving Edit mode with the field in focus takes it away without a blur.
   const last = useRef(keep);
@@ -281,12 +282,12 @@ function TitleField({ title, onChange }: { title: string; onChange: (t: string) 
       maxLength={60}
       size={Math.max(4, text.length + 1)}
       aria-label={t("board.name")}
-      onChange={(e) => setText(e.target.value)}
+      onChange={(e) => setTyped(e.target.value)}
       onBlur={keep}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing) return;
         if (e.key === "Enter") e.currentTarget.blur();
-        if (e.key === "Escape") setText(title);
+        if (e.key === "Escape") setTyped(null);
       }}
     />
   );
