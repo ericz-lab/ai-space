@@ -114,6 +114,7 @@ Apps:
 Clients and panel:
 
 - `panel.md` (web UI, chat, widgets)
+- `unified-shell.md` (proposal: one entry for conversations, apps and dashboards; one conversation record, child conversations, components, peers' conversations merged)
 - `electron-desktop.md` (AI Space Desktop, the Electron client for macOS, Windows and Linux, and the Server it carries)
 - `design-guidelines.md` (the panel's visual and interaction rules, marked implemented or proposed, with `design-guidelines-examples.svg`)
 - `ui-kit.md` (Space Tiles, the built-in apps' stylesheet at `/_space/ui.css`)
