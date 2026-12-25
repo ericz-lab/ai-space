@@ -31,6 +31,13 @@ let closeStream: (() => void) | undefined;
 /** Follow the Server's news while mounted. `again`: the stream was away for a time, so read what you show again. */
 export function watchBoards(l: Listener): () => void {
   listeners.add(l);
+  // Opened in a background tab: the stream starts when the tab is first shown and tells of no gap, so what was read before is read again.
+  const shown = () => {
+    if (document.hidden) return;
+    document.removeEventListener("visibilitychange", shown);
+    l.again();
+  };
+  if (document.hidden) document.addEventListener("visibilitychange", shown);
   closeStream ??= watchWhileVisible("/api/dashboards/watch", {
     news: (raw) => {
       const n = decodeValue(raw, newsShape, "dashboards/watch");
@@ -42,6 +49,7 @@ export function watchBoards(l: Listener): () => void {
   });
   return () => {
     listeners.delete(l);
+    document.removeEventListener("visibilitychange", shown);
     if (listeners.size) return;
     closeStream?.();
     closeStream = undefined;
