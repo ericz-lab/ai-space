@@ -1,5 +1,7 @@
 import type { ChatStep } from "../../chat-steps.ts";
 import { NoticeStep } from "../../ChatToolRow.tsx";
+import { DelegationResult, DelegationStep } from "../../ChatWork.tsx";
+import { parseResultHeader } from "../../../space/agents/delegation-view.ts";
 import { toolKind, type DevStep, type ToolStep } from "../develop-turns.ts";
 import { fmtTokensShort } from "../../format.ts";
 import { useLang } from "../../i18n.ts";
@@ -63,11 +65,13 @@ function StepView({ step, onAnswer }: { step: DevStep; onAnswer?: Answer }) {
     case "approval":
       return <ApprovalCard step={step} onAnswer={onAnswer} />;
     case "steer":
-      return <div className="chat-steer"><b>↳ {t("chat.steerYou")}</b> {step.text}</div>;
+      return parseResultHeader(step.text) ? <DelegationResult text={step.text} /> : <div className="chat-steer"><b>↳ {t("chat.steerYou")}</b> {step.text}</div>;
     case "notice": {
       const asChat: ChatStep = { id: step.id, kind: "notice", name: "", text: step.text, output: step.detail, state: "completed" };
       return <NoticeStep step={asChat} />;
     }
+    case "delegation":
+      return <DelegationStep id={step.delegation} delegation={step.view} />;
     case "compact":
       return <CompactDivider step={step} />;
   }

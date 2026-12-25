@@ -9,6 +9,7 @@ import type { NotifySetting, Permission } from "../../space/develop/store.ts";
 import type { ChatImage } from "../chat-images.ts";
 import { getJson, sendJson } from "../api.ts";
 import { agentPath } from "../run-follow.ts";
+import type { HistoryMessageLike } from "./develop-turns.ts";
 
 /**
  * The Develop page's reads and writes (docs/develop.md#routes): its own routes under
@@ -41,7 +42,7 @@ export const recreateWorktree = (id: number) => sendJson<{ session: SessionView 
 export const watchUrl = (open: number | null) => `/api/develop/watch${open ? `?open=${open}` : ""}`;
 
 /** A transcript message as `GET …/sessions/:sid` answers it. */
-export type HistoryMessage = { role: "user"; text: string; /** Codex: the turn it belongs to. */ turnId?: string } | { role: "ai"; text: string; steps?: import("../chat-steps.ts").HistoryStep[] };
+export type HistoryMessage = HistoryMessageLike;
 
 /** A run as `GET …/runs/:id` answers it. */
 export type RunView = { id: string; status: "running" | "done" | "error" | "stopped" | "timeout" | "interrupted"; message: string; error: string | null; startedAt: number; finishedAt: number | null };
