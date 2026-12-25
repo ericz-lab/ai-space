@@ -20,6 +20,8 @@ export type ConversationView = {
   sid: string | null;
   /** The topic's or Develop session's own number; null for a chat. */
   ref: number | null;
+  /** A group of the Orders window: several members answer, so it has no `sid` and is written to there. */
+  group?: true;
   /** The app it is about; null for the Space's own agents. */
   app: string | null;
   title: string;
