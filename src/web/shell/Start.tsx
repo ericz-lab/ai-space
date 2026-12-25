@@ -5,7 +5,7 @@ import { type AgentInfo, getJson, sendJson } from "../api.ts";
 import type { AssistantOptionsAnswer } from "../assistant-choice.ts";
 import { DEVELOPER, type Permission, type ProjectView, type Turn, createSession, patchSession } from "../develop/develop-api.ts";
 import type { PlainBar } from "../develop/DevelopComposer.tsx";
-import { DirectoryPicker } from "../develop/DevelopSidebar.tsx";
+import { DirectoryPicker } from "../develop/DirectoryPicker.tsx";
 import { browserZone } from "../format.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type Key, localized, useLang } from "../i18n.ts";

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { type ModelChoice } from "../api.ts";
 import { Glyph } from "../Glyph.tsx";
-import { type DirListing, type LimitView, PERMISSIONS, type Permission, type ProjectView, type RuntimeFeatures, type SessionView, addProject, createSession, listDirs, loadBranches } from "./develop-api.ts";
+import { type LimitView, PERMISSIONS, type Permission, type ProjectView, type RuntimeFeatures, type SessionView, createSession, loadBranches } from "./develop-api.ts";
 import { type SessionChoice, type Where, choiceBody, choiceKey, decodeChoice, encodeChoice, fitChoice, modelGroups, runtimeOf } from "./develop-new-session.ts";
-import { PERMISSION_KEYS, STATE_GLYPH, STATE_KEYS, type SideSort, crumbs, placesOf, rowModel, showsUnread, sidebarGroups, whereOf } from "./develop-rules.ts";
+import { PERMISSION_KEYS, STATE_GLYPH, STATE_KEYS, type SideSort, placesOf, rowModel, showsUnread, sidebarGroups, whereOf } from "./develop-rules.ts";
 import { useLang } from "../i18n.ts";
 import { reasonKey } from "../model-choices.tsx";
 import { usePage } from "../page-context.ts";
@@ -396,76 +396,6 @@ function RenameDialog({ current, onSave, onCancel }: { current: string; onSave: 
       <div className="actions">
         <button type="button" className="btn2" data-cancel="" onClick={onCancel}>{t("common.cancel")}</button>
         <button type="button" className="btn2 primary" disabled={!name.trim() || name.trim() === current} onClick={save}>{t("common.save")}</button>
-      </div>
-    </Dialog>
-  );
-}
-
-/**
- * The directory picker: the Server's machine's directories from the home directory down, git
- * repositories marked. The one place the page looks outside its projects (docs/develop.md#paths).
- */
-export function DirectoryPicker({ onAdded, onCancel }: { onAdded: (p: ProjectView) => void; onCancel: () => void }) {
-  const { t } = useLang();
-  const [listing, setListing] = useState<DirListing | null>(null);
-  const [typed, setTyped] = useState("");
-  const [hidden, setHidden] = useState(false);
-  const [err, setErr] = useState("");
-  const [busy, setBusy] = useState(false);
-  const go = (path?: string | null) => {
-    setErr("");
-    listDirs(path).then((l) => (setListing(l), setTyped(l.path)), (e: Error) => setErr(e.message));
-  };
-  useEffect(() => go(), []);
-  const add = async () => {
-    const path = typed.trim() || listing?.path;
-    if (!path) return;
-    setBusy(true);
-    try {
-      onAdded((await addProject(path)).project);
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const entries = (listing?.entries ?? []).filter((e) => hidden || !e.hidden);
-  return (
-    <Dialog kind="form" title={t("develop.pickTitle")} subtitle={t("develop.pickSub")} onCancel={onCancel} busy={busy} className="develop-dirpicker">
-      <div className="field">
-        <label htmlFor="develop-path">{t("develop.path")}</label>
-        <input id="develop-path" value={typed} spellCheck={false} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            go(typed.trim());
-          }
-        }} />
-      </div>
-      {listing && (
-        <nav className="develop-crumbs" aria-label={t("develop.path")}>
-          {crumbs(listing.path).map((c, i, all) => <button key={c.path} type="button" className="develop-crumb" aria-current={i === all.length - 1 ? "location" : undefined} onClick={() => go(c.path)}>{c.name}</button>)}
-          {listing.git && <span className="develop-git">git</span>}
-        </nav>
-      )}
-      <ul className="develop-dirs" aria-label={t("develop.folders")}>
-        {!listing && !err && <li><Loading small /></li>}
-        {listing?.parent && <li><button type="button" onClick={() => go(listing.parent)}>..</button></li>}
-        {entries.map((e) => (
-          <li key={e.name}>
-            <button type="button" className={e.hidden ? "hidden" : ""} onClick={() => go(`${listing!.path.replace(/[\\/]$/, "")}${listing!.path.includes("\\") ? "\\" : "/"}${e.name}`)}>
-              <span>{e.name}</span>
-              {e.git && <span className="develop-git">git</span>}
-            </button>
-          </li>
-        ))}
-        {listing && entries.length === 0 && <li className="develop-quiet">{t("develop.noFolders")}</li>}
-        {listing?.truncated && <li className="develop-quiet">{t("develop.truncated")}</li>}
-      </ul>
-      <label className="develop-hidden-toggle"><input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} /> {t("develop.showHidden")}</label>
-      {err && <p className="develop-err" role="alert">{err}</p>}
-      <div className="actions">
-        <button type="button" className="btn2" data-cancel="" onClick={onCancel} disabled={busy}>{t("common.cancel")}</button>
-        <button type="button" className="btn2 primary" onClick={() => void add()} disabled={busy || !(typed.trim() || listing)}>{t("develop.addThis")}</button>
       </div>
     </Dialog>
   );
