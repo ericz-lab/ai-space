@@ -12,9 +12,12 @@ const RUN_TOKEN_PREFIX = "srt_";
 /** Conversations whose token is remembered; past it the one longest without a turn goes (its next turn gets a new one). */
 const MAX_CONVERSATIONS = 500;
 
-const LEVEL_OF_MODE = new Map<string | undefined, Level>([["plan", "plan"], ["acceptEdits", "edit"], ["bypassPermissions", "full"]]);
+const LEVEL_OF_MODE = new Map<string, Level>([["plan", "plan"], ["acceptEdits", "edit"], ["bypassPermissions", "full"]]);
 /** The level a turn runs at, from the permission mode it was started with; none is `ask`. */
-export const levelOfMode = (mode: string | undefined): Level => LEVEL_OF_MODE.get(mode) ?? "ask";
+export const levelOfMode = (mode: string | undefined): Level => LEVEL_OF_MODE.get(mode ?? "") ?? "ask";
+
+/** The mode a turn of a level is started with; none for `ask`. */
+export const modeOfLevel = (level: Level): string | undefined => [...LEVEL_OF_MODE].find(([, l]) => l === level)?.[0];
 
 /** One conversation's token and the turn it stands for now (the last one, once that ended). */
 type Conversation = { token: string; agent: string; sessions: Set<string>; turn: Omit<RunCaller, "agent"> | null };

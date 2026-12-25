@@ -83,8 +83,8 @@ export type OrdersServiceOptions = {
    */
   delegations?: {
     activity: (session: string) => { running: boolean; waiting: boolean; asking: string[]; full: boolean };
-    onChange: (fn: (d: { id: number; label: string; from: { session: string | null }; to: { title: string; role: string }; state: string; asking: string[] }) => void) => () => void;
-    onHeld: (fn: (d: { id: number; label: string; from: { session: string | null }; to: { title: string; role: string } }) => void) => () => void;
+    onChange: (fn: (d: { id: number; label: string; from: { session: string | null }; root?: { session: string | null }; to: { title: string; role: string }; state: string; asking: string[] }) => void) => () => void;
+    onHeld: (fn: (d: { id: number; label: string; from: { session: string | null }; root?: { session: string | null }; to: { title: string; role: string } }) => void) => () => void;
     /** The runs on this Space of the session's delegations that wait for the person (`waitingOn`). */
     waitingRuns?: (session: string) => { run: string; who: string }[];
   };
@@ -250,12 +250,15 @@ export class OrdersService {
     });
     // A delegation of a topic's session moves the topic's state; a result held at the limit asks the person.
     if (this.opts.delegations) {
+      // A child's child belongs to the topic all of it started from.
       this.offs.push(this.opts.delegations.onChange((d) => {
-        const topic = d.from.session ? this.store.topicOfSession(d.from.session) : undefined;
+        const session = d.root?.session ?? d.from.session;
+        const topic = session ? this.store.topicOfSession(session) : undefined;
         if (topic) this.refresh(topic.id, d.asking[0] ? `${d.to.title || d.to.role}: ${d.asking[0]}` : undefined);
       }));
       this.offs.push(this.opts.delegations.onHeld((d) => {
-        const topic = d.from.session ? this.store.topicOfSession(d.from.session) : undefined;
+        const session = d.root?.session ?? d.from.session;
+        const topic = session ? this.store.topicOfSession(session) : undefined;
         if (!topic) return;
         this.lastReportedNeedsYou.add(topic.id);
         this.setState(topic.id, "needs-you", `${d.label} (${d.to.title || d.to.role}) came back after several results in a row; the Director waits for you to look.`);
