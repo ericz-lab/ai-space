@@ -42,7 +42,7 @@ import { turnOptions } from "./turn.ts";
 import { bodyFields } from "../decode.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { namesPath, replyImage, replyImageType } from "./reply-images.ts";
-import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, DIRECTOR_TOOLS, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions } from "./builtin.ts";
+import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DELEGATE_TOOLS, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions, childrenPrompt } from "./builtin.ts";
 import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
 import { error, json, type Handler } from "../http.ts";
 
@@ -143,9 +143,11 @@ export type AgentsApiOptions = {
   teamModel?: (agent: string) => string | null | undefined;
   /**
    * The conversations' run tokens (docs/orders.md#who-may-call): a turn gets `SPACE_RUN_TOKEN` and
-   * `SPACE_API_URL` (`apiUrl`) in its environment. Absent: no turn delegates.
+   * `SPACE_API_URL` (`apiUrl`) in its environment. Absent: no turn delegates. `mayDelegate`: whether a
+   * conversation may start others now; one that may is told how (`childrenPrompt`), absent: every one.
    */
   runTokens?: RunTokens;
+  mayDelegate?: (at: { agent: string; session?: string; delegation?: number }) => boolean;
   /** This Space's API on loopback, for a turn's `space` commands (`http://127.0.0.1:8700`). */
   apiUrl?: string;
   /** The team, for the Director's prompt (its roles and summaries). */
@@ -445,7 +447,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
       return { ...who, systemPrompt: prompt, tools: [] };
     }
     if (app === SPACE_APP && name === DIRECTOR_NAME) {
-      return { ...who, systemPrompt: withCatalogue(directorSystemPrompt(opts.ws.home, opts.teamRoster?.() ?? []), SPACE_APP), tools: opts.runTokens ? [...DIRECTOR_TOOLS] : [] };
+      return { ...who, systemPrompt: withCatalogue(directorSystemPrompt(opts.ws.home, opts.teamRoster?.() ?? []), SPACE_APP), tools: opts.runTokens ? [...DELEGATE_TOOLS] : [] };
     }
     if (app === SPACE_APP && name === ENGINEER_NAME) {
       const skillDir = opts.sharedSkills ? join(opts.sharedSkills, "app-fix") : undefined;
@@ -769,6 +771,11 @@ export function createAgents(opts: AgentsApiOptions): Agents {
           env.SPACE_RUN_TOKEN = minted.token;
           if (opts.apiUrl) env.SPACE_API_URL = opts.apiUrl;
         }
+        // The Director's own prompt has its rules; the Fix Engineer and the page editor do their one job themselves.
+        const children = !!minted && ![DIRECTOR_AGENT, FIXER_AGENT, PAGE_EDITOR_AGENT].some((id) => id === agent.id)
+          && (opts.mayDelegate?.({ agent: agent.id, ...(sessionId && !fork ? { session: sessionId } : {}), ...(delegation !== undefined ? { delegation } : {}) }) ?? true);
+        const systemPrompt = children ? `${agent.systemPrompt}\n\n${childrenPrompt(agent.id)}` : agent.systemPrompt;
+        const tools = children ? [...agent.tools, ...DELEGATE_TOOLS] : agent.tools;
         const trigger = inProcess.trigger;
         // What the person changed through the last turn's cards goes before the message (docs/chat-cards.md).
         const changes = cards.changesNote(agent.id, sessionId);
@@ -782,7 +789,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
             ...(trigger ? { trigger } : {}),
             ...(changes || stamp || anchor || attach ? { message } : {}),
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
-            turn: { message: [anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: traits?.manifestTools ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
+            turn: { message: [anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt, allowedTools: traits?.manifestTools ? tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
             // A fork is a session of its own beside the one it copied, which it names as its parent.
             onSession: (sid) => {
               minted?.session(sid);

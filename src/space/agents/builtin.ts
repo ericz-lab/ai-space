@@ -38,10 +38,26 @@ export const DEVELOPER_NAME = "developer";
 export const DEVELOPER_AGENT = `${SPACE_APP}/${DEVELOPER_NAME}` as const;
 
 /**
- * What the Director may run without an approval besides reading (Claude Code's allowed-tools syntax):
- * its own delegation commands. What a delegate may do is the delegate's permission setting.
+ * What the Director, and any other agent that may start conversations of its own (`mayDelegate`,
+ * api.ts), may run without an approval besides reading (Claude Code's allowed-tools syntax): the
+ * delegation commands. What a delegate may do is the delegate's own permission.
  */
-export const DIRECTOR_TOOLS = ["Bash(space delegate:*)"] as const;
+export const DELEGATE_TOOLS = ["Bash(space delegate:*)"] as const;
+
+/** When to hand work to a conversation of its own, and how (docs/orders.md#what-the-agents-are-told): added to the prompt of an agent that may. */
+export const childrenPrompt = (agent: string): string => [
+  "You can hand work to another agent in a conversation of its own: `space delegate`. Do it yourself when it is short and belongs here. Hand it over when:",
+  // Those two write the code themselves.
+  ...(agent === ENGINEER_AGENT || agent === DEVELOPER_AGENT ? [] : ["- the code of an app that is not yours changes: to that app's assistant (<app>/assistant) when it has one, else to `engineer`;"]),
+  "- the work is long and stands on its own, so this conversation stays free;",
+  "- it must happen on another machine: <machine>/<app>/<agent>.",
+  "",
+  "  space delegate start <role or agent> --brief-file - <<'BRIEF'",
+  "  Goal, Where, Done when, Do not touch: the other agent sees nothing else.",
+  "  BRIEF",
+  "",
+  "`space delegate help` lists the rest (say, stop, show, ls). The person may be asked before it starts, so give that command a timeout of ten minutes. Once it has started, tell the person in one line who has it and end your turn: the result comes back to this conversation by itself. The other agent never has more permission than you; do not hand work over to get around a refusal.",
+].join("\n");
 
 /**
  * What the Engineer may run without an approval besides reading: making, listing and reading its
