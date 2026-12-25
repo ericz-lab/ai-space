@@ -302,7 +302,7 @@ export function SpeechCard({ g, editable, onAddProvider, initial, t }: { g: Gate
           <div className="setbtns">
             <span className="setbtns-gap" />
             <button className="btn2" disabled={busy || !changed} onClick={() => { setDraft(info.order); setStatus(""); setError(""); }}>{t("common.cancel")}</button>
-            <button className="btn2 primary" disabled={busy || !changed || !complete} onClick={() => void save()}>{t("magpie.save")}</button>
+            <button className="btn2 primary" disabled={busy || !changed || !complete} onClick={() => void save()}>{t("gateway.save")}</button>
           </div>
         )}
         {status && <p className="setnote" role="status">{status}</p>}
@@ -394,7 +394,7 @@ export function ImageCard({ g, editable, busy, onAddProvider, onAddModel, t, chi
             <label className="gw-field">
               <span>{t("imageg.testModel")}</span>
               <select className="setselect" value={model} disabled={testing} onChange={(e) => setModel(e.target.value)}>
-                {g.imageModels.map((m) => <option key={m} value={m}>{g.groups[m] ? t("magpie.groupOption", { model: m }) : m}</option>)}
+                {g.imageModels.map((m) => <option key={m} value={m}>{g.groups[m] ? t("gateway.groupOption", { model: m }) : m}</option>)}
               </select>
             </label>
             <button className="btn2" disabled={testing || !model} onClick={() => void test()}>{testing ? t("gateway.testing") : t("imageg.test")}</button>

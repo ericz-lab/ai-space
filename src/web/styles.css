@@ -395,16 +395,13 @@ h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 
 .cli-cell b { font-weight: 500; font-variant-numeric: tabular-nums; }
 .cli-cell small { font-size: 12px; color: var(--muted); }
 .cli-dim { color: var(--muted); }
-.magpie-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin: 4px 16px 0; padding: 10px 0 2px; border-top: 1px solid var(--hairline); font-size: 13px; }
-.magpie-row > b { font-weight: 500; }
-.magpie-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; max-width: 100%; }
-.magpie-add .setselect { max-width: 100%; min-width: 0; }
-.magpie-tiers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 6px 0 4px; max-width: 520px; }
-.magpie-runtime { font-weight: 500; }
-.magpie-tier { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 2px 8px; align-items: center; }
-.magpie-tier .setselect { max-width: 100%; min-width: 0; }
-.magpie-tier small { grid-column: 2; }
-.magpie-tier input.setselect { cursor: text; font-family: inherit; }
+.gateway-link { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin: 4px 16px 0; padding: 10px 0 2px; border-top: 1px solid var(--hairline); font-size: 13px; }
+.gateway-link > b { font-weight: 500; }
+.gw-tiers-save { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; max-width: 100%; }
+.gw-tiers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 6px 0 4px; max-width: 520px; }
+.gw-tier { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 2px 8px; align-items: center; }
+.gw-tier .setselect { max-width: 100%; min-width: 0; }
+.gw-tier small { grid-column: 2; }
 /* Settings → Gateway (GatewaySettings.tsx). */
 .gw-pad { padding: 0 16px 10px; }
 .gw-prov { display: flex; flex-direction: column; gap: 3px; padding: 10px 16px; border-top: 1px solid var(--hairline); font-size: 13px; min-width: 0; }

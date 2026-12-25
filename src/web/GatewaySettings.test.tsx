@@ -101,7 +101,7 @@ test("the model chooser: ticked models and a field for ids typed by hand; groups
 });
 
 test("Models links to Gateway; the section is in both languages", () => {
-  expect(renderToStaticMarkup(<GatewayLink names={["gw", "magpie"]} onOpen={noop} t={t} />)).toContain("gw, magpie take their tiers from a model gateway");
+  expect(renderToStaticMarkup(<GatewayLink names={["gw", "gw-2"]} onOpen={noop} t={t} />)).toContain("gw, gw-2 take their tiers from a model gateway");
   expect(renderToStaticMarkup(<GatewayLink names={[]} onOpen={noop} t={zh} />)).toContain("设置 → 网关");
   expect(zh("settings.section.gateway")).toBe("网关");
 });
