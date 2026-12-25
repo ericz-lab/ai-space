@@ -263,6 +263,7 @@ Chat with agents:
 - `skill-context.ts` (bounded app-owned skill loading)
 - `cards.ts` (chat cards: card lines out of tool results, checked, the tokens of their actions; docs/chat-cards.md)
 - `delegations.ts` (delegation, docs/orders.md#delegation: start, say, stop, following the delegate here or on another machine, result delivery, restart)
+- `children.ts` (what a conversation may start and at which level: depth, count, the owner's switches; docs/orders.md#children-of-children)
 - `delegation-store.ts` (the record: `delegations` and `delegation_notes`)
 - `run-tokens.ts` (the run tokens: one secret per conversation, bound to its running turn and that turn's permission level)
 - `delegations-remote.ts` (what delegation needs of the peers, a run's event stream read)

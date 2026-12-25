@@ -89,7 +89,6 @@ The routes are under the gate's `self` policy and check their callers, like the 
 - **The owner** (the panel, the operator's token; under `SPACE_AUTH=builtin` the owner's session) reads, adds and removes every worktree, and may give `topic` when adding.
 - **A turn's run token.** Every conversation has one ([orders.md](orders.md#who-may-call)). `DelegationService.bindingOf` binds it: a delegate's to its delegation and the topic of the conversation all of it started from; a topic lead's to its own session's topic. What such a turn adds carries that topic, delegation and agent (it cannot give another `topic`: 403); it lists, reads and removes only the worktrees of its topic, or of its delegation when it has no topic (403 for another's). The sweep is the owner's. A token whose turn ended is 401.
 - **A turn of neither** (a chat with Space Assistant or an app's agent) reaches the routes as the person's own shell does: the same command there needs no token on this machine.
-- A delegate's token is refused by the delegation routes (403): a delegate still cannot delegate.
 - An app's token is refused (403).
 
 The Engineer may run `space worktree add`, `ls` and `show` without an approval (`ENGINEER_TOOLS`, Claude Code's allowed tools); `rm` stays under its permission setting, since `--force` loses files.
@@ -153,7 +152,7 @@ Read for behaviour; no code copied.
 - **`POST /api/worktrees`** is a route of its own: the first design named only `GET` and `DELETE`, but `space worktree add` needs a route by the CLI's rule (one implementation, in the service).
 - **`--name` is also the branch.** The first design left the branch's name open; one name for both keeps the directory and the branch matched.
 - **`space worktree sweep` and `GET /api/worktrees/sweep`** are where the sweep is listed; the panel offers Remove on the chips of the worktrees the sweep would list.
-- **A delegate's turn now gets a run token.** `docs/orders.md` said a delegated run gets none. Binding a worktree to the caller's delegation needs one; the delegation routes refuse it, so a delegate still cannot delegate.
+- **A delegate's turn gets a run token**, as every conversation does since ([orders.md](orders.md#who-may-call)): binding a worktree to the caller's delegation needs one.
 - **`merged` misses a squash merge.** Part 7's pull request state covers it.
 - A delegate on another machine runs there, with that machine's own Server and record: its worktrees are not bound to this Space's topic.
 
