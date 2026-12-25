@@ -57,10 +57,11 @@ start a new one instead`, and the panel does not offer it there.
 
 ### Retention
 
-`chat_sessions` keeps an agent's newest ten sessions. A session that is the parent of a fork still
-kept is exempt, as a session an order topic points at is ([orders.md](orders.md#data)): the parent
-is listed after the newest ones while its fork is kept, and is an ordinary old session again once the
-fork has gone. A runtime that names a resumed conversation anew moves its forks' `parent_sid` along.
+`chat_sessions` keeps every session; nothing is dropped by age, the person archives what is done
+([unified-shell.md](unified-shell.md#conversations)). An agent's own list still names its newest ten,
+then the older sessions an order topic points at ([orders.md](orders.md#data)) and the parents of the
+forks it lists, at most fifty in all. A runtime that names a resumed conversation anew moves its forks'
+`parent_sid` along.
 
 ### Forking a topic
 

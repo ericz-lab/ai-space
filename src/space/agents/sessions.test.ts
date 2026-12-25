@@ -24,21 +24,32 @@ const ticking = () => {
 const ai = (text: string, tools: { name: string; input: string }[] = []): TranscriptMessage => ({ role: "ai", text, tools: [], steps: [{ kind: "text", text }, ...tools.map((t) => ({ kind: "tool" as const, name: t.name, input: t.input, output: "not indexed", failed: false }))] });
 
 describe("session store: forks", () => {
-  test("a fork is a row of its own naming its parent; the parent outlives retention while the fork is kept", () => {
+  test("a fork is a row of its own naming its parent, which is listed as long as the fork is; no row is ever dropped", () => {
     const store = new SessionStore(new Database(":memory:"), 2, ticking());
     store.record("a/b", "parent-0001", undefined, "the parent", "claude");
     store.record("a/b", "fork-00001", undefined, "the fork", "claude", undefined, undefined, "parent-0001");
     expect(store.get("a/b", "fork-00001")).toMatchObject({ title: "the fork", parent: "parent-0001" });
     expect(store.get("a/b", "parent-0001")).toMatchObject({ title: "the parent", parent: null });
-    // A newer session pushes the parent out of the newest two: it stays, listed, while its fork is kept.
+    // A newer session pushes the parent out of the newest two: it stays listed while its fork is.
     store.record("a/b", "other-0001", undefined, "x", "claude");
     expect(store.list("a/b").map((s) => s.sid)).toEqual(["other-0001", "fork-00001", "parent-0001"]);
-    // The next one pushes the fork out too: the fork goes; its parent is an ordinary old session from then on.
+    // The next one pushes the fork out too: neither is listed any more, both are kept.
     store.record("a/b", "other-0002", undefined, "y", "claude");
-    expect(store.get("a/b", "fork-00001")).toBeNull();
     expect(store.list("a/b").map((s) => s.sid)).toEqual(["other-0002", "other-0001"]);
-    store.record("a/b", "other-0003", undefined, "z", "claude");
-    expect(store.get("a/b", "parent-0001")).toBeNull();
+    expect(store.get("a/b", "fork-00001")).toMatchObject({ parent: "parent-0001" });
+    expect(store.all()).toHaveLength(4);
+  });
+
+  test("what something points at fills the list up to fifty, never past it", () => {
+    const store = new SessionStore(new Database(":memory:"), 60, ticking());
+    for (let i = 0; i < 70; i++) store.record("a/b", `s-${String(i).padStart(7, "0")}`, undefined, "t", "claude");
+    store.exempt(() => ["s-0000000", "s-0000001"]);
+    // The newest alone when they fill the list already: what is left is never a negative LIMIT.
+    expect(store.list("a/b")).toHaveLength(60);
+    const ten = new SessionStore(new Database(":memory:"), 10, ticking());
+    for (let i = 0; i < 70; i++) ten.record("a/b", `s-${String(i).padStart(7, "0")}`, undefined, "t", "claude");
+    ten.exempt(() => ten.all().map((s) => s.sid));
+    expect(ten.list("a/b")).toHaveLength(50);
   });
 
   test("a renamed parent takes its forks along; a fork's later turns keep its parent", () => {
