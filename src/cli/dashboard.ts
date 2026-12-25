@@ -51,9 +51,16 @@ function refs(raw: string[]): string[] {
 
 function size(raw: string | undefined): { w: number; h: number } | undefined {
   if (raw === undefined) return undefined;
-  const m = /^(\d)x(\d)$/.exec(raw);
+  const m = /^(\d{1,2}(?:\.\d+)?)x(\d{1,2}(?:\.\d+)?)$/.exec(raw);
   if (!m) throw new UsageError(`--size is COLUMNSxROWS, like 2x2, not ${raw}`);
   return { w: Number(m[1]), h: Number(m[2]) };
+}
+
+function place(raw: string | undefined): { x: number; y: number } | undefined {
+  if (raw === undefined) return undefined;
+  const m = /^(-?\d{1,4}(?:\.\d+)?),(-?\d{1,4}(?:\.\d+)?)$/.exec(raw);
+  if (!m) throw new UsageError(`--at is COLUMN,ROW of the card's top left corner, like 2,0, not ${raw}`);
+  return { x: Number(m[1]), y: Number(m[2]) };
 }
 
 /** The card a person names: its ref, its id, or its number in `show`. */
@@ -70,6 +77,7 @@ function print(ctx: Ctx, d: DashboardView): number {
     { title: "#", get: (i) => i.n, align: "right" },
     { title: "card", get: (i) => i.ref },
     { title: "size", get: (i) => `${i.w}x${i.h}` },
+    { title: "at", get: (i) => (i.x === undefined || i.y === undefined ? "" : `${i.x},${i.y}`) },
   ], "no cards yet");
   ctx.print.line(showLine("dashboard", d.id));
   return 0;
@@ -136,13 +144,13 @@ const remove = async (ctx: Ctx, argv: string[]) => {
 };
 
 const move = async (ctx: Ctx, argv: string[]) => {
-  const { flags, positional } = parseArgs(argv, { size: { kind: "value" } });
+  const { flags, positional } = parseArgs(argv, { size: { kind: "value" }, at: { kind: "value" } });
   const name = need(positional, 0, "DASHBOARD");
   const card = need(positional, 1, "CARD");
   noMore(positional, 3);
-  const wh = size(flags.size);
+  const change = { ...size(flags.size), ...place(flags.at) };
   const to = positional[2] === undefined ? undefined : Number(positional[2]);
-  if (to === undefined && !wh) throw new UsageError("say the card's new position (1 is first), its --size, or both");
+  if (to === undefined && !Object.keys(change).length) throw new UsageError("say where the card goes (--at COLUMN,ROW), its --size, or its new position in the list (1 is first)");
   if (to !== undefined && (!Number.isInteger(to) || to < 1)) throw new UsageError(`a position is a number from 1, not ${positional[2]}`);
   const c = await turnClient(ctx);
   const d = await find(c, name);
@@ -154,7 +162,7 @@ const move = async (ctx: Ctx, argv: string[]) => {
       if (i < 0) return items;
       const next = [...items];
       const [it] = next.splice(i, 1);
-      next.splice(to === undefined ? i : to - 1, 0, { ...it!, ...wh });
+      next.splice(to === undefined ? i : to - 1, 0, { ...it!, ...change });
       return next;
     }),
   );
@@ -191,9 +199,9 @@ export const dashboardNoun: Noun = {
     cards: { usage: "[WORD]", summary: "what a card can show", example: "space dashboard cards todo", run: cards },
     show: { usage: "DASHBOARD", summary: "its cards, and the line that shows it in a conversation", example: "space dashboard show home", run: show },
     create: { usage: "TITLE [CARD]...", summary: "make one", example: 'space dashboard create "This week" widget:todo/today app:calendar', run: create },
-    add: { usage: "DASHBOARD CARD... [--size 2x2]", summary: "add cards at the end; a size is COLUMNSxROWS, at most 4x8", example: "space dashboard add home component:3f9a --size 2x3", run: add },
+    add: { usage: "DASHBOARD CARD... [--size 2x2]", summary: "add cards at the end; a size is COLUMNSxROWS, at most 8x12", example: "space dashboard add home component:3f9a --size 2x3", run: add },
     remove: { usage: "DASHBOARD CARD", summary: "take a card off, by its number or name", example: "space dashboard remove home 3", run: remove },
-    move: { usage: "DASHBOARD CARD [POSITION] [--size 2x2]", summary: "move a card, or give it another size", example: "space dashboard move home app:calendar 1", run: move },
+    move: { usage: "DASHBOARD CARD [POSITION] [--at 2,0] [--size 2x2]", summary: "move a card to COLUMN,ROW, give it another size, or another position in the list a phone shows", example: "space dashboard move home app:calendar --at 2,0", run: move },
     rename: { usage: "DASHBOARD TITLE", summary: "give it another title", example: 'space dashboard rename "This week" Kyoto', run: rename },
     delete: { usage: "DASHBOARD [--yes]", summary: "delete it; Home stays", example: "space dashboard delete Kyoto --yes", run: del },
   },

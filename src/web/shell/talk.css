@@ -5,7 +5,7 @@
 
 /* The head: who, the title and its menu, what stands beside; `--sh-lead` leaves room for a phone's menu button (shell.css). */
 .tk.compact { --sh-lead: 0px; }
-.tk-head { flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; height: 56px; padding: 0 16px 0 calc(20px + var(--sh-lead, 0px)); box-sizing: border-box; }
+.tk-head { flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; height: var(--sh-top); padding: 0 12px 0 calc(20px + var(--sh-lead, 0px)); box-sizing: border-box; }
 .tk-head > .tk-mark { margin-right: 4px; }
 .tk-titlewrap { min-width: 0; }
 .tk .tk-title { display: flex; align-items: center; gap: 6px; max-width: 100%; height: var(--ctl-m); padding: 0 8px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text); cursor: pointer; }
@@ -182,6 +182,9 @@
 
 /* The start. */
 .tk-start { align-items: center; justify-content: center; overflow-y: auto; }
+/* The start has no head, only its place above the line. */
+.tk-start-top { position: sticky; z-index: 1; top: 0; flex: none; width: 100%; height: var(--sh-top); background: var(--bg); }
+.phone .tk-start-top { display: none; }
 .tk-start-col { width: 100%; max-width: 716px; margin: auto; padding: 24px 0 calc(10vh / var(--sh-zoom)); box-sizing: border-box; }
 .tk-start h1 { margin: 0 0 24px; padding: 0 28px; text-align: center; font-size: 22px; font-weight: 600; line-height: 1.35; text-wrap: balance; }
 .tk-start-col > .tk-error { justify-content: center; margin: 0 28px 8px; }

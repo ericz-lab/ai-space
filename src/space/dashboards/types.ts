@@ -1,16 +1,27 @@
+import { type Decoder, number, object, optional, string } from "../decode.ts";
+
 /**
  * Dashboards and the rail (docs/unified-shell.md#dashboards), shared with the shell. A dashboard is a
- * page of cards in reading order; it has no process and no source.
+ * canvas of cards without an edge; it has no process and no source.
  */
 
-/** Four columns on a wide page; a card is `w` columns by `h` rows. */
+/** The columns that cards without a place of their own fill, row by row. */
 export const DASHBOARD_COLUMNS = 4;
+/** Places and sizes go by a quarter of a column or a row. */
+export const CELL_STEP = 0.25;
+/** The smallest and the largest card, in columns and rows. */
+export const CARD_SIZE = { min: 0.5, w: 8, h: 12 };
+/** How far from the start a card may be, in columns or rows, either way. */
+export const CANVAS_REACH = 1000;
 
 /**
  * `ref`: `widget:<id>`, `app:<entry id>` (1x1 is its icon, larger is the app itself), `component:<id>`,
- * `conversation:<id>` or `dashboard:<id>` (a link).
+ * `conversation:<id>` or `dashboard:<id>` (a link). A card is `w` columns by `h` rows, with its top left
+ * corner at `x`, `y`; without them it takes the first free place. The list's order is the reading order,
+ * which a phone shows.
  */
-export type DashboardItem = { id: string; ref: string; w: number; h: number };
+export type DashboardItem = { id: string; ref: string; w: number; h: number; x?: number | undefined; y?: number | undefined };
+export const dashboardItem: Decoder<DashboardItem> = object({ id: string, ref: string, w: number, h: number, x: optional(number), y: optional(number) });
 export type DashboardView = { id: string; title: string; items: DashboardItem[]; createdAt: number; updatedAt: number };
 
 /** `GET /api/dashboards`: every dashboard, and the rail's pinned entries (`app:`, `agent:`, `dashboard:`, `builtin:` refs) in order. */
@@ -30,8 +41,6 @@ export function boardTitle(d: { id: string; title: string }, zh: boolean): strin
   return n && is(n) ? firstTitle(zh, n) : d.title;
 }
 
-/** The tallest card, in rows. */
-export const DASHBOARD_ROWS = 8;
 export const REF_KINDS = ["widget", "app", "component", "conversation", "dashboard"] as const;
 export type RefKind = (typeof REF_KINDS)[number];
 

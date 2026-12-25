@@ -16,9 +16,12 @@ import { RAIL_WIDTH, clampRail } from "./interface-rules.ts";
 import Parts from "./Parts.tsx";
 import { type MenuItem, type OpenMenu, rowKeys, useHold } from "./RailMenu.tsx";
 import { type Route, routeHash } from "./route.ts";
-import { type Mark, RAIL_ROWS, markOf, moveRef, railConversations, somethingWaits } from "./shell-rules.ts";
+import { type Mark, PIN_ROWS, RAIL_ROWS, markOf, moveRef, railConversations, somethingWaits } from "./shell-rules.ts";
 import { talkTitle } from "./talk-title.ts";
+import { stored } from "../storage.ts";
 import { pageZoom } from "../zoom.ts";
+
+const PINS_KEY = "shell-rail-pins";
 
 export type RailProps = {
   /** The pinned entries that are here, in the rail's order. */
@@ -34,6 +37,8 @@ export type RailProps = {
   onWidth?: (px: number) => void;
   onNew: () => void;
   onSearch: () => void;
+  /** The window's top over the open rail, in the desktop client. */
+  top?: React.ReactNode;
   onOpen: (e: Entry) => void;
   /** An entry's menu, with what moves its row among it. */
   entryMenu: (e: Entry, moves: MenuItem[]) => MenuItem[];
@@ -70,6 +75,20 @@ export function Rail(p: RailProps) {
   const [said, setSaid] = useState("");
   const [drag, setDrag] = useState<{ ref: string; to: number } | null>(null);
   const talks = railConversations(conversations);
+  // Many pinned entries: a part of them in a list of its own that scrolls, or all when opened.
+  const [allPins, setAllPins] = useState(() => stored.get(PINS_KEY) === "all");
+  const long = !p.narrow && p.pins.length > PIN_ROWS + 2;
+  const folded = long && !allPins;
+  const list = useRef<HTMLUListElement>(null);
+  const here = p.pins.find((e) => isCurrent(e, route))?.ref;
+  useEffect(() => {
+    // The open entry shows in the part; scrollIntoView would move the rail as well.
+    const ul = list.current, row = ul?.querySelector<HTMLElement>("[aria-current]")?.parentElement;
+    if (!folded || !ul || !row) return;
+    const top = row.offsetTop, end = top + row.offsetHeight * 1.5;
+    if (top < ul.scrollTop) ul.scrollTop = top;
+    else if (end > ul.scrollTop + ul.clientHeight) ul.scrollTop = end - ul.clientHeight;
+  }, [folded, here]);
   const offline = new Set(machines.filter((m) => !m.online).map((m) => m.name));
 
   const place = (e: Entry, to: number) => {
@@ -100,6 +119,7 @@ export function Rail(p: RailProps) {
   );
   return (
     <nav ref={root} className={`sh-rail${p.narrow ? " narrow" : ""}${width === null ? "" : " sizing"}`} style={{ "--sh-rail": `${width ?? layout.railWidth}px` } as React.CSSProperties} aria-label={t("shell.nav")} onKeyDown={(e) => rowKeys(e, root, ".sh-row-main, .sh-foot-item")}>
+      {p.top}
       <div className="sh-rail-head">
         <a className="sh-new" href={routeHash({ at: "start" })} title={p.narrow ? t("shell.new") : undefined} aria-current={route.at === "start" && !route.agent ? "page" : undefined} onClick={(e) => plainClick(e, p.onNew)}>
           <Glyph name="compose" size={16} weight={1.4} />
@@ -119,7 +139,7 @@ export function Rail(p: RailProps) {
       <div className="sh-rail-body">
         {!p.narrow && <Parts place="rail-top" />}
         {pins.length > 0 && (
-          <ul className="sh-rows" aria-label={t("shell.pinned")} onDragOver={(e) => drag && e.preventDefault()} onDrop={(e) => {
+          <ul ref={list} className={`sh-rows${folded ? " folded" : ""}`} style={folded ? ({ "--rows": PIN_ROWS + 0.5 } as React.CSSProperties) : undefined} aria-label={t("shell.pinned")} onDragOver={(e) => drag && e.preventDefault()} onDrop={(e) => {
             e.preventDefault();
             const e0 = drag && p.pins.find((x) => x.ref === drag.ref);
             if (e0 && drag) place(e0, drag.to);
@@ -144,6 +164,19 @@ export function Rail(p: RailProps) {
               />
             ))}
           </ul>
+        )}
+        {long && (
+          <button
+            type="button"
+            className="sh-more"
+            aria-expanded={allPins}
+            onClick={() => {
+              setAllPins(!allPins);
+              stored.set(PINS_KEY, allPins ? "part" : "all");
+            }}
+          >
+            {allPins ? t("shell.showLess") : t("shell.showAll", { n: p.pins.length })}
+          </button>
         )}
         {talks.length > 0 && !p.narrow && !hidden.has("recent") && (
           <>

@@ -116,6 +116,10 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   check("package inside", (await at("/app/decks")) && (await until(() => framed().some((u) => /^http:\/\/decks-/.test(u)))), framed().join(" "));
   check("one head", Number(await js("[...document.querySelectorAll('.sh-head')].filter((e) => e.getClientRects().length).length")) === 1);
   check("no tab for them", hub.get().tabs.length === 0);
+  if (process.platform === "darwin") {
+    const own = () => js("(() => { const b = document.querySelector('.sh-space'); return b ? b.textContent.trim() : ''; })()");
+    check("the page has the top", (await until(() => hub.get().shellHead)) && String(await own()).includes("Studio"), String(await own()));
+  }
 
   // The menus, the notifications, the tray.
   for (const [command, where] of [["inbox", "/inbox"], ["terminal", "/tool/terminal"], ["space-settings", /^\/settings/], ["home", "/all"]] as const) {
@@ -155,6 +159,7 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   await open("/#/talk/sess-plan");
   check("a conversation's own tab", await until(() => hub.get().route.startsWith("/app/page%3A")), hub.get().route);
   await until(async () => (await barTabs()).some((x) => x.includes("Plan the week")), 4000);
+  check("the bar is back", !hub.get().shellHead);
   check("the bar", (await barTabs()).length === 3 && (await barTabs())[0]!.startsWith("Space"), (await barTabs()).join(" | "));
   go("/");
   await sleep(400);

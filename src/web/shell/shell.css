@@ -1,25 +1,34 @@
 /* The shell's frame, rail, All, Search and tools (docs/unified-shell.md). Imported by ../styles.css. */
 
-/* The page: the rail on the ground, one light sheet for the middle and the right pane. */
+/*
+ * The page: the rail, the middle and the right pane on one ground, parted by hairlines; what stands on it (cards,
+ * boxes, menus) is the lighter `--solid`. One line goes across
+ * all of it, `--sh-top` from the top: above it the heads of whatever stands side by side, below it what they
+ * are the heads of. The line is drawn once, here, so the heads have none of their own.
+ */
 .sh { display: flex; position: fixed; inset: 0; background: var(--bg); color: var(--text); font-size: 14px; font-weight: 400; }
 .sh h1, .sh h2 { margin: 0; letter-spacing: 0; }
 .sh [hidden] { display: none; }
 .sh-sheet {
-  position: relative; flex: 1; min-width: 0; display: flex; margin: 8px 8px 8px 0; overflow: hidden;
-  border-radius: var(--radius-sm); background: var(--solid); box-shadow: 0 1px 2px var(--shadow-color), 0 0 0 1px var(--hairline);
+  position: relative; flex: 1; min-width: 0; display: flex; overflow: hidden;
+  background: var(--bg); box-shadow: 0 0 0 1px var(--hairline);
 }
+.sh { --sh-top: 44px; }
+.sh:not(.phone)::after { content: ""; position: absolute; z-index: 1; top: calc(env(safe-area-inset-top) + var(--sh-top) - 1px); left: 0; right: 0; height: 1px; background: var(--hairline); pointer-events: none; }
 .sh-main { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .sh-main > * { flex: 1; min-height: 0; }
 .sh-kept, .sh-tool { display: flex; flex-direction: column; min-height: 0; }
 
 /* Rows: one height, one selection (the sheet's colour, as if the row were part of it). */
-.sh-rail { position: relative; flex: none; display: flex; flex-direction: column; width: var(--sh-rail, 272px); min-height: 0; padding: 12px; }
-.sh-rail-head { flex: none; display: flex; align-items: center; gap: 4px; margin-bottom: 12px; }
+.sh-rail { position: relative; flex: none; display: flex; flex-direction: column; width: var(--sh-rail, 272px); min-height: 0; padding: 0 12px 12px; }
+.sh-rail-head { flex: none; display: flex; align-items: center; gap: 4px; height: var(--sh-top); margin-bottom: 12px; }
 .sh-new { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; height: var(--ctl-m); padding: 0 12px; border-radius: var(--radius-xs); font-weight: 600; }
 .sh-new svg, .sh-foot-item svg { flex: none; }
 .sh-narrow { position: relative; display: inline-flex; }
 .sh-rail-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .sh-rows { list-style: none; padding: 0; margin: 0; }
+/* A part of many: half a row and a fade say that it scrolls; at its end the rail scrolls on. */
+.sh-rows.folded { position: relative; max-height: calc(var(--ctl-m) * var(--rows)); padding-bottom: 20px; box-sizing: border-box; overflow-y: auto; scrollbar-width: thin; mask-image: linear-gradient(#000 calc(100% - 20px), transparent); }
 .sh-row { position: relative; display: flex; align-items: center; -webkit-touch-callout: none; }
 .sh-row.dragged { opacity: var(--disabled); }
 .sh-row.offline { color: var(--muted); }
@@ -67,7 +76,9 @@
 .sh-rail.narrow { width: 58px; }
 .sh-rail.narrow .sh-rail-head, .sh-rail.narrow .sh-rail-foot { flex-direction: column; align-items: stretch; }
 .sh-rail.narrow .icon-btn { width: 100%; height: var(--ctl-m); }
+.sh-rail.narrow .sh-rail-head { height: auto; }
 .sh-rail.narrow .sh-narrow { order: -1; }
+.sh-rail.narrow .sh-narrow:last-child { order: -2; align-items: center; height: var(--sh-top); margin-bottom: 8px; }
 .sh-rail.narrow :is(.sh-new, .sh-row-main, .sh-foot-item) { position: relative; flex: none; width: 100%; justify-content: center; padding: 0; }
 .sh-rail.narrow .sh-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .sh-rail.narrow :is(.sh-machine, .sh-row-more) { display: none; }
@@ -88,8 +99,8 @@
 .sh-rail .sh-icon:not(.drawn) { filter: grayscale(1); opacity: 0.62; }
 .sh-rail [aria-current="page"] .sh-icon { filter: none; opacity: 1; color: var(--text); }
 
-/* A page's head: 52 px, as a window's. On a phone it leaves room for the menu button. */
-.sh-head { flex: none; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 12px 0 calc(20px + var(--sh-lead, 0px)); }
+/* A page's head. `--sh-lead` is the room it leaves at its start for what lies over the corner: a phone's menu button, the client's own buttons. */
+.sh-head { flex: none; display: flex; align-items: center; gap: 10px; box-sizing: border-box; height: var(--sh-top); padding: 0 12px 0 calc(20px + var(--sh-lead, 0px)); }
 .sh-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 650; }
 .sh-head-actions { flex: none; display: flex; align-items: center; gap: 4px; margin-left: auto; }
 /* What the app puts in the bar (docs/app-spec.md#the-system-bar), in the shell's look; what does not fit scrolls. */
@@ -114,28 +125,34 @@
 .sh-bar-select { height: var(--ctl-s); max-width: 160px; padding: 0 6px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); font-size: 13px; }
 .sh-app { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .sh-app > :not(.sh-head) { flex: 1; min-height: 0; }
-.sh-app .sh-frame { border-top: 1px solid var(--hairline); }
-.sh-frame { display: block; width: 100%; height: 100%; border: 0; background: var(--solid); }
+.phone .sh-app .sh-frame { border-top: 1px solid var(--hairline); }
+.sh-frame { display: block; width: 100%; height: 100%; border: 0; background: var(--bg); }
 .sh-own-tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; height: 100%; padding: 24px; text-align: center; }
 .sh-own-tab .sh-icon { --sh-size: 56px; }
 .sh-own-tab p { margin: 0 0 4px; }
 .sh-own-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 
-/* The right pane shares the sheet; a hairline is its edge, and the edge drags. */
-.sh-pane { position: relative; flex: none; width: var(--sh-share); min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--hairline); }
+/* The right pane shares the sheet and the line; below it a hairline is its edge, and the edge drags. */
+.sh-pane { position: relative; flex: none; width: var(--sh-share); min-width: 0; display: flex; flex-direction: column; }
+.sh-pane::before { content: ""; position: absolute; z-index: 1; top: var(--sh-top); bottom: 0; left: 0; width: 1px; background: var(--hairline); pointer-events: none; }
 .sh-pane-edge { position: absolute; z-index: 2; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; touch-action: none; }
 .sh-pane-edge::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background-color var(--dur-1) ease; }
 .sh-pane-edge:hover::after, .sh-pane.dragging .sh-pane-edge::after { background: var(--focus); }
 /* A frame under the pointer would take the drag. */
 .sh-sheet:has(.sh-pane.dragging) iframe { pointer-events: none; }
-.sh-pane-head { flex: none; display: flex; align-items: center; gap: 4px; height: 52px; padding: 0 12px; }
-.sh-tabs { flex: 0 1 auto; min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.sh-pane-head { position: relative; z-index: 2; flex: none; display: flex; align-items: center; gap: 4px; box-sizing: border-box; height: var(--sh-top); padding: 0 12px; container: pane / inline-size; }
+.sh-tabs { flex: 0 1 auto; min-width: 42px; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .sh-tab { position: relative; flex: none; display: flex; align-items: center; border-radius: var(--radius-xs); color: var(--muted); }
 .sh-tab.on { background: var(--fill-on); color: var(--text); }
 .sh-tab > [role="tab"] { display: flex; align-items: center; gap: 8px; max-width: 200px; height: var(--ctl-m); padding: 0 12px; border: 0; border-radius: inherit; background: none; color: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
 .sh-tab > [role="tab"] > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sh-tab > [role="tab"]:hover { color: var(--text); }
 .sh-tab > [role="tab"]:focus-visible { outline-offset: -2px; }
+/* Beside what the app puts in a slim pane's head a tab is its icon; its name stays for a screen reader. */
+@container pane (max-width: 640px) {
+  .sh-tab > [role="tab"] { padding: 0 10px; }
+  .sh-tab > [role="tab"] > :not(:first-child) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 /* One tab is closed by the pane's own button. */
 .sh-tab .sh-tab-x { display: none; width: 22px; height: 22px; margin: 0 6px 0 -6px; }
 .sh-tab.on:not(:only-child) .sh-tab-x { display: inline-flex; }
@@ -146,9 +163,10 @@
 
 /* All: the search field, then a group per kind, its name at the left of its grid. */
 .sh-all { display: flex; flex-direction: column; min-height: 0; }
-.sh-all .sh-head { height: auto; padding: 24px 32px 8px calc(32px + var(--sh-lead, 0px)); }
-.sh-all-search { flex: 1; height: 42px; border-color: transparent; background: var(--fill-hover); }
-.sh .sh-all-search:focus-within { outline: 1px solid color-mix(in srgb, var(--text) 50%, transparent); outline-offset: -1px; }
+.sh-all-search { flex: 1; height: var(--ctl-m); border-color: transparent; background: none; }
+/* It has the focus from the start, so its ring is a quiet one. */
+.sh .sh-all-search:focus-within { outline: 1px solid color-mix(in srgb, var(--text) 24%, transparent); outline-offset: 0; border-color: transparent; }
+.sh-all .sh-head { padding-left: calc(8px + var(--sh-lead, 0px)); }
 .sh-all-body { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 32px 48px; }
 .sh-all .cat-welcome { width: 100%; margin: 0 0 32px; border-color: var(--hairline); }
 .sh-group { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 16px; }
@@ -198,7 +216,8 @@
 
 /* The old windows as pages: no frame of their own, their content at a readable width. */
 .win.win-embedded { flex: 1; width: 100%; height: auto; min-height: 0; max-width: none; max-height: none; border: 0; border-radius: 0; box-shadow: none; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
-.sh-tool .win-head { padding-left: calc(20px + var(--sh-lead, 0px)); }
+.sh-tool .win-head { height: var(--sh-top); padding-left: calc(20px + var(--sh-lead, 0px)); }
+.sh:not(.phone) .sh-tool .win-head { border-bottom: 0; }
 .sh-tool:is(.store, .shortcuts) .win-embedded > :not(.win-head) { width: min(100%, 1080px); align-self: center; }
 .sh-tool:is(.tasks, .inbox) .win-embedded > :not(.win-head) { width: min(100%, 760px); align-self: center; }
 /* No close button stands at their top right. */
@@ -206,20 +225,20 @@
 
 /* A phone, or a narrow window: one page at a time, the rail a drawer, the pane over the page. */
 .sh-bar, .sh-drawer { display: none; }
-.sh.phone { --sh-lead: 36px; }
-.phone .sh-sheet { flex-direction: column; margin: 0; border-radius: 0; box-shadow: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.sh.phone { --sh-top: 52px; --sh-lead: 36px; }
+.phone .sh-sheet { flex-direction: column; box-shadow: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 /* A phone on its side can be wide enough for the rail, and a tablet has a status bar: the page keeps clear of both. */
 .sh:not(.phone) { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 /* The menu button lies over the start of the page's own head, which leaves room for it (`--sh-lead`). */
 .phone .sh-bar { position: absolute; z-index: 3; top: calc(4px + env(safe-area-inset-top)); left: env(safe-area-inset-left); display: flex; padding: 8px 12px; }
-.phone .sh-all .sh-head { padding: 8px 16px 8px calc(16px + var(--sh-lead)); }
-.phone .sh-sheet:has(.sh-all) .sh-bar { top: calc(7px + env(safe-area-inset-top)); }
+.phone .sh-all .sh-head { padding: 0 16px 0 calc(16px + var(--sh-lead)); }
+.phone .sh-all-search { background: var(--fill-hover); }
 .phone .sh-all-body { padding: 16px 16px 48px; }
 .phone .sh-group { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .phone .sh-group h2 { padding-top: 0; }
 .phone .sh-grid { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); }
-.phone .sh-pane { position: absolute; z-index: 4; inset: 0; width: auto; border: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--solid); }
-.phone .sh-pane-edge { display: none; }
+.phone .sh-pane { position: absolute; z-index: 4; inset: 0; width: auto; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--bg); }
+.phone .sh-pane-edge, .phone .sh-pane::before { display: none; }
 /* The same bar, on a second line. */
 .phone :is(.sh-head, .win-head):has(> .sh-bar-items) { flex-wrap: wrap; height: auto; min-height: 52px; padding-bottom: 6px; row-gap: 0; }
 .phone .sh-app .sh-head > :not(.sh-bar-items) { margin-block: 10px; }
@@ -242,3 +261,32 @@
 .sh-rail:not(.narrow) .sh-rail-foot:has(> :nth-child(4)) .sh-label { flex: none; max-width: 100%; }
 .sh-rail:not(.narrow) .sh-rail-foot:has(> :nth-child(4)) b { position: absolute; top: 4px; left: calc(50% + 11px); font-size: 11px; line-height: 14px; }
 @media (prefers-reduced-motion: reduce) { .phone .sh-drawer { animation: none; } }
+
+/*
+ * In the desktop client the page has the window's top (docs/electron-desktop.md#one-head): the window's buttons,
+ * the Space and Back and Forward stand over the rail, which starts below the line, or at the start of the page's
+ * head where no open rail is under them. Everything above the line that is no control moves the window.
+ */
+.sh-top { --sh-room: calc(var(--room) / var(--sh-zoom)); flex: none; display: flex; align-items: center; gap: 2px; box-sizing: border-box; height: var(--sh-top); padding-left: var(--sh-room); }
+.sh-top.alone { position: absolute; z-index: 3; top: 0; left: 0; width: var(--sh-top-w); }
+.sh-top .icon-btn:disabled { opacity: 0.35; }
+.sh-space { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px 0 10px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: default; }
+.sh-space:hover { background: var(--fill-hover); }
+.sh-space span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-space svg { flex: none; color: var(--muted); }
+.sh-space i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.sh-space i.ok { background: var(--success); }
+.sh-space i.warn { background: var(--warning); }
+.sh-space i.bad { background: var(--danger); }
+.alone .sh-space span { display: none; }
+.in-client { --sh-top-w: calc(84px / var(--sh-zoom) + 112px); }
+.in-client .sh-rail:not(.narrow) .sh-top { margin: 0 -8px 0 -12px; }
+.in-client .sh-rail:not(.narrow) .sh-top + .sh-rail-head { height: auto; margin-top: 12px; }
+.in-client.slim .sh-rail { padding-top: calc(var(--sh-top) + 8px); }
+.in-client.slim .sh-rail .sh-narrow:last-child { height: auto; margin-bottom: 0; }
+.in-client.slim .sh-main { --sh-lead: calc(var(--sh-top-w) - 58px); }
+.in-client.rail-right .sh-main { --sh-lead: var(--sh-top-w); }
+.in-client :is(.sh-top, .sh-rail-head, .sh-head, .sh-pane-head, .tk-head, .bd-bar, .tk-start-top, .sh-tool :is(.win-head, .orders-side-head, .orders-main-head, .orders-rail-head, .develop-side-head, .develop-head)) { -webkit-app-region: drag; user-select: none; -webkit-user-select: none; }
+.in-client :is(.sh-top, .sh-rail-head, .sh-head, .sh-pane-head, .tk-head, .bd-bar, .sh-tool :is(.win-head, .orders-side-head, .orders-main-head, .orders-rail-head, .develop-side-head, .develop-head)) :is(button, a, input, textarea, select, label, summary, [role="tab"], [role="slider"], [contenteditable]),
+.in-client :is(.sh-pane-edge, .sh-rail-edge, [role="menu"], [role="dialog"], [role="listbox"]),
+.in-client ~ * { -webkit-app-region: no-drag; }

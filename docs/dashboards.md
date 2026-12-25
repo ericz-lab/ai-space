@@ -1,6 +1,6 @@
 # Dashboards and components
 
-A dashboard is a page of cards in the shell ([unified-shell.md](unified-shell.md)): widgets, whole apps, components, conversations and links to other dashboards. A component is a small interactive page an agent makes. Code: `src/space/dashboards/`, `src/space/components/`, `src/cli/dashboard.ts`, `src/cli/component.ts`, `src/web/shell/`.
+A dashboard is a canvas of cards in the shell ([unified-shell.md](unified-shell.md)): widgets, whole apps, components, conversations and links to other dashboards. A component is a small interactive page an agent makes. Code: `src/space/dashboards/`, `src/space/components/`, `src/cli/dashboard.ts`, `src/cli/component.ts`, `src/web/shell/`.
 
 ## The first dashboards
 
@@ -14,7 +14,7 @@ Home cannot be deleted. Deleting a dashboard or a component takes it off the rai
 
 ## Cards
 
-A dashboard has four columns; a row is 132 px. A card is `w` columns by `h` rows, at most 4 by 8.
+A dashboard is a canvas without an edge, counted in columns of 264 px and rows of 132 px. A card is `w` columns by `h` rows, from half of one up to 8 by 12, with its top left corner at `x`, `y`; all four go by quarters. A card without a place takes the first free one in the first four columns, so an agent that only adds cards need not think of it. The list's order is the reading order.
 
 | Ref | Shows | Size when none is given |
 | --- | --- | --- |
@@ -30,7 +30,13 @@ A change carries `base`, the `updatedAt` it was made on. If the dashboard change
 
 ## The page
 
-Four columns, two below 860 px, one below 520 px. **Edit** adds, removes, renames and deletes; a card is moved by dragging (a finger holds it for a moment first) or with the arrow keys, and resized at its corner or with Shift and the arrow keys. Every change saves by itself.
+**The canvas.** Two fingers or the wheel move it, and so does dragging its empty ground; a pinch, or the wheel with ⌘ or Ctrl, zooms to the pointer, from 20% to 300%. The dashboard's head has − and +, and between them the zoom, which shows every card when pressed. A list inside a card scrolls first. Each browser keeps its own view of each dashboard; the first is as wide as the page.
+
+**The cards.** A card is dragged to where it should be and pulled larger or smaller at its corner, at any time. It lands on a quarter of a cell, and the cards it would cover move down. A widget larger than its own size is drawn larger, not only given more room.
+
+**Edit** adds, removes, renames and deletes, and there a finger can move a card too, after holding it for a moment, and the keyboard: the arrow keys move a card, with Shift they resize it. Every change saves by itself.
+
+**A phone** (below 520 px) shows the cards in one column, in their order; moving one there changes the order only, and moving one on the canvas gives it the turn its new place has.
 
 **Whole apps.** Four run at once; the others show their icon with Open, and opening one lets go of the one opened longest ago. An installed app gets a session made for the frame ([app-packages.md](app-packages.md#in-a-frame)), so it runs there wherever the panel is https or one of this machine's own names. Any other app runs in a frame only on the page's own site, where its sign-in cookie reaches it; elsewhere its card opens it in a tab.
 

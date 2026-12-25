@@ -1,21 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import type { DashboardView } from "../../space/dashboards/types.ts";
-import { BoardDraft, type SaveAnswer, addItem, columnsFor, moveItem, openLive, resizeItem } from "./board-rules.ts";
+import { BoardDraft, type SaveAnswer, addItem, isList, moveItem, openLive } from "./board-rules.ts";
 
 const item = (id: string) => ({ id, ref: `app:${id}`, w: 1, h: 1 });
 const board = (ids: string[], updatedAt: number): DashboardView => ({ id: "home", title: "Home", items: ids.map(item), createdAt: 1, updatedAt });
 const ids = (d: DashboardView) => d.items.map((i) => i.id).join("");
 
-test("four columns, two on a tablet, one on a phone", () => {
-  expect([1080, 700, 343].map(columnsFor)).toEqual([4, 2, 1]);
+test("a phone shows a list, anything wider the canvas", () => {
+  expect([1080, 700, 520, 519, 343].map(isList)).toEqual([false, false, false, true, true]);
 });
 
-test("a card moves within the ends of the list, and a size within the grid", () => {
+test("a card moves within the ends of the list", () => {
   const abc = ["a", "b", "c"].map(item);
   expect(moveItem(abc, "a", 2).map((i) => i.id)).toEqual(["b", "c", "a"]);
   expect(moveItem(abc, "a", -1)).toBe(abc);
   expect(moveItem(abc, "c", 9)).toBe(abc);
-  expect(resizeItem(abc, "b", 7, 0.2)[1]).toMatchObject({ w: 4, h: 1 });
 });
 
 test("a fifth whole app takes the place of the one opened longest ago", () => {

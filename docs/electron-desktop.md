@@ -54,7 +54,18 @@ the bundled page instead, on the `aispace-ui` scheme, none of them would work.
   runs. The answer is kept for the next start. Until it is known the bundled panel's cards show.
 - **The bar** has the Space switcher and Back and Forward, which move in the shell. Tabs appear only
   once something is open beside it: "Space" (with the unread count while it is not in front) and one
-  tab for each app or page opened in a tab of its own.
+  tab for each app or page opened in a tab of its own. On macOS, with nothing beside it, there is no
+  bar at all: [one head](#one-head).
+- <a id="one-head"></a>**One head.** On macOS the page draws the window's top: the Space's name (the
+  switcher), Back and Forward, and the page's own head stand level with the traffic lights, over one
+  line across the window. The client writes what the page needs into `data-client-window` on its
+  `<html>` (name, state, the room of the traffic lights); the page answers with the height of its head
+  in `data-window-head`, and only then does the bar go, so an older Server keeps it. The heads drag
+  the window (`-webkit-app-region`), and the name opens the switcher's menu by
+  `aispace://spaces?x=…&y=…`. The bar comes back for what the page cannot hold: tabs, the client's
+  settings, downloads, a Space out of reach and an access layer's sign-in. A narrow window (the
+  page's phone layout), Windows and Linux always have it. `shellTop` in `src/main/index.ts`
+  decides; the page's side is `src/web/shell/client-window.ts`.
 - **Where things open.** What the client itself is asked to open (menus, tray, notifications,
   `aispace://` links, `--open`, Quick Chat) goes into the shell by its links (`#page=inbox`,
   `#order=7`, `#chat=…`, `#/app/<id>`). An app goes inside by its first page; another page of it, and

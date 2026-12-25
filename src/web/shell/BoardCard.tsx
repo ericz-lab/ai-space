@@ -1,4 +1,4 @@
-import { type MouseEvent, type ReactNode, useRef } from "react";
+import { type CSSProperties, type MouseEvent, type ReactNode, useLayoutEffect, useRef } from "react";
 import { markOfIcon } from "../../space/agents/builtin-marks.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type DashboardItem, type RefKind, boardTitle, parseRef } from "../../space/dashboards/types.ts";
@@ -11,6 +11,7 @@ import { Icon, Widget } from "../Tiles.tsx";
 import AppFrame, { type NoFrame, SANDBOX } from "./AppFrame.tsx";
 import { updateWidget, useComponents, useWidgets } from "./board-data.ts";
 import ComponentFrame, { TallComponent } from "./ComponentFrame.tsx";
+import { drawnFor } from "./canvas-rules.ts";
 import { type ShellApi, useShell } from "./context.ts";
 import { AgentGlyph } from "./entries.tsx";
 import type { Route } from "./route.ts";
@@ -106,7 +107,7 @@ export default function BoardCard({ item, thing, ready, flow, live, onLive }: {
   const open = route ? () => shell.go(route) : undefined;
   switch (ref.kind) {
     case "widget":
-      return <WidgetCard id={ref.id} size={flow ? undefined : `${item.w > 1 ? 2 : 1}x${item.h > 3 ? 2 : 1}`} />;
+      return <WidgetCard id={ref.id} {...(flow ? {} : drawnFor(item.w, item.h))} />;
     case "component":
       return (
         <div className="bd-sheet bd-made">
@@ -141,11 +142,33 @@ export default function BoardCard({ item, thing, ready, flow, live, onLive }: {
   }
 }
 
-/** A widget as the panel draws it. `size` undefined: as tall as its content. Its title opens the app here, not in a new tab. */
-export function WidgetCard({ id, size }: { id: string; size?: string }) {
+/** The least a widget is made smaller for what it has to say, before its end is cut. */
+const LEAST_FIT = 0.7;
+
+/**
+ * A widget as the panel draws it, `scale` times as large and a little less when its content is taller than the card.
+ * `size` undefined: as tall as its content. Its title opens the app here, not in a new tab.
+ */
+export function WidgetCard({ id, size, scale = 1 }: { id: string; size?: string; scale?: number }) {
   const { apps, go } = useShell();
   const { scheme } = useAppearance();
   const w = useWidgets().data?.find((x) => x.id === id);
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || !size) return;
+    const fit = () => {
+      const card = el.firstElementChild;
+      el.style.setProperty("--fit", "1");
+      // Its blocks cut what is too tall for them, a list makes the widget itself scroll.
+      const cut = Math.max(0, ...[card, card?.querySelector(".wb")].map((x) => (x ? x.scrollHeight - x.clientHeight : 0)));
+      if (card && cut > 1) el.style.setProperty("--fit", String(Math.max(LEAST_FIT, card.clientHeight / (card.clientHeight + cut))));
+    };
+    fit();
+    const seen = new ResizeObserver(fit);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [w, size, scale]);
   if (!w) return null;
   const app = w.peer ? `${w.peer}/${w.app}` : w.app;
   const intercept = (e: MouseEvent) => {
@@ -154,7 +177,7 @@ export function WidgetCard({ id, size }: { id: string; size?: string }) {
     go({ at: "app", id: app });
   };
   return (
-    <div className="bd-widget" onClickCapture={intercept}>
+    <div ref={box} className={`bd-widget${size ? " sized" : ""}`} style={{ "--scale": scale } as CSSProperties} onClickCapture={intercept}>
       <Widget w={w} theme={scheme} onUpdate={updateWidget} {...(size ? { frame: { style: {}, sizeClass: size } } : {})} />
     </div>
   );

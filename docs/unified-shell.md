@@ -102,13 +102,15 @@ Read at `earendil-works/pi` commit `cd9c7cd` (2026-12-25), `apps/roam`; MIT lice
 
 Orders' voice capture, schedules, goals and races stay features of the Server. A captured order becomes a message in a Space conversation, chosen by the same topic routing.
 
+**One ground, one line.** The rail and the page have the same colour (`--bg`); only cards, boxes and menus on them are lighter (`--solid`). **One line runs across the window** (`--sh-top` in `src/web/shell/shell.css`): above it the heads (the rail's, the page's, the pane's), below it what they are about. A page adds no head or line of its own at that height. In the desktop client on macOS these heads are the window's title bar ([one head](electron-desktop.md#one-head)).
+
 How the shell looks, what its rail and start page show, and what stands in four fixed places of it can be changed in Settings or by asking an agent: [interface.md](interface.md).
 
 ### As built: how it looks
 
 - **One colour of its own.** The default scheme, Plain, is greys with a single accent; an icon has its colours only where its app is open. Other schemes are in Settings ([interface.md](interface.md#colours)).
 - **One header.** An app's name and controls stand in the shell's bar, drawn by the shell from what the page marks ([app-spec.md](app-spec.md#the-system-bar)). Nothing floats over an app. An app that marks nothing keeps its own header under the bar.
-- **The built-in pages look like the rest of it** (`src/web/shell/tools.css`): Settings, the App Store, Orders, Develop, W-Pages, Shortcuts, Terminal, Remote Desktop, Tasks and Inbox have an app's head (icon, name, controls), stand on the sheet itself with hairlines between their parts and no box in a box, list their places in rows like the rail's, search in the same borderless field and take their colours from the scheme alone. A phone has the menu button in that head, never a row of its own above it. The old panel's windows keep their own look.
+- **The built-in pages look like the rest of it** (`src/web/shell/tools.css`): Settings, the App Store, Orders, Develop, W-Pages, Shortcuts, Terminal, Remote Desktop, Tasks and Inbox have an app's head (icon, name, controls), stand on the ground itself with hairlines between their parts and no box in a box, list their places in rows like the rail's, search in the same borderless field and take their colours from the scheme alone. A phone has the menu button in that head, never a row of its own above it. The old panel's windows keep their own look.
 - **Start** is a question and a box to write in, for the Space's assistant or another agent, with a few shortcuts.
 - **Clients** show this same page, so a Server update changes them all; what is native in each is in its own document ([electron-desktop.md](electron-desktop.md), [iOS](../mobile/ios/README.md), [Android](../mobile/android/README.md)).
 

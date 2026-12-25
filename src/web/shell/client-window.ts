@@ -1,0 +1,43 @@
+import { useSyncExternalStore } from "react";
+import { type Decoder, boolean, decodeValue, number, object, oneOf, string } from "../../space/decode.ts";
+
+/**
+ * The desktop client's window around this page (docs/electron-desktop.md#one-head). Where the client gives
+ * the page the window's top, it says so in an attribute of the document; the page draws what the
+ * client's bar had there and answers with an attribute of its own, and the bar goes. What a button
+ * asks of the client is a link to its own scheme, as the row to its settings is (../SettingsNav.tsx).
+ */
+export const WINDOW_ATTR = "data-client-window";
+export const HEAD_ATTR = "data-window-head";
+
+export type ClientWindow = {
+  /** The Space on show and how it is reached. */
+  name: string;
+  state: "ok" | "wait" | "warn" | "bad";
+  status: string;
+  /** px at the left that the window's own buttons take; 0 in full screen. */
+  room: number;
+  back: boolean;
+  forward: boolean;
+};
+const clientWindow: Decoder<ClientWindow> = object({ name: string, state: oneOf(["ok", "wait", "warn", "bad"]), status: string, room: number, back: boolean, forward: boolean });
+
+export function readWindow(raw: string | null): ClientWindow | null {
+  if (!raw) return null;
+  try {
+    return decodeValue(JSON.parse(raw), clientWindow, WINDOW_ATTR);
+  } catch {
+    return null; // another version of the client: it keeps its bar
+  }
+}
+
+const now = () => (typeof document === "undefined" ? null : document.documentElement.getAttribute(WINDOW_ATTR));
+function watch(changed: () => void): () => void {
+  const seen = new MutationObserver(changed);
+  seen.observe(document.documentElement, { attributes: true, attributeFilter: [WINDOW_ATTR] });
+  return () => seen.disconnect();
+}
+export const useClientWindow = (): ClientWindow | null => readWindow(useSyncExternalStore(watch, now, () => null));
+
+/** The Spaces to choose from, as a menu of the client's under this point (px of the page's view). */
+export const spacesLink = (x: number, y: number): string => `aispace://spaces?x=${Math.round(x)}&y=${Math.round(y)}`;
