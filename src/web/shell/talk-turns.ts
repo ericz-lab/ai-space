@@ -1,0 +1,256 @@
+import { SHOW_RE } from "../../space/components/types.ts";
+import type { DelegationView } from "../../space/agents/delegation-view.ts";
+import type { ConversationView } from "../../space/conversations/types.ts";
+import type { AppInfo } from "../api.ts";
+import type { ChatJob } from "../chat-steps.ts";
+import type { HistoryMessage } from "../develop/develop-api.ts";
+import { filePath, toolKind, turnChanges, type DevStep, type DevTurn, type ToolStep } from "../develop/develop-turns.ts";
+import { liveWords, personWords } from "../orders-rules.ts";
+
+/**
+ * How the shell draws a conversation's turns (docs/unified-shell.md#the-shell): the work behind one
+ * quiet line, and in the order they came the few things the person reads or answers. Pure: the
+ * turns are Develop's (develop-turns.ts), whoever answered.
+ */
+
+export type Shown = { kind: "widget" | "component" | "dashboard" | "app"; id: string };
+type Step<K extends DevStep["kind"]> = Extract<DevStep, { kind: K }>;
+export type Block =
+  | { kind: "text"; id: string; text: string; live: boolean }
+  | { kind: "show"; id: string; show: Shown }
+  | { kind: "child"; id: string; delegation: number; view?: DelegationView }
+  | { kind: "ask"; id: string; step: Step<"approval"> }
+  | { kind: "added"; id: string; text: string }
+  | { kind: "compact"; id: string; step: Step<"compact"> };
+/** One turn as drawn: `work` behind the line, `blocks` below it. */
+export type LaidTurn = { turn: DevTurn; work: DevStep[]; blocks: Block[] };
+
+const showKey = (s: Shown) => `${s.kind}:${s.id}`;
+const isShown = (kind: string | undefined): kind is Shown["kind"] => kind === "widget" || kind === "component" || kind === "dashboard" || kind === "app";
+
+/** What a tool's output, or the agent's words, ask to show; and the words without those lines. */
+export function showLines(text: string): { shown: Shown[]; text: string } {
+  const shown = [...text.matchAll(SHOW_RE)].flatMap((m) => (isShown(m[1]) && m[2] ? [{ kind: m[1], id: m[2] }] : []));
+  return shown.length ? { shown, text: text.replace(SHOW_RE, "").replace(/\n{3,}/g, "\n\n").trim() } : { shown, text };
+}
+
+/**
+ * A turn's words and what stands on its own; everything else is work. An ended turn says its closing
+ * text (or, when it ended on a call, the last thing it said); a running one the newest text, so
+ * what it said on the way folds as the next text begins.
+ */
+export function layTurn(turn: DevTurn, clean: (text: string) => string = (x) => x): LaidTurn {
+  const steps = turn.steps;
+  let tail = steps.length;
+  while (tail > 0 && steps[tail - 1]!.kind === "text") tail--;
+  const lastText = steps.findLastIndex((s) => s.kind === "text" && !!clean(s.text).trim());
+  const says = (i: number) => i === lastText || (turn.end !== "running" && i >= tail);
+  const work: DevStep[] = [];
+  const blocks: Block[] = [];
+  const shows = (list: Shown[]) => {
+    for (const show of list) if (!blocks.some((b) => b.kind === "show" && showKey(b.show) === showKey(show))) blocks.push({ kind: "show", id: `show:${showKey(show)}`, show });
+  };
+  steps.forEach((s, i) => {
+    if (s.kind === "text") {
+      const { shown, text } = showLines(clean(s.text));
+      if (says(i)) {
+        if (text.trim()) blocks.push({ kind: "text", id: s.id, text, live: s.live });
+      } else if (text.trim()) work.push(s);
+      return shows(shown);
+    }
+    if (s.kind === "approval" && s.state === "waiting") return void blocks.push({ kind: "ask", id: s.id, step: s });
+    if (s.kind === "steer") return void blocks.push({ kind: "added", id: s.id, text: s.text });
+    if (s.kind === "compact") return void blocks.push({ kind: "compact", id: s.id, step: s });
+    if (s.kind === "delegation") return void blocks.push({ kind: "child", id: s.id, delegation: s.delegation, ...(s.view ? { view: s.view } : {}) });
+    work.push(s);
+    if (s.kind === "tool") shows(showLines(s.output).shown);
+  });
+  return { turn, work, blocks };
+}
+
+/** The conversation's turns; a thing shown in several of them stands in the newest only, one live copy. */
+export function layTurns(turns: DevTurn[], clean?: (text: string) => string): LaidTurn[] {
+  const laid = turns.map((t) => layTurn(t, clean));
+  const seen = new Set<string>();
+  for (const l of laid.toReversed()) {
+    l.blocks = l.blocks.filter((b) => b.kind !== "show" || !seen.has(showKey(b.show)));
+    for (const b of l.blocks) if (b.kind === "show") seen.add(showKey(b.show));
+  }
+  return laid;
+}
+
+/** The Director writes a status line the person does not need (docs/orders.md); every other agent's words stand. */
+export const cleanFor = (agent: string) => (agent === "space/director" ? liveWords : (x: string) => x);
+/** What was asked, without the label an order or a delegation's brief carries (agents/delegations.ts). */
+export const personText = (turn: DevTurn): string | null => (turn.person === null ? null : personWords(turn.person).replace(/^〔Delegation #\d+ · from [^〕]*〕\s*/, "") || turn.person);
+
+/**
+ * The transcript with the turns seen here to their end: a turn it holds takes what only the stream
+ * said (time, tokens, cost, the cards' token, pictures, the error); one it does not hold yet, or
+ * never will (a runtime without a transcript), is kept after it.
+ */
+export function withEnded(history: DevTurn[], ended: DevTurn[]): DevTurn[] {
+  // From the newest back, for the same words may be said twice; an answer that differs is another turn's.
+  const at = new Map<DevTurn, number>();
+  let before = history.length;
+  for (const e of ended.toReversed()) {
+    const own = e.person?.trim();
+    const closing = closingText(e);
+    const found = history.findLastIndex((t, i) => i < before && (own ? !!t.person?.includes(own) && [closing, ""].includes(closingText(t)) : t.person === null && !!closing && closingText(t) === closing));
+    if (found < 0) continue;
+    at.set(e, found);
+    before = found;
+  }
+  if (!ended.length) return history;
+  const out: DevTurn[] = [];
+  let next = 0;
+  let waiting: DevTurn[] = [];
+  for (const [n, e] of ended.entries()) {
+    const found = at.get(e);
+    if (found === undefined) {
+      waiting.push({ ...e, id: `${e.id}:seen${n}` });
+      continue;
+    }
+    // One the transcript lacks stands where it was seen: before the next one it has.
+    out.push(...history.slice(next, found), ...waiting, merged(history[found]!, e));
+    waiting = [];
+    next = found + 1;
+  }
+  return [...out, ...history.slice(next), ...waiting];
+}
+
+/**
+ * A transcript does not say how a turn ended: words sent after one that was stopped between its
+ * calls read as added to it. Those a run was started with (`said`) begin a turn of their own.
+ */
+export function splitAtRuns(history: DevTurn[], said: string[]): DevTurn[] {
+  const starts = new Set(said.map((s) => s.trim()).filter(Boolean));
+  if (!starts.size) return history;
+  return history.flatMap((t) => {
+    const out: DevTurn[] = [];
+    let from = 0;
+    let person = t.person;
+    const cut = (to: number, end: DevTurn["end"]) => out.push(out.length ? { id: `${t.id}:${out.length}`, person, steps: t.steps.slice(from, to), end } : { ...t, steps: t.steps.slice(from, to), end });
+    for (const [i, s] of t.steps.entries()) {
+      if (s.kind !== "steer" || !starts.has(s.text.trim())) continue;
+      cut(i, "interrupted");
+      from = i + 1;
+      person = s.text;
+    }
+    if (!out.length) return [t];
+    cut(t.steps.length, t.end);
+    return out;
+  });
+}
+
+/** A turn of the transcript with what only the stream said of it. */
+const merged = (t: DevTurn, e: DevTurn): DevTurn => ({
+  ...t,
+  // Read as the turn ends, a transcript may still lack its last steps; some never name a call.
+  ...(e.steps.length > t.steps.length ? { steps: e.steps } : {}),
+  ...(e.durationMs !== undefined ? { durationMs: e.durationMs } : {}),
+  ...(t.startedAt === undefined && e.startedAt !== undefined ? { startedAt: e.startedAt, ...(e.endedAt !== undefined ? { endedAt: e.endedAt } : {}) } : {}),
+  ...(e.usage ? { usage: e.usage } : {}),
+  ...(e.costUsd !== undefined ? { costUsd: e.costUsd } : {}),
+  ...(e.cards ? { cards: e.cards } : {}),
+  ...(!t.images && e.images ? { images: e.images } : {}),
+  ...(e.error ? { error: e.error } : {}),
+  ...(e.end !== "done" ? { end: e.end } : {}),
+});
+
+const closingText = (t: DevTurn): string => {
+  const last = t.steps.findLast((s) => s.kind === "text");
+  return last?.kind === "text" ? last.text.trim() : "";
+};
+
+/** The turn that holds message `seq` of the transcript route (what a search hit names); null when it is not there. */
+export function turnOfMessage(messages: HistoryMessage[], seq: number, turns: DevTurn[]): string | null {
+  const m = messages[seq];
+  if (!m) return null;
+  const said = m.role === "user" ? m.text : (m.steps?.findLast((s) => s.kind === "text")?.text ?? m.text);
+  // The same words may be said twice: the hit's is the nth message that says them.
+  const same = messages.slice(0, seq).filter((x) => x.role === m.role && x.text === m.text).length;
+  const holds = (t: DevTurn) => (m.role === "user" ? !!t.person?.includes(said) || t.steps.some((s) => s.kind === "steer" && s.text.includes(said)) : t.steps.some((s) => s.kind === "text" && s.text.includes(said)));
+  const all = said.trim() ? turns.filter(holds) : [];
+  return (all[same] ?? all.at(-1))?.id ?? null;
+}
+
+/**
+ * Children no turn names (started from elsewhere, or by a command the transcript does not mark): under
+ * the turn that was going when each began, else under the newest. `named`: the sessions and runs the turns name.
+ */
+export function placeChildren(children: ConversationView[], named: ReadonlySet<string>, turns: DevTurn[]): Map<string, ConversationView[]> {
+  const by = new Map<string, ConversationView[]>();
+  if (!turns.length) return by;
+  for (const c of children.toSorted((a, b) => a.createdAt - b.createdAt)) {
+    if (named.has(c.sid ?? "") || named.has(c.runId ?? "")) continue;
+    const at = turns.findLast((t) => t.startedAt !== undefined && t.startedAt <= c.createdAt) ?? turns.at(-1)!;
+    by.set(at.id, [...(by.get(at.id) ?? []), c]);
+  }
+  return by;
+}
+
+/** Calls the agent was not allowed to make in a turn that could not ask (docs/panel.md#chat), each tool once. */
+export function deniedTools(turn: DevTurn): string[] {
+  const refused = turn.steps.filter((s): s is ToolStep => s.kind === "tool" && s.state === "failed" && /requires approval|permission|not granted|denied/i.test(s.output));
+  const answered = turn.steps.some((s) => s.kind === "approval" && s.state === "denied");
+  return answered ? [] : [...new Set(refused.map((s) => s.name))];
+}
+
+/** The calls the person refused, or that were stopped while they still asked: nothing of them ran. Live the request tells it, in a transcript the words the agent was given (runtimes/claude-live.ts). */
+export function refusedCalls(steps: DevStep[]): ToolStep[] {
+  const asked = steps.flatMap((s) => (s.kind === "approval" && !s.questions?.length && (s.state === "denied" || s.state === "cancelled") ? [s.title] : []));
+  return steps.filter((s): s is ToolStep => s.kind === "tool" && s.state !== "completed" && (s.output.startsWith("The user declined this action") || asked.some((what) => !!what && (what === s.input.command || what === filePath(s.input)))));
+}
+
+/**
+ * The apps a turn made, built or changed, for "open it beside": a file under the app's source or
+ * package, or a `space app` command that names it. Only apps the panel lists.
+ */
+export function touchedApps<A extends Pick<AppInfo, "name" | "peer">>(turn: DevTurn, apps: A[], machine: string | null): A[] {
+  const names = new Set<string>();
+  for (const f of turnChanges(turn)) {
+    const m = /(?:^|\/)(?:apps|app-src)\/([a-z0-9][a-z0-9-]*)\//.exec(f.path);
+    if (m) names.add(m[1]!);
+  }
+  for (const s of turn.steps) {
+    if (s.kind !== "tool" || s.state === "failed" || toolKind(s.name) !== "bash" || typeof s.input.command !== "string") continue;
+    for (const m of s.input.command.matchAll(/\bspace\s+app\s+(?:create|build|install|upgrade|new)\s+(?:--?\S+\s+)*([a-z0-9][a-z0-9-]*)/g)) names.add(m[1]!);
+  }
+  return apps.filter((a) => names.has(a.name) && (a.peer ?? null) === machine);
+}
+
+/** What a step is about, in a few words: the command's own description, a file's name, a search. */
+export function stepAbout(step: DevStep | undefined): string {
+  if (step?.kind !== "tool") return "";
+  const first = (v: unknown) => (typeof v === "string" ? (v.split("\n").find((l) => l.trim())?.trim() ?? "") : "");
+  const path = filePath(step.input);
+  const about = first(step.input.description) || (path ? path.replace(/\\/g, "/").split("/").pop()! : "") || first(step.input.command) || first(step.input.pattern) || first(step.input.query) || first(step.input.url) || step.name.replace(/^mcp__(.+?)__/, "$1 ");
+  return about.length > 80 ? `${about.slice(0, 79)}…` : about;
+}
+
+/** How a request reads: which question heads it, the thing it is about, and why. */
+export type AskWords = { head: "run" | "change" | "open" | "use" | "title"; name: string; what: string; why: string };
+export function askWords(step: Pick<Step<"approval">, "name" | "title" | "detail">): AskWords {
+  const kind = toolKind(step.name);
+  const rest = { name: step.name, what: step.title, why: step.detail };
+  if (kind === "bash") return { head: "run", ...rest };
+  if (kind === "edit" || kind === "write") return { head: "change", ...rest };
+  if (kind === "web") return { head: "open", ...rest };
+  // The Space's own requests are written as a question already.
+  if (!step.name || /^(tool|space)$/i.test(step.name)) return { head: "title", name: step.name, what: "", why: step.detail, ...(step.title ? { name: step.title } : {}) };
+  return { head: "use", ...rest, name: step.name.replace(/^mcp__(.+?)__/, "$1 · ") };
+}
+
+/** Background work whose end the job list knows (docs/panel.md#chat): the call that started it takes that state. */
+export function withJobs(turn: DevTurn, jobs: Pick<ChatJob, "toolUseId" | "status">[]): DevTurn {
+  let changed = false;
+  const steps = turn.steps.map((s) => {
+    if (s.kind !== "tool" || s.state !== "background") return s;
+    const end = jobs.find((j) => j.toolUseId === s.id)?.status;
+    if (!end || end === "running") return s;
+    changed = true;
+    return { ...s, state: end };
+  });
+  return changed ? { ...turn, steps } : turn;
+}

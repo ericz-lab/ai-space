@@ -61,7 +61,7 @@ const TurnView = memo(function TurnView({ turn, onAnswer, onFork, last, onRewind
   const rewind = onRewind && turn.uuid ? <button type="button" className="develop-copy" title={t("develop.rw.hereHint")} onClick={() => onRewind(turn)}>{t("develop.rw.here")}</button> : null;
   return (
     <>
-      {turn.person !== null && <PersonMessage text={turn.person} extra={rewind} />}
+      {turn.person !== null && <PersonMessage text={turn.person} images={turn.images} extra={rewind} />}
       <AgentTurn turn={turn} onAnswer={onAnswer} onFork={onFork} last={last} />
     </>
   );

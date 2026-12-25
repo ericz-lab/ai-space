@@ -85,6 +85,18 @@ Read at `earendil-works/pi` commit `cd9c7cd` (2026-12-25), `apps/roam`; MIT lice
 
 Orders' voice capture, schedules, goals and races stay features of the Server. A captured order becomes a message in a Space conversation, chosen by the same topic routing.
 
+### As built: the conversation
+
+`src/web/shell/Talk.tsx` draws any row of the conversation list with Develop's transcript and message box; what differs is where its turns are read and sent.
+
+- **A turn at rest** is the person's words, one line for the work ("Read 3 files, ran a command, 48s", which opens into the steps), and the closing words. What must be seen stands below the line in the order it came: a thing shown, a child, a request.
+- **`[[show kind:id]]`** on a line of a tool's output, or of the agent's words, is drawn there; over the conversation, once, in the newest turn that names it.
+- **A child** is one block: who works on it, how it stands, and what it asks, which is answered on the child's own run. A child no step names stands under the turn it began in.
+- **Permission.** The box shows the level the Space sets for the place until the person picks another, and the pick stays with the conversation in this browser. "Ask first" is sent as `permissionMode: "default"`: a turn that names no mode takes the Space's own. A peer decides for its own agents, so there the box begins at "Ask first".
+- **The first message** gives the conversation its address from `x-conversation-id`. The run belongs to the Space and is followed by its id, so nothing of the answer is lost. A Space that names no id shows the conversation at the start until the list has its row.
+- **Messages while a turn runs** go into it where the runtime takes them, else they wait, and go as one when it ends, also when the conversation was left.
+- **What is written elsewhere:** a group is written to in Orders, and a conversation of which only the words are left is read, not continued.
+
 ## Conversations
 
 ### The record

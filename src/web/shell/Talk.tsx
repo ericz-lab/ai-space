@@ -1,4 +1,309 @@
-/** A conversation, or the start of one (`id` null): messages and the message box. `compact`: a child shown in the right pane. */
-export default function Talk(_: { id: string | null; agent?: string; machine?: string; compact?: boolean }) {
-  return null;
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ConversationList, ConversationPatch, ConversationView } from "../../space/conversations/types.ts";
+import { getJson, sendJson } from "../api.ts";
+import type { ApprovalScope } from "../../space/runtimes/types.ts";
+import { postAnswer, steerRun, stopRunAt } from "../run-follow.ts";
+import { type Permission, type Turn, forkSession, patchSession } from "../develop/develop-api.ts";
+import { type RewindDone, undoRewind } from "../develop/develop-rewind-api.ts";
+import type { DevTurn } from "../develop/develop-turns.ts";
+import { toolKind } from "../develop/develop-turns.ts";
+import { RewindDialog, RewindStrip, useRewindState } from "../develop/DevelopRewind.tsx";
+import { PersonMessage } from "../develop/transcript/Turn.tsx";
+import { DevelopTodoBar } from "../develop/transcript/TodoTool.tsx";
+import { useLang } from "../i18n.ts";
+import { EmptyState, Loading } from "../States.tsx";
+import { useShell } from "./context.ts";
+import Start from "./Start.tsx";
+import { StateMark } from "./TalkBlocks.tsx";
+import TalkComposer from "./TalkComposer.tsx";
+import TalkHead from "./TalkHead.tsx";
+import TalkTranscript from "./TalkTranscript.tsx";
+import { useAgent, useDevelopSession, useJobs, useLevel, useSessionModel, useTalk } from "./talk-live.ts";
+import { type Choice, adopt, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, reachOf, readChoice, setQueue, settingsOf, startOn, started, unwatchQueue, useHit, useKnown, useWords, watchQueue, writeChoice } from "./talk-state.ts";
+import { personText, turnOfMessage } from "./talk-turns.ts";
+
+/**
+ * Any conversation (docs/unified-shell.md#the-shell): a chat with an agent here or on a peer, an
+ * Orders topic, a Develop session; without an id, the start. One transcript, one box.
+ */
+export default function Talk({ id, agent, machine, compact = false }: { id: string | null; agent?: string; machine?: string; compact?: boolean }) {
+  const { t } = useLang();
+  const shell = useShell();
+  // A Space that names no conversation for a chat's answer: shown here until its row is in the list.
+  const [standIn, setStandIn] = useState<string | null>(null);
+  useEffect(() => setStandIn(null), [id, agent, machine]);
+  const shown = id ?? standIn;
+  const fresh = useKnown(shown ?? "").fresh;
+  const listed = shell.conversations.find((c) => c.id === shown);
+  const known = useKnown(standIn ?? "");
+  const grown = standIn ? shell.conversations.find((c) => (!!known.started && c.runId === known.started.runId) || (!!known.sid && c.sid === known.sid && c.agent === known.fresh?.agent)) : undefined;
+  useEffect(() => {
+    if (!standIn || !grown) return;
+    adopt(standIn, grown.id);
+    writeChoice(grown.id, readChoice(standIn));
+    writeChoice(standIn, {});
+    shell.go({ at: "talk", id: grown.id });
+  }, [standIn, grown?.id]);
+  useEffect(() => {
+    if (listed && fresh) dropFresh(listed.id);
+  }, [listed, fresh]);
+  const last = useRef(listed);
+  if (listed) last.current = listed;
+  const found = useUnlisted(shown && !listed && !fresh ? shown : null);
+  if (!shown) return <Start agent={agent} machine={machine} onStandIn={setStandIn} />;
+  // Just archived, it stays as it is while its row is read.
+  const view = listed ?? fresh ?? (found === undefined && last.current?.id === shown ? last.current : found);
+  if (view?.group) return <Group view={view} />;
+  if (view) return <Conversation key={view.id} view={view} compact={compact} />;
+  if (found === undefined) return <div className="tk"><Loading /></div>;
+  return <div className="tk"><EmptyState title={t("talk.gone")} hint={t("talk.goneHint")} action={{ label: t("talk.startNew"), onClick: () => shell.go({ at: "start" }) }} /></div>;
+}
+
+/** A conversation the list leaves out: archived, or gone (null); undefined while it is asked for. */
+function useUnlisted(id: string | null): ConversationView | null | undefined {
+  const { conversations } = useShell();
+  const [held, setHeld] = useState<{ id: string; view: ConversationView | null } | null>(null);
+  useEffect(() => {
+    if (!id) return;
+    let gone = false;
+    // One that was found stays when a later read fails.
+    getJson<ConversationList>("/api/conversations?archived=1").then((d) => !gone && setHeld({ id, view: d.conversations.find((c) => c.id === id) ?? null }), () => !gone && setHeld((h) => (h?.id === id ? h : { id, view: null })));
+    return () => {
+      gone = true;
+    };
+  }, [id, conversations]);
+  return held?.id === id ? held?.view : undefined;
+}
+
+/** Several agents answer a group, and Orders is where it is written to (docs/orders.md#groups). */
+function Group({ view }: { view: ConversationView }) {
+  const { t } = useLang();
+  const shell = useShell();
+  return <div className="tk"><EmptyState title={view.title || t("talk.untitled")} hint={t("talk.group")} action={{ label: t("talk.openOrders"), onClick: () => shell.go({ at: "tool", name: "orders", ...(view.ref !== null ? { ref: String(view.ref) } : {}) }) }} /></div>;
+}
+
+/** Words added to a running turn, until the agent has read them. */
+type Added = { text: string; run: string };
+
+function Conversation({ view, compact }: { view: ConversationView; compact: boolean }) {
+  const { t } = useLang();
+  const shell = useShell();
+  const k = useKnown(view.id);
+  const words = useWords(view.id);
+  const agent = useAgent(shell.agents, view);
+  const { session, error: sessionError, reload: reloadSession, put: putSession } = useDevelopSession(view);
+  const reach = useMemo(() => reachOf({ ...view, sid: view.sid ?? k.sid ?? null }, session?.forkOf ?? null), [view.id, view.source, view.agent, view.machine, view.sid, view.ref, k.sid, session?.forkOf]);
+  const jobs = useJobs(reach);
+  const refresh = () => {
+    shell.reload();
+    reloadSession();
+  };
+  const talk = useTalk(view, reach, jobs, refresh);
+  const { running, runId, live } = talk;
+
+  // What the next message goes with.
+  const [choice, setChoice] = useState<Choice>(() => readChoice(view.id));
+  const level = useLevel(view.agent, session?.projectId ?? null, view.machine);
+  const settings = settingsOf(session, choice, level);
+  const change = (patch: { model?: string | null; permission?: Permission; effort?: string | null }) => {
+    if (session) return void patchSession(session.id, patch).then((d) => putSession(d.session), (e: Error) => setNote(e.message));
+    const next = { ...choice, ...patch };
+    setChoice(next);
+    writeChoice(view.id, next);
+  };
+  const [note, setNote] = useState("");
+  const [menuAt, setMenuAt] = useState<string | null>(null);
+  const [asked, setAsked] = useState(false);
+  useEffect(() => {
+    if (menuAt !== null) setAsked(true);
+  }, [menuAt]);
+  const sessionModel = useSessionModel(reach, asked);
+
+  // Shown and seen: no longer unread.
+  const [seen, setSeen] = useState(() => !document.hidden);
+  useEffect(() => {
+    const look = () => setSeen(!document.hidden);
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, []);
+  useEffect(() => {
+    if (seen && view.unread) void sendJson("PATCH", `/api/conversations/${encodeURIComponent(view.id)}`, { read: true } satisfies ConversationPatch).then(shell.reload, () => {});
+  }, [seen, view.unread, view.id]);
+
+  // Messages: into the running turn where it takes them, else after it; the queue goes when the turn ends.
+  const [added, setAdded] = useState<Added[]>([]);
+  const [sent, setSent] = useState(0);
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => setStopping(false), [runId, running]);
+  const latest = useRef({ reach, settings, runId, running });
+  latest.current = { reach, settings, runId, running };
+  const begin = async (turn: Turn, over = settings): Promise<string | null> => {
+    try {
+      const { run } = await startOn(reach, over, turn);
+      if (run) started(view.id, run, view.runId);
+      else if (turn.images.length > 1) setNote(t("talk.oneImage"));
+      refresh();
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
+  const send = async (turn: Turn): Promise<string | null> => {
+    setNote("");
+    setSent((n) => n + 1);
+    if (!running || !runId) return begin(turn);
+    const refused = await steerRun(reach.base, runId, turn.message, turn.images.length ? turn.images : undefined);
+    if (refused) setQueue(view.id, (q) => [...q, turn]);
+    else setAdded((a) => [...a, { text: turn.message, run: runId }]);
+    return null;
+  };
+  useEffect(() => {
+    if (!running && k.queue.length && k.refused === undefined) void drain(reach, settings, view.runId).then(refresh);
+  }, [running, k.queue.length, k.refused]);
+  // Left with messages waiting: they still go when the turn ends.
+  useEffect(() => {
+    unwatchQueue(view.id);
+    return () => {
+      const now = latest.current;
+      if (now.running && now.runId && knownOf(view.id).queue.length) watchQueue(now.reach, now.settings, now.runId);
+    };
+  }, [view.id]);
+  const read = new Set([...(talk.history ?? []).slice(-3), ...(live ? [live] : [])].flatMap((x) => [...x.steps.flatMap((s) => (s.kind === "steer" ? [s.text.trim()] : [])), x.person?.trim() ?? ""]));
+  const waiting = added.filter((a) => !read.has(a.text.trim()));
+  // Read once is read: a transcript may not name what was added to its turn.
+  useEffect(() => {
+    if (waiting.length < added.length) setAdded(waiting);
+  }, [waiting.length, added.length]);
+  const stop = () => {
+    if (!runId) return;
+    setStopping(true);
+    stopRunAt(reach.base, runId).catch((e: Error) => (setStopping(false), setNote(e.message)));
+  };
+  const answer = async (requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: ApprovalScope) => {
+    const failed = runId ? await postAnswer(reach.base, runId, requestId, decision, answers, scope) : null;
+    shell.reload();
+    return failed;
+  };
+  /** The turn was refused a tool it could not ask for: the next one may, and is asked to go on. */
+  const allow = (tools: string[]) => {
+    const files = tools.every((x) => toolKind(x) === "edit" || toolKind(x) === "write");
+    const permission = files && settings.permission !== "edit" ? "edit" : "full";
+    change({ permission });
+    void begin({ message: t("talk.retryMessage"), images: [] }, { ...settings, permission }).then((e) => e && setNote(e));
+  };
+
+  // Its own record.
+  const patch = (p: ConversationPatch) => void sendJson("PATCH", `/api/conversations/${encodeURIComponent(view.id)}`, p).then(shell.reload, (e: Error) => setNote(e.message));
+  const [awaited, setAwaited] = useState<{ source: ConversationView["source"]; ref: number } | null>(null);
+  const copy = awaited && shell.conversations.find((c) => c.source === awaited.source && c.ref === awaited.ref && c.machine === null);
+  useEffect(() => {
+    if (copy) shell.go({ at: "talk", id: copy.id });
+  }, [copy?.id]);
+  const fork = () => {
+    if (view.source === "chat" || view.machine) {
+      primeStart({ forkOf: { ...view, sid: reach.sid } });
+      return shell.go({ at: "start", agent: view.agent, ...(view.machine ? { machine: view.machine } : {}) });
+    }
+    if (view.ref === null) return;
+    const made = view.source === "develop" ? forkSession(view.ref).then((d) => d.session.id) : sendJson<{ topic: { id: number } }>("POST", `/api/orders/topics/${view.ref}/fork`).then((d) => d.topic.id);
+    made.then((ref) => (setAwaited({ source: view.source, ref }), shell.reload()), (e: Error) => setNote(e.message));
+  };
+  // What cannot be gone on with here: words kept of a lost session, a conversation whose agent is gone.
+  const closed = talk.kept ? t("talk.kept") : "";
+  const canFork = !talk.kept && !!reach.sid && !running && !(view.source === "develop" && !!view.machine);
+
+  // A Develop session goes back to an earlier message (docs/develop.md#checkpoints-and-rewind).
+  const rewind = useRewindState(session);
+  const [rewinding, setRewinding] = useState<DevTurn | null>(null);
+  const [undoing, setUndoing] = useState(false);
+  const rewound = (d: RewindDone) => {
+    setRewinding(null);
+    forgetEnded(view.id);
+    setNote(d.exact ? "" : `${t("develop.rw.notExact")}: ${d.differ.slice(0, 5).join(", ")}`);
+    rewind.reload();
+    refresh();
+  };
+
+  // A search hit's message.
+  const hit = useHit();
+  const [reveal, setReveal] = useState<string | null>(null);
+  useEffect(() => {
+    if (hit?.key !== view.id || !talk.history) return;
+    setReveal(turnOfMessage(talk.messages, hit.seq, talk.history));
+    hitDone();
+  }, [hit, talk.history]);
+
+  const turns = useMemo(() => [...(talk.history ?? []), ...(live ? [live] : [])], [talk.history, live]);
+  const key = view.source === "develop" && view.ref !== null && !view.machine ? view.ref : view.id;
+  return (
+    <div className={`tk${compact ? " compact" : ""}`}>
+      <TalkHead view={view} agent={agent} compact={compact} settings={settings} onSettings={change} session={session ?? sessionModel} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} menuAt={menuAt} onMenuAt={setMenuAt} />
+      <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} onAnswer={answer} onAllow={allow} {...(session ? { onRewind: setRewinding, rewinds: rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
+        {view.source === "topic" && !reach.sid && view.ref !== null && !view.machine && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}
+        {waiting.map((a, i) => (
+          <div key={i} className="tk-waiting">
+            <PersonMessage text={a.text} />
+            <small>
+              {t(running && a.run === runId ? "talk.added" : "talk.unread")}
+              {!(running && a.run === runId) && <button type="button" className="tk-quiet" onClick={() => (setAdded((all) => all.filter((x) => x !== a)), void send({ message: a.text, images: [] }).then((e) => e && setNote(e)))}>{t("talk.sendAgain")}</button>}
+            </small>
+          </div>
+        ))}
+        {running && !live && talk.link !== "lost" && <p className="tk-workline tk-starting"><StateMark state="working" /><span>{t("talk.working")}</span></p>}
+        {talk.link === "lost" && running && <p className="tk-note" role="status">{t("talk.lost")}<button type="button" className="tk-pill" onClick={() => (talk.again(), refresh())}>{t("talk.again")}</button></p>}
+        {!running && view.state === "failed" && talk.error && !turns.at(-1)?.error && <p className="tk-error" role="alert">{talk.error}</p>}
+      </TalkTranscript>
+      <div className="tk-foot">
+        {rewind.state?.open && !running && (
+          <RewindStrip record={rewind.state.open} busy={undoing} onUndo={() => {
+            if (!session) return;
+            setUndoing(true);
+            undoRewind(session.id).then(rewound, (e: Error) => setNote(e.message)).finally(() => setUndoing(false));
+          }} />
+        )}
+        <DevelopTodoBar turns={turns} running={!!live} />
+        {session?.missing && <p className="tk-error" role="alert">{t("develop.missing", { path: session.cwd })}</p>}
+        {sessionError && <p className="tk-error" role="alert">{t("talk.noSession", { error: sessionError })}</p>}
+        {k.refused !== undefined && k.queue.length > 0 && <p className="tk-error" role="alert">{t("talk.queueWaits", { error: k.refused })}<button type="button" className="tk-quiet" onClick={() => setQueue(view.id, (q) => q)}>{t("talk.again")}</button></p>}
+        {note && <p className="tk-error" role="alert">{note}</p>}
+        {closed ? <p className="tk-note">{closed}</p> : <TalkComposer
+          session={{ id: key, sid: reach.sid, missing: session?.missing ?? false, runtime: session?.runtime ?? sessionModel?.runtime ?? null }}
+          develop={typeof key === "number" ? key : null}
+          settings={settings}
+          agent={agent}
+          running={running}
+          report={talk.report}
+          usage={session?.usage ? { costUsd: session.usage.costUsd ?? undefined, contextTokens: session.usage.contextTokens ?? undefined, contextWindow: session.usage.contextWindow ?? undefined } : undefined}
+          placeholder={t("talk.reply")}
+          autoFocus={!compact && !matchMedia("(pointer: coarse)").matches}
+          prefill={words}
+          onSend={send}
+          onQueue={(turn) => setQueue(view.id, (q) => [...q, turn])}
+          onStop={stop}
+          stopping={stopping}
+          onSettings={change}
+          onPill={setMenuAt}
+          queue={k.queue}
+          onQueueChange={(q) => setQueue(view.id, q)}
+          prompts={turns.flatMap((x) => personText(x) ?? [])}
+          onNew={() => shell.go({ at: "start", agent: view.agent, ...(view.machine ? { machine: view.machine } : {}) })}
+          {...(canFork ? { onFork: fork } : {})}
+        />}
+      </div>
+      {session && rewinding && <RewindDialog session={session} turn={rewinding} onClose={() => setRewinding(null)} onDone={rewound} />}
+    </div>
+  );
+}
+
+/** A topic whose lead has not begun: the words it was given. */
+function TopicOrders({ topic, mark }: { topic: number; mark: number }) {
+  const [orders, setOrders] = useState<{ id: number; text: string }[]>([]);
+  useEffect(() => {
+    let gone = false;
+    getJson<{ orders: { id: number; text: string }[] }>(`/api/orders/topics/${topic}`).then((d) => !gone && setOrders(d.orders), () => {});
+    return () => {
+      gone = true;
+    };
+  }, [topic, mark]);
+  return <>{orders.map((o) => <PersonMessage key={o.id} text={o.text} />)}</>;
 }

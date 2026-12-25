@@ -1,0 +1,126 @@
+import { describe, expect, test } from "bun:test";
+import type { ConversationView } from "../../space/conversations/types.ts";
+import type { DevStep, DevTurn } from "../develop/develop-turns.ts";
+import { askWords, deniedTools, layTurn, layTurns, personText, placeChildren, refusedCalls, showLines, splitAtRuns, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
+
+const C1 = "component:0b9d5a10-0000-4000-8000-000000000001";
+let n = 0;
+const text = (t: string, live = false): DevStep => ({ kind: "text", id: `x${++n}`, text: t, live });
+const tool = (name: string, input: Record<string, unknown>, output = "", state: "completed" | "failed" = "completed"): DevStep => ({ kind: "tool", id: `c${++n}`, name, input, output, state, children: [] });
+const turn = (person: string | null, steps: DevStep[], over: Partial<DevTurn> = {}): DevTurn => ({ id: `turn${++n}`, person, steps, end: "done", ...over });
+const kinds = (t: DevTurn) => layTurn(t).blocks.map((b) => (b.kind === "text" ? b.text : b.kind));
+
+describe("a turn as the shell draws it", () => {
+  test("what was said on the way and the calls fold into the work; the closing words stay", () => {
+    const l = layTurn(turn("go", [text("Let me look."), tool("Read", { file_path: "/a.ts" }), text("Found it."), text("Done.")]));
+    expect(l.work.map((s) => s.kind)).toEqual(["text", "tool"]);
+    expect(l.blocks.map((b) => b.kind === "text" && b.text)).toEqual(["Found it.", "Done."]);
+  });
+
+  test("a turn that ended on a call still says the last thing it said", () => {
+    expect(kinds(turn("go", [text("Building now."), tool("Bash", { command: "make" })]))).toEqual(["Building now."]);
+  });
+
+  test("a running turn shows its newest words only", () => {
+    expect(kinds(turn("go", [text("First."), tool("Bash", { command: "ls" }), text("Second.", true)], { end: "running" }))).toEqual(["Second."]);
+  });
+
+  test("a line a tool printed shows the thing where it came, once", () => {
+    const t = turn("go", [tool("Bash", { command: "space component save a" }, `saved\n[[show ${C1}]]\n[[show ${C1}]]`), text("Here it is.")]);
+    expect(kinds(t)).toEqual(["show", "Here it is."]);
+  });
+
+  test("over the conversation it stands in the newest turn that shows it", () => {
+    const show = () => tool("Bash", { command: "save" }, `[[show ${C1}]]`);
+    expect(layTurns([turn("a", [show(), text("one")]), turn("b", [show(), text("two")])]).map((l) => l.blocks.map((b) => b.kind))).toEqual([["text"], ["show", "text"]]);
+  });
+
+  test("the words lose their show lines, and an unknown kind is left as words", () => {
+    expect(showLines(`Look:\n[[show ${C1}]]\nthere`).text).not.toContain("[[");
+    expect(showLines("[[show page:1]]")).toEqual({ shown: [], text: "[[show page:1]]" });
+  });
+
+  test("a waiting request stands on its own, an answered one is work", () => {
+    const ask = (state: "waiting" | "allowed"): DevStep => ({ kind: "approval", id: "r1", name: "Bash", title: "ls", detail: "", state, scopes: [] });
+    expect(kinds(turn("go", [ask("waiting")], { end: "running" }))).toEqual(["ask"]);
+    expect(layTurn(turn("go", [ask("allowed"), text("ok")])).work.map((s) => s.kind)).toEqual(["approval"]);
+  });
+});
+
+describe("the transcript with the turns seen here to their end", () => {
+  test("a turn takes what only the stream said, and its calls while the transcript still lacks them", () => {
+    const seen = turn("go", [tool("Bash", { command: "ls" }), text("ok")], { durationMs: 900, costUsd: 0.1 });
+    const [t, ...rest] = withEnded([turn("go", [text("ok")], { id: "h" })], [seen]);
+    expect(rest).toEqual([]);
+    expect(t).toMatchObject({ id: "h", durationMs: 900, costUsd: 0.1 });
+    expect(t!.steps).toHaveLength(2);
+  });
+
+  test("the same words said twice keep their own ends", () => {
+    const history = [turn("wait", [text("heard")], { id: "h1" }), turn("wait", [], { id: "h2" })];
+    const out = withEnded(history, [turn("wait", [text("heard")]), turn("wait", [], { end: "interrupted" })]);
+    expect(out.map((t) => [t.id, t.end])).toEqual([["h1", "done"], ["h2", "interrupted"]]);
+  });
+
+  test("one the transcript never gets is kept where it was seen", () => {
+    const out = withEnded([turn("a", [text("1")], { id: "h1" }), turn("c", [text("3")], { id: "h3" })], [turn("a", [text("1")]), turn("b", [], { end: "failed" }), turn("c", [text("3")])]);
+    expect(out.map((t) => t.person)).toEqual(["a", "b", "c"]);
+  });
+});
+
+test("a child no turn names stands under the turn it began in, else under the newest", () => {
+  const conv = (id: string, createdAt: number, sid: string | null = null): ConversationView => ({ id, machine: null, source: "chat", agent: "space/engineer", sid, ref: null, app: null, title: id, state: "working", runId: null, unread: false, pinned: false, archived: false, parentId: "p", createdAt, lastActiveAt: createdAt });
+  const turns = [turn("a", [], { id: "t1", startedAt: 100 }), turn("b", [], { id: "t2", startedAt: 200 })];
+  const placed = placeChildren([conv("k1", 150), conv("k2", 250), conv("k3", 160, "named"), conv("k0", 50)], new Set(["named"]), turns);
+  expect([...placed].map(([t, cs]) => [t, cs.map((c) => c.id)]).sort()).toEqual([["t1", ["k1"]], ["t2", ["k0", "k2"]]]);
+});
+
+test("an app is offered when the turn wrote its files or made it, and only one this machine lists", () => {
+  const apps = [{ name: "todo" }, { name: "notes" }, { name: "todo", peer: "david" }];
+  const wrote = turn("go", [tool("Write", { file_path: "/w/apps/todo/src/a.ts", content: "x" })]);
+  expect(touchedApps(wrote, apps, null)).toEqual([{ name: "todo" }]);
+  expect(touchedApps(wrote, apps, "david")).toEqual([{ name: "todo", peer: "david" }]);
+  expect(touchedApps(turn("go", [tool("Bash", { command: "space app build notes" })]), apps, null)).toEqual([{ name: "notes" }]);
+  expect(touchedApps(turn("go", [tool("Bash", { command: "space app build notes" }, "no", "failed"), tool("Read", { file_path: "/w/apps/todo/a.ts" })]), apps, null)).toEqual([]);
+});
+
+test("a refused call offers another try, but not one the person refused", () => {
+  const refused = tool("Bash", { command: "rm" }, "This command requires approval", "failed");
+  expect(deniedTools(turn("go", [refused, refused]))).toEqual(["Bash"]);
+  expect(deniedTools(turn("go", [refused, { kind: "approval", id: "r", name: "Bash", title: "rm", detail: "", state: "denied", scopes: [] }]))).toEqual([]);
+});
+
+test("a request is headed by what it would do; the Space's own by its question", () => {
+  expect(askWords({ name: "Bash", title: "ls", detail: "List" })).toMatchObject({ head: "run", what: "ls", why: "List" });
+  expect(askWords({ name: "Edit", title: "/a.ts", detail: "" }).head).toBe("change");
+  expect(askWords({ name: "mcp__mail__send", title: "to Ann", detail: "" })).toMatchObject({ head: "use", name: "mail · send" });
+});
+
+test("a search hit finds its turn, the second time the words were said too", () => {
+  const turns = [turn("hi", [text("hello")], { id: "t1" }), turn("hi", [text("again")], { id: "t2" })];
+  const messages = [{ role: "user" as const, text: "hi" }, { role: "ai" as const, text: "hello" }, { role: "user" as const, text: "hi" }, { role: "ai" as const, text: "again" }];
+  expect([0, 1, 2, 3, 9].map((i) => turnOfMessage(messages, i, turns))).toEqual(["t1", "t1", "t2", "t2", null]);
+});
+
+test("a command the person refused did not run, as the stream tells it and as the transcript does", () => {
+  const rm = (state: "completed" | "failed", output = "") => tool("Bash", { command: "rm -rf x" }, output, state);
+  const asked = (state: "allowed" | "denied"): DevStep => ({ kind: "approval", id: "a", name: "Bash", title: "rm -rf x", detail: "", state, scopes: [] });
+  expect(refusedCalls([rm("failed"), asked("denied")])).toHaveLength(1);
+  expect(refusedCalls([rm("failed", "The user declined this action.")])).toHaveLength(1);
+  expect(refusedCalls([rm("failed", "rm: x: No such file"), asked("allowed")])).toHaveLength(0);
+});
+
+test("words sent after a stopped turn are not a part of it, so neither turn is drawn twice", () => {
+  const steer = (t: string): DevStep => ({ kind: "steer", id: `s${++n}`, text: t });
+  const history = [turn("build", [tool("Bash", { command: "a" }), steer("hurry"), steer("test"), tool("Bash", { command: "b" }), text("ok")])];
+  const seen = [turn("build", [tool("Bash", { command: "a" })], { end: "interrupted" }), turn("test", [text("ok")])];
+  const split = splitAtRuns(history, ["build", "test"]);
+  expect(split.map((t) => [t.person, t.steps.length])).toEqual([["build", 2], ["test", 2]]);
+  expect(withEnded(split, seen).map((t) => t.person)).toEqual(["build", "test"]);
+  expect(splitAtRuns(history, ["other"])).toEqual(history);
+});
+
+test("a brief is drawn without its label; a result keeps the line it is known by", () => {
+  expect(personText(turn("〔Delegation #3 · from the Director〕\nBuild it", []))).toBe("Build it");
+  expect(personText(turn("〔Delegation #3 · engineer · done〕\nBuilt", []))).toStartWith("〔Delegation #3");
+});

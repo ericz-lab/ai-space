@@ -193,8 +193,17 @@ function chatCases(name: string, follow: ChatFollow) {
     });
 
     test("a refused reattach without a reason rejects with its status", async () => {
-      answer([new Response("oops", { status: 502 })]);
-      await expect(run({ runId: "r1" }).done).rejects.toThrow("HTTP 502");
+      answer([new Response("oops", { status: 500 })]);
+      await expect(run({ runId: "r1" }).done).rejects.toThrow("HTTP 500");
+    });
+
+    test("a machine that is away for a moment (502 to 504) is asked again, and gives its reason when it stays away", async () => {
+      const away = () => Response.json({ ok: false, error: "peer box unreachable" }, { status: 502 });
+      answer([away(), new Response("starting", { status: 503 }), sse("data: {\"type\":\"done\"}\n\n")]);
+      expect(await run({ runId: "r1" }).done).toBe("r1");
+      expect(waits).toEqual([1000, 2000]);
+      answer(Array.from({ length: 6 }, away));
+      await expect(run({ runId: "r1" }).done).rejects.toThrow("peer box unreachable");
     });
 
     test("before the run has an id nothing is retried: a failed first request or a dropped first stream rejects", async () => {

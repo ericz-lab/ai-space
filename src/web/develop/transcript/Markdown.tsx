@@ -1,6 +1,7 @@
 import { mdHtml } from "../../chat-markdown.ts";
 import { useCopied } from "../../clipboard.ts";
 import { useLang } from "../../i18n.ts";
+import { useTranscriptActions } from "./context.ts";
 
 /**
  * A reply's Markdown with its code blocks drawn apart: the language the fence names as a label and a
@@ -63,9 +64,10 @@ export function CodeBlock({ lang, code }: { lang: string; code: string }) {
 }
 
 export default function Markdown({ text, live }: { text: string; live?: boolean }) {
+  const { md } = useTranscriptActions();
   return (
     <div className={`md develop-md${live ? " live" : ""}`}>
-      {splitFences(text).map((p, i) => (p.kind === "code" ? <CodeBlock key={i} lang={p.lang} code={p.code} /> : <div key={i} dangerouslySetInnerHTML={{ __html: mdHtml(p.text) }} />))}
+      {splitFences(text).map((p, i) => (p.kind === "code" ? <CodeBlock key={i} lang={p.lang} code={p.code} /> : <div key={i} dangerouslySetInnerHTML={{ __html: mdHtml(p.text, md) }} />))}
     </div>
   );
 }

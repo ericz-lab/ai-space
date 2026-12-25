@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { COUNT_ORDER, foldTurn, turnChanges, turnCounts, turnDuration, type DevTurn, type TurnCounts } from "../develop-turns.ts";
+import { type ChatImage, imageURL } from "../../chat-images.ts";
 import { fmtDuration, fmtTokensShort } from "../../format.ts";
 import { useLang } from "../../i18n.ts";
 import type { Key } from "../../messages.ts";
@@ -62,13 +63,14 @@ export function useNow(on: boolean): number {
 }
 
 /** The person's message, with Copy on hover or focus (a long press on a phone). */
-export function PersonMessage({ text, extra }: { text: string; /** Rewind: more message actions ("Rewind to here"). */ extra?: ReactNode }) {
+export function PersonMessage({ text, images = [], extra }: { text: string; /** The pictures sent with it. */ images?: ChatImage[]; /** Rewind: more message actions ("Rewind to here"). */ extra?: ReactNode }) {
   const { t } = useLang();
   // Elements picked in the Preview tab travel as a block after the words: drawn as chips.
   const picked = useMemo(() => parsePicked(text), [text]);
   return (
     <div className="develop-msg-wrap person">
       <div className="msg user develop-person">
+        {images.length > 0 && <span className="develop-person-images">{images.map((im, i) => <img key={i} src={imageURL(im)} alt={im.name} />)}</span>}
         {picked ? (
           <>
             {picked.words}

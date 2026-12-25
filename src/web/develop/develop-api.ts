@@ -9,6 +9,7 @@ import type { NotifySetting, Permission } from "../../space/develop/store.ts";
 import type { ChatImage } from "../chat-images.ts";
 import { getJson, sendJson } from "../api.ts";
 import { agentPath } from "../run-follow.ts";
+import type { HistoryMessageLike } from "./develop-turns.ts";
 
 /**
  * The Develop page's reads and writes (docs/develop.md#routes): its own routes under
@@ -17,7 +18,9 @@ import { agentPath } from "../run-follow.ts";
  * (src/space/develop/) as type-only imports, so the page's bundle carries none of its code.
  */
 
-export type { CliUnavailable, CliView, DirListing, FileHit, LimitView, NotifySetting, Permission, ProjectView, RuntimeFeatures, SessionState, SessionView, StatusSummary };
+export type { CliUnavailable, CliView, DirListing, FileHit, FileSearch, LimitView, NotifySetting, Permission, ProjectView, RuntimeFeatures, SessionState, SessionView, StatusSummary };
+/** What names a conversation to the message box, the transcript and the picks: a Develop session's number, or a conversation's id in the shell. */
+export type SessionKey = number | string;
 export const PERMISSIONS: Permission[] = ["ask", "edit", "plan", "full"];
 
 // Chat or CLI (docs/develop.md#chat-or-cli)
@@ -39,7 +42,7 @@ export const recreateWorktree = (id: number) => sendJson<{ session: SessionView 
 export const watchUrl = (open: number | null) => `/api/develop/watch${open ? `?open=${open}` : ""}`;
 
 /** A transcript message as `GET …/sessions/:sid` answers it. */
-export type HistoryMessage = { role: "user"; text: string; /** Codex: the turn it belongs to. */ turnId?: string } | { role: "ai"; text: string; steps?: import("../chat-steps.ts").HistoryStep[] };
+export type HistoryMessage = HistoryMessageLike;
 
 /** A run as `GET …/runs/:id` answers it. */
 export type RunView = { id: string; status: "running" | "done" | "error" | "stopped" | "timeout" | "interrupted"; message: string; error: string | null; startedAt: number; finishedAt: number | null };
@@ -60,7 +63,8 @@ export const loadBranches = (project: number) => getJson<{ branches: string[] }>
 /** One session, for an open one the list leaves out (archived). */
 export const loadSession = (id: number) => getJson<{ session: SessionView }>(`/api/develop/sessions/${id}`);
 export const patchSession = (id: number, patch: { title?: string; pinned?: boolean; archived?: boolean; read?: boolean; model?: string | null; permission?: Permission; effort?: string | null }) => sendJson<{ session: SessionView }>("PATCH", `/api/develop/sessions/${id}`, patch);
-export const loadTranscript = (sid: string) => getJson<{ messages: HistoryMessage[] }>(`${developerBase}/sessions/${encodeURIComponent(sid)}`);
+/** An agent's transcript route: the Developer's unless `base` names another agent's (the shell's conversations). */
+export const loadTranscript = (sid: string, base = developerBase) => getJson<{ messages: HistoryMessage[]; /** The runtime has no record any more: the words the search index kept, to be read only. */ archivedText?: true }>(`${base}/sessions/${encodeURIComponent(sid)}`);
 // ---------------------------------------------------------------- the transcript (docs/develop.md#transcript)
 /** The session's Claude Code transcript lines; `events: null` when it keeps none (read the agent's route then). */
 // Transcript figures: `marks` (a Codex turn's snapshot and figures by its id) and `cutAfter` when `events` is null
@@ -68,7 +72,7 @@ export const loadDevelopTranscript = (id: number) => getJson<{ events: unknown[]
 /** Fork from here: a new session on a copy of this one's conversation. */
 export const forkSession = (id: number) => sendJson<{ session: SessionView }>("POST", `/api/develop/sessions/${id}/fork`);
 
-export const loadRun = (runId: string) => getJson<{ run: RunView }>(`${developerBase}/runs/${encodeURIComponent(runId)}`);
+export const loadRun = (runId: string, base = developerBase) => getJson<{ run: RunView }>(`${base}/runs/${encodeURIComponent(runId)}`);
 
 /** The chat route's permission mode for the page's permission (docs/develop.md#the-agent). */
 export const permissionMode = (p: Permission): string | undefined => (p === "edit" ? "acceptEdits" : p === "plan" ? "plan" : p === "full" ? "bypassPermissions" : undefined);
@@ -80,12 +84,22 @@ export type Turn = { message: string; images: ChatImage[] };
  * Start a turn on a Develop session: the run's id. The run belongs to the Space (docs/panel.md#background-runs),
  * so the response's own stream is let go at once and the page follows the run by its id.
  */
-export async function startTurn(s: Pick<SessionView, "id" | "model" | "permission" | "effort">, turn: Turn): Promise<string> {
+export const startTurn = async (s: Pick<SessionView, "id" | "model" | "permission" | "effort">, turn: Turn): Promise<string> => (await startChat(developerBase, { develop: s.id }, s, turn)).runId;
+
+/** What a turn starts with, whichever conversation it belongs to. */
+export type TurnSettings = { model: string | null; permission: Permission; effort: string | null };
+
+/**
+ * Start a turn through an agent's chat route: `where` names its conversation (`develop`, or `sessionId`
+ * and `fork`; nothing for a new one). The answer names the run, and the conversation where the Space
+ * keeps one (docs/unified-shell.md#conversations).
+ */
+export async function startChat(base: string, where: Record<string, unknown>, s: TurnSettings, turn: Turn): Promise<{ runId: string; conversation: string | null }> {
   const mode = permissionMode(s.permission);
-  const r = await fetch(`${developerBase}/chat`, {
+  const r = await fetch(`${base}/chat`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ develop: s.id, message: turn.message, interactive: true, ...(turn.images.length ? { images: turn.images } : {}), ...(s.model ? { model: s.model } : {}), ...(mode ? { permissionMode: mode } : {}), ...(s.effort ? { effort: s.effort } : {}) }),
+    body: JSON.stringify({ ...where, message: turn.message, interactive: true, ...(turn.images.length ? { images: turn.images } : {}), ...(s.model ? { model: s.model } : {}), ...(mode ? { permissionMode: mode } : {}), ...(s.effort ? { effort: s.effort } : {}) }),
   });
   const runId = r.headers.get("x-run-id");
   if (!r.ok || !runId) {
@@ -94,12 +108,12 @@ export async function startTurn(s: Pick<SessionView, "id" | "model" | "permissio
     throw new Error(error || `HTTP ${r.status}`);
   }
   void r.body?.cancel().catch(() => {});
-  return runId;
+  return { runId, conversation: r.headers.get("x-conversation-id") };
 }
 
 /** Add words to a running turn; rejects (409) when it cannot take them now, so the caller queues them. */
-export async function steerTurn(runId: string, turn: Turn): Promise<void> {
-  await sendJson("POST", `${developerBase}/runs/${encodeURIComponent(runId)}/steer`, { message: turn.message, ...(turn.images.length ? { images: turn.images } : {}) });
+export async function steerTurn(runId: string, turn: Turn, base = developerBase): Promise<void> {
+  await sendJson("POST", `${base}/runs/${encodeURIComponent(runId)}/steer`, { message: turn.message, ...(turn.images.length ? { images: turn.images } : {}) });
 }
 
 // Composer: `@` files and `/` commands (docs/develop.md#composer)

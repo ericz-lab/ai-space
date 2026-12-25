@@ -1,0 +1,255 @@
+import { useSyncExternalStore } from "react";
+import { decodeValue, lenient, nullable, object, oneOf, optional, string } from "../../space/decode.ts";
+import type { ConversationView } from "../../space/conversations/types.ts";
+import { LEVELS, type Level } from "../../space/permissions/types.ts";
+import { type SessionView, type Turn, type TurnSettings, startChat, startTurn } from "../develop/develop-api.ts";
+import { joinTurns } from "../develop/develop-composer-rules.ts";
+import type { DevTurn } from "../develop/develop-turns.ts";
+import { sendJson } from "../api.ts";
+import { agentPath, followRun } from "../run-follow.ts";
+import { browserStorage, type KV, storedIn } from "../storage.ts";
+
+/**
+ * What the shell knows of its conversations beyond the Space's list, for as long as the page is open:
+ * the run a message here just started (the list tells it a moment later), the turns seen to their end
+ * before a transcript holds them, the messages waiting for a turn to end. It is kept outside the
+ * components, so a conversation that gets its address with its first message, or is left and opened
+ * again, loses neither its stream nor its queue.
+ */
+
+/** What a conversation is reached by: its agent's routes, and what its next turn goes on with. */
+export type Reach = {
+  key: string;
+  /** The list has it under `key`, so a turn may name it. */
+  listed: boolean;
+  source: ConversationView["source"];
+  agent: string;
+  machine: string | null;
+  base: string;
+  sid: string | null;
+  /** The topic's or Develop session's number. */
+  ref: number | null;
+  /** The conversation the first turn copies. */
+  forkOf: string | null;
+};
+
+/** How the key of a conversation begins whose Space named none for it. */
+export const STAND_IN = "new:";
+
+export const reachOf = (v: Pick<ConversationView, "id" | "source" | "agent" | "machine" | "sid" | "ref">, forkOf: string | null = null): Reach => ({
+  key: v.id, listed: !!v.id && !v.id.startsWith(STAND_IN), source: v.source, agent: v.agent, machine: v.machine, base: agentPath(v.agent, v.machine), sid: v.sid, ref: v.ref, forkOf,
+});
+
+// ------------------------------------------------------------------ this page's knowledge
+
+type Started = { runId: string; /** The run the list named when this one began: until it names another, this one is the newest. */ over: string | null };
+type Known = {
+  started?: Started;
+  /** Read off the stream, before the list has it. */
+  sid?: string;
+  /** Turns seen to their end, oldest first. */
+  ended: DevTurn[];
+  /** Runs that ended here while the list may still call them working. */
+  over: ReadonlySet<string>;
+  queue: Turn[];
+  /** Why the queue did not go; it waits for the person then. */
+  refused?: string;
+  /** Its row until the list has it. */
+  fresh?: ConversationView;
+};
+const EMPTY: Known = { ended: [], over: new Set(), queue: [] };
+const known = new Map<string, Known>();
+const listeners = new Set<() => void>();
+
+export const knownOf = (key: string): Known => known.get(key) ?? EMPTY;
+function put(key: string, patch: Partial<Known>): void {
+  known.set(key, { ...knownOf(key), ...patch });
+  for (const l of listeners) l();
+}
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => void listeners.delete(l);
+};
+export const useKnown = (key: string): Known => useSyncExternalStore(subscribe, () => knownOf(key), () => EMPTY);
+
+/** The newest run of a conversation, and whether it still goes: the list's word, but for what this page saw first. */
+export function runOf(v: Pick<ConversationView, "runId" | "state">, k: Pick<Known, "started" | "over">): { runId: string | null; running: boolean } {
+  // A run begun here is followed to its end even when the list already calls it over: its events are kept, and a short one may be done before the page shows it.
+  const mine = k.started && (v.runId === null || v.runId === k.started.over || v.runId === k.started.runId) ? k.started.runId : null;
+  const runId = mine ?? v.runId;
+  if (!runId || k.over.has(runId)) return { runId, running: false };
+  return { runId, running: !!mine || v.state === "working" || v.state === "needs-you" };
+}
+
+export function started(key: string, runId: string, over: string | null): void {
+  put(key, { started: { runId, over }, refused: undefined });
+}
+export function sawSid(key: string, sid: string): void {
+  if (knownOf(key).sid !== sid) put(key, { sid });
+}
+/** Ended turns kept per conversation; the transcript holds the older ones by then. */
+const ENDED_MAX = 20;
+/** A run is over; `turn` is null when nobody can say any more what it did. */
+export function sawEnd(key: string, runId: string, turn: DevTurn | null): void {
+  const k = knownOf(key);
+  if (k.over.has(runId)) return;
+  put(key, { ended: [...k.ended, ...(turn ? [turn] : [])].slice(-ENDED_MAX), over: new Set([...k.over, runId]) });
+}
+/** The session changed under the conversation (a rewind): what was seen of its turns is no longer it. */
+export const forgetEnded = (key: string) => put(key, { ended: [] });
+export const setFresh = (v: ConversationView) => put(v.id, { fresh: v });
+/** The list has it: from now on its word holds, also when it leaves it out (archived, removed). */
+export const dropFresh = (key: string) => put(key, { fresh: undefined });
+export function setQueue(key: string, next: Turn[] | ((now: Turn[]) => Turn[])): void {
+  put(key, { queue: typeof next === "function" ? next(knownOf(key).queue) : next, refused: undefined });
+}
+/** A conversation known by a stand-in key got its id: what is known of it goes with it. */
+export function adopt(from: string, id: string): void {
+  const k = known.get(from);
+  if (!k) return;
+  known.delete(from);
+  put(id, { ...k, ...(k.fresh ? { fresh: { ...k.fresh, id } } : {}) });
+}
+
+/** The session id a run's event names, when it names one. */
+export function sidIn(ev: Record<string, unknown>): string | null {
+  const named = (ev.type === "system" && ev.subtype === "init") || ev.type === "result";
+  return named && typeof ev.session_id === "string" && ev.session_id ? ev.session_id : null;
+}
+
+// ------------------------------------------------------------------ sending
+
+/** Ids of a peer's conversations carry its name; its chat route answers its own id. */
+export const conversationId = (machine: string | null, id: string) => (machine && !id.startsWith(`${machine}/`) ? `${machine}/${id}` : id);
+
+/** Start a turn on a conversation; `run` is null when the Space starts it by itself (a topic's first order). */
+export async function startOn(c: Reach, settings: TurnSettings, turn: Turn, extra: Record<string, unknown> = {}): Promise<{ run: string | null; conversation: string | null }> {
+  // A peer's numbers are its own: there the conversation is named by its id, which that Space knows too.
+  if (c.source === "develop" && c.ref !== null && !c.machine) return { run: await startTurn({ id: c.ref, ...settings }, turn), conversation: null };
+  if (c.source === "topic" && !c.sid && c.ref !== null && !c.machine) {
+    // The topic has no conversation yet: its lead gets the words as an order, with one picture (docs/orders.md).
+    const image = turn.images[0];
+    await sendJson("POST", "/api/orders", { text: turn.message, topic: c.ref, ...(image ? { image: { mediaType: image.mediaType, data: image.data } } : {}), ...(settings.model ? { model: settings.model } : {}), ...(settings.effort ? { effort: settings.effort } : {}), ...(settings.permission === "plan" ? { mode: "plan" } : {}) });
+    return { run: null, conversation: null };
+  }
+  // The Space knows the session's newest id better than a page that was left open, and a conversation whose first turn named none.
+  const where = c.forkOf && !c.sid ? { sessionId: c.forkOf, fork: true } : { ...(c.sid ? { sessionId: c.sid } : {}), ...(c.listed ? { conversationId: c.key } : {}) };
+  // "Ask first" is said too: a turn without a mode takes the Space's level, which may be freer.
+  const r = await startChat(c.base, { permissionMode: "default", ...extra, ...where }, settings, turn);
+  return { run: r.runId, conversation: r.conversation ? conversationId(c.machine, r.conversation) : null };
+}
+
+/** The queue as one message once the turn it waited for ended. What the Space refuses goes back, and waits for the person. */
+export async function drain(c: Reach, settings: TurnSettings, over: string | null): Promise<void> {
+  const { queue, refused } = knownOf(c.key);
+  if (!queue.length || refused !== undefined) return;
+  put(c.key, { queue: [] });
+  try {
+    const { run } = await startOn(c, settings, joinTurns(queue));
+    if (run) started(c.key, run, over);
+  } catch (e) {
+    put(c.key, { queue: [...queue, ...knownOf(c.key).queue], refused: (e as Error).message });
+  }
+}
+
+const watching = new Map<string, AbortController>();
+/** A conversation left with messages waiting: its run is followed from here, and they go when it ends. */
+export function watchQueue(c: Reach, settings: TurnSettings, runId: string, follow: typeof followRun = followRun): void {
+  if (!knownOf(c.key).queue.length || watching.has(c.key)) return;
+  const ctrl = new AbortController();
+  watching.set(c.key, ctrl);
+  follow(c.base, runId, () => {}, { signal: ctrl.signal }).then(
+    () => {
+      watching.delete(c.key);
+      return drain(c, settings, runId);
+    },
+    () => void watching.delete(c.key),
+  );
+}
+export function unwatchQueue(key: string): void {
+  watching.get(key)?.abort();
+  watching.delete(key);
+}
+
+// ------------------------------------------------------------------ what the person chose for a conversation
+
+/** The person's own choices for a conversation; an absent one follows the Space (the permission) or the session (the model). */
+export type Choice = { permission?: Level; model?: string | null; effort?: string | null };
+const choice = object({ permission: optional(lenient(oneOf(LEVELS))), model: optional(nullable(string)), effort: optional(nullable(string)) });
+const choiceKey = (key: string) => `shell.talk.${key}`;
+
+export function readChoice(key: string, kv: () => KV | null = browserStorage): Choice {
+  const raw = storedIn(kv).getJson(choiceKey(key));
+  if (raw === undefined) return {};
+  try {
+    const c = decodeValue(raw, choice, "a conversation's choice");
+    return { ...(c.permission ? { permission: c.permission } : {}), ...(c.model !== undefined ? { model: c.model } : {}), ...(c.effort !== undefined ? { effort: c.effort } : {}) };
+  } catch {
+    return {};
+  }
+}
+export function writeChoice(key: string, c: Choice, kv: () => KV | null = browserStorage): void {
+  const store = storedIn(kv);
+  if (Object.keys(c).length) store.setJson(choiceKey(key), c);
+  else store.remove(choiceKey(key));
+}
+
+/** A Develop session holds its own settings; any other conversation the person's choice over the Space's level. */
+export function settingsOf(session: Pick<SessionView, "model" | "permission" | "effort"> | null, c: Choice, level: Level): TurnSettings {
+  if (session) return { model: session.model, permission: session.permission, effort: session.effort };
+  return { model: c.model ?? null, permission: c.permission ?? level, effort: c.effort ?? null };
+}
+
+// ------------------------------------------------------------------ what other places hand to the start and to a conversation
+
+/** Words for the start's box, from a link, a card or an app; `send` sends them at once (a chosen quick action). */
+export type Prime = { text?: string; send?: boolean; intentId?: string; forkOf?: ConversationView; at: number };
+let prime: Prime | null = null;
+const primeListeners = new Set<() => void>();
+export function primeStart(p: Omit<Prime, "at"> | null): void {
+  prime = p ? { ...p, at: Date.now() } : null;
+  for (const l of primeListeners) l();
+}
+export const usePrime = (): Prime | null =>
+  useSyncExternalStore((l) => (primeListeners.add(l), () => void primeListeners.delete(l)), () => prime, () => null);
+
+/** Words from elsewhere (an app beside it, a link) for the open conversation's box; never sent by themselves. */
+let words: { key: string; text: string; at: number } | null = null;
+const wordListeners = new Set<() => void>();
+export function putWords(key: string, text: string): void {
+  words = { key, text, at: Date.now() };
+  for (const l of wordListeners) l();
+}
+export const useWords = (key: string) => {
+  const w = useSyncExternalStore((l) => (wordListeners.add(l), () => void wordListeners.delete(l)), () => words, () => null);
+  return w?.key === key ? w : null;
+};
+
+/** A search hit: the message of a conversation to scroll to once it is drawn. */
+let hit: { key: string; seq: number } | null = null;
+const hitListeners = new Set<() => void>();
+export function revealIn(key: string, seq: number): void {
+  hit = { key, seq };
+  for (const l of hitListeners) l();
+}
+export const useHit = () => useSyncExternalStore((l) => (hitListeners.add(l), () => void hitListeners.delete(l)), () => hit, () => null);
+export const hitDone = () => {
+  hit = null;
+  for (const l of hitListeners) l();
+};
+
+// ------------------------------------------------------------------ what a file link asks of the Files tab
+
+type FileAsk = { path: string; line?: number; at: number };
+const asks = new Map<number, FileAsk>();
+const askListeners = new Set<() => void>();
+/** The Files tab beside the conversation opens at this file (CodeTab.tsx takes it). */
+export function askFile(session: number, path: string, line?: number): void {
+  asks.set(session, { path, ...(line !== undefined ? { line } : {}), at: Date.now() });
+  for (const l of askListeners) l();
+}
+export const fileAsked = (session: number): FileAsk | undefined => asks.get(session);
+export function onFileAsk(l: () => void): () => void {
+  askListeners.add(l);
+  return () => void askListeners.delete(l);
+}

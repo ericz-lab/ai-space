@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ModelChoice } from "../api.ts";
 import { type ChatImage, imageURL, readChatImages } from "../chat-images.ts";
 import { Glyph } from "../Glyph.tsx";
-import { type CommandsView, type FileHit, PERMISSIONS, type Permission, type SessionView, type Turn, loadCommands, searchFiles } from "./develop-api.ts";
+import { type CommandsView, type FileHit, type FileSearch, PERMISSIONS, type Permission, type SessionKey, type SessionView, type Turn, loadCommands, searchFiles } from "./develop-api.ts";
 import { type CommandItem, type PageCommand, allCommands, insertFor, matchCommands } from "./develop-commands.ts";
 import ContextRing from "./composer/ContextRing.tsx";
 import QueueList from "./composer/QueueList.tsx";
@@ -29,6 +29,9 @@ import { withLogs } from "../../space/develop/preview-native.ts";
  * box, editable. ↑ in an empty box walks this session's earlier prompts; the draft is kept per
  * session. A microphone where the Space can dictate, and the context ring where the runtime
  * reported its context.
+ *
+ * The shell's conversations use the same box (src/web/shell/TalkComposer.tsx): any agent's, keyed by the
+ * conversation's id, with `tools` for the lists that agent has and `plain` for the shell's quieter bar.
  */
 
 const PAGE_KEY: Record<PageCommand, Key> = {
@@ -52,6 +55,25 @@ export type ComposerUsage = { costUsd?: number | null; contextTokens?: number; c
 
 type PillName = "model" | "effort" | "perm";
 
+/** What the box reads of a conversation; a Develop session is one. */
+export type ComposerSession = Pick<SessionView, "model" | "permission" | "effort" | "runtime" | "sid" | "missing" | "state"> & { id: SessionKey };
+/** The lists behind `@` and `/`; null: the agent has none, and the sign is plain text. */
+export type ComposerTools = { files: ((q: string) => Promise<FileSearch>) | null; commands: (() => Promise<CommandsView>) | null };
+/** The shell's bar: attach and permission, voice and one round button; the model and effort are chosen elsewhere (`onPill`). */
+export type PlainBar = {
+  placeholder: string;
+  permissions: { value: Permission; label: string; hint: string }[];
+  onPill: (name: "model" | "effort") => void;
+  /** Between attach and the permission: who answers, on the start. */
+  before?: ReactNode;
+  /** Words to put in the box, each object once however often the box is drawn anew, after what is typed there; `before`: a sentence start, before it. */
+  prefill?: { text: string; before?: boolean } | null;
+  autoFocus?: boolean;
+  rows?: number;
+};
+
+const prefilled = new WeakSet<object>();
+
 export default function DevelopComposer({
   session,
   report,
@@ -68,8 +90,10 @@ export default function DevelopComposer({
   onNewSession,
   onFork,
   usage,
+  tools,
+  plain,
 }: {
-  session: SessionView;
+  session: ComposerSession;
   /** What the session's runs reported: slash commands, skills, context (`useSessionReport`). */
   report: SessionReport;
   models: ModelChoice[];
@@ -93,18 +117,21 @@ export default function DevelopComposer({
   onFork?: () => void;
   /** The session's stored totals; absent until the usage part gives them. */
   usage?: ComposerUsage;
+  /** Absent: the Develop session's own files and commands. */
+  tools?: ComposerTools;
+  plain?: PlainBar;
 }) {
   const { t } = useLang();
   const [text, setText] = useState("");
   const [images, setImages] = useState<ChatImage[]>([]);
   const [lostImages, setLostImages] = useState(0);
-  const [loadedFor, setLoadedFor] = useState<number | null>(null);
+  const [loadedFor, setLoadedFor] = useState<SessionKey | null>(null);
   // One box serves every session: what a send is still doing, and what went wrong, stay with the session they belong to.
   const shown = useRef(session.id);
   shown.current = session.id;
-  const [sending, setSending] = useState<number[]>([]);
+  const [sending, setSending] = useState<SessionKey[]>([]);
   const busy = sending.includes(session.id);
-  const [errs, setErrs] = useState<Record<number, string>>({});
+  const [errs, setErrs] = useState<Record<SessionKey, string>>({});
   const err = errs[session.id] ?? "";
   const setErr = (why: string) => setErrs((all) => ({ ...all, [session.id]: why }));
   const [drag, setDrag] = useState(false);
@@ -119,6 +146,10 @@ export default function DevelopComposer({
   const input = useRef<HTMLTextAreaElement>(null);
   const pick = useRef<HTMLInputElement>(null);
   const running = isRunning(session);
+  // A Develop session's own lists, by its number; another conversation brings what its agent has.
+  const own = typeof session.id === "number" ? session.id : null;
+  const findFiles = tools ? tools.files : own !== null ? (q: string) => searchFiles(own, q) : null;
+  const readCommands = tools ? tools.commands : own !== null ? () => loadCommands(own) : null;
   const picks = usePicks(session.id); // elements picked in the Preview tab
   // Preview (desktop client): a picture of the page and its console, handed over by the Preview tab
   const consoleNote = useConsoleNote(session.id);
@@ -149,7 +180,7 @@ export default function DevelopComposer({
   useEffect(() => {
     setView(null);
     let gone = false;
-    loadCommands(session.id).then((v) => !gone && setView(v), () => {});
+    readCommands?.().then((v) => !gone && setView(v), () => {});
     return () => {
       gone = true;
     };
@@ -164,13 +195,14 @@ export default function DevelopComposer({
   const canSteer = features?.steer ?? true;
 
   // The token under the caret, unless the person closed its menu at this very text.
-  const token: Token | null = dismissed === `${caret}:${text}` ? null : tokenAt(text, caret);
+  const found = dismissed === `${caret}:${text}` ? null : tokenAt(text, caret);
+  const token: Token | null = found?.kind === "@" && !findFiles ? null : found;
   const atQuery = token?.kind === "@" ? token.query : null;
   useEffect(() => {
-    if (atQuery === null) return;
+    if (atQuery === null || !findFiles) return;
     let gone = false;
     const timer = setTimeout(() => {
-      searchFiles(session.id, atQuery).then(
+      findFiles(atQuery).then(
         (r) => !gone && setFiles({ q: atQuery, hits: r.files, partial: r.truncated, error: "" }),
         (e: Error) => !gone && setFiles({ q: atQuery, hits: [], partial: false, error: e.message }),
       );
@@ -197,6 +229,18 @@ export default function DevelopComposer({
       el.setSelectionRange(at, at);
     });
   };
+  // Words put in from outside (a sentence start on the shell's start, a link's draft).
+  const lastPrefill = useRef("");
+  useEffect(() => {
+    const p = plain?.prefill;
+    if (!p || loadedFor !== session.id || prefilled.has(p)) return;
+    prefilled.add(p);
+    // What the person typed stays: a sentence start goes before it, other words after it.
+    const own = text.trim() && text !== lastPrefill.current ? text : "";
+    const next = !own ? p.text : p.before ? `${p.text}${own}` : `${own.trimEnd()}\n${p.text}`;
+    lastPrefill.current = p.text;
+    put(next, next.length);
+  }, [plain?.prefill, loadedFor]);
   const pickFile = (hit: FileHit) => {
     if (!token) return;
     const r = replaceToken(text, token, mentionText(hit.path, hit.dir));
@@ -209,8 +253,7 @@ export default function DevelopComposer({
     if (name === "compact") return void compact();
     if (name === "clear-queue") return onQueueChange?.([]);
     if (name === "stop") return onStop();
-    if (name === "model") return setPill("model");
-    if (name === "effort") return setPill("effort");
+    if (name === "model" || name === "effort") return plain ? plain.onPill(name) : setPill(name);
     if (name === "permission") return setPill("perm");
     if (name === "plan") return onSettings({ permission: session.permission === "plan" ? "ask" : "plan" });
   };
@@ -264,7 +307,7 @@ export default function DevelopComposer({
   };
   const submit = async (alt: boolean) => {
     const message = text.trim();
-    if ((!message && !images.length && !picks.length && !consoleNote) || busy || session.missing) return;
+    if (empty || busy || session.missing) return;
     const turn = { message: withLogs(withPicks(message, picks), consoleNote?.block ?? null), images }; // Preview: the picked elements' block after the words, then the console's
     setErr("");
     if (sendWhen(running, canSteer, alt) === "queue") {
@@ -343,10 +386,14 @@ export default function DevelopComposer({
   ];
   const modelFoot = session.sid ? [t("develop.model.nextTurn"), ...(runtimes.length > 1 && locked ? [t("develop.model.locked", { runtime: locked })] : [])] : [];
   const effortItems = [{ key: "", label: t("orders.model.default"), selected: !session.effort }, ...EFFORTS.map((e) => ({ key: e, label: t(EFFORT_KEY[e]!), selected: session.effort === e }))];
-  const permItems = PERMISSIONS.map((p) => ({ key: p, label: t(PERMISSION_KEYS[p].label), hint: p === "plan" && features && !features.plan ? t("develop.cmd.why.noPlan") : t(PERMISSION_KEYS[p].hint), disabled: p === "plan" && !!features && !features.plan, selected: session.permission === p }));
+  const permWords = plain?.permissions ?? PERMISSIONS.map((p) => ({ value: p, label: t(PERMISSION_KEYS[p].label), hint: t(PERMISSION_KEYS[p].hint) }));
+  const permItems = permWords.map(({ value: p, label, hint }) => ({ key: p, label, hint: p === "plan" && features && !features.plan ? t("develop.cmd.why.noPlan") : hint, disabled: p === "plan" && !!features && !features.plan, selected: session.permission === p }));
 
   const hasCompact = report.commands?.some((c) => c.name === "compact") ?? false;
+  const empty = !text.trim() && !images.length && !picks.length && !consoleNote;
+  const sayLabel = t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send");
   const listOpen = menu !== null && (menu === "/" ? true : files !== null || atQuery !== null);
+  const permission = <PillMenu {...pillProps("perm")} name={t("develop.permission")} icon={<Glyph name="shield" size={13} />} value={permWords.find((p) => p.value === session.permission)?.label ?? session.permission} items={permItems} onPick={(k) => onSettings({ permission: k as Permission })} className={`orders-pill-perm${session.permission === "full" ? " lit" : ""}`} />;
   return (
     <div className="develop-compose">
       {onQueueChange && <QueueList queue={queue} running={running} onChange={onQueueChange} onSendNow={(turn, i) => (running && !canSteer ? undefined : void sendQueued(turn, i))} />}
@@ -412,11 +459,12 @@ export default function DevelopComposer({
         )}
         <textarea
           ref={input}
-          rows={1}
+          rows={plain?.rows ?? 1}
+          autoFocus={plain?.autoFocus}
           value={text}
           disabled={session.missing}
-          placeholder={t(running ? "develop.sayRunning" : "develop.placeholder")}
-          aria-label={t("develop.say")}
+          placeholder={plain?.placeholder ?? t(running ? "develop.sayRunning" : "develop.placeholder")}
+          aria-label={plain?.placeholder ?? t("develop.say")}
           aria-autocomplete="list"
           aria-expanded={listOpen}
           aria-controls={listOpen ? `develop-picker-${session.id}` : undefined}
@@ -443,24 +491,28 @@ export default function DevelopComposer({
         <div className="orders-composer-bar">
           <div className="orders-composer-tools">
             <button type="button" className="chat-attach" title={t("orders.attach")} aria-label={t("orders.attach")} onClick={() => pick.current?.click()}>
-              <Glyph name="attach" size={16} />
+              <Glyph name={plain ? "plus" : "attach"} size={16} />
             </button>
-            <PillMenu {...pillProps("perm")} name={t("develop.permission")} icon={<Glyph name="shield" size={13} />} value={t(PERMISSION_KEYS[session.permission].label)} items={permItems} onPick={(k) => onSettings({ permission: k as Permission })} className={`orders-pill-perm${session.permission === "full" ? " lit" : ""}`} />
+            {plain?.before}
+            {!plain?.before && permission}
           </div>
           <div className="orders-composer-send">
+            {plain?.before && permission}
             {/* The model on the right, beside send (as Orca has it); the permission stays with attach on the left */}
-            <PillMenu {...pillProps("model")} name={t("orders.team.model")} icon={<Glyph name="task" size={13} />} value={session.model ? (chosen?.model ?? session.model) : t("orders.model.pill")} title={chosen ? `${chosen.runtime} · ${chosen.model}` : (session.model ?? defaultModel)} items={modelItems} onPick={(k) => k !== (session.model ?? "") && onSettings({ model: k || null })} foot={modelFoot} className="orders-pill-model" />
-            {features?.effort !== false && <PillMenu {...pillProps("effort")} name={t("develop.effort")} icon={<Glyph name="gear" size={13} />} value={session.effort ? t(EFFORT_KEY[session.effort] ?? "orders.model.default") : t("develop.effort")} items={effortItems} onPick={(k) => onSettings({ effort: k || null })} className="orders-pill-effort" />}
+            {!plain && <PillMenu {...pillProps("model")} name={t("orders.team.model")} icon={<Glyph name="task" size={13} />} value={session.model ? (chosen?.model ?? session.model) : t("orders.model.pill")} title={chosen ? `${chosen.runtime} · ${chosen.model}` : (session.model ?? defaultModel)} items={modelItems} onPick={(k) => k !== (session.model ?? "") && onSettings({ model: k || null })} foot={modelFoot} className="orders-pill-model" />}
+            {!plain && features?.effort !== false && <PillMenu {...pillProps("effort")} name={t("develop.effort")} icon={<Glyph name="gear" size={13} />} value={session.effort ? t(EFFORT_KEY[session.effort] ?? "orders.model.default") : t("develop.effort")} items={effortItems} onPick={(k) => onSettings({ effort: k || null })} className="orders-pill-effort" />}
             <VoiceButton text={text} onText={(v) => put(v, v.length)} onError={setErr} disabled={session.missing} />
             <ContextRing tokens={report.contextTokens ?? usage?.contextTokens} window={report.contextWindow ?? usage?.contextWindow} costUsd={usage?.costUsd} onCompact={hasCompact ? () => void compact() : undefined} compactWhy={running ? t("develop.ring.busy") : undefined} />
-            {running && (
+            {running && (!plain || empty) && (
               <button type="button" className="chat-send orders-stop" title={t("develop.stop")} aria-label={t("develop.stop")} disabled={stopping} onClick={onStop}>
                 <Glyph name="stop" size={14} weight={1.6} />
               </button>
             )}
-            <button type="button" className="chat-send" title={t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send")} aria-label={t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send")} disabled={(!text.trim() && !images.length && !picks.length && !consoleNote) || busy || session.missing} onClick={() => void submit(false)}>
-              <Glyph name="send" size={16} weight={1.6} />
-            </button>
+            {(!running || !plain || !empty) && (
+              <button type="button" className="chat-send" title={sayLabel} aria-label={sayLabel} disabled={empty || busy || session.missing} onClick={() => void submit(false)}>
+                <Glyph name="send" size={16} weight={1.6} />
+              </button>
+            )}
           </div>
         </div>
       </div>
