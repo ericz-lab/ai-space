@@ -85,6 +85,8 @@ Read at `earendil-works/pi` commit `cd9c7cd` (2026-12-25), `apps/roam`; MIT lice
 
 Orders' voice capture, schedules, goals and races stay features of the Server. A captured order becomes a message in a Space conversation, chosen by the same topic routing.
 
+How the shell looks, what its rail and start page show, and what stands in four fixed places of it can be changed in Settings or by asking an agent: [interface.md](interface.md).
+
 ### Where each one opens
 
 One page, `index.html`, answers `/`, `/next` and `/classic`, and `src/web/front.ts` decides which front end it draws before the first render:
