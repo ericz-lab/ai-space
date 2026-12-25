@@ -756,6 +756,14 @@ class AppModel(private val context: Context) {
         return s
     }
 
+    /** The app's language, as the activity starts with it: a page already loaded is asked for again in a new one. */
+    fun languageIs(locale: java.util.Locale) {
+        val now = Lang.of(locale)
+        if (now == Lang.current) return
+        Lang.current = now
+        shells.values.forEach { it.reload() }
+    }
+
     /** Brings the shell forward, on [fragment] when one is named. */
     private fun showShell(connection: Connection, fragment: String? = null) {
         page = null

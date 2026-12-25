@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity(), WebHost.Host {
             window.isNavigationBarContrastEnforced = false
         }
         WebHost.attach(this)
+        model.languageIs(resources.configuration.locales[0])
         setContent { RootView(model) }
         // WebView loads once the first frame is drawn, not before it (SpaceProfile.warmUp).
         window.decorView.post { window.decorView.post { SpaceProfile.warmUp() } }
