@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { KV } from "../storage.ts";
-import { adopt, conversationId, drain, knownOf, reachOf, readChoice, runOf, sawEnd, setQueue, settingsOf, sidIn, startOn, started, watchQueue, writeChoice } from "./talk-state.ts";
+import { adopt, childLevel, conversationId, drain, knownOf, reachOf, readChoice, runOf, sawEnd, setQueue, settingsOf, sidIn, startOn, started, watchQueue, writeChoice } from "./talk-state.ts";
 
 type Call = { method: string; path: string; body: Record<string, unknown> };
 let calls: Call[] = [];
@@ -28,6 +28,15 @@ describe("which run a conversation is on", () => {
     expect(runOf({ runId: "r2", state: "working" }, { ...k, over: new Set(["r2"]) })).toEqual({ runId: "r2", running: false });
     expect(runOf({ runId: "r3", state: "needs-you" }, k)).toEqual({ runId: "r3", running: true });
   });
+});
+
+test("a child begins at the level its newest delegation gave it, whatever the Space sets", () => {
+  const d = (permission: "ask" | "edit", session: string | null, runId: string | null, machine = "") => ({ permission, to: { machine, session, runId } });
+  const all = [d("edit", "s1", "r1"), d("ask", "s1", "r2"), d("edit", null, "r3"), d("edit", "s4", null, "david")];
+  expect(childLevel(all, { sid: "s1", runId: "r9" })).toBe("ask");
+  expect(childLevel(all, { sid: null, runId: "r3" })).toBe("edit");
+  expect(childLevel(all, { sid: "s4", runId: null })).toBeNull();
+  expect(childLevel(all, { sid: null, runId: null })).toBeNull();
 });
 
 describe("a message goes", () => {

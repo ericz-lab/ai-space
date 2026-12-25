@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { array, decodeValue, lenient, nullable, number, object, oneOf, optional, string } from "../../space/decode.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
-import { type Level, LEVELS } from "../../space/permissions/types.ts";
+import { type Level, LEVELS, narrower } from "../../space/permissions/types.ts";
 import { type AgentInfo, type ChatSession, getJson } from "../api.ts";
 import type { ChatJob } from "../chat-steps.ts";
 import { DEVELOPER, type HistoryMessage, type SessionView, loadDevelopTranscript, loadRun, loadSession, loadTranscript } from "../develop/develop-api.ts";
@@ -10,7 +10,7 @@ import { type DevTurn, buildTurns, messagesToEvents, turnsBeforeRun } from "../d
 import { type DevelopRun, useDevelopRun } from "../develop/transcript/live.ts";
 import { agentPath } from "../run-follow.ts";
 import { watchWhileVisible } from "../watch-stream.ts";
-import { type Reach, runOf, sawEnd, sawSid, sidIn, useKnown } from "./talk-state.ts";
+import { type Reach, childLevel, delegated, runOf, sawEnd, sawSid, sidIn, useKnown } from "./talk-state.ts";
 import { splitAtRuns, withEnded, withJobs } from "./talk-turns.ts";
 
 /** What a conversation on screen reads (docs/unified-shell.md#the-shell): its history, its running turn, its settings. */
@@ -143,6 +143,24 @@ export function useLevel(agent: string, project: number | null, machine: string 
     };
   }, [agent, project, machine]);
   return level;
+}
+
+/** The level a conversation's next message begins with: a child's is the one it was started with, which writing to it must not raise. */
+export function useTalkLevel(view: ConversationView, project: number | null, parent: ConversationView | undefined): Level {
+  const space = useLevel(view.agent, project, view.machine);
+  const child = view.parentId !== null && !view.machine;
+  const [own, setOwn] = useState<Level | null>(null);
+  useEffect(() => {
+    setOwn(null);
+    if (!child) return;
+    let gone = false;
+    const path = `/api/delegations${parent?.sid ? `?session=${encodeURIComponent(parent.sid)}` : ""}`;
+    getJson<unknown>(path).then((raw) => !gone && setOwn(childLevel(decodeValue(raw, delegated, path).delegations, view)), () => {});
+    return () => {
+      gone = true;
+    };
+  }, [child, parent?.sid, view.id, view.sid, view.runId]);
+  return child ? (own ?? narrower("ask", space)) : space;
 }
 
 // ------------------------------------------------------------------ background work

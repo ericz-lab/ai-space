@@ -18,7 +18,7 @@ import { StateMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import TalkHead from "./TalkHead.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
-import { useAgent, useDevelopSession, useJobs, useLevel, useSessionModel, useTalk } from "./talk-live.ts";
+import { useAgent, useDevelopSession, useJobs, useSessionModel, useTalk, useTalkLevel } from "./talk-live.ts";
 import { type Choice, adopt, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, reachOf, readChoice, setQueue, settingsOf, startOn, started, unwatchQueue, useHit, useKnown, useWords, watchQueue, writeChoice } from "./talk-state.ts";
 import { personText, turnOfMessage } from "./talk-turns.ts";
 
@@ -103,7 +103,7 @@ function Conversation({ view, compact }: { view: ConversationView; compact: bool
 
   // What the next message goes with.
   const [choice, setChoice] = useState<Choice>(() => readChoice(view.id));
-  const level = useLevel(view.agent, session?.projectId ?? null, view.machine);
+  const level = useTalkLevel(view, session?.projectId ?? null, shell.conversations.find((c) => c.id === view.parentId));
   const settings = settingsOf(session, choice, level);
   const change = (patch: { model?: string | null; permission?: Permission; effort?: string | null }) => {
     if (session) return void patchSession(session.id, patch).then((d) => putSession(d.session), (e: Error) => setNote(e.message));
