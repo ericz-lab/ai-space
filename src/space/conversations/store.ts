@@ -1,6 +1,7 @@
 import type { Database, SQLQueryBindings } from "bun:sqlite";
 import { DEVELOPER_AGENT, DIRECTOR_AGENT } from "../agents/builtin.ts";
 import type { RunStatus } from "../agents/runs.ts";
+import { titleFrom } from "../develop/service.ts";
 import type { ConversationSource } from "./types.ts";
 
 /**
@@ -43,6 +44,9 @@ CREATE TABLE IF NOT EXISTS conversation_peers (
 /** How a chat's newest turn ended, or that it runs (then the run registry says whether it waits for the person). */
 export type StoredState = "running" | "idle" | "done" | "failed";
 export const endedState = (status: RunStatus): StoredState => (status === "running" ? "running" : status === "done" ? "done" : status === "stopped" ? "idle" : "failed");
+
+/** A chat's title from its first message, without the header line ai-space puts before a delegate's or an order's (`〔Delegation #3 · from the Director〕`). */
+export const titleOf = (message: string): string => titleFrom(message.replace(/^(?:\s*〔[^〕\n]*〕)+/, "")) || titleFrom(message);
 
 export type ConversationRow = {
   id: string;
@@ -164,11 +168,13 @@ export class ConversationStore {
         .query<{ agent: string; sid: string; title: string; ts: number }, []>(`SELECT s.agent, s.sid, s.title, s.ts FROM chat_sessions s WHERE NOT ${owned("s.agent", "s.sid")} AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.agent = s.agent AND c.sid = s.sid)`)
         .all();
       const newest = this.db.query<{ id: string; status: RunStatus }, [string, string, string]>("SELECT id, status FROM agent_runs WHERE agent = ? AND (sid = ? OR session_id = ?) ORDER BY started_at DESC LIMIT 1");
+      // The session's own title is cut short, for a delegate right after the header: its brief is the title then.
+      const brief = this.db.query<{ text: string }, [string, string]>("SELECT n.text FROM delegations d JOIN delegation_notes n ON n.delegation_id = d.id AND n.kind = 'brief' WHERE d.to_machine = '' AND d.to_agent = ? AND d.to_session = ? ORDER BY d.id, n.seq LIMIT 1");
       for (const s of rows) {
         const run = newest.get(s.agent, s.sid, s.sid);
         // A topic takes its first session when that turn ends: cut off before, only the run is known to be its.
         if (run && this.owner(s.agent, s.sid, run.id)) continue;
-        this.add({ source: "chat", agent: s.agent, sid: s.sid, title: s.title, createdAt: s.ts, ...(run ? { runId: run.id, state: endedState(run.status) } : {}) });
+        this.add({ source: "chat", agent: s.agent, sid: s.sid, title: s.title.startsWith("〔") ? titleOf(brief.get(s.agent, s.sid)?.text ?? s.title) : s.title, createdAt: s.ts, ...(run ? { runId: run.id, state: endedState(run.status) } : {}) });
       }
     })();
   }

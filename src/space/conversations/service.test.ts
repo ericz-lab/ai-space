@@ -192,6 +192,20 @@ test("a topic killed in its first turn, with a session it had not taken yet, is 
   expect(all(space(s.db).make()).map((c) => c.id)).toEqual([id]);
 });
 
+test("a delegate's conversation is titled by its brief, not by the header before it", () => {
+  const s = space();
+  const message = "〔Delegation #1 · from the Director〕\n修复登录页在手机上的布局";
+  const live = s.make();
+  s.start("space/engineer", message).cb.onSession?.("sid");
+  expect(all(live)[0]!.title).toBe("修复登录页在手机上的布局");
+  live.close();
+  // One from before the record: its session's title ends with the header.
+  s.db.exec("DELETE FROM conversations; UPDATE chat_sessions SET title = '〔Delegation #1 · from the Director〕'");
+  s.delegations.create({ fromAgent: DIRECTOR_AGENT, fromSession: "boss", fromRun: null, toAgent: "space/engineer", toRole: "engineer", toTitle: "Engineer", permission: "ask", orderId: null, continued: 0 }, "修复登录页在手机上的布局\nand the rest");
+  s.db.exec("UPDATE delegations SET to_session = 'sid'");
+  expect(all(s.make())[0]!.title).toBe("修复登录页在手机上的布局");
+});
+
 test("the watch tells of a change once, also of one made in another window, and not of a write that changes nothing", async () => {
   const s = space();
   const topic = s.orders.addTopic("Old");

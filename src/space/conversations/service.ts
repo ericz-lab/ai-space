@@ -2,13 +2,13 @@ import { DEVELOPER_AGENT, DIRECTOR_AGENT } from "../agents/builtin.ts";
 import type { RunInfo, RunRegistry } from "../agents/runs.ts";
 import type { SessionStore } from "../agents/sessions.ts";
 import type { DevelopService } from "../develop/service.ts";
-import { sessionState, titleFrom } from "../develop/service.ts";
+import { sessionState } from "../develop/service.ts";
 import type { DevelopSession, DevelopStore } from "../develop/store.ts";
 import type { OrdersStore } from "../orders/store.ts";
 import type { Topic } from "../orders/types.ts";
 import { SPACE_APP } from "../space-app.ts";
 import type { PeerConversations } from "./peers.ts";
-import { type ConversationRow, type ConversationStore, endedState } from "./store.ts";
+import { type ConversationRow, type ConversationStore, endedState, titleOf } from "./store.ts";
 import type { ConversationList, ConversationPatch, ConversationState, ConversationView } from "./types.ts";
 
 /**
@@ -240,7 +240,7 @@ export class ConversationService {
     if (run.agent === DEVELOPER_AGENT) return;
     const row = (expected ? this.store.get(expected) : undefined) ?? (run.sessionId ? this.store.bySid(run.agent, run.sessionId) : undefined);
     if (!row) {
-      const title = (run.sessionId && this.opts.sessions.get(run.agent, run.sessionId)?.title) || titleFrom(run.message);
+      const title = titleOf((run.sessionId && this.opts.sessions.get(run.agent, run.sessionId)?.title) || run.message);
       this.store.add({ source: "chat", agent: run.agent, sid: run.sessionId, title, state: "running", runId: run.id, createdAt: run.startedAt });
       return;
     }
