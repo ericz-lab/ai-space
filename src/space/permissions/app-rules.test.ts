@@ -30,6 +30,8 @@ test("the question names the app as the person knows it", async () => {
   expect(await ask("/api/studio/apps", { name: "notes" })).toEqual({ title: "Make a new app: notes" });
   expect(await ask("/api/app-catalog/:app/upgrade", {}, { app: "gems" })).toEqual({ title: "Upgrade Gems", detail: "From the app catalog" });
   expect(await ask("/api/app-catalog/:app/install", { from: "source" }, { app: "inspo" })).toEqual({ title: "Install inspo", detail: "From the app catalog, built from its source" });
+  // What else it does to what the person has is said too.
+  expect(await ask("/api/app-catalog/:app/upgrade", { from: "source", ref: "main", replaceApp: true, replaceSource: true }, { app: "gems" })).toEqual({ title: "Upgrade Gems", detail: "From the app catalog, built from its source at main; takes the place of another app of that name; sets your changed source aside" });
 });
 
 test("nobody is asked for what cannot work", async () => {

@@ -42,7 +42,7 @@ export type Allowed = { ok: true } | { ok: false; reason: "off" | "denied" | "wa
 
 export class PermissionService {
   private readonly now: () => number;
-  /** Questions asked in a running turn, by run, switch and title: a command run again waits on the same one, or takes its answer. */
+  /** Questions asked in a running turn, by run, switch and words: a command run again waits on the same one, or takes its answer. */
   private readonly questions = new Map<string, { runId: string; answer: Promise<ApprovalDecision> }>();
 
   constructor(private readonly deps: PermissionDeps) {
@@ -76,7 +76,7 @@ export class PermissionService {
     if (value === "allow") return { ok: true };
     if (value === "off") return { ok: false, reason: "off", error: `the person does not let ${run.agent} ${DOING[name]}. They can change this in Settings, Permissions; do not try another way` };
     this.forgetEnded();
-    const key = [run.runId, name, ask.title].join("\n");
+    const key = [run.runId, name, ask.title, ask.detail ?? ""].join("\n");
     const question = this.questions.get(key) ?? {
       runId: run.runId,
       answer: this.deps.runs.askPerson(run.runId, { ...ask, always: () => this.set({ kind: "agent", ref: run.agent }, { [name]: "allow" }, "answer") }),

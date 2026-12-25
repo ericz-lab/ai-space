@@ -184,11 +184,16 @@ describe("a switch in a running turn", () => {
     expect(asks).toHaveLength(1);
     asks[0]!.answer("allow");
     expect(await service.allow(run, "apps", ask)).toEqual({ ok: true });
+    // A yes to one thing is not a yes to another of the same title: a package file is not the catalog's app.
+    void service.allow(run, "apps", { ...ask, detail: "From the app catalog" });
+    asks[1]!.answer("allow");
+    expect(await service.allow(run, "apps", { ...ask, detail: "notes 0.2.0, from a package file" })).toMatchObject({ ok: false, reason: "waiting" });
+    expect(asks).toHaveLength(3);
     // Not another turn's: a question of a turn that ended is forgotten.
     void service.allow({ ...run, runId: "r0" }, "apps", ask);
     running.delete("r1");
     void service.allow(run, "apps", ask);
-    expect(asks).toHaveLength(3);
+    expect(asks).toHaveLength(5);
   });
 
   test("always sets that agent's switch, and only its", async () => {

@@ -69,7 +69,12 @@ const catalogQuestion = (d: AppRuleDeps, verb: string): Ask =>
     // Whose apps may run here is not a turn's to widen, whatever the switch says.
     if (b.trust === true) return error(403, "only the person can trust a new publisher: ask them to install this app in the store themselves");
     const app = req.params.app ?? "";
-    return { title: `${verb} ${d.titleOf(app) ?? app}`, detail: b.from === "source" ? "From the app catalog, built from its source" : "From the app catalog" };
+    const detail = [
+      b.from === "source" ? `From the app catalog, built from its source${typeof b.ref === "string" ? ` at ${b.ref.slice(0, 80)}` : ""}` : "From the app catalog",
+      ...(b.replaceApp === true ? ["takes the place of another app of that name"] : []),
+      ...(b.replaceSource === true ? ["sets your changed source aside"] : []),
+    ].join("; ");
+    return { title: `${verb} ${d.titleOf(app) ?? app}`, detail };
   });
 
 /** What the route itself would refuse, answered as it does. */
