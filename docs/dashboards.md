@@ -78,7 +78,8 @@ space dashboard add home component:3f9a --size 2x3
 | Read dashboards and components | yes | yes |
 | Make one; change a dashboard | yes | yes |
 | Delete a dashboard; change or delete a component | yes | only what its own agent made |
-| The rail, a component's frame and state, the news stream | yes | no |
+| The rail | yes | only with `space interface`, where the person can undo it ([interface.md](interface.md)) |
+| A component's frame and state, the news stream | yes | no |
 
 ## Routes
 
@@ -88,7 +89,7 @@ space dashboard add home component:3f9a --size 2x3
 | `PATCH`, `DELETE /api/dashboards/:id` | `{title?, items?, base?}` |
 | `PUT /api/dashboards/rail` | `{refs}` |
 | `GET /api/dashboards/cards` | the ids of the apps and widgets a card can show |
-| `GET /api/dashboards/watch` | server-sent events: dashboards changed, a component has a new version, a state changed |
+| `GET /api/dashboards/watch` | server-sent events: dashboards changed, a component has a new version, a state changed, the interface changed |
 | `GET`, `POST /api/components` | the components; make one `{title, html}` |
 | `GET`, `PATCH`, `DELETE /api/components/:id` | `?html=1[&version=N]` adds the HTML and the versions; `{title?, html?}` |
 | `GET /api/components/:id/frame` | the component in its sandbox |

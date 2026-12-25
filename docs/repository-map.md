@@ -117,6 +117,7 @@ Clients and panel:
 - `panel.md` (web UI, chat, widgets)
 - `unified-shell.md` (proposal: one entry for conversations, apps and dashboards; one conversation record, child conversations, components, peers' conversations merged)
 - `dashboards.md` (dashboards and components: the cards, the page, the component's frame and bridge, a card in a conversation, the commands, who may call, routes)
+- `interface.md` (how the shell is changed by asking: look, layout and parts, the colours it takes, the way back, the commands, routes)
 - `electron-desktop.md` (AI Space Desktop, the Electron client for macOS, Windows and Linux, and the Server it carries)
 - `design-guidelines.md` (the panel's visual and interaction rules, marked implemented or proposed, with `design-guidelines-examples.svg`)
 - `ui-kit.md` (Space Tiles, the built-in apps' stylesheet at `/_space/ui.css`)
@@ -472,6 +473,19 @@ The built-in model gateway (docs/model-gateway.md), between the model providers 
 - `settings-media.ts` (the Speech and Image groups' routes and tests), its prices come from `src/space/prices/` (above).
 
 Not the package gateway (`src/space/packages/gateway.ts`) and not the Space Router.
+
+### src/space/interface/
+
+The shell's look, layout and parts (docs/interface.md):
+
+- `index.ts` (what the rest of ai-space imports)
+- `types.ts` (the document, its bounds and defaults, the wire shapes; shared with the shell and the command)
+- `palette.ts` (four colours to a scheme, and whether it can be read; pure, for the Server and the shell)
+- `themes.ts` (the ids of the panel's presets)
+- `check.ts` (every field's check: strict for a change, lenient for the stored document)
+- `store.ts` (bun:sqlite: `interface`, `interface_changes`, the last twenty)
+- `service.ts` (a change with the rail in one transaction, undo, the defaults, what a deleted component or dashboard leaves) with `interface.test.ts`
+- `api.ts` (`/api/interface`, `/api/interface/undo`).
 
 ### src/space/livedesk/
 
