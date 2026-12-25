@@ -88,6 +88,10 @@ import { runPackageTask } from "./space/packages/tasks.ts";
 import { loadAppEnv } from "./space/scheduler/targets.ts";
 import { PackageLifecycle } from "./space/packages/lifecycle.ts";
 import { ENTRY_HINTS, createPackagePanelRoutes } from "./space/packages/panel.ts";
+import { createConversationRoutes, createPeerConversationRoutes } from "./space/conversations/api.ts";
+import { PeerConversations } from "./space/conversations/peers.ts";
+import { ConversationService } from "./space/conversations/service.ts";
+import { ConversationStore } from "./space/conversations/store.ts";
 import { type Config, backupTaskDefaults, openBackups, openStorage } from "./space/config.ts";
 import { SHARED_SKILLS } from "./space/paths.ts";
 import { run } from "./cli/main.ts";
@@ -368,7 +372,12 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         }
       }
     },
+    onTurn: (peer) => void conversationPeers.refresh(peer),
   }, packageConnections.list().map(peerLabel));
+  // The person's conversations (docs/unified-shell.md#as-built-the-record-beside-the-stores): the record, and the peers' lists; the service is made below, once Orders and Develop exist.
+  const conversationStore = new ConversationStore(store.db);
+  const conversationPeers = new PeerConversations(peers, conversationStore);
+  let conversations: ConversationService | undefined;
   // A connection whose other Space grants this one its panel scope is a peer here, under the connection's label.
   const connectionPeers = new ConnectionPeers({ hub: peers, catalogue: packageCatalogue, connections: packageConnections, reserved: (name) => Boolean(registry.get(name)) });
   packageLinks.peerState = (id) => connectionPeers.status().find((s) => s.connection === id);
@@ -761,10 +770,12 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     sessionStarted: (id: number, sid: string) => develop?.sessionStarted(id, sid),
   };
   const sessionIndex = new SessionIndex(store.db);
+  sessions.onRename((agent, from, to) => sessionIndex.rename(agent, from, to));
   const agents = createAgents({ machine: config.name, actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: "basic", mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, { signal })),
     shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
+    conversations: () => conversations,
     callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model,
     runTokens, apiUrl: `http://${config.host === "0.0.0.0" || config.host === "::" ? "127.0.0.1" : config.host}:${config.port}`, teamRoster: () => team.list(),
     // Search over every agent's sessions (docs/sessions.md#search).
@@ -1030,6 +1041,17 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   });
   // ai-space's own entry in the bus (docs/events.md#events-of-ai-space-itself): its events and the order target.
   bus.syncBuiltin(SPACE_APP, SPACE_BUS_SPEC, { order: captureHandler(orders) });
+  conversations = new ConversationService({
+    store: conversationStore,
+    runs: agentRuns,
+    sessions,
+    orders: ordersStore,
+    patchTopic: (t, patch) => (t.kind === "group" ? orderGroups.patch(t.id, patch) : orders.renameTopic(t.id, patch)),
+    develop: developStore,
+    developService: develop,
+    peers: conversationPeers,
+  });
+  conversationPeers.start();
   orders.start();
   // Fix requests queued before a restart start now that their orders have somewhere to go.
   fixDesk = fixOrders(orders, ordersStore, team);
@@ -1119,7 +1141,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
 
   // This Space as a peer (docs/peers.md): the same /api/peer/* handlers behind SPACE_HUB_TOKEN over HTTPS and behind a
   // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant.
-  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, allowApp: (app: string) => !isPackage(app), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
+  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, allowApp: (app: string) => !isPackage(app), hasApp: (app: string) => app === SPACE_APP || Boolean(registry.get(app)), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), conversations: createPeerConversationRoutes(conversations, (app: string) => Boolean(registry.get(app)) && !isPackage(app)), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
   packageLinks.peer = createConnectionPeerServe({ routes: createPeerServeHandlers(peerServe), allows: (id, scope) => packageConnections.allowsScope(id, scope) });
 
   // Every route table with the callers it serves under SPACE_AUTH=builtin (docs/auth.md#access-policy); later tables win a shared key.
@@ -1276,6 +1298,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: `tail -n {lines} {follow} '${join(ws.logs, "space.log").replace(/'/g, `'\\''`)}'` } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],
       ["owner", agentRoutes],
+      ["owner", createConversationRoutes({ service: conversations, callerApp })],
       ["owner", createDevelopRoutes({ service: develop!, callerApp, runtimes: () => Object.fromEntries(runtimes.list().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
         // Search in the Developer's sessions only (docs/sessions.md#search), through the agents' route in process.
         search: async (q, limit) => (sessionIndex.available ? sessionIndex.search(q, { agent: DEVELOPER_AGENT, limit }) : []), rewind: developRewind })],
@@ -1434,6 +1457,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     orderIssues.stop();
     delegations.stop();
     pages.stop();
+    conversationPeers.stop();
     bus.stop();
     notify.stop();
     peers.stop();
@@ -1464,6 +1488,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     await notify.idle();
     await shortcuts.idle();
     uptime.stop();
+    conversations?.close();
     store.close();
     busStore.close();
     shortcutStore.close();

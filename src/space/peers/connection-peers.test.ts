@@ -39,7 +39,7 @@ function ticking(first: string, onAbort: () => void, signal?: AbortSignal) {
   return new Response(new ReadableStream({
     start(c) { c.enqueue(new TextEncoder().encode(first)); timer = setInterval(() => { try { c.enqueue(new TextEncoder().encode("data: tick\n\n")); } catch { clearInterval(timer); } }, 20); },
     cancel() { clearInterval(timer); onAbort(); },
-  }), { headers: { "content-type": "text/event-stream", "x-run-id": "run-1" } });
+  }), { headers: { "content-type": "text/event-stream", "x-run-id": "run-1", "x-conversation-id": "c-1" } });
 }
 
 /** Every route the peer's /api/peer/* mirrors, stubbed; the snapshot's lists are small and fixed. */
@@ -309,6 +309,8 @@ test("a chat stream survives an unrelated grant change and is cut when the agent
   const chat = await fetch(`${s.base}/api/peers/box/agents/media/helper/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "hi" }) });
   expect(chat.status).toBe(200);
   expect(chat.headers.get("x-run-id")).toBe("run-1");
+  // The conversation as this hub's list names it.
+  expect(chat.headers.get("x-conversation-id")).toBe("box/c-1");
   const reader = chat.body!.getReader();
   expect(new TextDecoder().decode((await reader.read()).value)).toContain("hello");
   // Another scope and the app list change: nothing closes.

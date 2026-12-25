@@ -118,7 +118,7 @@ describe("the Director on the chat route", () => {
     expect(said(runId)[0]).toMatch(/^echo: 〔Order #1 · with a screenshot · .+ · screenshot attached〕\nlook at this \[image\]/);
     await service.idle();
     expect(store.topic(1)).toMatchObject({ sessionId: "live-session", state: "done", runId });
-    // The topic's session is kept past the retention of the Director's chat list (2 here).
+    // The topic's session is listed besides the newest of the Director's chat list (2 here).
     for (const sid of ["a", "b", "c"]) sessions.record(DIRECTOR_AGENT, `${sid}0000000-0000-4000-8000-000000000000`, undefined, sid);
     expect(sessions.list(DIRECTOR_AGENT).map((s) => s.sid)).toContain("live-session");
     expect(sessions.list(DIRECTOR_AGENT)).toHaveLength(3);

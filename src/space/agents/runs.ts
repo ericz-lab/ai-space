@@ -51,6 +51,13 @@ export type RunEvent = { seq: number; line: string };
 /** What `watch` tells: a run started or ended, or a session's background jobs changed (the whole list). */
 export type RunNews = { type: "run"; run: RunInfo } | { type: "jobs"; agent: string; sessionId: string; jobs: BackgroundJob[] };
 
+/**
+ * What changes in a running run between its start and its end, for a service in this process that keeps a
+ * conversation's state: the runtime reported its session (`session`), or it began or ceased to wait for an answer
+ * of the person's (`asking`). Not in `RunNews`, whose shape the clients of the watch route read.
+ */
+export type RunChange = "session" | "asking";
+
 export type RunListener = {
   onEvent: (ev: RunEvent) => void;
   onEnd: (run: RunInfo) => void;
@@ -165,6 +172,7 @@ export class RunRegistry {
   /** Each conversation's background jobs, by `agent \n session`: the runtime's last whole list. */
   private readonly jobLists = new Map<string, BackgroundJob[]>();
   private readonly watchers = new Set<(news: RunNews) => void>();
+  private readonly changeListeners = new Set<(change: RunChange, run: RunInfo) => void>();
   private transformLine: LineTransform | null = null;
 
   constructor(
@@ -227,6 +235,12 @@ export class RunRegistry {
   watch(listener: (news: RunNews) => void): () => void {
     this.watchers.add(listener);
     return () => this.watchers.delete(listener);
+  }
+
+  /** Follow what changes in the runs while they run (`RunChange`). Returns the function that stops it. */
+  onChange(listener: (change: RunChange, run: RunInfo) => void): () => void {
+    this.changeListeners.add(listener);
+    return () => this.changeListeners.delete(listener);
   }
 
   /** A conversation's background jobs as the runtime last reported them; empty when it never did. */
@@ -399,6 +413,7 @@ export class RunRegistry {
       onSession: (sid) => {
         run.info.sid = sid;
         this.db.query("UPDATE agent_runs SET sid = ? WHERE id = ?").run(sid, run.info.id);
+        this.changed("session", run);
         onSession?.(sid);
       },
       onFinish: (error) => this.finish(run, error),
@@ -432,6 +447,16 @@ export class RunRegistry {
     }
   }
 
+  private changed(change: RunChange, run: Live): void {
+    for (const l of this.changeListeners) {
+      try {
+        l(change, { ...run.info });
+      } catch (e) {
+        console.error(`[agents] run listener failed: ${(e as Error).message}`);
+      }
+    }
+  }
+
   private notify(hook: "onRunStart" | "onRunEnd", info: RunInfo): void {
     try {
       this.hooks[hook]?.({ ...info });
@@ -453,11 +478,13 @@ export class RunRegistry {
 
   private keep(run: Live, line: string): void {
     const ev = { seq: ++run.info.lastSeq, line, kind: kindOf(line) };
+    const waited = run.asking.size > 0;
     if (ev.kind === "approval_request" || ev.kind === "approval_resolved") track(run.asking, ev.kind, line);
     run.events.push(ev);
     run.bytes += line.length;
     if (run.bytes > this.opts.maxEventBytes) this.compact(run);
     for (const l of run.listeners) l.onEvent({ seq: ev.seq, line });
+    if (waited !== run.asking.size > 0) this.changed("asking", run);
   }
 
   /** Drop text deltas an assistant message after them repeats, then the oldest events, until the buffer fits. */

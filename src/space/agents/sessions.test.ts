@@ -24,21 +24,32 @@ const ticking = () => {
 const ai = (text: string, tools: { name: string; input: string }[] = []): TranscriptMessage => ({ role: "ai", text, tools: [], steps: [{ kind: "text", text }, ...tools.map((t) => ({ kind: "tool" as const, name: t.name, input: t.input, output: "not indexed", failed: false }))] });
 
 describe("session store: forks", () => {
-  test("a fork is a row of its own naming its parent; the parent outlives retention while the fork is kept", () => {
+  test("a fork is a row of its own naming its parent, which is listed as long as the fork is; no row is ever dropped", () => {
     const store = new SessionStore(new Database(":memory:"), 2, ticking());
     store.record("a/b", "parent-0001", undefined, "the parent", "claude");
     store.record("a/b", "fork-00001", undefined, "the fork", "claude", undefined, undefined, "parent-0001");
     expect(store.get("a/b", "fork-00001")).toMatchObject({ title: "the fork", parent: "parent-0001" });
     expect(store.get("a/b", "parent-0001")).toMatchObject({ title: "the parent", parent: null });
-    // A newer session pushes the parent out of the newest two: it stays, listed, while its fork is kept.
+    // A newer session pushes the parent out of the newest two: it stays listed while its fork is.
     store.record("a/b", "other-0001", undefined, "x", "claude");
     expect(store.list("a/b").map((s) => s.sid)).toEqual(["other-0001", "fork-00001", "parent-0001"]);
-    // The next one pushes the fork out too: the fork goes; its parent is an ordinary old session from then on.
+    // The next one pushes the fork out too: neither is listed any more, both are kept.
     store.record("a/b", "other-0002", undefined, "y", "claude");
-    expect(store.get("a/b", "fork-00001")).toBeNull();
     expect(store.list("a/b").map((s) => s.sid)).toEqual(["other-0002", "other-0001"]);
-    store.record("a/b", "other-0003", undefined, "z", "claude");
-    expect(store.get("a/b", "parent-0001")).toBeNull();
+    expect(store.get("a/b", "fork-00001")).toMatchObject({ parent: "parent-0001" });
+    expect(store.all()).toHaveLength(4);
+  });
+
+  test("what something points at fills the list up to fifty, never past it", () => {
+    const store = new SessionStore(new Database(":memory:"), 60, ticking());
+    for (let i = 0; i < 70; i++) store.record("a/b", `s-${String(i).padStart(7, "0")}`, undefined, "t", "claude");
+    store.exempt(() => ["s-0000000", "s-0000001"]);
+    // The newest alone when they fill the list already: what is left is never a negative LIMIT.
+    expect(store.list("a/b")).toHaveLength(60);
+    const ten = new SessionStore(new Database(":memory:"), 10, ticking());
+    for (let i = 0; i < 70; i++) ten.record("a/b", `s-${String(i).padStart(7, "0")}`, undefined, "t", "claude");
+    ten.exempt(() => ten.all().map((s) => s.sid));
+    expect(ten.list("a/b")).toHaveLength(50);
   });
 
   test("a renamed parent takes its forks along; a fork's later turns keep its parent", () => {
@@ -94,14 +105,28 @@ describe("session index", () => {
     expect(index.search("100%")).toEqual([]);
   });
 
-  test("a session indexed again replaces what it held; one retention removed leaves the index", () => {
+  test("a session whose transcript the runtime deleted keeps its text, also under a new session id", () => {
+    const { store, index } = setup();
+    store.onRename((agent, from, to) => index.rename(agent, from, to));
+    store.record("a/b", "s-0000001", undefined, "t", "claude");
+    index.put("a/b", "s-0000001", [user("alpha words"), ai("beta words")]);
+    index.put("a/b", "s-0000001", null);
+    index.put("a/b", "s-0000001", []);
+    expect(index.stored("a/b", "s-0000001")).toEqual([{ role: "user", text: "alpha words" }, { role: "ai", text: "beta words", tools: [] }]);
+    store.record("a/b", "s-0000002", "s-0000001", "t", "claude");
+    index.put("a/b", "s-0000002", null);
+    expect(index.search("alpha").map((h) => h.sid)).toEqual(["s-0000002"]);
+    expect(index.stored("a/b", "s-0000001")).toBeNull();
+  });
+
+  test("a session indexed again replaces what it held; a renamed one's old id leaves the index", () => {
     const { store, index } = setup();
     store.record("a/b", "s-0000001", undefined, "t", "claude");
     index.put("a/b", "s-0000001", [user("alpha words")]);
     index.put("a/b", "s-0000001", [user("alpha words"), ai("beta words")]);
     expect(index.search("words").map((h) => h.seq).sort()).toEqual([0, 1]);
     expect(index.has("a/b", "s-0000001")).toBe(true);
-    // Gone from chat_sessions (retention): no longer found, and dropped at the next write.
+    // Gone from chat_sessions: no longer found, and dropped at the next write.
     store.record("a/b", "s-0000002", "s-0000001", "t", "claude");
     expect(index.search("alpha")).toEqual([]);
     index.put("a/b", "s-0000002", null);
@@ -223,6 +248,25 @@ describe("routes: fork and search", () => {
     expect((await fetch(`${base}/api/sessions/search?q=${"x".repeat(201)}`)).status).toBe(400);
     const none = (await (await fetch(`${base}/api/sessions/search?q=invoice&agent=space/assistant`)).json()) as { hits: unknown[] };
     expect(none.hits).toEqual([]);
+  });
+
+  test("a session whose transcript is gone opens from the text the index kept, and says so", async () => {
+    const at = (path: string) => fetch(`${base}/api/agents/${path}`).then(async (r) => ({ status: r.status, body: (await r.json()) as { messages?: { role: string; text: string }[]; archivedText?: boolean; error?: string } }));
+    const sid = "cafe0077-0000-4000-8000-000000000000";
+    sessions.record("notes/librarian", sid, undefined, "old", "claude");
+    expect((await at(`notes/librarian/sessions/${sid}`)).status).toBe(404);
+    index.put("notes/librarian", sid, [user("where was it"), ai("in the drawer")]);
+    const kept = await at(`notes/librarian/sessions/${sid}`);
+    expect(kept).toMatchObject({ status: 200, body: { archivedText: true, messages: [{ role: "user", text: "where was it" }, { role: "ai", text: "in the drawer" }] } });
+    await transcript(sid, [{ type: "user", message: { content: "where was it, really" } }]);
+    const live = await at(`notes/librarian/sessions/${sid}`);
+    expect(live.body.archivedText).toBeUndefined();
+    expect(live.body.messages?.[0]?.text).toBe("where was it, really");
+    // The agent's app was uninstalled: what was said there can still be read; anything else of it is unknown.
+    sessions.record("gone/agent", sid, undefined, "old", "claude");
+    index.put("gone/agent", sid, [user("a last word")]);
+    expect(await at(`gone/agent/sessions/${sid}`)).toMatchObject({ status: 200, body: { archivedText: true } });
+    expect(await at("gone/agent/sessions/cafe0078-0000-4000-8000-000000000000")).toMatchObject({ status: 404, body: { error: "unknown agent: gone/agent" } });
   });
 
   test("without an index the search route says it is not available", async () => {

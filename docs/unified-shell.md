@@ -106,6 +106,23 @@ One table, `conversations`, in `space.db`, owned by a new service in `src/space/
 
 **Retention.** Conversations are archived by the person, not dropped after ten. The transcript itself belongs to the runtime, and a runtime may delete old ones on its own schedule. When it is gone, the conversation opens read-only from the text the search index already holds (`session_messages`), and says so.
 
+### As built: the record beside the stores
+
+The first step does not fold anything in. `conversations` (`src/space/conversations/store.ts`) is one more table, one row per chat session, topic (a group too) and Develop session, and a row holds only what its store has no place for: all the list shows of a chat, the pin and the unread mark of a topic, the id and the parent of a Develop session. The rest is read from the topic's and the Develop session's own rows, and a change made in the list is made there, so the older windows show the same.
+
+- **Id.** Given at boot to what was there before, and to a new chat the moment its turn starts, before the runtime named a session. It stays through every session id a runtime reports. The chat routes answer with it in `x-conversation-id` and take it as `conversationId`, which decides over a `sessionId` sent with it.
+- **What is left out.** A session that a topic, a group or a Develop session shows is not listed as a chat too. A Developer session without its Develop session is what is left of a removed one, and is not listed. Nothing else is hidden: a turn an app started carries no mark that would tell it from a person's.
+- **State.** `needs-you` while an approval waits, `working`, `failed`, `done` until read, `idle`. At boot a turn the last process left running reads as `failed` and unread.
+- **Children.** `parentId` comes from `delegations` on this machine, and is kept once found.
+
+| Route | |
+| --- | --- |
+| `GET /api/conversations[?archived=1]` | `{ ok, conversations, machines }`, this machine's and its peers', newest activity first; the archived ones too when asked |
+| `PATCH /api/conversations/:id` | `{ title?, pinned?, archived?, read?: true }` → `{ ok, conversation }`. A peer's id is `<machine>/<id>`, sent as one encoded segment (`david%2F…`) |
+| `GET /api/conversations/watch` | Server-sent events: `{"type":"changed"}` whenever the list changed, whichever window changed it |
+
+All three are the owner's; an app's token gets 403. The types are in `src/space/conversations/types.ts`.
+
 ### Moving the three stores
 
 One writer at each step, so no table disagrees with another:
@@ -190,6 +207,7 @@ An item is `{ ref, x, y, w, h }`, and `ref` is one of: an app's widget, a whole 
 Each Space owns its conversations; nothing is copied between machines except the rows needed to draw the rail.
 
 - **List.** `GET /api/peer/conversations?since=` returns changed rows, and a stream reports changes while the shell is open. Both need the existing `agents` scope. The hub keeps the rows in `peer_conversations`, without transcripts.
+- **As built** (`src/space/conversations/peers.ts`). The hub asks each peer on a timer, every 5 s while someone looks at the list and once a minute otherwise, and names the digest of the last answer, so an unchanged list is not sent again. The rows are kept in `conversation_peers` by the peer's Space id, so they stay over a restart and a renaming. A peer without the route is asked agent by agent, with no pin, no unread mark and no way to change a row there. A `PATCH` goes through `PATCH /api/peer/conversations/:id`.
 - **Identity.** A conversation is `<space id>/<conversation id>`, so renaming a machine breaks nothing.
 - **Open, send, steer, stop, approve** go through the forwarding that peers' chats use now. The turn runs on its own machine, with that machine's runtimes and sign-ins.
 - **New** has a machine picker, defaulting to this one. A child may be started on another machine, as a delegation can today.

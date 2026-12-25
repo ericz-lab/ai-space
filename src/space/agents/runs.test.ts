@@ -46,6 +46,24 @@ const text = (t: string) => JSON.stringify({ type: "assistant", message: { conte
 const delta = (t: string) => JSON.stringify({ type: "stream_event", event: { delta: { type: "text_delta", text: t } } });
 
 describe("run registry", () => {
+  test("onChange tells a run's session, and when it begins and ceases to wait for the person; the watch does not", () => {
+    const { runtime, turns } = scriptedRuntime();
+    const runs = new RunRegistry(new Database(":memory:"));
+    const told: string[] = [], news: string[] = [];
+    runs.watch((n) => news.push(n.type));
+    const off = runs.onChange((change, run) => told.push(`${change} ${run.sid} ${runs.waiting().length}`));
+    runs.start({ agent: "space/assistant", runtime, turn: { message: "hi", cwd: "/" } });
+    const { cb } = turns[0]!;
+    cb.onSession?.("sid-1");
+    for (const id of ["a", "b"]) cb.onEvent(JSON.stringify({ type: "approval_request", id, tool: "Bash" }));
+    for (const id of ["a", "b"]) cb.onEvent(JSON.stringify({ type: "approval_resolved", id }));
+    expect(told).toEqual(["session sid-1 0", "asking sid-1 1", "asking sid-1 0"]);
+    expect(news).toEqual(["run"]);
+    off();
+    cb.onSession?.("sid-2");
+    expect(told).toHaveLength(3);
+  });
+
   test("a subscriber leaving does not end the run; a new one replays and follows it", () => {
     const { runtime, turns } = scriptedRuntime();
     const runs = new RunRegistry(new Database(":memory:"));

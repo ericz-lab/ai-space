@@ -344,6 +344,18 @@ The `checks:` manifest section (`spec.ts`): the day's work an inspection page sh
 
 Contract in `docs/app-spec.md#checks`.
 
+### src/space/conversations/
+
+The person's conversations as one list: chat sessions, Orders topics and Develop sessions of this machine, and the peers':
+
+- `types.ts` (the wire shapes, shared with the shell)
+- `store.ts` (the `conversations` table in `space.db` beside the three stores: ids, the backfill, which session belongs to which record)
+- `service.ts` (the list, its changes written where they belong, the runs followed, the watch) with `service.test.ts` (the record over the real stores, and the routes)
+- `peers.ts` (the other machines' lists on a timer, kept while one is away, an older peer read agent by agent) with `peers.test.ts`
+- `api.ts` (`/api/conversations*`, `/api/peer/conversations*`)
+
+Design notes in `docs/unified-shell.md`.
+
 ### src/space/deploy/
 
 The `deploy:` manifest section (`spec.ts`: install, check and build commands) and the host side of `space app deploy` (`deploy.ts`: check out a revision into the app directory, run the commands, put the previous tree back on a failure).

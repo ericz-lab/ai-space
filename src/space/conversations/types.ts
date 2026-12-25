@@ -1,5 +1,5 @@
 /**
- * The conversation list's wire shapes (docs/unified-shell.md#conversations), shared with the shell.
+ * The conversation list's wire shapes (docs/unified-shell.md#as-built-the-record-beside-the-stores), shared with the shell.
  * A conversation is one record over what holds it today: an agent's chat session, an Orders topic or
  * a Develop session. Its id never changes, also when the runtime renames its session.
  */
@@ -20,6 +20,8 @@ export type ConversationView = {
   sid: string | null;
   /** The topic's or Develop session's own number; null for a chat. */
   ref: number | null;
+  /** A group of the Orders window: several members answer, so it has no `sid` and is written to there. */
+  group?: true;
   /** The app it is about; null for the Space's own agents. */
   app: string | null;
   title: string;
@@ -38,7 +40,7 @@ export type ConversationView = {
 /** A machine in the list; `online: false` keeps its rows as last heard at `heardAt`. */
 export type ConversationMachine = { name: string; online: boolean; heardAt: number | null; error?: string };
 
-/** `GET /api/conversations`: newest activity first; archived ones only with `?archived=1`. */
+/** `GET /api/conversations`: newest activity first; with `?archived=1` the archived ones too. */
 export type ConversationList = { ok: true; conversations: ConversationView[]; machines: ConversationMachine[] };
 
 /** `PATCH /api/conversations/:id` (a peer's id is one path segment, encoded). `read: true` marks it read. */
