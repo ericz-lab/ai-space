@@ -183,8 +183,8 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   const known = useRef<Set<string> | null>(null);
   const before = useRef(route);
   useEffect(() => {
-    if (route.at === "start" && !known.current && loaded) known.current = new Set(conversations.map((c) => c.id));
-  }, [route, conversations, loaded]);
+    if (route.at === "start" && !known.current && data.listed) known.current = new Set(conversations.map((c) => c.id));
+  }, [route, conversations, data.listed]);
   useEffect(() => {
     const from = before.current;
     before.current = route;

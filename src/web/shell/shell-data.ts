@@ -78,6 +78,8 @@ export function useShellData() {
   const [rail, setRailState] = useState<string[]>([]);
   /** The apps and agents answered: a link that names an agent waits for it, and an app not among them is gone. */
   const [loaded, setLoaded] = useState(false);
+  /** The conversations answered. */
+  const [listed, setListed] = useState(false);
   /** A change that was not saved, said once at the page's foot. */
   const [failed, setFailed] = useState<string | null>(null);
 
@@ -99,6 +101,7 @@ export function useShellData() {
       shown.current = n;
       setConversations(d.conversations);
       setMachines(d.machines);
+      setListed(true);
       // A turn that ended may have made an app, a dashboard or an agent.
       const before = working.current;
       working.current = new Set(d.conversations.filter((c) => c.state === "working").map((c) => c.id));
@@ -224,6 +227,6 @@ export function useShellData() {
     }
   }, []);
 
-  return { apps, builtins, agents, conversations, machines, dashboards, rail, loaded, failed, setFailed, setRail, reload, patch, addDashboard };
+  return { apps, builtins, agents, conversations, machines, dashboards, rail, loaded, listed, failed, setFailed, setRail, reload, patch, addDashboard };
 }
 
