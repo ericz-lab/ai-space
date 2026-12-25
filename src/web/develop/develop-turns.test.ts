@@ -127,6 +127,21 @@ describe("a live turn from Claude Code's stream", () => {
     expect(waitingFor(turn)).toEqual([]);
   });
 
+  test("a note the CLI writes to the model itself is not the person's message; the turn goes on", () => {
+    const note = "[Image: original 1440x3333, displayed at 1113x2576. Multiply coordinates by 1.29 to map to original image.]";
+    const turns = buildTurns([
+      { type: "user", message: { content: "check the page" } },
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "r1", name: "Read", input: { file_path: "/a.png" } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "r1", content: "ok" }] } },
+      { type: "user", isSynthetic: true, message: { role: "user", content: [{ type: "text", text: note }] } },
+      { type: "user", isSynthetic: true, message: { role: "user", content: note } },
+      { type: "assistant", message: { content: [{ type: "text", text: "It looks right." }] } },
+    ]);
+    expect(turns.length).toBe(1);
+    expect(JSON.stringify(turns)).not.toContain("displayed at");
+    expect(turns[0]!.steps.map((s) => s.kind)).toEqual(["tool", "text"]);
+  });
+
   test("a stopped stream ends the turn interrupted; its open calls stop", () => {
     const turn = live(claudeLive, "interrupted");
     expect(turn.end).toBe("interrupted");
