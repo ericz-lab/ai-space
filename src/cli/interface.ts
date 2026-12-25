@@ -314,7 +314,7 @@ export const interfaceNoun: Noun = {
     rail: { usage: "[set REF... | add REF... [--at N] | remove ENTRY... | move ENTRY N]", summary: "the rail's pinned entries, by number or ref; alone it lists them", example: "space interface rail add app:calendar --at 1", run: rail },
     add: { usage: "PLACE REF [--height PX]", summary: "put a part in a place (160 px high unless given, 40 to 480); again with another height resizes it", example: "space interface add rail-bottom component:3f9a --height 200", run: add },
     remove: { usage: "PART", summary: "take a part off, by its number, id or ref; the component itself stays", example: "space interface remove 1", run: remove },
-    undo: { usage: "", summary: "take the last change back, whoever made it; again for the one before, 20 in all", example: "space interface undo", run: undo },
+    undo: { usage: "", summary: "take the last change back, whoever made it; again for the one before, 20 in all. All of one turn's changes go together, so mend your own last step with set", example: "space interface undo", run: undo },
     reset: { usage: "", summary: "the defaults again, except the pinned entries; undo takes this back too", example: "space interface reset", run: reset },
   },
   notes: [

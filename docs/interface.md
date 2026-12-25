@@ -30,7 +30,7 @@ The page keeps the last answer (`shell-interface` in `localStorage`) and paints 
 
 ## The way back
 
-- Every change of an agent shows a notice with **Undo**. The last 20 changes can be undone one after another, in Settings, Appearance or by asking.
+- Every change of an agent shows a notice with **Undo**. What one turn changed step by step is one change and goes back at once. The last 20 can be undone one after another, in Settings, Appearance or by asking.
 - **Restore defaults** puts look, layout and parts back, and can itself be undone. The rail's pinned entries have no default and stay.
 - `/?interface=default` opens the shell without any of this, for a layout that cannot be used. The parameter stays in the address until Leave or Restore defaults. A document the page cannot be drawn with is left out the same way.
 

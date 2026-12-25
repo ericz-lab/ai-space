@@ -35,6 +35,9 @@ const TOUCHED: [Changed, (i: Interface) => unknown][] = [
   ["parts", (i) => i.parts],
 ];
 
+const touched = (before: Interface, after: Interface, rail: boolean): Changed[] =>
+  TOUCHED.filter(([name, of]) => (name === "rail" && rail) || !Bun.deepEquals(of(before), of(after))).map(([name]) => name);
+
 const randomId = () => Buffer.from(crypto.getRandomValues(new Uint8Array(6))).toString("hex");
 
 export class InterfaceService {
@@ -87,10 +90,14 @@ export class InterfaceService {
     const { doc, rev } = this.current();
     const pinned = dashboards.rail();
     const moved = rail !== undefined && !Bun.deepEquals(rail, pinned);
-    const what = TOUCHED.filter(([name, of]) => (name === "rail" && moved) || !Bun.deepEquals(of(doc), of(next))).map(([name]) => name);
-    if (!what.length) return this.view();
+    if (!moved && !touched(doc, next, false).length) return this.view();
     store.atomic(() => {
-      store.push({ at: (this.opts.now ?? Date.now)(), by: by?.agent ?? null, what, before: doc, rail: moved ? { before: pinned, after: rail } : null });
+      // What one turn changes step by step was asked for once, so it is one change, taken back at once.
+      const begun = by && store.lastRun() === by.runId ? store.pop() : null;
+      const before = begun?.before ?? doc;
+      const around = moved ? { before: begun?.rail ? railBefore(begun.rail, pinned) : pinned, after: rail } : (begun?.rail ?? null);
+      const what = touched(before, next, around !== null && !Bun.deepEquals(around.before, around.after));
+      if (what.length) store.push({ at: (this.opts.now ?? Date.now)(), by: by?.agent ?? null, run: by?.runId ?? null, what, before, rail: around });
       store.put(next, rev + 1);
       if (moved) dashboards.setRail(rail);
     });

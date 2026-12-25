@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS interface_changes (
   seq    INTEGER PRIMARY KEY AUTOINCREMENT,
   at     INTEGER NOT NULL,
   agent  TEXT,
+  run    TEXT,
   what   TEXT NOT NULL,
   doc    TEXT NOT NULL,
   rail   TEXT
@@ -23,9 +24,9 @@ CREATE TABLE IF NOT EXISTS interface_changes (
 
 const KEPT = 20;
 
-type Row = { at: number; agent: string | null; what: string; doc: string; rail: string | null };
-/** What takes a change back: the interface before it, and the rail around it when it was changed too. */
-export type Undoable = Change & { before: Interface; rail: { before: string[]; after: string[] } | null };
+type Row = { at: number; agent: string | null; run: string | null; what: string; doc: string; rail: string | null };
+/** What takes a change back: the interface before it, and the rail around it when it was changed too. `run`: the turn that made it. */
+export type Undoable = Change & { run: string | null; before: Interface; rail: { before: string[]; after: string[] } | null };
 
 const whats = array(oneOf(CHANGED));
 const rails = object({ before: array(string), after: array(string) });
@@ -50,14 +51,19 @@ export class InterfaceStore {
   }
 
   push(u: Undoable): void {
-    this.db.query("INSERT INTO interface_changes (at, agent, what, doc, rail) VALUES (?, ?, ?, ?, ?)").run(u.at, u.by, JSON.stringify(u.what), JSON.stringify(u.before), u.rail && JSON.stringify(u.rail));
+    this.db.query("INSERT INTO interface_changes (at, agent, run, what, doc, rail) VALUES (?, ?, ?, ?, ?, ?)").run(u.at, u.by, u.run, JSON.stringify(u.what), JSON.stringify(u.before), u.rail && JSON.stringify(u.rail));
     this.db.query("DELETE FROM interface_changes WHERE seq NOT IN (SELECT seq FROM interface_changes ORDER BY seq DESC LIMIT ?)").run(KEPT);
+  }
+
+  /** The turn that made the newest change; null when that was the person, or there is none. */
+  lastRun(): string | null {
+    return this.db.query<{ run: string | null }, []>("SELECT run FROM interface_changes ORDER BY seq DESC LIMIT 1").get()?.run ?? null;
   }
 
   /** Takes the newest change off the list. */
   pop(): Undoable | null {
     const row = this.db.query<Row, []>("DELETE FROM interface_changes WHERE seq = (SELECT MAX(seq) FROM interface_changes) RETURNING *").get();
-    return row && { ...change(row), before: readInterface(row.doc), rail: row.rail === null ? null : decode(row.rail, rails, "interface_changes.rail") };
+    return row && { ...change(row), run: row.run, before: readInterface(row.doc), rail: row.rail === null ? null : decode(row.rail, rails, "interface_changes.rail") };
   }
 
   /** `fn` in one transaction: all of its writes, or none. */

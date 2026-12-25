@@ -10,24 +10,25 @@ import { DEFAULT_INTERFACE, type InterfacePatch, type InterfaceView } from "./ty
 
 const LIGHT = { ground: "#f7f7f7", sheet: "#ffffff", text: "#1a1c1f", accent: "#0169cc" };
 const DARK = { ground: "#101010", sheet: "#1b1b1b", text: "#e6e6e6", accent: "#7cbcff" };
-const TOKENS: Record<string, { agent: string; runId: string } | "stale"> = { srt_a: { agent: "space/assistant", runId: "r1" }, srt_old: "stale" };
+const TOKENS: Record<string, { agent: string; runId: string } | "stale"> = { srt_a: { agent: "space/assistant", runId: "r1" }, srt_b: { agent: "space/assistant", runId: "r2" }, srt_old: "stale" };
 type Answer = InterfaceView & { error: string; view: InterfaceView };
 
 function shell(db = new Database(":memory:")) {
   const components = new Set(["c1", "c2"]);
   const widgets = [{ id: "todo/today", size: "2x1" }];
-  let at = 1000, ids = 0;
+  let at = 1000, ids = 0, runs = 0;
   const dashboards = new DashboardService({ store: new DashboardStore(db), screens: () => null, catalogue: () => ({ apps: ["todo", "calendar"], widgets }), componentExists: (id) => components.has(id), now: () => ++at });
   const service = new InterfaceService({ store: new InterfaceStore(db), dashboards, componentExists: (id) => components.has(id), now: () => ++at, newId: () => `p${++ids}` });
   const news: BoardNews[] = [];
   dashboards.watch((n) => news.push(n));
-  const routes = createInterfaceRoutes({ service, runCaller: (t) => TOKENS[t], owner: async (req) => (req.headers.get("authorization") ? Response.json({ ok: false, error: "no" }, { status: 403 }) : undefined) });
+  const routes = createInterfaceRoutes({ service, runCaller: (t) => (t === "srt_each" ? { agent: "space/assistant", runId: `each${++runs}` } : TOKENS[t]), owner: async (req) => (req.headers.get("authorization") ? Response.json({ ok: false, error: "no" }, { status: 403 }) : undefined) });
   const call = async (method: "GET" | "POST" | "PATCH" | "DELETE", body?: unknown, token?: string, path: "/api/interface" | "/api/interface/undo" = method === "POST" ? "/api/interface/undo" : "/api/interface") => {
     const req = new Request(`http://space.test${path}`, { method, headers: token ? { authorization: `Bearer ${token}` } : {}, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const res = await routes[path]![method]!(Object.assign(req, { params: {} }));
     return { status: res.status, body: (await res.json()) as Answer };
   };
-  const patch = async (p: InterfacePatch, token = "srt_a") => (await call("PATCH", p, token)).body;
+  /** Each in a turn of its own, unless a token says which. */
+  const patch = async (p: InterfacePatch, token = "srt_each") => (await call("PATCH", p, token)).body;
   return { db, components, widgets, dashboards, service, news, call, patch };
 }
 
@@ -104,6 +105,28 @@ describe("the way back", () => {
     expect([last.interface.layout.railWidth, last.changes, last.rev]).toEqual([202, [], first.rev + 20]);
     const none = await call("POST");
     expect([none.status, none.body.error]).toEqual([409, "there is no change to undo"]);
+  });
+
+  test("what one turn changed step by step goes back at once, the rail too, and a person's change between ends it", async () => {
+    const { patch, call, dashboards } = shell();
+    dashboards.setRail(["dashboard:home", "app:todo"]);
+    await patch({ look: { text: "large" } }, "srt_b");
+    await patch({ rail: ["dashboard:home"] }, "srt_a");
+    await patch({ look: { light: LIGHT, dark: DARK } }, "srt_a");
+    const last = await patch({ parts: [{ place: "rail-bottom", ref: "component:c1", h: 100 }] }, "srt_a");
+    expect(last.changes.map((c) => c.what)).toEqual([["colours", "rail", "parts"], ["text"]]);
+    const back = (await call("POST", {})).body;
+    expect(back.interface).toEqual({ ...DEFAULT_INTERFACE, look: { ...DEFAULT_INTERFACE.look, text: "large" } });
+    expect(back.rail).toEqual(["dashboard:home", "app:todo"]);
+    await patch({ look: { radius: 4 } }, "srt_a");
+    await call("PATCH", { look: { density: "roomy" } });
+    expect((await patch({ look: { radius: 8 } }, "srt_a")).changes.map((c) => c.what)).toEqual([["corners"], ["density"], ["corners"], ["text"]]);
+  });
+
+  test("a turn that puts back what it changed leaves no change", async () => {
+    const { patch } = shell();
+    await patch({ look: { text: "huge" } }, "srt_a");
+    expect((await patch({ look: { text: "normal" } }, "srt_a")).changes).toEqual([]);
   });
 
   test("the defaults come back in one change, which can be undone", async () => {

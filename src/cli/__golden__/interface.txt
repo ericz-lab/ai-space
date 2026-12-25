@@ -12,7 +12,7 @@ stdout:
                                                               the rail's pinned entries, by number or ref; alone it lists them
     add PLACE REF [--height PX]                               put a part in a place (160 px high unless given, 40 to 480); again with another height resizes it
     remove PART                                               take a part off, by its number, id or ref; the component itself stays
-    undo                                                      take the last change back, whoever made it; again for the one before, 20 in all
+    undo                                                      take the last change back, whoever made it; again for the one before, 20 in all. All of one turn's changes go together, so mend your own last step with set
     reset                                                     the defaults again, except the pinned entries; undo takes this back too
 
   Examples:
