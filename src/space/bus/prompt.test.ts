@@ -31,5 +31,11 @@ describe("capabilities prompt", () => {
     const out = capabilitiesPrompt(many)!;
     expect(out.length).toBeLessThanOrEqual(6_000);
     expect(out).toContain("more in GET /api/capabilities");
+    // The agent's own app stays whole when the others are cut.
+    const mine = { app: "zz", provides: [{ name: "mine", method: "GET" as const, path: "/", timeoutMs: 1 }], publishes: [], consumes: [] };
+    const own = capabilitiesPrompt([...many, mine], { self: "zz" })!;
+    expect(own.length).toBeLessThanOrEqual(6_000);
+    expect(own).toEndWith("zz (this app)\n  provides mine (GET)");
+    expect(own).toContain("more in GET /api/capabilities");
   });
 });
