@@ -22,8 +22,8 @@ const ASSISTANT = "space/assistant";
 /** Agents a person does not begin with: they answer from a page of their own. */
 const BEHIND = new Set([DEVELOPER, "space/ui-fixer", "space/page-editor"]);
 
-/** The shell's draft already taken: coming back to the start does not send it again. */
-let lastDraft: number | undefined;
+/** The shell's drafts already taken: coming back to the start does not send one again. */
+const taken = new WeakSet<object>();
 
 /**
  * A new conversation: the question, the box, and one line of beginnings. The first message makes the
@@ -46,7 +46,10 @@ export default function Start({ agent, machine, onStandIn }: {
   const [prefill, setPrefill] = useState<PlainBar["prefill"]>(null);
   const [choice, setChoice] = useState<Choice>({});
   const [saveError, setSaveError] = useState("");
-  const forkOf = prime?.forkOf ?? null;
+  // A copy is of the conversation with whom the address names; "New" pressed meanwhile is a new one.
+  const forkOf = prime?.forkOf && prime.forkOf.agent === agent && prime.forkOf.machine === (machine ?? null) ? prime.forkOf : null;
+  // What was brought is for this visit.
+  useEffect(() => () => primeStart(null), []);
   const answering = project ? { agent: DEVELOPER, machine: null } : who;
   const info = useAgent(shell.agents, answering);
   const level = useLevel(answering.agent, project?.id ?? null, answering.machine);
@@ -102,20 +105,21 @@ export default function Start({ agent, machine, onStandIn }: {
     if (!prime || took.current === prime.at) return;
     took.current = prime.at;
     if (prime.send && prime.text) void send({ message: prime.text, images: [] }, prime.intentId).then((e) => setError(e ?? ""));
-    else if (prime.text) setPrefill({ text: prime.text, at: prime.at });
+    else if (prime.text) setPrefill({ text: prime.text });
   }, [prime]);
   const drafted = shell.draft;
   useEffect(() => {
-    if (!drafted || drafted.id === lastDraft) return;
-    lastDraft = drafted.id;
+    if (!drafted || taken.has(drafted)) return;
+    taken.add(drafted);
     if (drafted.send) void send({ message: drafted.text, images: [] }).then((e) => setError(e ?? ""));
-    else setPrefill({ text: drafted.text, at: Date.now() });
-  }, [drafted?.id]);
+    else setPrefill({ text: drafted.text });
+  }, [drafted]);
 
   const begin = (key: Key) => {
+    primeStart(null);
     setProject(null);
     setWho({ agent: ASSISTANT, machine: null });
-    setPrefill({ text: t(key), before: true, at: Date.now() });
+    setPrefill({ text: t(key), before: true });
   };
   const name = project ? project.name : info ? localized(lang, info).title : who.agent;
   // Another agent than the usual one says what it is for.
@@ -153,7 +157,7 @@ export default function Start({ agent, machine, onStandIn }: {
           <button type="button" onClick={() => setPicking(true)}>{t("talk.project")}</button>
         </nav>
       </div>
-      {picking && <DirectoryPicker onCancel={() => setPicking(false)} onAdded={(p) => (setProject(p), setPicking(false), setPrefill({ text: "", before: true, at: Date.now() }))} />}
+      {picking && <DirectoryPicker onCancel={() => setPicking(false)} onAdded={(p) => (primeStart(null), setProject(p), setPicking(false), setPrefill({ text: "", before: true }))} />}
     </div>
   );
 }

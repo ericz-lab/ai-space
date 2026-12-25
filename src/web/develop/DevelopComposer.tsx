@@ -66,11 +66,13 @@ export type PlainBar = {
   onPill: (name: "model" | "effort") => void;
   /** Between attach and the permission: who answers, on the start. */
   before?: ReactNode;
-  /** Words to put in the box, once per `at`, after what is typed there; `before`: a sentence start, before it. */
-  prefill?: { text: string; before?: boolean; at: number } | null;
+  /** Words to put in the box, each object once however often the box is drawn anew, after what is typed there; `before`: a sentence start, before it. */
+  prefill?: { text: string; before?: boolean } | null;
   autoFocus?: boolean;
   rows?: number;
 };
+
+const prefilled = new WeakSet<object>();
 
 export default function DevelopComposer({
   session,
@@ -228,19 +230,17 @@ export default function DevelopComposer({
     });
   };
   // Words put in from outside (a sentence start on the shell's start, a link's draft).
-  const prefillAt = plain?.prefill?.at;
-  const prefilled = useRef<number>(undefined);
   const lastPrefill = useRef("");
   useEffect(() => {
     const p = plain?.prefill;
-    if (!p || loadedFor !== session.id || prefilled.current === p.at) return;
-    prefilled.current = p.at;
+    if (!p || loadedFor !== session.id || prefilled.has(p)) return;
+    prefilled.add(p);
     // What the person typed stays: a sentence start goes before it, other words after it.
     const own = text.trim() && text !== lastPrefill.current ? text : "";
     const next = !own ? p.text : p.before ? `${p.text}${own}` : `${own.trimEnd()}\n${p.text}`;
     lastPrefill.current = p.text;
     put(next, next.length);
-  }, [prefillAt, loadedFor]);
+  }, [plain?.prefill, loadedFor]);
   const pickFile = (hit: FileHit) => {
     if (!token) return;
     const r = replaceToken(text, token, mentionText(hit.path, hit.dir));
