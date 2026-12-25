@@ -47,21 +47,21 @@ export const notStarted = (agent: string): string | undefined => NOT_STARTED.get
 
 /**
  * The permission a delegate of the Director runs with (docs/orders.md#permission): Full when the
- * Director's team row is Full, else the member's own row, set by the owner.
+ * Director's team row is Full, else the member's own level, set by the owner.
  */
-export const delegatePermission = (delegator: TeamPermission | undefined, member: TeamPermission): TeamPermission => (delegator === "full" ? "full" : member);
+export const delegatePermission = (delegator: TeamPermission | undefined, member: Level): Level => (delegator === "full" ? "full" : member);
 
 /**
  * The level a child runs at. A conversation in Plan gives Plan. The Director gives a member of the
- * team the owner's row for it. Any other gives the narrower of its own level and the child's: a
- * member's row (or the owner's exception for that agent, when that is narrower), else what the
- * owner's settings hold for the agent.
+ * team the member's own level; any other gives the narrower of its own level and the child's. A
+ * member's own level is its row, or the owner's exception for that agent when that is narrower (a
+ * row cannot say Plan); another agent's is what the owner's settings hold for it.
  */
 export function childLevel(p: { caller: Pick<RunCaller, "agent" | "level">; plan: boolean; directorRow?: TeamPermission; target: ChildTarget; resolved: ResolvedPolicy }): Level {
   if (p.plan || p.caller.level === "plan") return "plan";
   const director = p.caller.agent === DIRECTOR_AGENT;
-  if (director && p.target.team) return delegatePermission(p.directorRow, p.target.member.permission);
   const row = p.target.member.permission;
   const own = !p.target.team ? p.resolved.level : p.resolved.from.level.kind === "agent" ? narrower(row, p.resolved.level) : row;
+  if (director && p.target.team) return delegatePermission(p.directorRow, own);
   return narrower(director ? (p.directorRow ?? "ask") : p.caller.level, own);
 }

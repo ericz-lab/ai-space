@@ -353,6 +353,7 @@ describe("the child's permission", () => {
       [childLevel({ caller: from("a/x", "edit"), plan: false, target: target(null), resolved: resolved("full") }), "edit"],
       [childLevel({ caller: from("a/x", "plan"), plan: false, target: target("full"), resolved: resolved("full") }), "plan"],
       [childLevel({ caller: from("space/director", "ask"), plan: false, directorRow: "ask", target: target("edit"), resolved: resolved("ask") }), "edit"],
+      [childLevel({ caller: from("space/director", "ask"), plan: false, directorRow: "ask", target: target("ask"), resolved: resolved("plan", "agent") }), "plan"],
       [childLevel({ caller: from("space/director", "full"), plan: false, directorRow: "full", target: target("ask"), resolved: resolved("ask") }), "full"],
       [childLevel({ caller: from("space/director", "ask"), plan: false, directorRow: "ask", target: target(null), resolved: resolved("full") }), "ask"],
       [childLevel({ caller: from("space/director", "full"), plan: true, directorRow: "full", target: target("full"), resolved: resolved("full") }), "plan"],

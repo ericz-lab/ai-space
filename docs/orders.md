@@ -226,7 +226,7 @@ Each member, the Director included, has one of the permission modes the runtimes
 Full is the person's to give, to any member, the Director too. What a delegate runs with, and what the delegation records as its permission:
 
 - A conversation in Plan, and a topic in plan mode, gives Plan.
-- The Director gives a member of the team the owner's row for that member; when the Director's own row is Full it passes Full on, whatever the member's row says.
+- The Director gives a member of the team the owner's row for that member (or the owner's exception for that agent, when that is narrower: a row cannot say Plan); when the Director's own row is Full it passes Full on, whatever the member's row says.
 - Every other conversation, and the Director for an agent that is not on the team, gives the narrower of its own level (its turn's; for the Director its row) and the other agent's: a member's row (narrowed by the owner's exception for that agent), else the level the owner's settings hold for the agent (Ask until they are changed). A child never has more than its parent.
 
 The page says in one line what Full means on this machine, and shows a mark on every topic and delegation that runs with it. The Director's own rules (ask first for the platform, several apps, data deletion, deploys, spending) are in its prompt and still apply under Full; they are instructions, not a barrier, and the page says so.
