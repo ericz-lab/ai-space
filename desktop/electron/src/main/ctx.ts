@@ -85,7 +85,7 @@ export type Ctx = {
     go(route: string): void;
     /** What an open action does, done: a tab, the browser, a route, the panel. */
     perform(a: OpenAction, connId?: string): void;
-    /** A link leaving a page or arriving from outside: its app's tab, else the browser. */
+    /** A link arriving from outside the pages (a notification, another program): its app (in the shell, or its tab), else the browser. */
     openUrl(url: string, connId?: string): void;
     /** The panel of the selected Space, shown, with a command run in it (a window by its fragment, a key, a page). */
     panel(cmd?: PanelCommand): void;

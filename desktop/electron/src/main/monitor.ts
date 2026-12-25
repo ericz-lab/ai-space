@@ -9,16 +9,11 @@
 import { classifyIdentity, classifyLayout, SpaceError, type Identity } from "../core/check.ts";
 import { decodeCatalogue, type Entry } from "../core/catalogue.ts";
 import { decodeLiveInbox, decodeRuns, EMPTY_LIVE, type LiveView } from "../shared/live.ts";
-import type { SpaceStatus } from "../shared/state.ts";
+import type { Front, SpaceStatus } from "../shared/state.ts";
 import type { ProxyCache } from "./proxy.ts";
 import type { SpaceClient } from "./space-client.ts";
 
-/**
- * What the Space's own page is (docs/electron-desktop.md#the-shell): `shell`, it answers `/next` with
- * the new shell; `classic`, an older Server that has no such path, whose panel the client draws from
- * its own copy. Undefined while nothing has said.
- */
-export type Front = "shell" | "classic";
+/** The new shell's address: an older Server has no such path. */
 const FRONT_PATH = "/next";
 
 /** What an answer to `GET /next` says; undefined for one that says nothing (an access layer's redirect, an error on the way). */

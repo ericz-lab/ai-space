@@ -1,11 +1,16 @@
 /**
- * Pages of a Space shown inside the window (its app tabs and the panel): one
+ * Pages of a Space shown inside the window: one
  * `WebContentsView` per tab, laid over the rectangle the window's page reports under its bar, and
  * the Space's own sign-in page the same way. Each view runs in its Space's session
  * (src/main/spaces.ts), sandboxed, with context isolation, no Node and no preload, so a page has no
  * bridge. Tabs stay alive per Space while another Space or the panel is shown.
  *
- * A built-in's page (`/?page=settings`, a chat page) is a tab of another kind with no view at all
+ * A Space with the new shell has its own page as the panel (`openShell`,
+ * docs/electron-desktop.md#the-shell): one more view of the same kind, whose links and windows follow
+ * a tab's rules with the panel's addresses as its own. A page of the shell opened in a tab of its own
+ * (`shell` in `open`) is another of these.
+ *
+ * On an older Space a built-in's page (`/?page=settings`, a chat page) is a tab of another kind with no view at all
  * (`PageTab`): the panel's own document of that Space, already running in the window's page, shows
  * it (src/web/host-pages.ts, docs/electron-desktop.md#the-panels-own-pages). Selecting one only
  * takes the view in front away, as the Panel does; the main process tells the panel which page to
@@ -23,6 +28,7 @@ import { crashReload } from "../core/navigation.ts";
 import { origin, sameOrigin } from "../core/url.ts";
 import { carrierAction } from "../shared/downloads.ts";
 import { parseTint, readTintProbe, TINT_PROBE_SCRIPT, TINT_WATCH_SCRIPT, type TintFade } from "../shared/tint.ts";
+import { isPanelAddress, isShellPage, SHELL_TAB, shellUrl } from "../shared/shell-page.ts";
 import { blankProblem, browserUrl, decidePopup, failProblem, GESTURE_MS, type LoadProblem, type PageProbe, popupLogLine, popupSize, PROBE_SCRIPT, type Rect, redirectOrigin, responseProblem, tabNavigation, tabOrigins, viewKey, viewRect } from "../shared/app-view.ts";
 
 /** How long after a load, and between, the tab looks at a page that may show nothing; how long a look waits for the page. */
@@ -38,6 +44,8 @@ const TINT_SETTLE_MS = 300;
 import type { TabCommand } from "../shared/ipc.ts";
 import type { Platform } from "../shared/platform.ts";
 import type { TabView } from "../shared/state.ts";
+import { panelScript } from "./panel-commands.ts";
+import { type Followed, followShell, type FollowOptions } from "./shell-page.ts";
 import type { Space } from "./spaces.ts";
 
 export const SIGNIN_TAB = "signin";
@@ -48,6 +56,10 @@ type Tab = {
   title: string;
   icon?: string;
   home: string;
+  /** A page of the new shell: the Space's panel (SHELL_TAB), or one in a tab of its own. */
+  shell?: Followed;
+  /** The origins of the Space's apps the shell has shown in frames: their windows open as an app tab's do. */
+  framed: string[];
   /** Its own origins (app-view.ts `tabOrigins`): the one its address has, and the app's own one a redirect of the Space's gave it. */
   origins: string[];
   space: string;
@@ -106,6 +118,15 @@ export type ViewsOptions = {
   panelLink?: (connId: string, url: string) => boolean;
   openExternal: (url: string) => void;
   /** A page tab's ✕ or Reload in the bar: the panel's document closes that page, or mounts it afresh (src/main/index.ts). */
+  /** A page of the shell asked for in a tab of its own (a link opened that way), and the client's settings by their link. */
+  shellTab: (connId: string, url: string) => void;
+  clientLink: (url: string) => void;
+  /** The shell's page answered, with that status, on the Space's origin. */
+  onShellPage: (connId: string, status: number) => void;
+  shellWants: FollowOptions["wants"];
+  shellSaid: (connId: string, ...said: Parameters<FollowOptions["said"]>) => void;
+  /** An address of the Space or one of its apps: a frame there gets what the app's own tab would. */
+  ofSpace: (connId: string, url: string) => boolean;
   onPageCommand?: (connId: string, id: string, c: "close" | "reload") => void;
   onChange: () => void;
   /** The sign-in view reached the Space's own origin again. */
@@ -128,6 +149,8 @@ export class Views {
   private activePage: PageTab | null = null;
   private order = 0;
   private signins = new Map<string, Tab>();
+  /** Each Space's own page, the new shell, as its panel. */
+  private readonly shells = new Map<string, Tab>();
   private win: BrowserWindow | null = null;
   private active: Tab | null = null;
   /** The view in front, on the window at its place; null when the window's page shows (the panel, a card, a tab's picture). */
@@ -152,11 +175,67 @@ export class Views {
   attach(win: BrowserWindow): void {
     this.win = win;
     win.on("resize", () => this.layout());
+    win.on("focus", () => setTimeout(() => this.focusShell(), 0));
     win.on("closed", () => {
       this.win = null;
       this.attached = null;
       this.onWindow.clear();
     });
+  }
+
+  private *all(): Iterable<Tab> {
+    for (const list of this.tabs.values()) yield* list;
+    yield* this.shells.values();
+  }
+
+  /** The Space's shell as the bar and the window's page need it; undefined before it was opened. */
+  shellView(connId: string | undefined): TabView | undefined {
+    const t = connId ? this.shells.get(connId.toLowerCase()) : undefined;
+    return t && this.viewOf(t);
+  }
+
+  /** The shell's page of a Space once it stands there (not another site's sign-in, not the classic panel), for a script. */
+  shellPage(connId: string): WebContents | undefined {
+    const t = this.shells.get(connId.toLowerCase());
+    if (!t || !this.alive(t) || t.problem || !t.committed) return undefined;
+    const wc = t.view.webContents;
+    return isShellPage(wc.getURL(), t.space) ? wc : undefined;
+  }
+
+  /**
+   * The Space's own page is there, made the first time, at a fragment when one is given
+   * (`page=inbox`, `/app/notes`): told in place where the shell stands, loaded where it does not (its
+   * load failed, the classic panel is there, a sign-in is on the way).
+   */
+  openShell(space: Space, hash?: string | null): void {
+    const key = space.conn.id.toLowerCase();
+    const tab = this.shells.get(key);
+    if (!tab || !this.alive(tab)) {
+      this.shells.set(key, this.create(space, { id: SHELL_TAB, title: space.conn.name, url: shellUrl(space.conn.url, hash), shell: true }));
+      return;
+    }
+    if (!hash) return;
+    const wc = this.shellPage(key);
+    // As a press on the page: Back passes over places a page went to without one.
+    if (wc) return void wc.executeJavaScript(panelScript({ hash }, this.o.platform), true).catch((e) => this.o.log(`shell: ${(e as Error).message}`));
+    tab.problem = null;
+    void tab.view.webContents.loadURL(shellUrl(space.conn.url, hash)).catch(() => {});
+  }
+
+  /** The Space has no shell any more, or is gone. */
+  closeShell(connId: string): void {
+    const tab = this.shells.get(connId.toLowerCase());
+    if (!tab) return;
+    this.shells.delete(connId.toLowerCase());
+    if (this.active === tab) this.active = null;
+    this.destroy(tab);
+    this.layout();
+    this.o.onChange();
+  }
+
+  /** The client's mode, language or pet changed: every page of a shell takes them. */
+  shellTake(): void {
+    for (const t of this.all()) t.shell?.take();
   }
 
   list(connId: string | undefined): TabView[] {
@@ -172,7 +251,9 @@ export class Views {
   private viewOf(t: Tab): TabView {
     const h = this.alive(t) ? t.view.webContents.navigationHistory : undefined;
     const at = this.alive(t) ? t.view.webContents.getURL() || t.home : t.home;
-    return { id: t.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), url: at, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem, ...(t.tint ? { tint: t.tint } : {}), ...(t.tint && t.fade ? { tintFade: t.fade } : {}) };
+    // A page of the shell names itself (src/web/shell/Shell.tsx: "<title> · ai-space").
+    const own = t.shell && t.id !== SHELL_TAB && this.alive(t) ? t.view.webContents.getTitle().replace(/ · ai-space$/, "") : "";
+    return { id: t.id, title: own && own !== "ai-space" && !/^https?:/.test(own) ? own : t.title, ...(t.icon ? { icon: t.icon } : {}), url: at, loading: t.loading, canGoBack: !!h?.canGoBack(), canGoForward: !!h?.canGoForward(), problem: t.problem, ...(t.tint ? { tint: t.tint } : {}), ...(t.tint && t.fade ? { tintFade: t.fade } : {}) };
   }
 
   /** A Space's page tab by id. */
@@ -212,12 +293,22 @@ export class Views {
 
   /** A tab's own origins, by its page or a window it opened (the microphone's rule, src/main/spaces.ts). */
   originsOf(wc: { id: number }): string[] | undefined {
-    for (const list of [...this.tabs.values(), [...this.signins.values()]])
-      for (const t of list) {
-        if (this.alive(t) && t.view.webContents.id === wc.id) return t.origins;
-        if (t.popups.some((p) => !p.win.isDestroyed() && p.win.webContents.id === wc.id)) return t.origins;
-      }
+    for (const t of [...this.all(), ...this.signins.values()]) {
+      if (this.alive(t) && t.view.webContents.id === wc.id) return this.ownOrigins(t);
+      if (t.popups.some((p) => !p.win.isDestroyed() && p.win.webContents.id === wc.id)) return this.ownOrigins(t);
+    }
     return undefined;
+  }
+
+  /** `originsOf` by the tab: the shell's are the Space's and those of the Space's apps it shows in frames. */
+  private ownOrigins(t: Tab): string[] {
+    if (!t.shell) return t.origins;
+    if (this.alive(t) && isPanelAddress(t.view.webContents.getURL(), t.space))
+      for (const f of t.view.webContents.mainFrame.frames) {
+        const o = origin(f.url);
+        if (o && !t.origins.includes(o) && !t.framed.includes(o) && this.o.ofSpace(t.connId, f.url)) t.framed.push(o);
+      }
+    return [...t.origins, ...t.framed];
   }
 
   /**
@@ -229,9 +320,10 @@ export class Views {
    */
   dropCarrier(wc: { id: number } | null | undefined): "tab" | "window" | null {
     if (!wc) return null;
-    for (const list of this.tabs.values())
+    for (const list of [...this.tabs.values(), [...this.shells.values()]])
       for (const t of list) {
         if (this.alive(t) && t.view.webContents.id === wc.id) {
+          if (t.id === SHELL_TAB) return null;
           if (carrierAction({ kind: "tab", committed: !!t.committed }) !== "close-tab") return null;
           this.o.log(`view: ${t.id} carried a download only; closed`);
           setTimeout(() => {
@@ -253,11 +345,12 @@ export class Views {
 
   tab(connId: string, id: string): Tab | undefined {
     if (id === SIGNIN_TAB) return this.signins.get(connId.toLowerCase());
+    if (id === SHELL_TAB) return this.shells.get(connId.toLowerCase());
     return this.tabs.get(connId.toLowerCase())?.find((t) => t.id === id);
   }
 
   /** Opens a page as a tab (or loads it in the tab already open for it) and shows it. */
-  open(space: Space, t: { id: string; title: string; icon?: string; url: string }): void {
+  open(space: Space, t: { id: string; title: string; icon?: string; url: string; shell?: boolean }): void {
     const key = space.conn.id.toLowerCase();
     let tab = this.tab(key, t.id);
     if (tab && this.alive(tab)) {
@@ -312,7 +405,7 @@ export class Views {
   /** The tab whose view is on screen, in front or leaving (state.ts `onScreen`). */
   get onScreen(): string | null {
     if (!this.attached) return null;
-    for (const list of this.tabs.values()) for (const t of list) if (t.view === this.attached) return t.id;
+    for (const t of this.all()) if (t.view === this.attached) return t.id;
     return null;
   }
 
@@ -327,6 +420,13 @@ export class Views {
     this.layout();
     this.o.onChange();
     if (tab) void this.lookTint(tab);
+    this.focusShell();
+  }
+
+  /** The shell in front has the keyboard, as the panel's frame had: its own keys work without a click first. */
+  focusShell(): void {
+    const t = this.active;
+    if (t?.id === SHELL_TAB && this.attached === t.view && this.alive(t) && !this.o.quiet && this.win?.isFocused()) t.view.webContents.focus();
   }
 
   setBounds(rect: Rect | null): void {
@@ -364,6 +464,7 @@ export class Views {
   forget(connId: string): void {
     this.closeAll(connId);
     this.endSignIn(connId);
+    this.closeShell(connId);
     this.tabs.delete(connId.toLowerCase());
     this.pageTabs.delete(connId.toLowerCase());
   }
@@ -402,14 +503,13 @@ export class Views {
   }
 
   retheme(): void {
-    for (const list of this.tabs.values())
-      for (const t of list) {
-        if (!this.alive(t)) continue;
-        t.view.setBackgroundColor(this.o.background());
-        // A page that follows prefers-color-scheme changes colour now: looked at once it has restyled, and again in case it fades.
-        setTimeout(() => void this.lookTint(t), TINT_SETTLE_MS);
-        setTimeout(() => void this.lookTint(t), TINT_SETTLE_MS * 4);
-      }
+    for (const t of this.all()) {
+      if (!this.alive(t)) continue;
+      t.view.setBackgroundColor(this.o.background());
+      // A page that follows prefers-color-scheme changes colour now: looked at once it has restyled, and again in case it fades.
+      setTimeout(() => void this.lookTint(t), TINT_SETTLE_MS);
+      setTimeout(() => void this.lookTint(t), TINT_SETTLE_MS * 4);
+    }
   }
 
   /**
@@ -432,7 +532,7 @@ export class Views {
 
   /** A look at a tab's page for its colours (`TINT_PROBE_SCRIPT`): cheap, never throws, an answer for a document gone or an older look dropped. */
   private async lookTint(tab: Tab): Promise<void> {
-    if (tab.id === SIGNIN_TAB || !this.alive(tab)) return;
+    if (tab.id === SIGNIN_TAB || tab.shell || !this.alive(tab)) return;
     const doc = tab.docs ?? 0;
     const seq = (tab.looks = (tab.looks ?? 0) + 1);
     let answer: unknown = null;
@@ -457,7 +557,7 @@ export class Views {
    * own), and a watch that fails is not retried until then.
    */
   private watchTint(tab: Tab): void {
-    if (tab.id === SIGNIN_TAB || !this.alive(tab)) return;
+    if (tab.id === SIGNIN_TAB || tab.shell || !this.alive(tab)) return;
     const doc = tab.docs ?? 0;
     if (tab.watching === doc) return;
     tab.watching = doc;
@@ -495,12 +595,16 @@ export class Views {
     });
     const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
     wc.setWindowOpenHandler((d: HandlerDetails): WindowOpenHandlerResponse => {
+      if (tab.shell && Date.now() - input < GESTURE_MS && sameOrigin(d.url, space.conn.url)) {
+        this.fromShell(space, d.url, leave);
+        return { action: "deny" };
+      }
       // The panel's own page (a built-in's `/?page=settings` from a page on the Space's origin): the panel.
       if (Date.now() - input < GESTURE_MS && this.o.panelLink?.(space.conn.id, d.url)) return { action: "deny" };
       tab.popups = tab.popups.filter((p) => !p.win.isDestroyed());
       const name = d.frameName && !/^_(blank|self|parent|top)$/i.test(d.frameName) ? d.frameName : "";
       const same = name ? tab.popups.find((p) => p.name === name) : undefined;
-      const ask = { url: d.url, from: wc.getURL() || tab.home, origins: tab.origins, gesture: Date.now() - input < GESTURE_MS, open: tab.popups.length, named: !!same };
+      const ask = { url: d.url, from: wc.getURL() || tab.home, origins: this.ownOrigins(tab), gesture: Date.now() - input < GESTURE_MS, open: tab.popups.length, named: !!same };
       const decision = decidePopup(ask);
       this.o.log(`view: ${tab.id} ${popupLogLine(ask, decision)}`);
       if (decision === "external") leave(d.url);
@@ -550,7 +654,7 @@ export class Views {
       });
       cwc.on("will-navigate", (e) => {
         if (e.isMainFrame && this.o.panelLink?.(space.conn.id, e.url)) return e.preventDefault();
-        const n = tabNavigation(e.url, e.isMainFrame, cwc.getURL() || tab.home, tab.origins);
+        const n = tabNavigation(e.url, e.isMainFrame, cwc.getURL() || tab.home, this.ownOrigins(tab));
         if (n === "allow") return;
         e.preventDefault();
         if (n === "external") leave(e.url);
@@ -621,7 +725,14 @@ export class Views {
     }
   }
 
-  private create(space: Space, t: { id: string; title: string; icon?: string; url: string }): Tab {
+  /** Something of the Space the shell opens beside itself: one of its own pages in a tab, or an app or a file in its tab. */
+  private fromShell(space: Space, url: string, leave: (url: string) => void): void {
+    if (!isPanelAddress(url, space.conn.url)) return leave(url);
+    if (/#\//.test(url) || !isShellPage(url, space.conn.url)) return this.o.shellTab(space.conn.id, url);
+    this.o.panelLink?.(space.conn.id, url);
+  }
+
+  private create(space: Space, t: { id: string; title: string; icon?: string; url: string; shell?: boolean }): Tab {
     const view = new WebContentsView({
       webPreferences: {
         session: space.session,
@@ -641,18 +752,44 @@ export class Views {
       },
     });
     view.setBackgroundColor(this.o.background());
-    const tab: Tab = { id: t.id, connId: space.conn.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), home: t.url, origins: tabOrigins(t.url), space: space.conn.url, view, loading: true, problem: null, crashes: [], popups: [], order: ++this.order };
+    const tab: Tab = { id: t.id, connId: space.conn.id, title: t.title, ...(t.icon ? { icon: t.icon } : {}), home: t.url, origins: tabOrigins(t.url), framed: [], space: space.conn.url, view, loading: true, problem: null, crashes: [], popups: [], order: ++this.order };
     const wc = view.webContents;
     const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
-    this.appRules(space, tab, wc, t, leave);
+    if (t.shell) {
+      tab.shell = followShell(wc, { space: space.conn.url, connId: space.conn.id, wants: this.o.shellWants, said: (...said) => this.o.shellSaid(space.conn.id, ...said) });
+      this.shellRules(space, tab, wc, leave);
+    } else this.appRules(space, tab, wc, t, leave);
     this.tintOf(tab, wc);
     this.common(space, tab, wc, t);
     void wc.loadURL(t.url).catch(() => {});
     return tab;
   }
 
-  private appRules(space: Space, tab: Tab, wc: WebContents, t: { id: string; url: string }, leave: (url: string) => void): void {
+  /**
+   * A page of the shell stays on the panel's addresses; anything else of the Space it leads to in its
+   * own place (an app that cannot be framed), and any other site, leaves as from an app's tab. Off the
+   * Space (an access layer's sign-in) links stay, so a sign-in can complete.
+   */
+  private shellRules(space: Space, tab: Tab, wc: WebContents, leave: (url: string) => void): void {
+    wc.on("will-navigate", (e) => {
+      if (!e.isMainFrame) return;
+      if (/^aispace:/i.test(e.url)) {
+        e.preventDefault();
+        return this.o.clientLink(e.url);
+      }
+      const at = wc.getURL() || tab.home;
+      if (!isPanelAddress(at, space.conn.url)) return;
+      if (isPanelAddress(e.url, space.conn.url)) return;
+      e.preventDefault();
+      if (tabNavigation(e.url, true, at, tab.origins) !== "cancel") leave(e.url);
+    });
+    wc.on("did-navigate", (_e, url, status) => {
+      if (sameOrigin(url, space.conn.url)) this.o.onShellPage(space.conn.id, status);
+    });
+    this.windowsOf(space, tab, wc);
+  }
 
+  private appRules(space: Space, tab: Tab, wc: WebContents, t: { id: string; url: string }, leave: (url: string) => void): void {
     wc.on("will-navigate", (e) => {
       // The panel's own page is the client's panel, not this tab (the sign-in view alone ends on it).
       if (e.isMainFrame && t.id !== SIGNIN_TAB && this.o.panelLink?.(space.conn.id, e.url)) return e.preventDefault();
@@ -690,7 +827,8 @@ export class Views {
    * document is ready); a new document starts with none until its page reports.
    */
   private tintOf(tab: Tab, wc: WebContents): void {
-    if (tab.id === SIGNIN_TAB) return;
+    // The bar over the shell wears the shell's own theme (`shellSaid`), as over the panel's frame.
+    if (tab.id === SIGNIN_TAB || tab.shell) return;
     wc.on("did-change-theme-color", (_e, color) => this.setTint(tab, { meta: parseTint(color) }));
     wc.on("did-navigate", () => {
       tab.docs = (tab.docs ?? 0) + 1;
@@ -886,6 +1024,7 @@ export class Views {
       this.place(want.view, r, true);
       this.attached = want.view;
       this.settle();
+      this.focusShell();
       this.o.onChange();
       return;
     }

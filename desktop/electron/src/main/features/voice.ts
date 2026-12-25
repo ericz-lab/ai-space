@@ -29,6 +29,7 @@ import { app, clipboard, powerMonitor } from "electron";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { voiceCode } from "../../core/voice.ts";
+import type { Result } from "../../shared/ipc.ts";
 import { applyVoicePatch, type CaptureTarget, captureTarget, keysClash, type OverlayState, overlayView, type OverlayWords, parseVoiceSettings, pasteKeys, takesShot, targetTitle, textTargets, type VoiceSettings } from "../../shared/dictation.ts";
 import { HOOK_CODE, holdKeyLabel, holdKeys, type HoldKeyId, toggleAction } from "../../shared/hold-key.ts";
 import { keyMechanism, type KeySession, keySession } from "../../shared/key-modes.ts";
@@ -334,7 +335,7 @@ export const voiceFeature: Feature = {
       ctx.state.feature(NAME, v);
     }
 
-    ctx.ipc.handle("voice.set", async (_e, patch) => {
+    const change = async (patch: unknown): Promise<Result<VoiceSettings>> => {
       const next = applyVoicePatch(settings, patch, platform);
       if (!next) return { ok: false, error: "invalid voice settings" };
       const prev = settings;
@@ -349,7 +350,10 @@ export const voiceFeature: Feature = {
       }
       if (next.notes !== prev.notes) void loadTargets();
       return { ok: true, data: next };
-    });
+    };
+    ctx.ipc.handle("voice.set", (_e, patch) => change(patch));
+    // The voice input language picked in the new shell's Settings, which has no bridge to say it (src/main/shell-page.ts).
+    ctx.commands.register("voice.language", (language) => void change({ language }));
     ctx.ipc.handle("voice.permission", async (_e, kind, action) => {
       if (!["accessibility", "microphone", "screen"].includes(kind)) return { ok: false, error: "unknown permission" };
       if (action === "ask") await ask(platform, kind);

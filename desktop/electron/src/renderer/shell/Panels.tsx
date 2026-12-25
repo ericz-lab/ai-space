@@ -1,5 +1,5 @@
 /**
- * The web panel of each saved Space, in a frame of its own origin (src/shared/scheme.ts): the
+ * The web panel of each saved Space with an older Server (docs/electron-desktop.md#the-shell), in a frame of its own origin (src/shared/scheme.ts): the
  * panel's own page, unchanged, with its screens, edge navigation, library, command box and
  * settings; the library is the page left of home, the bar's Panel tab (TopBar.tsx) brings the
  * screens back, and the panel draws no dock (src/renderer/panel/host.ts). A Space's frame stays loaded once shown, so switching back keeps where the person was;
@@ -28,6 +28,8 @@ export function Panels({ shown, onDrawn }: { shown: boolean; onDrawn: () => void
     // page goes on where it was, without starting its animations over.
     <div className="dk-panels" style={shown ? undefined : { visibility: "hidden" }} aria-hidden={!shown || undefined}>
       {s.connections
+        // A Space with the new shell shows its own page in a view instead (ViewHost.tsx `ShellHost`); one not known yet waits for its first answer.
+        .filter((c) => s.fronts[c.id] === "classic" || (!s.fronts[c.id] && (s.status[c.id]?.kind ?? "connecting") !== "connecting"))
         .filter((c) => visited.includes(c.id) || c.id === s.selected)
         .map((c) => (
           <Frame key={`${c.id}:${s.panelEpoch[c.id] ?? 0}`} conn={c} on={c.id === s.selected} onDrawn={onDrawn} />

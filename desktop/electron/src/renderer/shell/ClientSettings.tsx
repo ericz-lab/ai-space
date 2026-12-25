@@ -93,7 +93,7 @@ export function ClientPage({ focus }: { focus?: ClientSection | null }) {
   const jump = (id: ClientSection) => root.current?.querySelector<HTMLElement>(`[data-client-section="${id}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
   return (
     <div className="dk-client" ref={root} data-client-page="">
-      <p className="setnote dk-lead">{w.t(alone ? "clientSettingsAlone" : "clientSettingsNote")}</p>
+      <p className="setnote dk-lead">{w.t(!alone ? "clientSettingsNote" : s.selected && s.fronts[s.selected] === "shell" ? "clientSettingsBeside" : "clientSettingsAlone")}</p>
       <nav className="dk-jump" aria-label={w.t("clientSettingsJump")}>
         {shown.map((x) => (
           <button key={x.id} className="dk-chip" data-jump={x.id} onClick={() => jump(x.id)}>

@@ -15,7 +15,7 @@ import { FileCache, JsonFile } from "./files.ts";
 import { FirstLaunch } from "./first-launch.ts";
 import { LocalSpace } from "./local-space.ts";
 import { frontOf, pastAccess, SpaceMonitor } from "./monitor.ts";
-import { pageHash, panelScript } from "./panel-commands.ts";
+import { pageHash, panelScript, shellHash } from "./panel-commands.ts";
 import { longStream, type ProxyFetch, proxy } from "./proxy.ts";
 import { SpaceClient } from "./space-client.ts";
 import { StateHub } from "./state.ts";
@@ -301,6 +301,8 @@ describe("first launch", () => {
 
 describe("small pieces", () => {
   test("panel commands use only what the panel answers to", () => {
+    // The new shell has no screens: its library is All, and any other page of the row is the shell as it was left.
+    expect([shellHash({ page: "library" }), shellHash({ page: "home" }), shellHash({ screen: 2 }), shellHash({ hash: "#chat=notes%2Fwriter" })]).toEqual(["library", null, null, "chat=notes%2Fwriter"]);
     expect(panelScript({ hash: "inbox" }, "darwin")).toContain('"#inbox"');
     expect(panelScript({ key: "k", mod: true }, "darwin")).toContain("metaKey:true");
     expect(panelScript({ key: "k", mod: true }, "win32")).toContain("ctrlKey:true");

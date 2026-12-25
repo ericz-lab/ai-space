@@ -31,6 +31,8 @@ export interface Invokes {
   /** The Space switcher's menu, drawn by the system under the point. */
   "space.menu": (x: number, y: number) => void;
   "space.reload": () => void;
+  /** Asks the Space again how it is, without loading its page again. */
+  "space.look": () => void;
   "space.signIn": () => void;
   "space.signOut": (id: string) => Result<true>;
   /** The remote form's check: the address normalized, and the Space's own name when it gives one. */

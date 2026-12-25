@@ -29,6 +29,8 @@ test("they open in the Space's Settings tab when it answers, else as the window'
   expect(settingsPlace("ready")).toBe("tab");
   expect(settingsPlace("connecting")).toBe("wait");
   for (const s of ["signin", "unreachable", "incompatible", undefined] as const) expect(settingsPlace(s)).toBe("window");
+  // The new shell is a page of the Space, which never hosts the client's settings.
+  for (const s of ["ready", "connecting"] as const) expect(settingsPlace(s, true)).toBe("window");
 });
 
 test("a panel's frame may call only the client's sections' channels, never the window's own", () => {

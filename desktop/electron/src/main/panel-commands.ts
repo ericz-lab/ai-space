@@ -38,6 +38,15 @@ export function pageHash(cmd: Extract<PanelCommand, { page: string } | { screen:
   }
 }
 
+/**
+ * The fragment a command is in the new shell (docs/unified-shell.md), which has no screens: the
+ * library is All, and a page of the row is just the shell as it was left.
+ */
+export function shellHash(cmd: PanelCommand): string | null {
+  if ("hash" in cmd) return cmd.hash.replace(/^#/, "");
+  return "page" in cmd && cmd.page === "library" ? "library" : null;
+}
+
 export function panelScript(cmd: PanelCommand, platform: Platform): string {
   if ("key" in cmd) return `(()=>{${key(cmd.key, !!cmd.mod, platform)}})()`;
   if (!("hash" in cmd) && "page" in cmd && (cmd.page === "previous" || cmd.page === "next")) return arrow(cmd.page === "previous" ? "ArrowLeft" : "ArrowRight");

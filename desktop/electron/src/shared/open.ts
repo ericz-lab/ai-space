@@ -16,6 +16,7 @@
  *
  * Pure: the caller acts on the answer (src/main/index.ts `perform`).
  */
+import { LOOPBACK, siteOf } from "../../../../src/space/app-bar.ts";
 import { type Entry, pageUrl } from "../core/catalogue.ts";
 import { appForUrl } from "../core/desktop.ts";
 import { hostOf, parseUrl, sameOrigin } from "../core/url.ts";
@@ -129,6 +130,39 @@ export function openEntry(entry: Entry, ctx: OpenContext): OpenAction {
   return { kind: "tab", id: `app:${entry.ref}`, title: entry.title, ...(entry.icon ? { icon: entry.icon } : {}), url };
 }
 
+/**
+ * An app's tab as asked for from outside the pages (a link of another program, a notification, the
+ * command line): with the new shell, the app's own first page belongs inside it, by the id answered;
+ * null for any other page of the app, which the shell has no address for, and for an app the shell
+ * cannot frame (on another site, a package's over plain http), whose tab is the shorter way.
+ */
+export function appHome(a: OpenAction, ctx: OpenContext): string | null {
+  if (a.kind !== "tab" || !a.id.startsWith("app:")) return null;
+  const ref = a.id.slice(4);
+  const home = pageUrl(ctx.apps.find((e) => e.ref === ref)?.link, ctx.space, ctx.lang);
+  return home && bare(home) === bare(a.url) && framedInShell(home, ctx.space) ? ref : null;
+}
+
+/** Whether a page of the Space can show an app in a frame: the rule of src/web/shell/shell-rules.ts `canFrame`. */
+function framedInShell(home: string, space: string): boolean {
+  if (!URL.canParse(home) || !URL.canParse(space)) return false;
+  const u = new URL(home), here = new URL(space);
+  if (u.origin === here.origin && /^\/_space\/(?:apps|connections\/[^/]+\/apps)\//.test(u.pathname)) return here.protocol === "https:" || LOOPBACK.test(here.hostname);
+  if (u.origin === here.origin && u.pathname.startsWith("/_space/open/")) return false;
+  return LOOPBACK.test(u.hostname) || (u.protocol === here.protocol && siteOf(u.hostname) === siteOf(here.hostname));
+}
+
+/** An address without what only dresses the page (its language and accent hints). */
+function bare(url: string): string | null {
+  try {
+    const u = new URL(url);
+    for (const hint of ["lang", "accent"]) u.searchParams.delete(hint);
+    return u.href.replace(/\/(?=$|[?#])/, "");
+  } catch {
+    return null;
+  }
+}
+
 /** A link leaving a page: an app of the Space opens in its tab, anything else in the browser. */
 export function openLink(url: string, ctx: OpenContext): OpenAction {
   const app = appForUrl(url, ctx.apps, ctx.space, ctx.lang);
@@ -156,8 +190,8 @@ export function builtinOf(ref: string): BuiltinPage | null {
   return isBuiltinPage(name) ? name : null;
 }
 
-/** A fragment the panel reads as a link (src/web/panel-link.ts): a name, then `=`, `&` or nothing. */
-const LINK_FRAGMENT = /^[a-z][a-z-]{0,31}(?:[=&]|$)/;
+/** A fragment the panel reads as a link (src/web/panel-link.ts): a name, then `=`, `&` or nothing; or a place in the new shell (`/talk/<id>`, src/web/shell/route.ts). */
+const LINK_FRAGMENT = /^(?:[a-z][a-z-]{0,31}(?:[=&]|$)|\/)/;
 
 export type PanelAddress = { page: PanelPage; search: string } | { hash: string | null };
 
@@ -172,10 +206,10 @@ export type PanelAddress = { page: PanelPage; search: string } | { hash: string 
  *   Inbox thread's) are the Orders page as it is;
  * - any other link into the panel (`/#inbox`, `/#chat=…`) keeps its fragment, which the panel
  *   reads and opens that window over its launcher;
- * - the page itself (`/`, `/index.html`, any other query) is the panel, shown as it is: `hash` null.
+ * - the page itself (`/`, `/index.html`, `/next`, any other query) is the panel, shown as it is: `hash` null.
  */
 export function panelAddress(pathQueryHash: string): PanelAddress | null {
-  const m = /^\/(?:index\.html)?(?:\?([^#]*))?(?:#(.*))?$/.exec(pathQueryHash);
+  const m = /^\/(?:index\.html|next)?(?:\?([^#]*))?(?:#(.*))?$/.exec(pathQueryHash);
   if (!m) return null;
   const query = m[1] ?? "";
   const page = new URLSearchParams(query).get("page");
