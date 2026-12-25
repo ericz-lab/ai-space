@@ -6,13 +6,13 @@ import type { RaceService } from "./races.ts";
 import { error, json, type Handler } from "../http.ts";
 
 /**
- * The delegation routes (docs/orders.md#routes-and-commands). A delegating agent's run reaches them
+ * The delegation routes (docs/orders.md#routes-and-commands). An agent's run reaches them
  * with its `SPACE_RUN_TOKEN` (the `space delegate` command sends it), and only for the delegations
  * of its own session; the owner (the panel) may read every delegation and stop one.
  *
- *   POST /api/delegations              run token   { to, brief, continue?, images?: [order id] } → { ok, delegation }
+ *   POST /api/delegations              run token   { to, brief, continue?, images?: [order id] } → { ok, delegation }; held open while the person is asked
  *   POST /api/delegations/:id/steer    run token   { message } → { ok: true } or { ok: false, reason: ended | unsupported | unreachable, error }
- *   POST /api/delegations/:id/stop     token/owner → { ok, stopped, last }
+ *   POST /api/delegations/:id/stop     token/owner → { ok, stopped, last, children? } (children: how many it started still run)
  *   GET  /api/delegations/:id          token/owner → { ok, delegation, notes, tail }
  *   GET  /api/delegations?session=     token/owner → { ok, delegations } (a token: its own session's, whatever is asked)
  *
@@ -37,25 +37,28 @@ export type DelegationApiOptions = {
   owner: (req: Request) => Promise<Response | undefined>;
 };
 
+/** A start may wait for the person's answer, longer than the server lets a silent connection stay open. */
+function waitForPerson(req: Request, server: unknown): void {
+  if (server && typeof server === "object" && "timeout" in server && typeof server.timeout === "function") server.timeout(req, 0);
+}
+
 export function createDelegationRoutes(opts: DelegationApiOptions): Record<string, Partial<Record<"GET" | "POST", Handler>>> {
   /** The caller: a run (its token), the owner (null), or a refusal. */
   const who = async (req: Request, runOnly: boolean): Promise<RunCaller | null | Response> => {
     const t = bearer(req);
     const run = t ? opts.tokens.callerOf(t) : undefined;
     if (run === "stale") return error(401, "this run token is not valid any more: it works only while its turn runs");
-    // A delegate's token is for the worktree routes; a delegate cannot delegate further.
-    if (run?.delegation !== undefined) return error(403, "this run token belongs to a delegate's turn: it reaches only `space worktree`, not the delegations");
     if (run) return run;
-    if (runOnly) return error(403, "only a delegating agent's turn may do this, with its SPACE_RUN_TOKEN; the person adds to a delegate in the delegate's own chat");
+    if (runOnly) return error(403, "only an agent's turn may do this, with its SPACE_RUN_TOKEN; the person adds to a delegate in the delegate's own chat");
     return (await opts.owner(req)) ?? null;
   };
   const route =
-    (runOnly: boolean, h: (req: Request & { params: Record<string, string> }, caller: RunCaller | null) => Response | Promise<Response>): Handler =>
-    async (req) => {
+    (runOnly: boolean, h: (req: Request & { params: Record<string, string> }, caller: RunCaller | null, server: unknown) => Response | Promise<Response>): Handler =>
+    async (req, server) => {
       const caller = await who(req, runOnly);
       if (caller instanceof Response) return caller;
       try {
-        return await h(req, caller);
+        return await h(req, caller, server);
       } catch (e) {
         if (e instanceof DelegationError) return json({ ok: false, error: e.message, ...(e.reason ? { reason: e.reason } : {}) }, e.status);
         return error(400, (e as Error).message ?? String(e));
@@ -78,9 +81,10 @@ export function createDelegationRoutes(opts: DelegationApiOptions): Record<strin
   return {
     "/api/delegations/races": {
       GET: route(false, async (req, caller) => json({ ok: true, races: await races().list(caller, new URL(req.url).searchParams.get("session")) })),
-      POST: route(true, async (req, caller) => {
+      POST: route(true, async (req, caller, server) => {
         const body = await bodyFields(req);
         if (!body) return error(400, "the body must be JSON { to, models, brief }");
+        waitForPerson(req, server);
         const race = await races().begin(caller!, { to: typeof body.to === "string" ? body.to : "", models: body.models, brief: typeof body.brief === "string" ? body.brief : "" });
         return json({ ok: true, race }, 201);
       }),
@@ -101,11 +105,12 @@ export function createDelegationRoutes(opts: DelegationApiOptions): Record<strin
     },
     "/api/delegations": {
       GET: route(false, (req, caller) => json({ ok: true, delegations: opts.service.list(caller, new URL(req.url).searchParams.get("session")) })),
-      POST: route(true, async (req, caller) => {
+      POST: route(true, async (req, caller, server) => {
         const body = await bodyFields(req);
         if (!body || typeof body !== "object" || Array.isArray(body)) return error(400, "the body must be JSON { to, brief, continue?, images? }");
         const cont = body.continue === undefined || body.continue === null ? undefined : Number(body.continue);
         if (cont !== undefined && !Number.isInteger(cont)) return error(400, "continue must be a delegation's number");
+        waitForPerson(req, server);
         const delegation = await opts.service.begin(caller!, {
           to: typeof body.to === "string" ? body.to : "",
           brief: typeof body.brief === "string" ? body.brief : "",

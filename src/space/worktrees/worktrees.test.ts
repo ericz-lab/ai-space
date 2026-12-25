@@ -200,6 +200,7 @@ describe("the routes", () => {
   const tokens = new Map<string, WorktreeCaller>([
     ["srt_engineer", { topicId: 40, delegationId: 5, agent: "space/engineer" }],
     ["srt_other", { topicId: 41, delegationId: 6, agent: "space/engineer" }],
+    ["srt_chat", { topicId: null, delegationId: null, agent: "space/assistant" }],
     ["srt_lonely", { topicId: null, delegationId: 8, agent: "space/engineer" }],
   ]);
   const routes = () =>
@@ -243,6 +244,17 @@ describe("the routes", () => {
     expect(removed).toMatchObject({ status: 200, body: { worktree: { id, removedAt: expect.any(String) } } });
     expect((await call("srt_engineer", "GET", "/api/worktrees")).body.worktrees).toEqual([]);
     expect((await call("srt_engineer", "GET", "/api/worktrees?all=1")).body.worktrees.map((w) => w.id)).toEqual([id]);
+  });
+
+  test("a chat's turn, of neither a topic nor a delegation, reaches every worktree but not the sweep", async () => {
+    const theirs = await call("srt_engineer", "POST", "/api/worktrees", { repo: "notes", name: "of-a-topic" });
+    const made = await call("srt_chat", "POST", "/api/worktrees", { repo: "notes", name: "from-a-chat" });
+    expect(made.body.worktree).toMatchObject({ topicId: null, delegationId: null, agent: "space/assistant" });
+    const ids = (await call("srt_chat", "GET", "/api/worktrees")).body.worktrees.map((w) => w.id);
+    expect(ids).toEqual(expect.arrayContaining([theirs.body.worktree.id, made.body.worktree.id]));
+    expect((await call("srt_chat", "GET", "/api/worktrees?topic=40")).body.worktrees.map((w) => w.id)).toEqual([theirs.body.worktree.id]);
+    expect((await call("srt_chat", "GET", "/api/worktrees/sweep")).status).toBe(403);
+    for (const w of [theirs, made]) expect((await call("srt_chat", "DELETE", `/api/worktrees/${w.body.worktree.id}`)).status).toBe(200);
   });
 
   test("the owner gives a topic, lists by topic, sees the sweep, and gets 409 dirty without force", async () => {

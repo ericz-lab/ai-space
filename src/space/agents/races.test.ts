@@ -52,7 +52,7 @@ let worktrees: WorktreeService;
 let chat: (r: Request & { params: Record<string, string> }) => Promise<Response>;
 let server: ReturnType<typeof Bun.serve>;
 let base = "";
-const envs: { agent: string; runtime: string; session?: string; message: string; trigger?: string }[] = [];
+const envs: { agent: string; runtime: string; session?: string; message: string; token?: string }[] = [];
 const picks: { race: number; message: string }[] = [];
 const held: number[] = [];
 let unavailable = false;
@@ -70,7 +70,7 @@ for (const name of ["claude", "codex", "broken"]) {
   const rt = runtimes.get(name)!;
   const c = rt.chat.bind(rt);
   rt.chat = (turn: ChatTurn, cb) => {
-    envs.push({ agent: String(turn.env?.SPACE_AGENT_ID), runtime: name, ...(turn.sessionId ? { session: turn.sessionId } : {}), message: turn.message });
+    envs.push({ agent: String(turn.env?.SPACE_AGENT_ID), runtime: name, ...(turn.sessionId ? { session: turn.sessionId } : {}), message: turn.message, ...(turn.env?.SPACE_RUN_TOKEN ? { token: turn.env.SPACE_RUN_TOKEN } : {}) });
     return c(turn, cb);
   };
 }
@@ -173,8 +173,7 @@ async function director(): Promise<{ runId: string; token: string; session: stri
   const runId = r.headers.get("x-run-id")!;
   void r.body?.cancel();
   await until(() => runs.get(runId)?.sid === session);
-  const minted = [...(tokens as unknown as { byToken: Map<string, { runId: string | null }> }).byToken.entries()].find(([, e]) => e.runId === runId)!;
-  return { runId, token: minted[0], session, topic: topic.id };
+  return { runId, token: envs.find((e) => e.session === session)!.token!, session, topic: topic.id };
 }
 
 const startRace = async (token: string, body: Record<string, unknown>) => {

@@ -763,7 +763,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const publishSpace = (name: string, data: Record<string, unknown>) => scheduler.publish({ app: SPACE_APP, name, data });
   // `space/counterparts.changed` when an app's copies on connected Spaces change (docs/events.md#events-of-ai-space-itself).
   const stopCounterparts = watchCounterparts({ catalogue: packageCatalogue, client: serviceClient, apps: () => packageStore.installed().map((o) => o.app).filter((app) => localCounterparts(app)), publish: (data) => publishSpace("counterparts.changed", data) });
-  // Run tokens: a Director turn's SPACE_RUN_TOKEN, the only credential the delegation routes take from an agent.
+  // Run tokens: a conversation's SPACE_RUN_TOKEN, the only credential the delegation routes take from an agent.
   const runTokens = new RunTokens(agentRuns);
   const callerApp = (req: Request) => callerAppOf(req, { operatorToken: config.apiToken, hubToken: config.hubToken, isDevice: (t) => Boolean(auth.verifyDevice(t)), appForToken: (t) => storage.appForToken(t) });
   // The names this Space answers (DNS rebinding; src/space/auth/hosts.ts): guardHosts below, and the `self` routes that take the owner without a token.
@@ -791,7 +791,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
     conversations: () => conversations,
     callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model, clipMode: (agent, mode) => permissions.clip(agent, mode),
-    runTokens, apiUrl: `http://${config.host === "0.0.0.0" || config.host === "::" ? "127.0.0.1" : config.host}:${config.port}`, teamRoster: () => team.list(),
+    runTokens, apiUrl: `http://${config.host === "0.0.0.0" || config.host === "::" ? "127.0.0.1" : config.host}:${config.port}`, teamRoster: () => team.list(), mayDelegate: (at) => delegations.mayStart(at),
     // Search over every agent's sessions (docs/sessions.md#search).
     index: sessionIndex,
     // Chat cards read and act on their app as the operator (docs/chat-cards.md).
@@ -844,15 +844,15 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // A session an order topic points at outlives the chat sessions' retention, for the agent that leads the topic.
   // Pages (docs/pages.md): W-Pages built in; a page's conversation is reached through the agents' routes in process.
   const pages = new Pages({ db: store.db, data: ws.data, serverPort: config.port, env, agentRoutes, peers });
-  sessions.exempt((agent) => [...ordersStore.pinnedSessions(agent), ...pages.store.pinnedSessions(agent), ...(develop?.pinnedSessions(agent) ?? [])]);
+  sessions.exempt((agent) => [...ordersStore.pinnedSessions(agent), ...pages.store.pinnedSessions(agent), ...(develop?.pinnedSessions(agent) ?? []), ...delegations.pinnedSessions(agent)]);
   /** An agent of this Space: a built-in one, or an app's (a delegate, a topic's lead). */
   const agentExists = (id: string) => {
     const { app, name } = agentParts(id);
     if (app === SPACE_APP) return builtinAgentViews().some((v) => v.id === id);
     return Boolean(registry.get(app)?.manifest.agents.some((a) => a.name === name));
   };
-  // Delegation (docs/orders.md#delegation): a Director turn hands work to a team member through the same chat route.
-  // A member on another machine runs through the peer client, in process (docs/orders.md#on-another-machine).
+  // Delegation (docs/orders.md#delegation): any agent's turn hands work to a team member or another agent through the
+  // same chat route. One on another machine runs through the peer client, in process (docs/orders.md#on-another-machine).
   const delegateMachines = peerMachines(peers, () => connectionPeers.status());
   const delegationStore = new DelegationStore(store.db);
   const delegations = new DelegationService({
@@ -860,8 +860,22 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     team,
     runs: agentRuns,
     chat: heldChat(chatRoute),
+    permissions: { resolve: (at) => permissions.resolve(at), askPerson: (run, ask) => agentRuns.askPerson(run, ask) },
     machines: delegateMachines,
     agentExists,
+    agentTitle: (id) => {
+      const { app, name } = agentParts(id);
+      if (app === SPACE_APP) return builtinAgentViews().find((v) => v.id === id)?.title;
+      const m = registry.get(app)?.manifest;
+      const own = m?.agents.find((a) => a.name === name)?.title;
+      // An app's assistant without a name of its own goes by the app's.
+      return own && own !== name ? own : (m?.title ?? undefined);
+    },
+    // A Developer turn needs the Develop session its conversation belongs to.
+    turnBody: (agent, session) => {
+      const id = agent === DEVELOPER_AGENT ? developStore.sessionOfRun("", session)?.id : undefined;
+      return id === undefined ? {} : { develop: id };
+    },
     orders: {
       of: (session) => {
         const topic = ordersStore.topicOfSession(session);
@@ -877,7 +891,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
     publish: publishSpace,
   });
-  /** The worktree routes' caller from a bearer token: a running turn bound to its topic and delegation, `stale`, or none. */
+  /** The worktree routes' caller from a bearer token: a running turn with its topic and delegation, if any; `stale`, or none. */
   const worktreeCaller = (token: string) => {
     const run = runTokens.callerOf(token);
     return run === undefined || run === "stale" ? run : delegations.bindingOf(run);
@@ -1277,7 +1291,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // The assistant on app pages: each route checks the router's word, the page's origin and the access layer's login itself (docs/assistant.md#trust).
       ["self", assistantApp.routes],
       ["owner", pages.routes],
-      ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_AGENT)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
+      ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofTree(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_AGENT)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
       ["owner", createIssueRoutes({ issues: orderIssues, orders, store: ordersStore, callerApp })],
       ["owner", createPermissionRoutes({ service: permissions, callerApp })],
       ["owner", createTeamRoutes({

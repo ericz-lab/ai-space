@@ -16,7 +16,8 @@ import { workspacePaths } from "../workspace.ts";
 import { createAgentRoutes } from "./api.ts";
 import { parseResultHeader, type DelegationView } from "./delegation-view.ts";
 import { DelegationStore } from "./delegation-store.ts";
-import { DelegationService, MAX_RESULT_TURNS, delegatePermission } from "./delegations.ts";
+import { delegatePermission } from "./children.ts";
+import { DelegationService, MAX_RESULT_TURNS } from "./delegations.ts";
 import { RunTokens } from "./run-tokens.ts";
 import { createDelegationRoutes } from "./delegations-api.ts";
 import { RunRegistry } from "./runs.ts";
@@ -154,7 +155,7 @@ const start = async (token: string, body: Record<string, unknown>) => {
 const view = (id: number) => service.view(id)!;
 
 describe("the run token", () => {
-  test("only a turn of the Director gets one, with the API's address; any other turn has none, whatever the process had", async () => {
+  test("every conversation has one, with the API's address, whatever the process had; it works only while a turn runs", async () => {
     process.env.SPACE_RUN_TOKEN = "leaked";
     try {
       const d = await director("hello");
@@ -163,8 +164,14 @@ describe("the run token", () => {
       const r = await call(null, "POST", "/api/agents/space/engineer/chat", { message: "hi", interactive: true });
       void r.body?.cancel();
       await until(() => envs.at(-1)!.agent === "space/engineer");
+      expect(envs.at(-1)!.env.SPACE_RUN_TOKEN).toMatch(/^srt_[0-9a-f]{48}$/);
+      expect(envs.at(-1)!.env.SPACE_RUN_TOKEN).not.toBe(d.token);
+      // A child another Space started here has none.
+      const far = await call(null, "POST", "/api/agents/space/engineer/chat", { message: "from afar", interactive: true, delegated: true });
+      void far.body?.cancel();
+      await until(() => envs.at(-1)!.message === "from afar");
       expect(envs.at(-1)!.env.SPACE_RUN_TOKEN).toBeUndefined();
-      // The token dies with its turn.
+      // The token rests with its conversation.
       await until(() => runs.get(d.runId)?.status === "done");
       const dead = await start(d.token, { to: "engineer", brief: "x" });
       expect(dead.status).toBe(401);
@@ -173,7 +180,28 @@ describe("the run token", () => {
     }
   });
 
-  test("a delegate's turn gets a token tied to its delegation: the delegation routes refuse it, its binding names the delegation and the topic", async () => {
+  test("a conversation keeps its token, so its live process goes on; a turn that is refused changes nothing", async () => {
+    const session = sid();
+    const one = await director("hello", { session });
+    await until(() => runs.get(one.runId)?.status === "done");
+    const again = await call(null, "POST", "/api/agents/space/director/chat", { message: "again", sessionId: session, interactive: true });
+    const runId = again.headers.get("x-run-id")!;
+    void again.body?.cancel();
+    await until(() => runs.get(runId)?.status === "done");
+    const pid = (id: string) => /\[pid (\d+)\]/.exec(said(id).join(" "))?.[1];
+    expect(pid(one.runId)).toBeTruthy();
+    expect(pid(runId)).toBe(pid(one.runId));
+    // A second message while a turn runs is refused; the running turn keeps its rights.
+    const waiting = await call(null, "POST", "/api/agents/space/director/chat", { message: "wait", sessionId: session, interactive: true, permissionMode: "acceptEdits" });
+    const running = waiting.headers.get("x-run-id")!;
+    void waiting.body?.cancel();
+    expect((await call(null, "POST", "/api/agents/space/director/chat", { message: "hello", sessionId: session, permissionMode: "bypassPermissions" })).status).toBe(409);
+    expect(tokens.callerOf(one.token)).toEqual({ agent: "space/director", runId: running, level: "edit" });
+    runs.stop(running);
+    await until(() => runs.get(running)?.status !== "running");
+  });
+
+  test("a delegate's turn has a token tied to its delegation: it reads what it started, not what started it; its binding names the delegation and the topic", async () => {
     const session = sid();
     const topic = ordersStore.addTopic("Fix the button");
     ordersStore.patchTopic(topic.id, { sessionId: session });
@@ -188,9 +216,10 @@ describe("the run token", () => {
     expect(service.bindingOf(caller)).toEqual({ topicId: topic.id, delegationId: del.id, agent: "space/engineer" });
     // The Director's own turn is bound to its topic.
     expect(service.bindingOf(tokens.resolve(d.token)!)).toEqual({ topicId: topic.id, delegationId: null, agent: "space/director" });
-    // A delegate cannot delegate, nor read the delegations.
-    expect((await start(env.SPACE_RUN_TOKEN!, { to: "engineer", brief: "x" })).status).toBe(403);
-    expect((await call(env.SPACE_RUN_TOKEN!, "GET", "/api/delegations")).status).toBe(403);
+    await until(() => !!runs.get(del.to.runId!)?.sid);
+    expect(await (await call(env.SPACE_RUN_TOKEN!, "GET", "/api/delegations")).json()).toEqual({ ok: true, delegations: [] });
+    expect((await call(env.SPACE_RUN_TOKEN!, "GET", `/api/delegations/${del.id}`)).status).toBe(403);
+    expect((await call(env.SPACE_RUN_TOKEN!, "POST", `/api/delegations/${del.id}/stop`)).status).toBe(403);
     runs.stop(del.to.runId!);
     runs.stop(d.runId);
     await until(() => view(del.id).state !== "running");
@@ -200,7 +229,7 @@ describe("the run token", () => {
 
   test("callerOf: the running turn for its token, stale once the turn ends or for an srt_ token never minted, nothing for another token", async () => {
     const d = await director("wait");
-    expect(tokens.callerOf(d.token)).toEqual({ agent: "space/director", runId: d.runId });
+    expect(tokens.callerOf(d.token)).toEqual({ agent: "space/director", runId: d.runId, level: "ask" });
     runs.stop(d.runId);
     await until(() => runs.get(d.runId)?.status !== "running");
     expect(tokens.callerOf(d.token)).toBe("stale");
@@ -223,7 +252,7 @@ describe("start", () => {
     for (const [body, status, reason] of [
       [{ to: "designer", brief: "x" }, 403, "not-member"],
       [{ to: "ai-design/designer", brief: "x" }, 403, "not-member"],
-      [{ to: "david/space/engineer", brief: "x" }, 403, "not-member"],
+      [{ to: "david/space/engineer", brief: "x" }, 400, "other-machine"],
       [{ to: "director", brief: "x" }, 400, "self"],
       [{ to: "engineer", brief: "  " }, 400, undefined],
     ] as const) {
@@ -509,19 +538,18 @@ describe("a delegator running with Full", () => {
     }
   });
 
-  test("a Full Director in a plan-mode topic does not run with Full: the member's own applies", async () => {
+  test("in a plan-mode topic the delegate runs in Plan, whatever the Director's row and the member's say", async () => {
     try {
       team.update("director", { permission: "full" });
-      expect(await delegate(true)).toEqual({ permission: "edit", stored: "edit", mode: "acceptEdits" });
+      expect(await delegate(true)).toEqual({ permission: "plan", stored: "plan", mode: "plan" });
     } finally {
       team.update("director", { permission: "ask" });
     }
   });
 
   test("only Full is passed down", () => {
-    expect(delegatePermission("full", "ask", false)).toBe("full");
-    expect(delegatePermission("full", "edit", true)).toBe("edit");
-    expect(delegatePermission("edit", "ask", false)).toBe("ask");
-    expect(delegatePermission(undefined, "edit", false)).toBe("edit");
+    expect(delegatePermission("full", "ask")).toBe("full");
+    expect(delegatePermission("edit", "ask")).toBe("ask");
+    expect(delegatePermission(undefined, "edit")).toBe("edit");
   });
 });

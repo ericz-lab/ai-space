@@ -33,6 +33,8 @@ export type TurnBody = {
   interactive?: boolean;
   /** The Develop session a Developer turn works in (docs/develop.md#the-chat-route). */
   develop?: number;
+  /** A child another Space started here (docs/orders.md#on-another-machine): its turn gets no run token, so it starts none itself. */
+  delegated?: boolean;
 };
 
 /** What only a caller in process may tell the chat route. */

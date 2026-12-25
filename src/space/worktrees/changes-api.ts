@@ -1,6 +1,6 @@
 import { bearer } from "../auth/caller.ts";
 import { bodyFields } from "../decode.ts";
-import type { WorktreeCaller } from "./api.ts";
+import { type WorktreeCaller, mine } from "./api.ts";
 import { type CommentService, commentView } from "./comments.ts";
 import { readDiff } from "./diff.ts";
 import { WorktreeError, type WorktreeService } from "./service.ts";
@@ -46,7 +46,7 @@ export function createChangesRoutes(opts: ChangesApiOptions): Record<string, Par
         if (!Number.isInteger(id) || id <= 0) throw new WorktreeError(400, "the id must be a worktree's number");
         const w = opts.service.get(id);
         if (!w) throw new WorktreeError(404, `unknown worktree ${id}`);
-        if (run && !((run.topicId !== null && w.topicId === run.topicId) || (run.delegationId !== null && w.delegationId === run.delegationId))) throw new WorktreeError(403, `worktree #${id} belongs to another topic`);
+        if (run && !mine(run, w)) throw new WorktreeError(403, `worktree #${id} belongs to another topic`);
         return await h(req, w);
       } catch (e) {
         if (e instanceof WorktreeError) return json({ ok: false, error: e.message, ...(e.reason ? { reason: e.reason } : {}) }, e.status);

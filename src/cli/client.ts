@@ -108,6 +108,8 @@ export class Client {
         headers: { ...this.headers(opts, body !== undefined), ...opts.headers },
         ...(body !== undefined ? { body: opts.binary ? body as BodyInit : typeof body === "string" ? body : JSON.stringify(body) } : {}),
         signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
+        // The signal is the deadline: Bun ends a connection that is silent for five minutes, before a longer one.
+        timeout: false,
       });
     } catch (e) {
       throw new Unreachable(this.target.url, (e as Error).message ?? String(e));

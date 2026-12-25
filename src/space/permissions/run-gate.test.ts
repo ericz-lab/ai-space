@@ -13,7 +13,7 @@ describe("owner routes open to a turn", () => {
     let live = true;
     const asked: unknown[] = [];
     const table = openToRuns({ "/x": { GET: h("get"), POST: h("post") }, "/y": { GET: h("y") } }, RULES, {
-      tokens: { callerOf: (t) => (t === "srt_live" && live ? { agent: "notes/librarian", runId: "r1" } : t.startsWith("srt_") ? "stale" : undefined) },
+      tokens: { callerOf: (t) => (t === "srt_live" && live ? { agent: "notes/librarian", runId: "r1", level: "ask" } : t.startsWith("srt_") ? "stale" : undefined) },
       allow: async (run, name, ask) => (asked.push([run, name, ask]), answer === "ok" ? { ok: true } : { ok: false, reason: "off", error: "no" }),
       projectOf: () => 7,
       owner: async (req) => (bearer(req) === "op" ? undefined : error(401, "unauthorized")),

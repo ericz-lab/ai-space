@@ -37,13 +37,13 @@ import { fixerSystemPrompt } from "../feedback/prompt.ts";
 import { type RosterMember, directorSystemPrompt, engineerSystemPrompt } from "../orders/prompt.ts";
 import { PAGE_EDITOR_TOOLS, pageEditorSystemPrompt } from "../pages/prompt.ts";
 import { developerSystemPrompt } from "../develop/prompt.ts";
-import type { RunTokens } from "./run-tokens.ts";
+import { type RunTokens, levelOfMode } from "./run-tokens.ts";
 import { turnOptions } from "./turn.ts";
 import { bodyFields } from "../decode.ts";
 import type { ConversationService } from "../conversations/service.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { namesPath, replyImage, replyImageType } from "./reply-images.ts";
-import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, DIRECTOR_TOOLS, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions } from "./builtin.ts";
+import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DELEGATE_TOOLS, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions, childrenPrompt } from "./builtin.ts";
 import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
 import { error, json, type Handler } from "../http.ts";
 
@@ -148,10 +148,12 @@ export type AgentsApiOptions = {
   /** The mode a turn runs in that an app or ai-space itself started (`TurnOptions.held`): what it asked for, held to the level the person set (docs/permissions.md#the-level). Absent: as asked. */
   clipMode?: (agent: string, mode: string | undefined) => string | undefined;
   /**
-   * The run tokens of agents that may delegate (docs/orders.md#who-may-call): a turn of such an agent gets
-   * `SPACE_RUN_TOKEN` and `SPACE_API_URL` (`apiUrl`) in its environment. Absent: no turn delegates.
+   * The conversations' run tokens (docs/orders.md#who-may-call): a turn gets `SPACE_RUN_TOKEN` and
+   * `SPACE_API_URL` (`apiUrl`) in its environment. Absent: no turn delegates. `mayDelegate`: whether a
+   * conversation may start others now; one that may is told how (`childrenPrompt`), absent: every one.
    */
   runTokens?: RunTokens;
+  mayDelegate?: (at: { agent: string; session?: string; delegation?: number }) => boolean;
   /** This Space's API on loopback, for a turn's `space` commands (`http://127.0.0.1:8700`). */
   apiUrl?: string;
   /** The team, for the Director's prompt (its roles and summaries). */
@@ -459,7 +461,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
       return { ...who, systemPrompt: prompt, tools: [] };
     }
     if (app === SPACE_APP && name === DIRECTOR_NAME) {
-      return { ...who, systemPrompt: withCatalogue(directorSystemPrompt(opts.ws.home, opts.teamRoster?.() ?? []), SPACE_APP), tools: opts.runTokens ? [...DIRECTOR_TOOLS] : [] };
+      return { ...who, systemPrompt: withCatalogue(directorSystemPrompt(opts.ws.home, opts.teamRoster?.() ?? []), SPACE_APP), tools: opts.runTokens ? [...DELEGATE_TOOLS] : [] };
     }
     if (app === SPACE_APP && name === ENGINEER_NAME) {
       const skillDir = opts.sharedSkills ? join(opts.sharedSkills, "app-fix") : undefined;
@@ -792,19 +794,24 @@ export function createAgents(opts: AgentsApiOptions): Agents {
           // Which agent this turn is, for a command the agent runs that wants to return to this conversation later.
           SPACE_AGENT_ID: agent.id,
         };
-        // A turn of an agent that may delegate gets its run token (docs/orders.md#who-may-call), and a delegate's turn
-        // one for `space worktree` (docs/worktrees.md#who-may-call); no other turn does.
+        // Every conversation has a run token (docs/orders.md#who-may-call), the same for each of its turns; one another
+        // Space delegated to (`delegated`) has none: it starts no conversations of its own.
         delete env.SPACE_RUN_TOKEN;
         // Set in process only (agents/turn.ts): the delegation this turn works for (agents/delegations.ts); a group's
         // turn (orders/groups.ts) asks for no token: in a group a member hands over with @. And the run's trigger
         // (a delegation's result); a request from outside cannot carry any of them.
         const inProcess = turnOptions(req);
         const delegation = inProcess.delegation;
-        const minted = inProcess.noRunToken ? undefined : opts.runTokens?.mint(agent.id, delegation !== undefined ? { delegation } : {});
+        const minted = inProcess.noRunToken || body.delegated === true ? undefined : opts.runTokens?.mint(agent.id, { ...(sessionId && !fork ? { session: sessionId } : {}), ...(delegation !== undefined ? { delegation } : {}), level: levelOfMode(permissionMode) });
         if (minted) {
           env.SPACE_RUN_TOKEN = minted.token;
           if (opts.apiUrl) env.SPACE_API_URL = opts.apiUrl;
         }
+        // The Director's own prompt has its rules; the Fix Engineer and the page editor do their one job themselves.
+        const children = !!minted && ![DIRECTOR_AGENT, FIXER_AGENT, PAGE_EDITOR_AGENT].some((id) => id === agent.id)
+          && (opts.mayDelegate?.({ agent: agent.id, ...(sessionId && !fork ? { session: sessionId } : {}), ...(delegation !== undefined ? { delegation } : {}) }) ?? true);
+        const systemPrompt = children ? `${agent.systemPrompt}\n\n${childrenPrompt(agent.id)}` : agent.systemPrompt;
+        const tools = children ? [...agent.tools, ...DELEGATE_TOOLS] : agent.tools;
         const trigger = inProcess.trigger;
         // What the person changed through the last turn's cards goes before the message (docs/chat-cards.md).
         const changes = cards.changesNote(agent.id, sessionId);
@@ -820,10 +827,11 @@ export function createAgents(opts: AgentsApiOptions): Agents {
             ...(trigger ? { trigger } : {}),
             ...(changes || stamp || anchor || attach ? { message } : {}),
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
-            turn: { message: [anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: traits?.manifestTools ? [...agent.tools, ...(minted && permissionMode !== "plan" ? APP_TOOLS : [])] : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
+            turn: { message: [anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt, allowedTools: traits?.manifestTools ? [...tools, ...(minted && permissionMode !== "plan" ? APP_TOOLS : [])] : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
             // A fork is a session of its own beside the one it copied, which it names as its parent. A runtime that reports
             // another id later (a turn it starts by itself) renames the session it is on now, not the one the turn began with.
             onSession: (sid) => {
+              minted?.session(sid);
               const cwd = developer ? agent.cwd : undefined;
               const now = current;
               current = sid;

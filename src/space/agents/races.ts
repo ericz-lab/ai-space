@@ -1,9 +1,9 @@
 import type { Database } from "bun:sqlite";
 import { array, decode, string } from "../decode.ts";
-import { type DelegationState, ENDED_STATES, delegationLabel, raceHeader, raceLabel } from "./delegation-view.ts";
+import { type DelegationState, ENDED_STATES, delegateName, delegationLabel, raceHeader, raceLabel } from "./delegation-view.ts";
 import type { Delegation, DelegationStore } from "./delegation-store.ts";
 import { DelegationError, type DelegationService, MAX_BRIEF } from "./delegations.ts";
-import { DELEGATORS, type RunCaller } from "./run-tokens.ts";
+import type { RunCaller } from "./run-tokens.ts";
 import { MAX_RACERS, MIN_RACERS, RACE_STATES, type RaceState, type RaceView, type RaceWorktree, type RacerView, racerWorktreeName } from "./race-view.ts";
 
 /**
@@ -237,25 +237,26 @@ export class RaceService {
 
   /** `race`: one delegation per model, the same brief, each told its lane. Answers once all started. */
   async begin(caller: RunCaller, input: RaceInput): Promise<RaceView> {
-    if (!(DELEGATORS as readonly string[]).includes(caller.agent)) throw new DelegationError(403, `${caller.agent} may not delegate`);
     const session = this.opts.delegations.sessionOf(caller);
     const brief = typeof input.brief === "string" ? input.brief.trim() : "";
     if (!brief) throw new DelegationError(400, "the brief is empty");
     if (brief.length > MAX_BRIEF) throw new DelegationError(400, `the brief is ${brief.length} characters; the limit is ${MAX_BRIEF}`);
     const models = this.checkModels(input.models);
-    const { member, where } = await this.opts.delegations.memberFor(caller, input.to);
-    // Its worktrees, their diffs and the person's comparison are this Space's record: a race stays here.
-    if (where.machine) throw new DelegationError(400, `${member.role} runs on ${where.machine}; a race runs on this machine only (its worktrees and diffs are compared here). Delegate there with start, or race a member of this Space.`, "other-machine");
     const topicId = this.opts.topicOf?.(session) ?? null;
-    const open = this.store.open(topicId, session);
-    if (open) throw new DelegationError(409, `${raceLabel(open.id)} is still running ${topicId !== null ? "in this topic" : "in this conversation"}; one race at a time: wait for its results or stop it (space delegate race stop ${open.id})`, "race-running");
+    const { target, places } = await this.opts.delegations.claim(caller, input.to, brief, models.length, ({ member, where }) => {
+      // Its worktrees, their diffs and the person's comparison are this Space's record: a race stays here.
+      if (where.machine) throw new DelegationError(400, `${delegateName(member)} runs on ${where.machine}; a race runs on this machine only (its worktrees and diffs are compared here). Delegate there with start, or race a member of this Space.`, "other-machine");
+      const open = this.store.open(topicId, session);
+      if (open) throw new DelegationError(409, `${raceLabel(open.id)} is still running ${topicId !== null ? "in this topic" : "in this conversation"}; one race at a time: wait for its results or stop it (space delegate race stop ${open.id})`, "race-running");
+    });
+    const { member, where } = target;
     const race = this.store.create({ fromAgent: caller.agent, fromSession: session, fromRun: caller.runId, topicId, toAgent: where.agent, toRole: member.role, toTitle: member.title, models, brief });
     const failures: string[] = [];
     let started = 0;
     for (const [i, model] of models.entries()) {
       const lane = i + 1;
       try {
-        await this.opts.delegations.begin(caller, { to: member.role, brief, model, race: { id: race.id, lane, of: models.length, words: laneWords(race.id, lane, models.length, models) } });
+        await this.opts.delegations.begin(caller, { to: member.agent, brief, model, race: { id: race.id, lane, of: models.length, words: laneWords(race.id, lane, models.length, models), places } });
         started++;
       } catch (e) {
         // A racer that did not start is recorded as an ended delegation (begin does that); the others race on.
@@ -263,6 +264,7 @@ export class RaceService {
         this.log(`${raceLabel(race.id)}: racer ${lane} on ${model} did not start: ${(e as Error).message}`);
       }
     }
+    this.opts.delegations.giveBack(places);
     const racers = this.opts.delegationStore.ofRace(race.id);
     if (!started) {
       // Nothing races: the caller hears why now, and no message follows.
@@ -397,13 +399,17 @@ export class RaceService {
     await this.opts.delegations.deliverTo(
       () => {
         const r = this.store.get(id);
-        return r && r.delivered === null ? { agent: r.fromAgent, session: r.fromSession, message } : undefined;
+        const child = this.opts.delegationStore.ofRace(id)[0];
+        return r && child && r.delivered === null ? { child, message } : undefined;
       },
       (kind) => {
         this.store.patch(id, { delivered: kind });
         for (const d of this.opts.delegationStore.ofRace(id)) if (d.delivered === null) this.opts.delegationStore.patch(d.id, { delivered: "race" });
         this.changed(id);
-        if (kind === "held") this.opts.delegations.held({ id, label: view.label, from: view.from, to: { ...view.to, machine: "", session: null, runId: null } });
+        if (kind !== "held") return;
+        const lane = this.opts.delegationStore.ofRace(id)[0];
+        const root = lane && this.opts.delegations.viewOf(lane).root;
+        this.opts.delegations.held({ id, label: view.label, from: view.from, to: { ...view.to, machine: "", session: null, runId: null }, ...(root ? { root } : {}) });
       },
       view.label,
     );
@@ -478,7 +484,7 @@ function lastResult(delegations: DelegationService, id: number): string {
 export function laneWords(race: number, lane: number, of: number, models: string[]): string {
   const name = racerWorktreeName(race, lane);
   return [
-    `You are racer ${lane} of ${of} in ${raceLabel(race)}: the same brief below went to ${of} racers, each on another model (${models.join(", ")}), and the Director compares the results and picks one. Your lane, which wins over the brief and your standing rules where they differ:`,
+    `You are racer ${lane} of ${of} in ${raceLabel(race)}: the same brief below went to ${of} racers, each on another model (${models.join(", ")}), and the one that asked compares the results and picks one. Your lane, which wins over the brief and your standing rules where they differ:`,
     `- Make your own worktree first with \`space worktree add <repo> --name ${name}\` (<repo> as your rules say: the app's name, or the repository's absolute path) and work only there. Do not work in, continue or remove another worktree, even one \`space worktree ls\` lists: the other racers' are theirs.`,
     "- While racing, do NOT push, open a pull request, merge or deploy, whatever the brief says: commit on your branch only. The winner is asked to open the pull request afterwards; the others' worktrees are kept for the person to compare.",
     "- Keep your worktree when you end. End with a report: what you changed (files, commits on your branch), how you checked it and what passed, what is left or could not be verified, and the worktree's path.",
@@ -503,7 +509,7 @@ export function raceMessage(race: RaceView): string {
   const out = [
     raceHeader(race.id, race.to.role, state),
     `${race.label} to ${who} ${how}: ${done} of ${race.racers.length} racers done. The same brief ran on ${race.models.join(", ")}, each racer in its own worktree, told not to push or open a pull request.`,
-    `Compare the reports and the changes against your brief's Done when, then name the winner with \`space delegate race pick ${race.id} <delegation>\`, continue it with \`space delegate start ${race.to.role} --continue <delegation>\` to open the pull request (deploy only if the person said so), and tell the person the other racers' worktrees below can be removed: never remove them yourself. When no racer is good enough, say so and ask the person.`,
+    `Compare the reports and the changes against your brief's Done when, then name the winner with \`space delegate race pick ${race.id} <delegation>\`, continue it with \`space delegate start ${delegateName(race.to)} --continue <delegation>\` to open the pull request (deploy only if the person said so), and tell the person the other racers' worktrees below can be removed: never remove them yourself. When no racer is good enough, say so and ask the person.`,
   ];
   for (const x of race.racers) {
     out.push("", `── Racer ${x.lane} · ${x.delegation.label} · ${x.model} · ${x.delegation.state}`);
@@ -519,7 +525,7 @@ function pickedMessage(race: RaceView, winner: RacerView, losers: RacerView[]): 
   const where = (x: RacerView) => (x.worktrees.length ? x.worktrees.map((w) => `worktree #${w.id} at ${w.path}`).join(", ") : "no worktree");
   return [
     `The person picked ${winner.delegation.label} (${winner.model}) as the winner of ${race.label}.`,
-    `Continue it with \`space delegate start ${race.to.role} --continue ${winner.delegation.id}\` to open the pull request from its ${where(winner)} (deploy only if the person said so).`,
+    `Continue it with \`space delegate start ${delegateName(race.to)} --continue ${winner.delegation.id}\` to open the pull request from its ${where(winner)} (deploy only if the person said so).`,
     losers.length ? `The other racers' worktrees stay until the person removes them: ${losers.map((x) => `${x.delegation.label} (${x.model}): ${where(x)}`).join("; ")}.` : "",
   ].filter(Boolean).join("\n");
 }
