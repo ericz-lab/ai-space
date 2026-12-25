@@ -612,6 +612,14 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
           return json({ ok: true, runs: [{ id: "r1", agent: "notes/writer", status: "running", message: "Tidy up last week's meeting notes", sessionId: "sess-r1", sid: "sess-r1", trigger: "chat" }] });
         case "/api/team":
           return json({ ok: true, members: [], options: [], permissions: ["ask", "edit", "full"], agents: [] });
+        case "/api/orders":
+          return json({ ok: true, topics: [], groups: [], sorting: 0, settings: { topicDays: 3, notify: "default" }, channels: [], full: false });
+        case "/api/orders/7":
+          return json({ ok: true, order: null, topic: null });
+        case "/api/develop":
+          return json({ ok: true, projects: [], sessions: [] });
+        case "/api/develop/summary":
+          return json({ ok: true, summary: { running: 0, needsYou: 0, failed: 0, changed: 0 } });
         case "/api/peers":
           return json({ ok: true, peers: [] });
         case "/api/router":
