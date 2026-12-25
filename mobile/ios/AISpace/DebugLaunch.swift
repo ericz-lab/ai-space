@@ -331,6 +331,14 @@ enum DebugLaunch {
             if ProcessInfo.processInfo.environment["AISPACE_SNAPSHOT_BARE"] != "1" {
                 for (frame, shot) in webShots { shot.draw(in: frame) }
             }
+            // A sheet's own drawing is missing from its window's; it goes over the page it covers.
+            var over = window.rootViewController?.presentedViewController
+            while let sheet = over {
+                if sheet.sheetPresentationController != nil, let view = sheet.view, !sheet.isBeingDismissed {
+                    view.drawHierarchy(in: view.convert(view.bounds, to: window), afterScreenUpdates: true)
+                }
+                over = sheet.presentedViewController
+            }
         }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? image.pngData()?.write(to: file)
