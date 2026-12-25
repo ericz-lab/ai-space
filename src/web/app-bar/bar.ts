@@ -119,7 +119,8 @@ let told = "";
 let timer: ReturnType<typeof setTimeout> | undefined;
 const tell = () => {
   timer = undefined;
-  if (!shell) return;
+  // The shell keeps an app it does not show: nothing in the page has a size then, and its bar stays as told.
+  if (!shell || !shown(root)) return;
   // A page of several views may have a header in each; the one in view speaks.
   const items = [...document.querySelectorAll<HTMLElement>("[data-space-bar] [data-space-item]")].filter(shown).flatMap((el) => itemOf(el) ?? []).slice(0, BAR_LIMITS.items);
   const now = JSON.stringify(items);
@@ -261,7 +262,8 @@ addEventListener("message", (e) => {
   }
   soon();
 });
-// What a width hides or shows changes no attribute.
+// What a width hides or shows changes no attribute, nor does being shown again.
+new ResizeObserver(soon).observe(root);
 addEventListener("resize", soon);
 addEventListener("pagehide", () => shell && parent.postMessage(pageMessage({ type: "bye" }), shell));
 // Kept in the back/forward cache: the shell was told goodbye.
