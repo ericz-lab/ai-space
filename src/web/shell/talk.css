@@ -161,6 +161,18 @@
 .tk .orders-pill-perm .orders-menu-opt small { white-space: normal; text-align: left; font-size: 12px; font-weight: 400; line-height: 1.45; }
 .tk .orders-pill-perm .orders-menu-opt kbd { display: none; }
 .tk .orders-pill-perm .orders-menu-opt .menu-check { grid-area: 1 / 2; }
+/* The model by its name, quiet beside send; a small box cuts it, the menu has it whole. */
+.tk-model { flex: 0 1 auto; }
+.tk .tk-model > .tk-quiet { min-width: 0; max-width: 180px; padding: 0 8px; }
+.tk-model > .tk-quiet > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk-model .tk-menu { min-width: 240px; }
+@container orders-box (max-width: 400px) {
+  /* A phone's start has four things in a row: their names before their marks. */
+  .tk.tk-start .orders-pill-perm .orders-pill svg { display: none; }
+  .tk.tk-start .orders-pill-perm .orders-pill, .tk.tk-start .tk-model > .tk-quiet { padding: 0 5px; }
+  .tk.tk-start .orders-composer-send { gap: 2px; }
+}
+.tk-model .tk-menu-row small { flex: none; max-width: none; }
 /* Send is the page's main action: ink, as every primary button (design-guidelines.md 4.2). */
 .tk .chat-send:not(:disabled) { background: var(--text); color: var(--inverse); }
 .tk .chat-send:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 86%, var(--solid)); }

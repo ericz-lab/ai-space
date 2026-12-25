@@ -395,7 +395,13 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     const declared = agent.model || agent.runtime ? qualify(agent.model ?? "intermediate", agent.runtime ?? baseRt, agent.runtime) : undefined;
     const tried = [["override", qualify(layers?.override, baseRt)], ["agent", declared], ["app", qualify(layers?.manifest, baseRt)]] as const;
     for (const [layer, value] of tried) if (value && chatRunnable(value)) return { value, layer };
-    return { value: base?.includes("/") ? base : `${baseRt}/${base && opts.runtimes.get(baseRt)?.kind === "claude-code" ? base : "intermediate"}`, layer: "base" };
+    return { value: baseValue(), layer: "base" };
+  };
+  /** Space Assistant's own default, written out. */
+  const baseValue = (): string => {
+    const base = baseDefault();
+    const baseRt = baseRuntime(opts.runtimes, base);
+    return base?.includes("/") ? base : `${baseRt}/${base && opts.runtimes.get(baseRt)?.kind === "claude-code" ? base : "intermediate"}`;
   };
 
   const wrap =
@@ -552,15 +558,16 @@ export function createAgents(opts: AgentsApiOptions): Agents {
   const listAgents = async (q: { icons: boolean; develop: boolean; implicit: boolean }): Promise<AgentView[]> => {
     const lay = layout.read();
     const hidden = new Set(lay.hidden);
-    const agents: AgentView[] = builtinAgentViews(opts.runtimes, baseDefault());
+    // As a turn without a model resolves it: the assistant by the Space's default, the others by their app's layers.
+    const agents: AgentView[] = builtinAgentViews(opts.runtimes, baseDefault()).map((a) => ({ ...a, defaultModel: a.id === ASSISTANT_AGENT ? baseValue() : agentDefault(SPACE_APP, { runtime: a.runtime }) }));
     for (const { manifest } of registry.list()) {
       if (hidden.has(manifest.app) || manifest.status === "archived") continue;
       for (const a of manifest.agents) {
         const model = agentDefault(manifest.app, a);
-        agents.push(agentView(manifest, a, { runtime: model.slice(0, model.indexOf("/")), modelOptions: chatOptions(opts.runtimes) }));
+        agents.push(agentView(manifest, a, { runtime: model.slice(0, model.indexOf("/")), defaultModel: model, modelOptions: chatOptions(opts.runtimes) }));
       }
       const own = q.implicit ? agentDefault(manifest.app, {}) : "";
-      const view = own ? implicitView(manifest, { runtime: own.slice(0, own.indexOf("/")), modelOptions: chatOptions(opts.runtimes) }) : undefined;
+      const view = own ? implicitView(manifest, { runtime: own.slice(0, own.indexOf("/")), defaultModel: own, modelOptions: chatOptions(opts.runtimes) }) : undefined;
       if (view) agents.push(view);
     }
     agents.push(...(opts.peers?.agents(hidden) ?? []), ...(q.implicit ? opts.peers?.implicitAgents(hidden) ?? [] : []));

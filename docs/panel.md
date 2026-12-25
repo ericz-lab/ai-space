@@ -400,7 +400,7 @@ An agent an app declares is told how its app's code is changed too, and gets tha
 
 ### Agent models
 
-The model is the space's choice, not the app's, so every agent's chat menu offers the same configured chat runtimes and tiers as Space Assistant (`modelOptions` in `GET /api/agents`), and the menu's "default model" names the runtime a new chat starts on (`runtime`). The pick (machine and model) is kept by the Space, one per app agent, so it follows the person across devices and the app's assistant widget shares it: `GET /api/assistant/options` and `PUT /api/assistant/choice` ([assistant.md](assistant.md#choices-and-options)). Switching runtimes starts a new conversation, as for Space Assistant.
+The model is the space's choice, not the app's, so every agent's chat menu offers the same configured chat runtimes and tiers as Space Assistant (`modelOptions` in `GET /api/agents`), and the menu's "default model" names the runtime a new chat starts on (`runtime`; `defaultModel` is the whole `runtime/tier`, which the shell shows by its model's name beside send). The pick (machine and model) is kept by the Space, one per app agent, so it follows the person across devices and the app's assistant widget shares it: `GET /api/assistant/options` and `PUT /api/assistant/choice` ([assistant.md](assistant.md#choices-and-options)). Switching runtimes starts a new conversation, as for Space Assistant.
 
 A new chat whose request names no model runs on the first of these that this space can chat on:
 

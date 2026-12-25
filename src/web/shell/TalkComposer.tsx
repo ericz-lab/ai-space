@@ -1,10 +1,11 @@
-import { type ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { LEVELS } from "../../space/permissions/types.ts";
 import type { AgentInfo } from "../api.ts";
 import DevelopComposer, { type ComposerSession, type ComposerTools, type ComposerUsage, type PlainBar } from "../develop/DevelopComposer.tsx";
 import { type Permission, type Turn, type TurnSettings, loadCommands, searchFiles } from "../develop/develop-api.ts";
 import type { SessionReport } from "../develop/develop-composer-rules.ts";
 import { useLang } from "../i18n.ts";
+import ModelPill from "./ModelPill.tsx";
 
 /**
  * The shell's message box: Develop's (docs/develop.md#composer) with one permission, voice and one
@@ -13,7 +14,7 @@ import { useLang } from "../i18n.ts";
 
 const NO_REPORT: SessionReport = { commands: null };
 
-export default function TalkComposer({ session, develop, settings, agent, running, report = NO_REPORT, usage, placeholder, before, prefill, rows, autoFocus, onSend, onQueue, onStop, stopping = false, onSettings, onPill, queue, onQueueChange, prompts, onNew, onFork }: {
+export default function TalkComposer({ session, develop, settings, agent, running, report = NO_REPORT, usage, placeholder, before, prefill, rows, autoFocus, onSend, onQueue, onStop, stopping = false, onSettings, runsOn = null, queue, onQueueChange, prompts, onNew, onFork }: {
   /** What the box is of: its draft and pictures are kept under `id`. */
   session: Pick<ComposerSession, "id" | "sid" | "missing" | "runtime">;
   /** The Develop session behind it, by its number. */
@@ -33,8 +34,8 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
   onStop?: () => void;
   stopping?: boolean;
   onSettings: (patch: { model?: string | null; permission?: Permission; effort?: string | null }) => void;
-  /** `/model` and `/effort`: where they are chosen. */
-  onPill: (name: "model" | "effort") => void;
+  /** The model the conversation's session keeps, once read. */
+  runsOn?: { runtime?: string | null; model?: string | null } | null;
   queue?: Turn[];
   onQueueChange?: (queue: Turn[] | ((now: Turn[]) => Turn[])) => void;
   prompts?: string[];
@@ -42,11 +43,13 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
   onFork?: () => void;
 }) {
   const { t } = useLang();
+  const [modelAt, setModelAt] = useState<"model" | "effort" | null>(null);
   const tools: ComposerTools = develop !== null ? { files: (q) => searchFiles(develop, q), commands: () => loadCommands(develop) } : { files: null, commands: null };
   const plain: PlainBar = {
     placeholder,
     permissions: LEVELS.map((value) => ({ value, label: t(`perms.level.${value}`), hint: t(`perms.says.${value}`) })),
-    onPill,
+    onPill: setModelAt,
+    model: <ModelPill agent={agent} settings={settings} session={runsOn} begun={!!session.sid} onSettings={onSettings} at={modelAt} onAt={setModelAt} />,
     before,
     prefill,
     autoFocus,

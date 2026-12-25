@@ -3,14 +3,14 @@ import { createElement as h, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
-import type { AgentInfo } from "../api.ts";
+import type { AgentInfo, ModelChoice } from "../api.ts";
 import type { DevStep } from "../develop/develop-turns.ts";
 import { TranscriptContext, noop } from "../develop/transcript/context.ts";
 import { LangContext } from "../i18n.ts";
 import { ShellContext, type ShellApi } from "./context.ts";
 import { Ask, Child, Result } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
-import { modelItems } from "./TalkHead.tsx";
+import { modelItems, modelNow } from "./ModelPill.tsx";
 
 const agents: AgentInfo[] = [{ id: "space/engineer", app: "space", name: "engineer", title: "Engineer", i18n: { zh: { title: "工程师" } }, avatar: "", appIcon: "", runtime: "claude" }];
 const shell: ShellApi = { route: { at: "start" }, go: noop, apps: [], agents, conversations: [], machines: [], dashboards: [], rail: [], setRail: async () => {}, reload: noop, openTab: noop, appUrl: () => undefined };
@@ -50,16 +50,28 @@ test("a result handed to the agent is folded under who it came from", () => {
   expect(html).not.toContain("〔");
 });
 
-const box = (running: boolean) => render(h(TalkComposer, { session: { id: "c1", sid: "s", missing: false, runtime: "claude" }, develop: null, settings: { model: null, permission: "ask", effort: null }, agent: agents[0], running, placeholder: "Reply", onSend: async () => null, onSettings: noop, onPill: noop }));
+const box = (running: boolean, agent = agents[0]!) => render(h(TalkComposer, { session: { id: "c1", sid: "s", missing: false, runtime: "claude" }, develop: null, settings: { model: null, permission: "ask", effort: null }, agent, running, placeholder: "Reply", onSend: async () => null, onSettings: noop }));
 
-test("the box: one permission, no model or effort, and one round button that is stop while a turn runs", () => {
-  expect(words(box(false))).toBe("Ask first");
+test("the box: one permission, one model, and one round button that is stop while a turn runs", () => {
+  expect(words(box(false))).toBe("Ask first Model");
   expect(box(false).match(/class="chat-send[^"]*"/g)).toEqual(['class="chat-send"']);
   expect(box(true).match(/class="chat-send[^"]*"/g)).toEqual(['class="chat-send orders-stop"']);
 });
 
-test("another kind of model is shown but cannot be picked once the conversation has begun", () => {
-  const models = [{ value: "claude/opus", runtime: "claude", model: "opus", tier: "advanced" as const }, { value: "codex/sol", runtime: "codex", model: "sol", tier: "advanced" as const }];
-  const items = modelItems(models, "claude/opus", "claude", "claude", (k) => k, noop);
-  expect(items.map((i) => [i.key, !!i.disabled, !!i.selected])).toEqual([["", false, false], ["claude/opus", false, true], ["codex/sol", true, false]]);
+const models: ModelChoice[] = [{ value: "claude/opus", runtime: "claude", model: "opus", tier: "advanced" }, { value: "codex/sol", runtime: "codex", model: "sol", tier: "intermediate" }];
+
+test("the box names the model that answers: the person's pick, else the session's, else the default", () => {
+  const session = { runtime: "codex", model: "sol" };
+  expect(modelNow(models, "claude/opus", session, "codex/sol")).toBe("claude/opus");
+  expect(modelNow(models, null, session, "claude/opus")).toBe("codex/sol");
+  // One the session began with that no tier names any more.
+  expect(modelNow(models, null, { runtime: "codex", model: "old" }, "claude/opus")).toBe("codex/old");
+  expect(modelNow(models, null, null, "claude/opus")).toBe("claude/opus");
+  expect(words(box(false, { ...agents[0]!, defaultModel: "codex/sol", modelOptions: models }))).toBe("Ask first sol");
+});
+
+test("the models: the default is marked, one in force but not offered is there, and another kind cannot take over", () => {
+  const rows = (now: string, locked: string | null) => modelItems(models, now, "codex/sol", locked, (k) => k, noop).map((i) => [i.label, i.hint, !!i.disabled, !!i.selected]);
+  expect(rows("codex/sol", null)).toEqual([["opus", "claude · modelTier.advanced", false, false], ["sol", "codex · modelTier.intermediate · talk.default", false, true]]);
+  expect(rows("claude/old", "claude")).toEqual([["old", undefined, false, true], ["opus", "claude · modelTier.advanced", false, false], ["sol", "codex · modelTier.intermediate · talk.default", true, false]]);
 });

@@ -66,6 +66,8 @@ export type PlainBar = {
   onPill: (name: "model" | "effort") => void;
   /** Between attach and the permission: who answers, on the start. */
   before?: ReactNode;
+  /** Beside send: the model, chosen there. */
+  model?: ReactNode;
   /** Words to put in the box, each object once however often the box is drawn anew, after what is typed there; `before`: a sentence start, before it. */
   prefill?: { text: string; before?: boolean } | null;
   autoFocus?: boolean;
@@ -498,6 +500,7 @@ export default function DevelopComposer({
           </div>
           <div className="orders-composer-send">
             {plain?.before && permission}
+            {plain?.model}
             {/* The model on the right, beside send (as Orca has it); the permission stays with attach on the left */}
             {!plain && <PillMenu {...pillProps("model")} name={t("orders.team.model")} icon={<Glyph name="task" size={13} />} value={session.model ? (chosen?.model ?? session.model) : t("orders.model.pill")} title={chosen ? `${chosen.runtime} · ${chosen.model}` : (session.model ?? defaultModel)} items={modelItems} onPick={(k) => k !== (session.model ?? "") && onSettings({ model: k || null })} foot={modelFoot} className="orders-pill-model" />}
             {!plain && features?.effort !== false && <PillMenu {...pillProps("effort")} name={t("develop.effort")} icon={<Glyph name="gear" size={13} />} value={session.effort ? t(EFFORT_KEY[session.effort] ?? "orders.model.default") : t("develop.effort")} items={effortItems} onPick={(k) => onSettings({ effort: k || null })} className="orders-pill-effort" />}

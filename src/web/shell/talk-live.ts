@@ -246,16 +246,16 @@ export function useAgent(agents: AgentInfo[], view: Pick<ConversationView, "agen
   return agentOf(agents, view) ?? (dev && view.machine ? { ...dev, peer: view.machine, runtime: "", modelOptions: undefined } : dev);
 }
 
-/** The runtime and model an agent's session runs on, read when the title's menu is first opened. */
-export function useSessionModel(c: Reach, wanted: boolean): Pick<ChatSession, "runtime" | "model"> | null {
+/** The runtime and model an agent's session runs on: it keeps the model it last ran on. A Develop session says its own. */
+export function useSessionModel(c: Reach): Pick<ChatSession, "runtime" | "model"> | null {
   const [held, setHeld] = useState<{ key: string; session: ChatSession | null }>({ key: "", session: null });
   useEffect(() => {
-    if (!wanted || !c.sid || c.source === "develop") return;
+    if (!c.sid || c.source === "develop") return;
     let gone = false;
     getJson<{ sessions: ChatSession[] }>(`${c.base}/sessions`).then((d) => !gone && setHeld({ key: c.key, session: d.sessions.find((s) => s.sid === c.sid) ?? null }), () => {});
     return () => {
       gone = true;
     };
-  }, [wanted, c.key, c.sid]);
+  }, [c.key, c.sid]);
   return held.key === c.key ? held.session : null;
 }

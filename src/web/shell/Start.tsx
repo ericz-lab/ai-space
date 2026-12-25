@@ -9,13 +9,11 @@ import { DirectoryPicker } from "../develop/DevelopSidebar.tsx";
 import { browserZone } from "../format.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type Key, localized, useLang } from "../i18n.ts";
-import { EFFORT_KEY } from "../run-options.ts";
 import { useShell } from "./context.ts";
 import { useInterface } from "./interface-data.ts";
 import Parts from "./Parts.tsx";
 import { AgentMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
-import { effortItems, modelItems } from "./TalkHead.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
 import { useAgent, useLevel } from "./talk-live.ts";
 import { STAND_IN, type Choice, primeStart, reachOf, setFresh, startOn, started, usePrime, writeChoice } from "./talk-state.ts";
@@ -43,7 +41,6 @@ export default function Start({ agent, machine, onStandIn }: {
   useEffect(() => setWho({ agent: agent ?? ASSISTANT, machine: machine ?? null }), [agent, machine]);
   const [project, setProject] = useState<ProjectView | null>(null);
   const [picking, setPicking] = useState(false);
-  const [menuAt, setMenuAt] = useState<string | null>(null);
   const [prefill, setPrefill] = useState<PlainBar["prefill"]>(null);
   const [choice, setChoice] = useState<Choice>({});
   const [saveError, setSaveError] = useState("");
@@ -151,8 +148,7 @@ export default function Start({ agent, machine, onStandIn }: {
           prefill={prefill}
           onSend={(turn) => send(turn)}
           onSettings={change}
-          onPill={setMenuAt}
-          before={<Who agents={shell.agents} who={who} project={project} info={info} settings={settings} fixed={!!forkOf} onWho={(w) => (setProject(null), setWho(w))} onNoProject={() => setProject(null)} onSettings={change} at={menuAt} onAt={setMenuAt} />}
+          before={<Who agents={shell.agents} who={who} project={project} info={info} fixed={!!forkOf} onWho={(w) => (setProject(null), setWho(w))} onNoProject={() => setProject(null)} />}
         />
         {(error || saveError) && <p className="tk-error" role="alert">{error || saveError}</p>}
         {shortcuts.length > 0 && (
@@ -170,20 +166,16 @@ export default function Start({ agent, machine, onStandIn }: {
   );
 }
 
-/** Who answers: the agents, on which machine, and the model they begin with. */
-function Who({ agents, who, project, info, settings, fixed, onWho, onNoProject, onSettings, at, onAt }: {
+/** Who answers: the agents, on which machine, before the first message. */
+function Who({ agents, who, project, info, fixed, onWho, onNoProject }: {
   agents: AgentInfo[];
   who: { agent: string; machine: string | null };
   project: ProjectView | null;
   info: AgentInfo | undefined;
-  settings: { model: string | null; effort: string | null };
   /** A copy stays with who answered the original. */
   fixed: boolean;
   onWho: (w: { agent: string; machine: string | null }) => void;
   onNoProject: () => void;
-  onSettings: (patch: { model?: string | null; effort?: string | null }) => void;
-  at: string | null;
-  onAt: (at: string | null) => void;
 }) {
   const { t, lang } = useLang();
   const groups = groupAgents(agents.filter((a) => !BEHIND.has(`${a.app}/${a.name}`)));
@@ -209,8 +201,6 @@ function Who({ agents, who, project, info, settings, fixed, onWho, onNoProject, 
   const items: TalkMenuItem[] = [
     ...(project ? [{ key: "no-project", label: project.name, selected: true, hint: t("talk.drop"), onPick: onNoProject }] : []),
     ...(fixed ? [] : people),
-    { key: "model", label: t("talk.model"), apart: true, hint: info?.modelOptions?.find((o) => o.value === settings.model)?.model ?? settings.model ?? t("talk.default"), disabled: !info?.modelOptions?.length, sub: { items: modelItems(info?.modelOptions ?? [], settings.model, info?.runtime ?? "", null, t, (model) => onSettings({ model })) } },
-    { key: "effort", label: t("talk.effort"), hint: settings.effort ? t(EFFORT_KEY[settings.effort] ?? "talk.default") : t("talk.default"), sub: { items: effortItems(settings.effort, t, (effort) => onSettings({ effort })) } },
   ];
   return (
     <TalkMenu
@@ -219,8 +209,6 @@ function Who({ agents, who, project, info, settings, fixed, onWho, onNoProject, 
       label={`${t("talk.who")}: ${name}`}
       button={<>{project ? <Glyph name="branch" size={16} /> : info ? mark(info, 20) : null}<span>{name}</span>{who.machine && !project && <small>{who.machine}</small>}</>}
       items={items}
-      at={at}
-      onAt={onAt}
     />
   );
 }

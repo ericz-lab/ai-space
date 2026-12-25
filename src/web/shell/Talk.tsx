@@ -113,12 +113,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
     writeChoice(view.id, next);
   };
   const [note, setNote] = useState("");
-  const [menuAt, setMenuAt] = useState<string | null>(null);
-  const [asked, setAsked] = useState(false);
-  useEffect(() => {
-    if (menuAt !== null) setAsked(true);
-  }, [menuAt]);
-  const sessionModel = useSessionModel(reach, asked);
+  const sessionModel = useSessionModel(reach);
 
   // Shown and seen: no longer unread.
   const [seen, setSeen] = useState(() => !document.hidden);
@@ -238,7 +233,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
   const key = view.source === "develop" && view.ref !== null && !view.machine ? view.ref : view.id;
   return (
     <div className={`tk${compact ? " compact" : ""}`}>
-      <TalkHead view={view} agent={agent} compact={compact} slot={slot} settings={settings} onSettings={change} session={session ?? sessionModel} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} menuAt={menuAt} onMenuAt={setMenuAt} />
+      <TalkHead view={view} agent={agent} compact={compact} slot={slot} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} />
       <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} onAnswer={answer} onAllow={allow} {...(session ? { onRewind: setRewinding, rewinds: rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
         {view.source === "topic" && !reach.sid && view.ref !== null && !view.machine && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}
         {waiting.map((a, i) => (
@@ -284,7 +279,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
           onStop={stop}
           stopping={stopping}
           onSettings={change}
-          onPill={setMenuAt}
+          runsOn={session ? { runtime: session.runtime } : sessionModel}
           queue={k.queue}
           onQueueChange={(q) => setQueue(view.id, q)}
           prompts={turns.flatMap((x) => personText(x) ?? [])}

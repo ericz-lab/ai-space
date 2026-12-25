@@ -27,6 +27,8 @@ export type AgentView = {
   appIcon: string;
   /** The runtime a new chat starts on; in an app's own view, only the manifest's declaration. */
   runtime?: string;
+  /** The model a new chat runs on when the person picks none, `runtime/tier` or `runtime/model` (docs/panel.md#agent-models). */
+  defaultModel?: string;
   /** Runtime/tier values the chat may pick (docs/panel.md#agent-models). */
   modelOptions?: { value: string; runtime: string; tier: "basic" | "junior" | "intermediate" | "advanced"; model: string; unavailable?: "signed-out" | "offline" }[];
   /** Set on a peer's agent while the peer does not answer: the entry is its last snapshot (docs/peers.md#agents-on-several-machines). */
@@ -171,7 +173,7 @@ export function resolveLink(m: Manifest, link: string | undefined): string {
   }
 }
 
-export function agentView(m: Manifest, a: ManifestAgent, chat?: Pick<AgentView, "runtime" | "modelOptions">): AgentView {
+export function agentView(m: Manifest, a: ManifestAgent, chat?: Pick<AgentView, "runtime" | "defaultModel" | "modelOptions">): AgentView {
   return {
     id: `${m.app}/${a.name}`,
     app: m.app,

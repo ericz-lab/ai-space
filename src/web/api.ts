@@ -29,6 +29,8 @@ export type AgentInfo = {
   appIcon: string;
   /** The runtime a new chat starts on. */
   runtime: string;
+  /** The model a new chat runs on when none is picked; absent from an older peer's. */
+  defaultModel?: string;
   /** Runtime/tier values the chat may pick; absent on an older peer's app agents. `unavailable`: shown greyed. */
   modelOptions?: ModelChoice[];
   /** Set on a peer's agent while that machine does not answer. */

@@ -294,8 +294,10 @@ describe("Space Assistant runtime selection", () => {
     const url = `http://127.0.0.1:${local.port}`;
     const chat = (body: unknown, app = "space/assistant") => fetch(`${url}/api/agents/${app}/chat`, { method: "POST", body: JSON.stringify(body) });
     try {
-      const list = await (await fetch(`${url}/api/agents`)).json() as { agents: { id: string; modelOptions?: { value: string }[] }[] };
-      expect(list.agents.find((a) => a.id === "space/assistant")!.modelOptions).toHaveLength(8);
+      const list = await (await fetch(`${url}/api/agents`)).json() as { agents: { id: string; defaultModel?: string; modelOptions?: { value: string }[] }[] };
+      const base = list.agents.find((a) => a.id === "space/assistant")!;
+      expect(base.modelOptions).toHaveLength(8);
+      expect(base.defaultModel).toBe("claude/intermediate");
       for (const runtime of ["claude", "codex"]) {
         for (const tier of ["basic", "junior", "intermediate", "advanced"]) {
           const result = await events(await chat({ message: "hello", model: `${runtime}/${tier}` }));
@@ -399,7 +401,7 @@ test("app agents pick a chat runtime through the app's model layers and the spac
   const store = new SessionStore(new Database(":memory:"));
   const local = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: createAgentRoutes({ ws: workspacePaths(home), registry, layout: new LayoutStore(new Database(":memory:")), sessions: store, runtimes: configured, defaultModel: "sonnet", baseDefaultModel: () => "codex/basic", appModel: () => layers }) });
   const url = `http://127.0.0.1:${local.port}`;
-  const planner = async () => ((await (await fetch(`${url}/api/agents`)).json()) as { agents: { id: string; runtime: string; modelOptions?: unknown[] }[] }).agents.find((a) => a.id === "todo/planner")!;
+  const planner = async () => ((await (await fetch(`${url}/api/agents`)).json()) as { agents: { id: string; runtime: string; defaultModel?: string; modelOptions?: unknown[] }[] }).agents.find((a) => a.id === "todo/planner")!;
   const chat = async (agent: string, body: Record<string, unknown> = {}) => {
     const r = await fetch(`${url}/api/agents/todo/${agent}/chat`, { method: "POST", body: JSON.stringify({ message: "hello", ...body }) });
     expect(r.status).toBe(200);
@@ -409,7 +411,7 @@ test("app agents pick a chat runtime through the app's model layers and the spac
   };
   try {
     // Nothing declared: the space's default, like Space Assistant, with every chat runtime/tier to pick from.
-    expect(await planner()).toMatchObject({ runtime: "codex" });
+    expect(await planner()).toMatchObject({ runtime: "codex", defaultModel: "codex/basic" });
     expect((await planner()).modelOptions).toHaveLength(8);
     expect((await chat("planner")).session).toMatchObject({ runtime: "codex", model: "gpt-6-luna" });
     // A declared runtime this space lacks falls through too.
@@ -421,7 +423,7 @@ test("app agents pick a chat runtime through the app's model layers and the spac
     expect((await chat("pinned")).session).toMatchObject({ runtime: "claude", model: "opus" });
     // The panel's override for the app wins over the manifest; Claude gets the tool list.
     layers.override = "claude/junior";
-    expect((await planner()).runtime).toBe("claude");
+    expect(await planner()).toMatchObject({ runtime: "claude", defaultModel: "claude/junior" });
     const overridden = await chat("planner");
     expect(overridden.session).toMatchObject({ runtime: "claude", model: "sonnet" });
     expect(JSON.stringify(overridden.ev)).toContain("--allowedTools");
