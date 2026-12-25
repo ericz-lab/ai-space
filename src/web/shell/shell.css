@@ -99,6 +99,7 @@
 .sh-own-tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; height: 100%; padding: 24px; text-align: center; }
 .sh-own-tab .sh-icon { --sh-size: 56px; }
 .sh-own-tab p { margin: 0 0 4px; }
+.sh-own-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 
 /* The right pane shares the sheet; a hairline is its edge, and the edge drags. */
 .sh-pane { position: relative; flex: none; width: var(--sh-share); min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--hairline); }

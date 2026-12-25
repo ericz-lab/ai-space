@@ -82,6 +82,8 @@ export function useShellData() {
   const [loaded, setLoaded] = useState(false);
   /** The conversations answered. */
   const [listed, setListed] = useState(false);
+  /** The times the news stream came back (`ShellApi.returns`). */
+  const [returns, setReturns] = useState(0);
   /** A change that was not saved, said once at the page's foot. */
   const [failed, setFailed] = useState<string | null>(null);
 
@@ -164,7 +166,7 @@ export function useShellData() {
         void readConversations();
       }, NEWS_MS);
     };
-    const unwatch = watchWhileVisible("/api/conversations/watch", { news, resync: reload });
+    const unwatch = watchWhileVisible("/api/conversations/watch", { news, resync: () => (setReturns((n) => n + 1), reload()) });
     const unpoll = pollWhileVisible(readConversations, CONVERSATIONS_MS);
     return () => {
       document.removeEventListener("visibilitychange", back);
@@ -232,6 +234,6 @@ export function useShellData() {
     }
   }, []);
 
-  return { apps, builtins, agents, conversations, machines, dashboards, rail, loaded, listed, failed, setFailed, setRail, reload, patch, addDashboard };
+  return { apps, builtins, agents, conversations, machines, dashboards, rail, loaded, listed, returns, failed, setFailed, setRail, reload, patch, addDashboard };
 }
 

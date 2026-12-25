@@ -75,9 +75,15 @@ const view = (over: Parameters<typeof app>[1], api: Partial<ShellApi> = {}) => {
 
 test("an app is framed; one that refuses frames offers a tab in one line, and never a dead frame", () => {
   expect(view({})).toContain('<iframe class="sh-frame" src="https://todo.example.com/"');
-  const own = view({ url: "/_space/apps/todo" });
+  // An installed package goes through its framed entry, in a sandbox that cannot send this page elsewhere; its tab keeps the plain one.
+  const packaged = view({ url: "/_space/apps/todo?lang=en" });
+  expect(packaged).toContain('src="/_space/apps/todo?lang=en&amp;frame=1"');
+  expect(packaged).toContain('href="/_space/apps/todo?lang=en" target="_blank"');
+  expect(packaged.match(/sandbox="([^"]*)"/)?.[1]).not.toContain("top-navigation");
+  expect(packaged.match(/ allow="([^"]*)"/)?.[1]).toBe("clipboard-write *; fullscreen *");
+  const own = view({ url: "/_space/open/todo" });
   expect(own).not.toContain("<iframe");
-  expect(own).toContain('href="/_space/apps/todo" target="_blank"');
+  expect(own).toContain('href="/_space/open/todo" target="_blank"');
   expect(own).toContain(translate("en", "shell.app.ownTab", { name: "To-do" }));
 });
 

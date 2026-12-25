@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DecodeError, decodeValue } from "../../space/decode.ts";
-import { type Led, MAX_PANES, NO_PANE, type Panes, canFrame, markOf, mergeRail, moveRef, namesChat, oldAddress, orderFocus, paneKey, panes, railConversations, somethingWaits, withPane, withTab, withoutTab } from "./shell-rules.ts";
+import { type Led, MAX_PANES, NO_PANE, type Panes, canFrame, frameHref, isPackage, markOf, mergeRail, moveRef, namesChat, oldAddress, orderFocus, paneKey, panes, railConversations, somethingWaits, withPane, withTab, withoutTab } from "./shell-rules.ts";
 import { BUILTINS } from "../screens.ts";
 import { parseRoute, routeHash } from "./route.ts";
 import { agent, talk } from "./test-lists.ts";
@@ -151,8 +151,20 @@ test("a frame shows the person's own apps on this site or this machine, and noth
   expect(canFrame(own, "https://todo.other.net/", https)).toBe(false);
   expect(canFrame(own, "http://todo.example.com/", https)).toBe(false);
   expect(canFrame(own, "https://todo.example.com/", http)).toBe(false);
-  // A website added by its link, an address that is no page, and what the package gateway opens.
+  // A website added by its link, an address that is no page, and the entry that signs in on the direct origin.
   expect(canFrame({ manifestOnly: true }, "https://todo.example.com/", https)).toBe(false);
   expect(canFrame(own, "javascript:alert(1)", https)).toBe(false);
-  for (const p of ["/_space/apps/todo?lang=en", "/_space/connections/c/apps/todo", "/_space/open/x"]) expect(canFrame(own, p, http)).toBe(false);
+  expect(canFrame(own, "/_space/open/x", http)).toBe(false);
+  // An installed package, where the browser keeps a frame's session: a secure page, never the desktop client's own scheme.
+  for (const p of ["/_space/apps/todo?lang=en", "/_space/connections/c/apps/todo"]) {
+    for (const origin of [https.origin, http.origin, "http://localhost:8700"]) expect(canFrame(own, p, { origin })).toBe(true);
+    for (const origin of ["http://192.168.3.48:8700", "http://[::1]:8700", "space://panel", "null"]) expect(canFrame(own, p, { origin })).toBe(false);
+  }
+});
+
+test("a package's frame has an entry of its own, which keeps the page asked for", () => {
+  expect(frameHref("/_space/apps/todo?lang=en&accent=8b5cf6.a394ff&local=1")).toBe("/_space/apps/todo?lang=en&accent=8b5cf6.a394ff&local=1&frame=1");
+  expect(frameHref("/_space/connections/c/apps/todo?path=%2Fold&lang=en", "/day/3?x=1&y=2")).toBe("/_space/connections/c/apps/todo?path=%2Fday%2F3%3Fx%3D1%26y%3D2&lang=en&frame=1");
+  expect(frameHref("/_space/apps/todo?lang=en&accent=8b5cf6.a394ff&mesh=1", "/_space/package-frame")).toBe("/_space/apps/todo?mesh=1&frame=1&path=%2F_space%2Fpackage-frame");
+  expect(["/_space/apps/a", "/_space/connections/c/apps/a", "/_space/open/a", "https://a.example/_space/apps/a", "/_space/connections/c"].map(isPackage)).toEqual([true, true, false, false, false]);
 });

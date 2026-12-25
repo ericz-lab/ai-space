@@ -3,6 +3,7 @@
  * pane's tabs per page, where the old panel's links lead, and which addresses a frame can show.
  */
 import type { ConversationView } from "../../space/conversations/types.ts";
+import { FRAME_PATH } from "../../space/packages/frame-protocol.ts";
 import { type Decoder, array, integer, object, record, tagged, text } from "../../space/decode.ts";
 import type { AgentInfo } from "../api.ts";
 import { groupKeyOf } from "../agent-groups.ts";
@@ -202,16 +203,31 @@ const siteOf = (host: string) => (/^[\d.]+$/.test(host) || host.startsWith("[") 
 /**
  * Whether a frame on this page can show an app at `href`. A refused frame tells the page nothing, so
  * it is decided here, before. These open in a tab:
- * - an installed package: its gateway's sign-in step refuses every frame (packages/gateway.ts);
  * - a website added by its link: most refuse frames, and one that does not would be lent what the
  *   browser allows this page (the microphone);
  * - an app on another site, a peer's on a domain of its own: its sign-in cookie does not reach a frame
  *   here (docs/auth.md), nor does a browser show plain http inside https. This machine's own
  *   addresses ask for no sign-in and count as safe.
+ * An installed package gets a session made for this frame (AppFrame.tsx), which a browser keeps only
+ * for a page it counts as secure: https, or this machine's own names.
  */
 export function canFrame(app: { manifestOnly: boolean }, href: string, page: { origin: string }): boolean {
   if (app.manifestOnly || !URL.canParse(href, page.origin)) return false;
   const u = new URL(href, page.origin), here = new URL(page.origin);
-  if (!/^https?:$/.test(u.protocol) || /^\/_space\/(?:apps|connections|open)\//.test(u.pathname)) return false;
+  if (!/^https?:$/.test(u.protocol)) return false;
+  if (isPackage(href)) return here.protocol === "https:" || (LOOPBACK.test(here.hostname) && here.hostname !== "[::1]");
+  if (/^\/_space\/open\//.test(u.pathname)) return false;
   return LOOPBACK.test(u.hostname) || (u.protocol === here.protocol && siteOf(u.hostname) === siteOf(here.hostname));
+}
+
+/** Whether an app's address is this panel's entry of an installed package, this Space's or a connected one's. */
+export const isPackage = (href: string) => /^\/_space\/(?:apps|connections\/[^/?#]+\/apps)\//.test(href);
+
+/** A package's entry for a frame of this page; `path`: a page of the app, or `FRAME_PATH` to renew its session and open none. */
+export function frameHref(href: string, path?: string): string {
+  const u = new URL(href, "https://panel.invalid");
+  u.searchParams.set("frame", "1");
+  if (path) u.searchParams.set("path", path);
+  if (path === FRAME_PATH) for (const hint of ["lang", "accent"]) u.searchParams.delete(hint);
+  return u.pathname + u.search;
 }

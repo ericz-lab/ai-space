@@ -208,7 +208,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     log: (line) => console.log(line),
     name: config.name,
     handle: (_connection, meta, body, signal) => packageGateway.local(meta, body, signal),
-    open: (connection, meta) => packageGateway.openFor(connection.id, meta.app as string, meta.path ?? "/", { local: meta.local === true, ...(meta.road === "mesh" ? { road: "mesh" as const } : {}) }),
+    open: (connection, meta) => packageGateway.openFor(connection.id, meta.app as string, meta.path ?? "/", { local: meta.local === true, ...(meta.road === "mesh" ? { road: "mesh" as const } : {}), ...(meta.frame === undefined ? {} : { frame: meta.frame }) }),
     // Sent with the catalogue while the router's mesh site is up (docs/router.md#the-mesh-origin).
     meshOrigin: () => packageGateway.meshOrigin(),
     // Sent with the catalogue while the gateway has a direct origin (docs/router.md#the-direct-origin).

@@ -470,10 +470,10 @@ export class PackageLinks {
     const c = this.connections.get(id);
     if (!c?.enabled) return Response.json({ error: "connection revoked" }, { status: 403 });
     // `local`: an `open` for a viewer whose browser runs on this machine; `road`: one whose browser reaches it by another road,
-    // of which only `mesh` means anything (gateway.ts `openFor`). An older Space refuses both keys.
+    // of which only `mesh` means anything (gateway.ts `openFor`); `frame`: the panel origin an `open`'s page is embedded in. An older Space refuses these keys.
     // `caller`, `protocol`, `publisher`: a `service` operation's; `service`: the token a request under one carries (service.ts).
     // An older Space refuses these keys too.
-    const m = mapping(meta, "request", ["operation", "app", "path", "method", "headers", "socket", "local", "road", "caller", "protocol", "publisher", "service"]);
+    const m = mapping(meta, "request", ["operation", "app", "path", "method", "headers", "socket", "local", "road", "frame", "caller", "protocol", "publisher", "service"]);
     // What this Space shares with the other: its apps, what it lets the other do through `peer` (none, some scopes, or full
     // trust), its mesh origin while it has one, its direct origin, and, with the same-app switch on, the apps open to their copies there that
     // are not on the grant (`counterparts`: listed for those copies only, never as a tile).
