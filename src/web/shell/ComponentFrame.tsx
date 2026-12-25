@@ -26,7 +26,11 @@ export default function ComponentFrame({ id, onHeight }: { id: string; /** The h
     if (!shown) return;
     const key = {};
     // The component sits one frame deeper than ours, so that it cannot navigate itself (frame.ts).
-    const inside = () => frame.current?.contentWindow?.[0];
+    const inside = () => {
+      const outer = frame.current?.contentWindow;
+      // Reading a frame of another origin that is not there yet throws.
+      return outer?.length ? outer[0] : undefined;
+    };
     const state = sharedState(id);
     const leave = state.add(key, { state: (v) => inside()?.postMessage({ space: 1, type: "state", state: v }, "*"), error: setUnsaved });
     const hear = (e: MessageEvent<unknown>) => {
