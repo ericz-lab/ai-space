@@ -1,9 +1,9 @@
-import { DASHBOARD_COLUMNS, DASHBOARD_ROWS, type DashboardItem, type DashboardView } from "../../space/dashboards/types.ts";
+import type { DashboardItem, DashboardView } from "../../space/dashboards/types.ts";
 
-/** A dashboard's rules without the page: columns, moves, sizes, which apps are live, and what is still to save. */
+/** A dashboard's rules without the page: the order on a phone, which apps are live, and what is still to save. Its canvas: canvas-rules.ts. */
 
-/** Columns for a page `width` px wide: four, two on a tablet, one on a phone. */
-export const columnsFor = (width: number): number => (width >= 860 ? DASHBOARD_COLUMNS : width >= 520 ? 2 : 1);
+/** A page this narrow (px) shows the cards in one column, in their order, and no canvas. */
+export const isList = (width: number): boolean => width < 520;
 
 /** `items` with the card `id` at position `to`. */
 export function moveItem<T extends { id: string }>(items: T[], id: string, to: number): T[] {
@@ -17,11 +17,6 @@ export function moveItem<T extends { id: string }>(items: T[], id: string, to: n
 
 /** `items` with `it` at the end; as they are when it is there already: a save whose answer was lost is made again. */
 export const addItem = (items: DashboardItem[], it: DashboardItem): DashboardItem[] => (items.some((i) => i.id === it.id) ? items : [...items, it]);
-
-export function resizeItem(items: DashboardItem[], id: string, w: number, h: number): DashboardItem[] {
-  const within = (v: number, max: number) => Math.max(1, Math.min(max, Math.round(v)));
-  return items.map((i) => (i.id === id ? { ...i, w: within(w, DASHBOARD_COLUMNS), h: within(h, DASHBOARD_ROWS) } : i));
-}
 
 /** Whole apps that may run at once on a dashboard. */
 export const MAX_LIVE = 4;

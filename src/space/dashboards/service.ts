@@ -1,7 +1,7 @@
 import type { DashboardStore, Dashboard } from "./store.ts";
 import { type Catalogue, type Seed, seedDashboards } from "./seed.ts";
 import type { Layout } from "../panel/layout.ts";
-import { type BoardNews, DASHBOARD_COLUMNS, DASHBOARD_ROWS, type DashboardItem, HOME_DASHBOARD, defaultSize, parseRef } from "./types.ts";
+import { type BoardNews, CANVAS_REACH, CARD_SIZE, CELL_STEP, type DashboardItem, HOME_DASHBOARD, defaultSize, parseRef } from "./types.ts";
 
 /** What the dashboards may hold and how they change (docs/dashboards.md). */
 
@@ -159,14 +159,14 @@ export class DashboardService {
 
   /** Items as sent, checked. A card already on the page stays although its app is away; a new one must exist. */
   private itemsOf(raw: unknown, before: DashboardItem[], self?: string): DashboardItem[] {
-    if (!Array.isArray(raw)) throw new BoardError(400, "items must be a list of { ref, w?, h? }");
+    if (!Array.isArray(raw)) throw new BoardError(400, "items must be a list of { ref, w?, h?, x?, y? }");
     // One made from a fuller screen of the panel can still be changed, only not grow.
     if (raw.length > Math.max(MAX_ITEMS, before.length)) throw new BoardError(400, `at most ${MAX_ITEMS} cards`);
     const known = new Set(before.map((i) => i.ref));
     const ids = new Set<string>();
     let catalogue: Catalogue | undefined;
     return raw.map((r: unknown, n) => {
-      const o = typeof r === "object" && r !== null ? (r as { id?: unknown; ref?: unknown; w?: unknown; h?: unknown }) : {};
+      const o = typeof r === "object" && r !== null ? (r as { id?: unknown; ref?: unknown; w?: unknown; h?: unknown; x?: unknown; y?: unknown }) : {};
       const ref = typeof o.ref === "string" ? o.ref : "";
       const p = parseRef(ref);
       if (!p || ref.length > 300 || /\s/.test(ref)) throw new BoardError(400, `items[${n}].ref must be widget:ID, app:ID, component:ID, conversation:ID or dashboard:ID`);
@@ -180,7 +180,8 @@ export class DashboardService {
       const size = defaultSize(p.kind, widget);
       const id = typeof o.id === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(o.id) && !ids.has(o.id) ? o.id : this.newId();
       ids.add(id);
-      return { id, ref, w: cells(o.w, size.w, DASHBOARD_COLUMNS, `items[${n}].w`), h: cells(o.h, size.h, DASHBOARD_ROWS, `items[${n}].h`) };
+      const { min } = CARD_SIZE, at = `items[${n}]`;
+      return { id, ref, w: cells(o.w, size.w, min, CARD_SIZE.w, `${at}.w`), h: cells(o.h, size.h, min, CARD_SIZE.h, `${at}.h`), ...placeOf(o, before.find((i) => i.id === id), at) };
     });
   }
 
@@ -202,8 +203,15 @@ function titleOf(raw: unknown): string {
   return t;
 }
 
-function cells(raw: unknown, fallback: number, max: number, where: string): number {
+function cells(raw: unknown, fallback: number, min: number, max: number, where: string): number {
   if (raw === undefined) return fallback;
-  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1 || raw > max) throw new BoardError(400, `${where} must be a whole number from 1 to ${max}`);
+  if (typeof raw !== "number" || !Number.isInteger(raw / CELL_STEP) || raw < min || raw > max) throw new BoardError(400, `${where} must be a number from ${min} to ${max}, in steps of ${CELL_STEP}`);
   return raw;
+}
+
+/** A card's place; one sent without it, by a client that does not know places, keeps the one it has. */
+function placeOf(o: { x?: unknown; y?: unknown }, was: DashboardItem | undefined, where: string): { x?: number; y?: number } {
+  if (o.x === undefined && o.y === undefined) return was?.x === undefined || was.y === undefined ? {} : { x: was.x, y: was.y };
+  if (o.x === undefined || o.y === undefined) throw new BoardError(400, `${where} needs both x and y, or neither`);
+  return { x: cells(o.x, 0, -CANVAS_REACH, CANVAS_REACH, `${where}.x`), y: cells(o.y, 0, -CANVAS_REACH, CANVAS_REACH, `${where}.y`) };
 }

@@ -119,7 +119,7 @@ export const keyboardOnly = <T extends HTMLElement>(ref: RefObject<T | null>) =>
 
 // ------------------------------------------------------------------ the icon button
 
-export type IconName = "close" | "back" | "plus" | "history" | "popout" | "compose" | "stop" | "rail" | "refresh" | "fork" | "side" | "sliders" | "folderAdd" | "split";
+export type IconName = "close" | "back" | "plus" | "minus" | "history" | "popout" | "compose" | "stop" | "rail" | "refresh" | "fork" | "side" | "sliders" | "folderAdd" | "split";
 
 /**
  * The one icon button of window heads (close, back, the head's icon actions): 28 px (44 px to a

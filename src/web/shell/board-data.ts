@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { ComponentView } from "../../space/components/types.ts";
-import type { BoardNews, DashboardItem, DashboardView } from "../../space/dashboards/types.ts";
+import { type BoardNews, type DashboardItem, type DashboardView, dashboardItem } from "../../space/dashboards/types.ts";
 import { type Decoder, array, boolean, decodeValue, number, nullable, object, optional, string, tagged, unknown } from "../../space/decode.ts";
 import { type WidgetInfo, getJson } from "../api.ts";
 import { pollWhileVisible } from "../poll.ts";
@@ -132,7 +132,7 @@ export const useComponents = () => useSyncExternalStore(components.subscribe, co
 const boardAnswer = object({
   ok: boolean,
   error: optional(string),
-  dashboard: optional(object({ id: string, title: string, items: array(object({ id: string, ref: string, w: number, h: number })), createdAt: number, updatedAt: number })),
+  dashboard: optional(object({ id: string, title: string, items: array(dashboardItem), createdAt: number, updatedAt: number })),
 });
 const stateAnswer = object({ ok: boolean, error: optional(string), rev: optional(number) });
 

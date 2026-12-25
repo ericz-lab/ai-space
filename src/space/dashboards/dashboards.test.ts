@@ -79,7 +79,20 @@ describe("the routes", () => {
       const bad = await call("PATCH", `/api/dashboards/${s2.id}`, { items: [{ ref }] });
       expect([bad.status, bad.body.error]).toEqual([400, expect.stringContaining(says)]);
     }
-    expect((await call("PATCH", `/api/dashboards/${s2.id}`, { items: [{ ref: "app:todo", w: 5, h: 1 }] })).status).toBe(400);
+    expect((await call("PATCH", `/api/dashboards/${s2.id}`, { items: [{ ref: "app:todo", w: 9, h: 1 }] })).status).toBe(400);
+  });
+
+  test("a card has a place on the canvas, by quarters; a client that does not send it leaves it", async () => {
+    const { call, list } = boards();
+    const patch = (items: unknown) => call("PATCH", "/api/dashboards/home", { items });
+    const put = (await patch([{ ref: "app:todo", w: 1.5, h: 2.25, x: -2, y: 0.75 }, { ref: "app:calendar" }])).body.dashboard.items;
+    expect(put[0]).toMatchObject({ w: 1.5, h: 2.25, x: -2, y: 0.75 });
+    expect(put[1]).not.toHaveProperty("x");
+    expect((await list()).dashboards[0]!.items).toEqual(put);
+    const old = (await patch(put.map(({ id, ref, w, h }) => ({ id, ref, w, h })))).body.dashboard.items;
+    expect(old).toEqual(put);
+    expect((await patch([{ ...put[0], x: 1, y: 1 }])).body.dashboard.items[0]).toMatchObject({ x: 1, y: 1 });
+    for (const bad of [{ x: 1 }, { x: 0.1, y: 0 }, { x: 1001, y: 0 }, { w: 0.25 }, { h: 12.25 }, { w: "2" }]) expect((await patch([{ ref: "app:todo", ...bad }])).status).toBe(400);
   });
 
   test("a dashboard made from a screen with more cards than one may hold can be tidied, not filled further", async () => {

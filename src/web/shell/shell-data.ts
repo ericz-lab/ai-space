@@ -7,8 +7,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConversationMachine, ConversationPatch, ConversationView } from "../../space/conversations/types.ts";
-import type { DashboardView } from "../../space/dashboards/types.ts";
-import { type Decoder, array, boolean, decodeValue, fields, int, lenient, nullable, number, object, oneOf, optional, string } from "../../space/decode.ts";
+import { type DashboardView, dashboardItem } from "../../space/dashboards/types.ts";
+import { type Decoder, array, boolean, decodeValue, fields, lenient, nullable, number, object, oneOf, optional, string } from "../../space/decode.ts";
 import { BUILTIN_ICONS, type BuiltinIcons } from "../../space/panel/builtin-icons.ts";
 import { type AgentInfo, type AppInfo, getJson, sendJson } from "../api.ts";
 import { pollWhileVisible } from "../poll.ts";
@@ -41,7 +41,7 @@ const machine: Decoder<ConversationMachine> = object({ name: string, online: boo
 const dashboard: Decoder<DashboardView> = object({
   id: string,
   title: string,
-  items: array(object({ id: string, ref: string, w: int(1), h: int(1) })),
+  items: array(dashboardItem),
   createdAt: number,
   updatedAt: number,
 });

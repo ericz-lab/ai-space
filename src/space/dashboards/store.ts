@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
-import { array, decode, integer, object, string } from "../decode.ts";
-import type { DashboardItem, DashboardView } from "./types.ts";
+import { array, decode } from "../decode.ts";
+import { type DashboardItem, type DashboardView, dashboardItem } from "./types.ts";
 
 /** The dashboards and the rail in `space.db` (docs/dashboards.md#data). */
 
@@ -23,7 +23,7 @@ type Row = { id: string; title: string; items: string; agent: string | null; cre
 /** `agent`: whose turn made it; null when the person did. */
 export type Dashboard = DashboardView & { agent: string | null };
 
-const items = array(object({ id: string, ref: string, w: (v, p) => integer(v, p, 1), h: (v, p) => integer(v, p, 1) }));
+const items = array(dashboardItem);
 
 export class DashboardStore {
   constructor(private readonly db: Database) {
