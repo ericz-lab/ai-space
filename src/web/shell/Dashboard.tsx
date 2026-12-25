@@ -8,7 +8,7 @@ import { useConfirm } from "../Window.tsx";
 import BoardAdd from "./BoardAdd.tsx";
 import BoardCard, { type Thing, useThings } from "./BoardCard.tsx";
 import { newItemId, saveBoard, useBoardNews } from "./board-data.ts";
-import { BoardDraft, MAX_LIVE, canFrame, columnsFor, moveItem, openLive, resizeItem } from "./board-rules.ts";
+import { BoardDraft, MAX_LIVE, addItem, canFrame, columnsFor, moveItem, openLive, resizeItem } from "./board-rules.ts";
 import { useShell } from "./context.ts";
 
 /** A row's height and the gap, as board.css has them. */
@@ -87,7 +87,7 @@ function Board({ saved }: { saved: DashboardView }) {
   const remove = (i: DashboardItem) => change((all) => all.filter((x) => x.id !== i.id));
   const add = (x: Thing) => {
     const it = { id: newItemId(), ref: x.ref, ...defaultSize(x.kind, x.widgetSize) };
-    change((all) => [...all, it]);
+    change((all) => addItem(all, it));
   };
 
   const onKey = (e: KeyboardEvent, i: DashboardItem, n: number) => {

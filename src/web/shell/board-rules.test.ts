@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DashboardView } from "../../space/dashboards/types.ts";
-import { BoardDraft, type SaveAnswer, canFrame, columnsFor, moveItem, openLive, resizeItem } from "./board-rules.ts";
+import { BoardDraft, type SaveAnswer, addItem, canFrame, columnsFor, moveItem, openLive, resizeItem } from "./board-rules.ts";
 
 const item = (id: string) => ({ id, ref: `app:${id}`, w: 1, h: 1 });
 const board = (ids: string[], updatedAt: number): DashboardView => ({ id: "home", title: "Home", items: ids.map(item), createdAt: 1, updatedAt });
@@ -48,7 +48,7 @@ describe("editing", () => {
     }, () => {});
     return { d, sent };
   }
-  const add = (id: string) => (b: { title: string; items: ReturnType<typeof item>[] }) => ({ ...b, items: [...b.items, item(id)] });
+  const add = (id: string) => (b: { title: string; items: ReturnType<typeof item>[] }) => ({ ...b, items: addItem(b.items, item(id)) });
 
   test("an edit shows before it is saved, and is made again on what an agent changed meanwhile", async () => {
     const { d, sent } = draft([{ newer: board(["a", "b", "x"], 5) }, { saved: board(["a", "b", "x", "c"], 6) }]);
@@ -69,6 +69,17 @@ describe("editing", () => {
     d.edit(add("d"));
     await Bun.sleep(0);
     expect([ids(d.view), d.error, d.waiting]).toEqual(["abc", "there is no app d", false]);
+  });
+
+  test("a card whose save arrived but whose answer was lost is not there twice", async () => {
+    const saved = board(["a", "b", "c"], 5);
+    const { d, sent } = draft([{ failed: "offline" }, { newer: saved }, { saved: { ...saved, updatedAt: 6 } }]);
+    d.edit(add("c"));
+    await Bun.sleep(0);
+    d.heard(saved);
+    expect(ids(d.view)).toBe("abc");
+    await d.save();
+    expect(sent.at(-1)).toEqual({ base: 5, ids: "abc" });
   });
 
   test("an older list read late does not undo a save", async () => {

@@ -15,6 +15,9 @@ export function moveItem<T extends { id: string }>(items: T[], id: string, to: n
   return next;
 }
 
+/** `items` with `it` at the end; as they are when it is there already: a save whose answer was lost is made again. */
+export const addItem = (items: DashboardItem[], it: DashboardItem): DashboardItem[] => (items.some((i) => i.id === it.id) ? items : [...items, it]);
+
 export function resizeItem(items: DashboardItem[], id: string, w: number, h: number): DashboardItem[] {
   const within = (v: number, max: number) => Math.max(1, Math.min(max, Math.round(v)));
   return items.map((i) => (i.id === id ? { ...i, w: within(w, DASHBOARD_COLUMNS), h: within(h, DASHBOARD_ROWS) } : i));
