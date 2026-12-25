@@ -44,9 +44,9 @@ describe("the first dashboards", () => {
 
 const TOKENS: Record<string, { agent: string; runId: string } | "stale"> = { "srt_dir": { agent: "space/director", runId: "r1" }, "srt_other": { agent: "space/engineer", runId: "r2" }, "srt_old": "stale" };
 
-function boards() {
+function boards(screens: Layout["screens"] = SCREENS) {
   let at = 1000;
-  const service = new DashboardService({ store: new DashboardStore(new Database(":memory:")), screens: () => SCREENS, catalogue: () => CATALOGUE, componentExists: (id) => id === "c1", now: () => ++at });
+  const service = new DashboardService({ store: new DashboardStore(new Database(":memory:")), screens: () => screens, catalogue: () => CATALOGUE, componentExists: (id) => id === "c1", now: () => ++at });
   const routes = createDashboardRoutes({ service, runCaller: (t) => TOKENS[t], owner: async (req) => (req.headers.get("authorization") ? Response.json({ ok: false, error: "no" }, { status: 403 }) : undefined) });
   async function call<T = { ok: boolean; error?: string; dashboard: DashboardView }>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown, token?: string): Promise<{ status: number; body: T }> {
     const known = path in routes;
@@ -70,6 +70,14 @@ describe("the routes", () => {
       expect([bad.status, bad.body.error]).toEqual([400, expect.stringContaining(says)]);
     }
     expect((await call("PATCH", `/api/dashboards/${s2.id}`, { items: [{ ref: "app:todo", w: 5, h: 1 }] })).status).toBe(400);
+  });
+
+  test("a dashboard made from a screen with more cards than one may hold can be tidied, not filled further", async () => {
+    const { call, list } = boards([{ id: "big", name: "Big", items: Array.from({ length: 70 }, (_, i) => `app:a${i}`) }]);
+    const big = (await list()).dashboards.find((d) => d.title === "Big")!;
+    expect(big.items).toHaveLength(70);
+    expect((await call("PATCH", `/api/dashboards/${big.id}`, { items: [...big.items, { ref: "app:todo" }] })).status).toBe(400);
+    expect((await call("PATCH", `/api/dashboards/${big.id}`, { items: big.items.slice(1) })).body.dashboard.items).toHaveLength(69);
   });
 
   test("a change made on an older copy is refused with the present one", async () => {

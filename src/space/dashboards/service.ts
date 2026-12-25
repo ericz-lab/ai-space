@@ -134,7 +134,8 @@ export class DashboardService {
   /** Items as sent, checked. A card already on the page stays although its app is away; a new one must exist. */
   private itemsOf(raw: unknown, before: DashboardItem[], self?: string): DashboardItem[] {
     if (!Array.isArray(raw)) throw new BoardError(400, "items must be a list of { ref, w?, h? }");
-    if (raw.length > MAX_ITEMS) throw new BoardError(400, `at most ${MAX_ITEMS} cards`);
+    // One made from a fuller screen of the panel can still be changed, only not grow.
+    if (raw.length > Math.max(MAX_ITEMS, before.length)) throw new BoardError(400, `at most ${MAX_ITEMS} cards`);
     const known = new Set(before.map((i) => i.ref));
     const ids = new Set<string>();
     let catalogue: Catalogue | undefined;
