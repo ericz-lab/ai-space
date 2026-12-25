@@ -15,3 +15,35 @@ export type DashboardView = { id: string; title: string; items: DashboardItem[];
 
 /** `GET /api/dashboards`: every dashboard, and the rail's pinned entries (`app:`, `agent:`, `dashboard:`, `builtin:` refs) in order. */
 export type DashboardList = { ok: true; dashboards: DashboardView[]; rail: string[] };
+
+/** The dashboard every Space has; it cannot be deleted. */
+export const HOME_DASHBOARD = "home";
+/** The tallest card, in rows. */
+export const DASHBOARD_ROWS = 8;
+export const REF_KINDS = ["widget", "app", "component", "conversation", "dashboard"] as const;
+export type RefKind = (typeof REF_KINDS)[number];
+
+/** `widget:mac/notes/recent` → its kind and id; null for anything a dashboard does not hold. */
+export function parseRef(ref: string): { kind: RefKind; id: string } | null {
+  const i = ref.indexOf(":");
+  const kind = REF_KINDS.find((k) => k === ref.slice(0, i));
+  const id = ref.slice(i + 1);
+  return kind && id ? { kind, id } : null;
+}
+
+/**
+ * The size a card gets when none is asked for. A row is half the height of a widget's `1x1`, so an app's
+ * icon takes one row and a widget two; `widget` is the widget's own size (`2x1`).
+ */
+export function defaultSize(kind: RefKind, widget?: string): { w: number; h: number } {
+  if (kind === "app" || kind === "dashboard") return { w: 1, h: 1 };
+  if (kind === "component") return { w: 2, h: 2 };
+  const m = kind === "widget" ? /^([1-4])x([1-4])$/.exec(widget ?? "") : null;
+  return m ? { w: Number(m[1]), h: Number(m[2]) * 2 } : { w: 1, h: 2 };
+}
+
+/**
+ * `GET /api/dashboards/watch` (server-sent events): the dashboards or the rail changed; a component has a
+ * new version or title (`version` null: deleted); a component's state changed (`by`: the page that wrote it).
+ */
+export type BoardNews = { type: "dashboards" } | { type: "component"; id: string; version: number | null } | { type: "state"; id: string; rev: number; by: string | null };
