@@ -7,6 +7,7 @@ import type { DevelopSession, DevelopStore } from "../develop/store.ts";
 import type { OrdersStore } from "../orders/store.ts";
 import type { Topic } from "../orders/types.ts";
 import { SPACE_APP } from "../space-app.ts";
+import { ConversationNames } from "./names.ts";
 import type { PeerConversations } from "./peers.ts";
 import { type ConversationRow, type ConversationStore, endedState, titleOf } from "./store.ts";
 import type { ConversationList, ConversationPatch, ConversationState, ConversationView } from "./types.ts";
@@ -23,7 +24,7 @@ import type { ConversationList, ConversationPatch, ConversationState, Conversati
 
 export type ConversationsOptions = {
   store: ConversationStore;
-  runs: Pick<RunRegistry, "get" | "running" | "waiting" | "watch" | "onChange">;
+  runs: Pick<RunRegistry, "get" | "running" | "waiting" | "watch" | "onChange" | "subscribe">;
   sessions: Pick<SessionStore, "get" | "setTitle" | "onRename">;
   orders: Pick<OrdersStore, "topics" | "groupTopics" | "topic" | "groups">;
   /** Rename or archive a topic or a group, as the Orders window does. */
@@ -31,6 +32,8 @@ export type ConversationsOptions = {
   develop: Pick<DevelopStore, "sessions" | "session" | "updateSession">;
   developService: Pick<DevelopService, "updateSession">;
   peers?: PeerConversations;
+  /** Ask a model for a chat's title (names.ts); absent: the first message stays the title. */
+  askTitle?: (prompt: string) => Promise<string | undefined>;
   now?: () => number;
 };
 
@@ -56,6 +59,7 @@ const MANY = 1_000_000;
 export class ConversationService {
   private readonly stops: (() => void)[];
   private readonly watchers = new Set<() => void>();
+  private readonly names: ConversationNames | undefined;
   private looking: ReturnType<typeof setInterval> | undefined;
   private soon: ReturnType<typeof setTimeout> | undefined;
   /** The list as the watchers last heard of it, and the database's write count when it was read. */
@@ -66,6 +70,17 @@ export class ConversationService {
 
   /** Made after the services that follow the runs for topics and Develop sessions: those are settled when this one hears of an end. */
   constructor(private readonly opts: ConversationsOptions) {
+    const ask = opts.askTitle;
+    if (ask)
+      this.names = new ConversationNames({
+        store: opts.store,
+        runs: opts.runs,
+        ask,
+        named: (agent, sid, title) => {
+          opts.sessions.setTitle(agent, sid, title);
+          this.nudge();
+        },
+      });
     this.reconcile();
     this.stops = [
       opts.runs.watch((news) => {
@@ -87,7 +102,13 @@ export class ConversationService {
     });
   }
 
+  /** Name the chats from before; called once the Space is up. */
+  nameOlder(): void {
+    this.names?.addOlder();
+  }
+
   close(): void {
+    this.names?.close();
     for (const stop of this.stops) stop();
     clearInterval(this.looking);
     clearTimeout(this.soon);
@@ -274,7 +295,10 @@ export class ConversationService {
       this.store.adoptRefs();
       const mine = this.store.byRef(owner.source, owner.ref);
       if (mine && unread) this.store.patch(mine.id, { unread });
-    } else if (row) this.store.patch(row.id, { state, lastActiveAt: this.now(), ...(unread ? { unread } : {}) });
+    } else if (row) {
+      this.store.patch(row.id, { state, lastActiveAt: this.now(), ...(unread ? { unread } : {}) });
+      if (!row.titled && state !== "failed") this.names?.add(row.id);
+    }
   }
 
   /** At boot: every conversation has its record, and none runs that the last process left running. */

@@ -100,6 +100,7 @@ import { loadAppEnv } from "./space/scheduler/targets.ts";
 import { PackageLifecycle } from "./space/packages/lifecycle.ts";
 import { ENTRY_HINTS, createPackagePanelRoutes } from "./space/packages/panel.ts";
 import { createConversationRoutes, createPeerConversationRoutes } from "./space/conversations/api.ts";
+import { TITLE_SYSTEM, TITLE_TAG } from "./space/conversations/names.ts";
 import { PeerConversations } from "./space/conversations/peers.ts";
 import { ConversationService } from "./space/conversations/service.ts";
 import { ConversationStore } from "./space/conversations/store.ts";
@@ -303,10 +304,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   runtimes.setAvailability((machine, runtime) => availabilityOf(runtimeHealth.get(machine, runtime)));
   // An app's call that names a gateway model (`ds/deepseek-chat`) goes to the gateway directly, with no runtime.
   const model = new ModelService({ store: modelStore, runtimes, maxConcurrency: config.model.maxConcurrency, health: runtimeHealth, gateway: { link: modelGateway.link }, budgets: modelBudgets });
+  const spaceModels = { tags: { ...SPACE_MODEL_SPEC.tags, [DEVELOP_TITLE_TAG]: "basic", [TITLE_TAG]: "basic", "shortcut-interpret": "basic", "app-link": "basic" } };
   // Per app and tag, when a call names no model (docs/model.md#app-models): panel overrides, the manifest, then the default above.
   const appModels = new AppModels(store.db, {
-    // ai-space's own calls by tag (docs/orders.md#topics): the orders' topic call and a scheduled order's proposal run on the basic tier unless overridden.
-    manifest: (app) => (app === SPACE_APP ? SPACE_MODEL_SPEC : registry.get(app)?.manifest.model),
+    // ai-space's own calls by tag (docs/model.md#app-models), each on the basic tier unless overridden.
+    manifest: (app) => (app === SPACE_APP ? spaceModels : registry.get(app)?.manifest.model),
     fallback: appDefaultModel,
     runnable: (m) => {
       try {
@@ -324,6 +326,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // A model on another machine (`box:codex/basic`) is a valid override too, and so is a gateway model.
     options: () => [...modelPreferences.options(), ...runtimes.machineTierOptions(), ...gatewayModelOptions(model.gatewayChoices())],
   });
+  /** The model of a call ai-space makes itself: a bare tier would need a default runtime, which a Space may not have. */
+  const spaceModel = (tag: keyof typeof spaceModels.tags) => appModels.resolve(SPACE_APP, tag).model;
   // The Models page's rows, for this panel and for a hub's (peers/serve.ts).
   const appModelRouteOpts = { appModels, apps: () => [SPACE_APP, ...registry.list().map((e) => e.manifest.app)], seenTags: (app: string) => modelStore.tags(app, Date.now() - 30 * 86400_000) };
   const chatStore = new ChatStore(config.dbPath);
@@ -699,7 +703,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // "Add an app from a link" reads the page on whichever runtime this space has, as every other
     // model call does: a machine with only Codex has no `claude` to spawn.
     resolveLink: async (link) => {
-      const r = await spaceCall(model, { prompt: linkPrompt(link), system: "You answer one request from an application. Reply with exactly what it asks for and nothing else.", model: "basic", mode: "full", tag: "app-link", tools: ["WebFetch"], timeoutMs: 180_000, maxTokens: 1000 });
+      const r = await spaceCall(model, { prompt: linkPrompt(link), system: "You answer one request from an application. Reply with exactly what it asks for and nothing else.", model: spaceModel("app-link"), mode: "full", tag: "app-link", tools: ["WebFetch"], timeoutMs: 180_000, maxTokens: 1000 });
       if (!r.ok) throw new Error(r.error);
       return parseLinkAnswer(r.text);
     },
@@ -806,7 +810,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   sessions.onRename((agent, from, to) => sessionIndex.rename(agent, from, to));
   const agents = createAgents({ machine: config.name, actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
-    interpret: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: "basic", mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, { signal })),
+    interpret: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: spaceModel("shortcut-interpret"), mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, { signal })),
     shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
     conversations: () => conversations,
     callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model, clipMode: (agent, mode) => permissions.clip(agent, mode),
@@ -998,7 +1002,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     // A basic-tier call, slim: the Space's budget refuses it like any call of the Space's that runs on its own.
     title: async (message) => {
       const system = "You name a coding session from its first message. Answer with the title only: at most 8 words, in the message's language, no quotes, no period.";
-      return answerText(await spaceCall(model, { prompt: message.slice(0, 4000), system, model: "basic", mode: "slim", tag: DEVELOP_TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 }, { budget: true }));
+      return answerText(await spaceCall(model, { prompt: message.slice(0, 4000), system, model: spaceModel(DEVELOP_TITLE_TAG), mode: "slim", tag: DEVELOP_TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 }, { budget: true }));
     },
     panelBase,
     turns: developTurnLog,
@@ -1097,8 +1101,12 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     develop: developStore,
     developService: develop,
     peers: conversationPeers,
+    // Like a Develop session's title: a basic-tier call the Space's budget can refuse.
+    askTitle: async (prompt) => answerText(await spaceCall(model, { prompt, system: TITLE_SYSTEM, model: spaceModel(TITLE_TAG), mode: "slim", tag: TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 }, { budget: true })),
   });
   conversationPeers.start();
+  // Once the start is over: a call for each, one after the other.
+  setTimeout(() => conversations?.nameOlder(), 20_000).unref();
   orders.start();
   // Fix requests queued before a restart start now that their orders have somewhere to go.
   fixDesk = fixOrders(orders, ordersStore, team);

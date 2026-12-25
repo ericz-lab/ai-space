@@ -229,6 +229,7 @@ A daily budget caps what an app's model calls may spend in one day, in tokens, i
 | the orders desk's goal check (`space`, tag `orders.goal`, [orders.md](orders.md#goals)) | yes, in the Space's budget | yes: it runs because a loop did, not the person; a refusal is a failed check, the topic waits for the person and no round starts |
 | a Developer turn on the Develop page (`space`, tag `develop.turn`, [develop.md](develop.md#usage-and-status)) | yes, in the Space's budget: one row per turn with the runtime's tokens and its cost, else the list price | yes: checked before the turn starts; a refusal is `429` and a notice in the session, never a turn cut off |
 | a Develop session's title (`space`, tag `develop.title`, basic tier) | yes, in the Space's budget | yes: a refusal keeps the first line as the title |
+| a chat's title (`space`, tag `conversation.title`, basic tier, [unified-shell.md](unified-shell.md#as-built-the-conversation)) | yes, in the Space's budget | yes: a refusal keeps the first message as the title |
 | other agent chat in the panel, orders' topic turns and delegations | no | no |
 
 The last row is a finding, not a choice: those turns run on their runtime through `src/space/agents/` and write no ledger row, so their tokens and cost are not in the ledger and no budget can count them. Developer turns are the first recorded ([develop.md](develop.md#usage-and-status)); when others are, the table gains them.
