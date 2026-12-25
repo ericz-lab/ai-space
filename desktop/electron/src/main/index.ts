@@ -26,7 +26,7 @@ import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../shared/scheme.ts";
 import { DirectCheck } from "./direct.ts";
 import { applyPatch, parseSettings, serializeSettings, type Settings } from "../shared/settings.ts";
 import { EMPTY_LIVE } from "../shared/live.ts";
-import { appRoute, SHELL_TAB } from "../shared/shell-page.ts";
+import { appRoute, SHELL_TAB, type ShellSay } from "../shared/shell-page.ts";
 import type { ClientState, Front } from "../shared/state.ts";
 import { Connections } from "./connections.ts";
 import type { Command, Ctx, PanelCommand } from "./ctx.ts";
@@ -213,6 +213,7 @@ const views = new Views({
     noPet: !!(hub.get().features.deskPet as { panelPetHidden?: boolean } | undefined)?.panelPetHidden,
   }),
   shellSaid: (connId, say, picked) => {
+    shellSays.set(connId.toLowerCase(), say);
     if (say.look) hub.set({ looks: { ...hub.get().looks, [connId]: say.look } });
     if (picked.mode) takeMode(picked.mode);
     if (picked.lang) takeLang(picked.lang);
@@ -236,6 +237,9 @@ const views = new Views({
 });
 /** The route shown before a tab was opened: where the window goes back to when the tab only carried a download. */
 const tabBack = new Map<string, string>();
+
+/** What each Space's shell last said of itself: Quick Chat takes its theme from here. */
+const shellSays = new Map<string, ShellSay>();
 
 /** What went to the system browser in a test run (which opens none): the driven flows read it. */
 const sentToBrowser: string[] = [];
@@ -846,6 +850,7 @@ const ctx: Ctx = {
       hub.set({ panelEpoch: { ...hub.get().panelEpoch, [id]: (hub.get().panelEpoch[id] ?? 0) + 1 } });
       publish();
     },
+    shellSay: (id) => shellSays.get(id.toLowerCase()),
     live: (id) => spaces.get(id)?.monitor.live ?? EMPTY_LIVE,
     onChange(fn) {
       spaceListeners.add(fn);

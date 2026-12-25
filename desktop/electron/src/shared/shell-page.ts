@@ -111,3 +111,12 @@ export const carryScript = (kept: [string, string][]) => `(() => { try {
   for (const [k, v] of ${JSON.stringify(kept)}) if (localStorage.getItem(k) === null) { localStorage.setItem(k, v); dispatchEvent(new StorageEvent("storage", { key: k })); }
   localStorage.setItem(${JSON.stringify(CARRIED_KEY)}, "1");
 } catch {} })()`;
+
+/** Quick Chat's page takes the shell's saved theme: it paints from the same two records, on an origin of its own (src/renderer/quick-chat/quick-chat.html). */
+export const themeScript = (say: Pick<ShellSay, "appearance" | "boot">) => `(() => { try {
+  for (const [k, v] of ${JSON.stringify([["panel-appearance-boot", say.boot], ["panel-appearance", say.appearance]])}) {
+    if ((localStorage.getItem(k) || "") === v) continue;
+    if (v) localStorage.setItem(k, v); else localStorage.removeItem(k);
+    dispatchEvent(new StorageEvent("storage", { key: k }));
+  }
+} catch {} })()`;

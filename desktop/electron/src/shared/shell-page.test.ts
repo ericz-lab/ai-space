@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { appRoute, CARRIED_SCRIPT, carryScript, isPanelAddress, isShellPage, keptChoices, readSay, shellUrl, takeScript, watchScript } from "./shell-page.ts";
+import { appRoute, CARRIED_SCRIPT, carryScript, isPanelAddress, isShellPage, keptChoices, readSay, shellUrl, takeScript, themeScript, watchScript } from "./shell-page.ts";
 
 const space = "https://space.example.com";
 
@@ -53,6 +53,14 @@ test("the bundled panel's choices come along once, and never over the shell's ow
   run(carryScript(kept), page);
   expect(page["panel-prefs"]).toBeUndefined();
   expect(keptChoices({ length: 1 })).toEqual([]);
+});
+
+test("Quick Chat's page takes the shell's saved look, and loses it when the shell has none", () => {
+  const page: Record<string, string> = {};
+  expect(run(themeScript({ appearance: "A", boot: "B" }), page).told.length).toBe(2);
+  expect(page).toEqual({ "panel-appearance": "A", "panel-appearance-boot": "B" });
+  run(themeScript({ appearance: "", boot: "" }), page);
+  expect(page).toEqual({});
 });
 
 test("the page's own words cannot leave the script they are put in", () => {
