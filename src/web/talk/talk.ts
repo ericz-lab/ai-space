@@ -1,3 +1,4 @@
+import { type Decoder, lenient, object, oneOf, optional, string } from "../../space/decode.ts";
 import { type TalkView, openTalk, readTalk } from "../../space/talks/types.ts";
 
 /**
@@ -15,9 +16,12 @@ const PANEL = "%SPACE_PANEL%";
 /** How long a frame's parent has to say that it is the shell. A click still lets a page open a tab after it. */
 const SHELL_MS = 500;
 
+const view: Decoder<TalkView> = object({ id: string, ref: string, title: string, state: oneOf(["working", "needs-you", "failed", "done", "idle"]), summary: string, url: string, createdAt: string, updatedAt: string, error: optional(string) });
+const started = object({ talk: optional(view), error: optional(string) });
+
 const start: SpaceTalkApi["start"] = async (input) => {
   const r = await fetch("/_space/talks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
-  const answer = (await r.json().catch(() => null)) as { ok?: boolean; talk?: TalkView; error?: string } | null;
+  const answer = lenient(started)(await r.json().catch(() => null), "answer");
   if (!r.ok || !answer?.talk) throw new Error(answer?.error ?? `the conversation did not start (HTTP ${r.status})`);
   return answer.talk;
 };

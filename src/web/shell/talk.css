@@ -15,6 +15,10 @@
 .tk-title:is(:hover, :focus-visible, [aria-expanded="true"]) svg { opacity: 1; }
 @media (hover: none) { .tk-title svg { opacity: 1; } }
 .tk-rename { flex: 1; min-width: 0; max-width: 480px; height: var(--ctl-m); padding: 0 8px; box-sizing: border-box; border: 1px solid var(--hairline); border-radius: var(--radius-xs); background: var(--solid); color: var(--text); font: inherit; font-size: 15px; font-weight: 600; }
+/* The app it came from: said quietly beside the title, and the way back to it. */
+.tk-origin { flex: 0 1 auto; min-width: 48px; padding: 4px 6px; overflow: hidden; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); font: inherit; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+button.tk-origin { cursor: pointer; }
+button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-badge { flex: none; font-size: 12px; color: var(--muted); }
 .tk-head-end { flex: none; margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .tk .tk-icon, .tk .tk-appbtn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--ctl-m); height: var(--ctl-m); padding: 0; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); cursor: pointer; }
