@@ -23,10 +23,12 @@ export default function AppView({ id, bare, onTalk }: { id: string; bare?: boole
   const app = apps.find((a) => a.id === id);
   const url = appUrl(id);
   // The address stays as it first was: a better road found later, or another accent, must not reload what the person is doing.
-  const [shown, setShown] = useState<{ url: string; n: number } | null>(url ? { url, n: 0 } : null);
+  // An app whose machine does not answer is not loaded; one already open stays, it may still work.
+  const ready = url && !app?.stale ? url : undefined;
+  const [shown, setShown] = useState<{ url: string; n: number } | null>(ready ? { url: ready, n: 0 } : null);
   useEffect(() => {
-    if (url && !shown) setShown({ url, n: 0 });
-  }, [url]);
+    if (ready && !shown) setShown({ url: ready, n: 0 });
+  }, [ready]);
   const counted = useRef(false);
   useEffect(() => {
     if (!app?.url || counted.current) return;

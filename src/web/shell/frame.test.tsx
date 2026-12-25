@@ -85,7 +85,7 @@ test("an app is said to be gone only once the lists were read, and an unreachabl
   const gone = translate("en", "shell.app.gone");
   expect(view({}, { apps: [], loaded: true })).toContain(gone);
   expect(view({}, { apps: [], loaded: false })).not.toContain(gone);
-  expect(view({ peer: "david", stale: true }, { appUrl: () => undefined })).toContain(translate("en", "shell.app.offline", { name: "david" }));
+  expect(view({ peer: "david", stale: true })).toContain(translate("en", "shell.app.offline", { name: "david" }));
 });
 
 test("the pane's edge stops where both sides are still usable", () => {
