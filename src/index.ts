@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { basename, join, relative } from "node:path";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, MemorySync, memoryDir, sessionReplyPort } from "./space/agents/index.ts";
+import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, isImplicit, MemorySync, memoryDir, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { appI18n } from "./space/panel/view.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
@@ -702,9 +702,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         if (builtin) return { en: builtin.title, ...(builtin.i18n?.zh?.title ? { zh: builtin.i18n.zh.title } : {}) };
         const { app, name } = agentParts(agent);
         const m = registry.get(app)?.manifest;
-        const a = m?.agents.find((x) => x.name === name);
+        const a = agentOf(m, name);
         if (!m || !a) return undefined;
-        const zh = m.i18n?.zh?.agents?.[a.name]?.title;
+        const zh = m.i18n?.zh?.agents?.[a.name]?.title ?? (isImplicit(m, name) ? m.i18n?.zh?.title : undefined);
         return { en: a.title, ...(zh ? { zh } : {}) };
       },
     }),
@@ -824,7 +824,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const agentExists = (id: string) => {
     const { app, name } = agentParts(id);
     if (app === SPACE_APP) return builtinAgentViews().some((v) => v.id === id);
-    return Boolean(registry.get(app)?.manifest.agents.some((a) => a.name === name));
+    return Boolean(agentOf(registry.get(app)?.manifest, name));
   };
   // Delegation (docs/orders.md#delegation): a Director turn hands work to a team member through the same chat route.
   // A member on another machine runs through the peer client, in process (docs/orders.md#on-another-machine).
