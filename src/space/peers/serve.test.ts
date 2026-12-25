@@ -50,3 +50,11 @@ describe("a hub's feedback writes stay with the apps the peer shares", () => {
     expect(p.saved).toEqual([{ enabled: true, apps: { notes: "on" } }, { mode: "later" }]);
   });
 });
+
+test("a conversation of an app removed here is not read by a hub: it may have been a package", async () => {
+  const any = new Proxy({}, { get: () => () => Response.json({ ok: true, messages: [] }) }) as PeerRoutes;
+  const routes = createPeerServeHandlers({ name: "box", panel: any, agents: any, allowApp: (a) => a !== "packaged", hasApp: (a) => a !== "removed" });
+  const h = (routes["/api/peer/agents/:app/:agent/sessions/:sid"] as unknown as Record<string, Call>).GET!;
+  const status = async (app: string) => (await h(Object.assign(new Request("http://box.test/"), { params: { app, agent: "bot", sid: "s" } }), undefined)).status;
+  expect([await status("notes"), await status("packaged"), await status("removed")]).toEqual([200, 403, 404]);
+});

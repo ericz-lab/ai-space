@@ -54,7 +54,7 @@ export function createConversationRoutes(opts: { service: ConversationService; c
   };
 }
 
-/** What a hub reads and changes here; `allowApp` leaves out the apps its channel does not share (installed packages). */
+/** What a hub reads and changes here; `allowApp` leaves out the apps its channel does not share (installed packages, and apps no longer here, which may have been one). */
 export function createPeerConversationRoutes(service: ConversationService, allowApp: (app: string) => boolean): Routes {
   const shared = () => service.local().filter((c) => c.app === null || allowApp(c.app));
   return {
