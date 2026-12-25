@@ -36,10 +36,10 @@ export function parseRef(ref: string): { kind: RefKind; id: string } | null {
  * icon takes one row and a widget two; `widget` is the widget's own size (`2x1`).
  */
 export function defaultSize(kind: RefKind, widget?: string): { w: number; h: number } {
-  if (kind === "app" || kind === "dashboard") return { w: 1, h: 1 };
+  if (kind === "app" || kind === "dashboard" || kind === "conversation") return { w: 1, h: 1 };
   if (kind === "component") return { w: 2, h: 2 };
   const m = kind === "widget" ? /^([1-4])x([1-4])$/.exec(widget ?? "") : null;
-  return m ? { w: Number(m[1]), h: Number(m[2]) * 2 } : { w: 1, h: 2 };
+  return m ? { w: Number(m[1]), h: Number(m[2]) * 2 } : { w: 1, h: 2 }; // a widget not known here
 }
 
 /**
