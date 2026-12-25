@@ -395,7 +395,7 @@ export default function DevelopComposer({
   const empty = !text.trim() && !images.length && !picks.length && !consoleNote;
   const sayLabel = t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send");
   const listOpen = menu !== null && (menu === "/" ? true : files !== null || atQuery !== null);
-  const permission = <PillMenu {...pillProps("perm")} name={t("develop.permission")} icon={<Glyph name="shield" size={13} />} value={permWords.find((p) => p.value === session.permission)?.label ?? session.permission} items={permItems} onPick={(k) => onSettings({ permission: k as Permission })} className={`orders-pill-perm${session.permission === "full" ? " lit" : ""}`} />;
+  const permission = <PillMenu {...pillProps("perm")} name={t("develop.permission")} icon={<Glyph name="shield" size={13} />} value={permWords.find((p) => p.value === session.permission)?.label ?? session.permission} items={permItems} onPick={(k) => onSettings({ permission: k as Permission })} className="orders-pill-perm" />;
   return (
     <div className="develop-compose">
       {onQueueChange && <QueueList queue={queue} running={running} onChange={onQueueChange} onSendNow={(turn, i) => (running && !canSteer ? undefined : void sendQueued(turn, i))} />}
