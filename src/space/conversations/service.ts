@@ -7,12 +7,13 @@ import type { DevelopSession, DevelopStore } from "../develop/store.ts";
 import type { OrdersStore } from "../orders/store.ts";
 import type { Topic } from "../orders/types.ts";
 import { SPACE_APP } from "../space-app.ts";
+import type { PeerConversations } from "./peers.ts";
 import { type ConversationRow, type ConversationStore, endedState } from "./store.ts";
 import type { ConversationList, ConversationPatch, ConversationState, ConversationView } from "./types.ts";
 
 /**
  * The person's conversations as one list (docs/unified-shell.md#as-built-the-record-beside-the-stores): this machine's chat sessions,
- * Orders topics and Develop sessions, each under an id that never changes.
+ * Orders topics and Develop sessions, each under an id that never changes, and the other machines' (peers.ts).
  *
  * A chat's record follows its runs: it is there from the moment its first turn starts, before the runtime named
  * a session, and takes the session's id and every later one. A topic and a Develop session are read from their
@@ -29,6 +30,7 @@ export type ConversationsOptions = {
   patchTopic: (topic: Topic, patch: { title?: string; archived?: boolean }) => unknown;
   develop: Pick<DevelopStore, "sessions" | "session" | "updateSession">;
   developService: Pick<DevelopService, "updateSession">;
+  peers?: PeerConversations;
   now?: () => number;
 };
 
@@ -76,6 +78,7 @@ export class ConversationService {
         if (change === "session" && run.sid) this.named(run, run.sid);
         this.nudge();
       }),
+      opts.peers?.onChange(() => this.nudge()) ?? (() => {}),
     ];
     // A session renamed outside a run this service follows keeps its conversation too.
     opts.sessions.onRename((agent, from, to) => {
@@ -101,8 +104,9 @@ export class ConversationService {
   // ------------------------------------------------------------------ the list
 
   list(opts: { archived?: boolean } = {}): ConversationList {
-    const shown = this.local().filter((c) => opts.archived || !c.archived);
-    return { ok: true, conversations: shown.sort((a, b) => b.lastActiveAt - a.lastActiveAt), machines: [] };
+    const peers = this.opts.peers?.read() ?? { conversations: [], machines: [] };
+    const shown = [...this.local(), ...peers.conversations].filter((c) => opts.archived || !c.archived);
+    return { ok: true, conversations: shown.sort((a, b) => b.lastActiveAt - a.lastActiveAt), machines: peers.machines };
   }
 
   /** This machine's conversations, the archived ones too, in no order. */
@@ -161,6 +165,10 @@ export class ConversationService {
 
   /** Change a conversation, on its own machine. The title and the archive go where the older windows read them. */
   async patch(id: string, patch: ConversationPatch): Promise<ConversationView> {
+    if (id.includes("/")) {
+      if (!this.opts.peers) throw new ConversationError(404, "no such conversation");
+      return this.opts.peers.patch(id, patch);
+    }
     return this.patchLocal(id, patch);
   }
 
@@ -287,7 +295,7 @@ export class ConversationService {
 
   // ------------------------------------------------------------------ telling of a change
 
-  /** Told each time the list changed (not what). Returns the function that stops it. */
+  /** Told each time the list changed (not what); the peers are asked more often meanwhile. Returns the function that stops it. */
   watch(listener: () => void): () => void {
     if (!this.watchers.size) {
       this.seen = this.digest();
@@ -296,8 +304,10 @@ export class ConversationService {
       }, LOOK_MS);
     }
     this.watchers.add(listener);
+    const release = this.opts.peers?.attend();
     return () => {
       if (!this.watchers.delete(listener)) return;
+      release?.();
       if (!this.watchers.size) clearInterval(this.looking);
     };
   }

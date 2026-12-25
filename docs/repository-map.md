@@ -351,6 +351,7 @@ The person's conversations as one list: chat sessions, Orders topics and Develop
 - `types.ts` (the wire shapes, shared with the shell)
 - `store.ts` (the `conversations` table in `space.db` beside the three stores: ids, the backfill, which session belongs to which record)
 - `service.ts` (the list, its changes written where they belong, the runs followed, the watch) with `service.test.ts` (the record over the real stores, and the routes)
+- `peers.ts` (the other machines' lists on a timer, kept while one is away, an older peer read agent by agent) with `peers.test.ts`
 - `api.ts` (`/api/conversations*`, `/api/peer/conversations*`)
 
 Design notes in `docs/unified-shell.md`.

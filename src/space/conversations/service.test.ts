@@ -18,7 +18,7 @@ import { fakeLiveBin } from "../runtimes/testing-live.ts";
 import type { ChatCallbacks, RuntimeAdapter } from "../runtimes/types.ts";
 import { removeTemp } from "../testing.ts";
 import { workspacePaths } from "../workspace.ts";
-import { createConversationRoutes } from "./api.ts";
+import { createConversationRoutes, createPeerConversationRoutes } from "./api.ts";
 import { ConversationService } from "./service.ts";
 import { ConversationStore } from "./store.ts";
 
@@ -198,6 +198,7 @@ test("over the routes: a chat learns its conversation, goes on in it by id alone
   const routes = {
     ...createAgentRoutes({ ws: workspacePaths(home), registry: new AppRegistry(), layout: new LayoutStore(s.db), sessions: s.sessions, runtimes, runs: s.runs, conversations: () => service }),
     ...createConversationRoutes({ service, callerApp: async () => caller }),
+    ...createPeerConversationRoutes(service, () => false),
   } as Record<string, Partial<Record<string, Handler>>>;
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, routes: routes as never });
   cleanups.push(() => server.stop(true));
@@ -227,6 +228,16 @@ test("over the routes: a chat learns its conversation, goes on in it by id alone
   expect((await send(`/api/conversations/${id}`, "PATCH", { pinned: true })).status).toBe(200);
   for (const wrong of [{ pinned: "yes" }, { title: " " }, { read: false }, { colour: "red" }, [1]]) expect((await send(`/api/conversations/${id}`, "PATCH", wrong)).status).toBe(400);
   expect((await send("/api/conversations/nope", "PATCH", { pinned: true })).status).toBe(404);
+
+  const peer = async (query = "") => (await (await send(`/api/peer/conversations${query}`, "GET")).json()) as { digest: string; unchanged?: boolean; conversations?: { pinned: boolean }[] };
+  const heard = await peer();
+  expect(heard.conversations).toEqual([expect.objectContaining({ id, pinned: true })]);
+  expect(await peer(`?known=${heard.digest}`)).toEqual({ ok: true, digest: heard.digest, unchanged: true } as never);
+  // An app the channel does not share is neither listed nor changed there.
+  s.start("secret/bot", "psst");
+  const hidden = service.local().find((c) => c.app === "secret")!;
+  expect((await peer()).conversations).toHaveLength(1);
+  expect((await send(`/api/peer/conversations/${hidden.id}`, "PATCH", { pinned: true })).status).toBe(404);
 
   caller = "notes";
   expect((await send("/api/conversations", "GET")).status).toBe(403);

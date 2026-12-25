@@ -1,6 +1,6 @@
 import { boolean, decodeValue, mapping, optional, string } from "../decode.ts";
 import { type Handler, error, json } from "../http.ts";
-import { ConversationError, type ConversationService } from "./service.ts";
+import { ConversationError, type ConversationService, digestOf } from "./service.ts";
 import type { ConversationPatch } from "./types.ts";
 
 /**
@@ -9,6 +9,11 @@ import type { ConversationPatch } from "./types.ts";
  *   GET   /api/conversations[?archived=1]   this machine's and its peers', newest activity first; the archived ones too when asked
  *   PATCH /api/conversations/:id            { title?, pinned?, archived?, read?: true }; a peer's id is one segment, encoded (`david%2F<uuid>`)
  *   GET   /api/conversations/watch          server-sent events: `{"type":"changed"}` whenever the list changed
+ *
+ * and for a hub (`createPeerConversationRoutes`, mirrored by peers/serve.ts):
+ *
+ *   GET   /api/peer/conversations[?known=<digest>]   { digest, conversations }: this machine's own, the archived ones too; `unchanged` instead when the digest is still `known`
+ *   PATCH /api/peer/conversations/:id
  */
 
 const HEARTBEAT_MS = 20_000;
@@ -46,6 +51,27 @@ export function createConversationRoutes(opts: { service: ConversationService; c
     "/api/conversations": { GET: owner((req) => json(service.list({ archived: new URL(req.url).searchParams.get("archived") === "1" }))) },
     "/api/conversations/watch": { GET: owner(() => watchResponse(service, opts.heartbeatMs)) },
     "/api/conversations/:id": { PATCH: owner(async (req) => json({ ok: true, conversation: await service.patch(req.params.id ?? "", patchOf(await bodyOf(req))) })) },
+  };
+}
+
+/** What a hub reads and changes here; `allowApp` leaves out the apps its channel does not share (installed packages). */
+export function createPeerConversationRoutes(service: ConversationService, allowApp: (app: string) => boolean): Routes {
+  const shared = () => service.local().filter((c) => c.app === null || allowApp(c.app));
+  return {
+    "/api/peer/conversations": {
+      GET: guarded((req) => {
+        const conversations = shared().sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+        const digest = digestOf(conversations);
+        return json(new URL(req.url).searchParams.get("known") === digest ? { ok: true, digest, unchanged: true } : { ok: true, digest, conversations });
+      }),
+    },
+    "/api/peer/conversations/:id": {
+      PATCH: guarded(async (req) => {
+        const id = req.params.id ?? "";
+        if (!shared().some((c) => c.id === id)) return error(404, "no such conversation");
+        return json({ ok: true, conversation: await service.patchLocal(id, patchOf(await bodyOf(req))) });
+      }),
+    },
   };
 }
 

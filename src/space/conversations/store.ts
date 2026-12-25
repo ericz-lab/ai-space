@@ -33,6 +33,11 @@ CREATE TABLE IF NOT EXISTS conversations (
 CREATE UNIQUE INDEX IF NOT EXISTS conversations_ref ON conversations(source, ref) WHERE ref IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS conversations_sid ON conversations(agent, sid) WHERE sid IS NOT NULL;
 CREATE INDEX IF NOT EXISTS conversations_run ON conversations(run_id);
+CREATE TABLE IF NOT EXISTS conversation_peers (
+  space    TEXT PRIMARY KEY,
+  rows     TEXT NOT NULL,
+  heard_at INTEGER NOT NULL
+);
 `;
 
 /** How a chat's newest turn ended, or that it runs (then the run registry says whether it waits for the person). */
@@ -72,7 +77,10 @@ const rowOf = (r: Read): ConversationRow => ({ ...r, unread: r.unread === 1, pin
 const TOPIC_LEAD = `COALESCE(t.agent, '${DIRECTOR_AGENT}')`;
 
 export class ConversationStore {
-  constructor(private readonly db: Database) {
+  constructor(
+    private readonly db: Database,
+    private readonly now: () => number = Date.now,
+  ) {
     db.exec(SCHEMA);
   }
 
@@ -171,6 +179,14 @@ export class ConversationStore {
   /** Grows with every row this connection writes, in any table: unchanged means no store changed. */
   writes(): number {
     return this.db.query<{ n: number }, []>("SELECT total_changes() AS n").get()?.n ?? 0;
+  }
+
+  /** The rows a peer last answered, as JSON, by its Space id, so they outlive a restart while it is away. */
+  peerRows(space: string): { rows: string; heardAt: number } | undefined {
+    return this.db.query<{ rows: string; heardAt: number }, [string]>("SELECT rows, heard_at AS heardAt FROM conversation_peers WHERE space = ?").get(space) ?? undefined;
+  }
+  setPeerRows(space: string, rows: string): void {
+    this.db.query("INSERT INTO conversation_peers (space, rows, heard_at) VALUES (?, ?, ?) ON CONFLICT(space) DO UPDATE SET rows = excluded.rows, heard_at = excluded.heard_at").run(space, rows, this.now());
   }
 
   private one(where: string, ...args: SQLQueryBindings[]): ConversationRow | undefined {

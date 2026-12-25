@@ -88,7 +88,8 @@ import { runPackageTask } from "./space/packages/tasks.ts";
 import { loadAppEnv } from "./space/scheduler/targets.ts";
 import { PackageLifecycle } from "./space/packages/lifecycle.ts";
 import { ENTRY_HINTS, createPackagePanelRoutes } from "./space/packages/panel.ts";
-import { createConversationRoutes } from "./space/conversations/api.ts";
+import { createConversationRoutes, createPeerConversationRoutes } from "./space/conversations/api.ts";
+import { PeerConversations } from "./space/conversations/peers.ts";
 import { ConversationService } from "./space/conversations/service.ts";
 import { ConversationStore } from "./space/conversations/store.ts";
 import { type Config, backupTaskDefaults, openBackups, openStorage } from "./space/config.ts";
@@ -371,9 +372,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         }
       }
     },
+    onTurn: (peer) => void conversationPeers.refresh(peer),
   }, packageConnections.list().map(peerLabel));
-  // The person's conversations (docs/unified-shell.md#as-built-the-record-beside-the-stores): the record; the service is made below, once Orders and Develop exist.
+  // The person's conversations (docs/unified-shell.md#as-built-the-record-beside-the-stores): the record, and the peers' lists; the service is made below, once Orders and Develop exist.
   const conversationStore = new ConversationStore(store.db);
+  const conversationPeers = new PeerConversations(peers, conversationStore);
   let conversations: ConversationService | undefined;
   // A connection whose other Space grants this one its panel scope is a peer here, under the connection's label.
   const connectionPeers = new ConnectionPeers({ hub: peers, catalogue: packageCatalogue, connections: packageConnections, reserved: (name) => Boolean(registry.get(name)) });
@@ -1046,7 +1049,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     patchTopic: (t, patch) => (t.kind === "group" ? orderGroups.patch(t.id, patch) : orders.renameTopic(t.id, patch)),
     develop: developStore,
     developService: develop,
+    peers: conversationPeers,
   });
+  conversationPeers.start();
   orders.start();
   // Fix requests queued before a restart start now that their orders have somewhere to go.
   fixDesk = fixOrders(orders, ordersStore, team);
@@ -1136,7 +1141,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
 
   // This Space as a peer (docs/peers.md): the same /api/peer/* handlers behind SPACE_HUB_TOKEN over HTTPS and behind a
   // connection's scopes over its channel. Packages stay out of both: a connection shares them by its own app grant.
-  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, allowApp: (app: string) => !isPackage(app), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
+  const peerServe = { name: config.name, id: packageStore.spaceId, panel: panelRoutes, agents: agentRoutes, allowApp: (app: string) => !isPackage(app), servicePort: (app: string) => registry.get(app)?.manifest.service?.port, appModels: createPeerAppModelRoutes(appModelRouteOpts), tasks: createPeerTaskRoutes({ scheduler, store, runtimes }), conversations: createPeerConversationRoutes(conversations, (app: string) => !isPackage(app)), feedback: createFeedbackPeerServeRoutes(feedbackLists), memory: createMemoryPeerRoutes({ dir: memoryDir(ws, { kind: "shared" }), machine: config.name }), inventory: () => peerRow(runtimeHealth, runtimes), ledger: createPeerUsageRoutes({ service: model, name: config.name, skipApps: () => packageStore.installed().map((o) => o.app) }), bus, events: store, pages: pages.peerRoutes, ...(terminal.enabled ? { terminal: terminalRoutes } : {}), ...(desktop.configured ? { desktop: desktopRoutes } : {}), ...(config.peerModel.length ? { model: createPeerModelRoutes({ service: model, allow: config.peerModel }), modelInfo: peerModelInfo } : {}) };
   packageLinks.peer = createConnectionPeerServe({ routes: createPeerServeHandlers(peerServe), allows: (id, scope) => packageConnections.allowsScope(id, scope) });
 
   // Every route table with the callers it serves under SPACE_AUTH=builtin (docs/auth.md#access-policy); later tables win a shared key.
@@ -1452,6 +1457,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     orderIssues.stop();
     delegations.stop();
     pages.stop();
+    conversationPeers.stop();
     bus.stop();
     notify.stop();
     peers.stop();

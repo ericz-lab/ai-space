@@ -207,6 +207,7 @@ An item is `{ ref, x, y, w, h }`, and `ref` is one of: an app's widget, a whole 
 Each Space owns its conversations; nothing is copied between machines except the rows needed to draw the rail.
 
 - **List.** `GET /api/peer/conversations?since=` returns changed rows, and a stream reports changes while the shell is open. Both need the existing `agents` scope. The hub keeps the rows in `peer_conversations`, without transcripts.
+- **As built** (`src/space/conversations/peers.ts`). The hub asks each peer on a timer, every 5 s while someone looks at the list and once a minute otherwise, and names the digest of the last answer, so an unchanged list is not sent again. The rows are kept in `conversation_peers` by the peer's Space id, so they stay over a restart and a renaming. A peer without the route is asked agent by agent, with no pin, no unread mark and no way to change a row there. A `PATCH` goes through `PATCH /api/peer/conversations/:id`.
 - **Identity.** A conversation is `<space id>/<conversation id>`, so renaming a machine breaks nothing.
 - **Open, send, steer, stop, approve** go through the forwarding that peers' chats use now. The turn runs on its own machine, with that machine's runtimes and sign-ins.
 - **New** has a machine picker, defaulting to this one. A child may be started on another machine, as a delegation can today.

@@ -54,6 +54,8 @@ import { json } from "../http.ts";
  *   GET  /api/peer/agents/:app/:agent/watch        = /api/agents/:app/:agent/watch
  *   POST /api/peer/agents/cards/state              = /api/agents/cards/state
  *   POST /api/peer/agents/cards/action             = /api/agents/cards/action
+ *   GET  /api/peer/conversations                   this machine's conversations (conversations/api.ts), those of the apps this
+ *   PATCH /api/peer/conversations/:id              channel does not share left out; pin, archive, rename or read one
  *   GET  /api/peer/terminal                       = /api/terminal            ┐ only when the terminal is
  *   POST /api/peer/terminal/sessions               = /api/terminal/sessions   │ enabled here; the snapshot
  *   DELETE /api/peer/terminal/sessions/:id         = /api/terminal/sessions/:id │ says so with `terminal: true`
@@ -94,6 +96,8 @@ export type PeerServeOptions = {
   allowApp?: (app: string) => boolean;
   panel: Routes;
   agents: Routes;
+  /** The conversation list for a hub (conversations/api.ts `createPeerConversationRoutes`), made with the same `allowApp`. */
+  conversations?: Routes;
   /** The terminal routes, when the terminal is enabled on this machine; absent = no terminal for the hub. */
   terminal?: Routes;
   /** The desktop routes, when the desktop is enabled on this machine; absent = no screen for the hub. */
@@ -417,6 +421,12 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           "/api/peer/tasks/models": { GET: guard(mirror(opts.tasks, "/api/peer/tasks/models", "GET")) },
           "/api/peer/tasks/:id/runs": { GET: guard(sharedTask(mirror(opts.tasks, "/api/peer/tasks/:id/runs", "GET"))) },
           "/api/peer/tasks/:id/model": { PATCH: guard(sharedTask(mirror(opts.tasks, "/api/peer/tasks/:id/model", "PATCH"))) },
+        }
+      : {}),
+    ...(opts.conversations
+      ? {
+          "/api/peer/conversations": { GET: guard(async (req, server) => gzipped(req, (await mirror(opts.conversations!, "/api/peer/conversations", "GET")(req, server))!)) },
+          "/api/peer/conversations/:id": { PATCH: guard(mirror(opts.conversations, "/api/peer/conversations/:id", "PATCH")) },
         }
       : {}),
     "/api/peer/agents/:app/:agent/chat": { POST: guard(mirror(opts.agents, "/api/agents/:app/:agent/chat", "POST")) },
