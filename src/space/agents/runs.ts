@@ -74,6 +74,15 @@ export type StartRun = {
  */
 export type LineTransform = (run: RunInfo, line: string) => string[] | null;
 
+/** A question of ai-space's own to the person, asked in a running turn (`askPerson`). */
+export type PersonAsk = {
+  /** What the agent wants to do, in one line. */
+  title: string;
+  detail?: string;
+  /** Offers "Always allow" (scope `always`); called when the person picks it, before the turn goes on. */
+  always?: () => void;
+};
+
 export type RunRegistryOptions = {
   /** A turn still going after this long is stopped (SPACE_CHAT_TIMEOUT_MINUTES; default 60 minutes). */
   timeoutMs?: number;
@@ -150,6 +159,8 @@ type Live = {
   ending?: { status: RunStatus; error: string };
   /** Approval requests and questions the turn waits on, by request id (with the request's event line), until they are resolved. */
   asking: Map<string, string>;
+  /** Of those, the ones ai-space asks itself (`askPerson`): the runtime knows nothing of them. */
+  own: Map<string, { always?: () => void; settle: (decision: ApprovalDecision) => void }>;
   ended: Promise<void>;
   resolveEnded: () => void;
 };
@@ -346,10 +357,43 @@ export class RunRegistry {
     return r && r.info.status === "running" && !r.ending ? [...r.asking.values()] : [];
   }
 
-  /** Answer an approval or a question the running turn is waiting on; false when the run or the request is not open. */
+  /**
+   * Ask the person something in a running turn and wait for the answer: an `approval_request` in the
+   * run's events, as the runtimes' own are, so every place that shows or answers those (the chat, Orders,
+   * Develop, the inbox) has it, and the turn counts as waiting. "deny" too when the turn is over, or ends or
+   * is stopped before an answer.
+   */
+  askPerson(id: string, ask: PersonAsk): Promise<ApprovalDecision> {
+    const r = this.live.get(id);
+    if (!r || r.info.status !== "running" || r.ending) return Promise.resolve("deny");
+    return new Promise((settle) => {
+      const request = `space-${crypto.randomUUID()}`;
+      r.own.set(request, { settle, ...(ask.always ? { always: ask.always } : {}) });
+      this.keep(r, JSON.stringify({ type: "approval_request", id: request, tool: "AI Space", title: ask.title, ...(ask.detail ? { detail: ask.detail } : {}), ...(ask.always ? { scopes: ["always"] } : {}) }));
+    });
+  }
+
+  /** Close one of `askPerson`'s requests, telling the stream how. */
+  private settleOwn(r: Live, request: string, decision: ApprovalDecision | "cancelled"): void {
+    const own = r.own.get(request);
+    if (!own) return;
+    r.own.delete(request);
+    this.keep(r, JSON.stringify({ type: "approval_resolved", id: request, decision }));
+    own.settle(decision === "allow" ? "allow" : "deny");
+  }
+
+  /** Answer an approval or a question the running turn is waiting on; false when the run or the request is not open, or does not offer the scope. */
   respond(id: string, requestId: string, decision: ApprovalDecision, answers?: QuestionAnswers, scope?: ApprovalScope): boolean {
     const r = this.live.get(id);
-    if (!r || r.info.status !== "running" || r.ending || !r.handle.respond) return false;
+    if (!r || r.info.status !== "running" || r.ending) return false;
+    const own = r.own.get(requestId);
+    if (own) {
+      if (scope && (scope !== "always" || !own.always)) return false;
+      if (scope) own.always?.();
+      this.settleOwn(r, requestId, decision);
+      return true;
+    }
+    if (!r.handle.respond || scope === "always") return false;
     return scope ? r.handle.respond(requestId, decision, answers, scope) : r.handle.respond(requestId, decision, answers);
   }
 
@@ -380,7 +424,7 @@ export class RunRegistry {
     const info: RunInfo = { id: crypto.randomUUID(), ...fields, sid: null, status: "running", error: null, startedAt: this.now(), finishedAt: null, lastSeq: 0 };
     let resolveEnded = () => {};
     const ended = new Promise<void>((r) => (resolveEnded = r));
-    const run: Live = { info, events: [], bytes: 0, listeners: new Set(), handle: { kill: () => {} }, asking: new Map(), ended, resolveEnded };
+    const run: Live = { info, events: [], bytes: 0, listeners: new Set(), handle: { kill: () => {} }, asking: new Map(), own: new Map(), ended, resolveEnded };
     this.live.set(info.id, run);
     this.db
       .query("INSERT INTO agent_runs (id, agent, session_id, message, runtime, model, status, started_at, trigger) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)")
@@ -470,6 +514,7 @@ export class RunRegistry {
   /** End the run on the server's decision: kill the runtime, and close the run if it does not exit in time. */
   private end(run: Live, status: RunStatus, error: string): void {
     if (run.info.status !== "running" || run.ending) return;
+    for (const id of [...run.own.keys()]) this.settleOwn(run, id, "cancelled");
     run.ending = { status, error };
     clearTimeout(run.timer);
     try {
@@ -482,6 +527,7 @@ export class RunRegistry {
 
   private finish(run: Live, error: string | null): void {
     if (run.info.status !== "running") return;
+    for (const id of [...run.own.keys()]) this.settleOwn(run, id, "cancelled");
     clearTimeout(run.timer);
     clearTimeout(run.grace);
     const info = run.info;

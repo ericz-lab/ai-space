@@ -236,9 +236,10 @@ export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number];
  * How far an `allow` reaches when the request offers more than once (its `scopes` in the
  * `approval_request` event): `session` allows the same kind of action for the rest of the
  * conversation's process (Claude Code's `permission_suggestions` applied to the session, Codex's
- * `acceptForSession`).
+ * `acceptForSession`). `always` is offered only by ai-space's own questions (`RunRegistry.askPerson`):
+ * it changes the agent's permissions (docs/permissions.md), and no runtime ever gets it.
  */
-export const APPROVAL_SCOPES = ["session"] as const;
+export const APPROVAL_SCOPES = ["session", "always"] as const;
 export type ApprovalScope = (typeof APPROVAL_SCOPES)[number];
 
 /**
