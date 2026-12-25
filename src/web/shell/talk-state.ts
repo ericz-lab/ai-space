@@ -98,6 +98,8 @@ export function sawEnd(key: string, runId: string, turn: DevTurn | null): void {
 /** The session changed under the conversation (a rewind): what was seen of its turns is no longer it. */
 export const forgetEnded = (key: string) => put(key, { ended: [] });
 export const setFresh = (v: ConversationView) => put(v.id, { fresh: v });
+/** The list has it: from now on its word holds, also when it leaves it out (archived, removed). */
+export const dropFresh = (key: string) => put(key, { fresh: undefined });
 export function setQueue(key: string, next: Turn[] | ((now: Turn[]) => Turn[])): void {
   put(key, { queue: typeof next === "function" ? next(knownOf(key).queue) : next, refused: undefined });
 }

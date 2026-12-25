@@ -19,7 +19,7 @@ import TalkComposer from "./TalkComposer.tsx";
 import TalkHead from "./TalkHead.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
 import { useAgent, useDevelopSession, useJobs, useLevel, useSessionModel, useTalk } from "./talk-live.ts";
-import { type Choice, adopt, drain, forgetEnded, hitDone, knownOf, primeStart, reachOf, readChoice, setQueue, settingsOf, startOn, started, unwatchQueue, useHit, useKnown, useWords, watchQueue, writeChoice } from "./talk-state.ts";
+import { type Choice, adopt, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, reachOf, readChoice, setQueue, settingsOf, startOn, started, unwatchQueue, useHit, useKnown, useWords, watchQueue, writeChoice } from "./talk-state.ts";
 import { personText, turnOfMessage } from "./talk-turns.ts";
 
 /**
@@ -27,6 +27,7 @@ import { personText, turnOfMessage } from "./talk-turns.ts";
  * Orders topic, a Develop session; without an id, the start. One transcript, one box.
  */
 export default function Talk({ id, agent, machine, compact = false }: { id: string | null; agent?: string; machine?: string; compact?: boolean }) {
+  const { t } = useLang();
   const shell = useShell();
   // A Space that names no conversation for a chat's answer: shown here until its row is in the list.
   const [standIn, setStandIn] = useState<string | null>(null);
@@ -43,10 +44,35 @@ export default function Talk({ id, agent, machine, compact = false }: { id: stri
     writeChoice(standIn, {});
     shell.go({ at: "talk", id: grown.id });
   }, [standIn, grown?.id]);
+  useEffect(() => {
+    if (listed && fresh) dropFresh(listed.id);
+  }, [listed, fresh]);
+  const last = useRef(listed);
+  if (listed) last.current = listed;
+  const found = useUnlisted(shown && !listed && !fresh ? shown : null);
   if (!shown) return <Start agent={agent} machine={machine} onStandIn={setStandIn} />;
-  const view = listed ?? fresh;
+  // Just archived, it stays as it is while its row is read.
+  const view = listed ?? fresh ?? (found === undefined && last.current?.id === shown ? last.current : found);
   if (view?.group) return <Group view={view} />;
-  return view ? <Conversation key={view.id} view={view} compact={compact} /> : <Elsewhere key={shown} id={shown} compact={compact} />;
+  if (view) return <Conversation key={view.id} view={view} compact={compact} />;
+  if (found === undefined) return <div className="tk"><Loading /></div>;
+  return <div className="tk"><EmptyState title={t("talk.gone")} hint={t("talk.goneHint")} action={{ label: t("talk.startNew"), onClick: () => shell.go({ at: "start" }) }} /></div>;
+}
+
+/** A conversation the list leaves out: archived, or gone (null); undefined while it is asked for. */
+function useUnlisted(id: string | null): ConversationView | null | undefined {
+  const { conversations } = useShell();
+  const [held, setHeld] = useState<{ id: string; view: ConversationView | null } | null>(null);
+  useEffect(() => {
+    if (!id) return;
+    let gone = false;
+    // One that was found stays when a later read fails.
+    getJson<ConversationList>("/api/conversations?archived=1").then((d) => !gone && setHeld({ id, view: d.conversations.find((c) => c.id === id) ?? null }), () => !gone && setHeld((h) => (h?.id === id ? h : { id, view: null })));
+    return () => {
+      gone = true;
+    };
+  }, [id, conversations]);
+  return held?.id === id ? held?.view : undefined;
 }
 
 /** Several agents answer a group, and Orders is where it is written to (docs/orders.md#groups). */
@@ -54,23 +80,6 @@ function Group({ view }: { view: ConversationView }) {
   const { t } = useLang();
   const shell = useShell();
   return <div className="tk"><EmptyState title={view.title || t("talk.untitled")} hint={t("talk.group")} action={{ label: t("talk.openOrders"), onClick: () => shell.go({ at: "tool", name: "orders", ...(view.ref !== null ? { ref: String(view.ref) } : {}) }) }} /></div>;
-}
-
-/** One the list leaves out: archived, or gone. */
-function Elsewhere({ id, compact }: { id: string; compact: boolean }) {
-  const { t } = useLang();
-  const shell = useShell();
-  const [view, setView] = useState<ConversationView | null | undefined>(undefined);
-  useEffect(() => {
-    let gone = false;
-    getJson<ConversationList>("/api/conversations?archived=1").then((d) => !gone && setView(d.conversations.find((c) => c.id === id) ?? null), () => !gone && setView(null));
-    return () => {
-      gone = true;
-    };
-  }, [id, shell.conversations]);
-  if (view) return <Conversation view={view} compact={compact} />;
-  if (view === undefined) return <div className="tk"><Loading /></div>;
-  return <div className="tk"><EmptyState title={t("talk.gone")} hint={t("talk.goneHint")} action={{ label: t("talk.startNew"), onClick: () => shell.go({ at: "start" }) }} /></div>;
 }
 
 /** Words added to a running turn, until the agent has read them. */
