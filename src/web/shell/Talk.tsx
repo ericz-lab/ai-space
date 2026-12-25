@@ -13,6 +13,7 @@ import { DevelopTodoBar } from "../develop/transcript/TodoTool.tsx";
 import { useLang } from "../i18n.ts";
 import { EmptyState, Loading } from "../States.tsx";
 import { useShell } from "./context.ts";
+import Parts from "./Parts.tsx";
 import Start from "./Start.tsx";
 import { StateMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
@@ -253,6 +254,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
         {talk.link === "lost" && running && <p className="tk-note" role="status">{t("talk.lost")}<button type="button" className="tk-pill" onClick={() => (talk.again(), refresh())}>{t("talk.again")}</button></p>}
         {!running && view.state === "failed" && talk.error && !turns.at(-1)?.error && <p className="tk-error" role="alert">{talk.error}</p>}
       </TalkTranscript>
+      {!compact && <Parts place="talk" />}
       <div className="tk-foot">
         {rewind.state?.open && !running && (
           <RewindStrip record={rewind.state.open} busy={undoing} onUndo={() => {

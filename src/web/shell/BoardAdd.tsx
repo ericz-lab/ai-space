@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { RefKind } from "../../space/dashboards/types.ts";
 import { SearchField } from "../Controls.tsx";
 import { Glyph } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
@@ -7,12 +8,12 @@ import { EmptyState, Loading } from "../States.tsx";
 import { Dialog } from "../Window.tsx";
 import { type Thing, useThings } from "./BoardCard.tsx";
 
-/** Add to a dashboard: one searchable list of everything it can show. It stays open, so several go on in a row. */
-export default function BoardAdd({ self, has, onAdd, onClose }: { self: string; has: Set<string>; onAdd: (t: Thing) => void; onClose: () => void }) {
+/** Add to a dashboard, or to a place of the shell: one searchable list of what it can show (`kinds`, else everything). It stays open, so several go on in a row. */
+export default function BoardAdd({ self, kinds, has, onAdd, onClose }: { self?: string; kinds?: RefKind[]; has: Set<string>; onAdd: (t: Thing) => void; onClose: () => void }) {
   const { t } = useLang();
   const { things, ready } = useThings();
   const [q, setQ] = useState("");
-  const found = [...things.values()].filter((x) => x.ref !== `dashboard:${self}` && matches(q, x.title, x.find, t(`board.kind.${x.kind}`)));
+  const found = [...things.values()].filter((x) => (!kinds || kinds.includes(x.kind)) && x.ref !== `dashboard:${self}` && matches(q, x.title, x.find, t(`board.kind.${x.kind}`)));
   return (
     <Dialog title={t("board.add")} onCancel={onClose}>
       <SearchField value={q} onChange={setQ} label={t("board.find")} autoFocus />

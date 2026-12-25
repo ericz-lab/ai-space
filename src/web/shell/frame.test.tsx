@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { DEFAULT_INTERFACE } from "../../space/interface/types.ts";
 import { BUILTIN_ICONS } from "../../space/panel/builtin-icons.ts";
 import { type Key, type Lang, LangContext, translate } from "../i18n.ts";
 import { keyIsElsewhere } from "../page-context.ts";
@@ -11,7 +12,6 @@ import { entries } from "./entries.tsx";
 import { clampShare, PANE } from "./Pane.tsx";
 import { Rail, type RailProps } from "./Rail.tsx";
 import { menuPlace } from "./RailMenu.tsx";
-import { RAIL_ROWS } from "./shell-rules.ts";
 import { agent, app, shell, talk } from "./test-lists.ts";
 
 const draw = (node: ReactNode, api: ShellApi = shell(), lang: Lang = "en") =>
@@ -38,13 +38,15 @@ test("a rail row says its state in words and names a machine only when it is ano
   expect(html).toContain('sh-row offline');
 });
 
-test("the rail starts with thirty conversations and offers more", () => {
-  const many = Array.from({ length: RAIL_ROWS + 1 }, (_, i) => talk(`c${i}`));
+test("the rail starts with as many conversations as the interface says and offers more", () => {
+  const { recent } = DEFAULT_INTERFACE.layout;
+  const many = Array.from({ length: recent + 1 }, (_, i) => talk(`c${i}`));
   const more = translate("en", "shell.showMore");
   const html = draw(rail(), shell({ conversations: many }));
-  expect(html.match(/class="sh-row"/g)).toHaveLength(RAIL_ROWS);
+  expect(html.match(/class="sh-row"/g)).toHaveLength(recent);
   expect(html).toContain(more);
   expect(draw(rail(), shell({ conversations: many.slice(1) }))).not.toContain(more);
+  expect(draw(rail({ layout: { ...DEFAULT_INTERFACE.layout, recent: 3 } }), shell({ conversations: many })).match(/class="sh-row"/g)).toHaveLength(3);
 });
 
 test("a narrow rail keeps the pins, hides the conversations and shows that one waits", () => {
@@ -52,6 +54,14 @@ test("a narrow rail keeps the pins, hides the conversations and shows that one w
   const html = draw(rail({ narrow: true, pins: list(api).filter((e) => e.ref === "app:todo") }), api);
   expect(html).toContain("#/app/todo");
   expect(html).not.toContain("#/talk/c1");
+  expect(html).toContain("sh-dot");
+});
+
+test("what the rail hides leaves it, New, Search and Settings never do, and a hidden conversation that waits marks Search", () => {
+  const layout = { ...DEFAULT_INTERFACE.layout, hide: ["recent" as const, "all" as const, "inbox" as const] };
+  const html = draw(rail({ layout, unread: 2 }), shell({ conversations: [talk("c1", { state: "needs-you" })] }));
+  for (const gone of ["#/talk/c1", "#/all", "#/inbox"]) expect(html).not.toContain(`"${gone}"`);
+  for (const key of ["shell.new", "shell.search", "settings.title"] as const) expect(html).toContain(translate("en", key));
   expect(html).toContain("sh-dot");
 });
 

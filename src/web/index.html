@@ -29,6 +29,13 @@
     var boot = JSON.parse(localStorage.getItem("panel-appearance-boot") || "null");
     var legacy = localStorage.getItem("panel-theme");
     if (localStorage.getItem("panel-appearance") === null && legacy !== "light" && legacy !== "dark") boot = FIRST;
+    // The shell (front.ts, not the old panel) paints the Space's own look over that (docs/interface.md),
+    // unless its address asks for none.
+    var old = location.pathname === "/classic" || (location.pathname !== "/next" && /\bAISpaceMobile\//.test(navigator.userAgent));
+    if (!old && new URLSearchParams(location.search).get("interface") !== "default") {
+      var look = JSON.parse(localStorage.getItem("shell-interface-boot") || "null");
+      if (look && typeof look === "object") boot = look;
+    }
     if (boot && typeof boot === "object") {
       scheme = boot.mode === "light" || boot.mode === "dark" ? boot.mode : dark ? "dark" : "light";
       var vars = boot[scheme] || {};

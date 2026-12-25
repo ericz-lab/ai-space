@@ -6,10 +6,12 @@ import {
   COLOR_VARS,
   DEFAULT_PRESET_ID,
   DEFAULT_THEME,
+  INTERFACE_KEY,
   LEGACY_KEY,
   MAX_IMPORT_BYTES,
   PRESETS,
   backdropOf,
+  SHELL_BOOT_KEY,
   STORAGE_KEY,
   WIDGET_STYLE_ATTR,
   accentParam,
@@ -19,18 +21,21 @@ import {
   defaultPreferences,
   exportPreferences,
   importPreferences,
+  keptLook,
   loadPreferences,
   luminance,
   parseColor,
   resolveScheme,
   resolveTokens,
   savePreferences,
+  sizeVars,
   toCssVars,
   validatePreferences,
   withAccent,
   withAlpha,
 } from "./theme.ts";
 import { THEME_IDS } from "../space/interface/themes.ts";
+import { DEFAULT_INTERFACE, type Look } from "../space/interface/types.ts";
 
 const memory = (init: Record<string, string> = {}): KV & { data: Record<string, string> } => {
   const data = { ...init };
@@ -365,6 +370,55 @@ describe("first paint with nothing stored", () => {
     expect(widgetStyle).toBe("color");
     expect(first(file)).toEqual(record);
     expect(record.backdrop).toEqual({ light: null, dark: null });
+  });
+});
+
+describe("the Space's look over this browser's", () => {
+  const green = { ground: "#f3f7f4", sheet: "#ffffff", text: "#16211b", accent: "#1f7a4d" };
+  const own = { ...defaultPreferences("light"), presetId: "simple", overrides: { light: { accent: "#0ea5e9", radius: 6 }, dark: {} } };
+  const look = (over: Partial<Look> = {}): Look => ({ ...DEFAULT_INTERFACE.look, ...over });
+
+  test("one that sets nothing leaves the browser's as it is", () => {
+    for (const scheme of ["light", "dark"] as const) expect(resolveTokens(own, scheme, look())).toEqual(resolveTokens(own, scheme));
+    expect(bootRecord(own, look())).toEqual(bootRecord(own));
+  });
+
+  test("its theme replaces the preset and what was adjusted on it", () => {
+    expect(resolveTokens(own, "light", look({ theme: "warm" }))).toEqual(resolveTokens({ ...defaultPreferences(), presetId: "warm" }, "light"));
+  });
+
+  test("colours lie over the theme for their scheme alone, corners over both", () => {
+    const over = look({ light: green, radius: 0 });
+    expect(resolveTokens(own, "light", over)).toMatchObject({ background: green.ground, solid: green.sheet, text: green.text, accent: green.accent, glow: false, radius: 0 });
+    expect(resolveTokens(own, "dark", over)).toEqual({ ...resolveTokens(own, "dark"), radius: 0 });
+    expect(accentParam(own, over)).toBe(`1f7a4d.${accentParam(own).split(".")[1]}`);
+  });
+
+  test("sizes are properties of the page only while they are not the normal ones", () => {
+    expect(sizeVars(look())).toEqual({});
+    expect(sizeVars(look({ text: "huge", density: "compact" }))).toEqual({ "--sh-text": "1.25", "--sh-row": "0.88", "--sh-gap": "0.75" });
+  });
+
+  // The page's own script, run on a stand-in document.
+  test("the first frame has it in the shell, and not in the old panel or without the document", async () => {
+    const script = /<script>([\s\S]*?)<\/script>/.exec(await Bun.file(join(import.meta.dir, "index.html")).text())![1]!;
+    const kv = memory({ [STORAGE_KEY]: JSON.stringify(own), [BOOT_KEY]: JSON.stringify(bootRecord(own)), [SHELL_BOOT_KEY]: JSON.stringify(bootRecord(own, look({ light: green, text: "large" }))) });
+    const first = (pathname: string, search = "", userAgent = "") => {
+      const vars = new Map<string, string>();
+      const root = { style: { setProperty: (k: string, v: string) => void vars.set(k, v), colorScheme: "" }, dataset: {}, setAttribute: () => {} };
+      new Function("document", "matchMedia", "localStorage", "location", "navigator", script)({ documentElement: root, querySelector: () => null }, () => ({ matches: false }), kv, { pathname, search }, { userAgent });
+      return [vars.get("--accent"), vars.get("--sh-text")];
+    };
+    expect(first("/")).toEqual([green.accent, "1.12"]);
+    expect(first("/", "?interface=default")).toEqual(["#0ea5e9", undefined]);
+    expect(first("/classic")).toEqual(["#0ea5e9", undefined]);
+    expect(first("/", "", "AISpaceMobile/1")).toEqual(["#0ea5e9", undefined]);
+  });
+
+  test("what was read of the document is kept apart from the browser's own choice", () => {
+    expect(keptLook(memory())).toBeNull();
+    expect(keptLook(memory({ [INTERFACE_KEY]: "[]" }))).toBeNull();
+    expect(keptLook(memory({ [INTERFACE_KEY]: JSON.stringify({ interface: { look: { text: "large", radius: "x" } } }) }))).toEqual(look({ text: "large" }));
   });
 });
 

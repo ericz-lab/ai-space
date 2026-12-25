@@ -37,6 +37,7 @@ import type { DevTurn } from "./develop-turns.ts";
 import { RestorePoints, RewindDialog, RewindStrip, useRewindState } from "./DevelopRewind.tsx";
 import { undoRewind, type RewindDone } from "./develop-rewind-api.ts";
 import { IconButton, Window, useConfirm } from "../Window.tsx";
+import { pageZoom } from "../zoom.ts";
 
 /**
  * The Develop page (docs/develop.md#the-page): projects and their sessions on the left, the open
@@ -336,16 +337,16 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   // The sidebar's right edge drags its width; a double click puts it back; ← → nudge it.
   const dragSide = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
-    const startX = e.clientX;
+    const startX = e.clientX, z = pageZoom();
     const startW = sideWidth;
     const page = body.current?.clientWidth;
     const el = e.currentTarget;
     el.setPointerCapture(e.pointerId);
-    const move = (m: PointerEvent) => setSideWidth(clampSide(startW + m.clientX - startX, page));
+    const move = (m: PointerEvent) => setSideWidth(clampSide(startW + (m.clientX - startX) / z, page));
     const up = (m: PointerEvent) => {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
-      keepSide(clampSide(startW + m.clientX - startX, page));
+      keepSide(clampSide(startW + (m.clientX - startX) / z, page));
     };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);

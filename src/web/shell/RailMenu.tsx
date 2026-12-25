@@ -5,6 +5,7 @@
  */
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { pageZoom } from "../zoom.ts";
 
 export type MenuItem = { key: string; label: string; run: () => void; danger?: boolean };
 type Open = { label: string; items: MenuItem[]; x: number; y: number; back: HTMLElement | null };
@@ -35,7 +36,8 @@ function Menu({ open, onClose }: { open: Open; onClose: () => void }) {
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    setPlace(menuPlace(open, { w: el.offsetWidth, h: el.offsetHeight }, { w: innerWidth, h: innerHeight }));
+    const z = pageZoom();
+    setPlace(menuPlace({ x: open.x / z, y: open.y / z }, { w: el.offsetWidth, h: el.offsetHeight }, { w: innerWidth / z, h: innerHeight / z }));
     el.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
   }, [open]);
   useEffect(() => {

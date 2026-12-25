@@ -11,6 +11,8 @@ import { Glyph } from "../Glyph.tsx";
 import { type Key, localized, useLang } from "../i18n.ts";
 import { EFFORT_KEY } from "../run-options.ts";
 import { useShell } from "./context.ts";
+import { useInterface } from "./interface-data.ts";
+import Parts from "./Parts.tsx";
 import { AgentMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { effortItems, modelItems } from "./TalkHead.tsx";
@@ -35,6 +37,7 @@ export default function Start({ agent, machine, onStandIn }: {
 }) {
   const { t, lang } = useLang();
   const shell = useShell();
+  const { title, shortcuts } = useInterface().now.layout;
   const prime = usePrime();
   const [who, setWho] = useState({ agent: agent ?? ASSISTANT, machine: machine ?? null });
   useEffect(() => setWho({ agent: agent ?? ASSISTANT, machine: machine ?? null }), [agent, machine]);
@@ -121,13 +124,14 @@ export default function Start({ agent, machine, onStandIn }: {
     // The box shows the level it was given, and the person can put it back.
     setChoice(({ permission: _, ...c }) => (permission && level === "ask" ? { ...c, permission } : c));
   };
+  const own = { app: () => begin("talk.appStart", "edit"), dashboard: () => begin("talk.dashboardStart"), project: () => setPicking(true) };
   const name = project ? project.name : info ? localized(lang, info).title : who.agent;
   // Another agent than the usual one says what it is for.
   const about = !project && !forkOf && who.agent !== ASSISTANT && info ? localized(lang, info).description : "";
   return (
     <div className="tk tk-start">
       <div className="tk-start-col">
-        <h1>{t("talk.start")}</h1>
+        <h1>{title ?? t("talk.start")}</h1>
         {about && <p className="tk-from">{about}</p>}
         {forkOf && (
           <p className="tk-from">
@@ -151,11 +155,15 @@ export default function Start({ agent, machine, onStandIn }: {
           before={<Who agents={shell.agents} who={who} project={project} info={info} settings={settings} fixed={!!forkOf} onWho={(w) => (setProject(null), setWho(w))} onNoProject={() => setProject(null)} onSettings={change} at={menuAt} onAt={setMenuAt} />}
         />
         {(error || saveError) && <p className="tk-error" role="alert">{error || saveError}</p>}
-        <nav className="tk-begin">
-          <button type="button" onClick={() => begin("talk.appStart", "edit")}>{t("talk.app")}</button>
-          <button type="button" onClick={() => begin("talk.dashboardStart")}>{t("talk.dashboard")}</button>
-          <button type="button" onClick={() => setPicking(true)}>{t("talk.project")}</button>
-        </nav>
+        {shortcuts.length > 0 && (
+          <nav className="tk-begin">
+            {shortcuts.map((s, i) =>
+              // A person's own puts its words into the box, for them to go on with; it sends nothing.
+              typeof s === "object" ? <button key={i} type="button" title={s.text} onClick={() => setPrefill({ text: s.text })}>{s.label}</button> : <button key={s} type="button" onClick={own[s]}>{t(`talk.${s}`)}</button>,
+            )}
+          </nav>
+        )}
+        <Parts place="start" />
       </div>
       {picking && <DirectoryPicker onCancel={() => setPicking(false)} onAdded={(p) => (primeStart(null), setProject(p), setPicking(false), setPrefill({ text: "", before: true }))} />}
     </div>

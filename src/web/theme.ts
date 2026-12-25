@@ -1,5 +1,9 @@
 import { useSyncExternalStore } from "react";
-import { type KV, browserStorage } from "./storage.ts";
+import { decodeValue } from "../space/decode.ts";
+import { paletteTokens } from "../space/interface/palette.ts";
+import type { Density, Look, TextSize } from "../space/interface/types.ts";
+import { interfaceView } from "./shell/interface-rules.ts";
+import { type KV, browserStorage, storedIn } from "./storage.ts";
 
 /**
  * The panel's appearance (docs/panel.md#appearance): a preset (a ThemeDefinition with light and dark
@@ -8,6 +12,9 @@ import { type KV, browserStorage } from "./storage.ts";
  * Resolution for the scheme in effect: DEFAULT_THEME's (Aurora's) tokens, then the preset's, then the
  * operator's overrides; a token missing at one layer falls back to the layer below. `data-theme` on
  * <html> stays the resolved "light" | "dark", so styles and embedded widgets keep reading it.
+ *
+ * In the shell the Space's own look (docs/interface.md) lies over that: its theme in place of the
+ * preset and the overrides, then its colours, then its corners. It is never saved as this browser's.
  *
  * The pure half (validation, resolution, import and export) has no DOM and is tested in
  * theme.test.ts; the store at the bottom applies, persists and subscribes in the browser.
@@ -87,6 +94,10 @@ export const PREFS_VERSION = 1;
 export const STORAGE_KEY = "panel-appearance";
 /** Resolved variables for both schemes, read by the inline script in index.html before first paint. */
 export const BOOT_KEY = "panel-appearance-boot";
+/** The same record with the Space's look over it, which the shell paints from; absent while there is none. */
+export const SHELL_BOOT_KEY = "shell-interface-boot";
+/** The Space's interface document as last read (shell/interface-data.ts). */
+export const INTERFACE_KEY = "shell-interface";
 /** The light/dark switch of earlier versions; migrated once, then removed. */
 export const LEGACY_KEY = "panel-theme";
 export const EXPORT_FORMAT = "ai-space-panel-theme";
@@ -648,10 +659,18 @@ function layer(base: ResolvedTokens, l: Overrides): ResolvedTokens {
   return out;
 }
 
-/** Default tokens, then the preset's for the scheme, then the operator's overrides for the scheme. */
-export function resolveTokens(prefs: ThemePreferences, scheme: Scheme): ResolvedTokens {
-  const preset = presetById(prefs.presetId) ?? DEFAULT_THEME;
-  return layer(layer({ ...DEFAULT_THEME[scheme] }, preset[scheme]), prefs.overrides[scheme] ?? {});
+/** What the preferences come to under the Space's look: its theme stands in for the preset and what was adjusted on it. */
+const underLook = (prefs: ThemePreferences, look: Look | null): ThemePreferences =>
+  look?.theme && presetById(look.theme) ? { ...prefs, presetId: look.theme, overrides: { light: {}, dark: {} } } : prefs;
+
+/** Default tokens, then the preset's for the scheme, then the operator's overrides for the scheme; the Space's look over them. */
+export function resolveTokens(prefs: ThemePreferences, scheme: Scheme, look: Look | null = null): ResolvedTokens {
+  const { presetId, overrides } = underLook(prefs, look);
+  const preset = presetById(presetId) ?? DEFAULT_THEME;
+  const own = layer(layer({ ...DEFAULT_THEME[scheme] }, preset[scheme]), overrides[scheme] ?? {});
+  const palette = look?.[scheme];
+  const coloured = palette ? layer(own, paletteTokens(palette, scheme)) : own;
+  return typeof look?.radius === "number" ? { ...coloured, radius: look.radius } : coloured;
 }
 
 /**
@@ -659,8 +678,8 @@ export function resolveTokens(prefs: ThemePreferences, scheme: Scheme): Resolved
  * the resolved accent of the light and of the dark scheme, each as six lowercase hex digits without `#`,
  * joined by a dot (`8b5cf6.a394ff`). Alpha is dropped; only the accent travels, never the other tokens.
  */
-export function accentParam(prefs: ThemePreferences): string {
-  const hex = (scheme: Scheme) => toHex(resolveTokens(prefs, scheme).accent).slice(1);
+export function accentParam(prefs: ThemePreferences, look: Look | null = null): string {
+  const hex = (scheme: Scheme) => toHex(resolveTokens(prefs, scheme, look).accent).slice(1);
   return `${hex("light")}.${hex("dark")}`;
 }
 
@@ -678,6 +697,19 @@ export function toCssVars(t: ResolvedTokens): Record<string, string> {
   vars["--glow-opacity"] = t.glow ? "0.55" : "0";
   return vars;
 }
+
+/** Text size: the whole page's scale, as a browser's own zoom, so nothing is cut (shell/interface.css). */
+const TEXT_SCALE: Record<TextSize, string> = { small: "0.92", normal: "1", large: "1.12", huge: "1.25" };
+export const textScale = (look: Pick<Look, "text"> | null) => Number(TEXT_SCALE[look?.text ?? "normal"]);
+/** Spacing: the height of rows, and the gaps between things. */
+const SPACE_SCALE: Record<Density, { row: string; gap: string }> = { compact: { row: "0.88", gap: "0.75" }, normal: { row: "1", gap: "1" }, roomy: { row: "1.2", gap: "1.4" } };
+/** The custom properties of the look's sizes; none for the normal ones, so a page without a look stays as it was. */
+export const sizeVars = (look: Pick<Look, "text" | "density"> | null): Partial<Record<SizeVar, string>> => ({
+  ...(look && look.text !== "normal" ? { "--sh-text": TEXT_SCALE[look.text] } : {}),
+  ...(look && look.density !== "normal" ? { "--sh-row": SPACE_SCALE[look.density].row, "--sh-gap": SPACE_SCALE[look.density].gap } : {}),
+});
+const SIZE_VARS = ["--sh-text", "--sh-row", "--sh-gap"] as const;
+type SizeVar = (typeof SIZE_VARS)[number];
 
 /** The backdrop to frame behind the page: the preset's, while the resolved glow is on. */
 export const backdropOf = (prefs: ThemePreferences, t: ResolvedTokens): string | undefined => (t.glow ? presetById(prefs.presetId)?.backdrop : undefined);
@@ -749,11 +781,13 @@ export function savePreferences(kv: KV | null, prefs: ThemePreferences): boolean
  * so mono cards never show as color ones first. The same script holds this record for
  * defaultPreferences() inline, for a browser that stored nothing (a test keeps them equal).
  */
-export const bootRecord = (prefs: ThemePreferences) => {
-  const light = resolveTokens(prefs, "light");
-  const dark = resolveTokens(prefs, "dark");
-  const backdrop = { light: backdropOf(prefs, light) ?? null, dark: backdropOf(prefs, dark) ?? null };
-  return { mode: prefs.mode, widgetStyle: prefs.widgetStyle, light: toCssVars(light), dark: toCssVars(dark), themeColor: { light: toHex(light.background), dark: toHex(dark.background) }, backdrop };
+export const bootRecord = (prefs: ThemePreferences, look: Look | null = null) => {
+  const light = resolveTokens(prefs, "light", look);
+  const dark = resolveTokens(prefs, "dark", look);
+  const shown = underLook(prefs, look);
+  const vars = (t: ResolvedTokens): Record<string, string> => ({ ...toCssVars(t), ...sizeVars(look) });
+  const backdrop = { light: backdropOf(shown, light) ?? null, dark: backdropOf(shown, dark) ?? null };
+  return { mode: prefs.mode, widgetStyle: prefs.widgetStyle, light: vars(light), dark: vars(dark), themeColor: { light: toHex(light.background), dark: toHex(dark.background) }, backdrop };
 };
 
 // ---- import and export ----------------------------------------------------------------------
@@ -785,6 +819,8 @@ export type Appearance = {
   draft: ThemePreferences | null;
   /** The stored data could not be read as is; the default (or what was valid) is in use. */
   problem: LoadProblem | null;
+  /** The Space's look over them, in the shell; null where there is none (docs/interface.md). */
+  look: Look | null;
   /** The scheme in effect and its tokens, for the draft when there is one. */
   scheme: Scheme;
   resolved: ResolvedTokens;
@@ -793,21 +829,25 @@ export type Appearance = {
 const systemQuery = () => (typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null);
 
 let state: Appearance | null = null;
+let look: Look | null = null;
 const listeners = new Set<() => void>();
 
 function compute(saved: ThemePreferences, draft: ThemePreferences | null, problem: LoadProblem | null): Appearance {
   const active = draft ?? saved;
   const scheme = resolveScheme(active.mode, systemQuery()?.matches ?? false);
-  return { saved, draft, problem, scheme, resolved: resolveTokens(active, scheme) };
+  return { saved, draft, problem, look, scheme, resolved: resolveTokens(active, scheme, look) };
 }
 
 function paint(a: Appearance) {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
   for (const [k, v] of Object.entries(toCssVars(a.resolved))) root.style.setProperty(k, v);
+  const sizes = sizeVars(a.look);
+  for (const k of SIZE_VARS) if (sizes[k]) root.style.setProperty(k, sizes[k]);
+  else root.style.removeProperty(k);
   root.dataset.theme = a.scheme;
   // styles.css gives headings on the open field a halo while artwork is behind them.
-  const backdrop = backdropOf(a.draft ?? a.saved, a.resolved);
+  const backdrop = backdropOf(underLook(a.draft ?? a.saved, a.look), a.resolved);
   if (backdrop) root.dataset.backdrop = backdrop;
   else delete root.dataset.backdrop;
   applyWidgetStyle(root, (a.draft ?? a.saved).widgetStyle);
@@ -843,12 +883,38 @@ export function initAppearance(): Appearance {
   return state!;
 }
 
+/** The look of the document this browser last read, also on the old panel's page, whose changes the shell's next frame needs. */
+export function keptLook(kv: KV | null): Look | null {
+  try {
+    return decodeValue(storedIn(() => kv).getJson(INTERFACE_KEY), interfaceView, INTERFACE_KEY).interface.look;
+  } catch {
+    return null;
+  }
+}
+
 function writeBoot(prefs: ThemePreferences) {
   try {
-    browserStorage()?.setItem(BOOT_KEY, JSON.stringify(bootRecord(prefs)));
+    const kv = browserStorage(), kept = keptLook(kv);
+    kv?.setItem(BOOT_KEY, JSON.stringify(bootRecord(prefs)));
+    if (kept) kv?.setItem(SHELL_BOOT_KEY, JSON.stringify(bootRecord(prefs, kept)));
+    else kv?.removeItem(SHELL_BOOT_KEY);
   } catch {
     /* the next load paints after the bundle runs instead */
   }
+}
+
+/** Paints the Space's look over this browser's appearance (the shell only); one that cannot be painted is left out. */
+export function paintLook(next: Look): void {
+  const s = state ?? initAppearance();
+  look = next;
+  try {
+    set(compute(s.saved, s.draft, s.problem));
+  } catch (e) {
+    console.warn("the Space's look could not be painted:", e);
+    look = null;
+    set(compute(s.saved, s.draft, s.problem));
+  }
+  writeBoot(s.saved);
 }
 
 /** Shows `draft` as a live preview without saving; null drops it and shows what is saved. */
@@ -883,5 +949,8 @@ export function onAppearance(fn: (a: Appearance) => void): () => void {
 }
 export const currentAppearance = () => snapshot();
 
-/** The `{accent}` value for this browser's saved theme, re-rendering when it changes. */
-export const useAccentParam = (): string => accentParam(useAppearance().saved);
+/** The `{accent}` value for this browser's saved theme, or the Space's over it, re-rendering when it changes. */
+export const useAccentParam = (): string => {
+  const { saved, look: over } = useAppearance();
+  return accentParam(saved, over);
+};

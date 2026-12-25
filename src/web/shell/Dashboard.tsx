@@ -11,6 +11,7 @@ import { newItemId, saveBoard, useBoardNews } from "./board-data.ts";
 import { BoardDraft, MAX_LIVE, addItem, columnsFor, moveItem, openLive, resizeItem } from "./board-rules.ts";
 import { useShell } from "./context.ts";
 import { canFrame } from "./shell-rules.ts";
+import { pageZoom } from "../zoom.ts";
 
 /** A row's height and the gap, as board.css has them. */
 const ROW = 132;
@@ -161,12 +162,12 @@ function Board({ saved }: { saved: DashboardView }) {
     if (e.button !== 0 || !card || !grid.current) return;
     e.preventDefault();
     const box = card.getBoundingClientRect();
-    const cell = (grid.current.clientWidth + GAP) / columns;
+    const cell = (grid.current.clientWidth + GAP) / columns, z = pageZoom();
     let size = { w: i.w, h: i.h };
     follow(
       e.pointerId,
       (m) => {
-        size = { w: Math.round((m.clientX - box.left + GAP) / cell), h: Math.round((m.clientY - box.top + GAP) / (ROW + GAP)) };
+        size = { w: Math.round(((m.clientX - box.left) / z + GAP) / cell), h: Math.round(((m.clientY - box.top) / z + GAP) / (ROW + GAP)) };
         setTrial(resizeItem(now.current.items, i.id, size.w, size.h));
         return true;
       },

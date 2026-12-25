@@ -15,7 +15,7 @@ export default function ComponentFrame({ id, onHeight }: { id: string; /** The h
   const { putDraft } = useShell();
   const { data, error } = useComponents();
   const c = data?.find((x) => x.id === id);
-  const { saved, scheme } = useAppearance();
+  const { saved, scheme, look: over } = useAppearance();
   const frame = useRef<HTMLIFrameElement>(null);
   const [unsaved, setUnsaved] = useState<string | null>(null);
   const on = useRef({ onHeight, putDraft, conversation: c?.conversationId ?? null });
@@ -26,7 +26,11 @@ export default function ComponentFrame({ id, onHeight }: { id: string; /** The h
     if (!shown) return;
     const key = {};
     // The component sits one frame deeper than ours, so that it cannot navigate itself (frame.ts).
-    const inside = () => frame.current?.contentWindow?.[0];
+    const inside = () => {
+      const outer = frame.current?.contentWindow;
+      // Reading a frame of another origin that is not there yet throws.
+      return outer?.length ? outer[0] : undefined;
+    };
     const state = sharedState(id);
     const leave = state.add(key, { state: (v) => inside()?.postMessage({ space: 1, type: "state", state: v }, "*"), error: setUnsaved });
     const hear = (e: MessageEvent<unknown>) => {
@@ -49,7 +53,7 @@ export default function ComponentFrame({ id, onHeight }: { id: string; /** The h
     if (data) return <EmptyState small title={t("board.gone")} />;
     return error ? <Notice tone="danger">{t("common.loadFailed", { error })}</Notice> : <Loading small />;
   }
-  const look = lookQuery({ lang, scheme, vars: toCssVars(resolveTokens(saved, scheme)) });
+  const look = lookQuery({ lang, scheme, vars: toCssVars(resolveTokens(saved, scheme, over)) });
   const src = `/api/components/${encodeURIComponent(id)}/frame?v=${c.version}&${look}`;
   return (
     <div className="bd-component">
