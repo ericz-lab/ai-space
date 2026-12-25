@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { Client } from "./client.ts";
 import { runCli } from "./testing.ts";
 import { EXIT } from "./types.ts";
 
@@ -94,4 +95,12 @@ describe("space delegate", () => {
       "  Delegation #6 (codex/advanced): no worktree",
     ]);
   });
+});
+
+test("a start waits for the person longer than Bun keeps a silent connection", async () => {
+  let init: BunFetchRequestInit | undefined;
+  const client = new Client({ url: "http://127.0.0.1:8711", token: "srt_turn", appToken: "" }, (async (_url: string, i?: BunFetchRequestInit) => ((init = i), Response.json({ ok: true }))) as unknown as typeof fetch);
+  await client.post("/api/delegations", {}, { timeoutMs: 600_000 });
+  // The request's signal is the only deadline.
+  expect(init).toMatchObject({ timeout: false, signal: expect.any(AbortSignal) });
 });
