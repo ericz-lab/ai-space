@@ -39,7 +39,7 @@ import { type PaneTab, type Route, parseRoute, routeHash } from "./route.ts";
 import Search from "./Search.tsx";
 import ShellPet from "./ShellPet.tsx";
 import { useShellData } from "./shell-data.ts";
-import { type Led, NO_PANE, type PaneState, type Panes, namesChat, oldAddress, paneKey, panes as panesOf, somethingWaits, withPane, withTab } from "./shell-rules.ts";
+import { type Led, NO_PANE, type PaneState, type Panes, namesChat, oldAddress, paneKey, panes as panesOf, saysStay, somethingWaits, withPane, withTab } from "./shell-rules.ts";
 import Talk from "./Talk.tsx";
 import { primeStart, putWords, revealIn } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
@@ -149,6 +149,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
         if (u.pathname !== SHELL_PATH) history.replaceState(null, "", SHELL_PATH + u.search + u.hash);
         return routeHash(r) === routeHash(routeRef.current) ? undefined : show(r);
       }
+      if (!opening && saysStay(u.hash)) return history.replaceState(null, "", addressOf(routeRef.current));
       if (namesChat(href, u.origin)) setLink(href);
       else arrive(oldAddress(href, u.origin, [], []) ?? { route: { at: "start" } }, opening);
     };

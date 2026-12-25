@@ -9,6 +9,7 @@ import { type Decoder, array, integer, object, record, tagged, text } from "../.
 import type { AgentInfo } from "../api.ts";
 import { groupKeyOf } from "../agent-groups.ts";
 import { CLASSIC, NEXT } from "../front.ts";
+import { parseHostPageLink } from "../host-pages.ts";
 import { linkedAgent, pageAgent, pageOrder, pageSection, pageSession, parsePageLink, parsePanelLink, parsePanelPage } from "../panel-link.ts";
 import { runParam } from "../shortcuts.ts";
 import { type PaneTab, type Route, TOOLS } from "./route.ts";
@@ -155,37 +156,47 @@ const ownAddress = (href: string, origin: string): URL | null => {
   return u && u.origin === origin && (u.pathname === "/" || u.pathname === NEXT) ? u : null;
 };
 
+/** The query of the built-in page an address names: its own (`/?page=orders`), or a host's (`/#page=orders`, host-pages.ts). */
+const pageQuery = (u: URL): string => {
+  const link = parseHostPageLink(u.hash);
+  return link?.do === "open" ? link.search : u.search;
+};
+
+/** A host's word that means the page as it stands: its panel's tab was pressed, or a page closed that has no tab of its own here. */
+export const saysStay = (hash: string): boolean => hash === "#screen" || ["close", "reload"].includes(parseHostPageLink(hash)?.do ?? "");
+
 /** Whether an old address names an agent or a conversation, so it is read once the lists are here. */
 export function namesChat(href: string, origin: string): boolean {
   const u = ownAddress(href, origin);
-  return !!u && (parsePanelLink(u.hash)?.open === "chat" || parsePanelPage(u.search) === "chat");
+  return !!u && (parsePanelLink(u.hash)?.open === "chat" || parsePanelPage(pageQuery(u)) === "chat");
 }
 
 /**
  * Where an address of the old panel leads: its fragment (`/#order=12`), else the built-in page it names
- * (`/?page=orders&order=12`). Null for any other address, the shell's own (`/#/inbox`) included.
+ * (`/?page=orders&order=12`, or a host's `/#page=orders&order=12`). Null for any other address, the shell's own (`/#/inbox`) included.
  */
 export function oldAddress(href: string, origin: string, agents: AgentInfo[], conversations: ConversationView[]): Led | null {
   const u = ownAddress(href, origin);
   if (!u) return null;
   const link = oldLink(u.hash, agents);
   if (link || u.hash.startsWith("#/")) return link;
-  const page = parsePanelPage(u.search);
+  const search = pageQuery(u);
+  const page = parsePanelPage(search);
   if (!page) return null;
-  const classic = { classic: `${CLASSIC}${u.search}` };
+  const classic = { classic: `${CLASSIC}${search}` };
   if (page === "chat") {
-    const sid = pageSession(u.search);
-    if (!sid) return { route: startWith(agents, pageAgent(u.search)) };
+    const sid = pageSession(search);
+    if (!sid) return { route: startWith(agents, pageAgent(search)) };
     // A session no conversation holds (an older one, one that was archived) can still be read in the old chat.
     const open = conversations.find((c) => c.sid === sid);
     return open ? { route: { at: "talk", id: open.id } } : classic;
   }
   if (page === "settings") {
-    const section = pageSection(u.search);
+    const section = pageSection(search);
     return { route: { at: "settings", ...(section ? { section } : {}) } };
   }
-  if (page === "orders") return { route: { at: "tool", name: "orders", ...orderRef(pageOrder(u.search) ?? {}) } };
-  const route = asPage(page), run = page === "shortcuts" ? runParam(u.search) : null;
+  if (page === "orders") return { route: { at: "tool", name: "orders", ...orderRef(pageOrder(search) ?? {}) } };
+  const route = asPage(page), run = page === "shortcuts" ? runParam(search) : null;
   return route ? { route, ...(run ? { run } : {}) } : classic;
 }
 

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DecodeError, decodeValue } from "../../space/decode.ts";
-import { type Led, MAX_PANES, NO_PANE, type Panes, canFrame, frameHref, isPackage, markOf, mergeRail, moveRef, namesChat, oldAddress, orderFocus, paneKey, panes, railConversations, somethingWaits, withPane, withTab, withoutTab } from "./shell-rules.ts";
+import { type Led, MAX_PANES, NO_PANE, type Panes, canFrame, frameHref, isPackage, markOf, mergeRail, moveRef, namesChat, oldAddress, orderFocus, paneKey, panes, railConversations, saysStay, somethingWaits, withPane, withTab, withoutTab } from "./shell-rules.ts";
 import { BUILTINS } from "../screens.ts";
 import { parseRoute, routeHash } from "./route.ts";
 import { agent, talk } from "./test-lists.ts";
@@ -107,12 +107,13 @@ test("the old panel's fragments lead to their pages here", () => {
 
 test("every built-in page of the old panel has a page here", () => {
   for (const name of BUILTINS) {
-    for (const href of [`/?page=${name}`, `/#${name}`]) {
+    for (const href of [`/?page=${name}`, `/#${name}`, `/#page=${name}`]) {
       const to = led(href);
       expect(to && "route" in to ? parseRoute(routeHash(to.route)) : null, href).toEqual(name === "inbox" || name === "settings" ? { at: name } : { at: "tool", name });
     }
   }
   expect(led("/?page=orders&order=12")).toEqual(orders("12"));
+  expect(led("/next#page=orders&order=12")).toEqual(orders("12"));
   expect(led("/?page=orders&group=3")).toEqual(orders("group-3"));
   expect(led("/?page=settings&section=gateway")).toEqual({ route: { at: "settings", section: "gateway" } });
   expect(led("/?page=shortcuts&run=12*12")).toEqual({ route: { at: "tool", name: "shortcuts" }, run: "12*12" });
@@ -120,9 +121,14 @@ test("every built-in page of the old panel has a page here", () => {
 
 test("a chat's address opens its conversation, whichever machine holds it, else a new one with its agent", () => {
   expect(led("/?page=chat&agent=space%2Fdirector&session=s-1")).toEqual({ route: { at: "talk", id: "c1" } });
+  expect(led("/#page=chat&agent=space%2Fdirector&session=s-1")).toEqual({ route: { at: "talk", id: "c1" } });
   expect(led("/?page=chat&agent=david%2Fnotes%2Fwriter&session=s-2")).toEqual({ route: { at: "talk", id: "david/c2" } });
   expect(led("/?page=chat&agent=space%2Fdirector")).toEqual({ route: { at: "start", agent: "space/director" } });
-  expect(["/?page=chat&agent=a", "/#chat", "/?page=orders", "/#/talk/c1"].map((h) => namesChat(h, origin))).toEqual([true, true, false, false]);
+  expect(["/?page=chat&agent=a", "/#chat", "/#page=chat&agent=a", "/?page=orders", "/#/talk/c1"].map((h) => namesChat(h, origin))).toEqual([true, true, true, false, false]);
+});
+
+test("a host showing the panel, or closing a tab the shell never had, leaves the page as it is", () => {
+  expect(["#screen", "#page-close=builtin:inbox", "#page-reload=builtin:inbox", "#screen=2", "#page=inbox", "#/inbox"].map(saysStay)).toEqual([true, true, true, false, false, false]);
 });
 
 test("what has no page here leads to the old panel, with its address", () => {
