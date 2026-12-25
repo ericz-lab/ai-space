@@ -254,7 +254,7 @@ export default function Settings(props: {
               {OTHER_FRONT && (
                 <a className="setrow setlink" href={OTHER_FRONT.href}>
                   {t(OTHER_FRONT.label)}
-                  <span>›</span>
+                  <span aria-hidden="true">›</span>
                 </a>
               )}
               <HostRows slot="general" slots={s.hostRows} />

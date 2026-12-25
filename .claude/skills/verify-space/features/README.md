@@ -2,6 +2,8 @@
 
 Behaviour-level cards for the web panel (`src/web/`), for a coding agent that has to drive or verify a feature without reading its source first. One card per area; each says what exists, how a person reaches it, how to drive it with `control-space`, and what usually goes wrong.
 
+The cards walk the old panel, which a browser has at `/classic`: run `control-space goto /classic` first, and every `goto '#…'` after it stays there. The shell at `/` ([docs/unified-shell.md](../../../../docs/unified-shell.md)) has no card yet; its base flows are the cases tagged `shell` in `../e2e/cases.yaml`.
+
 ## Cards
 
 - [chat](chat.md): the floating agent chat and the chat page: agents, model and permission menus, pictures, background runs, steer, stop, approvals, `#chat=` links.
@@ -14,11 +16,11 @@ Behaviour-level cards for the web panel (`src/web/`), for a coding agent that ha
 
 - Every card has the same four H2s: `Sub-features`, `How to get to it (user POV)`, `Driving it with control-space`, `Gotchas`.
 - Run `doctor` first and fix what it reports before driving anything; a stale bundle or the wrong Space makes every later step lie.
-- Drive every entry point the card lists for the sub-feature under change (tile, link fragment, `/?page=` address, command box, keyboard), and the success, cancel, error, empty and persistence (reload) paths the change can affect.
+- Drive every entry point the card lists for the sub-feature under change (tile, link fragment, `/classic?page=` address, command box, keyboard), and the success, cancel, error, empty and persistence (reload) paths the change can affect.
 - Run each check in English and Chinese (`lang en`, `lang zh`) when the change touches text, and at `viewport 1440` and `viewport 375` when it touches layout; `theme dark` when it touches colour.
 - Prefer handles cited from source: `data-entry` on tiles (`builtin:settings`, `app:<id>`, `agent:<id>`), `data-widget`, `data-section`, `data-view`, `role` plus the accessible name from `t()` (both languages are given in the cards), and link fragments. Class names are a fallback, coordinates never.
-- Panel links (`src/web/panel-link.ts`): `#inbox`, `#terminal`, `#desktop`, `#settings`, `#settings=<section>`, `#shortcuts`, `#store`, `#pages`, `#orders`, `#order=<id>`, `#group=<id>`, `#develop`, `#develop=<id>`, `#chat`, `#chat=<app>/<agent>&text=…`; page links `#library`, `#screen=<n>` (1 is home), `#screen`, `#new-screen`. The panel clears the fragment once read. A built-in's own page is `/?page=<name>` (`store`, `orders`, `develop`, `pages`, `inbox`, `shortcuts`, `terminal`, `desktop`, `settings`, `chat`).
-- In a browser a built-in tile opens a new tab; the driver stays on its page. Use `goto '#<name>'` (window over the launcher) or `goto '/?page=<name>'` (the page) instead of clicking the tile and following the tab.
+- Panel links (`src/web/panel-link.ts`): `#inbox`, `#terminal`, `#desktop`, `#settings`, `#settings=<section>`, `#shortcuts`, `#store`, `#pages`, `#orders`, `#order=<id>`, `#group=<id>`, `#develop`, `#develop=<id>`, `#chat`, `#chat=<app>/<agent>&text=…`; page links `#library`, `#screen=<n>` (1 is home), `#screen`, `#new-screen`. The panel clears the fragment once read. A built-in's own page is `/classic?page=<name>` (`/?page=<name>` opens the shell's) (`store`, `orders`, `develop`, `pages`, `inbox`, `shortcuts`, `terminal`, `desktop`, `settings`, `chat`).
+- In a browser a built-in tile opens a new tab; the driver stays on its page. Use `goto '#<name>'` (window over the launcher) or `goto '/classic?page=<name>'` (the page) instead of clicking the tile and following the tab.
 - Several windows (chat, Orders, Inbox, Terminal, Shortcuts) stay mounted when closed and are hidden by `.overlay.off`; assert visibility, not presence. Settings and the App Store mount only while open (and for the 140 ms exit). Every window is the shell in `src/web/Window.tsx`: the surface has `win win-<size>`, `role=dialog` named by its title, and a close button `role=button[name="Close"]`; confirmations are `Dialog`s (`.win-dialog`, `role=alertdialog`, Cancel carries `data-cancel`) above every window.
 - Many actions change the real Space (layout, orders, team, gateway files, installed apps) and some spend tokens. Each card's Gotchas says which; record and restore what a test changes.
 - Use `eval` to read state after a user path ran, not to replace the path. The long press is `hold`, a native `confirm()` is answered with `dialog accept|dismiss`, a `<select>` is click, ArrowDown, Enter.
@@ -40,6 +42,7 @@ For a broad regression pass, top to bottom:
 
 Surfaces seen while writing these cards, with their main file, for a later pass:
 
+- The shell: `src/web/shell/` (`#/`, `#/all`, `#/talk/<id>`, `#/app/<id>`, `#/dashboard/<id>`, `#/tool/<name>`, `#/settings/<section>`, `#/inbox`).
 - Home screen, screens and dock: `src/web/App.tsx`, `src/web/ScreenNav.tsx`, `src/web/screens.ts` (← →, Escape, `#screen=`, swipe).
 - Library and add mode: `src/web/Library.tsx`.
 - Command box (omnibox), actions and voice input: `src/web/Omnibox.tsx`, `src/space/shortcuts/ranking.ts`, `src/web/ActionRunner.tsx` (Cmd/Ctrl+K).

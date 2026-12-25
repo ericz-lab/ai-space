@@ -59,7 +59,7 @@ bun run test:golden src/cli src/space/services/server.test.ts   # or any test fi
 `bun run e2e` drives the web panel like a person over the DevTools protocol and checks that its base features still work: run it after every larger change to the panel or to a route the panel shows. It is not part of `bun run check` (it needs Chrome); the case list's own checks are (`cases.test.ts`, through `scripts/verify-space.test.ts`).
 
 ```bash
-bun run e2e                        # every case; about 8 s for the whole list on a laptop
+bun run e2e                        # every case; about 7 s for the whole list on a laptop
 bun run e2e --only chat,settings   # cases with that tag or id (or a part of an id)
 bun run e2e --list                 # the cases, their tags and titles
 bun run e2e --jobs 4 --out <dir>   # how many cases at once (default: up to 8); where the report goes
@@ -76,6 +76,8 @@ What a run does (`.claude/skills/verify-space/e2e/run.ts`):
 
 The Server is shared: cases that change it must not break another that runs at the same time. Each chat case that sends talks to an agent of its own (an agent's open conversation is the Server's, not the tab's), and no case expects an empty Inbox while `inbox-notification` adds to it.
 
+The list has two parts. The cases tagged `shell` drive what a browser gets at `/`; the others drive the old panel and start at `/classic` ([unified-shell.md](unified-shell.md#where-each-one-opens)).
+
 ### Adding a case
 
 A case is an entry of `.claude/skills/verify-space/e2e/cases.yaml`:
@@ -87,7 +89,7 @@ A case is an entry of `.claude/skills/verify-space/e2e/cases.yaml`:
   timeout: 20000                    # optional, per step, ms
   allow: ["GET .*/favicon.ico 404"] # optional: console or network lines this case expects
   steps:
-    - goto: /
+    - goto: /classic
     - api: { path: /api/notify, method: POST, body: { app: e2e-probe, title: "E2E inbox check", text: "hi" }, status: 202 }
     - goto: "#inbox"
     - see: role=dialog[name="Inbox"]
@@ -99,7 +101,7 @@ Steps (one key each):
 
 | step | does |
 |---|---|
-| `goto: /path` or `goto: "#link"` | loads a path or a [panel link](panel.md) on the Server and waits for the panel to draw |
+| `goto: /path` or `goto: "#link"` | loads a path on the Server, or a [panel link](panel.md#panel-links) on the front end the page shows (`/classic`, else `/`), and waits until it drew |
 | `click: <target>` | a real mouse click at the element's centre, once it is enabled and nothing covers it |
 | `type: { into: <target>, text: … }` | focuses the field and inserts the text (never presses Enter) |
 | `press: Enter` | a key, with modifiers as `Control+KeyK` (`parseKey` of control-space) |
@@ -116,4 +118,4 @@ A target is what `control-space` takes: `role=button[name="Send"]` (the accessib
 
 ### The Electron client
 
-`bun run e2e --electron` (after `bun run electron:install` once) builds the client, starts it on a throwaway `--user-data` folder with the Server saved as its one Space and `--remote-debugging-port`, and runs the cases one at a time in its panel, which is an `<iframe>` of the client's shell page: input goes to the shell at the frame's offset, `viewport` steps are skipped, and storage is cleared and the Panel tab brought back before each case. It shows a window on the desktop while it runs. The case list is written for the panel in a browser, and the client handles some of it its own way (built-ins and chats open as tabs of the client, the panel has no Screens bar), so a part of the list fails there by design; use it to compare runs of the client with each other, not as a gate.
+`bun run e2e --electron` (after `bun run electron:install` once) builds the client, starts it on a throwaway `--user-data` folder with the Server saved as its one Space and `--remote-debugging-port`, and runs the cases one at a time in its panel (without the `shell` ones; `/classic` is `/` there), which is an `<iframe>` of the client's shell page: input goes to the shell at the frame's offset, `viewport` steps are skipped, and storage is cleared and the Panel tab brought back before each case. It shows a window on the desktop while it runs. The case list is written for the panel in a browser, and the client handles some of it its own way (built-ins and chats open as tabs of the client, the panel has no Screens bar), so a part of the list fails there by design; use it to compare runs of the client with each other, not as a gate.

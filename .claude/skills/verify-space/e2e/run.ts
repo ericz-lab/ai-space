@@ -10,7 +10,7 @@
  *   bun run e2e                          every case, jobs = min(cases, 8)
  *   bun run e2e --only chat,settings     cases with that tag or id (or a part of an id)
  *   bun run e2e --jobs 4 --out /tmp/e2e  how many at once; where the report goes
- *   bun run e2e --electron               the same cases in the Electron client's window (desktop/electron,
+ *   bun run e2e --electron               the old panel's cases in the Electron client's window (desktop/electron,
  *                                        after `bun run electron:install`), one at a time
  *   bun run e2e --keep                   leave the Server and Chrome up at the end and print their addresses
  *   bun run e2e --list                   print the cases and exit
@@ -29,6 +29,8 @@ const ROOT = resolve(import.meta.dir, "../../../..");
 const ENTRY = join(ROOT, "src", "index.ts");
 /** The stand-in for the Claude CLI's live chat protocol (src/space/runtimes/testing-live.ts): answers `echo: <text>`. */
 const FAKE_LIVE = join(ROOT, "src", "space", "runtimes", "testing-live.ts");
+/** Where the old panel is in a browser (src/web/front.ts). */
+const CLASSIC = "/classic";
 const STEP_TIMEOUT = 10_000;
 
 // ---------------------------------------------------------------------------------------------
@@ -290,11 +292,15 @@ class Page {
     return r.result?.value as T;
   }
 
-  /** Loads a path or a panel link (`#settings`) and waits until the panel drew into #root. */
+  /**
+   * Loads a path, or a link (`#settings`) on the front end the page shows (`/classic`, else `/`), and
+   * waits until it drew into #root. The Electron client's page is the old panel at `/`.
+   */
   async goto(where: string) {
-    let url = where.startsWith("#") ? `${this.base}/${where}` : `${this.base}${where}`;
     const noHash = (u: string) => u.replace(/#.*$/, "");
     const here = await this.eval<string>("location.href").catch(() => "");
+    const path = where.startsWith("#") ? `${here.startsWith(`${this.base}${CLASSIC}`) ? CLASSIC : "/"}${where}` : where;
+    let url = `${this.base}${this.host && path.startsWith(CLASSIC) ? `/${path.slice(CLASSIC.length)}` : path}`;
     // A change of the fragment alone loads nothing, and the panel reads a link when it loads: make
     // the address differ (a frame sent to about:blank would leave its process and its target).
     if (noHash(here) === noHash(url)) {
@@ -574,7 +580,8 @@ function writeReport(out: string, results: Result[], meta: Record<string, unknow
 async function main(): Promise<number> {
   const opts = parseOpts(process.argv.slice(2));
   const suite = parseSuite(Bun.YAML.parse(await Bun.file(opts.file).text()));
-  const cases = selectCases(suite.cases, opts.only);
+  // The client's page is the old panel, so the shell's cases have nothing to drive there.
+  const cases = selectCases(suite.cases, opts.only).filter((c) => !opts.electron || !c.tags.includes("shell"));
   if (opts.list) {
     for (const c of suite.cases) console.log(`${c.id.padEnd(28)} ${c.tags.join(",").padEnd(22)} ${c.title}`);
     return 0;

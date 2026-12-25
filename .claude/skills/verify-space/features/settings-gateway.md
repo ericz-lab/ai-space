@@ -18,8 +18,8 @@ Settings → Models (default model, the agent CLIs on each machine, per-app mode
 
 ## How to get to it (user POV)
 
-- The Settings built-in tile (`builtin:settings`); in a browser it opens a new tab at `/?page=settings`. Pick "Models" / "模型" or "Gateway" / "网关" in the left nav (on a phone, a scrolling row on top).
-- Links: `#settings=models`, `#settings=gateway` open the Settings window over the launcher on that section; `/?page=settings&section=gateway` is the page form.
+- The Settings built-in tile (`builtin:settings`); in a browser it opens a new tab at `/classic?page=settings`. Pick "Models" / "模型" or "Gateway" / "网关" in the left nav (on a phone, a scrolling row on top).
+- Links: `#settings=models`, `#settings=gateway` open the Settings window over the launcher on that section; `/classic?page=settings&section=gateway` is the page form.
 - From Models: "Open Gateway" / "打开网关设置" under the CLI table jumps to Gateway.
 - Escape steps back: out of a focused field, then from a sub-page (an app's models) to its section, then out of Settings.
 
@@ -30,7 +30,7 @@ Run live against a fresh `up` (2026-12-07); every line works there:
 ```bash
 bun .claude/skills/verify-space/control-space.ts doctor
 bun .claude/skills/verify-space/control-space.ts lang en
-bun .claude/skills/verify-space/control-space.ts goto '#settings=models'
+bun .claude/skills/verify-space/control-space.ts goto '/classic#settings=models'
 bun .claude/skills/verify-space/control-space.ts wait-settle
 bun .claude/skills/verify-space/control-space.ts snapshot --within 'role=dialog[name="Settings"]'   # the CLI table: each CLI "Not signed in"
 bun .claude/skills/verify-space/control-space.ts click 'role=button[name="Check again"]'
@@ -44,7 +44,7 @@ bun .claude/skills/verify-space/control-space.ts click 'role=button[name="Add pr
 bun .claude/skills/verify-space/control-space.ts snapshot --within 'role=dialog[name="Settings"]'   # Vendor, Name, API key, Models it offers, Cancel, Add
 bun .claude/skills/verify-space/control-space.ts screenshot --name settings-add-provider
 bun .claude/skills/verify-space/control-space.ts click '.gw-add .setbtns .btn2:not(.primary)'   # the form's Cancel: the form closes
-bun .claude/skills/verify-space/control-space.ts goto '/?page=settings&section=gateway'
+bun .claude/skills/verify-space/control-space.ts goto '/classic?page=settings&section=gateway'
 bun .claude/skills/verify-space/control-space.ts network-log --failed
 ```
 
@@ -65,7 +65,7 @@ Needs a provider with a real key (not in a fresh `up`, and it writes `gateway.ya
 - "Add to runtimes.yaml" from Models needs a restart of ai-space before the runtime is offered; "Add a Claude Code runtime" under Gateway applies at once.
 - Every route here is the operator's; an app token gets 403. With built-in sign-in, an Account section appears only when signed in.
 - The section shown last is kept in localStorage `settings-section`; `#settings=<key>` overrides it once. A malformed section name is ignored.
-- On `/?page=settings` Escape does nothing; ✕ goes to `/`.
+- On `/classic?page=settings` Escape does nothing; ✕ goes to `/`.
 - "Add" (`gateway.addConfirm`, twice inside the form), "Cancel" (Speech's own, disabled) and "Remove" also appear elsewhere on the page; scope to the form with CSS (`.gw-add …`). `role=button[name="Cancel"]` happened to work at 1440 only because Speech's Cancel was below the fold.
 - Escape after a click inside Settings closes the whole window, the Add provider form with it (focus is on a button, not in a field); use the form's Cancel to close only the form.
 - On a hub, Models lists each peer's apps under its name and saves to that peer.
