@@ -637,6 +637,8 @@ What an agent may do (docs/permissions.md):
 - `store.ts` (`permission_policies` in space.db)
 - `service.ts` (the lookup from the agent outwards, a team member's level kept in its team row, a turn's question to the person)
 - `subjects.ts` (the agents, apps and projects a policy can be set for)
+- `run-gate.ts` (an owner's routes open to a turn's run token under a switch)
+- `app-rules.ts` (which routes the switch `apps` opens, and what the person is asked)
 - `api.ts` (`GET/PUT /api/permissions`, `/api/permissions/resolve`).
 
 ### src/space/prices/

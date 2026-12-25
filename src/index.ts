@@ -32,6 +32,8 @@ import { PermissionStore } from "./space/permissions/store.ts";
 import { PermissionService } from "./space/permissions/service.ts";
 import { createPermissionRoutes } from "./space/permissions/api.ts";
 import { policySubjects } from "./space/permissions/subjects.ts";
+import { appRules } from "./space/permissions/app-rules.ts";
+import { openToRuns } from "./space/permissions/run-gate.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
 import { MANIFEST_FILE, type Manifest, loadManifest } from "./space/manifest/manifest.ts";
 import { Scheduler, Store, createPeerTaskRoutes, createRoutes, effectiveEnabled, runTarget } from "./space/scheduler/index.ts";
@@ -1135,6 +1137,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   packageLinks.peer = createConnectionPeerServe({ routes: createPeerServeHandlers(peerServe), allows: (id, scope) => packageConnections.allowsScope(id, scope) });
 
   // Every route table with the callers it serves under SPACE_AUTH=builtin (docs/auth.md#access-policy); later tables win a shared key.
+  const packageRoutes = createPackageRoutes({ installer: packageInstaller, token: config.apiToken, trustedKeys: packageTrustKeys, runtime: packageRuntime, lifecycle: packageLifecycle, activate: activatePackage });
+  const studioRoutes = createStudioRoutes({ ...studioDeps, token: config.apiToken });
+  const catalogRoutes = createAppCatalogRoutes(appCatalog, config.apiToken);
   const { routes, policies } = composeRoutes(
     [
       ["app", createRoutes({
@@ -1222,10 +1227,17 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", panelRoutes],
       // Which Spaces dial this one from the browser's network, for the panel's direct probe (docs/router.md#the-near-hint).
       ["owner", createNearRoutes({ on: config.directAuto, client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }), spaces: (address) => packageLinks.near(address) })],
-      ["owner", createPackageRoutes({ installer: packageInstaller, token: config.apiToken, trustedKeys: packageTrustKeys, runtime: packageRuntime, lifecycle: packageLifecycle, activate: activatePackage })],
+      ["owner", packageRoutes],
       ["owner", createActivityRoutes({ token: config.apiToken, tasks: () => scheduler.running(), modelCalls: () => model.inFlight(), agentTurns: () => agentRuns.running(), terminals: () => terminal.status().active, packageChanges: () => packageInstaller.busy + packageLifecycle.busy })],
-      ["owner", createStudioRoutes({ ...studioDeps, token: config.apiToken })],
-      ["owner", createAppCatalogRoutes(appCatalog, config.apiToken)],
+      ["owner", studioRoutes],
+      ["owner", catalogRoutes],
+      // Of those, making and changing apps is open to a turn too, under the switch `apps`; the wrapper checks for the owner itself (docs/permissions.md#switches).
+      ["self", openToRuns({ ...packageRoutes, ...studioRoutes, ...catalogRoutes }, appRules({ ws, store: packageStore, titleOf: (app) => registry.get(app)?.manifest.title, trustedKeys: packageTrustKeys }), {
+        tokens: runTokens,
+        allow: (run, name, ask) => permissions.allow(run, name, ask),
+        projectOf: (runId) => developStore.sessionOfRun(runId, null)?.projectId,
+        owner: selfOwner("apps are made and installed by the owner, or by a turn with its run token"),
+      })],
       ["owner", createPackagePanelRoutes({ installer: packageInstaller, token: config.apiToken, trustedKeys: packageTrustKeys, runtime: packageRuntime, lifecycle: packageLifecycle, activate: activatePackage, gateway: packageGateway, links: packageLinks, localViewer: isLocalViewer })],
       ["owner", createConnectionRoutes({ links: packageLinks, token: config.apiToken })],
       // Counterparts and service tokens for apps (docs/cross-machine.md#service-tokens); a request under a token checks the token itself.

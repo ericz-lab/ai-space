@@ -9,7 +9,7 @@ import { inspectPackage, packApplication, readPackageFile } from "../space/packa
 import { buildRelease, ReleaseError } from "../space/packages/release.ts";
 import { need, noMore, parseArgs } from "./args.ts";
 import { type Ctx, UsageError } from "./types.ts";
-import { confirm } from "./common.ts";
+import { confirm, turnClient } from "./common.ts";
 import { ago } from "./output.ts";
 
 export async function packVerb(ctx: Ctx, argv: string[]): Promise<number> {
@@ -60,7 +60,7 @@ export const installPackageVerb = (upgrade = false) => async (ctx: Ctx, argv: st
   const bytes = await readPackageFile(file);
   const id = String(flags["operation-id"] ?? crypto.randomUUID());
   ctx.io.err(`operation: ${id} (reuse --operation-id if the response is interrupted)`);
-  const result = await (await ctx.client()).json<{ operation?: Operation; change?: { app: string } }>("POST", "/api/packages", bytes, { binary: true, timeoutMs: 300_000, headers: {
+  const result = await (await turnClient(ctx)).json<{ operation?: Operation; change?: { app: string } }>("POST", "/api/packages", bytes, { binary: true, timeoutMs: 300_000, headers: {
     "content-type": "application/octet-stream", "idempotency-key": id,
     ...(flags["allow-unsigned"] ? { "x-space-allow-unsigned": "true" } : {}), ...(upgrade ? { "x-space-upgrade": "true" } : {}),
   } });

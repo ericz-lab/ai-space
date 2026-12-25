@@ -220,6 +220,9 @@ type AgentIdentity = {
   app: string;
 };
 
+/** What a turn with a run token may run without the runtime's approval: ai-space asks about these itself, by the switch `apps` (docs/permissions.md#switches). */
+const APP_TOOLS = ["create", "build", "install", "upgrade"].map((verb) => `Bash(space app ${verb}:*)`);
+
 /** An agent ready for a turn: its prompt read, its tools listed. */
 type ResolvedAgent = AgentIdentity & {
   systemPrompt?: string;
@@ -785,7 +788,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
             ...(trigger ? { trigger } : {}),
             ...(changes || stamp || anchor || attach ? { message } : {}),
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
-            turn: { message: [anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: traits?.manifestTools ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
+            turn: { message: [anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: traits?.manifestTools ? [...agent.tools, ...(minted && permissionMode !== "plan" ? APP_TOOLS : [])] : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
             // A fork is a session of its own beside the one it copied, which it names as its parent.
             onSession: (sid) => {
               const cwd = developer ? agent.cwd : undefined;

@@ -12,6 +12,7 @@ import type { PackageStore } from "./store.ts";
 import { newerVersion } from "../version-compare.ts";
 import type { Workspace } from "../workspace.ts";
 import { bodyFields } from "../decode.ts";
+import { turnEnded } from "../permissions/run-gate.ts";
 
 /**
  * Apps made and changed inside ai-space (docs/app-studio.md): no GitHub, no coding tool outside
@@ -89,13 +90,20 @@ export function fillTemplate(file: string, text: string, v: { name: string; titl
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** The source of a new app, from the package template. A local Git history when git is installed; never a remote. */
-export async function createSource(d: StudioDeps, input: { name: string; title?: string; description?: string }): Promise<string> {
-  const name = input.name.trim();
+/** The name a new app gets, or why it cannot. */
+export function newAppName(d: Pick<StudioDeps, "ws" | "store">, raw: string): string {
+  const name = raw.trim();
   if (!NAME_RE.test(name)) throw new StudioError("the name must be lowercase letters, digits, dots, dashes or underscores, starting with a letter or digit");
   if (d.store.installed(name)) throw new StudioError(`an app named ${name} is already installed`, 409);
   const dir = sourceDir(d.ws, name);
   if (existsSync(dir)) throw new StudioError(`${dir} already exists`, 409);
+  return name;
+}
+
+/** The source of a new app, from the package template. A local Git history when git is installed; never a remote. */
+export async function createSource(d: StudioDeps, input: { name: string; title?: string; description?: string }): Promise<string> {
+  const name = newAppName(d, input.name);
+  const dir = sourceDir(d.ws, name);
   const title = input.title?.trim() || name;
   const description = input.description?.trim().replace(/\s+/g, " ").slice(0, 300) || `${title}, made in ai-space.`;
   await mkdir(join(d.ws.home, "app-src"), { recursive: true });
@@ -124,6 +132,18 @@ export function nextPatch(version: string): string {
   return `${m[1]}.${m[2]}.${Number(m[3]) + 1}`;
 }
 
+/** An app's source and the declaration it is built from, or why it cannot be. */
+export async function sourceOf(ws: Workspace, app: string) {
+  if (!NAME_RE.test(app)) throw new StudioError("bad app name");
+  const dir = sourceDir(ws, app);
+  if (!existsSync(join(dir, "space.yaml")) && !existsSync(join(dir, "space.release.yaml"))) throw new StudioError(`no source at ${dir}`, 404);
+  const source = await readSourceManifest(dir).catch((e: Error) => {
+    throw new StudioError(`space.yaml: ${e.message}`);
+  });
+  if (source.manifest.app !== app) throw new StudioError(`space.yaml names the app ${source.manifest.app}, not ${app}`);
+  return { dir, ...source };
+}
+
 export type BuildResult = { app: string; version: string; action: "installed" | "upgraded"; package: string };
 
 /**
@@ -134,17 +154,8 @@ export type BuildResult = { app: string; version: string; action: "installed" | 
  * `logs/<app>/build.log`, and a failed build installs nothing and keeps what runs.
  */
 export async function buildSource(d: StudioDeps, app: string): Promise<BuildResult> {
-  if (!NAME_RE.test(app)) throw new StudioError("bad app name");
-  const dir = sourceDir(d.ws, app);
-  if (!existsSync(join(dir, "space.yaml")) && !existsSync(join(dir, "space.release.yaml"))) throw new StudioError(`no source at ${dir}`, 404);
-  let source;
-  try {
-    source = await readSourceManifest(dir);
-  } catch (e) {
-    throw new StudioError(`space.yaml: ${(e as Error).message}`);
-  }
+  const { dir, ...source } = await sourceOf(d.ws, app);
   let { manifest } = source;
-  if (manifest.app !== app) throw new StudioError(`space.yaml names the app ${manifest.app}, not ${app}`);
   const installed = d.store.installed(app);
   if (installed && !newerVersion(manifest.version, installed.version)) {
     const version = nextPatch(installed.version);
@@ -226,8 +237,12 @@ export function createStudioRoutes(d: StudioDeps & { token: string }) {
   };
   // One build at a time: two would race on the same source and package lifecycle.
   let busy: Promise<unknown> = Promise.resolve();
-  const serial = <T>(f: () => Promise<T>): Promise<T> => {
-    const next = busy.then(f, f);
+  const serial = <T>(req: Request, f: () => Promise<T>): Promise<T> => {
+    const work = () => {
+      if (turnEnded(req)) throw new StudioError("the turn that asked for this has ended", 409);
+      return f();
+    };
+    const next = busy.then(work, work);
     busy = next.catch(() => {});
     return next;
   };
@@ -236,7 +251,7 @@ export function createStudioRoutes(d: StudioDeps & { token: string }) {
       GET: (req: Request) => guard(req, async () => ({ apps: await listSources(d) })),
       POST: (req: Request) =>
         guard(req, () =>
-          serial(async () => {
+          serial(req, async () => {
             const b = (await bodyFields(req)) ?? {};
             if (typeof b.name !== "string") throw new StudioError("name is required");
             for (const k of ["title", "description"]) if (b[k] !== undefined && b[k] !== null && typeof b[k] !== "string") throw new StudioError(`${k} must be a string`);
@@ -248,7 +263,7 @@ export function createStudioRoutes(d: StudioDeps & { token: string }) {
         ),
     },
     "/api/studio/apps/:app/build": {
-      POST: (req: Request & { params: Record<string, string> }) => guard(req, () => serial(async () => ({ build: await buildSource(d, req.params.app!) }))),
+      POST: (req: Request & { params: Record<string, string> }) => guard(req, () => serial(req, async () => ({ build: await buildSource(d, req.params.app!) }))),
     },
   };
 }
