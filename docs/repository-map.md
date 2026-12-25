@@ -117,6 +117,7 @@ Clients and panel:
 - `panel.md` (web UI, chat, widgets)
 - `unified-shell.md` (proposal: one entry for conversations, apps and dashboards; one conversation record, child conversations, components, peers' conversations merged)
 - `dashboards.md` (dashboards and components: the cards, the page, the component's frame and bridge, a card in a conversation, the commands, who may call, routes)
+- `interface.md` (how the shell is changed by asking: look, layout and parts, the colours it takes, the way back, the commands, routes)
 - `electron-desktop.md` (AI Space Desktop, the Electron client for macOS, Windows and Linux, and the Server it carries)
 - `design-guidelines.md` (the panel's visual and interaction rules, marked implemented or proposed, with `design-guidelines-examples.svg`)
 - `ui-kit.md` (Space Tiles, the built-in apps' stylesheet at `/_space/ui.css`)
@@ -203,7 +204,7 @@ Tests sit next to the code they test and are named `*.test.ts`.
 - `args.ts` (hand-written flag parser)
 - `client.ts` (URL and token resolution, fetch, JSON and SSE readers)
 - `output.ts` (tables, relative times, formatters)
-- `common.ts` (JSON bodies, confirmations, progress lines, the app a command acts as), `task-view.ts` (task lookup, schedule and target text), one file per noun (`dashboard.ts` and `component.ts` (docs/dashboards.md#commands), `status.ts`, `app.ts` with `app-new.ts`, `app-deploy.ts`, `app-studio.ts` (`space app create`/`build`, docs/app-studio.md), `app-catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name) and `app-package.ts` (`space app pack`, `inspect-package`, `packages`, `open`, `rollback`, `remove-package`, `release`, `keygen`, and a package file's install: offline application packages), `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `auth.ts` (`space auth`: the owner's password and sessions on `space.db` directly, docs/auth.md), `memory.ts` (`space memory`: the agents' memory files), `mesh.ts` (`space mesh status`, docs/mesh.md), `usage.ts` (`space usage`, docs/usage.md), `develop.ts` (`space develop`: the Develop page's projects and sessions, docs/develop.md#the-command), `delegate.ts` (`space delegate`, from a Director turn), `worktree.ts` (`space worktree`, docs/worktrees.md) with `worktree-diff.ts` (`space worktree diff`: the changes as a patch, `--stat`) and `worktree-pr.ts` (`space worktree pr`: the pull request, `--send checks|comments`), `orders.ts` (`space orders import`, `space orders schedule`) with `orders-issues.ts` (`space orders from-issue`, `space orders issues`) and `orders-goal.ts` (`space orders give`, `space orders goal`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults` (the walk-through of `setup` is in `setup/`), `service.ts` for `service` (ai-space's own background service), `upgrade.ts` (`space upgrade`: a release installation's Server archive, downloaded or at hand), `uninstall.ts`, `open.ts`, `completion.ts`)
+- `common.ts` (JSON bodies, confirmations, progress lines, the app a command acts as), `task-view.ts` (task lookup, schedule and target text), one file per noun (`dashboard.ts` and `component.ts` (docs/dashboards.md#commands), `interface.ts` (docs/interface.md#commands), `status.ts`, `app.ts` with `app-new.ts`, `app-deploy.ts`, `app-studio.ts` (`space app create`/`build`, docs/app-studio.md), `app-catalog.ts` (`space app catalog`, and `install`/`upgrade` by app name) and `app-package.ts` (`space app pack`, `inspect-package`, `packages`, `open`, `rollback`, `remove-package`, `release`, `keygen`, and a package file's install: offline application packages), `task.ts`, `logs.ts`, `model.ts`, `notify.ts`, `backup.ts`, `chat.ts`, `event.ts`, `consumer.ts`, `peer.ts`, `auth.ts` (`space auth`: the owner's password and sessions on `space.db` directly, docs/auth.md), `memory.ts` (`space memory`: the agents' memory files), `mesh.ts` (`space mesh status`, docs/mesh.md), `usage.ts` (`space usage`, docs/usage.md), `develop.ts` (`space develop`: the Develop page's projects and sessions, docs/develop.md#the-command), `delegate.ts` (`space delegate`, from a Director turn), `worktree.ts` (`space worktree`, docs/worktrees.md) with `worktree-diff.ts` (`space worktree diff`: the changes as a patch, `--stat`) and `worktree-pr.ts` (`space worktree pr`: the pull request, `--send checks|comments`), `orders.ts` (`space orders import`, `space orders schedule`) with `orders-issues.ts` (`space orders from-issue`, `space orders issues`) and `orders-goal.ts` (`space orders give`, `space orders goal`), `pages.ts` (`space pages`, docs/pages.md#the-command), `connection.ts` (package connections and grants), `router.ts`, `api.ts`, `lifecycle.ts` for `init`/`setup`/`start`/`install-defaults` (the walk-through of `setup` is in `setup/`), `service.ts` for `service` (ai-space's own background service), `upgrade.ts` (`space upgrade`: a release installation's Server archive, downloaded or at hand), `uninstall.ts`, `open.ts`, `completion.ts`)
 - `testing.ts` (the scripted-fetch runner the tests use); `testing-golden.ts` (golden transcripts: a verb's whole body run against a scripted Server, compared with `__golden__/<noun>.txt`, docs/testing.md#golden-files).
 - `__golden__/` holds those transcripts, one file per noun's test (`router.txt`, `app-catalog.txt`, `backup.txt`, `model.txt`, `task.txt`, `app.txt`, `develop.txt`), and the files `app new` writes (`app-new-space.yaml`, `app-new-files.txt`).
 
@@ -472,6 +473,19 @@ The built-in model gateway (docs/model-gateway.md), between the model providers 
 - `settings-media.ts` (the Speech and Image groups' routes and tests), its prices come from `src/space/prices/` (above).
 
 Not the package gateway (`src/space/packages/gateway.ts`) and not the Space Router.
+
+### src/space/interface/
+
+The shell's look, layout and parts (docs/interface.md):
+
+- `index.ts` (what the rest of ai-space imports)
+- `types.ts` (the document, its bounds and defaults, the wire shapes; shared with the shell and the command)
+- `palette.ts` (four colours to a scheme, and whether it can be read; pure, for the Server and the shell)
+- `themes.ts` (the ids of the panel's presets)
+- `check.ts` (every field's check: strict for a change, lenient for the stored document)
+- `store.ts` (bun:sqlite: `interface`, `interface_changes`, the last twenty)
+- `service.ts` (a change with the rail in one transaction, undo, the defaults, what a deleted component or dashboard leaves) with `interface.test.ts`
+- `api.ts` (`/api/interface`, `/api/interface/undo`).
 
 ### src/space/livedesk/
 

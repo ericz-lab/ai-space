@@ -1,0 +1,175 @@
+## interface help: every field, place and rule
+$ space interface help
+stdout:
+  usage: space interface <verb> [args]
+
+    how the shell looks and what stands where: theme, colours, rail, start page, parts (docs/interface.md)
+
+    show                                                      what is set, by the names `set` takes, with the pinned entries and the parts numbered
+    set [--theme T] [--light "ground=#..,sheet=#..,text=#..,accent=#.."] [--dark ...] [--text S] [--density D] [--radius PX] [--rail-side left|right] [--rail-width PX] [--recent N] [--hide recent,all,inbox|none] [--open start|REF] [--title WORDS] [--shortcuts LIST|none]
+                                                              change only the fields named; the value `default` puts one back
+    rail [set REF... | add REF... [--at N] | remove ENTRY... | move ENTRY N]
+                                                              the rail's pinned entries, by number or ref; alone it lists them
+    add PLACE REF [--height PX]                               put a part in a place (160 px high unless given, 40 to 480); again with another height resizes it
+    remove PART                                               take a part off, by its number, id or ref; the component itself stays
+    undo                                                      take the last change back, whoever made it; again for the one before, 20 in all
+    reset                                                     the defaults again, except the pinned entries; undo takes this back too
+
+  Examples:
+    space interface show
+    space interface set --theme plain --light "ground=#f3f7f4,sheet=#ffffff,text=#16211b,accent=#1f7a4d"
+    space interface set --density compact --hide inbox,all --shortcuts "app,Plan my day=Plan my day, please"
+    space interface rail add app:calendar --at 1
+    space interface add rail-bottom component:3f9a --height 200
+    space interface remove 1
+    space interface undo
+    space interface reset
+
+  Fields:
+    theme        aurora, plain, simple, warm, orbit, northern, papercut, prism, window, contour, ribbons
+    light, dark  four colours for that scheme, the rest is derived. Refused when they cannot be read: text under
+                 7:1 on ground or sheet, accent under 4.5:1 on the sheet, a dark sheet for light or a light one for dark.
+                 Set both schemes when asked for a colour: the person's browser may show either.
+    text         small, normal, large, huge;  density: compact, normal, roomy;  radius: corners, 0 to 28 px
+    rail-width   200 to 420 px;  recent: conversations listed, 3 to 50;  hide: New, Search and Settings always stay
+    open         what the shell opens first: start, app:APP, agent:APP/NAME, dashboard:ID or builtin:NAME (store, orders,
+                 develop, pages, shortcuts, terminal, desktop, tasks, inbox, settings); the rail pins the same, without start
+    shortcuts    under the start box: app, dashboard, project, or "Label=text" whose text goes into the box, unsent
+
+  Places for parts, 3 in each:
+    rail-top     in the rail, under New
+    rail-bottom  in the rail, above All, Inbox and Settings
+    start        on the start page, under its message box
+    talk         in every conversation, above its message box
+  A part is component:ID, which you make first with space component create, or an app's widget:APP/NAME.
+
+  Every open browser changes at once, and the person sees a notice with Undo. Change only what was asked.
+exit 0
+
+## interface show: nothing set
+$ space interface show
+> GET /api/interface
+stdout:
+  theme       what each browser chose for itself
+  light       the theme's
+  dark        the theme's
+  text        normal
+  density     normal
+  radius      the theme's
+  rail-side   left
+  rail-width  272 px
+  recent      20 conversations
+  hide        nothing
+  open        start
+  title       the shell's own question
+  shortcuts   app,dashboard,project
+
+  Nothing is pinned.
+
+  No parts.
+
+  themes       aurora, plain, simple, warm, orbit, northern, papercut, prism, window, contour, ribbons
+  rail-top     in the rail, under New
+  rail-bottom  in the rail, above All, Inbox and Settings
+  start        on the start page, under its message box
+  talk         in every conversation, above its message box
+
+  No change to undo.
+exit 0
+
+## interface show: colours, a layout and two parts
+$ space interface show
+> GET /api/interface
+stdout:
+  theme       plain
+  light       ground=#f3f7f4,sheet=#ffffff,text=#16211b,accent=#1f7a4d
+  dark        the theme's
+  text        normal
+  density     normal
+  radius      8 px
+  rail-side   left
+  rail-width  272 px
+  recent      20 conversations
+  hide        inbox
+  open        start
+  title       What now?
+  shortcuts   app,Plan=Plan my day, please
+
+  #  PINNED
+  1  dashboard:home
+  2  agent:space/director
+  3  app:calendar
+
+  #  PART               PLACE        HEIGHT  ID
+  1  widget:todo/today  rail-bottom     120  a1
+  2  component:3f9a     talk             80  b2
+
+  themes       aurora, plain, simple, warm, orbit, northern, papercut, prism, window, contour, ribbons
+  rail-top     in the rail, under New
+  rail-bottom  in the rail, above All, Inbox and Settings
+  start        on the start page, under its message box
+  talk         in every conversation, above its message box
+
+  2 changes can be undone; the last, by space/assistant 5m ago: colours, rail
+exit 0
+
+## interface set: a theme under own colours
+$ space interface set --theme warm
+> GET /api/interface
+> PATCH /api/interface {"look":{"theme":"warm"},"layout":{},"base":4}
+stdout:
+  Changed: theme. space interface undo takes it back.
+  The light scheme keeps colours of its own over any theme; --light default takes them off.
+exit 0
+
+## interface set: colours the Server refuses
+$ space interface set --light "accent=#aaaaaa"
+> GET /api/interface
+> PATCH /api/interface {"look":{"light":{"ground":"#f3f7f4","sheet":"#ffffff","text":"#16211b","accent":"#aaaaaa"}},"layout":{},"base":4}
+stderr:
+  space: interface set: 400: look.light cannot be read: light: accent #aaaaaa on sheet #ffffff is 2.3:1, at least 4.5:1 is needed
+exit 1
+
+## interface rail add: at the top
+$ space interface rail add app:todo --at 1
+> GET /api/interface
+> PATCH /api/interface {"rail":["app:todo","dashboard:home","agent:space/director","app:calendar"],"base":4}
+> GET /api/dashboards/cards
+stdout:
+  Changed: rail. space interface undo takes it back.
+  #  PINNED
+  1  app:todo
+  2  dashboard:home
+  3  agent:space/director
+  4  app:calendar
+stderr:
+  app:todo is not among the apps here now, so nothing shows for it; space dashboard cards lists them
+exit 0
+
+## interface add: a component in the conversation
+$ space interface add talk component:3f9a --height 80
+> GET /api/interface
+> PATCH /api/interface {"parts":[{"place":"talk","ref":"component:3f9a","h":80}],"base":4}
+stdout:
+  Changed: parts. space interface undo takes it back.
+  #  PART               PLACE        HEIGHT  ID
+  1  widget:todo/today  rail-bottom     120  a1
+  2  component:3f9a     talk             80  b2
+exit 0
+
+## interface undo: the last change
+$ space interface undo
+> GET /api/interface
+> POST /api/interface/undo {"base":4}
+stdout:
+  Undone: colours, rail, changed by space/assistant. 1 more can be undone.
+exit 0
+
+## interface reset: the defaults
+$ space interface reset
+> GET /api/interface
+> DELETE /api/interface
+stdout:
+  Changed: theme, start. space interface undo takes it back.
+  Look, layout and parts are the defaults. The rail's pinned entries stay; space interface rail changes them.
+exit 0
