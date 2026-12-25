@@ -106,6 +106,27 @@ test("it works in the app's source when there is one, holds no version, and a co
   expect(s.held()).toBe(0);
 });
 
+test("a conversation goes on after the app declared agents of its own, also one with the assistant's name", async () => {
+  const s = await space();
+  await s.source("gems", "name: gems\n");
+  await s.say("gems/assistant");
+  const sid = s.sessions.list("gems/assistant")[0]!.sid;
+  const src = join(s.ws.home, "app-src", "gems");
+  const declare = async (name: string) => {
+    await Bun.write(join(s.ws.apps, "gems", "space.yaml"), `name: gems\nagents:\n  - { name: ${name} }\n`);
+    await s.registry.set(await loadManifest(join(s.ws.apps, "gems")));
+  };
+  await declare("curator");
+  expect((await s.list("/api/agents?implicit=1")).map((a) => a.id)).not.toContain("gems/assistant");
+  expect(await s.say("gems/assistant")).toBe(404); // no new one
+  expect(await s.say("gems/assistant", { sessionId: sid }, { authorization: "Bearer gems" })).toBe(403);
+  expect(await s.say("gems/assistant", { sessionId: sid })).toBe(200);
+  expect(s.turns.at(-1)).toMatchObject({ cwd: src, sessionId: sid });
+  await declare("assistant");
+  expect(await s.say("gems/assistant", { sessionId: sid })).toBe(200);
+  expect(s.turns.at(-1)).toMatchObject({ cwd: src, sessionId: sid });
+});
+
 test("a declared agent may change its app's source and nothing else of app-src, and can install what it built", async () => {
   const s = await space();
   await s.source("other", "name: other\n");

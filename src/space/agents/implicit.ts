@@ -15,8 +15,11 @@ import type { Workspace } from "../workspace.ts";
 
 export const IMPLICIT_NAME = "assistant";
 
-/** Whether `name` is the assistant the platform gives an app that declares no agent. */
-export const isImplicit = (m: Pick<Manifest, "agents"> | undefined, name: string): boolean => !!m && m.agents.length === 0 && name === IMPLICIT_NAME;
+/**
+ * Whether `name` is the platform's assistant for the app, not one it declares. An app with agents of its own lists
+ * none and begins no conversation with it, but one begun before (it may have added those agents) goes on.
+ */
+export const isImplicit = (m: Pick<Manifest, "agents"> | undefined, name: string): boolean => !!m && name === IMPLICIT_NAME && !m.agents.some((a) => a.name === name);
 
 /** The app's agent called `name`: a declared one, else its implicit assistant. */
 export function agentOf(m: Manifest | undefined, name: string): ManifestAgent | undefined {

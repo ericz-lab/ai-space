@@ -386,7 +386,7 @@ An app whose job is talking to other apps' agents, such as Hive's direct and gro
 
 ### An app without an agent
 
-Every app can be talked to. One that declares no agent gets `<app>/assistant` (`src/space/agents/implicit.ts`): the platform's agent under the app's own name and icon, told what the app is, its `AGENTS.md`, its capabilities, how to change what is in it and how to change its code. `agentOf` answers it wherever an agent is looked up by name, so chat, runs, sessions, search, the model layers and the avatar work as for a declared agent; an app that declares any agent has only those.
+Every app can be talked to. One that declares no agent gets `<app>/assistant` (`src/space/agents/implicit.ts`): the platform's agent under the app's own name and icon, told what the app is, its `AGENTS.md`, its capabilities, how to change what is in it and how to change its code. `agentOf` answers it wherever an agent is looked up by name, so chat, runs, sessions, search, the model layers and the avatar work as for a declared agent; an app that declares any agent has only those, except that a conversation begun with the assistant before goes on.
 
 - **Listed on request.** `GET /api/agents` is unchanged; `?implicit=1` adds these agents, each with `implicit: true`. A peer sends its own beside its snapshot's agents (`implicitAgents`), so an older hub shows what it showed before and an older peer has none.
 - **The owner's only.** An app's token never reaches it, its own app's and those in `SPACE_AGENT_CALLERS` included: 403 here, and on the hub for a peer's.

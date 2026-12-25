@@ -699,8 +699,10 @@ export function createAgents(opts: AgentsApiOptions): Agents {
           agent.cwd = dir.cwd;
           agent.systemPrompt = developerSystemPrompt(dir.cwd);
         }
-        // A conversation stays in the directory it began in, where its runtime filed it, also once the app's source appears.
-        const began = agent.implicit && sessionId ? sessions.cwdOf(agent.id, sessionId) : null;
+        if (agent.implicit && !sessionId && registry.get(agent.app)?.manifest.agents.length) throw new NotFound(`unknown agent: ${agent.id}`);
+        // A conversation stays in the directory it began in, where its runtime filed it, also once the app's source
+        // appears or the app declares an `assistant` of its own.
+        const began = !developer && sessionId ? sessions.cwdOf(agent.id, sessionId) : null;
         if (began && existsSync(began)) agent.cwd = began;
         if (fork && !sessionId) return error(400, "a fork needs the sessionId of the conversation to copy");
         // The page context is fixed when a conversation begins: a turn that goes on with one ignores the
@@ -765,7 +767,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
           ...process.env,
           // A Develop session's directory is the person's project, not an app: its .env is not the agent's.
           // The implicit assistant's is the installed app's, not the source checkout's own.
-          ...(developer ? {} : await loadAppEnv(agent.implicit && agent.appDir ? agent.appDir : agent.cwd)),
+          ...(developer ? {} : await loadAppEnv((agent.implicit || began) && agent.appDir ? agent.appDir : agent.cwd)),
           ...(opts.envFor && agent.app !== SPACE_APP ? await opts.envFor(agent.app) : {}),
           // Which agent this turn is, for a command the agent runs that wants to return to this conversation later.
           SPACE_AGENT_ID: agent.id,
