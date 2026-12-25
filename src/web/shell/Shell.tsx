@@ -21,7 +21,7 @@ import { BUILTIN_PAGES, isBuiltin } from "../screens.ts";
 import { type Prefs, useSettings } from "../Settings.tsx";
 import { SECTION_LABEL, type SettingsSection } from "../SettingsNav.tsx";
 import { stored } from "../storage.ts";
-import { useAccentParam } from "../theme.ts";
+import { toHex, useAccentParam, useAppearance } from "../theme.ts";
 import All from "./All.tsx";
 import AppView from "./AppView.tsx";
 import { type ShellApi, ShellContext } from "./context.ts";
@@ -380,6 +380,12 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   useEffect(() => {
     document.title = title ? `${title} · ai-space` : "ai-space";
   }, [title]);
+  // The browser's bar continues what is under it: a phone's page is the sheet from edge to edge, not the ground.
+  const appearance = useAppearance();
+  useEffect(() => {
+    const { solid, background } = appearance.resolved;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", toHex(phone ? solid : background));
+  }, [phone, appearance]);
 
   // Apps stay loaded in the order they were first opened, the one left longest ago dropped.
   const [used, setUsed] = useState<{ id: string; at: number }[]>([]);
