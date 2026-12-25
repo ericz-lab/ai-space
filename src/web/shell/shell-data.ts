@@ -79,13 +79,15 @@ export function useShellData() {
       if (d.builtins) setBuiltins({ ...BUILTIN_ICONS, ...d.builtins });
       return d.apps;
     });
-  // Each read has a number: an answer older than one already shown (or than a change made here) is dropped.
+  // Each read has a number: an answer older than the list shown (or than a change made here) is dropped.
   const asked = useRef(0);
+  const shown = useRef(0);
   const readConversations = useCallback(async () => {
     const n = ++asked.current;
     try {
       const d = await read("/api/conversations", conversationList);
-      if (n !== asked.current) return;
+      if (n <= shown.current) return;
+      shown.current = n;
       setConversations(d.conversations);
       setMachines(d.machines);
     } catch {
@@ -169,11 +171,12 @@ export function useShellData() {
 
   /** Rename, pin, archive or mark read: shown at once, and read again when the Server refuses it. */
   const patch = useCallback(async (id: string, change: ConversationPatch, quiet = false) => {
-    asked.current++;
+    shown.current = asked.current;
     const { read: seen, ...rest } = change;
     setConversations((all) => all.map((c) => (c.id === id ? { ...c, ...rest, ...(seen ? { unread: false, state: c.state === "done" ? "idle" : c.state } : {}) } : c)));
     try {
       await sendJson<unknown>("PATCH", `/api/conversations/${encodeURIComponent(id)}`, change);
+      shown.current = asked.current; // a read begun meanwhile may not have it yet
     } catch (e) {
       if (!quiet) setFailed(message(e));
       void readConversations();
