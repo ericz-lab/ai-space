@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import type { DevStep, DevTurn } from "../develop/develop-turns.ts";
-import { askWords, deniedTools, layTurn, layTurns, placeChildren, refusedCalls, showLines, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
+import { askWords, deniedTools, layTurn, layTurns, placeChildren, refusedCalls, showLines, splitAtRuns, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
 
 const C1 = "component:0b9d5a10-0000-4000-8000-000000000001";
 let n = 0;
@@ -108,4 +108,14 @@ test("a command the person refused did not run, as the stream tells it and as th
   expect(refusedCalls([rm("failed"), asked("denied")])).toHaveLength(1);
   expect(refusedCalls([rm("failed", "The user declined this action.")])).toHaveLength(1);
   expect(refusedCalls([rm("failed", "rm: x: No such file"), asked("allowed")])).toHaveLength(0);
+});
+
+test("words sent after a stopped turn are not a part of it, so neither turn is drawn twice", () => {
+  const steer = (t: string): DevStep => ({ kind: "steer", id: `s${++n}`, text: t });
+  const history = [turn("build", [tool("Bash", { command: "a" }), steer("hurry"), steer("test"), tool("Bash", { command: "b" }), text("ok")])];
+  const seen = [turn("build", [tool("Bash", { command: "a" })], { end: "interrupted" }), turn("test", [text("ok")])];
+  const split = splitAtRuns(history, ["build", "test"]);
+  expect(split.map((t) => [t.person, t.steps.length])).toEqual([["build", 2], ["test", 2]]);
+  expect(withEnded(split, seen).map((t) => t.person)).toEqual(["build", "test"]);
+  expect(splitAtRuns(history, ["other"])).toEqual(history);
 });

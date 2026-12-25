@@ -11,7 +11,7 @@ import { type DevelopRun, useDevelopRun } from "../develop/transcript/live.ts";
 import { agentPath } from "../run-follow.ts";
 import { watchWhileVisible } from "../watch-stream.ts";
 import { type Reach, runOf, sawEnd, sawSid, sidIn, useKnown } from "./talk-state.ts";
-import { withEnded, withJobs } from "./talk-turns.ts";
+import { splitAtRuns, withEnded, withJobs } from "./talk-turns.ts";
 
 /** What a conversation on screen reads (docs/unified-shell.md#the-shell): its history, its running turn, its settings. */
 
@@ -111,8 +111,9 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
   }, [view.id, view.runId, view.state, running]);
   const turns = useMemo(() => {
     if (!history && sid && !error) return k.ended.length ? k.ended : null;
-    return withEnded(history?.turns ?? [], k.ended).map((x) => withJobs(x, jobs));
-  }, [history, k.ended, sid, error, jobs]);
+    const own = splitAtRuns(history?.turns ?? [], [...k.ended.map((e) => e.person ?? ""), run.message ?? ""]);
+    return withEnded(own, k.ended).map((x) => withJobs(x, jobs));
+  }, [history, k.ended, sid, error, jobs, run.message]);
   const live = run.live ? run.turn : null;
   const before = useMemo(() => (turns && run.live ? turnsBeforeRun(turns, run.message) : turns), [turns, run.live, run.message]);
   return { history: before, messages: history?.messages ?? [], live, running, runId, link: run.retrying ? "retrying" : run.error ? "lost" : "ok", again: run.again, kept: !!history?.kept, error: history ? failure : error || failure, report };

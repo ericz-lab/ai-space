@@ -119,6 +119,30 @@ export function withEnded(history: DevTurn[], ended: DevTurn[]): DevTurn[] {
   return [...out, ...history.slice(next), ...waiting];
 }
 
+/**
+ * A transcript does not say how a turn ended: words sent after one that was stopped between its
+ * calls read as added to it. Those a run was started with (`said`) begin a turn of their own.
+ */
+export function splitAtRuns(history: DevTurn[], said: string[]): DevTurn[] {
+  const starts = new Set(said.map((s) => s.trim()).filter(Boolean));
+  if (!starts.size) return history;
+  return history.flatMap((t) => {
+    const out: DevTurn[] = [];
+    let from = 0;
+    let person = t.person;
+    const cut = (to: number, end: DevTurn["end"]) => out.push(out.length ? { id: `${t.id}:${out.length}`, person, steps: t.steps.slice(from, to), end } : { ...t, steps: t.steps.slice(from, to), end });
+    for (const [i, s] of t.steps.entries()) {
+      if (s.kind !== "steer" || !starts.has(s.text.trim())) continue;
+      cut(i, "interrupted");
+      from = i + 1;
+      person = s.text;
+    }
+    if (!out.length) return [t];
+    cut(t.steps.length, t.end);
+    return out;
+  });
+}
+
 /** A turn of the transcript with what only the stream said of it. */
 const merged = (t: DevTurn, e: DevTurn): DevTurn => ({
   ...t,
