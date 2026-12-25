@@ -1,0 +1,78 @@
+import { type ReactNode } from "react";
+import { LEVELS } from "../../space/permissions/types.ts";
+import type { AgentInfo } from "../api.ts";
+import DevelopComposer, { type ComposerSession, type ComposerTools, type ComposerUsage, type PlainBar } from "../develop/DevelopComposer.tsx";
+import { type Permission, type Turn, type TurnSettings, loadCommands, searchFiles } from "../develop/develop-api.ts";
+import type { SessionReport } from "../develop/develop-composer-rules.ts";
+import { useLang } from "../i18n.ts";
+
+/**
+ * The shell's message box: Develop's (docs/develop.md#composer) with one permission, voice and one
+ * round button. A Develop session keeps its files and commands; another agent has its runtime's commands.
+ */
+
+const NO_REPORT: SessionReport = { commands: null };
+
+export default function TalkComposer({ session, develop, settings, agent, running, report = NO_REPORT, usage, placeholder, before, prefill, rows, autoFocus, onSend, onQueue, onStop, stopping = false, onSettings, onPill, queue, onQueueChange, prompts, onNew, onFork }: {
+  /** What the box is of: its draft and pictures are kept under `id`. */
+  session: Pick<ComposerSession, "id" | "sid" | "missing" | "runtime">;
+  /** The Develop session behind it, by its number. */
+  develop: number | null;
+  settings: TurnSettings;
+  agent: AgentInfo | undefined;
+  running: boolean;
+  report?: SessionReport;
+  usage?: ComposerUsage;
+  placeholder: string;
+  before?: ReactNode;
+  prefill?: PlainBar["prefill"];
+  rows?: number;
+  autoFocus?: boolean;
+  onSend: (turn: Turn) => Promise<string | null>;
+  onQueue?: (turn: Turn) => void;
+  onStop?: () => void;
+  stopping?: boolean;
+  onSettings: (patch: { model?: string | null; permission?: Permission; effort?: string | null }) => void;
+  /** `/model` and `/effort`: where they are chosen. */
+  onPill: (name: "model" | "effort") => void;
+  queue?: Turn[];
+  onQueueChange?: (queue: Turn[] | ((now: Turn[]) => Turn[])) => void;
+  prompts?: string[];
+  onNew?: () => void;
+  onFork?: () => void;
+}) {
+  const { t } = useLang();
+  const tools: ComposerTools = develop !== null ? { files: (q) => searchFiles(develop, q), commands: () => loadCommands(develop) } : { files: null, commands: null };
+  const plain: PlainBar = {
+    placeholder,
+    permissions: LEVELS.map((value) => ({ value, label: t(`talk.perm.${value}`), hint: t(`talk.perm.${value}Hint`) })),
+    onPill,
+    before,
+    prefill,
+    autoFocus,
+    rows,
+  };
+  return (
+    <div className="tk-compose">
+      <DevelopComposer
+        session={{ ...session, ...settings, state: running ? "working" : "idle" }}
+        report={report}
+        usage={usage}
+        models={agent?.modelOptions ?? []}
+        defaultModel={agent?.runtime ?? ""}
+        onSend={onSend}
+        onQueue={onQueue ?? (() => {})}
+        onStop={onStop ?? (() => {})}
+        stopping={stopping}
+        onSettings={onSettings}
+        queue={queue}
+        onQueueChange={onQueueChange}
+        prompts={prompts}
+        onNewSession={onNew}
+        onFork={onFork}
+        tools={tools}
+        plain={plain}
+      />
+    </div>
+  );
+}
