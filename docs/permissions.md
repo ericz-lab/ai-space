@@ -39,7 +39,7 @@ Claude Code would ask about the command and ai-space about the action, so a turn
 
 - **Allow** is for that one time.
 - **Always allow** (scope `always`) also sets the switch to Allow for that agent; the page says it came from an answer.
-- **A slow answer.** Agents end a command after a minute or two. After 60 seconds the route answers 409 `permission: "waiting"` and tells the agent to run the same command again. The question stays open meanwhile, and the next run of the command waits on it or takes the answer it already has.
+- **A slow answer.** Agents end a command after a minute or two. After 60 seconds the route answers 409 `permission: "waiting"` and tells the agent to run the same command again. The question stays open meanwhile, and the next run of the command waits on it or takes the answer it already has. A command that was cut off meanwhile (its request is gone) does nothing.
 
 ## Where a value comes from
 

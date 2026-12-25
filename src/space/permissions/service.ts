@@ -69,9 +69,10 @@ export class PermissionService {
   /**
    * Whether a running turn may do what switch `name` decides. "ask" puts the question into the turn and
    * waits; when the person takes longer than a command may, the answer is `waiting`, the question stays
-   * open, and the same command run again goes on with it.
+   * open, and the same command run again goes on with it. The same when the command goes away (`gone`)
+   * before the answer: a yes is not used up by one that is no longer there.
    */
-  async allow(run: AskingRun, name: SwitchName, ask: { title: string; detail?: string }): Promise<Allowed> {
+  async allow(run: AskingRun, name: SwitchName, ask: { title: string; detail?: string }, gone?: AbortSignal): Promise<Allowed> {
     const value = this.resolve(run)[name];
     if (value === "allow") return { ok: true };
     if (value === "off") return { ok: false, reason: "off", error: `the person does not let ${run.agent} ${DOING[name]}. They can change this in Settings, Permissions; do not try another way` };
@@ -83,10 +84,13 @@ export class PermissionService {
     };
     this.questions.set(key, question);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<"waiting">((r) => (timer = setTimeout(() => r("waiting"), this.deps.waitMs ?? WAIT_MS)));
+    const late = new Promise<"waiting">((r) => {
+      timer = setTimeout(() => r("waiting"), this.deps.waitMs ?? WAIT_MS);
+      gone?.addEventListener("abort", () => r("waiting"), { once: true });
+    });
     const answer = await Promise.race([question.answer, late]);
     clearTimeout(timer);
-    if (answer === "waiting") return { ok: false, reason: "waiting", error: `the person has not answered yet: "${ask.title}" is waiting for them in this conversation. Run the same command again to go on waiting; nothing was done so far` };
+    if (answer === "waiting" || gone?.aborted) return { ok: false, reason: "waiting", error: `the person has not answered yet: "${ask.title}" is waiting for them in this conversation. Run the same command again to go on waiting; nothing was done so far` };
     // One answer is for one go: the next time the switch asks again.
     if (this.questions.get(key) === question) this.questions.delete(key);
     return answer === "allow" ? { ok: true } : { ok: false, reason: "denied", error: `the person said no to "${ask.title}". Do not try another way; ask them how to go on` };

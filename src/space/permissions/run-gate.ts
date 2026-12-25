@@ -20,7 +20,7 @@ export type RunRules = Record<string, Record<string, RunRule>>;
 
 export type RunGateOptions = {
   tokens: { callerOf(token: string): RunCaller | "stale" | undefined };
-  allow: (run: AskingRun, name: SwitchName, ask: { title: string; detail?: string }) => Promise<Allowed>;
+  allow: (run: AskingRun, name: SwitchName, ask: { title: string; detail?: string }, gone: AbortSignal) => Promise<Allowed>;
   /** The Develop project a run works in. */
   projectOf?: (runId: string) => number | undefined;
   /** Undefined for the owner, else the refusal. */
@@ -55,7 +55,7 @@ function guarded(h: Handler, rule: RunRule | undefined, opts: RunGateOptions): H
     const question = await rule.ask(req);
     if (question instanceof Response) return question;
     const project = opts.projectOf?.(run.runId);
-    const r = await opts.allow({ agent: run.agent, runId: run.runId, ...(project !== undefined ? { project } : {}) }, rule.needs, question);
+    const r = await opts.allow({ agent: run.agent, runId: run.runId, ...(project !== undefined ? { project } : {}) }, rule.needs, question, req.signal);
     if (!r.ok) return json({ ok: false, error: r.error, permission: r.reason }, r.reason === "waiting" ? 409 : 403);
     turns.set(req, () => typeof opts.tokens.callerOf(token) === "object");
     markOwner(req);

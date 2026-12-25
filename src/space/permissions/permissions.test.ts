@@ -196,6 +196,17 @@ describe("a switch in a running turn", () => {
     expect(asks).toHaveLength(5);
   });
 
+  test("a command that was cut off does nothing with the answer, and leaves it to the next run", async () => {
+    const { service, asks } = setup();
+    const cut = new AbortController();
+    const first = service.allow(run, "apps", ask, cut.signal);
+    cut.abort();
+    asks[0]!.answer("allow");
+    expect(await first).toMatchObject({ ok: false, reason: "waiting" });
+    expect(await service.allow(run, "apps", ask)).toEqual({ ok: true });
+    expect(asks).toHaveLength(1);
+  });
+
   test("always sets that agent's switch, and only its", async () => {
     const { service, asks, exception } = setup();
     void service.allow(run, "apps", ask);
