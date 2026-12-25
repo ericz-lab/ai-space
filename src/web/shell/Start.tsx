@@ -113,11 +113,13 @@ export default function Start({ agent, machine, onStandIn }: {
     else if (prime.text) setPrefill({ text: prime.text });
   }, [prime]);
 
-  const begin = (key: Key) => {
+  const begin = (key: Key, permission?: Permission) => {
     primeStart(null);
     setProject(null);
     setWho({ agent: ASSISTANT, machine: null });
     setPrefill({ text: t(key), before: true });
+    // The box shows the level it was given, and the person can put it back.
+    setChoice(({ permission: _, ...c }) => (permission && level === "ask" ? { ...c, permission } : c));
   };
   const name = project ? project.name : info ? localized(lang, info).title : who.agent;
   // Another agent than the usual one says what it is for.
@@ -150,7 +152,7 @@ export default function Start({ agent, machine, onStandIn }: {
         />
         {(error || saveError) && <p className="tk-error" role="alert">{error || saveError}</p>}
         <nav className="tk-begin">
-          <button type="button" onClick={() => begin("talk.appStart")}>{t("talk.app")}</button>
+          <button type="button" onClick={() => begin("talk.appStart", "edit")}>{t("talk.app")}</button>
           <button type="button" onClick={() => begin("talk.dashboardStart")}>{t("talk.dashboard")}</button>
           <button type="button" onClick={() => setPicking(true)}>{t("talk.project")}</button>
         </nav>
