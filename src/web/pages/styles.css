@@ -10,6 +10,18 @@
   [hidden] { display: none !important; }
   /* Inside the panel's window the panel sets the language and the theme (Pages.tsx). */
   :root[data-embed] .prefs { display: none !important; }
+  /* A page of the shell: its sheet, its text and its lines (src/web/shell/tools.css draws the other built-in pages). */
+  :root[data-shell] {
+    --canvas: var(--shell-solid); --surface: var(--shell-solid); --ink: var(--shell-text); --body: var(--shell-text); --muted: var(--shell-muted);
+    --line: var(--shell-hairline); --well: color-mix(in srgb, var(--shell-text) 6%, transparent); --strip: color-mix(in srgb, var(--shell-text) 3%, var(--shell-solid));
+    --pill: color-mix(in srgb, var(--shell-text) 10%, transparent); --hover: color-mix(in srgb, var(--shell-text) 6%, transparent); --row-hover: var(--hover);
+    --btn-ink-bg: var(--shell-text); --btn-ink-tx: var(--shell-inverse); --btn-ink-hover: color-mix(in srgb, var(--shell-text) 88%, transparent);
+  }
+  :root[data-shell] .card { box-shadow: 0 0 0 1px var(--line); }
+  :root[data-shell] .card:hover { background: var(--strip); }
+  :root[data-shell] .card:focus-within { box-shadow: 0 0 0 2px var(--focus); }
+  :root[data-shell] .card-url { color: var(--muted); }
+  :root[data-shell] .home-main { padding: 24px 32px 48px; }
   .screen { min-height: 100dvh; display: flex; flex-direction: column; }
 
   /* the top bar of home and new page */

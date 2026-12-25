@@ -7,10 +7,13 @@
 <link rel="icon" type="image/svg+xml" href="../public/pages.svg">
 <!-- Theme and language before the first paint (docs/app-spec.md, App pages): ?theme= / ?lang=, then the saved
      choice, then the system and the browser. A ?lang= from the panel is kept for the next visit. ?embed=1: inside the
-     panel's window (src/web/Pages.tsx), which sets both, so the page's own switches are hidden. -->
-<script>(function(){var d=document.documentElement,q=new URLSearchParams(location.search);var get=function(k){try{return localStorage.getItem(k)}catch(e){return null}};var t=q.get("theme")||get("wpages.theme");if(t==="light"||t==="dark")d.dataset.theme=t;var l=q.get("lang");if(l&&/^(zh|en)/i.test(l)){try{localStorage.setItem("wpages.lang",/^zh/i.test(l)?"zh":"en")}catch(e){}}else l=get("wpages.lang")||((navigator.languages||[navigator.language]).find(function(x){return /^(zh|en)/i.test(x)})||"en");d.lang=/^zh/i.test(l)?"zh-CN":"en";if(q.get("embed")==="1")d.dataset.embed="";})();</script>
+     panel's window (src/web/Pages.tsx), which sets both, so the page's own switches are hidden. ?shell=1: a page of
+     the shell, whose colours it takes (styles.css). -->
+<script>(function(){var d=document.documentElement,q=new URLSearchParams(location.search);var get=function(k){try{return localStorage.getItem(k)}catch(e){return null}};var t=q.get("theme")||get("wpages.theme");if(t==="light"||t==="dark")d.dataset.theme=t;var l=q.get("lang");if(l&&/^(zh|en)/i.test(l)){try{localStorage.setItem("wpages.lang",/^zh/i.test(l)?"zh":"en")}catch(e){}}else l=get("wpages.lang")||((navigator.languages||[navigator.language]).find(function(x){return /^(zh|en)/i.test(x)})||"en");d.lang=/^zh/i.test(l)?"zh-CN":"en";if(q.get("embed")==="1")d.dataset.embed="";if(q.get("shell")==="1")try{var c=getComputedStyle(parent.document.documentElement);["solid","text","muted","hairline","inverse"].forEach(function(k){d.style.setProperty("--shell-"+k,c.getPropertyValue("--"+k))});d.dataset.shell=""}catch(e){}})();</script>
 <!-- The panel's accent (docs/ui-kit.md#accent): ?accent=<light>.<dark>, kept under space.accent. -->
 <script>(function(){var re=/^[0-9a-f]{6}\.[0-9a-f]{6}$/i,a=new URLSearchParams(location.search).get("accent");if(a&&re.test(a)){try{localStorage.setItem("space.accent",a)}catch(e){}}else{try{a=localStorage.getItem("space.accent")}catch(e){a=null}}if(!a||!re.test(a))return;var c=a.split("."),s=document.createElement("style");s.textContent=':root{--accent:#'+c[0]+'}@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--accent:#'+c[1]+'}}:root[data-theme="dark"]{--accent:#'+c[1]+'}';document.head.appendChild(s)})()</script>
+<!-- In the shell this view has the shell's one header (docs/app-spec.md#the-system-bar). -->
+<script>if (self !== top && /^space-bar /.test(name)) document.write('<script src="/_space/bar.js"><\/script>');</script>
 <!-- Space Tiles (docs/ui-kit.md): the Space's kit (layer space, added at runtime so the bundler leaves the path alone),
      then this page's rules (layer app). -->
 <script>(function(){var s=document.createElement("style");s.textContent='@layer kit, space, app;@import url("/_space/ui.css") layer(space);';document.head.appendChild(s)})()</script>
@@ -20,7 +23,7 @@
 
 <!-- Home: every web page as a card. -->
 <div class="screen" id="home" hidden>
-  <header class="topbar">
+  <header class="topbar" data-space-bar>
     <div class="brand">
       <span class="logo" aria-hidden="true"><img src="../public/pages.svg" alt="" width="32" height="32"></span>
       <div class="brand-txt"><strong data-i18n="app.title"></strong><span class="brand-sub" id="mode-sub"></span></div>
@@ -29,9 +32,9 @@
     <div class="sp-search home-search" role="search">
       <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <label class="sp-sr" for="search" data-i18n="home.search"></label>
-      <input id="search" type="search" autocomplete="off" data-i18n-ph="home.search">
+      <input id="search" data-space-item type="search" autocomplete="off" data-i18n-ph="home.search">
     </div>
-    <a class="sp-btn-ink new-btn" href="#/new"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="home.new"></span></a>
+    <a class="sp-btn-ink new-btn" href="#/new" data-space-item="main"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="home.new"></span></a>
     <div class="prefs">
       <div class="sp-seg sm langs" role="group" data-i18n-aria="lang.label">
         <button type="button" data-lang="zh" lang="zh-CN">中</button>
@@ -53,9 +56,9 @@
 
 <!-- A new page, or a new version of one: the drop zone turns into the publish form. -->
 <div class="screen" id="new" hidden>
-  <header class="topbar">
-    <a class="sp-icon-btn" id="new-back" href="#/" data-i18n-aria="nav.back" data-i18n-title="nav.back"><svg class="ic" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></a>
-    <h1 class="bar-title" id="new-title"></h1>
+  <header class="topbar" data-space-bar>
+    <a class="sp-icon-btn" data-space-item="back" id="new-back" href="#/" data-i18n-aria="nav.back" data-i18n-title="nav.back"><svg class="ic" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></a>
+    <h1 class="bar-title" id="new-title" data-space-item></h1>
     <span class="grow"></span>
     <div class="prefs">
       <div class="sp-seg sm langs" role="group" data-i18n-aria="lang.label">
@@ -103,21 +106,21 @@
 
 <!-- One page, like a browser: the address, the comment controls and the history on top, then the page itself. -->
 <div class="screen viewer" id="viewer" hidden>
-  <header class="vbar">
-    <a class="sp-icon-btn" href="#/" data-i18n-aria="nav.back" data-i18n-title="nav.back"><svg class="ic" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></a>
+  <header class="vbar" data-space-bar>
+    <a class="sp-icon-btn" data-space-item="back" href="#/" data-i18n-aria="nav.back" data-i18n-title="nav.back"><svg class="ic" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></a>
     <div class="address" id="address">
       <svg class="ic globe" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
-      <a id="v-url" class="url" target="_blank" rel="noopener"></a>
-      <button type="button" class="sp-icon-btn sm" id="v-copy" data-i18n-aria="act.copy" data-i18n-title="act.copy"><svg class="ic" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="12" height="12" rx="2.75"/><path d="M15.5 5.5v-.25A2.75 2.75 0 0 0 12.75 2.5H6.25A2.75 2.75 0 0 0 3.5 5.25v6.5a2.75 2.75 0 0 0 2.75 2.75h.25"/></svg></button>
-      <a class="sp-icon-btn sm" id="v-open" target="_blank" rel="noopener" data-i18n-aria="act.open" data-i18n-title="act.open"><svg class="ic" viewBox="0 0 24 24"><path d="M10.5 5H7.5A3.5 3.5 0 0 0 4 8.5v8A3.5 3.5 0 0 0 7.5 20h8a3.5 3.5 0 0 0 3.5-3.5v-3"/><path d="M14.5 4H20v5.5M20 4l-8.25 8.25"/></svg></a>
+      <a id="v-url" data-space-item class="url" target="_blank" rel="noopener"></a>
+      <button type="button" class="sp-icon-btn sm" id="v-copy" data-space-item data-i18n-aria="act.copy" data-i18n-title="act.copy"><svg class="ic" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="12" height="12" rx="2.75"/><path d="M15.5 5.5v-.25A2.75 2.75 0 0 0 12.75 2.5H6.25A2.75 2.75 0 0 0 3.5 5.25v6.5a2.75 2.75 0 0 0 2.75 2.75h.25"/></svg></button>
+      <a class="sp-icon-btn sm" id="v-open" data-space-item target="_blank" rel="noopener" data-i18n-aria="act.open" data-i18n-title="act.open"><svg class="ic" viewBox="0 0 24 24"><path d="M10.5 5H7.5A3.5 3.5 0 0 0 4 8.5v8A3.5 3.5 0 0 0 7.5 20h8a3.5 3.5 0 0 0 3.5-3.5v-3"/><path d="M14.5 4H20v5.5M20 4l-8.25 8.25"/></svg></a>
     </div>
     <!-- Comments, one group: comment mode, a request about the whole page, all comments. -->
     <div class="dock" id="dock" role="toolbar" data-i18n-aria="dock.label">
-      <button type="button" class="dock-btn" id="comment-mode" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 4.5h13A2.5 2.5 0 0 1 21 7v8a2.5 2.5 0 0 1-2.5 2.5H13L8.5 21v-3.5h-3A2.5 2.5 0 0 1 3 15V7a2.5 2.5 0 0 1 2.5-2.5Z"/><path d="M12 8.25v5.5M9.25 11h5.5"/></svg><span class="dock-dot" id="mode-dot" hidden></span></button>
-      <button type="button" class="dock-btn" id="page-ask" data-i18n-aria="dock.page" data-i18n-title="dock.page"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 8.75h18"/><path d="M12 11.25c.35 1.9 1.1 2.65 3 3-1.9.35-2.65 1.1-3 3-.35-1.9-1.1-2.65-3-3 1.9-.35 2.65-1.1 3-3Z"/></svg></button>
-      <button type="button" class="dock-btn" id="list-toggle" aria-expanded="false" aria-controls="list"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h8.5A2.5 2.5 0 0 1 16 6.5v4.5a2.5 2.5 0 0 1-2.5 2.5H9L5.5 16.25V13.5H5A2.5 2.5 0 0 1 2.5 11V6.5A2.5 2.5 0 0 1 5 4Z"/><path d="M19 9.5a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-2.5 2.5v2.25L15.75 18.5H12.5"/></svg><span class="dock-n" id="list-n" hidden></span></button>
+      <button type="button" class="dock-btn" id="comment-mode" data-space-item aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 4.5h13A2.5 2.5 0 0 1 21 7v8a2.5 2.5 0 0 1-2.5 2.5H13L8.5 21v-3.5h-3A2.5 2.5 0 0 1 3 15V7a2.5 2.5 0 0 1 2.5-2.5Z"/><path d="M12 8.25v5.5M9.25 11h5.5"/></svg><span class="dock-dot" id="mode-dot" hidden></span></button>
+      <button type="button" class="dock-btn" id="page-ask" data-space-item data-i18n-aria="dock.page" data-i18n-title="dock.page"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 8.75h18"/><path d="M12 11.25c.35 1.9 1.1 2.65 3 3-1.9.35-2.65 1.1-3 3-.35-1.9-1.1-2.65-3-3 1.9-.35 2.65-1.1 3-3Z"/></svg></button>
+      <button type="button" class="dock-btn" id="list-toggle" data-space-item aria-expanded="false" aria-controls="list"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h8.5A2.5 2.5 0 0 1 16 6.5v4.5a2.5 2.5 0 0 1-2.5 2.5H9L5.5 16.25V13.5H5A2.5 2.5 0 0 1 2.5 11V6.5A2.5 2.5 0 0 1 5 4Z"/><path d="M19 9.5a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-2.5 2.5v2.25L15.75 18.5H12.5"/></svg><span class="dock-n" id="list-n" hidden></span></button>
     </div>
-    <button type="button" class="sp-btn ver-btn" id="v-versions" aria-expanded="false" aria-controls="history"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg><span id="v-ver"></span></button>
+    <button type="button" class="sp-btn ver-btn" id="v-versions" data-space-item aria-expanded="false" aria-controls="history"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg><span id="v-ver"></span></button>
     <div class="prefs wide-only">
       <div class="sp-seg sm langs" role="group" data-i18n-aria="lang.label">
         <button type="button" data-lang="zh" lang="zh-CN">中</button>
