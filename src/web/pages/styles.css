@@ -12,7 +12,7 @@
   :root[data-embed] .prefs { display: none !important; }
   /* A page of the shell: its sheet, its text and its lines (src/web/shell/tools.css draws the other built-in pages). */
   :root[data-shell] {
-    --canvas: var(--shell-solid); --surface: var(--shell-solid); --ink: var(--shell-text); --body: var(--shell-text); --muted: var(--shell-muted);
+    --canvas: var(--shell-bg); --surface: var(--shell-solid); --ink: var(--shell-text); --body: var(--shell-text); --muted: var(--shell-muted);
     --line: var(--shell-hairline); --well: color-mix(in srgb, var(--shell-text) 6%, transparent); --strip: color-mix(in srgb, var(--shell-text) 3%, var(--shell-solid));
     --pill: color-mix(in srgb, var(--shell-text) 10%, transparent); --hover: color-mix(in srgb, var(--shell-text) 6%, transparent); --row-hover: var(--hover);
     --btn-ink-bg: var(--shell-text); --btn-ink-tx: var(--shell-inverse); --btn-ink-hover: color-mix(in srgb, var(--shell-text) 88%, transparent);

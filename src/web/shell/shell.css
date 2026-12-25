@@ -1,7 +1,8 @@
 /* The shell's frame, rail, All, Search and tools (docs/unified-shell.md). Imported by ../styles.css. */
 
 /*
- * The page: the rail on the ground, one light sheet for the middle and the right pane. One line goes across
+ * The page: the rail, the middle and the right pane on one ground, parted by hairlines; what stands on it (cards,
+ * boxes, menus) is the lighter `--solid`. One line goes across
  * all of it, `--sh-top` from the top: above it the heads of whatever stands side by side, below it what they
  * are the heads of. The line is drawn once, here, so the heads have none of their own.
  */
@@ -10,7 +11,7 @@
 .sh [hidden] { display: none; }
 .sh-sheet {
   position: relative; flex: 1; min-width: 0; display: flex; overflow: hidden;
-  background: var(--solid); box-shadow: 0 0 0 1px var(--hairline);
+  background: var(--bg); box-shadow: 0 0 0 1px var(--hairline);
 }
 .sh { --sh-top: 44px; }
 .sh:not(.phone)::after { content: ""; position: absolute; z-index: 1; top: calc(env(safe-area-inset-top) + var(--sh-top) - 1px); left: 0; right: 0; height: 1px; background: var(--hairline); pointer-events: none; }
@@ -125,7 +126,7 @@
 .sh-app { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .sh-app > :not(.sh-head) { flex: 1; min-height: 0; }
 .phone .sh-app .sh-frame { border-top: 1px solid var(--hairline); }
-.sh-frame { display: block; width: 100%; height: 100%; border: 0; background: var(--solid); }
+.sh-frame { display: block; width: 100%; height: 100%; border: 0; background: var(--bg); }
 .sh-own-tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; height: 100%; padding: 24px; text-align: center; }
 .sh-own-tab .sh-icon { --sh-size: 56px; }
 .sh-own-tab p { margin: 0 0 4px; }
@@ -236,7 +237,7 @@
 .phone .sh-group { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .phone .sh-group h2 { padding-top: 0; }
 .phone .sh-grid { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); }
-.phone .sh-pane { position: absolute; z-index: 4; inset: 0; width: auto; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--solid); }
+.phone .sh-pane { position: absolute; z-index: 4; inset: 0; width: auto; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--bg); }
 .phone .sh-pane-edge, .phone .sh-pane::before { display: none; }
 /* The same bar, on a second line. */
 .phone :is(.sh-head, .win-head):has(> .sh-bar-items) { flex-wrap: wrap; height: auto; min-height: 52px; padding-bottom: 6px; row-gap: 0; }
