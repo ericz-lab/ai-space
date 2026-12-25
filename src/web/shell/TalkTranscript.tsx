@@ -6,7 +6,7 @@ import { ChatCards, cardApp } from "../ChatCards.tsx";
 import { COUNT_ORDER, type DevTurn, type TurnCounts, turnChanges, turnCounts, turnDuration } from "../develop/develop-turns.ts";
 import type { SessionView } from "../develop/develop-api.ts";
 import type { RewindRecord } from "../develop/develop-rewind-api.ts";
-import { sessionPath } from "../develop/develop-rules.ts";
+import { inSession, sessionPath } from "../develop/develop-rules.ts";
 import { RewindMarker, placeMarkers } from "../develop/DevelopRewind.tsx";
 import type { Answer } from "../develop/transcript/ApprovalCard.tsx";
 import { TranscriptContext, noop, type TranscriptActions, useKeepPlace } from "../develop/transcript/context.ts";
@@ -254,7 +254,10 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
       openTab.current({ kind: "files", session: code });
     },
     onReview: code === null ? noop : () => openTab.current({ kind: "changes", session: code }),
-    ...(reach.sid ? { md: { localImage: (path) => `${reach.base}/sessions/${encodeURIComponent(reach.sid!)}/image?path=${encodeURIComponent(path)}` } } : {}),
+    md: {
+      ...(reach.sid ? { localImage: (path) => `${reach.base}/sessions/${encodeURIComponent(reach.sid!)}/image?path=${encodeURIComponent(path)}` } : {}),
+      ...(code === null ? {} : { opensFile: (path) => inSession(cwd, path) }),
+    },
   }), [cwd, code, reach.base, reach.sid]);
   const clean = useMemo(() => cleanFor(view.agent), [view.agent]);
   const all = useMemo(() => [...(history ?? []), ...(live ? [live] : [])], [history, live]);

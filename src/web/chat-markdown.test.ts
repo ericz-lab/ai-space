@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mdHtml } from "./chat-markdown.ts";
+import { fileTarget, mdHtml } from "./chat-markdown.ts";
 
 test("Markdown preserves numbered and nested lists, headings and quotes", () => {
   const html = mdHtml("# Title\n\n3. First\n   - Nested\n4. Second\n\n> Quote\n\n---");
@@ -40,8 +40,19 @@ test("a picture the reply names by its path on the agent's machine is shown thro
   expect(html).toContain(`<a href="${src}" target="_blank" rel="noopener noreferrer">Open it (1600 × 1200)</a>`);
   // Without a conversation to fetch through, or for a path that is no picture, the text stays as written.
   expect(mdHtml(reply)).toContain("![Terrain &amp; map](/home/eric/work/map_v2.png)");
-  expect(mdHtml("[notes](/home/eric/notes.txt)", { localImage })).toBe("<p>[notes](/home/eric/notes.txt)</p>");
   expect(mdHtml("![x](work/map.png)", { localImage })).toBe("<p>![x](work/map.png)</p>");
+});
+test("a file the reply links to is shown by its name, and is a button where it can be opened", () => {
+  expect(mdHtml("[中文 README](/Users/eric/ai-space/README.zh-CN.md)")).toBe('<p><span class="md-file" title="/Users/eric/ai-space/README.zh-CN.md">中文 README</span></p>');
+  expect(mdHtml("[a](</Users/eric/My Files/a.md>)")).toBe('<p><span class="md-file" title="/Users/eric/My Files/a.md">a</span></p>');
+  const opensFile = (path: string) => path.startsWith("src/");
+  expect(mdHtml("See [the map](src/map.ts:12), [notes](notes.md)", { opensFile })).toBe('<p>See <button type="button" class="md-file" title="src/map.ts" data-file="src/map.ts" data-line="12">the map</button>, <span class="md-file" title="notes.md">notes</span></p>');
+  expect(mdHtml('[x](src/"onclick="a.ts)', { opensFile })).toContain('data-file="src/&quot;onclick=&quot;a.ts"');
+  expect(fileTarget("/w/a.ts#L3-L9")).toEqual({ path: "/w/a.ts", line: 3 });
+  expect(mdHtml("[`src/index.ts`](/w/src/index.ts)")).toBe('<p><span class="md-file" title="/w/src/index.ts"><code>src/index.ts</code></span></p>');
+  // An address, an anchor or a bare word is no file.
+  for (const raw of ["javascript:alert.x", "mailto:a@b.c", "//evil.example/a", "#part", "word"]) expect(fileTarget(raw)).toBeNull();
+  expect(mdHtml("[bad](javascript:alert.x)")).toBe("<p>[bad](javascript:alert.x)</p>");
 });
 test("a picture on the web is shown as written; other schemes stay text", () => {
   expect(mdHtml("![chart](https://example.com/a.png?x=1&y=2)")).toContain('<img src="https://example.com/a.png?x=1&amp;y=2" alt="chart" loading="lazy">');

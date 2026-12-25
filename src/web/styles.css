@@ -1478,6 +1478,9 @@ a.chat-card-stat:hover { background: color-mix(in srgb, var(--text) 4%, var(--so
 .md ul, .md ol { margin: 4px 0; padding-left: 18px; }
 .md li { margin: 2px 0; }
 .md a { color: var(--link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--link) 35%, transparent); }
+/* A file a reply links to: its name, the path its title; pressable where it can be opened. */
+.md-file { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: inherit; text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; }
+button.md-file { color: var(--link); text-decoration-style: solid; cursor: pointer; }
 .md a.md-img { display: block; width: fit-content; max-width: 100%; margin: 8px 0; border: 0; }
 .md a.md-img img { display: block; max-width: min(100%, 560px); max-height: 420px; height: auto; border-radius: 10px; border: 1px solid var(--hairline); }
 .msg.user a { color: var(--link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--link) 35%, transparent); word-break: break-all; }

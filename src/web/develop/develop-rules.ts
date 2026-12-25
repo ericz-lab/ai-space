@@ -78,6 +78,9 @@ export function sessionPath(cwd: string, path: string): string {
   return root && p.startsWith(`${root}/`) ? p.slice(root.length + 1) : path;
 }
 
+/** Whether a file a reply names is one of the session's own, so the Files panel can open it. */
+export const inSession = (cwd: string, path: string): boolean => !!cwd && !/^(?:$|\/|~|\.\.(?:\/|$))/.test(sessionPath(cwd, path));
+
 /**
  * The turn snapshot (`refs/space/develop/<s>/<n>`, docs/develop.md#turn-snapshots) a transcript turn's
  * changes start from: the newest one taken at or before the turn began. A snapshot is taken as a

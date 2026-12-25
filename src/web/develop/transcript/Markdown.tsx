@@ -1,3 +1,4 @@
+import type { MouseEvent } from "react";
 import { mdHtml } from "../../chat-markdown.ts";
 import { useCopied } from "../../clipboard.ts";
 import { useLang } from "../../i18n.ts";
@@ -64,9 +65,13 @@ export function CodeBlock({ lang, code }: { lang: string; code: string }) {
 }
 
 export default function Markdown({ text, live }: { text: string; live?: boolean }) {
-  const { md } = useTranscriptActions();
+  const { md, onOpenFile } = useTranscriptActions();
+  const openFile = (e: MouseEvent) => {
+    const file = e.target instanceof Element ? e.target.closest<HTMLElement>("button[data-file]") : null;
+    if (file) onOpenFile(file.dataset.file!, Number(file.dataset.line) || undefined);
+  };
   return (
-    <div className={`md develop-md${live ? " live" : ""}`}>
+    <div className={`md develop-md${live ? " live" : ""}`} onClick={openFile}>
       {splitFences(text).map((p, i) => (p.kind === "code" ? <CodeBlock key={i} lang={p.lang} code={p.code} /> : <div key={i} dangerouslySetInnerHTML={{ __html: mdHtml(p.text, md) }} />))}
     </div>
   );
