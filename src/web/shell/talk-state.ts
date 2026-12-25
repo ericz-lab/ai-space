@@ -37,7 +37,7 @@ export type Reach = {
 export const STAND_IN = "new:";
 
 export const reachOf = (v: Pick<ConversationView, "id" | "source" | "agent" | "machine" | "sid" | "ref">, forkOf: string | null = null): Reach => ({
-  key: v.id, listed: !!v.id && !v.id.startsWith(STAND_IN) && !v.machine, source: v.source, agent: v.agent, machine: v.machine, base: agentPath(v.agent, v.machine), sid: v.sid, ref: v.ref, forkOf,
+  key: v.id, listed: !!v.id && !v.id.startsWith(STAND_IN), source: v.source, agent: v.agent, machine: v.machine, base: agentPath(v.agent, v.machine), sid: v.sid, ref: v.ref, forkOf,
 });
 
 // ------------------------------------------------------------------ this page's knowledge
@@ -122,15 +122,16 @@ export const conversationId = (machine: string | null, id: string) => (machine &
 
 /** Start a turn on a conversation; `run` is null when the Space starts it by itself (a topic's first order). */
 export async function startOn(c: Reach, settings: TurnSettings, turn: Turn, extra: Record<string, unknown> = {}): Promise<{ run: string | null; conversation: string | null }> {
-  if (c.source === "develop" && c.ref !== null) return { run: await startTurn({ id: c.ref, ...settings }, turn), conversation: null };
-  if (c.source === "topic" && !c.sid && c.ref !== null) {
+  // A peer's numbers are its own: there the conversation is named by its id, which that Space knows too.
+  if (c.source === "develop" && c.ref !== null && !c.machine) return { run: await startTurn({ id: c.ref, ...settings }, turn), conversation: null };
+  if (c.source === "topic" && !c.sid && c.ref !== null && !c.machine) {
     // The topic has no conversation yet: its lead gets the words as an order, with one picture (docs/orders.md).
     const image = turn.images[0];
     await sendJson("POST", "/api/orders", { text: turn.message, topic: c.ref, ...(image ? { image: { mediaType: image.mediaType, data: image.data } } : {}), ...(settings.model ? { model: settings.model } : {}), ...(settings.effort ? { effort: settings.effort } : {}), ...(settings.permission === "plan" ? { mode: "plan" } : {}) });
     return { run: null, conversation: null };
   }
-  // The Space knows the session's newest id better than a page that was left open.
-  const where = c.sid ? { sessionId: c.sid, ...(c.source === "chat" && c.listed ? { conversationId: c.key } : {}) } : c.forkOf ? { sessionId: c.forkOf, fork: true } : {};
+  // The Space knows the session's newest id better than a page that was left open, and a conversation whose first turn named none.
+  const where = c.forkOf && !c.sid ? { sessionId: c.forkOf, fork: true } : { ...(c.sid ? { sessionId: c.sid } : {}), ...(c.listed ? { conversationId: c.key } : {}) };
   // "Ask first" is said too: a turn without a mode takes the Space's level, which may be freer.
   const r = await startChat(c.base, { permissionMode: "default", ...extra, ...where }, settings, turn);
   return { run: r.runId, conversation: r.conversation ? conversationId(c.machine, r.conversation) : null };

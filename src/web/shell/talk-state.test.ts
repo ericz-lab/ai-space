@@ -47,6 +47,22 @@ describe("a message goes", () => {
     expect(conversationId("david", "david/u1")).toBe("david/u1");
   });
 
+  test("to a peer's topic or Develop session by its id, never to this Space's own of the same number", async () => {
+    answer = () => runAnswer("r1");
+    for (const [source, agent] of [["develop", "space/developer"], ["topic", "space/director"]] as const) {
+      calls = [];
+      await startOn(reachOf({ ...row, id: "david/u7", machine: "david", source, agent, sid: null, ref: 7 }), settings, say("hi"));
+      expect(calls).toMatchObject([{ path: `/api/peers/david/agents/${agent}/chat`, body: { conversationId: "david/u7" } }]);
+      expect(calls[0]!.body.develop).toBeUndefined();
+    }
+  });
+
+  test("to a listed chat whose first turn named no session", async () => {
+    answer = () => runAnswer("r1", "c1");
+    await startOn(reachOf({ ...row, sid: null }), settings, say("again"));
+    expect(calls[0]!.body).toMatchObject({ conversationId: "c1" });
+  });
+
   test("as a copy's first turn", async () => {
     answer = () => runAnswer("r1");
     await startOn(reachOf({ ...row, id: "", sid: null }, "s0"), settings, say("hi"));

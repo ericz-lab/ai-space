@@ -230,7 +230,7 @@ function Conversation({ view, compact }: { view: ConversationView; compact: bool
     <div className={`tk${compact ? " compact" : ""}`}>
       <TalkHead view={view} agent={agent} compact={compact} settings={settings} onSettings={change} session={session ?? sessionModel} jobs={jobs} onPatch={patch} {...(canFork ? { onFork: fork } : {})} menuAt={menuAt} onMenuAt={setMenuAt} />
       <TalkTranscript view={view} reach={reach} session={session} talk={talk} agent={agent} onAnswer={answer} onAllow={allow} {...(session ? { onRewind: setRewinding, rewinds: rewind.state?.rewinds } : {})} reveal={reveal} onRevealed={() => setReveal(null)} sent={sent}>
-        {view.source === "topic" && !reach.sid && view.ref !== null && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}
+        {view.source === "topic" && !reach.sid && view.ref !== null && !view.machine && <TopicOrders topic={view.ref} mark={view.lastActiveAt} />}
         {waiting.map((a, i) => (
           <div key={i} className="tk-waiting">
             <PersonMessage text={a.text} />
