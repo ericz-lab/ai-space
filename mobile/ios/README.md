@@ -1,10 +1,28 @@
 # ai-space for iPhone
 
-A native iOS client of a Space that already runs: a SwiftUI launcher over the Space's own catalogue, with the Space's pages in `WKWebView`. Nothing is installed or started on the server, and the app carries no token or deployment secret.
+A native iOS client of a Space that already runs. Its main screen is the Space's web shell ([docs/unified-shell.md](../../docs/unified-shell.md)) in a `WKWebView`; what belongs to the phone is native. A Space older than the shell keeps the SwiftUI launcher over its catalogue. Nothing is installed or started on the server, and the app carries no token or deployment secret.
 
 Status: built and exercised on a Mac as a Mac Catalyst app, and built with Xcode 27, development-signed, installed and launched on an iPhone 15 Pro running iOS 26.6.1. Device installation and launch are verified; the launcher has also been visually checked in the Simulator. The device interaction checks below remain outstanding. See [What has been checked](#what-has-been-checked).
 
+## The shell as the main screen
+
+`ShellView` shows `/next` from edge to edge, one retained web view per Space (`/` still gives this app's user agent the old panel, for copies of the app installed earlier). Which main screen a Space has is asked of `GET /api/conversations`: a list means the shell, a 404 the launcher, anything else (a sign-in, a gateway's error) no answer, so the last one stands (`SpaceFronts`, kept per Space). It is asked again when the app comes back, and a Space updated meanwhile changes over then.
+
+| Part | How |
+| --- | --- |
+| Links | `aispace://` links, quick actions, share results and pages of the panel lead to a place in the shell (`ShellAddress`: `#/inbox`, `#/app/<id>`, `#/tool/<name>`, `#/settings`, `#chat=<agent>&text=…`), set as the page's fragment, so a back swipe undoes it. A place asked for before the page is up, or before a sign-in, is gone to afterwards. |
+| New windows | A link or `window.open` to another page of the Space opens as an app tab, whose Return to Space leads back to the shell as it was. A place in the shell stays in the shell, an app's link to the panel returns to it, `/classic` opens as a tab, and another site goes to Safari (`ShellLinks`). |
+| Spaces | The last item of the shell's rail, `aispace://spaces`, opens a native sheet: the saved Spaces, open app tabs, Terminal, Remote Desktop, pending shares, language and permissions (iOS Settings), Sign Out. `aispace://terminal` and `aispace://desktop` open the native pages. Pages of the Space reach these by a tap only. |
+| Quick actions | The first four apps of the shell's rail (`GET /api/dashboards`). |
+| Screen | The page keeps clear of the bars itself (`env(safe-area-inset-*)`), and the web view ends where the keyboard begins. The page's scale is held, since a focused field under 16 pt would zoom it. The bars and native covers take the light or dark of the page's `theme-color`. |
+| Trouble | A page that does not load shows Retry and a way to the other Spaces. A web process iOS ended starts again at the place it was at. A sign-in on another host is shown under a bar naming it. |
+
+Not offered over the shell, though nothing of it was removed: the native library and screens, widgets, the desk pet, the native omnibox with its voice input (the shell's own microphone is used), and the native Inbox, Chat, Orders, App Store, Shortcuts and Settings, which the shell has.
+
 ## What it does
+
+The launcher's side of this table is what an older Space gets.
+
 
 | Area | In this version |
 | --- | --- |
@@ -40,7 +58,7 @@ mobile/ios/
     AppModel.swift       saved Spaces, sessions, what is on show, link routing
     DebugLaunch.swift    launch switches of debug builds (screens without touching the device)
     Core/                Foundation only: catalogue decoding, search, the host list and navigation
-                         rule, screens and their store, widget blocks, the Space's settings and the
+                         rule, the shell's addresses and links (ShellAddress), screens and their store, widget blocks, the Space's settings and the
                          shapes of its pages (HubModels), the catalogue cache, quick actions, the
                          terminal's key row (TerminalKeys, the table Android and the panel share),
                          the remote desktop's protocol, H.264 access units, rules and input mapping
@@ -51,7 +69,7 @@ mobile/ios/
                          Settings' (GatewayModels: the gateway's shapes and rules; StatusModels: uptime,
                          mesh, runtimes, speech, service controls, peer reach; AccountModels; ThemePrefs:
                          the panel's theme file; PackageRules: package and connection management)
-    Live/                CatalogueLoader (the Space's routes), SettingsLoader, HubStores (one store
+    Live/                CatalogueLoader (the Space's routes), SpaceFronts (shell or launcher), SettingsLoader, HubStores (one store
                          per page of the Space, and the chat), TerminalSession and TerminalStore (a shell's
                          ticket and socket, the open tabs), DesktopSession and DesktopStore (a remote
                          desktop session's socket and frames, the page's machines and choices),
@@ -68,7 +86,7 @@ mobile/ios/
                          Markdown, OmniboxRules, DesktopRules (inbox and `aispace://` links), PetRules,
                          NavigationPolicy, WebCookieSession
     Web/                 WebSession (WKWebView and its delegates), WebContainer
-    Views/               Home (library, screens, screen bar and editor), tiles, widget cards and
+    Views/               ShellView (the main screen) and SpacesSheet over it, Home (library, screens, screen bar and editor), tiles, widget cards and
                          their blocks, app page, panel, settings, the Space's pages (Hub*Views,
                          ChatView), the terminal (TerminalViews, TerminalSurface around SwiftTerm, and
                          TerminalKeyRow, the keys above the keyboard), the remote desktop
@@ -207,6 +225,10 @@ On macOS 27, Command Line Tools 27.0, Swift 6.4 (language mode 5), against a scr
 - App Store and Shortcuts, in the iPhone 18 Pro Simulator against a scratch Server (temporary HOME and workspace, `control-space up`) reading the real catalogue (24 apps), in English and Chinese, light and dark, with screenshots read back: the tiles with the Space's icons; the first-use card; Discover, Installed, Batch Install with its bar; `clock` installed from its details through the launch switch (the catalogue read again, Open, the tile pinned), then uninstalled from its tile's sheet (the apps route refused it as a package app, the package route removed it); Add App; Shortcuts with the calculator's form and a finished run's card. Not checked live: the trust and changed-source questions (the catalogue's publisher was trusted), an update and Update all (nothing was out of date), the badge above 0, the download progress line (the install took under 3 seconds), making an app with Studio and a link app, universal search's model row (the scratch Space has no model; it answered `failed`, shown as nothing), Retry on a run. Those are covered by the stores' tests against scripted answers.
 - Orders, in the iPhone 18 Pro Simulator against a scratch Server (temporary HOME and workspace, `control-space up`) with a researcher added through `/api/team` and topics, orders, delegations and schedules written into its database, in English and Chinese, light and dark, with screenshots read back: the topic list with its groups and a running delegation, a topic opened by the launch switch (its title bar, the queued chip, the waiting orders, the fallback when the conversation is not on the machine), the rail sheet, a finished delegation's brief and result, the board, Scheduled with its list and a proposal the scratch Space could not read (no model: the form came up filled), Settings with the team, New order with the `/` menu, and `aispace://open?app=orders`. Not checked live: a sent order, steering, queueing for real, approvals and questions, Stop, and the delegate's live conversation (the scratch Space has no signed-in runtime, so no turn runs); the actions on the rail, schedules and team were not tapped in the Simulator. Those are covered by the store's tests against scripted answers.
 - Settings parity (2026-12-08), against a scratch Server (`control-space up`: temporary HOME and workspace, external sign-in): through the client's own stores, a gateway provider added with a fake key (its key never returned by `GET /api/model/gateway`), the basic tier set and cleared, the provider removed with its key; a connection added (its token shown once), renamed, given a scope, turned off and removed; Status, Account, Tasks and Packages read; a theme file exported and imported back equal. In the iPhone 18 Pro Simulator, with screenshots read back: Gateway (English light, Chinese dark), Status with uptime, mesh and runtimes (English light), Packages (Chinese dark), Appearance (Chinese light), Account and General (English dark). Not checked live: changing the password and sessions (the scratch Server signs in externally, so the section is hidden as it should be), installing, rolling back or removing a package (no package file), a service control (no supervised unit), peers' tasks (no peer), the share sheet and document picker, and any tap in the Simulator (no tap tool): those are covered by the tests against scripted answers.
+
+- The shell as the main screen (2026-12-25), against a scratch Server (`control-space up`) with one app: the UIKit suite in the iPhone 18 Pro Simulator (links, tabs, `window.open`, the older Space), the start page there, and as the Catalyst app with captures read back the start page, an inbox link, an app tab from a new window, the Spaces sheet in English and Chinese, the native Terminal from its link, an unreachable Space, and a Space answering 404, which kept the launcher. The page at phone sizes, upright and on its side, was read in Chrome with this app's user agent and safe areas.
+
+Not checked for the shell on a screen: the software keyboard over the message box, rotation, the back swipe, the status bar's colour, the microphone prompt and the reload after a web process ends. An app framed in the shell cannot be seen here either: its session's cookie is `Secure`, and WebKit does not keep one from plain HTTP on loopback. It needs a Space on HTTPS.
 
 Not checked on a screen: the swipe between the pages, the long press on a screen and the menus it and the tiles bring up, and the sheet that rearranges a screen (gestures cannot be scripted, and what is presented over the window is not in the captures the debug build writes); their rules are tested, their drawing and feel are not.
 

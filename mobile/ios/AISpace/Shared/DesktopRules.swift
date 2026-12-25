@@ -48,6 +48,10 @@ enum DeepLink: Equatable {
     case open(app: String)
     case inbox
     case show
+    /// The app's own parts: the saved Spaces with what else the phone keeps, its terminal, its remote desktop.
+    case spaces
+    case terminal
+    case desktop
 
     static let scheme = "aispace"
 
@@ -67,6 +71,9 @@ enum DeepLink: Equatable {
             guard let app = q("app") else { return nil }
             self = .open(app: app)
         case "inbox": self = .inbox
+        case "spaces": self = .spaces
+        case "terminal": self = .terminal
+        case "desktop": self = .desktop
         case "", "show": self = .show
         default: return nil
         }
