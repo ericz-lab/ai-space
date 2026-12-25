@@ -81,8 +81,8 @@ export function layTurns(turns: DevTurn[], clean?: (text: string) => string): La
 
 /** The Director writes a status line the person does not need (docs/orders.md); every other agent's words stand. */
 export const cleanFor = (agent: string) => (agent === "space/director" ? liveWords : (x: string) => x);
-/** The person's words without the label an order carries. */
-export const personText = (turn: DevTurn): string | null => (turn.person === null ? null : personWords(turn.person) || turn.person);
+/** What was asked, without the label an order or a delegation's brief carries (agents/delegations.ts). */
+export const personText = (turn: DevTurn): string | null => (turn.person === null ? null : personWords(turn.person).replace(/^〔Delegation #\d+ · from [^〕]*〕\s*/, "") || turn.person);
 
 /**
  * The transcript with the turns seen here to their end: a turn it holds takes what only the stream

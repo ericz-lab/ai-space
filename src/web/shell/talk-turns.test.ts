@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import type { DevStep, DevTurn } from "../develop/develop-turns.ts";
-import { askWords, deniedTools, layTurn, layTurns, placeChildren, refusedCalls, showLines, splitAtRuns, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
+import { askWords, deniedTools, layTurn, layTurns, personText, placeChildren, refusedCalls, showLines, splitAtRuns, touchedApps, turnOfMessage, withEnded } from "./talk-turns.ts";
 
 const C1 = "component:0b9d5a10-0000-4000-8000-000000000001";
 let n = 0;
@@ -118,4 +118,9 @@ test("words sent after a stopped turn are not a part of it, so neither turn is d
   expect(split.map((t) => [t.person, t.steps.length])).toEqual([["build", 2], ["test", 2]]);
   expect(withEnded(split, seen).map((t) => t.person)).toEqual(["build", "test"]);
   expect(splitAtRuns(history, ["other"])).toEqual(history);
+});
+
+test("a brief is drawn without its label; a result keeps the line it is known by", () => {
+  expect(personText(turn("〔Delegation #3 · from the Director〕\nBuild it", []))).toBe("Build it");
+  expect(personText(turn("〔Delegation #3 · engineer · done〕\nBuilt", []))).toStartWith("〔Delegation #3");
 });
