@@ -47,6 +47,7 @@ function Board({ saved }: { saved: DashboardView }) {
   }, [editing]);
   const { ask, dialog } = useConfirm();
   const [said, say] = useState("");
+  const [notDeleted, setNotDeleted] = useState<string | null>(null);
   // While a card is carried or an edge pulled, the change is only drawn; it is saved when let go.
   const [trial, setTrial] = useState<DashboardItem[] | null>(null);
   const [carry, setCarry] = useState<Carry>(null);
@@ -174,9 +175,10 @@ function Board({ saved }: { saved: DashboardView }) {
   const del = async () => {
     if (!(await ask({ title: t("board.deleteAsk", { name: view.title }), body: t("board.deleteBody"), confirmLabel: t("board.delete"), danger: true }))) return;
     try {
+      setNotDeleted(null);
       await sendJson("DELETE", `/api/dashboards/${encodeURIComponent(view.id)}`);
     } catch (e) {
-      return say((e as Error).message);
+      return setNotDeleted((e as Error).message);
     }
     shell.go({ at: "dashboard", id: HOME_DASHBOARD });
     shell.reload();
@@ -218,6 +220,7 @@ function Board({ saved }: { saved: DashboardView }) {
           {draft.error && `: ${draft.error}`}
         </Notice>
       )}
+      {notDeleted !== null && <Notice tone="danger">{t("board.notDeleted", { error: notDeleted })}</Notice>}
       {!items.length && <EmptyState title={t("board.empty")} action={{ label: t("board.add"), onClick: () => (setEditing(true), setAdding(true)) }} />}
       <ul ref={grid} className={`bd-grid c${columns}${editing ? " editing" : ""}`}>
         {items.map((i, n) => {
