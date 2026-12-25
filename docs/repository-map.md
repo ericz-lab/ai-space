@@ -1113,7 +1113,7 @@ The unified shell (docs/unified-shell.md), what a browser gets at `/`, in one bu
 - `interface-data.ts` (the interface document in this page, docs/interface.md: kept, read, changed, undone, its news and notice) with `interface-rules.ts` (reading it, what opens first, moving a part, what is told: pure)
 - `Parts.tsx` (what stands in the four places), `InterfaceNotice.tsx` (an agent's change with Undo, the line of `?interface=default`), `InterfaceSettings.tsx` (its rows in Settings, Appearance)
 - `Permissions.tsx` with `perms-rules.ts` (Settings › Permissions; also in the older Settings)
-- `shell.css`, `talk.css`, `board.css`, `perms.css`, `interface.css` (text size, spacing, the rail's side and edge, parts); `strings/` (each part's words, en and zh, merged into the panel's dictionary); `test-lists.ts` (small lists for the tests)
+- `shell.css`, `talk.css`, `board.css`, `perms.css`, `interface.css` (text size, spacing, the rail's side and edge, parts), `tools.css` (the built-in pages in the shell's look); `strings/` (each part's words, en and zh, merged into the panel's dictionary); `test-lists.ts` (small lists for the tests)
 
 ### src/web/assistant-widget/
 

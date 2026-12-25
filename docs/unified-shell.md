@@ -108,6 +108,7 @@ How the shell looks, what its rail and start page show, and what stands in four 
 
 - **One colour of its own.** The default scheme, Plain, is greys with a single accent; an icon has its colours only where its app is open. Other schemes are in Settings ([interface.md](interface.md#colours)).
 - **One header.** An app's name and controls stand in the shell's bar, drawn by the shell from what the page marks ([app-spec.md](app-spec.md#the-system-bar)). Nothing floats over an app. An app that marks nothing keeps its own header under the bar.
+- **The built-in pages look like the rest of it** (`src/web/shell/tools.css`): Settings, the App Store, Orders, Develop, W-Pages, Shortcuts, Terminal, Remote Desktop, Tasks and Inbox have an app's head (icon, name, controls), stand on the sheet itself with hairlines between their parts and no box in a box, list their places in rows like the rail's, search in the same borderless field and take their colours from the scheme alone. A phone has the menu button in that head, never a row of its own above it. The old panel's windows keep their own look.
 - **Start** is a question and a box to write in, for the Space's assistant or another agent, with a few shortcuts.
 - **Clients** show this same page, so a Server update changes them all; what is native in each is in its own document ([electron-desktop.md](electron-desktop.md), [iOS](../mobile/ios/README.md), [Android](../mobile/android/README.md)).
 

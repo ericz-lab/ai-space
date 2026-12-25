@@ -199,10 +199,8 @@
 /* The old windows as pages: no frame of their own, their content at a readable width. */
 .win.win-embedded { flex: 1; width: 100%; height: auto; min-height: 0; max-width: none; max-height: none; border: 0; border-radius: 0; box-shadow: none; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .sh-tool .win-head { padding-left: calc(20px + var(--sh-lead, 0px)); }
-.sh-tool:is(.settings, .store, .shortcuts) .win-embedded > :not(.win-head) { width: min(100%, 1080px); align-self: center; }
+.sh-tool:is(.store, .shortcuts) .win-embedded > :not(.win-head) { width: min(100%, 1080px); align-self: center; }
 .sh-tool:is(.tasks, .inbox) .win-embedded > :not(.win-head) { width: min(100%, 760px); align-self: center; }
-/* Its frame has a head with the same name. */
-.sh-tool.pages .win-head { display: none; }
 /* No close button stands at their top right. */
 .sh-tool .tasks.orders :is(.orders-main-head, .orders-rail-head) { padding-right: 16px; }
 
@@ -212,10 +210,10 @@
 .phone .sh-sheet { flex-direction: column; margin: 0; border-radius: 0; box-shadow: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 /* A phone on its side can be wide enough for the rail, and a tablet has a status bar: the page keeps clear of both. */
 .sh:not(.phone) { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-.phone .sh-bar { flex: none; display: flex; justify-content: space-between; height: 44px; padding: 8px 12px; }
-.phone .own-head .sh-bar { position: absolute; z-index: 3; top: calc(4px + env(safe-area-inset-top)); left: env(safe-area-inset-left); }
+/* The menu button lies over the start of the page's own head, which leaves room for it (`--sh-lead`). */
+.phone .sh-bar { position: absolute; z-index: 3; top: calc(4px + env(safe-area-inset-top)); left: env(safe-area-inset-left); display: flex; padding: 8px 12px; }
 .phone .sh-all .sh-head { padding: 8px 16px 8px calc(16px + var(--sh-lead)); }
-.phone .own-head:has(.sh-all) .sh-bar { top: calc(7px + env(safe-area-inset-top)); }
+.phone .sh-sheet:has(.sh-all) .sh-bar { top: calc(7px + env(safe-area-inset-top)); }
 .phone .sh-all-body { padding: 16px 16px 48px; }
 .phone .sh-group { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .phone .sh-group h2 { padding-top: 0; }
@@ -223,10 +221,11 @@
 .phone .sh-pane { position: absolute; z-index: 4; inset: 0; width: auto; border: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--solid); }
 .phone .sh-pane-edge { display: none; }
 /* The same bar, on a second line. */
-.phone .sh-app .sh-head:has(.sh-bar-items) { flex-wrap: wrap; height: auto; min-height: 52px; padding-bottom: 6px; row-gap: 0; }
+.phone :is(.sh-head, .win-head):has(> .sh-bar-items) { flex-wrap: wrap; height: auto; min-height: 52px; padding-bottom: 6px; row-gap: 0; }
 .phone .sh-app .sh-head > :not(.sh-bar-items) { margin-block: 10px; }
-.phone .sh-app .sh-bar-items { order: 1; flex: 1 0 100%; margin: 0 0 0 calc(-8px - var(--sh-lead)); }
-.phone .sh-app .sh-bar-items::after { display: none; }
+.phone .win-head:has(> .sh-bar-items) > :not(.sh-bar-items) { min-height: 28px; align-items: center; margin-block: 12px 8px; }
+.phone .sh-bar-items { order: 1; flex: 1 0 100%; margin: 0 0 0 calc(-8px - var(--sh-lead)); }
+.phone .sh-bar-items::after { display: none; }
 .phone .sh-bar-items :is(button, .btn2, .icon-btn, select, .sh-bar-search) { height: 36px; }
 .phone .sh-bar-items .sh-bar-search { flex: 1 1 110px; width: auto; min-width: 110px; }
 .phone .sh-bar-search input { font-size: 16px; }

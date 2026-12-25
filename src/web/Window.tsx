@@ -164,6 +164,8 @@ export type WindowProps = {
   /** Shows the back button at the head's left. */
   onBack?: () => void;
   backLabel?: string;
+  /** What a framed page puts in the shell's bar, between the title and the actions (shell/AppBar.tsx). */
+  bar?: ReactNode;
   /** The head's right side, before the close button. */
   actions?: ReactNode;
   /** A step back inside the window on Escape; true when it took one (or the key belongs to what is inside). */
@@ -266,12 +268,14 @@ export function Window(p: WindowProps) {
         {p.head === "none" ? null : (
           <div className="win-head">
             {p.onBack && <IconButton icon="back" label={p.backLabel ?? t("common.back")} className="win-back" onClick={() => p.onBack?.()} />}
+            {info.icon}
             <div className="win-heading">
               <h2 className="win-title" id={titleId} title={p.title}>
                 {p.title}
               </h2>
               {p.subtitle ? <span className="win-sub">{p.subtitle}</span> : null}
             </div>
+            {p.bar}
             {p.actions && <div className="win-actions">{p.actions}</div>}
           </div>
         )}

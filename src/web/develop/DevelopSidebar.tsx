@@ -6,6 +6,7 @@ import { type SessionChoice, type Where, choiceBody, choiceKey, decodeChoice, en
 import { PERMISSION_KEYS, STATE_GLYPH, STATE_KEYS, type SideSort, crumbs, placesOf, rowModel, showsUnread, sidebarGroups, whereOf } from "./develop-rules.ts";
 import { useLang } from "../i18n.ts";
 import { reasonKey } from "../model-choices.tsx";
+import { usePage } from "../page-context.ts";
 import { EFFORT_KEY, EFFORTS } from "../run-options.ts";
 import { relTime } from "../format.ts";
 import { StatusGlyph } from "../OrdersBits.tsx";
@@ -306,6 +307,7 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
   onSort?: (s: SideSort) => void;
 }) {
   const { t } = useLang();
+  const { icon } = usePage();
   const [renaming, setRenaming] = useState<Rename | null>(null);
   const [filter, setFilter] = useState<SideFilter>("all");
   if (!projects) return <nav className="develop-side"><Loading /></nav>;
@@ -314,6 +316,7 @@ export default function DevelopSidebar({ projects, sessions, openId, archived, o
   return (
     <nav className="develop-side" aria-label={t("develop.sessions")}>
       <div className="develop-side-head">
+        {icon}
         <h2>{t("develop.title")}</h2>
         <div className="develop-head-icons">
           <ViewOptions archived={archived} onArchived={onArchived} sort={sort} onSort={onSort ?? (() => {})} />

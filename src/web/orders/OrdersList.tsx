@@ -4,6 +4,7 @@ import { dateTime, shortAgo } from "../format.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { Avatar, StatusGlyph, TeamContext } from "../OrdersBits.tsx";
 import { SearchField, Segmented } from "../Controls.tsx";
+import { usePage } from "../page-context.ts";
 import { EmptyState, Loading, Notice } from "../States.tsx";
 import { DELEGATION_GLYPH, delegateLabel, DIRECTOR_AGENT, EARLIER_FOLD, TOPIC_GLYPH, type GroupView, type OrdersView, type SeenRecord, type Selection, type TopicView, endedSplit, groupLine, groupMemberName, isUnread, leadOf, nameIn, runningDelegations, searchGroups, searchTopics, topicGroups, topicLine } from "../orders-rules.ts";
 
@@ -116,12 +117,14 @@ export default function OrdersList({ topics, groups = [], err, selection, onSele
       </div>
     );
   };
+  const { icon } = usePage();
   const shownGroups = searchGroups(groups, query);
   const groups_ = topicGroups(shown);
   const newGroupOn = topicsOn && selection?.kind === "newGroup";
   return (
     <>
       <div className="orders-side-head">
+        {icon}
         <b>{t("orders.title")}</b>
       </div>
       <Segmented

@@ -422,6 +422,8 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
             {/* The centre's tabs (Orca's tab row): the conversation with its state and title, the terminal, the preview, Split */}
             {session && <CentreStrip session={session} centre={centre} onPick={(x) => updateCentre((c) => pickTab(c, x))} onOpen={(x) => updateCentre((c) => showTab(c, x))} onClose={(x) => updateCentre((c) => closeTab(c, x))} onSplit={() => updateCentre(toggleSplit)} />}
             <div className="develop-head-title">
+              {/* The page's name in the shell on a phone, whose side column has it but is shut. */}
+              {!session && page.icon && <span className="develop-head-name">{page.icon}{t("develop.title")}</span>}
               {/* The session's title: the heading, shown on a phone, where the strip says Session */}
               {session && (
                 <h1 className="develop-head-tab" title={session.title || t("develop.untitled")}>

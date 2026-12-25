@@ -53,12 +53,6 @@ const NARROW_KEY = "shell-rail-narrow";
 /** Apps that stay loaded behind the page, so going to a conversation and back loses nothing in them. */
 const KEPT_APPS = 4;
 
-/**
- * Pages whose own head leaves room for the phone's menu button (`--sh-lead`, shell.css); the others
- * get a row for it above them.
- */
-const OWN_HEAD = (r: Route) => r.at === "start" || r.at === "talk" || r.at === "dashboard" || r.at === "app" || r.at === "all" || r.at === "inbox" || r.at === "settings" || (r.at === "tool" && r.name !== "orders" && r.name !== "develop" && r.name !== "pages");
-
 function usePhone(scale: number): boolean {
   const query = `(max-width: ${Math.round(WIDE * scale) - 1}px)`;
   const [phone, setPhone] = useState(() => typeof matchMedia === "function" && matchMedia(query).matches);
@@ -463,25 +457,19 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     />
   );
   const paneShown = pane.tabs.length > 0 && (!phone || over);
-  const floating = OWN_HEAD(route);
   return (
     <DirectContext.Provider value={direct}>
       <ShellContext.Provider value={api}>
         <PlainLine />
         <div className={`sh${phone ? " phone" : ""}${layout.railSide === "right" ? " rail-right" : ""}`}>
           {!phone && railBox}
-          <div className={`sh-sheet${floating ? " own-head" : ""}`} inert={drawer}>
+          <div className="sh-sheet" inert={drawer}>
             {phone && (
               <div className="sh-bar">
                 <button ref={menuButton} type="button" className="icon-btn" aria-label={t(waits ? "shell.menuWaiting" : "shell.menu")} aria-expanded={drawer} onClick={() => setDrawer(true)}>
                   <Glyph name="menu" size={16} weight={1.6} />
                   {waits && <i className="sh-dot" aria-hidden="true" />}
                 </button>
-                {!floating && pane.tabs.length > 0 && (
-                  <button type="button" className="icon-btn" aria-label={t("shell.pane")} onClick={() => setOver(true)}>
-                    <Glyph name="rail" size={16} weight={1.4} />
-                  </button>
-                )}
               </div>
             )}
             <main className="sh-main" inert={phone && paneShown}>
@@ -499,6 +487,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
                 go={go}
                 onClose={openNew}
                 run={run}
+                icons={data.builtins}
                 onInbox={badges.setInbox}
                 onStoreChange={storeChanged}
                 openUrl={(name) => linkOf(apps.find((a) => a.name === name && !a.peer && !a.connection))}

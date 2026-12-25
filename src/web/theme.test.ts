@@ -148,8 +148,8 @@ describe("orders palette contrast", () => {
     const body = css.slice(start, css.indexOf("\n}", start + 1));
     return Object.fromEntries([...body.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]!.trim()]));
   };
-  const light = block(".tasks.orders");
-  const schemes = { light, dark: { ...light, ...block(':root[data-theme="dark"] .tasks.orders') } };
+  const light = block(".tasks.orders:not(.win-embedded)");
+  const schemes = { light, dark: { ...light, ...block(':root[data-theme="dark"] .tasks.orders:not(.win-embedded)') } };
   const ratio = (a: string, b: string) => {
     const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
     return (hi! + 0.05) / (lo! + 0.05);

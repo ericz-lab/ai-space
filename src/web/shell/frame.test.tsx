@@ -4,7 +4,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { DEFAULT_INTERFACE } from "../../space/interface/types.ts";
 import { BUILTIN_ICONS } from "../../space/panel/builtin-icons.ts";
 import { type Key, type Lang, LangContext, translate } from "../i18n.ts";
-import { keyIsElsewhere } from "../page-context.ts";
+import { keyIsElsewhere, PageContext } from "../page-context.ts";
+import { pagesSrc } from "../Pages.tsx";
+import { Window } from "../Window.tsx";
 import All from "./All.tsx";
 import { BarItems } from "./AppBar.tsx";
 import AppView from "./AppView.tsx";
@@ -148,4 +150,17 @@ test("the system bar draws an app's controls in its own order: the way back, wor
   expect([...at].sort((a, b) => a - b)).toEqual(at);
   expect(html).not.toContain("javascript:");
   expect(draw(<BarItems send={noop} items={[]} />)).toBe("");
+});
+
+test("a built-in page has its icon, name and controls in one head", () => {
+  const shown = draw(
+    <PageContext.Provider value={{ page: "pages", embedded: true, icon: <i id="mark" /> }}>
+      <Window open onClose={noop} size="xl" title="W-Pages" bar={<i id="controls" />}>
+        <p />
+      </Window>
+    </PageContext.Provider>,
+  );
+  expect(shown.match(/id="(mark|controls)"|<h2/g)).toEqual(['id="mark"', "<h2", 'id="controls"']);
+  expect(pagesSrc({ lang: "en", scheme: "dark", accent: "x", shell: true })).toContain("shell=1");
+  expect(pagesSrc({ lang: "en", scheme: "dark", accent: "x" })).not.toContain("shell=1");
 });

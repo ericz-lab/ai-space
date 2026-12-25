@@ -1,0 +1,128 @@
+/*
+ * The built-in pages (Settings, the App Store, Orders, Develop, W-Pages, Shortcuts, Terminal, Remote Desktop, Tasks,
+ * Inbox) in the shell's look: a head as an app's, rows as the rail's, one kind of card, quiet fields. In a window of
+ * the old panel they keep their own (styles.css). Imported by ../styles.css.
+ */
+
+/* The head: the entry's icon and name, as over an app. */
+.sh-tool .win-head { gap: 10px; }
+.sh-tool :is(.win-head, .orders-side-head, .develop-side-head, .develop-head-name) > .sh-icon { background: none; }
+.sh-tool .win-heading { flex: 0 1 auto; }
+.sh-tool .win-actions { margin-left: auto; }
+.sh-tool :is(.win-title, .orders-side-head b, .develop-side-head h2) { font-size: 15px; font-weight: 650; }
+.sh-tool .win-head:has(.sh-bar-items) .win-heading { flex: none; }
+/* With no name beside it to choose, a list in a head is a quiet word and its arrow. */
+.sh-tool .setselect { height: var(--ctl-s); padding: 0 8px; border-color: transparent; border-radius: var(--radius-xs); background: none; font-size: 13px; }
+.sh-tool .setselect:hover:not(:disabled) { border-color: transparent; background: var(--fill-hover); }
+
+/* A column of places beside the page: the sheet's own ground and a hairline, its rows the rail's. */
+.sh-tool :is(.setnav, .orders-side, .develop-side) { padding: 12px; border-right: 1px solid var(--hairline); background: var(--solid); }
+.sh-tool.settings .setlayout { grid-template-columns: 240px minmax(0, 1fr); }
+.sh-tool :is(.setnav button, .orders-nav:not(.orders-topic, .orders-sub)) { min-height: var(--ctl-m); padding: 0 12px; gap: 12px; color: var(--text); font-size: 14px; font-weight: 400; }
+.sh-tool .setnav button svg { width: 17px; height: 17px; color: color-mix(in srgb, var(--text) 78%, transparent); }
+.sh-tool .setnav button[aria-current="page"] { font-weight: 600; }
+.sh-tool .orders-topic { padding: 8px 12px; font-size: 14px; }
+.sh-tool .develop-row-title { font-size: 14px; }
+.sh-tool .develop-row.on { background: var(--fill-on); box-shadow: none; }
+.sh-tool :is(.setnav-group, .orders-group-head, .orders-group-head:lang(en), .develop-group-head) { padding: 0 12px; margin: 16px 0 4px; font-size: 12px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--muted); }
+.sh-tool :is(.orders-side-head, .develop-side-head) { flex: none; gap: 10px; min-height: 28px; padding: 0 0 0 8px; border: 0; }
+.sh-tool .develop-side-head h2 { flex: 1; }
+.sh-tool .develop-side-head { margin-bottom: 8px; }
+.sh-tool :is(.develop-side-tools, .develop-side-list) { padding: 0; }
+.sh-tool .develop-side-tools { padding-bottom: 8px; }
+.sh-tool .develop-side-empty { padding: 12px; }
+/* Its parts are columns of the one sheet, not cards on it. */
+.sh-tool .develop-body :is(.develop-main, .develop-panels) { margin: 0; border-width: 0; border-radius: 0; background: var(--solid); }
+.sh:not(.phone) .sh-tool .develop-body .develop-panels { border-left: 1px solid var(--hairline); }
+.sh-tool .develop-statusbar { background: none; }
+.sh-tool .develop-side .develop-start-new.primary { flex: 1; justify-content: flex-start; gap: 12px; height: var(--ctl-m); padding: 0 12px; border-radius: var(--radius-xs); background: none; color: var(--text); font-size: 14px; font-weight: 600; }
+.sh-tool .develop-side .develop-start-new.primary:hover:not(:disabled) { background: var(--fill-hover); }
+
+/* Fields one looks for something in, and the chips and tabs that narrow or switch: as in an app's bar. */
+.sh-tool :is(.search, .develop-search input) { border-color: transparent; background: var(--fill-hover); }
+.sh-tool .develop-search input { height: var(--ctl-m); font-size: 14px; }
+.sh-tool :is(.search:focus-within, .develop-search input:focus-visible) { outline: 1px solid color-mix(in srgb, var(--text) 50%, transparent); outline-offset: -1px; }
+.sh-tool :is(.chip, .develop-filter button) { padding: 0 10px; border-color: transparent; border-radius: var(--radius-xs); background: none; color: var(--muted); font-size: 13px; }
+.sh-tool .tasks.orders .chip:not(.on, [aria-pressed="true"]) { border-color: transparent; }
+.sh-tool :is(.chip, .develop-filter button):hover:not(:disabled) { background: none; color: var(--text); }
+.sh-tool :is(.chip, .develop-filter button):is(.on, [aria-pressed="true"]) { background: var(--fill-on); color: var(--text); }
+.sh-tool .seg { padding: 0; gap: 2px; background: none; border-radius: 0; }
+.sh-tool .seg > :is(button, [role="tab"]) { padding: 0 10px; border-radius: var(--radius-xs); font-size: 13px; }
+.sh-tool .seg > :is(.on, [aria-selected="true"]) { background: var(--fill-on); box-shadow: none; font-weight: 500; }
+.sh-tool :is(.linkbtn, .desk-howto summary) { color: var(--muted); }
+.sh-tool .linkbtn:hover:not(:disabled) { color: var(--text); }
+
+/* Cards: one surface for something that is pressed as a whole, a hairline around the sheet's own colour. */
+.sh-tool :is(.sc-card, .sc-selected, .store-card, .desk-card, .desk-recent) { border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--solid); box-shadow: none; }
+.sh-tool :is(.sc-card, .desk-card.can, .store-card-main):hover:not(:disabled) { background: var(--fill-hover); box-shadow: none; transform: none; }
+.sh-tool .sc-card { padding: 12px 16px; }
+
+/* Headings of a page's parts. */
+.sh-tool :is(.sethead, .desk-h, .sc-h, .task-app) { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--muted); }
+
+.sh-tool .orders:is(.tasks) :is(.orders-worktrees-label, .orders-goal-label, .orders-rail-card-head, .orders-sched-kicker, .orders-head) { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--muted); }
+/* What stands beside a topic: parts between hairlines, not cards. */
+.sh-tool .orders-rail-body { gap: 0; padding: 0 4px 24px; }
+.sh-tool .orders-rail-card { padding: 8px 0; border: 0; border-radius: 0; background: none; }
+.sh-tool .orders-rail-card + .orders-rail-card { border-top: 1px solid var(--hairline); }
+
+/* Settings: rows between hairlines on the sheet, no boxes, the same in every section. */
+.sh-tool.settings .setbody { padding: 24px 32px calc(48px + env(safe-area-inset-bottom)); }
+.sh-tool.settings .setbody > * { width: 100%; max-width: 720px; margin-inline: auto; }
+.sh-tool .package-settings label > .setselect { display: flex; width: 100%; height: var(--ctl-m); border-color: var(--hairline); }
+.sh-tool .gw-role { padding: 0; border: 0; }
+.sh-tool .gw-role legend { padding: 0; }
+.sh-tool .setcard .setlink > span:first-child { color: var(--text); font-size: 14px; }
+.sh-tool .setpage-title { margin-block: 0 12px; font-size: 18px; font-weight: 600; color: var(--text); }
+.sh-tool :is(.setcard, .settings-detail .task-group, .settings-detail .usage-card) { border: 0; border-radius: 0; background: none; }
+.sh-tool .setcard + .setcard { margin-top: 32px; }
+.sh-tool .setcard .setrow { min-height: 52px; padding: 8px 0; font-size: 14px; }
+.sh-tool .setcard .setrow:hover { background: none; }
+.sh-tool .setcard .sethead { padding: 14px 0 6px; }
+.sh-tool .setcard > .sethead:first-child { border-top: 0; padding-top: 0; }
+.sh-tool .setcard .setnote { margin: 0 0 12px; max-width: 600px; font-size: 13px; line-height: 1.5; }
+.sh-tool .setcard :is(.setfield, .svcrow, .setbtns, .package-settings, .auth-change) { padding-inline: 0; }
+.sh-tool .setcard .setgroup { margin-inline: 0; }
+.sh-tool :is(.cli-table-wrap, .gw-pad, .gw-prov) { padding-inline: 0; }
+.sh-tool :is(.magpie-row, .gw-add) { margin-inline: 0; }
+.sh-tool .settings-detail :is(.task-app, .task-main, .task-model) { padding-inline: 0; }
+.sh-tool .settings-detail .task-group > .task-note { padding-inline: 0; }
+
+/* The other pages stand on the lines All has. */
+.sh-tool.store .store-bar { padding: 16px 32px; border: 0; }
+.sh-tool.store .store-body { padding: 8px 32px 48px; }
+.sh-tool.shortcuts .sc-body { padding: 24px 32px 48px; gap: 16px; }
+.sh-tool.desktop .desk-scroll { width: min(100%, 1080px); align-self: center; box-sizing: border-box; padding: 24px 32px; }
+.sh-tool.inbox .inbox-filters { padding: 16px 16px 8px; border: 0; }
+
+/* The terminal is the page, not a box on it. */
+.sh-tool.terminal { --term-bg: var(--solid); }
+.sh-tool .term-body { margin: 0; border: 0; border-radius: 0; background: var(--solid); }
+.sh-tool .term-pane { inset: 12px 12px 0 20px; }
+.sh-tool .term-tabs { margin: 8px 12px 0; }
+.sh-tool .term-note { padding-inline: 20px; }
+
+/* Orders: what starts one is a row, as the rail's New is; it asks as the start does. */
+.sh-tool .orders-side-head { margin-bottom: 6px; }
+.sh-tool .btn2.orders-new { justify-content: flex-start; gap: 12px; padding: 0 12px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text); font-size: 14px; font-weight: 600; }
+.sh-tool .btn2.orders-new:hover:not(:disabled) { background: var(--fill-hover); }
+.sh-tool .btn2.orders-new.on { background: var(--fill-on); box-shadow: none; }
+.sh-tool .orders-hero-to:is(.on, [aria-pressed="true"]) { border-color: transparent; background: var(--fill-on); box-shadow: none; }
+.sh-tool .orders-main-head { padding-left: 20px; }
+.sh-tool .orders-hero-ex { border-color: transparent; background: var(--fill-hover); }
+.sh-tool .orders-hero-ex:hover { border-color: transparent; background: var(--fill-on); }
+.sh-tool .orders-composer { border-radius: 22px; box-shadow: none; }
+
+.phone .sh-tool :is(.orders-side, .develop-side, .setnav) { border-right: 0; }
+.sh-tool .develop-head-name { display: none; align-items: center; gap: 10px; font-size: 15px; font-weight: 650; }
+.phone .sh-tool .develop-head-name { display: flex; }
+.phone .sh-tool .develop-head.no-session { border-bottom-color: var(--hairline); }
+.phone .sh-tool .develop-head.no-session .develop-drawer-btn { order: 1; margin: 0 -8px 0 0; }
+/* Every head that can stand at the page's corner leaves room for the menu button. */
+.phone .sh-tool .orders-side-head { min-height: 40px; margin-top: -6px; padding-left: calc(8px + var(--sh-lead)); }
+.phone .sh-tool .orders-body .orders-rail { z-index: auto; }
+.phone .sh-tool :is(.orders-main-head, .orders-rail-head) { padding-left: calc(16px + var(--sh-lead)); }
+.phone .sh-tool .develop-main .develop-head { min-height: 52px; padding: 8px 16px 8px calc(20px + var(--sh-lead)); }
+.phone .sh-tool.settings .setlayout { grid-template-columns: minmax(0, 1fr); }
+.phone .sh-tool.settings .setbody { padding: 16px 16px calc(32px + env(safe-area-inset-bottom)); }
+.phone .sh-tool:is(.store, .shortcuts, .desktop) :is(.store-bar, .store-body, .sc-body, .desk-scroll) { padding-inline: 16px; }

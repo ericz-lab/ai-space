@@ -3,6 +3,7 @@
 @import "./shell/board.css";
 @import "./shell/perms.css";
 @import "./shell/interface.css";
+@import "./shell/tools.css";
 /* Launcher-style panel, glassmorphism: translucent glass (rgba + blur + saturate), hairline
    borders, soft shadows, low-saturation aurora blobs behind. Details show in a glass pop-over
    on hover; the settings, chat and tasks are floating panels over a dimmed page; edit mode jiggles
@@ -2948,8 +2949,9 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
    theme preset or accent (docs/orders.md#the-page). Derived tokens are declared again too: a custom
    property's var() is resolved where it is declared, so :root's --faint or --tone-* would keep the panel's
    values. Light --muted is magpie's control grey (--ctl-fg), not its --muted (#85858d), which reaches only
-   3.3:1 on the ground; the panel's muted text keeps 4.5:1 (design-guidelines.md 9.2, theme.test.ts). */
-.tasks.orders {
+   3.3:1 on the ground; the panel's muted text keeps 4.5:1 (design-guidelines.md 9.2, theme.test.ts).
+   As a page of the shell it has the shell's colours, like every other page. */
+.tasks.orders:not(.win-embedded) {
   --bg: #f4f4f6; --panel: #f4f4f6; --solid: #ffffff; --glass: #f1f1f4; --glass-strong: #ffffff; --code-bg: #f9f9fb;
   --glass-border: #e3e3e8; --hairline: #e3e3e8;
   --text: #1c1c21; --muted: #63636b; --faint: #85858d; --inverse: #ffffff;
@@ -2968,7 +2970,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   --tone-warning: color-mix(in srgb, var(--warning) 84%, var(--text));
   color: var(--text); accent-color: var(--accent);
 }
-:root[data-theme="dark"] .tasks.orders {
+:root[data-theme="dark"] .tasks.orders:not(.win-embedded) {
   --bg: #1a1a1e; --panel: #1a1a1e; --solid: #232327; --glass: #2d2d33; --glass-strong: #232327; --code-bg: #1f1f23;
   --glass-border: #333339; --hairline: #333339;
   --text: #ededf1; --muted: #9c9ca6; --faint: #90909a; --inverse: #1a1a1e;
