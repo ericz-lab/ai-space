@@ -66,8 +66,8 @@ export type PlainBar = {
   onPill: (name: "model" | "effort") => void;
   /** Between attach and the permission: who answers, on the start. */
   before?: ReactNode;
-  /** Words to put in the box, once per `at`. */
-  prefill?: { text: string; at: number } | null;
+  /** Words to put in the box, once per `at`, after what is typed there; `before`: a sentence start, before it. */
+  prefill?: { text: string; before?: boolean; at: number } | null;
   autoFocus?: boolean;
   rows?: number;
 };
@@ -229,8 +229,17 @@ export default function DevelopComposer({
   };
   // Words put in from outside (a sentence start on the shell's start, a link's draft).
   const prefillAt = plain?.prefill?.at;
+  const prefilled = useRef<number>(undefined);
+  const lastPrefill = useRef("");
   useEffect(() => {
-    if (plain?.prefill && loadedFor === session.id) put(plain.prefill.text, plain.prefill.text.length);
+    const p = plain?.prefill;
+    if (!p || loadedFor !== session.id || prefilled.current === p.at) return;
+    prefilled.current = p.at;
+    // What the person typed stays: a sentence start goes before it, other words after it.
+    const own = text.trim() && text !== lastPrefill.current ? text : "";
+    const next = !own ? p.text : p.before ? `${p.text}${own}` : `${own.trimEnd()}\n${p.text}`;
+    lastPrefill.current = p.text;
+    put(next, next.length);
   }, [prefillAt, loadedFor]);
   const pickFile = (hit: FileHit) => {
     if (!token) return;
@@ -384,6 +393,7 @@ export default function DevelopComposer({
   const empty = !text.trim() && !images.length && !picks.length && !consoleNote;
   const sayLabel = t(running ? (canSteer ? "develop.add" : "develop.queued") : "develop.send");
   const listOpen = menu !== null && (menu === "/" ? true : files !== null || atQuery !== null);
+  const permission = <PillMenu {...pillProps("perm")} name={t("develop.permission")} icon={<Glyph name="shield" size={13} />} value={permWords.find((p) => p.value === session.permission)?.label ?? session.permission} items={permItems} onPick={(k) => onSettings({ permission: k as Permission })} className={`orders-pill-perm${session.permission === "full" ? " lit" : ""}`} />;
   return (
     <div className="develop-compose">
       {onQueueChange && <QueueList queue={queue} running={running} onChange={onQueueChange} onSendNow={(turn, i) => (running && !canSteer ? undefined : void sendQueued(turn, i))} />}
@@ -454,7 +464,7 @@ export default function DevelopComposer({
           value={text}
           disabled={session.missing}
           placeholder={plain?.placeholder ?? t(running ? "develop.sayRunning" : "develop.placeholder")}
-          aria-label={t("develop.say")}
+          aria-label={plain?.placeholder ?? t("develop.say")}
           aria-autocomplete="list"
           aria-expanded={listOpen}
           aria-controls={listOpen ? `develop-picker-${session.id}` : undefined}
@@ -481,12 +491,13 @@ export default function DevelopComposer({
         <div className="orders-composer-bar">
           <div className="orders-composer-tools">
             <button type="button" className="chat-attach" title={t("orders.attach")} aria-label={t("orders.attach")} onClick={() => pick.current?.click()}>
-              <Glyph name="attach" size={16} />
+              <Glyph name={plain ? "plus" : "attach"} size={16} />
             </button>
             {plain?.before}
-            <PillMenu {...pillProps("perm")} name={t("develop.permission")} icon={<Glyph name="shield" size={13} />} value={permWords.find((p) => p.value === session.permission)?.label ?? session.permission} items={permItems} onPick={(k) => onSettings({ permission: k as Permission })} className={`orders-pill-perm${session.permission === "full" ? " lit" : ""}`} />
+            {!plain?.before && permission}
           </div>
           <div className="orders-composer-send">
+            {plain?.before && permission}
             {/* The model on the right, beside send (as Orca has it); the permission stays with attach on the left */}
             {!plain && <PillMenu {...pillProps("model")} name={t("orders.team.model")} icon={<Glyph name="task" size={13} />} value={session.model ? (chosen?.model ?? session.model) : t("orders.model.pill")} title={chosen ? `${chosen.runtime} · ${chosen.model}` : (session.model ?? defaultModel)} items={modelItems} onPick={(k) => k !== (session.model ?? "") && onSettings({ model: k || null })} foot={modelFoot} className="orders-pill-model" />}
             {!plain && features?.effort !== false && <PillMenu {...pillProps("effort")} name={t("develop.effort")} icon={<Glyph name="gear" size={13} />} value={session.effort ? t(EFFORT_KEY[session.effort] ?? "orders.model.default") : t("develop.effort")} items={effortItems} onPick={(k) => onSettings({ effort: k || null })} className="orders-pill-effort" />}
