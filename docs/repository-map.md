@@ -1079,9 +1079,9 @@ The Remote Desktop window: another machine's screen in the panel (docs/desktop.m
 
 Space Tiles, the built-in apps' stylesheet (docs/ui-kit.md); `src/space/ui-kit.ts` serves it at `/_space/ui.css`, and the package gateway answers the same path.
 
-### src/web/shell/ (the conversation)
+### src/web/shell/
 
-What the shell shows of a conversation (docs/unified-shell.md#as-built-the-conversation), drawn with Develop's transcript, message box and panels:
+The conversation of the shell (docs/unified-shell.md#as-built-the-conversation), drawn with Develop's transcript, message box and panels:
 
 - `Talk.tsx` (any conversation by its id: its stream, messages, record and rewind; without an id the start), `Start.tsx` (the start: who answers, the first message, App, Dashboard and Project), `TalkHead.tsx` (the title and its menu), `TalkMenu.tsx` (a menu with sub-menus and its keys), `TalkComposer.tsx` (Develop's message box with one permission and one round button), `CodeTab.tsx` (Changes, Files, Terminal and Preview of a Develop session in the pane)
 - `TalkTranscript.tsx` (the turns, the line of their work, follow and jump to newest), `TalkBlocks.tsx` (a request to allow, a child conversation, a delivered result, an app to open; an agent's and an app's mark)
