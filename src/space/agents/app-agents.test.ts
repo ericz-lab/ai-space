@@ -2,12 +2,13 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { removeTemp } from "../testing.ts";
 import { AppRegistry } from "../panel/registry.ts";
 import { LayoutStore } from "../panel/layout.ts";
 import { claudeOnly } from "../runtimes/registry.ts";
 import { loadManifest } from "../manifest/manifest.ts";
+import { SPACE_ROOT } from "../paths.ts";
 import { workspacePaths } from "../workspace.ts";
 import { agentSkillsPrompt, resolveAgentSkills, skillMeta } from "../skills.ts";
 import { createAgentRoutes } from "./api.ts";
@@ -63,8 +64,10 @@ test("an app's token runs its own agent with its skills in the prompt, and nobod
   const cli = join(f.home, "fake.ts");
   await Bun.write(cli, `const args=process.argv.slice(2); const sid=crypto.randomUUID();
 console.log(JSON.stringify({type:"system",subtype:"init",session_id:sid}));
-console.log(JSON.stringify({type:"assistant",message:{content:[{type:"text",text:args[args.indexOf("--append-system-prompt")+1]+" AGENT="+process.env.SPACE_AGENT_ID}]}}));
+console.log(JSON.stringify({type:"assistant",message:{content:[{type:"text",text:args[args.indexOf("--append-system-prompt")+1]+" AGENT="+process.env.SPACE_AGENT_ID+" API="+process.env.SPACE_API_URL+" PATH="+process.env.PATH+";"}]}}));
 console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
+  // What the app's .env says about the Space, such as another Space's address, is not where its agent's commands go.
+  await Bun.write(join(f.board, ".env"), "SPACE_API_URL=http://127.0.0.1:8700\n");
   const registry = new AppRegistry();
   for (const d of [f.board, f.news, join(f.ws.apps, "other")]) await registry.set(await loadManifest(d));
   const db = new Database(":memory:");
@@ -72,7 +75,7 @@ console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
   const server = Bun.serve({
     port: 0, hostname: "127.0.0.1",
     routes: createAgentRoutes({
-      ws: f.ws, registry, layout: new LayoutStore(db), sessions: new SessionStore(db), runs: new RunRegistry(db), runtimes: claudeOnly([process.execPath, cli]), sharedSkills: f.shared,
+      ws: f.ws, registry, layout: new LayoutStore(db), sessions: new SessionStore(db), runs: new RunRegistry(db), runtimes: claudeOnly([process.execPath, cli]), sharedSkills: f.shared, apiUrl: "http://127.0.0.1:1",
       callerApp: async (req) => {
         const t = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
         return t ? tokens[t] ?? "" : null;
@@ -88,6 +91,8 @@ console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
     expect(text).toContain("board-edit (board)");
     expect(text).toContain("news-search (news)");
     expect(text).toContain("AGENT=board/analyst"); // the turn knows which agent it is
+    expect(text).toContain("API=http://127.0.0.1:1 ");
+    expect(text).toContain(JSON.stringify(`PATH=${join(SPACE_ROOT, "bin")}${delimiter}`).slice(1, -1)); // its `space` is this Server's
     expect((await chat("other/helper", "tok-board")).status).toBe(403);
     expect((await chat("board/analyst", "tok-other")).status).toBe(403);
     expect((await chat("board/analyst", "not-an-app")).status).toBe(403);

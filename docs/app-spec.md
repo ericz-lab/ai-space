@@ -764,7 +764,7 @@ Environment, always:
 | `SPACE_NAME` | What this space calls itself ([machines.md](machines.md)); the name a hub and other machines know it by. Written to `space.env`. |
 | `SPACE_APP_TOKEN` | Per-app bearer token for the Space API; identifies the app on `POST /api/notify`, `POST /api/events`, `GET /api/events/stream`, `POST /api/call/*`, `POST /api/model/run`, `/api/speech/*`, `/api/agents/*`, the `/api/chat/*` routes, and app-readable read endpoints (`GET /api/apps`, `/api/services`, `/api/peers`, `/api/checks`, `/api/space/uptime`). Written to `space.env`. |
 | `PORT` | For services, and for the app's http and command tasks: the declared `service.port`. |
-| `SPACE_AGENT_ID` | For an agent's chat turn: the agent's id, `<app>/<agent>`. A command the agent runs can record it next to the runtime's own session id, so that an app allowed to reach that agent can continue the conversation later. |
+| `SPACE_AGENT_ID` | For an agent's chat turn: the agent's id, `<app>/<agent>`. A command the agent runs can record it next to the runtime's own session id, so that an app allowed to reach that agent can continue the conversation later. The turn's `SPACE_API_URL` is this Space's own, whatever a `.env` says, and its `PATH` starts with this Server's `bin/`, so `space` in a turn is always this Space's. |
 | `SPACE_TRIGGER` | For task runs: `schedule`, `manual` or `event`. With events, `SPACE_EVENT` (the latest) and `SPACE_EVENTS` (all, or past 100 KB the newest that fit, with `SPACE_EVENTS_TRUNCATED` counting the rest; [scheduler.md](scheduler.md#what-a-run-sees)) as JSON. |
 
 Environment, when declared: `DATABASE_URL` (or `DATABASE_URL_<NAME>` for several), `BLOB_URL`, `S3_*`.

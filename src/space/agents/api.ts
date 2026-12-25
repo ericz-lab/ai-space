@@ -11,7 +11,7 @@ import { skillContext } from "./skill-context.ts";
 import { agentSkillsPrompt, resolveAgentSkills } from "../skills.ts";
 import { Database } from "bun:sqlite";
 import { mkdir, realpath } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import type { AppCapabilities } from "../bus/bus.ts";
 import { capabilitiesPrompt } from "../bus/prompt.ts";
 import { type IconPacks, applyToAgent } from "../panel/icons.ts";
@@ -45,6 +45,8 @@ import { namesPath, replyImage, replyImageType } from "./reply-images.ts";
 import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, DIRECTOR_TOOLS, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions } from "./builtin.ts";
 import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
 import { error, json, type Handler } from "../http.ts";
+import { pathOf, withPath } from "../host-tools.ts";
+import { SPACE_ROOT } from "../paths.ts";
 
 /**
  * HTTP surface for agents, shaped as a Bun.serve `routes` table.
@@ -748,7 +750,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const permissionMode = typeof body.permissionMode === "string" ? body.permissionMode : undefined;
         if (body.effort !== undefined && !(CHAT_EFFORTS as readonly unknown[]).includes(body.effort)) return error(400, `effort must be one of ${CHAT_EFFORTS.join(", ")}`);
         const effort = body.effort as ChatEffort | undefined;
-        const env: Record<string, string | undefined> = {
+        let env: Record<string, string | undefined> = {
           ...process.env,
           // A Develop session's directory is the person's project, not an app: its .env is not the agent's.
           ...(developer ? {} : await loadAppEnv(agent.cwd)),
@@ -756,6 +758,12 @@ export function createAgents(opts: AgentsApiOptions): Agents {
           // Which agent this turn is, for a command the agent runs that wants to return to this conversation later.
           SPACE_AGENT_ID: agent.id,
         };
+        // A turn's `space` command is this Server's own and reaches this Space, whatever the workspace's `.env` or the
+        // service manager's PATH say.
+        if (opts.apiUrl) env.SPACE_API_URL = opts.apiUrl;
+        const path = pathOf(env);
+        const bin = join(SPACE_ROOT, "bin");
+        if (path !== undefined && !path.split(delimiter).includes(bin)) env = withPath(env, `${bin}${delimiter}${path}`);
         // A turn of an agent that may delegate gets its run token (docs/orders.md#who-may-call), and a delegate's turn
         // one for `space worktree` (docs/worktrees.md#who-may-call); no other turn does.
         delete env.SPACE_RUN_TOKEN;
