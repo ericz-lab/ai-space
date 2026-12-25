@@ -14,7 +14,7 @@ import { checkSpace } from "./features/connections.ts";
 import { FileCache, JsonFile } from "./files.ts";
 import { FirstLaunch } from "./first-launch.ts";
 import { LocalSpace } from "./local-space.ts";
-import { pastAccess, SpaceMonitor } from "./monitor.ts";
+import { frontOf, pastAccess, SpaceMonitor } from "./monitor.ts";
 import { pageHash, panelScript } from "./panel-commands.ts";
 import { longStream, type ProxyFetch, proxy } from "./proxy.ts";
 import { SpaceClient } from "./space-client.ts";
@@ -151,6 +151,32 @@ describe("space client and monitor", () => {
     expect(m.live).toMatchObject({ unread: 4, running: [{ agent: "notes/writer" }] });
     expect(fake.hits.at(-1)!.ua).toContain("AISpaceDesktop/");
     fake.unread = 3;
+  });
+  test("which front end a Space has: asked once per version, kept for the next start, and never lost to an error", async () => {
+    fake.setMode("ready");
+    expect(frontOf(200, "text/html;charset=utf-8")).toBe("shell");
+    expect(frontOf(404, "application/json")).toBe("classic");
+    for (const [status, type] of [[200, "application/json"], [302, ""], [502, "text/html"], [401, "application/json"]] as const) expect(frontOf(status, type)).toBeUndefined();
+    const cache = new FileCache(join(dir, "front"));
+    const m = new SpaceMonitor(new SpaceClient(fake.url, jar()), { cache });
+    await m.look();
+    expect(m.front).toBe("classic");
+    fake.shell = true;
+    await m.look();
+    expect(m.front).toBe("shell");
+    const asks = () => fake.hits.filter((h) => h.path === "/next").length;
+    const before = asks();
+    await m.look();
+    expect(asks()).toBe(before);
+    // The next start, with the Space out of reach.
+    const next = new SpaceMonitor(new SpaceClient("http://127.0.0.1:1", jar(), 2000), { cache });
+    await next.look();
+    expect(next.front).toBe("shell");
+    // An older Server put back: its page says so (`doubtFront`).
+    fake.shell = false;
+    m.doubtFront();
+    await m.look();
+    expect(m.front).toBe("classic");
   });
   test("a fresh look after a change reads after it, even while a look is under way", async () => {
     fake.setMode("ready");
