@@ -37,6 +37,8 @@ export type RailProps = {
   onWidth?: (px: number) => void;
   onNew: () => void;
   onSearch: () => void;
+  /** The window's top over the open rail, in the desktop client. */
+  top?: React.ReactNode;
   onOpen: (e: Entry) => void;
   /** An entry's menu, with what moves its row among it. */
   entryMenu: (e: Entry, moves: MenuItem[]) => MenuItem[];
@@ -117,6 +119,7 @@ export function Rail(p: RailProps) {
   );
   return (
     <nav ref={root} className={`sh-rail${p.narrow ? " narrow" : ""}${width === null ? "" : " sizing"}`} style={{ "--sh-rail": `${width ?? layout.railWidth}px` } as React.CSSProperties} aria-label={t("shell.nav")} onKeyDown={(e) => rowKeys(e, root, ".sh-row-main, .sh-foot-item")}>
+      {p.top}
       <div className="sh-rail-head">
         <a className="sh-new" href={routeHash({ at: "start" })} title={p.narrow ? t("shell.new") : undefined} aria-current={route.at === "start" && !route.agent ? "page" : undefined} onClick={(e) => plainClick(e, p.onNew)}>
           <Glyph name="compose" size={16} weight={1.4} />

@@ -38,6 +38,10 @@
 .sh-tool .develop-side .develop-start-new.primary { flex: 1; justify-content: flex-start; gap: 12px; height: var(--ctl-m); padding: 0 12px; border-radius: var(--radius-xs); background: none; color: var(--text); font-size: 14px; font-weight: 600; }
 .sh-tool .develop-side .develop-start-new.primary:hover:not(:disabled) { background: var(--fill-hover); }
 
+/* Each column's head stands above the shell's line (shell.css). */
+.sh:not(.phone) .sh-tool :is(.orders-side-head, .develop-side-head, .orders-main-head, .orders-rail-head, .develop-head) { box-sizing: border-box; height: var(--sh-top); min-height: 0; padding-block: 0; border-bottom: 0; }
+.sh:not(.phone) .sh-tool :is(.orders-side-head, .develop-side-head) { margin: -12px -12px 12px; padding: 0 12px 0 calc(20px + var(--sh-lead, 0px)); }
+
 /* Fields one looks for something in, and the chips and tabs that narrow or switch: as in an app's bar. */
 .sh-tool :is(.search, .develop-search input) { border-color: transparent; background: var(--fill-hover); }
 .sh-tool .develop-search input { height: var(--ctl-m); font-size: 14px; }

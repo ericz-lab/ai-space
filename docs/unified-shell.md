@@ -102,6 +102,8 @@ Read at `earendil-works/pi` commit `cd9c7cd` (2026-12-25), `apps/roam`; MIT lice
 
 Orders' voice capture, schedules, goals and races stay features of the Server. A captured order becomes a message in a Space conversation, chosen by the same topic routing.
 
+**One line runs across the window** (`--sh-top` in `src/web/shell/shell.css`): above it the heads (the rail's, the page's, the pane's), below it what they are about. A page adds no head or line of its own at that height. In the desktop client on macOS these heads are the window's title bar ([one head](electron-desktop.md#one-head)).
+
 How the shell looks, what its rail and start page show, and what stands in four fixed places of it can be changed in Settings or by asking an agent: [interface.md](interface.md).
 
 ### As built: how it looks

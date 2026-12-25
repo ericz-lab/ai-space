@@ -29,6 +29,7 @@ const GLYPHS = {
   question: <><circle cx="8" cy="8" r="6.3" /><path d="M6.2 6.3C6.2 5.2 7 4.5 8 4.5S9.8 5.2 9.8 6.2C9.8 7.5 8 7.7 8 9.1" /><path d="M8 11.3V11.4" /></>,
   plus: <><path d="M8 3V13" /><path d="M3 8H13" /></>,
   minus: <path d="M3 8H13" />,
+  forward: <path d="M6 3.4L10.2 7.6C10.4 7.8 10.4 8.2 10.2 8.4L6 12.6" />,
   close: <><path d="M4 4L12 12" /><path d="M12 4L4 12" /></>,
   gear: <><circle cx="8" cy="8" r="2.2" /><path d="M8 1.6V3.2M8 12.8V14.4M1.6 8H3.2M12.8 8H14.4M3.5 3.5L4.6 4.6M11.4 11.4L12.5 12.5M3.5 12.5L4.6 11.4M11.4 4.6L12.5 3.5" /></>,
   check: <path d="M3.2 8.4L6.4 11.4L12.8 4.6" />,

@@ -4,13 +4,14 @@
  * back, forward and a reload work, and gives both to its regions (context.ts). The old panel's links
  * and pages lead to the same things here, or to that panel (shell-rules.ts `oldAddress`).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { decodeValue, fieldsOrNull } from "../../space/decode.ts";
 import { type AppInfo, type UsageKind, sendJson } from "../api.ts";
 import type { CatalogChange } from "../AppCatalog.tsx";
 import { AddForm, UninstallForm } from "../AppForms.tsx";
 import { Toast } from "../Controls.tsx";
+import { pageZoom } from "../zoom.ts";
 import { DirectContext, appHref, directLinks, loadDirectOpen, loadMeshOpen, meshLinks, useDirectSpaces } from "../direct.ts";
 import { SHELL_PATH } from "../front.ts";
 import { Glyph } from "../Glyph.tsx";
@@ -24,6 +25,7 @@ import { stored } from "../storage.ts";
 import { textScale, toHex, useAccentParam, useAppearance } from "../theme.ts";
 import All from "./All.tsx";
 import AppView from "./AppView.tsx";
+import { HEAD_ATTR, useClientWindow } from "./client-window.ts";
 import { type ShellApi, ShellContext } from "./context.ts";
 import Dashboard from "./Dashboard.tsx";
 import { type Entry, appAgent, entries as allEntries, pageOfAll, pinnedEntries, settingsEntries } from "./entries.tsx";
@@ -44,6 +46,7 @@ import Talk from "./Talk.tsx";
 import { primeStart, putWords, revealIn } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
 import ToolView from "./ToolView.tsx";
+import WindowTop from "./WindowTop.tsx";
 
 /** On a page narrower than this, more with larger text, the rail is a drawer and the right pane covers the page. */
 const WIDE = 900;
@@ -433,12 +436,26 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   };
   const api: ShellApi = { route, go, apps, agents, conversations, machines: data.machines, dashboards, rail, setRail, reload, openTab, loaded, returns: data.returns, putDraft, appUrl };
   const waits = somethingWaits(conversations);
+  const given = useClientWindow();
+  // The drawer's page keeps the client's bar: its head has no room for both.
+  const client = phone || iface.plain ? null : given;
+  const drawsTop = client !== null;
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const sh = root.querySelector<HTMLElement>(".sh");
+    if (!drawsTop || !sh) return;
+    root.setAttribute(HEAD_ATTR, String(Math.round(parseFloat(getComputedStyle(sh).getPropertyValue("--sh-top")) * pageZoom())));
+    return () => root.removeAttribute(HEAD_ATTR);
+  }, [drawsTop, appearance]);
+  const railRight = layout.railSide === "right";
+  const topAlone = narrow || railRight;
   const railBox = (
     <Rail
       pins={pins}
       badges={counts}
       unread={badges.inbox?.unread ?? 0}
       narrow={!phone && narrow}
+      top={client && !topAlone && <WindowTop client={client} alone={false} />}
       layout={layout}
       {...(phone || iface.plain ? {} : { onWidth: (railWidth: number) => changeInterface(() => ({ layout: { railWidth } })) })}
       onNarrow={(on) => (phone ? setDrawer(false) : setNarrow(on))}
@@ -461,7 +478,8 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     <DirectContext.Provider value={direct}>
       <ShellContext.Provider value={api}>
         <PlainLine />
-        <div className={`sh${phone ? " phone" : ""}${layout.railSide === "right" ? " rail-right" : ""}`}>
+        <div className={`sh${phone ? " phone" : ""}${railRight ? " rail-right" : ""}${client ? " in-client" : ""}${client && narrow && !railRight ? " slim" : ""}`}>
+          {client && topAlone && <WindowTop client={client} alone />}
           {!phone && railBox}
           <div className="sh-sheet" inert={drawer}>
             {phone && (
