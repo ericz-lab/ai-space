@@ -16,7 +16,7 @@ English is the default language of this repository. Write code identifiers, comm
 
 - Keep changes focused on one problem.
 - Prefer the patterns nearby over new abstractions.
-- Avoid unrelated formatting, renames, dependency changes, or broad rewrites.
+- Avoid unrelated formatting, renames, dependency changes, broad rewrites.
 - Add or update tests when behavior changes.
 - Update docs when setup, commands, or user-facing behavior changes.
 - Follow [docs/time.md](docs/time.md) when creating or changing time fields, date inputs, scheduling or calendar-based reports, also in contracts for apps.
@@ -154,4 +154,4 @@ Some directories have checks of their own, outside `bun run check`; their caveat
 - Do not add dependencies without clear project benefit.
 - Do not commit `.env` files, secrets, tokens, or personal data.
 - Do not overwrite remote branches with `git push --force`; use `--force-with-lease` when a rewrite is intended.
-- Do not ignore review feedback; decline out-of-scope suggestions with a reason. A finding that recurs usually indicates a design issue: fix the root cause.
+- Do not ignore review feedback; decline out-of-scope ones with a reason. A finding that recurs usually indicates a design issue: fix the root cause.
