@@ -95,7 +95,7 @@ Application code remains in `apps/<app>` and state in `data/<app>`; development 
 
 ## Lifecycle and gateway
 
-The host serves static applications and activates processes on demand. Active requests, streaming connections and background work hold leases; closing one browser tab cannot kill work used by another. Task-only apps are awakened by the scheduler without a page or permanent app service. Tasks run only where the application is installed, never on machines displaying its catalogue.
+The host serves static applications and activates processes on demand. Active requests, streaming connections and background work hold leases; closing one browser tab cannot kill work used by another. A version change is refused while a request, a task or an agent's turn holds one, but not for a page left open: its event streams (`GET`, `text/event-stream`) and WebSockets are closed in order, and the page opens them again on the new version. Task-only apps are awakened by the scheduler without a page or permanent app service. Tasks run only where the application is installed, never on machines displaying its catalogue.
 
 The gateway resolves a logical entry using installation identity, checks grants at the owning Space, activates if necessary and serves or proxies the result. It must support HTML, resources, API methods, uploads, redirects, SSE and WebSocket. It must isolate application origins/storage and preserve authentication and CSRF boundaries. A naive path prefix under the operator panel's origin is not an acceptable substitute. Caddy is an optional TLS/domain edge; removing it does not remove the obligation to implement isolation, certificate handling or routing. Offline local access cannot depend on public DNS or an online certificate service.
 

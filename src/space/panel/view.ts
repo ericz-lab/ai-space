@@ -31,6 +31,8 @@ export type AgentView = {
   modelOptions?: { value: string; runtime: string; tier: "basic" | "junior" | "intermediate" | "advanced"; model: string; unavailable?: "signed-out" | "offline" }[];
   /** Set on a peer's agent while the peer does not answer: the entry is its last snapshot (docs/peers.md#agents-on-several-machines). */
   stale?: boolean;
+  /** The assistant of an app that declares no agent (agents/implicit.ts); listed only when asked for. */
+  implicit?: true;
 };
 
 export type AppView = {

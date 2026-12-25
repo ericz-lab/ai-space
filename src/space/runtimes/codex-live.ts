@@ -24,7 +24,7 @@ type Sandbox = { mode: "read-only" | "workspace-write" | "danger-full-access"; p
 export function codexLivePolicy(permissionMode: string | undefined, addDirs: string[] = []): { approvalPolicy: "on-request" | "never"; sandbox: Sandbox } {
   if (permissionMode === "bypassPermissions") return { approvalPolicy: "never", sandbox: { mode: "danger-full-access", policy: { type: "dangerFullAccess" } } };
   if (permissionMode === "acceptEdits") {
-    // The turn's extra directories (its memory) join the workspace as writable roots.
+    // The turn's extra directories (its memory, its app's source) join the workspace as writable roots.
     return { approvalPolicy: "on-request", sandbox: { mode: "workspace-write", policy: { type: "workspaceWrite", writableRoots: [...addDirs], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false } } };
   }
   const readOnly = { mode: "read-only" as const, policy: { type: "readOnly", networkAccess: false } };
@@ -116,7 +116,7 @@ export class CodexLive implements LiveProcess {
       cb.onSession?.(threadId);
       cb.onEvent(JSON.stringify({ type: "system", subtype: "init", session_id: threadId, model: turn.model ?? "codex" }));
       if (t.stopping) return this.endTurn("stopped");
-      const { approvalPolicy, sandbox } = codexLivePolicy(turn.permissionMode, turn.addDirs);
+      const { approvalPolicy, sandbox } = codexLivePolicy(turn.permissionMode, [...(turn.addDirs ?? []), ...(turn.workDirs ?? [])]);
       const result = await this.call("turn/start", {
         threadId,
         input: await this.input(turn),
@@ -202,7 +202,7 @@ export class CodexLive implements LiveProcess {
     await this.call("initialize", { clientInfo: { name: "ai_space", title: "ai-space", version: "1.0" } });
     this.write({ method: "initialized", params: {} });
     const t = this.first;
-    const { approvalPolicy, sandbox } = codexLivePolicy(t.permissionMode, t.addDirs);
+    const { approvalPolicy, sandbox } = codexLivePolicy(t.permissionMode, [...(t.addDirs ?? []), ...(t.workDirs ?? [])]);
     const params = {
       cwd: t.cwd,
       approvalPolicy,

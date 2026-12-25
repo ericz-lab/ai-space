@@ -70,8 +70,11 @@ export async function* socketFrames(stream: ReadableStream<Uint8Array>): AsyncGe
 
 export function safeCloseCode(code: number): number { return code === 1000 || code >= 3000 && code <= 4999 ? code : 4002; }
 
-/** A WebSocket becomes a framed duplex stream so the same channel works through outbound-only peers. */
-export async function processSocket(url: string, headers: Headers, input: ReadableStream<Uint8Array> | null, signal: AbortSignal, release: () => void): Promise<Response> {
+/**
+ * A WebSocket becomes a framed duplex stream so the same channel works through outbound-only peers.
+ * `ending` is given, once the socket is open, the way to close it for both ends (the app changes version).
+ */
+export async function processSocket(url: string, headers: Headers, input: ReadableStream<Uint8Array> | null, signal: AbortSignal, release: () => void, ending?: (end: () => void) => void): Promise<Response> {
   if (!input) { release(); throw new Error("socket input stream is required"); }
   const protocols = (headers.get("sec-websocket-protocol") ?? "").split(",").map((p) => p.trim()).filter(Boolean);
   headers.delete("sec-websocket-protocol");
@@ -99,6 +102,7 @@ export async function processSocket(url: string, headers: Headers, input: Readab
   if (signal.aborted) abort();
   try { await opened; }
   catch (e) { clearTimeout(timer); signal.removeEventListener("abort", abort); socket.close(); release(); throw e; }
+  ending?.(() => { socket.close(4002, "new version"); output.push({ kind: "close", code: 4002, reason: "new version" }); output.end(); release(); });
   void (async () => {
     try {
       for await (const frame of socketFrames(input)) {

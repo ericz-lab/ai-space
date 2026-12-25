@@ -1,4 +1,5 @@
 import { join, resolve, sep } from "node:path";
+import { agentOf } from "../agents/implicit.ts";
 import type { PeerHub } from "../peers/hub.ts";
 import { dropSameLink, dropSameUrl } from "../peers/merge.ts";
 import type { Workspace } from "../workspace.ts";
@@ -342,7 +343,7 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
     "/api/agents/:app/:agent/avatar": {
       GET: wrap(async (req) => {
         const m = entryOf(name(req.params.app)).manifest;
-        const a = m.agents.find((x) => x.name === req.params.agent);
+        const a = agentOf(m, req.params.agent ?? "");
         if (!a) throw new NotFound(`unknown agent: ${req.params.app}/${req.params.agent}`);
         return serveFile(m.dir, a.avatar ?? m.icon ?? "");
       }),

@@ -1,5 +1,6 @@
 export { callerAppOf, createAgents } from "./api.ts";
 export { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, builtinAgentViews } from "./builtin.ts";
+export { agentOf, isImplicit } from "./implicit.ts";
 export { createMemoryRoutes } from "./memory-api.ts";
 export { memoryDir } from "./memory.ts";
 export { MemorySync, createMemoryPeerRoutes } from "./memory-sync.ts";

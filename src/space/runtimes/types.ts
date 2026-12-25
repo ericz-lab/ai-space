@@ -205,6 +205,12 @@ export type ChatTurn = {
    * makes them writable where its sandbox writes at all (edit files); other runtimes ignore them.
    */
   addDirs?: string[];
+  /**
+   * Directories outside `cwd` that count as part of it: read, and written under the turn's own write tier, asking
+   * where it asks (an app's source, for the agent of the installed app). Claude Code gets `--add-dir` alone; Codex
+   * makes them writable where its sandbox writes at all; other runtimes ignore them.
+   */
+  workDirs?: string[];
   env?: Record<string, string | undefined>;
   /**
    * The client answers approvals and may add messages while the turn runs: the turn goes to a

@@ -13,6 +13,10 @@ The contract is docs/app-studio.md of ai-space. In short:
 - **Make one:** `space app create <name> --title "<Title>" --description "<one sentence>"`. The Space
   copies its package template to `app-src/<name>/` in the workspace, packs it and installs it. The
   panel's "New app" has already done this when it sent you here: do not create it again.
+- **Asked for an app in a conversation:** do not interview the person. Pick a short name and a title,
+  create it at once, build a small first version that really does the thing asked, install it and show
+  it with `echo '[[show app:<name>]]'`. Then run the checks below, fix what they find, build again and
+  say in a line or two what it does and what could come next.
 - **Change it:** edit the files in `app-src/<name>/`. Read its `AGENTS.md` first.
   - `space.yaml` is spec 2 (docs/app-packages.md): keep `name`, `requires`, `offline` and `launch`
     valid. Do not raise `version`: the build does.

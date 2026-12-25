@@ -616,3 +616,20 @@ test("a session the gateway does not know, on any name shaped like one of its ap
   expect(b.url.host).toBe(`${label}.apps.test`);
   expect((await b.request("/api/echo")).status).toBe(200);
 });
+
+test("a page left open with an event stream and a socket does not hold back a version change", async () => {
+  const m = await machine("open-page");
+  const b = await browser(m.gateway, { app: "notes", spaceId: m.connections.spaceId });
+  const stream = await b.request("/stream");
+  const reader = stream.body!.getReader();
+  await reader.read();
+  const endpoint = new URL("/socket", b.url); endpoint.protocol = "ws:"; endpoint.hostname = "127.0.0.1";
+  const ws = new WebSocket(endpoint, { headers: { host: b.url.host, origin: b.url.origin, cookie: b.cookie } } as unknown as string[]);
+  const closed = new Promise<void>((resolve) => { ws.onclose = () => resolve(); });
+  await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("no socket")); });
+  const resume = await m.runtime.suspend("notes");
+  await closed;
+  resume();
+  void reader.cancel().catch(() => {});
+  expect((await b.request("/api/echo")).status).toBe(200);
+});

@@ -247,7 +247,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
     const url = new URL(path, base);
     url.searchParams.set("icons", "manifest");
     const req = Object.assign(new Request(url), { params: {} as Record<string, string> });
-    const r = await handlerOf(routes, path, "GET")(req, undefined as unknown as Bun.Server<unknown>);
+    const r = await handlerOf(routes, url.pathname, "GET")(req, undefined as unknown as Bun.Server<unknown>);
     return (await r!.json()) as T;
   };
 
@@ -260,7 +260,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
         const [services, widgets, agents] = await Promise.all([
           local<{ services: unknown[] }>(opts.panel, "/api/services", base),
           local<{ widgets: unknown[] }>(opts.panel, "/api/widgets", base),
-          local<{ agents: { id: string }[] }>(opts.agents, "/api/agents", base),
+          local<{ agents: { id: string; peer?: string; app?: string; implicit?: true }[] }>(opts.agents, "/api/agents?implicit=1", base),
         ]);
         const apps = await local<{ apps: unknown[] }>(opts.panel, "/api/apps", base);
         // Only what lives here: a peer that is itself a hub does not pass its own peers on
@@ -275,7 +275,9 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           services: own(services.services as { peer?: string }[]),
           widgets: own(widgets.widgets as { peer?: string }[]),
           // The space agent too: the hub groups it with its own, and the chat picks the machine (docs/peers.md#agents-on-several-machines).
-          agents: own(agents.agents as { id: string; peer?: string }[]),
+          agents: own(agents.agents.filter((a) => !a.implicit)),
+          // Beside the list, not in it: a hub that does not know them shows the same agents as before.
+          implicitAgents: own(agents.agents.filter((a) => a.implicit)),
           terminal: opts.terminal !== undefined,
           desktop: opts.desktop !== undefined,
           pages: opts.pages !== undefined,

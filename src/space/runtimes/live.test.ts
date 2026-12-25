@@ -265,6 +265,9 @@ test("a turn's extra directories (its memory): Claude Code mounts them and may e
   const odd = claudeLiveArgs({ message: "hi", cwd: "/w", addDirs: ["/w/my memory"] });
   expect(odd).toContain("/w/my memory");
   expect(odd).not.toContain("--allowedTools");
+  // A directory of the turn's work is part of the workspace, and follows the permission mode: no rule of its own.
+  const work = claudeLiveArgs({ message: "hi", cwd: "/w/apps/notes", workDirs: ["/w/app-src/notes"] });
+  expect(work.slice(work.indexOf("--add-dir"))).toEqual(["--add-dir", "/w/app-src/notes"]);
   expect(codexLivePolicy("acceptEdits", ["/w/memory"]).sandbox.policy).toMatchObject({ writableRoots: ["/w/memory"] });
   expect(codexLivePolicy(undefined, ["/w/memory"]).sandbox.mode).toBe("read-only");
 });
