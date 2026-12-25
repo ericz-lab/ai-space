@@ -37,8 +37,8 @@ export const en = {
   "board.kind.dashboard": "Dashboard",
   "board.state.working": "Working",
   "board.state.needs-you": "Needs you",
-  "board.state.failed": "Failed",
-  "board.state.done": "New",
+  "board.state.failed": "Did not finish",
+  "board.state.done": "Unread",
 } as const;
 export const zh: Record<keyof typeof en, string> = {
   "board.edit": "编辑",
@@ -78,6 +78,6 @@ export const zh: Record<keyof typeof en, string> = {
   "board.kind.dashboard": "仪表盘",
   "board.state.working": "进行中",
   "board.state.needs-you": "等你",
-  "board.state.failed": "失败",
-  "board.state.done": "有新内容",
+  "board.state.failed": "没有做完",
+  "board.state.done": "未读",
 };
