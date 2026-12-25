@@ -221,7 +221,7 @@ function Board({ saved }: { saved: DashboardView }) {
         </Notice>
       )}
       {notDeleted !== null && <Notice tone="danger">{t("board.notDeleted", { error: notDeleted })}</Notice>}
-      {!items.length && <EmptyState title={t("board.empty")} action={{ label: t("board.add"), onClick: () => (setEditing(true), setAdding(true)) }} />}
+      {!items.length && <EmptyState title={t("board.empty")} {...(editing ? {} : { action: { label: t("board.add"), onClick: () => (setEditing(true), setAdding(true)) } })} />}
       <ul ref={grid} className={`bd-grid c${columns}${editing ? " editing" : ""}`}>
         {items.map((i, n) => {
           const at: CSSProperties = columns === 1 ? { "--rows": i.h } as CSSProperties : { gridColumn: `span ${Math.min(i.w, columns)}`, gridRow: `span ${i.h}` };
