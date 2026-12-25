@@ -5,7 +5,7 @@
  * read the same list.
  */
 import type { ConversationView } from "../../space/conversations/types.ts";
-import type { DashboardView } from "../../space/dashboards/types.ts";
+import { type DashboardView, boardTitle } from "../../space/dashboards/types.ts";
 import type { BuiltinIcons } from "../../space/panel/builtin-icons.ts";
 import type { AgentInfo, AppInfo } from "../api.ts";
 import { type AgentGroup, groupAgents, groupKeyOf, preferredMachine } from "../agent-groups.ts";
@@ -59,7 +59,7 @@ function agentEntry(g: AgentGroup, lang: Lang): Entry {
   return { ref: `agent:${a.id}`, kind: "agent", id: a.id, title: localized(lang, a).title, ...said(a, a.id), route: { at: "start", agent: groupKeyOf(open), ...(open.peer ? { machine: open.peer } : {}) }, ...on(a), icon: a.avatar, fallback: a.title.slice(0, 1) };
 }
 
-export const dashboardEntry = (d: DashboardView): Entry => ({ ref: `dashboard:${d.id}`, kind: "dashboard", id: d.id, title: d.title, names: [d.title, d.id], text: d.title, route: { at: "dashboard", id: d.id }, icon: "", fallback: "" });
+const dashboardEntry = (d: DashboardView, lang: Lang): Entry => ({ ref: `dashboard:${d.id}`, kind: "dashboard", id: d.id, title: boardTitle(d, lang === "zh"), names: [boardTitle(d, true), boardTitle(d, false), d.id], text: `${boardTitle(d, true)} ${boardTitle(d, false)}`, route: { at: "dashboard", id: d.id }, icon: "", fallback: "" });
 
 /** The tasks list has no tile in the old panel, so it is named here. */
 const toolTitle = (name: Tool | "inbox" | "settings"): Key => (isBuiltin(name) ? BUILTIN_PAGES[name].title : "tasks.title");
@@ -80,7 +80,7 @@ export function entries(lists: EntryLists, lang: Lang, t: (k: Key) => string): E
   return [
     ...lists.apps.map((a) => appEntry(a, lang)),
     ...listedAgents(lists.agents, lists.apps).map((g) => agentEntry(g, lang)),
-    ...lists.dashboards.map(dashboardEntry),
+    ...lists.dashboards.map((d) => dashboardEntry(d, lang)),
     ...TOOLS.map((x) => toolEntry(x, lists.builtins, t)),
     toolEntry("inbox", lists.builtins, t),
     toolEntry("settings", lists.builtins, t),
