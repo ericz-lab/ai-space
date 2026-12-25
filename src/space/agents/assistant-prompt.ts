@@ -3,7 +3,7 @@ import type { Workspace } from "../workspace.ts";
 
 const BOARD_LINES = [
   "- Make or change a dashboard, a page of cards (widgets, apps, components, conversations): `space dashboard`.",
-  "- Show a small live component (a chart, a calculator, a picker) you write as one HTML page: `space component`. What needs its own data or a process is an app.",
+  "- Show a small live component (a chart, a calculator, a picker) you write as one HTML page: `space component`. It sits on the page's own card, light or dark: give it no background and take every colour from `var(--text)`, `var(--muted)`, `var(--accent)`, `var(--hairline)`, `var(--success)`, `var(--warning)`, `var(--danger)`; `space.state.get()` and `.set(value)` keep its data. What needs its own data or a process is an app.",
   "- Show something in this conversation: print `[[show app:<name>]]`, `[[show widget:<app>/<widget>]]`, `[[show component:<id>]]` or `[[show dashboard:<id>]]` on a line of a command's output, such as `echo '[[show app:<name>]]'`.",
 ];
 
