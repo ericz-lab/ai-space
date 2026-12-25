@@ -1,19 +1,25 @@
 /**
  * Whether a shell command a runtime asks about is one plain call of a named command and nothing else
  * (docs/runtimes.md#space-commands): one simple command, every word literal, so what is read here is
- * what the shell runs. Anything the shell would expand, chain or redirect is not plain; the one
- * exception is a here-document with a quoted delimiter, whose body is the command's input as it stands.
+ * what the shell runs. Anything the shell would expand, chain or redirect is not plain; the
+ * exceptions are the two ways to give the command its input as it stands: a here-document with a
+ * quoted delimiter, and `printf` or `echo` of literal words piped into it.
  */
 
-/** The words of `line`, or null when the shell would do more with it than split and unquote. */
-function words(line: string): string[] | null {
-  const out: string[] = [];
+/** The words of `line`, one list for each command of its pipeline, or null when the shell would do more with it than split and unquote. */
+function pipeline(line: string): string[][] | null {
+  const all: string[][] = [[]];
+  let out = all[0]!;
   let word: string | null = null;
   for (let i = 0; i < line.length; i++) {
     const c = line[i]!;
     if (c === " " || c === "\t") {
       if (word !== null) out.push(word);
       word = null;
+    } else if (c === "|" && line[i + 1] !== "|" && line[i + 1] !== "&") {
+      if (word !== null) out.push(word);
+      word = null;
+      all.push((out = []));
     } else if (c === "'") {
       const end = line.indexOf("'", i + 1);
       if (end < 0) return null;
@@ -35,7 +41,14 @@ function words(line: string): string[] | null {
     } else return null;
   }
   if (word !== null) out.push(word);
-  return out;
+  return all;
+}
+
+/** The words of the one command `line` is, what only prints its input aside. */
+function words(line: string): string[] | null {
+  const [first, second, ...more] = pipeline(line) ?? [];
+  if (!second) return first ?? null;
+  return !more.length && (first![0] === "printf" || first![0] === "echo") ? second : null;
 }
 
 const HEREDOC = /^([^\n]*?)[ \t]<<[ \t]?'([A-Za-z_]+)'\n([\s\S]*)$/;
