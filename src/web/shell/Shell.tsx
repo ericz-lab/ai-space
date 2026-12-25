@@ -478,7 +478,6 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
             beside={searching === "beside"}
             onClose={() => setSearching(null)}
             onPick={(e) => (searching !== "beside" ? open(e) : e.kind === "app" || e.kind === "talk" ? openTab({ kind: e.kind, id: e.id }) : undefined)}
-            onAsk={(text) => compose({ at: "start" }, text, true)}
           />
         )}
         {adding && (

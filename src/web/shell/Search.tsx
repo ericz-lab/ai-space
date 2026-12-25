@@ -1,7 +1,7 @@
 /**
  * Search (docs/unified-shell.md): one box over apps, agents, dashboards, conversations and what was
- * said in them, tools and settings. Enter opens the first; a question nothing is named after goes to
- * a new conversation. The right pane's "+" uses the same box for what can stand beside a conversation.
+ * said in them, tools and settings. Enter opens the first. The right pane's "+" uses the same box for
+ * what can stand beside a conversation.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type SessionHit, getJson } from "../api.ts";
@@ -19,14 +19,13 @@ const WAIT_MS = 200;
 /** Conversations shown before anything is typed. */
 const RECENT = 8;
 
-export default function Search({ entries, pins, beside, onPick, onAsk, onClose }: {
+export default function Search({ entries, pins, beside, onPick, onClose }: {
   /** Apps, agents, dashboards, tools and settings sections; the conversations are the shell's. */
   entries: Entry[];
   pins: Entry[];
   /** Choosing what to open beside the page: apps and conversations only. */
   beside?: boolean;
   onPick: (e: Entry) => void;
-  onAsk: (text: string) => void;
   onClose: () => void;
 }) {
   const { t } = useLang();
@@ -57,11 +56,8 @@ export default function Search({ entries, pins, beside, onPick, onAsk, onClose }
     const talks = [...conversations].filter((c) => !c.archived).sort((a, b) => b.lastActiveAt - a.lastActiveAt);
     const fits = (e: Entry) => !beside || e.kind === "app" || e.kind === "talk";
     const recent = railConversations(conversations).sort((a, b) => Number(markOf(b, conversations) === "needs-you") - Number(markOf(a, conversations) === "needs-you"));
-    return searchRows(q, [...entries, ...talks.map((c) => talkEntry(c, untitled))].filter(fits), {
-      idle: [...(beside ? entries.filter((e) => e.kind === "app") : [...recent.slice(0, RECENT).map((c) => talkEntry(c, untitled)), ...pins])],
-      hits: hitRows(found, conversations, (c) => talkEntry(c, untitled)),
-      ask: !beside,
-    });
+    const idle = beside ? entries.filter((e) => e.kind === "app") : [...recent.slice(0, RECENT).map((c) => talkEntry(c, untitled)), ...pins];
+    return searchRows(q, [...entries, ...talks.map((c) => talkEntry(c, untitled))].filter(fits), idle, hitRows(found, conversations, (c) => talkEntry(c, untitled)));
   }, [q, entries, pins, conversations, found, beside]);
   const front = Math.min(at, Math.max(0, rows.length - 1));
   useEffect(() => {
@@ -70,8 +66,7 @@ export default function Search({ entries, pins, beside, onPick, onAsk, onClose }
   const pick = (r: SearchRow | undefined) => {
     if (!r) return;
     onClose();
-    if (r.kind === "ask") onAsk(r.text);
-    else onPick(r.entry);
+    onPick(r.entry);
   };
   const label = t(beside ? "shell.search.beside" : "shell.search.placeholder");
   return (
@@ -107,17 +102,8 @@ export default function Search({ entries, pins, beside, onPick, onAsk, onClose }
       </div>
       <ul ref={list} id="sh-search-list" className="sh-found" role="listbox" aria-label={t("shell.search")}>
         {rows.map((r, i) => (
-          <li key={r.kind === "ask" ? "ask" : r.entry.ref} id={`sh-found-${i}`} role="option" aria-selected={i === front} onPointerMove={() => i !== front && setAt(i)} onClick={() => pick(r)}>
-            {r.kind === "ask" ? (
-              <>
-                <span className="sh-icon talk" aria-hidden="true">
-                  <Glyph name="compose" size={16} />
-                </span>
-                <span className="sh-label">{t("shell.search.ask", { q: r.text })}</span>
-              </>
-            ) : (
-              <FoundEntry entry={r.entry} snippet={r.kind === "hit" ? r.snippet : undefined} words={words} />
-            )}
+          <li key={r.entry.ref} id={`sh-found-${i}`} role="option" aria-selected={i === front} onPointerMove={() => i !== front && setAt(i)} onClick={() => pick(r)}>
+            <FoundEntry entry={r.entry} snippet={r.snippet} words={words} />
           </li>
         ))}
       </ul>

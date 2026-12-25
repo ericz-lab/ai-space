@@ -8,27 +8,25 @@ const todo = appEntry(app("todo", { title: "To-do", i18n: { zh: { title: "待办
 const gems = appEntry(app("gems", { title: "Gems" }), "en");
 const kyoto = talkEntry(talk("c1", { title: "Five days in Kyoto" }), "Untitled");
 const all = [todo, gems, kyoto];
-const names = (rows: ReturnType<typeof searchRows>) => rows.map((r) => (r.kind === "ask" ? `ask ${r.text}` : r.entry.id));
-const opts = { idle: [gems], hits: [], ask: true };
+const names = (q: string, hits: Parameters<typeof searchRows>[3] = []) => searchRows(q, all, [gems], hits).map((r) => r.entry.id);
 
-test("Enter opens what a name fits; the question stands last", () => {
-  expect(names(searchRows("gem", all, opts))).toEqual(["gems", "ask gem"]);
-  expect(names(searchRows("待办", all, opts))[0]).toBe("todo");
-  expect(names(searchRows("kyoto", all, opts))[0]).toBe("c1");
+test("Enter opens what a name fits, in any language, before what was said", () => {
+  expect(names("gem")).toEqual(["gems"]);
+  expect(names("待办")).toEqual(["todo"]);
+  expect(names("todo", [{ entry: kyoto, snippet: "the todo list" }])).toEqual(["todo", "c1"]);
 });
 
-test("words that name nothing are a question first, with the messages that hold them after", () => {
-  const hits = [{ entry: kyoto, snippet: "the serif font" }];
-  expect(names(searchRows("serif", all, { ...opts, hits }))).toEqual(["ask serif", "c1"]);
-  expect(names(searchRows("serif", all, { ...opts, hits, ask: false }))).toEqual(["c1"]);
+test("words that name nothing open the first conversation that holds them", () => {
+  expect(names("serif", [{ entry: kyoto, snippet: "the serif font" }])).toEqual(["c1"]);
+  expect(names("serif")).toEqual([]);
 });
 
 test("a conversation found by its name is not listed again for its words", () => {
-  expect(names(searchRows("kyoto", all, { ...opts, hits: [{ entry: kyoto, snippet: "kyoto" }] }))).toEqual(["c1", "ask kyoto"]);
+  expect(names("kyoto", [{ entry: kyoto, snippet: "kyoto" }])).toEqual(["c1"]);
 });
 
 test("no words: the list as given", () => {
-  expect(names(searchRows("  ", all, opts))).toEqual(["gems"]);
+  expect(names("  ")).toEqual(["gems"]);
 });
 
 test("message hits are one row per conversation of this machine", () => {
