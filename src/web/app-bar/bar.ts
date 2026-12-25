@@ -256,6 +256,8 @@ addEventListener("message", (e) => {
     const key = { key: "Enter", code: "Enter", bubbles: true, cancelable: true };
     if (el.dispatchEvent(new KeyboardEvent("keydown", key)) && el instanceof HTMLInputElement) el.form?.requestSubmit();
     el.dispatchEvent(new KeyboardEvent("keyup", key));
+    // A field cleared once the words were taken changes no attribute.
+    for (const ms of [300, 1000]) setTimeout(soon, ms);
   }
   soon();
 });

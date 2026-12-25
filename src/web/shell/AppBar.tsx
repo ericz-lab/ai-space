@@ -123,7 +123,7 @@ function Field({ item, send }: { item: BarItem; send: AppBar["send"] }) {
   // The page's own change (a cleared search) shows here, but not under the person's typing.
   useEffect(() => {
     if (document.activeElement !== box.current || performance.now() - entered.current < TAKEN_MS) setWords(item.value ?? "");
-  }, [item.value]);
+  }, [item]);
   const say = (value: string) => send({ type: "value", id: item.id, value });
   return (
     <span className="sh-bar-search">
