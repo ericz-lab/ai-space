@@ -1,4 +1,4 @@
-import { Client } from "./client.ts";
+import { Client, sameSpace } from "./client.ts";
 import { type Ctx, UsageError } from "./types.ts";
 
 /** What several nouns share: JSON bodies, questions, progress lines, the app a command acts as (task-view.ts for tasks). */
@@ -31,15 +31,20 @@ export async function confirm(ctx: Ctx, yes: boolean | undefined, question: stri
 }
 
 /**
- * The client for a command an agent's turn may run too: with the turn's run token (`SPACE_RUN_TOKEN`)
- * for the Space that started the turn, so the person's switches hold there (docs/permissions.md), else
- * as usual. Such a request may wait a minute for the person's answer.
+ * The client for a command an agent's turn may run too. In a turn it goes with the turn's run token
+ * (`SPACE_RUN_TOKEN`) to the Space that started it, so the person's switches hold there
+ * (docs/permissions.md#switches); for any other Space that one is asked first, by the switch `machines`.
+ * Either request may wait a minute for the person's answer.
  */
 export async function turnClient(ctx: Ctx): Promise<Client> {
   const base = await ctx.client();
   const token = ctx.io.env.SPACE_RUN_TOKEN?.trim();
-  const own = ctx.io.env.SPACE_API_URL?.trim().replace(/\/+$/, "");
-  return token && (!own || own === base.url) ? new Client({ ...base.target, token }, ctx.io.fetch) : base;
+  if (!token) return base;
+  const own = ctx.io.env.SPACE_API_URL?.trim().replace(/\/+$/, "") || base.url;
+  const turn = new Client({ ...base.target, url: own, token }, ctx.io.fetch);
+  if (sameSpace(own, base.url)) return turn;
+  await turn.post("/api/permissions/elsewhere", { url: base.url }, { timeoutMs: 180_000 });
+  return base;
 }
 
 /** One line on stderr before a request that takes a while, so the wait is not silent; `-q` drops it. */

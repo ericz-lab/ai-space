@@ -34,6 +34,11 @@ test("the question names the app as the person knows it", async () => {
   expect(await ask("/api/app-catalog/:app/upgrade", { from: "source", ref: "main", replaceApp: true, replaceSource: true }, { app: "gems" })).toEqual({ title: "Upgrade Gems", detail: "From the app catalog, built from its source at main; takes the place of another app of that name; sets your changed source aside" });
 });
 
+test("going to another Space asks by the machine's address", async () => {
+  expect(await setup()("/api/permissions/elsewhere", { url: "http://david:8700" })).toEqual({ title: "Change apps on david:8700" });
+  expect(await setup()("/api/permissions/elsewhere", { url: "david" })).toMatchObject({ status: 400 });
+});
+
 test("nobody is asked for what cannot work", async () => {
   const ask = setup();
   await Bun.write(join(home, "app-src", "notes", "space.yaml"), "spec: 2\nname: notes\n");

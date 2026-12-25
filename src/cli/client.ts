@@ -51,6 +51,12 @@ function originOf(url: string): string {
   }
 }
 
+/** Whether two API addresses are one Space: the same origin, or this machine's loopback by another name on the same port. */
+export function sameSpace(a: string, b: string): boolean {
+  if (originOf(a) === originOf(b)) return true;
+  return isLoopback(a) && isLoopback(b) && new URL(a).port === new URL(b).port;
+}
+
 /** The next step when nothing answers: the service on this machine, or the address used for another one. */
 export function unreachableHint(url: string): string {
   return isLoopback(url)

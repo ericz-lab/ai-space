@@ -32,7 +32,7 @@ import { PermissionStore } from "./space/permissions/store.ts";
 import { PermissionService } from "./space/permissions/service.ts";
 import { createPermissionRoutes } from "./space/permissions/api.ts";
 import { policySubjects } from "./space/permissions/subjects.ts";
-import { appRules } from "./space/permissions/app-rules.ts";
+import { appRules, elsewhereRoutes } from "./space/permissions/app-rules.ts";
 import { openToRuns } from "./space/permissions/run-gate.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
 import { MANIFEST_FILE, type Manifest, loadManifest } from "./space/manifest/manifest.ts";
@@ -1233,7 +1233,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", studioRoutes],
       ["owner", catalogRoutes],
       // Of those, making and changing apps is open to a turn too, under the switch `apps`; the wrapper checks for the owner itself (docs/permissions.md#switches).
-      ["self", openToRuns({ ...packageRoutes, ...studioRoutes, ...catalogRoutes }, appRules({ ws, store: packageStore, titleOf: (app) => registry.get(app)?.manifest.title, trustedKeys: packageTrustKeys }), {
+      ["self", openToRuns({ ...packageRoutes, ...studioRoutes, ...catalogRoutes, ...elsewhereRoutes }, appRules({ ws, store: packageStore, titleOf: (app) => registry.get(app)?.manifest.title, trustedKeys: packageTrustKeys }), {
         tokens: runTokens,
         allow: (run, name, ask, gone) => permissions.allow(run, name, ask, gone),
         projectOf: (runId) => developStore.sessionOfRun(runId, null)?.projectId,

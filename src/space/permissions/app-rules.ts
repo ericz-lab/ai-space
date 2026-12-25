@@ -1,5 +1,5 @@
 import { DecodeError, bodyFields } from "../decode.ts";
-import { type RouteRequest, error } from "../http.ts";
+import { type RouteRequest, error, json } from "../http.ts";
 import { inspectPackage } from "../packages/pack.ts";
 import type { PackageStore } from "../packages/store.ts";
 import { StudioError, newAppName, sourceOf } from "../packages/studio.ts";
@@ -15,7 +15,7 @@ export type AppRuleDeps = {
 };
 
 /**
- * The switch `apps`: making, building, installing and upgrading an app in a turn, and what the person
+ * The switch `apps` (and `machines`, for another Space's): making, building, installing and upgrading an app in a turn, and what the person
  * is asked for each. A request that would fail anyway is refused before anybody is asked.
  */
 export function appRules(d: AppRuleDeps): RunRules {
@@ -46,6 +46,15 @@ export function appRules(d: AppRuleDeps): RunRules {
     },
     "/api/app-catalog/:app/install": change("Install"),
     "/api/app-catalog/:app/upgrade": change("Upgrade"),
+    "/api/permissions/elsewhere": {
+      POST: {
+        needs: "machines",
+        ask: async (req) => {
+          const url = URL.parse(String((await bodyFields(req.clone()))?.url ?? ""));
+          return url?.host ? { title: `Change apps on ${url.host}` } : error(400, "url must be the other Space's address");
+        },
+      },
+    },
     "/api/packages": {
       POST: {
         needs: "apps",
@@ -60,6 +69,9 @@ export function appRules(d: AppRuleDeps): RunRules {
     },
   };
 }
+
+/** What `space app` asks in a turn before it goes to another Space, where this one's switches do not reach (src/cli/common.ts `turnClient`): the yes itself. */
+export const elsewhereRoutes = { "/api/permissions/elsewhere": { POST: () => json({ ok: true }) } };
 
 type Ask = RunRules[string][string]["ask"];
 

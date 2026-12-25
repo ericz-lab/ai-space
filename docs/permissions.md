@@ -29,7 +29,7 @@ Three things are decided apart from the level, each Allow, Ask or Off:
 | `apps` | Ask | make an app, build a changed one, install or upgrade one |
 | `machines` | Ask | work on another machine |
 
-They hold for a turn that comes with its run token (`SPACE_RUN_TOKEN`, [orders.md](orders.md#who-may-call)). For `apps` these are `POST /api/studio/apps`, `POST /api/studio/apps/:app/build`, `POST /api/app-catalog/:app/install` and `…/upgrade`, and `POST /api/packages`; `space app create`, `build`, `install` and `upgrade` send the token when they run in a turn. `openToRuns` in `run-gate.ts` opens an owner's route to a turn under a switch: Off refuses with the reason, Ask puts the question to the person, and then the request goes on as the owner's. A token whose turn ended is a 401.
+They hold for a turn that comes with its run token (`SPACE_RUN_TOKEN`, [orders.md](orders.md#who-may-call)). For `apps` these are `POST /api/studio/apps`, `POST /api/studio/apps/:app/build`, `POST /api/app-catalog/:app/install` and `…/upgrade`, and `POST /api/packages`; `space app create`, `build`, `install` and `upgrade` send the token when they run in a turn. `openToRuns` in `run-gate.ts` opens an owner's route to a turn under a switch: Off refuses with the reason, Ask puts the question to the person, and then the request goes on as the owner's. With `--url` naming another Space those commands first ask this one (`POST /api/permissions/elsewhere`, under `machines`), then go there as usual. A token whose turn ended is a 401.
 
 Claude Code would ask about the command and ai-space about the action, so a turn with a run token may run those four commands without the first question.
 
