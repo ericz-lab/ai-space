@@ -27,7 +27,7 @@ describe("the first dashboards", () => {
       ["Work", [["widget:w/1", 1, 2], ["app:todo", 1, 1]]],
       ["Dashboard 3", [["app:gone", 1, 1]]],
     ]);
-    expect(s.rail).toEqual(["dashboard:home", "agent:space/assistant", "agent:space/director", "agent:space/engineer", "app:calendar"]);
+    expect(s.rail).toEqual(["dashboard:home", "agent:space/director", "agent:space/engineer", "app:calendar"]);
   });
 
   test("without screens, or without widgets on the home screen, Home takes the first six widgets and the rail the first apps, ten entries in all", () => {
