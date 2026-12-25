@@ -29,6 +29,8 @@ const KEPT: readonly ToolName[] = ["terminal", "orders", "shortcuts", "inbox", "
 
 export type ToolProps = {
   onClose: () => void;
+  /** The sentence a link to the Shortcuts page carried (Shortcuts.tsx `run=`); empty without one. */
+  run: string;
   onInbox: (s: InboxSummary) => void;
   onStoreChange: (c: CatalogChange) => void;
   openUrl: (app: string) => string | undefined;
@@ -83,7 +85,8 @@ export default function ToolView({ route, go, ...p }: ToolProps & { route: Route
   return (
     <>
       {mounted.map((name) => (
-        <PageContext.Provider key={name} value={{ page: pageOf(name), search: "", embedded: true }}>
+        // Another sentence to run is another Shortcuts page: it reads its address once.
+        <PageContext.Provider key={name === "shortcuts" ? `${name} ${p.run}` : name} value={{ page: pageOf(name), search: name === "shortcuts" && p.run ? `?${new URLSearchParams({ run: p.run })}` : "", embedded: true }}>
           <div className={`sh-tool ${name}`} hidden={name !== shown} data-tool={name}>
             {window(name, name === shown)}
           </div>

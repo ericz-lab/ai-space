@@ -7,6 +7,10 @@
 # a step that does not pass within its timeout, and on any console error, uncaught exception or
 # failed request (status >= 400) that `allow` (the case's or the suite's) does not match.
 
+# The first part drives the panel at /classic; the cases tagged `shell` drive the shell at / and are
+# left out of a run in the Electron client, whose page is the old panel (docs/panel.md#two-front-ends).
+# A `#link` after a page of the panel is opened on that page.
+
 # Errors every case may see.
 allow: []
 
@@ -16,7 +20,7 @@ cases:
     title: The panel loads, the Server answers its health and identity routes
     tags: [panel, smoke]
     steps:
-      - goto: /
+      - goto: /classic
       - see: role=heading[name="Home"]
       - api: { path: /healthz }
       - api: { path: /api/space, has: '"name":"verify-e2e"' }
@@ -26,7 +30,7 @@ cases:
     title: The home screen shows every built-in tile and the built-in agents
     tags: [panel, launcher]
     steps:
-      - goto: /
+      - goto: /classic
       - see: role=link[name="App Store"]
       - see: role=link[name="Orders"]
       - see: role=link[name="Develop"]
@@ -42,7 +46,7 @@ cases:
     title: An empty Space offers its first apps, and "Not now" puts the card away
     tags: [panel, launcher]
     steps:
-      - goto: /
+      - goto: /classic
       - see: role=region[name="Add your first apps"]
       - click: role=button[name="Not now"]
       - gone: role=region[name="Add your first apps"]
@@ -51,7 +55,7 @@ cases:
     title: The Library button opens the library of everything
     tags: [panel, launcher]
     steps:
-      - goto: /
+      - goto: /classic
       - click: role=button[name="Library"]
       - see: role=heading[name="Library"]
       - see: role=searchbox[name="Search apps, agents and widgets"]
@@ -64,7 +68,7 @@ cases:
     tags: [panel, launcher, phone]
     steps:
       - viewport: 375
-      - goto: /
+      - goto: /classic
       - see: role=heading[name="Home"]
       - see: role=button[name="Space Assistant"]
       - js: document.documentElement.scrollWidth <= window.innerWidth
@@ -73,7 +77,7 @@ cases:
     title: The command box answers a sum with the built-in calculator
     tags: [panel, omnibox]
     steps:
-      - goto: /
+      - goto: /classic
       - type: { into: 'role=combobox[name="Search or ask Space Assistant"]', text: "12*12" }
       - text: "144"
 
@@ -82,7 +86,7 @@ cases:
     title: An agent's tile opens its chat window
     tags: [chat]
     steps:
-      - goto: /
+      - goto: /classic
       - click: role=button[name="Space Assistant"]
       - see: role=dialog[name="Space Assistant"]
       - see: role=textbox[name="Message"]
@@ -92,7 +96,7 @@ cases:
     tags: [chat, smoke]
     timeout: 20000
     steps:
-      - goto: "#chat=space/assistant"
+      - goto: "/classic#chat=space/assistant"
       - see: role=dialog[name="Space Assistant"]
       - type: { into: 'role=textbox[name="Message"]', text: "hello from e2e" }
       - click: role=button[name="Send"]
@@ -103,7 +107,7 @@ cases:
     title: The model menu offers the stand-in runtime's tiers as signed in
     tags: [chat, models]
     steps:
-      - goto: "#chat=space/assistant"
+      - goto: "/classic#chat=space/assistant"
       - see: role=combobox[name="Runtime and model tier (full context)"]
       - js: "[...document.querySelectorAll('aside.chat select option')].some((o) => o.textContent.includes('Basic') && !o.disabled)"
       - noText: not signed in
@@ -115,7 +119,7 @@ cases:
     steps:
       # Each chat case that sends talks to an agent of its own: cases run at once, and an agent's
       # open conversation is the Server's, shared by every tab.
-      - goto: "#chat=space/engineer"
+      - goto: "/classic#chat=space/engineer"
       - see: role=dialog[name="Engineer"]
       - select: { in: 'role=combobox[name="Runtime and model tier (full context)"]', option: "claude · Basic · haiku" }
       - type: { into: 'role=textbox[name="Message"]', text: "basic tier check" }
@@ -128,7 +132,7 @@ cases:
     tags: [chat, sessions]
     timeout: 20000
     steps:
-      - goto: "#chat=space/page-editor"
+      - goto: "/classic#chat=space/page-editor"
       - see: role=dialog[name="Page Editor"]
       - type: { into: 'role=textbox[name="Message"]', text: "first conversation e2e" }
       - press: Enter
@@ -141,7 +145,7 @@ cases:
     title: The chat as a page of its own (open in a new tab)
     tags: [chat]
     steps:
-      - goto: /?page=chat&agent=space/assistant
+      - goto: /classic?page=chat&agent=space/assistant
       - see: role=textbox[name="Message"]
       - see: role=navigation[name="Recent sessions"]
 
@@ -151,7 +155,7 @@ cases:
     tags: [inbox]
     steps:
       # Not "All caught up": inbox-notification, running at the same time, adds one.
-      - goto: "#inbox"
+      - goto: "/classic#inbox"
       - see: role=dialog[name="Inbox"]
       - see: role=group[name="Show"]
       - click: role=button[name="To handle"]
@@ -162,7 +166,7 @@ cases:
     title: A notification an app sends shows up in the Inbox and can be marked read
     tags: [inbox]
     steps:
-      - goto: /
+      - goto: /classic
       - api: { path: /api/notify, method: POST, body: { app: e2e-probe, title: "E2E inbox check", text: "sent by the regression suite" }, status: 202 }
       - goto: "#inbox"
       - see: role=dialog[name="Inbox"]
@@ -175,7 +179,7 @@ cases:
     title: The Orders window opens with the new-order composer
     tags: [orders]
     steps:
-      - goto: "#orders"
+      - goto: "/classic#orders"
       - see: role=dialog[name="Orders"]
       - see: role=heading[name="What should get done?"]
       - see: role=textbox[name="New order"]
@@ -184,7 +188,7 @@ cases:
     title: The Develop page opens with its sessions list, its status bar and no panels before a session
     tags: [develop]
     steps:
-      - goto: /?page=develop
+      - goto: /classic?page=develop
       - see: role=navigation[name="Sessions"]
       - see: role=contentinfo[name="Status"]
       - gone: role=tab[name="Changes"]
@@ -196,7 +200,7 @@ cases:
     title: The Shortcuts window lists the built-in calculator
     tags: [shortcuts]
     steps:
-      - goto: "#shortcuts"
+      - goto: "/classic#shortcuts"
       - see: role=dialog[name="Shortcuts"]
       - see: role=searchbox[name="Find an action"]
       - text: Calculator
@@ -205,7 +209,7 @@ cases:
     title: The App Store opens on Discover with its tabs
     tags: [store]
     steps:
-      - goto: "#store"
+      - goto: "/classic#store"
       - see: role=dialog[name="App Store"]
       - see: role=tab[name="Discover"]
       - click: role=tab[name="Installed"]
@@ -215,28 +219,28 @@ cases:
     title: The Terminal window opens (the shell itself is off unless SPACE_TERMINAL_ENABLED=1)
     tags: [terminal]
     steps:
-      - goto: "#terminal"
+      - goto: "/classic#terminal"
       - see: role=dialog[name="Terminal"]
 
   - id: desktop-window
     title: The Remote Desktop window opens (off unless SPACE_DESKTOP_ENABLED=1)
     tags: [desktop]
     steps:
-      - goto: "#desktop"
+      - goto: "/classic#desktop"
       - see: role=dialog[name="Remote Desktop"]
 
   - id: pages-page
     title: W-Pages opens as a page of its own
     tags: [pages]
     steps:
-      - goto: /?page=pages
+      - goto: /classic?page=pages
       - text: W-Pages
 
   - id: keyboard-search-and-escape
     title: Ctrl+K focuses the command box; Escape closes an open window
     tags: [panel, keyboard]
     steps:
-      - goto: "#shortcuts"
+      - goto: "/classic#shortcuts"
       - see: role=dialog[name="Shortcuts"]
       - press: Escape
       - gone: role=dialog[name="Shortcuts"]
@@ -248,7 +252,7 @@ cases:
     title: Every Settings section opens on its own heading
     tags: [settings]
     steps:
-      - goto: "#settings"
+      - goto: "/classic#settings"
       - see: role=dialog[name="Settings"]
       - click: role=button[name="General"]
       - see: role=heading[name="General"]
@@ -269,7 +273,7 @@ cases:
     title: Settings › Memory shows the workspace's memory and saves a new file into it
     tags: [settings, memory]
     steps:
-      - goto: "#settings=memory"
+      - goto: "/classic#settings=memory"
       - see: role=heading[name="Memory"]
       - see: role=combobox[name="Memory of"]
       - click: role=button[name="New file"]
@@ -283,7 +287,7 @@ cases:
     title: Settings › Status lists runtimes by machine (the stand-in signed in), peers and services
     tags: [settings, peers]
     steps:
-      - goto: "#settings=status"
+      - goto: "/classic#settings=status"
       - see: role=heading[name="Status"]
       - text: RUNTIMES BY MACHINE
       - noText: not signed in
@@ -294,7 +298,7 @@ cases:
     title: Settings › Fix this shows the button's switch; the button's script is served
     tags: [settings, feedback]
     steps:
-      - goto: "#settings=feedback"
+      - goto: "/classic#settings=feedback"
       - see: role=heading[name="Fix this"]
       - see: role=switch[name="Fix this button on app pages"]
       - api: { path: /_space/feedback.js, has: "feedback" }
@@ -304,7 +308,7 @@ cases:
     title: Switching the language to 中文 redraws the panel in Chinese and survives a reload
     tags: [settings, i18n]
     steps:
-      - goto: "#settings"
+      - goto: "/classic#settings"
       - select: { in: 'role=combobox[name="Language"]', option: "中文" }
       - see: role=dialog[name="设置"]
       - reload: true
@@ -315,7 +319,7 @@ cases:
     title: Settings › Appearance › Dark turns the panel dark and survives a reload
     tags: [settings, theme]
     steps:
-      - goto: "#settings=appearance"
+      - goto: "/classic#settings=appearance"
       - select: { in: 'role=combobox[name="Appearance"]', option: "Dark" }
       - js: document.documentElement.dataset.theme === 'dark'
       - reload: true
@@ -327,7 +331,7 @@ cases:
     timeout: 20000
     steps:
       - viewport: 375
-      - goto: "#settings"
+      - goto: "/classic#settings"
       - select: { in: 'role=combobox[name="Language"]', option: "中文" }
       - see: role=dialog[name="设置"]
       - goto: "#settings=appearance"
@@ -343,7 +347,7 @@ cases:
     title: Settings › Models lists the stand-in Claude runtime on this machine
     tags: [settings, models]
     steps:
-      - goto: "#settings=models"
+      - goto: "/classic#settings=models"
       - see: role=heading[name="Models"]
       - text: claude
       - api: { path: /api/model/status, has: '"claude"' }
@@ -352,6 +356,209 @@ cases:
     title: Settings › Gateway opens with its providers
     tags: [settings, gateway]
     steps:
-      - goto: "#settings=gateway"
+      - goto: "/classic#settings=gateway"
       - see: role=heading[name="Gateway"]
       - see: role=button[name^="Add provider"]
+
+  # --- The shell ----------------------------------------------------------------------------
+  - id: shell-start-talk
+    title: A first message at the start gets an address of its own and its answer, and stays after a reload
+    tags: [shell, smoke]
+    timeout: 20000
+    steps:
+      - goto: /
+      - see: main textarea
+      - type: { into: main textarea, text: "hello from the shell e2e" }
+      - press: Enter
+      - js: /^#\/talk\/.+/.test(location.hash)
+      - text: "echo: hello from the shell e2e"
+      - reload: true
+      - js: /^#\/talk\/.+/.test(location.hash)
+      - text: "echo: hello from the shell e2e"
+      - api: { path: /api/conversations, has: "hello from the shell e2e" }
+
+  - id: shell-search
+    title: Search opens an app, and a conversation by what was said in it
+    tags: [shell, search]
+    timeout: 20000
+    steps:
+      - goto: "/#/?agent=space%2Fengineer"
+      - api: { path: /api/apps, method: POST, body: { name: e2e-search-site, title: E2E search site, url: "https://example.com/" }, status: 201 }
+      - type: { into: main textarea, text: "a violet marmot e2e" }
+      - press: Enter
+      - text: "echo: a violet marmot e2e"
+      - reload: true
+      - press: Control+KeyK
+      - type: { into: .sh-search input, text: "E2E search site" }
+      - see: .sh-found [role=option][aria-selected=true]
+      - js: document.querySelector('.sh-found [aria-selected=true]')?.textContent.includes('E2E search site')
+      - press: Enter
+      - js: location.hash === '#/app/e2e-search-site'
+      - press: Control+KeyK
+      - type: { into: .sh-search input, text: "violet marmot" }
+      - js: document.querySelector('.sh-found [aria-selected=true]')?.textContent.includes('violet marmot')
+      - press: Enter
+      - js: /^#\/talk\/.+/.test(location.hash)
+      - text: "echo: a violet marmot e2e"
+
+  - id: shell-all
+    title: All lists the agents, the dashboards and every tool; a tool opens in the shell
+    tags: [shell]
+    steps:
+      - goto: /
+      - click: role=link[name="All"]
+      - see: role=region[name="Agents"]
+      - see: role=region[name="Dashboards"]
+      - see: role=region[name="Tools"]
+      - click: main a[href="#/tool/shortcuts"]
+      - see: role=region[name="Shortcuts"]
+      - see: role=searchbox[name="Find an action"]
+      - gone: role=dialog[name="Shortcuts"]
+
+  - id: shell-dashboard
+    title: A dashboard is made, gets a card, and still has it after a reload
+    tags: [shell, dashboard]
+    steps:
+      - goto: "/#/all"
+      - api: { path: /api/components, method: POST, body: { title: E2E board card, html: "<p>card body</p>" }, status: 201 }
+      - click: role=button[name="New dashboard"]
+      - js: /^#\/dashboard\/.+/.test(location.hash)
+      - click: role=button[name="Add"]
+      - see: role=dialog[name="Add"]
+      - click: role=button[name^="E2E board card"]
+      - press: Escape
+      - gone: role=dialog[name="Add"]
+      - click: role=button[name="Done"]
+      - reload: true
+      - js: "[...document.querySelectorAll('main li')].some((x) => x.textContent.includes('E2E board card'))"
+      - api: { path: /api/dashboards, has: "component:" }
+
+  - id: shell-permission-level
+    title: The permission level is changed, is kept over a reload, and is put back
+    tags: [shell, permissions]
+    steps:
+      - goto: "/#/settings/permissions"
+      - see: role=radio[name="Ask first"]
+      - click: role=radio[name="Edit files"]
+      - api: { path: /api/permissions, has: '"space":{"level":"edit"' }
+      - reload: true
+      - js: "[...document.querySelectorAll('main [role=radio][aria-checked=true], main input[type=radio]:checked')].some((r) => (r.closest('label') ?? r).textContent.includes('Edit files') || r.getAttribute('aria-label') === 'Edit files')"
+      - click: role=radio[name="Ask first"]
+      - api: { path: /api/permissions, has: '"space":{"level":"ask"' }
+
+  - id: shell-approval
+    title: A turn asks before it runs a command; Allow lets it go on
+    tags: [shell, chat, permissions]
+    timeout: 20000
+    steps:
+      - goto: "/#/?agent=space%2Fui-fixer"
+      - type: { into: main textarea, text: "approve:echo e2e" }
+      - press: Enter
+      - click: role=button[name="Allow"]
+      - gone: role=button[name="Allow"]
+      - js: /^#\/talk\/.+/.test(location.hash)
+
+  - id: shell-pin
+    title: A tool is pinned to the rail from All, stays after a reload, and is unpinned
+    tags: [shell]
+    steps:
+      - goto: "/#/all"
+      # The pin shows under the pointer only.
+      - js: "(() => { const b = document.querySelector('main [aria-label=\"Pin: Terminal\"]'); b?.click(); return !!b; })()"
+      - see: .sh-rail a[href="#/tool/terminal"]
+      - reload: true
+      - see: .sh-rail a[href="#/tool/terminal"]
+      - js: "(() => { const b = document.querySelector('main [aria-label=\"Unpin: Terminal\"]'); b?.click(); return !!b; })()"
+      - gone: .sh-rail a[href="#/tool/terminal"]
+      - reload: true
+      - gone: .sh-rail a[href="#/tool/terminal"]
+
+  - id: shell-phone-drawer
+    title: On a phone the rail is a drawer that closes on Escape and on what is opened from it
+    tags: [shell, phone]
+    steps:
+      - viewport: 375
+      - goto: /
+      - gone: .sh-rail
+      - js: document.documentElement.scrollWidth <= window.innerWidth
+      - click: role=button[name="Open navigation"]
+      - see: .sh-rail
+      - press: Escape
+      - gone: .sh-rail
+      - click: role=button[name="Open navigation"]
+      - click: role=link[name="All"]
+      - gone: .sh-rail
+      - see: role=region[name="Tools"]
+      - js: document.documentElement.scrollWidth <= window.innerWidth
+
+  - id: shell-zh-dark
+    title: The shell in Chinese and dark, both set in its Settings and kept over a reload
+    tags: [shell, i18n, theme]
+    steps:
+      - goto: "/#/settings/general"
+      - select: { in: 'role=combobox[name="Language"]', option: "中文" }
+      - see: role=heading[name="设置"]
+      - click: role=button[name="外观"]
+      - select: { in: 'role=combobox[name="外观"]', option: "深色" }
+      - js: document.documentElement.dataset.theme === 'dark'
+      - reload: true
+      - js: document.documentElement.dataset.theme === 'dark' && document.documentElement.lang.startsWith('zh')
+      - see: role=link[name="全部"]
+
+  - id: shell-old-links
+    title: Links made for the old panel open their page in the shell, and what has none opens the old panel
+    tags: [shell, links]
+    steps:
+      - goto: "/#inbox"
+      - js: location.pathname + location.hash === '/#/inbox'
+      - see: role=region[name="Inbox"]
+      - goto: /?page=settings&section=models
+      - js: location.pathname + location.search + location.hash === '/#/settings/models'
+      - see: role=heading[name="Models"]
+      - goto: /?page=shortcuts&run=12*12
+      - text: "144"
+      - goto: "/next#/all"
+      - js: location.pathname + location.hash === '/#/all'
+      - goto: "/#chat=space/director&text=a%20draft"
+      - js: document.querySelector('main textarea')?.value === 'a draft'
+      - goto: /?page=chat&agent=space/director&session=not-a-session
+      - js: location.pathname === '/classic'
+      - see: role=textbox[name="Message"]
+
+  - id: shell-old-chat-link
+    title: The old address of a conversation opens that conversation in the shell
+    tags: [shell, links, chat]
+    timeout: 20000
+    steps:
+      - goto: "/#/?agent=space%2Fpage-editor"
+      - type: { into: main textarea, text: "linked from before e2e" }
+      - press: Enter
+      - text: "echo: linked from before e2e"
+      - js: fetch('/api/conversations').then((r) => r.json()).then((d) => { const c = d.conversations.find((x) => location.hash.endsWith(encodeURIComponent(x.id)) || decodeURIComponent(location.hash).endsWith(x.id)); if (!c?.sid) return false; location.assign('/?page=chat&agent=space/page-editor&session=' + c.sid); return true; })
+      - js: /^#\/talk\/.+/.test(location.hash) && location.search === ''
+      - text: "echo: linked from before e2e"
+
+  - id: shell-and-classic
+    title: Settings › General leads from the shell to the classic panel and back
+    tags: [shell, settings]
+    steps:
+      - goto: "/#/settings/general"
+      - click: role=link[name="Classic panel"]
+      - see: role=heading[name="Home"]
+      - js: location.pathname === '/classic'
+      - goto: "#settings=general"
+      - click: role=link[name="New panel"]
+      - js: location.pathname === '/' && !!document.querySelector('.sh')
+
+  - id: classic-page
+    title: A page of the classic panel keeps its address, and closing it leads to the classic home
+    tags: [panel, links]
+    steps:
+      - goto: /classic?page=orders
+      - see: role=dialog[name="Orders"]
+      - reload: true
+      - js: location.pathname + location.search === '/classic?page=orders'
+      - click: role=button[name="Close"]
+      - see: role=heading[name="Home"]
+      - js: location.pathname === '/classic'
+      - js: document.querySelector('a[aria-label="Orders"], a[href*="page=orders"]')?.getAttribute('href') === '/classic?page=orders'

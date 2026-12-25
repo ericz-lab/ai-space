@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { DecodeError, decodeValue } from "../../space/decode.ts";
-import { MAX_PANES, NO_PANE, type Panes, canFrame, markOf, mergeRail, moveRef, oldLink, oldPage, orderFocus, paneKey, panes, railConversations, somethingWaits, withPane, withTab, withoutTab } from "./shell-rules.ts";
+import { type Led, MAX_PANES, NO_PANE, type Panes, canFrame, markOf, mergeRail, moveRef, namesChat, oldAddress, orderFocus, paneKey, panes, railConversations, somethingWaits, withPane, withTab, withoutTab } from "./shell-rules.ts";
+import { BUILTINS } from "../screens.ts";
+import { parseRoute, routeHash } from "./route.ts";
 import { agent, talk } from "./test-lists.ts";
 
 test("the rail lists the pinned first, then the newest, without archived ones and children", () => {
@@ -85,22 +87,51 @@ test("a page without tabs is forgotten, and the page used longest ago makes room
 
 const agents = [agent("space/director"), agent("david/space/engineer", { peer: "david" })];
 
+const origin = "https://hub.example.com";
+const led = (href: string) => oldAddress(href, origin, agents, [talk("c1", { sid: "s-1" }), talk("david/c2", { sid: "s-2", machine: "david" })]);
+const orders = (ref?: string): Led => ({ route: { at: "tool", name: "orders", ...(ref ? { ref } : {}) } });
+
 test("the old panel's fragments lead to their pages here", () => {
-  expect(oldLink("#order=12", agents)?.route).toEqual({ at: "tool", name: "orders", ref: "12" });
-  expect(oldLink("#develop=3", agents)?.route).toEqual({ at: "tool", name: "develop", ref: "3" });
-  expect(oldLink("#inbox", agents)?.route).toEqual({ at: "inbox" });
-  expect(oldLink("#settings=models", agents)?.route).toEqual({ at: "settings", section: "models" });
-  expect(oldLink("#chat=space/director&text=hi", agents)).toEqual({ route: { at: "start", agent: "space/director" }, text: "hi" });
-  expect(oldLink("#/talk/c1", agents)).toBeNull();
+  expect(led("/#order=12")).toEqual(orders("12"));
+  expect(led("https://hub.example.com/#group=3")).toEqual(orders("group-3"));
+  expect(led("/#orders=7")).toEqual(orders());
+  expect(led("/#develop=3")).toEqual({ route: { at: "tool", name: "develop", ref: "3" } });
+  expect(led("/#inbox")).toEqual({ route: { at: "inbox" } });
+  expect(led("/#settings=models")).toEqual({ route: { at: "settings", section: "models" } });
+  expect(led("/#chat=space/director&text=hi")).toEqual({ route: { at: "start", agent: "space/director" }, text: "hi" });
+  expect(led("/#library")).toEqual({ route: { at: "all" } });
+  // The fragment says more than the page it is on.
+  expect(led("/?page=develop#develop=3")).toEqual({ route: { at: "tool", name: "develop", ref: "3" } });
 });
 
-test("a built-in page's address leads there too; another site's or another path's does not", () => {
-  const at = (href: string) => oldPage(href, "https://hub.example.com", agents, [talk("c1", { sid: "s-1" })]);
-  expect(at("/?page=orders&order=12")).toEqual({ at: "tool", name: "orders", ref: "12" });
-  expect(at("https://hub.example.com/?page=inbox")).toEqual({ at: "inbox" });
-  expect(at("https://other.example.com/?page=inbox")).toBeNull();
-  expect(at("/docs?page=inbox")).toBeNull();
-  expect(at("/")).toBeNull();
+test("every built-in page of the old panel has a page here", () => {
+  for (const name of BUILTINS) {
+    for (const href of [`/?page=${name}`, `/#${name}`]) {
+      const to = led(href);
+      expect(to && "route" in to ? parseRoute(routeHash(to.route)) : null, href).toEqual(name === "inbox" || name === "settings" ? { at: name } : { at: "tool", name });
+    }
+  }
+  expect(led("/?page=orders&order=12")).toEqual(orders("12"));
+  expect(led("/?page=orders&group=3")).toEqual(orders("group-3"));
+  expect(led("/?page=settings&section=gateway")).toEqual({ route: { at: "settings", section: "gateway" } });
+  expect(led("/?page=shortcuts&run=12*12")).toEqual({ route: { at: "tool", name: "shortcuts" }, run: "12*12" });
+});
+
+test("a chat's address opens its conversation, whichever machine holds it, else a new one with its agent", () => {
+  expect(led("/?page=chat&agent=space%2Fdirector&session=s-1")).toEqual({ route: { at: "talk", id: "c1" } });
+  expect(led("/?page=chat&agent=david%2Fnotes%2Fwriter&session=s-2")).toEqual({ route: { at: "talk", id: "david/c2" } });
+  expect(led("/?page=chat&agent=space%2Fdirector")).toEqual({ route: { at: "start", agent: "space/director" } });
+  expect(["/?page=chat&agent=a", "/#chat", "/?page=orders", "/#/talk/c1"].map((h) => namesChat(h, origin))).toEqual([true, true, false, false]);
+});
+
+test("what has no page here leads to the old panel, with its address", () => {
+  expect(led("/?page=chat&agent=space%2Fdirector&session=gone")).toEqual({ classic: "/classic?page=chat&agent=space%2Fdirector&session=gone" });
+  expect(led("/#screen=2")).toEqual({ classic: "/classic#screen=2" });
+  expect(led("/#new-screen")).toEqual({ classic: "/classic#new-screen" });
+});
+
+test("an address that is not the old panel's leads nowhere", () => {
+  for (const href of ["/", "/#/inbox", "/#section-2", "/?page=movies", "/docs?page=inbox", "/classic?page=inbox", "https://other.example.com/?page=inbox", "mailto:a@b.c"]) expect(led(href), href).toBeNull();
 });
 
 test("an Orders address names an order or a group", () => {

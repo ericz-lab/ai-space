@@ -2,7 +2,9 @@
 
 For the visual and interaction rules, both implemented and proposed, see the [ai-space Design Guidelines](design-guidelines.md).
 
-The panel is the web entry of an ai-space: a launcher that lists the apps, opens a chat with any agent, shows the widgets apps feed it, and lets the operator add, hide and arrange things. It is served by ai-space itself, on the same loopback port as the Space API, and reads everything it shows from the apps' manifests.
+A browser gets the unified shell at `/` ([unified-shell.md](unified-shell.md#where-each-one-opens)). This document is about the older panel: a browser has it at `/classic`, the desktop client and the phone apps at `/`. The addresses below are written as they are at `/`; at `/classic` the same ones start with it (`/classic?page=orders`, `/classic#inbox`), and in the shell they open its matching page. The routes, the agents, the widgets and the settings are the same for both.
+
+The panel is the older web entry of an ai-space: a launcher that lists the apps, opens a chat with any agent, shows the widgets apps feed it, and lets the operator add, hide and arrange things. It is served by ai-space itself, on the same loopback port as the Space API, and reads everything it shows from the apps' manifests.
 
 Status: implemented. Starting and restarting an app's `service.command` is the supervisor's ([supervision.md](supervision.md)); the [app spec](app-spec.md) status table says what is still missing (skills for scheduled agent tasks among them).
 

@@ -2,7 +2,7 @@
  * The shell (docs/unified-shell.md): the rail, one page in the middle, and what it is about on the
  * right. It reads the lists, keeps where the person is in the address's fragment (route.ts), so
  * back, forward and a reload work, and gives both to its regions (context.ts). The old panel's links
- * and pages lead to the same things here (shell-rules.ts `oldLink`, `oldPage`).
+ * and pages lead to the same things here, or to that panel (shell-rules.ts `oldAddress`).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ConversationView } from "../../space/conversations/types.ts";
@@ -12,6 +12,7 @@ import type { CatalogChange } from "../AppCatalog.tsx";
 import { AddForm, UninstallForm } from "../AppForms.tsx";
 import { Toast } from "../Controls.tsx";
 import { DirectContext, appHref, directLinks, loadDirectOpen, loadMeshOpen, meshLinks, useDirectSpaces } from "../direct.ts";
+import { SHELL_PATH } from "../front.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type Lang, localized, useLang } from "../i18n.ts";
 import { useLauncherBadges } from "../launcher-badges.ts";
@@ -20,7 +21,7 @@ import { BUILTIN_PAGES, isBuiltin } from "../screens.ts";
 import { type Prefs, useSettings } from "../Settings.tsx";
 import { SECTION_LABEL, type SettingsSection } from "../SettingsNav.tsx";
 import { stored } from "../storage.ts";
-import { useAccentParam } from "../theme.ts";
+import { toHex, useAccentParam, useAppearance } from "../theme.ts";
 import All from "./All.tsx";
 import AppView from "./AppView.tsx";
 import { type ShellApi, ShellContext } from "./context.ts";
@@ -29,10 +30,11 @@ import { type Entry, appAgent, entries as allEntries, pinnedEntries, settingsEnt
 import Pane, { PANE, clampShare } from "./Pane.tsx";
 import { Rail } from "./Rail.tsx";
 import { type MenuItem, useMenu } from "./RailMenu.tsx";
+import { parsePanelPage } from "../panel-link.ts";
 import { type PaneTab, type Route, parseRoute, routeHash } from "./route.ts";
 import Search from "./Search.tsx";
 import { useShellData } from "./shell-data.ts";
-import { NO_PANE, type PaneState, type Panes, oldLink, oldPage, paneKey, panes as panesOf, somethingWaits, withPane, withTab } from "./shell-rules.ts";
+import { type Led, NO_PANE, type PaneState, type Panes, namesChat, oldAddress, paneKey, panes as panesOf, somethingWaits, withPane, withTab } from "./shell-rules.ts";
 import Talk from "./Talk.tsx";
 import { primeStart, putWords, revealIn } from "./talk-state.ts";
 import ToolView from "./ToolView.tsx";
@@ -62,6 +64,15 @@ function usePhone(): boolean {
   return phone;
 }
 
+/** The route an address names: its fragment, the start when it names nothing; null for a link of the old panel's. */
+const routeOf = (u: URL): Route | null => (u.hash.length < 2 && parsePanelPage(u.search) ? null : parseRoute(u.hash));
+/** What the page opens on, read before anything draws; a link that names an agent waits for the lists. */
+function firstRoute(href: string): Route {
+  const u = new URL(href), own = routeOf(u);
+  const led = !own && !namesChat(href, u.origin) ? oldAddress(href, u.origin, [], []) : null;
+  return own ?? (led && "route" in led ? led.route : { at: "start" });
+}
+
 const savedPanes = (): Panes => {
   try {
     return decodeValue(stored.getJson(PANES_KEY) ?? {}, panesOf, PANES_KEY);
@@ -82,7 +93,9 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
 
   // ---------------------------------------------------------------- where
 
-  const [route, setRoute] = useState<Route>(() => parseRoute(location.hash) ?? { at: "start" });
+  // As the page was opened: Settings takes its section off the address before the first effect runs.
+  const [entered] = useState(() => location.href);
+  const [route, setRoute] = useState<Route>(() => firstRoute(entered));
   const routeRef = useRef(route);
   const [drawer, setDrawer] = useState(false);
   const show = useCallback((r: Route) => {
@@ -100,42 +113,56 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     go(r);
     primeStart({ text, send });
   }, []);
-  // A fragment that is not a route is a link of the old panel's: it waits for the agents, which it may name.
+  /** The sentence of a link to the Shortcuts page, which acts on it once. */
+  const [run, setRun] = useState("");
+  /** Opens where an old address leads: `/classic` for what has no page here. */
+  const arrive = useCallback((led: Led, opening = false) => {
+    if ("classic" in led) return location.replace(led.classic);
+    history.replaceState(null, "", SHELL_PATH + routeHash(led.route));
+    if (led.run) setRun(led.run);
+    if (led.text) primeStart({ text: led.text, send: false });
+    // Opened on it already (`firstRoute`); the same link later goes to its order or session again.
+    if (!opening || routeHash(led.route) !== routeHash(routeRef.current)) show(led.route);
+  }, []);
+  // An address of the old panel that names an agent or a conversation waits for the lists.
   const [link, setLink] = useState<string | null>(null);
   useEffect(() => {
-    const read = (e?: Event) => {
-      const hash = e instanceof HashChangeEvent ? new URL(e.newURL).hash : location.hash;
-      const r = parseRoute(hash);
-      if (r) return routeHash(r) === routeHash(routeRef.current) ? undefined : show(r);
-      setLink(hash);
+    const read = (href: string, opening = false) => {
+      const u = new URL(href), r = routeOf(u);
+      if (r) {
+        // `/next#/…` is the same page at `/`.
+        if (u.pathname !== SHELL_PATH) history.replaceState(null, "", SHELL_PATH + u.search + u.hash);
+        return routeHash(r) === routeHash(routeRef.current) ? undefined : show(r);
+      }
+      if (namesChat(href, u.origin)) setLink(href);
+      else arrive(oldAddress(href, u.origin, [], []) ?? { route: { at: "start" } }, opening);
     };
-    read();
-    window.addEventListener("hashchange", read);
-    window.addEventListener("popstate", read);
-    return () => {
-      window.removeEventListener("hashchange", read);
-      window.removeEventListener("popstate", read);
-    };
+    read(entered, true);
+    // Pages differ by the fragment only, so back and forward say it too; `popstate` would read a link twice.
+    const moved = (e: HashChangeEvent) => read(e.newURL);
+    window.addEventListener("hashchange", moved);
+    return () => window.removeEventListener("hashchange", moved);
   }, []);
   useEffect(() => {
-    if (link === null || !loaded) return;
+    if (link === null || !loaded || !data.listed) return;
     setLink(null);
-    const to = oldLink(link, agents) ?? { route: { at: "start" } as const };
-    history.replaceState(null, "", routeHash(to.route));
-    if ("text" in to && to.text) compose(to.route, to.text, false);
-    else show(to.route);
-  }, [link, loaded]);
-  // Rows and notices inside the old windows link to the old panel's pages (`/?page=…`): opened here.
+    arrive(oldAddress(link, location.origin, agents, conversations) ?? { route: { at: "start" } });
+  }, [link, loaded, data.listed]);
+  // Rows and notices inside the old windows link to the old panel's pages (`/?page=…`, `/#order=12`): opened here.
   const lists = useRef({ agents, conversations });
   lists.current = { agents, conversations };
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
-      const to = a instanceof HTMLAnchorElement ? oldPage(a.href, location.origin, lists.current.agents, lists.current.conversations) : null;
-      if (!to) return;
+      const led = a instanceof HTMLAnchorElement ? oldAddress(a.href, location.origin, lists.current.agents, lists.current.conversations) : null;
+      if (!led) return;
+      // What only the old panel shows opens as the link would: in its new tab, or here.
+      if ("classic" in led) return a!.setAttribute("href", led.classic);
       e.preventDefault();
-      go(to);
+      if (led.run) setRun(led.run);
+      if (led.text) compose(led.route, led.text, false);
+      else go(led.route);
     };
     document.addEventListener("click", onClick);
     return () => document.removeEventListener("click", onClick);
@@ -353,6 +380,12 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   useEffect(() => {
     document.title = title ? `${title} · ai-space` : "ai-space";
   }, [title]);
+  // The browser's bar continues what is under it: a phone's page is the sheet from edge to edge, not the ground.
+  const appearance = useAppearance();
+  useEffect(() => {
+    const { solid, background } = appearance.resolved;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", toHex(phone ? solid : background));
+  }, [phone, appearance]);
 
   // Apps stay loaded in the order they were first opened, the one left longest ago dropped.
   const [used, setUsed] = useState<{ id: string; at: number }[]>([]);
@@ -440,6 +473,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
                 route={route}
                 go={go}
                 onClose={openNew}
+                run={run}
                 onInbox={badges.setInbox}
                 onStoreChange={storeChanged}
                 openUrl={(name) => linkOf(apps.find((a) => a.name === name && !a.peer && !a.connection))}

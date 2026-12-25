@@ -19,7 +19,7 @@ The built-in App Store over the app catalog: Discover, Installed and Updates tab
 
 ## How to get to it (user POV)
 
-- Home or library: the App Store tile (`builtin:store`); in a browser it opens a new tab at `/?page=store`.
+- Home or library: the App Store tile (`builtin:store`); in a browser it opens a new tab at `/classic?page=store`.
 - Links: `#store` opens it over the launcher. The home screen's first-use card has "Open the App Store". The Add app dialog (library `+`, or edit mode's Add tile) has a way to it too.
 - Inside: tabs on top, search beside them, click a card for its details; the back row "App Store" (`button.setpage-back`) or Escape goes back from details; Escape again closes the window (not on its own page).
 
@@ -30,7 +30,7 @@ Run live against a fresh `up` (2026-12-07), which reads the public catalog over 
 ```bash
 bun .claude/skills/verify-space/control-space.ts doctor
 bun .claude/skills/verify-space/control-space.ts lang en
-bun .claude/skills/verify-space/control-space.ts goto '#store'
+bun .claude/skills/verify-space/control-space.ts goto '/classic#store'
 bun .claude/skills/verify-space/control-space.ts wait-settle
 bun .claude/skills/verify-space/control-space.ts snapshot --within 'role=dialog[name="App Store"]'
 bun .claude/skills/verify-space/control-space.ts type 'role=searchbox[name="Search apps"]' 'notes'   # Reading Room, Cubby, Flashcard Coach
@@ -42,7 +42,7 @@ bun .claude/skills/verify-space/control-space.ts screenshot --name store-details
 bun .claude/skills/verify-space/control-space.ts press Escape                              # back to the list (or role=button[name="App Store"])
 bun .claude/skills/verify-space/control-space.ts click 'role=button[name="Batch Install"]' # turns into "Cancel" [pressed]; cards get "Choose <title>"
 bun .claude/skills/verify-space/control-space.ts click 'role=button[name="Cancel"]'
-bun .claude/skills/verify-space/control-space.ts goto '/?page=store'
+bun .claude/skills/verify-space/control-space.ts goto '/classic?page=store'
 bun .claude/skills/verify-space/control-space.ts network-log --failed
 ```
 
@@ -67,5 +67,5 @@ Not run live (each changes the instance and downloads a package, and installs st
 - The window is mounted only while open: closing it drops search, tab and details.
 - The welcome card's "Not now" is kept in localStorage `catalog-welcome-dismissed`.
 - A spec-1 app (a git checkout deployed by push) shows "deployed the old way" and the store does not change it.
-- Electron: the store is a tab of the client (`/?page=store` becomes its tab). Inside the iPhone client it opens over the page instead.
+- Electron: the store is a tab of the client (`/classic?page=store` becomes its tab). Inside the iPhone client it opens over the page instead.
 - Strings: `store.*` and `catalog.*` in `src/web/messages.ts`, both languages. The catalog itself is the separate ai-space-apps repository (`docs/app-catalog.md`).

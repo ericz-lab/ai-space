@@ -29,7 +29,7 @@ A fresh `up` has no app, so no widget (`SPACE_DEFAULT_APPS=none`). Edit mode its
 ```bash
 bun .claude/skills/verify-space/control-space.ts doctor
 bun .claude/skills/verify-space/control-space.ts viewport 1440
-bun .claude/skills/verify-space/control-space.ts goto '#screen=1'
+bun .claude/skills/verify-space/control-space.ts goto '/classic#screen=1'
 bun .claude/skills/verify-space/control-space.ts wait-settle
 bun .claude/skills/verify-space/control-space.ts eval '[...document.querySelectorAll("[data-widget]")].filter(e => e.checkVisibility()).map(e => e.dataset.widget + " " + Math.round(e.getBoundingClientRect().width))'   # [] when fresh
 bun .claude/skills/verify-space/control-space.ts hold '.launcher'              # a real 700 ms press on the background
@@ -43,7 +43,7 @@ One widget in the isolated instance, from the repository's own app template (`sp
 ```bash
 env -i PATH="$PATH" HOME="<run>/home" SPACE_HOME="<run>/space" bun src/index.ts app new demo --dir "<run>/space/apps/demo" --no-github --port <free port>
 curl -s -X POST <url>/api/apps/sync                                           # synced: demo
-bun .claude/skills/verify-space/control-space.ts goto /                      # reload: the open page does not refetch the widget list
+bun .claude/skills/verify-space/control-space.ts goto /classic                      # reload: the open page does not refetch the widget list
 bun .claude/skills/verify-space/control-space.ts goto '#library'
 bun .claude/skills/verify-space/control-space.ts click 'role=tab[name^="Widgets"]'          # "Widgets 1"
 bun .claude/skills/verify-space/control-space.ts click 'text=Add to a screen'
