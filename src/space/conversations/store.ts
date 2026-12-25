@@ -57,7 +57,7 @@ export type ConversationRow = {
   sid: string | null;
   ref: number | null;
   title: string;
-  /** The person gave a chat its title; else it is the first message's. */
+  /** The person or a model gave a chat its title; else it is the first message's. */
   titled: boolean;
   state: StoredState;
   runId: string | null;
@@ -181,6 +181,21 @@ export class ConversationStore {
         this.add({ source: "chat", agent: s.agent, sid: s.sid, title: s.title.startsWith("〔") ? titleOf(brief.get(s.agent, s.sid)?.text ?? s.title) : s.title, createdAt: s.ts, ...(run ? { runId: run.id, state: endedState(run.status) } : {}) });
       }
     })();
+  }
+
+  /** A model's title, unless the chat has one by now; whether it was written. */
+  writeTitle(id: string, title: string): boolean {
+    return this.db.query("UPDATE conversations SET title = ?, titled = 1 WHERE id = ? AND source = 'chat' AND titled = 0").run(title, id).changes > 0;
+  }
+
+  /** The chats whose title is still the first message's, not archived and at rest, newest first. */
+  untitledChats(limit: number): string[] {
+    return this.db.query<{ id: string }, [number]>("SELECT id FROM conversations WHERE source = 'chat' AND titled = 0 AND archived = 0 AND state != 'running' AND sid IS NOT NULL ORDER BY last_active_at DESC LIMIT ?").all(limit).map((r) => r.id);
+  }
+
+  /** The oldest run of a session still kept that carries a message. */
+  firstRun(agent: string, sid: string): { id: string; message: string } | undefined {
+    return this.db.query<{ id: string; message: string }, [string, string, string]>("SELECT id, message FROM agent_runs WHERE agent = ? AND (sid = ? OR session_id = ?) AND message != '' ORDER BY started_at LIMIT 1").get(agent, sid, sid) ?? undefined;
   }
 
   /** The Develop sessions whose title is still the first message's line (develop/store.ts `TitleBy`). */

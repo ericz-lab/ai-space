@@ -100,6 +100,7 @@ import { loadAppEnv } from "./space/scheduler/targets.ts";
 import { PackageLifecycle } from "./space/packages/lifecycle.ts";
 import { ENTRY_HINTS, createPackagePanelRoutes } from "./space/packages/panel.ts";
 import { createConversationRoutes, createPeerConversationRoutes } from "./space/conversations/api.ts";
+import { TITLE_SYSTEM, TITLE_TAG } from "./space/conversations/names.ts";
 import { PeerConversations } from "./space/conversations/peers.ts";
 import { ConversationService } from "./space/conversations/service.ts";
 import { ConversationStore } from "./space/conversations/store.ts";
@@ -303,7 +304,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   runtimes.setAvailability((machine, runtime) => availabilityOf(runtimeHealth.get(machine, runtime)));
   // An app's call that names a gateway model (`ds/deepseek-chat`) goes to the gateway directly, with no runtime.
   const model = new ModelService({ store: modelStore, runtimes, maxConcurrency: config.model.maxConcurrency, health: runtimeHealth, gateway: { link: modelGateway.link }, budgets: modelBudgets });
-  const spaceModels = { tags: { ...SPACE_MODEL_SPEC.tags, [DEVELOP_TITLE_TAG]: "basic", "shortcut-interpret": "basic", "app-link": "basic" } };
+  const spaceModels = { tags: { ...SPACE_MODEL_SPEC.tags, [DEVELOP_TITLE_TAG]: "basic", [TITLE_TAG]: "basic", "shortcut-interpret": "basic", "app-link": "basic" } };
   // Per app and tag, when a call names no model (docs/model.md#app-models): panel overrides, the manifest, then the default above.
   const appModels = new AppModels(store.db, {
     // ai-space's own calls by tag (docs/model.md#app-models), each on the basic tier unless overridden.
@@ -1100,8 +1101,12 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     develop: developStore,
     developService: develop,
     peers: conversationPeers,
+    // Like a Develop session's title: a basic-tier call the Space's budget can refuse.
+    askTitle: async (prompt) => answerText(await spaceCall(model, { prompt, system: TITLE_SYSTEM, model: spaceModel(TITLE_TAG), mode: "slim", tag: TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 }, { budget: true })),
   });
   conversationPeers.start();
+  // Once the start is over: a call for each, one after the other.
+  setTimeout(() => conversations?.nameOlder(), 20_000).unref();
   orders.start();
   // Fix requests queued before a restart start now that their orders have somewhere to go.
   fixDesk = fixOrders(orders, ordersStore, team);

@@ -39,9 +39,10 @@ function space(db = new Database(":memory:")) {
   const orders = new OrdersStore(db, { dataDir: "/nonexistent" });
   const develop = new DevelopStore(db);
   const delegations = new DelegationStore(db);
-  const make = () => {
+  const make = (askTitle?: (prompt: string) => Promise<string>) => {
     const service = new ConversationService({
       store: new ConversationStore(db),
+      ...(askTitle ? { askTitle } : {}),
       runs,
       sessions,
       orders,
@@ -281,4 +282,60 @@ test("over the routes: a chat learns its conversation, goes on in it by id alone
   caller = "notes";
   expect((await send("/api/conversations", "GET")).status).toBe(403);
   expect((await send(`/api/conversations/${id}`, "PATCH", { pinned: false })).status).toBe(403);
+});
+
+test("a chat is named by a model once its first turn ended, from the message and the answer; the person's name stands", async () => {
+  const s = space();
+  const asked: string[] = [];
+  let answer = "\"Digest every 12 hours\"";
+  const service = s.make(async (prompt) => (asked.push(prompt), answer));
+  const t = s.start(ASSISTANT, "change it to that, every twelve hours");
+  t.cb.onSession?.("one");
+  expect(asked).toEqual([]);
+  t.cb.onEvent(JSON.stringify({ type: "result", result: "Signal Desk now writes a digest every 12 hours." }));
+  await t.end();
+  expect(asked.length).toBe(1);
+  expect(asked[0]).toContain("change it to that");
+  expect(asked[0]).toContain("Signal Desk now writes");
+  expect(all(service)[0]).toMatchObject({ title: "Digest every 12 hours" });
+  expect(all(service)[0]!.derived).toBeUndefined();
+  expect(s.sessions.get(ASSISTANT, "one")?.title).toBe("Digest every 12 hours");
+  // Later turns ask no more.
+  await s.start(ASSISTANT, "thanks", "one").end();
+  expect(asked.length).toBe(1);
+
+  // Named by the person while the model thought.
+  answer = "A model's name";
+  let go = () => {};
+  const slow = s.make(() => new Promise((ok) => (go = () => ok(answer))));
+  service.close();
+  const u = s.start(ASSISTANT, "second");
+  u.cb.onSession?.("two");
+  await u.end();
+  const id = all(slow).find((c) => c.sid === "two")!.id;
+  await slow.patch(id, { title: "Mine" });
+  go();
+  await Bun.sleep(1);
+  expect(all(slow).find((c) => c.id === id)).toMatchObject({ title: "Mine" });
+});
+
+test("a failed title keeps the first message, and the next start names the chats without one", async () => {
+  const s = space();
+  let calls = 0;
+  const service = s.make(async () => (calls++, Promise.reject(new Error("over budget"))));
+  const t = s.start(ASSISTANT, "Plan the week");
+  t.cb.onSession?.("one");
+  await t.end();
+  await s.start(ASSISTANT, "and Sunday", "one").end();
+  expect(calls).toBe(1);
+  expect(all(service)[0]).toMatchObject({ title: "Plan the week", derived: true });
+  service.close();
+
+  const asked: string[] = [];
+  const later = s.make(async (prompt) => (asked.push(prompt), "The week's plan"));
+  later.nameOlder();
+  await Bun.sleep(1);
+  expect(asked.length).toBe(1);
+  expect(asked[0]).toContain("Plan the week");
+  expect(all(later)[0]).toMatchObject({ title: "The week's plan" });
 });
