@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { basename, join, relative } from "node:path";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, heldChat, isImplicit, MemorySync, memoryDir, sessionReplyPort } from "./space/agents/index.ts";
+import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, NO_RUNTIME, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, heldChat, isImplicit, MemorySync, memoryDir, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { appI18n } from "./space/panel/view.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
@@ -1298,7 +1298,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // Which Spaces dial this one from the browser's network, for the panel's direct probe (docs/router.md#the-near-hint).
       ["owner", createNearRoutes({ on: config.directAuto, client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }), spaces: (address) => packageLinks.near(address) })],
       ["owner", packageRoutes],
-      ["owner", createActivityRoutes({ token: config.apiToken, tasks: () => scheduler.running(), modelCalls: () => model.inFlight(), agentTurns: () => agentRuns.running(), terminals: () => terminal.status().active, packageChanges: () => packageInstaller.busy + packageLifecycle.busy })],
+      ["owner", createActivityRoutes({ token: config.apiToken, tasks: () => scheduler.running(), modelCalls: () => model.inFlight(), agentTurns: () => agentRuns.running().filter((r) => r.runtime !== NO_RUNTIME), terminals: () => terminal.status().active, packageChanges: () => packageInstaller.busy + packageLifecycle.busy })],
       ["owner", studioRoutes],
       ["owner", catalogRoutes],
       // Of those, making and changing apps is open to a turn too, under the switch `apps`; the wrapper checks for the owner itself (docs/permissions.md#switches).

@@ -13,4 +13,4 @@ export { RunRegistry } from "./runs.ts";
 export { SessionStore } from "./sessions.ts";
 export { sessionReplyPort } from "./inbox-reply.ts";
 export { SessionIndex } from "./search.ts";
-export { agentParts, heldChat } from "./turn.ts";
+export { NO_RUNTIME, agentParts, heldChat } from "./turn.ts";
