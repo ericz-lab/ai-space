@@ -28,6 +28,10 @@ import { Pages } from "./space/pages/index.ts";
 import { GOAL_TIMEOUT_MS, GroupService, IssueService, ORDERS_GOAL_TAG, ORDERS_SCHEDULE_TAG, ORDERS_TOPIC_TAG, OrdersService, OrdersStore, PROPOSE_TIMEOUT_MS, SORT_TIMEOUT_MS, SPACE_MODEL_SPEC, captureHandler, createIssueRoutes, createOrdersRoutes, topicReplyPort } from "./space/orders/index.ts";
 import { TeamStore } from "./space/team/store.ts";
 import { createTeamRoutes } from "./space/team/api.ts";
+import { PermissionStore } from "./space/permissions/store.ts";
+import { PermissionService } from "./space/permissions/service.ts";
+import { createPermissionRoutes } from "./space/permissions/api.ts";
+import { policySubjects } from "./space/permissions/subjects.ts";
 import { SpeechService, SpeechStore, buildAdapters, checkGatewayProviders, createSpeechRoutes, loadSpeech } from "./space/speech/index.ts";
 import { MANIFEST_FILE, type Manifest, loadManifest } from "./space/manifest/manifest.ts";
 import { Scheduler, Store, createPeerTaskRoutes, createRoutes, effectiveEnabled, runTarget } from "./space/scheduler/index.ts";
@@ -736,6 +740,14 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   });
   // The team (docs/orders.md#team): the built-in Director and Engineer and the members the person adds.
   const team = new TeamStore(store.db);
+  // What an agent may do (docs/permissions.md): the person's levels and switches, beside the team's rows.
+  const permissions = new PermissionService({
+    store: new PermissionStore(store.db, (agent) => team.byAgent(agent)?.permission),
+    team,
+    subjects: async () => policySubjects({ apps: registry.list(), projects: developStore.projects(), icons: await icons.overrides() }),
+    machines: () => peers.names(),
+    runs: agentRuns,
+  });
   /** An event of ai-space itself (docs/events.md#events-of-ai-space-itself), published as the app `space`. */
   const publishSpace = (name: string, data: Record<string, unknown>) => scheduler.publish({ app: SPACE_APP, name, data });
   // `space/counterparts.changed` when an app's copies on connected Spaces change (docs/events.md#events-of-ai-space-itself).
@@ -1232,6 +1244,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", pages.routes],
       ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofSession(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_AGENT)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
       ["owner", createIssueRoutes({ issues: orderIssues, orders, store: ordersStore, callerApp })],
+      ["owner", createPermissionRoutes({ service: permissions, callerApp })],
       ["owner", createTeamRoutes({
         team,
         callerApp,

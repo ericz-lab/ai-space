@@ -77,6 +77,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/pages/` - W-Pages, web pages built in; docs/pages.md
 - `src/space/panel/` - the panel's server side; docs/panel.md
 - `src/space/peers/` - one panel over several machines; docs/peers.md
+- `src/space/permissions/` - what an agent may do; docs/permissions.md
 - `src/space/prices/` - every price ai-space uses; docs/prices.md
 - `src/space/router/` - a hostname for every app; docs/router.md
 - `src/space/runtimes/` - AI runtimes (agent CLIs); docs/runtimes.md

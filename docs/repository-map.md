@@ -88,6 +88,7 @@ Platform services, one doc each:
 - `desktop.md` (another machine's screen as a video stream: the host helper, pacing, the viewer)
 - `livedesk.md` (Live Desk: one realtime model that hears the person, watches this screen, speaks and acts on it at once; the three layers of reading the screen, two pointers (acting in the background), the tools, interrupts and safety, the dry run, what each system can do)
 - `orders.md` (a spoken order handled by a built-in Director, one agent delegating to another, also on another machine, with stop and added messages, and the old path's import, retiring which is still a proposal; topics from GitHub issues, goals, races, and the background of the development capabilities built with worktrees, sessions, inbox replies, budgets and memory)
+- `permissions.md` (what an agent may do: one level and three switches for the Space, with exceptions per agent, app and project, and how a turn asks the person)
 - `worktrees.md` (the git worktree of a piece of work, made and recorded by the platform: its changes and comments, its pull request, races)
 - `sessions.md` (chat sessions: fork and full-text search)
 - `chat.md` (conversations for apps' pages and the embeddable widget)
@@ -627,6 +628,16 @@ Design notes in `docs/panel.md`.
 - `api.ts` (hub routes; the app proxy also reaches an app a package connection shares).
 
 Design notes in `docs/peers.md`.
+
+### src/space/permissions/
+
+What an agent may do (docs/permissions.md):
+
+- `types.ts` (the levels, switches, scopes and the page's view; shared with the panel)
+- `store.ts` (`permission_policies` in space.db)
+- `service.ts` (the lookup from the agent outwards, a team member's level kept in its team row, a turn's question to the person)
+- `subjects.ts` (the agents, apps and projects a policy can be set for)
+- `api.ts` (`GET/PUT /api/permissions`, `/api/permissions/resolve`).
 
 ### src/space/prices/
 

@@ -4,6 +4,7 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DelegationStore } from "../agents/delegation-store.ts";
+import { PermissionStore } from "../permissions/store.ts";
 import { AssistantChoices } from "../assistant/store.ts";
 import { BusStore } from "../bus/store.ts";
 import { ChatStore } from "../chat/store.ts";
@@ -123,6 +124,7 @@ describe("peer rename: data", () => {
 
     new AssistantChoices(db).set("notes", "helper", { machine: "box", model: "codex/basic" });
     db.query("UPDATE team_members SET agent = 'box/media/helper' WHERE role = 'engineer'").run();
+    new PermissionStore(db).put({ scope: { kind: "agent", ref: "box/media/helper" }, policy: { level: null, children: null, apps: "off", machines: null }, memberLevel: null, changed: null });
     const delegation = (toMachine: string) => new DelegationStore(db).create({ fromAgent: "space/director", fromSession: null, fromRun: null, toAgent: "media/helper", toMachine, toRole: "engineer", toTitle: "Engineer", permission: "ask", orderId: null, continued: null }, "do it");
     delegation("box");
     delegation("");
@@ -133,6 +135,7 @@ describe("peer rename: data", () => {
     expect(moved).toMatchObject({ assistant: 1, team: 1, delegations: 1, speech: 1 });
     expect(new AssistantChoices(db).get("notes", "helper")).toMatchObject({ machine: "work-box", model: "codex/basic" });
     expect(db.query("SELECT agent FROM team_members WHERE role = 'engineer'").get()).toEqual({ agent: "work-box/media/helper" });
+    expect(new PermissionStore(db).get({ kind: "agent", ref: "work-box/media/helper" })?.policy.apps).toBe("off");
     expect(db.query("SELECT to_machine FROM delegations ORDER BY id").all()).toEqual([{ to_machine: "work-box" }, { to_machine: "" }]);
     expect(db.query("SELECT machine FROM speech_calls").all()).toEqual([{ machine: "work-box" }]);
     expect(moved).toMatchObject({ snapshots: 1, cursors: 1, events: 1, "model ledger": 3, "model choices": 3, "bus calls": 2, shortcuts: 1, feedback: 4, usage: 1 });
