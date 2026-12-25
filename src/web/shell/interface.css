@@ -26,7 +26,7 @@
 .sh:has(.sh-rail.sizing) iframe { pointer-events: none; }
 /* A slim rail's foot has no room for three names beside their icons. */
 .sh-rail:not(.narrow) { container: rail / inline-size; }
-@container rail (max-width: 247px) {
+@container rail (max-width: 231px) {
   .sh-foot-item { gap: 4px; padding: 0 4px; font-size: 12px; }
   .sh-foot-item svg { display: none; }
 }
