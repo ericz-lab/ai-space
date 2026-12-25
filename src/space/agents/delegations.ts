@@ -1063,7 +1063,7 @@ export class DelegationService {
   }
 
   /** Tell the listeners a result is held: the delegator's topic waits for the person. */
-  held(view: Pick<DelegationView, "id" | "label" | "from" | "to">): void {
+  held(view: Pick<DelegationView, "id" | "label" | "from" | "to" | "root">): void {
     for (const fn of this.heldListeners) fn(view as DelegationView);
   }
 

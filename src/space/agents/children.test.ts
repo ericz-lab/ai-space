@@ -75,6 +75,8 @@ let turns: Turn[] = [];
 let policy: { level?: Level; children?: SwitchValue; machines?: SwitchValue; machinesFor?: string; agents?: Record<string, Level> } = {};
 let asked: { runId: string; title: string; detail?: string; answer: (a: "allow" | "deny") => void }[] = [];
 let held: number[] = [];
+/** The conversation each held result came up to. */
+let heldRoots: (string | null | undefined)[] = [];
 const far: { path: string; body: (TurnBody & { delegated?: boolean }) | undefined }[] = [];
 
 const permissions: ChildPermissions = {
@@ -120,7 +122,7 @@ function serve(withPermissions: boolean): void {
     log: () => {},
   });
   races = new RaceService({ store: new RaceStore(db), delegations: service, delegationStore: store, modelOptions: () => [{ value: "claude/advanced" }, { value: "claude/intermediate" }, { value: "claude/basic" }], log: () => {} });
-  service.onHeld((d) => held.push(d.id));
+  service.onHeld((d) => (held.push(d.id), heldRoots.push(d.root?.session)));
   service.start();
   races.start();
   server?.stop(true);
@@ -143,6 +145,7 @@ beforeEach(() => {
   policy = {};
   asked = [];
   held = [];
+  heldRoots = [];
   far.length = 0;
   serve(true);
 });
@@ -255,6 +258,22 @@ describe("what a conversation may start", () => {
     turns[2]!.end("two");
     await until(() => turns.length === 4);
     expect(turns[3]!.message).toContain("space delegate start notes/assistant --continue <delegation>");
+  });
+});
+
+describe("a race of a delegate that was stopped", () => {
+  test("its results wait for the person under the conversation all of it started from", async () => {
+    const a = await says("space/assistant");
+    const b = await child(a, "engineer");
+    const n = turns.length;
+    expect((await api(b.turn, "POST", "/races", { to: "notes/assistant", models: ["claude/advanced", "claude/basic"], brief: "x" })).status).toBe(201);
+    await until(() => turns.length === n + 2);
+    expect(await api(a, "POST", `/${b.id}/stop`)).toMatchObject({ stopped: true, children: 2 });
+    await until(() => view(b.id).state === "stopped");
+    for (const t of turns.slice(n)) t.end("done");
+    await until(() => heldRoots.length === 1);
+    expect(heldRoots).toEqual([a.session]);
+    expect(turns).toHaveLength(n + 2);
   });
 });
 
