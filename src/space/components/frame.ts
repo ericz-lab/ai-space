@@ -6,8 +6,12 @@ import type { FrameLook } from "./bridge.ts";
  * written in the document run, pictures only from `data:`, and nothing reaches a network. The second
  * frame is what stops a component from carrying its data away by navigating: a frame's navigation is
  * checked against its parent's `frame-src`, which is `'none'`.
+ *
+ * The policy is in the page as well as in the header: the desktop client puts a header of its own on
+ * every page of a Space (desktop/electron/src/main/proxy.ts), which would leave the network open.
  */
-export const FRAME_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; frame-src 'none'; base-uri 'none'; form-action 'none'";
+const POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; frame-src 'none'; base-uri 'none'; form-action 'none'";
+export const FRAME_CSP = `sandbox allow-scripts; ${POLICY}`;
 
 const attribute = (s: string) => s.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
 /** JSON inside a `<script>`: no `</script>` and no comment can end it early. */
@@ -17,7 +21,7 @@ const inScript = (v: unknown) => JSON.stringify(v).replaceAll("<", "\\u003c").re
 export function frameDocument(c: { html: string; state: string; rev: number }, look: FrameLook): string {
   const vars = Object.entries(look.vars).map(([k, v]) => `${k}:${v}`).join(";");
   const inner = `<!doctype html><html lang="${look.lang}"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>:root{color-scheme:${look.scheme};${vars}}html{background:transparent}body{margin:0;padding:0 14px 14px;color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}</style><script>(${bridge.toString()})(${inScript(JSON.parse(c.state))},${c.rev},${inScript(look)})</script>\n${c.html}`;
-  return `<!doctype html><html lang="${look.lang}"><meta charset="utf-8"><title></title><style>:root{color-scheme:${look.scheme}}html,body{height:100%;margin:0;background:transparent}iframe{display:block;width:100%;height:100%;border:0}</style><iframe sandbox="allow-scripts" srcdoc="${attribute(inner)}"></iframe>`;
+  return `<!doctype html><html lang="${look.lang}"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><title></title><style>:root{color-scheme:${look.scheme}}html,body{height:100%;margin:0;background:transparent}iframe{display:block;width:100%;height:100%;border:0}</style><iframe sandbox="allow-scripts" srcdoc="${attribute(inner)}"></iframe>`;
 }
 
 /**

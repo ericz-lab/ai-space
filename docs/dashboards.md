@@ -49,7 +49,7 @@ One HTML document of at most 1 MiB per version; the last twenty versions stay. O
 
 ### The frame
 
-`GET /api/components/:id/frame` answers a page of ours that holds the component in a second sandboxed frame. The policy covers both: `sandbox allow-scripts` and `default-src 'none'`, with inline scripts and styles and `data:` pictures, fonts and sound. The component has no origin, no cookie, no storage and no network. The second frame is what stops it from carrying data away by navigating: a frame's navigation is checked against its parent's `frame-src`, which is `'none'`. Not covered by any policy Chrome has: a WebRTC connection.
+`GET /api/components/:id/frame` answers a page of ours that holds the component in a second sandboxed frame. The policy covers both: `sandbox allow-scripts` and `default-src 'none'`, with inline scripts and styles and `data:` pictures, fonts and sound. The component has no origin, no cookie, no storage and no network. The page carries the policy as well as the header does, because the desktop client replaces that header on every page of a Space. The second frame is what stops it from carrying data away by navigating: a frame's navigation is checked against its parent's `frame-src`, which is `'none'`. Not covered by any policy Chrome has: a WebRTC connection.
 
 ### The bridge
 
