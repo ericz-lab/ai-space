@@ -5,15 +5,19 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { ConversationPatch, ConversationView } from "../../space/conversations/types.ts";
+import { DEFAULT_INTERFACE, type LayoutOf } from "../../space/interface/types.ts";
 import { Glyph, type GlyphName } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
 import { IconButton } from "../Window.tsx";
 import { useShell } from "./context.ts";
 import { type Entry, EntryIcon, isCurrent } from "./entries.tsx";
+import { RAIL_WIDTH, clampRail } from "./interface-rules.ts";
+import Parts from "./Parts.tsx";
 import { type MenuItem, type OpenMenu, rowKeys, useHold } from "./RailMenu.tsx";
 import { type Route, routeHash } from "./route.ts";
 import { type Mark, RAIL_ROWS, markOf, moveRef, railConversations, somethingWaits } from "./shell-rules.ts";
 import { talkTitle } from "./talk-title.ts";
+import { pageZoom } from "../zoom.ts";
 
 export type RailProps = {
   /** The pinned entries that are here, in the rail's order. */
@@ -23,6 +27,10 @@ export type RailProps = {
   unread: number;
   narrow: boolean;
   onNarrow: (narrow: boolean) => void;
+  /** Its side, width, and what it leaves out (docs/interface.md); the shell's own without one. */
+  layout?: LayoutOf;
+  /** Absent where the width does not apply: a drawer. */
+  onWidth?: (px: number) => void;
   onNew: () => void;
   onSearch: () => void;
   onOpen: (e: Entry) => void;
@@ -52,7 +60,12 @@ export function Rail(p: RailProps) {
   const { t } = useLang();
   const { route, go, conversations, machines, rail, setRail } = useShell();
   const root = useRef<HTMLElement>(null);
-  const [limit, setLimit] = useState(RAIL_ROWS);
+  const layout = p.layout ?? DEFAULT_INTERFACE.layout;
+  const hidden = new Set(layout.hide);
+  const [more, setMore] = useState(0);
+  const limit = layout.recent + more;
+  // While its edge is dragged or stepped, the width is only drawn; it is saved when let go.
+  const [width, setWidth] = useState<number | null>(null);
   const [said, setSaid] = useState("");
   const [drag, setDrag] = useState<{ ref: string; to: number } | null>(null);
   const talks = railConversations(conversations);
@@ -85,21 +98,25 @@ export function Rail(p: RailProps) {
     </a>
   );
   return (
-    <nav ref={root} className={`sh-rail${p.narrow ? " narrow" : ""}`} aria-label={t("shell.nav")} onKeyDown={(e) => rowKeys(e, root, ".sh-row-main, .sh-foot-item")}>
+    <nav ref={root} className={`sh-rail${p.narrow ? " narrow" : ""}${width === null ? "" : " sizing"}`} style={{ "--sh-rail": `${width ?? layout.railWidth}px` } as React.CSSProperties} aria-label={t("shell.nav")} onKeyDown={(e) => rowKeys(e, root, ".sh-row-main, .sh-foot-item")}>
       <div className="sh-rail-head">
         <a className="sh-new" href={routeHash({ at: "start" })} title={p.narrow ? t("shell.new") : undefined} aria-current={route.at === "start" && !route.agent ? "page" : undefined} onClick={(e) => plainClick(e, p.onNew)}>
           <Glyph name="compose" size={16} weight={1.4} />
           <span className="sh-label">{t("shell.new")}</span>
         </a>
-        <button type="button" className="icon-btn" title={`${t("shell.search")} (⌘K)`} aria-label={t("shell.search")} aria-keyshortcuts="Meta+K Control+K" onClick={p.onSearch}>
-          <Glyph name="search" size={16} weight={1.4} />
-        </button>
+        <span className="sh-narrow">
+          <button type="button" className="icon-btn" title={`${t("shell.search")} (⌘K)`} aria-label={t("shell.search")} aria-keyshortcuts="Meta+K Control+K" onClick={p.onSearch}>
+            <Glyph name="search" size={16} weight={1.4} />
+          </button>
+          {!p.narrow && hidden.has("recent") && somethingWaits(conversations) && <i className="sh-dot" role="img" aria-label={t("shell.state.needs-you")} />}
+        </span>
         <span className="sh-narrow">
           <IconButton icon="side" label={t(p.narrow ? "shell.expand" : "shell.collapse")} onClick={() => p.onNarrow(!p.narrow)} />
           {p.narrow && somethingWaits(conversations) && <i className="sh-dot" aria-hidden="true" />}
         </span>
       </div>
       <div className="sh-rail-body">
+        {!p.narrow && <Parts place="rail-top" />}
         {pins.length > 0 && (
           <ul className="sh-rows" aria-label={t("shell.pinned")} onDragOver={(e) => drag && e.preventDefault()} onDrop={(e) => {
             e.preventDefault();
@@ -127,7 +144,7 @@ export function Rail(p: RailProps) {
             ))}
           </ul>
         )}
-        {talks.length > 0 && !p.narrow && (
+        {talks.length > 0 && !p.narrow && !hidden.has("recent") && (
           <>
             <h2 className="sh-quiet">{t("shell.recent")}</h2>
             <ul className="sh-rows" aria-label={t("shell.recent")}>
@@ -149,22 +166,77 @@ export function Rail(p: RailProps) {
               ))}
             </ul>
             {talks.length > limit && (
-              <button type="button" className="sh-more" onClick={() => setLimit(limit + RAIL_ROWS)}>
+              <button type="button" className="sh-more" onClick={() => setMore(more + RAIL_ROWS)}>
                 {t("shell.showMore")}
               </button>
             )}
           </>
         )}
       </div>
+      {!p.narrow && <Parts place="rail-bottom" />}
       <div className="sh-rail-foot">
-        {foot({ at: "all" }, "grid", t("shell.all"))}
-        {foot({ at: "inbox" }, "inbox", t("inbox.title"), p.unread)}
+        {!hidden.has("all") && foot({ at: "all" }, "grid", t("shell.all"))}
+        {!hidden.has("inbox") && foot({ at: "inbox" }, "inbox", t("inbox.title"), p.unread)}
         {foot({ at: "settings" }, "sliders", t("shell.settings"))}
       </div>
       <span className="sr-only" role="status">
         {said}
       </span>
+      {p.onWidth && !p.narrow && <RailEdge side={layout.railSide} width={width ?? layout.railWidth} saved={layout.railWidth} onDraw={setWidth} onSave={p.onWidth} />}
     </nav>
+  );
+}
+
+/** The rail's edge: dragged by the mouse, stepped with the arrow keys; a double click puts the shell's own width back. */
+function RailEdge({ side, width, saved, onDraw, onSave }: { side: LayoutOf["railSide"]; width: number; saved: number; onDraw: (px: number | null) => void; onSave: (px: number) => void }) {
+  const { t } = useLang();
+  const at = useRef(width);
+  at.current = width;
+  const draw = (px: number) => {
+    at.current = clampRail(px);
+    onDraw(at.current);
+  };
+  const done = () => {
+    if (at.current !== saved) onSave(at.current);
+    onDraw(null);
+  };
+  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rail = e.currentTarget.parentElement?.getBoundingClientRect();
+    if (!rail || e.button !== 0) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    const z = pageZoom();
+    el.setPointerCapture(e.pointerId);
+    const move = (m: PointerEvent) => draw((side === "left" ? m.clientX - rail.left : rail.right - m.clientX) / z);
+    const end = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("lostpointercapture", end);
+      done();
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("lostpointercapture", end);
+  };
+  const arrow = (key: string) => (key === "ArrowLeft" ? -1 : key === "ArrowRight" ? 1 : 0) * (side === "left" ? 1 : -1);
+  return (
+    <div
+      className="sh-rail-edge"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={t("iface.width")}
+      aria-valuemin={RAIL_WIDTH.min}
+      aria-valuemax={RAIL_WIDTH.max}
+      aria-valuenow={width}
+      tabIndex={0}
+      onPointerDown={drag}
+      onDoubleClick={() => onSave(DEFAULT_INTERFACE.layout.railWidth)}
+      onKeyDown={(e) => {
+        if (!arrow(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
+        e.preventDefault();
+        draw(at.current + arrow(e.key) * RAIL_WIDTH.step);
+      }}
+      onKeyUp={(e) => arrow(e.key) && done()}
+      onBlur={done}
+    />
   );
 }
 

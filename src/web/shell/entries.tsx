@@ -72,6 +72,9 @@ export function toolEntry(name: Tool | "inbox" | "settings", builtins: BuiltinIc
 
 const settingsEntry = (s: SettingsSection, t: (k: Key) => string): Entry => ({ ref: `settings:${s}`, kind: "settings", id: s, title: t(SECTION_LABEL[s]), names: keyTexts(SECTION_LABEL[s]), text: searchKeyText(SECTION_LABEL[s], "settings.title"), route: { at: "settings", section: s }, icon: "", fallback: "" });
 
+/** All itself, which Search can reach and the shell can open on; All does not list it. */
+export const pageOfAll = (t: (k: Key) => string): Entry => ({ ref: "builtin:all", kind: "tool", id: "all", title: t("shell.all"), names: [...keyTexts("shell.all"), "all"], text: searchKeyText("shell.all"), route: { at: "all" }, icon: "", fallback: "" });
+
 export const talkEntry = (c: ConversationView, untitled: string): Entry => ({ ref: `talk:${c.id}`, kind: "talk", id: c.id, title: talkTitle(c) || untitled, names: [c.title], text: `${c.title} ${c.agent} ${c.app ?? ""}`, route: { at: "talk", id: c.id }, ...(c.machine ? { peer: c.machine } : {}), icon: "", fallback: "" });
 
 export type EntryLists = { apps: AppInfo[]; agents: AgentInfo[]; dashboards: DashboardView[]; builtins: BuiltinIcons };
@@ -118,7 +121,7 @@ export const AgentGlyph = ({ name }: { name: string }) => (
   <svg className="sh-glyph" viewBox="4 4 56 56" fill="none" stroke="currentColor" strokeWidth="4.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" dangerouslySetInnerHTML={{ __html: BUILTIN_MARKS[name] ?? "" }} />
 );
 
-const TOOL_GLYPHS: Record<Tool | "inbox" | "settings", GlyphName> = { store: "store", orders: "goal", develop: "branch", pages: "web", shortcuts: "keyboard", terminal: "bash", desktop: "screen", tasks: "calendar", inbox: "inbox", settings: "sliders" };
+const TOOL_GLYPHS: Record<Tool | "inbox" | "settings" | "all", GlyphName> = { all: "grid", store: "store", orders: "goal", develop: "branch", pages: "web", shortcuts: "keyboard", terminal: "bash", desktop: "screen", tasks: "calendar", inbox: "inbox", settings: "sliders" };
 /** A tool that an icon pack covers shows the pack's picture. */
 const toolGlyph = (id: string, icon: string): GlyphName | undefined => (!icon || Object.values<string>(BUILTIN_ICONS).includes(icon) ? Object.entries(TOOL_GLYPHS).find(([k]) => k === id)?.[1] : undefined);
 

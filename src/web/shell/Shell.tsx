@@ -21,12 +21,15 @@ import { BUILTIN_PAGES, isBuiltin } from "../screens.ts";
 import { type Prefs, useSettings } from "../Settings.tsx";
 import { SECTION_LABEL, type SettingsSection } from "../SettingsNav.tsx";
 import { stored } from "../storage.ts";
-import { toHex, useAccentParam, useAppearance } from "../theme.ts";
+import { textScale, toHex, useAccentParam, useAppearance } from "../theme.ts";
 import All from "./All.tsx";
 import AppView from "./AppView.tsx";
 import { type ShellApi, ShellContext } from "./context.ts";
 import Dashboard from "./Dashboard.tsx";
-import { type Entry, appAgent, entries as allEntries, pinnedEntries, settingsEntries } from "./entries.tsx";
+import { type Entry, appAgent, entries as allEntries, pageOfAll, pinnedEntries, settingsEntries } from "./entries.tsx";
+import { changeInterface, interfaceNow, useInterface } from "./interface-data.ts";
+import { ChangeNotice, PLAIN_SEARCH, PlainLine } from "./InterfaceNotice.tsx";
+import { openHere, openRoute } from "./interface-rules.ts";
 import Pane, { PANE, clampShare } from "./Pane.tsx";
 import { Rail } from "./Rail.tsx";
 import { type MenuItem, useMenu } from "./RailMenu.tsx";
@@ -41,8 +44,8 @@ import { primeStart, putWords, revealIn } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
 import ToolView from "./ToolView.tsx";
 
-/** Below this the rail is a drawer and the right pane covers the page (shell.css has the same width). */
-const PHONE = "(max-width: 899px)";
+/** On a page narrower than this, more with larger text, the rail is a drawer and the right pane covers the page. */
+const WIDE = 900;
 const PANES_KEY = "shell-panes";
 const SHARE_KEY = "shell-pane-share";
 const NARROW_KEY = "shell-rail-narrow";
@@ -55,19 +58,24 @@ const KEPT_APPS = 4;
  */
 const OWN_HEAD = (r: Route) => r.at === "start" || r.at === "talk" || r.at === "dashboard" || r.at === "app" || r.at === "all" || r.at === "inbox" || r.at === "settings" || (r.at === "tool" && r.name !== "orders" && r.name !== "develop" && r.name !== "pages");
 
-function usePhone(): boolean {
-  const [phone, setPhone] = useState(() => typeof matchMedia === "function" && matchMedia(PHONE).matches);
+function usePhone(scale: number): boolean {
+  const query = `(max-width: ${Math.round(WIDE * scale) - 1}px)`;
+  const [phone, setPhone] = useState(() => typeof matchMedia === "function" && matchMedia(query).matches);
   useEffect(() => {
-    const m = matchMedia(PHONE);
+    const m = matchMedia(query);
     const read = () => setPhone(m.matches);
+    read();
     m.addEventListener("change", read);
     return () => m.removeEventListener("change", read);
-  }, []);
+  }, [query]);
   return phone;
 }
 
-/** The route an address names: its fragment, the start when it names nothing; null for a link of the old panel's. */
-const routeOf = (u: URL): Route | null => (u.hash.length < 2 && parsePanelPage(u.search) ? null : parseRoute(u.hash));
+/** An address that names no page: what it shows is the interface's to say (docs/interface.md, `open`). */
+const namesNone = (u: { hash: string; search: string }) => u.hash.length < 2 && !parsePanelPage(u.search);
+/** The route an address names; null for a link of the old panel's. */
+const routeOf = (u: URL): Route | null => (namesNone(u) ? (openRoute(interfaceNow().now.layout.open) ?? { at: "start" }) : u.hash.length < 2 ? null : parseRoute(u.hash));
+const addressOf = (r: Route) => SHELL_PATH + PLAIN_SEARCH + routeHash(r);
 /** What the page opens on, read before anything draws; a link that names an agent waits for the lists. */
 function firstRoute(href: string): Route {
   const u = new URL(href), own = routeOf(u);
@@ -93,7 +101,9 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   const { lang, t } = useLang();
   const data = useShellData();
   const { apps, agents, conversations, dashboards, rail, loaded, patch, setRail, reload } = data;
-  const phone = usePhone();
+  const iface = useInterface();
+  const { layout } = iface.now;
+  const phone = usePhone(textScale(iface.now.look));
 
   // ---------------------------------------------------------------- where
 
@@ -122,7 +132,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   /** Opens where an old address leads: `/classic` for what has no page here. */
   const arrive = useCallback((led: Led, opening = false) => {
     if ("classic" in led) return location.replace(led.classic);
-    history.replaceState(null, "", SHELL_PATH + routeHash(led.route));
+    history.replaceState(null, "", addressOf(led.route));
     if (led.run) setRun(led.run);
     if (led.text) primeStart({ text: led.text, send: false });
     // Opened on it already (`firstRoute`); the same link later goes to its order or session again.
@@ -152,6 +162,10 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     setLink(null);
     arrive(oldAddress(link, location.origin, agents, conversations) ?? { route: { at: "start" } });
   }, [link, loaded, data.listed]);
+  // What the shell opens on may be gone since it was chosen: the start page stands in for it.
+  useEffect(() => {
+    if (loaded && namesNone(location) && !openHere(layout.open, { apps, agents, dashboards })) show({ at: "start" });
+  }, [loaded]);
   // Rows and notices inside the old windows link to the old panel's pages (`/?page=…`, `/#order=12`): opened here.
   const lists = useRef({ agents, conversations });
   lists.current = { agents, conversations };
@@ -262,8 +276,10 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
 
   const list = useMemo(() => allEntries({ apps, agents, dashboards, builtins: data.builtins }, lang, t), [apps, agents, dashboards, data.builtins, lang]);
   const pins = useMemo(() => pinnedEntries(rail, list, agents), [rail, list, agents]);
-  const found = useMemo(() => [...list, ...settingsEntries(settings.sections, t)], [list, settings.sections.length, lang]);
+  const found = useMemo(() => [...list, pageOfAll(t), ...settingsEntries(settings.sections, t)], [list, settings.sections.length, lang]);
   const counts: Record<string, number> = { "builtin:store": badges.storeUpdates, "builtin:develop": badges.developWaiting, "builtin:inbox": badges.inbox?.unread ?? 0 };
+  /** What the rail leaves out is one step away in Search. */
+  const unlisted = found.filter((e) => layout.hide.some((h) => e.ref === `builtin:${h}`));
   const { menu, openMenu } = useMenu();
   const [searching, setSearching] = useState<"all" | "beside" | null>(null);
   const [adding, setAdding] = useState(false);
@@ -427,6 +443,8 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
       badges={counts}
       unread={badges.inbox?.unread ?? 0}
       narrow={!phone && narrow}
+      layout={layout}
+      {...(phone || iface.plain ? {} : { onWidth: (railWidth: number) => changeInterface(() => ({ layout: { railWidth } })) })}
       onNarrow={(on) => (phone ? setDrawer(false) : setNarrow(on))}
       onNew={openNew}
       onSearch={() => {
@@ -447,7 +465,8 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   return (
     <DirectContext.Provider value={direct}>
       <ShellContext.Provider value={api}>
-        <div className={`sh${phone ? " phone" : ""}`}>
+        <PlainLine />
+        <div className={`sh${phone ? " phone" : ""}${layout.railSide === "right" ? " rail-right" : ""}`}>
           {!phone && railBox}
           <div className={`sh-sheet${floating ? " own-head" : ""}`} inert={drawer}>
             {phone && (
@@ -517,7 +536,8 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
           <Search
             key={searching}
             entries={found}
-            pins={pins}
+            pins={[...pins, ...unlisted.filter((e) => !pins.some((x) => x.ref === e.ref))]}
+            badges={counts}
             beside={searching === "beside"}
             onClose={() => setSearching(null)}
             onPick={(e, seq) => {
@@ -564,6 +584,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
         )}
         {archived && <Toast action={{ label: t("shell.undo"), onClick: () => (void patch(archived, { archived: false }), setArchived(null)) }}>{t("shell.archived")}</Toast>}
         {data.failed && !archived && <Toast>{t("shell.notSaved", { error: data.failed })}</Toast>}
+        {!archived && !data.failed && <ChangeNotice who={(agent) => nameOf("agent", agent)} />}
         {!prefs.noPet && !phone && besideTalk && <ShellPet name={pet} page={key} />}
       </ShellContext.Provider>
     </DirectContext.Provider>

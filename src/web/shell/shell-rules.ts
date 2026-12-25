@@ -17,7 +17,7 @@ import { type PaneTab, type Route, TOOLS } from "./route.ts";
 /** A row's mark, by shape: a turning ring, an amber dot, a red diamond, a blue dot; null is quiet. */
 export type Mark = "working" | "needs-you" | "failed" | "new" | null;
 
-/** Rows the list starts with; "Show more" adds as many. */
+/** Rows "Show more" adds; the interface says how many the list starts with. */
 export const RAIL_ROWS = 30;
 
 const parentKey = (c: ConversationView) => (c.parentId && c.machine && !c.parentId.startsWith(`${c.machine}/`) ? `${c.machine}/${c.parentId}` : c.parentId);

@@ -21,10 +21,13 @@ const WAIT_MS = 200;
 /** Conversations shown before anything is typed. */
 const RECENT = 8;
 
-export default function Search({ entries, pins, beside, onPick, onClose }: {
+export default function Search({ entries, pins, badges = {}, beside, onPick, onClose }: {
   /** Apps, agents, dashboards, tools and settings sections; the conversations are the shell's. */
   entries: Entry[];
+  /** Shown before anything is typed, after the recent conversations: what is pinned, and what the rail's foot leaves out. */
   pins: Entry[];
+  /** Counts beside an entry, by ref. */
+  badges?: Record<string, number>;
   /** Choosing what to open beside the page: apps and conversations only. */
   beside?: boolean;
   /** `seq`: the message the words were found in. */
@@ -112,7 +115,7 @@ export default function Search({ entries, pins, beside, onPick, onClose }: {
       <ul ref={list} id="sh-search-list" className="sh-found" role="listbox" aria-label={t("shell.search")}>
         {rows.map((r, i) => (
           <li key={r.entry.ref} id={`sh-found-${i}`} role="option" aria-selected={i === front} onPointerMove={() => i !== front && setAt(i)} onClick={() => pick(r)}>
-            <FoundEntry entry={r.entry} snippet={r.snippet} words={words} />
+            <FoundEntry entry={r.entry} badge={badges[r.entry.ref] ?? 0} snippet={r.snippet} words={words} />
           </li>
         ))}
       </ul>
@@ -121,7 +124,7 @@ export default function Search({ entries, pins, beside, onPick, onClose }: {
   );
 }
 
-function FoundEntry({ entry: e, snippet, words }: { entry: Entry; snippet: string | undefined; words: string }) {
+function FoundEntry({ entry: e, badge, snippet, words }: { entry: Entry; badge: number; snippet: string | undefined; words: string }) {
   const { t } = useLang();
   const { conversations } = useShell();
   const talk = e.kind === "talk" ? conversations.find((c) => c.id === e.id && !c.archived) : undefined;
@@ -137,6 +140,7 @@ function FoundEntry({ entry: e, snippet, words }: { entry: Entry; snippet: strin
         )}
       </span>
       {e.peer && <span className="sh-machine">{e.peer}</span>}
+      {badge > 0 && <b className="sh-count">{badge}</b>}
       {talk ? <StateMark mark={markOf(talk, conversations)} /> : <span className="sh-machine">{t(e.kind === "talk" ? "shell.archived" : `shell.kind.${e.kind}`)}</span>}
     </>
   );
