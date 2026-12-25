@@ -1,5 +1,6 @@
 import { array, decodeValue, fields, object } from "../decode.ts";
 import { createPackageRoutes } from "./api.ts";
+import { embedderOf } from "./frame.ts";
 import type { PackageGateway } from "./gateway.ts";
 import { createConnectionRoutes, type PackageLinks } from "./links.ts";
 import type { PackageRuntime } from "./runtime.ts";
@@ -43,6 +44,10 @@ export function createPackagePanelRoutes(opts: Parameters<typeof createPackageRo
   type RequestWithParams = Request & { params: Record<string, string> };
   const entry = async (req: RequestWithParams, server?: unknown) => {
     if (req.headers.get("sec-fetch-site") === "cross-site") return new Response("Open from Space", { status: 403 });
+    // `frame=1`: the shell embeds the page (docs/app-packages.md#in-a-frame). Only a frame of the panel's own page may ask,
+    // not an app beside it on the domain, since the ticket lets the asking origin embed the app.
+    const framed = new URL(req.url).searchParams.get("frame") === "1", frame = framed ? embedderOf(req) : undefined;
+    if (framed && !frame) return new Response("Only Space's own page can show an application in a frame", { status: 403 });
     try {
       const connectionId = req.params.connection;
       const spaceId = connectionId ? opts.links.connections.get(connectionId)?.remoteSpaceId : opts.installer.store.spaceId;
@@ -51,7 +56,7 @@ export function createPackagePanelRoutes(opts: Parameters<typeof createPackageRo
       // `mesh=1`: it found that the browser reaches that Space over the mesh (docs/router.md#the-mesh-origin).
       // `lang` and `accent`: the panel's language and accent, passed on to the page (withPanelHints).
       const query = new URL(req.url).searchParams;
-      const result = await opts.gateway.open({ app: req.params.app!, spaceId, ...(connectionId ? { connectionId } : {}) }, withPanelHints(query.get("path") ?? "/", query), { local: opts.localViewer?.(req, server) === true, atOwner: query.get("local") === "1", mesh: query.get("mesh") === "1" });
+      const result = await opts.gateway.open({ app: req.params.app!, spaceId, ...(connectionId ? { connectionId } : {}) }, withPanelHints(query.get("path") ?? "/", query), { local: opts.localViewer?.(req, server) === true, atOwner: query.get("local") === "1", mesh: query.get("mesh") === "1", ...(frame ? { frame } : {}) });
       return new Response(null, { status: 303, headers: { location: result.url, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
     } catch (e) { return new Response((e as Error).message, { status: 503 }); }
   };
