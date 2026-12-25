@@ -140,6 +140,11 @@ struct SpaceFrontsTests {
         #expect(fronts.front(id) == .classic)
     }
 
+    @Test func anAppAtItsOwnAddressIsKnownByItsTicket() {
+        #expect(ShellAddress.appHost(opening: URL(string: "https://todo-1f.apps.example.com/_space/package-session?ticket=x")) == "todo-1f.apps.example.com")
+        #expect(ShellAddress.appHost(opening: URL(string: "https://login.example.com/")) == nil)
+    }
+
     @Test func aSpaceUpdatedMeanwhileWaitsForAQuietMoment() async {
         let (fronts, _) = fronts()
         let id = UUID()

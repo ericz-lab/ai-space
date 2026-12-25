@@ -344,6 +344,12 @@ class WebSession(
     /** True while the view shows a page of the Space; false on an access layer's sign-in pages. */
     val showsSpacePage: Boolean get() = current()?.let { hosts().contains(it) } ?: false
 
+    /** The host of the installed app this page is of: each has its own, reached with a ticket of the Space's. */
+    private var appHost: String? = null
+
+    /** Whether [url] is an installed app at that app's own address, which is no sign-in either. */
+    fun isAppPage(url: URI?): Boolean = appHost != null && url?.host == appHost
+
     private fun setState(value: SpaceState) {
         if (stateFlow.value == value) return
         stateFlow.value = value
@@ -356,6 +362,7 @@ class WebSession(
         backState.value = view.canGoBack()
         forwardState.value = view.canGoForward()
         val url = view.url?.let { Urls.parse(it) }
+        ShellAddress.appHost(url)?.let { appHost = it }
         urlState.value = url
         if (isShell && url != null && ShellAddress.isShell(url, space)) lastShell = url
     }
@@ -366,6 +373,7 @@ class WebSession(
      * the profile's cookies, which is what the page's own fetch would carry.
      */
     private fun check() {
+        if (isAppPage(current())) return setState(SpaceState.Ready)
         if (!showsSpacePage) return setState(SpaceState.AuthenticationRequired)
         val url = current()
         if (!verifiesSpace || url == null || !ConnectionRules.sameOrigin(url, space)) return setState(SpaceState.Ready)

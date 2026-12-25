@@ -86,6 +86,11 @@ class ShellRulesTests {
         assertEquals(ShellWindow.none, of("javascript:void(0)"))
     }
 
+    @Test fun `an app at its own address is known by its ticket`() {
+        assertEquals("todo-1f.apps.example.com", ShellAddress.appHost(URI("https://todo-1f.apps.example.com/_space/package-session?ticket=x")))
+        assertNull(ShellAddress.appHost(URI("https://login.example.com/")))
+    }
+
     @Test fun `the rail's pins are read in order`() {
         assertEquals(listOf("dashboard:home", "app:todo"), ShellRail.read("""{"ok":true,"dashboards":[],"rail":["dashboard:home",3,"app:todo"]}"""))
         assertNull(ShellRail.read("<html>"))

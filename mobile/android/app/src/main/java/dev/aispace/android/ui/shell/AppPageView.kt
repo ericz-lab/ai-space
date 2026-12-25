@@ -161,7 +161,7 @@ fun AppPageView(model: AppModel, page: OpenPage) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             // Named once its page is there to be read, not while its redirects pass.
             val host = currentUrl?.let { Urls.host(it) }
-            if (hasContent && !showsSpacePage && host != null) SignInBar(host)
+            if (hasContent && !showsSpacePage && !session.isAppPage(currentUrl) && host != null) SignInBar(host)
             Box(
                 Modifier
                     .weight(1f)

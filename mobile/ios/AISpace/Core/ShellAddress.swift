@@ -28,6 +28,13 @@ enum SpaceFront: String {
 enum ShellAddress {
     static let path = "/next"
     static let start = "#/"
+    /// Where the Space opens an installed app at the app's own address (src/space/packages/gateway.ts).
+    static let ticket = "/_space/package-session"
+
+    /// The host of the installed app that this address opens, when it is a ticket for one.
+    static func appHost(opening url: URL?) -> String? {
+        url?.path == ticket ? url?.host : nil
+    }
 
     static func url(_ space: URL, _ fragment: String? = nil) -> URL {
         URL(string: path + (fragment ?? ""), relativeTo: space)?.absoluteURL ?? space

@@ -29,7 +29,7 @@ struct AppPageView: View {
     var body: some View {
         VStack(spacing: 0) {
             // Named once its page is there to be read, not while its redirects pass.
-            if session.hasContent, !session.showsSpacePage, let host = session.currentURL?.host {
+            if session.hasContent, !session.showsSpacePage, !session.showsAppPage, let host = session.currentURL?.host {
                 SignInBar(host: host)
             }
             ZStack {

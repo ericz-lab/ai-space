@@ -50,6 +50,12 @@ enum class ShellSupport {
 object ShellAddress {
     const val path = "/next"
 
+    /** Where the Space opens an installed app at the app's own address (src/space/packages/gateway.ts). */
+    private const val TICKET = "/_space/package-session"
+
+    /** The host of the installed app that this address opens, when it is a ticket for one. */
+    fun appHost(url: URI?): String? = if (url?.path == TICKET) url.host else null
+
     fun home(space: URI): URI = Urls.resolve(space, path) ?: space
 
     /** The shell's address with [fragment] (`#/inbox`); one it does not know opens its start. */

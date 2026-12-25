@@ -74,6 +74,8 @@ final class WebSession: NSObject, ObservableObject {
     @Published private(set) var canGoBack = false
     @Published private(set) var canGoForward = false
     @Published private(set) var currentURL: URL?
+    /// The host of the installed app this page is of: each has its own, reached with a ticket of the Space's.
+    private var appHost: String?
     @Published private(set) var pageTitle = ""
     /// A finished download, waiting for the share sheet.
     @Published var downloaded: URL?
@@ -158,6 +160,7 @@ final class WebSession: NSObject, ObservableObject {
         webView.publisher(for: \.url).sink { [weak self] v in
             guard let self else { return }
             self.currentURL = v
+            if let app = ShellAddress.appHost(opening: v) { self.appHost = app }
             if self.showsShell { self.lastPlace = v }
         }.store(in: &watchers)
         webView.publisher(for: \.title).sink { [weak self] v in self?.pageTitle = v ?? "" }.store(in: &watchers)
@@ -224,7 +227,14 @@ final class WebSession: NSObject, ObservableObject {
         webView.url.map { hosts().contains($0) } ?? false
     }
 
+    /// True while the view shows an installed app at that app's own address, which is no sign-in either.
+    var showsAppPage: Bool { appHost != nil && webView.url?.host == appHost }
+
     private func check() {
+        if showsAppPage {
+            state = .ready
+            return
+        }
         guard showsSpacePage else {
             state = .authenticationRequired
             return
