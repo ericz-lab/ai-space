@@ -1,67 +1,112 @@
-import { DIRECTOR_AGENT } from "./builtin.ts";
+import type { Level } from "../permissions/types.ts";
 import type { RunRegistry } from "./runs.ts";
 
-/** Agents whose turns get a run token and may delegate. */
-export const DELEGATORS = [DIRECTOR_AGENT] as const;
-
-/** Who a run token belongs to: the run of an agent that may delegate, or a delegate's run (`delegation`). */
-export type RunCaller = { agent: string; runId: string; delegation?: number };
+/**
+ * Who a run token belongs to: the running turn of a conversation, with the permission level it runs
+ * at, and the delegation that started it when one did (`delegation`).
+ */
+export type RunCaller = { agent: string; runId: string; level: Level; delegation?: number };
 
 /** What every run token starts with: a token of that shape whose turn ended is told apart from a stranger's. */
 const RUN_TOKEN_PREFIX = "srt_";
+/** Conversations whose token is remembered; past it the one longest without a turn goes (its next turn gets a new one). */
+const MAX_CONVERSATIONS = 500;
+
+const LEVEL_OF_MODE = new Map<string | undefined, Level>([["plan", "plan"], ["acceptEdits", "edit"], ["bypassPermissions", "full"]]);
+/** The level a turn runs at, from the permission mode it was started with; none is `ask`. */
+export const levelOfMode = (mode: string | undefined): Level => LEVEL_OF_MODE.get(mode) ?? "ask";
+
+/** One conversation's token and the turn it stands for now (the last one, once that ended). */
+type Conversation = { token: string; agent: string; sessions: Set<string>; turn: Omit<RunCaller, "agent"> | null };
+
+/** A turn's token: `bind` once its run exists, `session` whenever the runtime names the conversation, `drop` when the turn did not start. */
+export type MintedToken = { token: string; bind: (runId: string) => void; session: (sid: string) => void; drop: () => void };
 
 /**
- * The run tokens (docs/orders.md#who-may-call): a random secret per turn of a delegating agent,
- * minted before the turn starts and bound to its run once the run exists; it stops working when
- * the run ends. Kept in memory only: a restart ends every run.
+ * The run tokens (docs/orders.md#who-may-call): a random secret per conversation, the same for each
+ * of its turns, because a live runtime process goes on only while its environment does
+ * (runtimes/live.ts `liveFingerprint`): a new secret per turn would restart it, and end its
+ * background jobs, at every message. It works only while a turn of that conversation runs, one the
+ * runtime started by itself included. Kept in memory only: a restart ends every run and every process.
  */
 export class RunTokens {
-  private readonly byToken = new Map<string, { agent: string; runId: string | null; delegation?: number }>();
+  private readonly byToken = new Map<string, Conversation>();
+  private readonly bySession = new Map<string, Conversation>();
 
-  constructor(private readonly runs: RunRegistry) {}
+  constructor(private readonly runs: RunRegistry) {
+    // A turn the runtime starts by itself (a background job reported) goes on with the last turn's rights.
+    runs.watch((news) => {
+      if (news.type !== "run" || news.run.trigger !== "background" || news.run.status !== "running" || !news.run.sessionId) return;
+      const c = this.bySession.get(keyOf(news.run.agent, news.run.sessionId));
+      if (c?.turn) c.turn = { ...c.turn, runId: news.run.id };
+    });
+  }
 
   /**
-   * A token for a turn of `agent`: a delegator's, or, for the turn a delegation starts
-   * (`delegation`), a delegate's that only the worktree routes take. Undefined for any other turn.
+   * The token for a turn of `agent`: its conversation's (`session`, left out for a new one and for a
+   * fork), or a new one. Nothing about the conversation changes until `bind`, so a turn that is
+   * refused leaves the running one's rights as they are.
    */
-  mint(agent: string, opts: { delegation?: number } = {}): { token: string; bind: (runId: string) => void; drop: () => void } | undefined {
-    const delegator = (DELEGATORS as readonly string[]).includes(agent);
-    if (!delegator && opts.delegation === undefined) return undefined;
-    const token = `${RUN_TOKEN_PREFIX}${Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex")}`;
-    const entry = { agent, runId: null as string | null, ...(!delegator && opts.delegation !== undefined ? { delegation: opts.delegation } : {}) };
-    this.byToken.set(token, entry);
+  mint(agent: string, turn: { session?: string; delegation?: number; level: Level }): MintedToken {
+    const known = turn.session ? this.bySession.get(keyOf(agent, turn.session)) : undefined;
+    const c: Conversation = known ?? { token: `${RUN_TOKEN_PREFIX}${Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex")}`, agent, sessions: new Set(), turn: null };
+    // Last in the map: the newest used.
+    this.byToken.delete(c.token);
+    this.byToken.set(c.token, c);
+    if (!known) this.evict();
+    const session = (sid: string) => {
+      c.sessions.add(sid);
+      this.bySession.set(keyOf(agent, sid), c);
+    };
     return {
-      token,
+      token: c.token,
       bind: (runId) => {
-        entry.runId = runId;
-        this.runs.subscribe(runId, Number.MAX_SAFE_INTEGER, { onEvent() {}, onEnd: () => this.byToken.delete(token) });
+        c.turn = { runId, level: turn.level, ...(turn.delegation !== undefined ? { delegation: turn.delegation } : {}) };
+        if (turn.session) session(turn.session);
       },
-      drop: () => this.byToken.delete(token),
+      session,
+      drop: () => {
+        if (!c.turn) this.forget(c);
+      },
     };
   }
 
-  /** The run a token belongs to while that run runs; undefined for anything else. */
+  /** The turn a token stands for while it runs; undefined for anything else. */
   resolve(token: string): RunCaller | undefined {
-    const e = this.byToken.get(token);
-    if (!e?.runId) return undefined;
-    if (this.runs.get(e.runId)?.status !== "running") {
-      this.byToken.delete(token);
-      return undefined;
-    }
-    return { agent: e.agent, runId: e.runId, ...(e.delegation !== undefined ? { delegation: e.delegation } : {}) };
+    const c = this.byToken.get(token);
+    return c?.turn && this.running(c) ? { agent: c.agent, ...c.turn } : undefined;
   }
 
   /**
-   * The run a token belongs to while that run runs; `stale` for a run token whose turn ended (or that
-   * this process never minted: a restart ends every run), so a route can say why it refuses; undefined
-   * for anything else (an app's token, the operator's).
+   * The turn a token stands for while it runs; `stale` for a run token whose turn ended (or that this
+   * process never minted: a restart ends every run), so a route can say why it refuses; undefined for
+   * anything else (an app's token, the operator's).
    */
   callerOf(token: string): RunCaller | "stale" | undefined {
     return this.resolve(token) ?? (token.startsWith(RUN_TOKEN_PREFIX) ? "stale" : undefined);
   }
 
-  /** Whether the string is a run token at all (for the host guard). */
+  /** Whether the string is the token of a running turn (for the host guard). */
   known(token: string): boolean {
-    return this.byToken.has(token);
+    return this.resolve(token) !== undefined;
+  }
+
+  private running(c: Conversation): boolean {
+    return !!c.turn && this.runs.get(c.turn.runId)?.status === "running";
+  }
+
+  private forget(c: Conversation): void {
+    this.byToken.delete(c.token);
+    for (const sid of c.sessions) if (this.bySession.get(keyOf(c.agent, sid)) === c) this.bySession.delete(keyOf(c.agent, sid));
+  }
+
+  private evict(): void {
+    for (const c of this.byToken.values()) {
+      if (this.byToken.size <= MAX_CONVERSATIONS) return;
+      // One without a turn yet is being started.
+      if (c.turn && !this.running(c)) this.forget(c);
+    }
   }
 }
+
+const keyOf = (agent: string, session: string) => `${agent}\n${session}`;

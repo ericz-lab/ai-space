@@ -2,8 +2,8 @@ import type { Database } from "bun:sqlite";
 import { array, decode, string } from "../decode.ts";
 import { type DelegationState, ENDED_STATES, delegationLabel, raceHeader, raceLabel } from "./delegation-view.ts";
 import type { Delegation, DelegationStore } from "./delegation-store.ts";
-import { DelegationError, type DelegationService, MAX_BRIEF } from "./delegations.ts";
-import { DELEGATORS, type RunCaller } from "./run-tokens.ts";
+import { DELEGATORS, DelegationError, type DelegationService, MAX_BRIEF } from "./delegations.ts";
+import type { RunCaller } from "./run-tokens.ts";
 import { MAX_RACERS, MIN_RACERS, RACE_STATES, type RaceState, type RaceView, type RaceWorktree, type RacerView, racerWorktreeName } from "./race-view.ts";
 
 /**

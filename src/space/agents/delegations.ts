@@ -6,7 +6,7 @@ import { type DelegationNoteView, type DelegationState, type DelegationView, END
 import type { Delegation, DelegationNote, DelegationStore } from "./delegation-store.ts";
 import type { ChatImage } from "./images.ts";
 import { type RemoteMachines, peerAgentPath, readRunEvents, splitDelegate } from "./delegations-remote.ts";
-import { DELEGATORS, type RunCaller } from "./run-tokens.ts";
+import type { RunCaller } from "./run-tokens.ts";
 import { RunStateError, type RunRegistry } from "./runs.ts";
 import { type TurnStart, startTurn, turnAnswer } from "./turn.ts";
 import type { Handler as ChatHandler } from "../http.ts";
@@ -56,6 +56,8 @@ const stepLine = object({ type: lenient(string), title: unknown, tool: unknown, 
  *   delegation stays running with `unreachable_since`; after `REMOTE_GIVE_UP_MS` it is `interrupted`.
  */
 
+/** Agents whose turns may delegate. */
+export const DELEGATORS = [DIRECTOR_AGENT] as const;
 /** Result-triggered turns in a row on one session before the person is asked. */
 export const MAX_RESULT_TURNS = 4;
 /** The delegate's final reply in the delivered result, at most. */

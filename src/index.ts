@@ -740,7 +740,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const publishSpace = (name: string, data: Record<string, unknown>) => scheduler.publish({ app: SPACE_APP, name, data });
   // `space/counterparts.changed` when an app's copies on connected Spaces change (docs/events.md#events-of-ai-space-itself).
   const stopCounterparts = watchCounterparts({ catalogue: packageCatalogue, client: serviceClient, apps: () => packageStore.installed().map((o) => o.app).filter((app) => localCounterparts(app)), publish: (data) => publishSpace("counterparts.changed", data) });
-  // Run tokens: a Director turn's SPACE_RUN_TOKEN, the only credential the delegation routes take from an agent.
+  // Run tokens: a conversation's SPACE_RUN_TOKEN, the only credential the delegation routes take from an agent.
   const runTokens = new RunTokens(agentRuns);
   const callerApp = (req: Request) => callerAppOf(req, { operatorToken: config.apiToken, hubToken: config.hubToken, isDevice: (t) => Boolean(auth.verifyDevice(t)), appForToken: (t) => storage.appForToken(t) });
   // The names this Space answers (DNS rebinding; src/space/auth/hosts.ts): guardHosts below, and the `self` routes that take the owner without a token.
@@ -855,7 +855,14 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   /** The worktree routes' caller from a bearer token: a running turn bound to its topic and delegation, `stale`, or none. */
   const worktreeCaller = (token: string) => {
     const run = runTokens.callerOf(token);
-    return run === undefined || run === "stale" ? run : delegations.bindingOf(run);
+    if (run === undefined || run === "stale") return run;
+    const binding = delegations.bindingOf(run);
+    return binding.topicId === null && binding.delegationId === null ? undefined : binding;
+  };
+  /** The worktree routes' owner: also a turn of neither a topic nor a delegation, which reaches them as the person's shell does (docs/worktrees.md#who-may-call). */
+  const worktreeOwner = (refusal: string) => {
+    const owner = selfOwner(refusal);
+    return async (req: Request) => (runTokens.known(bearer(req) ?? "") ? undefined : owner(req));
   };
   // The models a team member, and an order topic, may take: this Space's chat runtimes and tiers.
   const chatModelOptions = () => runtimes.tierOptions().filter((o) => o.capabilities.chat).map(({ value, runtime, tier, model, unavailable }) => ({ value, runtime, tier, model, ...(unavailable ? { unavailable } : {}) }));
@@ -1258,20 +1265,20 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["self", createWorktreeRoutes({
         service: worktrees,
         runCaller: worktreeCaller,
-        owner: selfOwner("worktrees are the owner's or the turn's that works in them"),
+        owner: worktreeOwner("worktrees are the owner's or the turn's that works in them"),
       })],
       ["self", createWorktreePrRoutes({
         prs: worktreePrs,
         worktree: (id) => worktrees.get(id),
         runCaller: worktreeCaller,
-        owner: selfOwner("a worktree's pull request is the owner's or the turn's that works in it"),
+        owner: worktreeOwner("a worktree's pull request is the owner's or the turn's that works in it"),
       })],
       // A worktree's diff and the person's comments on it (docs/worktrees.md#changes), the same callers.
       ["self", createChangesRoutes({
         service: worktrees,
         comments: worktreeComments,
         runCaller: worktreeCaller,
-        owner: selfOwner("a worktree's changes are the owner's or the turn's that works in them"),
+        owner: worktreeOwner("a worktree's changes are the owner's or the turn's that works in them"),
       })],
       ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: `tail -n {lines} {follow} '${join(ws.logs, "space.log").replace(/'/g, `'\\''`)}'` } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],

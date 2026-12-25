@@ -87,7 +87,8 @@ Read from git whenever a worktree is shown (`WorktreeService.status`), never sto
 The routes are under the gate's `self` policy and check their callers, like the delegation routes ([orders.md](orders.md#who-may-call)):
 
 - **The owner** (the panel, the operator's token; under `SPACE_AUTH=builtin` the owner's session) reads, adds and removes every worktree, and may give `topic` when adding.
-- **A turn's run token.** A Director turn has its `SPACE_RUN_TOKEN` already. A turn a delegation starts on this machine now gets one too, tied to its delegation (`RunTokens.mint(agent, { delegation })`). Both are bound by `DelegationService.bindingOf`: a delegate's to its delegation and the topic of the Director session that delegated; the Director's to its own session's topic. What it adds carries that topic, delegation and agent (it cannot give another `topic`: 403); it lists, reads and removes only the worktrees of its topic, or of its delegation when it has no topic (403 for another's). The sweep is the owner's. A token whose turn ended is 401.
+- **A turn's run token.** Every conversation has one ([orders.md](orders.md#who-may-call)). `DelegationService.bindingOf` binds it: a delegate's to its delegation and the topic of the conversation all of it started from; a topic lead's to its own session's topic. What such a turn adds carries that topic, delegation and agent (it cannot give another `topic`: 403); it lists, reads and removes only the worktrees of its topic, or of its delegation when it has no topic (403 for another's). The sweep is the owner's. A token whose turn ended is 401.
+- **A turn of neither** (a chat with Space Assistant or an app's agent) reaches the routes as the person's own shell does: the same command there needs no token on this machine.
 - A delegate's token is refused by the delegation routes (403): a delegate still cannot delegate.
 - An app's token is refused (403).
 

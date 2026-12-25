@@ -264,7 +264,7 @@ Chat with agents:
 - `cards.ts` (chat cards: card lines out of tool results, checked, the tokens of their actions; docs/chat-cards.md)
 - `delegations.ts` (delegation, docs/orders.md#delegation: start, say, stop, following the delegate here or on another machine, result delivery, restart)
 - `delegation-store.ts` (the record: `delegations` and `delegation_notes`)
-- `run-tokens.ts` (the run tokens: which agents delegate, a token minted per turn and bound to its run)
+- `run-tokens.ts` (the run tokens: one secret per conversation, bound to its running turn and that turn's permission level)
 - `delegations-remote.ts` (what delegation needs of the peers, a run's event stream read)
 - `delegations-api.ts` (`/api/delegations*`, races included)
 - `delegation-view.ts` (the shapes and labels the web shares)
