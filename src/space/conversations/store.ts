@@ -1,6 +1,7 @@
 import type { Database, SQLQueryBindings } from "bun:sqlite";
 import { DEVELOPER_AGENT, DIRECTOR_AGENT } from "../agents/builtin.ts";
 import type { RunStatus } from "../agents/runs.ts";
+import { addMissingColumns } from "../sqlite.ts";
 import { titleFrom } from "../develop/service.ts";
 import type { ConversationSource } from "./types.ts";
 
@@ -56,6 +57,8 @@ export type ConversationRow = {
   sid: string | null;
   ref: number | null;
   title: string;
+  /** The person gave a chat its title; else it is the first message's. */
+  titled: boolean;
   state: StoredState;
   runId: string | null;
   unread: boolean;
@@ -71,12 +74,12 @@ export type Owner = { source: "topic" | "develop"; ref: number };
 /** A delegation on this machine: who started which session. */
 export type Link = { fromAgent: string; fromSession: string | null; fromRun: string | null; toAgent: string; toSession: string | null; runId: string | null };
 
-const COLUMN = { sid: "sid", title: "title", state: "state", runId: "run_id", unread: "unread", pinned: "pinned", archived: "archived", parentId: "parent_id", lastActiveAt: "last_active_at" } as const;
+const COLUMN = { sid: "sid", title: "title", titled: "titled", state: "state", runId: "run_id", unread: "unread", pinned: "pinned", archived: "archived", parentId: "parent_id", lastActiveAt: "last_active_at" } as const;
 type Patch = Partial<Pick<ConversationRow, keyof typeof COLUMN>>;
 
-const SELECT = "SELECT id, source, agent, sid, ref, title, state, run_id AS runId, unread, pinned, archived, parent_id AS parentId, created_at AS createdAt, last_active_at AS lastActiveAt FROM conversations";
-type Read = Omit<ConversationRow, "unread" | "pinned" | "archived"> & { unread: number; pinned: number; archived: number };
-const rowOf = (r: Read): ConversationRow => ({ ...r, unread: r.unread === 1, pinned: r.pinned === 1, archived: r.archived === 1 });
+const SELECT = "SELECT id, source, agent, sid, ref, title, titled, state, run_id AS runId, unread, pinned, archived, parent_id AS parentId, created_at AS createdAt, last_active_at AS lastActiveAt FROM conversations";
+type Read = Omit<ConversationRow, "titled" | "unread" | "pinned" | "archived"> & { titled: number; unread: number; pinned: number; archived: number };
+const rowOf = (r: Read): ConversationRow => ({ ...r, titled: r.titled === 1, unread: r.unread === 1, pinned: r.pinned === 1, archived: r.archived === 1 });
 
 const TOPIC_LEAD = `COALESCE(t.agent, '${DIRECTOR_AGENT}')`;
 
@@ -86,6 +89,7 @@ export class ConversationStore {
     private readonly now: () => number = Date.now,
   ) {
     db.exec(SCHEMA);
+    addMissingColumns(db, "conversations", { titled: "INTEGER NOT NULL DEFAULT 0" });
   }
 
   all(): ConversationRow[] {
@@ -177,6 +181,11 @@ export class ConversationStore {
         this.add({ source: "chat", agent: s.agent, sid: s.sid, title: s.title.startsWith("〔") ? titleOf(brief.get(s.agent, s.sid)?.text ?? s.title) : s.title, createdAt: s.ts, ...(run ? { runId: run.id, state: endedState(run.status) } : {}) });
       }
     })();
+  }
+
+  /** The Develop sessions whose title is still the first message's line (develop/store.ts `TitleBy`). */
+  untitledSessions(): Set<number> {
+    return new Set(this.db.query<{ id: number }, []>("SELECT id FROM develop_sessions WHERE title_by IN ('auto', 'kept')").all().map((r) => r.id));
   }
 
   /** The delegations between agents of this machine (agents/delegation-store.ts), oldest first. */

@@ -27,6 +27,7 @@ const conversation: Decoder<ConversationView> = object({
   group: optional((): true => true),
   app: nullable(string),
   title: string,
+  derived: optional((): true => true),
   state: oneOf(["working", "needs-you", "failed", "done", "idle"]),
   runId: nullable(string),
   unread: boolean,

@@ -20,6 +20,7 @@ import { type PaneState, canFrame, tabKey, withoutTab } from "./shell-rules.ts";
 import Talk from "./Talk.tsx";
 import { AgentMark } from "./TalkBlocks.tsx";
 import { agentOf } from "./talk-live.ts";
+import { talkTitle } from "./talk-title.ts";
 
 /** The pane's share of the sheet, and how far its edge goes. */
 export const PANE = { share: 0.5, min: 0.25, max: 0.7, step: 0.04 };
@@ -45,7 +46,7 @@ function useTabName(tab: PaneTab): string {
   if (tab.kind === "talk") {
     // A child is known by who does the work; what it is about stands in its menu and the tooltip.
     const c = conversations.find((x) => x.id === tab.id), who = c?.parentId ? agentOf(agents, c) : undefined;
-    return who ? localized(lang, who).title : c?.title || t("shell.untitled");
+    return who ? localized(lang, who).title : (c && talkTitle(c)) || t("shell.untitled");
   }
   return title || t(`shell.tab.${tab.kind}`);
 }

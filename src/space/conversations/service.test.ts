@@ -68,7 +68,7 @@ test("a new chat is listed before the runtime names its session, and keeps its i
   const service = s.make();
   const t = s.start(ASSISTANT, "Plan the week");
   const [c] = all(service);
-  expect(c).toMatchObject({ source: "chat", agent: ASSISTANT, sid: null, app: null, title: "Plan the week", state: "working", runId: t.run.id, unread: false, machine: null });
+  expect(c).toMatchObject({ source: "chat", agent: ASSISTANT, sid: null, app: null, title: "Plan the week", derived: true, state: "working", runId: t.run.id, unread: false, machine: null });
   t.cb.onSession?.("one");
   t.cb.onSession?.("two");
   expect(all(service)).toEqual([expect.objectContaining({ id: c!.id, sid: "two" })]);
@@ -135,6 +135,8 @@ test("a change to a topic or a Develop session is made in its own store; a chat'
   expect(s.orders.topic(topic.id)).toMatchObject({ title: "New", archived: true });
   expect(s.develop.session(dev.id)).toMatchObject({ title: "New", archived: true, pinned: true });
   expect(s.sessions.get(ASSISTANT, "sid")?.title).toBe("New");
+  // The person gave the chat its title: it is the first message's no more.
+  expect(all(service).find((c) => c.source === "chat")?.derived).toBeUndefined();
   expect(service.list().conversations).toEqual([]);
   // Writing in an archived chat brings it back.
   s.start(ASSISTANT, "again", "sid");

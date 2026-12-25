@@ -13,6 +13,7 @@ import { type Entry, EntryIcon, isCurrent } from "./entries.tsx";
 import { type MenuItem, type OpenMenu, rowKeys, useHold } from "./RailMenu.tsx";
 import { type Route, routeHash } from "./route.ts";
 import { type Mark, RAIL_ROWS, markOf, moveRef, railConversations, somethingWaits } from "./shell-rules.ts";
+import { talkTitle } from "./talk-title.ts";
 
 export type RailProps = {
   /** The pinned entries that are here, in the rail's order. */
@@ -138,11 +139,11 @@ export function Rail(p: RailProps) {
                   current={route.at === "talk" && route.id === c.id}
                   offline={!!c.machine && offline.has(c.machine)}
                   onOpen={() => go({ at: "talk", id: c.id })}
-                  onMenu={(at, under) => p.openMenu(at, c.title || t("shell.untitled"), p.talkMenu(c), under)}
+                  onMenu={(at, under) => p.openMenu(at, talkTitle(c) || t("shell.untitled"), p.talkMenu(c), under)}
                   renaming={p.renaming === c.id}
                   onRename={(title) => {
                     p.onRenamed();
-                    if (title && title !== c.title) p.patch(c.id, { title });
+                    if (title && title !== talkTitle(c)) p.patch(c.id, { title });
                   }}
                 />
               ))}
@@ -243,7 +244,7 @@ function TalkRow({ talk: c, mark, current, offline, onOpen, onMenu, renaming, on
 }) {
   const { t } = useLang();
   const hold = useHold(onMenu);
-  const title = c.title || t("shell.untitled");
+  const title = talkTitle(c) || t("shell.untitled");
   // The box that held the focus is gone once it is done: back to the row, unless a click took it elsewhere.
   const row = useRef<HTMLAnchorElement>(null);
   const was = useRef(false);
@@ -253,11 +254,11 @@ function TalkRow({ talk: c, mark, current, offline, onOpen, onMenu, renaming, on
   }, [renaming]);
   if (renaming) return (
       <li className="sh-row">
-        <RenameBox title={c.title} onDone={onRename} />
+        <RenameBox title={talkTitle(c)} onDone={onRename} />
       </li>
     );
   return (
-    <li className={`sh-row${offline ? " offline" : ""}`} title={offline && c.machine ? t("shell.offline", { name: c.machine }) : undefined} {...hold}>
+    <li className={`sh-row${offline ? " offline" : ""}`} title={offline && c.machine ? t("shell.offline", { name: c.machine }) : c.title} {...hold}>
       <a ref={row} className={`sh-row-main talk${mark === "new" ? " unread" : ""}`} href={routeHash({ at: "talk", id: c.id })} aria-current={current ? "page" : undefined} draggable={false} onClick={(e) => plainClick(e, onOpen)}>
         <span className="sh-label">{title}</span>
         {c.machine && <span className="sh-machine">{c.machine}</span>}

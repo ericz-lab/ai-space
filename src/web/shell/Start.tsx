@@ -17,6 +17,7 @@ import { effortItems, modelItems } from "./TalkHead.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
 import { useAgent, useLevel } from "./talk-live.ts";
 import { STAND_IN, type Choice, primeStart, reachOf, setFresh, startOn, started, usePrime, writeChoice } from "./talk-state.ts";
+import { talkTitle } from "./talk-title.ts";
 
 const ASSISTANT = "space/assistant";
 /** Agents a person does not begin with: they answer from a page of their own. */
@@ -128,7 +129,7 @@ export default function Start({ agent, machine, onStandIn }: {
         {about && <p className="tk-from">{about}</p>}
         {forkOf && (
           <p className="tk-from">
-            {t("talk.copyOf", { title: forkOf.title || t("talk.untitled") })}
+            {t("talk.copyOf", { title: talkTitle(forkOf) || t("talk.untitled") })}
             <button type="button" className="tk-icon" aria-label={t("talk.drop")} title={t("talk.drop")} onClick={() => primeStart(null)}><Glyph name="close" size={10} weight={1.6} /></button>
           </p>
         )}

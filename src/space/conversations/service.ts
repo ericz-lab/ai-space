@@ -120,10 +120,11 @@ export class ConversationService {
     const chats = rows.filter((r) => r.source === "chat" && !this.disowned(r));
     const topics = [false, true].flatMap((archived) => [...orders.topics({ archived, limit: MANY }), ...orders.groupTopics({ archived })]);
     const sessions = develop.sessions();
+    const untitled = store.untitledSessions();
     const out = [
       ...chats.map((r) => chatView(r, running.has(r.runId ?? ""), waiting.has(r.runId ?? ""))),
       ...topics.map((t) => topicView(t, byRef.get(`topic:${t.id}`)!, t.kind === "group" ? (orders.groups.members(t.id).find((m) => m.role === t.groupLead)?.agent ?? DIRECTOR_AGENT) : undefined)),
-      ...sessions.map((s) => developView(s, byRef.get(`develop:${s.id}`)!, running.has(s.runId ?? ""), waiting.has(s.runId ?? ""))),
+      ...sessions.map((s) => developView(s, byRef.get(`develop:${s.id}`)!, running.has(s.runId ?? ""), waiting.has(s.runId ?? ""), untitled.has(s.id))),
     ];
     this.link(out);
     return out;
@@ -187,7 +188,7 @@ export class ConversationService {
       if (title !== undefined || archived !== undefined) await this.opts.patchTopic(topic, { ...(title !== undefined ? { title } : {}), ...(archived !== undefined ? { archived } : {}) });
       this.store.patch(id, own);
     } else {
-      this.store.patch(id, { ...own, ...(title !== undefined ? { title } : {}), ...(archived !== undefined ? { archived } : {}) });
+      this.store.patch(id, { ...own, ...(title !== undefined ? { title, titled: true } : {}), ...(archived !== undefined ? { archived } : {}) });
       if (title !== undefined && row.sid) this.opts.sessions.setTitle(row.agent, row.sid, title);
     }
     this.nudge();
@@ -345,7 +346,7 @@ const common = (r: ConversationRow) => ({ id: r.id, machine: null, source: r.sou
 
 function chatView(r: ConversationRow, running: boolean, waiting: boolean): ConversationView {
   const state: ConversationState = r.state === "running" ? (running && waiting ? "needs-you" : "working") : sessionState(r.state, r.unread, null, false);
-  return { ...common(r), agent: r.agent, sid: r.sid, app: appOf(r.agent), title: r.title, state, runId: r.runId, unread: r.unread, pinned: r.pinned, archived: r.archived, lastActiveAt: r.lastActiveAt };
+  return { ...common(r), agent: r.agent, sid: r.sid, app: appOf(r.agent), title: r.title, ...(r.titled ? {} : { derived: true as const }), state, runId: r.runId, unread: r.unread, pinned: r.pinned, archived: r.archived, lastActiveAt: r.lastActiveAt };
 }
 
 /** A topic as Orders keeps it; `done` until the person read it, as everywhere. */
@@ -355,7 +356,7 @@ function topicView(t: Topic, r: ConversationRow, groupAgent: string | undefined)
   return { ...common(r), agent, sid: t.sessionId, app: appOf(agent), title: t.title, state, runId: t.runId, unread: r.unread, pinned: r.pinned, archived: t.archived, lastActiveAt: t.lastActiveAt, ...(groupAgent ? { group: true as const } : {}) };
 }
 
-function developView(s: DevelopSession, r: ConversationRow, running: boolean, waiting: boolean): ConversationView {
+function developView(s: DevelopSession, r: ConversationRow, running: boolean, waiting: boolean, untitled: boolean): ConversationView {
   const state = sessionState(s.state, s.unread, running ? { status: "running" } : null, waiting);
-  return { ...common(r), agent: DEVELOPER_AGENT, sid: s.sid, app: null, title: s.title, state, runId: s.runId, unread: s.unread, pinned: s.pinned, archived: s.archived, lastActiveAt: s.lastActiveAt };
+  return { ...common(r), agent: DEVELOPER_AGENT, sid: s.sid, app: null, title: s.title, ...(untitled ? { derived: true as const } : {}), state, runId: s.runId, unread: s.unread, pinned: s.pinned, archived: s.archived, lastActiveAt: s.lastActiveAt };
 }

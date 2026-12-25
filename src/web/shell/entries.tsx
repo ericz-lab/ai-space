@@ -15,6 +15,7 @@ import { BUILTIN_PAGES, isBuiltin } from "../screens.ts";
 import { SECTION_LABEL, SectionIcon, type SettingsSection } from "../SettingsNav.tsx";
 import { Icon } from "../Tiles.tsx";
 import { type Route, TOOLS, type Tool } from "./route.ts";
+import { talkTitle } from "./talk-title.ts";
 
 export type EntryKind = "app" | "agent" | "dashboard" | "tool" | "settings" | "talk";
 
@@ -71,7 +72,7 @@ export function toolEntry(name: Tool | "inbox" | "settings", builtins: BuiltinIc
 
 const settingsEntry = (s: SettingsSection, t: (k: Key) => string): Entry => ({ ref: `settings:${s}`, kind: "settings", id: s, title: t(SECTION_LABEL[s]), names: keyTexts(SECTION_LABEL[s]), text: searchKeyText(SECTION_LABEL[s], "settings.title"), route: { at: "settings", section: s }, icon: "", fallback: "" });
 
-export const talkEntry = (c: ConversationView, untitled: string): Entry => ({ ref: `talk:${c.id}`, kind: "talk", id: c.id, title: c.title || untitled, names: [c.title], text: `${c.title} ${c.agent} ${c.app ?? ""}`, route: { at: "talk", id: c.id }, ...(c.machine ? { peer: c.machine } : {}), icon: "", fallback: "" });
+export const talkEntry = (c: ConversationView, untitled: string): Entry => ({ ref: `talk:${c.id}`, kind: "talk", id: c.id, title: talkTitle(c) || untitled, names: [c.title], text: `${c.title} ${c.agent} ${c.app ?? ""}`, route: { at: "talk", id: c.id }, ...(c.machine ? { peer: c.machine } : {}), icon: "", fallback: "" });
 
 export type EntryLists = { apps: AppInfo[]; agents: AgentInfo[]; dashboards: DashboardView[]; builtins: BuiltinIcons };
 

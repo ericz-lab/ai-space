@@ -12,6 +12,7 @@ import { reasonKey } from "../model-choices.tsx";
 import { EFFORTS, EFFORT_KEY } from "../run-options.ts";
 import { useShell } from "./context.ts";
 import { routeHash } from "./route.ts";
+import { talkTitle } from "./talk-title.ts";
 import { AgentMark, AppMark } from "./TalkBlocks.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
 
@@ -65,7 +66,7 @@ export default function TalkHead({ view, agent, compact, slot, settings, onSetti
   const shell = useShell();
   const [name, setName] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const title = view.title || t("talk.untitled");
+  const title = talkTitle(view) || t("talk.untitled");
   const who = agent ? localized(lang, agent).title : view.agent;
   const link = `${location.origin}${location.pathname}${routeHash({ at: "talk", id: view.id })}`;
   const app = view.app ? shell.apps.find((a) => a.name === view.app && (a.peer ?? null) === view.machine) : undefined;
@@ -73,7 +74,7 @@ export default function TalkHead({ view, agent, compact, slot, settings, onSetti
   const save = () => {
     const next = name?.trim();
     setName(null);
-    if (next && next !== view.title) onPatch({ title: next });
+    if (next && next !== talkTitle(view)) onPatch({ title: next });
   };
   const fallback = agent?.runtime ?? "";
   // The model the session runs on when the person picked none, among those offered.
@@ -81,7 +82,7 @@ export default function TalkHead({ view, agent, compact, slot, settings, onSetti
   const model = settings.model ?? running;
   const locked = view.sid ? (session?.runtime ?? (model ? model.split("/")[0]! : null)) : null;
   const items: TalkMenuItem[] = [
-    { key: "rename", label: t("talk.rename"), onPick: () => setName(view.title) },
+    { key: "rename", label: t("talk.rename"), onPick: () => setName(talkTitle(view)) },
     { key: "pin", label: t(view.pinned ? "talk.unpin" : "talk.pin"), onPick: () => onPatch({ pinned: !view.pinned }) },
     ...(onFork ? [{ key: "fork", label: t("talk.fork"), onPick: onFork }] : []),
     { key: "archive", label: t(view.archived ? "talk.unarchive" : "talk.archive"), onPick: () => onPatch({ archived: !view.archived }) },
@@ -120,7 +121,7 @@ export default function TalkHead({ view, agent, compact, slot, settings, onSetti
             <AppMark app={app} size={24} />
           </button>
         )}
-        {compact && <TalkMenu {...menu} buttonClass="tk-icon" align="end" button={<Glyph name="more" size={16} weight={1.6} />} foot={<>{title}<br />{from}</>} />}
+        {compact && <TalkMenu {...menu} buttonClass="tk-icon" align="end" button={<Glyph name="more" size={16} weight={1.6} />} foot={<>{view.title}<br />{from}</>} />}
       </span>
     </>
   );
@@ -135,7 +136,7 @@ export default function TalkHead({ view, agent, compact, slot, settings, onSetti
   return (
     <header className="tk-head">
       <AgentMark icon={agent?.avatar} name={who} size={24} />
-      {field || <TalkMenu {...menu} className="tk-titlewrap" buttonClass="tk-title" button={<><h1>{title}</h1><Glyph name="chevron" size={12} weight={1.4} /></>} foot={from} />}
+      {field || <TalkMenu {...menu} className="tk-titlewrap" buttonClass="tk-title" button={<><h1 title={view.title}>{title}</h1><Glyph name="chevron" size={12} weight={1.4} /></>} foot={from} />}
       {rest}
     </header>
   );

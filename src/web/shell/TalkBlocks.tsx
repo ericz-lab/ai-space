@@ -17,6 +17,7 @@ import { agentPath, postAnswer } from "../run-follow.ts";
 import { useShell } from "./context.ts";
 import { TalkMenu } from "./TalkMenu.tsx";
 import { agentOf, useAsking } from "./talk-live.ts";
+import { talkTitle } from "./talk-title.ts";
 import { askWords } from "./talk-turns.ts";
 
 /** The things in a conversation that stand on their own: a question for the person, a child, an app to open. */
@@ -109,7 +110,7 @@ export function Child({ parent, delegation: d, conversation }: { parent: Convers
   const agent = conv ? agentOf(shell.agents, conv) : shell.agents.find((a) => `${a.app}/${a.name}` === d?.to.agent && (a.peer ?? "") === (d?.to.machine ?? ""));
   const name = agent ? localized(lang, agent).title : d ? delegateName(d) : (conv?.agent ?? "…");
   const state: ChildState = conv && !(d && isEnded(d)) ? conv.state : d ? DELEGATION_STATE[d.state] : (conv?.state ?? "working");
-  const about = (state === "needs-you" && !asks.length && d?.asking[0]) || conv?.title || t(`talk.child.${state}`);
+  const about = (state === "needs-you" && !asks.length && d?.asking[0]) || (conv && talkTitle(conv)) || t(`talk.child.${state}`);
   const answer: Answer = (id, decision, answers, scope) => (conv?.runId ? postAnswer(agentPath(conv.agent, conv.machine), conv.runId, id, decision, answers, scope) : Promise.resolve("HTTP 404"));
   return (
     <section className={`tk-child ${state}`} aria-label={name}>
@@ -118,7 +119,7 @@ export function Child({ parent, delegation: d, conversation }: { parent: Convers
           <AgentMark icon={agent?.avatar} name={name} size={32} />
           <span className="tk-child-words">
             <strong>{name}{(conv?.machine || d?.to.machine) && <small>{conv?.machine || d?.to.machine}</small>}</strong>
-            <span>{about}</span>
+            <span title={conv?.title}>{about}</span>
           </span>
           {!asks.length && <StateMark state={state} />}
         </button>

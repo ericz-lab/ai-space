@@ -36,6 +36,7 @@ import { useShellData } from "./shell-data.ts";
 import { NO_PANE, type PaneState, type Panes, oldLink, oldPage, paneKey, panes as panesOf, somethingWaits, withPane, withTab } from "./shell-rules.ts";
 import Talk from "./Talk.tsx";
 import { primeStart, putWords, revealIn } from "./talk-state.ts";
+import { talkTitle } from "./talk-title.ts";
 import ToolView from "./ToolView.tsx";
 
 /** Below this the rail is a drawer and the right pane covers the page (shell.css has the same width). */
@@ -350,7 +351,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
 
   // ---------------------------------------------------------------- the page
 
-  const title = route.at === "talk" ? talk?.title : route.at === "all" ? t("shell.all") : route.at === "settings" ? (settings.sections.includes(settings.picked as SettingsSection) ? t(SECTION_LABEL[settings.picked as SettingsSection]) : t("settings.title")) : route.at === "start" ? "" : list.find((e) => routeHash(e.route) === routeHash(route.at === "tool" ? { at: "tool", name: route.name } : route))?.title;
+  const title = route.at === "talk" ? talk && talkTitle(talk) : route.at === "all" ? t("shell.all") : route.at === "settings" ? (settings.sections.includes(settings.picked as SettingsSection) ? t(SECTION_LABEL[settings.picked as SettingsSection]) : t("settings.title")) : route.at === "start" ? "" : list.find((e) => routeHash(e.route) === routeHash(route.at === "tool" ? { at: "tool", name: route.name } : route))?.title;
   useEffect(() => {
     document.title = title ? `${title} · ai-space` : "ai-space";
   }, [title]);
