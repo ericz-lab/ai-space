@@ -11,7 +11,7 @@ import { LOCALE, useLang } from "../../i18n.ts";
 
 const R = 7;
 
-export default function ContextRing({ tokens, window, costUsd, onCompact, compactWhy, initialOpen = false }: {
+export default function ContextRing({ tokens, window, costUsd, onCompact, compactWhy, from = 0, initialOpen = false }: {
   tokens?: number;
   window?: number;
   /** The session's cost so far, from the shell's totals; absent when not known. */
@@ -20,6 +20,8 @@ export default function ContextRing({ tokens, window, costUsd, onCompact, compac
   onCompact?: () => void;
   /** Why Compact now cannot act now (a message), when it cannot. */
   compactWhy?: string;
+  /** Shown once this share of the window is used. */
+  from?: number;
   initialOpen?: boolean;
 }) {
   const { t, lang } = useLang();
@@ -32,7 +34,7 @@ export default function ContextRing({ tokens, window, costUsd, onCompact, compac
     return () => document.removeEventListener("pointerdown", away);
   }, [open]);
   const fill = contextFill(tokens, window);
-  if (!fill) return null;
+  if (!fill || fill.ratio < from) return null;
   const pct = Math.round(fill.ratio * 100);
   const fmt = (n: number) => n.toLocaleString(LOCALE[lang]);
   const label = t("develop.ring.label", { pct });
