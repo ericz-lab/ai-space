@@ -56,6 +56,20 @@ test("a host that checks the direct origin itself hides that switch and its note
   expect(html).toContain(translate("en", "settings.meshOpen"));
 });
 
+test("in the desktop client's view of the shell a row leads to the client's own settings; in a browser, and where the client adds its sections, none does", () => {
+  const nav = globalThis.navigator;
+  const as = (userAgent: string) => Object.defineProperty(globalThis, "navigator", { value: { userAgent }, configurable: true });
+  try {
+    as("Mozilla/5.0 Safari/605.1.15");
+    expect(render(state())).not.toContain('data-section="desktop-client"');
+    as("Mozilla/5.0 Safari/605.1.15 AISpaceDesktop/0.5.9");
+    expect(render(state())).toContain('data-section="desktop-client"');
+    expect(render(state({ hostSets: [{ id: "client", title: "Desktop Client", items: [{ id: "voice", title: "Voice" }] }] }))).not.toContain('data-section="desktop-client"');
+  } finally {
+    Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
+  }
+});
+
 test("a sub-page replaces the section with a back row named after it", () => {
   const html = render(state({ picked: "automation", page: "events" }));
   expect(html).not.toContain('class="setpage-title"');

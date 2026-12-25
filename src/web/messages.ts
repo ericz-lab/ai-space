@@ -466,6 +466,7 @@ const en = {
 
   "settings.title": "Settings",
   "settings.group.space": "This Space",
+  "settings.desktopClient": "Desktop Client",
   "settings.section.general": "General",
   "settings.section.appearance": "Appearance",
   "settings.section.models": "Models",
@@ -2986,6 +2987,7 @@ const zh: Record<Key, string> = {
 
   "settings.title": "设置",
   "settings.group.space": "这个 Space",
+  "settings.desktopClient": "桌面客户端",
   "settings.section.general": "通用",
   "settings.section.appearance": "外观",
   "settings.section.models": "模型",

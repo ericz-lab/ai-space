@@ -62,11 +62,18 @@ export function saveSection(s: string): void {
   stored.set(STORE, s);
 }
 
+/** The desktop client's own settings, a page of its window (docs/electron-desktop.md#the-shell): its link is taken by the client. */
+const CLIENT_SETTINGS = "aispace://settings";
+/** The page runs in the desktop client, which marks itself in the user agent (docs/electron-desktop.md). */
+const inDesktopClient = () => typeof navigator !== "undefined" && /\bAISpaceDesktop\//.test(navigator.userAgent ?? "");
+const clientIcon = <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="2.8" width="12" height="8.4" rx="1.6" /><path d="M8 11.2V13.6M5.4 13.6H10.6" /></svg>;
+
 const hostIcon = (icon?: string) => (icon ? <span className="setnav-icon" aria-hidden="true" style={{ WebkitMaskImage: `url("${icon}")`, maskImage: `url("${icon}")` }} /> : <span className="setnav-icon blank" aria-hidden="true" />);
 
 /**
  * The navigation: the Space's own sections, an inline group's items right after them, then each group a host adds (settings-host.ts) under
  * its title, its items with the host's icons (drawn in the text's colour), and the host's note.
+ * In the desktop client's view of the shell, which hands its groups to no page of a Space, a row leads to them instead.
  * With host groups the Space's sections get a title of their own too, so the two are told apart.
  */
 export function SettingsNav({ sections, current, onPick, t, groups = [] }: { sections: SettingsSection[]; current: string; onPick: (s: string) => void; t: (k: Key) => string; groups?: HostGroup[] }) {
@@ -89,6 +96,14 @@ export function SettingsNav({ sections, current, onPick, t, groups = [] }: { sec
           {g.note && <p className="setnav-note">{g.note}</p>}
         </div>
       ))}
+      {groups.length === 0 && inDesktopClient() && (
+        <div className="setnav-host">
+          <button data-section="desktop-client" onClick={() => location.assign(CLIENT_SETTINGS)}>
+            {clientIcon}
+            <span>{t("settings.desktopClient")}</span>
+          </button>
+        </div>
+      )}
     </nav>
   );
 }
