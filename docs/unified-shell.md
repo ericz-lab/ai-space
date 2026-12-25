@@ -242,7 +242,7 @@ An item is `{ ref, x, y, w, h }`, and `ref` is one of: an app's widget, a whole 
 
 - **Today's screens become dashboards.** Home is the first. Library becomes All apps.
 - **A whole app on a dashboard** is a live frame. Four are live at a time; the others show their icon until clicked.
-- **Framing has a known limit.** A packaged app's session cookie is `SameSite=Strict`, so the frame signs in only when the app and the shell are on the same site. That holds when both are under one domain. It does not hold on loopback: an installed app is at `<label>.localhost`, another site to `127.0.0.1` and to `localhost`. The gateway's sign-in page also refuses every frame today. Where a frame cannot sign in, the item opens in a tab. The measurements are in [dashboards.md](dashboards.md#the-page).
+- **An installed app in a frame has a session of its own.** Its ordinary cookie is `SameSite=Strict` and does not reach a frame on another site, as on loopback, so the panel's own page asks the gateway for a session that only its frame can hold ([app-packages.md](app-packages.md#in-a-frame)). The ordinary session is unchanged.
 
 ## Peers
 

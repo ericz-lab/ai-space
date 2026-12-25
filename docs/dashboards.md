@@ -32,16 +32,7 @@ A change carries `base`, the `updatedAt` it was made on. If the dashboard change
 
 Four columns, two below 860 px, one below 520 px. **Edit** adds, removes, renames and deletes; a card is moved by dragging (a finger holds it for a moment first) or with the arrow keys, and resized at its corner or with Shift and the arrow keys. Every change saves by itself.
 
-**Whole apps.** Four run at once; the others show their icon with Open, and opening one lets go of the one opened longest ago. An app runs in a frame only when it is on the page's own site, because its sign-in cookie is `SameSite=Strict`. Measured in Chrome 2026-12-24:
-
-| The shell at | The app at | Cookie in the frame |
-| --- | --- | --- |
-| `127.0.0.1` or `localhost` | `<label>.localhost` (an installed app on this machine) | not sent |
-| `localhost` | `127.0.0.1` | not sent |
-| `127.0.0.1` | `127.0.0.1` | sent |
-| a host of a domain | another host of that domain | sent |
-
-An installed app also opens through the gateway's sign-in page, which refuses every frame (`frame-ancestors 'none'` in `src/space/packages/gateway.ts`), so it is offered in a tab on every host for now.
+**Whole apps.** Four run at once; the others show their icon with Open, and opening one lets go of the one opened longest ago. An installed app gets a session made for the frame ([app-packages.md](app-packages.md#in-a-frame)), so it runs there on every host. An app served at an address of its own runs in a frame only when that address lets the panel embed it; otherwise its card opens it in a tab.
 
 ## Components
 
