@@ -271,12 +271,13 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
     return [to?.session, to?.runId].flatMap((x) => x ?? []);
   })));
   const placed = delegations.all && born.length ? placeChildren(born, named, all) : new Map<string, ConversationView[]>();
-  // An app is offered under the newest turn that touched it.
+  // An app is offered under the newest turn that touched it, unless a card of the conversation shows it already.
+  const carded = new Set([...past, ...(now ? [now] : [])].flatMap((l) => l.blocks.flatMap((b) => (b.kind === "show" && b.show.kind === "app" ? [b.show.id] : []))));
   const offers = new Map<string, AppInfo[]>();
   const offered = new Set<string>();
   for (const x of all.toReversed()) {
     if (x.end === "running") continue;
-    const mine = touchedApps(x, shell.apps, view.machine).filter((a) => !offered.has(a.id));
+    const mine = touchedApps(x, shell.apps, view.machine).filter((a) => !offered.has(a.id) && !carded.has(a.name));
     mine.forEach((a) => offered.add(a.id));
     if (mine.length) offers.set(x.id, mine);
   }
