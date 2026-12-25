@@ -147,7 +147,7 @@ test("how a change is finished follows the source: build here, or commit and ask
   const gems = s.registry.get("gems")!.manifest;
   const packaged: Manifest = { ...gems, spec: 2 };
   expect(await appSource(s.ws, gems)).toBeUndefined();
-  expect(codePrompt({ ...gems, repo: "https://example.test/gems" }, undefined)).toContain("clone https://example.test/gems to app-src/gems/");
+  expect(codePrompt(s.ws, { ...gems, repo: "https://example.test/gems" }, undefined)).toContain(`clone https://example.test/gems to ${join(s.ws.home, "app-src", "gems")}`);
   await s.source("gems", "name: gems\nspec: 2\n");
   expect((await appSource(s.ws, packaged))?.finish).toBe("build");
   expect((await appSource(s.ws, gems))?.finish).toBe("channel"); // installed by a channel: a build is refused
@@ -155,7 +155,7 @@ test("how a change is finished follows the source: build here, or commit and ask
   await Bun.write(join(s.ws.home, "app-src", "gems", "space.release.yaml"), "name: gems\n");
   const source = await appSource(s.ws, packaged);
   expect(source?.finish).toBe("channel");
-  expect(codePrompt(packaged, source)).toContain("Do not deploy");
+  expect(codePrompt(s.ws, packaged, source)).toContain("Do not deploy");
   await rm(join(s.ws.home, "app-src", "gems", "space.yaml"));
   expect((await appSource(s.ws, packaged))?.finish).toBe("build");
   expect(agentOf(gems, "other")).toBeUndefined();

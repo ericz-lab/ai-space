@@ -49,8 +49,11 @@ export function implicitView(m: Manifest, chat: Pick<AgentView, "runtime" | "mod
  */
 export type AppSource = { dir: string; finish: "build" | "channel" };
 
+/** Where an app's source belongs, there or not. */
+const sourceDir = (ws: Workspace, m: Manifest): string => join(ws.home, "app-src", m.app);
+
 export async function appSource(ws: Workspace, m: Manifest): Promise<AppSource | undefined> {
-  const dir = join(ws.home, "app-src", m.app);
+  const dir = sourceDir(ws, m);
   const file = Bun.file(join(dir, "space.yaml"));
   const release = existsSync(join(dir, "space.release.yaml"));
   let doc: Fields = {};
@@ -68,12 +71,12 @@ export async function appSource(ws: Workspace, m: Manifest): Promise<AppSource |
 }
 
 /** What an app's agent is told about changing the app's own code, whoever declared the agent. */
-export function codePrompt(m: Manifest, source: AppSource | undefined): string {
+export function codePrompt(ws: Workspace, m: Manifest, source: AppSource | undefined): string {
   const lines = ["--- Changing this app's code ---"];
   if (!source) {
     lines.push(
       m.repo
-        ? `The source is not on this machine yet: clone ${m.repo} to app-src/${m.app}/ in the workspace and change it there.`
+        ? `The source is not on this machine yet: clone ${m.repo} to ${sourceDir(ws, m)} and change it there.`
         : `The source is not on this machine and the app names no repository: say so when a request needs a code change.`,
     );
   } else {
@@ -90,7 +93,7 @@ export function codePrompt(m: Manifest, source: AppSource | undefined): string {
 }
 
 /** The implicit assistant's own words, before the app's AGENTS.md and the capability catalogue. */
-export function implicitPrompt(m: Manifest, source: AppSource | undefined): string {
+export function implicitPrompt(ws: Workspace, m: Manifest, source: AppSource | undefined): string {
   return [
     [
       `You are the assistant of the app "${m.title ?? m.app}" (\`${m.app}\`) in an ai-space workspace.${m.description ? ` ${m.description}` : ""}`,
@@ -101,7 +104,7 @@ export function implicitPrompt(m: Manifest, source: AppSource | undefined): stri
       "--- Changing what is in this app ---",
       `Use its capabilities (listed below when it has any), else the commands its AGENTS.md names, run from ${m.dir}. Your environment holds the installed app's variables (SPACE_APP_DATA_DIR and the rest), so they act on the person's real data. Do not write to its database or files by hand while the app offers a way.`,
     ].join("\n"),
-    codePrompt(m, source),
+    codePrompt(ws, m, source),
     `When there is something to look at, show the app: run \`echo '[[show app:${m.app}]]'\`.`,
   ].join("\n\n");
 }

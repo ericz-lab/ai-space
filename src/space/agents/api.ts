@@ -476,7 +476,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     return {
       ...who,
       ...(source ? { source } : {}),
-      systemPrompt: [withCatalogue(await systemPromptFor(entry.manifest, a, source), app), agentSkillsPrompt(await resolveAgentSkills(a.skills, { app, appDir: entry.manifest.dir, ...(opts.sharedSkills ? { shared: opts.sharedSkills } : {}), appDirOf: (other) => registry.get(other)?.manifest.dir }))].filter(Boolean).join("\n\n"),
+      systemPrompt: [withCatalogue(await systemPromptFor(opts.ws, entry.manifest, a, source), app), agentSkillsPrompt(await resolveAgentSkills(a.skills, { app, appDir: entry.manifest.dir, ...(opts.sharedSkills ? { shared: opts.sharedSkills } : {}), appDirOf: (other) => registry.get(other)?.manifest.dir }))].filter(Boolean).join("\n\n"),
       tools: a.tools,
     };
   };
@@ -1023,10 +1023,10 @@ export function createAgents(opts: AgentsApiOptions): Agents {
 }
 
 /** The prompt file, then the app context (title, description, how its code is changed, AGENTS.md) so the agent knows its app. */
-async function systemPromptFor(m: Manifest, a: ManifestAgent, source: AppSource | undefined): Promise<string | undefined> {
+async function systemPromptFor(ws: Workspace, m: Manifest, a: ManifestAgent, source: AppSource | undefined): Promise<string | undefined> {
   const parts: string[] = [];
   if (isImplicit(m, a.name)) {
-    parts.push(implicitPrompt(m, source));
+    parts.push(implicitPrompt(ws, m, source));
     const guide = (await readGuide(source?.dir)) || (await readGuide(m.dir));
     if (guide) parts.push(guide);
     return parts.join("\n\n");
@@ -1039,7 +1039,7 @@ async function systemPromptFor(m: Manifest, a: ManifestAgent, source: AppSource 
   const ctx = [`You are the agent "${a.name}" of the app "${m.title ?? m.app}" in an ai-space workspace.`];
   if (m.description) ctx.push(m.description);
   ctx.push(`App directory: ${m.dir}`);
-  parts.push(ctx.join(" "), codePrompt(m, source));
+  parts.push(ctx.join(" "), codePrompt(ws, m, source));
   const guide = await readGuide(m.dir);
   if (guide) parts.push(guide);
   return parts.join("\n\n");
