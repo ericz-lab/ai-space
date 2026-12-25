@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { appShown } from "./device-usage.ts";
 import { appRoute, CARRIED_SCRIPT, carryScript, isPanelAddress, isShellPage, keptChoices, readSay, shellUrl, takeScript, themeScript, watchScript } from "./shell-page.ts";
 
 const space = "https://space.example.com";
@@ -65,4 +66,11 @@ test("Quick Chat's page takes the shell's saved look, and loses it when the shel
 
 test("the page's own words cannot leave the script they are put in", () => {
   expect(() => new Function(`return ${watchScript({ appearance: '"); alert(1); ("' })}`)).not.toThrow();
+});
+
+test("an app inside the shell counts as the app on show", () => {
+  expect(appShown("/app/app%3Anotes", undefined)).toBe("notes");
+  expect(appShown("/", `${space}/#/app/mac%2Fnotes`)).toBe("mac/notes");
+  expect(appShown("/", `${space}/#/inbox`)).toBeNull();
+  expect(appShown("/settings", `${space}/#/app/notes`)).toBeNull();
 });

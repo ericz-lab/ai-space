@@ -2,7 +2,7 @@
  * This computer's foreground use of the Space on show
  * (src/shared/device-usage.ts; docs/usage.md): a beat every 30 seconds while one of the client's
  * windows has the focus, one on every navigation (another tab, another Space), an inactive beat
- * when the focus leaves the client, and an app open when the tab on show becomes another app. The
+ * when the focus leaves the client, and an app open when the app on show (its tab, or inside the new shell) becomes another. The
  * bundled panel does not report it itself: its `startDeviceUsage` stands down for the client's
  * `AISpaceDesktop/` user agent and leaves it to the host app, this feature.
  *
@@ -13,7 +13,7 @@
 import { app, BrowserWindow } from "electron";
 import { randomUUID } from "node:crypto";
 import { origin } from "../../core/url.ts";
-import { appOfTab, DeviceUsage, usageClient } from "../../shared/device-usage.ts";
+import { appShown, DeviceUsage, usageClient } from "../../shared/device-usage.ts";
 import type { Feature } from "../ctx.ts";
 
 type Saved = { ids?: Record<string, string> };
@@ -54,7 +54,7 @@ export const deviceUsageFeature: Feature = {
         const main = ctx.windows.main();
         const route = ctx.nav.route();
         const inMain = !!main && BrowserWindow.getFocusedWindow() === main;
-        return { space: sp.conn.id, app: inMain && route.startsWith("/app/") ? appOfTab(decodeURIComponent(route.slice(5))) : null };
+        return { space: sp.conn.id, app: inMain ? appShown(route, ctx.state.get().shell?.url) : null };
       },
     });
     app.on("browser-window-focus", () => {
@@ -70,7 +70,7 @@ export const deviceUsageFeature: Feature = {
     app.on("before-quit", () => usage.setActive(false));
     let last = "";
     ctx.state.onChange((s) => {
-      const key = `${s.selected ?? ""} ${s.route}`;
+      const key = `${s.selected ?? ""} ${s.route} ${appShown(s.route, s.shell?.url) ?? ""}`;
       if (key === last) return;
       last = key;
       usage.refresh();
