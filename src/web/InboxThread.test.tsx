@@ -64,4 +64,9 @@ test("develop/fix-ui: Allow for this session shows exactly when the request offe
   expect(render(h(ApprovalStep, { step: stepOf(p), sessionScope: true, onAnswer: async () => null }), "zh")).toContain(">本会话内都允许</button>");
   const t = (key: Key, vars?: Record<string, string | number>) => translate("en", key, vars);
   expect(replyWords(reply({ kind: "answer", text: "allow:session" }), item(), "en", t)).toBe("allowed for this session");
+  // ai-space's own question (docs/permissions.md#asking) offers "always" instead.
+  const own = render(h(ApprovalStep, { step: stepOf({ ...p, scopes: ["always"] }), onAnswer: async () => null }));
+  expect(own).toContain(">Always allow</button>");
+  expect(own).not.toContain("this session");
+  expect(replyWords(reply({ kind: "answer", text: "allow:always" }), item(), "en", t)).toBe("always allowed");
 });

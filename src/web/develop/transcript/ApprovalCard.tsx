@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Glyph } from "../../Glyph.tsx";
+import type { ApprovalScope } from "../../../space/runtimes/types.ts";
 import type { ChatStep } from "../../chat-steps.ts";
 import { QuestionStep } from "../../ChatWork.tsx";
 import type { DevStep, DevTurn } from "../develop-turns.ts";
@@ -9,8 +10,8 @@ import { scrollBehavior } from "../../motion.ts";
 
 type Approval = Extract<DevStep, { kind: "approval" }>;
 
-/** Answer a request: `scope: "session"` allows for the rest of the session (only when the request offered it). */
-export type Answer = (requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: "session") => Promise<string | null>;
+/** Answer a request: `scope: "session"` allows for the rest of the session, `"always"` from now on (only when the request offered it). */
+export type Answer = (requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: ApprovalScope) => Promise<string | null>;
 
 /** The DOM id of a request's card, for the strip above the message box to scroll to. */
 export const askId = (requestId: string) => `develop-ask-${requestId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
@@ -18,7 +19,7 @@ export const askId = (requestId: string) => `develop-ask-${requestId.replace(/[^
 /**
  * An approval the turn waits on, in place: what the agent wants to do and why, then Allow, "Allow
  * for this session" (only when the runtime's request offers that scope: Claude Code's suggested
- * rules, Codex's session approval) and Deny. A question is the chat's question card.
+ * rules, Codex's session approval), "Always allow" (ai-space's own question: docs/permissions.md#asking) and Deny. A question is the chat's question card.
  */
 export default function ApprovalCard({ step, onAnswer }: { step: Approval; onAnswer?: Answer }) {
   const { t } = useLang();
@@ -32,7 +33,7 @@ export default function ApprovalCard({ step, onAnswer }: { step: Approval; onAns
       </div>
     );
   }
-  const reply = async (decision: "allow" | "deny", scope?: "session") => {
+  const reply = async (decision: "allow" | "deny", scope?: ApprovalScope) => {
     setSending(true);
     setError("");
     const failed = await onAnswer!(step.id, decision, undefined, scope);
@@ -54,6 +55,9 @@ export default function ApprovalCard({ step, onAnswer }: { step: Approval; onAns
           <button type="button" className="btn2 sm" disabled={sending} onClick={() => void reply("deny")}>{t("chat.approval.deny")}</button>
           {step.scopes.includes("session") && (
             <button type="button" className="btn2 sm" disabled={sending} onClick={() => void reply("allow", "session")}>{t("develop.t.allowSession")}</button>
+          )}
+          {step.scopes.includes("always") && (
+            <button type="button" className="btn2 sm" disabled={sending} onClick={() => void reply("allow", "always")}>{t("perms.always")}</button>
           )}
           <button type="button" className="btn2 sm primary" disabled={sending} onClick={() => void reply("allow")}>{t("chat.approval.allow")}</button>
         </div>

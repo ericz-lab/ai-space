@@ -120,6 +120,7 @@ describe("approvals and questions", () => {
     expect(offered).toMatch(/Deny Allow for this session Allow$/);
     const plain = text(render(h(ApprovalCard, { step: { ...request, scopes: [] }, onAnswer: async () => null })));
     expect(plain).not.toContain("for this session");
+    expect(text(render(h(ApprovalCard, { step: { ...request, scopes: ["always"] }, onAnswer: async () => null })))).toMatch(/Deny Always allow Allow$/);
     expect(render(h(ApprovalCard, { step: request, onAnswer: async () => null }))).toContain('id="develop-ask-req-1"');
     expect(text(render(h(ApprovalCard, { step: request, onAnswer: async () => null }), "zh"))).toContain("本会话内都允许");
   });

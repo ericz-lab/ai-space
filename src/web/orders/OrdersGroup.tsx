@@ -107,7 +107,7 @@ export function GroupCentre({ group, messages, run, stopping, onStop, err, focus
         <MemberSays key={m.id} name={name(m.speaker)} note={handedBy(m)}>
           <div className="msg ai orders-ai">
             {run.live && runningMember?.role === m.speaker && base && m.runId ? (
-              <RunSteps steps={run.steps} live={run.live} text={liveWords} onAnswer={(rid, decision, answers) => postAnswer(base, m.runId!, rid, decision, answers).then((e) => (e === null ? null : t("chat.approval.failed", { error: e })))} />
+              <RunSteps steps={run.steps} live={run.live} text={liveWords} onAnswer={(rid, decision, answers, scope) => postAnswer(base, m.runId!, rid, decision, answers, scope).then((e) => (e === null ? null : t("chat.approval.failed", { error: e })))} />
             ) : null}
             <div className="orders-live-foot">
               <span className="orders-live-line">

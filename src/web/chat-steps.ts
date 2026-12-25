@@ -28,6 +28,8 @@ export type ChatStep = {
   state: "running" | "background" | "completed" | "failed" | "incomplete" | "stopped" | "waiting" | "allowed" | "denied" | "cancelled";
   questions?: ChatQuestion[];
   answers?: Record<string, string[]>;
+  /** `approval`: it may be answered with "always" (docs/permissions.md#asking). */
+  always?: boolean;
   /** `delegation`: the delegation's id, and its view when the stream carried one. */
   delegationId?: number;
   delegation?: DelegationView;
@@ -45,6 +47,7 @@ type Event = {
   title?: string;
   detail?: string;
   decision?: string;
+  scopes?: string[];
   text?: string;
   questions?: ChatQuestion[];
   answers?: Record<string, string[]>;
@@ -88,7 +91,7 @@ export class ChatSteps {
 
   apply(event: Event) {
     if (event.type === "approval_request" && event.id) {
-      if (!this.steps.some((s) => s.id === `approval:${event.id}`)) this.steps.push({ id: `approval:${event.id}`, kind: "approval", name: event.tool ?? "tool", text: event.title ?? "", output: event.detail ?? "", state: "waiting", ...(event.questions?.length ? { questions: event.questions } : {}) });
+      if (!this.steps.some((s) => s.id === `approval:${event.id}`)) this.steps.push({ id: `approval:${event.id}`, kind: "approval", name: event.tool ?? "tool", text: event.title ?? "", output: event.detail ?? "", state: "waiting", ...(event.questions?.length ? { questions: event.questions } : {}), ...(event.scopes?.includes("always") ? { always: true } : {}) });
     }
     if (event.type === "approval_resolved" && event.id) {
       const current = this.steps.find((s) => s.id === `approval:${event.id}`);

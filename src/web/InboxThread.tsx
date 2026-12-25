@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { PendingRequest } from "../space/notify/reply.ts";
+import type { ApprovalScope } from "../space/runtimes/types.ts";
 import { type InboxItem, type InboxReplyView, type InboxSummary, type InboxThreadView, getJson, sendJson } from "./api.ts";
 import { relTime } from "./format.ts";
 import type { ChatStep } from "./chat-steps.ts";
@@ -90,8 +91,8 @@ export function InboxThread({ item, appTitle, version = 0, onChange }: { item: I
     if (failed) setErr(failed);
     else setText("");
   };
-  // `scope: "session"` ("Allow for this session") only when the request offers it.
-  const answer = (p: PendingRequest, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: "session") =>
+  // `scope` ("Allow for this session", "Always allow") only when the request offers it.
+  const answer = (p: PendingRequest, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: ApprovalScope) =>
     after(sendJson("POST", "/api/inbox/answer", { thread: item.thread, run: p.run, request: p.id, decision, ...(answers ? { answers } : {}), ...(scope ? { scope } : {}) }));
 
   const target = view?.target;
@@ -173,7 +174,7 @@ export function InboxThread({ item, appTitle, version = 0, onChange }: { item: I
 
 /** A request the target waits on, as the chat's approval or question card draws it. */
 export function stepOf(p: PendingRequest): ChatStep {
-  return { id: `approval:${p.id}`, kind: "approval", name: p.tool || "tool", text: p.title, output: p.detail, state: "waiting", ...(p.questions?.length ? { questions: p.questions } : {}) };
+  return { id: `approval:${p.id}`, kind: "approval", name: p.tool || "tool", text: p.title, output: p.detail, state: "waiting", ...(p.questions?.length ? { questions: p.questions } : {}), ...(p.scopes?.includes("always") ? { always: true } : {}) };
 }
 
 type T = ReturnType<typeof useLang>["t"];
@@ -181,6 +182,7 @@ type T = ReturnType<typeof useLang>["t"];
 export function replyWords(r: InboxReplyView, item: InboxItem, lang: string, t: T): string {
   if (r.kind === "answer" && (r.text === "allow" || r.text === "deny")) return t(r.text === "allow" ? "inbox.reply.allowed" : "inbox.reply.denied");
   if (r.kind === "answer" && r.text === "allow:session") return t("inbox.reply.allowedSession");
+  if (r.kind === "answer" && r.text === "allow:always") return t("perms.alwaysAllowed");
   if (r.kind === "answer") return t("inbox.reply.answered", { text: r.text });
   if (r.kind === "action") {
     const a = item.actions?.find((x) => x.id === r.text);
