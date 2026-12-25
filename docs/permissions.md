@@ -17,7 +17,7 @@ The level is what a **new conversation starts with**. The person may pick anothe
 
 The shell reads the level (`GET /api/permissions/resolve`) and sends its mode with the turn. The chat route does not fill in a missing mode, because the panel and the phone clients send none for "ask first".
 
-A turn an **app** starts with its own token names its mode itself. It is held to the level when the person set one for that agent, its app or the Space; where nobody did, it runs as the app says, as before.
+A turn an **app** starts names its mode itself: with the app's own token, or in the manifest for the assistant on its pages. It is held to the level when the person set one for that agent, its app or the Space; where nobody did, it runs as the app says, as before.
 
 ## Switches
 

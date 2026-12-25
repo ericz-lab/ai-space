@@ -1100,6 +1100,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     peerAgents: peerRoutes,
     panel: panelRoutes,
     cardApp: (token) => agents.cardTokenApp(token),
+    clipMode: (agent, mode) => permissions.clip(agent, mode),
     speech: { service: speech, token: config.apiToken, appForToken: (t) => storage.appForToken(t) },
     script: buildAssistantScript({ dev }),
     // A direct site (no access layer) runs the assistant only where loopback without a credential is the operator already.

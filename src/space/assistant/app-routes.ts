@@ -12,7 +12,7 @@ import { APP_PATTERN } from "../usage/types.ts";
 import { type AssistantApiOptions, createAssistantRoutes } from "./api.ts";
 import { ASSISTANT_COOKIE, type AssistantSessions, handoffPage, safeNext, sessionCookie } from "./direct-session.ts";
 import { effectiveChoice, machinesFor, pickError, type MachineOptions } from "./options.ts";
-import type { AppAssistantSpec } from "./spec.ts";
+import { ASSISTANT_PERMISSIONS, type AppAssistantSpec, type AssistantPermission } from "./spec.ts";
 
 /**
  * The assistant on an app's own origin (docs/assistant.md#routes), a Bun.serve `routes` table. The page
@@ -67,6 +67,8 @@ export type AssistantAppOptions = {
   panel?: Table;
   /** The app a chat card's token was issued for (agents/api.ts `cardApp`), to keep a page to its own cards. */
   cardApp?: (token: string) => string | undefined;
+  /** The mode the manifest's tier leaves once it is held to the level the person set for the agent (docs/permissions.md#the-level). Absent: the manifest's. */
+  clipMode?: (agent: string, mode: string | undefined) => string | undefined;
   speech: SpeechApiOptions;
   /** The widget's two scripts (src/web/assistant-widget/build.ts). */
   script: (bundle: "loader" | "main") => Promise<AssistantBundle>;
@@ -148,11 +150,17 @@ export function createAssistantAppRoutes(opts: AssistantAppOptions): {
     return "sign-in required: the assistant answers only behind the access layer of app hostnames (Cloudflare Access)";
   };
 
+  const heldTo = (agent: string, tier: AssistantPermission): AssistantPermission => {
+    if (!opts.clipMode) return tier;
+    const mode = opts.clipMode(agent, tier === "default" ? undefined : tier);
+    return ASSISTANT_PERMISSIONS.find((p) => p === mode) ?? "default";
+  };
+
   const bound = (app: string): Bound | undefined => {
     const m = opts.manifest(app);
     const spec = m && m.status !== "archived" ? m.assistant : undefined;
     const agent = spec ? m!.agents.find((a) => a.name === spec.agent) : undefined;
-    return m && spec && agent ? { app, manifest: m, spec, agent } : undefined;
+    return m && spec && agent ? { app, manifest: m, spec: { ...spec, permission: heldTo(`${app}/${agent.name}`, spec.permission) }, agent } : undefined;
   };
 
   /** Every gate but the assistant's own declaration: the router's app, the page's own origin, a person. */
@@ -246,7 +254,7 @@ export function createAssistantAppRoutes(opts: AssistantAppOptions): {
       const model = defaultModel(b, machines, machine);
       if (model) body.model = model;
     }
-    // The manifest's tier, whatever the page asked: `default` sends none, the chat route's read-only default.
+    // The manifest's tier (within the person's level), whatever the page asked: `default` sends none, the chat route's read-only default.
     const permission = b.spec.permission === "default" ? {} : { permissionMode: b.spec.permission };
     const res = await call(req, b, machine, "/api/agents/:app/:agent/chat", "/api/peers/:peer/agents/:app/:agent/chat", {}, JSON.stringify({ ...body, ...permission }));
     if (!res) return res;
