@@ -11,7 +11,7 @@
     <string name="share_frozen">Retries keep the same picture and destination to avoid duplicate saves.</string>
     <string name="share_save">Save</string>
     <string name="share_retry">Retry Save</string>
-    <string name="share_footer">Unsaved pictures stay on this device in ai-space → Settings → Pending Shares.</string>
+    <string name="share_footer">Unsaved pictures stay on this device under Pending Shares in ai-space.</string>
     <string name="share_loading_targets">Loading destinations…</string>
     <string name="share_reload">Reload Destinations</string>
     <string name="share_pending">Pending Shares</string>
