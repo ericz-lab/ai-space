@@ -1210,11 +1210,11 @@ Its downloads come from `release/electron.ts` (`bun release/electron.ts`, docs/r
 
 ### mobile/android/
 
-The native Android client (mobile/android/README.md), a port of the iPhone client with the same behaviour: Kotlin and Jetpack Compose, one Gradle module `app`.
+The native Android client (mobile/android/README.md), the web shell with native parts around it, and a native launcher, ported from the iPhone client, for a Space without the shell: Kotlin and Jetpack Compose, one Gradle module `app`.
 
 - `core/` (pure Kotlin, JVM-tested: the iPhone `Core/` and `Shared/` files, the Space API on OkHttp)
 - `live/` (catalogue, settings, icons, backdrops, the stores of the Space's pages, the App Store and Shortcuts, Orders, Settings' gateway, status, account, tasks and packages, chat with its runs and watch stream, widget writes, agent states for the tiles' rings, terminal, and Remote Desktop with its `MediaCodec` decoder)
-- `web/` (WebView sessions, one `androidx.webkit` profile per Space so pages and native calls share one sign-in)
+- `web/` (WebView sessions: the web shell, which is the main screen of a Space that has it (`core/ShellRules.kt`, `ui/shell/ShellView.kt`, `ui/shell/SpacesSheet.kt`), app tabs and the old panel, one `androidx.webkit` profile per Space so pages and native calls share one sign-in)
 - `ui/` (Compose: theme with custom overrides, home with the library's kind chips and interactive widget cards, settings in the panel's sections (gateway, status, account, appearance), the Space's pages with the App Store, Shortcuts and the chat's model and permission picks and Markdown blocks, `orders/` (the Orders desk as a navigation stack), terminal, Remote Desktop, shell with the desk pet, the screenshot offer and the share screen)
 - `terminal/` (Termux's terminal emulator and view, Apache-2.0, vendored, with a session fed by the Space's socket).
 

@@ -91,7 +91,7 @@ How the shell looks, what its rail and start page show, and what stands in four 
 
 One page, `index.html`, answers `/`, `/next` and `/classic`, and `src/web/front.ts` decides which front end it draws before the first render:
 
-| Address | A browser | The desktop client, the iPhone and Android clients |
+| Address | A browser | The desktop client, the iPhone and Android clients (the Android client opens `/next`) |
 | --- | --- | --- |
 | `/` | the shell | the old panel: their native parts talk to it |
 | `/classic` | the old panel | the old panel |
@@ -268,6 +268,7 @@ Nothing about how a person reaches a Space changes: the tunnel, sign-in, the mes
 
 - The desktop client ships its own copy of the panel, so the new shell reaches it with a client release. Until then it can be opened there as a page.
 - The phone apps are native and keep the old routes until they get a conversation list of their own.
+- The Android client's main screen is the shell at `/next`, with its Spaces, terminal, remote desktop and shares around it (mobile/android/README.md#the-shell); an older Space keeps its native launcher.
 
 ## Where the code goes
 
