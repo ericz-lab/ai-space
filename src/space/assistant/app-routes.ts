@@ -1,3 +1,4 @@
+import { TALK_ONLY } from "../agents/api.ts";
 import { chatBody } from "../agents/images.ts";
 import { ANSWERED_IN_SPACE, isOwnRequest } from "../agents/runs.ts";
 import { cookieValue } from "../auth/gate.ts";
@@ -68,6 +69,8 @@ export type AssistantAppOptions = {
   cardApp?: (token: string) => string | undefined;
   /** The mode the manifest's tier leaves once it is held to the level the person set for the agent (docs/permissions.md#the-level). Absent: the manifest's. */
   clipMode?: (agent: string, mode: string | undefined) => string | undefined;
+  /** Whether a run or a session of this machine is a conversation an app started (agents/api.ts `isTalk`): the page reads it here and no more. */
+  isTalk?: (agent: string, at: { run?: string; sid?: string }) => boolean;
   speech: SpeechApiOptions;
   /** The widget's two scripts (src/web/assistant-widget/build.ts). */
   script: (bundle: "loader" | "main") => Promise<AssistantBundle>;
@@ -209,6 +212,7 @@ export function createAssistantAppRoutes(opts: AssistantAppOptions): {
     if (machine instanceof Response) return machine;
     const body = await pageBody(req, AGENT_ROUTES[0]!.body!);
     if (body instanceof Response) return body;
+    if (!machine && typeof body.sessionId === "string" && opts.isTalk?.(`${b.app}/${b.agent.name}`, { sid: body.sessionId })) return error(403, TALK_ONLY);
     if (body.model !== undefined) {
       if (typeof body.model !== "string") return error(400, "model must be a string");
       if (body.model) {
@@ -235,6 +239,8 @@ export function createAssistantAppRoutes(opts: AssistantAppOptions): {
       const machines = machinesOf(b);
       const machine = machineOf(req, b, machines);
       if (machine instanceof Response) return machine;
+      const { id: run, sid } = req.params;
+      if (r.method !== "GET" && !machine && (run || sid) && opts.isTalk?.(`${b.app}/${b.agent.name}`, { ...(run ? { run } : {}), ...(sid ? { sid } : {}) })) return error(403, TALK_ONLY);
       let body: string | undefined;
       if (r.body) {
         const parsed = await pageBody(req, r.body);

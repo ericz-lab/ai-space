@@ -32,6 +32,8 @@ export type ConversationsOptions = {
   develop: Pick<DevelopStore, "sessions" | "session" | "updateSession">;
   developService: Pick<DevelopService, "updateSession">;
   peers?: PeerConversations;
+  /** The conversations apps started (docs/talks.md), by id. */
+  origins?: () => ReadonlyMap<string, NonNullable<ConversationView["from"]>>;
   /** Ask a model for a chat's title (names.ts); absent: the first message stays the title. */
   askTitle?: (prompt: string) => Promise<string | undefined>;
   now?: () => number;
@@ -148,6 +150,11 @@ export class ConversationService {
       ...sessions.map((s) => developView(s, byRef.get(`develop:${s.id}`)!, running.has(s.runId ?? ""), waiting.has(s.runId ?? ""), untitled.has(s.id))),
     ];
     this.link(out);
+    const origins = this.opts.origins?.();
+    if (origins?.size) for (const v of out) {
+      const from = origins.get(v.id);
+      if (from) v.from = from;
+    }
     return out;
   }
 
@@ -231,6 +238,32 @@ export class ConversationService {
     if (c.source === "topic") return { ok: false, status: 409, error: "this topic has no conversation to go on with yet; write to it in Orders" };
     if (c.state === "working" || c.state === "needs-you") return { ok: false, status: 409, error: "this conversation already has a turn running; stop it or wait for it to finish" };
     return { ok: true, expect: c.id };
+  }
+
+  /** A conversation made before its first turn, with the title it keeps. */
+  create(agent: string, title: string): string {
+    const { id } = this.store.add({ source: "chat", agent, title: title.slice(0, TITLE_MAX), createdAt: this.now() });
+    this.store.patch(id, { titled: true });
+    this.nudge();
+    return id;
+  }
+
+  /** The conversation of a Develop session. */
+  ofSession(ref: number): string {
+    this.store.adoptRefs();
+    return this.store.byRef("develop", ref)!.id;
+  }
+
+  /** The conversation a chat session belongs to. */
+  bySid(agent: string, sid: string): string | undefined {
+    const owner = this.store.owner(agent, sid, null);
+    return owner ? this.store.byRef(owner.source, owner.ref)?.id : this.store.bySid(agent, sid)?.id;
+  }
+
+  /** Take back one whose first turn never came to be. */
+  drop(id: string): void {
+    this.store.remove(id);
+    this.nudge();
   }
 
   /** The run started next, in the same step, is this conversation's; null takes that back. */

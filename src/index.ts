@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { basename, join, relative } from "node:path";
 import { Inbox, NotifyService, NotifyStore, createNotifyRoutes, createTaskNotifier, loadChannels, parseNotifySpec } from "./space/notify/index.ts";
-import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, NO_RUNTIME, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, heldChat, isImplicit, MemorySync, memoryDir, sessionReplyPort } from "./space/agents/index.ts";
+import { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, DelegationService, DelegationStore, IMPLICIT_NAME, NO_RUNTIME, RaceService, RaceStore, RunRegistry, RunTokens, SessionIndex, SessionStore, agentOf, agentParts, builtinAgentViews, callerAppOf, createAgents, createDelegationRoutes, createMemoryPeerRoutes, createMemoryRoutes, heldChat, isImplicit, MemorySync, memoryDir, sessionReplyPort } from "./space/agents/index.ts";
 import { check as gateCheck } from "./space/auth/gate.ts";
 import { appI18n } from "./space/panel/view.ts";
 import { AppRegistry, HealthProbe, IconPacks, LayoutStore, PetFeed, SpaceMood, WidgetFeed, createPanelRoutes, linkPrompt, parseLinkAnswer, runStopCommand } from "./space/panel/index.ts";
@@ -104,6 +104,12 @@ import { TITLE_SYSTEM, TITLE_TAG } from "./space/conversations/names.ts";
 import { PeerConversations } from "./space/conversations/peers.ts";
 import { ConversationService } from "./space/conversations/service.ts";
 import { ConversationStore } from "./space/conversations/store.ts";
+import { createTalkGrantRoutes, createTalkRoutes } from "./space/talks/api.ts";
+import { createTalkPageRoutes } from "./space/talks/page.ts";
+import { TalkService } from "./space/talks/service.ts";
+import { TalkStore } from "./space/talks/store.ts";
+import { TALK_SCRIPT } from "./space/talks/types.ts";
+import { buildTalkScript } from "./web/talk/build.ts";
 import { type Config, backupTaskDefaults, openBackups, openStorage } from "./space/config.ts";
 import { SHARED_SKILLS } from "./space/paths.ts";
 import { run } from "./cli/main.ts";
@@ -169,6 +175,10 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     await packageRuntime.register(installed);
     await registerPackage?.(installed.dir);
   };
+  // The conversations apps start (docs/talks.md); the service is made with the conversations below.
+  const talkStore = new TalkStore(store.db);
+  let talks: TalkService | undefined;
+  const forgetTalks = (app: string) => (talks ? talks.forget(app) : talkStore.forgetGrants(app));
   const packageLifecycle = new PackageLifecycle(packageInstaller, {
     suspend: (app) => packageRuntime.suspend(app),
     activate: activatePackage,
@@ -176,7 +186,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     forget: (app) => packageRuntime.forget(app),
     remove: async (app) => {
       await packageRuntime.remove(app);
-      scheduler.forget(app); registry.remove(app); bus.forget(app);
+      scheduler.forget(app); registry.remove(app); bus.forget(app); forgetTalks(app);
       await discover();
     },
   });
@@ -665,6 +675,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     const s = scheduler.forget(app);
     if (!s) continue;
     bus.forget(app);
+    forgetTalks(app);
     console.error(`[space] ${app}: no directory in the workspace, ${s.orphaned.length} task(s) orphaned`);
   }
   // The units of apps that left while the space was down; a skipped directory still owns its unit.
@@ -745,6 +756,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     onRemove: async (app) => {
       scheduler.forget(app);
       bus.forget(app);
+      forgetTalks(app);
       void router.sync();
     },
     supervision: { mode: supervisor.mode, lastOf: (app) => (supervisor.mode === "space" ? supervisor.lastOf(app) : undefined) },
@@ -813,6 +825,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     interpret: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: spaceModel("shortcut-interpret"), mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, { signal })),
     shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
     conversations: () => conversations,
+    isTalk: (agent, at) => talks?.holds(agent, at) ?? false,
     callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model, clipMode: (agent, mode) => permissions.clip(agent, mode),
     runTokens, apiUrl: `http://${config.host === "0.0.0.0" || config.host === "::" ? "127.0.0.1" : config.host}:${config.port}`, teamRoster: () => team.list(), mayDelegate: (at) => delegations.mayStart(at),
     // Search over every agent's sessions (docs/sessions.md#search).
@@ -1094,6 +1107,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   bus.syncBuiltin(SPACE_APP, SPACE_BUS_SPEC, { order: captureHandler(orders) });
   conversations = new ConversationService({
     store: conversationStore,
+    origins: () => talkStore.origins(),
     runs: agentRuns,
     sessions,
     orders: ordersStore,
@@ -1105,6 +1119,18 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     askTitle: async (prompt) => answerText(await spaceCall(model, { prompt, system: TITLE_SYSTEM, model: spaceModel(TITLE_TAG), mode: "slim", tag: TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 }, { budget: true })),
   });
   conversationPeers.start();
+  // Where a talk's address leads: the panel, or this Server on its own machine when no host names one.
+  const talkBase = panelBase || `http://localhost:${config.port}`;
+  talks = new TalkService({
+    store: talkStore, runs: agentRuns, conversations, develop, projects: developStore, permissions, chat: chatRoute, agentCallers: config.agentCallers, base: talkBase,
+    app: (name) => {
+      const m = registry.get(name)?.manifest;
+      if (!m) return undefined;
+      return { title: m.title ?? m.app, ...(m.i18n?.zh?.title ? { zh: m.i18n.zh.title } : {}), agents: (m.agents.length ? m.agents.map((a) => a.name) : [IMPLICIT_NAME]).map((a) => `${m.app}/${a}`) };
+    },
+    notify: async (n) => void (await notify.sendSpace(n)),
+  });
+  talks.resume();
   // Once the start is over: a call for each, one after the other.
   setTimeout(() => conversations?.nameOlder(), 20_000).unref();
   orders.start();
@@ -1157,6 +1183,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const peerRoutes = createPeerRoutes({ hub: peers, layout, registry, callerApp, agentCallers: config.agentCallers, connections: { find: (peer, app) => packageCatalogue.find(peer, app), request: (id, meta, body, signal) => packageLinks.request(id, meta, body, signal) }, rename: (from, to) => renamePeer({ hub: peers, db: store.db, envFile: ws.envFile, env, taken: (name) => Boolean(registry.get(name)), publish: (data) => publishSpace("peer.renamed", data) }, from, to) });
   // The assistant on every app's own origin (docs/assistant.md#routes): bound to the manifest's agent and permission, through the router or the package gateway.
   const assistantChoiceSources = { choices: new AssistantChoices(store.db), name: config.name, local: (app: string, agent: string) => agents.localChoices(app, agent), peers };
+  // A direct site (no access layer) runs the assistant only where loopback without a credential is the operator already.
+  const assistantTrust = { ...(config.router.direct ? { directDomain: config.router.direct.domain } : {}), directTrusted: config.auth === "external" && !config.apiToken };
   const assistantApp = createAssistantAppRoutes({
     routerKey,
     manifest: (app) => registry.get(app)?.manifest,
@@ -1168,10 +1196,13 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     clipMode: (agent, mode) => permissions.clip(agent, mode),
     speech: { service: speech, token: config.apiToken, appForToken: (t) => storage.appForToken(t) },
     script: buildAssistantScript({ dev }),
-    // A direct site (no access layer) runs the assistant only where loopback without a credential is the operator already.
-    trust: { ...(config.router.direct ? { directDomain: config.router.direct.domain } : {}), directTrusted: config.auth === "external" && !config.apiToken },
+    trust: assistantTrust,
+    isTalk: (agent, at) => talks?.holds(agent, at) ?? false,
     sessions: assistantSessions,
   });
+  // The page side of the conversations apps start: the same gates.
+  const talkPages = createTalkPageRoutes({ service: talks, script: buildTalkScript({ dev }), base: talkBase, routerKey, trust: assistantTrust, sessions: assistantSessions });
+  packageGateway.talks = talkPages.gateway;
   packageGateway.assistant = (app, req, server) => assistantApp.gateway(app, req, server as never);
   // A shell in the workspace root, opt-in; on a peer it is offered to the hub only while enabled here.
   const terminal = new TerminalService({ config: config.terminal, cwd: ws.home, store: new TerminalStore(store.db), env, extraEnv: { SPACE_HOME: ws.home } });
@@ -1226,6 +1257,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
           await supervisor.remove(app).catch((e) => console.error(`[services] ${app}: unit not removed: ${(e as Error).message}`));
           registry.remove(app);
           bus.forget(app);
+          forgetTalks(app);
           void router.sync();
           console.log(`[space] ${app}: directory gone, deregistered`);
         },
@@ -1327,6 +1359,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofTree(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_AGENT)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
       ["owner", createIssueRoutes({ issues: orderIssues, orders, store: ordersStore, callerApp })],
       ["owner", createPermissionRoutes({ service: permissions, callerApp })],
+      ["owner", createTalkGrantRoutes({ service: talks, callerApp })],
+      ["app", createTalkRoutes({ service: talks, callerApp })],
+      ["self", talkPages.routes],
       ["owner", createTeamRoutes({
         team,
         callerApp,
@@ -1414,6 +1449,8 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       "/_space/ui.css": "public",
       // The system bar on a source app's page (docs/app-spec.md#the-system-bar): static; it answers a page of the app's own site only.
       [BAR_PATH]: "public",
+      // The page script of the conversations apps start (docs/talks.md#on-the-page): static; the start itself checks its caller.
+      [TALK_SCRIPT]: "public",
       // Heartbeats arrive through the router from app pages, which hold no panel session; they only count time in use.
       "/_space/usage/beat": "public",
       // The feedback button on app pages (docs/feedback.md): the router names the app, the page holds no session;
