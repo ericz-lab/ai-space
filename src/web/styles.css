@@ -4394,8 +4394,7 @@ button.develop-sb-item:focus-visible { outline: 2px solid var(--focus); outline-
 .develop-limits.inline { flex-direction: row; align-items: center; gap: 14px; min-width: 0; overflow: hidden; }
 .develop-limits.inline .develop-limit { display: inline-flex; align-items: center; gap: 6px; }
 .develop-limits.inline .develop-limit-bar { width: 44px; height: 4px; }
-/* The message box: the permission at full access in the warning colour (Orca's amber pill) */
-.develop-compose .orders-pill-perm.lit .orders-pill { color: var(--tone-warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
+/* The message box */
 .develop-compose .orders-composer-send { flex: 0 1 auto; min-width: 0; }
 .develop-compose .orders-pill-model, .develop-compose .orders-pill-effort { min-width: 0; }
 .develop-compose { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
