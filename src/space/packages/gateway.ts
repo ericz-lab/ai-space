@@ -21,9 +21,9 @@ type Entry = Target & { label: string; origin: string };
  * it gets what that connection's grant gives, checked on every request, and ends with the grant.
  */
 type Session = { entry: Entry; expires: number; path?: string; via?: string };
-/** In-flight work of a `via` session: aborted when its connection or its app grant goes. */
 /** A spec-1 app's service as a lease that holds nothing. */
 type SourceService = { port: number; release: () => void; reconnects?: undefined };
+/** In-flight work of a `via` session: aborted when its connection or its app grant goes. */
 type Work = { via: string; app: string; controller: AbortController };
 const COOKIE = "__space_package_session";
 const TICKET_PATH = "/_space/package-session";
