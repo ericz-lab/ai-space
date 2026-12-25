@@ -91,7 +91,7 @@ export function BarItems({ items, send }: AppBar) {
         </span>
       ))}
       <span className="sh-bar-gap" />
-      {of("search").map((i) => <Search key={i.id} item={i} send={send} />)}
+      {[...of("search"), ...of("field")].map((i) => <Field key={i.id} item={i} send={send} />)}
       {of("select").map((i) => (
         <select key={i.id} className="sh-bar-select" aria-label={i.label} title={i.label} disabled={i.disabled} value={i.options?.find((o) => o.on)?.id ?? ""} onChange={(e) => send({ type: "value", id: i.id, value: e.target.value })}>
           {(i.options ?? []).map((o) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}</option>)}
@@ -111,21 +111,27 @@ function Button({ item, send }: { item: BarItem; send: AppBar["send"] }) {
   return <button type="button" {...look} aria-pressed={item.on} disabled={item.disabled} onClick={() => send({ type: "press", id: item.id })}>{inside}</button>;
 }
 
-function Search({ item, send }: { item: BarItem; send: AppBar["send"] }) {
+/** How long after Enter the page may change what the person typed: it took the words, so its cleared field shows. */
+const TAKEN_MS = 2000;
+
+function Field({ item, send }: { item: BarItem; send: AppBar["send"] }) {
   const { t } = useLang();
   const [words, setWords] = useState(item.value ?? "");
+  const search = item.kind === "search", hint = item.hint || item.label || (search ? t("shell.search") : "");
+  const entered = useRef(Number.NEGATIVE_INFINITY);
   const composing = useRef(false), box = useRef<HTMLInputElement>(null);
-  // The page's own change (a cleared search) shows here, but never under the person's typing.
+  // The page's own change (a cleared search) shows here, but not under the person's typing.
   useEffect(() => {
-    if (document.activeElement !== box.current) setWords(item.value ?? "");
+    if (document.activeElement !== box.current || performance.now() - entered.current < TAKEN_MS) setWords(item.value ?? "");
   }, [item.value]);
   const say = (value: string) => send({ type: "value", id: item.id, value });
   return (
     <span className="sh-bar-search">
-      <Glyph name="search" size={14} />
-      <input ref={box} type="search" value={words} maxLength={500} placeholder={item.label || t("shell.search")} aria-label={item.label || t("shell.search")} disabled={item.disabled}
+      {search && <Glyph name="search" size={14} />}
+      <input ref={box} type={search ? "search" : "text"} value={words} maxLength={500} placeholder={hint} aria-label={item.label || hint} disabled={item.disabled}
         onChange={(e) => {
           setWords(e.target.value);
+          entered.current = Number.NEGATIVE_INFINITY;
           if (!composing.current) say(e.target.value);
         }}
         onCompositionStart={() => (composing.current = true)}
@@ -133,7 +139,11 @@ function Search({ item, send }: { item: BarItem; send: AppBar["send"] }) {
           composing.current = false;
           say(e.currentTarget.value);
         }}
-        onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && send({ type: "enter", id: item.id })} />
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+          entered.current = performance.now();
+          send({ type: "enter", id: item.id });
+        }} />
     </span>
   );
 }

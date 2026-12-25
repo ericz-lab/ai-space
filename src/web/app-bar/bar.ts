@@ -8,7 +8,8 @@
  */
 import { BAR_LIMITS, PRESS_MS, type BarItem, type BarOption, EMBEDDER_SLOT, barTheme, pageMessage, readShell, trustsParent } from "../../space/app-bar.ts";
 
-const PARTS = "button, a[href], [role=tab]";
+const PARTS = "button, a[href], [role=tab], [role=button]";
+const SEARCHES = "[type=search], [enterkeyhint=search], [role=searchbox], [role=search] *";
 /** How long the page waits for the shell before it shows its own header again. */
 const WAIT_MS = 3000;
 /** Changes are told together. */
@@ -92,7 +93,7 @@ function optionOf(el: HTMLElement): BarOption {
 
 function itemOf(el: HTMLElement): BarItem | null {
   const base = { id: idOf(el), label: labelOf(el), ...(el.matches(":disabled") ? { disabled: true } : {}) };
-  if (el instanceof HTMLInputElement) return { ...base, kind: "search", value: el.value.slice(0, BAR_LIMITS.value) };
+  if (el instanceof HTMLInputElement) return { ...base, kind: el.matches(SEARCHES) ? "search" : "field", hint: clip(el.placeholder), value: el.value.slice(0, BAR_LIMITS.value) };
   if (el instanceof HTMLSelectElement) return { ...base, label: labelOf(el), kind: "select", options: [...el.options].slice(0, BAR_LIMITS.options).map((o, i) => ({ id: String(i), label: clip(o.label), on: o.selected, ...(o.disabled ? { disabled: true } : {}) })) };
   if (!el.matches(PARTS)) {
     const options = [...el.querySelectorAll<HTMLElement>(PARTS)].filter(shown).slice(0, BAR_LIMITS.options).map(optionOf);

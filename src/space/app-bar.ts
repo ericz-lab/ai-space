@@ -31,7 +31,7 @@ const id = upTo(20);
 const option = object({ id, label: upTo(BAR_LIMITS.text), on: optional(boolean), disabled: optional(boolean) });
 const item = object({
   id,
-  kind: oneOf(["button", "search", "select", "tabs", "note"]),
+  kind: oneOf(["button", "search", "field", "select", "tabs", "note"]),
   /** Its name, for a screen reader and as the tooltip. */
   label: upTo(BAR_LIMITS.text),
   /** The words drawn on it; none: the icon alone. */
@@ -46,6 +46,8 @@ const item = object({
   /** A link that opens a tab: only the shell's own click may open one. */
   href: optional(upTo(BAR_LIMITS.href)),
   value: optional(upTo(BAR_LIMITS.value)),
+  /** A field's example words, shown while it is empty. */
+  hint: optional(upTo(BAR_LIMITS.text)),
   options: optional(array(option)),
 });
 export type BarOption = Decoded<typeof option>;

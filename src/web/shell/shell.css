@@ -104,6 +104,8 @@
 .sh-bar-tabs button[aria-pressed="true"] { background: var(--fill-on); color: var(--text); }
 .sh-bar-tabs button:focus-visible, .sh-bar-items :is(.btn2, .icon-btn):focus-visible { outline-offset: -2px; }
 .sh-bar-items .btn2 { gap: 6px; white-space: nowrap; }
+/* The main action stays in sight when the row scrolls. */
+.sh-bar-items .btn2.primary { position: sticky; right: 0; z-index: 1; }
 .sh-bar-items :is(.btn2.ghost, .icon-btn)[aria-pressed="true"] { background: var(--fill-on); color: var(--text); }
 .sh-bar-icon { flex: none; width: 16px; height: 16px; background: currentColor; mask: center / contain no-repeat; }
 .sh-bar-search { display: flex; align-items: center; gap: 6px; width: 200px; height: var(--ctl-s); padding: 0 8px; box-sizing: border-box; border-radius: var(--radius-xs); background: var(--fill-hover); color: var(--muted); }
