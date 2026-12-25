@@ -115,14 +115,14 @@ export class PermissionService {
     const subjects = await this.deps.subjects();
     const rows = this.deps.store.all();
     const members = this.deps.team.list();
-    const scopes: Scope[] = rows.map((r) => r.scope).filter((s) => s.kind !== "space");
-    for (const m of members) if (!scopes.some((s) => s.kind === "agent" && s.ref === m.agent)) scopes.push({ kind: "agent", ref: m.agent });
+    // The team first, in its order.
+    const scopes: Scope[] = members.map((m) => ({ kind: "agent", ref: m.agent }));
+    for (const { scope } of rows) if (scope.kind !== "space" && !scopes.some((s) => same(s, scope))) scopes.push(scope);
     const exceptions = scopes.flatMap((scope): PolicyRow[] => {
       const policy = this.own(scope);
-      const above = this.above(scope);
-      // A member whose level the team gave it is an exception only while it differs; what the person set here stays one.
-      if (policy.level === above.level && !this.decided(scope)) policy.level = null;
-      if (FIELDS.every((f) => policy[f] === null)) return [];
+      const sets = FIELDS.filter((f) => policy[f] !== null);
+      // A member with nothing but the level the team gave it is an exception only while that differs.
+      if (!sets.length || (sets.length === 1 && policy.level === this.above(scope).level && !this.decided(scope))) return [];
       const changed = rows.find((r) => same(r.scope, scope))?.changed ?? null;
       return [{ ...this.subject(scope, subjects, members), policy, resolved: this.over([scope]), changed: changed && { at: new Date(changed.at).toISOString(), by: changed.by } }];
     });

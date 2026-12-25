@@ -4,11 +4,13 @@ import { type HostGroup, hostKey, isSectionName } from "./settings-host.ts";
 import { stored } from "./storage.ts";
 
 // The settings dialog's sections: a list on the left, one section's cards on the right.
-export type SettingsSection = "general" | "appearance" | "models" | "gateway" | "automation" | "feedback" | "notifications" | "memory" | "usage" | "status" | "packages" | "account";
+export type SettingsSection = "general" | "appearance" | "permissions" | "models" | "gateway" | "automation" | "feedback" | "notifications" | "memory" | "usage" | "status" | "packages" | "account";
 
 const ICONS: Record<SettingsSection, ReactNode> = {
   general: <><circle cx="8" cy="8" r="2.2" /><path d="M8 1.6V3.2M8 12.8V14.4M1.6 8H3.2M12.8 8H14.4M3.5 3.5L4.6 4.6M11.4 11.4L12.5 12.5M3.5 12.5L4.6 11.4M11.4 4.6L12.5 3.5" /></>,
   appearance: <><circle cx="8" cy="8" r="6.2" /><path d="M8 1.8V14.2" /><path d="M8 1.8A6.2 6.2 0 0 1 8 14.2Z" fill="currentColor" stroke="none" /></>,
+  // A shield: what the agents may do here.
+  permissions: <path d="M8 1.8L13.4 3.8V7.6C13.4 10.9 11.2 13.2 8 14.4C4.8 13.2 2.6 10.9 2.6 7.6V3.8Z" />,
   models: <><ellipse cx="8" cy="3.8" rx="5.4" ry="2" /><path d="M2.6 3.8V8C2.6 9.1 5 10 8 10S13.4 9.1 13.4 8V3.8" /><path d="M2.6 8V12.2C2.6 13.3 5 14.2 8 14.2S13.4 13.3 13.4 12.2V8" /></>,
   // Several lines entering one box and leaving as one: the gateway between runtimes and providers.
   gateway: <><rect x="5.6" y="5.2" width="4.8" height="5.6" rx="1" /><path d="M1.8 4.4H5.6M1.8 8H5.6M1.8 11.6H5.6M10.4 8H14.2" /></>,
@@ -27,6 +29,7 @@ const ICONS: Record<SettingsSection, ReactNode> = {
 export const SECTION_LABEL: Record<SettingsSection, Key> = {
   general: "settings.section.general",
   appearance: "settings.section.appearance",
+  permissions: "perms.title",
   models: "settings.section.models",
   gateway: "settings.section.gateway",
   automation: "settings.section.automation",

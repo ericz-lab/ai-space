@@ -46,8 +46,9 @@ export class PermissionStore {
     this.put({ scope: { kind: "agent", ref: FIXER_AGENT }, policy: { ...NOTHING, apps: "allow" }, memberLevel: null, changed: null });
   }
 
+  /** In the order they were first set. */
   all(): StoredPolicy[] {
-    return this.db.query<Row, []>("SELECT * FROM permission_policies ORDER BY changed_at, kind, ref").all().map(stored);
+    return this.db.query<Row, []>("SELECT * FROM permission_policies ORDER BY rowid").all().map(stored);
   }
 
   get(scope: Scope): StoredPolicy | undefined {
@@ -64,7 +65,9 @@ export class PermissionStore {
       return;
     }
     this.db
-      .query("INSERT OR REPLACE INTO permission_policies (kind, ref, level, member_level, children, apps, machines, changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .query(`INSERT INTO permission_policies (kind, ref, level, member_level, children, apps, machines, changed_at, changed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (kind, ref) DO UPDATE SET level = excluded.level, member_level = excluded.member_level, children = excluded.children, apps = excluded.apps,
+          machines = excluded.machines, changed_at = excluded.changed_at, changed_by = excluded.changed_by`)
       .run(kind, ref, level, p.memberLevel, children, apps, machines, p.changed?.at ?? null, p.changed?.by ?? null);
   }
 

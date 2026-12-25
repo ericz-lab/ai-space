@@ -47,8 +47,8 @@ describe("the lookup", () => {
     const v = await service.view();
     expect(v.space).toEqual({ level: "ask", children: "allow", apps: "ask", machines: "ask", from: { level: SPACE, children: SPACE, apps: SPACE, machines: SPACE } });
     expect(v.exceptions.map((e) => [e.scope.ref, e.policy, e.changed])).toEqual([
-      [FIXER, { level: "full", children: null, apps: "allow", machines: null }, null],
       [ENGINEER, { level: "edit", children: null, apps: null, machines: null }, null],
+      [FIXER, { level: "full", children: null, apps: "allow", machines: null }, null],
     ]);
     expect(v.choices.map((c) => c.scope.ref)).toEqual([DIRECTOR, "notes/librarian", "notes", "7"]);
     expect(v.machines).toEqual(["david"]);
@@ -111,6 +111,10 @@ describe("a team member's level", () => {
     service.set(SPACE, { level: "plan" });
     expect(team.get("engineer")!.permission).toBe("ask");
     expect(service.resolve({ agent: ENGINEER }).level).toBe("plan");
+    // A level the team gave is its own also while the Space happens to have the same.
+    service.set(SPACE, { level: "full" });
+    expect((await exception(agent(FIXER)))!.policy).toMatchObject({ level: "full", apps: "allow" });
+    service.set(SPACE, { level: "plan" });
     // Set in the team again, it no longer follows.
     team.update("director", { permission: "full" });
     service.set(SPACE, { level: "ask" });

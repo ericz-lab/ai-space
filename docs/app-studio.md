@@ -35,7 +35,8 @@ through the package lifecycle ([app-packages.md](app-packages.md#upgrades-rollba
 the previous version is kept for a rollback, and an upgrade whose app does not start and answer its
 health path puts the previous one back. When `space.yaml`'s version is not above the installed one,
 the build raises the patch version and writes it back, so the source says what runs. One build runs
-at a time. With a `build:` section (an app installed from the app catalog's source, for one) the
+at a time. A turn that carries a run token asks the person before it makes, builds or installs an app,
+unless they allowed it ([permissions.md](permissions.md#switches)). With a `build:` section (an app installed from the app catalog's source, for one) the
 source is built in a scratch copy first and the package carries what the section includes
 ([app-catalog.md](app-catalog.md#building-from-source)); the build's output goes to
 `logs/<app>/build.log`.
