@@ -45,7 +45,7 @@ import type { ConversationService } from "../conversations/service.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { namesPath, replyImage, replyImageType } from "./reply-images.ts";
 import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DELEGATE_COMMAND, DELEGATE_TOOLS, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions, childrenPrompt } from "./builtin.ts";
-import { spaceAgentPrompt } from "./assistant-prompt.ts";
+import { boardsPrompt, spaceAgentPrompt } from "./assistant-prompt.ts";
 import { type AppSource, agentOf, appSource, codePrompt, implicitPrompt, implicitView, isImplicit } from "./implicit.ts";
 import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
 import { error, json, type Handler } from "../http.ts";
@@ -834,7 +834,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         // The Director's own prompt has its rules; the Fix Engineer and the page editor do their one job themselves.
         const children = !!minted && ![DIRECTOR_AGENT, FIXER_AGENT, PAGE_EDITOR_AGENT].some((id) => id === agent.id)
           && (opts.mayDelegate?.({ agent: agent.id, ...(sessionId && !fork ? { session: sessionId } : {}), ...(delegation !== undefined ? { delegation } : {}) }) ?? true);
-        const systemPrompt = children ? `${agent.systemPrompt}\n\n${childrenPrompt(agent.id)}` : agent.systemPrompt;
+        const boards = !!minted && ![ASSISTANT_AGENT, FIXER_AGENT, PAGE_EDITOR_AGENT].some((id) => id === agent.id);
+        const systemPrompt = [agent.systemPrompt, boards ? boardsPrompt : "", children ? childrenPrompt(agent.id) : ""].filter(Boolean).join("\n\n");
         const tools = children ? [...agent.tools, ...DELEGATE_TOOLS] : agent.tools;
         const spaceCommands = minted && permissionMode !== "plan" ? SPACE_COMMANDS : [];
         const delegates = children || (!!minted && agent.id === DIRECTOR_AGENT);

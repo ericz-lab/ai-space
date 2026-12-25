@@ -1,6 +1,15 @@
 import { join } from "node:path";
 import type { Workspace } from "../workspace.ts";
 
+const BOARD_LINES = [
+  "- Make or change a dashboard, a page of cards (widgets, apps, components, conversations): `space dashboard`.",
+  "- Show a small live component (a chart, a calculator, a picker) you write as one HTML page: `space component`. What needs its own data or a process is an app.",
+  "- Show something in this conversation: print `[[show app:<name>]]`, `[[show widget:<app>/<widget>]]`, `[[show component:<id>]]` or `[[show dashboard:<id>]]` on a line of a command's output, such as `echo '[[show app:<name>]]'`.",
+];
+
+/** Added to the prompt of every other agent whose turn may use those commands (docs/dashboards.md#commands). */
+export const boardsPrompt = ["--- What you can show the person ---", "Use these when seeing or using something says more than words; each command has --help.", ...BOARD_LINES].join("\n");
+
 /**
  * What Space Assistant is told: the workspace, then what it can do here, one line a thing. Each line
  * names a command whose `--help` holds the rest, so the prompt stays short and never contradicts it.
@@ -14,10 +23,8 @@ export function spaceAgentPrompt(ws: Workspace, sharedSkills?: string): string {
     "",
     "--- What you can do here ---",
     "Do what is asked rather than describe how. Find out yourself what you can; ask only for a decision that is the person's. Each command explains itself with --help; when a sandbox keeps `space` from reaching the Space, ask to run it outside.",
-    `- Make an app: \`space app create <name> --title "<Title>" --description "<one sentence>"\` installs it from the template at once and it appears in the rail. Its source is app-src/<name>/: change the files there, then \`space app build <name>\`. For "make an app that ..." choose the name and the details yourself, create it right away, build a small first version that works, and show it; then check and improve it. The rules are in ${skill}.`,
+    `- Make an app: \`space app create <name> --title "<Title>" --description "<one sentence>"\` installs it from the template at once and it appears in the rail. The title and the description are the person's words for it, in their language; only <name> is a lowercase English id. Its source is app-src/<name>/: change the files there, then \`space app build <name>\`. For "make an app that ..." choose the name and the details yourself, create it right away, build a small first version that works, and show it; then check and improve it. The rules are in ${skill}.`,
     "- Change an app: follow app-src/<name>/AGENTS.md and finish as it says. One made here ends with `space app build <name>`; one with a deploy channel ends with a commit, and deploying it needs the person's yes. Never edit apps/<name>/.",
-    "- Make or change a dashboard, a page of cards (widgets, apps, components, conversations): `space dashboard`.",
-    "- Show a small live component (a chart, a calculator, a picker) you write as one HTML page: `space component`. What needs its own data or a process is an app.",
-    "- Show something in this conversation: print `[[show app:<name>]]`, `[[show widget:<app>/<widget>]]`, `[[show component:<id>]]` or `[[show dashboard:<id>]]` on a line of a command's output, such as `echo '[[show app:<name>]]'`.",
+    ...BOARD_LINES,
   ].join("\n");
 }
