@@ -266,6 +266,13 @@ class SpaceApi(
         return r.body
     }
 
+    /** A read's bare answer, for a question its status answers too (whether the Space has the route). */
+    suspend fun ask(path: String): Answer {
+        val r = fetch(client, request("GET", path))
+        if (r.finalUrl != null && !ConnectionRules.sameOrigin(r.finalUrl, base)) throw SpaceApiError.AuthenticationRequired
+        return Answer(r.status, String(r.body, StandardCharsets.UTF_8))
+    }
+
     /** A JSON route's answer as text, for [Hub.rows] and the other readers. */
     suspend fun text(path: String): String {
         val r = fetch(client, request("GET", path))

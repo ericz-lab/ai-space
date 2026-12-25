@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { developerBase } from "../develop-api.ts";
+import { type SessionKey, developerBase } from "../develop-api.ts";
 import { type SessionReport, decodeReport, readEvent, reportKey } from "../develop-composer-rules.ts";
 import { followRun } from "../../run-follow.ts";
 import { stored } from "../../storage.ts";
@@ -13,9 +13,10 @@ export type RunTap = { event: (ev: Record<string, unknown>) => void; whole: (run
  * events: a running one's as the page follows it (`tap`), a run that ended is replayed while the
  * Space keeps it (10 minutes) unless the page saw it whole. Kept in `localStorage` per session so
  * a reload, or a run the Space no longer holds, still shows the last report. Nothing here is
- * estimated: an event that says nothing leaves the report as it was.
+ * estimated: an event that says nothing leaves the report as it was. `base` is the routes of the
+ * agent that answers, the Developer's unless given.
  */
-export function useSessionReport(session: number | null, runId: string | null, running: boolean): { report: SessionReport; tap: RunTap } {
+export function useSessionReport(session: SessionKey | null, runId: string | null, running: boolean, base = developerBase): { report: SessionReport; tap: RunTap } {
   const [held, setHeld] = useState(() => ({ session, report: load(session) }));
   let shown = held;
   if (held.session !== session) {
@@ -41,16 +42,16 @@ export function useSessionReport(session: number | null, runId: string | null, r
   useEffect(() => {
     if (session === null || !runId || running || whole.current === runId) return;
     const ctrl = new AbortController();
-    followRun(developerBase, runId, tap.event, { signal: ctrl.signal }).then(() => tap.whole(runId), () => {});
+    followRun(base, runId, tap.event, { signal: ctrl.signal }).then(() => tap.whole(runId), () => {});
     return () => ctrl.abort();
-  }, [session, runId, running, tap]);
+  }, [session, runId, running, tap, base]);
   return { report: shown.report, tap };
 }
 
-function load(session: number | null): SessionReport {
+function load(session: SessionKey | null): SessionReport {
   return decodeReport(session === null ? null : stored.get(reportKey(session)));
 }
 
-function save(session: number, r: SessionReport): void {
+function save(session: SessionKey, r: SessionReport): void {
   stored.setJson(reportKey(session), r);
 }

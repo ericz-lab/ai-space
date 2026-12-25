@@ -68,11 +68,19 @@ const SAY_HIDE_MS = 14_000;
 
 type Cell = { w: number; h: number };
 
-/** A pet bundled with the panel, by its name in BUILTIN; one with `moods` shows the Space's mood. */
-export default function Pet({ name }: { name: string }) {
+/** Where the pet may be: between two edges of the window, this far above its bottom. */
+export type PetStrip = { left: number; right: number; bottom: number };
+/** The room a pet needs, whichever it is. */
+export const PET_ROOM = { width: 112, height: 80 };
+
+/**
+ * A pet bundled with the panel, by its name in BUILTIN; one with `moods` shows the Space's mood. It has
+ * the window's whole bottom edge, or the `strip` given, and says its mood in a bubble unless `quiet`.
+ */
+export default function Pet({ name, strip, quiet }: { name: string; strip?: PetStrip; quiet?: boolean }) {
   const sprite = BUILTIN[name]?.sprite;
   const space = useSpaceMood(sprite?.moods ? 30_000 : null);
-  return sprite ? <SpritePet sprite={sprite} mood={sprite.moods && space ? shownMood(sprite.moods, space) : null} /> : null;
+  return sprite ? <SpritePet sprite={sprite} strip={strip} quiet={quiet} mood={sprite.moods && space ? shownMood(sprite.moods, space) : null} /> : null;
 }
 
 /** A Space mood in a sprite's terms; null (rest as without a mood) for a state the sprite does not list. */
@@ -91,7 +99,7 @@ function shownMood(moods: NonNullable<Sprite["moods"]>, m: SpaceMood): ShownMood
   };
 }
 
-function SpritePet({ sprite, mood = null }: { sprite: Sprite; mood?: ShownMood | null }) {
+function SpritePet({ sprite, mood = null, strip, quiet = false }: { sprite: Sprite; mood?: ShownMood | null; strip?: PetStrip; quiet?: boolean }) {
   const { t, lang } = useLang();
   const [loaded, setLoaded] = useState<{ src: string; cell: Cell } | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -103,6 +111,12 @@ function SpritePet({ sprite, mood = null }: { sprite: Sprite; mood?: ShownMood |
   spriteRef.current = sprite;
   const moodRef = useRef(mood);
   const onMood = useRef<(() => void) | null>(null);
+  const stripRef = useRef(strip);
+  stripRef.current = strip;
+  const onStrip = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    onStrip.current?.();
+  }, [strip?.left, strip?.right]);
   const moodKey = mood ? `${mood.animation}/${mood.move}/${mood.once ?? ""}` : "";
   useEffect(() => {
     moodRef.current = mood;
@@ -150,7 +164,12 @@ function SpritePet({ sprite, mood = null }: { sprite: Sprite; mood?: ShownMood |
   useEffect(() => {
     if (!ok || !box.current || !spr.current || !clip.current) return;
     const sp = () => spriteRef.current;
-    let x = Math.random() * Math.max(0, innerWidth - W);
+    const ends = () => {
+      const { left, right } = stripRef.current ?? { left: 0, right: innerWidth };
+      return { from: left, to: Math.max(left, right - W) };
+    };
+    const anywhere = () => ends().from + Math.random() * (ends().to - ends().from);
+    let x = anywhere();
     let state = sp().rests[0]![0];
     let facing: "right" | "left" = "right";
     let frame = 0;
@@ -211,7 +230,7 @@ function SpritePet({ sprite, mood = null }: { sprite: Sprite; mood?: ShownMood |
       return sp().rests[0]![0];
     };
     // Where a pet that stays waits: the bottom-right corner, clear of the dock, easy to find.
-    const corner = () => Math.max(0, innerWidth - W - 24);
+    const corner = () => Math.max(ends().from, ends().to - (stripRef.current ? 0 : 24));
     const walkTo = (to: number) => {
       target = to;
       facing = target > x ? "right" : "left";
@@ -229,7 +248,7 @@ function SpritePet({ sprite, mood = null }: { sprite: Sprite; mood?: ShownMood |
         return setState(pickRest());
       }
       const calm = !!m; // a pet with a mood rests longer between walks
-      if (Math.random() < (calm ? 0.3 : 0.45)) walkTo(Math.random() * Math.max(0, innerWidth - W));
+      if (Math.random() < (calm ? 0.3 : 0.45)) walkTo(anywhere());
       else {
         setState(pickRest());
         behaveTimer = setTimeout(behave, calm ? 6000 + Math.random() * 10_000 : 1800 + Math.random() * 3500);
@@ -269,10 +288,18 @@ function SpritePet({ sprite, mood = null }: { sprite: Sprite; mood?: ShownMood |
       if (moodRef.current?.move === "stay" && !walking()) behave();
     };
     addEventListener("resize", onResize);
+    // Its strip moved: it is in the new one at once, not on its way over what stands between.
+    onStrip.current = () => {
+      if (!stripRef.current) return;
+      x = Math.min(ends().to, Math.max(ends().from, x));
+      behave();
+      draw();
+    };
 
     behave();
     return () => {
       onMood.current = null;
+      onStrip.current = null;
       clearTimeout(frameTimer);
       clearInterval(mover);
       clearTimeout(behaveTimer);
@@ -283,8 +310,8 @@ function SpritePet({ sprite, mood = null }: { sprite: Sprite; mood?: ShownMood |
 
   if (!loaded) return null;
   return (
-    <div className="pet" ref={box} title={say || mood?.open ? undefined : t("pet.clickMe")} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} style={{ width: W, height: Math.round(CH * scale) }}>
-      {say && (
+    <div className="pet" ref={box} title={say ? (quiet ? say : undefined) : mood?.open ? undefined : t("pet.clickMe")} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} style={{ width: W, height: Math.round(CH * scale), ...(strip ? { bottom: strip.bottom } : {}) }}>
+      {say && !quiet && (
         <span ref={sayEl} className={`pet-say${bubble || hover ? " on" : ""}`} role="status">
           {say}
         </span>

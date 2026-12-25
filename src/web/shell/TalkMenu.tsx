@@ -1,0 +1,107 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Glyph } from "../Glyph.tsx";
+import { useLang } from "../i18n.ts";
+
+/** One line of a menu; `sub` opens in the menu's place, with a way back. */
+export type TalkMenuItem = {
+  key: string;
+  label: string;
+  hint?: string;
+  lead?: ReactNode;
+  /** Set (also to false): one choice of several. */
+  selected?: boolean;
+  disabled?: boolean;
+  /** A line above it. */
+  apart?: boolean;
+  sub?: { items: TalkMenuItem[]; foot?: string };
+  onPick?: () => void;
+};
+
+/** A button and the menu under it (or over it, with `up`): arrows, Escape, a click outside. */
+export function TalkMenu({ label, button, items, foot, className = "", buttonClass = "tk-quiet", up, align = "start", disabled, at = null, onAt }: {
+  label: string;
+  button: ReactNode;
+  items: TalkMenuItem[];
+  foot?: ReactNode;
+  className?: string;
+  buttonClass?: string;
+  up?: boolean;
+  align?: "start" | "end";
+  disabled?: boolean;
+  /** Opened from elsewhere (`/model`), at this item's sub-menu; "" for its first page. */
+  at?: string | null;
+  onAt?: (at: string | null) => void;
+}) {
+  const { t } = useLang();
+  const [own, setOwn] = useState<string | null>(null);
+  const page = at ?? own;
+  const setPage = (p: string | null) => {
+    setOwn(p);
+    onAt?.(p);
+  };
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const rows = () => [...(root.current?.querySelectorAll<HTMLButtonElement>(".tk-menu button:not(:disabled)") ?? [])];
+  const open = page !== null;
+  const parent = items.find((i) => i.key === page && i.sub);
+  const shown = parent?.sub?.items ?? items;
+  useEffect(() => {
+    if (!open) return;
+    const all = rows();
+    (all.find((b) => b.getAttribute("aria-checked") === "true") ?? all[parent ? 1 : 0] ?? all[0])?.focus({ preventScroll: true });
+    const away = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setPage(null);
+    document.addEventListener("pointerdown", away, true);
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [page]);
+  const close = () => {
+    setPage(null);
+    trigger.current?.focus({ preventScroll: true });
+  };
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!open || e.nativeEvent.isComposing) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (parent) setPage("");
+      else close();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const all = rows();
+      const i = all.findIndex((b) => b === document.activeElement);
+      all[(i + (e.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]?.focus();
+    } else if (e.key === "ArrowLeft" && parent) {
+      e.preventDefault();
+      setPage("");
+    } else if (e.key === "Tab") setPage(null);
+  };
+  return (
+    <div className={`tk-menuwrap ${className}`} ref={root} onKeyDown={onKeyDown}>
+      <button ref={trigger} type="button" className={buttonClass} aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label} disabled={disabled} onClick={() => setPage(open ? null : "")}>
+        {button}
+      </button>
+      {open && (
+        <div className={`tk-menu${up ? " up" : ""} ${align}`} role="menu" aria-label={parent?.label ?? label}>
+          {parent && (
+            <button type="button" role="menuitem" className="tk-menu-row tk-menu-back" aria-label={t("talk.back")} onClick={() => setPage("")}>
+              <Glyph name="back" size={14} /> <span className="tk-menu-label">{parent.label}</span>
+            </button>
+          )}
+          {shown.map((i) => (
+            <button key={i.key} type="button" role={i.selected === undefined ? "menuitem" : "menuitemradio"} aria-checked={i.selected} aria-haspopup={i.sub ? "menu" : undefined} disabled={i.disabled} className={`tk-menu-row${i.apart ? " apart" : ""}`} onClick={() => {
+              if (i.sub) return setPage(i.key);
+              close();
+              i.onPick?.();
+            }}>
+              {i.lead}
+              <span className="tk-menu-label">{i.label}</span>
+              {i.hint && <small>{i.hint}</small>}
+              {i.sub && <Glyph name="chevron" size={11} className="tk-menu-more" />}
+              {i.selected && <Glyph name="check" size={13} weight={1.8} className="tk-menu-check" />}
+            </button>
+          ))}
+          {(parent?.sub ? parent.sub.foot : foot) && <p className="tk-menu-foot">{parent?.sub ? parent.sub.foot : foot}</p>}
+        </div>
+      )}
+    </div>
+  );
+}

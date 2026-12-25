@@ -80,6 +80,10 @@ sealed class DeepLink {
     data class Open(val app: String) : DeepLink()
     data object Inbox : DeepLink()
     data object Show : DeepLink()
+    /** The app's own sheet: the saved Spaces and what is kept on the phone (the shell's rail leads here). */
+    data object Spaces : DeepLink()
+    data object Terminal : DeepLink()
+    data object Desktop : DeepLink()
 
     companion object {
         const val scheme = "aispace"
@@ -101,6 +105,9 @@ sealed class DeepLink {
                 "chat" -> Chat(agent = q("agent"), text = q("text")?.let { prefix(it, 20_000) })
                 "open" -> q("app")?.let { Open(it) }
                 "inbox" -> Inbox
+                "spaces" -> Spaces
+                "terminal" -> Terminal
+                "desktop" -> Desktop
                 "", "show" -> Show
                 else -> null
             }

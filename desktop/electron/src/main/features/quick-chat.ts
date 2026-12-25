@@ -41,6 +41,7 @@ import {
   shortcutAccelerator,
 } from "../../shared/quick-chat.ts";
 import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../../shared/scheme.ts";
+import { themeScript } from "../../shared/shell-page.ts";
 import type { Ctx, Feature } from "../ctx.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -128,6 +129,7 @@ class QuickChat {
     const conn = this.spaceFor(o);
     if (!conn) return this.ctx.windows.show("/welcome");
     const win = this.ensure(conn);
+    this.takeTheme();
     const images = await this.readImages(o.images ?? []);
     if (o.agent || o.text || images.length) this.send({ ...(o.agent ? { agent: o.agent } : {}), ...(o.text ? { text: o.text } : {}), ...(images.length ? { images } : {}) });
     if (!win.isVisible() || o.anchor) win.setBounds(this.place(win.getBounds().height || QUICK_CHAT.minHeight, o.anchor));
@@ -170,6 +172,12 @@ class QuickChat {
       }
     }
     return out;
+  }
+
+  /** The theme picked in the new shell, whose page is on the Space's own origin (the bundled panel shares this page's). */
+  private takeTheme(): void {
+    const say = this.conn ? this.ctx.spaces.shellSay(this.conn) : undefined;
+    if (say && this.win && !this.win.isDestroyed()) void this.win.webContents.executeJavaScript(themeScript(say)).catch(() => {});
   }
 
   private send(c: QuickChatCommand): void {
@@ -248,6 +256,7 @@ class QuickChat {
       this.ready = false;
       if (this.conn && !win.isDestroyed()) setTimeout(() => !win.isDestroyed() && this.conn && void win.loadURL(this.pageUrl(this.conn)), 1000);
     });
+    wc.on("did-navigate", () => this.takeTheme());
     wc.on("did-start-loading", () => {
       this.ready = false;
     });

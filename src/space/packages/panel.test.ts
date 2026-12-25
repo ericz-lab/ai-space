@@ -44,6 +44,30 @@ test("panel operations use the panel CSRF boundary and never expose an unguarded
   } finally { server.stop(true); gateway.close(); links.close(); await runtime.close(0); db.close(); }
 });
 
+test("the entry opens an app in a frame for the panel's own page only, and names that page's origin to the gateway", async () => {
+  const db = new Database(":memory:"), store = new PackageStore(db);
+  const runtime = new PackageRuntime({ logDir: "/unused", envFor: async () => ({}) });
+  const links = new PackageLinks(new Connections(db, store.spaceId), { env: {}, apps: () => [] });
+  const gateway = new PackageGateway(runtime, links, store.spaceId);
+  const opened: unknown[] = [];
+  gateway.open = async (_target, path, opts) => { opened.push([path, opts?.frame]); return { url: "http://x.localhost/", spaceId: store.spaceId, app: "x" }; };
+  const routes = createPackagePanelRoutes({ installer: new PackageInstaller(workspacePaths("/unused"), store), token: "", runtime, gateway, links });
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes: { "/_space/apps/:app": routes["/_space/apps/:app"] }, fetch: () => new Response("missing", { status: 404 }) });
+  try {
+    const ask = async (query: string, headers: Record<string, string>) => (await fetch(new URL(`/_space/apps/x?${query}`, server.url), { redirect: "manual", headers })).status;
+    const own = { "sec-fetch-site": "same-origin", "sec-fetch-dest": "iframe" };
+    expect(await ask("frame=1&path=/b&lang=zh", own)).toBe(303);
+    expect(await ask("frame=1", { ...own, host: "hub.example.com" })).toBe(303);
+    expect(opened).toEqual([["/b?lang=zh", server.url.origin], ["/", "https://hub.example.com"]]);
+    // Another app of the domain, another site, a tab, no browser.
+    for (const headers of [{ ...own, "sec-fetch-site": "same-site" }, { ...own, "sec-fetch-site": "cross-site" }, { ...own, "sec-fetch-dest": "document" }, {}]) expect(await ask("frame=1", headers)).toBe(403);
+    expect(opened).toHaveLength(2);
+    // Without it, as before.
+    expect(await ask("path=/", { "sec-fetch-site": "same-site" })).toBe(303);
+    expect(opened[2]).toEqual(["/", undefined]);
+  } finally { server.stop(true); gateway.close(); links.close(); await runtime.close(0); db.close(); }
+});
+
 test("an app's process is started, stopped and given a mode over the operator route and the panel's, kept in the store", async () => {
   const db = new Database(":memory:"), store = new PackageStore(db);
   let starts = 0;

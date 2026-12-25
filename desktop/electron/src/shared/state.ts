@@ -8,12 +8,16 @@ import type { Connection } from "../core/connections.ts";
 import type { SpaceState } from "../core/check.ts";
 import type { InstallStage, LocalKind } from "../core/first-launch.ts";
 import type { LoadProblem } from "./app-view.ts";
+import type { PanelLook } from "./panel-look.ts";
 import type { LiveView } from "./live.ts";
 import type { Lang } from "./i18n.ts";
 import type { Platform } from "./platform.ts";
 import type { Settings } from "./settings.ts";
 
 export type { Connection, SpaceState };
+
+/** `shell`: the Space's own page is the new shell; `classic`: an older Server, whose panel is the client's bundled copy. */
+export type Front = "shell" | "classic";
 
 /**
  * A Space's state as the window shows it, with when its last copy was read while it cannot be
@@ -84,6 +88,12 @@ export type ClientState = {
   live: Record<string, LiveView>;
   /** The selected Space's tabs. */
   tabs: TabView[];
+  /** Which front end each Space has (src/main/monitor.ts); none while nothing has said. */
+  fronts: Record<string, Front | undefined>;
+  /** With the new shell: its page of the selected Space (docs/electron-desktop.md#a-space-with-the-new-shell). */
+  shell?: TabView | undefined;
+  /** Each such page's look, for the window to wear (a panel frame reports its own, panel-reports.ts). */
+  looks: Record<string, PanelLook>;
   firstLaunch: FirstLaunchView;
   /** Bumped to make the selected Space's panel load again (after a sign-in, Reload). */
   panelEpoch: Record<string, number>;

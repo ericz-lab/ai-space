@@ -1,0 +1,343 @@
+# One entry: conversations, apps and dashboards in one shell
+
+Status: the parts of phases 1 to 4 are in place, and a browser gets the shell at `/`; the old panel is at `/classic` ([Where each one opens](#where-each-one-opens)). Sections titled "As built" say what is there, the rest is the plan as it was made. It replaces the panel's front end and the way conversations are kept; the Server's other services stay. Written after reading Pi Roam's source and docs ([What Pi Roam does](#what-pi-roam-does)).
+
+## Why this change
+
+A record of what ai-space's owner said on 2026-12-25, after using the panel every day. It is the reason for the redesign, and what to go back to when two designs are both possible.
+
+- **Most of the work is handing something to an AI, and most of that is code.** For this the owner kept going to Claude Code and other harnesses: ai-space's agents had no conversation management and none of the rest a harness does well.
+- **The apps were the good part.** Ideas, boards and the like are easy to see and easy to keep up in an app of their own. So the owner wanted ai-space's apps without its AI, went back and forth between two programs, and used ai-space less than they would have liked.
+- **An app and a harness can live in one program.** Pi Roam gave the idea. Neither has to be the lesser part of the other.
+
+What follows from it:
+
+1. **What opens first is the harness:** a page to talk to the AI. It has to be good enough to work in all day, code first, or the apps around it will not bring anyone back.
+2. **Apps stand behind it.** They may be a step or more further in; being quick to reach matters less for them than for a conversation.
+3. **An open app has an AI beside it that works with that app's data.** The person looks at the data in the app and asks for the change in words, without explaining which app or where its data is.
+4. **The measure is use.** The change worked if the owner does in ai-space what they used to open another harness for.
+
+As built, the first and third are there: `/` opens on a new conversation, and "Talk about this app" starts one about the app on show. The second is there in part: the rail lists its pinned entries, apps among them, above the recent conversations. The fourth cannot be said yet.
+
+## The problem
+
+The panel is a launcher. A person who wants something done first has to know which window does it:
+
+| Window | Agent | Where its conversations are kept |
+| --- | --- | --- |
+| Chat | Space Assistant, or an app's agent | `chat_sessions`, the newest ten per agent ([sessions.md](sessions.md#retention)) |
+| Orders | the Director, who delegates | `order_topics`, `orders`, `delegations` ([orders.md](orders.md#data)) |
+| Develop | the Developer | `develop_sessions`, this machine only ([develop.md](develop.md#data)) |
+
+Everything the person wants from one entry exists in one of the three, and none has all of it: only the Director may start other agents, only Develop has a sidebar of conversations with their changes and files, only Chat reaches agents on other machines directly. An app opens in another tab, away from the conversation about it.
+
+## What the person asked for
+
+1. One AI to talk to. It can make an app.
+2. A new app shows in the sidebar. A conversation started on an app can change what is in the app and the app's code. App code stays where it is (`<workspace>/app-src/<app>/`).
+3. Components can appear in a conversation and can be placed elsewhere.
+4. The collection of apps is itself a special kind of app, a dashboard, which holds other apps and components.
+5. Remote use stays.
+6. Peers are native: the conversations of every machine are shown together, and a peer's can be driven from here.
+7. A conversation can start child conversations.
+
+## Decision: change ai-space, do not start over
+
+The Server already has the parts that take long to get right: runtimes with live chat, approvals and steering, peers over connections, packages, sign-in, the bus, backups, worktrees. The apps installed today and the desktop and phone clients depend on its contracts. What has to be new is two layers: the conversation record, and the shell that draws it.
+
+| Alternative | Why not |
+| --- | --- |
+| A new repository and Server | Rebuilds the list above to arrive at the same contracts, or breaks every app and client |
+| Build on Pi Roam | It is a public alpha with a harness and plugin API of its own. Its plugins run inside its server process; ours are separate processes in any language. It does not merge the conversations of several servers, which is requirement 6 |
+| Another window beside the three | A fourth place to look. The point is to have one |
+
+## What Pi Roam does
+
+Read at `earendil-works/pi` commit `cd9c7cd` (2026-12-25), `apps/roam`; MIT licensed. Ideas are taken, no code.
+
+| Pi Roam | Here |
+| --- | --- |
+| **Places.** Global, then projects, then sessions. What lives at a place applies below it | Taken, smaller: the Space, an app or a project, a conversation. No sharing roles: a Space has one owner |
+| **A rail beside a session.** New, Search, Pinned, the tree, Inbox. The transcript is in the middle, other views open as tabs beside it | Taken as the shell's layout |
+| **Content before configuration.** A place's documents and boards show in the rail, its settings do not | Taken |
+| **Subagents.** Only a session's main agent starts them; a child may answer and send messages; its final answer comes back as a message, also in the middle of a turn | Taken. `delegations` already works this way for the Director |
+| **HTML widgets.** The agent writes one HTML document; versions are kept; it runs in a sandboxed frame with one shared JSON state and can send a value back to the agent | Taken as [made components](#components) |
+| **A session's row is readable without starting its agent** | Taken: the list never touches a runtime |
+| **Plugins loaded into the running server, changed by the agent and applied live** | Not taken. An app stays a process of its own: a bad app cannot take the Server down. `space app build` already installs, checks health and rolls back |
+| **One server that reaches other machines over SSH** | Not taken. Each machine keeps its own Space, and the shell merges them ([Peers](#peers)) |
+
+## Words
+
+- **Conversation**: one thread with an agent, whatever window it began in.
+- **Place**: where a conversation belongs, which decides its directory, tools and prompt: the **Space**, an **app**, or a **project** (a directory, as in Develop).
+- **Child**: a conversation started by another one.
+- **Component**: something drawn from data inside a conversation or on a dashboard.
+- **Dashboard**: an app without a process, made of other apps, components and conversations.
+
+## The shell
+
+```
+┌───────────────────┬───────────────────────────────┬──────────────────────────┐
+│ + New             │ ai-todo · Add a weekly view   │ [App] [Changes] [Child]  │
+│ Search            │                               │                          │
+│ Needs you (2)     │  you: add a weekly view       │   the app, running       │
+│                   │  ai:  started a code task     │                          │
+│ PINNED            │   ┌ child: weekly view ─────┐ │                          │
+│  Home (dashboard) │   │ working · 3 files       │ │                          │
+│ APPS              │   └─────────────────────────┘ │                          │
+│  ▾ ai-todo        │   ┌ component ──────────────┐ │                          │
+│     Weekly view ● │   │ 今天 5 · 本周 18         │ │                          │
+│  ▸ gems           │   └─────────────── Pin ─────┘ │                          │
+│ CONVERSATIONS     │                               │                          │
+│  Trip plan  david │  ┌──────────────────────────┐ │                          │
+│ All apps  ⚙       │  │ Ask or build anything    │ │                          │
+└───────────────────┴───────────────────────────────┴──────────────────────────┘
+```
+
+- **Rail.** New, Search, Needs you; then Pinned, Apps, Projects, Conversations. An app row folds open to its conversations. Only apps that are pinned, new or recently talked to are listed, since a machine can hold more than seventy; All apps opens the rest. A row from another machine carries the machine's name, and one filter shows a single machine.
+- **Middle.** The conversation: Develop's transcript and composer, which are the most complete of the three.
+- **Right.** Tabs of what the conversation is about: the app, a component, a child, and Develop's Changes, Files, Terminal and Preview. Opening an app from the rail fills the middle and right; its conversation box stays one key away.
+- **New** starts at the Space. The first message decides nothing irreversible: the agent answers, or opens an app or project conversation as a child.
+- **Phone.** One pane at a time, the rail as a drawer and the tabs as a row above, as Develop does today.
+
+Orders' voice capture, schedules, goals and races stay features of the Server. A captured order becomes a message in a Space conversation, chosen by the same topic routing.
+
+How the shell looks, what its rail and start page show, and what stands in four fixed places of it can be changed in Settings or by asking an agent: [interface.md](interface.md).
+
+### As built: how it looks
+
+- **One colour of its own.** The default scheme, Plain, is greys with a single accent; an icon has its colours only where its app is open. Other schemes are in Settings ([interface.md](interface.md#colours)).
+- **One header.** An app's name and controls stand in the shell's bar, drawn by the shell from what the page marks ([app-spec.md](app-spec.md#the-system-bar)). Nothing floats over an app. An app that marks nothing keeps its own header under the bar.
+- **The built-in pages look like the rest of it** (`src/web/shell/tools.css`): Settings, the App Store, Orders, Develop, W-Pages, Shortcuts, Terminal, Remote Desktop, Tasks and Inbox have an app's head (icon, name, controls), stand on the sheet itself with hairlines between their parts and no box in a box, list their places in rows like the rail's, search in the same borderless field and take their colours from the scheme alone. A phone has the menu button in that head, never a row of its own above it. The old panel's windows keep their own look.
+- **Start** is a question and a box to write in, for the Space's assistant or another agent, with a few shortcuts.
+- **Clients** show this same page, so a Server update changes them all; what is native in each is in its own document ([electron-desktop.md](electron-desktop.md), [iOS](../mobile/ios/README.md), [Android](../mobile/android/README.md)).
+
+### Where each one opens
+
+One page, `index.html`, answers `/`, `/next` and `/classic`, and `src/web/front.ts` decides which front end it draws before the first render:
+
+| Address | A browser, and the desktop client's view of the Space | The desktop client's bundled panel, the iPhone and Android clients (the current ones open `/next`) |
+| --- | --- | --- |
+| `/` | the shell | the old panel: their native parts talk to it |
+| `/classic` | the old panel | the old panel |
+| `/next` | the shell, its address turned into `/` | the shell |
+
+The desktop client shows a Space that has the shell as the Space's own page, as a browser does ([electron-desktop.md](electron-desktop.md#a-space-with-the-new-shell)); its bundled panel, for an older Space, is told by `data-panel-host="desktop"` on the root, the phone clients by `AISpaceMobile/` in the user agent. Settings › General has the way from each to the other: "Classic panel" in the shell, "New panel" at `/classic`; neither row shows in a client.
+
+The iPhone client opens `/next` as its main screen and keeps the native launcher for a Space that answers `GET /api/conversations` with 404 ([mobile/ios/README.md](../mobile/ios/README.md#the-shell-as-the-main-screen)). `/` stays the old panel for copies installed before that.
+
+Addresses made for the old panel ([panel links](panel.md#panel-links), [built-in pages](panel.md#built-in-pages)) keep working at `/`, in a notification, an order's link or a bookmark, and when one is clicked in the shell (`oldLink` and `oldAddress` in `src/web/shell/shell-rules.ts`):
+
+| Old address | In the shell |
+| --- | --- |
+| `#inbox`, `#settings`, `#settings=<section>`, `/?page=inbox`, `/?page=settings&section=<section>` | `#/inbox`, `#/settings/<section>` |
+| `#store`, `#shortcuts`, `#terminal`, `#desktop`, `#pages`, and their `/?page=` | `#/tool/<name>`; `run=` is kept for Shortcuts |
+| `#orders`, `#order=<id>`, `#group=<id>`, `/?page=orders&order=<id>` | `#/tool/orders`, `/<id>`, `/group-<id>` |
+| `#develop`, `#develop=<id>` | `#/tool/develop`, `/<id>` |
+| `#chat=<agent>&text=…` | a new conversation with that agent, the text in its box, not sent |
+| `/?page=chat&agent=<id>&session=<sid>` | that conversation; `/classic?page=chat…` when the list does not hold it |
+| `#library`, `#screen`, `#screen=1` | All; the start |
+| `#screen=2` and on, `#new-screen` | `/classic#…`: a screen of one's own has no page here |
+
+At `/classic` the links made for `/` are taken to `/classic` as they are clicked, so a person who chose the old panel stays in it.
+
+Both front ends are in one bundle. The shell draws most of the old windows inside itself, so leaving the old panel out of it would save 39 kB of 598 kB (minified, gzip) and cost a second build.
+
+### As built: the conversation
+
+`src/web/shell/Talk.tsx` draws any row of the conversation list with Develop's transcript and message box; what differs is where its turns are read and sent.
+
+- **A turn at rest** is the person's words, one line for the work ("Read 3 files, ran a command, 48s", which opens into the steps), and the closing words. What must be seen stands below the line in the order it came: a thing shown, a child, a request.
+- **`[[show kind:id]]`** on a line of a tool's output, or of the agent's words, is drawn there; over the conversation, once, in the newest turn that names it.
+- **A child** is one block: who works on it, how it stands, and what it asks, which is answered on the child's own run. A child no step names stands under the turn it began in. Opened beside, its tab carries the agent's name, and its menu is in the pane's head.
+- **Title.** One the person or a model gave stands. One that is only the first message (`derived` in the list) shows that message's first clause, 24 characters at most; the whole is its tooltip.
+- **Permission.** The box shows the level the Space sets for the place, or for a child the level its delegation gave it, until the person picks another, and the pick stays with the conversation in this browser. "Ask first" is sent as `permissionMode: "default"`: a turn that names no mode takes the Space's own. A peer decides for its own agents, so there the box begins at "Ask first".
+- **The first message** gives the conversation its address from `x-conversation-id`. The run belongs to the Space and is followed by its id, so nothing of the answer is lost. A Space that names no id shows the conversation at the start until the list has its row.
+- **Messages while a turn runs** go into it where the runtime takes them, else they wait, and go as one when it ends, also when the conversation was left.
+- **What is written elsewhere:** a group is written to in Orders, and a conversation of which only the words are left is read, not continued.
+
+## Conversations
+
+### The record
+
+One table, `conversations`, in `space.db`, owned by a new service in `src/space/conversations/`:
+
+| Column | Meaning |
+| --- | --- |
+| `id` | A UUID, stable for life. A runtime's session id can change when it resumes; this does not |
+| `place`, `place_ref` | `space`; `app` with the app's name; `project` with the project's id |
+| `agent`, `runtime`, `model`, `effort`, `permission` | Who answers and how |
+| `sid`, `cwd`, `worktree_id` | The runtime's session and its directory. `cwd` never changes: runtimes key a session by directory |
+| `parent_id`, `parent_space`, `depth` | The conversation that started it, and that one's Space when it is another machine |
+| `forked_from` | The conversation it was copied from. A fork is not a child |
+| `title`, `state`, `run_id`, `unread`, `pinned`, `archived` | What the rail shows |
+| `created_at`, `last_active_at` | Unix milliseconds ([time.md](time.md)) |
+
+`state` is `working`, `needs-you`, `failed`, `done` or `idle`, with Develop's meanings ([develop.md](develop.md#data)). `agent_runs` gains `conversation_id`.
+
+**Retention.** Conversations are archived by the person, not dropped after ten. The transcript itself belongs to the runtime, and a runtime may delete old ones on its own schedule. When it is gone, the conversation opens read-only from the text the search index already holds (`session_messages`), and says so.
+
+### As built: the record beside the stores
+
+The first step does not fold anything in. `conversations` (`src/space/conversations/store.ts`) is one more table, one row per chat session, topic (a group too) and Develop session, and a row holds only what its store has no place for: all the list shows of a chat, the pin and the unread mark of a topic, the id and the parent of a Develop session. The rest is read from the topic's and the Develop session's own rows, and a change made in the list is made there, so the older windows show the same.
+
+- **Id.** Given at boot to what was there before, and to a new chat the moment its turn starts, before the runtime named a session. It stays through every session id a runtime reports. The chat routes answer with it in `x-conversation-id` and take it as `conversationId`, which decides over a `sessionId` sent with it.
+- **What is left out.** A session that a topic, a group or a Develop session shows is not listed as a chat too. A Developer session without its Develop session is what is left of a removed one, and is not listed. Nothing else is hidden: a turn an app started carries no mark that would tell it from a person's.
+- **State.** `needs-you` while an approval waits, `working`, `failed`, `done` until read, `idle`. At boot a turn the last process left running reads as `failed` and unread.
+- **Children.** `parentId` comes from `delegations` on this machine, and is kept once found.
+
+| Route | |
+| --- | --- |
+| `GET /api/conversations[?archived=1]` | `{ ok, conversations, machines }`, this machine's and its peers', newest activity first; the archived ones too when asked |
+| `PATCH /api/conversations/:id` | `{ title?, pinned?, archived?, read?: true }` → `{ ok, conversation }`. A peer's id is `<machine>/<id>`, sent as one encoded segment (`david%2F…`) |
+| `GET /api/conversations/watch` | Server-sent events: `{"type":"changed"}` whenever the list changed, whichever window changed it |
+
+All three are the owner's; an app's token gets 403. The types are in `src/space/conversations/types.ts`.
+
+### Moving the three stores
+
+One writer at each step, so no table disagrees with another:
+
+1. `chat_sessions` is folded in: `SessionStore` keeps its interface and reads and writes `conversations`.
+2. `order_topics` and `develop_sessions` gain `conversation_id`. The shared columns move to `conversations`; what only they have (goals, schedules, queued orders, previews) stays in their tables.
+3. A backfill makes one row per existing session, topic and Develop session. A session that a topic points at gets one row, not two.
+4. The old routes keep their shapes, so the current panel and the phone clients work unchanged until they are moved.
+
+The migration only adds. The old columns are dropped one release after the last reader is gone.
+
+### One agent
+
+The person talks to one identity. What it can do follows from the place, not from choosing a bot:
+
+| Place | Directory | It can |
+| --- | --- | --- |
+| Space | the workspace | answer, call apps' capabilities, make an app, start children anywhere |
+| App | the app's agent directory, as today | read and change the app's content through its CLI and capabilities, start a code child |
+| Project | the checkout or a worktree | what the Developer does today |
+
+An app that declares an agent keeps its prompt, tools and skills. Most installed apps declare none (14 of 73 on the Mac do); those get the platform's agent with the app's `AGENTS.md`, manifest and capabilities. The Assistant, Director and Developer stop being separate choices. The Fix Engineer and the page editor stay behind their own buttons, and their conversations are listed like any other.
+
+### Changing an app from its conversation
+
+Content and code are different kinds of change, and the person should not have to say which.
+
+- **Content** (add a record, change a setting) happens in the conversation itself, through the app.
+- **Code** happens in a child whose directory is the app's source: a worktree of `app-src/<app>/` when the app has a deploy channel, or `app-src/<app>/` itself for an app made here, which ends in `space app build`. The child shows inside the parent as one block with its state, changed files and a button to open it.
+
+Code always goes to a child for two reasons: a conversation cannot change directory, and the diff, checkpoint and pull request panels work per directory. Deploying through a channel asks the person first, as today.
+
+**Making an app** runs `space app create`, which installs a working tile at once ([app-studio.md](app-studio.md#the-loop)). The new app appears in the rail, and the conversation that asked for it continues in a child at that app.
+
+## Child conversations
+
+`delegations` becomes the general mechanism. Today `DELEGATORS` holds one agent; it is replaced by a rule on conversations.
+
+```
+space session spawn --place app:ai-todo --task "…" [--model …] [--machine david]
+space session send ID "…"      space session answer ID
+space session stop ID          space session list
+```
+
+- **Who.** Any conversation may spawn, to a depth of two: Space → app → code. A child at the limit may answer and send to its parent, and gets no spawn command.
+- **How many.** Six children running at once under one root; a further spawn is refused with that reason. Both limits are settings.
+- **Permission.** A child never has more than its parent. What needs approval is asked in the child and also shows in Needs you and on the child's block in the parent.
+- **Results** return as they do now: into the parent's running turn, else as a new turn, with at most four such turns in a row without the person ([orders.md](orders.md#the-result-comes-back)).
+- **Stop.** Stopping a parent leaves its children running and says how many there are, with one button to stop them all.
+- **Token.** Each turn gets a run token bound to its conversation. It reaches that conversation's own children and nothing else.
+
+The person can open a child and write to it directly.
+
+## Components
+
+Three kinds, from the least freedom to the most:
+
+| Kind | Made by | Drawn by | Exists |
+| --- | --- | --- | --- |
+| **Card** | an app's tool, after a write | the shell | yes ([chat-cards.md](chat-cards.md)) |
+| **App widget** | the app's manifest | the shell, or the app's own frame | yes, on the panel only |
+| **Made component** | the agent, as one HTML document | a sandboxed frame | new |
+
+- **In a conversation** the agent shows a widget or a made component by reference. The Server checks the reference and stores it with the reply, so a reload shows it again with current data.
+- **Pin** puts any widget or made component on a dashboard. Both places show the same thing, not a copy.
+- **A made component** keeps every version and one JSON state (at most 1 MiB) shared by every place it is shown in. Its script may change that state and send a value to its conversation, which arrives as the person's message. The frame has an opaque origin: no Space cookie, no API, no other app's data. A component that needs live data or storage of its own should become an app: `space app create --from-component ID`.
+
+**Cards from another app.** A card may act only on the app of the agent that printed it. With one agent working across apps that rule would leave most cards without Undo, and it cannot simply be relaxed, because a printed line can name any app. So a card may also come from a capability's answer: the bus knows which app it called, and that app owns the card. Printed cards keep today's rule.
+
+## Dashboards
+
+A dashboard is an app of kind `dashboard` with no process, port or source. It is a row in a `dashboards` table (`id`, `title`, `icon`, `items`), listed, pinned and searched like an app. It is also a place, so "put this week's spending next to my todos" said on a dashboard changes that dashboard, through `space dashboard`.
+
+An item is `{ ref, x, y, w, h }`, and `ref` is one of: an app's widget, a whole app, a made component, a conversation, or a link to another dashboard. A dashboard does not draw inside another one.
+
+- **Today's screens become dashboards.** Home is the first. Library becomes All apps.
+- **A whole app on a dashboard** is a live frame. Four are live at a time; the others show their icon until clicked.
+- **An installed app in a frame has a session of its own.** Its ordinary cookie is `SameSite=Strict` and does not reach a frame on another site, as on loopback, so the panel's own page asks the gateway for a session that only its frame can hold ([app-packages.md](app-packages.md#in-a-frame)). The ordinary session is unchanged.
+
+## Peers
+
+Each Space owns its conversations; nothing is copied between machines except the rows needed to draw the rail.
+
+- **List.** `GET /api/peer/conversations?since=` returns changed rows, and a stream reports changes while the shell is open. Both need the existing `agents` scope. The hub keeps the rows in `peer_conversations`, without transcripts.
+- **As built** (`src/space/conversations/peers.ts`). The hub asks each peer on a timer, every 5 s while someone looks at the list and once a minute otherwise, and names the digest of the last answer, so an unchanged list is not sent again. The rows are kept in `conversation_peers` by the peer's Space id, so they stay over a restart and a renaming. A peer without the route is asked agent by agent, with no pin, no unread mark and no way to change a row there. A `PATCH` goes through `PATCH /api/peer/conversations/:id`.
+- **Identity.** A conversation is `<space id>/<conversation id>`, so renaming a machine breaks nothing.
+- **Open, send, steer, stop, approve** go through the forwarding that peers' chats use now. The turn runs on its own machine, with that machine's runtimes and sign-ins.
+- **New** has a machine picker, defaulting to this one. A child may be started on another machine, as a delegation can today.
+- **Files, changes and terminal** of a peer's project conversation need Develop's routes on the peer side, under a new `develop` scope. Without it the conversation works and those tabs say what to grant.
+- **Offline.** Rows stay, muted, with the time last heard. Sending is refused rather than queued.
+- **Older peers** without the route appear through their per-agent session lists.
+- **Widget actions** on a peer are stripped today. They need forwarding under the `apps` scope before a peer's widget is useful in a conversation.
+
+Merging is one level, as in [peers.md](peers.md#shape): a machine shows its own conversations and those of the machines it lists.
+
+## Remote use
+
+Nothing about how a person reaches a Space changes: the tunnel, sign-in, the mesh, the desktop client and the phone apps stay. Two consequences:
+
+- The desktop client shows the Space's own page, so a new shell reaches it with the Server, not with a client release. It ships a copy of the old panel for Spaces that have no shell yet.
+- The Android client's main screen is the shell at `/next`, with its Spaces, terminal, remote desktop and shares around it (mobile/android/README.md#the-shell); an older Space keeps its native launcher.
+- The iPhone app shows the shell of the Space itself, so a Server update changes it without a new app. Spaces, the terminal, the remote desktop, sharing and app tabs stay native. An app installed earlier keeps the old routes.
+
+## Where the code goes
+
+| Path | Holds |
+| --- | --- |
+| `src/space/conversations/` | the record, places, the merged list, its routes |
+| `src/space/components/` | made components: versions, state, the frame |
+| `src/space/dashboards/` | dashboards and the move from screens |
+| `src/web/shell/` | the shell, at `/` ([Where each one opens](#where-each-one-opens)) |
+
+The transcript, composer and panels move out of `src/web/develop/` to where both can import them. No new repository and no new dependency.
+
+## Phases
+
+Each phase is usable by itself and can be the last one. Of phase 5, `/` is the shell in a browser; the old windows stay at `/classic` and in the clients until those have moved, and nothing of theirs is deleted yet.
+
+| | What | Done when |
+| --- | --- | --- |
+| **0** | Two measurements: app frames inside the shell on each machine; how long each runtime keeps transcripts | A table of results is in this document |
+| **1** | `conversations`, the backfill, the peer list | The current panel works unchanged, and one API call lists every conversation of every machine |
+| **2** | The shell at `/next`: rail, conversation, right tabs, New, phone layout | The person can work a day in it without opening Chat or Develop |
+| **3** | One agent, places, children, making and changing an app | "Make an app that…" and "add … to this app" both finish from one conversation |
+| **4** | Components in conversations, dashboards, screens moved | Home is a dashboard, and a component pinned from a conversation shows there |
+| **5** | `/next` becomes `/`; Chat, Orders and Develop windows, the Library and the Pager are deleted | Their code is gone from `src/web/`, and the desktop client is released |
+
+Phase 5 is part of the work, not a clean-up for later. Two shells kept side by side would cost more than either. No feature is added to the three old windows from phase 2 on; only faults are fixed.
+
+## Risks
+
+| Risk | Answer |
+| --- | --- |
+| Old conversations are lost or doubled in the backfill | It only adds rows, runs on a copy of each machine's database first, and compares counts per source |
+| The one agent is worse than the Director or Developer at their own work | Places keep their prompts and tools. Phase 3 runs the same ten real requests both ways before the old ones go |
+| Children multiply cost | The depth and count limits; the root's block shows its children's total |
+| Machines on different versions | The peer list is optional, and an older peer falls back |
+| A made component leaks data | Opaque origin, no Space API; values leave only by `send`, shown in the transcript |
+| The scope grows | Speech, W-Pages, Live Desk and Remote Desktop are not part of this. They open as they do now |
+
+## Open questions
+
+These are the person's to decide. The first option is what this document assumes.
+
+1. **How children look in the rail.** Only inside their parent, or also as indented rows under it?
+2. **Orders by voice.** Routed to an existing conversation by the topic model, or always a new conversation?
+3. **App conversations and code.** Always a child, or allow small edits directly in `app-src/` for apps made here?

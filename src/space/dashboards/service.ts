@@ -1,0 +1,209 @@
+import type { DashboardStore, Dashboard } from "./store.ts";
+import { type Catalogue, type Seed, seedDashboards } from "./seed.ts";
+import type { Layout } from "../panel/layout.ts";
+import { type BoardNews, DASHBOARD_COLUMNS, DASHBOARD_ROWS, type DashboardItem, HOME_DASHBOARD, defaultSize, parseRef } from "./types.ts";
+
+/** What the dashboards may hold and how they change (docs/dashboards.md). */
+
+export class BoardError extends Error {
+  constructor(readonly status: number, message: string, readonly dashboard?: Dashboard) {
+    super(message);
+  }
+}
+
+/** Who asks: the person (null), or an agent's turn. */
+export type BoardCaller = { agent: string; runId: string } | null;
+
+const MAX_DASHBOARDS = 100;
+const MAX_ITEMS = 60;
+export const MAX_RAIL = 50;
+const RAIL_REF = /^(app|agent|dashboard|builtin):[^\s]{1,300}$/;
+
+export type DashboardServiceOptions = {
+  store: DashboardStore;
+  /** The panel's screens, read once for the first dashboards. */
+  screens: () => Layout["screens"];
+  catalogue: () => Catalogue;
+  componentExists: (id: string) => boolean;
+  now?: () => number;
+  newId?: () => string;
+};
+
+const randomId = () => Buffer.from(crypto.getRandomValues(new Uint8Array(6))).toString("hex");
+
+export class DashboardService {
+  private readonly now: () => number;
+  private readonly newId: () => string;
+  private readonly listeners = new Set<(news: BoardNews) => void>();
+
+  constructor(private readonly opts: DashboardServiceOptions) {
+    this.now = opts.now ?? Date.now;
+    this.newId = opts.newId ?? randomId;
+  }
+
+  watch(fn: (news: BoardNews) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  tell(news: BoardNews): void {
+    for (const fn of this.listeners) fn(news);
+  }
+
+  /** `zh` names the first dashboards when this read makes them. */
+  list(zh = false): { dashboards: Dashboard[]; rail: string[] } {
+    this.seed(zh);
+    return { dashboards: this.opts.store.list(), rail: this.opts.store.rail() };
+  }
+
+  /** The apps and widgets a card can show now. */
+  offered(): Catalogue {
+    return this.opts.catalogue();
+  }
+
+  get(id: string): Dashboard {
+    this.seed(false);
+    const d = this.opts.store.get(id);
+    if (!d) throw new BoardError(404, `no dashboard ${id}`);
+    return d;
+  }
+
+  create(title: unknown, items: unknown, by: BoardCaller): Dashboard {
+    this.seed(false);
+    if (this.opts.store.list().length >= MAX_DASHBOARDS) throw new BoardError(409, `at most ${MAX_DASHBOARDS} dashboards`);
+    const at = this.now();
+    const d: Dashboard = { id: this.newId(), title: titleOf(title), items: this.itemsOf(items ?? [], []), agent: by?.agent ?? null, createdAt: at, updatedAt: at };
+    this.opts.store.put(d);
+    this.tell({ type: "dashboards" });
+    return d;
+  }
+
+  /**
+   * `base`: the `updatedAt` the change was made on. When the dashboard moved on since, the change is
+   * refused with the present one, so a person and an agent never undo each other's cards.
+   */
+  change(id: string, patch: { title?: unknown; items?: unknown; base?: unknown }): Dashboard {
+    const cur = this.get(id);
+    if (patch.base !== undefined && patch.base !== cur.updatedAt) throw new BoardError(409, "the dashboard changed meanwhile", cur);
+    const next: Dashboard = {
+      ...cur,
+      ...(patch.title !== undefined ? { title: titleOf(patch.title) } : {}),
+      ...(patch.items !== undefined ? { items: this.itemsOf(patch.items, cur.items, id) } : {}),
+      updatedAt: Math.max(this.now(), cur.updatedAt + 1),
+    };
+    this.opts.store.put(next);
+    this.tell({ type: "dashboards" });
+    return next;
+  }
+
+  /** An agent's turn deletes only what its agent made. */
+  remove(id: string, by: BoardCaller): void {
+    if (id === HOME_DASHBOARD) throw new BoardError(409, "Home cannot be deleted");
+    const d = this.get(id);
+    if (by && d.agent !== by.agent) throw new BoardError(403, "only the person deletes a dashboard this agent did not make");
+    this.opts.store.atomic(() => {
+      this.opts.store.remove(id);
+      this.unpin(`dashboard:${id}`);
+    });
+    this.tell({ type: "dashboards" });
+  }
+
+  has(id: string): boolean {
+    this.seed(false);
+    return this.opts.store.get(id) !== null;
+  }
+
+  rail(): string[] {
+    this.seed(false);
+    return this.opts.store.rail();
+  }
+
+  /** The rail as sent, checked. */
+  railOf(raw: unknown): string[] {
+    this.seed(false);
+    if (!Array.isArray(raw) || !raw.every((r): r is string => typeof r === "string" && RAIL_REF.test(r))) throw new BoardError(400, "the rail must be a list of app:, agent:, dashboard: or builtin: refs");
+    // A page that has not heard of a deletion yet must not put the deleted dashboard back.
+    const refs = [...new Set(raw)].filter((r) => !r.startsWith("dashboard:") || this.opts.store.get(r.slice("dashboard:".length)));
+    if (refs.length > MAX_RAIL) throw new BoardError(400, `at most ${MAX_RAIL} entries`);
+    return refs;
+  }
+
+  setRail(raw: unknown): string[] {
+    const refs = this.railOf(raw);
+    this.opts.store.atomic(() => this.opts.store.setRail(refs));
+    this.tell({ type: "dashboards" });
+    return refs;
+  }
+
+  /** An app that was just installed, by the person or an agent, is in the rail at once, after what is there. */
+  arrived(app: string): void {
+    this.seed(false);
+    const { store } = this.opts;
+    const rail = store.rail(), ref = `app:${app}`;
+    if (!rail.includes(ref) && rail.length < MAX_RAIL) store.setRail([...rail, ref]);
+    this.tell({ type: "dashboards" });
+  }
+
+  /** What `ref` names is gone: it leaves every dashboard. */
+  forget(ref: string): void {
+    this.opts.store.atomic(() => this.unpin(ref));
+    this.tell({ type: "dashboards" });
+  }
+
+  private unpin(ref: string): void {
+    const { store } = this.opts;
+    for (const d of store.list()) if (d.items.some((i) => i.ref === ref)) store.put({ ...d, items: d.items.filter((i) => i.ref !== ref), updatedAt: Math.max(this.now(), d.updatedAt + 1) });
+    const rail = store.rail();
+    if (rail.includes(ref)) store.setRail(rail.filter((r) => r !== ref));
+  }
+
+  /** Items as sent, checked. A card already on the page stays although its app is away; a new one must exist. */
+  private itemsOf(raw: unknown, before: DashboardItem[], self?: string): DashboardItem[] {
+    if (!Array.isArray(raw)) throw new BoardError(400, "items must be a list of { ref, w?, h? }");
+    // One made from a fuller screen of the panel can still be changed, only not grow.
+    if (raw.length > Math.max(MAX_ITEMS, before.length)) throw new BoardError(400, `at most ${MAX_ITEMS} cards`);
+    const known = new Set(before.map((i) => i.ref));
+    const ids = new Set<string>();
+    let catalogue: Catalogue | undefined;
+    return raw.map((r: unknown, n) => {
+      const o = typeof r === "object" && r !== null ? (r as { id?: unknown; ref?: unknown; w?: unknown; h?: unknown }) : {};
+      const ref = typeof o.ref === "string" ? o.ref : "";
+      const p = parseRef(ref);
+      if (!p || ref.length > 300 || /\s/.test(ref)) throw new BoardError(400, `items[${n}].ref must be widget:ID, app:ID, component:ID, conversation:ID or dashboard:ID`);
+      let widget: string | undefined;
+      if (!known.has(ref) || o.w === undefined || o.h === undefined) {
+        if (p.kind === "widget" || p.kind === "app") catalogue ??= this.opts.catalogue();
+        widget = p.kind === "widget" ? catalogue?.widgets.find((w) => w.id === p.id)?.size : undefined;
+        const there = p.kind === "widget" ? widget !== undefined : p.kind === "app" ? catalogue?.apps.includes(p.id) : p.kind === "component" ? this.opts.componentExists(p.id) : p.kind === "dashboard" ? p.id !== self && this.opts.store.get(p.id) !== null : true;
+        if (!known.has(ref) && !there) throw new BoardError(400, p.kind === "dashboard" && p.id === self ? "a dashboard cannot hold itself" : `there is no ${p.kind} ${p.id}`);
+      }
+      const size = defaultSize(p.kind, widget);
+      const id = typeof o.id === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(o.id) && !ids.has(o.id) ? o.id : this.newId();
+      ids.add(id);
+      return { id, ref, w: cells(o.w, size.w, DASHBOARD_COLUMNS, `items[${n}].w`), h: cells(o.h, size.h, DASHBOARD_ROWS, `items[${n}].h`) };
+    });
+  }
+
+  private seed(zh: boolean): void {
+    const { store } = this.opts;
+    if (store.get(HOME_DASHBOARD)) return;
+    const seed: Seed = seedDashboards(this.opts.screens(), this.opts.catalogue(), { zh, newId: this.newId });
+    const at = this.now();
+    store.atomic(() => {
+      for (const d of seed.dashboards) store.put({ ...d, title: d.title.slice(0, 60), agent: null, createdAt: at, updatedAt: at });
+      store.setRail(seed.rail);
+    });
+  }
+}
+
+function titleOf(raw: unknown): string {
+  const t = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
+  if (!t || t.length > 60) throw new BoardError(400, "title must be 1 to 60 characters");
+  return t;
+}
+
+function cells(raw: unknown, fallback: number, max: number, where: string): number {
+  if (raw === undefined) return fallback;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1 || raw > max) throw new BoardError(400, `${where} must be a whole number from 1 to ${max}`);
+  return raw;
+}

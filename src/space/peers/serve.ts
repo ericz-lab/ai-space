@@ -54,6 +54,8 @@ import { json } from "../http.ts";
  *   GET  /api/peer/agents/:app/:agent/watch        = /api/agents/:app/:agent/watch
  *   POST /api/peer/agents/cards/state              = /api/agents/cards/state
  *   POST /api/peer/agents/cards/action             = /api/agents/cards/action
+ *   GET  /api/peer/conversations                   this machine's conversations (conversations/api.ts), those of the apps this
+ *   PATCH /api/peer/conversations/:id              channel does not share left out; pin, archive, rename or read one
  *   GET  /api/peer/terminal                       = /api/terminal            ┐ only when the terminal is
  *   POST /api/peer/terminal/sessions               = /api/terminal/sessions   │ enabled here; the snapshot
  *   DELETE /api/peer/terminal/sessions/:id         = /api/terminal/sessions/:id │ says so with `terminal: true`
@@ -92,8 +94,12 @@ export type PeerServeOptions = {
   id?: string;
   /** Package grants use a separate channel; legacy credentials must not inherit their access. */
   allowApp?: (app: string) => boolean;
+  /** Whether an app is still here. The conversations a removed one left are the owner's alone: it may have been a package, which `allowApp` can no longer tell. */
+  hasApp?: (app: string) => boolean;
   panel: Routes;
   agents: Routes;
+  /** The conversation list for a hub (conversations/api.ts `createPeerConversationRoutes`), made with `allowApp` and `hasApp`. */
+  conversations?: Routes;
   /** The terminal routes, when the terminal is enabled on this machine; absent = no terminal for the hub. */
   terminal?: Routes;
   /** The desktop routes, when the desktop is enabled on this machine; absent = no screen for the hub. */
@@ -241,7 +247,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
     const url = new URL(path, base);
     url.searchParams.set("icons", "manifest");
     const req = Object.assign(new Request(url), { params: {} as Record<string, string> });
-    const r = await handlerOf(routes, path, "GET")(req, undefined as unknown as Bun.Server<unknown>);
+    const r = await handlerOf(routes, url.pathname, "GET")(req, undefined as unknown as Bun.Server<unknown>);
     return (await r!.json()) as T;
   };
 
@@ -254,7 +260,7 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
         const [services, widgets, agents] = await Promise.all([
           local<{ services: unknown[] }>(opts.panel, "/api/services", base),
           local<{ widgets: unknown[] }>(opts.panel, "/api/widgets", base),
-          local<{ agents: { id: string }[] }>(opts.agents, "/api/agents", base),
+          local<{ agents: { id: string; peer?: string; app?: string; implicit?: true }[] }>(opts.agents, "/api/agents?implicit=1", base),
         ]);
         const apps = await local<{ apps: unknown[] }>(opts.panel, "/api/apps", base);
         // Only what lives here: a peer that is itself a hub does not pass its own peers on
@@ -269,7 +275,9 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           services: own(services.services as { peer?: string }[]),
           widgets: own(widgets.widgets as { peer?: string }[]),
           // The space agent too: the hub groups it with its own, and the chat picks the machine (docs/peers.md#agents-on-several-machines).
-          agents: own(agents.agents as { id: string; peer?: string }[]),
+          agents: own(agents.agents.filter((a) => !a.implicit)),
+          // Beside the list, not in it: a hub that does not know them shows the same agents as before.
+          implicitAgents: own(agents.agents.filter((a) => a.implicit)),
           terminal: opts.terminal !== undefined,
           desktop: opts.desktop !== undefined,
           pages: opts.pages !== undefined,
@@ -419,6 +427,12 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
           "/api/peer/tasks/:id/model": { PATCH: guard(sharedTask(mirror(opts.tasks, "/api/peer/tasks/:id/model", "PATCH"))) },
         }
       : {}),
+    ...(opts.conversations
+      ? {
+          "/api/peer/conversations": { GET: guard(async (req, server) => gzipped(req, (await mirror(opts.conversations!, "/api/peer/conversations", "GET")(req, server))!)) },
+          "/api/peer/conversations/:id": { PATCH: guard(mirror(opts.conversations, "/api/peer/conversations/:id", "PATCH")) },
+        }
+      : {}),
     "/api/peer/agents/:app/:agent/chat": { POST: guard(mirror(opts.agents, "/api/agents/:app/:agent/chat", "POST")) },
     // A card's state names its agent in the body; an action's token was only ever sent to a chat the guard let through.
     "/api/peer/agents/cards/state": {
@@ -432,7 +446,10 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
     // Looked up per request: a space whose agent routes have no cards (tests' stubs) still builds its peer routes.
     "/api/peer/agents/cards/action": { POST: guard((req, server) => mirror(opts.agents, "/api/agents/cards/action", "POST")(req, server)) },
     "/api/peer/agents/:app/:agent/sessions": { GET: guard(mirror(opts.agents, "/api/agents/:app/:agent/sessions", "GET")) },
-    "/api/peer/agents/:app/:agent/sessions/:sid": { GET: guard(mirror(opts.agents, "/api/agents/:app/:agent/sessions/:sid", "GET")) },
+    "/api/peer/agents/:app/:agent/sessions/:sid": {
+      GET: guard((req, server) =>
+        opts.hasApp?.(req.params.app ?? "") === false ? json({ ok: false, error: `unknown agent: ${req.params.app}/${req.params.agent}` }, 404) : mirror(opts.agents, "/api/agents/:app/:agent/sessions/:sid", "GET")(req, server)),
+    },
     "/api/peer/agents/:app/:agent/sessions/:sid/image": { GET: guard(mirror(opts.agents, "/api/agents/:app/:agent/sessions/:sid/image", "GET")) },
     "/api/peer/agents/runs": { GET: guard(async (req, server) => {
       const response = await mirror(opts.agents, "/api/agents/runs", "GET")(req, server);

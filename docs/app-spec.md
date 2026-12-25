@@ -764,7 +764,7 @@ Environment, always:
 | `SPACE_NAME` | What this space calls itself ([machines.md](machines.md)); the name a hub and other machines know it by. Written to `space.env`. |
 | `SPACE_APP_TOKEN` | Per-app bearer token for the Space API; identifies the app on `POST /api/notify`, `POST /api/events`, `GET /api/events/stream`, `POST /api/call/*`, `POST /api/model/run`, `/api/speech/*`, `/api/agents/*`, the `/api/chat/*` routes, and app-readable read endpoints (`GET /api/apps`, `/api/services`, `/api/peers`, `/api/checks`, `/api/space/uptime`). Written to `space.env`. |
 | `PORT` | For services, and for the app's http and command tasks: the declared `service.port`. |
-| `SPACE_AGENT_ID` | For an agent's chat turn: the agent's id, `<app>/<agent>`. A command the agent runs can record it next to the runtime's own session id, so that an app allowed to reach that agent can continue the conversation later. |
+| `SPACE_AGENT_ID` | For an agent's chat turn: the agent's id, `<app>/<agent>`. A command the agent runs can record it next to the runtime's own session id, so that an app allowed to reach that agent can continue the conversation later. The turn's `SPACE_API_URL` is this Space's own, whatever a `.env` says, and its `PATH` starts with this Server's `bin/`, so `space` in a turn is always this Space's. |
 | `SPACE_TRIGGER` | For task runs: `schedule`, `manual` or `event`. With events, `SPACE_EVENT` (the latest) and `SPACE_EVENTS` (all, or past 100 KB the newest that fit, with `SPACE_EVENTS_TRUNCATED` counting the rest; [scheduler.md](scheduler.md#what-a-run-sees)) as JSON. |
 
 Environment, when declared: `DATABASE_URL` (or `DATABASE_URL_<NAME>` for several), `BLOB_URL`, `S3_*`.
@@ -859,6 +859,36 @@ The `<head>` part, before any stylesheet that paints (the rest, the dictionary a
   })();
 </script>
 ```
+
+### The system bar
+
+Inside the shell an app has one header, the shell's: its icon and name, the app's own controls, then what every app has (talk about it, reload, its own tab). The app keeps its header for its own tab and marks it, so that the shell can fold it away and draw its controls:
+
+```html
+<!-- In <head>, before the stylesheet: runs only in a frame that has the bar over it. -->
+<script>if (self !== top && /^space-bar /.test(name)) document.write('<script src="/_space/bar.js"><\/script>');</script>
+
+<header class="bar" data-space-bar>
+  <img class="logo" src="icon.svg" alt="" /><h1>Notes</h1>
+  <a href="#" aria-label="Back" data-space-item="back">…</a>
+  <span id="count" data-space-item>12 notes</span>
+  <div role="tablist" aria-label="View" data-space-item><button role="tab" aria-selected="true">All</button>…</div>
+  <input type="search" placeholder="Search" data-space-item />
+  <button aria-label="Refresh" data-space-item><svg>…</svg></button>
+  <button data-space-item="main"><svg>…</svg><span>New note</span></button>
+  <div class="prefs">…the 中 / EN switch and the theme button, not marked…</div>
+</header>
+```
+
+- **`data-space-bar`** marks what folds away: the header, and anywhere else the page repeats its logo, its name or the two switches. A page with a header per view marks each; the one in view speaks.
+- **`data-space-item`** marks a control inside it that moves to the shell's bar. A button or a link shows its first `<svg>` and its words (`aria-label` alone when it has none); `aria-pressed`, `aria-selected` and `disabled` are followed. A group of buttons is drawn as places to switch between. A field with its `placeholder` (drawn as a search when it is one: `type="search"`, `enterkeyhint="search"` or inside `role="search"`), a checkbox, a file field, a `<select>` and plain words (what is open, how many) work as they are. `="main"` is the page's one main action, `="back"` the way out of what is open: mark that only while something is open.
+- A menu or a dialog a control opens belongs outside the marked header, which has no height and hides what is in it. One that must stay inside needs `position: fixed; visibility: visible`. It opens near the top of the page: the button pressed is in the shell's bar.
+- **Mark every control the person needs**, at most 16: what is in a folded header and not marked cannot be reached in the shell. A password field is never moved: keep it in the page. Full screen cannot start from the bar, so its button stays in the page too. A second row of controls belongs in the page, under the header, and stays there. The logo, the name, the language switch and the theme button are not marked: the shell shows its own.
+- A press in the bar is a `click` on the page's own control, and typing sets the field and fires `input` (`Enter` fires `keydown`, then submits its form), so the page keeps its handlers. A file field's `click()` or `showPicker()`, `clipboard.writeText`, `execCommand("copy")` and `window.open` work within 5 seconds of the press, once for each press: the click was in the shell's page, so the shell does them for the page (`window.open` returns `null` then, and a field that takes a whole folder must be pressed in the page). `focus()` and `showModal()` bring the keys to the page too. A menu the page opens under a marked button lands at the top of the page.
+- **Language and theme follow the shell** while its bar is there, and change while the page is open. The script sets `data-theme` on `<html>` and fires `space-bar` on `window` with `detail: { lang: "zh" | "en", theme: "light" | "dark" }`; the page repaints with them and does not save them.
+- `<html data-bar="space">` is set while the header is folded. What sticks under the header (`top: 56px`, `calc(100vh - 56px)`) reads the height from a variable that is `0px` then.
+
+In a tab of its own, in an older ai-space or when the shell does not answer within 3 seconds the page has its own header. The page tells its controls only to the panel its framed session was made for (a package) or to a page of its own site (a source app), and the shell draws what it says as text and masks, never as markup (`src/space/app-bar.ts`, `src/web/app-bar/bar.ts`, `src/web/shell/AppBar.tsx`).
 
 The built-in apps share one stylesheet, served at `/_space/ui.css`; a page that wants the same look links it as [ui-kit.md](ui-kit.md) describes.
 

@@ -24,6 +24,7 @@ import type { PeerHub } from "./hub.ts";
  *   feedback           where a fix ran, its to-do's peer, and the fix machine in the settings
  *   assistant_choices  the machine picked for an app's assistant
  *   team_members       a team member that is the peer's agent (`old/<app>/<agent>`)
+ *   permission_policies  what the peer's agent may do (`old/<app>/<agent>`)
  *   delegations        the machine a delegate runs on; one that is running is followed there under the new name
  *   speech_calls       the machine a speech call ran on
  *   usage_*            opens and time of the peer's entries (`old/<id>` keys)
@@ -145,6 +146,9 @@ export function renamePeerData(db: Database, from: string, to: string, also?: ()
 
     moveValue("assistant", "assistant_choices", "machine");
     movePrefix("team", "team_members", "agent");
+    // As above: a policy left from an earlier peer of the new name would hold up the rename.
+    if (has("permission_policies")) run("DELETE FROM permission_policies WHERE kind = 'agent' AND substr(ref, 1, ?) = ?", to.length + 1, `${to}/`);
+    movePrefix("permissions", "permission_policies", "ref");
     moveValue("delegations", "delegations", "to_machine");
     moveValue("speech", "speech_calls", "machine");
 

@@ -42,7 +42,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.PORT)
   let gateway: PackageGateway;
   const env: Record<string, string | undefined> = {};
   const opens: Record<string, unknown>[] = [];
-  const direct: OpenHandler = open || ((c, meta) => gateway.openFor(c.id, meta.app as string, meta.path ?? "/", { local: meta.local === true, ...(meta.road === "mesh" ? { road: "mesh" as const } : {}) }));
+  const direct: OpenHandler = open || ((c, meta) => gateway.openFor(c.id, meta.app as string, meta.path ?? "/", { local: meta.local === true, ...(meta.road === "mesh" ? { road: "mesh" as const } : {}), ...("frame" in meta ? { frame: meta.frame } : {}) }));
   const links = new PackageLinks(connections, { env, apps: () => [{ app: "notes", title: label, version: "1.0.0" }] satisfies SharedApp[], handle: (_c, meta, body, signal) => gateway.local(meta, body, signal), meshOrigin: () => gateway.meshOrigin(), directOrigin: () => gateway.directOrigin(),
     ...(open === false ? {} : { open: (c: Connection, meta: Record<string, unknown>) => { opens.push(meta); return direct(c, meta); } }) });
   cleanups.push(() => links.close());
@@ -323,6 +323,7 @@ test("an owner with a public gateway hands the opener a ticket on its own origin
   owner.gateway.feedback = (app) => new Response(`feedback ${app}`);
   owner.gateway.assistant = (app, req) => new Response(`assistant ${app} ${new URL(req.url).pathname}`);
   owner.gateway.uiKit = () => new Response("kit");
+  owner.gateway.barScript = (_req, embedder) => new Response(`bar for ${embedder}`);
   const b = await browser(opener.gateway, l.target, owner.port);
   expect(b.url.origin).toBe(url.origin);
   expect(await (await b.request("/api/echo", { method: "POST", headers: { origin: b.url.origin }, body: "direct" })).json()).toMatchObject({ label: "owner", body: "direct", cookie: null });
@@ -333,6 +334,8 @@ test("an owner with a public gateway hands the opener a ticket on its own origin
   expect((await b.request("/_space/assistant.js")).status).toBe(404);
   expect((await b.request("/_space/assistant/chat", { method: "POST", headers: { origin: b.url.origin }, body: "{}" })).status).toBe(404);
   expect(await (await b.request("/_space/ui.css")).text()).toBe("kit");
+  // A page in a tab of its own has no system bar over it.
+  expect((await b.request("/_space/bar.js")).status).toBe(404);
   // The owner's own operator on the same origin keeps its own session, with usage and feedback.
   owner.gateway.usageBeat = () => {};
   const own = await browser(owner.gateway, { app: "notes", spaceId: owner.connections.spaceId }, owner.port);
@@ -615,4 +618,187 @@ test("a session the gateway does not know, on any name shaped like one of its ap
   const b = await browser(m.gateway, { app: "notes", spaceId: m.connections.spaceId }, m.port);
   expect(b.url.host).toBe(`${label}.apps.test`);
   expect((await b.request("/api/echo")).status).toBe(200);
+});
+
+test("a page left open with an event stream and a socket does not hold back a version change", async () => {
+  const m = await machine("open-page");
+  const b = await browser(m.gateway, { app: "notes", spaceId: m.connections.spaceId });
+  const stream = await b.request("/stream");
+  const reader = stream.body!.getReader();
+  await reader.read();
+  const endpoint = new URL("/socket", b.url); endpoint.protocol = "ws:"; endpoint.hostname = "127.0.0.1";
+  const ws = new WebSocket(endpoint, { headers: { host: b.url.host, origin: b.url.origin, cookie: b.cookie } } as unknown as string[]);
+  const closed = new Promise<void>((resolve) => { ws.onclose = () => resolve(); });
+  await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("no socket")); });
+  const resume = await m.runtime.suspend("notes");
+  await closed;
+  resume();
+  void reader.cancel().catch(() => {});
+  expect((await b.request("/api/echo")).status).toBe(200);
+});
+
+// ------------------------------------------------------------------ in a frame of the shell (docs/app-packages.md#in-a-frame)
+
+const PANEL = "http://127.0.0.1:8700";
+/** What a browser sends with a frame's own page load, and with that page's requests. */
+const frameLoad = (site: string) => ({ "sec-fetch-site": site, "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" });
+const OWN_PAGE = { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" };
+const policyOf = (r: Response) => r.headers.get("content-security-policy");
+
+/** A frame as the shell opens it on `target`; `site`: what the browser says of the panel and the app. `request` sends its cookie, nothing else. */
+async function frame(gateway: PackageGateway, target: Parameters<PackageGateway["open"]>[0], opts: { site?: string; panel?: string; port?: number; cookie?: string; path?: string } = {}) {
+  const url = new URL((await gateway.open(target, opts.path ?? "/", { frame: opts.panel ?? PANEL })).url);
+  const at = (path: string, headers: Record<string, string>, init: RequestInit = {}) => {
+    const local = new URL(path, url); local.protocol = "http:"; local.hostname = "127.0.0.1";
+    if (opts.port) local.port = String(opts.port);
+    return fetch(local, { ...init, redirect: "manual", headers: { host: url.host, ...headers } });
+  };
+  const ticket = () => at(url.pathname + url.search, { ...frameLoad(opts.site ?? "cross-site"), ...(opts.cookie ? { cookie: opts.cookie } : {}) });
+  const response = await ticket();
+  const cookie = response.headers.get("set-cookie")?.split(";", 1)[0] ?? "";
+  return { url, at, ticket, response, html: await response.text(), cookie, request: (path: string, headers: Record<string, string>, init?: RequestInit) => at(path, { cookie, ...headers }, init) };
+}
+
+test("a framed app opens inside the panel that asked and nowhere else, with a session of its own", async () => {
+  const m = await machine("framed");
+  const target = { app: "notes", spaceId: m.connections.spaceId };
+  const f = await frame(m.gateway, target, { path: "/api/echo?day=1" });
+  expect(f.response.status).toBe(200);
+  expect(policyOf(f.response)).toEndWith(`frame-ancestors ${PANEL}`);
+  expect(f.html).toContain('location.replace("/api/echo?day=1")');
+  const set = f.response.headers.get("set-cookie")!;
+  for (const part of ["__Host-", "HttpOnly", "Secure", "Path=/", "SameSite=None", "Partitioned"]) expect(set).toContain(part);
+  // The page, what it loads and what it writes carry the policy.
+  const page = await f.request("/api/echo", frameLoad("same-origin"));
+  expect(page.status).toBe(200);
+  expect(policyOf(page)).toBe(`frame-ancestors 'self' ${PANEL}`);
+  expect(await page.json()).toMatchObject({ cookie: null });
+  const write = await f.request("/api/echo", { ...OWN_PAGE, origin: f.url.origin }, { method: "POST", body: "x" });
+  expect(await write.json()).toMatchObject({ method: "POST", body: "x" });
+  expect(policyOf(write)).toBe(`frame-ancestors 'self' ${PANEL}`);
+  expect((await f.request("/cookies", OWN_PAGE)).headers.getSetCookie()).toHaveLength(2);
+  expect((await f.request("/_space/package-frame", OWN_PAGE)).status).toBe(204);
+  m.gateway.barScript = (_req, embedder) => new Response(`bar for ${embedder}`);
+  expect(await (await f.request("/_space/bar.js", OWN_PAGE)).text()).toBe(`bar for ${PANEL}`);
+  // One site: the browser itself keeps the cookie from every other one.
+  const near = (await frame(m.gateway, target, { site: "same-site", panel: "https://hub.example.com" })).response.headers.get("set-cookie")!;
+  expect(near).toContain("SameSite=Strict"); expect(near).not.toContain("Partitioned");
+});
+
+test("a framed session counts only for what the app's own page asks", async () => {
+  const m = await machine("own");
+  const f = await frame(m.gateway, { app: "notes", spaceId: m.connections.spaceId });
+  // Another site, or another app of this machine: framing it, sending it somewhere, reading and writing. The app is never asked.
+  for (const site of ["cross-site", "same-site"]) {
+    const framed = await f.request("/api/echo", frameLoad(site));
+    expect(framed.status).toBe(401);
+    expect(policyOf(framed)).toEndWith(`frame-ancestors ${PANEL}`);
+    expect((await f.request("/api/echo", { ...frameLoad(site), "sec-fetch-dest": "document" })).status).toBe(401);
+    expect((await f.request("/api/echo", { ...OWN_PAGE, "sec-fetch-site": site })).status).toBe(401);
+  }
+  for (const origin of ["http://localhost:9999", "null", PANEL]) expect((await f.request("/api/echo", { ...OWN_PAGE, origin }, { method: "POST" })).status).toBe(401);
+  // Typed into the address bar, or from a client that is no browser.
+  expect((await f.request("/api/echo", { ...frameLoad("none"), "sec-fetch-dest": "document" })).status).toBe(401);
+  expect((await f.request("/api/echo", {})).status).toBe(401);
+});
+
+test("a framed ticket is good once, in a frame only; a tab spends it", async () => {
+  const m = await machine("ticket");
+  const target = { app: "notes", spaceId: m.connections.spaceId };
+  const f = await frame(m.gateway, target);
+  expect((await f.ticket()).status).toBe(403);
+  for (const headers of [{ ...frameLoad("cross-site"), "sec-fetch-dest": "document" }, { ...OWN_PAGE }, frameLoad("none"), {}]) {
+    const { url } = await m.gateway.open(target, "/", { frame: PANEL });
+    const at = new URL(url), send = (h: Record<string, string>) => f.at(at.pathname + at.search, h);
+    const refused = await send(headers);
+    expect(refused.status).toBe(403); expect(refused.headers.get("set-cookie")).toBeNull();
+    expect((await send(frameLoad("cross-site"))).status).toBe(403);
+  }
+});
+
+test("a framed cookie is neither an ordinary session nor another app's, and an ordinary one opens as before", async () => {
+  const m = await machine("kinds");
+  const target = { app: "notes", spaceId: m.connections.spaceId };
+  const f = await frame(m.gateway, target), b = await browser(m.gateway, target);
+  const token = f.cookie.split("=")[1]!.split(".")[0]!, ordinary = b.cookie.split("=")[1]!;
+  expect((await b.request("/api/echo", { headers: { ...OWN_PAGE, cookie: `__space_package_session=${token}` } })).status).toBe(401);
+  expect((await b.request("/api/echo", { headers: { ...OWN_PAGE, cookie: f.cookie.replace(token, ordinary) } })).status).toBe(401);
+  const page = await b.request("/api/echo");
+  expect(page.status).toBe(200); expect(policyOf(page)).toBeNull();
+  // Both in one browser (one domain): a tab is as it was, the frame's page has the frame's policy, and no app sees either cookie.
+  const both = { cookie: `${b.cookie}; mine=1; ${f.cookie}` };
+  expect(policyOf(await b.request("/api/echo", { headers: { ...both, ...frameLoad("same-origin"), "sec-fetch-dest": "document" } }))).toBeNull();
+  const inside = await b.request("/api/echo", { headers: { ...both, ...frameLoad("same-origin") } });
+  expect(policyOf(inside)).toContain(PANEL); expect(await inside.json()).toMatchObject({ cookie: "mine=1" });
+  // Another installation of the same app, on this gateway's other origins.
+  const other = await machine("other", { publicBase: "https://apps.test" });
+  const g = await frame(other.gateway, { app: "notes", spaceId: other.connections.spaceId }, { port: other.port });
+  expect((await g.request("/api/echo", OWN_PAGE)).status).toBe(200);
+  expect((await g.at("/api/echo", { ...OWN_PAGE, cookie: f.cookie })).status).toBe(401);
+  await other.gateway.open({ app: "notes", spaceId: other.connections.spaceId }, "/", { local: true });
+  expect((await g.at("/api/echo", { ...OWN_PAGE, cookie: g.cookie, host: g.url.host.replace("apps.test", `localhost:${other.port}`) })).status).toBe(401);
+});
+
+test("a frame whose session ended says so to its panel alone, also after a restart; opened again it keeps a live one", async () => {
+  const m = await machine("ended");
+  const target = { app: "notes", spaceId: m.connections.spaceId };
+  const f = await frame(m.gateway, target);
+  const again = await frame(m.gateway, target, { cookie: f.cookie });
+  expect(again.cookie).toBe(f.cookie);
+  const other = await frame(m.gateway, target, { cookie: f.cookie, panel: "http://localhost:8700" });
+  expect(other.cookie).not.toBe(f.cookie);
+  expect(policyOf(await f.request("/api/echo", { ...frameLoad("same-origin"), cookie: `${f.cookie}; ${other.cookie}` }))).toBe(`frame-ancestors 'self' ${PANEL} http://localhost:8700`);
+  // A new process knows neither the origin nor the session.
+  const next = await machine("next");
+  const lost = (headers: Record<string, string>) => fetch(`http://127.0.0.1:${next.port}/a?b=1`, { headers: { host: f.url.host.replace(/:\d+$/, `:${next.port}`), ...headers } });
+  const page = await lost({ ...frameLoad("same-origin"), cookie: f.cookie });
+  expect(page.status).toBe(401);
+  expect(policyOf(page)).toEndWith(`frame-ancestors ${PANEL}`);
+  expect(await page.text()).toContain('"state":"ended"');
+  const stream = await lost({ ...OWN_PAGE, accept: "text/event-stream", cookie: f.cookie });
+  expect([stream.status, await stream.text()]).toEqual([200, "retry: 2000\n\n"]);
+  expect((await lost({ ...OWN_PAGE, accept: "text/event-stream" })).status).toBe(401);
+  // A request of the page, a tab, no cookie, or one naming no panel: the plain answer, as before.
+  const evil = f.cookie.replace(/\..*$/, `.${Buffer.from("http://evil.example").toString("base64url")}`);
+  const broken = f.cookie.replace(/\..*$/, `.${Buffer.from("https://a.example;script-src *").toString("base64url")}`);
+  for (const headers of [{ ...OWN_PAGE, cookie: f.cookie }, { ...frameLoad("none"), "sec-fetch-dest": "document", cookie: f.cookie }, frameLoad("same-origin"), { ...frameLoad("same-origin"), cookie: evil }, { ...frameLoad("same-origin"), cookie: broken }]) {
+    const plain = await lost(headers);
+    expect([plain.status, await plain.text(), policyOf(plain)]).toEqual([401, "Open this application from Space", null]);
+  }
+});
+
+test("a framed app's socket opens for its own origin only", async () => {
+  const m = await machine("socket");
+  const f = await frame(m.gateway, { app: "notes", spaceId: m.connections.spaceId });
+  const socket = (origin: string) => new Promise<string>((resolve) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${m.port}/socket`, { headers: { host: f.url.host, origin, cookie: f.cookie } } as unknown as string[]);
+    ws.onopen = () => ws.send("hi"); ws.onmessage = (e) => { resolve(String(e.data)); ws.close(); }; ws.onerror = () => resolve("refused");
+  });
+  expect(await socket(f.url.origin)).toBe("hi");
+  expect(await socket("http://localhost:9999")).toBe("refused");
+  expect(await socket(PANEL)).toBe("refused");
+});
+
+test("a framed app over a connection opens at its owner for the asking panel, ends with the grant, and goes through this Space when the owner is older", async () => {
+  const owner = await machine("owner", { publicBase: "https://apps.owner.test" }), opener = await machine("opener");
+  const l = await link(owner, opener);
+  const f = await frame(opener.gateway, l.target, { port: owner.port });
+  expect(f.url.hostname).toEndWith(".apps.owner.test");
+  expect(l.sent).toEqual([{ operation: "open", app: "notes", path: "/", frame: PANEL }]);
+  expect(policyOf(await f.request("/api/echo", frameLoad("same-origin")))).toBe(`frame-ancestors 'self' ${PANEL}`);
+  owner.connections.update(l.incoming.id, { apps: [] });
+  expect((await f.request("/api/echo", OWN_PAGE)).status).toBe(401);
+  expect(await (await f.request("/api/echo", frameLoad("same-origin"))).text()).toContain('"state":"ended"');
+  for (const bad of ["https://a.example/x", "http://a.example", "https://a.example; script-src *", "*", 1]) expect((await owner.gateway.openFor(l.incoming.id, "notes", "/", { frame: bad })).status).toBe(400);
+
+  const old = await machine("old", { publicBase: "https://apps.old.test", open: async (_c, meta) => { if ("frame" in meta) throw new Error("request.frame is unsupported"); return Response.json({ url: "https://unused.test" }); } });
+  const third = await machine("third");
+  const l2 = await link(old, third);
+  for (let i = 0; i < 2; i++) {
+    const g = await frame(third.gateway, l2.target);
+    expect(g.url.hostname).toEndWith(".localhost");
+    expect(await (await g.request("/api/echo", OWN_PAGE)).json()).toMatchObject({ label: "old" });
+  }
+  // Asked once: the key it does not know is remembered.
+  expect(l2.sent).toHaveLength(1);
 });

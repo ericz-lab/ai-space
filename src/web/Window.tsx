@@ -16,7 +16,7 @@
  *
  * The pure rules are in window-rules.ts.
  */
-import { type ElementType, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ElementType, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Glyph } from "./Glyph.tsx";
 import { useLang } from "./i18n.ts";
@@ -164,6 +164,8 @@ export type WindowProps = {
   /** Shows the back button at the head's left. */
   onBack?: () => void;
   backLabel?: string;
+  /** What a framed page puts in the shell's bar, between the title and the actions (shell/AppBar.tsx). */
+  bar?: ReactNode;
   /** The head's right side, before the close button. */
   actions?: ReactNode;
   /** A step back inside the window on Escape; true when it took one (or the key belongs to what is inside). */
@@ -247,6 +249,40 @@ export function Window(p: WindowProps) {
   if (!shown && !p.keepMounted) return null;
 
   const Surface = (p.as ?? "div") as ElementType;
+  if (info.embedded) {
+    // A region of the shell: its content and head, nothing that floats. `overlayRef` stays empty, so no focus is taken.
+    if (!shown && !p.keepMounted) return null;
+    return (
+      <Surface
+        ref={surfaceRef}
+        className={`${p.className ? `${p.className} ` : ""}win win-embedded`}
+        role="region"
+        {...(p.head === "none" ? { "aria-label": p.title } : { "aria-labelledby": titleId })}
+        tabIndex={-1}
+        style={shown ? undefined : { display: "none" }}
+        onKeyDown={(e: ReactKeyboardEvent<HTMLElement>) => {
+          // A dialog drawn over the page bubbles through React only: its Escape is its own.
+          if (e.key === "Escape" && !e.defaultPrevented && e.currentTarget.contains(e.target as Node) && p.onEscape?.()) e.preventDefault();
+        }}
+      >
+        {p.head === "none" ? null : (
+          <div className="win-head">
+            {p.onBack && <IconButton icon="back" label={p.backLabel ?? t("common.back")} className="win-back" onClick={() => p.onBack?.()} />}
+            {info.icon}
+            <div className="win-heading">
+              <h2 className="win-title" id={titleId} title={p.title}>
+                {p.title}
+              </h2>
+              {p.subtitle ? <span className="win-sub">{p.subtitle}</span> : null}
+            </div>
+            {p.bar}
+            {p.actions && <div className="win-actions">{p.actions}</div>}
+          </div>
+        )}
+        {p.children}
+      </Surface>
+    );
+  }
   const close = <IconButton icon="close" label={t("common.close")} className={p.head === "none" ? "win-close win-x" : "win-close"} onClick={() => p.onClose()} />;
   return (
     <div

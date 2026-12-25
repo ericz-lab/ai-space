@@ -70,8 +70,12 @@ type Shot = {
   local?: boolean;
   /** The fake Space has the package app Decks on an origin of its own (fake-space.ts `appOrigin`). */
   appOrigin?: boolean;
+  /** The Space has the new shell (dev/fake-shell.ts). */
+  shell?: boolean;
   /** The fake Space has the app Files, each way to download a file (dev/fake-files.ts). */
   files?: boolean;
+  /** The window's size; 1280x800 when not given. */
+  size?: string;
   /** More flags for the run. */
   extra?: string[];
   /** Saved client settings (config/desktop-settings.json). */
@@ -96,7 +100,7 @@ type Shot = {
 async function shot(name: string, s: Shot): Promise<void> {
   if (only && !only.test(name)) return;
   const mode = s.mode ?? "ready";
-  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local, appOrigin: !!s.appOrigin, files: !!s.files, ...(s.latency ? { latency: s.latency } : {}) });
+  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local, appOrigin: !!s.appOrigin, files: !!s.files, shell: !!s.shell, ...(s.latency ? { latency: s.latency } : {}) });
   if (fake && s.targets) fake.voice.targets = captureTargets(s.targets);
   const userData = await mkdtemp(join(tmpdir(), "ai-space-shot-"));
   try {
@@ -129,7 +133,7 @@ async function shot(name: string, s: Shot): Promise<void> {
         `--downloads=${join(userData, "Downloads")}`,
         ...(s.theme === "settings" ? [] : [`--theme=${s.theme ?? "light"}`]),
         ...(s.lang === "settings" ? [] : [`--lang=${s.lang ?? lang}`]),
-        "--size=1280x800",
+        `--size=${s.size ?? "1280x800"}`,
         ...(localFlags.some((f) => f.startsWith("--local-ports=")) ? [] : [`--local-ports=${NO_SPACE}`]),
         ...localFlags,
         `--shot-wait=${s.quickChat || s.quickOrder || s.permissionHelper ? 60_000 : (s.wait ?? 1200)}`,
@@ -220,6 +224,16 @@ for (const theme of ["light", "dark"] as const) {
 // The permission helper beside a made-up System Settings that moves and quits: it prints where it stands, and saves no picture.
 if (process.platform === "darwin") await shot("drive-permission-helper", { permissionHelper: "drive" });
 // Flows, driven as a person would, each ending in a picture of where it got to.
+// The new shell as the panel (src/main/drive/shell.ts): every way in and out, the sign-ins, and its places.
+await shot("drive-shell", { shell: true, drive: "shell", appOrigin: true, theme: "settings", lang: "settings", settings: { language: "en", appearance: "system" } });
+await shot("drive-shell-signin-builtin", { shell: true, mode: "builtin", drive: "shell-signin-builtin" });
+await shot("drive-shell-signin-access", { shell: true, mode: "access", drive: "shell-signin-access" });
+await shot("drive-shell-offline", { shell: true, drive: "shell-offline" });
+for (const state of ["away", "unreachable"]) await shot(`shell-${state}`, { shell: true, drive: `shell-${state}` });
+for (const theme of ["light", "dark"] as const) for (const place of ["home", "decks", "tabs", "client-settings"]) await shot(`shell-${place}-${theme}`, { shell: true, appOrigin: true, theme, drive: `shell-${place}` });
+for (const place of ["home", "settings", "client-settings", "inbox"]) await shot(`shell-${place}-zh`, { shell: true, lang: "zh", drive: `shell-${place}` });
+await shot("shell-narrow", { shell: true, drive: "shell-home", size: "820x620" });
+for (const platform of ["win32", "linux"] as const) await shot(`shell-tabs-${platform}`, { shell: true, platform, drive: "shell-tabs" });
 await shot("drive-signin-builtin", { mode: "builtin", drive: "signin-builtin" });
 await shot("drive-signin-access", { mode: "access", drive: "signin-access" });
 await shot("drive-signin-both", { mode: "both", drive: "signin-both" });

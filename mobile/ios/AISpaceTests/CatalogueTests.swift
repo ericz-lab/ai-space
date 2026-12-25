@@ -563,7 +563,7 @@ struct AppBrowserTests {
         let url = first.url.appendingPathComponent("reader")
         model.open(url, title: "Reader", key: "reader", in: first)
         let reader = try #require(model.page)
-        reader.session.webView.loadHTMLString("<body style='height:4000px'><input id='draft' value='unsent'></body>", baseURL: first.url)
+        reader.session.webView.loadHTMLString("<body style='height:4000px'><input id='draft' value='unsent'></body>", baseURL: url)
         for _ in 0..<100 {
             if (try? await reader.session.webView.evaluateJavaScript("document.getElementById('draft').value")) as? String == "unsent" { break }
             try await Task.sleep(for: .milliseconds(20))

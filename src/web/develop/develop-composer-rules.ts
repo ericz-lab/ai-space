@@ -1,6 +1,6 @@
 import { array, decodeValue, nullable, number, object, optional, string } from "../../space/decode.ts";
 import type { ChatImage } from "../chat-images.ts";
-import type { SessionView } from "./develop-api.ts";
+import type { SessionKey, SessionView } from "./develop-api.ts";
 import { isRunning } from "./develop-rules.ts";
 
 /**
@@ -206,7 +206,7 @@ const draftDecoder = object({
   lostImages: optional(number),
 });
 
-export const draftKey = (session: number) => `develop.draft.${session}`;
+export const draftKey = (session: SessionKey) => `develop.draft.${session}`;
 
 /** Pictures above this many characters are not kept with the draft, only counted: `localStorage` is small. */
 export const DRAFT_IMAGE_CHARS = 1_500_000;
@@ -233,8 +233,8 @@ export function decodeDraft(raw: string | null): Draft {
 // ---------------------------------------------------------------- what is kept per session besides the draft
 
 /** The prompts sent from this page, the commands and the context report last read, per session. */
-export const sentKey = (session: number) => `develop.sent.${session}`;
-export const reportKey = (session: number) => `develop.report.${session}`;
+export const sentKey = (session: SessionKey) => `develop.sent.${session}`;
+export const reportKey = (session: SessionKey) => `develop.report.${session}`;
 
 const sentDecoder = array(string);
 const reportDecoder = object({

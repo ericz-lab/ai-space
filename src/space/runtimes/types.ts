@@ -205,6 +205,18 @@ export type ChatTurn = {
    * makes them writable where its sandbox writes at all (edit files); other runtimes ignore them.
    */
   addDirs?: string[];
+  /**
+   * Directories outside `cwd` that count as part of it: read, and written under the turn's own write tier, asking
+   * where it asks (an app's source, for the agent of the installed app). Claude Code gets `--add-dir` alone; Codex
+   * makes them writable where its sandbox writes at all; other runtimes ignore them.
+   */
+  workDirs?: string[];
+  /**
+   * `space` commands (`space app build`) the turn may run with no question from the runtime, because ai-space asks about
+   * them itself (docs/permissions.md#switches). For a runtime without `allowedTools`: Codex's live chat says yes to a
+   * plain call of one (plain-command.ts), which its sandbox would otherwise keep from the Space.
+   */
+  spaceCommands?: readonly string[];
   env?: Record<string, string | undefined>;
   /**
    * The client answers approvals and may add messages while the turn runs: the turn goes to a
@@ -236,9 +248,10 @@ export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number];
  * How far an `allow` reaches when the request offers more than once (its `scopes` in the
  * `approval_request` event): `session` allows the same kind of action for the rest of the
  * conversation's process (Claude Code's `permission_suggestions` applied to the session, Codex's
- * `acceptForSession`).
+ * `acceptForSession`). `always` is offered only by ai-space's own questions (`RunRegistry.askPerson`):
+ * it changes the agent's permissions (docs/permissions.md), and no runtime ever gets it.
  */
-export const APPROVAL_SCOPES = ["session"] as const;
+export const APPROVAL_SCOPES = ["session", "always"] as const;
 export type ApprovalScope = (typeof APPROVAL_SCOPES)[number];
 
 /**

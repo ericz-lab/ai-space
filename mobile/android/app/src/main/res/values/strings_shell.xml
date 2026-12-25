@@ -54,4 +54,8 @@
     <string name="shell_move_other_side">Move to Other Side</string>
     <string name="shell_dismiss_page_controls">Dismiss page controls</string>
     <string name="shell_web_panel">Web Panel</string>
+
+    <string name="shell_spaces">Spaces</string>
+    <string name="shell_on_this_phone">On this phone</string>
+    <string name="shell_sign_in_to">Sign in to %1$s</string>
 </resources>

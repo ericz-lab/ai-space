@@ -25,6 +25,8 @@ export type PeerSnapshot = {
   services: ServiceView[];
   widgets: WidgetView[];
   agents: AgentView[];
+  /** The assistants of the peer's apps that declare no agent (agents/implicit.ts); absent from an older peer, which has none. */
+  implicitAgents?: AgentView[];
   /** Whether the peer offers a terminal to the hub (docs/terminal.md). */
   terminal: boolean;
   /** Whether the peer offers its screen to the hub (docs/desktop.md); absent or false from an older peer. */
@@ -71,6 +73,8 @@ export type PeerClientOptions = {
   now?: () => number;
   /** Called with the events pulled from the peer after each refresh, oldest first, as inputs ready to publish here. */
   onEvents?: (peer: string, events: EventInput[]) => void;
+  /** Called when a chat turn forwarded to the peer started there: its conversations changed (conversations/peers.ts). */
+  onTurn?: (peer: string) => void;
 };
 
 export type PeerHealth = "ok" | "down";
@@ -284,9 +288,11 @@ export class PeerClient {
     // Bytes, not text: a forwarded call may carry a recording or an image, and decoding one as UTF-8 destroys it.
     if (req.method !== "GET" && req.method !== "HEAD") init.body = await req.arrayBuffer();
     const up = await this.send(path, init);
-    // A chat turn's run id rides along, so the browser can reattach to it or stop it on the peer.
+    // A chat turn's run id rides along, so the browser can reattach to it or stop it on the peer; so does its conversation, as this hub names it.
     const runId = up.headers.get("x-run-id");
-    return new Response(up.body, { status: up.status, headers: { "content-type": up.headers.get("content-type") ?? "application/octet-stream", "cache-control": "no-store", ...(runId ? { "x-run-id": runId } : {}) } });
+    const conversation = up.headers.get("x-conversation-id");
+    if (runId && req.method === "POST") this.opts.onTurn?.(this.name);
+    return new Response(up.body, { status: up.status, headers: { "content-type": up.headers.get("content-type") ?? "application/octet-stream", "cache-control": "no-store", ...(runId ? { "x-run-id": runId } : {}), ...(conversation ? { "x-conversation-id": `${this.name}/${conversation}` } : {}) } });
   }
 
   /** A request of this space's own to the peer's `/api/peer/...` path (forwarded model calls); JSON unless the caller asks for something else (a stream). */
@@ -398,6 +404,7 @@ export function parseSnapshot(j: unknown): PeerSnapshot {
     services: o.services as ServiceView[],
     widgets: o.widgets as WidgetView[],
     agents: o.agents as AgentView[],
+    ...(Array.isArray(o.implicitAgents) ? { implicitAgents: o.implicitAgents as AgentView[] } : {}),
     terminal: o.terminal === true,
     desktop: o.desktop === true,
     pages: o.pages === true,

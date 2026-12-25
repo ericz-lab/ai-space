@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { liveFingerprint, LIVE_STOP_GRACE_MS, agentQuestions, PendingApprovals, questionAnswers, readLines, tail, rememberCall, type LiveProcess } from "./live.ts";
 import type { AgentQuestion, ApprovalDecision, ApprovalScope, ChatCallbacks, ChatHandle, ChatTurn, QuestionAnswers, SteerInput } from "./types.ts";
+import { isPlainCall } from "./plain-command.ts";
 import { clipOutput } from "./tool-text.ts";
 
 /**
@@ -12,6 +13,8 @@ import { clipOutput } from "./tool-text.ts";
  *
  * - Approvals: the thread runs with `approvalPolicy: "on-request"` (unless the tier is "all
  *   permissions"), so a command or edit outside the sandbox becomes a request to the host.
+ *   A plain call of one of the turn's `spaceCommands` is let through: ai-space asks about it itself.
+ * - The run token: Codex keeps variables named TOKEN from the commands it runs, so the turn's is set for the thread.
  * - Questions: `request_user_input`, which Codex otherwise offers only in plan mode, is enabled for
  *   every turn; its questions reach the panel as an approval request with `questions`.
  * - Steering: `turn/steer` adds input to the running turn; it fails once the turn has ended.
@@ -24,7 +27,7 @@ type Sandbox = { mode: "read-only" | "workspace-write" | "danger-full-access"; p
 export function codexLivePolicy(permissionMode: string | undefined, addDirs: string[] = []): { approvalPolicy: "on-request" | "never"; sandbox: Sandbox } {
   if (permissionMode === "bypassPermissions") return { approvalPolicy: "never", sandbox: { mode: "danger-full-access", policy: { type: "dangerFullAccess" } } };
   if (permissionMode === "acceptEdits") {
-    // The turn's extra directories (its memory) join the workspace as writable roots.
+    // The turn's extra directories (its memory, its app's source) join the workspace as writable roots.
     return { approvalPolicy: "on-request", sandbox: { mode: "workspace-write", policy: { type: "workspaceWrite", writableRoots: [...addDirs], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false } } };
   }
   const readOnly = { mode: "read-only" as const, policy: { type: "readOnly", networkAccess: false } };
@@ -37,6 +40,7 @@ type Item = { type?: string; id?: string; text?: string; command?: string; aggre
 
 type Turn = {
   cb: ChatCallbacks;
+  spaceCommands: readonly string[];
   id: string | null;
   /** The turn's own message item has not shown up yet. */
   ownPending: boolean;
@@ -106,7 +110,7 @@ export class CodexLive implements LiveProcess {
   turn(turn: ChatTurn, cb: ChatCallbacks): ChatHandle {
     // A new thread starts from nothing; a resumed or forked one from what Codex reports, once it has.
     const base = this.tokens?.total ?? (this.first.sessionId ? undefined : NO_TOKENS);
-    const t: Turn = { cb, id: null, ownPending: true, stopping: false, ...(base ? { base } : {}) };
+    const t: Turn = { cb, spaceCommands: turn.spaceCommands ?? [], id: null, ownPending: true, stopping: false, ...(base ? { base } : {}) };
     this.current = t;
     this.approvals = new PendingApprovals((event) => cb.onEvent(JSON.stringify(event)));
     void (async () => {
@@ -116,7 +120,7 @@ export class CodexLive implements LiveProcess {
       cb.onSession?.(threadId);
       cb.onEvent(JSON.stringify({ type: "system", subtype: "init", session_id: threadId, model: turn.model ?? "codex" }));
       if (t.stopping) return this.endTurn("stopped");
-      const { approvalPolicy, sandbox } = codexLivePolicy(turn.permissionMode, turn.addDirs);
+      const { approvalPolicy, sandbox } = codexLivePolicy(turn.permissionMode, [...(turn.addDirs ?? []), ...(turn.workDirs ?? [])]);
       const result = await this.call("turn/start", {
         threadId,
         input: await this.input(turn),
@@ -202,13 +206,14 @@ export class CodexLive implements LiveProcess {
     await this.call("initialize", { clientInfo: { name: "ai_space", title: "ai-space", version: "1.0" } });
     this.write({ method: "initialized", params: {} });
     const t = this.first;
-    const { approvalPolicy, sandbox } = codexLivePolicy(t.permissionMode, t.addDirs);
+    const { approvalPolicy, sandbox } = codexLivePolicy(t.permissionMode, [...(t.addDirs ?? []), ...(t.workDirs ?? [])]);
     const params = {
       cwd: t.cwd,
       approvalPolicy,
       sandbox: sandbox.mode,
       ...(t.model ? { model: t.model } : {}),
       ...(t.systemPrompt ? { developerInstructions: t.systemPrompt } : {}),
+      ...(t.env?.SPACE_RUN_TOKEN ? { config: { shell_environment_policy: { set: { SPACE_RUN_TOKEN: t.env.SPACE_RUN_TOKEN } } } } : {}),
     };
     // A rewound conversation (docs/develop.md#checkpoints-and-rewind) is a copy through an earlier turn: `lastTurnId`.
     const result = t.sessionId ? await this.call(t.fork ? "thread/fork" : "thread/resume", { threadId: t.sessionId, ...(t.fork && t.resumeAt ? { lastTurnId: t.resumeAt } : {}), ...params }) : await this.call("thread/start", params);
@@ -268,6 +273,7 @@ export class CodexLive implements LiveProcess {
       if (kind) return this.write({ id: m.id, result: { decision: "decline" } });
       return this.write({ id: m.id, error: { code: -32601, message: `ai-space does not handle ${m.method}` } });
     }
+    if (kind === "command" && isPlainCall(String(p.command ?? ""), t.spaceCommands)) return this.write({ id: m.id, result: { decision: "accept" } });
     const reason = typeof p.reason === "string" && p.reason ? { detail: p.reason.slice(0, 2000) } : {};
     const id = `codex-${String(m.id)}`;
     if (kind === "question") {

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Entry } from "../core/catalogue.ts";
 import { WINDOWS } from "../../../../src/web/panel-link.ts";
 import { t } from "./i18n.ts";
-import { builtinOf, builtinPage, BUILTIN_PAGES, chatPath, isDirectUrl, isSpaceUrl, type OpenAction, openEntry, openLink, PAGE_WORDS, pageFragment, pageTabId, reportedPage, tabFragment, panelAddress, panelUrl, routeUrl } from "./open.ts";
+import { appHome, builtinOf, builtinPage, BUILTIN_PAGES, chatPath, isDirectUrl, isSpaceUrl, type OpenAction, openEntry, openLink, PAGE_WORDS, pageFragment, pageTabId, reportedPage, tabFragment, panelAddress, panelUrl, routeUrl } from "./open.ts";
 
 
 describe("apps and agents", () => {
@@ -21,6 +21,32 @@ describe("apps and agents", () => {
   test("an agent opens its floating chat in the panel, as its tile does in a browser, with a draft that is never sent", () => {
     expect(openEntry({ kind: "agent", ref: "notes/writer", title: "Writer" } as Entry, ctx)).toEqual({ kind: "panel", path: "/#chat=notes%2Fwriter" });
     expect(chatPath("a/b", "hi there")).toBe("/#chat=a%2Fb&text=hi+there");
+  });
+});
+
+describe("the new shell", () => {
+  const link = (ref: string, link: string) => ({ kind: "app", ref, title: ref, link }) as Entry;
+  const apps = [link("notes", "https://notes.example.com/?lang={lang}"), link("decks", "/_space/apps/decks/"), link("mail", "https://mail.example.org/"), link("mac/todo", "/_space/open/mac/todo")];
+  const ctx = { space: "https://space.example.com", lang: "en", apps };
+  const tab = (id: string, url: string): OpenAction => ({ kind: "tab", id, title: "", url });
+  test("an app asked for from outside opens inside it by its first page; any other page of it, in its tab", () => {
+    expect(appHome(openEntry(apps[0]!, ctx), ctx)).toBe("notes");
+    expect(appHome(openEntry(apps[1]!, ctx), ctx)).toBe("decks");
+    expect(appHome(tab("app:notes", "https://notes.example.com"), ctx)).toBe("notes");
+    expect(appHome(tab("app:notes", "https://notes.example.com/week/3"), ctx)).toBeNull();
+    expect(appHome(tab("app:gone", "https://notes.example.com/"), ctx)).toBeNull();
+  });
+  test("an app the shell cannot frame keeps its tab", () => {
+    expect(appHome(tab("app:mail", "https://mail.example.org/"), ctx)).toBeNull();
+    expect(appHome(tab("app:mac/todo", "https://space.example.com/_space/open/mac/todo"), ctx)).toBeNull();
+    const plain = { ...ctx, space: "http://192.168.1.5:8700" };
+    expect(appHome(tab("app:decks", "http://192.168.1.5:8700/_space/apps/decks/"), plain)).toBeNull();
+    expect(appHome(tab("app:decks", "http://127.0.0.1:8700/_space/apps/decks/"), { ...ctx, space: "http://127.0.0.1:8700" })).toBe("decks");
+  });
+  test("its own addresses are the panel's: the page itself, and a place in it", () => {
+    expect(panelAddress("/next")).toEqual({ hash: null });
+    expect(panelAddress("/#/talk/7")).toEqual({ hash: "/talk/7" });
+    expect(panelAddress("/next#page=inbox")).toMatchObject({});
   });
 });
 

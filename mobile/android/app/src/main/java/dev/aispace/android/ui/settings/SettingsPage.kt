@@ -231,8 +231,15 @@ fun SettingsPage(
         }
     }
 
+    SignOutDialog(model, connection)
+    ServiceConfirmation(statusStore, scope) { settings.refresh() }
+}
+
+@Composable
+internal fun SignOutDialog(model: AppModel, connection: Connection) {
     if (model.confirmingSignOut) {
         AlertDialog(
+            containerColor = AiTheme.tokens.solid,
             onDismissRequest = { model.confirmingSignOut = false },
             title = { Text(stringResource(R.string.settings_sign_out_title, connection.name)) },
             text = { Text(stringResource(R.string.settings_sign_out_detail)) },
@@ -247,7 +254,6 @@ fun SettingsPage(
             },
         )
     }
-    ServiceConfirmation(statusStore, scope) { settings.refresh() }
 }
 
 /** Texts the list needs outside composition (section headers are made in LazyListScope). */
@@ -349,22 +355,25 @@ internal fun RowScope.Labeled(label: String, value: String) {
 // This phone's Spaces
 
 private fun LazyListScope.spaces(model: AppModel, connection: Connection, connections: List<Connection>, strings: SettingsStrings) {
-    val rows = connections.map { c ->
+    section(
+        "spaces",
+        header = { stringResource(R.string.settings_spaces) },
+        footer = { Footer(stringResource(R.string.settings_spaces_footer)) },
+        rows = spaceRows(model, connection, connections, strings.selected),
+    )
+}
+
+/** The saved Spaces and Add a Space; the shell's sheet lists them too ([dev.aispace.android.ui.shell.SpacesSheet]). */
+internal fun spaceRows(model: AppModel, connection: Connection, connections: List<Connection>, selectedLabel: String) =
+    connections.map { c ->
         SettingsRow("space-${c.id}", content = {
-            SpaceRow(model, c, selected = c.id == connection.id, selectedLabel = strings.selected)
+            SpaceRow(model, c, selected = c.id == connection.id, selectedLabel = selectedLabel)
         })
     } + SettingsRow("add", onClick = { model.showingAdd = true }, content = {
         val t = AiTheme.tokens
         Icon(Icons.Filled.Add, contentDescription = null, tint = t.accent, modifier = Modifier.size(22.dp))
         Text(stringResource(R.string.settings_add_space), style = HomeType.body, color = t.accent)
     })
-    section(
-        "spaces",
-        header = { stringResource(R.string.settings_spaces) },
-        footer = { Footer(stringResource(R.string.settings_spaces_footer)) },
-        rows = rows,
-    )
-}
 
 /** A saved Space: a tap switches to it; its menu (or a long press) removes it from this phone. */
 @Composable
@@ -418,21 +427,9 @@ private fun LazyListScope.general(model: AppModel, hiddenWidgets: List<String>, 
             }),
             // Widgets removed from the panel are left out of every client's widgets, these screens' too.
             if (hiddenWidgets.isEmpty()) null else SettingsRow("hidden-widgets", onClick = onShowAgain, content = { HiddenWidgetsRow(hiddenWidgets.size) }),
-            SettingsRow("language", content = {
-                val context = LocalContext.current
-                val name = remember(Lang.current) {
-                    val locale = Locale.forLanguageTag(Lang.current)
-                    locale.getDisplayLanguage(locale).replaceFirstChar { it.titlecase(locale) }
-                }
-                Row(
-                    Modifier.weight(1f).clickable { openLanguageSettings(context) },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Labeled(stringResource(R.string.settings_language), name)
-                }
-            }),
+            languageRow(),
             SettingsRow("voice-language", content = { VoiceLanguageRow(model) }),
-            SettingsRow("pending-shares", content = { PendingSharesRow() }),
+            pendingSharesRow(),
         ),
     )
     card(
@@ -458,6 +455,25 @@ private fun LazyListScope.general(model: AppModel, hiddenWidgets: List<String>, 
         ),
     )
 }
+
+/** The app's own settings that are not the Space's, whichever its main screen is. */
+internal fun phoneRows() = listOf(pendingSharesRow(), languageRow())
+
+private fun pendingSharesRow() = SettingsRow("pending-shares", content = { PendingSharesRow() })
+
+private fun languageRow() = SettingsRow("language", content = {
+    val context = LocalContext.current
+    val name = remember(Lang.current) {
+        val locale = Locale.forLanguageTag(Lang.current)
+        locale.getDisplayLanguage(locale).replaceFirstChar { it.titlecase(locale) }
+    }
+    Row(
+        Modifier.weight(1f).clickable { openLanguageSettings(context) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Labeled(stringResource(R.string.settings_language), name)
+    }
+})
 
 /** Pictures shared to the app and not yet kept by a Space, to retry or delete (the share screen without a picture). */
 @Composable
@@ -907,19 +923,24 @@ private fun LazyListScope.account(model: AppModel, builtin: AccountSection) {
                 Icon(Icons.Outlined.Public, contentDescription = null, tint = t.accent, modifier = Modifier.size(22.dp))
                 Text(stringResource(R.string.settings_open_web_panel), style = HomeType.body, color = t.text, modifier = Modifier.weight(1f))
             }),
-            SettingsRow("sign-out", onClick = { model.confirmingSignOut = true }, content = {
-                Text(stringResource(R.string.settings_sign_out), style = HomeType.body, color = ThemeTokens.danger)
-            }),
+            signOutRow(model),
         ),
     )
 }
+
+/** Asks first ([SignOutDialog]). */
+internal fun signOutRow(model: AppModel) = SettingsRow("sign-out", onClick = { model.confirmingSignOut = true }, content = {
+    Text(stringResource(R.string.settings_sign_out), style = HomeType.body, color = ThemeTokens.danger)
+})
+
+internal fun aboutRows() = listOf(
+    SettingsRow("version", content = { Labeled(stringResource(R.string.settings_version), BuildConfig.VERSION_NAME) }),
+)
 
 private fun LazyListScope.about() {
     section(
         "about",
         header = { stringResource(R.string.settings_about) },
-        rows = listOf(
-            SettingsRow("version", content = { Labeled(stringResource(R.string.settings_version), BuildConfig.VERSION_NAME) }),
-        ),
+        rows = aboutRows(),
     )
 }

@@ -33,8 +33,11 @@ export type DelegationView = {
   from: { agent: string; session: string | null };
   to: { agent: string; role: string; title: string; machine: string; session: string | null; runId: string | null };
   state: DelegationState;
-  /** The permission the delegate runs with: the member's own, or Full passed on by a delegator running with Full. */
-  permission: "ask" | "edit" | "full";
+  /** The permission the delegate runs with (docs/orders.md#permission). */
+  permission: "plan" | "ask" | "edit" | "full";
+  /** A child's child: the delegation whose delegate started it, and the conversation all of it started from. */
+  parent?: number;
+  root?: { agent: string; session: string | null };
   orderId: number | null;
   /** The delegation it continued (same delegate session), if any. */
   continued: number | null;
@@ -44,13 +47,18 @@ export type DelegationView = {
   notes: DelegationNoteView[];
   /** How the result reached the delegator: added to its running turn, a new turn, or held (the limit of result-triggered turns). */
   delivered: "steered" | "turn" | "held" | null;
-  /** What the delegate waits on now (approvals and questions), one line each. */
+  /** What the delegate waits on now (approvals and questions), one line each; what one it started waits on, after that one's name. */
   asking: string[];
   /** A delegate on another machine (`to.machine`) whose machine does not answer: since when; null otherwise. */
   unreachableSince: string | null;
   /** A racer (docs/orders.md#race): its race, its lane (1 to 3) of `of`, and the model it ran on. */
   race?: { id: number; lane: number; of: number; model: string };
 };
+
+/** `to.role` of an agent that is not a member of the team: started by its id. */
+export const DIRECT_ROLE = "agent";
+/** What `space delegate` takes to start on the same one again: a member's role, else the agent's id. */
+export const delegateName = (to: { role: string; agent: string }) => (to.role === DIRECT_ROLE ? to.agent : to.role);
 
 /** The label a delegation is spoken of by: "Delegation #3". */
 export const delegationLabel = (id: number) => `Delegation #${id}`;

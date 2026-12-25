@@ -2,6 +2,7 @@ import type { AgentInfo } from "./api.ts";
 import { groupKeyOf } from "./agent-groups.ts";
 import { isSectionName } from "./settings-host.ts";
 import { linkedSession } from "./develop/develop-rules.ts";
+import { CLASSIC, FRONT, PANEL_PATH } from "./front.ts";
 import { BUILTINS } from "./screens.ts";
 
 /**
@@ -32,10 +33,12 @@ export const WINDOWS = BUILTINS;
  * fragment link the address is kept, and a reload shows the same page again. The floating chat's
  * "open in a new tab" button leads to `/?page=chat&agent=<id>&session=<sid>`: the chat as a page,
  * on that agent (found as a chat link's is) and, when a session is named, resuming it.
+ * The old panel at `/classic` (front.ts) keeps its own pages there; the shell reads such an address as
+ * a page of its own (shell-rules.ts `oldAddress`).
  */
 export type PanelPage = (typeof WINDOWS)[number];
-export const pageHref = (name: PanelPage) => `/?page=${name}`;
-export const chatHref = (agent: string, session?: string | null) => `/?page=chat&agent=${encodeURIComponent(agent)}${session ? `&session=${encodeURIComponent(session)}` : ""}`;
+export const pageHref = (name: PanelPage) => `${PANEL_PATH}?page=${name}`;
+export const chatHref = (agent: string, session?: string | null) => `${PANEL_PATH}?page=chat&agent=${encodeURIComponent(agent)}${session ? `&session=${encodeURIComponent(session)}` : ""}`;
 export function parsePanelPage(search: string): PanelPage | "chat" | null {
   const name = new URLSearchParams(search).get("page");
   return name === "chat" ? "chat" : (WINDOWS.find((w) => w === name) ?? null);
@@ -62,11 +65,11 @@ export function pageOrder(search: string): { order: number } | { group: number }
   return null;
 }
 /** The Orders page's address, on an order or a group when one is named. */
-export const orderPageHref = (to: { order?: number; group?: number }) => (to.order ? `/?page=orders&order=${to.order}` : to.group ? `/?page=orders&group=${to.group}` : pageHref("orders"));
+export const orderPageHref = (to: { order?: number; group?: number }) => (to.order ? `${PANEL_PATH}?page=orders&order=${to.order}` : to.group ? `${PANEL_PATH}?page=orders&group=${to.group}` : pageHref("orders"));
 /** The session a chat page resumes; null when it names none. */
 export const pageSession = (search: string) => (parsePanelPage(search) === "chat" ? new URLSearchParams(search).get("session")?.trim() || null : null);
-/** The page this tab was opened as; null in the launcher, and outside a browser. */
-export const PAGE: PanelPage | "chat" | null = typeof location === "undefined" ? null : parsePanelPage(location.search);
+/** The page this tab was opened as; null in the launcher, in the shell, and outside a browser. */
+export const PAGE: PanelPage | "chat" | null = typeof location === "undefined" || FRONT === "shell" ? null : parsePanelPage(location.search);
 
 /** The same cap as an `aispace://chat` link's text in the desktop clients. */
 export const MAX_DRAFT = 20_000;
@@ -118,6 +121,16 @@ export function parsePageLink(hash: string): PageLink | null {
   if (raw === "screen") return { to: "screen", n: null };
   const m = /^screen=([1-9]\d{0,2})$/.exec(raw);
   return m ? { to: "screen", n: Number(m[1]) } : null;
+}
+
+/**
+ * What a link made elsewhere (`/#order=12` of the inbox, `/?page=…` of a widget's row) is inside the
+ * panel at `/classic`, so a person who works there stays there; null for any other address.
+ */
+export function classicAddress(href: string, origin: string): string | null {
+  const u = URL.canParse(href, origin) ? new URL(href, origin) : null;
+  if (!u || u.origin !== origin || u.pathname !== "/") return null;
+  return parsePanelPage(u.search) || parsePanelLink(u.hash) || parsePageLink(u.hash) ? `${CLASSIC}${u.search}${u.hash}` : null;
 }
 
 /**

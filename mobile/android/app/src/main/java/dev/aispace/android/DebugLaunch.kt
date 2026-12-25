@@ -31,7 +31,8 @@ import dev.aispace.android.ui.theme.Appearance
  *   aispace.sign_out     1 signs the selected Space out two seconds later
  *   aispace.log_external 1 logs the addresses that would go to the browser instead of opening them
  *   aispace.app_menu     1 opens the app page's menu, for layout checks
- *   aispace.page_js      a script run in the open app page three seconds later
+ *   aispace.page_js      a script run in the open app page, or the shell's, three seconds later
+ *   aispace.classic      1 keeps the native launcher for this launch, though the Space has the shell
  *   aispace.style        light | dark (saved, as the Settings choice is)
  *   aispace.theme        a theme's id, for this launch only
  *
@@ -59,6 +60,7 @@ object DebugLaunch {
                 runCatching { ConnectionRules.normalize(address) }.getOrNull()?.let { model.add(s("connect_name") ?: "", it) }
             }
         }
+        if (s("classic") == "1") model.keepsLauncher = true
         s("screen")?.let { screen ->
             model.pagerID = screen
             if (s("edit_screen") == "1") model.editingScreen = screen
@@ -122,7 +124,7 @@ object DebugLaunch {
         if (s("log_external") == "1") model.openInBrowser = { Log.i(TAG, "to the browser $it") }
         s("page_js")?.let { js ->
             later.postDelayed({
-                model.page?.session?.webView?.evaluateJavascript(js) { Log.i(TAG, "page script: $it") }
+                (model.page?.session ?: model.selected?.takeIf { model.hasShell(it) }?.let { model.shell(it) })?.webView?.evaluateJavascript(js) { Log.i(TAG, "page script: $it") }
             }, 3000)
         }
         s("open_url")?.let { text -> DeepLink.parse(text)?.let { model.handle(it) } }

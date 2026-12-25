@@ -1,0 +1,56 @@
+/* Settings › Permissions (Permissions.tsx, docs/permissions.md). Imported by ../styles.css. */
+.pm { max-width: 640px; color: var(--text); font-size: 13px; line-height: 1.45; }
+.pm-lead { margin: 0 0 8px; color: var(--muted); }
+.seg.pm-scale > button { flex: 1 1 0; min-width: 0; height: var(--ctl-m); padding: 0 6px; font-size: 13px; }
+.pm-says { margin: 10px 0 0; color: var(--muted); }
+.pm-says.full, .pm-sub.full { color: var(--text); }
+.pm-head { margin: 32px 0 4px; font-size: 14px; font-weight: 600; }
+
+.pm-list { margin: 0; padding: 0; list-style: none; }
+.pm-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 0; border-bottom: 1px solid var(--hairline); }
+.pm-text { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
+.pm-name { overflow-wrap: anywhere; }
+.pm-machine { margin-left: 6px; color: var(--muted); }
+.pm-sub { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+
+/* An exception: the row opens its four values under it. */
+.pm-toggle { border-width: 0 0 1px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.pm-toggle:focus-visible { outline-offset: -2px; border-radius: var(--radius-xs); }
+.pm-value { flex: none; max-width: 50%; margin-right: -6px; font-weight: 600; text-align: right; }
+.pm-more { margin-left: 6px; color: var(--muted); font-weight: 400; }
+.pm-chevron { flex: none; color: var(--muted); transition: transform var(--dur-1) ease; }
+.pm-toggle:hover .pm-chevron { color: var(--text); }
+.pm-item.open .pm-chevron { transform: rotate(180deg); }
+.pm-body { padding: 0 0 12px 40px; border-bottom: 1px solid var(--hairline); }
+.pm-body .pm-row { min-height: 44px; }
+.pm-reset { margin-top: 12px; }
+
+.pm-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; overflow: hidden; border-radius: 8px; background: var(--fill-hover); font-size: 16px; }
+.pm-icon.agent { border-radius: 50%; }
+.pm-icon .sh-glyph { width: 60%; height: 60%; }
+.pm-icon img { width: 100%; height: 100%; object-fit: cover; }
+
+/* The system's list, drawn as the chosen word and a chevron; the fill shows where it can be pressed. */
+.pm-pick { position: relative; flex: none; display: inline-flex; align-items: center; max-width: 60%; margin-right: -8px; border-radius: var(--radius-xs); font-weight: 600; }
+.pm-pick:hover { background: var(--fill-hover); }
+.pm-pick select { appearance: none; max-width: 100%; height: var(--ctl-m); padding: 0 26px 0 8px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; text-align: right; text-align-last: right; text-overflow: ellipsis; field-sizing: content; cursor: pointer; }
+.pm-pick option { background: var(--solid); color: var(--text); font-weight: 400; }
+.pm-pick svg { position: absolute; right: 8px; color: var(--muted); pointer-events: none; }
+.pm-pick.quiet { color: var(--muted); font-weight: 400; }
+
+.pm-add { margin-top: 16px; }
+.pm-adding { margin-top: 16px; }
+.pm-find { display: flex; align-items: center; gap: 8px; }
+.pm-find .lib-search { flex: 1; min-width: 0; margin: 0; }
+.pm-choices { max-height: 320px; margin: 8px 0 0; padding: 0; overflow-y: auto; list-style: none; }
+.pm-choice { display: flex; align-items: center; gap: 12px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--radius-xs); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pm-choice:hover { background: var(--fill-hover); }
+.pm-choice:focus-visible { outline-offset: -2px; }
+.pm-none { margin: 16px 8px; color: var(--muted); }
+
+@media (max-width: 640px) {
+  .seg.pm-scale > button { height: 40px; padding: 0 2px; font-size: 12px; }
+  .pm-pick select, .pm-choice { min-height: 44px; }
+  .pm-body { padding-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .pm-chevron { transition: none; } }

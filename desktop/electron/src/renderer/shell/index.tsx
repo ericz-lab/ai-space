@@ -8,7 +8,7 @@ import { createRoot } from "react-dom/client";
 import type { ClientState } from "../../shared/state.ts";
 import { routeOf } from "../routes.tsx";
 import { space, StateContext, words } from "./bridge.ts";
-import { lookOf, usePanelReport } from "./panel-reports.ts";
+import { keepLook, lookOf, usePanelReport } from "./panel-reports.ts";
 import { Panels } from "./Panels.tsx";
 import "./frame-bridge.ts";
 import { TopBar } from "./TopBar.tsx";
@@ -24,7 +24,11 @@ function Shell() {
   // The window wears the shown Space's panel theme (its tokens and scheme, panel-reports.ts), so the
   // bar, Settings and the client's cards change with it; with no Space shown, the client's own.
   const report = usePanelReport(s?.selected);
-  const look = s?.connections.length ? (report?.look ?? lookOf(s.selected)) : null;
+  const own = s?.selected && s.fronts[s.selected] === "shell" ? s.looks[s.selected] : undefined;
+  const look = s?.connections.length ? (own ?? report?.look ?? lookOf(s.selected)) : null;
+  useEffect(() => {
+    if (own && s?.selected) keepLook(s.selected, own);
+  }, [s?.selected, own]);
   const painted = useRef<string[]>([]);
   useEffect(() => {
     if (!s) return;
@@ -52,8 +56,13 @@ function Shell() {
   }, []);
   const route = s?.route ?? "/";
   const entry = routeOf(route);
+  const shellDrawn = !!s?.shell && !s.shell.loading;
   useEffect(() => {
     if (!s) return;
+    if (route === "/" && shellDrawn) {
+      const id = setTimeout(drawn, 600);
+      return () => clearTimeout(id);
+    }
     if (route !== "/" && !(entry?.over ?? false)) {
       const id = setTimeout(drawn, 300);
       return () => clearTimeout(id);
@@ -61,7 +70,7 @@ function Shell() {
     // A panel that cannot load (a card over it) still lets the screenshot go.
     const id = setTimeout(drawn, 6000);
     return () => clearTimeout(id);
-  }, [!!s, route]);
+  }, [!!s, route, shellDrawn]);
 
   const w = useMemo(() => (s ? words(s.lang, s.brand) : null), [s?.lang, s?.brand]);
   if (!s || !w) return null;

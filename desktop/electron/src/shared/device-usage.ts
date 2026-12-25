@@ -24,6 +24,13 @@ export const usageClient = (platform: Platform): "macos" | null => (platform ===
 /** The app a tab counts for: `app:<id>`; a built-in page or another page of the Space counts for none. */
 export const appOfTab = (tabId: string | undefined): string | null => (tabId && tabId.startsWith("app:") && tabId.length > 4 ? tabId.slice(4) : null);
 
+/** The app on show in the main window: its tab's, or the one the new shell shows inside (`shell`: its page's address). */
+export function appShown(route: string, shell: string | undefined): string | null {
+  if (route.startsWith("/app/")) return appOfTab(decodeURIComponent(route.slice(5)));
+  const m = route === "/" && shell ? /#\/app\/([^/?]+)$/.exec(shell) : null;
+  return m ? decodeURIComponent(m[1]!) : null;
+}
+
 /** What is on show: the Space (its address, the key its device id is kept under) and the app, if any. */
 export type UsageContext = { space: string; app: string | null };
 

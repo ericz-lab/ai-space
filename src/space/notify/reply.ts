@@ -40,6 +40,8 @@ export type PendingRequest = {
   tool: string;
   title: string;
   detail: string;
+  /** The same in Chinese, for a question of ai-space's own. */
+  zh?: { title: string; detail?: string };
   questions?: PendingQuestion[];
   /** Who asks, when it is not the target's own agent (a delegate: "Engineer"). */
   who?: string;
@@ -200,6 +202,7 @@ const requestLine = object({
   tool: text0,
   title: text0,
   detail: text0,
+  zh: optional(lenient(object({ title: string, detail: optional(string) }))),
   // The scopes the runtime's request offers; anything unknown dropped.
   scopes: optional(lenient(array(string))),
   questions: optional(
@@ -222,7 +225,7 @@ export function pendingOf(run: string, line: string, who?: string): PendingReque
   try {
     const r = decode(line, requestLine, "approval request");
     const scopes = (r.scopes ?? []).filter((x): x is ApprovalScope => (APPROVAL_SCOPES as readonly string[]).includes(x));
-    return { run, id: r.id, tool: r.tool, title: r.title, detail: r.detail, ...(r.questions?.length ? { questions: r.questions } : {}), ...(who ? { who } : {}), ...(scopes.length && !r.questions?.length ? { scopes } : {}) };
+    return { run, id: r.id, tool: r.tool, title: r.title, detail: r.detail, ...(r.zh ? { zh: { title: r.zh.title, ...(r.zh.detail ? { detail: r.zh.detail } : {}) } } : {}), ...(r.questions?.length ? { questions: r.questions } : {}), ...(who ? { who } : {}), ...(scopes.length && !r.questions?.length ? { scopes } : {}) };
   } catch {
     return undefined;
   }

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import MachineClis from "./MachineClis.tsx";
 import GatewaySettings from "./GatewaySettings.tsx";
 import ModelPreference from "./ModelPreference.tsx";
 import { AccountSettings, loadAuth } from "./Auth.tsx";
+import { CLASSIC, FRONT, PANEL_PATH, SHELL_PATH } from "./front.ts";
 import { pageSection } from "./panel-link.ts";
 import { HOST_EVENT, type HostSlot, hostGroups, hostItem, hostSlots, shownSection, slotKey } from "./settings-host.ts";
 import PetField from "./PetField.tsx";
@@ -22,6 +23,7 @@ import Packages from "./Packages.tsx";
 import FeedbackSettings from "./FeedbackSettings.tsx";
 import MemorySettings from "./MemorySettings.tsx";
 import NotifySettings from "./NotifySettings.tsx";
+import Permissions from "./shell/Permissions.tsx";
 import { previewAppearance } from "./theme.ts";
 import { hostDirect, saveDirectOpen, saveMeshOpen } from "./direct.ts";
 import ThemeSettings from "./ThemeSettings.tsx";
@@ -77,7 +79,7 @@ export function useSettings(open: boolean) {
   useEffect(() => {
     if (open) void loadAuth().then((s) => setHasAccount(s.mode === "builtin" && !!s.signedIn)).catch(() => {});
   }, [open]);
-  const sections: SettingsSection[] = ["general", "appearance", "models", "gateway", "automation", "feedback", "notifications", "memory", "usage", "status", "packages", ...(hasAccount ? ["account" as const] : [])];
+  const sections: SettingsSection[] = ["general", "appearance", "permissions", "models", "gateway", "automation", "feedback", "notifications", "memory", "usage", "status", "packages", ...(hasAccount ? ["account" as const] : [])];
   // What a host adds to the navigation (settings-host.ts; the desktop client's own sections), none in a browser.
   const [hostSets, setHostSets] = useState(hostGroups);
   const [hostRows, setHostRows] = useState(hostSlots);
@@ -127,6 +129,9 @@ export function useSettings(open: boolean) {
 export type SettingsState = ReturnType<typeof useSettings>;
 
 /** The Settings window: over the launcher, the whole page in a browser's tab of its own, or a host's page (`open` while in front). */
+/** The way to the other front end (front.ts): none in a host whose `/` is the old panel. */
+const OTHER_FRONT = SHELL_PATH !== "/" ? null : FRONT === "shell" ? ({ href: CLASSIC, label: "settings.classicPanel" } as const) : PANEL_PATH === CLASSIC ? ({ href: SHELL_PATH, label: "settings.newPanel" } as const) : null;
+
 export default function Settings(props: {
   state: SettingsState;
   open: boolean;
@@ -149,6 +154,9 @@ export default function Settings(props: {
   onModelSaved: () => void;
   /** A package was installed or removed. */
   onPackagesChange: () => void;
+  /** The shell's rows under Appearance (docs/interface.md), and how a theme set for the whole Space is changed there. */
+  interface?: ReactNode;
+  onSpaceTheme?: (theme: string | null) => void;
   /** An entry's title for the App usage page. */
   nameOf: (kind: UsageKind, key: string) => string;
 }) {
@@ -246,14 +254,24 @@ export default function Settings(props: {
                   ))}
                 </select>
               </label>
+              {OTHER_FRONT && (
+                <a className="setrow setlink" href={OTHER_FRONT.href}>
+                  {t(OTHER_FRONT.label)}
+                  <span aria-hidden="true">›</span>
+                </a>
+              )}
               <HostRows slot="general" slots={s.hostRows} />
             </div>
           )}
           {section === "appearance" && (
-            <div className="setcard">
-              <ThemeSettings />
-            </div>
+            <>
+              <div className="setcard">
+                <ThemeSettings {...(p.onSpaceTheme ? { onSpace: p.onSpaceTheme } : {})} />
+              </div>
+              {p.interface}
+            </>
           )}
+          {section === "permissions" && <Permissions />}
           {section === "models" && (
             <>
               <div className="setcard">

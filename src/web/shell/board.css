@@ -1,0 +1,115 @@
+/* The shell's dashboards, the cards on them and in conversations (docs/dashboards.md). Imported by ../styles.css. */
+.bd { height: 100%; overflow: auto; box-sizing: border-box; padding: 20px 28px 48px; }
+.bd-bar { display: flex; align-items: center; gap: 14px; min-height: 40px; margin-bottom: 16px; padding-left: var(--sh-lead, 0px); }
+.bd-bar h1, .bd-name { margin: 0; font: inherit; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.3; color: var(--text); min-width: 0; }
+.bd-bar h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-name { padding: 0; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 24%, transparent); border-radius: 0; background: none; field-sizing: content; max-width: calc(40vw / var(--sh-zoom)); }
+.bd-date { flex: none; font-size: 14px; color: var(--muted); }
+.bd-bar-end { margin-left: auto; flex: none; display: flex; align-items: center; gap: 8px; }
+.bd-edit { height: var(--ctl-m); padding: 0 12px; margin-right: -12px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; }
+.bd-edit:hover { background: var(--fill-hover); color: var(--text); }
+.bd-bar .btn2.bd-delete { border-color: transparent; color: var(--tone-negative); }
+
+.bd-grid { --row: 132px; list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: var(--row); gap: 16px; }
+.bd-grid.c2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.bd-grid.c1 { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; }
+.bd-item { position: relative; min-width: 0; border-radius: var(--radius); }
+.bd-inside, .bd-widget, .bd-inside .widget { height: 100%; box-sizing: border-box; }
+.bd-grid.c1 .bd-item[data-kind="app"] .bd-inside > .bd-sheet { height: calc(var(--rows) * (var(--row) + 16px) - 16px); }
+
+/* One surface for every card: light paper with a hairline. The mono widget style keeps its own. */
+.bd-sheet, .bd-show, :root:not([data-widget-style="mono"]) :is(.bd-widget) > .widget {
+  background: var(--solid); border: 1px solid var(--hairline); border-radius: var(--radius); box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+.bd-widget > .widget { padding: 14px 16px; }
+.bd-widget .widget-title { color: var(--text); font-size: 14px; font-weight: 600; }
+.bd-sheet { width: 100%; height: 100%; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; color: var(--text); }
+.bd-head { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 12px 14px 10px; flex: none; }
+.bd-ico { flex: none; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 6px; font-size: 15px; color: var(--muted); }
+.bd-ico[data-kind="conversation"] { border-radius: 50%; }
+.bd-ico img, .bd-tile-ico img { width: 100%; height: 100%; object-fit: cover; }
+.bd-ico:empty { background: var(--fill-on); }
+.bd-ico .sh-glyph { width: 72%; height: 72%; }
+.bd-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; font-size: 14px; font-weight: 600; color: var(--text); text-align: left; }
+button.bd-title { padding: 0; border: 0; background: none; cursor: pointer; border-radius: 4px; }
+button.bd-title:hover { text-decoration: underline; text-underline-offset: 3px; }
+.bd-quiet { font-size: 12px; font-weight: 400; color: var(--muted); }
+.bd-sheet iframe, .bd-component iframe { flex: 1; min-height: 0; width: 100%; border: 0; display: block; background: transparent; }
+.bd-component { height: 100%; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.bd-component > .notice { padding: 4px 14px; }
+.bd-app iframe { border-top: 1px solid var(--hairline); }
+.bd-still { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 0 14px 14px; text-align: center; }
+.bd-still .btn2 { text-decoration: none; }
+.bd-away { align-items: center; justify-content: center; gap: 4px; padding: 12px; background: none; border-style: dashed; }
+.bd-away-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted); }
+.bd-away .notice { margin: 0; }
+
+/* An app's icon, and a link to a dashboard. */
+.bd-tile { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 8px; border: 0; border-radius: var(--radius); background: none; color: var(--text); font: inherit; cursor: pointer; }
+.bd-tile:hover { background: var(--fill-hover); }
+.bd-tile-ico { width: 52px; height: 52px; flex: none; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 13px; font-size: 32px; line-height: 1; }
+.bd-tile-ico[data-kind="dashboard"], .bd-tile-ico:empty { background: var(--fill-on); }
+.bd-tile-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.bd-grid.c1 .bd-tile { flex-direction: row; justify-content: flex-start; min-height: 56px; }
+.bd-grid.c1 .bd-tile-ico { width: 40px; height: 40px; border-radius: 10px; font-size: 24px; }
+
+.bd-talk { padding: 0 0 12px; font: inherit; text-align: left; cursor: pointer; }
+.bd-talk:hover { background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--solid); }
+.bd-talk > :not(.bd-head) { padding: 0 14px; }
+.bd-talk .bd-mark { margin-left: auto; }
+.bd-talk-title { flex: 1; min-height: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 14px; font-weight: 400; line-height: 1.45; }
+/* The states differ by shape as well as colour. */
+.bd-mark { flex: none; width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; }
+.bd-mark.needs-you { background: var(--warning); }
+.bd-mark.done { width: 6px; height: 6px; background: var(--text); }
+.bd-mark.failed { background: var(--danger); border-radius: 1px; rotate: 45deg; }
+.bd-mark.working { width: 12px; height: 12px; border: 1.5px solid var(--hairline); border-top-color: var(--muted); animation: spin 1s linear infinite; }
+
+/* Edit mode: a ring on each card, a remove button at its corner and a pull at the other. */
+.bd-grid.editing { user-select: none; -webkit-user-select: none; }
+.bd-grid.editing .bd-item { cursor: grab; box-shadow: 0 0 0 2px color-mix(in srgb, var(--text) 14%, transparent); }
+.bd-grid.editing .bd-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.bd-grid.editing .bd-item.carried { cursor: grabbing; z-index: 2; box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
+.bd-grid.editing .bd-still > :not(.bd-tile-ico) { display: none; }
+.bd-remove { position: absolute; z-index: 3; top: -9px; left: -9px; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 50%; background: var(--text); color: var(--inverse); cursor: pointer; }
+.bd-remove::after { content: ""; position: absolute; inset: -10px; }
+.bd-resize { position: absolute; z-index: 3; right: -8px; bottom: -8px; width: 32px; height: 32px; cursor: nwse-resize; touch-action: none; }
+.bd-resize::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 16px; height: 16px; border: solid var(--text); border-width: 0 3px 3px 0; border-bottom-right-radius: 14px; }
+
+/* Add: one list. */
+.win-dialog .lib-search:has(+ .bd-pick) { margin-top: 12px; }
+.bd-pick { list-style: none; margin: 12px 0; padding: 0; height: min(420px, 50vh / var(--sh-zoom)); overflow: auto; }
+.bd-pick:empty { display: none; }
+.bd-pick button { width: 100%; min-height: 40px; display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.bd-pick button:hover { background: var(--fill-hover); }
+.bd-pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-pick-on { flex: none; width: 16px; color: var(--accent); display: inline-flex; }
+
+/* A card in a conversation. */
+.bd-show { position: relative; }
+.bd-show > .bd-widget > .widget { border: 0; background: none; padding-bottom: 12px; }
+.bd-show :is(.bd-head, .widget-head) { padding-right: 76px; }
+.bd-show .widget-head { min-height: 24px; }
+.bd-show[data-kind="app"] .bd-head { padding-bottom: 12px; }
+.bd-show .bd-component { overflow: hidden; border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px); }
+.bd-show-line { margin: 0; padding: 0 14px 12px; }
+.bd-show-acts { position: absolute; top: 9px; right: 10px; display: flex; gap: 2px; }
+.bd-pin { position: relative; }
+.bd-pin .icon-btn.on { color: var(--text); }
+.bd-pin .icon-btn.on path { fill: color-mix(in srgb, currentColor 30%, transparent); }
+.bd-menu, .bd-pin-error { position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; min-width: 200px; max-width: 280px; padding: 4px; border: 1px solid var(--hairline); border-radius: 12px; background: var(--solid); box-shadow: var(--shadow); }
+.bd-menu { max-height: 320px; overflow: auto; animation: menuIn var(--dur-1) var(--ease-out); }
+.bd-menu button { width: 100%; min-height: var(--ctl-m); display: flex; align-items: center; gap: 8px; padding: 0 10px 0 6px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.bd-menu button:is(:hover, :focus-visible) { background: var(--fill-hover); }
+.bd-menu button > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-menu .bd-menu-new:not(:first-child) { margin-top: 4px; border-top: 1px solid var(--hairline); border-radius: 0 0 8px 8px; }
+.bd-pin-error { padding: 8px 12px; }
+.bd-pin-error .notice { margin: 0; }
+
+@media (max-width: 700px) {
+  .bd { padding: 12px 16px 32px; }
+  .bd-remove { top: -6px; left: -6px; }
+  .bd-date { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .bd-menu, .bd-mark.working { animation: none; } }

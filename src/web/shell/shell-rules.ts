@@ -1,0 +1,241 @@
+/**
+ * The shell's rules without React (docs/unified-shell.md): what the rail lists and marks, the right
+ * pane's tabs per page, where the old panel's links lead, and which addresses a frame can show.
+ */
+import type { ConversationView } from "../../space/conversations/types.ts";
+import { FRAME_PATH } from "../../space/packages/frame-protocol.ts";
+import { LOOPBACK, siteOf } from "../../space/app-bar.ts";
+import { type Decoder, array, integer, object, record, tagged, text } from "../../space/decode.ts";
+import type { AgentInfo } from "../api.ts";
+import { groupKeyOf } from "../agent-groups.ts";
+import { CLASSIC, NEXT } from "../front.ts";
+import { parseHostPageLink } from "../host-pages.ts";
+import { linkedAgent, pageAgent, pageOrder, pageSection, pageSession, parsePageLink, parsePanelLink, parsePanelPage } from "../panel-link.ts";
+import { runParam } from "../shortcuts.ts";
+import { type PaneTab, type Route, TOOLS } from "./route.ts";
+
+// ------------------------------------------------------------------ the rail
+
+/** A row's mark, by shape: a turning ring, an amber dot, a red diamond, a blue dot; null is quiet. */
+export type Mark = "working" | "needs-you" | "failed" | "new" | null;
+
+/** Rows "Show more" adds; the interface says how many the list starts with. */
+export const RAIL_ROWS = 30;
+
+const parentKey = (c: ConversationView) => (c.parentId && c.machine && !c.parentId.startsWith(`${c.machine}/`) ? `${c.machine}/${c.parentId}` : c.parentId);
+
+/** A conversation's mark; a child that waits for the person marks its parent, since the rail does not list it. */
+export function markOf(c: ConversationView, all: ConversationView[]): Mark {
+  if (c.state === "needs-you" || all.some((x) => x.state === "needs-you" && !x.archived && parentKey(x) === c.id)) return "needs-you";
+  if (c.state === "working") return c.state;
+  // A failure the person has looked at is history: red is for one they have not.
+  if (c.state === "failed") return c.unread ? "failed" : null;
+  return c.unread || c.state === "done" ? "new" : null;
+}
+
+/** What the rail lists: no archived ones and no children (their parent shows them), pinned first, then the newest. */
+export function railConversations(all: ConversationView[]): ConversationView[] {
+  const ids = new Set(all.map((c) => c.id));
+  return all
+    .filter((c) => !c.archived && !ids.has(parentKey(c) ?? ""))
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastActiveAt - a.lastActiveAt);
+}
+
+/** Whether something waits for the person: the amber dot on a phone's menu button. */
+export const somethingWaits = (all: ConversationView[]) => all.some((c) => c.state === "needs-you" && !c.archived);
+
+/** `refs` with `ref` put where `to` is; the same list when nothing moves. */
+export function moveRef(refs: string[], ref: string, to: number): string[] {
+  const from = refs.indexOf(ref);
+  const at = Math.max(0, Math.min(refs.length - 1, to));
+  if (from < 0 || from === at) return refs;
+  const out = refs.filter((r) => r !== ref);
+  out.splice(at, 0, ref);
+  return out;
+}
+
+/**
+ * The refs to save: the order asked for, over the rail as the Server has it now. `known` is what this
+ * page showed as the person changed it, so a ref pinned meanwhile (another window, an agent) stays,
+ * and one unpinned meanwhile does not come back.
+ */
+export function mergeRail(known: string[], wanted: string[], now: string[]): string[] {
+  const gone = new Set(known.filter((r) => !now.includes(r)));
+  return [...wanted.filter((r) => !gone.has(r)), ...now.filter((r) => !known.includes(r) && !wanted.includes(r))];
+}
+
+// ------------------------------------------------------------------ the right pane
+
+/** A page's tabs in the right pane, and which one is in front. */
+export type PaneState = { tabs: PaneTab[]; at: number };
+export const NO_PANE: PaneState = { tabs: [], at: 0 };
+
+export const tabKey = (t: PaneTab) => ("session" in t ? `${t.kind}:${t.session}` : `${t.kind}:${t.id}`);
+
+/** The tab in front, added when it is not open yet. */
+export function withTab(p: PaneState, tab: PaneTab): PaneState {
+  const at = p.tabs.findIndex((t) => tabKey(t) === tabKey(tab));
+  return at >= 0 ? { ...p, at } : { tabs: [...p.tabs, tab], at: p.tabs.length };
+}
+
+/** Without tab `i`; its neighbour comes to the front when it was. */
+export function withoutTab(p: PaneState, i: number): PaneState {
+  const tabs = p.tabs.filter((_, n) => n !== i);
+  return { tabs, at: Math.max(0, Math.min(tabs.length - 1, p.at > i ? p.at - 1 : p.at)) };
+}
+
+const id = (raw: unknown, path: string) => text(raw, path, 400);
+const session: Decoder<number> = (raw, path) => integer(raw, path, 1);
+const paneTab: Decoder<PaneTab> = tagged("kind", {
+  app: object({ kind: () => "app" as const, id }),
+  component: object({ kind: () => "component" as const, id }),
+  talk: object({ kind: () => "talk" as const, id }),
+  changes: object({ kind: () => "changes" as const, session }),
+  files: object({ kind: () => "files" as const, session }),
+  terminal: object({ kind: () => "terminal" as const, session }),
+  preview: object({ kind: () => "preview" as const, session }),
+});
+/** The panes of every page as this browser keeps them, by `paneKey`. */
+export type Panes = Record<string, PaneState>;
+export const panes: Decoder<Panes> = record(object({ tabs: array(paneTab), at: (raw, path) => integer(raw, path, 0) }));
+
+/** Pages whose tabs are kept; the one left longest ago goes first. */
+export const MAX_PANES = 60;
+
+/** `all` with this page's tabs (none forgets it), the page moved to the end as the last used. */
+export function withPane(all: Panes, key: string, p: PaneState): Panes {
+  const rest = Object.entries(all).filter(([k]) => k !== key);
+  return Object.fromEntries([...rest, ...(p.tabs.length ? [[key, p] as const] : [])].slice(-MAX_PANES));
+}
+
+/** The page a pane belongs to: one per conversation; a new conversation's until it has an id. */
+export const paneKey = (r: Route) => (r.at === "talk" ? r.id : r.at === "start" ? "start" : `${r.at}:${"id" in r ? r.id : ""}`);
+
+// ------------------------------------------------------------------ the old panel's links
+
+/** A new conversation with the agent a link names; the agent's own name when the list does not hold it. */
+export function startWith(agents: AgentInfo[], ref: string | null): Route {
+  const a = ref ? linkedAgent(agents, ref) : null;
+  if (a) return { at: "start", agent: groupKeyOf(a), ...(a.peer ? { machine: a.peer } : {}) };
+  return { at: "start", ...(ref ? { agent: ref } : {}) };
+}
+
+/** A built-in page's name here; null for one the shell does not have. */
+const asPage = (name: string): Route | null => {
+  const tool = TOOLS.find((x) => x === name);
+  return tool ? { at: "tool", name: tool } : name === "inbox" || name === "settings" ? { at: name } : null;
+};
+
+const orderRef = (o: { order?: number; group?: number }) => (o.order ? { ref: String(o.order) } : o.group ? { ref: `group-${o.group}` } : {});
+
+/**
+ * Where an address of the old panel leads: a page here (`text`: words for its message box; `run`: the
+ * sentence the Shortcuts page acts on), or the old panel itself at `/classic`, for what has no page here.
+ */
+export type Led = { route: Route; text?: string; run?: string } | { classic: string };
+
+/** Where a fragment of the old panel leads (panel-link.ts); null for any other fragment. */
+export function oldLink(hash: string, agents: AgentInfo[]): Led | null {
+  const classic = { classic: `${CLASSIC}${hash}` };
+  const p = parsePageLink(hash);
+  // A screen of one's own is not a page here; its home and the library are.
+  if (p) return p.to === "library" ? { route: { at: "all" } } : p.to === "screen" && (p.n ?? 1) === 1 ? { route: { at: "start" } } : classic;
+  const l = parsePanelLink(hash);
+  if (!l) return null;
+  if (l.open === "chat") return { route: startWith(agents, l.agent), ...(l.text ? { text: l.text } : {}) };
+  if (l.open === "orders") return { route: { at: "tool", name: "orders", ...orderRef(l) } };
+  if (l.open === "develop") return { route: { at: "tool", name: "develop", ...(l.session ? { ref: String(l.session) } : {}) } };
+  if (l.open === "settings") return { route: { at: "settings", ...(l.section ? { section: l.section } : {}) } };
+  const route = asPage(l.open);
+  return route ? { route } : classic;
+}
+
+/** The address of a document that shows the shell or the old panel, whichever its host picks (front.ts). */
+const ownAddress = (href: string, origin: string): URL | null => {
+  const u = URL.canParse(href, origin) ? new URL(href, origin) : null;
+  return u && u.origin === origin && (u.pathname === "/" || u.pathname === NEXT) ? u : null;
+};
+
+/** The query of the built-in page an address names: its own (`/?page=orders`), or a host's (`/#page=orders`, host-pages.ts). */
+const pageQuery = (u: URL): string => {
+  const link = parseHostPageLink(u.hash);
+  return link?.do === "open" ? link.search : u.search;
+};
+
+/** A host's word that means the page as it stands: its panel's tab was pressed, or a page closed that has no tab of its own here. */
+export const saysStay = (hash: string): boolean => hash === "#screen" || ["close", "reload"].includes(parseHostPageLink(hash)?.do ?? "");
+
+/** Whether an old address names an agent or a conversation, so it is read once the lists are here. */
+export function namesChat(href: string, origin: string): boolean {
+  const u = ownAddress(href, origin);
+  return !!u && (parsePanelLink(u.hash)?.open === "chat" || parsePanelPage(pageQuery(u)) === "chat");
+}
+
+/**
+ * Where an address of the old panel leads: its fragment (`/#order=12`), else the built-in page it names
+ * (`/?page=orders&order=12`, or a host's `/#page=orders&order=12`). Null for any other address, the shell's own (`/#/inbox`) included.
+ */
+export function oldAddress(href: string, origin: string, agents: AgentInfo[], conversations: ConversationView[]): Led | null {
+  const u = ownAddress(href, origin);
+  if (!u) return null;
+  const link = oldLink(u.hash, agents);
+  if (link || u.hash.startsWith("#/")) return link;
+  const search = pageQuery(u);
+  const page = parsePanelPage(search);
+  if (!page) return null;
+  const classic = { classic: `${CLASSIC}${search}` };
+  if (page === "chat") {
+    const sid = pageSession(search);
+    if (!sid) return { route: startWith(agents, pageAgent(search)) };
+    // A session no conversation holds (an older one, one that was archived) can still be read in the old chat.
+    const open = conversations.find((c) => c.sid === sid);
+    return open ? { route: { at: "talk", id: open.id } } : classic;
+  }
+  if (page === "settings") {
+    const section = pageSection(search);
+    return { route: { at: "settings", ...(section ? { section } : {}) } };
+  }
+  if (page === "orders") return { route: { at: "tool", name: "orders", ...orderRef(pageOrder(search) ?? {}) } };
+  const route = asPage(page), run = page === "shortcuts" ? runParam(search) : null;
+  return route ? { route, ...(run ? { run } : {}) } : classic;
+}
+
+/** What an Orders route's ref opens: an order's number, or `group-<id>`. */
+export function orderFocus(ref: string | undefined): { order?: number; group?: number } | null {
+  const m = /^(group-)?([1-9]\d{0,9})$/.exec(ref ?? "");
+  return m ? (m[1] ? { group: Number(m[2]) } : { order: Number(m[2]) }) : null;
+}
+
+// ------------------------------------------------------------------ frames
+
+/**
+ * Whether a frame on this page can show an app at `href`. A refused frame tells the page nothing, so
+ * it is decided here, before. These open in a tab:
+ * - a website added by its link: most refuse frames, and one that does not would be lent what the
+ *   browser allows this page (the microphone);
+ * - an app on another site, a peer's on a domain of its own: its sign-in cookie does not reach a frame
+ *   here (docs/auth.md), nor does a browser show plain http inside https. This machine's own
+ *   addresses ask for no sign-in and count as safe.
+ * An installed package gets a session made for this frame (AppFrame.tsx), which a browser keeps only
+ * for a page it counts as secure: https, or this machine's own names.
+ */
+export function canFrame(app: { manifestOnly: boolean }, href: string, page: { origin: string }): boolean {
+  if (app.manifestOnly || !URL.canParse(href, page.origin)) return false;
+  const u = new URL(href, page.origin), here = new URL(page.origin);
+  if (!/^https?:$/.test(u.protocol)) return false;
+  if (isPackage(href)) return here.protocol === "https:" || (LOOPBACK.test(here.hostname) && here.hostname !== "[::1]");
+  if (/^\/_space\/open\//.test(u.pathname)) return false;
+  return LOOPBACK.test(u.hostname) || (u.protocol === here.protocol && siteOf(u.hostname) === siteOf(here.hostname));
+}
+
+/** Whether an app's address is this panel's entry of an installed package, this Space's or a connected one's. */
+export const isPackage = (href: string) => /^\/_space\/(?:apps|connections\/[^/?#]+\/apps)\//.test(href);
+
+/** A package's entry for a frame of this page; `path`: a page of the app, or `FRAME_PATH` to renew its session and open none. */
+export function frameHref(href: string, path?: string): string {
+  const u = new URL(href, "https://panel.invalid");
+  u.searchParams.set("frame", "1");
+  if (path) u.searchParams.set("path", path);
+  if (path === FRAME_PATH) for (const hint of ["lang", "accent"]) u.searchParams.delete(hint);
+  return u.pathname + u.search;
+}

@@ -5,7 +5,8 @@ import type { LayoutStore } from "../panel/layout.ts";
 import type { AppRegistry } from "../panel/registry.ts";
 
 // A hub with one peer whose forwarder answers the path it was given.
-const hub = { get: (name: string) => (name === "box" ? { name: "box", forward: async (_req: Request, path: string) => new Response(path) } : undefined) } as unknown as PeerHub;
+const snapshot = { agents: [{ app: "declares", name: "assistant" }] };
+const hub = { get: (name: string) => (name === "box" ? { name: "box", snapshot, forward: async (_req: Request, path: string) => new Response(path) } : undefined) } as unknown as PeerHub;
 const tokens: Record<string, string | null> = { owner: null, hq: "agent-hq", other: "other-app", stranger: "" };
 const routes = createPeerRoutes({
   hub,
@@ -38,9 +39,23 @@ describe("peer agent routes and SPACE_AGENT_CALLERS", () => {
     for (const token of ["other", "stranger"]) expect((await call(chat, "POST", params, path, token)).status).toBe(403);
   });
 
+  test("the assistant of a peer's app that declares no agent answers the owner only", async () => {
+    const say = (app: string, token: string) => call(chat, "POST", { peer: "box", app, agent: "assistant" }, `/api/peers/box/agents/${app}/assistant/chat`, token);
+    expect((await say("gems", "owner")).status).toBe(200);
+    expect((await say("gems", "hq")).status).toBe(403);
+    expect((await say("declares", "hq")).status).toBe(200);
+  });
+
   test("a listed app never reaches a peer's Space Assistant", async () => {
     const res = await call(chat, "POST", { peer: "box", app: "space", agent: "assistant" }, "/api/peers/box/agents/space/assistant/chat", "hq");
     expect(res.status).toBe(403);
+  });
+
+  test("a listed app answers a runtime's approval, never ai-space's own question", async () => {
+    const answer = (rid: string, token: string) => call("/api/peers/:peer/agents/:app/:agent/runs/:id/approvals/:rid", "POST", { ...params, id: "r1", rid }, `/api/peers/box/agents/ai-design/designer/runs/r1/approvals/${rid}`, token);
+    expect((await answer("toolu_1", "hq")).status).toBe(200);
+    expect((await answer("space-1", "hq")).status).toBe(403);
+    expect((await answer("space-1", "owner")).status).toBe(200);
   });
 
   test("runs and their events follow the same rule", async () => {

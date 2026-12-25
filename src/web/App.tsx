@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { type CatalogChange, CatalogWelcome } from "./AppCatalog.tsx";
 import { AddForm, UninstallForm } from "./AppForms.tsx";
 import Chat, { type Ask, type Draft } from "./Chat.tsx";
-import { PAGE, chatHref, linkedAgent, orderPageHref, pageAgent, pageHref, pageOrder, pageSession, type PageLink, type PanelLink, parsePageLink, parsePanelLink } from "./panel-link.ts";
+import { IN_PHONE_APP, PANEL_PATH } from "./front.ts";
+import { PAGE, chatHref, classicAddress, linkedAgent, orderPageHref, pageAgent, pageHref, pageOrder, pageSession, type PageLink, type PanelLink, parsePageLink, parsePanelLink } from "./panel-link.ts";
 import { type HostPage, type HostPageLink, hostPageSection, openHostPage, pageAddress, parseHostPageLink, reloadHostPage } from "./host-pages.ts";
 import { PageContext } from "./page-context.ts";
 import Pet, { BUILTIN, DEFAULT_PET } from "./Pet.tsx";
@@ -86,12 +87,11 @@ function Backdrop() {
 
 /** `onLang` changes the language of the whole page; the root (main.tsx) owns the value and provides it. */
 /**
- * The iPhone client (mobile/ios) shows this page in its Panel tab and has its own screens, library
- * and search in its Home tab, with its own tab bar at the bottom. There the page stays on the home
- * screen and leaves the ways between screens out: no dock, no edges, no swipe and no hint.
- */
-const IN_PHONE_APP = typeof navigator !== "undefined" && /\bAISpaceMobile\//.test(navigator.userAgent);
-/**
+ * `IN_PHONE_APP`: the iPhone client (mobile/ios) shows this page in its Panel tab and has its own
+ * screens, library and search in its Home tab, with its own tab bar at the bottom. There the page
+ * stays on the home screen and leaves the ways between screens out: no dock, no edges, no swipe and
+ * no hint.
+ *
  * A host with a bar of its own (the desktop client's, docs/electron-desktop.md): its page sets
  * `data-panel-host="desktop"` on the root before the bundle runs. The row stays as in a browser,
  * the library left of home (the arrows, a swipe and the edges reach it), but is one scroller with
@@ -156,7 +156,7 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
   const close = () => {
     // A built-in page has no launcher behind it: closing a window there goes back to the page
     // itself, and closing the page goes to the launcher.
-    if (PAGE) return panel === PAGE ? location.assign("/") : setPanel(PAGE);
+    if (PAGE) return panel === PAGE ? location.assign(PANEL_PATH) : setPanel(PAGE);
     if (panel === "chat") void reload();
     setPanel(null);
   };
@@ -275,6 +275,20 @@ export default function App({ onLang }: { onLang: (lang: Lang) => void }) {
     return () => {
       document.removeEventListener("click", onClick, true);
       window.open = open0;
+    };
+  }, []);
+  // At `/classic` a link made for `/` (an inbox row's `/#order=12`) stays in this panel, in this tab or a new one.
+  useEffect(() => {
+    if (PANEL_PATH === "/") return;
+    const onLink = (e: Event) => {
+      const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+      const here = a instanceof HTMLAnchorElement ? classicAddress(a.href, location.origin) : null;
+      if (here) a!.setAttribute("href", here);
+    };
+    const kinds = ["click", "auxclick", "contextmenu"];
+    for (const k of kinds) document.addEventListener(k, onLink, true);
+    return () => {
+      for (const k of kinds) document.removeEventListener(k, onLink, true);
     };
   }, []);
   // A page in front fills the area (styles.css `.page-mode`), the screens under it out of the layout.

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { type ProjectView, type SessionView, permissionMode } from "./develop-api.ts";
-import { clampSide, crumbs, paletteRows, placesOf, sideSort, sidebarOrder, developKey, isRunning, linkedSession, neighbourSession, nextNeedsYou, rowModel, SIDE_WIDTH, sessionPath, snapshotOf, showsUnread, sidebarGroups, STATE_GLYPH, whereOf } from "./develop-rules.ts";
+import { clampSide, crumbs, paletteRows, placesOf, sideSort, sidebarOrder, developKey, isRunning, linkedSession, neighbourSession, nextNeedsYou, rowModel, SIDE_WIDTH, inSession, sessionPath, snapshotOf, showsUnread, sidebarGroups, STATE_GLYPH, whereOf } from "./develop-rules.ts";
 
 const project = (id: number, name: string, pinned = false): ProjectView => ({ id, path: `/code/${name}`, name, pinned, createdAt: "2026-12-01T00:00:00.000Z", missing: false, sessions: 0 });
 const session = (id: number, projectId: number, at: string, over: Partial<SessionView> = {}): SessionView => ({
@@ -59,6 +59,8 @@ test("a tool's file path opens in Files relative to the session's directory", ()
   // Not inside: passed on unchanged, for the panel to refuse.
   expect(sessionPath("/code/app", "/code/apple/a.ts")).toBe("/code/apple/a.ts");
   expect(sessionPath("/code/app", "/code/app")).toBe("");
+  const own = (path: string) => inSession("/code/app", path);
+  expect([own("/code/app/src/a.ts"), own("src/a.ts"), own("/etc/hosts"), own("../b.ts"), own("~/x.md"), own("/code/app")]).toEqual([true, true, false, false, false, false]);
 });
 
 test("a transcript turn reviews the snapshot taken as it began; an added message joins its turn's", () => {

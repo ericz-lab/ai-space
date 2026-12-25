@@ -29,7 +29,7 @@ struct AppPageView: View {
     var body: some View {
         VStack(spacing: 0) {
             // Named once its page is there to be read, not while its redirects pass.
-            if session.hasContent, !session.showsSpacePage, let host = session.currentURL?.host {
+            if session.hasContent, !session.showsSpacePage, !session.showsAppPage, let host = session.currentURL?.host {
                 SignInBar(host: host)
             }
             ZStack {
@@ -146,7 +146,7 @@ struct AppPageView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: page.title).font(.headline)
+                        Text(verbatim: page.shownTitle).font(.headline)
                         Text(verbatim: session.currentURL?.host ?? session.home.host ?? "")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -167,7 +167,8 @@ struct AppPageView: View {
                     Button { menuOpen = false; model.returnToSpace() } label: { Label("Return to Space", systemImage: "house").frame(maxWidth: .infinity, alignment: .leading) }
                     ShareLink(item: session.shareURL) { Label("Share", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity, alignment: .leading) }
                     Button { model.openInBrowser(session.shareURL); menuOpen = false } label: { Label("Open in Safari", systemImage: "safari").frame(maxWidth: .infinity, alignment: .leading) }
-                    if let key = page.key, let connection = model.store.connection(page.connection) {
+                    // The shell's rail holds what is pinned there, not this phone's screens.
+                    if let key = page.key, let connection = model.store.connection(page.connection), !model.showsShell(connection) {
                         let list = screens.screens(page.connection)
                         if Screens.asksForScreen(list) {
                             // As Home's long press: one choice per screen, marked where the app already is.
@@ -210,7 +211,7 @@ struct AppPageView: View {
                         ForEach(model.appTabs.filter { $0.connection == page.connection }) { tab in
                             HStack(spacing: 0) {
                                 Button { menuOpen = false; model.showTab(tab.id) } label: {
-                                    Label { Text(verbatim: tab.title).lineLimit(1) } icon: {
+                                    Label { Text(verbatim: tab.shownTitle).lineLimit(1) } icon: {
                                         if let connection = model.store.connection(tab.connection) {
                                             AppTabIcon(tab: tab, loader: model.loader(for: connection), icons: model.icons(for: connection))
                                         } else {
@@ -223,7 +224,7 @@ struct AppPageView: View {
                                 Button { model.closeTab(tab.id) } label: {
                                     Image(systemName: "xmark").frame(width: 44, height: 44)
                                 }
-                                .accessibilityLabel(Text("Close Tab") + Text(verbatim: ": " + tab.title))
+                                .accessibilityLabel(Text("Close Tab") + Text(verbatim: ": " + tab.shownTitle))
                             }
                             .frame(maxWidth: 260)
                             .background(tab.id == page.id ? Theme.accent.opacity(0.16) : Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))

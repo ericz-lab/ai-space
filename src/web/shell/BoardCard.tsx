@@ -1,0 +1,205 @@
+import { type MouseEvent, type ReactNode, useRef } from "react";
+import { markOfIcon } from "../../space/agents/builtin-marks.ts";
+import type { ConversationView } from "../../space/conversations/types.ts";
+import { type DashboardItem, type RefKind, boardTitle, parseRef } from "../../space/dashboards/types.ts";
+import { relTime } from "../format.ts";
+import { Glyph } from "../Glyph.tsx";
+import { localized, searchText, useLang } from "../i18n.ts";
+import { Loading, Notice } from "../States.tsx";
+import { useAppearance } from "../theme.ts";
+import { Icon, Widget } from "../Tiles.tsx";
+import AppFrame, { type NoFrame, SANDBOX } from "./AppFrame.tsx";
+import { updateWidget, useComponents, useWidgets } from "./board-data.ts";
+import ComponentFrame, { TallComponent } from "./ComponentFrame.tsx";
+import { type ShellApi, useShell } from "./context.ts";
+import { AgentGlyph } from "./entries.tsx";
+import type { Route } from "./route.ts";
+import { canFrame, isPackage } from "./shell-rules.ts";
+import { talkTitle } from "./talk-title.ts";
+
+/** One card of a dashboard: a widget, an app, a component, a conversation or another dashboard. */
+
+/** What a ref names, as a list row or a card's head shows it. */
+export type Thing = { ref: string; kind: RefKind; id: string; title: string; icon: ReactNode; find: string; widgetSize?: string };
+
+const GridIcon = () => <Glyph name="dashboard" size={16} weight={1.3} />;
+
+/** Everything a dashboard can show, in the order the lists give; `ready` once each list was read. */
+export function useThings(): { things: Map<string, Thing>; ready: boolean } {
+  const { lang } = useLang();
+  const shell = useShell();
+  const widgets = useWidgets();
+  const components = useComponents();
+  const things = new Map<string, Thing>();
+  const put = (kind: RefKind, id: string, t: Omit<Thing, "ref" | "kind" | "id">) => things.set(`${kind}:${id}`, { ref: `${kind}:${id}`, kind, id, ...t });
+  for (const w of widgets.data ?? []) put("widget", w.id, { title: localized(lang, w).title, icon: <Icon icon={w.icon} fallback="" />, find: `${searchText(w)} ${w.app}`, widgetSize: w.size });
+  for (const c of components.data ?? []) put("component", c.id, { title: c.title, icon: <Glyph name="task" size={14} weight={1.4} />, find: c.title });
+  for (const a of shell.apps) if (a.url && !a.hidden) put("app", a.id, { title: localized(lang, a).title, icon: <Icon icon={a.icon} fallback="" />, find: `${searchText(a)} ${a.name} ${a.peer ?? ""}` });
+  for (const d of shell.dashboards) put("dashboard", d.id, { title: boardTitle(d, lang === "zh"), icon: <GridIcon />, find: `${boardTitle(d, true)} ${boardTitle(d, false)}` });
+  for (const c of shell.conversations) if (!c.archived) put("conversation", c.id, { title: talkTitle(c), icon: <AgentIcon c={c} shell={shell} />, find: `${c.title} ${c.agent} ${c.machine ?? ""}` });
+  return { things, ready: (widgets.data !== null || widgets.error !== null) && (components.data !== null || components.error !== null) };
+}
+
+const agentOf = (c: ConversationView, shell: ShellApi) => shell.agents.find((a) => a.id === (c.machine ? `${c.machine}/${c.agent}` : c.agent));
+function AgentIcon({ c, shell }: { c: ConversationView; shell: ShellApi }) {
+  const icon = agentOf(c, shell)?.avatar ?? "", mark = markOfIcon(icon);
+  return mark ? <AgentGlyph name={mark} /> : <Icon icon={icon} fallback="" />;
+}
+
+/** Where a thing is opened: a page of the shell. */
+export function routeOf(kind: RefKind, id: string): Route | null {
+  if (kind === "app") return { at: "app", id };
+  if (kind === "dashboard") return { at: "dashboard", id };
+  if (kind === "conversation") return { at: "talk", id };
+  return null;
+}
+
+/** Working, needs you, failed or unread, by shape and colour, with its word for a screen reader. */
+function StateMark({ c }: { c: ConversationView }) {
+  const { t } = useLang();
+  const state = c.state === "idle" ? (c.unread ? "done" : null) : c.state === "failed" && !c.unread ? null : c.state;
+  return state && <span className={`bd-mark ${state}`} role="img" aria-label={t(`board.state.${state}`)} title={t(`board.state.${state}`)} />;
+}
+
+export function CardHead({ thing, onOpen }: { thing: Thing; onOpen?: () => void }) {
+  return (
+    <div className="bd-head">
+      <span className="bd-ico" data-kind={thing.kind}>{thing.icon}</span>
+      {onOpen ? (
+        <button type="button" className="bd-title" onClick={onOpen}>
+          {thing.title}
+        </button>
+      ) : (
+        <span className="bd-title">{thing.title}</span>
+      )}
+    </div>
+  );
+}
+
+export default function BoardCard({ item, thing, ready, flow, live, onLive }: {
+  item: Pick<DashboardItem, "ref" | "w" | "h">;
+  thing: Thing | undefined;
+  /** The lists were read, so a thing that is not there is away. */
+  ready: boolean;
+  /** One column: a widget or component is as tall as its content. */
+  flow?: boolean;
+  /** This whole app runs in its frame; else its icon with Open. */
+  live?: boolean;
+  onLive?: () => void;
+}) {
+  const { t, lang } = useLang();
+  const shell = useShell();
+  const ref = parseRef(item.ref);
+  if (!thing || !ref) {
+    return ready ? (
+      <div className="bd-sheet bd-away">
+        <span className="bd-away-name">{ref?.id ?? item.ref}</span>
+        <Notice>{t("board.away")}</Notice>
+      </div>
+    ) : (
+      <div className="bd-sheet">
+        <Loading small />
+      </div>
+    );
+  }
+  const route = routeOf(ref.kind, ref.id);
+  const open = route ? () => shell.go(route) : undefined;
+  switch (ref.kind) {
+    case "widget":
+      return <WidgetCard id={ref.id} size={flow ? undefined : `${item.w > 1 ? 2 : 1}x${item.h > 3 ? 2 : 1}`} />;
+    case "component":
+      return (
+        <div className="bd-sheet bd-made">
+          <CardHead thing={thing} />
+          {flow ? <TallComponent id={ref.id} /> : <ComponentFrame id={ref.id} />}
+        </div>
+      );
+    case "conversation": {
+      const c = shell.conversations.find((x) => x.id === ref.id)!;
+      const agent = agentOf(c, shell);
+      return (
+        <button type="button" className="bd-sheet bd-talk" onClick={open}>
+          <span className="bd-head">
+            <span className="bd-ico" data-kind="conversation">{thing.icon}</span>
+            <span className="bd-title">{agent ? localized(lang, agent).title : c.agent}</span>
+            <StateMark c={c} />
+          </span>
+          <span className="bd-talk-title" title={c.title}>{thing.title}</span>
+          <span className="bd-quiet">{[c.machine, relTime(c.lastActiveAt, lang)].filter(Boolean).join(" · ")}</span>
+        </button>
+      );
+    }
+    default:
+      if (ref.kind === "app" && (item.w > 1 || item.h > 1)) return <AppCard thing={thing} live={!!live} onLive={onLive} onOpen={open} />;
+      // An app's icon and a link to a dashboard look alike.
+      return (
+        <button type="button" className="bd-tile" onClick={open}>
+          <span className="bd-tile-ico" data-kind={ref.kind}>{thing.icon}</span>
+          <span className="bd-tile-name">{thing.title}</span>
+        </button>
+      );
+  }
+}
+
+/** A widget as the panel draws it. `size` undefined: as tall as its content. Its title opens the app here, not in a new tab. */
+export function WidgetCard({ id, size }: { id: string; size?: string }) {
+  const { apps, go } = useShell();
+  const { scheme } = useAppearance();
+  const w = useWidgets().data?.find((x) => x.id === id);
+  if (!w) return null;
+  const app = w.peer ? `${w.peer}/${w.app}` : w.app;
+  const intercept = (e: MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || !(e.target instanceof Element) || !e.target.closest("a.widget-title, a.widget-more") || !apps.some((a) => a.id === app)) return;
+    e.preventDefault();
+    go({ at: "app", id: app });
+  };
+  return (
+    <div className="bd-widget" onClickCapture={intercept}>
+      <Widget w={w} theme={scheme} onUpdate={updateWidget} {...(size ? { frame: { style: {}, sizeClass: size } } : {})} />
+    </div>
+  );
+}
+
+/** A whole app: its live frame, or its icon with Open; a tab where it cannot be framed. */
+function AppCard({ thing, live, onLive, onOpen }: { thing: Thing; live: boolean; onLive?: () => void; onOpen?: () => void }) {
+  const { t } = useLang();
+  const { apps, appUrl } = useShell();
+  const url = appUrl(thing.id);
+  const app = apps.find((a) => a.id === thing.id);
+  const framed = !!app && url !== undefined && canFrame(app, url, location);
+  // The address stays as it first was: another accent or a nearer road must not reload what the person is doing.
+  const first = useRef(url);
+  /** The icon with one button: run it here, try again (`no`), or a tab. */
+  const still = (no?: NoFrame) => (
+    <div className="bd-still">
+      <span className="bd-tile-ico" data-kind="app">{thing.icon}</span>
+      {framed && !no?.blocked ? (
+        <>
+          {no && <span className="bd-quiet">{t("shell.app.notNow", { name: thing.title })}</span>}
+          <button type="button" className="btn2 sm" onClick={no ? no.again : onLive}>
+            {t(no ? "shell.app.reload" : "board.open")}
+          </button>
+        </>
+      ) : (
+        <>
+          <span className="bd-quiet">{t("board.noFrame")}</span>
+          <a className="btn2 sm" href={url} target="_blank" rel="noopener noreferrer">
+            {t("board.openTab")}
+          </a>
+        </>
+      )}
+    </div>
+  );
+  return (
+    <div className="bd-sheet bd-app">
+      <CardHead thing={thing} onOpen={onOpen} />
+      {framed && live && first.current && isPackage(first.current) ? (
+        <AppFrame url={first.current} title={thing.title} stale={app.stale === true} fallback={still} />
+      ) : framed && live ? (
+        <iframe title={thing.title} src={first.current} sandbox={SANDBOX} allow="clipboard-write; fullscreen" loading="lazy" />
+      ) : (
+        still()
+      )}
+    </div>
+  );
+}

@@ -246,6 +246,16 @@ struct Catalogue: Equatable {
         apps.first { $0.ref == name } ?? apps.first { $0.ref.split(separator: "/").last.map(String.init) == name }
     }
 
+    /// The app whose page an address is or lies under; nil when none or several are.
+    func app(at url: URL, space: URL) -> CatalogueEntry? {
+        let found = apps.filter { app in
+            guard let base = app.pageURL(space: space), ConnectionRules.sameOrigin(base, url) else { return false }
+            let path = base.path.hasSuffix("/") ? base.path : base.path + "/"
+            return url.path == base.path || url.path.hasPrefix(path)
+        }
+        return found.count == 1 ? found.first : nil
+    }
+
     func peer(_ name: String?) -> PeerStatus? { name.flatMap { n in peers.first { $0.name == n } } }
 
     private struct AppsBody: Decodable { var ok: Bool?; var apps: Lossy<CatalogApp> }

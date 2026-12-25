@@ -4,6 +4,12 @@
  * it so a missing key fails `tsc`. `{name}` placeholders are filled by `translate`.
  */
 
+import { en as boardEn, zh as boardZh } from "./shell/strings/board.ts";
+import { en as interfaceEn, zh as interfaceZh } from "./shell/strings/interface.ts";
+import { en as permsEn, zh as permsZh } from "./shell/strings/perms.ts";
+import { en as shellEn, zh as shellZh } from "./shell/strings/shell.ts";
+import { en as talkEn, zh as talkZh } from "./shell/strings/talk.ts";
+
 export type Lang = "en" | "zh";
 /** The languages the Settings row offers, with their native names. */
 export const LANGS: { code: Lang; label: string }[] = [
@@ -14,6 +20,12 @@ export const LANGS: { code: Lang; label: string }[] = [
 export const LOCALE: Record<Lang, string> = { en: "en", zh: "zh-CN" };
 
 const en = {
+  // The shell's words live beside it, by region (shell/strings/).
+  ...shellEn,
+  ...talkEn,
+  ...boardEn,
+  ...permsEn,
+  ...interfaceEn,
   "packages.runtime.static": "Static page · no process",
   "packages.runtime.idle": "On demand · idle",
   "packages.runtime.starting": "Starting",
@@ -454,6 +466,7 @@ const en = {
 
   "settings.title": "Settings",
   "settings.group.space": "This Space",
+  "settings.desktopClient": "Desktop Client",
   "settings.section.general": "General",
   "settings.section.appearance": "Appearance",
   "settings.section.models": "Models",
@@ -552,6 +565,8 @@ const en = {
   "settings.directOpenHelp": "When this browser runs on a computer whose Space is shown here, its apps open on that computer itself instead of going out over the internet and back. This happens by itself when this browser and that computer are on the same network; the switch makes the panel check every time. The browser asks once for access to the local network.",
   "settings.meshOpen": "Open apps over the mesh",
   "settings.meshOpenHelp": "When this device is on the private network of a Space shown here, that Space's apps open straight over the private network instead of through the internet. The browser may ask once for access to the local network.",
+  "settings.classicPanel": "Classic panel",
+  "settings.newPanel": "New panel",
   "settings.hiddenWidgets": "Removed widgets: {n}",
   "settings.showAgain": "Show again",
   "settings.language": "Language",
@@ -590,6 +605,7 @@ const en = {
   "appearance.resetNow": "Reset",
   "appearance.notSaved": "This browser would not store the appearance; it applies to this page only.",
   "preset.aurora": "Aurora",
+  "preset.plain": "Plain",
   "preset.simple": "Simple",
   "preset.warm": "Warm",
   "preset.orbit": "Orbit",
@@ -2526,6 +2542,11 @@ const en = {
 export type Key = keyof typeof en;
 
 const zh: Record<Key, string> = {
+  ...shellZh,
+  ...talkZh,
+  ...boardZh,
+  ...permsZh,
+  ...interfaceZh,
   "packages.runtime.static": "静态页面 · 无进程",
   "packages.runtime.idle": "按需运行 · 空闲",
   "packages.runtime.starting": "正在启动",
@@ -2966,6 +2987,7 @@ const zh: Record<Key, string> = {
 
   "settings.title": "设置",
   "settings.group.space": "这个 Space",
+  "settings.desktopClient": "桌面客户端",
   "settings.section.general": "通用",
   "settings.section.appearance": "外观",
   "settings.section.models": "模型",
@@ -3064,6 +3086,8 @@ const zh: Record<Key, string> = {
   "settings.directOpenHelp": "当这个浏览器所在的电脑也是这里显示的某个 Space 时，它的应用直接在本机打开，不再经互联网绕一圈回来。浏览器和那台电脑在同一网络时会自动这样做；打开开关后面板每次都会检查。浏览器会询问一次是否允许访问本地网络。",
   "settings.meshOpen": "通过私有网络直接打开应用",
   "settings.meshOpenHelp": "当这台设备也在这里显示的某个 Space 的私有网络中时，该 Space 的应用直接经私有网络打开，不再经过互联网。浏览器可能会询问一次是否允许访问本地网络。",
+  "settings.classicPanel": "经典面板",
+  "settings.newPanel": "新版面板",
   "settings.hiddenWidgets": "已移除的小组件：{n}",
   "settings.showAgain": "恢复显示",
   "settings.language": "语言",
@@ -3102,6 +3126,7 @@ const zh: Record<Key, string> = {
   "appearance.resetNow": "重置",
   "appearance.notSaved": "浏览器无法保存外观设置，仅对当前页面生效。",
   "preset.aurora": "极光",
+  "preset.plain": "素白",
   "preset.simple": "简洁",
   "preset.warm": "暖色",
   "preset.orbit": "轨道",

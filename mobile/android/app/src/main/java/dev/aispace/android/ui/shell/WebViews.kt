@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import dev.aispace.android.R
 import dev.aispace.android.core.SpaceState
 import dev.aispace.android.ui.theme.AiTheme
@@ -73,7 +75,12 @@ fun WebContainer(session: WebSession, modifier: Modifier = Modifier) {
     val web by session.views.collectAsState()
     val activity = LocalContext.current.findActivity()
     AndroidView(
-        factory = { FrameLayout(it) },
+        factory = {
+            FrameLayout(it).apply {
+                // The shell stands clear of the bars and the keyboard here; its page must not leave the same room again.
+                if (session.isShell) ViewCompat.setOnApplyWindowInsetsListener(this) { _, _ -> WindowInsetsCompat.CONSUMED }
+            }
+        },
         modifier = modifier,
         onRelease = { container -> container.removeAllViews() },
         update = { container ->
@@ -106,7 +113,7 @@ fun SignInBar(host: String, modifier: Modifier = Modifier) {
 
 /** What a page shows in place of its content when it could not be loaded. */
 @Composable
-fun WebFailure(session: WebSession, modifier: Modifier = Modifier) {
+fun WebFailure(session: WebSession, modifier: Modifier = Modifier, actions: @Composable () -> Unit = {}) {
     val state by session.state.collectAsState()
     val (icon, title, reason) = when (val s = state) {
         is SpaceState.Unreachable -> Triple(Icons.Filled.WifiOff, stringResource(R.string.shell_cannot_load), s.message)
@@ -115,6 +122,7 @@ fun WebFailure(session: WebSession, modifier: Modifier = Modifier) {
     }
     Unavailable(icon, title, reason, modifier) {
         Button(onClick = { session.reload() }) { Text(stringResource(R.string.shell_retry)) }
+        actions()
     }
 }
 

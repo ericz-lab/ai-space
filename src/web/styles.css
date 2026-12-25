@@ -1,3 +1,9 @@
+@import "./shell/shell.css";
+@import "./shell/talk.css";
+@import "./shell/board.css";
+@import "./shell/perms.css";
+@import "./shell/interface.css";
+@import "./shell/tools.css";
 /* Launcher-style panel, glassmorphism: translucent glass (rgba + blur + saturate), hairline
    borders, soft shadows, low-saturation aurora blobs behind. Details show in a glass pop-over
    on hover; the settings, chat and tasks are floating panels over a dimmed page; edit mode jiggles
@@ -516,7 +522,7 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
     ::picker(select) {
       margin: 4px 0; padding: 4px; border: 1px solid var(--hairline); border-radius: 12px;
       background: var(--glass-strong); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter);
-      box-shadow: var(--shadow); color: var(--text); font-size: 13px; max-block-size: min(360px, 70vh);
+      box-shadow: var(--shadow); color: var(--text); font-size: 13px; max-block-size: min(360px, 70vh / var(--sh-zoom));
       transition: opacity 0.15s ease;
     }
     @starting-style { ::picker(select) { opacity: 0; } }
@@ -883,8 +889,8 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 /* Menus: a card's options and the toolbar's Display and Keyboard. A reading surface, not glass:
    they open over the picture. */
 .desk-menu {
-  position: absolute; z-index: 30; width: max-content; min-width: 220px; max-width: min(320px, calc(100vw - 24px));
-  max-height: min(70vh, 560px); overflow-y: auto; overscroll-behavior: contain; padding: 4px;
+  position: absolute; z-index: 30; width: max-content; min-width: 220px; max-width: min(320px, calc(100vw / var(--sh-zoom) - 24px));
+  max-height: min(70vh / var(--sh-zoom), 560px); overflow-y: auto; overscroll-behavior: contain; padding: 4px;
   border-radius: 12px; background: linear-gradient(var(--panel), var(--panel)), var(--bg); border: 1px solid var(--hairline); color: var(--text);
   box-shadow: 0 14px 44px rgba(0, 0, 0, 0.28); animation: menuIn var(--dur-2) var(--ease-out); cursor: default;
 }
@@ -906,7 +912,7 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 .desk-src .desk-mi-text { flex: 1; }
 .desk-src .desk-mi-text > span, .desk-src .desk-mi-text > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .desk-src + .desk-mg { margin-top: 2px; border-top: 1px solid var(--hairline); padding-top: 2px; }
-.desk-src-list { max-height: min(46vh, 340px); overflow-y: auto; overscroll-behavior: contain; }
+.desk-src-list { max-height: min(46vh / var(--sh-zoom), 340px); overflow-y: auto; overscroll-behavior: contain; }
 .desk-src-note { display: flex; align-items: center; gap: 8px; padding: 6px 12px 10px 30px; max-width: 280px; font-size: 13px; line-height: 1.45; color: var(--muted); }
 
 /* A session. The canvas's CSS box is the drawn picture (sized by pictureSize in desktop-rules.ts,
@@ -1271,7 +1277,7 @@ a.chat-hbtn { box-sizing: border-box; text-decoration: none; }
 }
 .chat-jobs-badge.running { color: var(--link); border-color: color-mix(in srgb, var(--link) 40%, transparent); }
 .chat-jobs-list {
-  position: absolute; z-index: 5; top: 28px; right: 0; width: min(320px, calc(100vw - 32px)); max-height: 260px; overflow: auto; padding: 4px;
+  position: absolute; z-index: 5; top: 28px; right: 0; width: min(320px, calc(100vw / var(--sh-zoom) - 32px)); max-height: 260px; overflow: auto; padding: 4px;
   background: var(--solid); border: 1px solid var(--hairline); border-radius: 10px; box-shadow: var(--shadow);
 }
 .chat-job { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; padding: 6px 8px; font-size: 12px; border-radius: 6px; }
@@ -1473,6 +1479,9 @@ a.chat-card-stat:hover { background: color-mix(in srgb, var(--text) 4%, var(--so
 .md ul, .md ol { margin: 4px 0; padding-left: 18px; }
 .md li { margin: 2px 0; }
 .md a { color: var(--link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--link) 35%, transparent); }
+/* A file a reply links to: its name, the path its title; pressable where it can be opened. */
+.md-file { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: inherit; text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; }
+button.md-file { color: var(--link); text-decoration-style: solid; cursor: pointer; }
 .md a.md-img { display: block; width: fit-content; max-width: 100%; margin: 8px 0; border: 0; }
 .md a.md-img img { display: block; max-width: min(100%, 560px); max-height: 420px; height: auto; border-radius: 10px; border: 1px solid var(--hairline); }
 .msg.user a { color: var(--link); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--link) 35%, transparent); word-break: break-all; }
@@ -1637,10 +1646,10 @@ html:has(.overlay:not(.off)) { overflow: hidden; }
 @media (prefers-reduced-transparency: reduce) {
   .win { background: var(--panel); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
-.win-s { width: min(560px, 94vw); height: min(80dvh, 760px); }
-.win-m { width: min(760px, 96vw); height: min(84dvh, 820px); }
-.win-l { width: min(960px, 96vw); height: min(86dvh, 860px); }
-.win-xl { width: min(1280px, 96vw); height: min(90dvh, 920px); }
+.win-s { width: min(560px, 94vw / var(--sh-zoom)); height: min(80dvh / var(--sh-zoom), 760px); }
+.win-m { width: min(760px, 96vw / var(--sh-zoom)); height: min(84dvh / var(--sh-zoom), 820px); }
+.win-l { width: min(960px, 96vw / var(--sh-zoom)); height: min(86dvh / var(--sh-zoom), 860px); }
+.win-xl { width: min(1280px, 96vw / var(--sh-zoom)); height: min(90dvh / var(--sh-zoom), 920px); }
 
 /* The head: 52 px, the same in every window. Back, title, subtitle on the title's baseline, the
    head's actions, close. */
@@ -1685,7 +1694,7 @@ html:has(.overlay:not(.off)) { overflow: hidden; }
 .overlay.win-dialog-scrim { z-index: 60; padding: 16px; }
 .win-dialog-scrim::before { -webkit-backdrop-filter: none; backdrop-filter: none; }
 .win-dialog {
-  width: min(440px, 94vw); max-height: 90dvh; overflow-y: auto; box-sizing: border-box; padding: 24px; outline: none;
+  width: min(440px, 94vw / var(--sh-zoom)); max-height: calc(90dvh / var(--sh-zoom)); overflow-y: auto; box-sizing: border-box; padding: 24px; outline: none;
   border: 1px solid var(--glass-border); border-radius: var(--radius); box-shadow: var(--shadow);
   background: linear-gradient(var(--glass-strong), var(--glass-strong)), linear-gradient(var(--panel), var(--panel)), var(--bg);
   font-size: 13px;
@@ -1695,7 +1704,7 @@ html:has(.overlay:not(.off)) { overflow: hidden; }
 .win-dialog .actions { margin-top: 20px; }
 .win-dialog .modal-list { font-size: 13px; }
 .modal {
-  width: min(440px, 94vw); max-height: 90vh; overflow-y: auto;
+  width: min(440px, 94vw / var(--sh-zoom)); max-height: calc(90vh / var(--sh-zoom)); overflow-y: auto;
   background: var(--glass-strong);
   border: 1px solid var(--glass-border); border-radius: var(--radius); box-shadow: var(--shadow);
   padding: 24px;
@@ -1982,7 +1991,7 @@ select.field { cursor: pointer; }
 /* Toast: an ink pill at the bottom centre, above the dock; over the first-use hint, not on it. */
 :is(.toast, .lib-toast) {
   position: fixed; left: 50%; bottom: 76px; translate: -50% 0; z-index: 27;
-  max-width: calc(100vw - 32px); display: flex; align-items: center; gap: 14px; padding: 8px 10px 8px 16px; min-height: var(--ctl-m); box-sizing: border-box;
+  max-width: calc(100vw / var(--sh-zoom) - 32px); display: flex; align-items: center; gap: 14px; padding: 8px 10px 8px 16px; min-height: var(--ctl-m); box-sizing: border-box;
   border-radius: 999px; background: var(--text); color: var(--inverse); box-shadow: var(--shadow);
   font-size: 13px; animation: rise var(--dur-2) var(--ease-out);
 }
@@ -2940,8 +2949,9 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
    theme preset or accent (docs/orders.md#the-page). Derived tokens are declared again too: a custom
    property's var() is resolved where it is declared, so :root's --faint or --tone-* would keep the panel's
    values. Light --muted is magpie's control grey (--ctl-fg), not its --muted (#85858d), which reaches only
-   3.3:1 on the ground; the panel's muted text keeps 4.5:1 (design-guidelines.md 9.2, theme.test.ts). */
-.tasks.orders {
+   3.3:1 on the ground; the panel's muted text keeps 4.5:1 (design-guidelines.md 9.2, theme.test.ts).
+   As a page of the shell it has the shell's colours, like every other page. */
+.tasks.orders:not(.win-embedded) {
   --bg: #f4f4f6; --panel: #f4f4f6; --solid: #ffffff; --glass: #f1f1f4; --glass-strong: #ffffff; --code-bg: #f9f9fb;
   --glass-border: #e3e3e8; --hairline: #e3e3e8;
   --text: #1c1c21; --muted: #63636b; --faint: #85858d; --inverse: #ffffff;
@@ -2960,7 +2970,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   --tone-warning: color-mix(in srgb, var(--warning) 84%, var(--text));
   color: var(--text); accent-color: var(--accent);
 }
-:root[data-theme="dark"] .tasks.orders {
+:root[data-theme="dark"] .tasks.orders:not(.win-embedded) {
   --bg: #1a1a1e; --panel: #1a1a1e; --solid: #232327; --glass: #2d2d33; --glass-strong: #232327; --code-bg: #1f1f23;
   --glass-border: #333339; --hairline: #333339;
   --text: #ededf1; --muted: #9c9ca6; --faint: #90909a; --inverse: #1a1a1e;
@@ -3255,7 +3265,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .orders-pill-chev { opacity: 0.7; }
 .orders-pill-mode.lit .orders-pill, .orders-pill.lit { color: var(--text); background: var(--fill-on); }
 .orders-menu {
-  position: absolute; z-index: 6; bottom: calc(100% + 8px); left: 0; width: min(300px, calc(100vw - 48px)); max-height: 360px; overflow: auto;
+  position: absolute; z-index: 6; bottom: calc(100% + 8px); left: 0; width: min(300px, calc(100vw / var(--sh-zoom) - 48px)); max-height: 360px; overflow: auto;
   box-sizing: border-box; padding: 4px; background: var(--solid); border: 1px solid var(--hairline); border-radius: 12px; box-shadow: var(--shadow);
   animation: menuIn var(--dur-2) var(--ease-out);
 }
@@ -3581,7 +3591,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
   .chg-files-chev { transition: transform 0.15s; }
   .chg-files.open .chg-files-chev { transform: rotate(90deg); }
   .chg-files:not(.open) ul, .chg-files:not(.open) > .chg-quiet { display: none; }
-  .chg-files.open ul { max-height: 40vh; overflow-y: auto; }
+  .chg-files.open ul { max-height: calc(40vh / var(--sh-zoom)); overflow-y: auto; }
   .chg-diff { padding: 10px 8px 20px; }
   .chg-gutter { grid-template-columns: 3.5ch 3.5ch; gap: 0 4px; padding: 0 4px; }
   .chg-row { font-size: 11.5px; }
@@ -3803,7 +3813,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-crumb + .develop-crumb::before { content: "/"; margin-right: 6px; color: var(--muted); }
 .develop-crumb:first-child + .develop-crumb::before { content: none; }
 .develop-git { margin-left: auto; padding: 0 6px; border-radius: 6px; font-size: 10px; font-weight: 600; color: var(--success-text, var(--success)); background: color-mix(in srgb, var(--success) 14%, transparent); }
-.develop-dirs { list-style: none; margin: 0; padding: 4px; max-height: min(320px, 45dvh); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--hairline); border-radius: var(--radius-sm); }
+.develop-dirs { list-style: none; margin: 0; padding: 4px; max-height: min(320px, 45dvh / var(--sh-zoom)); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--hairline); border-radius: var(--radius-sm); }
 .develop-dirs button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .develop-dirs button:hover { background: var(--fill-hover); }
 .develop-dirs button:focus-visible { background: var(--fill-hover); outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -3906,7 +3916,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-todobar-meter { flex: none; width: 48px; height: 4px; border-radius: 2px; background: var(--hairline); overflow: hidden; }
 .develop-todobar-meter span { display: block; height: 100%; background: var(--success); }
 .develop-todobar-current { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-.develop-todobar .develop-todo { padding: 4px 12px 10px; max-height: 40vh; overflow: auto; }
+.develop-todobar .develop-todo { padding: 4px 12px 10px; max-height: calc(40vh / var(--sh-zoom)); overflow: auto; }
 /* Waiting for the person: the strip that jumps to the card, and the card itself. */
 .develop-waiting {
   display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 12px; border: 0; border-radius: 10px; cursor: pointer; text-align: left; font: inherit; font-size: 13px;
@@ -3985,7 +3995,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-rw-marker { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 4px 0; padding: 6px 12px; border-left: 3px solid var(--link); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; font-size: 12.5px; background: color-mix(in srgb, var(--link) 7%, transparent); }
 .develop-rw-marker span { font-weight: 600; }
 .develop-rw-marker small { color: var(--muted); }
-.develop-rw-points { max-height: 50vh; overflow: auto; margin: 0 0 8px; padding: 0; list-style: none; }
+.develop-rw-points { max-height: calc(50vh / var(--sh-zoom)); overflow: auto; margin: 0 0 8px; padding: 0; list-style: none; }
 .develop-rw-point { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .develop-rw-point:hover { background: var(--fill-hover); }
 .develop-rw-point span { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
@@ -4012,7 +4022,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .develop-file .develop-file-dir { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .develop-queue { margin: 0 0 6px; }
 .develop-queue-title { display: flex; align-items: center; gap: 6px; margin: 0 4px 4px; font-size: 11px; font-weight: 600; color: var(--muted); }
-.develop-queue ol { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; max-height: 30vh; overflow: auto; }
+.develop-queue ol { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; max-height: calc(30vh / var(--sh-zoom)); overflow: auto; }
 .develop-queued {
   display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 4px 4px 6px; border-radius: 10px; font-size: 12px;
   background: color-mix(in srgb, var(--text) 5%, transparent); border: 1px dashed color-mix(in srgb, var(--text) 20%, transparent);
@@ -4055,10 +4065,10 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 @container orders-box (max-width: 520px) { .develop-ring-num { display: none; } }
 @container develop (max-width: 700px) {
   /* On a phone the menus are sheets over the box, which sits above the keyboard. */
-  .develop-picker { left: -4px; right: -4px; max-height: min(46vh, 340px); border-radius: 14px; }
+  .develop-picker { left: -4px; right: -4px; max-height: min(46vh / var(--sh-zoom), 340px); border-radius: 14px; }
   .develop-cmd code { min-width: 0; max-width: 45%; }
   .develop-cmd small { display: none; }
-  .develop-ring-pop { width: min(250px, calc(100vw - 28px)); }
+  .develop-ring-pop { width: min(250px, calc(100vw / var(--sh-zoom) - 28px)); }
   .develop-queued-now { padding: 2px 4px; }
 }
 
@@ -4113,7 +4123,7 @@ a.wb-tank-cell:hover { background: var(--glass-strong); }
 .dp-files .chg-files-chev { transform: rotate(-90deg); transition: transform 0.15s; }
 .dp-files.open .chg-files-chev { transform: none; }
 .dp-files:not(.open) ul, .dp-files:not(.open) > .chg-quiet { display: none; }
-.dp-files.open ul { max-height: 40vh; overflow-y: auto; }
+.dp-files.open ul { max-height: calc(40vh / var(--sh-zoom)); overflow-y: auto; }
 .dp-diff { display: flex; flex-direction: column; gap: 12px; padding: 10px 10px 24px; }
 .dp-diff section + section { margin-top: 0; }
 .dp-file .chg-file-head { top: 0; }
@@ -4406,8 +4416,8 @@ button.develop-sb-item:focus-visible { outline: 2px solid var(--focus); outline-
 .develop-place.checkout .develop-place-name { font-family: inherit; }
 .develop-place > ul { list-style: none; margin: 0; padding: 0 0 0 8px; display: flex; flex-direction: column; gap: 1px; }
 /* The palette */
-.develop-pal-scrim { align-items: flex-start; padding-top: min(14vh, 120px); }
-.develop-pal { width: min(560px, 100%); max-height: min(70vh, 520px); display: flex; flex-direction: column; box-sizing: border-box; border-radius: 14px; background: var(--solid); border: 1px solid var(--hairline); box-shadow: var(--shadow); overflow: hidden; }
+.develop-pal-scrim { align-items: flex-start; padding-top: min(14vh / var(--sh-zoom), 120px); }
+.develop-pal { width: min(560px, 100%); max-height: min(70vh / var(--sh-zoom), 520px); display: flex; flex-direction: column; box-sizing: border-box; border-radius: 14px; background: var(--solid); border: 1px solid var(--hairline); box-shadow: var(--shadow); overflow: hidden; }
 .develop-pal-box { flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 48px; border-bottom: 1px solid var(--hairline); color: var(--muted); }
 .develop-pal-box input { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 15px; }
 .develop-pal-box input:focus-visible { outline: none; }
@@ -4552,7 +4562,7 @@ button.develop-sb-item:focus-visible { outline: 2px solid var(--focus); outline-
 .dcli-switch button[aria-disabled="true"]:not(.on) { opacity: 0.5; cursor: help; }
 .dcli-switch button:disabled { cursor: default; }
 .dcli-switch button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.dcli-why { position: absolute; z-index: 6; right: 0; top: calc(100% + 6px); width: max-content; max-width: min(320px, 80vw); margin: 0; padding: 8px 10px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--solid); box-shadow: var(--shadow); font-size: 12px; color: var(--text); }
+.dcli-why { position: absolute; z-index: 6; right: 0; top: calc(100% + 6px); width: max-content; max-width: min(320px, 80vw / var(--sh-zoom)); margin: 0; padding: 8px 10px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--solid); box-shadow: var(--shadow); font-size: 12px; color: var(--text); }
 .develop-main.cli-mode .develop-scroll { display: none; }
 .dcli-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--term-bg, #111); }
 .dcli-pane-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--hairline); background: var(--panel); font-size: 12px; color: var(--muted); }

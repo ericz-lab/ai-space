@@ -34,7 +34,9 @@ function readCss(text: string): { rules: Rule[]; keyframes: { name: string; body
   return { rules, keyframes };
 }
 
-const css = await Bun.file(new URL("./styles.css", import.meta.url)).text();
+// The shell's sheets are imported by styles.css and keep its rules.
+const SHEETS = ["./styles.css", "./shell/shell.css", "./shell/talk.css", "./shell/board.css", "./shell/perms.css"];
+const css = (await Promise.all(SHEETS.map((f) => Bun.file(new URL(f, import.meta.url)).text()))).join("\n");
 const { rules, keyframes } = readCss(css);
 
 test("one spinner: a single rotating keyframe, named spin", () => {
@@ -51,6 +53,7 @@ const ALLOWED: Record<string, [typeof RING, string] | [typeof REASON, string]> =
   ".omni-field": [RING, ".omni-bar:focus-within"],
   ".search input": [RING, ".search:focus-within"],
   ".develop-pal-box input:focus-visible": [RING, ".develop-pal-box:focus-within"],
+  ".sh-bar-search input": [RING, ".sh-bar-search:focus-within"],
   ".composer :is(textarea, input)": [RING, ".composer:focus-within"],
   ".tile:focus, .tile:focus-visible": [RING, ".tile:focus-visible .tile-icon"],
   ".edge:focus-visible": [RING, ".edge:focus-visible .edge-btn"],

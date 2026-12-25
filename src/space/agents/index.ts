@@ -1,5 +1,6 @@
 export { callerAppOf, createAgents } from "./api.ts";
 export { BUILTIN_MEMORY, DEVELOPER_AGENT, DIRECTOR_AGENT, builtinAgentViews } from "./builtin.ts";
+export { agentOf, isImplicit } from "./implicit.ts";
 export { createMemoryRoutes } from "./memory-api.ts";
 export { memoryDir } from "./memory.ts";
 export { MemorySync, createMemoryPeerRoutes } from "./memory-sync.ts";
@@ -12,4 +13,4 @@ export { RunRegistry } from "./runs.ts";
 export { SessionStore } from "./sessions.ts";
 export { sessionReplyPort } from "./inbox-reply.ts";
 export { SessionIndex } from "./search.ts";
-export { agentParts } from "./turn.ts";
+export { agentParts, heldChat } from "./turn.ts";

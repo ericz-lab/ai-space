@@ -18,15 +18,16 @@ import { parseFlags, windowless } from "../shared/flags.ts";
 import { type Key, pickLang, t as translate, type Vars } from "../shared/i18n.ts";
 import { totalUnread } from "../shared/notifications.ts";
 import { buildMenu, type MenuSpec } from "../shared/menu.ts";
-import { builtinOf, builtinPage, type OpenAction, openEntry, PAGE_WORDS, type PanelPage, pageFragment, pageTabId, panelUrl, reportedPage, routeUrl, tabFragment } from "../shared/open.ts";
+import { appHome, builtinOf, builtinPage, type OpenAction, type OpenContext, openEntry, PAGE_WORDS, type PanelPage, pageFragment, pageTabId, panelUrl, reportedPage, routeUrl, tabFragment } from "../shared/open.ts";
 import { type ClientSection, isClientSection, SETTINGS_TAB, settingsPlace, settingsRoute, tabSection } from "../shared/client-settings.ts";
 import { FILES, nativeDirs, userDataDirs } from "../shared/paths.ts";
 import { asPlatform, safeExternalUrl } from "../shared/platform.ts";
 import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../shared/scheme.ts";
 import { DirectCheck } from "./direct.ts";
 import { applyPatch, parseSettings, serializeSettings, type Settings } from "../shared/settings.ts";
-import { EMPTY_LIVE } from "../shared/live.ts";
-import type { ClientState } from "../shared/state.ts";
+import { EMPTY_LIVE, writeChangesLive } from "../shared/live.ts";
+import { appRoute, SHELL_TAB, type ShellSay } from "../shared/shell-page.ts";
+import type { ClientState, Front } from "../shared/state.ts";
 import { Connections } from "./connections.ts";
 import type { Command, Ctx, PanelCommand } from "./ctx.ts";
 import { FEATURES } from "./features/index.ts";
@@ -34,7 +35,7 @@ import { JsonFile } from "./files.ts";
 import { Ipc, push } from "./ipc.ts";
 import { FileLog } from "./log.ts";
 import { AutostartLoginItem, DryLoginItem, ElectronLoginItem, type LoginItem } from "./login.ts";
-import { panelScript } from "./panel-commands.ts";
+import { panelScript, shellHash } from "./panel-commands.ts";
 import { handleScheme, registerScheme } from "./protocol.ts";
 import { selftest } from "./drive/selftest.ts";
 import { screenshot } from "./drive/screenshot.ts";
@@ -141,8 +142,12 @@ const spaces = new Spaces({
   log: say,
   onChange: (id) => {
     endSignIn(id);
+    settlePanel(id);
     publish();
     for (const l of spaceListeners) l(id);
+  },
+  onWrite: (id, path) => {
+    if (writeChangesLive(path)) void spaces.get(id)?.monitor.fresh();
   },
   tabOrigins: (wc) => views.originsOf(wc),
 });
@@ -160,6 +165,8 @@ const hub = new StateHub({
   status: {},
   live: {},
   tabs: [],
+  fronts: {},
+  looks: {},
   firstLaunch: { phase: "looking" },
   panelEpoch: {},
   covered: false,
@@ -175,7 +182,7 @@ const views = new Views({
   quiet,
   background,
   log: say,
-  openLink: (connId, url) => openUrl(url, connId),
+  openLink: (connId, url) => openUrl(url, connId, true),
   // An address of the Space's panel page from an app's tab on the Space's origin: a built-in's tab, or the panel.
   panelLink: (connId, url) => {
     const sp = spaces.get(connId);
@@ -189,6 +196,35 @@ const views = new Views({
   onPageCommand: (connId, id, c) => {
     if (c === "close" && pageFront.get(connId.toLowerCase()) === id) pageFront.set(connId.toLowerCase(), null);
     panelHash(connId, `page-${c}=${encodeURIComponent(id)}`);
+  },
+  shellTab: (connId, url) => {
+    const sp = spaces.get(connId);
+    if (sp) openTab(sp, { id: `page:${url}`, title: sp.conn.name, url, shell: true });
+  },
+  // The one link the shell's page has for the client itself (src/web/SettingsNav.tsx).
+  clientLink: (url) => {
+    if (/^aispace:\/\/settings\/?$/i.test(url)) openSettings();
+  },
+  onShellPage: (connId, status) => {
+    const monitor = spaces.get(connId)?.monitor;
+    if (status === 404) monitor?.doubtFront();
+    else if (monitor && monitor.status.kind !== "ready") void monitor.fresh();
+  },
+  shellWants: () => ({
+    mode: settings.appearance,
+    lang: flags.lang ?? (settings.language === "system" ? null : settings.language),
+    noPet: !!(hub.get().features.deskPet as { panelPetHidden?: boolean } | undefined)?.panelPetHidden,
+  }),
+  shellSaid: (connId, say, picked) => {
+    shellSays.set(connId.toLowerCase(), say);
+    if (say.look) hub.set({ looks: { ...hub.get().looks, [connId]: say.look } });
+    if (picked.mode) takeMode(picked.mode);
+    if (picked.lang) takeLang(picked.lang);
+    if (picked.voiceLang !== undefined) runCommand("voice.language", picked.voiceLang);
+  },
+  ofSpace: (connId, url): boolean => {
+    const sp = spaces.get(connId);
+    return !!sp && routeUrl(url, openContext(sp)).kind === "tab";
   },
   onChange: () => publish(),
   onSignInPage: (connId) => void signedIn(connId),
@@ -204,6 +240,9 @@ const views = new Views({
 });
 /** The route shown before a tab was opened: where the window goes back to when the tab only carried a download. */
 const tabBack = new Map<string, string>();
+
+/** What each Space's shell last said of itself: Quick Chat takes its theme from here. */
+const shellSays = new Map<string, ShellSay>();
 
 /** What went to the system browser in a test run (which opens none): the driven flows read it. */
 const sentToBrowser: string[] = [];
@@ -225,11 +264,13 @@ function publish(): void {
   const conns = connections.all();
   const status: ClientState["status"] = {};
   const live: ClientState["live"] = {};
+  const fronts: ClientState["fronts"] = {};
   for (const sp of spaces.all()) {
+    fronts[sp.conn.id] = sp.monitor.front;
     status[sp.conn.id] = sp.monitor.status;
     live[sp.conn.id] = sp.monitor.live;
   }
-  hub.set({ lang: lang(), dark: nativeTheme.shouldUseDarkColors, settings, connections: conns, selected, status, live, tabs: views.list(selected), route: s.route, covered: views.covering, onScreen: views.onScreen });
+  hub.set({ lang: lang(), dark: nativeTheme.shouldUseDarkColors, settings, connections: conns, selected, status, live, fronts, shell: views.shellView(selected), tabs: views.list(selected), route: s.route, covered: views.covering, onScreen: views.onScreen });
   const n = totalUnread(spaces.all().map((sp) => (sp.monitor.status.kind === "ready" ? sp.monitor.live : undefined)));
   if (!quiet) app.setBadgeCount(n);
   rebuildMenu();
@@ -239,6 +280,8 @@ function publish(): void {
 function go(route: string): void {
   const asked = settingsRoute(route);
   if (asked) return openSettings(asked.section);
+  // The shell's sign-in is its own view (the menu bar icon asks for this route too).
+  if (route === "/signin" && inShell(selected)) return signInTo(inShell(selected));
   show(route);
 }
 
@@ -256,6 +299,7 @@ function show(route: string): void {
   else if (selected && r === "/" && pageFront.get(selected.toLowerCase())) showPage(selected, null, "screen");
   if (id) views.select(selected, id);
   else if (r === "/signin") views.select(selected, SIGNIN_TAB);
+  else if (r === "/" && inShell(selected)) showShell(inShell(selected)!);
   else views.select(selected, null);
   hub.set({ route: r });
   publish();
@@ -270,9 +314,63 @@ function show(route: string): void {
 function freshen(id: string | null | undefined): void {
   if (!id) return;
   spaces.get(id)?.monitor.nudge();
-  const origin = spaceOrigin(id);
-  const frame = win?.webContents.mainFrame.framesInSubtree.find((f) => f.url.startsWith(`${origin}/`));
-  void frame?.executeJavaScript(`window.dispatchEvent(new Event("focus"))`).catch(() => {});
+  void panelDoc(id)?.executeJavaScript(`window.dispatchEvent(new Event("focus"))`).catch(() => {});
+}
+
+// ---------------------------------------------------------------- the new shell (docs/electron-desktop.md#a-space-with-the-new-shell)
+
+/** The Space, when its own page is the new shell. */
+function inShell(connId: string | null | undefined): Space | undefined {
+  const sp = spaces.get(connId ?? undefined);
+  return sp?.monitor.front === "shell" ? sp : undefined;
+}
+
+/** The Space's shell in front, at a fragment when one is given (`page=inbox`, `/app/notes`). */
+function showShell(sp: Space, hash?: string | null): void {
+  views.openShell(sp, hash);
+  views.select(sp.conn.id, SHELL_TAB);
+}
+
+/** The same, asked for from anywhere: that Space chosen, the window shown. */
+function goShell(sp: Space, hash?: string | null): void {
+  if (sp.conn.id !== selected) select(sp.conn.id);
+  if (hash) views.openShell(sp, hash);
+  go("/");
+  showWindow();
+}
+
+/** Every Space shown so far whose panel is what `monitor.front` said last, to see it change. */
+const settled = new Map<string, Front>();
+
+/**
+ * A look said something new of a Space: which front end it has, for its panel to be that one (an
+ * upgrade while the client runs, the first answer), or that it is back, for a page that could not load.
+ */
+function settlePanel(connId: string): void {
+  const sp = spaces.get(connId);
+  const front = sp?.monitor.front;
+  if (!sp || !front) return;
+  const key = sp.conn.id.toLowerCase();
+  const was = settled.get(key);
+  settled.set(key, front);
+  if (front === "classic") {
+    if (was === "shell") views.closeShell(key);
+  } else if (was !== "shell") {
+    // The pages of the panel it had: the shell has them inside, and shows the one in front.
+    const route = hub.get().route;
+    const ahead = sp.conn.id === selected ? views.list(key).find((x) => x.page && route === `/app/${encodeURIComponent(x.id)}`) : undefined;
+    views.setPages(key, [], () => ({ title: "", url: "" }));
+    pageFront.delete(key);
+    if (ahead) views.openShell(sp, tabFragment(ahead.id));
+    if (sp.conn.id === selected && (ahead || route === "/")) show("/");
+  } else if (pastAccess(sp.monitor.status) && ["offline", "error"].includes(views.shellView(key)?.problem ?? "")) views.command(key, SHELL_TAB, "reload");
+}
+
+/** A Space's panel as a document to run a script in: the shell's page where it stands, or the panel's frame; undefined while it is not there. */
+function panelDoc(connId: string): { executeJavaScript(code: string): Promise<unknown> } | undefined {
+  if (inShell(connId)) return views.shellPage(connId);
+  const origin = spaceOrigin(connId);
+  return win?.webContents.mainFrame.framesInSubtree.find((f) => f.url.startsWith(`${origin}/`));
 }
 
 /**
@@ -347,7 +445,7 @@ const clientShown = new Map<string, ClientSection>();
  */
 function openSettings(section: ClientSection | null = null, tries = 0): void {
   const sp = spaces.get(selected);
-  const place = sp && connections.all().length ? settingsPlace(sp.monitor.status.kind) : "window";
+  const place = sp && connections.all().length ? settingsPlace(sp.monitor.status.kind, !!inShell(selected)) : "window";
   if (place === "wait" && tries < 50) {
     setTimeout(() => openSettings(section, tries + 1), 100);
     return;
@@ -367,25 +465,34 @@ function clientSection(): ClientSection | null {
   return selected && r === `/app/${encodeURIComponent(SETTINGS_TAB)}` ? (clientShown.get(selected.toLowerCase()) ?? null) : null;
 }
 
-function perform(a: OpenAction, connId = selected): void {
+/** A page of the Space in a tab of its own, in front. */
+function openTab(sp: Space, a: { id: string; title: string; icon?: string; url: string; shell?: boolean }): void {
+  if (sp.conn.id !== selected) select(sp.conn.id);
+  const before = hub.get().route;
+  if (before !== `/app/${encodeURIComponent(a.id)}`) tabBack.set(a.id, before);
+  views.open(sp, a);
+  go(`/app/${encodeURIComponent(a.id)}`);
+  showWindow();
+}
+
+/** `fromPage`: a page asked for it beside itself, so an app opens in a tab of its own also where the shell could show it inside. */
+function perform(a: OpenAction, connId = selected, fromPage = false): void {
   const sp = spaces.get(connId);
+  const shellOf = inShell(connId);
   switch (a.kind) {
     case "tab": {
       if (!sp) return;
       // The Space's own panel page is never a tab, whoever asks: a built-in's tab, or the panel.
       const own = panelUrl(a.url, sp.conn.url);
       if (own) return perform(own, sp.conn.id);
-      if (connId !== selected) select(sp.conn.id);
-      const before = hub.get().route;
-      if (before !== `/app/${encodeURIComponent(a.id)}`) tabBack.set(a.id, before);
-      views.open(sp, { id: a.id, title: a.title, ...(a.icon ? { icon: a.icon } : {}), url: a.url });
-      go(`/app/${encodeURIComponent(a.id)}`);
-      showWindow();
-      return;
+      const inside = shellOf && !fromPage ? appHome(a, openContext(sp)) : null;
+      if (inside) return goShell(sp, appRoute(inside));
+      return openTab(sp, { id: a.id, title: a.title, ...(a.icon ? { icon: a.icon } : {}), url: a.url });
     }
     case "page": {
       // A page of the panel's own document, already running: told by its fragment, shown in place (no view, no load).
       if (!sp) return;
+      if (shellOf) return goShell(shellOf, pageFragment(a.search));
       if (connId !== selected) select(sp.conn.id);
       const id = pageTabId(a.page, a.search);
       const fragment = pageFragment(a.search);
@@ -402,6 +509,7 @@ function perform(a: OpenAction, connId = selected): void {
     case "route":
       return showWindow(a.route);
     case "panel":
+      if (shellOf) return goShell(shellOf, a.path.includes("#") ? a.path.slice(a.path.indexOf("#") + 1) : null);
       if (sp && sp.conn.id !== selected) select(sp.conn.id);
       return runPanel(a.path.includes("#") ? { hash: a.path.slice(a.path.indexOf("#") + 1), front: true } : undefined);
     case "none":
@@ -425,11 +533,14 @@ function pageIcon(sp: Space, page: string): string {
  * other link into it (`/#inbox`), its app's tab, another page
  * of the Space in a tab, or the browser (src/shared/open.ts `routeUrl`).
  */
-function openUrl(url: string, connId = selected): void {
+function openUrl(url: string, connId = selected, fromPage = false): void {
   const sp = spaces.get(connId);
   if (!sp) return external(url);
-  perform(routeUrl(url, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, name: sp.conn.name, sites: direct.sites(sp.conn.id), ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) }), sp.conn.id);
+  perform(routeUrl(url, openContext(sp)), sp.conn.id, fromPage);
 }
+
+/** What the opening rules know of a Space (src/shared/open.ts). */
+const openContext = (sp: Space): OpenContext => ({ space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, name: sp.conn.name, sites: direct.sites(sp.conn.id), ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) });
 
 /** A link or popup of the shell page or a panel frame: an address of the panel's origin is the same path of its Space. */
 function openWindow(url: string, frameUrl: string | undefined): void {
@@ -459,22 +570,38 @@ function pushLang(language: string): void {
   pushPanels("setLang", language);
 }
 
+/** The mode, or the language, picked in a panel's own Settings: the client's from now on (`panel.mode`, `panel.lang`). */
+function takeMode(mode: string): void {
+  if ((mode === "system" || mode === "light" || mode === "dark") && mode !== settings.appearance) void ctx.settings.set({ appearance: mode });
+}
+function takeLang(l: string): void {
+  if ((l !== "zh" && l !== "en") || flags.lang) return;
+  const system = pickLang(app.getPreferredSystemLanguages());
+  const next = settings.language === "system" && l === system ? "system" : l;
+  if (next !== settings.language) void ctx.settings.set({ language: next });
+}
+
 function pushPanels(call: "setMode" | "setLang", value: string): void {
+  views.shellTake();
   for (const f of win && !win.isDestroyed() ? win.webContents.mainFrame.framesInSubtree : []) {
     if (!connOfUrl(f.url)) continue;
     void f.executeJavaScript(`window.__aispaceDesktop&&window.__aispaceDesktop.${call}(${JSON.stringify(value)})`).catch(() => {});
   }
 }
 
-/** Runs a command in the selected Space's panel frame (its fragment links, keys, pages). */
+/** Runs a command in the selected Space's panel (its fragment links, keys, pages). */
 function runPanel(cmd?: PanelCommand): void {
   if (!selected) return;
+  const sp = inShell(selected);
+  if (sp && cmd && !("key" in cmd)) return goShell(sp, shellHash(cmd));
   if (!hub.get().route.startsWith("/") || hub.get().route !== "/") go("/");
   showWindow();
   if (!cmd) return;
-  const origin = spaceOrigin(selected);
+  const conn = selected;
+  // A key goes to the shell itself, also where its page shows the classic panel or could not load.
+  if (sp && !views.shellPage(conn)) views.openShell(sp, "screen");
   const attempt = (left: number) => {
-    const frame = win?.webContents.mainFrame.framesInSubtree.find((f) => f.url.startsWith(`${origin}/`));
+    const frame = panelDoc(conn);
     if (!frame) {
       if (left > 0) setTimeout(() => attempt(left - 1), 300);
       return;
@@ -482,6 +609,17 @@ function runPanel(cmd?: PanelCommand): void {
     void frame.executeJavaScript(panelScript(cmd, platform)).catch((e) => say(`panel command: ${(e as Error).message}`));
   };
   attempt(20);
+}
+
+/** An access layer's sign-in: in the shell's own view where the Space has one (it comes back to the shell by itself), else in a view of its own. */
+function signInTo(sp: Space | undefined): void {
+  if (!sp) return;
+  if (inShell(sp.conn.id)) {
+    goShell(sp);
+    return views.command(sp.conn.id, SHELL_TAB, "reload");
+  }
+  views.signIn(sp);
+  go("/signin");
 }
 
 /** The sign-in view is back on the Space: a look that starts now (one under way may have read before the cookie) says whether it is over. */
@@ -572,7 +710,7 @@ function rebuildMenu(): void {
   if (!app.isReady()) return;
   const extra: Record<string, { id: string; label: string; shortcut?: string }[]> = {};
   for (const [m, items] of Object.entries(extraMenu)) extra[m] = items.map((i) => ({ id: i.id, label: i.label(), ...(i.shortcut ? { shortcut: i.shortcut } : {}) }));
-  const spec = buildMenu({ brand: BRAND.name, platform, lang: lang(), connections: connections.all(), ...(selected ? { selected } : {}), hasSpace: !!selected, devtools: flags.devtools, extra });
+  const spec = buildMenu({ brand: BRAND.name, platform, lang: lang(), connections: connections.all(), ...(selected ? { selected } : {}), hasSpace: !!selected, shell: !!inShell(selected), devtools: flags.devtools, extra });
   const key = JSON.stringify(spec);
   if (key === lastMenu) return;
   lastMenu = key;
@@ -627,8 +765,13 @@ register("search", () => runPanel({ key: "k", mod: true }));
 register("home", () => runPanel({ page: "library" }));
 register("screens", () => runPanel({ page: "home" }));
 register("new-screen", () => runPanel({ page: "new-screen" }));
-register("previous-page", () => runPanel({ page: "previous" }));
-register("next-page", () => runPanel({ page: "next" }));
+// Over the new shell the two are Back and Forward, in whatever is in front (its page keeps one history of its own).
+const turn = (page: "previous" | "next") => {
+  if (!selected || !inShell(selected)) return runPanel({ page });
+  if (hub.get().route === "/" || shownTab()) views.command(selected, shownTab() ?? SHELL_TAB, page === "previous" ? "back" : "forward");
+};
+register("previous-page", () => turn("previous"));
+register("next-page", () => turn("next"));
 // Settings, Inbox and Terminal are their tabs, as their tiles open them; Chat is the panel's floating
 // chat, as an agent's tile opens it (src/shared/open.ts).
 register("space-settings", () => perform(builtinPage("settings")));
@@ -639,12 +782,17 @@ register("reload", () => {
   const tab = shownTab();
   if (tab && selected) return views.command(selected, tab, "reload");
   if (!selected) return;
+  if (inShell(selected)) {
+    void spaces.get(selected)?.monitor.look();
+    return views.command(selected, SHELL_TAB, "reload");
+  }
   hub.set({ panelEpoch: { ...hub.get().panelEpoch, [selected]: (hub.get().panelEpoch[selected] ?? 0) + 1 } });
   void spaces.get(selected)?.monitor.look();
 });
 register("open-in-browser", () => {
   const tab = shownTab();
   if (tab && selected) return views.command(selected, tab, "browser");
+  if (selected && inShell(selected)) return views.command(selected, SHELL_TAB, "browser");
   const sp = spaces.get(selected);
   if (sp) external(sp.conn.url);
 });
@@ -701,9 +849,11 @@ const ctx: Ctx = {
       await spaces.signOut(id);
       views.forget(id);
       await spaces.get(id)?.monitor.look();
+      if (id === selected && hub.get().route === "/") show("/");
       hub.set({ panelEpoch: { ...hub.get().panelEpoch, [id]: (hub.get().panelEpoch[id] ?? 0) + 1 } });
       publish();
     },
+    shellSay: (id) => shellSays.get(id.toLowerCase()),
     live: (id) => spaces.get(id)?.monitor.live ?? EMPTY_LIVE,
     onChange(fn) {
       spaceListeners.add(fn);
@@ -739,16 +889,14 @@ ipc.handle("nav.go", (_e, route) => {
 ipc.handle("space.menu", (e, x, y) => {
   const items: MenuItemConstructorOptions[] = connections.all().map((c) => ({ label: c.name, type: "checkbox", checked: c.id === selected, click: () => select(c.id) }));
   items.push({ type: "separator" }, { label: t("editConnections"), click: () => openSettings("connections") });
+  // The shell's Settings are the Space's; the client's own are the window's page, led to from here too.
+  if (inShell(selected)) items.push({ label: t("clientSettingsMenu"), click: () => openSettings() });
   const w = BrowserWindow.fromWebContents(e.sender);
   Menu.buildFromTemplate(items).popup({ ...(w ? { window: w } : {}), x: Math.round(Number(x) || 0), y: Math.round(Number(y) || 0) });
 });
 ipc.handle("space.reload", () => runCommand("reload"));
-ipc.handle("space.signIn", () => {
-  const sp = spaces.get(selected);
-  if (!sp) return;
-  views.signIn(sp);
-  go("/signin");
-});
+ipc.handle("space.look", () => void spaces.get(selected)?.monitor.look());
+ipc.handle("space.signIn", () => signInTo(spaces.get(selected)));
 ipc.handle("tabs.select", (_e, id) => {
   if (typeof id === "string") go(`/app/${encodeURIComponent(id)}`);
 });
@@ -781,18 +929,11 @@ ipc.handle("panel.page", (_e, to) => {
 });
 // The mode picked in a panel's own Settings becomes the client's (Settings › Appearance), which
 // every other panel then takes (`pushMode`), so the window, its bar, Quick Chat and the ornaments follow.
-ipc.handle("panel.mode", (_e, mode) => {
-  if ((mode === "system" || mode === "light" || mode === "dark") && mode !== settings.appearance) void ctx.settings.set({ appearance: mode });
-});
+ipc.handle("panel.mode", (_e, mode) => takeMode(mode));
 // The language picked in a panel's own Settings › General is the client's (its bar, menus, tray,
 // overlays, notifications): the panel has no "system", so the client's stays "system" while that
 // is what it resolves to; with no Space, the client's own row (the window's Settings page) sets it.
-ipc.handle("panel.lang", (_e, l) => {
-  if (l !== "zh" && l !== "en" || flags.lang) return;
-  const system = pickLang(app.getPreferredSystemLanguages());
-  const next = settings.language === "system" && l === system ? "system" : l;
-  if (next !== settings.language) void ctx.settings.set({ language: next });
-});
+ipc.handle("panel.lang", (_e, l) => takeLang(l));
 ipc.handle("shell.openExternal", (_e, url) => external(String(url)));
 ipc.handle("shot.ready", () => shotReady?.());
 // A panel's Settings page says which of the client's sections it shows (null: none), with its Space (the window's page adds it): remembered as the last one shown.
@@ -937,6 +1078,7 @@ async function start(): Promise<void> {
         direct.forget(sp.conn.id);
         // Its apps' pages would go on in the background, or show the address it left.
         views.forget(sp.conn.id);
+        settled.delete(sp.conn.id.toLowerCase());
       }
     }
     spaces.prune(all);
@@ -952,6 +1094,14 @@ async function start(): Promise<void> {
   selected = connections.default?.id;
 
   for (const f of FEATURES) await f.register(ctx);
+  // The desk pet put on the desktop, or back: the shell's own goes, or comes back.
+  let pet = "";
+  hub.onChange((s) => {
+    const now = JSON.stringify(s.features.deskPet ?? null);
+    if (now === pet) return;
+    pet = now;
+    views.shellTake();
+  });
 
   publish();
   // With no Space saved, the first launch; a start on the client's settings still opens them (the window's own page).
@@ -963,7 +1113,7 @@ async function start(): Promise<void> {
   openMainWindow();
   hub.onChange((s) => push(win, "state", s));
   go(start === "/signin" ? "/" : start);
-  if (start === "/signin") whenLooked((sp) => (views.signIn(sp), go("/signin")));
+  if (start === "/signin") whenLooked(signInTo);
   if (flags.open) openKey(flags.open);
   if (flags.page === "library" || flags.page === "home" || /^\d{1,3}$/.test(flags.page ?? "")) {
     const page = flags.page!;
@@ -986,7 +1136,7 @@ function openKey(key: string): void {
   if (builtin) return whenLooked((sp) => perform(builtinPage(builtin), sp.conn.id));
   whenLooked((sp) => {
     const entry = sp.monitor.apps.find((a) => `app:${a.ref}` === key);
-    if (entry) perform(openEntry(entry, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) }), sp.conn.id);
+    if (entry) perform(openEntry(entry, openContext(sp)), sp.conn.id);
     else say(`--open: no ${key}`);
   });
 }
@@ -1015,7 +1165,7 @@ async function runSelftest(): Promise<void> {
 const requested: { at: number; path: string }[] = [];
 
 /** The selected Space's panel frame, as the window has it. */
-const panelFrame = () => (selected ? win?.webContents.mainFrame.framesInSubtree.find((f) => f.url.startsWith(`${spaceOrigin(selected!)}/`)) : undefined);
+const panelFrame = () => (selected && inShell(selected) ? views.shellPage(selected)?.mainFrame : selected ? win?.webContents.mainFrame.framesInSubtree.find((f) => f.url.startsWith(`${spaceOrigin(selected!)}/`)) : undefined);
 
 /** `--screenshot` (with `--drive=<flow>`): what a driven flow reaches of this process (src/main/drive/). */
 async function screenshotRun(file: string): Promise<void> {

@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { need, noMore, parseArgs } from "./args.ts";
 import { installPackageVerb } from "./app-package.ts";
-import { confirm, progress } from "./common.ts";
+import { confirm, progress, turnClient } from "./common.ts";
 import { ApiError, type Ctx, UsageError } from "./types.ts";
 
 /**
@@ -67,7 +67,7 @@ const catalogChange = (upgrade: boolean) => async (ctx: Ctx, argv: string[]): Pr
   if (p.flags.source && p.flags.package) throw new UsageError("--source and --package exclude each other");
   const from = p.flags.source ? "source" : p.flags.package ? "package" : undefined;
   const body = { ...(from ? { from } : {}), ...(p.flags["with-source"] ? { withSource: true } : {}), ...(p.flags["no-source"] ? { withSource: false } : {}), ...(p.flags["replace-source"] ? { replaceSource: true } : {}), ...(p.flags["replace-app"] ? { replaceApp: true } : {}), ...(p.flags.ref ? { ref: String(p.flags.ref), from: "source" } : {}), ...(p.flags.trust ? { trust: true } : {}) };
-  const c = await ctx.client();
+  const c = await turnClient(ctx);
   const path = `/api/app-catalog/${encodeURIComponent(name)}/${upgrade ? "upgrade" : "install"}`;
   const fromSource = from === "source" || Boolean(p.flags.ref);
   progress(ctx, `${upgrade ? "upgrading" : "installing"} ${name}${fromSource ? " from source; building can take a few minutes" : ""}...`);

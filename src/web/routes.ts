@@ -3,8 +3,8 @@ import index from "./index.html";
 import pagesView from "./pages/index.html";
 
 /**
- * Routes for the web UI: the bundled page at `/` (Bun's HTML import bundles
- * main.tsx and styles.css) and the few files the PWA shell and the pet need
+ * Routes for the web UI: the bundled page at `/`, `/next` and `/classic` (front.ts says what each
+ * shows; Bun's HTML import bundles main.tsx and styles.css) and the few files the PWA shell and the pet need
  * at fixed public paths.
  */
 
@@ -38,7 +38,7 @@ type WebRoutes = Record<string, typeof index | (() => Response)>;
 
 export function createWebRoutes(): WebRoutes {
   // W-Pages' own page (docs/pages.md#the-page), framed by the panel's window (Pages.tsx).
-  const routes: WebRoutes = { "/": index, "/pages/": pagesView };
+  const routes: WebRoutes = { "/": index, "/next": index, "/classic": index, "/pages/": pagesView };
   for (const [path, file] of Object.entries(PUBLIC)) {
     // Backdrop URLs stay stable across artwork edits, so revalidate on every load.
     const cacheControl = path.startsWith("/backdrops/") ? "no-cache" : "public, max-age=86400";

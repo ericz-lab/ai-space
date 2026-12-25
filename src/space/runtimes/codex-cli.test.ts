@@ -248,9 +248,9 @@ describe("Codex chat", () => {
   });
 
   test("makes the turn's extra directories writable only in the edit sandbox", () => {
-    const at = (permissionMode?: string) => codexChatArgs({ ...turn({ permissionMode }), addDirs: ["/w/memory"] });
+    const at = (permissionMode?: string) => codexChatArgs({ ...turn({ permissionMode }), addDirs: ["/w/memory"], workDirs: ["/w/app-src/notes"] });
     const edit = at("acceptEdits");
-    expect(edit.slice(edit.indexOf("--add-dir"), edit.indexOf("--add-dir") + 2)).toEqual(["--add-dir", "/w/memory"]);
+    expect(edit.slice(edit.indexOf("--add-dir"), edit.indexOf("--add-dir") + 4)).toEqual(["--add-dir", "/w/memory", "--add-dir", "/w/app-src/notes"]);
     expect(at()).not.toContain("--add-dir");
     expect(at("bypassPermissions")).not.toContain("--add-dir");
   });

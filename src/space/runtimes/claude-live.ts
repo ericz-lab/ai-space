@@ -63,14 +63,15 @@ export function claudeLiveArgs(t: ChatTurn, extra: string[] = []): string[] {
  * The turn's extra directories (`ChatTurn.addDirs`) and its tool allow-list: `--add-dir` makes a
  * directory one the CLI reads, and an `Edit(//<dir>/**)` rule lets it edit there without asking in
  * every mode but plan (an Edit rule covers every file-editing tool). A directory whose path holds a
- * character of the rule syntax (or is not a POSIX path) gets no rule: the agent asks instead. Shared with
+ * character of the rule syntax (or is not a POSIX path) gets no rule: the agent asks instead. A directory of
+ * the turn's work (`ChatTurn.workDirs`) gets no rule either: it follows the permission mode. Shared with
  * claude-code.ts's one-shot turns.
  */
-export function addDirArgs(t: Pick<ChatTurn, "addDirs" | "allowedTools">): string[] {
+export function addDirArgs(t: Pick<ChatTurn, "addDirs" | "workDirs" | "allowedTools">): string[] {
   const dirs = t.addDirs ?? [];
   // `//` starts an absolute path in a rule; a Windows path is mounted without one.
   const tools = [...(t.allowedTools ?? []), ...dirs.filter((d) => d.startsWith("/") && !/[,()\s]/.test(d)).map((d) => `Edit(/${d.replace(/\/+$/, "")}/**)`)];
-  return [...dirs.flatMap((d) => ["--add-dir", d]), ...(tools.length ? ["--allowedTools", tools.join(",")] : [])];
+  return [...[...dirs, ...(t.workDirs ?? [])].flatMap((d) => ["--add-dir", d]), ...(tools.length ? ["--allowedTools", tools.join(",")] : [])];
 }
 
 /** A user message line for the CLI's stdin. */

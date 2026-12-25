@@ -2,7 +2,10 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { startDeviceUsage } from "./device-usage.ts";
 import App from "./App.tsx";
+import { startInterface } from "./shell/interface-data.ts";
+import ShellPage from "./shell/ShellPage.tsx";
 import { type AuthState, SIGNED_OUT, SignIn, loadAuth, safeNext, watchSignOut } from "./Auth.tsx";
+import { FRONT } from "./front.ts";
 import { LOCALE, LangContext, STORAGE_KEY as LANG_KEY, loadLang } from "./i18n.ts";
 import { markRelColorMath } from "./widgets/mono-accent.ts";
 import { initAppearance } from "./theme.ts";
@@ -10,6 +13,8 @@ import { initAppearance } from "./theme.ts";
 // The saved appearance is applied before the first render; index.html's inline script has
 // already painted it from the boot record, so this confirms it and starts listening.
 initAppearance();
+// In the shell the Space's own look and layout go over it (docs/interface.md).
+if (FRONT === "shell") startInterface();
 // Before the first render too, so a mono card never shows the fallback mark first.
 markRelColorMath();
 watchSignOut();
@@ -42,13 +47,14 @@ function Root() {
   }, [lang]);
   const signedIn = () => {
     const next = safeNext(location.search);
-    if (next) return location.assign(next);
+    // The Server's redirect names no fragment (it never sees one), so the browser left it on this address.
+    if (next) return location.assign(next.includes("#") ? next : next + location.hash);
     setExpired(false);
     setAuth((a) => (a ? { ...a, signedIn: true } : a));
   };
   return (
     <LangContext.Provider value={lang}>
-      {ready && <App onLang={setLang} />}
+      {ready && (FRONT === "shell" ? <ShellPage onLang={setLang} /> : <App onLang={setLang} />)}
       {auth && auth.mode === "builtin" && (!auth.signedIn || expired) && <SignIn state={auth} onSignedIn={signedIn} />}
     </LangContext.Provider>
   );

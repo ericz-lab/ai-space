@@ -43,6 +43,12 @@ struct OpenPage: Identifiable {
     let session: WebSession
     /// The launcher page from which this tab was created.
     let originPage: String
+
+    /// The page's own title for a tab that was opened by its address alone.
+    @MainActor var shownTitle: String {
+        if !title.isEmpty { return title }
+        return session.pageTitle.isEmpty ? session.home.host ?? session.home.absoluteString : session.pageTitle
+    }
 }
 
 /// The app's state: saved Spaces, the catalogue, web sessions and screens of each, and what is
@@ -70,6 +76,8 @@ final class AppModel: ObservableObject {
     @Published var appearance = Appearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system {
         didSet { UserDefaults.standard.set(appearance.rawValue, forKey: "appearance") }
     }
+    /// The mode of what the app draws itself; over the shell it is the page's (ShellView).
+    var colorScheme: ColorScheme? { appearance == .system ? nil : (appearance == .dark ? .dark : .light) }
     /// The theme this phone is drawn in, by the id of one of the panel's presets.
     /// A phone that stored nothing gets Window Light, as a browser does (DEFAULT_PRESET_ID).
     @Published var themeID = UserDefaults.standard.string(forKey: "theme") ?? ThemePreset.defaultID {
@@ -138,6 +146,10 @@ final class AppModel: ObservableObject {
         get { pager.lastScreenID }
         set { pager.lastScreenID = newValue }
     }
+    /// The sheet over the shell: the saved Spaces and what the phone keeps for itself.
+    @Published var showingSpaces = false
+    /// What comes up once that sheet has gone.
+    private var afterSpaces: (() -> Void)?
     /// The Space's web panel over the tabs: the sign-in, package installs and what the app does not draw.
     @Published var showingWebPanel = false { didSet { deviceUsage.refresh() } }
     /// A page of the Space drawn by the app, over the tabs.
@@ -184,6 +196,11 @@ final class AppModel: ObservableObject {
     @Published var uninstalling: AppUninstall?
     private var backdrops: [UUID: BackdropStore] = [:]
     private var panels: [UUID: WebSession] = [:]
+    /// Each Space's web shell, kept with its page while another Space is on show.
+    private var shells: [UUID: WebSession] = [:]
+    let fronts: SpaceFronts
+    /// The entries pinned in each Space's rail, for the quick actions of one whose main screen is the shell.
+    private var rails: [UUID: [String]] = [:]
     private var cookieSessions: [UUID: WebCookieSession] = [:]
     private var shareSignedOut = Set<UUID>()
     @Published var sharedCapture: SharedCaptureModel?
@@ -204,7 +221,8 @@ final class AppModel: ObservableObject {
     let screenshots = ScreenshotCapture()
     private var screenshotOverlay: ScreenshotOverlay?
 
-    init(store: ConnectionStore? = nil, screens: ScreenStore? = nil) {
+    init(store: ConnectionStore? = nil, screens: ScreenStore? = nil, fronts: SpaceFronts? = nil) {
+        self.fronts = fronts ?? SpaceFronts()
         self.store = store ?? ConnectionStore(fileURL: AppPaths.connections)
         Theme.current = ThemePreset.named(UserDefaults.standard.string(forKey: "theme") ?? ThemePreset.defaultID)
             .applying(Self.storedOverrides())
@@ -213,6 +231,7 @@ final class AppModel: ObservableObject {
         try? FileManager.default.removeItem(at: AppPaths.downloads)
         selectedID = self.store.defaultConnection?.id
         self.store.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &watchers)
+        self.fronts.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &watchers)
         self.screens.objectWillChange.sink { [weak self] in
             self?.objectWillChange.send()
             DispatchQueue.main.async { self?.publishQuickActions() }
@@ -257,18 +276,17 @@ final class AppModel: ObservableObject {
     }
 
     private var usageApp: String? {
-        guard !showingWebPanel, hubPage == nil, let page, page.connection == selected?.id else { return nil }
+        guard !showingWebPanel, hubPage == nil else { return nil }
+        guard let page, page.connection == selected?.id else {
+            // An app inside the shell is named by the shell's address.
+            return selected.flatMap { showsShell($0) ? ShellAddress.app(of: shells[$0.id]?.currentURL) : nil }
+        }
         let target = page.session.webView.url ?? page.session.home
         let homePath = page.session.home.path.hasSuffix("/") ? page.session.home.path : page.session.home.path + "/"
         if ConnectionRules.sameOrigin(target, page.session.home),
            target.path == page.session.home.path || target.path.hasPrefix(homePath), let key = DeviceUsageReporter.appKey(page.key) { return key }
         guard let connection = selected else { return nil }
-        let matches = (loaders[connection.id]?.catalogue?.apps ?? []).filter { app in
-            guard let base = app.pageURL(space: connection.url), ConnectionRules.sameOrigin(base, target) else { return false }
-            let path = base.path.hasSuffix("/") ? base.path : base.path + "/"
-            return target.path == base.path || target.path.hasPrefix(path)
-        }
-        return matches.count == 1 ? matches.first?.ref : nil
+        return loaders[connection.id]?.catalogue?.app(at: target, space: connection.url)?.ref
     }
 
     var selected: Connection? { selectedID.flatMap(store.connection) ?? store.defaultConnection }
@@ -303,8 +321,12 @@ final class AppModel: ObservableObject {
             self.backdrops[connection.id]?.retryFailed()
             self.publishQuickActions()
             // The App Store tile's badge follows the catalogue; the Space counts it from its cached catalogs.
-            let updates = self.storeUpdates(for: connection)
-            Task { await updates.refresh() }
+            if self.showsShell(connection) {
+                Task { await self.refreshRail(connection) }
+            } else {
+                let updates = self.storeUpdates(for: connection)
+                Task { await updates.refresh() }
+            }
             if let pending = self.pendingLink, pending.connection == connection.id {
                 self.pendingLink = nil
                 // The operator may have moved to another Space while this one was loading.
@@ -524,10 +546,95 @@ final class AppModel: ObservableObject {
         return s
     }
 
+    // MARK: The shell
+
+    /// Whether the Space's main screen is its web shell; one that has not said yet counts as having it.
+    func showsShell(_ connection: Connection) -> Bool { fronts.front(connection.id) != .classic }
+
+    /// The Space's web shell (docs/unified-shell.md): the app's main screen, and where its sign-in happens.
+    func shell(for connection: Connection) -> WebSession {
+        if let s = shells[connection.id], s.space == connection.url { return s }
+        let s = WebSession(space: connection.url, isShell: true, dataStore: dataStore(connection.id)) { [weak self] in
+            self?.hosts(for: connection) ?? SpaceHosts(space: connection.url)
+        }
+        s.openExternally = { [weak self] in self?.openInBrowser($0) }
+        s.redirect = { [weak self] in self?.redirect($0, inShell: true, in: connection) ?? false }
+        s.onStateChange = { [weak self, weak s] state in
+            guard let self, let s, self.shells[connection.id] === s, state == .ready else { return }
+            self.shareSignedOut.remove(connection.id)
+            Task { await self.prepareSharing() }
+            // Signed in now, if it was not: the Space can say which front end it has, and what it holds.
+            Task { await self.askFront(connection) }
+            if let loader = self.loaders[connection.id], loader.status != .ok { Task { await loader.refresh() } }
+        }
+        s.$currentURL.map(ShellAddress.app(of:)).removeDuplicates().dropFirst().sink { [weak self] _ in
+            // The published value is set after this; the beat reads it then.
+            DispatchQueue.main.async { self?.deviceUsage.refresh() }
+        }.store(in: &watchers)
+        shells[connection.id] = s
+        return s
+    }
+
+    func askFront(_ connection: Connection) async {
+        let api = loader(for: connection).api
+        await fronts.ask(connection.id, mayChange: { [weak self] in
+            guard let self else { return false }
+            return self.selected?.id != connection.id || (self.page == nil && self.hubPage == nil && !self.showingSettings && !self.showingWebPanel)
+        }) { try await api.data($0) }
+        publishQuickActions()
+    }
+
+    /// The entries pinned in the shell's rail. A Space that does not answer keeps the ones it had.
+    private func refreshRail(_ connection: Connection) async {
+        struct Body: Decodable { var rail: [String] }
+        guard let body = try? await loader(for: connection).api.get("/api/dashboards", as: Body.self) else { return }
+        rails[connection.id] = body.rail
+        publishQuickActions()
+    }
+
+    /// Takes a page's navigation to where it belongs (ShellLinks); false leaves it to the page.
+    private func redirect(_ request: NavigationRequest, inShell: Bool, in connection: Connection) -> Bool {
+        guard showsShell(connection) else { return false }
+        switch ShellLinks.route(request, inShell: inShell, hosts: hosts(for: connection), space: connection.url) {
+        case .page: return false
+        case .native(let link): handle(link)
+        case .shell(let place): showShell(place, in: connection)
+        case .tab: openTab(request.url, in: connection)
+        }
+        return true
+    }
+
+    /// The shell to the front, at a place in it when one is named.
+    private func showShell(_ place: String?, in connection: Connection) {
+        page = nil
+        hubPage = nil
+        showingSpaces = false
+        if let place { shell(for: connection).show(place) }
+    }
+
+    /// A page of the Space in an app tab, named and pinned as its catalogue entry when it is one's.
+    private func openTab(_ url: URL, in connection: Connection) {
+        let entry = loaders[connection.id]?.catalogue?.app(at: url, space: connection.url)
+        open(url, title: entry?.displayTitle() ?? "", key: entry?.key, in: connection)
+    }
+
+    /// Closes the sheet over the shell, then brings the next screen up: one at a time.
+    func fromSpaces(_ next: @escaping () -> Void) {
+        afterSpaces = next
+        showingSpaces = false
+    }
+
+    func spacesClosed() {
+        let next = afterSpaces
+        afterSpaces = nil
+        next?()
+    }
+
     func select(_ id: UUID) {
         guard store.connection(id) != nil else { return }
         page = nil
         showingSettings = false
+        showingSpaces = false
         selectedID = id
         query = ""
         homePage = Screens.home
@@ -536,6 +643,7 @@ final class AppModel: ObservableObject {
         showingWebPanel = false
         hubPage = nil
         publishQuickActions()
+        if let c = selected { Task { await askFront(c) } }
     }
 
     // MARK: Screens
@@ -631,8 +739,14 @@ final class AppModel: ObservableObject {
         loader?.forget()
         settings[connection.id]?.forget()
         showingWebPanel = false
+        showingSpaces = false
+        rails[connection.id] = nil
         data.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
             Task { @MainActor in
+                // The shell's page goes with its session; the new one starts at the sign-in.
+                self.shells[connection.id]?.stop()
+                self.shells[connection.id] = nil
+                self.objectWillChange.send()
                 // Again, for a refresh that started while the cookies were still there.
                 loader?.forget()
                 await loader?.refresh()
@@ -642,9 +756,14 @@ final class AppModel: ObservableObject {
         objectWillChange.send()
     }
 
-    /// Settings opened at Account, where the saved Spaces are switched, added and removed: the way
-    /// out of a Space whose library never loaded, which has no Settings tile to tap.
+    /// The saved Spaces, switched, added and removed: a sheet over the shell, and over the launcher
+    /// Settings opened at Account, the way out of a Space whose library never loaded, which has no
+    /// Settings tile to tap.
     func openSpaces() {
+        if let c = selected, showsShell(c) {
+            showingSpaces = true
+            return
+        }
         showingSettings = true
         settingsPath = NavigationPath([SettingsSection.account])
     }
@@ -678,6 +797,10 @@ final class AppModel: ObservableObject {
 
     private func discard(_ id: UUID) {
         discardTabs(for: id)
+        shells[id]?.stop()
+        shells[id] = nil
+        rails[id] = nil
+        fronts.forget(id)
         panels[id]?.stop()
         panels[id] = nil
         loaders[id]?.forget()
@@ -712,7 +835,15 @@ final class AppModel: ObservableObject {
         guard let c = selected else { return }
         panels[c.id]?.recoverIfFailed()
         page?.session.recoverIfFailed()
-        if let l = loaders[c.id] { Task { await l.refresh() } }
+        guard let l = loaders[c.id] else { return }
+        let shell = showsShell(c) ? shells[c.id] : nil
+        shell?.recoverIfFailed()
+        Task {
+            await l.refresh()
+            // The session ended while the app was away; its page would only say that nothing answers.
+            if l.status == .signInNeeded, let shell, shell.state == .ready { shell.load() }
+            await askFront(c)
+        }
     }
 
     // MARK: Opening
@@ -736,6 +867,9 @@ final class AppModel: ObservableObject {
 
     /// A page of the Space opens in the app with the Space's session; any other address is Safari's.
     func open(_ url: URL, title: String, key: String? = nil, in connection: Connection) {
+        if showsShell(connection), let place = ShellAddress.fragment(of: url, space: connection.url) {
+            return showShell(place, in: connection)
+        }
         guard hosts(for: connection).contains(url) else {
             openInBrowser(url)
             return
@@ -750,6 +884,7 @@ final class AppModel: ObservableObject {
             self?.hosts(for: connection) ?? SpaceHosts(space: connection.url)
         }
         session.openExternally = { [weak self] in self?.openInBrowser($0) }
+        session.redirect = { [weak self] in self?.redirect($0, inShell: false, in: connection) ?? false }
         // An app's host may sit behind its own access rule; a sign-in finished there counts for the catalogue too.
         session.onStateChange = { [weak self] state in
             self?.deviceUsage.refresh()
@@ -808,9 +943,13 @@ final class AppModel: ObservableObject {
     /// cannot send a message or change the Space, since any web page can open one.
     func handle(_ link: DeepLink) {
         guard let connection = selected else { return }
+        if showsShell(connection) { return handleInShell(link, connection) }
         // What a link shows comes up over the pages, not under Settings.
         showingSettings = false
         switch link {
+        case .spaces: openSpaces()
+        case .terminal: handle(.open(app: "terminal"))
+        case .desktop: handle(.open(app: "desktop"))
         case .show:
             page = nil
             showingWebPanel = false
@@ -846,6 +985,37 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The same links where the main screen is the shell: a place in it, or one of the app's own parts.
+    private func handleInShell(_ link: DeepLink, _ connection: Connection) {
+        switch link {
+        case .show: showShell(nil, in: connection)
+        case .inbox: showShell("#/inbox", in: connection)
+        case .chat(let agent, let text): showShell(ShellAddress.chat(agent: agent, text: text), in: connection)
+        case .spaces: afterCovers { $0.showingSpaces = true }
+        case .terminal: afterCovers { $0.hubPage = .terminal }
+        case .desktop: afterCovers { $0.hubPage = .desktop }
+        case .open(let app):
+            if let place = ShellAddress.builtin(app) { return showShell(place, in: connection) }
+            guard let catalogue = loader(for: connection).catalogue else {
+                pendingLink = (link, connection.id)
+                return
+            }
+            guard let entry = catalogue.app(named: app) else { return }
+            // A link app's page is another site's, which Safari opens.
+            if let url = entry.pageURL(space: connection.url), !hosts(for: connection).contains(url) { return openInBrowser(url) }
+            showShell(ShellAddress.app(entry.ref), in: connection)
+        }
+    }
+
+    /// Closes what is over the shell first, since two covers cannot change places at once.
+    private func afterCovers(_ next: @escaping (AppModel) -> Void) {
+        if showingSpaces { return fromSpaces { [weak self] in self.map(next) } }
+        guard page != nil || hubPage != nil else { return next(self) }
+        page = nil
+        hubPage = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self.map(next) }
+    }
+
     /// A tap on the desk pet: the conversation of the agent the Space's mood points at, or the inbox.
     func openPet(_ open: SpaceMood.Open) {
         switch open.kind {
@@ -870,7 +1040,8 @@ final class AppModel: ObservableObject {
             UIApplication.shared.shortcutItems = []
             return
         }
-        UIApplication.shared.shortcutItems = QuickAction.items(pins: screens.screens(c.id).first?.items ?? [], catalogue: catalogue).map { action in
+        let pins = showsShell(c) ? rails[c.id] ?? [] : screens.screens(c.id).first?.items ?? []
+        UIApplication.shared.shortcutItems = QuickAction.items(pins: pins, catalogue: catalogue).map { action in
             UIApplicationShortcutItem(type: QuickAction.type, localizedTitle: action.title, localizedSubtitle: action.subtitle,
                                       icon: UIApplicationShortcutIcon(systemImageName: "star"),
                                       userInfo: action.userInfo(space: c.id).mapValues { $0 as NSString })

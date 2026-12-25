@@ -8,7 +8,7 @@ import { error, json, type Handler } from "../http.ts";
  * The worktree routes (docs/worktrees.md#routes). The owner (the panel, the operator's token) reads
  * and removes every worktree; an agent's turn comes with its `SPACE_RUN_TOKEN` (`space worktree`
  * sends it) and reaches the worktrees of its own topic, or of its delegation when it has no topic,
- * and what it adds is bound to them.
+ * and what it adds is bound to them. A turn of neither reaches every worktree.
  *
  *   GET    /api/worktrees?topic=&delegation=&all=1   owner/token → { ok, worktrees } (newest first, with status; `all`: removed too)
  *   POST   /api/worktrees                            owner/token { repo, name?, base?, topic? (owner only) } → 201 { ok, worktree, fetched, warning? }
@@ -77,12 +77,10 @@ export function createWorktreeRoutes(opts: WorktreeApiOptions): Record<string, P
           return n;
         };
         let rows: Worktree[];
-        if (caller) {
-          // A run: its topic's, else its delegation's, whatever is asked.
-          if (caller.topicId !== null) rows = opts.service.list({ topicId: caller.topicId, removed });
-          else if (caller.delegationId !== null) rows = opts.service.list({ delegationId: caller.delegationId, removed });
-          else rows = [];
-        } else {
+        // A run: its topic's, else its delegation's, whatever is asked.
+        if (caller && caller.topicId !== null) rows = opts.service.list({ topicId: caller.topicId, removed });
+        else if (caller && caller.delegationId !== null) rows = opts.service.list({ delegationId: caller.delegationId, removed });
+        else {
           const topic = num("topic");
           const delegation = num("delegation");
           rows = opts.service.list({ ...(topic !== undefined ? { topicId: topic } : {}), ...(delegation !== undefined ? { delegationId: delegation } : {}), removed });
@@ -127,7 +125,7 @@ export function createWorktreeRoutes(opts: WorktreeApiOptions): Record<string, P
   };
 }
 
-/** Whether a worktree is the run's: same topic, or same delegation. */
+/** Whether a worktree is the run's: same topic, or same delegation; any for a run of neither. */
 export function mine(caller: WorktreeCaller, w: Worktree): boolean {
-  return (caller.topicId !== null && w.topicId === caller.topicId) || (caller.delegationId !== null && w.delegationId === caller.delegationId);
+  return (caller.topicId === null && caller.delegationId === null) || (caller.topicId !== null && w.topicId === caller.topicId) || (caller.delegationId !== null && w.delegationId === caller.delegationId);
 }

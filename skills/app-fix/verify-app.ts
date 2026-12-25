@@ -489,7 +489,7 @@ export function rawMarkdown(texts: TextSeen[]): { selector: string; hits: number
  * paragraph in both languages and its sample API answer. verify-app.test.ts checks each one is still
  * in the template, so a template change that drops one shows up there.
  */
-export const TEMPLATE_COPY = [" is running. Server time: ", " 已在运行。服务器时间:", "Hello from "];
+export const TEMPLATE_COPY = [" is empty so far. Tell its assistant", " 还是空的。告诉它的助手", "Hello from "];
 
 export function templateCopy(texts: TextSeen[]): { selector: string; sample: string }[] {
   const out: { selector: string; sample: string }[] = [];

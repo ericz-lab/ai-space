@@ -10,7 +10,7 @@
     <string name="share_frozen">重试将使用相同的图片和保存目标，避免重复保存。</string>
     <string name="share_save">保存</string>
     <string name="share_retry">重试保存</string>
-    <string name="share_footer">未保存的图片保留在本机，可在 ai-space → 设置 → 待保存分享中继续。</string>
+    <string name="share_footer">未保存的图片保留在本机，可在 ai-space 的“待保存分享”中继续。</string>
     <string name="share_loading_targets">正在加载保存目标…</string>
     <string name="share_reload">重新加载保存目标</string>
     <string name="share_pending">待保存分享</string>

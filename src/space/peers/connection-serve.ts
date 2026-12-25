@@ -29,8 +29,8 @@ import type { PeerRoutes } from "./serve.ts";
 const PASS_HEADERS = ["accept", "content-type", "x-space-caller", "x-terminal-passphrase", "x-desktop-passphrase", "x-pages-base", "x-pages-tab", "last-event-id", "sec-websocket-protocol", "user-agent"];
 /** The ledger reads whose `skip` names the hub (docs/model-machines.md#the-hubs-usage-page). */
 const LEDGER_ROUTES = ["/api/peer/model/usage", "/api/peer/model/calls"];
-/** What a route's answer carries back: its type and caching, a chat's run id, a call's record, an embed's sandbox, where a page preview redirects. */
-const ANSWER_HEADERS = ["content-type", "cache-control", "content-disposition", "content-security-policy", "location", "x-content-type-options", "x-run-id", "x-space-call-id", "x-space-call-ms", "x-space-socket-protocol"];
+/** What a route's answer carries back: its type and caching, a chat's run id and conversation, a call's record, an embed's sandbox, where a page preview redirects. */
+const ANSWER_HEADERS = ["content-type", "cache-control", "content-disposition", "content-security-policy", "location", "x-content-type-options", "x-run-id", "x-conversation-id", "x-space-call-id", "x-space-call-ms", "x-space-socket-protocol"];
 
 export type ConnectionPeerServeOptions = {
   /** `createPeerServeHandlers(...)`: every route without its bearer check. */

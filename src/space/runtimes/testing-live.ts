@@ -47,7 +47,8 @@ import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
  *                             (`session_meta`, `task_started` and `turn_context` with the turn id, the
  *                             messages, `task_complete`), a fork's a copy through `lastTurnId`
  *
- * Codex: `thread/fork` with `lastTurnId` answers the fork's first turn with `[through <id>]`.
+ * Codex: `config` answers with the configuration its thread was started with.
+ * `thread/fork` with `lastTurnId` answers the fork's first turn with `[through <id>]`.
  *
  * Asked `--version`, `claude auth status` or `codex login status` (the health probe), it answers as
  * a signed-in CLI, so a Server whose runtime is this stand-in offers its models: the panel's
@@ -417,6 +418,7 @@ async function codex(args: string[]): Promise<void> {
     writeFileSync(rollout, [JSON.stringify({ timestamp: new Date().toISOString(), type: "session_meta", payload: { id, cwd: process.cwd(), cli_version: "0.167.0", source: "app-server" } }), ...lines].map((l) => `${l}\n`).join(""));
   };
   /** The fork's first turn says which turn it was copied through. */
+  let threadConfig: unknown;
   let forkedThrough: string | null = null;
   // The thread's token totals, as Codex reports them after each request (`usage` turns only).
   let used = 0;
@@ -436,6 +438,7 @@ async function codex(args: string[]): Promise<void> {
     else if (m.method === "thread/start") {
       thread = unique ? crypto.randomUUID() : "thread-new";
       openRollout(thread);
+      threadConfig = p.config;
       out({ id: m.id, result: { thread: { id: thread } } });
     } else if (m.method === "thread/resume") {
       thread = String(p.threadId);
@@ -474,6 +477,9 @@ async function codex(args: string[]): Promise<void> {
         note("item/started", { item: { type: "commandExecution", id: "cmd-1", command: "sleep", status: "inProgress" } });
       } else if (said === "huge") {
         process.stdout.write(HUGE_LINE);
+      } else if (said === "config") {
+        say(JSON.stringify(threadConfig ?? null));
+        complete("completed");
       } else if (said === "usage") {
         // Each such turn spends 1000 input tokens (600 of them cached) and 50 output.
         used++;

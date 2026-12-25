@@ -45,6 +45,11 @@ Keep what the template already does. Each of these was once fixed by hand in man
   system and the choice is saved. The inline script in `<head>` applies it before the first paint;
   keep it there. Colors are the tokens at the top of `style.css`, with the dark set written twice
   (system dark and `data-theme="dark"`). Use the tokens, not fixed colors.
+- **System bar.** Inside ai-space the page's header folds away and the panel's one bar stands over it.
+  Every control in the header the person needs carries `data-space-item` (`="main"` for the main
+  action, `="back"` for the way out of what is open), or it cannot be reached there; the logo, the name,
+  中 / EN and the theme button do not. Keep the `bar.js` line in `<head>` and the `space-bar` listener in
+  `app.ts` (docs/app-spec.md#the-system-bar in ai-space).
 - **Icon.** `icon.svg` is the panel tile and the browser tab icon.
 - **No fixed hosts.** Never write a host name, a machine name or a public URL into the code. Use
   relative URLs in the page and `SPACE_API_URL` on the server.

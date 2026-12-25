@@ -51,7 +51,24 @@ export default function FilesPanel({ session, facts, request }: PanelProps) {
   useEffect(() => read(""), [session.id]);
   useEffect(() => {
     const r = takeRequest(request, "file");
-    if (r) setFile({ path: r.path, ...(r.line !== undefined ? { line: r.line } : {}) });
+    if (!r) return;
+    const show = () => setFile({ path: r.path, ...(r.line !== undefined ? { line: r.line } : {}) });
+    const parts = r.path.split("/").filter(Boolean);
+    if (r.line !== undefined || !parts.length || parts.at(-1)!.includes(".")) return show();
+    // A name without an extension may be a folder: that opens in the tree, with those above it.
+    let gone = false;
+    loadTree(session.id, r.path).then((l) => {
+      if (gone) return;
+      const up = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+      up.slice(0, -1).forEach(read);
+      setDirs((d) => ({ ...d, [up.at(-1)!]: l }));
+      setOpen((o) => new Set([...o, ...up]));
+      setQuery("");
+      setFile(null);
+    }, () => !gone && show());
+    return () => {
+      gone = true;
+    };
   }, [request?.at]);
 
   const marks = facts?.git ? changedMarks(facts.prefix, facts.changedPaths) : { files: new Set<string>(), dirs: new Set<string>() };

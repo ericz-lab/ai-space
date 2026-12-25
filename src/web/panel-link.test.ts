@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AgentInfo } from "./api.ts";
-import { linkedAgent, MAX_DRAFT, chatHref, orderPageHref, pageAgent, pageHref, pageOrder, pageSection, pageSession, parsePageLink, parsePanelLink, parsePanelPage, withDraft } from "./panel-link.ts";
+import { linkedAgent, MAX_DRAFT, chatHref, classicAddress, orderPageHref, pageAgent, pageHref, pageOrder, pageSection, pageSession, parsePageLink, parsePanelLink, parsePanelPage, withDraft } from "./panel-link.ts";
 
 const agent = (id: string, app: string, name: string, extra: Partial<AgentInfo> = {}): AgentInfo => ({ id, app, name, title: name, avatar: "", appIcon: "", runtime: "claude", ...extra });
 
@@ -127,4 +127,12 @@ test("page links name the library, a screen by its number, the last screen, or a
   for (const h of ["", "#", "#screen=0", "#screen=x", "#screen=1&x=2", "#libraryx", "#inbox"]) expect(parsePageLink(h)).toBeNull();
   // The window links stay as they were.
   expect(parsePanelLink("#library")).toBeNull();
+});
+
+test("inside the panel at /classic a link made for / stays there; any other address is left alone", () => {
+  const at = (href: string) => classicAddress(href, "https://hub.example.com");
+  expect(at("/#order=12")).toBe("/classic#order=12");
+  expect(at("https://hub.example.com/?page=chat&agent=space%2Fdirector&session=s1")).toBe("/classic?page=chat&agent=space%2Fdirector&session=s1");
+  expect(at("/#screen=2")).toBe("/classic#screen=2");
+  for (const href of ["/", "/#/inbox", "/next", "/pages/", "https://other.example.com/#inbox", "javascript:void 0"]) expect(at(href), href).toBeNull();
 });

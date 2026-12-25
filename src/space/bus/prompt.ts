@@ -29,13 +29,17 @@ export function capabilitiesPrompt(apps: (AppCapabilities & { peer?: string })[]
   ];
   const sorted = [...listed].sort((a, b) => (a.app === opts.self ? 1 : b.app === opts.self ? -1 : a.app.localeCompare(b.app)));
   const blocks: string[] = [];
+  let own = "";
   for (const a of sorted) {
     const lines = [`${a.app}${a.peer ? ` (on peer ${a.peer})` : ""}${a.app === opts.self ? " (this app)" : ""}`];
     for (const c of a.provides) lines.push(`  provides ${c.name}${c.description ? ` — ${c.description}` : ""} (${c.method}${c.callers ? `, callers: ${c.callers.join(", ")}` : ""})`);
     for (const p of a.publishes) lines.push(`  publishes ${a.app.includes("/") ? a.app.slice(a.app.indexOf("/") + 1) : a.app}/${p.name}${p.description ? ` — ${p.description}` : ""}`);
-    blocks.push(lines.join("\n"));
+    if (a.app === opts.self) own = lines.join("\n");
+    else blocks.push(lines.join("\n"));
   }
-  let out = head.join("\n") + blocks.join("\n");
-  if (out.length > MAX_CHARS) out = `${out.slice(0, MAX_CHARS - 40)}\n  … (more in GET /api/capabilities)`;
-  return out;
+  // The agent's own app is what it is asked about most: the others are cut to make room for it.
+  const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 40)}\n  … (more in GET /api/capabilities)` : text);
+  own = cut(own, MAX_CHARS / 2);
+  const others = cut(head.join("\n") + blocks.join("\n"), MAX_CHARS - own.length - 1);
+  return own ? `${others}${blocks.length ? "\n" : ""}${own}` : others;
 }

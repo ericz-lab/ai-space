@@ -16,6 +16,7 @@ import DevelopPanels, { type PanelTab, usePanelsApi } from "./DevelopPanels.tsx"
 import { CentrePanes, CentreStrip } from "./DevelopCentre.tsx";
 import { type Centre, SPLIT, clampSplit, closeTab, initialCentre, keepCentre, paneOf, pickTab, readCentre, showTab, toggleSplit } from "./centre-rules.ts";
 import DevelopSidebar, { DirectoryPicker, NewSession, NewSessionStart } from "./DevelopSidebar.tsx";
+import { keyIsElsewhere, usePage } from "../page-context.ts";
 import { stored } from "../storage.ts";
 import { LAST_PROJECT_KEY, LAST_SESSION_KEY, reopenSession, startProject, storedId } from "./develop-new-session.ts";
 import { useLang } from "../i18n.ts";
@@ -36,6 +37,7 @@ import type { DevTurn } from "./develop-turns.ts";
 import { RestorePoints, RewindDialog, RewindStrip, useRewindState } from "./DevelopRewind.tsx";
 import { undoRewind, type RewindDone } from "./develop-rewind-api.ts";
 import { IconButton, Window, useConfirm } from "../Window.tsx";
+import { pageZoom } from "../zoom.ts";
 
 /**
  * The Develop page (docs/develop.md#the-page): projects and their sessions on the left, the open
@@ -208,6 +210,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   };
   // The phone's drawer takes the focus while open (the page behind it is inert) and gives it back to its button.
   const body = useRef<HTMLDivElement>(null);
+  const page = usePage();
   const drawerWas = useRef(false);
   useEffect(() => {
     const side = body.current?.querySelector<HTMLElement>(".develop-side");
@@ -217,10 +220,10 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
     else if (drawerWas.current) body.current?.querySelector<HTMLElement>(".develop-drawer-btn")?.focus({ preventScroll: true });
     drawerWas.current = drawer;
   }, [drawer]);
-  // The tab's title carries how many sessions need the person while the page is open.
+  // The tab's title carries how many sessions need the person while the page is open; the shell writes its own.
   const waiting = needsYou(sessions);
   useEffect(() => {
-    if (!open) return;
+    if (!open || page.embedded) return;
     document.title = withCount(document.title, waiting);
     return () => void (document.title = withCount(document.title, 0));
   }, [open, waiting]);
@@ -334,16 +337,16 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   // The sidebar's right edge drags its width; a double click puts it back; ← → nudge it.
   const dragSide = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
-    const startX = e.clientX;
+    const startX = e.clientX, z = pageZoom();
     const startW = sideWidth;
     const page = body.current?.clientWidth;
     const el = e.currentTarget;
     el.setPointerCapture(e.pointerId);
-    const move = (m: PointerEvent) => setSideWidth(clampSide(startW + m.clientX - startX, page));
+    const move = (m: PointerEvent) => setSideWidth(clampSide(startW + (m.clientX - startX) / z, page));
     const up = (m: PointerEvent) => {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
-      keepSide(clampSide(startW + m.clientX - startX, page));
+      keepSide(clampSide(startW + (m.clientX - startX) / z, page));
     };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
@@ -363,7 +366,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   // The page's keys while it shows (docs/develop.md#keys); a dialog over it keeps its own.
   const keys = useRef((_e: KeyboardEvent) => {});
   keys.current = (e) => {
-    if (picking || making || help || palette || rewinding || pointsOf !== null) return;
+    if (picking || making || help || palette || rewinding || pointsOf !== null || keyIsElsewhere(page, body.current, e.target)) return;
     if (document.querySelector(".develop .dialog, .overlay .dialog")) return;
     const k = developKey(e, typing(e.target));
     if (!k) return;
@@ -419,6 +422,8 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
             {/* The centre's tabs (Orca's tab row): the conversation with its state and title, the terminal, the preview, Split */}
             {session && <CentreStrip session={session} centre={centre} onPick={(x) => updateCentre((c) => pickTab(c, x))} onOpen={(x) => updateCentre((c) => showTab(c, x))} onClose={(x) => updateCentre((c) => closeTab(c, x))} onSplit={() => updateCentre(toggleSplit)} />}
             <div className="develop-head-title">
+              {/* The page's name in the shell on a phone, whose side column has it but is shut. */}
+              {!session && page.icon && <span className="develop-head-name">{page.icon}{t("develop.title")}</span>}
               {/* The session's title: the heading, shown on a phone, where the strip says Session */}
               {session && (
                 <h1 className="develop-head-tab" title={session.title || t("develop.untitled")}>

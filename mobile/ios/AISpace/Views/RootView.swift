@@ -8,21 +8,30 @@ struct RootView: View {
         // The radius and glow a mode may set apart are read for the mode on show.
         Theme.isDark = scheme == .dark
         return Group {
-            if let connection = model.selected {
-                MainTabs(model: model, connection: connection, screens: model.screens)
-                    .id(connection.id)
+            if let connection = model.selected, model.showsShell(connection) {
+                let session = model.shell(for: connection)
+                // The Space's web shell is the main screen; one older than it keeps the launcher below.
+                ShellView(model: model, connection: connection, session: session, fronts: model.fronts)
+                    .id(ObjectIdentifier(session))
             } else {
-                NavigationStack {
-                    ConnectView(model: model, isFirst: true)
+                Group {
+                    if let connection = model.selected {
+                        MainTabs(model: model, connection: connection, screens: model.screens)
+                            .id(connection.id)
+                    } else {
+                        NavigationStack {
+                            ConnectView(model: model, isFirst: true)
+                        }
+                    }
                 }
+                // A theme changes tokens every view reads; the views are made again in it.
+                .id(model.themeKey + (Theme.current.modesDiffer ? "|\(scheme)" : ""))
+                .preferredColorScheme(model.colorScheme)
             }
         }
-        // A theme changes tokens every view reads; the views are made again in it.
-        .id(model.themeKey + (Theme.current.modesDiffer ? "|\(scheme)" : ""))
         .tint(Theme.accent)
-        .preferredColorScheme(model.appearance == .system ? nil : (model.appearance == .dark ? .dark : .light))
-        // Settings adds a Space from its own cover; this one serves the pages.
-        .sheet(isPresented: Binding(get: { model.showingAdd && !model.showingSettings }, set: { model.showingAdd = $0 })) {
+        // Settings and the Spaces sheet add a Space from their own cover; this one serves the pages.
+        .sheet(isPresented: Binding(get: { model.showingAdd && !model.showingSettings && !model.showingSpaces }, set: { model.showingAdd = $0 })) {
             NavigationStack {
                 ConnectView(model: model, isFirst: false)
             }
@@ -127,10 +136,7 @@ struct MainTabs: View {
                 await updates.refresh()
             }
         }
-        .fullScreenCover(isPresented: Binding(get: { model.page != nil }, set: { if !$0 { model.page = nil } })) {
-            AppBrowserView(model: model)
-        }
-        // A second cover needs a view of its own to hang from.
+        .modifier(SpaceCovers(model: model, connection: connection, loader: loader, scheme: model.colorScheme))
         .background {
             Color.clear.fullScreenCover(isPresented: $model.showingWebPanel) {
                 WebPanelView(model: model, connection: connection, session: model.panel(for: connection))
@@ -139,15 +145,32 @@ struct MainTabs: View {
         .background {
             Color.clear.fullScreenCover(isPresented: $model.showingSettings) {
                 SettingsView(model: model, connection: connection, loader: loader, settings: model.settings(for: connection), icons: icons)
-                    .preferredColorScheme(model.appearance == .system ? nil : (model.appearance == .dark ? .dark : .light))
+                    .preferredColorScheme(model.colorScheme)
             }
         }
-        .background {
-            Color.clear.fullScreenCover(item: $model.hubPage) { page in
-                HubCover(model: model, connection: connection, page: page, loader: loader, icons: icons)
-                    .preferredColorScheme(model.appearance == .system ? nil : (model.appearance == .dark ? .dark : .light))
+    }
+}
+
+/// What comes up over the main screen, the shell or the launcher: the open app tab, and a page of the Space
+/// the app draws itself.
+struct SpaceCovers: ViewModifier {
+    @ObservedObject var model: AppModel
+    let connection: Connection
+    let loader: CatalogueLoader
+    let scheme: ColorScheme?
+
+    func body(content: Content) -> some View {
+        content
+            .fullScreenCover(isPresented: Binding(get: { model.page != nil }, set: { if !$0 { model.page = nil } })) {
+                AppBrowserView(model: model)
             }
-        }
+            // A second cover needs a view of its own to hang from.
+            .background {
+                Color.clear.fullScreenCover(item: $model.hubPage) { page in
+                    HubCover(model: model, connection: connection, page: page, loader: loader, icons: model.icons(for: connection))
+                        .preferredColorScheme(scheme)
+                }
+            }
     }
 }
 

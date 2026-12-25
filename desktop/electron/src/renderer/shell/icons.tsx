@@ -17,6 +17,19 @@ export const IconForward = () => (
     <path d="M6 3L11 8L6 13" />
   </Svg>
 );
+export const IconHome = () => (
+  <Svg>
+    <path d="M2.5 7.4L8 2.8L13.5 7.4" />
+    <path d="M4 6.4V13H12V6.4" />
+  </Svg>
+);
+export const IconSettings = () => (
+  <Svg>
+    <path d="M2.4 5H8.6M12.2 5H13.6M2.4 11H3.8M7.4 11H13.6" />
+    <circle cx="10.4" cy="5" r="1.7" />
+    <circle cx="5.6" cy="11" r="1.7" />
+  </Svg>
+);
 export const IconReload = () => (
   <Svg>
     <path d="M13 8A5 5 0 1 1 11.5 4.4" />

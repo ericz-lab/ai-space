@@ -53,4 +53,8 @@
     <string name="shell_move_other_side">移到另一侧</string>
     <string name="shell_dismiss_page_controls">收起页面菜单</string>
     <string name="shell_web_panel">网页面板</string>
+
+    <string name="shell_spaces">空间</string>
+    <string name="shell_on_this_phone">这台手机</string>
+    <string name="shell_sign_in_to">登录 %1$s</string>
 </resources>

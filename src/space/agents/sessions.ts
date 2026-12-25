@@ -6,9 +6,10 @@ import { addMissingColumns } from "../sqlite.ts";
  * Each turn of a resumed session gets a new session id from the runtime; the
  * previous id is replaced in place so a conversation stays one row.
  *
- * Each agent keeps its newest `keep` sessions; a session something else still points at (an
- * order topic's, docs/orders.md#data) is exempt, named by the `exempt` hook, and so is the session a
- * kept fork was copied from (`parent`, docs/sessions.md#fork).
+ * Every session's row is kept: the person archives a conversation (conversations/service.ts), nothing
+ * drops one by itself. `list` still names an agent's newest `show` alone, and the older ones something
+ * points at: an order topic's (docs/orders.md#data), named by the `exempt` hook, and the session a fork
+ * was copied from (`parent`, docs/sessions.md#fork).
  */
 
 /** `parent`: the session this one was forked from, while it is kept; null for one that was not forked. */
@@ -27,12 +28,16 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 CREATE INDEX IF NOT EXISTS chat_sessions_agent_ts ON chat_sessions(agent, ts DESC);
 `;
 
+/** At most this many sessions in one agent's list, the exempt ones included. */
+const MAX_LISTED = 50;
+
 export class SessionStore {
   private exemptOf: ((agent: string) => string[]) | null = null;
+  private readonly renamed = new Set<(agent: string, from: string, to: string) => void>();
 
   constructor(
     private readonly db: Database,
-    private readonly keep = 10,
+    private readonly show = 10,
     private readonly now: () => number = Date.now,
   ) {
     db.exec(SCHEMA);
@@ -41,23 +46,23 @@ export class SessionStore {
     addMissingColumns(db, "chat_sessions", { runtime: "TEXT", model: "TEXT", intent_id: "TEXT", intent_timezone: "TEXT", parent_sid: "TEXT", cwd: "TEXT", context: "TEXT" });
   }
 
-  /** Sessions of an agent the retention never deletes, whatever their age (set once the owner of the pointers exists). */
+  /** Told, in the same transaction, when the runtime gave a session a new id: what keeps the old one follows it. */
+  onRename(fn: (agent: string, from: string, to: string) => void): void {
+    this.renamed.add(fn);
+  }
+
+  /** Sessions of an agent its list names whatever their age (set once the owner of the pointers exists). */
   exempt(fn: ((agent: string) => string[]) | null): void {
     this.exemptOf = fn;
   }
 
-  /** The sessions retention keeps whatever their age: the hook's, and every kept session's parent. */
-  private exemptSids(agent: string): string[] {
-    const parents = this.db.query<{ parent_sid: string }, [string]>("SELECT DISTINCT parent_sid FROM chat_sessions WHERE agent = ? AND parent_sid IS NOT NULL").all(agent).map((r) => r.parent_sid);
-    return [...new Set([...(this.exemptOf?.(agent) ?? []), ...parents])];
-  }
-
-  /** The newest `keep` sessions, and the exempt ones older than those (at most 50 in all), newest first. */
+  /** The newest `show` sessions, then older ones something points at: the `exempt` hook's, and the parents of the forks shown (at most 50 in all), newest first. */
   list(agent: string): ChatSession[] {
-    const newest = this.db.query<ChatSession, [string, number]>(`SELECT ${COLUMNS} FROM chat_sessions WHERE agent = ? ORDER BY ts DESC LIMIT ?`).all(agent, this.keep);
-    const exempt = this.exemptSids(agent).filter((sid) => !newest.some((s) => s.sid === sid));
-    if (!exempt.length) return newest;
-    const older = this.db.query<ChatSession, (string | number)[]>(`SELECT ${COLUMNS} FROM chat_sessions WHERE agent = ? AND sid IN (${exempt.map(() => "?").join(", ")}) ORDER BY ts DESC LIMIT ?`).all(agent, ...exempt, 50 - newest.length);
+    const newest = this.db.query<ChatSession, [string, number]>(`SELECT ${COLUMNS} FROM chat_sessions WHERE agent = ? ORDER BY ts DESC LIMIT ?`).all(agent, this.show);
+    const exempt = [...new Set([...(this.exemptOf?.(agent) ?? []), ...newest.flatMap((s) => s.parent ?? [])])].filter((sid) => !newest.some((s) => s.sid === sid));
+    // A negative LIMIT is no limit at all in SQLite.
+    if (!exempt.length || newest.length >= MAX_LISTED) return newest;
+    const older = this.db.query<ChatSession, (string | number)[]>(`SELECT ${COLUMNS} FROM chat_sessions WHERE agent = ? AND sid IN (${exempt.map(() => "?").join(", ")}) ORDER BY ts DESC LIMIT ?`).all(agent, ...exempt, MAX_LISTED - newest.length);
     return [...newest, ...older];
   }
 
@@ -98,15 +103,18 @@ export class SessionStore {
         this.db.query("DELETE FROM chat_sessions WHERE agent = ? AND sid = ?").run(agent, prevSid);
         // Its forks follow it to its new id.
         this.db.query("UPDATE chat_sessions SET parent_sid = ? WHERE agent = ? AND parent_sid = ?").run(sid, agent, prevSid);
+        for (const fn of this.renamed) fn(agent, prevSid, sid);
       }
       this.db
         .query("INSERT INTO chat_sessions (agent, sid, title, ts, runtime, model, intent_id, intent_timezone, parent_sid, cwd, context) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent, sid) DO UPDATE SET ts = excluded.ts, runtime = excluded.runtime, model = excluded.model, intent_id = excluded.intent_id, intent_timezone = excluded.intent_timezone, parent_sid = COALESCE(excluded.parent_sid, parent_sid), cwd = COALESCE(excluded.cwd, cwd), context = COALESCE(context, excluded.context)")
         .run(agent, sid, prev?.title || title.slice(0, 80), now, runtime ?? null, model ?? null, context?.id ?? null, context?.timezone ?? null, (parent && parent !== sid ? parent : prev?.parent_sid) ?? null, cwd ?? prev?.cwd ?? null, pageContext);
-      const exempt = this.exemptSids(agent);
-      const keepAlso = exempt.length ? ` AND sid NOT IN (${exempt.map(() => "?").join(", ")})` : "";
-      this.db.query(`DELETE FROM chat_sessions WHERE agent = ? AND sid NOT IN (SELECT sid FROM chat_sessions WHERE agent = ? ORDER BY ts DESC LIMIT ?)${keepAlso}`).run(agent, agent, this.keep, ...exempt);
     });
     tx();
+  }
+
+  /** The person's title for a session; a later turn keeps it. */
+  setTitle(agent: string, sid: string, title: string): void {
+    this.db.query("UPDATE chat_sessions SET title = ? WHERE agent = ? AND sid = ?").run(title, agent, sid);
   }
 
   /** Every recorded session, of every agent, for the search index's backfill (agents/search.ts). */

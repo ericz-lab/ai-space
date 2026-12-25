@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ENDED_STATES, parseResultHeader, type DelegationNoteView, type DelegationView } from "../space/agents/delegation-view.ts";
+import type { ApprovalScope } from "../space/runtimes/types.ts";
 import { getJson } from "./api.ts";
 import { dateTime, relTime } from "./format.ts";
 import { mdHtml, type MdOptions } from "./chat-markdown.ts";
@@ -17,11 +18,12 @@ import { chatHref } from "./panel-link.ts";
  */
 
 /** An action the agent waits on: what it wants to do, and the person's answer while the turn runs. */
-export function ApprovalStep({ step, onAnswer, sessionScope = false }: { step: ChatStep; onAnswer?: (decision: "allow" | "deny", scope?: "session") => Promise<string | null>; /** The request offers "Allow for this session" (its `scopes`); the inbox thread passes it. */ sessionScope?: boolean }) {
-  const { t } = useLang();
+export function ApprovalStep({ step, onAnswer, sessionScope = false }: { step: ChatStep; onAnswer?: (decision: "allow" | "deny", scope?: ApprovalScope) => Promise<string | null>; /** The request offers "Allow for this session" (its `scopes`); the inbox thread passes it. */ sessionScope?: boolean }) {
+  const { t, lang } = useLang();
+  const said = lang === "zh" && step.zh ? step.zh : { title: step.text, detail: step.output };
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const reply = async (decision: "allow" | "deny", scope?: "session") => {
+  const reply = async (decision: "allow" | "deny", scope?: ApprovalScope) => {
     setSending(true);
     setError("");
     const failed = scope ? await onAnswer!(decision, scope) : await onAnswer!(decision);
@@ -31,11 +33,12 @@ export function ApprovalStep({ step, onAnswer, sessionScope = false }: { step: C
   const waiting = step.state === "waiting" && !!onAnswer;
   return <section className={`chat-work chat-approval ${step.state}`} aria-label={step.name}>
     <div className="chat-work-head"><span className="chat-work-icon" aria-hidden="true"><Glyph name="shield" /></span><strong>{step.name}</strong><span className="chat-work-state">{t(`chat.step.${step.state}`)}</span></div>
-    {step.text && <pre className="chat-work-input">{step.text}</pre>}
-    {step.output && <p className="chat-approval-why">{step.output}</p>}
+    {said.title && <pre className="chat-work-input">{said.title}</pre>}
+    {said.detail && <p className="chat-approval-why">{said.detail}</p>}
     {waiting && <div className="chat-approval-actions">
       <button type="button" className="btn2 sm" disabled={sending} onClick={() => void reply("deny")}>{t("chat.approval.deny")}</button>
       {sessionScope && <button type="button" className="btn2 sm" disabled={sending} onClick={() => void reply("allow", "session")}>{t("develop.t.allowSession")}</button>}
+      {step.always && <button type="button" className="btn2 sm" disabled={sending} onClick={() => void reply("allow", "always")}>{t("perms.always")}</button>}
       <button type="button" className="btn2 sm primary" disabled={sending} onClick={() => void reply("allow")}>{t("chat.approval.allow")}</button>
     </div>}
     {error && <small className="form-err" role="alert">{error}</small>}
@@ -209,7 +212,7 @@ export function DelegationResult({ text }: { text: string }) {
  * `md` is the Markdown's options (a picture the reply names by its path); `historic` folds each run
  * of tool calls into one line, as the chat shows a restored transcript.
  */
-export function RunSteps({ steps, live, onAnswer, text = (s) => s, steerBy, md, historic = false }: { steps: ChatStep[]; live: boolean; onAnswer?: (requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>) => Promise<string | null>; text?: (s: string) => string; steerBy?: string | ((text: string) => string); md?: MdOptions; historic?: boolean }) {
+export function RunSteps({ steps, live, onAnswer, text = (s) => s, steerBy, md, historic = false }: { steps: ChatStep[]; live: boolean; onAnswer?: (requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: ApprovalScope) => Promise<string | null>; text?: (s: string) => string; steerBy?: string | ((text: string) => string); md?: MdOptions; historic?: boolean }) {
   const { t } = useLang();
   const answer = live && onAnswer ? onAnswer : undefined;
   return <>{stepGroups(steps).map((step) => Array.isArray(step) ?
@@ -217,7 +220,7 @@ export function RunSteps({ steps, live, onAnswer, text = (s) => s, steerBy, md, 
     <div key={step[0]!.id} className="chat-tools">{step.map((tool) => <WorkStep key={tool.id} step={tool} />)}</div>) :
     step.kind === "text" ? (text(step.text).trim() ? <div key={step.id} className={`md ${step.state === "running" ? "live" : ""}`} dangerouslySetInnerHTML={{ __html: mdHtml(text(step.text), md) }} /> : null) :
     step.kind === "approval" && step.questions ? <QuestionStep key={step.id} step={step} onAnswer={answer ? (answers) => answer(step.id.slice("approval:".length), answers ? "allow" : "deny", answers ?? undefined) : undefined} /> :
-    step.kind === "approval" ? <ApprovalStep key={step.id} step={step} onAnswer={answer ? (decision) => answer(step.id.slice("approval:".length), decision) : undefined} /> :
+    step.kind === "approval" ? <ApprovalStep key={step.id} step={step} onAnswer={answer ? (decision, scope) => answer(step.id.slice("approval:".length), decision, undefined, scope) : undefined} /> :
     step.kind === "notice" ? <NoticeStep key={step.id} step={step} /> :
     step.kind === "delegation" ? <DelegationStep key={step.id} delegation={step.delegation} id={step.delegationId} /> :
     parseResultHeader(step.text) ? <DelegationResult key={step.id} text={step.text} /> :

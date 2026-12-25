@@ -6,7 +6,7 @@ const MESSAGES = {
   en: {
     title: "My App",
     loading: "Loading…",
-    ready: "My App is running. Server time: {time}",
+    ready: "My App is empty so far. Tell its assistant what it should do, and it gets built.",
     failed: "Could not load: {error}",
     language: "Language",
     theme_system: "Theme: system",
@@ -17,7 +17,7 @@ const MESSAGES = {
   zh: {
     title: "My App",
     loading: "加载中…",
-    ready: "My App 已在运行。服务器时间:{time}",
+    ready: "My App 还是空的。告诉它的助手它该做什么,助手会做出来。",
     failed: "没能加载:{error}",
     language: "语言",
     theme_system: "主题:跟随系统",
@@ -49,7 +49,7 @@ const ICONS: Record<Theme, string> = {
   dark: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/>',
 };
 
-let message: { key: Key; time?: Date; error?: string } = { key: "loading" };
+let message: { key: Key; error?: string } = { key: "loading" };
 
 /** Draws every string in the current language and both controls in their current state. */
 function paint() {
@@ -63,9 +63,8 @@ function paint() {
   button.title = `${t(`theme_${theme}`)} (${t("themeNext")})`;
   button.setAttribute("aria-label", button.title);
   button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[theme]}</svg>`;
-  // Dates and numbers follow the page language too.
-  const time = message.time ? message.time.toLocaleString(lang === "zh" ? "zh-CN" : "en") : "";
-  document.querySelector("#message")!.textContent = t(message.key, { time, error: message.error ?? "" });
+  // Format dates and numbers in the page language too: toLocaleString(root.lang).
+  document.querySelector("#message")!.textContent = t(message.key, { error: message.error ?? "" });
 }
 
 document.querySelector("#langs")!.addEventListener("click", (e) => {
@@ -88,12 +87,19 @@ document.querySelector("#theme")!.addEventListener("click", () => {
   save("my-app.theme", theme);
   paint();
 });
+// In the system bar the panel's language and theme hold, and change while the page is open.
+addEventListener("space-bar", (e) => {
+  const panel = (e as CustomEvent<{ lang: Lang; theme: Theme }>).detail;
+  lang = panel.lang;
+  theme = panel.theme;
+  paint();
+});
 paint();
 
 try {
   const res = await fetch("api/hello");
-  const data = (await res.json()) as { time: string };
-  message = { key: "ready", time: new Date(data.time) };
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  message = { key: "ready" };
 } catch (e) {
   message = { key: "failed", error: String((e as Error).message ?? e) };
 }

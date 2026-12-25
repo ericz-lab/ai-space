@@ -13,6 +13,7 @@ import { session as electronSession, type Session, systemPreferences, type WebCo
 import { join } from "node:path";
 import type { Connection } from "../core/connections.ts";
 import { grantsMicrophone } from "../core/navigation.ts";
+import { origin } from "../core/url.ts";
 import type { Platform } from "../shared/platform.ts";
 import { userAgent } from "../shared/user-agent.ts";
 import { FileCache } from "./files.ts";
@@ -40,6 +41,8 @@ export type SpacesOptions = {
   cacheDir: string;
   log: (line: string) => void;
   onChange: (connId: string) => void;
+  /** A page of the Space's session (the shell, an app) wrote to the Space's API. */
+  onWrite?: (connId: string, path: string) => void;
   /** A tab's own origins (src/shared/app-view.ts `tabOrigins`), for its page and the windows it opened. */
   tabOrigins?: (wc: WebContents) => readonly string[] | undefined;
 };
@@ -108,6 +111,12 @@ export class Spaces {
       const own = wc && this.o.tabOrigins?.(wc);
       return own?.length ? own.some((h) => grantsMicrophone("microphone", url, h, conn.url)) : grantsMicrophone("microphone", url, conn.url, conn.url);
     });
+    // The bundled panel's writes go through the client (src/main/proxy.ts `onWrite`); a page's own are heard here.
+    const at = origin(conn.url);
+    if (at && this.o.onWrite)
+      ses.webRequest.onCompleted({ urls: [`${at}/api/*`] }, (d) => {
+        if (d.webContentsId !== undefined && d.method !== "GET" && d.method !== "HEAD" && d.statusCode < 400) this.o.onWrite?.(conn.id, new URL(d.url).pathname);
+      });
     const fetchImpl: ProxyFetch = sessionFetch(ses);
     const client = new SpaceClient(conn.url, fetchImpl);
     const cache = new FileCache(join(this.o.cacheDir, "panel", key));

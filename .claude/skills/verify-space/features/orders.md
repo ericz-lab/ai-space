@@ -18,7 +18,7 @@ The Orders window (口谕): an agent command desk. Orders given by voice from a 
 
 ## How to get to it (user POV)
 
-- Home or library: the Orders built-in tile (`builtin:orders`). In a browser it opens a new tab at `/?page=orders`.
+- Home or library: the Orders built-in tile (`builtin:orders`). In a browser it opens a new tab at `/classic?page=orders`.
 - Links: `#orders` opens the window over the launcher; `#order=<id>` opens it on that order.
 - Command box: type "Orders" / "口谕" and Enter.
 - With no topics the window opens on New order (the hero).
@@ -39,7 +39,7 @@ Run live against a fresh `up` (2026-12-08), one command at a time; every line wo
 ```bash
 bun .claude/skills/verify-space/control-space.ts viewport 1440 900
 bun .claude/skills/verify-space/control-space.ts lang en              # lang reloads the panel: open the window again after it
-bun .claude/skills/verify-space/control-space.ts goto '#orders'
+bun .claude/skills/verify-space/control-space.ts goto '/classic#orders'
 bun .claude/skills/verify-space/control-space.ts wait-settle            # no topics: the hero, "What should get done?"
 bun .claude/skills/verify-space/control-space.ts type 'role=textbox[name="New order"]' '/'      # the command menu (.orders-slash)
 bun .claude/skills/verify-space/control-space.ts press Backspace
@@ -90,7 +90,7 @@ bun .claude/skills/verify-space/control-space.ts wait-settle --timeout 60
 - The schedule switch is the panel's one switch (`input.switch.orders-sched-switch`, `role=switch`): `click` on `role=switch[name="… runs"]` works.
 - A typed order is real: stored, sorted by a model call (tag `orders.topic`), and a lead turn on the Space's runtime. Archive or delete what a test made.
 - No native `confirm()` is left: Delete, Remove and Stop arm on the first click and act on a second within 3 s.
-- Escape closes, in turn: an open pill menu, the keys sheet, the rail over the centre, the phone's pane back to the list, then the window. On `/?page=orders` it never closes the window.
+- Escape closes, in turn: an open pill menu, the keys sheet, the rail over the centre, the phone's pane back to the list, then the window. On `/classic?page=orders` it never closes the window.
 - A topic row's accessible name starts with its state ("Needs you", "等你回复"), so `role=button[name^="<title>"]` misses: use `text=`.
 - `#orders=<n>` is not a panel link; use `#order=<id>`.
 - Changing Permission in the composer writes the member's team row (the same as Settings → Team and the chat's permission menu).

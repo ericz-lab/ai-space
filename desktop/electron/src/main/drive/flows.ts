@@ -22,6 +22,7 @@ import { driveDownloads } from "./downloads.ts";
 import { driveFlicker } from "./flicker.ts";
 import { cdpClick, cdpKey, contentsCount, type DriveDeps, type Found, pages, sleep, within } from "./helpers.ts";
 import { drivePreview } from "./preview.ts";
+import { driveShell } from "./shell.ts";
 import { driveSettings, driveSettingsAlone } from "./settings.ts";
 
 /** A developer flow, run in the window as a person would (`--drive`), with what it found. */
@@ -73,6 +74,7 @@ export async function drive(d: DriveDeps, name: string): Promise<Found> {
     const made = contentsCount() - contents;
     return { ok: worst <= 100 && made === 0, detail: `${out.join("; ")}; new pages ${made}` };
   }
+  if (name === "shell" || name.startsWith("shell-")) return driveShell(d, name, sp);
   if (name === "settings") return driveSettings(d, sp);
   // The Develop page's Preview against a real Space and a local page (src/main/drive/preview.ts).
   if (name === "preview" && previewViews)

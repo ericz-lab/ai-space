@@ -230,3 +230,39 @@ test("a running turn read event by event is the turn its whole stream gives, and
     expect(turn.turn()).toEqual(live(events, "done"));
   }
 });
+
+describe("what an app agent's chat adds to a turn", () => {
+  const view = { id: 3, state: "running", to: { agent: "space/engineer", role: "engineer" }, notes: [], asking: [] };
+  const card = { v: 1, kind: "receipt", items: [{ id: "a", title: "Milk" }] };
+
+  test("cards come with the token their actions need; one that is no card is left out", () => {
+    const turn = live([{ type: "cards", token: "k1", cards: [card, { kind: 4 }] }, { type: "cards", token: "k2", cards: [card] }], "done");
+    expect(turn.cards).toEqual([{ card, index: 0, token: "k1" }, { card, index: 0, token: "k2" }] as unknown as typeof turn.cards);
+  });
+
+  test("a delegation is one step, brought up to date by the next event of its id", () => {
+    const turn = live([{ type: "delegation", delegation: view }, { type: "delegation", delegation: { ...view, state: "done" } }], "done");
+    expect(turn.steps.map((s) => s.kind === "delegation" && [s.delegation, s.view?.state])).toEqual([[3, "done"]]);
+  });
+
+  test("the run's own error stays with the turn; a stop is not one", () => {
+    expect(live([{ type: "error", status: "error", error: "the agent exited" }], "failed").error).toBe("the agent exited");
+    expect(live([{ type: "error", status: "stopped", error: "stopped" }], "interrupted").error).toBeUndefined();
+  });
+
+  test("the transcript route keeps the pictures, the cards, a notice's report and the delegation a command started", () => {
+    const images = [{ name: "a.png", mediaType: "image/png", data: "AAAA" }];
+    const turns = buildTurns(messagesToEvents([
+      { role: "user", text: "Look", images },
+      { role: "ai", text: "", cards: [card] as never, steps: [
+        { kind: "tool", name: "Bash", input: "space delegate start engineer 'Fix it'", output: "Delegation #7 started", failed: false },
+        { kind: "notice", text: "Build done", detail: "Build done\nstatus: completed" },
+        { kind: "text", text: "Done." },
+      ] },
+    ]));
+    expect(turns).toHaveLength(1);
+    expect(turns[0]!.images).toEqual(images);
+    expect(turns[0]!.cards).toEqual([{ card, index: 0 }] as unknown as (typeof turns)[0]["cards"]);
+    expect(turns[0]!.steps.map((s) => (s.kind === "delegation" ? s.delegation : s.kind === "notice" ? s.detail : s.kind))).toEqual([7, "Build done\nstatus: completed", "text"]);
+  });
+});

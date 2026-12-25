@@ -22,24 +22,26 @@ export type MenuState = {
   selected?: string;
   /** A page or tab is shown that Reload and Open in Browser act on. */
   hasSpace: boolean;
+  /** The Space on show has the new shell (docs/electron-desktop.md#a-space-with-the-new-shell): no screens, one history. */
+  shell?: boolean;
   devtools: boolean;
   /** Items features added, by menu id ("space", "file", "view", "window", "help"). */
   extra?: Record<string, { id: string; label: string; shortcut?: string; enabled?: boolean }[]>;
 };
 
-/** The Space menu's commands, in order and with their shortcuts. */
-export const SPACE_COMMANDS: { id: string; label: Key; shortcut?: string; needsSpace?: boolean; separatorBefore?: boolean }[] = [
+/** The Space menu's commands, in order and with their shortcuts. `shell`: the word for it over the new shell, or false where it means nothing there. */
+export const SPACE_COMMANDS: { id: string; label: Key; shortcut?: string; needsSpace?: boolean; separatorBefore?: boolean; shell?: Key | false }[] = [
   { id: "back-to-space", label: "backToSpace", shortcut: "Mod+Shift+H" },
-  { id: "home", label: "library", shortcut: "Mod+Shift+L", needsSpace: true },
-  { id: "screens", label: "screens", shortcut: "Mod+Shift+M", needsSpace: true },
-  { id: "new-screen", label: "newScreen", needsSpace: true },
+  { id: "home", label: "library", shortcut: "Mod+Shift+L", needsSpace: true, shell: "allApps" },
+  { id: "screens", label: "screens", shortcut: "Mod+Shift+M", needsSpace: true, shell: false },
+  { id: "new-screen", label: "newScreen", needsSpace: true, shell: false },
   { id: "space-settings", label: "settings", shortcut: "Mod+Shift+Comma", needsSpace: true },
-  { id: "previous-page", label: "previousPage", shortcut: "Mod+Alt+Left", needsSpace: true },
-  { id: "next-page", label: "nextPage", shortcut: "Mod+Alt+Right", needsSpace: true },
+  { id: "previous-page", label: "previousPage", shortcut: "Mod+Alt+Left", needsSpace: true, shell: "back" },
+  { id: "next-page", label: "nextPage", shortcut: "Mod+Alt+Right", needsSpace: true, shell: "forward" },
   { id: "inbox", label: "inbox", shortcut: "Mod+Shift+I", needsSpace: true, separatorBefore: true },
-  { id: "chat", label: "chat", shortcut: "Mod+Shift+C", needsSpace: true },
+  { id: "chat", label: "chat", shortcut: "Mod+Shift+C", needsSpace: true, shell: "newConversation" },
   { id: "terminal", label: "terminal", shortcut: "Mod+Shift+T", needsSpace: true },
-  { id: "web-panel", label: "webPanel", shortcut: "Mod+Shift+P", needsSpace: true },
+  { id: "web-panel", label: "webPanel", shortcut: "Mod+Shift+P", needsSpace: true, shell: false },
   { id: "reload", label: "reloadSpace", shortcut: "Mod+R", needsSpace: true, separatorBefore: true },
   { id: "open-in-browser", label: "openInBrowser", shortcut: "Mod+Shift+O", needsSpace: true },
 ];
@@ -103,8 +105,9 @@ export function buildMenu(s: MenuState): MenuSpec[] {
 
   const space: MenuItemSpec[] = [];
   for (const c of SPACE_COMMANDS) {
+    if (s.shell && c.shell === false) continue;
     if (c.separatorBefore) space.push({ type: "separator" });
-    space.push(cmd(c.id, w(c.label), c.shortcut, !c.needsSpace || (!!s.selected && s.hasSpace)));
+    space.push(cmd(c.id, w((s.shell && c.shell) || c.label), c.shortcut, !c.needsSpace || (!!s.selected && s.hasSpace)));
   }
   space.push(...extra("space"));
   if (s.connections.length) {

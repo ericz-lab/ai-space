@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { SPACE_APP } from "../space-app.ts";
+import { builtinAvatar } from "./builtin-avatars.ts";
 import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, ENGINEER_AGENT, ENGINEER_NAME, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, builtinAgentViews } from "./builtin.ts";
 
 // These values are stored in space.db rows on every Space (runs, sessions, team members, topics,
@@ -22,6 +23,14 @@ describe("the built-in identities", () => {
     const views = builtinAgentViews();
     expect(views.map((v) => v.id)).toEqual(["space/assistant", "space/director", "space/engineer", "space/ui-fixer", "space/page-editor", "space/developer"]);
     for (const v of views) expect(v.id).toBe(`${v.app}/${v.name}`);
+  });
+
+  test("each has a picture of its own, and the panel's file is Space Assistant's", async () => {
+    const pictures = builtinAgentViews().map((v) => builtinAvatar(v.name));
+    expect(pictures.every(Boolean)).toBe(true);
+    expect(new Set(pictures).size).toBe(pictures.length);
+    expect(builtinAvatar("librarian")).toBeUndefined();
+    expect(await Bun.file(new URL("../../web/public/assistant.svg", import.meta.url)).text()).toBe(builtinAvatar(ASSISTANT_NAME)!);
   });
 
   test("the memory policy is keyed by name", () => {

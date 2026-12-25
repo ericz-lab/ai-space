@@ -401,7 +401,7 @@ export function Assistant(props: {
             </div>
           ) : (
             <div key={i} className="msg ai" data-msg={i}>
-              <RunSteps steps={m.steps} live={m.live} md={md} historic={!!m.historic} onAnswer={(rid, decision, answers) => conv.answer(rid, decision, answers)} />
+              <RunSteps steps={m.steps} live={m.live} md={md} historic={!!m.historic} onAnswer={(rid, decision, answers, scope) => conv.answer(rid, decision, answers, scope)} />
               {m.cards.length ? <ChatCards cards={m.cards} apiBase="/_space/assistant" cardsBase={routeAt(conv.base, "/cards")} agent={config.agent.id} actionable={!cs.msgs.slice(i + 1).some((x) => x.role === "user")} app={{ name: appTitle }} /> : null}
               {m.pending?.map((p, j) => <div key={`p${j}`} className="chat-steer pending"><b>↳ {pt("chat.steerYou")}</b> {p} <small>· {pt("chat.steerPending")}</small></div>)}
               {m.note && <div className="msg-note" role="status">{noteText(m.note)}</div>}

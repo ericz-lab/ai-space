@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { fieldsOrNull } from "../space/decode.ts";
+import type { ApprovalScope } from "../space/runtimes/types.ts";
 import { peerApi } from "./api.ts";
 import { ChatSteps, type ChatStep } from "./chat-steps.ts";
 
@@ -84,7 +85,7 @@ export type FollowOptions = {
 
 /**
  * Follow a run until its `done` event: every event to `onEvent`, a dropped connection reattached
- * after the last seq up to five times in a row (1 s·n after a failed open, 500 ms·n after a stream
+ * after the last seq up to five times in a row (1 s·n after a failed open or a 502 to 504, 500 ms·n after a stream
  * that ended early; the count starts again once data arrives). Nothing is retried before the run
  * has an id. Rejects when the run is unknown or refused (the Space's reason), or the stream cannot
  * be had again; an abort rejects with an `AbortError`. Resolves with the run's id.
@@ -104,6 +105,14 @@ export async function followRun(base: string, runId: string | null, onEvent: (ev
       if ((e as Error).name === "AbortError" || !id || retries >= RECONNECT_TRIES) throw e;
       retries++;
       onRetry?.();
+      await new Promise((res) => setTimeout(res, 1000 * retries));
+      continue;
+    }
+    // Its machine is away or starting: the run may still be there when it answers.
+    if (id && r.status >= 502 && r.status <= 504 && retries < RECONNECT_TRIES) {
+      retries++;
+      onRetry?.();
+      await r.body?.cancel();
       await new Promise((res) => setTimeout(res, 1000 * retries));
       continue;
     }
@@ -167,9 +176,10 @@ export async function steerRun(base: string, runId: string, message: string, ima
 
 /**
  * Answer a run's approval or question; null when it went through, else why not. `scope: "session"`
- * allows for the rest of the session, when the request offered it (docs/develop.md#transcript).
+ * allows for the rest of the session, `"always"` from now on, when the request offered it
+ * (docs/develop.md#transcript, docs/permissions.md#asking).
  */
-export async function postAnswer(base: string, runId: string, requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: "session"): Promise<string | null> {
+export async function postAnswer(base: string, runId: string, requestId: string, decision: "allow" | "deny", answers?: Record<string, string[]>, scope?: ApprovalScope): Promise<string | null> {
   try {
     const r = await fetch(routeAt(base, `/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(requestId)}`), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ decision, ...(answers ? { answers } : {}), ...(scope ? { scope } : {}) }) });
     // The body is read either way: an answer left unread keeps the request open for the browser and its tools.

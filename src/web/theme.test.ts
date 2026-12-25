@@ -6,10 +6,12 @@ import {
   COLOR_VARS,
   DEFAULT_PRESET_ID,
   DEFAULT_THEME,
+  INTERFACE_KEY,
   LEGACY_KEY,
   MAX_IMPORT_BYTES,
   PRESETS,
   backdropOf,
+  SHELL_BOOT_KEY,
   STORAGE_KEY,
   WIDGET_STYLE_ATTR,
   accentParam,
@@ -19,17 +21,21 @@ import {
   defaultPreferences,
   exportPreferences,
   importPreferences,
+  keptLook,
   loadPreferences,
   luminance,
   parseColor,
   resolveScheme,
   resolveTokens,
   savePreferences,
+  sizeVars,
   toCssVars,
   validatePreferences,
   withAccent,
   withAlpha,
 } from "./theme.ts";
+import { THEME_IDS } from "../space/interface/themes.ts";
+import { DEFAULT_INTERFACE, type Look } from "../space/interface/types.ts";
 
 const memory = (init: Record<string, string> = {}): KV & { data: Record<string, string> } => {
   const data = { ...init };
@@ -142,8 +148,8 @@ describe("orders palette contrast", () => {
     const body = css.slice(start, css.indexOf("\n}", start + 1));
     return Object.fromEntries([...body.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]!.trim()]));
   };
-  const light = block(".tasks.orders");
-  const schemes = { light, dark: { ...light, ...block(':root[data-theme="dark"] .tasks.orders') } };
+  const light = block(".tasks.orders:not(.win-embedded)");
+  const schemes = { light, dark: { ...light, ...block(':root[data-theme="dark"] .tasks.orders:not(.win-embedded)') } };
   const ratio = (a: string, b: string) => {
     const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
     return (hi! + 0.05) / (lo! + 0.05);
@@ -238,7 +244,7 @@ describe("resolution", () => {
 describe("accent for app pages", () => {
   const RE = /^[0-9a-f]{6}\.[0-9a-f]{6}$/;
   test("is the resolved light and dark accent of the chosen preset, six hex digits each", () => {
-    expect(accentParam(defaultPreferences())).toBe("3560d8.8fb0ff");
+    expect(accentParam(defaultPreferences())).toBe("0169cc.7cbcff");
     expect(accentParam({ ...defaultPreferences(), presetId: "aurora" })).toBe("8b5cf6.8b5cf6");
     expect(accentParam({ ...defaultPreferences(), presetId: "simple" })).toBe("2563eb.3b82f6");
     for (const p of PRESETS) expect(accentParam({ ...defaultPreferences(), presetId: p.id })).toMatch(RE);
@@ -255,7 +261,7 @@ describe("accent for app pages", () => {
   });
 });
 
-/** Stored data that names no usable preset: Aurora, what it showed before Window Light became the default. */
+/** Stored data that names no usable preset: Aurora, what it showed before the default was another preset. */
 const aurora = (mode: "system" | "light" | "dark" = "system") => ({ ...defaultPreferences(mode), presetId: "aurora" });
 
 describe("validation", () => {
@@ -269,7 +275,7 @@ describe("validation", () => {
     );
   });
 
-  test("a different version or shape is Aurora, what stored data showed before Window Light became the default", () => {
+  test("a different version or shape is Aurora, what stored data showed before the default was another preset", () => {
     expect(validatePreferences({ version: 2, mode: "dark" })).toEqual({ prefs: aurora(), issues: [{ code: "version", path: "version" }] });
     expect(validatePreferences([]).issues[0]!.code).toBe("notObject");
   });
@@ -284,9 +290,9 @@ describe("persistence and migration", () => {
     expect(loadPreferences(memory())).toEqual({ prefs: defaultPreferences("system"), problem: null });
   });
 
-  test("the default is Window Light over the Aurora base; a stored choice keeps what it showed", () => {
-    expect(DEFAULT_PRESET_ID).toBe("window");
-    expect(defaultPreferences().presetId).toBe("window");
+  test("the default is Plain over the Aurora base; a stored choice keeps what it showed", () => {
+    expect(DEFAULT_PRESET_ID).toBe("plain");
+    expect(defaultPreferences().presetId).toBe("plain");
     expect(DEFAULT_THEME.id).toBe("aurora");
     // Saved Aurora, with or without an accent override, stays Aurora.
     const saved = { version: 1, mode: "light", presetId: "aurora", overrides: { light: { accent: "#0ea5e9" }, dark: {} } };
@@ -363,7 +369,56 @@ describe("first paint with nothing stored", () => {
     const { mode: _mode, widgetStyle, ...record } = bootRecord(defaultPreferences());
     expect(widgetStyle).toBe("color");
     expect(first(file)).toEqual(record);
-    expect(record.backdrop).toEqual({ light: "window", dark: "window" });
+    expect(record.backdrop).toEqual({ light: null, dark: null });
+  });
+});
+
+describe("the Space's look over this browser's", () => {
+  const green = { ground: "#f3f7f4", sheet: "#ffffff", text: "#16211b", accent: "#1f7a4d" };
+  const own = { ...defaultPreferences("light"), presetId: "simple", overrides: { light: { accent: "#0ea5e9", radius: 6 }, dark: {} } };
+  const look = (over: Partial<Look> = {}): Look => ({ ...DEFAULT_INTERFACE.look, ...over });
+
+  test("one that sets nothing leaves the browser's as it is", () => {
+    for (const scheme of ["light", "dark"] as const) expect(resolveTokens(own, scheme, look())).toEqual(resolveTokens(own, scheme));
+    expect(bootRecord(own, look())).toEqual(bootRecord(own));
+  });
+
+  test("its theme replaces the preset and what was adjusted on it", () => {
+    expect(resolveTokens(own, "light", look({ theme: "warm" }))).toEqual(resolveTokens({ ...defaultPreferences(), presetId: "warm" }, "light"));
+  });
+
+  test("colours lie over the theme for their scheme alone, corners over both", () => {
+    const over = look({ light: green, radius: 0 });
+    expect(resolveTokens(own, "light", over)).toMatchObject({ background: green.ground, solid: green.sheet, text: green.text, accent: green.accent, glow: false, radius: 0 });
+    expect(resolveTokens(own, "dark", over)).toEqual({ ...resolveTokens(own, "dark"), radius: 0 });
+    expect(accentParam(own, over)).toBe(`1f7a4d.${accentParam(own).split(".")[1]}`);
+  });
+
+  test("sizes are properties of the page only while they are not the normal ones", () => {
+    expect(sizeVars(look())).toEqual({});
+    expect(sizeVars(look({ text: "huge", density: "compact" }))).toEqual({ "--sh-text": "1.25", "--sh-row": "0.88", "--sh-gap": "0.75" });
+  });
+
+  // The page's own script, run on a stand-in document.
+  test("the first frame has it in the shell, and not in the old panel or without the document", async () => {
+    const script = /<script>([\s\S]*?)<\/script>/.exec(await Bun.file(join(import.meta.dir, "index.html")).text())![1]!;
+    const kv = memory({ [STORAGE_KEY]: JSON.stringify(own), [BOOT_KEY]: JSON.stringify(bootRecord(own)), [SHELL_BOOT_KEY]: JSON.stringify(bootRecord(own, look({ light: green, text: "large" }))) });
+    const first = (pathname: string, search = "", userAgent = "") => {
+      const vars = new Map<string, string>();
+      const root = { style: { setProperty: (k: string, v: string) => void vars.set(k, v), colorScheme: "" }, dataset: {}, setAttribute: () => {} };
+      new Function("document", "matchMedia", "localStorage", "location", "navigator", script)({ documentElement: root, querySelector: () => null }, () => ({ matches: false }), kv, { pathname, search }, { userAgent });
+      return [vars.get("--accent"), vars.get("--sh-text")];
+    };
+    expect(first("/")).toEqual([green.accent, "1.12"]);
+    expect(first("/", "?interface=default")).toEqual(["#0ea5e9", undefined]);
+    expect(first("/classic")).toEqual(["#0ea5e9", undefined]);
+    expect(first("/", "", "AISpaceMobile/1")).toEqual(["#0ea5e9", undefined]);
+  });
+
+  test("what was read of the document is kept apart from the browser's own choice", () => {
+    expect(keptLook(memory())).toBeNull();
+    expect(keptLook(memory({ [INTERFACE_KEY]: "[]" }))).toBeNull();
+    expect(keptLook(memory({ [INTERFACE_KEY]: JSON.stringify({ interface: { look: { text: "large", radius: "x" } } }) }))).toEqual(look({ text: "large" }));
   });
 });
 
@@ -438,4 +493,8 @@ describe("import and export", () => {
     expect(codes(file({ widgetStyle: "neon" }))).toEqual(["notWidgetStyle"]);
     expect(codes(file({ pad: "x".repeat(MAX_IMPORT_BYTES) }))).toEqual(["tooLarge"]);
   });
+});
+
+test("the Server knows every preset by its id", () => {
+  expect([...THEME_IDS].sort()).toEqual(PRESETS.map((p) => p.id).sort());
 });

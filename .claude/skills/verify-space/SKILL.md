@@ -1,6 +1,6 @@
 ---
 name: verify-space
-description: Launch an isolated ai-space Server, drive its web panel (launcher, chat, inbox, settings) in headless Chrome like a user, and capture screenshots, accessibility snapshots, console and network evidence. Use to prove a change to the panel (src/web) or to a Server route the panel shows, before reporting it done.
+description: Launch an isolated ai-space Server, drive its web page (the shell at `/`, the old panel at `/classic`) in headless Chrome like a user, and capture screenshots, accessibility snapshots, console and network evidence. Use to prove a change to the panel (src/web) or to a Server route the panel shows, before reporting it done.
 ---
 
 # Verify ai-space's web panel
@@ -21,9 +21,9 @@ bun run control-space up --env SPACE_DESKTOP_ENABLED=1 --env SPACE_NAME=desk   #
 
 `up` never touches this machine's own Server or workspace. It creates a run folder under the OS temp folder with a fresh `HOME`, `SPACE_HOME`, `TMPDIR` and Chrome profile, picks two free ports (panel and package gateway), and starts `bun src/index.ts start` with an environment built from nothing: `SPACE_SUPERVISOR=operator` (so it can never write or sweep `space.<app>` LaunchAgents), `SPACE_ROUTER=none`, `SPACE_DEFAULT_APPS=none`, `SPACE_NAME=verify-<session>`. It refuses to start if either folder overlaps the real home or `~/.ai-space`. Chrome runs `--headless=new --use-mock-keychain --no-first-run --disable-updater-scheduler --disable-features=BackForwardCache` (a left page kept alive keeps its event stream, and six of them stall every load on Chrome's six connections per host) with its own `--user-data-dir` and `--remote-debugging-port=0`; `$CHROME` overrides the binary. Without `--disable-updater-scheduler`, Google Chrome on macOS runs its bundled `GoogleUpdater --install` and then `--wake-all` about 20 s after start, as its own children, in the real `~/Library/Application Support/Google/GoogleUpdater` whatever HOME says (`--disable-background-networking`, `--disable-component-update`, `--enable-automation` and `--simulate-outdated-no-au` do not stop it); with it, no updater process descends from this Chrome (checked with Chrome 158, up to 120 s). What the flag cannot stop: the machine's own updater, which `com.google.GoogleUpdater.wake` (a LaunchAgent) and every other running Chrome (yours, another agent's) start on their own schedule, so that folder can still change while a session runs; check a process's parent before blaming this one. A Chrome for Testing binary (for instance Playwright's `~/Library/Caches/ms-playwright/chromium-<n>/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`) ships no updater at all, but still writes its crash settings to the real `~/Library/Application Support/Google/Chrome for Testing`. Ready means the panel rendered into `#root` and the page settled, not only that the port answers; a boot takes about 3 s.
 
-Nothing needs seeding: an empty workspace under the default external sign-in treats a loopback browser as the owner, so the panel opens signed in on Home with the "Add your first apps" card and the built-in agents `space/assistant`, `space/director`, `space/engineer`, `space/ui-fixer`, `space/page-editor` (`space/developer` shows on the Develop page only).
+Nothing needs seeding: an empty workspace under the default external sign-in treats a loopback browser as the owner, so the page opens signed in. `/` is the shell, on its start page (the message box; `/#/all` lists everything); `/classic` is the old panel, on Home with the "Add your first apps" card. Both have the built-in agents `space/assistant`, `space/director`, `space/engineer`, `space/ui-fixer`, `space/page-editor` (`space/developer` shows on the Develop page only).
 
-What this instance can prove: everything the panel draws from the real Server (launcher, screens, library, search, chat windows and their controls, inbox, orders, shortcuts, settings, terminal, store pages that need no download), real routes, real storage, both languages and themes, desktop and phone widths. What it cannot: an agent's reply (the temporary HOME has no runtime credentials, so every model shows "not signed in"; a send would fail), installed apps (`features/widgets.md` adds the repo's app template for one widget card, unreachable), peers, the router's hostnames, `SPACE_AUTH=builtin` sign-in, LaunchAgent supervision, and the Electron or phone clients. For a sign-in flow use the fake Space below; for a reply, say plainly it was not verified.
+What this instance can prove: everything the panel draws from the real Server (the shell's pages, the old panel's screens and library, search, chat windows and their controls, inbox, orders, shortcuts, settings, terminal, store pages that need no download), real routes, real storage, both languages and themes, desktop and phone widths. What it cannot: an agent's reply (the temporary HOME has no runtime credentials, so every model shows "not signed in"; a send would fail), installed apps (`features/widgets.md` adds the repo's app template for one widget card, unreachable), peers, the router's hostnames, `SPACE_AUTH=builtin` sign-in, LaunchAgent supervision, and the Electron or phone clients. For a sign-in flow use the fake Space below; for a reply, say plainly it was not verified.
 
 ## Doctor
 
@@ -31,16 +31,19 @@ What this instance can prove: everything the panel draws from the real Server (l
 bun run control-space doctor
 ```
 
-Read-only. Checks the Server pid is the one `up` started (pid and start time), the port is listened on by that pid, `/api/space` answers with this session's name, `/` serves the panel, Chrome and the keeper are alive, and the page rendered with no uncaught error since its last load. Run it first whenever anything looks off; exit 1 prints the next command.
+Read-only. Checks the Server pid is the one `up` started (pid and start time), the port is listened on by that pid, `/api/space` answers with this session's name, `/` serves the page, Chrome and the keeper are alive, and the page rendered with no uncaught error since its last load. Run it first whenever anything looks off; exit 1 prints the next command.
 
 ## Drive
 
 ```bash
-bun run control-space goto '#chat=space/assistant'                         # panel links: #inbox #orders #settings #store #shortcuts #terminal
-bun run control-space click 'role=button[name="Space Assistant"]'          # the agent's tile on Home
+bun run control-space goto '/#/all'                                        # the shell: #/ #/all #/inbox #/settings/models #/tool/orders
+bun run control-space type 'main textarea' 'Draft only'                    # the start's message box
+bun run control-space goto /classic                                        # the old panel
+bun run control-space goto '#chat=space/assistant'                         # its links: #inbox #orders #settings #store #shortcuts #terminal
+bun run control-space click 'role=button[name="Close"]'                    # and its tiles: 'role=button[name="Space Assistant"]' on Home
 bun run control-space type 'role=textbox[name="Message"]' 'Draft only'     # inserts text; never presses Enter
 bun run control-space press Meta+KeyK                                      # focuses search; Escape closes the open window
-bun run control-space hold '.launcher' --ms 700                            # real press-and-hold: the background's long press = edit mode
+bun run control-space hold '.launcher' --ms 700                            # real press-and-hold: at /classic the background's long press = edit mode
 bun run control-space dialog dismiss                                       # answer a native confirm(); accept [--text ...] for prompt()
 bun run control-space wait-settle                                          # no request in flight, DOM unchanged 500 ms
 bun run control-space snapshot --within 'role=dialog[name="Space Assistant"]'
@@ -57,7 +60,9 @@ Targets: a CSS selector, `text=Inbox` (contains, any case), `text="Inbox"` (exac
 
 Native dialogs: a JS `alert`/`confirm`/`prompt` blocks the page. The command that opened it returns at once with `the page shows a native confirm("…")` and a `next:` line; until `dialog accept` or `dialog dismiss` answers it, every other page command refuses with the same `next:`, `doctor` fails on it, and `console` notes it. The keeper records each one (and its answer) in `console`.
 
-Stable handles for the chat surface (src/web/Chat.tsx): the window is `aside.chat`, `role=dialog` named by the agent's title (`Space Assistant` / `空间助手`); composer `textarea[aria-label="Message"]` (`消息`); send `button.chat-send` (`Send` / `发送`, disabled until there is text); `Add images`, `New conversation`, `History`, `Open in a new tab`; selects `Runtime and model tier (full context)` and `Permission`; side list `navigation` named `Recent sessions`. Home tiles are `div.tile.agent[aria-label="<title>"]` with role button. Gotchas:
+A `#link` given to `goto` opens on the front end the page shows. In the shell an old link leads to its page there (`#inbox` to `/#/inbox`); at `/classic` it opens the window.
+
+Stable handles for the old panel's chat (src/web/Chat.tsx, at `/classic`; the shell's conversation is `src/web/shell/Talk.tsx`): the window is `aside.chat`, `role=dialog` named by the agent's title (`Space Assistant` / `空间助手`); composer `textarea[aria-label="Message"]` (`消息`); send `button.chat-send` (`Send` / `发送`, disabled until there is text); `Add images`, `New conversation`, `History`, `Open in a new tab`; selects `Runtime and model tier (full context)` and `Permission`; side list `navigation` named `Recent sessions`. Home tiles are `div.tile.agent[aria-label="<title>"]` with role button. Gotchas:
 
 - `lang` and `theme` reload the page, which closes any window: reopen it with `goto '#chat=space/assistant&text=Draft%20only'` (the `text=` draft is never sent).
 - Names follow the language. In `zh` use `role=textbox[name="消息"]`, or language-free CSS: `'aside.chat textarea'`, `'button.chat-send'`.
@@ -72,7 +77,7 @@ Everything lands in the evidence folder `up` printed (default `<tmp>/control-spa
 
 ```bash
 for vp in 1440 375; do bun run control-space viewport $vp; for l in en zh; do bun run control-space lang $l
-  for t in light dark; do bun run control-space theme $t; bun run control-space goto '#chat=space/assistant'
+  for t in light dark; do bun run control-space theme $t; bun run control-space goto '#chat=space/assistant'   # or a page of the shell, '/#/all'
     bun run control-space wait-settle; bun run control-space screenshot; done; done; done
 bun run control-space console --fail-on-error       # messages and uncaught errors since the last call
 bun run control-space network-log --failed          # requests with status; FAIL for errors and 4xx/5xx
@@ -102,7 +107,7 @@ bun run control-space down                 # add --session <name> for others
 
 ## Regression suite
 
-`bun run e2e` runs the panel's base-feature case list (`e2e/cases.yaml`) in one go: its own throwaway Server with the stand-in Claude runtime (a chat answers `echo: <text>`, no model, no cost) and one headless Chrome, cases in parallel browser contexts, about 8 s in all, a report with a screenshot of each failure. Run it after a larger change, before the targeted proof above; [docs/testing.md](../../../docs/testing.md#panel-regression-suite) has the step vocabulary and how to add a case.
+`bun run e2e` runs the base-feature case list of the shell and the old panel (`e2e/cases.yaml`) in one go: its own throwaway Server with the stand-in Claude runtime (a chat answers `echo: <text>`, no model, no cost) and one headless Chrome, cases in parallel browser contexts, about 7 s in all, a report with a screenshot of each failure. Run it after a larger change, before the targeted proof above; [docs/testing.md](../../../docs/testing.md#panel-regression-suite) has the step vocabulary and how to add a case.
 
 ## Feature map
 

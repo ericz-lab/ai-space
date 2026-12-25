@@ -4,11 +4,13 @@ import { type HostGroup, hostKey, isSectionName } from "./settings-host.ts";
 import { stored } from "./storage.ts";
 
 // The settings dialog's sections: a list on the left, one section's cards on the right.
-export type SettingsSection = "general" | "appearance" | "models" | "gateway" | "automation" | "feedback" | "notifications" | "memory" | "usage" | "status" | "packages" | "account";
+export type SettingsSection = "general" | "appearance" | "permissions" | "models" | "gateway" | "automation" | "feedback" | "notifications" | "memory" | "usage" | "status" | "packages" | "account";
 
 const ICONS: Record<SettingsSection, ReactNode> = {
   general: <><circle cx="8" cy="8" r="2.2" /><path d="M8 1.6V3.2M8 12.8V14.4M1.6 8H3.2M12.8 8H14.4M3.5 3.5L4.6 4.6M11.4 11.4L12.5 12.5M3.5 12.5L4.6 11.4M11.4 4.6L12.5 3.5" /></>,
   appearance: <><circle cx="8" cy="8" r="6.2" /><path d="M8 1.8V14.2" /><path d="M8 1.8A6.2 6.2 0 0 1 8 14.2Z" fill="currentColor" stroke="none" /></>,
+  // A shield: what the agents may do here.
+  permissions: <path d="M8 1.8L13.4 3.8V7.6C13.4 10.9 11.2 13.2 8 14.4C4.8 13.2 2.6 10.9 2.6 7.6V3.8Z" />,
   models: <><ellipse cx="8" cy="3.8" rx="5.4" ry="2" /><path d="M2.6 3.8V8C2.6 9.1 5 10 8 10S13.4 9.1 13.4 8V3.8" /><path d="M2.6 8V12.2C2.6 13.3 5 14.2 8 14.2S13.4 13.3 13.4 12.2V8" /></>,
   // Several lines entering one box and leaving as one: the gateway between runtimes and providers.
   gateway: <><rect x="5.6" y="5.2" width="4.8" height="5.6" rx="1" /><path d="M1.8 4.4H5.6M1.8 8H5.6M1.8 11.6H5.6M10.4 8H14.2" /></>,
@@ -27,6 +29,7 @@ const ICONS: Record<SettingsSection, ReactNode> = {
 export const SECTION_LABEL: Record<SettingsSection, Key> = {
   general: "settings.section.general",
   appearance: "settings.section.appearance",
+  permissions: "perms.title",
   models: "settings.section.models",
   gateway: "settings.section.gateway",
   automation: "settings.section.automation",
@@ -59,11 +62,18 @@ export function saveSection(s: string): void {
   stored.set(STORE, s);
 }
 
+/** The desktop client's own settings, a page of its window (docs/electron-desktop.md#a-space-with-the-new-shell): its link is taken by the client. */
+const CLIENT_SETTINGS = "aispace://settings";
+/** The page runs in the desktop client, which marks itself in the user agent (docs/electron-desktop.md). */
+const inDesktopClient = () => typeof navigator !== "undefined" && /\bAISpaceDesktop\//.test(navigator.userAgent ?? "");
+const clientIcon = <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="2.8" width="12" height="8.4" rx="1.6" /><path d="M8 11.2V13.6M5.4 13.6H10.6" /></svg>;
+
 const hostIcon = (icon?: string) => (icon ? <span className="setnav-icon" aria-hidden="true" style={{ WebkitMaskImage: `url("${icon}")`, maskImage: `url("${icon}")` }} /> : <span className="setnav-icon blank" aria-hidden="true" />);
 
 /**
  * The navigation: the Space's own sections, an inline group's items right after them, then each group a host adds (settings-host.ts) under
  * its title, its items with the host's icons (drawn in the text's colour), and the host's note.
+ * In the desktop client's view of the shell, which hands its groups to no page of a Space, a row leads to them instead.
  * With host groups the Space's sections get a title of their own too, so the two are told apart.
  */
 export function SettingsNav({ sections, current, onPick, t, groups = [] }: { sections: SettingsSection[]; current: string; onPick: (s: string) => void; t: (k: Key) => string; groups?: HostGroup[] }) {
@@ -86,6 +96,14 @@ export function SettingsNav({ sections, current, onPick, t, groups = [] }: { sec
           {g.note && <p className="setnav-note">{g.note}</p>}
         </div>
       ))}
+      {groups.length === 0 && inDesktopClient() && (
+        <div className="setnav-host">
+          <button data-section="desktop-client" onClick={() => location.assign(CLIENT_SETTINGS)}>
+            {clientIcon}
+            <span>{t("settings.desktopClient")}</span>
+          </button>
+        </div>
+      )}
     </nav>
   );
 }

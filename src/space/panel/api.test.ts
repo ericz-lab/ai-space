@@ -166,6 +166,8 @@ describe("panel api", () => {
     expect(icon.status).toBe(200);
     expect(icon.headers.get("content-type")).toContain("svg");
     expect((await fetch(`${base}/api/agents/notes/librarian/avatar`)).status).toBe(200);
+    const own = await fetch(`${base}/api/agents/space/engineer/avatar`);
+    expect([own.status, own.headers.get("content-type")]).toEqual([200, "image/svg+xml"]);
     expect((await call("/api/apps/docs/icon")).status).toBe(404);
     expect((await call("/api/apps/nope/icon")).status).toBe(404);
   });

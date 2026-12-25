@@ -15,7 +15,10 @@ import type { PeerHub } from "./hub.ts";
 export function peerMachines(hub: PeerHub, connections: () => ConnectionPeerState[] = () => []): RemoteMachines {
   return {
     access: (machine) => machineAccess(hub, connections(), machine),
-    hasAgent: (machine, agent) => !!hub.get(machine)?.snapshot?.agents.some((a) => `${a.app}/${a.name}` === agent),
+    hasAgent: (machine, agent) => {
+      const s = hub.get(machine)?.snapshot;
+      return !!s && [...s.agents, ...(s.implicitAgents ?? [])].some((a) => `${a.app}/${a.name}` === agent);
+    },
     request: (machine, path, init = {}) => {
       const c = hub.get(machine);
       if (!c) return Promise.reject(new Error(`no peer ${machine}`));

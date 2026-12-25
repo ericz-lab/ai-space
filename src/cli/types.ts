@@ -56,6 +56,8 @@ export type Verb = {
   /** The arguments after the verb, for the help line: `APP [--all]`. */
   usage: string;
   summary: string;
+  /** One command as typed, for the noun's help: `space dashboard create "This week"`. */
+  example?: string;
   run: (ctx: Ctx, argv: string[]) => Promise<number>;
 };
 
@@ -65,6 +67,8 @@ export type Noun = {
   verbs: Record<string, Verb>;
   /** The verb used when none is typed (`space logs x`). */
   defaultVerb?: string;
+  /** What a caller must know beyond the verbs' lines, last in the noun's help. */
+  notes?: string[];
   /** The noun alone runs its default verb although that verb takes flags (`space upgrade`); otherwise it prints the help. */
   bare?: boolean;
 };

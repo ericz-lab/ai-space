@@ -5,7 +5,7 @@ The floating agent chat over the launcher (and as its own page): pick an agent, 
 ## Sub-features
 
 - chat-window: the floating dialog, always mounted and hidden when closed, `src/web/Chat.tsx` (`Chat`)
-- chat-page: the chat alone in a tab, `/?page=chat&agent=<id>&session=<sid>`, `src/web/panel-link.ts` (`chatHref`, `pageAgent`, `pageSession`)
+- chat-page: the chat alone in a tab, `/classic?page=chat&agent=<id>&session=<sid>`, `src/web/panel-link.ts` (`chatHref`, `pageAgent`, `pageSession`)
 - chat-link: `#chat=<app>/<agent>&text=…` puts a draft in the field and never sends it, `src/web/panel-link.ts` (`parsePanelLink`, `linkedAgent`, `withDraft`)
 - composer: textarea, Enter sends, Shift+Enter breaks the line, IME-safe, `src/web/chat-steps.ts` (`submitsChat`)
 - pictures: paper clip, paste or drop, at most 4, `src/web/chat-images.ts` (`readChatImages`)
@@ -22,8 +22,8 @@ The floating agent chat over the launcher (and as its own page): pick an agent, 
 
 - Home screen: click an agent tile; or type a sentence in the command box and press Enter on "Ask Space Assistant" (Cmd/Ctrl+Enter always asks), which sends it as the first message of a new conversation.
 - Library (one screen left of home): click an agent tile.
-- Links: `#chat` (the agent shown last), `#chat=space/assistant&text=hello` (draft only). Page: `/?page=chat&agent=space/assistant`.
-- In the header: "Open in a new tab" moves the conversation to `/?page=chat&agent=…&session=…` (new browser tab).
+- Links: `#chat` (the agent shown last), `#chat=space/assistant&text=hello` (draft only). Page: `/classic?page=chat&agent=space/assistant`.
+- In the header: "Open in a new tab" moves the conversation to `/classic?page=chat&agent=…&session=…` (new browser tab).
 - Escape closes the window (or the History list first). The window has no keyboard shortcut of its own; Cmd/Ctrl+K focuses the home command box only while no window floats.
 
 ## Driving it with control-space
@@ -33,14 +33,14 @@ Run live against a fresh `up` (2026-12-07); every line works there:
 ```bash
 bun .claude/skills/verify-space/control-space.ts doctor
 bun .claude/skills/verify-space/control-space.ts lang en
-bun .claude/skills/verify-space/control-space.ts goto '#chat=space/assistant&text=Reply with the single word pong'   # a draft, never sent
+bun .claude/skills/verify-space/control-space.ts goto '/classic#chat=space/assistant&text=Reply with the single word pong'   # a draft, never sent
 bun .claude/skills/verify-space/control-space.ts wait-settle
 bun .claude/skills/verify-space/control-space.ts snapshot --within 'role=dialog[name="Space Assistant"]'   # textbox "Message" [value=the draft], Send enabled
 bun .claude/skills/verify-space/control-space.ts click 'aside.chat textarea[aria-label="Message"]'
 bun .claude/skills/verify-space/control-space.ts screenshot --name chat-draft
 bun .claude/skills/verify-space/control-space.ts press Escape                  # closes the window; the aside stays in the DOM
 bun .claude/skills/verify-space/control-space.ts eval '[...document.querySelectorAll("aside.chat")].map(a => a.checkVisibility())'   # [false]
-bun .claude/skills/verify-space/control-space.ts goto '/?page=chat&agent=space/assistant'
+bun .claude/skills/verify-space/control-space.ts goto '/classic?page=chat&agent=space/assistant'
 bun .claude/skills/verify-space/control-space.ts network-log --failed
 ```
 
@@ -71,7 +71,7 @@ bun .claude/skills/verify-space/control-space.ts eval '[...document.querySelecto
 - Switching runtime starts a new conversation; the model menu is disabled while a turn runs.
 - Persisted in localStorage: `chat-model`, `chat-perm`, `chat-base-model:<agent id>`, the per-agent machine (`agent-groups.ts`). Clear them or set them back after a test. Sessions (last 10 per agent) and runs (last 200) live in `space.db`.
 - For a team member (Director, Engineer, added members) the permission menu writes `PUT /api/team`: changing it in a test changes the team. Full shows a warning under the menu.
-- On a `/?page=chat` tab Escape does nothing and "Open in a new tab" is not shown; Close goes to `/`. "Open in a new tab" itself opens a new browser tab the driver does not follow: `goto` the `/?page=chat…` address instead.
+- On a `/classic?page=chat` tab Escape does nothing and "Open in a new tab" is not shown; Close goes to `/classic`. "Open in a new tab" itself opens a new browser tab the driver does not follow: `goto` the `/classic?page=chat…` address instead.
 - A stale agent (its machine offline) disables the field and shows a note; a peer agent's model and runtime come from that machine.
-- Electron: the same `Chat.tsx` runs in the panel (`aispace-ui://space-<id>/`) and in Quick Chat (`/_desktop/quick-chat.html`, phone tabs hidden). The client's Space menu takes Mod+K for Quick Chat. A `/?page=chat` link becomes a chat tab of the client, not a browser tab.
+- Electron: the same `Chat.tsx` runs in the panel (`aispace-ui://space-<id>/`) and in Quick Chat (`/_desktop/quick-chat.html`, phone tabs hidden). The client's Space menu takes Mod+K for Quick Chat. A `/classic?page=chat` link becomes a chat tab of the client, not a browser tab.
 - Every visible string goes through `t()`; a new key goes into both `en` and `zh` in `src/web/messages.ts` (`zh` is typed `Record<Key, string>`, so a missing one fails typecheck). The iPhone and Android clients draw their own chat; a behaviour change here may need them too (`docs/dev/web-chat-parity.md`).

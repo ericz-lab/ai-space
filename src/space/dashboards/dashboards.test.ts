@@ -1,0 +1,154 @@
+import { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import type { Layout } from "../panel/layout.ts";
+import { createDashboardRoutes } from "./api.ts";
+import { type Catalogue, seedDashboards } from "./seed.ts";
+import { DashboardService } from "./service.ts";
+import { DashboardStore } from "./store.ts";
+import { type BoardNews, type DashboardList, type DashboardView, boardTitle } from "./types.ts";
+
+const CATALOGUE: Catalogue = {
+  apps: ["todo", "calendar", "mac/notes", ...Array.from({ length: 12 }, (_, i) => `app${i}`)],
+  widgets: [{ id: "todo/today", size: "2x1" }, ...Array.from({ length: 8 }, (_, i) => ({ id: `w/${i}`, size: "1x1" }))],
+};
+const SCREENS: Layout["screens"] = [
+  { id: "home", name: "", items: ["app:calendar", "widget:todo/today", "agent:x/y", "builtin:tasks"] },
+  { id: "s1", name: "Work", items: ["widget:w/1", "app:todo", "agent:x/y"] },
+  { id: "s2", name: "", items: ["app:gone"] },
+];
+let n = 0;
+const newId = () => `i${++n}`;
+
+describe("the first dashboards", () => {
+  test("the home screen's widgets become Home, every other screen a dashboard with its apps as icons, and the rail opens with Home and the agents", () => {
+    const s = seedDashboards(SCREENS, CATALOGUE, { zh: false, newId });
+    expect(s.dashboards.map((d) => [d.title, d.items.map((i) => [i.ref, i.w, i.h])])).toEqual([
+      ["Home", [["widget:todo/today", 2, 2]]],
+      ["Work", [["widget:w/1", 1, 2], ["app:todo", 1, 1]]],
+      ["Dashboard 3", [["app:gone", 1, 1]]],
+    ]);
+    expect(s.rail).toEqual(["dashboard:home", "agent:space/director", "agent:space/engineer", "app:calendar"]);
+  });
+
+  test("without screens, or without widgets on the home screen, Home takes the first six widgets and the rail the first apps, ten entries in all", () => {
+    for (const screens of [null, [{ id: "home", name: "", items: [] }]]) {
+      const s = seedDashboards(screens, CATALOGUE, { zh: true, newId });
+      expect(s.dashboards).toHaveLength(1);
+      expect(s.dashboards[0]!.title).toBe("主页");
+      expect(s.dashboards[0]!.items.map((i) => i.ref)).toEqual(CATALOGUE.widgets.slice(0, 6).map((w) => `widget:${w.id}`));
+      expect(s.rail).toHaveLength(10);
+      expect(s.rail[3]).toBe("app:todo");
+    }
+  });
+
+  test("a title they were made with follows the reader's language, a person's own stays", () => {
+    const shown = (id: string, title: string) => [boardTitle({ id, title }, false), boardTitle({ id, title }, true)];
+    expect(shown("home", "Home")).toEqual(["Home", "主页"]);
+    expect(shown("home", "主页")).toEqual(["Home", "主页"]);
+    expect(shown("x1", "Dashboard 3")).toEqual(["Dashboard 3", "仪表盘 3"]);
+    expect(shown("home", "Our house")).toEqual(["Our house", "Our house"]);
+    expect(shown("x1", "Home")).toEqual(["Home", "Home"]);
+    expect(shown("x1", "Dashboard 2 b")).toEqual(["Dashboard 2 b", "Dashboard 2 b"]);
+  });
+});
+
+const TOKENS: Record<string, { agent: string; runId: string } | "stale"> = { "srt_dir": { agent: "space/director", runId: "r1" }, "srt_other": { agent: "space/engineer", runId: "r2" }, "srt_old": "stale" };
+
+function boards(screens: Layout["screens"] = SCREENS) {
+  let at = 1000;
+  const service = new DashboardService({ store: new DashboardStore(new Database(":memory:")), screens: () => screens, catalogue: () => CATALOGUE, componentExists: (id) => id === "c1", now: () => ++at });
+  const routes = createDashboardRoutes({ service, runCaller: (t) => TOKENS[t], owner: async (req) => (req.headers.get("authorization") ? Response.json({ ok: false, error: "no" }, { status: 403 }) : undefined) });
+  async function call<T = { ok: boolean; error?: string; dashboard: DashboardView }>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown, token?: string): Promise<{ status: number; body: T }> {
+    const known = path in routes;
+    const h = routes[known ? path : "/api/dashboards/:id"]![method]!;
+    const req = new Request(`http://space.test${path}`, { method, headers: token ? { authorization: `Bearer ${token}` } : {}, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const res = await h(Object.assign(req, { params: { id: path.split("/")[3] ?? "" } }));
+    return { status: res.status, body: (await res.json()) as T };
+  }
+  const list = async () => (await call<DashboardList>("GET", "/api/dashboards")).body;
+  return { service, routes, call, list };
+}
+
+describe("the routes", () => {
+  test("a new card must exist and gets its size; a card whose app left stays", async () => {
+    const { call, list } = boards();
+    const s2 = (await list()).dashboards.find((d) => d.title === "Dashboard 3")!;
+    const r = await call("PATCH", `/api/dashboards/${s2.id}`, { items: [...s2.items, { ref: "widget:todo/today" }, { ref: "component:c1" }, { ref: "app:mac/notes", w: 2, h: 4 }] });
+    expect(r.body.dashboard.items.map((i) => [i.ref, i.w, i.h])).toEqual([["app:gone", 1, 1], ["widget:todo/today", 2, 2], ["component:c1", 2, 2], ["app:mac/notes", 2, 4]]);
+    for (const [ref, says] of [["component:nope", "no component nope"], ["widget:nope/x", "no widget"], ["dashboard:zzz", "no dashboard"], ["script:x", "must be widget"], [`dashboard:${s2.id}`, "itself"]] as const) {
+      const bad = await call("PATCH", `/api/dashboards/${s2.id}`, { items: [{ ref }] });
+      expect([bad.status, bad.body.error]).toEqual([400, expect.stringContaining(says)]);
+    }
+    expect((await call("PATCH", `/api/dashboards/${s2.id}`, { items: [{ ref: "app:todo", w: 5, h: 1 }] })).status).toBe(400);
+  });
+
+  test("a dashboard made from a screen with more cards than one may hold can be tidied, not filled further", async () => {
+    const { call, list } = boards([{ id: "big", name: "Big", items: Array.from({ length: 70 }, (_, i) => `app:a${i}`) }]);
+    const big = (await list()).dashboards.find((d) => d.title === "Big")!;
+    expect(big.items).toHaveLength(70);
+    expect((await call("PATCH", `/api/dashboards/${big.id}`, { items: [...big.items, { ref: "app:todo" }] })).status).toBe(400);
+    expect((await call("PATCH", `/api/dashboards/${big.id}`, { items: big.items.slice(1) })).body.dashboard.items).toHaveLength(69);
+  });
+
+  test("a change made on an older copy is refused with the present one", async () => {
+    const { call, list } = boards();
+    const home = (await list()).dashboards[0]!;
+    expect((await call("PATCH", "/api/dashboards/home", { title: "Today", base: home.updatedAt })).status).toBe(200);
+    const late = await call("PATCH", "/api/dashboards/home", { items: [], base: home.updatedAt });
+    expect(late.status).toBe(409);
+    expect(late.body.dashboard).toMatchObject({ title: "Today", items: home.items });
+  });
+
+  test("Home stays; a deleted dashboard leaves the rail and the dashboards that link to it", async () => {
+    const { call, list } = boards();
+    await list();
+    expect((await call("DELETE", "/api/dashboards/home")).status).toBe(409);
+    const trip = (await call("POST", "/api/dashboards", { title: " Kyoto  trip " })).body.dashboard;
+    expect(trip.title).toBe("Kyoto trip");
+    await call("PATCH", "/api/dashboards/home", { items: [{ ref: `dashboard:${trip.id}` }] });
+    await call("PUT", "/api/dashboards/rail", { refs: ["dashboard:home", `dashboard:${trip.id}`, "builtin:tasks"] });
+    expect((await call("DELETE", `/api/dashboards/${trip.id}`)).status).toBe(200);
+    const after = await list();
+    expect(after.rail).toEqual(["dashboard:home", "builtin:tasks"]);
+    expect(after.dashboards[0]!.items).toEqual([]);
+    // Another window that still has the old rail moves an entry.
+    expect((await call<{ rail: string[] }>("PUT", "/api/dashboards/rail", { refs: ["builtin:tasks", `dashboard:${trip.id}`, "dashboard:home"] })).body.rail).toEqual(["builtin:tasks", "dashboard:home"]);
+  });
+
+  test("an app that was just installed joins the end of the rail, once", async () => {
+    const { service, list } = boards();
+    const before = (await list()).rail;
+    service.arrived("pomodoro");
+    service.arrived("pomodoro");
+    expect((await list()).rail).toEqual([...before, "app:pomodoro"]);
+  });
+
+  test("a turn makes and changes dashboards, deletes only its agent's, and leaves the rail alone; an ended turn and another token are refused", async () => {
+    const { call, list } = boards();
+    const made = (await call("POST", "/api/dashboards", { title: "Week" }, "srt_dir")).body.dashboard;
+    expect(made).not.toHaveProperty("agent");
+    expect((await call("PATCH", "/api/dashboards/home", { title: "Mine" }, "srt_other")).status).toBe(200);
+    expect((await call("DELETE", `/api/dashboards/${made.id}`, undefined, "srt_other")).status).toBe(403);
+    expect((await call("DELETE", `/api/dashboards/${made.id}`, undefined, "srt_dir")).status).toBe(200);
+    expect((await call("PUT", "/api/dashboards/rail", { refs: [] }, "srt_dir")).status).toBe(403);
+    expect((await call("GET", "/api/dashboards", undefined, "srt_old")).status).toBe(401);
+    expect((await call("GET", "/api/dashboards", undefined, "app-token")).status).toBe(403);
+    expect((await list()).rail).toContain("dashboard:home");
+  });
+
+  test("the watch tells a change and lets go when the page leaves", async () => {
+    const { service, routes, call } = boards();
+    const req = Object.assign(new Request("http://space.test/api/dashboards/watch"), { params: {} });
+    const res = await routes["/api/dashboards/watch"]!.GET!(req);
+    const reader = res.body!.getReader();
+    const text = async () => new TextDecoder().decode((await reader.read()).value);
+    expect(await text()).toBe(": watching\n\n");
+    await call("PATCH", "/api/dashboards/home", { title: "Now" });
+    expect(await text()).toBe('data: {"type":"dashboards"}\n\n');
+    await reader.cancel();
+    const after: BoardNews[] = [];
+    service.watch((x) => after.push(x));
+    service.tell({ type: "dashboards" });
+    expect(after).toHaveLength(1);
+  });
+});

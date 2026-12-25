@@ -161,7 +161,7 @@ fun AppPageView(model: AppModel, page: OpenPage) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             // Named once its page is there to be read, not while its redirects pass.
             val host = currentUrl?.let { Urls.host(it) }
-            if (hasContent && !showsSpacePage && host != null) SignInBar(host)
+            if (hasContent && !showsSpacePage && !session.isAppPage(currentUrl) && host != null) SignInBar(host)
             Box(
                 Modifier
                     .weight(1f)
@@ -439,7 +439,8 @@ private fun PageMenu(model: AppModel, page: OpenPage, close: () -> Unit, modifie
             }
             val key = page.key
             val connection = model.store.connection(page.connection)
-            if (key != null && connection != null) {
+            // The shell keeps its own pins; the screens are the launcher's.
+            if (key != null && connection != null && !model.showsShell) {
                 @Suppress("UNUSED_EXPRESSION") records
                 val list = model.screens.screens(page.connection)
                 if (Screens.asksForScreen(list)) {

@@ -20,6 +20,8 @@ input, textarea, select, .dk-tail { user-select: text; -webkit-user-select: text
   border-bottom: 1px solid var(--hairline);
   font-size: 13px; color: var(--text);
 }
+/* Over a Space's own shell the bar is the ground of its rail: the one bar there is the shell's. */
+.dk-bar.rail-ground { background: var(--bg); border-bottom-color: transparent; }
 /* The app in front's colour (TopBar.tsx, src/shared/tint.ts): the bar takes it, and the tokens its
    content reads are set for that ground, dark ink on a light one and light ink on a dark one. The
    downloads notice sits in the bar on the panel's own card, so it keeps the panel's tokens. */
@@ -100,6 +102,9 @@ input, textarea, select, .dk-tail { user-select: text; -webkit-user-select: text
 .dk-tools button:hover:not(:disabled), .dk-tools button.on { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
 .dk-tools button:disabled { opacity: 0.35; }
 
+.dk-history { margin-left: -2px; }
+span.dk-tab-main { display: inline-flex; align-items: center; gap: 6px; }
+
 .dk-wincontrols { display: flex; align-self: stretch; flex: none; margin-left: 6px; }
 .dk-wincontrols button { width: 46px; height: 100%; justify-content: center; border-radius: 0; color: var(--text); }
 .dk-wincontrols button:hover { background: color-mix(in srgb, var(--text) 9%, transparent); }
@@ -126,6 +131,7 @@ input, textarea, select, .dk-tail { user-select: text; -webkit-user-select: text
 
 /* Clear: what was shown before stays visible until the tab's view has drawn and comes over it. */
 .dk-view.problem, .dk-signin .dk-view { background: var(--bg); }
+.dk-view.problem .dk-overlay { background: none; }
 .dk-signin { display: flex; flex-direction: column; }
 .dk-signin-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px 8px 16px; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--hairline); }
 .dk-signin-head .btn2 { height: var(--ctl-s); padding: 0 12px; font-size: 12px; }

@@ -44,6 +44,11 @@ export function mergeAgents(peer: string, snap: PeerSnapshot, hidden: Set<string
   return snap.agents.filter((a) => !hidden.has(peerId(peer, a.app))).map((a) => mergeAgent(peer, a, stale));
 }
 
+/** The implicit assistants of the same apps, for a list that asks for them. */
+export function mergeImplicitAgents(peer: string, snap: PeerSnapshot, hidden: Set<string>, stale = false): AgentView[] {
+  return mergeAgents(peer, { ...snap, agents: snap.implicitAgents ?? [] }, hidden, stale);
+}
+
 /**
  * Widgets of apps the hub does not hide; items keep their last payload, marked stale when the peer is.
  * Actions are not forwarded to a peer's app (v1), so a peer's card loses its card-level `actions` and

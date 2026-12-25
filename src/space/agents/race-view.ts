@@ -32,7 +32,7 @@ export type RaceWorktree = {
 export type RacerView = {
   lane: number;
   model: string;
-  delegation: { id: number; label: string; state: DelegationState; runId: string | null; session: string | null; asking: string[]; permission: "ask" | "edit" | "full" };
+  delegation: { id: number; label: string; state: DelegationState; runId: string | null; session: string | null; asking: string[]; permission: "plan" | "ask" | "edit" | "full" };
   /** The racer's final reply (its result), once it ended. */
   report: string;
   /** The name its worktree is to have (`race-<race>-<lane>`). */

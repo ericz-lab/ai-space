@@ -38,7 +38,8 @@ viewer ── a comment ─▶ /api/pages/sites/<name>/chat ── the agents' r
   versions, the conversation) is the app's DOM page, moved to `src/web/pages/` and served at
   `/pages/` as a Bun HTML import. The panel's W-Pages window (`src/web/Pages.tsx`) frames it and
   hands it the language, scheme and accent (`?embed=1&lang=&theme=&accent=`); its own switches for
-  them are then hidden. It was not rewritten in React (about 13k lines, nine kinds' viewers).
+  them are then hidden. In the shell (`&shell=1`) it takes the shell's colours, and its header's controls
+  stand in the shell's bar ([app-spec.md](app-spec.md#the-system-bar)). It was not rewritten in React (about 13k lines, nine kinds' viewers).
 - **Agents in process.** A message about a page goes to the Space's agent routes as the owner, in
   process (`agents.ts`, `inProcessFetch`): no token, no `SPACE_AGENT_CALLERS`, every agent of this
   Space reachable, built-in ones included. Peers' agents are never asked.

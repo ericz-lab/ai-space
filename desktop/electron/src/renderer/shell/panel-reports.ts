@@ -8,28 +8,16 @@
  * look is kept (this page's storage), so the window has it before the panel loads again.
  */
 import { useSyncExternalStore } from "react";
+import { cleanLook, type PanelLook } from "../../shared/panel-look.ts";
 import { connOfUrl } from "../../shared/scheme.ts";
 import { space } from "./bridge.ts";
 
-export type PanelLook = { scheme: "light" | "dark"; vars: Record<string, string> };
 export type PanelReport = { look?: PanelLook };
 
 const reports = new Map<string, PanelReport>();
 const listeners = new Set<() => void>();
 let version = 0;
 const LOOK_KEY = (id: string) => `panel-look:${id.toLowerCase()}`;
-
-const VAR = /^--[a-z0-9-]{1,40}$/;
-/** A look as the panel sent it, or null: only custom properties with plain values. */
-export function cleanLook(raw: unknown): PanelLook | null {
-  if (!raw || typeof raw !== "object") return null;
-  const r = raw as { scheme?: unknown; vars?: unknown };
-  if (r.scheme !== "light" && r.scheme !== "dark") return null;
-  const vars: Record<string, string> = {};
-  if (r.vars && typeof r.vars === "object")
-    for (const [k, v] of Object.entries(r.vars as Record<string, unknown>).slice(0, 80)) if (VAR.test(k) && typeof v === "string" && v.length < 120 && !/[;{}<>]|url\(/i.test(v)) vars[k] = v;
-  return { scheme: r.scheme, vars };
-}
 
 /** A built-in page open in a panel (src/web/host-pages.ts), as its tab needs it. */
 export type ReportedPage = { id: string; title: string; href: string };
@@ -65,6 +53,15 @@ export function lookOf(id: string | undefined): PanelLook | null {
   }
 }
 
+/** Keeps a Space's look for the next start (one a view of the shell said, through the main process; a frame's is kept as it comes). */
+export function keepLook(id: string, look: PanelLook): void {
+  try {
+    localStorage.setItem(LOOK_KEY(id), JSON.stringify(look));
+  } catch {
+    /* the next start waits for the panel instead */
+  }
+}
+
 /** Each Space's panel's last voice language, as said. */
 const lastVoiceLangs = new Map<string, string>();
 
@@ -87,12 +84,7 @@ if (typeof window !== "undefined")
     }
     const look = cleanLook(d.look);
     reports.set(id, look ? { look } : {});
-    if (look)
-      try {
-        localStorage.setItem(LOOK_KEY(id), JSON.stringify(look));
-      } catch {
-        /* the next start waits for the panel instead */
-      }
+    if (look) keepLook(id, look);
     if (typeof d.mode === "string") void space.invoke("panel.mode", d.mode);
     // The panel's language and voice input language are the client's (one control each, in the panel's General).
     // The language is said once per change (host.ts), so each one said counts.
