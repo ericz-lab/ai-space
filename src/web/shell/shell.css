@@ -231,4 +231,9 @@
 .sh-drawer > div { display: flex; width: min(304px, 84vw / var(--sh-zoom)); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); background: var(--bg); }
 .sh-drawer .sh-rail { flex: 1; width: auto; }
 .phone :is(.sh-row-main, .sh-new, .sh-foot-item) { height: 44px; }
+/* The phone clients' foot has a fourth item: each name goes under its icon, since beside it none would fit. */
+.sh-rail:not(.narrow) .sh-rail-foot:has(> :nth-child(4)) .sh-foot-item { position: relative; flex: 1 1 0; flex-direction: column; gap: 4px; height: 48px; padding: 0 2px; font-size: 11px; }
+.sh-rail:not(.narrow) .sh-rail-foot:has(> :nth-child(4)) .sh-foot-item svg { display: block; }
+.sh-rail:not(.narrow) .sh-rail-foot:has(> :nth-child(4)) .sh-label { flex: none; max-width: 100%; }
+.sh-rail:not(.narrow) .sh-rail-foot:has(> :nth-child(4)) b { position: absolute; top: 4px; left: calc(50% + 11px); font-size: 11px; line-height: 14px; }
 @media (prefers-reduced-motion: reduce) { .phone .sh-drawer { animation: none; } }
