@@ -7,6 +7,7 @@ import { Glyph } from "../Glyph.tsx";
 import { type Key, type Lang, localized, searchText, useLang } from "../i18n.ts";
 import { Loading, Notice } from "../States.tsx";
 import { Icon } from "../Tiles.tsx";
+import { ConfirmDialog } from "../Window.tsx";
 import { AgentGlyph } from "./entries.tsx";
 import { FIELDS, type Field, above, changed, inPlace, plainRow, scopeKey, setsNothing, shown } from "./perms-rules.ts";
 
@@ -17,6 +18,8 @@ import { FIELDS, type Field, above, changed, inPlace, plainRow, scopeKey, setsNo
  */
 
 const SPACE: Scope = { kind: "space", ref: "" };
+/** The steps of the default mode's scale. Full is not one of them: it has a switch that warns first. */
+const STEPS = ["plan", "ask", "edit"] as const satisfies readonly Level[];
 const FIELD_KEY: Record<Field, Key> = { level: "perms.level", children: "perms.children", apps: "perms.apps", machines: "perms.machines" };
 const LEVEL_KEY: Record<Level, Key> = { plan: "perms.level.plan", ask: "perms.level.ask", edit: "perms.level.edit", full: "perms.level.full" };
 const SAYS_KEY: Record<Level, Key> = { plan: "perms.says.plan", ask: "perms.says.ask", edit: "perms.says.edit", full: "perms.says.full" };
@@ -88,7 +91,7 @@ export function PermissionsPage({ start, save = (scope, policy) => sendJson<Perm
 
   return (
     <div className="pm">
-      <Scale value={view.space.level} onPick={(level) => change(null, { level })} />
+      <DefaultMode value={view.space.level} onPick={(level) => change(null, { level })} />
       {problem(scopeKey(SPACE))}
 
       <h4 className="pm-head">{t("perms.switches")}</h4>
@@ -155,34 +158,62 @@ export function PermissionsPage({ start, save = (scope, policy) => sendJson<Perm
   );
 }
 
-/** The four levels as one scale, the chosen one's meaning under it. */
-function Scale({ value, onPick }: { value: Level; onPick: (level: Level) => void }) {
+/** The Space's level: three steps, and Full as a switch of its own, which says what it means before it is on. */
+function DefaultMode({ value, onPick }: { value: Level; onPick: (level: Level) => void }) {
   const { t } = useLang();
+  const [asking, setAsking] = useState(false);
+  const full = value === "full";
+  // What the switch goes back to: the step chosen before, or the one a Space comes with.
+  const before = useRef<Level>("ask");
+  if (!full) before.current = value;
+  const at = full ? -1 : STEPS.indexOf(value);
   return (
     <>
-      <p className="pm-lead" id="pm-lead">{t("perms.default")}</p>
+      <h4 className="pm-head" id="pm-default">{t("perms.default")}</h4>
+      <p className="pm-lead">{t("perms.default.sub")}</p>
       <div
         role="radiogroup"
-        aria-labelledby="pm-lead"
+        aria-labelledby="pm-default"
         aria-describedby="pm-says"
-        className="seg stretch pm-scale"
+        className={`seg stretch pm-scale${full ? " over" : ""}`}
         onKeyDown={(e) => {
           const key = e.key === "ArrowUp" ? "ArrowLeft" : e.key === "ArrowDown" ? "ArrowRight" : e.key;
-          const to = segStep(key, LEVELS.indexOf(value), LEVELS.length);
-          const level = to === null ? undefined : LEVELS[to];
+          const to = segStep(key, Math.max(at, 0), STEPS.length);
+          const level = to === null ? undefined : STEPS[to];
           if (!level) return;
           e.preventDefault();
-          e.currentTarget.querySelectorAll("button")[LEVELS.indexOf(level)]?.focus();
+          e.currentTarget.querySelectorAll("button")[STEPS.indexOf(level)]?.focus();
           onPick(level);
         }}
       >
-        {LEVELS.map((l) => (
-          <button key={l} type="button" role="radio" aria-checked={l === value} tabIndex={l === value ? 0 : -1} className={l === value ? "on" : undefined} onClick={() => l !== value && onPick(l)}>
+        {STEPS.map((l, i) => (
+          <button key={l} type="button" role="radio" aria-checked={l === value} tabIndex={i === Math.max(at, 0) ? 0 : -1} className={l === value ? "on" : undefined} onClick={() => l !== value && onPick(l)}>
             <span className="seg-label">{t(LEVEL_KEY[l])}</span>
           </button>
         ))}
       </div>
-      <p className={`pm-says${value === "full" ? " full" : ""}`} id="pm-says" aria-live="polite">{t(SAYS_KEY[value])}</p>
+      {/* Empty while Full is on, so the switch stays where it was pressed. */}
+      <p className="pm-says" id="pm-says" aria-live="polite">{full ? "" : t(SAYS_KEY[value])}</p>
+      <label className="pm-row pm-full">
+        <span className="pm-text">
+          <span className="pm-name">{t("perms.full")}</span>
+          <span className={`pm-sub${full ? " full" : ""}`}>{t("perms.says.full")}</span>
+        </span>
+        <input type="checkbox" role="switch" className="switch" checked={full} onChange={() => (full ? onPick(before.current) : setAsking(true))} />
+      </label>
+      {asking && (
+        <ConfirmDialog
+          title={t("perms.full.ask")}
+          body={t("perms.full.warning")}
+          confirmLabel={t("perms.full.on")}
+          danger
+          onCancel={() => setAsking(false)}
+          onConfirm={() => {
+            setAsking(false);
+            onPick("full");
+          }}
+        />
+      )}
     </>
   );
 }

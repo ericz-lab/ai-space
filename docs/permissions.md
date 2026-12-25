@@ -13,7 +13,9 @@ How far a turn goes without asking, from the least free to the most:
 | Edit files | `acceptEdits` | also change files where it works |
 | Full | `bypassPermissions` | run any command, as the user the Space runs as |
 
-The level is what a **new conversation starts with**. The person may pick another in that conversation's message box, for it alone. One start does it for them: App, under the start box, begins at Edit files when the level is Ask first, since making an app is writing its files; the box shows it and making the app itself is still asked. An agent can never raise it: the routes that start a turn or change a permission refuse a run token.
+The page shows it as **Default mode**: a scale of the first three, and under it a switch, "Full by default", which says what it means and asks before it is on. Turned off, it goes back to the step chosen before, or to Ask first.
+
+The level is what a **new conversation starts with**, and what one goes on with where the person picked no other. The person may pick another in that conversation's message box, for it alone. One start does it for them: App, under the start box, begins at Edit files when the level is Ask first, since making an app is writing its files; the box shows it and making the app itself is still asked. An agent can never raise it: the routes that start a turn or change a permission refuse a run token.
 
 The shell reads the level (`GET /api/permissions/resolve`) and sends its mode with the turn. The chat route does not fill in a missing mode, because the panel and the phone clients send none for "ask first".
 

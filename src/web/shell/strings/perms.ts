@@ -1,7 +1,12 @@
 /** The shell's words, `perms`: English and Chinese side by side; messages.ts joins them. */
 export const en = {
   "perms.title": "Permissions",
-  "perms.default": "For everything not set on its own",
+  "perms.default": "Default mode",
+  "perms.default.sub": "What a conversation starts with. You can pick another in its message box.",
+  "perms.full": "Full by default",
+  "perms.full.ask": "Go Full by default?",
+  "perms.full.warning": "Every conversation and agent without a mode of its own will run commands, change and delete files and send things out as you on this machine, without asking. What it gets wrong may not come back.",
+  "perms.full.on": "Turn on",
   "perms.level": "How far it may go",
   "perms.level.plan": "Plan only",
   "perms.level.ask": "Ask first",
@@ -44,7 +49,12 @@ export const en = {
 } as const;
 export const zh: Record<keyof typeof en, string> = {
   "perms.title": "权限",
-  "perms.default": "没有单独设置的，都按这个来",
+  "perms.default": "默认模式",
+  "perms.default.sub": "对话从这一档开始，在消息框里可以随时换。",
+  "perms.full": "默认完全放手",
+  "perms.full.ask": "默认就完全放手？",
+  "perms.full.warning": "没有单独选过模式的对话和智能体，都会用你的身份在这台机器上跑命令、改文件、删文件、往外发东西，不再问你。做错了不一定能恢复。",
+  "perms.full.on": "打开",
   "perms.level": "能做到哪一步",
   "perms.level.plan": "只做计划",
   "perms.level.ask": "先问我",
