@@ -463,7 +463,7 @@ The panel probes `GET 127.0.0.1:<port><service.health>` (two-second timeout), ca
 | `POST /api/apps` | create a manifest-only app from `{ link }` or identity fields |
 | `PATCH /api/apps/:app` | `{ hidden }` |
 | `DELETE /api/apps/:app[?force=1]` | uninstall: stop the service, take the directory out of the workspace, forget the app (see above); 409 while a task of the app is running, unless forced |
-| `GET /api/apps/:app/icon`, `GET /api/agents/:app/:agent/avatar` | icon files from the app directory; paths cannot escape it |
+| `GET /api/apps/:app/icon`, `GET /api/agents/:app/:agent/avatar` | icon files from the app directory; paths cannot escape it. For `space`, a built-in agent's own picture (`src/space/agents/builtin-avatars.ts`) |
 | `GET /api/widgets`, `GET /api/widgets/:app/:name/embed`, `POST /api/widgets/:app/:name/action`, `POST /api/widgets/:app/:name/refresh` | widget payloads, embed pages, write-back actions and local cache refresh |
 | `GET /api/pets`, `GET /api/pets/:app/:name/sheet`, `GET /api/pets/:app/:name/mood` | the pets apps declare, their sheets and moods ([app-spec.md](app-spec.md#pets)) |
 | `GET /api/pets/mood` | the Space's mood for the built-in pets: agents working, waiting for you, failed or done, recent unread inbox alerts, Fix this requests, idle or asleep; and each agent's own state for its tile's ring ([app-spec.md](app-spec.md#space-mood), [Agent state](#agent-state)) |

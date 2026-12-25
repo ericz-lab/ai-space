@@ -1,7 +1,9 @@
 import { join, resolve, sep } from "node:path";
+import { builtinAvatar } from "../agents/builtin-avatars.ts";
 import { agentOf } from "../agents/implicit.ts";
 import type { PeerHub } from "../peers/hub.ts";
 import { dropSameLink, dropSameUrl } from "../peers/merge.ts";
+import { SPACE_APP } from "../space-app.ts";
 import type { Workspace } from "../workspace.ts";
 import type { HealthProbe } from "./health.ts";
 import { ICON_HEADERS, type IconPacks, MAX_ICON_BYTES, type Overrides, NotFound as IconNotFound, applyToApp, applyToService, applyToWidget, builtinIcons, isIconKind } from "./icons.ts";
@@ -342,6 +344,8 @@ export function createPanelRoutes(opts: PanelApiOptions): Routes {
 
     "/api/agents/:app/:agent/avatar": {
       GET: wrap(async (req) => {
+        const own = req.params.app === SPACE_APP ? builtinAvatar(req.params.agent ?? "") : undefined;
+        if (own) return new Response(own, { headers: { "content-type": "image/svg+xml", ...ICON_HEADERS } });
         const m = entryOf(name(req.params.app)).manifest;
         const a = agentOf(m, req.params.agent ?? "");
         if (!a) throw new NotFound(`unknown agent: ${req.params.app}/${req.params.agent}`);

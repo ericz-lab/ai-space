@@ -65,6 +65,9 @@ export const childrenPrompt = (agent: string): string => [
  */
 export const ENGINEER_TOOLS = ["Bash(space worktree add:*)", "Bash(space worktree ls:*)", "Bash(space worktree show:*)", "Bash(space worktree pr:*)"] as const;
 
+/** Where a built-in agent's picture is served (builtin-avatars.ts). */
+const avatarOf = (name: string) => `/api/agents/${SPACE_APP}/${name}/avatar`;
+
 /** Space Assistant: the default chat identity, working in the workspace root. */
 export function spaceAgentView(runtimes?: RuntimeRegistry, defaultModel?: string): AgentView {
   return {
@@ -94,7 +97,7 @@ export function fixerAgentView(runtimes?: RuntimeRegistry, defaultModel?: string
     title: "Fix Engineer",
     description: "Fixes apps from what people send with the Fix this button on their pages: changes only that app's source, runs its checks, deploys, and hands the result back for review.",
     i18n: { zh: { title: "修复工程师", description: "处理 app 页面上「随手改」按钮发来的问题：只改这个 app 的源码，跑检查、部署，再交回给你验收。" } },
-    avatar: "/assistant.svg",
+    avatar: avatarOf(FIXER_NAME),
     appIcon: "🛠",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
     ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
@@ -113,7 +116,7 @@ export function directorAgentView(runtimes?: RuntimeRegistry, defaultModel?: str
     title: "Director",
     description: "Takes your orders, spoken or typed, one conversation per topic: answers, looks things up, records to-dos, and asks you when an order needs more.",
     i18n: { zh: { title: "总管", description: "接你的口谕（说的或打的），一个话题一个对话：回答、查资料、记待办，需要你拿主意时会问你。" } },
-    avatar: "/assistant.svg",
+    avatar: avatarOf(DIRECTOR_NAME),
     appIcon: "📜",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
     ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
@@ -132,7 +135,7 @@ export function engineerAgentView(runtimes?: RuntimeRegistry, defaultModel?: str
     title: "Engineer",
     description: "Changes an app's source in app-src/<app>/ as the Director briefs it: in a worktree, checked, up to a pull request; it deploys only when the brief says so.",
     i18n: { zh: { title: "工程师", description: "按总管的交代改一个 app 的源码（app-src/<app>/）：在工作树里改、跑检查、开 PR；交代里说了部署才部署。" } },
-    avatar: "/assistant.svg",
+    avatar: avatarOf(ENGINEER_NAME),
     appIcon: "🧰",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
     ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
@@ -152,7 +155,7 @@ export function pageEditorAgentView(runtimes?: RuntimeRegistry, defaultModel?: s
     title: "Page Editor",
     description: "Changes one page in W-Pages: edits its exported files, publishes them again under the same name and says what changed.",
     i18n: { zh: { title: "网页编辑", description: "改 W-Pages 里的一个网页：编辑导出的文件，按原名重新发布，并说明改了什么。" } },
-    avatar: "/assistant.svg",
+    avatar: avatarOf(PAGE_EDITOR_NAME),
     appIcon: "🌐",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
     ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
@@ -172,7 +175,7 @@ export function developerAgentView(runtimes?: RuntimeRegistry, defaultModel?: st
     title: "Developer",
     description: "Works with you in a directory of this machine on the Develop page: reads, changes and runs the code there, following the repository's own instructions.",
     i18n: { zh: { title: "开发助手", description: "在「开发」页面里和你一起在这台机器的某个目录中工作：读、改、运行那里的代码，遵循仓库自己的约定。" } },
-    avatar: "/assistant.svg",
+    avatar: avatarOf(DEVELOPER_NAME),
     appIcon: "💻",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
     ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
