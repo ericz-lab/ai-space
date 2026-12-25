@@ -42,7 +42,8 @@ export const DEVELOPER_AGENT = `${SPACE_APP}/${DEVELOPER_NAME}` as const;
  * api.ts), may run without an approval besides reading (Claude Code's allowed-tools syntax): the
  * delegation commands. What a delegate may do is the delegate's own permission.
  */
-export const DELEGATE_TOOLS = ["Bash(space delegate:*)"] as const;
+export const DELEGATE_COMMAND = "space delegate";
+export const DELEGATE_TOOLS = [`Bash(${DELEGATE_COMMAND}:*)`] as const;
 
 /** When to hand work to a conversation of its own, and how (docs/orders.md#what-the-agents-are-told): added to the prompt of an agent that may. */
 export const childrenPrompt = (agent: string): string => [

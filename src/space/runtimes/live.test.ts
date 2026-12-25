@@ -272,6 +272,23 @@ test("a turn's extra directories (its memory): Claude Code mounts them and may e
   expect(codexLivePolicy(undefined, ["/w/memory"]).sandbox.mode).toBe("read-only");
 });
 
+test("Codex: ai-space's own commands pass without a question, and the run token reaches the commands", async () => {
+  const rt = make("codex");
+  const spaceCommands = ["space app build"];
+  const own = turn(rt, { message: "approve:/bin/zsh -lc 'space app build notes'", spaceCommands });
+  await own.done;
+  expect(ofType(own, "approval_request")).toEqual([]);
+  expect(own.error).toBeNull();
+  const more = turn(rt, { message: "approve:/bin/zsh -lc 'space app build notes; rm -rf x'", spaceCommands }, (ev, h) => {
+    if (ev.type === "approval_request") h.respond!(String(ev.id), "deny");
+  });
+  await more.done;
+  expect(ofType(more, "approval_request")).toHaveLength(1);
+  const env = turn(rt, { message: "config", env: { ...process.env, SPACE_RUN_TOKEN: "srt_x" } });
+  await env.done;
+  expect(texts(env).at(-1)).toBe('{"shell_environment_policy":{"set":{"SPACE_RUN_TOKEN":"srt_x"}}}');
+});
+
 test("Codex's token counts reach the turn's result line: each turn's own, and how full the context is", async () => {
   const rt = make("codex");
   const first = turn(rt, { message: "usage" });

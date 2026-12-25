@@ -211,6 +211,12 @@ export type ChatTurn = {
    * makes them writable where its sandbox writes at all; other runtimes ignore them.
    */
   workDirs?: string[];
+  /**
+   * `space` commands (`space app build`) the turn may run with no question from the runtime, because ai-space asks about
+   * them itself (docs/permissions.md#switches). For a runtime without `allowedTools`: Codex's live chat says yes to a
+   * plain call of one (plain-command.ts), which its sandbox would otherwise keep from the Space.
+   */
+  spaceCommands?: readonly string[];
   env?: Record<string, string | undefined>;
   /**
    * The client answers approvals and may add messages while the turn runs: the turn goes to a

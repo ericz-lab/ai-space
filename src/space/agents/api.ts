@@ -44,7 +44,7 @@ import { bodyFields } from "../decode.ts";
 import type { ConversationService } from "../conversations/service.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { namesPath, replyImage, replyImageType } from "./reply-images.ts";
-import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DELEGATE_TOOLS, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions, childrenPrompt } from "./builtin.ts";
+import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DELEGATE_COMMAND, DELEGATE_TOOLS, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions, childrenPrompt } from "./builtin.ts";
 import { spaceAgentPrompt } from "./assistant-prompt.ts";
 import { type AppSource, agentOf, appSource, codePrompt, implicitPrompt, implicitView, isImplicit } from "./implicit.ts";
 import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
@@ -230,8 +230,13 @@ type AgentIdentity = {
   implicit?: true;
 };
 
-/** What a turn with a run token may run without the runtime's approval: ai-space asks about these itself, by the switch `apps` (docs/permissions.md#switches). */
-const APP_TOOLS = ["create", "build", "install", "upgrade"].map((verb) => `Bash(space app ${verb}:*)`);
+/**
+ * What a turn with a run token may run without the runtime's approval: ai-space asks about the apps' itself, by the
+ * switch `apps` (docs/permissions.md#switches), and an agent changes only the components and dashboards it may
+ * (docs/dashboards.md). As commands for a runtime that takes those, as Claude Code's tool rules for the others.
+ */
+const SPACE_COMMANDS = ["space app create", "space app build", "space app install", "space app upgrade", "space dashboard", "space component"];
+const toolRules = (commands: readonly string[]) => commands.map((c) => `Bash(${c}:*)`);
 
 /** An agent ready for a turn: its prompt read, its tools listed. */
 type ResolvedAgent = AgentIdentity & {
@@ -831,6 +836,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
           && (opts.mayDelegate?.({ agent: agent.id, ...(sessionId && !fork ? { session: sessionId } : {}), ...(delegation !== undefined ? { delegation } : {}) }) ?? true);
         const systemPrompt = children ? `${agent.systemPrompt}\n\n${childrenPrompt(agent.id)}` : agent.systemPrompt;
         const tools = children ? [...agent.tools, ...DELEGATE_TOOLS] : agent.tools;
+        const spaceCommands = minted && permissionMode !== "plan" ? SPACE_COMMANDS : [];
+        const delegates = children || (!!minted && agent.id === DIRECTOR_AGENT);
         const trigger = inProcess.trigger;
         // The app's source beside the installed copy the agent runs in: that directory of app-src/ and no other.
         const sourceDir = agent.source ? await realDir(agent.source.dir) : undefined;
@@ -850,7 +857,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
             ...(trigger ? { trigger } : {}),
             ...(changes || stamp || anchor || attach ? { message } : {}),
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
-            turn: { message: [anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt, allowedTools: traits?.manifestTools ? [...tools, ...(minted && permissionMode !== "plan" ? APP_TOOLS : [])] : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), ...(source ? { workDirs: [source] } : {}), cwd: agent.cwd, env },
+            turn: { message: [anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt, allowedTools: traits?.manifestTools ? [...tools, ...toolRules(spaceCommands)] : [], ...(minted && !traits?.manifestTools ? { spaceCommands: [...spaceCommands, ...(delegates ? [DELEGATE_COMMAND] : [])] } : {}), ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), ...(source ? { workDirs: [source] } : {}), cwd: agent.cwd, env },
             // A fork is a session of its own beside the one it copied, which it names as its parent. A runtime that reports
             // another id later (a turn it starts by itself) renames the session it is on now, not the one the turn began with.
             onSession: (sid) => {
