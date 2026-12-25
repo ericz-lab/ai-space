@@ -43,6 +43,7 @@ import { bodyFields } from "../decode.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { namesPath, replyImage, replyImageType } from "./reply-images.ts";
 import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, DIRECTOR_TOOLS, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions } from "./builtin.ts";
+import { spaceAgentPrompt } from "./assistant-prompt.ts";
 import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
 import { error, json, type Handler } from "../http.ts";
 import { pathOf, withPath } from "../host-tools.ts";
@@ -185,15 +186,6 @@ export type DevelopTurns = {
   /** The runtime reported the turn's session. */
   sessionStarted(id: number, sid: string): void;
 };
-
-function spaceAgentPrompt(ws: Workspace): string {
-  return [
-    `You are the assistant of an ai-space workspace at ${ws.home}.`,
-    "Apps live under apps/<name>/, each with a space.yaml manifest (spec in core/docs/app-spec.md when ai-space is deployed here). Runtime data is under data/<name>/. Answer questions about the space, inspect manifests and files, and help operate apps.",
-    "Apps made inside this Space have their source in app-src/<name>/: change the files there and run `space app build <name>` to install the change (the app-studio skill says how). `space app create <name>` makes a new one from the template.",
-    "Be honest: say when you cannot find or verify something instead of guessing.",
-  ].join("\n");
-}
 
 /** The line before each message of an intent's conversation, for the agent to read relative dates by. */
 const requestTime = (at: Date) => `〔Request time: ${at.toISOString()}〕`;
@@ -439,7 +431,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
 
   const resolveBare = async (app: string, name: string): Promise<ResolvedAgent> => {
     const who = await identify(app, name);
-    if (app === SPACE_APP && name === ASSISTANT_NAME) return { ...who, systemPrompt: withCatalogue(spaceAgentPrompt(opts.ws), SPACE_APP), tools: [] };
+    if (app === SPACE_APP && name === ASSISTANT_NAME) return { ...who, systemPrompt: withCatalogue(spaceAgentPrompt(opts.ws, opts.sharedSkills), SPACE_APP), tools: [] };
     if (app === SPACE_APP && name === FIXER_NAME) {
       const skillDir = opts.sharedSkills ? join(opts.sharedSkills, "app-fix") : undefined;
       const skill = skillDir ? await Bun.file(join(skillDir, "SKILL.md")).text().catch(() => "") : "";

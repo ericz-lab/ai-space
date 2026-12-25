@@ -24,7 +24,10 @@ GitHub and without a coding tool outside the product.
    (`verify-app.ts --app NAME`, through `space app open`): the app is not done until a full run (all
    eight width, language and theme combinations, not `partial`) is clean or each remaining finding is
    explained. Among what it reports are the template's icon and placeholder copy still in place.
-3. **Change it later.** Ask the assistant again, or edit the files any other way (the web terminal,
+   Asked for an app in a conversation, Space Assistant does both steps itself: it creates the app at
+   once, builds a small first version and shows it with a `[[show app:NAME]]` line.
+3. **Change it later.** Ask the app's own assistant
+   ([panel.md](panel.md#an-app-without-an-agent)) or Space Assistant again, or edit the files any other way (the web terminal,
    an editor on the machine), then `space app build NAME`.
 
 `build` reads `space.release.yaml` when the source has one, else `space.yaml`. Without a `build:`
