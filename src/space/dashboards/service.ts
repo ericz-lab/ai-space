@@ -119,6 +119,15 @@ export class DashboardService {
     return refs;
   }
 
+  /** An app that was just installed, by the person or an agent, is in the rail at once, after what is there. */
+  arrived(app: string): void {
+    this.seed(false);
+    const { store } = this.opts;
+    const rail = store.rail(), ref = `app:${app}`;
+    if (!rail.includes(ref) && rail.length < MAX_RAIL) store.setRail([...rail, ref]);
+    this.tell({ type: "dashboards" });
+  }
+
   /** What `ref` names is gone: it leaves every dashboard. */
   forget(ref: string): void {
     this.opts.store.atomic(() => this.unpin(ref));

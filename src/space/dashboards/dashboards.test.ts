@@ -105,6 +105,14 @@ describe("the routes", () => {
     expect((await call<{ rail: string[] }>("PUT", "/api/dashboards/rail", { refs: ["builtin:tasks", `dashboard:${trip.id}`, "dashboard:home"] })).body.rail).toEqual(["builtin:tasks", "dashboard:home"]);
   });
 
+  test("an app that was just installed joins the end of the rail, once", async () => {
+    const { service, list } = boards();
+    const before = (await list()).rail;
+    service.arrived("pomodoro");
+    service.arrived("pomodoro");
+    expect((await list()).rail).toEqual([...before, "app:pomodoro"]);
+  });
+
   test("a turn makes and changes dashboards, deletes only its agent's, and leaves the rail alone; an ended turn and another token are refused", async () => {
     const { call, list } = boards();
     const made = (await call("POST", "/api/dashboards", { title: "Week" }, "srt_dir")).body.dashboard;

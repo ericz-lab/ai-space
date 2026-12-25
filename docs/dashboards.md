@@ -8,7 +8,7 @@ The first read makes them from the panel's screens, which stay as they are:
 
 - **Home** holds the home screen's widgets, or the first six widgets when it has none.
 - Every other screen becomes a dashboard with its widgets, and its apps as icons.
-- **The rail** starts with Home, the Space Assistant, the Director, the Engineer, then the home screen's first apps, ten entries in all.
+- **The rail** starts with Home, the Space Assistant, the Director, the Engineer, then the home screen's first apps, ten entries in all. An app that is installed later, by the person or an agent, joins its end.
 
 Home cannot be deleted. Deleting a dashboard or a component takes it off the rail and every dashboard.
 
