@@ -87,6 +87,13 @@ document.querySelector("#theme")!.addEventListener("click", () => {
   save("my-app.theme", theme);
   paint();
 });
+// In the system bar the panel's language and theme hold, and change while the page is open.
+addEventListener("space-bar", (e) => {
+  const panel = (e as CustomEvent<{ lang: Lang; theme: Theme }>).detail;
+  lang = panel.lang;
+  theme = panel.theme;
+  paint();
+});
 paint();
 
 try {

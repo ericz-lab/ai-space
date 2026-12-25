@@ -19,6 +19,9 @@
         d.lang = /^zh/i.test(l) ? "zh-CN" : "en";
       })();
     </script>
+    <!-- Inside Space the system bar stands over the page: the header marked data-space-bar folds away, and the
+         controls in it marked data-space-item move into that bar (docs/app-spec.md#the-system-bar). -->
+    <script>if (self !== top && /^space-bar /.test(name)) document.write('<script src="/_space/bar.js"><\/script>');</script>
     <link rel="stylesheet" href="./style.css" />
     <!-- Time in use for the panel (docs/usage.md). Added at run time: the bundler cannot resolve /_space/. -->
     <script>(function(){var s=document.createElement("script");s.src="/_space/usage.js";s.defer=true;document.head.appendChild(s)})()</script>
@@ -27,7 +30,7 @@
   </head>
   <body>
     <!-- Full-bleed: the bar and main fill the window; nothing frames the app. -->
-    <header class="bar">
+    <header class="bar" data-space-bar>
       <img class="logo" src="../icon.svg" alt="" />
       <h1 data-i18n="title"></h1>
       <div class="prefs">
