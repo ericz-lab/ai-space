@@ -2,6 +2,23 @@
 
 Status: the parts of phases 1 to 4 are in place, and a browser gets the shell at `/`; the old panel is at `/classic` ([Where each one opens](#where-each-one-opens)). Sections titled "As built" say what is there, the rest is the plan as it was made. It replaces the panel's front end and the way conversations are kept; the Server's other services stay. Written after reading Pi Roam's source and docs ([What Pi Roam does](#what-pi-roam-does)).
 
+## Why this change
+
+A record of what ai-space's owner said on 2026-12-25, after using the panel every day. It is the reason for the redesign, and what to go back to when two designs are both possible.
+
+- **Most of the work is handing something to an AI, and most of that is code.** For this the owner kept going to Claude Code and other harnesses: ai-space's agents had no conversation management and none of the rest a harness does well.
+- **The apps were the good part.** Ideas, boards and the like are easy to see and easy to keep up in an app of their own. So the owner wanted ai-space's apps without its AI, went back and forth between two programs, and used ai-space less than they would have liked.
+- **An app and a harness can live in one program.** Pi Roam gave the idea. Neither has to be the lesser part of the other.
+
+What follows from it:
+
+1. **What opens first is the harness:** a page to talk to the AI. It has to be good enough to work in all day, code first, or the apps around it will not bring anyone back.
+2. **Apps stand behind it.** They may be a step or more further in; being quick to reach matters less for them than for a conversation.
+3. **An open app has an AI beside it that works with that app's data.** The person looks at the data in the app and asks for the change in words, without explaining which app or where its data is.
+4. **The measure is use.** The change worked if the owner does in ai-space what they used to open another harness for.
+
+As built, the first and third are there: `/` opens on a new conversation, and "Talk about this app" starts one about the app on show. The second is there in part: the rail lists its pinned entries, apps among them, above the recent conversations. The fourth cannot be said yet.
+
 ## The problem
 
 The panel is a launcher. A person who wants something done first has to know which window does it:
