@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Message
 import android.util.Log
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
@@ -34,6 +35,9 @@ import dev.aispace.android.core.ConnectionRules
 import dev.aispace.android.core.MobileNavigation
 import dev.aispace.android.core.NavigationDecision
 import dev.aispace.android.core.NavigationRequest
+import dev.aispace.android.core.DeepLink
+import dev.aispace.android.core.ShellAddress
+import dev.aispace.android.core.ShellWindow
 import dev.aispace.android.core.SpaceCheck
 import dev.aispace.android.core.SpaceHosts
 import dev.aispace.android.core.SpaceState
@@ -58,7 +62,7 @@ import java.net.URI
 import java.util.concurrent.TimeUnit
 
 /**
- * One web view and its state: a Space's panel, or one app's page. Its cookies live in the Space's own
+ * One web view and its state: a Space's shell, its old panel, or one app's page. Its cookies live in the Space's own
  * web profile ([SpaceProfile]), apart from the browser and from every other saved Space, and the
  * native catalogue calls read the same profile, so one sign-in serves both. Nothing here is exposed to
  * page scripts: there is no JavaScript interface and no message listener.
@@ -73,6 +77,10 @@ class WebSession(
     val space: URI,
     home: URI?,
     private val profile: SpaceProfile,
+    /** The Space's shell ([ShellAddress]), the app's main screen; [home] is then its address. */
+    val isShell: Boolean = false,
+    /** What the page's background was last time, shown until the page says its own. */
+    background: Int? = null,
     /** The Space's hostnames as of now; read on every navigation, so a refreshed catalogue applies at once. */
     val hosts: () -> SpaceHosts,
 ) {
@@ -81,11 +89,17 @@ class WebSession(
     /** The page this session opens. */
     val home: URI = home ?: space
 
-    /** The panel's session confirms the page is ai-space; an app's page is whatever the app serves. */
-    val verifiesSpace: Boolean = home == null
+    /** The panel's and the shell's sessions confirm the page is ai-space; an app's page is whatever the app serves. */
+    val verifiesSpace: Boolean = home == null || isShell
 
     /** Where a link leaving the view goes; the app hands it to the browser. */
     var openExternally: (URI) -> Unit = {}
+
+    /** Where the shell's page sends another page of the Space (an app in a tab of its own). */
+    var openTab: (URI) -> Unit = {}
+
+    /** Takes an `aispace://` link of the shell's page. */
+    var openLink: (URI) -> Unit = {}
     var onStateChange: ((SpaceState) -> Unit)? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -122,9 +136,10 @@ class WebSession(
      * The page's own background (ARGB), for the system bars' areas around it (0bbbb62). Android has no
      * `underPageBackgroundColor`: the computed background of the page's root (or its body, as CSS
      * propagates it to the canvas) is read after a load and every few seconds while the page is on
-     * show. It is only read: the website stays in charge of its colours.
+     * show. It is only read: the website stays in charge of its colours. The shell names the colour that
+     * continues it in its `theme-color`.
      */
-    private val backgroundState = MutableStateFlow(defaultBackground())
+    private val backgroundState = MutableStateFlow(background ?: defaultBackground())
     val pageBackground: StateFlow<Int> = backgroundState.asStateFlow()
 
     /** A finished download, waiting for the share sheet. */
@@ -139,6 +154,12 @@ class WebSession(
 
     /** The main frame's last load failed; its onPageFinished is not a page. */
     private var loadFailed = false
+
+    /** Whether the shell was the page on show at the last finished load: what came before it is not gone back to. */
+    private var showedShell = false
+
+    /** The shell's last address, to come back to after a failure or a lost renderer. */
+    private var lastShell: URI? = null
 
     /** Counts the Space checks, so one that answers after the next navigation is dropped. */
     private var checkToken = 0
@@ -178,6 +199,8 @@ class WebSession(
             // The panel lies over the app's own ground; an app page keeps WebView's opaque white.
             view.setBackgroundColor(Color.TRANSPARENT)
         }
+        // The shell is one fixed page; what scrolls in it shows its own end.
+        if (isShell) view.overScrollMode = View.OVER_SCROLL_NEVER
         view.webViewClient = Client()
         view.webChromeClient = Chrome()
         view.setDownloadListener { url, _, disposition, mimeType, _ -> download(url, disposition, mimeType) }
@@ -203,7 +226,11 @@ class WebSession(
                 MotionEvent.ACTION_MOVE -> if (tracking) {
                     gesture.update(e.x - startX, e.y - startY)?.let { hiddenState.value = it }
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> tracking = false
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    tracking = false
+                    // A tap may have changed the theme; the bars follow without waiting for the poll.
+                    if (isShell) view.postDelayed({ sampleBackground() }, 300)
+                }
             }
             false
         }
@@ -219,25 +246,54 @@ class WebSession(
         scope.launch {
             // A light poll of the page's background: CSS can change it at any time (a theme switch).
             while (isActive) {
-                delay(2500)
+                delay(if (isShell) 1000 else 2500)
                 if (!destroyed && webView.isAttachedToWindow && !loadingState.value) sampleBackground()
             }
         }
     }
 
-    fun load() {
+    fun load(at: URI = home) {
         if (destroyed) return
         started = true
         setState(SpaceState.Connecting)
         contentState.value = false
         loadFailed = false
-        webView.loadUrl(home.toString())
+        webView.loadUrl(at.toString())
+    }
+
+    /** Shows the shell's page at [fragment], in place when the shell is there, else as it loads. */
+    fun go(fragment: String) {
+        val at = current()
+        if (contentState.value && !loadingState.value && !stateFlow.value.isFailure && at != null && ShellAddress.isShell(at, space)) {
+            webView.evaluateJavascript("location.hash=${org.json.JSONObject.quote(fragment)}", null)
+        } else {
+            load(ShellAddress.at(space, fragment))
+        }
+    }
+
+    /**
+     * The system back in the shell: what lies over its page closes (a menu, a dialog, the drawer, the
+     * pane), else its history goes back, else [leave]. A page too busy to answer goes back at once.
+     */
+    fun back(leave: () -> Unit) {
+        if (destroyed) return leave()
+        var answered = false
+        fun next(closed: Boolean) {
+            if (answered || destroyed) return
+            answered = true
+            if (closed) return
+            if (webView.canGoBack()) webView.goBack() else leave()
+        }
+        val shell = current()?.let { ShellAddress.isShell(it, space) } == true && !stateFlow.value.isFailure
+        if (!shell) return next(false)
+        webView.evaluateJavascript(CLOSE_TOP) { next(it == "true") }
+        webView.postDelayed({ next(false) }, 500)
     }
 
     /** Reloads the current page; after a failure, starts again from the session's own page. */
     fun reload() {
         if (destroyed) return
-        if (webView.url == null || stateFlow.value.isFailure) load() else webView.reload()
+        if (webView.url == null || stateFlow.value.isFailure) load(lastShell ?: home) else webView.reload()
     }
 
     /** Stops the page loading; the page stays. */
@@ -261,7 +317,7 @@ class WebSession(
     }
 
     fun recoverIfFailed() {
-        if (started && stateFlow.value.isFailure) load()
+        if (started && stateFlow.value.isFailure) load(lastShell ?: home)
     }
 
     fun showControls() {
@@ -299,7 +355,9 @@ class WebSession(
         if (destroyed || view !== webView) return
         backState.value = view.canGoBack()
         forwardState.value = view.canGoForward()
-        urlState.value = view.url?.let { Urls.parse(it) }
+        val url = view.url?.let { Urls.parse(it) }
+        urlState.value = url
+        if (isShell && url != null && ShellAddress.isShell(url, space)) lastShell = url
     }
 
     /**
@@ -342,7 +400,7 @@ class WebSession(
 
     private fun sampleBackground() {
         if (destroyed) return
-        webView.evaluateJavascript(BACKGROUND) { raw ->
+        webView.evaluateJavascript(if (isShell) SHELL_BACKGROUND else BACKGROUND) { raw ->
             parseBackground(raw)?.let { if (!destroyed) backgroundState.value = it }
         }
     }
@@ -351,10 +409,17 @@ class WebSession(
         // The panel page has its own ways between its screens (src/web/ScreenNav.tsx). The app has its
         // own screens, so they are left out. A newer Space leaves them out itself, by the user agent;
         // this covers one that does not yet.
-        if (verifiesSpace) view.evaluateJavascript(PANEL_STYLE, null)
+        if (verifiesSpace && !isShell) view.evaluateJavascript(PANEL_STYLE, null)
     }
 
     private fun route(url: URI, list: SpaceHosts) {
+        if (isShell) return when (ShellWindow.of(url, list, space)) {
+            ShellWindow.shell -> go("#" + (url.rawFragment ?: "/"))
+            ShellWindow.tab -> openTab(url)
+            ShellWindow.browser -> openExternally(url)
+            ShellWindow.app -> openLink(url)
+            ShellWindow.none -> {}
+        }
         when (MobileNavigation.external(url, list)) {
             MobileNavigation.ExternalRoute.sameView -> if (!destroyed) webView.loadUrl(url.toString())
             MobileNavigation.ExternalRoute.browser -> openExternally(url)
@@ -400,11 +465,22 @@ class WebSession(
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = Urls.parse(request.url.toString()) ?: return true
             val list = hosts()
+            val tapped = request.hasGesture() && !request.isRedirect
+            if (isShell && Urls.scheme(url) == DeepLink.scheme) {
+                if (tapped) openLink(url)
+                return true
+            }
+            // The shell stays where it is: a link in it to another page of the Space opens over it.
+            if (isShell && request.isForMainFrame && tapped && current()?.let { ShellAddress.isShell(it, space) } == true &&
+                ShellWindow.of(url, list, space) == ShellWindow.tab) {
+                openTab(url)
+                return true
+            }
             val navigation = NavigationRequest(
                 url = url,
                 isMainFrame = request.isForMainFrame,
                 // A tap is a navigation with a user gesture; a redirect after it is not one.
-                isLinkActivation = request.hasGesture() && !request.isRedirect,
+                isLinkActivation = tapped,
                 opensNewWindow = false,
                 shouldDownload = false,
                 fromConnectionPage = showsSpacePage,
@@ -447,6 +523,12 @@ class WebSession(
             if (loadFailed) return
             contentState.value = true
             hidePanelChrome(view)
+            if (isShell) {
+                // Back never returns to the sign-in that led here.
+                val shell = current()?.let { ShellAddress.isShell(it, space) } == true
+                if (shell && !showedShell) view.clearHistory()
+                showedShell = shell
+            }
             check()
             sampleBackground()
             profile.flush()
@@ -467,7 +549,7 @@ class WebSession(
             (view.parent as? ViewGroup)?.removeView(view)
             view.destroy()
             viewState.value = makeView()
-            if (started) load()
+            if (started) load(lastShell ?: home)
             return true
         }
     }
@@ -480,8 +562,8 @@ class WebSession(
         }
 
         /**
-         * target=_blank and window.open never get a second web view: a Space page loads in this one,
-         * another site goes to the browser. A throwaway view takes the new window only to learn its
+         * target=_blank and window.open never get a second web view here: a Space page loads in this one (from
+         * the shell, in an app tab), another site goes to the browser. A throwaway view takes the new window only to learn its
          * address.
          */
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
@@ -494,7 +576,7 @@ class WebSession(
                 taken = true
                 val url = Urls.parse(address)
                 val scheme = url?.let { Urls.scheme(it) }
-                if (url != null && (scheme == "http" || scheme == "https") && !destroyed) route(url, hosts())
+                if (url != null && (scheme == "http" || scheme == "https" || isShell && scheme == DeepLink.scheme) && !destroyed) route(url, hosts())
                 popup.post {
                     popup.stopLoading()
                     popup.destroy()
@@ -637,6 +719,25 @@ class WebSession(
                 "var s=getComputedStyle(document.documentElement).colorScheme||'';" +
                 "return s.indexOf('dark')>=0&&(s.indexOf('light')<0||matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'})()"
 
+        private const val SHELL_BACKGROUND =
+            "(function(){var m=location.pathname==='${ShellAddress.path}'&&document.querySelector('meta[name=theme-color]');" +
+                "return m&&m.content||$BACKGROUND})()"
+
+        /**
+         * Closes what lies over the shell's page, as Escape does there, and says whether anything took the key:
+         * it was prevented, or stopped on its way up. A shell and a remote screen keep their own keys.
+         */
+        private const val CLOSE_TOP =
+            "(function(){function esc(el){var up=false,on=function(){up=true};addEventListener('keydown',on);" +
+                "var e=new KeyboardEvent('keydown',{key:'Escape',code:'Escape',keyCode:27,bubbles:true,cancelable:true});" +
+                "el.dispatchEvent(e);removeEventListener('keydown',on);return e.defaultPrevented||!up}" +
+                "var a=document.activeElement,d=document.querySelector('.sh-drawer > div');" +
+                "if(a&&a!==document.body&&!a.closest('.xterm,.desk-session')&&esc(a))return true;" +
+                "if(d)return esc(d);" +
+                "if(esc(document.body))return true;" +
+                "var x=document.querySelector('.sh.phone .sh-pane .sh-pane-head .sh-head-actions > button:last-child');" +
+                "if(x){x.click();return true}return false})()"
+
         /** The script's answer (a JSON string) as an opaque colour; null when it cannot be read. */
         internal fun parseBackground(raw: String?): Int? {
             if (raw == null || raw == "null") return null
@@ -649,6 +750,7 @@ class WebSession(
                 "light" -> return Color.WHITE
                 "dark" -> return Color.rgb(18, 18, 18)
             }
+            Regex("#([0-9a-fA-F]{6})").matchEntire(text)?.let { return (0xFF000000L or it.groupValues[1].toLong(16)).toInt() }
             val match = Regex("""rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)""").find(text) ?: return null
             val r = match.groupValues[1]
             val g = match.groupValues[2]

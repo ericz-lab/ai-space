@@ -233,4 +233,7 @@
 .sh-drawer > div { display: flex; width: min(304px, 84vw / var(--sh-zoom)); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); background: var(--bg); }
 .sh-drawer .sh-rail { flex: 1; width: auto; }
 .phone :is(.sh-row-main, .sh-new, .sh-foot-item) { height: 44px; }
+/* Four in the foot (a phone app adds its Spaces) have no room for icons beside their names. */
+.phone .sh-rail-foot:has(> :nth-child(4)) .sh-foot-item { padding: 0 4px; }
+.phone .sh-rail-foot:has(> :nth-child(4)) .sh-foot-item svg { display: none; }
 @media (prefers-reduced-motion: reduce) { .phone .sh-drawer { animation: none; } }

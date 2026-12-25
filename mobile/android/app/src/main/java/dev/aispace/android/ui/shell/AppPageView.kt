@@ -439,7 +439,8 @@ private fun PageMenu(model: AppModel, page: OpenPage, close: () -> Unit, modifie
             }
             val key = page.key
             val connection = model.store.connection(page.connection)
-            if (key != null && connection != null) {
+            // The shell keeps its own pins; the screens are the launcher's.
+            if (key != null && connection != null && !model.showsShell) {
                 @Suppress("UNUSED_EXPRESSION") records
                 val list = model.screens.screens(page.connection)
                 if (Screens.asksForScreen(list)) {

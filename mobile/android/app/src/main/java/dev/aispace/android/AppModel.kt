@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -31,6 +33,9 @@ import dev.aispace.android.core.EntryKind
 import dev.aispace.android.core.QuickAction
 import dev.aispace.android.core.ScreenStore
 import dev.aispace.android.core.Screens
+import dev.aispace.android.core.ShellAddress
+import dev.aispace.android.core.ShellRail
+import dev.aispace.android.core.ShellSupport
 import dev.aispace.android.core.SpaceHosts
 import dev.aispace.android.core.SpaceState
 import dev.aispace.android.core.Lang
@@ -57,6 +62,10 @@ import dev.aispace.android.web.WebSession
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import dev.aispace.android.core.SpaceApi
+import dev.aispace.android.core.Urls
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -350,11 +359,14 @@ class AppModel(private val context: Context) {
     /** Retained web pages, isolated by Space; returning home does not close a tab. */
     val appTabs = mutableStateListOf<OpenPage>()
     var showingAdd by mutableStateOf(false)
+
+    /** The app's own sheet over the shell: the saved Spaces, and what is kept on this phone. */
+    var showingSpaces by mutableStateOf(false)
     var confirmingSignOut by mutableStateOf(false)
 
     /** Set when the web panel was opened to sign in, so a finished sign-in closes it again. */
     private var closeWebPanelAfterSignIn = false
-    /** A link that arrived before the catalogue of the Space it was opened in did. */
+    /** A link that arrived before the Space it was opened in said what it has (its catalogue, the shell). */
     private var pendingLink: Pair<DeepLink, UUID>? = null
 
     /** Hands an address to the system browser; every way out of the app goes through here. */
@@ -373,6 +385,13 @@ class AppModel(private val context: Context) {
     private val desktops = HashMap<UUID, DesktopStore>()
     private val backdrops = HashMap<UUID, BackdropStore>()
     private val panels = HashMap<UUID, WebSession>()
+    private val shells = mutableStateMapOf<UUID, WebSession>()
+    private val shellSupports = mutableStateMapOf<UUID, ShellSupport>()
+    /** Spaces asked in this launch whether they have the shell; the question is over, whatever came of it. */
+    private val shellAsked = mutableStateMapOf<UUID, Boolean>()
+    private val shellAsking = HashSet<UUID>()
+    /** The rail's pinned entries of each Space with the shell, for the launcher's shortcuts. */
+    private val rails = HashMap<UUID, List<String>>()
     private val profiles = HashMap<UUID, SpaceProfile>()
 
     init {
@@ -445,7 +464,8 @@ class AppModel(private val context: Context) {
     private val usageApp: String?
         get() {
             val c = selected ?: return null
-            val current = page ?: return null
+            // An app on show in the shell's frame is in use as one in a tab is.
+            val current = page ?: return if (hubPage == null && shellSupport(c) == ShellSupport.Yes) shells[c.id]?.currentUrl?.value?.let { ShellAddress.app(it) } else null
             if (showingWebPanel || hubPage != null || current.connection != c.id) return null
             val target = current.session.webView.url?.let { runCatching { URI(it) }.getOrNull() } ?: current.session.home
             if (ConnectionRules.sameOrigin(target, current.session.home) &&
@@ -476,7 +496,8 @@ class AppModel(private val context: Context) {
         val visit = usageVisit?.copy(app = usageApp)
             ?: UsageVisit(api, usageDevice(api), UUID.randomUUID().toString(), usageApp)
         usageVisit = visit
-        if (opened && visit.app != null) recordUsageOpen(api, visit.app)
+        // The shell counts the opening of an app in its frame itself.
+        if (opened && visit.app != null && page != null) recordUsageOpen(api, visit.app)
         val body = usageBody(visit, true)
         try { api.send("POST", "/api/panel/usage/device", body) }
         catch (e: CancellationException) { throw e }
@@ -519,7 +540,7 @@ class AppModel(private val context: Context) {
             refreshStoreUpdates(connection)
             askOffers(connection)
             val pending = pendingLink
-            if (pending != null && pending.second == connection.id) {
+            if (pending != null && pending.second == connection.id && shellSupport(connection) == ShellSupport.No) {
                 pendingLink = null
                 // The operator may have moved to another Space while this one was loading.
                 if (selected?.id == connection.id) handle(pending.first)
@@ -636,9 +657,158 @@ class AppModel(private val context: Context) {
         return s
     }
 
+    // The shell
+
+    /** Spaces whose session is being ended: their shell is loaded again only once the cookies are gone. */
+    private val signedOut = mutableStateMapOf<UUID, Boolean>()
+    fun isSigningOut(connection: Connection): Boolean = signedOut[connection.id] == true
+
+    /** The native launcher whatever the Space has (DebugLaunch). */
+    internal var keepsLauncher by mutableStateOf(false)
+
+    /** Whether the Space has the web shell, as it last said. */
+    fun shellSupport(connection: Connection): ShellSupport =
+        if (keepsLauncher) ShellSupport.No else shellSupports[connection.id] ?: ShellSupport.of(prefs.getString("shell:${connection.id}", null))
+
+    /** Whether the Space's first screen is still open: it never said, and the first answer is on its way. */
+    fun isAskingForShell(connection: Connection): Boolean =
+        shellSupport(connection) == ShellSupport.Unknown && shellAsked[connection.id] != true
+
+    /** The main screen is the Space's shell; a Space that cannot say yet is signed in to there. */
+    val showsShell: Boolean get() = selected?.let { shellSupport(it) != ShellSupport.No } ?: false
+
+    /** Asks the Space for what the shell is made of; an answer that says nothing leaves what was known. */
+    fun askForShell(connection: Connection) {
+        if (keepsLauncher || !shellAsking.add(connection.id)) return
+        val api = loader(connection).api
+        scope.launch {
+            val answer = try {
+                api.ask(ShellSupport.path).let { ShellSupport.read(it.status, it.body) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ShellSupport.Answer.Nothing
+            }
+            shellAsking.remove(connection.id)
+            if (store.connection(connection.id) == null) return@launch
+            val known = shellSupport(connection)
+            val now = known.after(answer)
+            shellSupports[connection.id] = now
+            shellAsked[connection.id] = true
+            if (now != known) prefs.edit().putString("shell:${connection.id}", now.name).apply()
+            if (now == ShellSupport.Yes) readRail(connection)
+            val pending = pendingLink
+            if (now != ShellSupport.Unknown && pending != null && pending.second == connection.id && selected?.id == connection.id) {
+                pendingLink = null
+                handle(pending.first)
+            }
+        }
+    }
+
+    private suspend fun readRail(connection: Connection) {
+        val rail = try {
+            ShellRail.read(String(loader(connection).api.data(ShellRail.path), Charsets.UTF_8))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (rail == null || rails[connection.id] == rail) return
+        rails[connection.id] = rail
+        publishQuickActions()
+    }
+
+    fun hasShell(connection: Connection): Boolean = shells[connection.id]?.space == connection.url
+
+    /** The colour the shell's page has now; as it was last time while there is no page yet, null before the first. */
+    @Composable
+    fun shellGround(connection: Connection): Int? {
+        val session = shells[connection.id]
+        val now = session?.pageBackground?.collectAsState()?.value
+        return now ?: groundKey(connection).let { if (prefs.contains(it)) prefs.getInt(it, 0) else null }
+    }
+
+    private fun groundKey(connection: Connection) = "shellGround:${connection.id}"
+
+    /** The Space's shell, kept while the app runs: switching Spaces or opening a tab leaves it as it was. */
+    fun shell(connection: Connection): WebSession {
+        shells[connection.id]?.let { if (it.space == connection.url) return it else it.stop() }
+        val ground = groundKey(connection)
+        val s = WebSession(
+            context, connection.url, ShellAddress.home(connection.url), profile(connection.id),
+            isShell = true, background = if (prefs.contains(ground)) prefs.getInt(ground, 0) else null,
+        ) { hosts(connection) }
+        s.openExternally = { openInBrowser(it) }
+        s.openTab = { openTab(it, connection) }
+        s.openLink = { url -> DeepLink.parse(url)?.let { handle(it) } }
+        // A sign-in finished in the shell counts for the native calls too.
+        s.onStateChange = { state ->
+            if (state == SpaceState.Ready) {
+                val loader = loader(connection)
+                if (loader.status.value != LoaderStatus.Ok) scope.launch { loader.refresh() }
+                if (shellSupport(connection) != ShellSupport.Yes) askForShell(connection)
+            }
+        }
+        // The next launch starts in the page's own colour.
+        scope.launch { s.pageBackground.drop(1).collect { prefs.edit().putInt(ground, it).apply() } }
+        scope.launch { s.currentUrl.map { url -> url?.let { ShellAddress.app(it) } }.distinctUntilChanged().drop(1).collect { usageChanged() } }
+        shells[connection.id] = s
+        return s
+    }
+
+    /** The app's language, as the activity starts with it: a page already loaded is asked for again in a new one. */
+    fun languageIs(locale: java.util.Locale) {
+        val now = Lang.of(locale)
+        if (now == Lang.current) return
+        Lang.current = now
+        shells.values.forEach { it.reload() }
+    }
+
+    /** Brings the shell forward, on [fragment] when one is named. */
+    private fun showShell(connection: Connection, fragment: String? = null) {
+        page = null
+        hubPage = null
+        showingWebPanel = false
+        showingSpaces = false
+        if (fragment != null) shell(connection).go(fragment)
+    }
+
+    private fun handleInShell(link: DeepLink, connection: Connection) {
+        when (val to = ShellAddress.target(link, loaders[connection.id]?.catalogue?.value)) {
+            is ShellAddress.Target.Stay -> showShell(connection)
+            is ShellAddress.Target.Page -> showShell(connection, to.fragment)
+            is ShellAddress.Target.Spaces -> showingSpaces = true
+            is ShellAddress.Target.Terminal -> openNative(HubPage.Terminal)
+            is ShellAddress.Target.Desktop -> openNative(HubPage.Desktop)
+        }
+    }
+
+    /** One of this app's own pages, over whatever is on show. */
+    fun openNative(target: HubPage) {
+        page = null
+        showingSpaces = false
+        hubPage = target
+    }
+
+    /** A page of the Space from the shell, in a tab over it, named by the app it belongs to. */
+    private fun openTab(url: URI, connection: Connection) {
+        val catalogue = loaders[connection.id]?.catalogue?.value
+        val entry = catalogue?.apps?.firstOrNull { e ->
+            val at = e.pageURL(connection.url) ?: return@firstOrNull false
+            ConnectionRules.sameOrigin(at, url) && at.path == url.path && !(ConnectionRules.sameOrigin(url, connection.url) && url.path.length < 2)
+        }
+        // Another page of an app on a host of its own goes by the app's name too.
+        val owner = entry ?: catalogue?.apps?.firstOrNull { e ->
+            e.pageURL(connection.url)?.let { ConnectionRules.sameOrigin(it, url) && !ConnectionRules.sameOrigin(it, connection.url) } ?: false
+        }
+        val title = owner?.displayTitle() ?: if (ConnectionRules.sameOrigin(url, connection.url)) connection.name else Urls.host(url) ?: connection.name
+        open(url, title, entry?.key, connection)
+    }
+
     fun select(id: UUID) {
         if (store.connection(id) == null) return
         page = null
+        showingSpaces = false
         selectedID = id
         if (usageActive) setUsageActive(true, restart = true)
         query = ""
@@ -711,6 +881,8 @@ class AppModel(private val context: Context) {
      */
     fun signOut(connection: Connection) {
         val profile = profile(connection.id)
+        showingSpaces = false
+        signedOut[connection.id] = true
         forgetChats(connection.id)
         omniboxes[connection.id]?.clear()
         catalogs.remove(connection.id)?.dismissAsks()
@@ -722,6 +894,8 @@ class AppModel(private val context: Context) {
         terminals[connection.id]?.closeAll()
         desktops[connection.id]?.closeAll()
         panels.remove(connection.id)?.stop()
+        shells.remove(connection.id)?.stop()
+        rails.remove(connection.id)
         val loader = loaders[connection.id]
         loader?.forget()
         settings[connection.id]?.forget()
@@ -734,6 +908,7 @@ class AppModel(private val context: Context) {
             loader?.forget()
             settings[connection.id]?.forget()
             loader?.refresh()
+            signedOut.remove(connection.id)
         }
         tab = MainTab.Home
     }
@@ -745,6 +920,8 @@ class AppModel(private val context: Context) {
 
     /** Shows the Space's web panel over the tabs. */
     fun openWebPanel() {
+        // The shell is the web panel, and where one signs in.
+        if (showsShell) return selected?.let { showShell(it) } ?: Unit
         showingWebPanel = true
         selected?.let { panel(it).recoverIfFailed() }
     }
@@ -776,6 +953,11 @@ class AppModel(private val context: Context) {
         storeOffers.remove(id)
         prefs.edit().remove("${StoreRules.WELCOME_KEY}.$id").apply()
         panels.remove(id)?.stop()
+        shells.remove(id)?.stop()
+        shellSupports.remove(id)
+        shellAsked.remove(id)
+        rails.remove(id)
+        prefs.edit().remove("shell:$id").remove("shellGround:$id").apply()
         loaders.remove(id)?.forget()
         settings.remove(id)
         backdrops.remove(id)
@@ -796,6 +978,9 @@ class AppModel(private val context: Context) {
         capture.recheck()
         val c = selected ?: return
         panels[c.id]?.recoverIfFailed()
+        shells[c.id]?.recoverIfFailed()
+        // A Space upgraded, or put back, since it was last asked.
+        askForShell(c)
         page?.session?.recoverIfFailed()
         loaders[c.id]?.let { l -> scope.launch { l.refresh() } }
     }
@@ -933,6 +1118,10 @@ class AppModel(private val context: Context) {
 
     /** A page of the Space opens in the app with the Space's session; any other address is the browser's. */
     fun open(url: URI, title: String, key: String?, connection: Connection) {
+        // The panel's own pages (a receipt's `/#order=12`) are the shell's.
+        if (shellSupport(connection) == ShellSupport.Yes) {
+            ShellAddress.fragment(url, connection.url)?.let { return showShell(connection, it) }
+        }
         if (!hosts(connection).contains(url)) {
             openInBrowser(url)
             return
@@ -1012,7 +1201,25 @@ class AppModel(private val context: Context) {
      */
     fun handle(link: DeepLink) {
         val connection = selected ?: return
+        when (shellSupport(connection)) {
+            ShellSupport.Yes -> return handleInShell(link, connection)
+            ShellSupport.Unknown -> {
+                // Which screen it opens on is not known yet; the app's own sheet and pages need no answer.
+                if (link is DeepLink.Spaces) showingSpaces = true
+                else pendingLink = link to connection.id
+                return
+            }
+            ShellSupport.No -> {}
+        }
         when (link) {
+            is DeepLink.Spaces -> {
+                page = null
+                hubPage = null
+                showingWebPanel = false
+                tab = MainTab.Settings
+            }
+            is DeepLink.Terminal -> openNative(HubPage.Terminal)
+            is DeepLink.Desktop -> openNative(HubPage.Desktop)
             is DeepLink.Show -> {
                 page = null
                 showingWebPanel = false
@@ -1048,7 +1255,7 @@ class AppModel(private val context: Context) {
         }
     }
 
-    /** The first four apps of the home screen of the Space on show, on the app icon's long-press menu. */
+    /** The first four apps of the shell's rail, or of an older Space's home screen, on the app icon's long-press menu. */
     private fun publishQuickActions() {
         val c = selected
         val catalogue = c?.let { loaders[it.id]?.catalogue?.value }
@@ -1056,7 +1263,7 @@ class AppModel(private val context: Context) {
             ShortcutManagerCompat.removeAllDynamicShortcuts(context)
             return
         }
-        val pins = screens.screens(c.id).firstOrNull()?.items ?: emptyList()
+        val pins = rails[c.id] ?: screens.screens(c.id).firstOrNull()?.items ?: emptyList()
         val shortcuts = QuickAction.items(pins, catalogue).mapIndexed { index, action ->
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(action.url.toString()))
                 .setClass(context, MainActivity::class.java)
