@@ -28,7 +28,7 @@ import { MODEL_RE, SESSION_ID_RE, runResponse, watchResponse } from "./runtime.t
 import { kindTraits } from "../runtimes/kinds.ts";
 import { splitMachine } from "../runtimes/registry.ts";
 import { readClaudeTranscript } from "../runtimes/transcripts.ts";
-import { RunBusyError, RunClosedError, RunRegistry, RunStateError } from "./runs.ts";
+import { ANSWERED_IN_SPACE, RunBusyError, RunClosedError, RunRegistry, RunStateError, isOwnRequest } from "./runs.ts";
 import type { SessionStore } from "./sessions.ts";
 import { type SessionIndex, SessionIndexer } from "./search.ts";
 import { type Card, CardBook, parseCard, parseItemStates, transcriptCards, withoutChangesNote } from "./cards.ts";
@@ -910,6 +910,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
     "/api/agents/:app/:agent/runs/:id/approvals/:rid": {
       POST: wrap(async (req) => {
         const run = runOf(req);
+        if (isOwnRequest(req.params.rid) && opts.callerApp && (await opts.callerApp(req)) !== null) return error(403, ANSWERED_IN_SPACE);
         const body = await bodyFields(req);
         const decision = body?.decision;
         if (!(APPROVAL_DECISIONS as readonly unknown[]).includes(decision)) return error(400, `decision must be one of ${APPROVAL_DECISIONS.join(", ")}`);

@@ -35,7 +35,7 @@ Claude Code would ask about the command and ai-space about the action, so a turn
 
 ## Asking
 
-`RunRegistry.askPerson(runId, { title, detail?, always? })` puts an `approval_request` into the running turn's events, as a runtime's own are, so the chat, Orders, Develop, the inbox and "needs you" show and answer it as any other, through `POST …/runs/:id/approvals/:rid`. It is a no when the turn ends or is stopped first.
+`RunRegistry.askPerson(runId, { title, detail?, always? })` puts an `approval_request` into the running turn's events, as a runtime's own are, so the chat, Orders, Develop, the inbox and "needs you" show and answer it as any other, through `POST …/runs/:id/approvals/:rid`. It is a no when the turn ends or is stopped first. Only the person answers it, in ai-space: an app's token and an app's own page (its assistant) are refused, though they answer a runtime's approvals for the app's agent.
 
 - **Allow** is for that one time.
 - **Always allow** (scope `always`) also sets the switch to Allow for that agent; the page says it came from an answer.

@@ -173,3 +173,33 @@ console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
     await removeTemp(f.home);
   }
 });
+
+test("ai-space's own question in an app's turn is answered by the person, not with the app's token", async () => {
+  const f = await fixture();
+  const cli = join(f.home, "fake.ts");
+  await Bun.write(cli, `console.log(JSON.stringify({type:"system",subtype:"init",session_id:crypto.randomUUID()})); await Bun.sleep(30_000);`);
+  const registry = new AppRegistry();
+  await registry.set(await loadManifest(f.board));
+  const db = new Database(":memory:");
+  const runs = new RunRegistry(db);
+  const routes = createAgentRoutes({
+    ws: f.ws, registry, layout: new LayoutStore(db), sessions: new SessionStore(db), runs, runtimes: claudeOnly([process.execPath, cli]), sharedSkills: f.shared,
+    callerApp: async (req) => (req.headers.has("authorization") ? "board" : null),
+  });
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", routes });
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) => fetch(new URL(`/api/agents/board/analyst/${path}`, server.url), { method: "POST", headers, body: JSON.stringify(body) });
+  try {
+    const id = (await post("chat", { message: "hi" })).headers.get("x-run-id")!;
+    let always = 0;
+    const asked = runs.askPerson(id, { title: "Install Board", always: () => always++ });
+    const path = `runs/${id}/approvals/${runs.askingOf(id)[0]}`;
+    expect((await post(path, { decision: "allow", scope: "always" }, { authorization: "Bearer tok-board" })).status).toBe(403);
+    expect(always).toBe(0);
+    expect((await post(path, { decision: "allow" })).status).toBe(200);
+    expect(await asked).toBe("allow");
+    runs.stop(id);
+  } finally {
+    server.stop(true);
+    await removeTemp(f.home);
+  }
+});

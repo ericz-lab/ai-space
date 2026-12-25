@@ -83,6 +83,14 @@ export type PersonAsk = {
   always?: () => void;
 };
 
+const OWN_REQUEST = "space-";
+/**
+ * Whether a request is one of `askPerson`'s, by its id. Its answer decides what an agent may do, so it is
+ * the person's in ai-space alone: the routes refuse it from an app's token and from an app's page.
+ */
+export const isOwnRequest = (requestId: string | undefined): boolean => requestId?.startsWith(OWN_REQUEST) === true;
+export const ANSWERED_IN_SPACE = "only the person can answer this, in ai-space: in the conversation or the inbox there";
+
 export type RunRegistryOptions = {
   /** A turn still going after this long is stopped (SPACE_CHAT_TIMEOUT_MINUTES; default 60 minutes). */
   timeoutMs?: number;
@@ -367,7 +375,7 @@ export class RunRegistry {
     const r = this.live.get(id);
     if (!r || r.info.status !== "running" || r.ending) return Promise.resolve("deny");
     return new Promise((settle) => {
-      const request = `space-${crypto.randomUUID()}`;
+      const request = `${OWN_REQUEST}${crypto.randomUUID()}`;
       r.own.set(request, { settle, ...(ask.always ? { always: ask.always } : {}) });
       this.keep(r, JSON.stringify({ type: "approval_request", id: request, tool: "AI Space", title: ask.title, ...(ask.detail ? { detail: ask.detail } : {}), ...(ask.always ? { scopes: ["always"] } : {}) }));
     });

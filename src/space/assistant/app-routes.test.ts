@@ -207,6 +207,8 @@ describe("the binding to the manifest's agent and tier", () => {
     // The same for the routes of a running turn.
     expect((await send(app.routes, "/_space/assistant/runs/r1/steer", { body: { message: "more", permissionMode: "bypassPermissions" } })).status).toBe(400);
     expect((await send(app.routes, "/_space/assistant/runs/r1/approvals/q1", { body: { decision: "allow", tools: ["Bash"] } })).status).toBe(400);
+    // ai-space's own question, whose answer decides what an agent may do, is not the page's to answer.
+    expect((await send(app.routes, "/_space/assistant/runs/r1/approvals/space-1", { body: { decision: "allow", scope: "always" } })).status).toBe(403);
     expect(calls).toHaveLength(0);
     // No path names an agent: another agent's routes do not exist here.
     expect((await send(app.routes, "/_space/assistant/other/chat", { body: { message: "hi" } })).status).toBe(404);

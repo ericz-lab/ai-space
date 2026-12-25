@@ -1,4 +1,5 @@
 import { chatBody } from "../agents/images.ts";
+import { ANSWERED_IN_SPACE, isOwnRequest } from "../agents/runs.ts";
 import { sameOrigin } from "../auth/caller.ts";
 import { cookieValue } from "../auth/gate.ts";
 import { hostName } from "../auth/hosts.ts";
@@ -256,6 +257,7 @@ export function createAssistantAppRoutes(opts: AssistantAppOptions): {
 
   const agentRoute = (r: (typeof AGENT_ROUTES)[number]): Handler =>
     guarded(r.method !== "GET", async (req, _server, b) => {
+      if (isOwnRequest(req.params.rid)) return error(403, ANSWERED_IN_SPACE);
       const machines = machinesOf(b);
       const machine = machineOf(req, b, machines);
       if (machine instanceof Response) return machine;
