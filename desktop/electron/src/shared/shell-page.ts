@@ -1,5 +1,5 @@
 /**
- * The new shell as a Space's panel in this window (docs/electron-desktop.md#the-shell): the Space's
+ * The new shell as a Space's panel in this window (docs/electron-desktop.md#a-space-with-the-new-shell): the Space's
  * own page, in a view of its session with no bridge, as an app's tab is. Here: which addresses are
  * that page, and what the client and the page tell each other without a bridge. The client runs a
  * script in the page, as DevTools would: the page's saved mode and language become the client's

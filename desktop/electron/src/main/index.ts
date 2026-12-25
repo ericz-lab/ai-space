@@ -317,7 +317,7 @@ function freshen(id: string | null | undefined): void {
   void panelDoc(id)?.executeJavaScript(`window.dispatchEvent(new Event("focus"))`).catch(() => {});
 }
 
-// ---------------------------------------------------------------- the new shell (docs/electron-desktop.md#the-shell)
+// ---------------------------------------------------------------- the new shell (docs/electron-desktop.md#a-space-with-the-new-shell)
 
 /** The Space, when its own page is the new shell. */
 function inShell(connId: string | null | undefined): Space | undefined {

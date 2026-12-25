@@ -5,7 +5,7 @@
  * the window's own buttons (the window has no frame there). The downloads button (Downloads.tsx)
  * comes after the tab's buttons once something was downloaded in this run. The bar drags the window.
  *
- * A Space with the new shell (docs/electron-desktop.md#the-shell) finds its own way inside its page, so
+ * A Space with the new shell (docs/electron-desktop.md#a-space-with-the-new-shell) finds its own way inside its page, so
  * its bar says only what the page cannot: Back and Forward beside the switcher, and tabs once there
  * is something beside the shell (an app or a page opened in a tab of its own, the client's settings),
  * with Home, the shell, first.

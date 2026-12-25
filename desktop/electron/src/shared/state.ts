@@ -90,7 +90,7 @@ export type ClientState = {
   tabs: TabView[];
   /** Which front end each Space has (src/main/monitor.ts); none while nothing has said. */
   fronts: Record<string, Front | undefined>;
-  /** With the new shell: its page of the selected Space (docs/electron-desktop.md#the-shell). */
+  /** With the new shell: its page of the selected Space (docs/electron-desktop.md#a-space-with-the-new-shell). */
   shell?: TabView | undefined;
   /** Each such page's look, for the window to wear (a panel frame reports its own, panel-reports.ts). */
   looks: Record<string, PanelLook>;

@@ -22,7 +22,7 @@ export type MenuState = {
   selected?: string;
   /** A page or tab is shown that Reload and Open in Browser act on. */
   hasSpace: boolean;
-  /** The Space on show has the new shell (docs/electron-desktop.md#the-shell): no screens, one history. */
+  /** The Space on show has the new shell (docs/electron-desktop.md#a-space-with-the-new-shell): no screens, one history. */
   shell?: boolean;
   devtools: boolean;
   /** Items features added, by menu id ("space", "file", "view", "window", "help"). */

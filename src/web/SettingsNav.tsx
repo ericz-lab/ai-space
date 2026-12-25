@@ -62,7 +62,7 @@ export function saveSection(s: string): void {
   stored.set(STORE, s);
 }
 
-/** The desktop client's own settings, a page of its window (docs/electron-desktop.md#the-shell): its link is taken by the client. */
+/** The desktop client's own settings, a page of its window (docs/electron-desktop.md#a-space-with-the-new-shell): its link is taken by the client. */
 const CLIENT_SETTINGS = "aispace://settings";
 /** The page runs in the desktop client, which marks itself in the user agent (docs/electron-desktop.md). */
 const inDesktopClient = () => typeof navigator !== "undefined" && /\bAISpaceDesktop\//.test(navigator.userAgent ?? "");

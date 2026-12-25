@@ -55,7 +55,7 @@ export function ViewHost({ tab, card }: { tab?: TabView | undefined; /** In plac
 }
 
 /**
- * The Space's own page, the new shell, as its panel (docs/electron-desktop.md#the-shell). A line over
+ * The Space's own page, the new shell, as its panel (docs/electron-desktop.md#a-space-with-the-new-shell). A line over
  * it says what the page cannot: that the Space went out of reach (what is open stays), that its access
  * layer wants a sign-in, or whose page asks for one. One that could not load at all is a card.
  */

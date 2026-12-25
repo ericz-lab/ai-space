@@ -91,13 +91,13 @@ How the shell looks, what its rail and start page show, and what stands in four 
 
 One page, `index.html`, answers `/`, `/next` and `/classic`, and `src/web/front.ts` decides which front end it draws before the first render:
 
-| Address | A browser | The desktop client, the iPhone and Android clients |
+| Address | A browser, and the desktop client's view of the Space | The desktop client's bundled panel, the iPhone and Android clients |
 | --- | --- | --- |
 | `/` | the shell | the old panel: their native parts talk to it |
 | `/classic` | the old panel | the old panel |
 | `/next` | the shell, its address turned into `/` | the shell |
 
-The desktop client is told by `data-panel-host="desktop"` on the root, the phone clients by `AISpaceMobile/` in the user agent. Settings › General has the way from each to the other: "Classic panel" in the shell, "New panel" at `/classic`; neither row shows in a client.
+The desktop client shows a Space that has the shell as the Space's own page, as a browser does ([electron-desktop.md](electron-desktop.md#a-space-with-the-new-shell)); its bundled panel, for an older Space, is told by `data-panel-host="desktop"` on the root, the phone clients by `AISpaceMobile/` in the user agent. Settings › General has the way from each to the other: "Classic panel" in the shell, "New panel" at `/classic`; neither row shows in a client.
 
 Addresses made for the old panel ([panel links](panel.md#panel-links), [built-in pages](panel.md#built-in-pages)) keep working at `/`, in a notification, an order's link or a bookmark, and when one is clicked in the shell (`oldLink` and `oldAddress` in `src/web/shell/shell-rules.ts`):
 
@@ -266,7 +266,7 @@ Merging is one level, as in [peers.md](peers.md#shape): a machine shows its own 
 
 Nothing about how a person reaches a Space changes: the tunnel, sign-in, the mesh, the desktop client and the phone apps stay. Two consequences:
 
-- The desktop client ships its own copy of the panel, so the new shell reaches it with a client release. Until then it can be opened there as a page.
+- The desktop client shows the Space's own page, so a new shell reaches it with the Server, not with a client release. It ships a copy of the old panel for Spaces that have no shell yet.
 - The phone apps are native and keep the old routes until they get a conversation list of their own.
 
 ## Where the code goes

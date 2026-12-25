@@ -6,7 +6,7 @@
  * bridge. Tabs stay alive per Space while another Space or the panel is shown.
  *
  * A Space with the new shell has its own page as the panel (`openShell`,
- * docs/electron-desktop.md#the-shell): one more view of the same kind, whose links and windows follow
+ * docs/electron-desktop.md#a-space-with-the-new-shell): one more view of the same kind, whose links and windows follow
  * a tab's rules with the panel's addresses as its own. A page of the shell opened in a tab of its own
  * (`shell` in `open`) is another of these.
  *
