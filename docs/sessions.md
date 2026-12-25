@@ -101,8 +101,12 @@ button that opens the new topic.
   background wake) queues its session, which is read again whole from the runtime and replaces what
   the index held of it. At start, every session in `chat_sessions` the index has never seen is
   queued once (the backfill). The queue is read one session at a time, in the background.
-- **What is searched.** Only the sessions `chat_sessions` keeps: a session the retention removes
-  drops out of the results at once and out of the index at its next write.
+- **What is searched.** The sessions in `chat_sessions`, which are all of them. A runtime's new id for a
+  session takes the indexed text along.
+- **When the runtime deleted a transcript** the index keeps the text it has, never replacing it by
+  nothing. `GET /api/agents/:app/:agent/sessions/:sid` then answers those messages with
+  `"archivedText": true`: words only (what the person wrote; what the agent wrote and its tools' inputs),
+  to be read, not gone on with. So does a session whose agent is gone because its app was uninstalled.
 - **Why trigram.** It matches any run of three characters, so text without spaces (Chinese) is found
   as well as English, and a word is found inside a longer one (`deploy` in `deployment`). A word of
   one or two characters (two Chinese characters are a common word) cannot use the trigram index; it

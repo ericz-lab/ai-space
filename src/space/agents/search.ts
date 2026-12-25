@@ -9,8 +9,9 @@ import type { TranscriptMessage } from "../runtimes/types.ts";
  * the message's place in the transcript, its role and text), and an FTS5 table over its text with the
  * trigram tokenizer, which matches any three characters in a row, so Chinese without spaces is
  * searchable as well as English. A session is indexed again whole when one of its turns ends, and
- * every recorded session not indexed yet is indexed once at start (`backfill`). Only the sessions
- * `chat_sessions` keeps are searched: a session retention removed leaves the index with it.
+ * every recorded session not indexed yet is indexed once at start (`backfill`). Only the sessions in
+ * `chat_sessions` are searched. A runtime may delete its transcripts; the text kept here then is all that
+ * is left of a conversation, so it is never replaced by nothing, and `stored` gives it back to be read.
  *
  * Without FTS5 in the SQLite Bun was built with, `available` is false and search answers that.
  */
@@ -107,9 +108,9 @@ export class SessionIndex {
     this.available = ok;
   }
 
-  /** Replace what the index holds of one session with its transcript now; null (no transcript) leaves it empty. */
+  /** Replace what the index holds of one session with its transcript now; no transcript any more (null, or nothing in it) keeps the text it has. */
   put(agent: string, sid: string, messages: TranscriptMessage[] | null, now = Date.now()): void {
-    if (!this.available) return;
+    if (!this.available || (!messages?.length && this.stored(agent, sid))) return;
     const tx = this.db.transaction(() => {
       this.db.query("DELETE FROM session_messages WHERE agent = ? AND sid = ?").run(agent, sid);
       const insert = this.db.query("INSERT INTO session_messages (agent, sid, seq, role, body) VALUES (?, ?, ?, ?, ?)");
@@ -130,10 +131,22 @@ export class SessionIndex {
     return this.db.query<{ n: number }, [string, string]>("SELECT 1 AS n FROM session_index_state WHERE agent = ? AND sid = ?").get(agent, sid) !== null;
   }
 
-  /** Drop what the index holds of sessions `chat_sessions` no longer keeps (retention, a renamed session). */
+  /** The session's messages as the index holds them, for one whose transcript the runtime no longer has; null when it holds none. */
+  stored(agent: string, sid: string): TranscriptMessage[] | null {
+    const rows = this.db.query<{ role: string; body: string }, [string, string]>("SELECT role, body FROM session_messages WHERE agent = ? AND sid = ? ORDER BY seq").all(agent, sid);
+    return rows.length ? rows.map((r) => (r.role === "user" ? { role: "user", text: r.body } : { role: "ai", text: r.body, tools: [] })) : null;
+  }
+
+  /** The runtime gave a session a new id: its text follows, until the session is indexed again under it. */
+  rename(agent: string, from: string, to: string): void {
+    this.db.query("UPDATE session_messages SET sid = ? WHERE agent = ? AND sid = ?").run(to, agent, from);
+    this.db.query("UPDATE OR REPLACE session_index_state SET sid = ? WHERE agent = ? AND sid = ?").run(to, agent, from);
+  }
+
+  /** Drop what the index holds of sessions no longer in `chat_sessions`; by session, so the messages are not all read after every turn. */
   private prune(): void {
     const gone = "NOT EXISTS (SELECT 1 FROM chat_sessions c WHERE c.agent = x.agent AND c.sid = x.sid)";
-    this.db.exec(`DELETE FROM session_messages WHERE id IN (SELECT x.id FROM session_messages x WHERE ${gone})`);
+    this.db.exec(`DELETE FROM session_messages WHERE (agent, sid) IN (SELECT x.agent, x.sid FROM session_index_state x WHERE ${gone})`);
     this.db.exec(`DELETE FROM session_index_state AS x WHERE ${gone}`);
   }
 

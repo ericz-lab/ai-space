@@ -761,6 +761,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     sessionStarted: (id: number, sid: string) => develop?.sessionStarted(id, sid),
   };
   const sessionIndex = new SessionIndex(store.db);
+  sessions.onRename((agent, from, to) => sessionIndex.rename(agent, from, to));
   const agents = createAgents({ machine: config.name, actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: "basic", mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, { signal })),

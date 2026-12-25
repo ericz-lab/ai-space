@@ -64,7 +64,8 @@ import { error, json, type Handler } from "../http.ts";
  *   GET  /api/agents/watch                         SSE: the same as below, for every agent on this space
  *   GET  /api/agents/:app/:agent/watch             SSE: the agent's runs starting and ending (also those it starts by itself) and its conversations' background jobs
  *   GET  /api/agents/:app/:agent/sessions         recent sessions; `parent` is the session one was forked from, `forkable` whether its runtime can fork it
- *   GET  /api/agents/:app/:agent/sessions/:sid    restored transcript; an `ai` message carries the `cards` of its tool outputs, a `user` one what was
+ *   GET  /api/agents/:app/:agent/sessions/:sid    restored transcript, or with `archivedText: true` the text the search index kept of one the runtime
+ *                                                 no longer has; an `ai` message carries the `cards` of its tool outputs, a `user` one what was
  *                                                 `attached` to it; `context`: the page context the session began with, or null
  *   GET  /api/agents/:app/:agent/sessions/:sid/image?path=   a picture on this machine the agent's replies in the session named (reply-images.ts)
  *   GET  /api/sessions/search?q=&agent=&limit=    { hits }: messages of every agent's kept sessions holding every word of `q` (docs/sessions.md#search)
@@ -541,12 +542,14 @@ export function createAgents(opts: AgentsApiOptions): Agents {
   /**
    * A session's restored transcript with its cards; null without a transcript. A person's message is shown
    * as they wrote it (`personMessage`), an attachment kept as `attached`. `context` is the session's page context: its row's, else
-   * the one its first message carries (a session the retention no longer lists).
+   * the one its first message carries (a session without a row). `archivedText`: the runtime deleted its record,
+   * and these are the words the search index kept.
    */
-  const sessionTranscript = async (agent: AgentIdentity, sid: string, local: boolean): Promise<{ messages: SessionMessage[]; context: Anchor | null } | null> => {
+  const sessionTranscript = async (agent: AgentIdentity, sid: string, local: boolean): Promise<{ messages: SessionMessage[]; context: Anchor | null; archivedText?: true } | null> => {
     // The runtime that ran the session keeps its record.
     const messages = await transcriptOf(agent, sid);
-    if (!messages) return null;
+    const kept = messages?.length ? null : storedText(agent.id, sid);
+    if (kept || !messages) return kept;
     const cardsApp = cardApp(agent.id);
     let carried: Anchor | undefined;
     const shown = messages.map((m): SessionMessage => {
@@ -556,6 +559,11 @@ export function createAgents(opts: AgentsApiOptions): Agents {
       return { ...m, ...said };
     });
     return { messages: transcriptCards(shown, cardsApp ? cardLink(cardsApp, local) : null), context: storedAnchor(agent.id, sid) ?? carried ?? null };
+  };
+  /** What the search index kept of a session, for one its runtime has no transcript of any more. */
+  const storedText = (agent: string, sid: string) => {
+    const messages = opts.index?.stored(agent, sid);
+    return messages ? { messages, context: storedAnchor(agent, sid) ?? null, archivedText: true as const } : null;
   };
   /** The page context recorded with a session, cleaned again as it is read. */
   const storedAnchor = (agent: string, sid: string): Anchor | undefined => {
@@ -773,6 +781,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         // What the person changed through the last turn's cards goes before the message (docs/chat-cards.md).
         const changes = cards.changesNote(agent.id, sessionId);
         let run;
+        let current = fork ? undefined : sessionId;
         const release = await opts.holdApp?.(agent.app);
         try {
           run = runs.start({
@@ -783,11 +792,14 @@ export function createAgents(opts: AgentsApiOptions): Agents {
             ...(changes || stamp || anchor || attach ? { message } : {}),
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
             turn: { message: [anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt: agent.systemPrompt, allowedTools: traits?.manifestTools ? agent.tools : [], ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), cwd: agent.cwd, env },
-            // A fork is a session of its own beside the one it copied, which it names as its parent.
+            // A fork is a session of its own beside the one it copied, which it names as its parent. A runtime that reports
+            // another id later (a turn it starts by itself) renames the session it is on now, not the one the turn began with.
             onSession: (sid) => {
               const cwd = developer ? agent.cwd : undefined;
-              if (fork) sessions.record(agent.id, sid, undefined, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, sessionId, cwd);
-              else sessions.record(agent.id, sid, sessionId, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, undefined, cwd, anchor ? JSON.stringify(anchor) : undefined);
+              const now = current;
+              current = sid;
+              if (fork && now === undefined) sessions.record(agent.id, sid, undefined, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, sessionId, cwd);
+              else sessions.record(agent.id, sid, now, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, undefined, cwd, anchor ? JSON.stringify(anchor) : undefined);
               // A fork is a conversation of its own: the Develop session goes on with the one it copied.
               if (developId !== undefined && (!fork || developFork)) opts.develop?.sessionStarted(developId, sid);
             },
@@ -943,12 +955,14 @@ export function createAgents(opts: AgentsApiOptions): Agents {
 
     "/api/agents/:app/:agent/sessions/:sid": {
       GET: wrap(async (req, server) => {
-        const agent = await identify(req.params.app ?? "", req.params.agent ?? "");
         const sid = req.params.sid ?? "";
         if (!SESSION_ID_RE.test(sid)) return error(400, "invalid session id");
-        const restored = await sessionTranscript(agent, sid, isLocal(req, server));
-        if (!restored) return error(404, "transcript not found");
-        return json({ ok: true, messages: restored.messages, context: restored.context });
+        // An agent that is gone (its app uninstalled) leaves its conversations readable from the stored text.
+        const id = `${req.params.app}/${req.params.agent}`;
+        const agent = await identify(req.params.app ?? "", req.params.agent ?? "").catch((e: unknown) => { if (e instanceof NotFound) return null; throw e; });
+        const restored = agent ? await sessionTranscript(agent, sid, isLocal(req, server)) : storedText(id, sid);
+        if (!restored) return error(404, agent ? "transcript not found" : `unknown agent: ${id}`);
+        return json({ ok: true, ...restored });
       }),
     },
 
