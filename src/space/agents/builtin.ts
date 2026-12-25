@@ -77,7 +77,7 @@ export function spaceAgentView(runtimes?: RuntimeRegistry, defaultModel?: string
     title: "Space Assistant",
     description: "The workspace assistant: knows the apps, reads their manifests and files, helps operate the space.",
     i18n: { zh: { title: "空间助手", description: "工作区助手：了解各个应用，读取它们的清单和文件，协助运维这个空间。" } },
-    avatar: "/assistant.svg",
+    avatar: avatarOf(ASSISTANT_NAME),
     appIcon: "✨",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
     ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
