@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { canonicalItems, conversationTabs, groupAgents, groupById, groupOf, preferredMachine } from "./agent-groups.ts";
+import { byUse, canonicalItems, conversationTabs, groupAgents, groupById, groupOf, preferredMachine } from "./agent-groups.ts";
 import type { AgentInfo } from "./api.ts";
 
 const agent = (id: string, peer?: string): AgentInfo => {
@@ -96,5 +96,28 @@ describe("agent groups", () => {
     const groups = groupAgents([local, david, eric]);
     const items = ["app:notes", "agent:david/space-ops/engineer", "builtin:inbox", "agent:space-ops/engineer", "agent:eric/space-ops/engineer", "agent:gone/x/y"];
     expect(canonicalItems(items, groups)).toEqual(["app:notes", "agent:space-ops/engineer", "builtin:inbox", "agent:gone/x/y"]);
+  });
+});
+
+describe("byUse", () => {
+  const DAY = 86_400_000;
+  const now = 100 * DAY;
+  const groups = ["a", "b", "c", "d", "e"].map((n) => ({ key: `x/${n}` }));
+  const talks = (n: string, count: number, daysAgo: number, parentId: string | null = null) => Array.from({ length: count }, () => ({ agent: `x/${n}`, parentId, lastActiveAt: now - daysAgo * DAY }));
+  const order = (t: ReturnType<typeof talks>, top = 3, keep: string[] = []) => byUse(groups, t, now, top, keep).map((g) => g.key.slice(2)).join("");
+
+  test("the more and the later used first, the others in their order", () => {
+    expect(order([])).toBe("abcde");
+    expect(order([...talks("c", 2, 0), ...talks("e", 3, 0)])).toBe("ecabd");
+    // Ten a long time ago are less than two of today.
+    expect(order([...talks("d", 10, 60), ...talks("b", 2, 0)])).toBe("bdace");
+  });
+  test("what another agent started is not the person's use", () => {
+    expect(order(talks("e", 9, 0, "parent"))).toBe("abcde");
+  });
+  test("the kept ones stand among the first, the least used give way", () => {
+    expect(order([...talks("c", 2, 0), ...talks("d", 1, 0)], 3, ["x/e"])).toBe("cdeab");
+    expect(order(talks("c", 2, 0), 3, ["x/c", "x/a"])).toBe("cabde");
+    expect(order(talks("c", 2, 0), 2, ["x/d", "x/e"])).toBe("decab");
   });
 });

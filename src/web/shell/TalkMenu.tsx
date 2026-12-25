@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Glyph } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
+import { pageZoom } from "../zoom.ts";
 
 /** One line of a menu; `sub` opens in the menu's place, with a way back. */
 export type TalkMenuItem = {
@@ -17,11 +18,21 @@ export type TalkMenuItem = {
   onPick?: () => void;
 };
 
-/** A button and the menu under it (or over it, with `up`): arrows, Escape, a click outside. */
-export function TalkMenu({ label, button, items, foot, className = "", buttonClass = "tk-quiet", up, align = "start", disabled, at = null, onAt }: {
+/** Below this the menu opens to the other side of its button, where that has more room. */
+const LOW = 200;
+/** The side a menu opens to and the height it has there, from the room over and under its button. */
+export function menuRoom(over: number, under: number, up: boolean): { up: boolean; height: number } {
+  const side = up ? over >= LOW || over >= under : under < LOW && over > under;
+  return { up: side, height: Math.max(0, Math.floor(side ? over : under)) };
+}
+
+/** A button and the menu under it (or over it, with `up`): arrows, Escape, a click outside. It stays inside the window and scrolls. */
+export function TalkMenu({ label, button, items, first, foot, className = "", buttonClass = "tk-quiet", up, align = "start", disabled, at = null, onAt }: {
   label: string;
   button: ReactNode;
   items: TalkMenuItem[];
+  /** Only this many at first; "More" shows the rest under them. */
+  first?: number;
   foot?: ReactNode;
   className?: string;
   buttonClass?: string;
@@ -44,7 +55,26 @@ export function TalkMenu({ label, button, items, foot, className = "", buttonCla
   const rows = () => [...(root.current?.querySelectorAll<HTMLButtonElement>(".tk-menu button:not(:disabled)") ?? [])];
   const open = page !== null;
   const parent = items.find((i) => i.key === page && i.sub);
-  const shown = parent?.sub?.items ?? items;
+  const [whole, setWhole] = useState(false);
+  // One row behind "More" would take the place "More" has.
+  const cut = !parent && !whole && first !== undefined && items.length > first + 1;
+  const shown = parent?.sub?.items ?? (cut ? items.slice(0, first) : items);
+  const [room, setRoom] = useState<{ up: boolean; height: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!open) return setWhole(false);
+    const measure = () => {
+      const r = trigger.current?.getBoundingClientRect();
+      const gap = 12;
+      if (r) setRoom(menuRoom(r.top / pageZoom() - gap, (innerHeight - r.bottom) / pageZoom() - gap, !!up));
+    };
+    measure();
+    addEventListener("resize", measure);
+    return () => removeEventListener("resize", measure);
+  }, [open, up]);
+  useEffect(() => {
+    // The first of those "More" brought, in the place it had.
+    if (whole && first !== undefined) rows()[first]?.focus({ preventScroll: true });
+  }, [whole]);
   useEffect(() => {
     if (!open) return;
     const all = rows();
@@ -80,7 +110,7 @@ export function TalkMenu({ label, button, items, foot, className = "", buttonCla
         {button}
       </button>
       {open && (
-        <div className={`tk-menu${up ? " up" : ""} ${align}`} role="menu" aria-label={parent?.label ?? label}>
+        <div className={`tk-menu${(room?.up ?? up) ? " up" : ""} ${align}`} style={room ? { maxHeight: `min(480px, ${room.height}px)` } : undefined} role="menu" aria-label={parent?.label ?? label}>
           {parent && (
             <button type="button" role="menuitem" className="tk-menu-row tk-menu-back" aria-label={t("talk.back")} onClick={() => setPage("")}>
               <Glyph name="back" size={14} /> <span className="tk-menu-label">{parent.label}</span>
@@ -99,6 +129,12 @@ export function TalkMenu({ label, button, items, foot, className = "", buttonCla
               {i.selected && <Glyph name="check" size={13} weight={1.8} className="tk-menu-check" />}
             </button>
           ))}
+          {cut && (
+            <button type="button" role="menuitem" className="tk-menu-row tk-menu-rest" onClick={() => setWhole(true)}>
+              <span className="tk-menu-label">{t("talk.more")}</span>
+              <small>{items.length - first}</small>
+            </button>
+          )}
           {(parent?.sub ? parent.sub.foot : foot) && <p className="tk-menu-foot">{parent?.sub ? parent.sub.foot : foot}</p>}
         </div>
       )}
