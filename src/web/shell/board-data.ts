@@ -22,6 +22,7 @@ const newsShape: Decoder<BoardNews> = tagged("type", {
   dashboards: object({ type: (): "dashboards" => "dashboards" }),
   component: object({ type: (): "component" => "component", id: string, version: nullable(number) }),
   state: object({ type: (): "state" => "state", id: string, rev: number, by: nullable(string) }),
+  interface: object({ type: (): "interface" => "interface", rev: number }),
 });
 
 type Listener = { news: (n: BoardNews) => void; again: () => void };
