@@ -4,6 +4,7 @@
  * what can stand beside a conversation.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { ConversationView } from "../../space/conversations/types.ts";
 import { type SessionHit, getJson } from "../api.ts";
 import { markWords, searchWords } from "../chat-search.ts";
 import { Glyph } from "../Glyph.tsx";
@@ -13,6 +14,7 @@ import { useShell } from "./context.ts";
 import { type Entry, EntryIcon, talkEntry } from "./entries.tsx";
 import { StateMark } from "./Rail.tsx";
 import { type SearchRow, hitRows, searchRows } from "./search-rules.ts";
+import { readArchived } from "./shell-data.ts";
 import { markOf, railConversations } from "./shell-rules.ts";
 
 const WAIT_MS = 200;
@@ -29,7 +31,13 @@ export default function Search({ entries, pins, beside, onPick, onClose }: {
   onClose: () => void;
 }) {
   const { t } = useLang();
-  const { conversations } = useShell();
+  const { conversations: listed } = useShell();
+  // The shell's list leaves the archived ones out; this is the way back to one.
+  const [archived, setArchived] = useState<ConversationView[]>([]);
+  useEffect(() => {
+    void readArchived().then(setArchived, () => {});
+  }, []);
+  const conversations = useMemo(() => [...listed, ...archived.filter((c) => !listed.some((x) => x.id === c.id))], [listed, archived]);
   const [q, setQ] = useState("");
   const [at, setAt] = useState(0);
   const [found, setFound] = useState<SessionHit[]>([]);
@@ -53,7 +61,7 @@ export default function Search({ entries, pins, beside, onPick, onClose }: {
 
   const rows = useMemo(() => {
     const untitled = t("shell.untitled");
-    const talks = [...conversations].filter((c) => !c.archived).sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+    const talks = [...conversations].sort((a, b) => Number(a.archived) - Number(b.archived) || b.lastActiveAt - a.lastActiveAt);
     const fits = (e: Entry) => !beside || e.kind === "app" || e.kind === "talk";
     const recent = railConversations(conversations).sort((a, b) => Number(markOf(b, conversations) === "needs-you") - Number(markOf(a, conversations) === "needs-you"));
     const idle = beside ? entries.filter((e) => e.kind === "app") : [...recent.slice(0, RECENT).map((c) => talkEntry(c, untitled)), ...pins];
@@ -115,7 +123,7 @@ export default function Search({ entries, pins, beside, onPick, onClose }: {
 function FoundEntry({ entry: e, snippet, words }: { entry: Entry; snippet: string | undefined; words: string }) {
   const { t } = useLang();
   const { conversations } = useShell();
-  const talk = e.kind === "talk" ? conversations.find((c) => c.id === e.id) : undefined;
+  const talk = e.kind === "talk" ? conversations.find((c) => c.id === e.id && !c.archived) : undefined;
   return (
     <>
       <EntryIcon entry={e} />
@@ -128,7 +136,7 @@ function FoundEntry({ entry: e, snippet, words }: { entry: Entry; snippet: strin
         )}
       </span>
       {e.peer && <span className="sh-machine">{e.peer}</span>}
-      {talk ? <StateMark mark={markOf(talk, conversations)} /> : <span className="sh-machine">{t(`shell.kind.${e.kind}`)}</span>}
+      {talk ? <StateMark mark={markOf(talk, conversations)} /> : <span className="sh-machine">{t(e.kind === "talk" ? "shell.archived" : `shell.kind.${e.kind}`)}</span>}
     </>
   );
 }

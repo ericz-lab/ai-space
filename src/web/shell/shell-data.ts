@@ -52,6 +52,9 @@ export const dashboardMade: Decoder<DashboardView> = (raw, path) => dashboard(fi
 
 const read = async <T>(path: string, d: Decoder<T>): Promise<T> => decodeValue(await getJson<unknown>(path), d, path);
 
+/** The archived conversations of every machine, which the shell's own list leaves out. */
+export const readArchived = async () => (await read("/api/conversations?archived=1", conversationList)).conversations.filter((c) => c.archived);
+
 /** How often the conversations are asked for besides the stream: what another machine's stream missed, or all of it when none answers. */
 export const CONVERSATIONS_MS = 20_000;
 /** News that come together are one read. */
