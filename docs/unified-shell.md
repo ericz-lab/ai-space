@@ -1,6 +1,6 @@
 # One entry: conversations, apps and dashboards in one shell
 
-Status: proposal, nothing built. It replaces the panel's front end and the way conversations are kept; the Server's other services stay. Written after reading Pi Roam's source and docs ([What Pi Roam does](#what-pi-roam-does)).
+Status: the parts of phases 1 to 4 are in place, and a browser gets the shell at `/`; the old panel is at `/classic` ([Where each one opens](#where-each-one-opens)). Sections titled "As built" say what is there, the rest is the plan as it was made. It replaces the panel's front end and the way conversations are kept; the Server's other services stay. Written after reading Pi Roam's source and docs ([What Pi Roam does](#what-pi-roam-does)).
 
 ## The problem
 
@@ -84,6 +84,35 @@ Read at `earendil-works/pi` commit `cd9c7cd` (2026-12-25), `apps/roam`; MIT lice
 - **Phone.** One pane at a time, the rail as a drawer and the tabs as a row above, as Develop does today.
 
 Orders' voice capture, schedules, goals and races stay features of the Server. A captured order becomes a message in a Space conversation, chosen by the same topic routing.
+
+### Where each one opens
+
+One page, `index.html`, answers `/`, `/next` and `/classic`, and `src/web/front.ts` decides which front end it draws before the first render:
+
+| Address | A browser | The desktop client, the iPhone and Android clients |
+| --- | --- | --- |
+| `/` | the shell | the old panel: their native parts talk to it |
+| `/classic` | the old panel | the old panel |
+| `/next` | the shell, its address turned into `/` | the shell |
+
+The desktop client is told by `data-panel-host="desktop"` on the root, the phone clients by `AISpaceMobile/` in the user agent. Settings › General has the way from each to the other: "Classic panel" in the shell, "New panel" at `/classic`; neither row shows in a client.
+
+Addresses made for the old panel ([panel links](panel.md#panel-links), [built-in pages](panel.md#built-in-pages)) keep working at `/`, in a notification, an order's link or a bookmark, and when one is clicked in the shell (`oldLink` and `oldAddress` in `src/web/shell/shell-rules.ts`):
+
+| Old address | In the shell |
+| --- | --- |
+| `#inbox`, `#settings`, `#settings=<section>`, `/?page=inbox`, `/?page=settings&section=<section>` | `#/inbox`, `#/settings/<section>` |
+| `#store`, `#shortcuts`, `#terminal`, `#desktop`, `#pages`, and their `/?page=` | `#/tool/<name>`; `run=` is kept for Shortcuts |
+| `#orders`, `#order=<id>`, `#group=<id>`, `/?page=orders&order=<id>` | `#/tool/orders`, `/<id>`, `/group-<id>` |
+| `#develop`, `#develop=<id>` | `#/tool/develop`, `/<id>` |
+| `#chat=<agent>&text=…` | a new conversation with that agent, the text in its box, not sent |
+| `/?page=chat&agent=<id>&session=<sid>` | that conversation; `/classic?page=chat…` when the list does not hold it |
+| `#library`, `#screen`, `#screen=1` | All; the start |
+| `#screen=2` and on, `#new-screen` | `/classic#…`: a screen of one's own has no page here |
+
+At `/classic` the links made for `/` are taken to `/classic` as they are clicked, so a person who chose the old panel stays in it.
+
+Both front ends are in one bundle. The shell draws most of the old windows inside itself, so leaving the old panel out of it would save 39 kB of 598 kB (minified, gzip) and cost a second build.
 
 ### As built: the conversation
 
@@ -244,13 +273,13 @@ Nothing about how a person reaches a Space changes: the tunnel, sign-in, the mes
 | `src/space/conversations/` | the record, places, the merged list, its routes |
 | `src/space/components/` | made components: versions, state, the frame |
 | `src/space/dashboards/` | dashboards and the move from screens |
-| `src/web/shell/` | the new shell, served at `/next` until it replaces `/` |
+| `src/web/shell/` | the shell, at `/` ([Where each one opens](#where-each-one-opens)) |
 
 The transcript, composer and panels move out of `src/web/develop/` to where both can import them. No new repository and no new dependency.
 
 ## Phases
 
-Each phase is usable by itself and can be the last one.
+Each phase is usable by itself and can be the last one. Of phase 5, `/` is the shell in a browser; the old windows stay at `/classic` and in the clients until those have moved, and nothing of theirs is deleted yet.
 
 | | What | Done when |
 | --- | --- | --- |

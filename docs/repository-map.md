@@ -981,6 +981,7 @@ The web UI, bundled by Bun's HTML import:
 - `styles.test.ts` (one spinner keyframe, no outline taken away without a ring)
 - `screens.ts` (screen operations: seed, pin, unpin, move, add, rename, remove, search match; the built-ins, `BUILTINS`, and `BUILTIN_PAGES`, each one's title, blurb and fallback icon)
 - `storage.ts` (this browser's `localStorage` behind one guard: `stored.get`/`set`/`remove` and `getJson`/`setJson`, where refused storage reads nothing and keeps nothing; `browserStorage()` for code that takes a storage to test with; every key keeps the name it was first saved under)
+- `front.ts` (which front end a document shows, the shell or the old panel at `/classic`, by its path, the user agent and the host's mark) with `front.test.ts`
 - `panel-link.ts` (links that open one of the panel's windows by the address's fragment, `#inbox`, `#chat=<app>/<agent>&text=`, as the desktop client opens them)
 - `Library.tsx` (every app, agent and widget with search, kind filter and Add)
 - `ScreenNav.tsx` (the edges, the dock, a phone's row of the same buttons at the top of the page, and the first-use hint)
@@ -1081,7 +1082,7 @@ The Develop page's conversation (docs/develop.md#transcript); the turn model its
 
 ### src/web/shell/
 
-The unified shell (docs/unified-shell.md), served at `/next` by the panel's own bundle: a rail, one page, and a pane beside it. The older windows are drawn inside it through `PageContext`'s `embedded` (`src/web/page-context.ts`).
+The unified shell (docs/unified-shell.md), what a browser gets at `/`, in one bundle with the old panel (`/classic`): a rail, one page, and a pane beside it. The older windows are drawn inside it through `PageContext`'s `embedded` (`src/web/page-context.ts`).
 
 - `Shell.tsx` (the frame: the route in the fragment, the old panel's links, what the lists give the regions, the keys, dialogs and notices), `context.ts` (`useShell`, what a region reads and asks for), `route.ts` (routes, their fragments, the pane's tabs)
 - `shell-data.ts` (apps, agents, conversations with their stream, dashboards and the rail, read and kept fresh), `entries.tsx` (everything that can be opened as one list, and its icon)
