@@ -66,8 +66,8 @@ test("an app's token runs its own agent with its skills in the prompt, and nobod
 console.log(JSON.stringify({type:"system",subtype:"init",session_id:sid}));
 console.log(JSON.stringify({type:"assistant",message:{content:[{type:"text",text:args[args.indexOf("--append-system-prompt")+1]+" AGENT="+process.env.SPACE_AGENT_ID+" API="+process.env.SPACE_API_URL+" PATH="+process.env.PATH+";"}]}}));
 console.log(JSON.stringify({type:"result",session_id:sid,is_error:false}));`);
-  // What the app's .env says about the Space, such as another Space's address, is not where its agent's commands go.
-  await Bun.write(join(f.board, ".env"), "SPACE_API_URL=http://127.0.0.1:8700\n");
+  // What the app's .env says about the Space, such as another Space's address or `space` command before this one's, is not where its agent's commands go.
+  await Bun.write(join(f.board, ".env"), `SPACE_API_URL=http://127.0.0.1:8700\nPATH=/usr/bin${delimiter}${join(SPACE_ROOT, "bin")}\n`);
   const registry = new AppRegistry();
   for (const d of [f.board, f.news, join(f.ws.apps, "other")]) await registry.set(await loadManifest(d));
   const db = new Database(":memory:");

@@ -777,7 +777,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         if (opts.apiUrl) env.SPACE_API_URL = opts.apiUrl;
         const path = pathOf(env);
         const bin = join(SPACE_ROOT, "bin");
-        if (path !== undefined && !path.split(delimiter).includes(bin)) env = withPath(env, `${bin}${delimiter}${path}`);
+        if (path !== undefined && path.split(delimiter)[0] !== bin) env = withPath(env, `${bin}${delimiter}${path}`);
         // A turn of an agent that may delegate gets its run token (docs/orders.md#who-may-call), and a delegate's turn
         // one for `space worktree` (docs/worktrees.md#who-may-call); no other turn does.
         delete env.SPACE_RUN_TOKEN;
