@@ -207,6 +207,8 @@ export class RaceService {
   private readonly store: RaceStore;
   private readonly log: (line: string) => void;
   private readonly listeners = new Set<(id: number) => void>();
+  /** Races whose one message is on its way. */
+  private readonly delivering = new Set<number>();
 
   constructor(private readonly opts: RaceServiceOptions) {
     this.store = opts.store;
@@ -389,7 +391,10 @@ export class RaceService {
       this.changed(id);
       return;
     }
-    this.opts.delegations.trackDelivery(this.deliver(id));
+    // After a restart the last racer's end and `start` both come here: one delivery, or its message goes twice.
+    if (this.delivering.has(id)) return;
+    this.delivering.add(id);
+    this.opts.delegations.trackDelivery(this.deliver(id).finally(() => this.delivering.delete(id)));
   }
 
   private async deliver(id: number): Promise<void> {
