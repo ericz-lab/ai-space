@@ -64,11 +64,11 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/components/` - components agents make; docs/dashboards.md
 - `src/space/conversations/` - the conversation list; docs/unified-shell.md
 - `src/space/dashboards/` - dashboards and the rail; docs/dashboards.md
-- `src/space/deploy/` - the `deploy:` manifest section and `space app deploy`; docs/app-spec.md
+- `src/space/deploy/` - `space app deploy`; docs/app-spec.md
 - `src/space/desktop/` - another machine's screen; docs/desktop.md
 - `src/space/develop/` - the Develop page's data; docs/develop.md
 - `src/space/feedback/` - Fix this and the Fix Engineer; docs/feedback.md
-- `src/space/gateway/` - the built-in model gateway; docs/model-gateway.md
+- `src/space/gateway/` - the model gateway; docs/model-gateway.md
 - `src/space/interface/` - the shell's look, layout and parts; docs/interface.md
 - `src/space/livedesk/` - Live Desk; docs/livedesk.md
 - `src/space/logs/` - an app's log; docs/cli.md
@@ -76,7 +76,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/mesh/` - the private network (Tailscale); docs/mesh.md
 - `src/space/model/` - model calls and the usage ledger; docs/model.md
 - `src/space/notify/` - chat notifications; docs/notify.md
-- `src/space/orders/` - orders, the Director and the command desk; docs/orders.md
+- `src/space/orders/` - orders and the Director; docs/orders.md
 - `src/space/packages/` - app packages and the catalog; docs/app-packages.md
 - `src/space/pages/` - W-Pages, web pages built in; docs/pages.md
 - `src/space/panel/` - the panel's server side; docs/panel.md
@@ -86,7 +86,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/router/` - a hostname for every app; docs/router.md
 - `src/space/runtimes/` - AI runtimes (agent CLIs); docs/runtimes.md
 - `src/space/scheduler/` - scheduled and event-driven tasks; docs/scheduler.md
-- `src/space/services/` - app service supervision, ai-space's own service; docs/supervision.md
+- `src/space/services/` - supervises app services and ai-space; docs/supervision.md
 - `src/space/shortcuts/` - command box actions; docs/shortcuts.md
 - `src/space/speech/` - speech for apps and the panel; docs/speech.md
 - `src/space/storage/` - per-app storage, backups; docs/storage.md, docs/backup.md
@@ -95,6 +95,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/space/usage/` - opens and time in use; docs/usage.md
 - `src/space/worktrees/` - a task's git worktree; docs/worktrees.md
 - `src/web/` - the web panel (React); docs/panel.md, docs/i18n.md
+- `src/web/app-bar/` - the system bar's script; docs/app-spec.md
 - `src/web/assistant-widget/` - app pages' assistant; docs/assistant.md
 - `src/web/chat-widget/` - the chat widget apps embed; docs/chat.md
 - `src/web/develop/` - the Develop page; docs/develop.md
