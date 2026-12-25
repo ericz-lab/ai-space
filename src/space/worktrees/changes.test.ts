@@ -296,7 +296,7 @@ describe("the routes", () => {
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
   };
   beforeAll(() => {
-    const runs: Record<string, WorktreeCaller | "stale"> = { srt_own: { topicId: 7, delegationId: 3, agent: "space/engineer" }, srt_other: { topicId: 9, delegationId: null, agent: "space/engineer" }, srt_old: "stale" };
+    const runs: Record<string, WorktreeCaller | "stale"> = { srt_own: { topicId: 7, delegationId: 3, agent: "space/engineer" }, srt_other: { topicId: 9, delegationId: null, agent: "space/engineer" }, srt_chat: { topicId: null, delegationId: null, agent: "space/assistant" }, srt_old: "stale" };
     const routes = createChangesRoutes({
       service,
       comments,
@@ -319,7 +319,8 @@ describe("the routes", () => {
   });
 
   test("comments are the person's: add, edit, send, delete; a turn's token is refused", async () => {
-    expect((await call(`/api/worktrees/${w.id}/comments`, "GET", { authorization: "Bearer srt_own" })).status).toBe(403);
+    for (const t of ["srt_own", "srt_chat"]) expect((await call(`/api/worktrees/${w.id}/comments`, "GET", { authorization: `Bearer ${t}` })).status).toBe(403);
+    expect((await call(`/api/worktrees/${w.id}/diff`, "GET", { authorization: "Bearer srt_chat" })).status).toBe(200);
     const add = await call(`/api/worktrees/${w.id}/comments`, "POST", owner, { path: "app.ts", side: "new", start: 11, body: "why this line?" });
     expect(add.status).toBe(201);
     const c = add.body.comment as CommentView;

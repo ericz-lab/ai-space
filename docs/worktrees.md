@@ -88,7 +88,7 @@ The routes are under the gate's `self` policy and check their callers, like the 
 
 - **The owner** (the panel, the operator's token; under `SPACE_AUTH=builtin` the owner's session) reads, adds and removes every worktree, and may give `topic` when adding.
 - **A turn's run token.** Every conversation has one ([orders.md](orders.md#who-may-call)). `DelegationService.bindingOf` binds it: a delegate's to its delegation and the topic of the conversation all of it started from; a topic lead's to its own session's topic. What such a turn adds carries that topic, delegation and agent (it cannot give another `topic`: 403); it lists, reads and removes only the worktrees of its topic, or of its delegation when it has no topic (403 for another's). The sweep is the owner's. A token whose turn ended is 401.
-- **A turn of neither** (a chat with Space Assistant or an app's agent) reaches the routes as the person's own shell does: the same command there needs no token on this machine.
+- **A turn of neither** (a chat with Space Assistant or an app's agent) reaches every worktree, as `space worktree` in the person's own shell does; what it adds carries its agent. What is the person's alone (the sweep, the comments on a diff, sending a pull request's checks or comments) is refused to it as to every turn.
 - An app's token is refused (403).
 
 The Engineer may run `space worktree add`, `ls` and `show` without an approval (`ENGINEER_TOOLS`, Claude Code's allowed tools); `rm` stays under its permission setting, since `--force` loses files.

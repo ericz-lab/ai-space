@@ -865,17 +865,10 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     },
     publish: publishSpace,
   });
-  /** The worktree routes' caller from a bearer token: a running turn bound to its topic and delegation, `stale`, or none. */
+  /** The worktree routes' caller from a bearer token: a running turn with its topic and delegation, if any; `stale`, or none. */
   const worktreeCaller = (token: string) => {
     const run = runTokens.callerOf(token);
-    if (run === undefined || run === "stale") return run;
-    const binding = delegations.bindingOf(run);
-    return binding.topicId === null && binding.delegationId === null ? undefined : binding;
-  };
-  /** The worktree routes' owner: also a turn of neither a topic nor a delegation, which reaches them as the person's shell does (docs/worktrees.md#who-may-call). */
-  const worktreeOwner = (refusal: string) => {
-    const owner = selfOwner(refusal);
-    return async (req: Request) => (runTokens.known(bearer(req) ?? "") ? undefined : owner(req));
+    return run === undefined || run === "stale" ? run : delegations.bindingOf(run);
   };
   // The models a team member, and an order topic, may take: this Space's chat runtimes and tiers.
   const chatModelOptions = () => runtimes.tierOptions().filter((o) => o.capabilities.chat).map(({ value, runtime, tier, model, unavailable }) => ({ value, runtime, tier, model, ...(unavailable ? { unavailable } : {}) }));
@@ -1278,20 +1271,20 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["self", createWorktreeRoutes({
         service: worktrees,
         runCaller: worktreeCaller,
-        owner: worktreeOwner("worktrees are the owner's or the turn's that works in them"),
+        owner: selfOwner("worktrees are the owner's or the turn's that works in them"),
       })],
       ["self", createWorktreePrRoutes({
         prs: worktreePrs,
         worktree: (id) => worktrees.get(id),
         runCaller: worktreeCaller,
-        owner: worktreeOwner("a worktree's pull request is the owner's or the turn's that works in it"),
+        owner: selfOwner("a worktree's pull request is the owner's or the turn's that works in it"),
       })],
       // A worktree's diff and the person's comments on it (docs/worktrees.md#changes), the same callers.
       ["self", createChangesRoutes({
         service: worktrees,
         comments: worktreeComments,
         runCaller: worktreeCaller,
-        owner: worktreeOwner("a worktree's changes are the owner's or the turn's that works in them"),
+        owner: selfOwner("a worktree's changes are the owner's or the turn's that works in them"),
       })],
       ["owner", createLogsRoutes({ template: config.serviceLogs, token: config.apiToken, knownApp: (app) => Boolean(registry.get(app)), ...(logsToFile() && !env.SPACE_SERVICE_LOGS?.trim() ? { spaceTemplate: `tail -n {lines} {follow} '${join(ws.logs, "space.log").replace(/'/g, `'\\''`)}'` } : {}), ...(supervisor.mode !== "space" ? {} : manager instanceof Launchctl ? { appTemplate: manager.logsTemplate() } : { unitOf: (app: string) => manager.unitName(app) }) })],
       ["owner", createServiceRoutes({ supervisor, hasService: (app) => { const e = registry.get(app); return e ? Boolean(e.manifest.service) : undefined; }, manifest: (app) => registry.get(app)?.manifest })],
