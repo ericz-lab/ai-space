@@ -25,6 +25,8 @@ export type PeerSnapshot = {
   services: ServiceView[];
   widgets: WidgetView[];
   agents: AgentView[];
+  /** The assistants of the peer's apps that declare no agent (agents/implicit.ts); absent from an older peer, which has none. */
+  implicitAgents?: AgentView[];
   /** Whether the peer offers a terminal to the hub (docs/terminal.md). */
   terminal: boolean;
   /** Whether the peer offers its screen to the hub (docs/desktop.md); absent or false from an older peer. */
@@ -398,6 +400,7 @@ export function parseSnapshot(j: unknown): PeerSnapshot {
     services: o.services as ServiceView[],
     widgets: o.widgets as WidgetView[],
     agents: o.agents as AgentView[],
+    ...(Array.isArray(o.implicitAgents) ? { implicitAgents: o.implicitAgents as AgentView[] } : {}),
     terminal: o.terminal === true,
     desktop: o.desktop === true,
     pages: o.pages === true,

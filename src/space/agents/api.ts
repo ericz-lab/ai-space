@@ -539,7 +539,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
       const view = own ? implicitView(manifest, { runtime: own.slice(0, own.indexOf("/")), modelOptions: chatOptions(opts.runtimes) }) : undefined;
       if (view) agents.push(view);
     }
-    agents.push(...(opts.peers?.agents(hidden) ?? []));
+    agents.push(...(opts.peers?.agents(hidden) ?? []), ...(q.implicit ? opts.peers?.implicitAgents(hidden) ?? [] : []));
     const icons = opts.icons && q.icons ? await opts.icons.overrides() : undefined;
     // The Developer works only on the Develop page (docs/develop.md#usage-and-status): not in the Chat window, not a
     // tile of its own, not a peer's to a hub. The page asks for it with `develop=1`, this Space's own only.

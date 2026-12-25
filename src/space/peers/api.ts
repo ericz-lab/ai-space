@@ -1,3 +1,4 @@
+import { IMPLICIT_NAME } from "../agents/implicit.ts";
 import type { LayoutStore } from "../panel/layout.ts";
 import type { AppRegistry } from "../panel/registry.ts";
 import type { PeerHub } from "./hub.ts";
@@ -167,6 +168,11 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
         const target = req.params.app;
         const granted = !!caller && !!target && target !== SPACE_APP && !!opts.agentCallers?.includes(caller);
         if (caller !== null && !granted) return error(403, "an app may reach a peer's agents only when the operator lists it in SPACE_AGENT_CALLERS");
+        // The request arrives there as this hub's owner, and an app's implicit assistant (agents/implicit.ts) is the owner's
+        // only: an `assistant` the peer does not list as declared may be one.
+        const name = req.params.agent;
+        const declared = opts.hub.get(req.params.peer ?? "")?.snapshot?.agents.some((a) => a.app === target && a.name === name);
+        if (caller !== null && name === IMPLICIT_NAME && !declared) return error(403, "this app's assistant answers its owner only");
       }
       return proxy(timeoutMs)(req, server);
     };

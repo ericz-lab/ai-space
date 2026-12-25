@@ -3,7 +3,7 @@ import type { WidgetView } from "../panel/widgets.ts";
 import type { AppCapabilities } from "../bus/bus.ts";
 import { PeerClient, type PeerClientOptions, type PeerHealth, type PeerStatus } from "./client.ts";
 import type { PeerConfig } from "./config.ts";
-import { mergeAgents, mergeApps, mergeServices, mergeWidgets } from "./merge.ts";
+import { mergeAgents, mergeApps, mergeImplicitAgents, mergeServices, mergeWidgets } from "./merge.ts";
 
 /**
  * Every configured peer, in name order, and the merged views the panel lists
@@ -118,6 +118,11 @@ export class PeerHub {
 
   agents(hidden: Set<string>): AgentView[] {
     return this.collect((c) => mergeAgents(c.name, c.snapshot!, hidden, c.health() !== "ok"));
+  }
+
+  /** The assistants of the peers' apps that declare no agent, apart from `agents`: only a list that asks gets them. */
+  implicitAgents(hidden: Set<string>): AgentView[] {
+    return this.collect((c) => mergeImplicitAgents(c.name, c.snapshot!, hidden, c.health() !== "ok"));
   }
 
   widgets(hidden: Set<string>): WidgetView[] {

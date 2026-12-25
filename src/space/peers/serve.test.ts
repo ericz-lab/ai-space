@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { parseSnapshot } from "./client.ts";
+import { mergeAgents, mergeImplicitAgents } from "./merge.ts";
 import { createPeerServeHandlers, type PeerRoutes } from "./serve.ts";
 
 type Call = (req: Request & { params: Record<string, string> }, server: unknown) => Promise<Response>;
@@ -49,4 +51,20 @@ describe("a hub's feedback writes stay with the apps the peer shares", () => {
     await p.call("PUT", "/api/peer/feedback/settings", { mode: "later" });
     expect(p.saved).toEqual([{ enabled: true, apps: { notes: "on" } }, { mode: "later" }]);
   });
+});
+
+test("the assistants of apps without an agent travel beside the agents, so an older hub's list stays as it was", async () => {
+  const agent = (app: string, name: string, extra = {}) => ({ id: `${app}/${name}`, app, name, title: app, avatar: `/api/apps/${app}/icon`, appIcon: "x", ...extra });
+  const list = [agent("notes", "librarian"), agent("gems", "assistant", { implicit: true }), agent("packaged", "assistant", { implicit: true }), agent("far", "assistant", { implicit: true, peer: "other" })];
+  const agents: PeerRoutes = new Proxy({ "/api/agents": { GET: (req: Request) => Response.json({ ok: true, agents: new URL(req.url).searchParams.get("implicit") === "1" ? list : list.slice(0, 1) }) } }, { get: (t, k) => Reflect.get(t, k) ?? (() => new Response()) });
+  const panel: PeerRoutes = new Proxy({}, { get: () => () => Response.json({ ok: true, apps: [], services: [], widgets: [] }) });
+  const routes = createPeerServeHandlers({ name: "box", panel, agents, allowApp: (a) => a !== "packaged" });
+  const get = (routes["/api/peer/snapshot"] as unknown as { GET: Call }).GET;
+  const snap = parseSnapshot(await (await get(Object.assign(new Request("http://box.test/api/peer/snapshot"), { params: {} }), undefined)).json());
+  expect(mergeAgents("box", snap, new Set()).map((a) => a.id)).toEqual(["box/notes/librarian"]);
+  expect(mergeImplicitAgents("box", snap, new Set())).toMatchObject([{ id: "box/gems/assistant", peer: "box", implicit: true, avatar: "/api/peers/box/apps/gems/icon" }]);
+  expect(mergeImplicitAgents("box", snap, new Set(["box/gems"]))).toEqual([]);
+  // An older peer sends no such list.
+  const { implicitAgents: _, ...older } = snap;
+  expect(mergeImplicitAgents("box", older, new Set())).toEqual([]);
 });
