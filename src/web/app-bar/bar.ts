@@ -23,10 +23,10 @@ const style = document.createElement("style");
 // Its place in a grid or a column stays, so the page's layout holds without it.
 style.textContent = '[data-bar="space"] [data-space-bar]{visibility:hidden!important;height:0!important;min-height:0!important;padding-block:0!important;margin-block:0!important;border-block:0!important;overflow:hidden!important}';
 document.head.append(style);
-const look = barTheme(window.name);
-if (look) {
+const first = barTheme(window.name);
+if (first) {
   root.dataset.bar = "space";
-  root.dataset.theme = look;
+  root.dataset.theme = first;
 }
 
 const ids = new WeakMap<Element, string>();
@@ -46,7 +46,7 @@ const clip = (s: string | null | undefined, max: number = BAR_LIMITS.text) => (s
 /** What the control says, a count beside its name kept apart; what the page hides from a screen reader is decoration. */
 const words = (el: HTMLElement): string => {
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), said: string[] = [];
-  while (walk.nextNode()) if (!walk.currentNode.parentElement?.closest('[aria-hidden="true"]')) said.push(walk.currentNode.nodeValue ?? "");
+  while (walk.nextNode()) if (!walk.currentNode.parentElement?.closest('[aria-hidden="true"], [hidden]')) said.push(walk.currentNode.nodeValue ?? "");
   return clip(said.join(" "));
 };
 const labelOf = (el: HTMLElement) => clip(el.getAttribute("aria-label") || words(el) || el.title || el.getAttribute("placeholder"));
@@ -94,6 +94,8 @@ function optionOf(el: HTMLElement): BarOption {
 
 function itemOf(el: HTMLElement): BarItem | null {
   const base = { id: idOf(el), label: labelOf(el), ...(el.matches(OFF) ? { disabled: true } : {}) };
+  // A secret stays in the page, which draws it as dots.
+  if (el instanceof HTMLInputElement && el.type === "password") return null;
   if (el instanceof HTMLInputElement) return { ...base, kind: el.matches(SEARCHES) ? "search" : "field", hint: clip(el.placeholder), value: el.value.slice(0, BAR_LIMITS.value) };
   if (el instanceof HTMLSelectElement) return { ...base, label: labelOf(el), kind: "select", options: [...el.options].slice(0, BAR_LIMITS.options).map((o, i) => ({ id: String(i), label: clip(o.label), on: o.selected, ...(o.disabled ? { disabled: true } : {}) })) };
   if (!el.matches(PARTS)) {
@@ -116,6 +118,23 @@ function itemOf(el: HTMLElement): BarItem | null {
 }
 
 let shell: string | null = null;
+/** The shell's language and theme, once it has said them. */
+let look: { lang: "en" | "zh"; theme: "light" | "dark" } | null = null;
+const wear = () => {
+  if (look) root.dataset.theme = look.theme;
+  return new CustomEvent("space-bar", { detail: look });
+};
+// The shell may answer before the page's own script listens: a listener that comes late hears the present look.
+const listen = window.addEventListener.bind(window);
+window.addEventListener = (type: string, heard: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) => {
+  listen(type, heard as EventListener, options);
+  if (type === "space-bar" && heard && look)
+    queueMicrotask(() => {
+      const said = wear();
+      if (typeof heard === "function") heard.call(window, said);
+      else heard.handleEvent(said);
+    });
+};
 let told = "";
 let timer: ReturnType<typeof setTimeout> | undefined;
 const tell = () => {
@@ -249,13 +268,13 @@ addEventListener("message", (e) => {
   if (!m) return;
   if (m.type === "welcome") {
     if (!shell) help();
-    if (!shell) new MutationObserver(soon).observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden", "disabled", "title", "placeholder", "href", "aria-label", "aria-pressed", "aria-selected", "aria-current", "aria-disabled", "data-space-item"] });
+    if (!shell) new MutationObserver(soon).observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden", "disabled", "title", "placeholder", "href", "aria-label", "aria-pressed", "aria-selected", "aria-current", "aria-disabled", "role", "data-space-item"] });
     clearTimeout(wait);
     shell = e.origin;
     told = "";
     root.dataset.bar = "space";
-    root.dataset.theme = m.theme;
-    dispatchEvent(new CustomEvent("space-bar", { detail: { lang: m.lang, theme: m.theme } }));
+    look = { lang: m.lang, theme: m.theme };
+    dispatchEvent(wear());
     return soon();
   }
   if (m.type === "copied") {
