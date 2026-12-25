@@ -153,7 +153,14 @@
 .tk .orders-pill .orders-pill-text { display: inline; }
 .tk .orders-pill-chev { display: none; }
 .tk .orders-composer .orders-pill-perm .orders-menu { left: 0; right: auto; }
-.tk .orders-menu-opt small { flex: 1 1 auto; }
+/* A level is its name with what it means under it, both whole. */
+.tk .orders-pill-perm .orders-menu { max-height: min(480px, 75vh / var(--sh-zoom)); }
+.tk .orders-pill-perm .orders-menu-opt { display: grid; grid-template-columns: minmax(0, 1fr) 14px; gap: 2px 12px; padding: 8px 10px; }
+.tk .orders-pill-perm .orders-menu-opt > * { grid-column: 1; }
+.tk .orders-pill-perm .orders-menu-label { white-space: normal; }
+.tk .orders-pill-perm .orders-menu-opt small { white-space: normal; text-align: left; font-size: 12px; font-weight: 400; line-height: 1.45; }
+.tk .orders-pill-perm .orders-menu-opt kbd { display: none; }
+.tk .orders-pill-perm .orders-menu-opt .menu-check { grid-area: 1 / 2; }
 /* Send is the page's main action: ink, as every primary button (design-guidelines.md 4.2). */
 .tk .chat-send:not(:disabled) { background: var(--text); color: var(--inverse); }
 .tk .chat-send:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 86%, var(--solid)); }
