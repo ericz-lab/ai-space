@@ -25,7 +25,7 @@ import { asPlatform, safeExternalUrl } from "../shared/platform.ts";
 import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../shared/scheme.ts";
 import { DirectCheck } from "./direct.ts";
 import { applyPatch, parseSettings, serializeSettings, type Settings } from "../shared/settings.ts";
-import { EMPTY_LIVE } from "../shared/live.ts";
+import { EMPTY_LIVE, writeChangesLive } from "../shared/live.ts";
 import { appRoute, SHELL_TAB, type ShellSay } from "../shared/shell-page.ts";
 import type { ClientState, Front } from "../shared/state.ts";
 import { Connections } from "./connections.ts";
@@ -145,6 +145,9 @@ const spaces = new Spaces({
     settlePanel(id);
     publish();
     for (const l of spaceListeners) l(id);
+  },
+  onWrite: (id, path) => {
+    if (writeChangesLive(path)) void spaces.get(id)?.monitor.fresh();
   },
   tabOrigins: (wc) => views.originsOf(wc),
 });
