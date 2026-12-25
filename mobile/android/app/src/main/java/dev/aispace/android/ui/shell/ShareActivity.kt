@@ -70,7 +70,6 @@ import dev.aispace.android.core.SharedCaptureDraft
 import dev.aispace.android.core.SharedUris
 import dev.aispace.android.live.CapturePicture
 import dev.aispace.android.live.SharedCaptureModel
-import dev.aispace.android.ui.theme.AISpaceTheme
 import dev.aispace.android.ui.theme.AiTheme
 import dev.aispace.android.ui.theme.ThemeTokens
 import dev.aispace.android.web.SpaceProfile
@@ -94,7 +93,7 @@ class ShareActivity : ComponentActivity() {
         window.decorView.post { SpaceProfile.warmUp() }
         shares = model.sharedCaptures(lifecycleScope)
         setContent {
-            AISpaceTheme(model.theme, model.appearance, model.themeAdjustments) {
+            AppTheme(model) {
                 SharedCaptureScreen(shares, close = ::finishEditing)
             }
         }

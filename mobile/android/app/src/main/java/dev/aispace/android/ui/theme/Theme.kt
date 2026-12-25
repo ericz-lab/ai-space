@@ -62,6 +62,14 @@ data class ThemePreset(
 
         val aurora = ThemePreset("aurora", "Aurora", light(0xF6F7FB, accent = 0x8B5CF6), dark(0x1C2030, accent = 0x8B5CF6))
 
+        /**
+         * The shell's own look (src/web/theme.ts Plain), for what this app draws over it: light or dark as the
+         * page is, chosen in the shell's settings. Not one of the launcher's choices ([all]).
+         */
+        val shell = ThemePreset("plain", "Plain",
+            light(0xF7F7F7, accent = 0x0169CC, text = 0x1A1C1F, muted = 0.66f, panel = 0xFFFFFFFF),
+            dark(0x101010, accent = 0x7CBCFF, text = 0xE6E6E6, solid = 0x1B1B1B, muted = 0.64f, panel = 0xFF1B1B1B), glow = false, radius = 14.dp)
+
         val all: List<ThemePreset> = listOf(
             aurora,
             ThemePreset("simple", "Simple", light(0xF4F5F7, accent = 0x2563EB, panel = 0xFFFFFFFF),

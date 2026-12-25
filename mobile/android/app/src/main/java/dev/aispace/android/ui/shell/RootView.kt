@@ -69,7 +69,12 @@ import dev.aispace.android.core.Screens
 import dev.aispace.android.ui.home.HomePage
 import dev.aispace.android.ui.home.ScreenEditorSheet
 import dev.aispace.android.ui.hub.HubCover
+import dev.aispace.android.live.CatalogueLoader
+import dev.aispace.android.live.IconStore
 import dev.aispace.android.ui.settings.SettingsPage
+import dev.aispace.android.ui.settings.SignOutDialog
+import dev.aispace.android.ui.theme.Appearance
+import dev.aispace.android.ui.theme.ThemePreset
 import dev.aispace.android.ui.theme.AISpaceTheme
 import dev.aispace.android.ui.theme.AiTheme
 import dev.aispace.android.ui.theme.Sheet
@@ -78,18 +83,19 @@ import dev.aispace.android.ui.theme.ThemeTokens
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.abs
 
-/** The app: the connect page while no Space is saved, else the Space's pages and what lies over them. */
+/** The app: the connect page while no Space is saved, else the Space's shell (an older Space's launcher) and what lies over it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RootView(model: AppModel) {
-    AISpaceTheme(model.theme, model.appearance, model.themeAdjustments) {
+    // Read so a change to the saved Spaces makes the view again (model.selected reads the store).
+    val connections by model.store.connections.collectAsState()
+    val selected = connections.let { model.selected }
+    val shell = selected != null && model.showsShell
+    AppTheme(model) {
         val t = AiTheme.tokens
-        // Read so a change to the saved Spaces makes the view again (model.selected reads the store).
-        val connections by model.store.connections.collectAsState()
-        val selected = connections.let { model.selected }
         Box(Modifier.fillMaxSize().background(t.ground)) {
             if (selected != null) {
-                key(selected.id) { MainTabs(model, selected) }
+                key(selected.id) { if (shell) ShellScreen(model, selected) else MainTabs(model, selected) }
             } else {
                 ConnectView(model, isFirst = true)
             }
@@ -110,7 +116,33 @@ fun RootView(model: AppModel) {
     }
 }
 
-/** Light or dark system bar icons: by the app page's own background while one is on show, else the theme. */
+/** The look of what this app draws: the person's theme with the launcher; over the shell, as light or dark as its page, which has the setting for it. */
+@Composable
+internal fun AppTheme(model: AppModel, content: @Composable () -> Unit) {
+    val space = model.selected?.takeIf { model.showsShell } ?: return AISpaceTheme(model.theme, model.appearance, model.themeAdjustments, content)
+    val ground = model.shellGround(space)
+    val appearance = when {
+        ground == null -> Appearance.System
+        Color(ground).luminance() < 0.5f -> Appearance.Dark
+        else -> Appearance.Light
+    }
+    AISpaceTheme(ThemePreset.shell, appearance, null, content)
+}
+
+/** The Space's shell, with the app's own pages and tabs over it. */
+@Composable
+private fun ShellScreen(model: AppModel, connection: Connection) {
+    val loader = remember(connection) { model.loader(connection) }
+    val icons = remember(connection) { model.icons(connection) }
+    Box(Modifier.fillMaxSize()) {
+        ShellView(model, connection)
+        Covers(model, connection, loader, icons, artwork = null)
+    }
+    if (model.showingSpaces) SpacesSheet(model, connection)
+    SignOutDialog(model, connection)
+}
+
+/** Light or dark system bar icons: by the app page's own background while one is on show, else the theme (the shell's page). */
 @Composable
 private fun SystemBars(model: AppModel) {
     val view = LocalView.current
@@ -220,21 +252,7 @@ fun MainTabs(model: AppModel, connection: Connection) {
         // The desk pet walks along the bottom of every page, under whatever comes up over them.
         if (model.showsPet) PhonePet(model, loader.api, Modifier.align(Alignment.BottomStart))
 
-        // Covers over the pages: a page of the Space, the web panel, an app's page.
-        var lastHub by remember { mutableStateOf<HubPage?>(null) }
-        model.hubPage?.let { if (lastHub != it) lastHub = it }
-        AnimatedVisibility(model.hubPage != null, enter = coverIn(), exit = coverOut()) {
-            lastHub?.let { page -> HubCover(model, connection, page, loader, icons, artwork, onClose = { model.hubPage = null }) }
-        }
-        AnimatedVisibility(model.showingWebPanel, enter = coverIn(), exit = coverOut()) {
-            WebPanelView(model, connection, remember(connection) { model.panel(connection) })
-        }
-        var lastPage by remember { mutableStateOf(model.page) }
-        model.page?.let { if (lastPage?.id != it.id) lastPage = it }
-        AnimatedVisibility(model.page != null, enter = coverIn(), exit = coverOut()) {
-            // A closed tab's web view is gone: while its cover leaves, nothing is drawn in it.
-            lastPage?.takeIf { p -> model.appTabs.any { it.id == p.id } }?.let { AppBrowser(model, it) }
-        }
+        Covers(model, connection, loader, icons, artwork)
     }
 
     if (model.showingScreenMenu) ScreenMenu(model, connection, all.map { it.id }, hasCatalogue = catalogue != null)
@@ -270,6 +288,25 @@ fun MainTabs(model: AppModel, connection: Connection) {
     }
     model.editingScreen?.let { id ->
         ScreenEditorSheet(model, connection, loader, icons, screen = id, onDismiss = { model.editingScreen = null })
+    }
+}
+
+/** What comes up over the main screen: a page of the Space drawn by the app, the old web panel, an app's page. */
+@Composable
+private fun Covers(model: AppModel, connection: Connection, loader: CatalogueLoader, icons: IconStore, artwork: android.graphics.Bitmap?) {
+    var lastHub by remember { mutableStateOf<HubPage?>(null) }
+    model.hubPage?.let { if (lastHub != it) lastHub = it }
+    AnimatedVisibility(model.hubPage != null, enter = coverIn(), exit = coverOut()) {
+        lastHub?.let { page -> HubCover(model, connection, page, loader, icons, artwork, onClose = { model.hubPage = null }) }
+    }
+    AnimatedVisibility(model.showingWebPanel, enter = coverIn(), exit = coverOut()) {
+        WebPanelView(model, connection, remember(connection) { model.panel(connection) })
+    }
+    var lastPage by remember { mutableStateOf(model.page) }
+    model.page?.let { if (lastPage?.id != it.id) lastPage = it }
+    AnimatedVisibility(model.page != null, enter = coverIn(), exit = coverOut()) {
+        // A closed tab's web view is gone: while its cover leaves, nothing is drawn in it.
+        lastPage?.takeIf { p -> model.appTabs.any { it.id == p.id } }?.let { AppBrowser(model, it) }
     }
 }
 
