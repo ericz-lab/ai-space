@@ -166,6 +166,8 @@ export class ConversationStore {
       const newest = this.db.query<{ id: string; status: RunStatus }, [string, string, string]>("SELECT id, status FROM agent_runs WHERE agent = ? AND (sid = ? OR session_id = ?) ORDER BY started_at DESC LIMIT 1");
       for (const s of rows) {
         const run = newest.get(s.agent, s.sid, s.sid);
+        // A topic takes its first session when that turn ends: cut off before, only the run is known to be its.
+        if (run && this.owner(s.agent, s.sid, run.id)) continue;
         this.add({ source: "chat", agent: s.agent, sid: s.sid, title: s.title, createdAt: s.ts, ...(run ? { runId: run.id, state: endedState(run.status) } : {}) });
       }
     })();

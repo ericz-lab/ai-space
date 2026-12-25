@@ -179,6 +179,19 @@ test("a topic's first turn cut off before its session had a name leaves no chat 
   expect(all(space(s.db).make()).map((c) => c.source)).toEqual(["topic"]);
 });
 
+test("a topic killed in its first turn, with a session it had not taken yet, is one entry after the restart", () => {
+  const s = space();
+  const before = s.make();
+  const topic = s.orders.addTopic("Ship it");
+  const t = s.start(DIRECTOR_AGENT, "Ship it, please");
+  s.orders.patchTopic(topic.id, { runId: t.run.id, state: "working" });
+  t.cb.onSession?.("sid");
+  const id = all(before)[0]!.id;
+  before.close();
+  // The topic takes its session when the turn ends, or as Orders starts, after this record is made.
+  expect(all(space(s.db).make()).map((c) => c.id)).toEqual([id]);
+});
+
 test("the watch tells of a change once, also of one made in another window, and not of a write that changes nothing", async () => {
   const s = space();
   const topic = s.orders.addTopic("Old");
