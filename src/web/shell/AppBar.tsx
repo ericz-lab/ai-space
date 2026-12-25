@@ -4,7 +4,7 @@
  * text and masks, and a press is sent back to the page.
  */
 import { type RefObject, useEffect, useRef, useState } from "react";
-import { type BarItem, type BarOption, type ShellMessage, readPage, shellMessage } from "../../space/app-bar.ts";
+import { type BarItem, PRESS_MS, type BarOption, type PageMessage, type ShellMessage, readPage, shellMessage } from "../../space/app-bar.ts";
 import { Glyph } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
 import { useAppearance } from "../theme.ts";
@@ -18,7 +18,9 @@ export function useAppBar(frame: RefObject<HTMLIFrameElement | null>, on: boolea
   const { scheme } = useAppearance();
   const [items, setItems] = useState<BarItem[]>([]);
   const page = useRef<{ window: MessageEventSource; origin: string } | null>(null);
+  const pressedAt = useRef(Number.NEGATIVE_INFINITY);
   const send = (m: ShellMessage) => {
+    if (m.type === "press" || m.type === "enter") pressedAt.current = performance.now();
     const to = page.current;
     // Only the page that is in the frame now, at the origin it spoke from.
     if (to && to.window === frame.current?.contentWindow) to.window.postMessage(shellMessage(m), { targetOrigin: to.origin });
@@ -30,6 +32,12 @@ export function useAppBar(frame: RefObject<HTMLIFrameElement | null>, on: boolea
     const m = readPage(e.data);
     if (!m) return;
     if (m.type === "items") return setItems(m.items);
+    if (m.type === "pick" || m.type === "copy" || m.type === "open") {
+      // Only for a control the person pressed in this bar just now, and once for each press.
+      const pressed = page.current?.origin === e.origin && performance.now() - pressedAt.current < PRESS_MS;
+      pressedAt.current = Number.NEGATIVE_INFINITY;
+      return void allow(m, pressed, send);
+    }
     setItems([]);
     page.current = m.type === "hello" ? { window: e.source, origin: e.origin } : null;
     welcome();
@@ -42,6 +50,24 @@ export function useAppBar(frame: RefObject<HTMLIFrameElement | null>, on: boolea
   }, [on]);
   useEffect(welcome, [lang, scheme]);
   return { items, send };
+}
+
+/** Does for a page what the browser lets only the clicked page do. The person still chooses the files, and nothing on this side is read. */
+async function allow(m: Extract<PageMessage, { type: "pick" | "copy" | "open" }>, pressed: boolean, send: AppBar["send"]) {
+  if (m.type === "open") return void (pressed && window.open(m.href, "_blank", "noopener,noreferrer"));
+  if (m.type === "copy") {
+    const ok = pressed && (await navigator.clipboard.writeText(m.text).then(() => true, () => false));
+    return send({ type: "copied", id: m.id, ok });
+  }
+  if (!pressed) return send({ type: "files", id: m.id, files: [] });
+  const field = document.createElement("input");
+  field.type = "file";
+  field.accept = m.accept;
+  field.multiple = m.multiple;
+  const done = () => send({ type: "files", id: m.id, files: [...(field.files ?? [])] });
+  field.addEventListener("change", done);
+  field.addEventListener("cancel", done);
+  field.click();
 }
 
 const Icon = ({ svg }: { svg: string }) => {

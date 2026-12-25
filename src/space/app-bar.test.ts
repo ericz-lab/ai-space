@@ -11,6 +11,16 @@ test("a page's controls read back as sent; what does not read is left out and lo
   for (const other of [null, "space-bar", { type: "items", items: [] }, { tag: "space-app-frame", type: "hello" }, { tag: "space-bar", type: "welcome" }]) expect(readPage(other)).toBeNull();
 });
 
+test("what the page may ask after a press: files, words for the clipboard, an address of the web", () => {
+  const asked = [{ type: "pick" as const, id: "a1", accept: "image/*", multiple: true }, { type: "copy" as const, id: "a2", text: "hi" }, { type: "open" as const, href: "https://example.com/" }];
+  for (const m of asked) expect(readPage(pageMessage(m))).toEqual(m);
+  expect(readPage({ tag: "space-bar", type: "open", href: "javascript:alert(1)" })).toBeNull();
+  expect(readPage({ tag: "space-bar", type: "copy", id: "a2", text: "x".repeat(BAR_LIMITS.copy + 1) })).toBeNull();
+  const files = [new File(["a"], "a.txt")];
+  expect(readShell(shellMessage({ type: "files", id: "a1", files }))).toEqual({ type: "files", id: "a1", files });
+  expect(readShell({ tag: "space-bar", type: "files", id: "a1", files: ["a.txt"] })).toBeNull();
+});
+
 test("the page takes the shell's words only whole", () => {
   expect(readShell(shellMessage({ type: "welcome", lang: "zh", theme: "dark" }))).toEqual({ type: "welcome", lang: "zh", theme: "dark" });
   expect(readShell({ tag: "space-bar", type: "welcome", lang: "zh" })).toBeNull();

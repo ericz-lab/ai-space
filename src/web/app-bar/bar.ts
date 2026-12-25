@@ -6,7 +6,7 @@
  *
  * The page writes this script into its <head> only in a frame named for it, so it runs before the first paint.
  */
-import { BAR_LIMITS, type BarItem, type BarOption, EMBEDDER_SLOT, barTheme, pageMessage, readShell, trustsParent } from "../../space/app-bar.ts";
+import { BAR_LIMITS, PRESS_MS, type BarItem, type BarOption, EMBEDDER_SLOT, barTheme, pageMessage, readShell, trustsParent } from "../../space/app-bar.ts";
 
 const PARTS = "button, a[href], [role=tab]";
 /** How long the page waits for the shell before it shows its own header again. */
@@ -67,6 +67,19 @@ function iconOf(el: HTMLElement): string | undefined {
     const look = getComputedStyle(el);
     to[i]!.removeAttribute("class");
     to[i]!.setAttribute("style", ["fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "opacity"].map((p) => `${p}:${look.getPropertyValue(p)}`).join(";"));
+  });
+  // A drawing kept elsewhere in the page (<use href="#add">) is not in the mask's own document: put in its place.
+  svg.querySelectorAll("use").forEach((use, i) => {
+    const kept = document.querySelector(use.getAttribute("href") ?? use.getAttribute("xlink:href") ?? "none");
+    if (!(kept instanceof SVGElement)) return;
+    const inner = kept.localName === "symbol" ? document.createElementNS(svg.namespaceURI, "svg") : document.createElementNS(svg.namespaceURI, "g");
+    const box = kept.getAttribute("viewBox");
+    if (box) inner.setAttribute("viewBox", box);
+    inner.append(...(kept.localName === "symbol" ? [...kept.childNodes].map((n) => n.cloneNode(true)) : [kept.cloneNode(true)]));
+    const place = copy.querySelectorAll("use, [data-was-use]")[i];
+    inner.setAttribute("style", place?.getAttribute("style") ?? "");
+    inner.setAttribute("data-was-use", "");
+    place?.replaceWith(inner);
   });
   const drawn = new XMLSerializer().serializeToString(copy);
   return drawn.length <= BAR_LIMITS.icon ? drawn : undefined;
@@ -131,11 +144,84 @@ function put(el: HTMLElement, value: string) {
   }
 }
 
+/*
+ * What a browser allows only where the person clicked is asked of the shell, whose bar they clicked, for a
+ * moment after a press; a click in the page itself needs no help.
+ */
+let pressedAt = Number.NEGATIVE_INFINITY;
+const helped = () => !!shell && performance.now() - pressedAt < PRESS_MS && !navigator.userActivation?.isActive;
+const ask = (m: Parameters<typeof pageMessage>[0]) => shell && parent.postMessage(pageMessage(m), shell);
+let asks = 0;
+const picking = new Map<string, HTMLInputElement>();
+const copying = new Map<string, (ok: boolean) => void>();
+
+const pick = (el: HTMLInputElement): boolean => {
+  // A whole folder keeps its paths only when the page's own field picks it.
+  if (el.type !== "file" || el.webkitdirectory || el.disabled || !helped()) return false;
+  const id = `a${++asks}`;
+  picking.set(id, el);
+  ask({ type: "pick", id, accept: el.accept.slice(0, 500), multiple: el.multiple });
+  return true;
+};
+const copy = (text: string): Promise<boolean> =>
+  new Promise((done) => {
+    const id = `a${++asks}`;
+    copying.set(id, done);
+    ask({ type: "copy", id, text });
+  });
+
+/** What `execCommand("copy")` would copy: what the page's own copy handler gives, else the selection, in a field or in the page. */
+const selected = (): string => {
+  const copied = new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData: new DataTransfer() });
+  if (!(document.activeElement ?? document.body).dispatchEvent(copied)) return copied.clipboardData?.getData("text/plain") ?? "";
+  const inPage = String(getSelection() ?? "");
+  if (inPage) return inPage;
+  // The usual way is a field added for this and selected, which need not have the focus while the shell does.
+  const field = [...document.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>("textarea, input")].reverse().find((el) => el.selectionStart !== el.selectionEnd);
+  return field?.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? undefined) ?? "";
+};
+
+function help() {
+  const click = HTMLElement.prototype.click;
+  HTMLInputElement.prototype.click = function () {
+    if (!pick(this)) click.call(this);
+  };
+  const show = HTMLInputElement.prototype.showPicker;
+  if (show)
+    HTMLInputElement.prototype.showPicker = function () {
+      if (!pick(this)) show.call(this);
+    };
+  const open = window.open;
+  window.open = (url, target, features) => {
+    const href = url && URL.canParse(url, location.href) ? new URL(url, location.href).href : "";
+    if (!helped() || !/^https?:/.test(href) || (target && target !== "_blank")) return open.call(window, url, target, features);
+    ask({ type: "open", href });
+    return null;
+  };
+  const board = navigator.clipboard;
+  if (board) {
+    const write = board.writeText.bind(board);
+    board.writeText = async (text) => {
+      if (!helped() || text.length > BAR_LIMITS.copy) return write(text);
+      if (!(await copy(text))) throw new DOMException("The clipboard was not written", "NotAllowedError");
+    };
+  }
+  const exec = document.execCommand.bind(document);
+  document.execCommand = (command, ...rest) => {
+    if (command.toLowerCase() !== "copy" || !helped()) return exec(command, ...rest);
+    const text = selected();
+    if (!text || text.length > BAR_LIMITS.copy) return false;
+    void copy(text);
+    return true;
+  };
+}
+
 addEventListener("message", (e) => {
   if (e.source !== parent || !trustsParent(location.origin, e.origin, embedder)) return;
   const m = readShell(e.data);
   if (!m) return;
   if (m.type === "welcome") {
+    if (!shell) help();
     if (!shell) new MutationObserver(soon).observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden", "disabled", "title", "placeholder", "href", "aria-label", "aria-pressed", "aria-selected", "aria-current", "data-space-item"] });
     clearTimeout(wait);
     shell = e.origin;
@@ -145,8 +231,24 @@ addEventListener("message", (e) => {
     dispatchEvent(new CustomEvent("space-bar", { detail: { lang: m.lang, theme: m.theme } }));
     return soon();
   }
+  if (m.type === "copied") {
+    copying.get(m.id)?.(m.ok);
+    return void copying.delete(m.id);
+  }
+  if (m.type === "files") {
+    const field = picking.get(m.id);
+    picking.delete(m.id);
+    if (!field) return;
+    if (!m.files.length) return void field.dispatchEvent(new Event("cancel", { bubbles: true }));
+    const chosen = new DataTransfer();
+    for (const f of m.files) chosen.items.add(f);
+    field.files = chosen.files;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    return void field.dispatchEvent(new Event("change", { bubbles: true }));
+  }
   const el = known.get(m.id)?.deref();
   if (!el?.isConnected || !el.closest("[data-space-bar]")) return;
+  if (m.type !== "value") pressedAt = performance.now();
   if (m.type === "press") el.click();
   else if (m.type === "value") put(el, m.value);
   else {

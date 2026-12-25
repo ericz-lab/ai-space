@@ -7,7 +7,7 @@
  * The page asks first (`hello`) and tells nothing before a parent it may trust answers. The shell reads a
  * message only from its own frame and draws what it says as text and masks, never as markup.
  */
-import { type Decoded, type Decoder, array, boolean, lenient, object, oneOf, optional, refine, string } from "./decode.ts";
+import { type Decoded, type Decoder, array, boolean, fail, lenient, object, oneOf, optional, refine, string } from "./decode.ts";
 
 export const BAR_PATH = "/_space/bar.js";
 /**
@@ -18,7 +18,13 @@ export const barFrameName = (theme: "light" | "dark") => `space-bar ${theme}`;
 export const barTheme = (frameName: string): "light" | "dark" | null => (frameName === barFrameName("light") ? "light" : frameName === barFrameName("dark") ? "dark" : null);
 const TAG = "space-bar" as const;
 
-export const BAR_LIMITS = { items: 16, options: 24, text: 60, value: 500, icon: 12_000, href: 2000 } as const;
+export const BAR_LIMITS = { items: 16, options: 24, text: 60, value: 500, icon: 12_000, href: 2000, copy: 1_000_000 } as const;
+/**
+ * How long after a press the page may ask the shell for what a browser allows only where the person clicked:
+ * choosing files, copying, opening a tab. The click was in the shell's bar, so the page has no such allowance of
+ * its own; the browser gives a click about as long.
+ */
+export const PRESS_MS = 5000;
 
 const upTo = (max: number): Decoder<string> => refine(string, (s) => s.length <= max, `must be at most ${max} characters`);
 const id = upTo(20);
@@ -45,21 +51,33 @@ const item = object({
 export type BarOption = Decoded<typeof option>;
 export type BarItem = Decoded<typeof item>;
 
-const fromPage = object({ tag: oneOf([TAG]), type: oneOf(["hello", "items", "bye"]), items: optional(array(lenient(item))) });
-export type PageMessage = { type: "hello" | "bye" } | { type: "items"; items: BarItem[] };
+const fromPage = object({ tag: oneOf([TAG]), type: oneOf(["hello", "items", "bye", "pick", "copy", "open"]), items: optional(array(lenient(item))), id: optional(id), accept: optional(upTo(500)), multiple: optional(boolean), text: optional(upTo(BAR_LIMITS.copy)), href: optional(upTo(BAR_LIMITS.href)) });
+export type PageMessage =
+  | { type: "hello" | "bye" }
+  | { type: "items"; items: BarItem[] }
+  /** Choose files for a file field; answered by `files`. */
+  | { type: "pick"; id: string; accept: string; multiple: boolean }
+  /** Put words on the clipboard; answered by `copied`. */
+  | { type: "copy"; id: string; text: string }
+  | { type: "open"; href: string };
 export const pageMessage = (m: PageMessage) => ({ tag: TAG, ...m });
 /** What a frame's page said, or null for anything else; an item that does not read is left out. */
 export function readPage(raw: unknown): PageMessage | null {
   const m = lenient(fromPage)(raw, "message");
   if (!m) return null;
+  if (m.type === "pick") return m.id === undefined ? null : { type: m.type, id: m.id, accept: m.accept ?? "", multiple: m.multiple ?? false };
+  if (m.type === "copy") return m.id === undefined || m.text === undefined ? null : { type: m.type, id: m.id, text: m.text };
+  // An address of the web and nothing else: it is opened by the shell's own page.
+  if (m.type === "open") return m.href && /^https?:\/\//.test(m.href) ? { type: m.type, href: m.href } : null;
   if (m.type !== "items") return { type: m.type };
   const items = (m.items ?? []).flatMap((i) => (i ? [{ ...i, ...(i.options ? { options: i.options.slice(0, BAR_LIMITS.options) } : {}) }] : []));
   return { type: "items", items: items.slice(0, BAR_LIMITS.items) };
 }
 
-const fromShell = object({ tag: oneOf([TAG]), type: oneOf(["welcome", "press", "value", "enter"]), id: optional(id), value: optional(upTo(BAR_LIMITS.value)), lang: optional(oneOf(["en", "zh"])), theme: optional(oneOf(["light", "dark"])) });
+const file: Decoder<File> = (raw, path) => (raw instanceof File ? raw : fail(path, "must be a file"));
+const fromShell = object({ tag: oneOf([TAG]), type: oneOf(["welcome", "press", "value", "enter", "files", "copied"]), files: optional(array(file)), ok: optional(boolean), id: optional(id), value: optional(upTo(BAR_LIMITS.value)), lang: optional(oneOf(["en", "zh"])), theme: optional(oneOf(["light", "dark"])) });
 /** `welcome`: this is the shell, in this language and theme; sent again when either changes. */
-export type ShellMessage = { type: "welcome"; lang: "en" | "zh"; theme: "light" | "dark" } | { type: "press" | "enter"; id: string } | { type: "value"; id: string; value: string };
+export type ShellMessage = { type: "welcome"; lang: "en" | "zh"; theme: "light" | "dark" } | { type: "press" | "enter"; id: string } | { type: "value"; id: string; value: string } | { type: "files"; id: string; files: File[] } | { type: "copied"; id: string; ok: boolean };
 export const shellMessage = (m: ShellMessage) => ({ tag: TAG, ...m });
 export function readShell(raw: unknown): ShellMessage | null {
   const m = lenient(fromShell)(raw, "message");
@@ -67,6 +85,8 @@ export function readShell(raw: unknown): ShellMessage | null {
   if (m.type === "welcome") return m.lang && m.theme ? { type: m.type, lang: m.lang, theme: m.theme } : null;
   if (m.id === undefined) return null;
   if (m.type === "value") return m.value === undefined ? null : { type: m.type, id: m.id, value: m.value };
+  if (m.type === "files") return { type: m.type, id: m.id, files: m.files ?? [] };
+  if (m.type === "copied") return { type: m.type, id: m.id, ok: m.ok === true };
   return { type: m.type, id: m.id };
 }
 
