@@ -1,8 +1,9 @@
 /**
  * The shell's lists, read from the Server and kept fresh: apps, agents and dashboards on load and
  * when the page comes back; conversations also as the Server says they changed
- * (`/api/conversations/watch`), and by asking now and then where that stream does not reach. A route
- * that does not answer leaves its list as it was, empty at first.
+ * (`/api/conversations/watch`), and by asking now and then where that stream does not reach. The rest
+ * is read again when that stream comes back (the Server restarted) and when a turn ends. A route that
+ * does not answer leaves its list as it was, empty at first.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConversationMachine, ConversationPatch, ConversationView } from "../../space/conversations/types.ts";
@@ -57,6 +58,8 @@ export const CONVERSATIONS_MS = 20_000;
 const NEWS_MS = 300;
 /** An app whose health the Server has not probed yet is asked for once more after its probes' timeout. */
 const PROBE_MS = 2_500;
+/** A list that could not be read is asked for again after this. */
+const RETRY_MS = 5_000;
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -68,7 +71,7 @@ export function useShellData() {
   const [machines, setMachines] = useState<ConversationMachine[]>([]);
   const [dashboards, setDashboards] = useState<DashboardView[]>([]);
   const [rail, setRailState] = useState<string[]>([]);
-  /** The apps and agents answered, or failed to: a link that names an agent waits for it. */
+  /** The apps and agents answered: a link that names an agent waits for it, and an app not among them is gone. */
   const [loaded, setLoaded] = useState(false);
   /** A change that was not saved, said once at the page's foot. */
   const [failed, setFailed] = useState<string | null>(null);
@@ -82,6 +85,7 @@ export function useShellData() {
   // Each read has a number: an answer older than the list shown (or than a change made here) is dropped.
   const asked = useRef(0);
   const shown = useRef(0);
+  const working = useRef(new Set<string>());
   const readConversations = useCallback(async () => {
     const n = ++asked.current;
     try {
@@ -90,6 +94,10 @@ export function useShellData() {
       shown.current = n;
       setConversations(d.conversations);
       setMachines(d.machines);
+      // A turn that ended may have made an app, a dashboard or an agent.
+      const before = working.current;
+      working.current = new Set(d.conversations.filter((c) => c.state === "working").map((c) => c.id));
+      if ([...before].some((id) => !working.current.has(id))) void readRest();
     } catch {
       /* the list stays as it was */
     }
@@ -106,13 +114,29 @@ export function useShellData() {
       /* the list stays as it was */
     }
   };
+  // One read of the rest at a time; what asks for another meanwhile gets one after it. A failed one
+  // (the Server restarts) is tried again, by a hidden page once it is shown.
+  const reading = useRef<{ again: boolean } | null>(null);
+  const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const readRest = useCallback(async () => {
+    if (reading.current) return void (reading.current.again = true);
+    reading.current = { again: false };
+    clearTimeout(retry.current);
+    const done = await Promise.allSettled([
+      readApps().then((got) => {
+        if (got.some((a) => a.service?.health === "unknown")) setTimeout(() => void readApps().catch(() => {}), PROBE_MS);
+      }),
+      getJson<{ agents: AgentInfo[] }>("/api/agents?implicit=1").then((d) => setAgents(d.agents)),
+      readDashboards(),
+    ]);
+    const { again } = reading.current;
+    reading.current = null;
+    if (again) return void readRest();
+    if (done.every((d) => d.status === "fulfilled")) setLoaded(true);
+    else retry.current = setTimeout(() => document.visibilityState === "visible" && void readRest(), RETRY_MS);
+  }, []);
   const reload = useCallback(() => {
-    const list = readApps().then((got) => {
-      if (got.some((a) => a.service?.health === "unknown")) setTimeout(() => void readApps().catch(() => {}), PROBE_MS);
-    });
-    const all = getJson<{ agents: AgentInfo[] }>("/api/agents?implicit=1").then((d) => setAgents(d.agents));
-    void Promise.allSettled([list, all]).then(() => setLoaded(true));
-    void readDashboards();
+    void readRest();
     void readConversations();
   }, []);
 
@@ -130,12 +154,13 @@ export function useShellData() {
         void readConversations();
       }, NEWS_MS);
     };
-    const unwatch = watchWhileVisible("/api/conversations/watch", { news, resync: news });
+    const unwatch = watchWhileVisible("/api/conversations/watch", { news, resync: reload });
     const unpoll = pollWhileVisible(readConversations, CONVERSATIONS_MS);
     return () => {
       document.removeEventListener("visibilitychange", back);
       window.removeEventListener("focus", back);
       clearTimeout(timer);
+      clearTimeout(retry.current);
       unwatch();
       unpoll();
     };
