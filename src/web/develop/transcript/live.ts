@@ -12,7 +12,7 @@ import type { RunTap } from "../composer/session-report.ts";
  */
 
 /** A followed run: what `useLiveRun` knows, with the turn it is so far in place of its steps, and the turn it was once it ended. */
-export type DevelopRun = Omit<LiveRun, "steps"> & { turn: DevTurn | null; ended: DevTurn | null; /** The stream dropped and is being had again. */ retrying?: boolean };
+export type DevelopRun = Omit<LiveRun, "steps"> & { turn: DevTurn | null; ended: DevTurn | null; /** The stream dropped and is being had again. */ retrying?: boolean; /** The run whose end is known here: `ended` is its turn, or null when the Space holds nothing of it any more. */ over?: string };
 
 const endOf = (status: string | undefined): Exclude<TurnEnd, "running"> => (status === "done" ? "done" : status === "stopped" || status === "interrupted" ? "interrupted" : "failed");
 
@@ -20,8 +20,9 @@ const endOf = (status: string | undefined): Exclude<TurnEnd, "running"> => (stat
  * Follow a run while `active` and it runs on the server, as `useLiveRun` does, building its turn.
  * When it ends, `ended` keeps the turn it was (with the result line's duration, tokens and cost,
  * which a transcript does not record) until another run is followed. `tap` is given its events too.
+ * `late`: a run that already ended is played from its kept events all the same.
  */
-export function useDevelopRun(base: string | null, runId: string | null, active: boolean, onEnd?: () => void, tap?: RunTap): DevelopRun {
+export function useDevelopRun(base: string | null, runId: string | null, active: boolean, onEnd?: () => void, tap?: RunTap, late = false): DevelopRun {
   const [state, setState] = useState<DevelopRun>({ live: false, message: null, error: "", turn: null, ended: null });
   const endRef = useRef(onEnd);
   endRef.current = onEnd;
@@ -31,7 +32,7 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
   shown.current = runId;
   useEffect(() => {
     if (!base || !runId || !active) {
-      setState((s) => ({ live: false, message: null, error: "", turn: null, ended: s.ended }));
+      setState((s) => ({ live: false, message: null, error: "", turn: null, ended: s.ended, over: s.over }));
       return;
     }
     setState({ live: false, message: null, error: "", turn: null, ended: null });
@@ -41,7 +42,11 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
     (async () => {
       const r = await fetch(routeAt(base, `/runs/${encodeURIComponent(runId)}`), { signal: ctrl.signal });
       const run = fieldsOrNull(fieldsOrNull(await r.json().catch(() => null))?.run);
-      if (gone || run?.status !== "running") return;
+      if (gone) return;
+      if (run?.status !== "running" && !(late && run)) {
+        if (late) setState((s) => ({ ...s, over: runId }));
+        return;
+      }
       const message = typeof run.message === "string" ? run.message : null;
       const startedAt = typeof run.startedAt === "number" ? run.startedAt : null;
       const turn = new LiveTurn(message, startedAt ?? undefined);
@@ -71,7 +76,7 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       if (shown.current !== runId) return;
       turn.end(endOf(status));
       const ended = turn.turn();
-      setState((s) => ({ ...s, live: false, ended }));
+      setState((s) => ({ ...s, live: false, ended, over: runId }));
       endRef.current?.();
     })().catch((e) => {
       if (gone || (e as Error).name === "AbortError") return;
