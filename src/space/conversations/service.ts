@@ -281,7 +281,7 @@ export class ConversationService {
     this.store.adoptRefs();
     this.store.adoptChats();
     for (const row of this.store.all()) {
-      if (row.state !== "running") continue;
+      if (row.state !== "running" || this.disowned(row)) continue;
       const status = this.opts.runs.get(row.runId ?? "")?.status ?? "interrupted";
       if (status !== "running") this.store.patch(row.id, { state: endedState(status), unread: status !== "stopped" });
     }

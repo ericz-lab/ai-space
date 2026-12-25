@@ -169,6 +169,16 @@ test("a turn the last process left running reads as failed after a restart, in D
   expect(after.map((c) => [c.state, c.unread])).toEqual([["failed", true], ["failed", true]]);
 });
 
+test("a topic's first turn cut off before its session had a name leaves no chat beside the topic", () => {
+  const s = space();
+  const following = s.make();
+  const topic = s.orders.addTopic("Ship it");
+  s.orders.patchTopic(topic.id, { runId: s.start(DIRECTOR_AGENT, "Ship it, please").run.id, state: "working" });
+  // Nobody read the list before the process ended.
+  following.close();
+  expect(all(space(s.db).make()).map((c) => c.source)).toEqual(["topic"]);
+});
+
 test("the watch tells of a change once, also of one made in another window, and not of a write that changes nothing", async () => {
   const s = space();
   const topic = s.orders.addTopic("Old");
