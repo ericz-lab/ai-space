@@ -100,6 +100,7 @@ One line per directory. Before you change one, read its section in docs/reposito
 - `src/web/pets/` - the desk pet's sprite build
 - `src/web/public/` - PWA shell, icons, backdrops
 - `src/web/remote-desktop/` - the Remote Desktop window; docs/desktop.md
+- `src/web/shell/` - the unified shell; docs/unified-shell.md
 - `src/web/ui-kit/` - Space Tiles stylesheet; docs/ui-kit.md
 - `src/web/widgets/` - widget cards, layout, preview; docs/panel.md
 
@@ -107,14 +108,14 @@ One line per directory. Before you change one, read its section in docs/reposito
 
 [Conventional Commits](https://www.conventionalcommits.org/): `<type>(<scope>): <subject>`, then an optional body and footer.
 
-- `scope` is optional and names the module or area (`launcher`, `deps`, `release`); omit the parentheses when there is none.
+- `scope` is optional: the module or area (`launcher`, `deps`, `release`).
 - `subject`: English, lowercase first letter, imperative mood, no trailing period, at most 72 characters; append `(#123)` when the commit belongs to a PR or closes an issue.
 - The body explains why, not what. Breaking changes go in the footer as `BREAKING CHANGE: ...`. Reverts use git's `Revert "<original subject>"`.
 - Agent-generated commits keep tool-required trailer lines (such as `Co-Authored-By`) at the end of the body.
 
 Types: `feat` (a new feature), `fix` (a bug fix), `docs` (documentation only), `chore` (build, release, dependency bumps, tooling config, housekeeping), `refactor` (neither fixes a bug nor adds a feature), `perf`, `test`, `style` (formatting only), `ci` (CI configuration and scripts), `build` (build system or external dependencies), `hardening` (security hardening, permission tightening, path isolation), `revert`.
 
-Examples: `feat(zai): add GLM-5.3-Flash Coding Plan support (#2185)`, `docs: add security policy`. Not: `update stuff` (no type), `Fix: Bug` (capitalized, no information).
+Examples: `feat(zai): add GLM-5.3-Flash Coding Plan support (#2185)`, `docs: add security policy`. Not: `update stuff`, `Fix: Bug`.
 
 ## Validation
 

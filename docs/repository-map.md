@@ -1025,6 +1025,17 @@ The Develop page's conversation (docs/develop.md#transcript); the turn model its
 - `testing-streams.ts` (recorded Claude Code and Codex lines for the tests), `render.test.tsx`
 
 
+### src/web/shell/
+
+The unified shell (docs/unified-shell.md), served at `/next` by the panel's own bundle: a rail, one page, and a pane beside it. The older windows are drawn inside it through `PageContext`'s `embedded` (`src/web/page-context.ts`).
+
+- `Shell.tsx` (the frame: the route in the fragment, the old panel's links, what the lists give the regions, the keys, dialogs and notices), `context.ts` (`useShell`, what a region reads and asks for), `route.ts` (routes, their fragments, the pane's tabs)
+- `shell-data.ts` (apps, agents, conversations with their stream, dashboards and the rail, read and kept fresh), `entries.tsx` (everything that can be opened as one list, and its icon)
+- its rules without React: `shell-rules.ts` (marks, order, panes, old links, which address a frame can show), `search-rules.ts` (what Search lists)
+- `Rail.tsx` with `RailMenu.tsx` (the row menu, long press, arrow keys), `All.tsx`, `Search.tsx`, `Pane.tsx` (tabs, drag edge), `AppView.tsx` (an app in a frame, or why not), `ToolView.tsx` (the built-in tools and Settings with the props App.tsx gives them)
+- `Talk.tsx`, `ShowCard.tsx`, `CodeTab.tsx`, `ComponentFrame.tsx`, `Dashboard.tsx`, `Permissions.tsx` (the regions)
+- `shell.css`, `talk.css`, `board.css`, `perms.css`; `strings/` (each part's words, en and zh, merged into the panel's dictionary); `test-lists.ts` (small lists for the tests)
+
 ### src/web/assistant-widget/
 
 The assistant on app pages (docs/assistant.md#routes), bundled at boot like the feedback button and served on the app's origin as `/_space/assistant.js` (the loader) and `/_space/assistant/main.js` (the drawer):
