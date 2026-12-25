@@ -56,7 +56,7 @@ export const askId = (id: string) => `tk-ask-${id.replace(/[^A-Za-z0-9_-]/g, "_"
  * an "Allow" lasts is behind its arrow, and only the lengths the request offers.
  */
 export function Ask({ step, onAnswer }: { step: Approval; onAnswer: Answer }) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   if (step.questions?.length) {
@@ -64,7 +64,7 @@ export function Ask({ step, onAnswer }: { step: Approval; onAnswer: Answer }) {
     return <div id={askId(step.id)} className="tk-question"><QuestionStep step={asChat} onAnswer={(answers) => onAnswer(step.id, answers ? "allow" : "deny", answers ?? undefined)} /></div>;
   }
   const { cwd } = useContext(TranscriptContext);
-  const asked = askWords(step);
+  const asked = askWords(step, lang);
   const path = asked.head === "change" ? sessionPath(cwd, asked.what) : asked.what;
   // "Edit README.md" under the path of README.md says nothing more.
   const words = { ...asked, what: path, why: asked.head === "change" && asked.why.endsWith(path.split("/").at(-1) || "?") ? "" : asked.why };

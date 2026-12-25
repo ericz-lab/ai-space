@@ -11,8 +11,8 @@ const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f
 const width = (s: string): number => [...s].reduce((n, c) => n + (WIDE.test(c) ? 2 : 1), 0);
 /** 24 Chinese characters, or twice as many letters. */
 const MAX = 48;
-/** A clause shorter than this is a greeting ("你好，"), not what it is about. */
-const MIN = 8;
+/** A clause shorter than this is a greeting ("你好，") or says only the kind of thing ("做一个应用，"), not what it is about. */
+const MIN = 14;
 /** Where a clause ends; a Latin mark only before a space, for "3.5", "a.ts" and addresses hold them too. */
 const ENDS = /[，。；：！？]|[,.;:!?](?=\s)/g;
 

@@ -99,6 +99,12 @@ test("a request is headed by what it would do; the Space's own by its question",
   expect(askWords({ name: "mcp__mail__send", title: "to Ann", detail: "" })).toMatchObject({ head: "use", name: "mail · send" });
 });
 
+test("ai-space's own request says what will happen in the reader's language", () => {
+  const step = { name: "AI Space", title: "Make a new app: Water", detail: "Counts glasses.", zh: { title: "做一个新应用：喝水记录", detail: "数杯数。" } };
+  expect(askWords(step, "zh")).toEqual({ head: "title", name: "做一个新应用：喝水记录", what: "", why: "数杯数。" });
+  expect(askWords(step, "en")).toEqual({ head: "title", name: "Make a new app: Water", what: "", why: "Counts glasses." });
+});
+
 test("the shell around a command is left out, and only that", () => {
   expect(bareCommand("/bin/zsh -lc 'space app create timer'")).toBe("space app create timer");
   expect(bareCommand('bash -lc "echo \\"hi\\" \\$HOME"')).toBe('echo "hi" $HOME');

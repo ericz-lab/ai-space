@@ -5,6 +5,7 @@ import type { AppInfo } from "../api.ts";
 import type { ChatJob } from "../chat-steps.ts";
 import type { HistoryMessage } from "../develop/develop-api.ts";
 import { filePath, toolKind, turnChanges, type DevStep, type DevTurn, type ToolStep } from "../develop/develop-turns.ts";
+import type { Lang } from "../i18n.ts";
 import { liveWords, personWords } from "../orders-rules.ts";
 
 /**
@@ -246,7 +247,12 @@ const HEADS = 160;
 
 /** How a request reads: the question that heads it (`title`: its own words, in `name`), the thing it is about, and why. */
 export type AskWords = { head: "run" | "change" | "open" | "use" | "title"; name: string; what: string; why: string };
-export function askWords(step: Pick<Step<"approval">, "name" | "title" | "detail">): AskWords {
+export function askWords(step: Pick<Step<"approval">, "name" | "title" | "detail" | "zh">, lang: Lang = "en"): AskWords {
+  // ai-space's own requests are sentences already, in both languages: what will happen, then what it is about.
+  if (/^(tool|space|ai space)$/i.test(step.name) || !step.name) {
+    const said = lang === "zh" && step.zh ? { ...step.zh } : step;
+    return { head: "title", name: said.title || step.name, what: "", why: said.detail ?? "" };
+  }
   const kind = toolKind(step.name);
   const what = kind === "bash" ? bareCommand(step.title) : step.title;
   const said = step.detail.trim();
@@ -256,8 +262,6 @@ export function askWords(step: Pick<Step<"approval">, "name" | "title" | "detail
   if (kind === "bash") return { head: "run", ...rest };
   if (kind === "edit" || kind === "write") return { head: "change", ...rest };
   if (kind === "web") return { head: "open", ...rest };
-  // The Space's own requests are written as a question already.
-  if (!step.name || /^(tool|space)$/i.test(step.name)) return { head: "title", name: step.name, what: "", why: step.detail, ...(step.title ? { name: step.title } : {}) };
   return { head: "use", ...rest, name: step.name.replace(/^mcp__(.+?)__/, "$1 · ") };
 }
 

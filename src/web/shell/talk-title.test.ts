@@ -6,6 +6,7 @@ test("a title from the first message is its first clause", () => {
   expect(shortTitle("What broke the backup last night? It worked before")).toBe("What broke the backup last night?");
   expect(shortTitle("昨晚的备份成功了吗？没有就重跑")).toBe("昨晚的备份成功了吗？");
   expect(shortTitle("买牛奶")).toBe("买牛奶");
+  expect(shortTitle("做一个应用，记我每天喝了几杯水，点一下加一杯")).toBe("做一个应用，记我每天喝了几杯水");
 });
 
 test("a greeting is not a title, and a point inside a word ends nothing", () => {
@@ -22,5 +23,5 @@ test("a long clause is cut, at a word where there are words", () => {
 test("a title somebody gave stands", () => {
   const title = "电费，煤气费，水费：全部对账，一项不漏";
   expect(talkTitle({ title })).toBe(title);
-  expect(talkTitle({ title, derived: true })).toBe("电费，煤气费");
+  expect(talkTitle({ title, derived: true })).toBe("电费，煤气费，水费");
 });
