@@ -111,7 +111,8 @@ export class DashboardService {
   setRail(raw: unknown): string[] {
     this.seed(false);
     if (!Array.isArray(raw) || !raw.every((r): r is string => typeof r === "string" && RAIL_REF.test(r))) throw new BoardError(400, "refs must be a list of app:, agent:, dashboard: or builtin: refs");
-    const refs = [...new Set(raw)];
+    // A page that has not heard of a deletion yet must not put the deleted dashboard back.
+    const refs = [...new Set(raw)].filter((r) => !r.startsWith("dashboard:") || this.opts.store.get(r.slice("dashboard:".length)));
     if (refs.length > MAX_RAIL) throw new BoardError(400, `at most ${MAX_RAIL} entries`);
     this.opts.store.atomic(() => this.opts.store.setRail(refs));
     this.tell({ type: "dashboards" });

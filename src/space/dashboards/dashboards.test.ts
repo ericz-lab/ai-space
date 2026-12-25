@@ -101,6 +101,8 @@ describe("the routes", () => {
     const after = await list();
     expect(after.rail).toEqual(["dashboard:home", "builtin:tasks"]);
     expect(after.dashboards[0]!.items).toEqual([]);
+    // Another window that still has the old rail moves an entry.
+    expect((await call<{ rail: string[] }>("PUT", "/api/dashboards/rail", { refs: ["builtin:tasks", `dashboard:${trip.id}`, "dashboard:home"] })).body.rail).toEqual(["builtin:tasks", "dashboard:home"]);
   });
 
   test("a turn makes and changes dashboards, deletes only its agent's, and leaves the rail alone; an ended turn and another token are refused", async () => {
