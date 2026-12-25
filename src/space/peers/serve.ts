@@ -56,6 +56,10 @@ import { json } from "../http.ts";
  *   POST /api/peer/agents/cards/action             = /api/agents/cards/action
  *   GET  /api/peer/conversations                   this machine's conversations (conversations/api.ts), those of the apps this
  *   PATCH /api/peer/conversations/:id              channel does not share left out; pin, archive, rename or read one
+ *   GET  /api/peer/develop/projects                = /api/develop/projects    ┐ where a Developer's chat works here: the
+ *   POST /api/peer/develop/projects                = /api/develop/projects    │ projects, a folder to add or make one in, and
+ *   GET  /api/peer/develop/dirs?path               = /api/develop/dirs        │ the session its first turn names; the rest of
+ *   POST /api/peer/develop/sessions                = /api/develop/sessions    ┘ Develop stays local (docs/develop.md#from-another-machine)
  *   GET  /api/peer/terminal                       = /api/terminal            ┐ only when the terminal is
  *   POST /api/peer/terminal/sessions               = /api/terminal/sessions   │ enabled here; the snapshot
  *   DELETE /api/peer/terminal/sessions/:id         = /api/terminal/sessions/:id │ says so with `terminal: true`
@@ -100,6 +104,8 @@ export type PeerServeOptions = {
   agents: Routes;
   /** The conversation list for a hub (conversations/api.ts `createPeerConversationRoutes`), made with `allowApp` and `hasApp`. */
   conversations?: Routes;
+  /** The Develop routes (develop/api.ts `createDevelopRoutes`), of which a hub reaches four. */
+  develop?: Routes;
   /** The terminal routes, when the terminal is enabled on this machine; absent = no terminal for the hub. */
   terminal?: Routes;
   /** The desktop routes, when the desktop is enabled on this machine; absent = no screen for the hub. */
@@ -431,6 +437,13 @@ export function createPeerServeHandlers(opts: Omit<PeerServeOptions, "token">): 
       ? {
           "/api/peer/conversations": { GET: guard(async (req, server) => gzipped(req, (await mirror(opts.conversations!, "/api/peer/conversations", "GET")(req, server))!)) },
           "/api/peer/conversations/:id": { PATCH: guard(mirror(opts.conversations, "/api/peer/conversations/:id", "PATCH")) },
+        }
+      : {}),
+    ...(opts.develop
+      ? {
+          "/api/peer/develop/projects": { GET: guard(mirror(opts.develop, "/api/develop/projects", "GET")), POST: guard(mirror(opts.develop, "/api/develop/projects", "POST")) },
+          "/api/peer/develop/dirs": { GET: guard(mirror(opts.develop, "/api/develop/dirs", "GET")) },
+          "/api/peer/develop/sessions": { POST: guard(mirror(opts.develop, "/api/develop/sessions", "POST")) },
         }
       : {}),
     "/api/peer/agents/:app/:agent/chat": { POST: guard(mirror(opts.agents, "/api/agents/:app/:agent/chat", "POST")) },

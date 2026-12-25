@@ -1,4 +1,4 @@
-import { readdir, realpath, stat } from "node:fs/promises";
+import { mkdir, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { expandHome } from "../host-fs.ts";
@@ -41,6 +41,23 @@ export async function realDirectory(path: string): Promise<string> {
   const s = await stat(real).catch(() => null);
   if (!s?.isDirectory()) throw new PathError(400, `not a directory: ${path}`);
   return real;
+}
+
+/**
+ * Make the new folder `name` in the existing directory `parent` and return its real path. Whatever has that
+ * name already stays as it is (409): `mkdir` without `recursive` refuses it in the same step.
+ */
+export async function newDirectory(parent: string, name: string): Promise<string> {
+  if (!name || name === "." || name === ".." || /[\\/\x00-\x1f\x7f]/.test(name)) throw new PathError(400, "a folder's name cannot be empty, or hold a slash or a control character");
+  const path = join(await realDirectory(parent), name);
+  try {
+    await mkdir(path);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") throw new PathError(409, `${path} is there already`);
+    throw new PathError(code === "EACCES" || code === "EPERM" || code === "EROFS" ? 403 : 400, `cannot make ${path}: ${(e as Error).message}`);
+  }
+  return realDirectory(path);
 }
 
 /** Whether `path` (already real) is `root` or below it. */

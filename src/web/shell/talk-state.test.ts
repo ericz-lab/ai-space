@@ -66,6 +66,13 @@ describe("a message goes", () => {
     }
   });
 
+  test("to a Develop session just made on a peer, by the number that peer gave it", async () => {
+    answer = () => runAnswer("r1", "u9");
+    const r = await startOn(reachOf({ ...row, id: "", machine: "lab", source: "develop", agent: "space/developer", sid: null, ref: 7 }), { ...settings, permission: "edit" }, say("hi"));
+    expect(calls).toMatchObject([{ path: "/api/peers/lab/agents/space/developer/chat", body: { develop: 7, permissionMode: "acceptEdits" } }]);
+    expect(r).toEqual({ run: "r1", conversation: "lab/u9" });
+  });
+
   test("to a listed chat whose first turn named no session", async () => {
     answer = () => runAnswer("r1", "c1");
     await startOn(reachOf({ ...row, sid: null }), settings, say("again"));

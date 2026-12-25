@@ -7,7 +7,8 @@ import type { ProjectView, SessionState, SessionView } from "../../space/develop
 import type { LimitView, StatusSummary } from "../../space/develop/status.ts";
 import type { NotifySetting, Permission } from "../../space/develop/store.ts";
 import type { ChatImage } from "../chat-images.ts";
-import { getJson, sendJson } from "../api.ts";
+import { type Decoder, array, boolean, decodeValue, number, object, string } from "../../space/decode.ts";
+import { type PeerAnswer, getJson, loadPeer, peerApi, sendJson } from "../api.ts";
 import { agentPath } from "../run-follow.ts";
 import type { HistoryMessageLike } from "./develop-turns.ts";
 
@@ -53,11 +54,16 @@ export const developerBase = agentPath(DEVELOPER);
 
 /** With `archived`, the archived sessions come with the others (`?archived=all`); `runtimes` is what each runtime's chat can do. */
 export const loadDevelop = (archived = false) => getJson<{ projects: ProjectView[]; sessions: SessionView[]; limits?: LimitView[]; summary?: StatusSummary; runtimes?: Record<string, RuntimeFeatures> }>(`/api/develop${archived ? "?archived=all" : ""}`);
-export const addProject = (path: string, name?: string) => sendJson<{ project: ProjectView }>("POST", "/api/develop/projects", { path, ...(name ? { name } : {}) });
+// `machine`: the same on a peer, by its name (docs/develop.md#from-another-machine).
+export const projectRow: Decoder<ProjectView> = object({ id: number, path: string, name: string, pinned: boolean, createdAt: string, missing: boolean, sessions: number, lastUsedAt: string });
+export const loadProjects = (machine: string | null): Promise<PeerAnswer<{ projects: ProjectView[] }>> => loadPeer(machine ?? "", "/develop/projects", (d) => ({ projects: decodeValue(d.projects, array(projectRow), "GET /api/develop/projects") }));
+export const addProject = (path: string, machine: string | null = null) => sendJson<{ project: ProjectView }>("POST", peerApi(machine, "/develop/projects"), { path });
+/** A project in a new folder `name`, made in the directory `parent`. */
+export const makeProject = (parent: string, name: string, machine: string | null = null) => sendJson<{ project: ProjectView }>("POST", peerApi(machine, "/develop/projects"), { in: parent, name });
 export const patchProject = (id: number, patch: { name?: string; pinned?: boolean }) => sendJson<{ project: ProjectView }>("PATCH", `/api/develop/projects/${id}`, patch);
 export const removeProject = (id: number) => sendJson<{ sessions: number }>("DELETE", `/api/develop/projects/${id}`);
-export const listDirs = (path?: string | null) => getJson<DirListing>(`/api/develop/dirs${path ? `?path=${encodeURIComponent(path)}` : ""}`);
-export const createSession = (body: { project: number; mode: "checkout" | "worktree"; branch?: string; base?: string; model?: string | null; permission?: Permission; effort?: string | null }) => sendJson<{ session: SessionView }>("POST", "/api/develop/sessions", body);
+export const listDirs = (path?: string | null, machine: string | null = null) => getJson<DirListing>(peerApi(machine, `/develop/dirs${path ? `?path=${encodeURIComponent(path)}` : ""}`));
+export const createSession = (body: { project: number; mode: "checkout" | "worktree"; branch?: string; base?: string; model?: string | null; permission?: Permission; effort?: string | null }, machine: string | null = null) => sendJson<{ session: SessionView }>("POST", peerApi(machine, "/develop/sessions"), body);
 /** A project's branches, the new-session dialog's start points (local first, most recent first). */
 export const loadBranches = (project: number) => getJson<{ branches: string[] }>(`/api/develop/projects/${project}/branches`);
 /** One session, for an open one the list leaves out (archived). */

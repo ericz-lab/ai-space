@@ -161,6 +161,17 @@ A Developer turn started from the Chat window (no `develop`) is refused with 400
   projects**, because it is how a project is chosen: the owner only, directories only (a symlink to
   one counts), names only, hidden ones marked and listed last, each marked when it is a git
   repository, at most 2,000. It never lists a file or reads one.
+- `newDirectory(parent, name)`: a new project's folder, one name in a directory the owner chose. `mkdir`
+  without `recursive`, so a folder or file of that name is refused, never taken or emptied.
+
+## From another machine
+
+A hub's start page begins a Developer's conversation on a peer ([unified-shell.md](unified-shell.md#as-built-the-start)). Four
+routes are served to it as `/api/peer/develop/…` with the handlers below, under the `agents` scope, which
+already runs the peer's agents ([peers.md](peers.md#peer-side-apipeer)): the projects (list, add, make),
+`dirs`, and making a session. The first turn then names the session (`develop`) on the peer's chat route.
+On the hub they are `/api/peers/:peer/develop/…`, the owner's only. Files, changes, the terminal and the
+rest of the page stay on the machine that has the project.
 
 ## Routes
 
@@ -170,8 +181,9 @@ another site's page are refused before (`guardBrowserWrites`).
 | Route | |
 | --- | --- |
 | `GET /api/develop[?archived=1\|all]` | `{ projects, sessions, limits, summary, runtimes }`: the sidebar in one read; `archived=all` lists the archived sessions with the others ("Show archived"), `archived=1` only them; `runtimes` is what each runtime's chat can do (`{ kind, plan, effort, steer, fork }`), for the new-session dialog |
-| `GET /api/develop/projects` | `{ projects: [{ id, path, name, pinned, createdAt, missing, sessions }] }` |
+| `GET /api/develop/projects` | `{ projects: [{ id, path, name, pinned, createdAt, missing, sessions, lastUsedAt }] }`; `lastUsedAt` is its sessions' newest activity, archived ones too, else `createdAt` |
 | `POST /api/develop/projects` | `{ path, name? }` → 201 `{ project }`; 400 relative or not a directory, 404 missing, 409 added already |
+| `POST /api/develop/projects` | `{ in, name }` → 201 `{ project }`: a new, empty folder `name` made in the directory `in`; 409 when anything has that name there, and it stays as it is |
 | `PATCH /api/develop/projects/:id` | `{ name?, pinned? }` |
 | `DELETE /api/develop/projects/:id` | forget it and its sessions → `{ sessions }` |
 | `GET /api/develop/dirs?path=` | `{ path, parent, git, entries: [{ name, hidden, git }], truncated }` (the home directory without `path`) |

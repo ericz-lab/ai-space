@@ -124,7 +124,8 @@ export const conversationId = (machine: string | null, id: string) => (machine &
 
 /** Start a turn on a conversation; `run` is null when the Space starts it by itself (a topic's first order). */
 export async function startOn(c: Reach, settings: TurnSettings, turn: Turn, extra: Record<string, unknown> = {}): Promise<{ run: string | null; conversation: string | null }> {
-  // A peer's numbers are its own: there the conversation is named by its id, which that Space knows too.
+  // A peer's numbers are its own: there the conversation is named by its id, which that Space knows too. The
+  // first turn of a session made there has no id yet, and that Space's number is what names it.
   if (c.source === "develop" && c.ref !== null && !c.machine) return { run: await startTurn({ id: c.ref, ...settings }, turn), conversation: null };
   if (c.source === "topic" && !c.sid && c.ref !== null && !c.machine) {
     // The topic has no conversation yet: its lead gets the words as an order, with one picture (docs/orders.md).
@@ -133,7 +134,7 @@ export async function startOn(c: Reach, settings: TurnSettings, turn: Turn, extr
     return { run: null, conversation: null };
   }
   // The Space knows the session's newest id better than a page that was left open, and a conversation whose first turn named none.
-  const where = c.forkOf && !c.sid ? { sessionId: c.forkOf, fork: true } : { ...(c.sid ? { sessionId: c.sid } : {}), ...(c.listed ? { conversationId: c.key } : {}) };
+  const where = c.forkOf && !c.sid ? { sessionId: c.forkOf, fork: true } : { ...(c.sid ? { sessionId: c.sid } : {}), ...(c.listed ? { conversationId: c.key } : c.source === "develop" && c.ref !== null ? { develop: c.ref } : {}) };
   // "Ask first" is said too: a turn without a mode takes the Space's level, which may be freer.
   const r = await startChat(c.base, { permissionMode: "default", ...extra, ...where }, settings, turn);
   return { run: r.runId, conversation: r.conversation ? conversationId(c.machine, r.conversation) : null };

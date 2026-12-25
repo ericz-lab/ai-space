@@ -192,7 +192,8 @@ cases:
       - see: role=navigation[name="Sessions"]
       - see: role=contentinfo[name="Status"]
       - gone: role=tab[name="Changes"]
-      - text: Work on code here
+      # Another case may have made a project by now.
+      - js: /Work on code here|Open a session/.test(document.body.innerText)
       - click: role=button[name="View options"]
       - see: role=checkbox[name="Show archived"]
 
@@ -376,6 +377,42 @@ cases:
       - js: /^#\/talk\/.+/.test(location.hash)
       - text: "echo: hello from the shell e2e"
       - api: { path: /api/conversations, has: "hello from the shell e2e" }
+
+  - id: shell-start-project
+    title: The start makes a project, begins in it the next time, and in none once that was chosen
+    tags: [shell, develop]
+    timeout: 20000
+    steps:
+      - goto: /
+      - gone: .tk-place [aria-label^="Machine"]
+      - click: '.tk-place [aria-label="Project: No project"]'
+      - click: role=menuitem[name="New project…"]
+      - type: { into: "#develop-project-name", text: e2e-start-project }
+      - text: "Makes the folder"
+      - click: role=button[name="Create"]
+      - see: '.tk-place [aria-label="Project: e2e-start-project"]'
+      - type: { into: main textarea, text: "hello from a project e2e" }
+      - press: Enter
+      - text: "echo: hello from a project e2e"
+      - js: /^#\/talk\/.+/.test(location.hash)
+      - click: role=link[name="New"]
+      - click: '.tk-place [aria-label="Project: e2e-start-project"]'
+      - click: role=menuitem[name="New project…"]
+      - type: { into: "#develop-project-name", text: e2e-start-project }
+      - text: "is there already"
+      - click: role=button[name="Cancel"]
+      - click: '.tk-place [aria-label="Project: e2e-start-project"]'
+      - click: role=menuitemradio[name="No project"]
+      - see: '.tk-who [aria-label="Who answers: Space Assistant"]'
+      - reload: true
+      - click: '.tk-place [aria-label="Project: No project"]'
+      - click: role=menuitemradio[name^="e2e-start-project"]
+      - goto: "/#/?agent=space%2Fengineer"
+      - see: '.tk-who [aria-label="Who answers: Engineer"]'
+      - see: '.tk-place [aria-label="Project: No project"]'
+      - click: role=link[name="New"]
+      - see: '.tk-place [aria-label="Project: e2e-start-project"]'
+      - api: { path: /api/develop/projects, has: e2e-start-project }
 
   - id: shell-search
     title: Search opens an app, and a conversation by what was said in it

@@ -6,7 +6,9 @@
  *
  *   panel     the snapshot (apps, services, widgets, agents, capabilities, model info, CLIs), app icons
  *             and colours, agent avatars, widget embeds: what the hub's lists show, nothing that runs
- *   agents    chat turns, runs (list, events, stop, steer, approvals), sessions, watch streams, the conversation list
+ *   agents    chat turns, runs (list, events, stop, steer, approvals), sessions, watch streams, the conversation list,
+ *             and what a Developer's chat needs before its first turn: the Develop projects, the folders a new one
+ *             is chosen from or made in, a session in one
  *   events    the event mirror and bus calls into this Space's apps (`x-space-caller` names the caller)
  *   model     answers and pictures from the runtimes `SPACE_PEER_MODEL` offers, cancelling them, the
  *             model ledger (usage and calls) and the app-model rows
@@ -59,6 +61,10 @@ export const PEER_ROUTES: readonly { method: PeerMethod; path: string; scope: Pe
   { method: "GET", path: "/api/peer/agents/:app/:agent/watch", scope: "agents" },
   { method: "GET", path: "/api/peer/conversations", scope: "agents" },
   { method: "PATCH", path: "/api/peer/conversations/:id", scope: "agents" },
+  { method: "GET", path: "/api/peer/develop/projects", scope: "agents" },
+  { method: "POST", path: "/api/peer/develop/projects", scope: "agents" },
+  { method: "GET", path: "/api/peer/develop/dirs", scope: "agents" },
+  { method: "POST", path: "/api/peer/develop/sessions", scope: "agents" },
 
   { method: "GET", path: "/api/peer/events", scope: "events" },
   { method: "POST", path: "/api/peer/call/:app/:capability", scope: "events" },

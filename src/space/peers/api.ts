@@ -45,6 +45,9 @@ import { error, json } from "../http.ts";
  *   POST  /api/peers/:peer/agents/cards/state       │
  *   POST  /api/peers/:peer/agents/cards/action      │
  *   GET   /api/peers/:peer/agents/:app/:agent/watch     │
+ *   GET, POST /api/peers/:peer/develop/projects         │ (the owner's only, as are the next two)
+ *   GET   /api/peers/:peer/develop/dirs                 │
+ *   POST  /api/peers/:peer/develop/sessions             │
  *   GET   /api/peers/:peer/apps/:app/proxy/api/*        ┘ (the peer app's own API; docs/peers.md)
  *
  * A WebSocket upgrade on the last one is bridged to the peer app's socket at that path, frame
@@ -327,6 +330,10 @@ export function createPeerRoutes(opts: PeerApiOptions): Routes {
     // A peer agent's chat cards (docs/chat-cards.md): the owner's only, like the chat they come from.
     "/api/peers/:peer/agents/cards/state": { POST: agentProxy(CARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/cards/action": { POST: agentProxy(CARD_TIMEOUT_MS) },
+    // The projects of a peer's Developer (docs/develop.md#from-another-machine): they name no app, so no app's token passes.
+    "/api/peers/:peer/develop/projects": { GET: agentProxy(FORWARD_TIMEOUT_MS), POST: agentProxy(FORWARD_TIMEOUT_MS) },
+    "/api/peers/:peer/develop/dirs": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
+    "/api/peers/:peer/develop/sessions": { POST: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/sessions": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/sessions/:sid": { GET: agentProxy(FORWARD_TIMEOUT_MS) },
     "/api/peers/:peer/agents/:app/:agent/sessions/:sid/image": { GET: agentProxy(FORWARD_TIMEOUT_MS) },

@@ -329,8 +329,8 @@ export type PeerAnswer<T> = ({ peer: string } & T) | { peer: string; old: true }
 /**
  * A route read on one peer through the hub (`peerApi(peer, path)`), its body handed to `pick` as
  * sent (unchecked: `pick` reads it). A peer whose core does not know the route is `old` rather
- * than failed: a 404 that is not the hub's own "unknown peer", or, from an older core, its page
- * where JSON was asked for.
+ * than failed: a 404 that is not the hub's own "unknown peer", over a connection a 403 that says so,
+ * or, from an older core, its page where JSON was asked for.
  */
 export async function loadPeer<T extends object>(peer: string, path: string, pick: (body: Record<string, unknown>) => T): Promise<PeerAnswer<T>> {
   try {
@@ -344,6 +344,7 @@ export async function loadPeer<T extends object>(peer: string, path: string, pic
     if (r.ok && !r.headers.get("content-type")?.includes("json")) return { peer, old: true };
     const d: unknown = await r.json();
     const body: Record<string, unknown> = d && typeof d === "object" ? { ...d } : {};
+    if (r.status === 403 && typeof body.error === "string" && body.error.includes("is not available over a connection")) return { peer, old: true };
     if (!body.ok) return { peer, error: (typeof body.error === "string" && body.error) || `HTTP ${r.status}` };
     return { peer, ...pick(body) };
   } catch (e) {

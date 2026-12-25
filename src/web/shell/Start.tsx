@@ -1,17 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ConversationView } from "../../space/conversations/types.ts";
-import { byUse, groupAgents, preferredMachine, rememberMachine } from "../agent-groups.ts";
+import { byUse, groupAgents, groupKeyOf, preferredMachine, rememberMachine } from "../agent-groups.ts";
 import { type AgentInfo, getJson, sendJson } from "../api.ts";
 import type { AssistantOptionsAnswer } from "../assistant-choice.ts";
 import { DEVELOPER, type Permission, type ProjectView, type Turn, createSession, patchSession } from "../develop/develop-api.ts";
 import type { PlainBar } from "../develop/DevelopComposer.tsx";
-import { DirectoryPicker } from "../develop/DevelopSidebar.tsx";
 import { browserZone } from "../format.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type Key, localized, useLang } from "../i18n.ts";
 import { useShell } from "./context.ts";
 import { useInterface } from "./interface-data.ts";
 import Parts from "./Parts.tsx";
+import StartPlace, { useProjects } from "./StartPlace.tsx";
+import { agentOn, firstPlace, readLast, settle, writeLast } from "./start-rules.ts";
 import { AgentMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
@@ -22,6 +23,8 @@ import { talkTitle } from "./talk-title.ts";
 const ASSISTANT = "space/assistant";
 /** How many agents the list shows before "More". */
 const FIRST = 5;
+/** How long the page keeps quiet about who answers while it looks up the last project. */
+const WAIT_MS = 1500;
 /** Agents a person does not begin with: they answer from a page of their own. */
 const BEHIND = new Set([DEVELOPER, "space/ui-fixer", "space/page-editor"]);
 
@@ -39,21 +42,46 @@ export default function Start({ agent, machine, onStandIn }: {
   const shell = useShell();
   const { title, shortcuts } = useInterface().now.layout;
   const prime = usePrime();
-  const [who, setWho] = useState({ agent: agent ?? ASSISTANT, machine: machine ?? null });
-  useEffect(() => setWho({ agent: agent ?? ASSISTANT, machine: machine ?? null }), [agent, machine]);
-  const [project, setProject] = useState<ProjectView | null>(null);
-  const [picking, setPicking] = useState(false);
+  const [place, setPlace] = useState(() => firstPlace({ agent, machine }, ASSISTANT, readLast()));
+  // Before the page is painted: "New" pressed on an agent's start shows the last project at once.
+  const address = useRef(`${agent} ${machine}`);
+  useLayoutEffect(() => {
+    if (address.current === `${agent} ${machine}`) return;
+    address.current = `${agent} ${machine}`;
+    setPlace(firstPlace({ agent, machine }, ASSISTANT, readLast()));
+  }, [agent, machine]);
+  // The person left the project here: the next start is without one if this one is sent so.
+  const left = useRef(false);
+  const [picking, setPicking] = useState<string | null>(null);
   const [prefill, setPrefill] = useState<PlainBar["prefill"]>(null);
   const [choice, setChoice] = useState<Choice>({});
   const [saveError, setSaveError] = useState("");
   // A copy is of the conversation with whom the address names; "New" pressed meanwhile is a new one.
   const forkOf = prime?.forkOf && prime.forkOf.agent === agent && prime.forkOf.machine === (machine ?? null) ? prime.forkOf : null;
+  // Words brought from elsewhere, and a copy, are for whom they name, else for the assistant here, not for the last project.
+  const brought = !!prime?.text || !!forkOf;
+  const project = brought ? null : place.project;
+  const who = brought && !place.settled ? { agent: ASSISTANT, machine: null } : { agent: place.agent, machine: place.machine };
+  const waiting = !place.settled && !place.project && !brought;
+  const { read, reload } = useProjects(who.machine);
+  const online = !shell.machines.some((m) => m.name === place.machine && !m.online);
+  useLayoutEffect(() => {
+    if (!brought) setPlace((p) => settle(p, { projects: read.projects, failed: !!read.old || !!read.error }, online, ASSISTANT));
+  }, [read, online, brought, place.settled]);
+  useEffect(() => {
+    if (!waiting) return;
+    const late = setTimeout(() => setPlace((p) => (p.project ? p : { ...p, settled: true })), WAIT_MS);
+    return () => clearTimeout(late);
+  }, [waiting]);
   // What was brought is for this visit.
   useEffect(() => () => primeStart(null), []);
-  const answering = project ? { agent: DEVELOPER, machine: null } : who;
+  const answering = project ? { agent: DEVELOPER, machine: who.machine } : who;
   const info = useAgent(shell.agents, answering);
   const level = useLevel(answering.agent, project?.id ?? null, answering.machine);
-  const settings = { model: choice.model ?? null, permission: choice.permission ?? level, effort: choice.effort ?? null };
+  // An app is made with leave to edit where the Space would ask first. The box shows it, and the person can put it back.
+  const [edits, setEdits] = useState(false);
+  const permission = choice.permission ?? (edits && !project && level === "ask" ? "edit" : undefined);
+  const settings = { model: choice.model ?? null, permission: permission ?? level, effort: choice.effort ?? null };
 
   // The Space keeps the model picked for each agent (docs/assistant.md#choices-and-options).
   const wanted = useRef("");
@@ -76,15 +104,20 @@ export default function Start({ agent, machine, onStandIn }: {
     sendJson("PUT", "/api/assistant/choice", { app, agent: name, machine: answering.machine ?? "", model: patch.model ?? "" }).catch((e: Error) => setSaveError(t("chat.modelSaveFailed", { error: e.message })));
   };
 
+  const goTo = (agent: string, machine: string | null, project: ProjectView | null = null) => setPlace({ agent, machine, project, settled: true });
   // The session made for a first message that was refused takes the next try, too.
-  const made = useRef<{ project: number; session: number } | null>(null);
+  const made = useRef<{ at: string; session: number } | null>(null);
   const send = async (turn: Turn, intentId?: string): Promise<string | null> => {
+    // What is on the page now is what goes.
+    goTo(who.agent, who.machine, project);
     try {
       let ref: number | null = null;
       if (project) {
         const chosen = { model: settings.model, permission: settings.permission, effort: settings.effort };
-        if (made.current?.project === project.id) await patchSession(made.current.session, chosen);
-        else made.current = { project: project.id, session: (await createSession({ project: project.id, mode: "checkout", ...chosen })).session.id };
+        const at = `${who.machine ?? ""}:${project.id}`;
+        if (made.current?.at !== at) made.current = { at, session: (await createSession({ project: project.id, mode: "checkout", ...chosen }, who.machine)).session.id };
+        // On a peer the turn itself carries what was chosen since.
+        else if (!who.machine) await patchSession(made.current.session, chosen);
         ref = made.current.session;
       }
       const row: Pick<ConversationView, "id" | "source" | "agent" | "machine" | "sid" | "ref"> = { id: "", source: project ? "develop" : "chat", agent: answering.agent, machine: answering.machine, sid: null, ref };
@@ -93,8 +126,10 @@ export default function Start({ agent, machine, onStandIn }: {
       const now = Date.now();
       setFresh({ ...row, id, app: answering.agent.startsWith("space/") ? null : answering.agent.split("/")[0]!, title: turn.message.split("\n")[0]!.slice(0, 40), state: "working", runId: r.run, unread: false, pinned: false, archived: false, parentId: null, createdAt: now, lastActiveAt: now });
       if (r.run) started(id, r.run, null);
-      // Only what the person picked: the rest follows the Space, and the session keeps its model.
-      if (!project) writeChoice(id, { ...(choice.permission ? { permission: choice.permission } : {}), ...(settings.model ? { model: settings.model } : {}), ...(settings.effort ? { effort: settings.effort } : {}) });
+      // Only what the person picked: the rest follows the Space, and a session here keeps its own.
+      if (!project || who.machine) writeChoice(id, { ...(permission ? { permission } : {}), ...(settings.model ? { model: settings.model } : {}), ...(settings.effort ? { effort: settings.effort } : {}) });
+      if (project) writeLast({ machine: who.machine, project });
+      else if (left.current) writeLast({ machine: null, project: null });
       primeStart(null);
       shell.reload();
       if (r.conversation) shell.go({ at: "talk", id });
@@ -115,20 +150,35 @@ export default function Start({ agent, machine, onStandIn }: {
     else if (prime.text) setPrefill({ text: prime.text });
   }, [prime]);
 
-  const begin = (key: Key, permission?: Permission) => {
+  const begin = (key: Key, edit = false) => {
     primeStart(null);
-    setProject(null);
-    setWho({ agent: ASSISTANT, machine: null });
+    left.current = false;
+    goTo(ASSISTANT, null);
     setPrefill({ text: t(key), before: true });
-    // The box shows the level it was given, and the person can put it back.
-    setChoice(({ permission: _, ...c }) => (permission && level === "ask" ? { ...c, permission } : c));
+    setChoice(({ permission: _, ...c }) => c);
+    setEdits(edit);
   };
-  const own = { app: () => begin("talk.appStart", "edit"), dashboard: () => begin("talk.dashboardStart"), project: () => setPicking(true) };
-  const name = project ? project.name : info ? localized(lang, info).title : who.agent;
+  const own = { app: () => begin("talk.appStart", true), dashboard: () => begin("talk.dashboardStart"), project: () => setPicking("") };
+  const people = shell.agents.filter((a) => !BEHIND.has(groupKeyOf(a)));
+  const leave = () => void (left.current ||= !!project);
+  const moveTo = (to: string | null) => {
+    const next = agentOn(people, to, who.agent, ASSISTANT) ?? ASSISTANT;
+    rememberMachine(next, to ?? undefined);
+    leave();
+    goTo(next, to);
+  };
+  const takeProject = (p: ProjectView | null) => {
+    if (p) primeStart(null);
+    left.current = false;
+    writeLast({ machine: p && who.machine, project: p });
+    goTo(agentOn(people, who.machine, ASSISTANT, ASSISTANT) ?? ASSISTANT, who.machine, p);
+    setPrefill({ text: "", before: true });
+  };
+  const name = waiting ? "" : project ? project.name : info ? localized(lang, info).title : who.agent;
   // Another agent than the usual one says what it is for.
   const about = !project && !forkOf && who.agent !== ASSISTANT && info ? localized(lang, info).description : "";
   return (
-    <div className="tk tk-start">
+    <div className={`tk tk-start${waiting ? " waiting" : ""}`}>
       <div className="tk-start-top" aria-hidden="true" />
       <div className="tk-start-col">
         <h1>{title ?? t("talk.start")}</h1>
@@ -145,14 +195,15 @@ export default function Start({ agent, machine, onStandIn }: {
           settings={settings}
           agent={info}
           running={false}
-          placeholder={t(project ? "talk.inProject" : "talk.startSay", { name })}
+          placeholder={waiting ? "" : t(project ? "talk.inProject" : "talk.startSay", { name })}
           rows={2}
           autoFocus={!matchMedia("(pointer: coarse)").matches}
           prefill={prefill}
           onSend={(turn) => send(turn)}
           onSettings={change}
-          before={<Who agents={shell.agents} talks={shell.conversations} who={who} project={project} info={info} fixed={!!forkOf} onWho={(w) => (setProject(null), setWho(w))} onNoProject={() => setProject(null)} />}
+          before={<Who agents={people} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}
         />
+        <StartPlace read={read} reload={reload} machines={shell.machines} agents={people} machine={who.machine} project={project} fixed={!!forkOf} open={picking} onOpen={setPicking} onMachine={moveTo} onProject={takeProject} />
         {(error || saveError) && <p className="tk-error" role="alert">{error || saveError}</p>}
         {shortcuts.length > 0 && (
           <nav className="tk-begin">
@@ -164,58 +215,53 @@ export default function Start({ agent, machine, onStandIn }: {
         )}
         <Parts place="start" />
       </div>
-      {picking && <DirectoryPicker onCancel={() => setPicking(false)} onAdded={(p) => (primeStart(null), setProject(p), setPicking(false), setPrefill({ text: "", before: true }))} />}
     </div>
   );
 }
 
-/** Who answers: the agents, on which machine, before the first message. */
-function Who({ agents, talks, who, project, info, fixed, onWho, onNoProject }: {
+/** Who answers before the first message: the agents, each on the machine the message goes to where that has it. */
+function Who({ agents, talks, who, developer, info, fixed, onWho }: {
   agents: AgentInfo[];
   talks: ConversationView[];
   who: { agent: string; machine: string | null };
-  project: ProjectView | null;
+  /** In a project the Developer answers. */
+  developer: boolean;
   info: AgentInfo | undefined;
   /** A copy stays with who answered the original. */
   fixed: boolean;
   onWho: (w: { agent: string; machine: string | null }) => void;
-  onNoProject: () => void;
 }) {
   const { t, lang } = useLang();
   const title = (g: { primary: AgentInfo }) => localized(lang, g.primary).title;
-  const named = groupAgents(agents.filter((a) => !BEHIND.has(`${a.app}/${a.name}`))).sort((a, b) => title(a).localeCompare(title(b), lang));
+  const named = groupAgents(agents).sort((a, b) => title(a).localeCompare(title(b), lang));
   const groups = byUse(named, talks, Date.now(), FIRST, [ASSISTANT, who.agent]);
-  const name = project ? project.name : info ? localized(lang, info).title : who.agent;
+  const name = info ? localized(lang, info).title : developer ? "" : who.agent;
   const mark = (a: AgentInfo, size: number) => <AgentMark icon={a.avatar} name={localized(lang, a).title} size={size} />;
-  const people: TalkMenuItem[] = groups.map((g) => {
-    const a = preferredMachine(g);
-    const here = who.agent === g.key;
-    const pick = (x: AgentInfo) => {
-      rememberMachine(g.key, x.peer);
-      onWho({ agent: g.key, machine: x.peer ?? null });
-    };
-    const machines = g.machines;
+  const rows: TalkMenuItem[] = groups.map((g) => {
+    const a = g.machines.find((m) => (m.peer ?? null) === who.machine) ?? preferredMachine(g);
+    const elsewhere = (a.peer ?? null) !== who.machine;
     return {
       key: g.key,
       label: localized(lang, a).title,
       lead: mark(a, 20),
-      ...(machines.length > 1
-        ? { hint: here ? (who.machine ?? t("talk.thisMachine")) : undefined, sub: { items: machines.map((x) => ({ key: x.peer ?? "", label: x.peer ?? t("talk.thisMachine"), selected: here && who.machine === (x.peer ?? null), disabled: !!x.stale, ...(x.stale ? { hint: t("talk.offline") } : {}), onPick: () => pick(x) })) } }
-        : { selected: here && !project, disabled: !!a.stale, ...(a.stale ? { hint: t("talk.offline") } : a.peer ? { hint: a.peer } : {}), onPick: () => pick(a) }),
+      selected: who.agent === g.key && !developer,
+      disabled: !!a.stale,
+      hint: a.stale ? t("talk.offline") : elsewhere ? (a.peer ?? t("talk.thisMachine")) : undefined,
+      onPick: () => {
+        rememberMachine(g.key, a.peer);
+        onWho({ agent: g.key, machine: a.peer ?? null });
+      },
     };
   });
-  const items: TalkMenuItem[] = [
-    ...(project ? [{ key: "no-project", label: project.name, selected: true, hint: t("talk.drop"), onPick: onNoProject }] : []),
-    ...(fixed ? [] : people),
-  ];
+  const items: TalkMenuItem[] = [...(developer ? [{ key: DEVELOPER, label: name, lead: info && mark(info, 20), selected: true }] : []), ...(fixed ? [] : rows)];
   return (
     <TalkMenu
       className="tk-who"
       buttonClass="tk-quiet"
       label={`${t("talk.who")}: ${name}`}
-      button={<>{project ? <Glyph name="branch" size={16} /> : info ? mark(info, 20) : null}<span>{name}</span>{who.machine && !project && <small>{who.machine}</small>}</>}
+      button={<>{info ? mark(info, 20) : null}<span>{name}</span></>}
       items={items}
-      first={FIRST + (project ? 1 : 0)}
+      first={FIRST + (developer ? 1 : 0)}
     />
   );
 }

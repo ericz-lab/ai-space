@@ -45,7 +45,7 @@ describe("the new-session dialog's choice", () => {
   });
 });
 
-const proj = (id: number, name: string, missing = false): ProjectView => ({ id, path: `/code/${name}`, name, pinned: false, createdAt: "2026-12-09T10:00:00Z", missing, sessions: 0 });
+const proj = (id: number, name: string, missing = false): ProjectView => ({ id, path: `/code/${name}`, name, pinned: false, createdAt: "2026-12-09T10:00:00Z", missing, sessions: 0, lastUsedAt: "2026-12-09T10:00:00Z" });
 
 describe("which project New session starts in, and which session the page reopens", () => {
   const shop = proj(3, "shop");

@@ -17,6 +17,7 @@ import { json as routeJson, type Handler } from "../http.ts";
  *   GET    /api/develop                       { projects, sessions, limits, summary, runtimes }: the sidebar in one read (only archived sessions with ?archived=1, every session with ?archived=all)
  *   GET    /api/develop/projects              { projects }
  *   POST   /api/develop/projects              { path, name? } → 201 { project }: a directory, by its real path, once
+ *                                             { in, name } → 201 { project }: a new folder `name` in the directory `in`; 409 when something has that name
  *   PATCH  /api/develop/projects/:id          { name?, pinned? } → { project }
  *   DELETE /api/develop/projects/:id          forget the project and its sessions' rows; no file is touched → { sessions }
  *   GET    /api/develop/dirs?path=            { path, parent, git, entries: [{ name, hidden, git }] }: sub-directories, for choosing a project
@@ -42,7 +43,9 @@ import { json as routeJson, type Handler } from "../http.ts";
  *   POST   /api/develop/sessions/:id/worktree make a removed worktree again on its branch → { session }
  *
  * `dirs` is the one route that looks outside the projects: it is how a project is chosen. It lists
- * directory names only, never a file or a file's contents.
+ * directory names only, never a file or a file's contents. A new project's folder is the one thing made there.
+ *
+ * A hub reaches projects, dirs and the making of a session at `/api/peer/develop/*` (peers/serve.ts).
  */
 
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
@@ -187,8 +190,13 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
       GET: owner(async () => json({ projects: await service.projectViews() })),
       POST: owner(async (req) => {
         const b = await body(req);
-        if (typeof b.path !== "string" || !b.path) return error(400, "path is required: the directory to add");
         const name = optString(b.name, "name", NAME_MAX);
+        if (b.in !== undefined) {
+          if (typeof b.in !== "string" || !b.in || b.path !== undefined) return error(400, "in is the directory a new project's folder is made in, instead of path");
+          if (!name?.trim()) return error(400, "name is required: the new folder's name");
+          return json({ project: await service.projectView(await service.makeProject(typedPath(b.in), name.trim())) }, 201);
+        }
+        if (typeof b.path !== "string" || !b.path) return error(400, "path is required: the directory to add");
         const project = await service.addProject(typedPath(b.path), name);
         return json({ project: await service.projectView(project) }, 201);
       }),

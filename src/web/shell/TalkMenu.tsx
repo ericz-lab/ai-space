@@ -8,6 +8,8 @@ export type TalkMenuItem = {
   key: string;
   label: string;
   hint?: string;
+  /** Its tooltip, and more words the search finds it by. */
+  title?: string;
   lead?: ReactNode;
   /** Set (also to false): one choice of several. */
   selected?: boolean;
@@ -26,13 +28,23 @@ export function menuRoom(over: number, under: number, up: boolean): { up: boolea
   return { up: side, height: Math.max(0, Math.floor(side ? over : under)) };
 }
 
+/** The rows whose label or title holds every word of `q`, case ignored. */
+export function findItems(items: TalkMenuItem[], q: string): TalkMenuItem[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  return items.filter((i) => words.every((w) => `${i.label} ${i.title ?? ""}`.toLowerCase().includes(w)));
+}
+
 /** A button and the menu under it (or over it, with `up`): arrows, Escape, a click outside. It stays inside the window and scrolls. */
-export function TalkMenu({ label, button, items, first, foot, className = "", buttonClass = "tk-quiet", up, align = "start", disabled, at = null, onAt }: {
+export function TalkMenu({ label, button, items, first, search, tail = [], foot, className = "", buttonClass = "tk-quiet", up, align = "start", disabled, at = null, onAt }: {
   label: string;
   button: ReactNode;
   items: TalkMenuItem[];
   /** Only this many at first; "More" shows the rest under them. */
   first?: number;
+  /** A search field over the rows, by this name; `none` is said when it finds nothing. */
+  search?: { label: string; none: string };
+  /** Rows after them all, always in sight: also while the rest scrolls, or a search hides some. */
+  tail?: TalkMenuItem[];
   foot?: ReactNode;
   className?: string;
   buttonClass?: string;
@@ -56,12 +68,15 @@ export function TalkMenu({ label, button, items, first, foot, className = "", bu
   const open = page !== null;
   const parent = items.find((i) => i.key === page && i.sub);
   const [whole, setWhole] = useState(false);
+  const [q, setQ] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  const finding = !!search && !parent && !!q.trim();
   // One row behind "More" would take the place "More" has.
-  const cut = !parent && !whole && first !== undefined && items.length > first + 1;
-  const shown = parent?.sub?.items ?? (cut ? items.slice(0, first) : items);
+  const cut = !parent && !finding && !whole && first !== undefined && items.length > first + 1;
+  const shown = parent?.sub?.items ?? (finding ? findItems(items, q) : cut ? items.slice(0, first) : items);
   const [room, setRoom] = useState<{ up: boolean; height: number } | null>(null);
   useLayoutEffect(() => {
-    if (!open) return setWhole(false);
+    if (!open) return (setWhole(false), setQ(""));
     const measure = () => {
       const r = trigger.current?.getBoundingClientRect();
       const gap = 12;
@@ -78,7 +93,9 @@ export function TalkMenu({ label, button, items, first, foot, className = "", bu
   useEffect(() => {
     if (!open) return;
     const all = rows();
-    (all.find((b) => b.getAttribute("aria-checked") === "true") ?? all[parent ? 1 : 0] ?? all[0])?.focus({ preventScroll: true });
+    // Typing finds at once; a touch screen would open its keyboard over the list.
+    if (field.current && matchMedia("(pointer: fine)").matches) field.current.focus({ preventScroll: true });
+    else (all.find((b) => b.getAttribute("aria-checked") === "true") ?? all[parent ? 1 : 0] ?? all[0])?.focus({ preventScroll: true });
     const away = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setPage(null);
     document.addEventListener("pointerdown", away, true);
     return () => document.removeEventListener("pointerdown", away, true);
@@ -87,6 +104,20 @@ export function TalkMenu({ label, button, items, first, foot, className = "", bu
     setPage(null);
     trigger.current?.focus({ preventScroll: true });
   };
+  const pick = (i: TalkMenuItem) => {
+    if (i.sub) return setPage(i.key);
+    close();
+    i.onPick?.();
+  };
+  const row = (i: TalkMenuItem) => (
+    <button key={i.key} type="button" role={i.selected === undefined ? "menuitem" : "menuitemradio"} aria-checked={i.selected} aria-haspopup={i.sub ? "menu" : undefined} disabled={i.disabled} title={i.title} className={`tk-menu-row${i.apart ? " apart" : ""}`} onClick={() => pick(i)}>
+      {i.lead}
+      <span className="tk-menu-label">{i.label}</span>
+      {i.hint && <small>{i.hint}</small>}
+      {i.sub && <Glyph name="chevron" size={11} className="tk-menu-more" />}
+      {i.selected && <Glyph name="check" size={13} weight={1.8} className="tk-menu-check" />}
+    </button>
+  );
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (!open || e.nativeEvent.isComposing) return;
     if (e.key === "Escape") {
@@ -98,8 +129,15 @@ export function TalkMenu({ label, button, items, first, foot, className = "", bu
       e.preventDefault();
       const all = rows();
       const i = all.findIndex((b) => b === document.activeElement);
-      all[(i + (e.key === "ArrowDown" ? 1 : all.length - 1)) % all.length]?.focus();
-    } else if (e.key === "ArrowLeft" && parent) {
+      if (e.key === "ArrowDown") all[(i + 1) % all.length]?.focus();
+      else if (i === 0 && field.current) field.current.focus();
+      else all.at(i < 0 ? -1 : i - 1)?.focus();
+    } else if (e.key === "Enter" && e.target === field.current) {
+      e.preventDefault();
+      const hit = finding ? shown.find((i) => !i.disabled) : undefined;
+      if (hit) pick(hit);
+    } else if (field.current && e.target !== field.current && e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey) field.current.focus();
+    else if (e.key === "ArrowLeft" && parent) {
       e.preventDefault();
       setPage("");
     } else if (e.key === "Tab") setPage(null);
@@ -110,31 +148,29 @@ export function TalkMenu({ label, button, items, first, foot, className = "", bu
         {button}
       </button>
       {open && (
-        <div className={`tk-menu${(room?.up ?? up) ? " up" : ""} ${align}`} style={room ? { maxHeight: `min(480px, ${room.height}px)` } : undefined} role="menu" aria-label={parent?.label ?? label}>
-          {parent && (
-            <button type="button" role="menuitem" className="tk-menu-row tk-menu-back" aria-label={t("talk.back")} onClick={() => setPage("")}>
-              <Glyph name="back" size={14} /> <span className="tk-menu-label">{parent.label}</span>
-            </button>
+        <div className={`tk-menu${(room?.up ?? up) ? " up" : ""} ${align}`} style={room ? { maxHeight: `min(480px, ${room.height}px)` } : undefined}>
+          {search && !parent && (
+            <div className="tk-menu-find">
+              <Glyph name="search" size={14} />
+              <input ref={field} type="search" value={q} placeholder={search.label} aria-label={search.label} spellCheck={false} autoComplete="off" onChange={(e) => setQ(e.target.value)} />
+            </div>
           )}
-          {shown.map((i) => (
-            <button key={i.key} type="button" role={i.selected === undefined ? "menuitem" : "menuitemradio"} aria-checked={i.selected} aria-haspopup={i.sub ? "menu" : undefined} disabled={i.disabled} className={`tk-menu-row${i.apart ? " apart" : ""}`} onClick={() => {
-              if (i.sub) return setPage(i.key);
-              close();
-              i.onPick?.();
-            }}>
-              {i.lead}
-              <span className="tk-menu-label">{i.label}</span>
-              {i.hint && <small>{i.hint}</small>}
-              {i.sub && <Glyph name="chevron" size={11} className="tk-menu-more" />}
-              {i.selected && <Glyph name="check" size={13} weight={1.8} className="tk-menu-check" />}
-            </button>
-          ))}
-          {cut && (
-            <button type="button" role="menuitem" className="tk-menu-row tk-menu-rest" onClick={() => setWhole(true)}>
-              <span className="tk-menu-label">{t("talk.more")}</span>
-              <small>{items.length - first}</small>
-            </button>
-          )}
+          <div role="menu" aria-label={parent?.label ?? label}>
+            {parent && (
+              <button type="button" role="menuitem" className="tk-menu-row tk-menu-back" aria-label={t("talk.back")} onClick={() => setPage("")}>
+                <Glyph name="back" size={14} /> <span className="tk-menu-label">{parent.label}</span>
+              </button>
+            )}
+            {shown.map(row)}
+            {cut && (
+              <button type="button" role="menuitem" className="tk-menu-row tk-menu-rest" onClick={() => setWhole(true)}>
+                <span className="tk-menu-label">{t("talk.more")}</span>
+                <small>{items.length - first}</small>
+              </button>
+            )}
+            {finding && !shown.length && <p className="tk-menu-none" role="status">{search.none}</p>}
+            {!parent && tail.length > 0 && <div className="tk-menu-tail" role="group">{tail.map(row)}</div>}
+          </div>
           {(parent?.sub ? parent.sub.foot : foot) && <p className="tk-menu-foot">{parent?.sub ? parent.sub.foot : foot}</p>}
         </div>
       )}

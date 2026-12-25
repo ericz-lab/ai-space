@@ -111,7 +111,7 @@ How the shell looks, what its rail and start page show, and what stands in four 
 - **One colour of its own.** The default scheme, Plain, is greys with a single accent; an icon has its colours only where its app is open. Other schemes are in Settings ([interface.md](interface.md#colours)).
 - **One header.** An app's name and controls stand in the shell's bar, drawn by the shell from what the page marks ([app-spec.md](app-spec.md#the-system-bar)). Nothing floats over an app. An app that marks nothing keeps its own header under the bar.
 - **The built-in pages look like the rest of it** (`src/web/shell/tools.css`): Settings, the App Store, Orders, Develop, W-Pages, Shortcuts, Terminal, Remote Desktop, Tasks and Inbox have an app's head (icon, name, controls), stand on the ground itself with hairlines between their parts and no box in a box, list their places in rows like the rail's, search in the same borderless field and take their colours from the scheme alone. A phone has the menu button in that head, never a row of its own above it. The old panel's windows keep their own look.
-- **Start** is a question and a box to write in, for the Space's assistant or another agent, with a few shortcuts. The list of agents begins with the five the person uses most (how many conversations, and how lately, on every machine; the assistant and the chosen one are always there); "More" shows the rest. Icons keep their colours there, since they are what tells fifty agents apart.
+- **Start** is a question and a box to write in, for the Space's assistant or another agent, with the project and the machine under it ([the start](#as-built-the-start)) and a few shortcuts. The list of agents begins with the five the person uses most (how many conversations, and how lately, on every machine; the assistant and the chosen one are always there); "More" shows the rest. Icons keep their colours there, since they are what tells fifty agents apart.
 - **Clients** show this same page, so a Server update changes them all; what is native in each is in its own document ([electron-desktop.md](electron-desktop.md), [iOS](../mobile/ios/README.md), [Android](../mobile/android/README.md)).
 
 ### Where each one opens
@@ -144,6 +144,19 @@ Addresses made for the old panel ([panel links](panel.md#panel-links), [built-in
 At `/classic` the links made for `/` are taken to `/classic` as they are clicked, so a person who chose the old panel stays in it.
 
 Both front ends are in one bundle. The shell draws most of the old windows inside itself, so leaving the old panel out of it would save 39 kB of 598 kB (minified, gzip) and cost a second build.
+
+### As built: the start
+
+`src/web/shell/Start.tsx` says before the first message who answers, about which project and on which machine. Who answers is chosen in the box; the project and the machine are two quiet menus under it (`StartPlace.tsx`, its rules in `start-rules.ts`).
+
+- **The project.** "No project" first, then the five worked in last with the folder each is in; "More" shows the rest, and from six on there is a search by name and path. A project whose folder is gone is listed last and cannot be picked.
+- **A new conversation begins in the last project**, on its machine: the last choice made in this browser, whichever it was, so after "No project" it begins with the Space Assistant again. A browser where nothing was chosen yet takes this Space's project worked in last. It begins with the Space Assistant here, without a word, when there is no such project, its folder is gone or its machine does not answer. The project is kept in the browser with its name, so it is there at the first paint and checked after; where it has to be looked up first, the names stay unseen until then, 1.5 seconds at most.
+- **What names its own target keeps it:** an address with an agent or a machine, a copy, words from a link or a card, and the App and Dashboard shortcuts, which are for the Space Assistant. None of them changes the last choice, unless a project is picked there. Leaving the project for another agent or machine is a choice of no project once a message was sent so.
+- **New project** takes a name and the folder to save it in, beginning where the newest project is. Its own folder is made there; a name that is taken is refused, so nothing is overwritten. **Another folder** makes a project of one that is there, or picks the project it already is ([develop.md](develop.md#paths)).
+- **In a project** the Developer answers. Another agent chosen in the box leaves the project.
+- **The machine.** This one and the peers ([peers.md](peers.md)); without peers there is no such menu. One that does not answer, or shares no agents with this Space, is shown and cannot be picked. Another machine has other projects and folders, so the project is let go; the agent stays where that machine has it, else its assistant answers. An agent only another machine has takes the message there.
+- **On a peer** the session is made there first, and the first message names it by that Space's number ([develop.md](develop.md#from-another-machine)). From then on it is a peer's conversation like any other. A peer whose core has no such routes says so in the project menu; its agents can still be written to.
+- **A copy** of a conversation stays on its machine, without a project.
 
 ### As built: the conversation
 

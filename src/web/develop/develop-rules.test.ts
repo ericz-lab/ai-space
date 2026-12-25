@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { type ProjectView, type SessionView, permissionMode } from "./develop-api.ts";
 import { clampSide, crumbs, paletteRows, placesOf, sideSort, sidebarOrder, developKey, isRunning, linkedSession, neighbourSession, nextNeedsYou, rowModel, SIDE_WIDTH, inSession, sessionPath, snapshotOf, showsUnread, sidebarGroups, STATE_GLYPH, whereOf } from "./develop-rules.ts";
 
-const project = (id: number, name: string, pinned = false): ProjectView => ({ id, path: `/code/${name}`, name, pinned, createdAt: "2026-12-01T00:00:00.000Z", missing: false, sessions: 0 });
+const project = (id: number, name: string, pinned = false): ProjectView => ({ id, path: `/code/${name}`, name, pinned, createdAt: "2026-12-01T00:00:00.000Z", missing: false, sessions: 0, lastUsedAt: "2026-12-01T00:00:00.000Z" });
 const session = (id: number, projectId: number, at: string, over: Partial<SessionView> = {}): SessionView => ({
   id, projectId, projectName: "", cwd: "/code", kind: "checkout", worktreeId: null, branch: null, sid: null, title: `s${id}`, runtime: null, model: null,
   permission: "ask", effort: null, state: "idle", runId: null, pinned: false, archived: false, unread: false, missing: false, forkOf: null, usage: null, notice: null,

@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import { DEVELOPER_AGENT } from "../agents/builtin.ts";
 import type { RunInfo, RunNews } from "../agents/runs.ts";
 import { CHAT_EFFORTS } from "../runtimes/types.ts";
-import { PathError, realDirectory } from "./paths.ts";
+import { PathError, newDirectory, realDirectory } from "./paths.ts";
 import type { CliView } from "./cli.ts";
 import { type DevelopSession, type DevelopStore, type EndedState, type Permission, PERMISSIONS, type Project, type SessionUsage } from "./store.ts";
 
@@ -51,7 +51,7 @@ export type DevelopHooks = {
   viewOf(id: number): { usage: SessionUsage | null; notice: NoticeView | null };
 };
 
-export type ProjectView = { id: number; path: string; name: string; pinned: boolean; createdAt: string; missing: boolean; sessions: number };
+export type ProjectView = { id: number; path: string; name: string; pinned: boolean; createdAt: string; missing: boolean; sessions: number; /** The newest activity of any of its sessions, archived ones too; its own making before it has one. */ lastUsedAt: string };
 
 export type SessionView = {
   id: number;
@@ -162,13 +162,14 @@ export class DevelopService {
   // ------------------------------------------------------------------ projects
 
   async projectViews(): Promise<ProjectView[]> {
-    const counts = new Map<number, number>();
-    for (const s of this.store.sessions({ archived: false })) counts.set(s.projectId, (counts.get(s.projectId) ?? 0) + 1);
-    return Promise.all(this.store.projects().map(async (p) => this.projectView(p, counts.get(p.id) ?? 0)));
+    const of = new Map<number, DevelopSession[]>();
+    for (const s of this.store.sessions()) of.set(s.projectId, [...(of.get(s.projectId) ?? []), s]);
+    return Promise.all(this.store.projects().map((p) => this.projectView(p, of.get(p.id) ?? [])));
   }
 
-  async projectView(p: Project, sessions?: number): Promise<ProjectView> {
-    return { id: p.id, path: p.path, name: p.name, pinned: p.pinned, createdAt: new Date(p.createdAt).toISOString(), missing: !(await isDir(p.path)), sessions: sessions ?? this.store.sessions({ projectId: p.id, archived: false }).length };
+  async projectView(p: Project, sessions = this.store.sessions({ projectId: p.id })): Promise<ProjectView> {
+    const lastUsed = sessions.reduce((at, s) => Math.max(at, s.lastActiveAt), p.createdAt);
+    return { id: p.id, path: p.path, name: p.name, pinned: p.pinned, createdAt: new Date(p.createdAt).toISOString(), missing: !(await isDir(p.path)), sessions: sessions.filter((s) => !s.archived).length, lastUsedAt: new Date(lastUsed).toISOString() };
   }
 
   project(id: number): Project {
@@ -188,6 +189,13 @@ export class DevelopService {
     const known = this.store.projectAt(path);
     if (known) throw new DevelopError(409, `${path} is already the project "${known.name}"`);
     return this.store.addProject(path, name?.trim() || basename(path) || path);
+  }
+
+  /** A new project in a folder made for it, `<parent>/<name>`; what is there already is never taken or changed. */
+  async makeProject(parent: string, name: string): Promise<Project> {
+    const path = await newDirectory(parent, name);
+    // A project whose folder was gone has it again, and its sessions with it.
+    return this.store.projectAt(path) ?? this.store.addProject(path, name);
   }
 
   updateProject(id: number, patch: { name?: string; pinned?: boolean }): Project {

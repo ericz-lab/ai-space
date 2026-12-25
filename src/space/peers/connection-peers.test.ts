@@ -84,6 +84,7 @@ function peerOptions(state: { chatAborted: boolean; terminalClosed: boolean; cal
   const sse = (text: string) => new Response(`event: done\ndata: ${JSON.stringify({ text, call: { model: "codex/gpt" } })}\n\n`, { headers: { "content-type": "text/event-stream" } });
   return {
     name: "box", id: "box-space-id", panel: panel as never, agents: agents as never, terminal: terminal as never,
+    develop: { "/api/develop/projects": { GET: echo("projects"), POST: echo("new project") }, "/api/develop/dirs": { GET: echo("dirs") }, "/api/develop/sessions": { POST: echo("new session") } },
     allowApp: (a) => a !== "pkg",
     servicePort: () => undefined,
     bus: {
@@ -259,6 +260,19 @@ test("each scope gates its routes; a route not in the table and a path outside /
   }
   // A method the table does not give the path.
   expect((await s.op("POST", "/api/peer/snapshot")).status).toBe(403);
+});
+
+test("a peer's Develop projects, folders and new sessions travel under the agents scope, and the rest of Develop does not", async () => {
+  const s = await setup({ scopes: ["panel", "agents"] });
+  const ask = async (method: string, path: string) => {
+    const r = await fetch(`${s.base}/api/peers/box/develop/${path}`, { method, headers: { "content-type": "application/json", cookie: "space_session=hub" }, ...(method === "POST" ? { body: "{}" } : {}) });
+    return r.status === 200 ? ((await r.json()) as { route: string }).route : (await r.body?.cancel(), r.status);
+  };
+  expect([await ask("GET", "projects"), await ask("POST", "projects"), await ask("GET", "dirs?path=/srv"), await ask("POST", "sessions")]).toEqual(["projects", "new project", "dirs", "new session"]);
+  expect(seen.at(-1)).toMatchObject({ authorization: null, cookie: null });
+  expect([await ask("GET", "sessions"), await ask("GET", "sessions/1/files"), await ask("PATCH", "sessions/1")]).toEqual([404, 404, 404]);
+  s.peerConns.update(s.outgoing.id, { scopes: ["panel", "terminal"] });
+  expect([await ask("GET", "projects"), await ask("POST", "sessions")]).toEqual([403, 403]);
 });
 
 test("the peer's pages travel under the pages scope: lists, and a preview the hub sandboxes itself", async () => {
