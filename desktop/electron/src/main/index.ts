@@ -703,7 +703,7 @@ function rebuildMenu(): void {
   if (!app.isReady()) return;
   const extra: Record<string, { id: string; label: string; shortcut?: string }[]> = {};
   for (const [m, items] of Object.entries(extraMenu)) extra[m] = items.map((i) => ({ id: i.id, label: i.label(), ...(i.shortcut ? { shortcut: i.shortcut } : {}) }));
-  const spec = buildMenu({ brand: BRAND.name, platform, lang: lang(), connections: connections.all(), ...(selected ? { selected } : {}), hasSpace: !!selected, devtools: flags.devtools, extra });
+  const spec = buildMenu({ brand: BRAND.name, platform, lang: lang(), connections: connections.all(), ...(selected ? { selected } : {}), hasSpace: !!selected, shell: !!inShell(selected), devtools: flags.devtools, extra });
   const key = JSON.stringify(spec);
   if (key === lastMenu) return;
   lastMenu = key;
@@ -758,8 +758,13 @@ register("search", () => runPanel({ key: "k", mod: true }));
 register("home", () => runPanel({ page: "library" }));
 register("screens", () => runPanel({ page: "home" }));
 register("new-screen", () => runPanel({ page: "new-screen" }));
-register("previous-page", () => runPanel({ page: "previous" }));
-register("next-page", () => runPanel({ page: "next" }));
+// Over the new shell the two are Back and Forward, in whatever is in front (its page keeps one history of its own).
+const turn = (page: "previous" | "next") => {
+  if (!selected || !inShell(selected)) return runPanel({ page });
+  if (hub.get().route === "/" || shownTab()) views.command(selected, shownTab() ?? SHELL_TAB, page === "previous" ? "back" : "forward");
+};
+register("previous-page", () => turn("previous"));
+register("next-page", () => turn("next"));
 // Settings, Inbox and Terminal are their tabs, as their tiles open them; Chat is the panel's floating
 // chat, as an agent's tile opens it (src/shared/open.ts).
 register("space-settings", () => perform(builtinPage("settings")));

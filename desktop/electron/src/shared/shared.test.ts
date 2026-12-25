@@ -111,6 +111,14 @@ describe("menu", () => {
       expect(all).toContain(accelerator("Mod+Shift+H", platform));
       expect(menus.find((m) => m.id === "space")!.items.some((i) => i.type === "command" && i.id === "select-space:B")).toBe(true);
     });
+  test("over the new shell there are no screens, and one history", () => {
+    const menus = buildMenu({ brand: "AI Space", platform: "darwin", lang: "en", connections: [{ id: "A", name: "One" }], selected: "A", hasSpace: true, shell: true, devtools: false });
+    const items = menus.flatMap((m) => m.items).flatMap((i) => (i.type === "command" ? [[i.id, i.label] as const] : []));
+    const label = new Map(items);
+    for (const id of ["screens", "new-screen", "web-panel"]) expect(label.has(id)).toBe(false);
+    expect([label.get("home"), label.get("previous-page"), label.get("next-page"), label.get("chat")]).toEqual(["All Apps", "Back", "Forward", "New Conversation"]);
+    for (const id of ["inbox", "terminal", "search", "space-settings", "reload"]) expect(label.has(id)).toBe(true);
+  });
   test("Space commands are off until a Space is selected", () => {
     const menus = buildMenu({ brand: "AI Space", platform: "linux", lang: "zh", connections: [], hasSpace: false, devtools: false });
     const inbox = menus.find((m) => m.id === "space")!.items.find((i) => i.type === "command" && i.id === "inbox");
