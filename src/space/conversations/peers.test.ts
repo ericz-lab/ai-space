@@ -84,8 +84,8 @@ for (const [over, error, status] of [["HTTPS", "not found", 404], ["a connection
       return refused(error, status);
     });
     const p = open();
-    // Its agents are those of its snapshot.
-    await hubs.at(-1)!.get("david")!.refresh();
+    // Its agents are those of its snapshot, which a hub just told of the peer has not read yet.
+    expect(hubs.at(-1)!.get("david")!.snapshot).toBeUndefined();
     await p.refresh("david");
     const { conversations, machines } = p.read();
     expect(conversations.map((c) => [c.id, c.sid, c.app, c.state, c.runId, c.lastActiveAt])).toEqual([

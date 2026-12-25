@@ -222,6 +222,9 @@ export class PeerConversations {
 
   private async askOlder(name: string, before: Heard): Promise<void> {
     const client = this.hub.get(name)!;
+    // Its agents are those of its snapshot, which a peer added just now has not sent yet.
+    if (!client.snapshot) await client.refresh();
+    if (!client.snapshot) throw new Error(client.error ?? "no snapshot yet");
     const get = async (path: string) => {
       const r = await client.request(path, { signal: AbortSignal.timeout(this.timeout) });
       if (r.ok) return fieldsOrNull(await r.json());
