@@ -1,0 +1,122 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { KV } from "../storage.ts";
+import { adopt, conversationId, drain, knownOf, reachOf, readChoice, runOf, sawEnd, setQueue, settingsOf, sidIn, startOn, started, watchQueue, writeChoice } from "./talk-state.ts";
+
+type Call = { method: string; path: string; body: Record<string, unknown> };
+let calls: Call[] = [];
+let answer: (path: string) => Response = () => Response.json({ ok: true });
+const real = globalThis.fetch;
+beforeEach(() => {
+  calls = [];
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ method: init?.method ?? "GET", path: String(input), body: typeof init?.body === "string" ? JSON.parse(init.body) : {} });
+    return answer(String(input));
+  }, { preconnect: real.preconnect });
+});
+afterEach(() => void (globalThis.fetch = real));
+
+const runAnswer = (run: string, conversation?: string) => new Response("", { headers: { "x-run-id": run, ...(conversation ? { "x-conversation-id": conversation } : {}) } });
+const row = { id: "c1", source: "chat" as const, agent: "space/assistant", machine: null, sid: "s1", ref: null };
+const settings = { model: null, permission: "ask" as const, effort: null };
+const say = (message: string) => ({ message, images: [] });
+
+describe("which run a conversation is on", () => {
+  test("one begun here is followed before the list has it, and to its end when the list already calls it over", () => {
+    const k = { started: { runId: "r2", over: "r1" }, over: new Set<string>() };
+    expect(runOf({ runId: "r1", state: "idle" }, k)).toEqual({ runId: "r2", running: true });
+    expect(runOf({ runId: "r2", state: "idle" }, k)).toEqual({ runId: "r2", running: true });
+    expect(runOf({ runId: "r2", state: "working" }, { ...k, over: new Set(["r2"]) })).toEqual({ runId: "r2", running: false });
+    expect(runOf({ runId: "r3", state: "needs-you" }, k)).toEqual({ runId: "r3", running: true });
+  });
+});
+
+describe("a message goes", () => {
+  test("to a chat with its session and its id, asking first said out loud", async () => {
+    answer = () => runAnswer("r1", "c1");
+    expect(await startOn(reachOf(row), settings, say("hi"))).toEqual({ run: "r1", conversation: "c1" });
+    expect(calls[0]).toMatchObject({ method: "POST", path: "/api/agents/space/assistant/chat", body: { message: "hi", sessionId: "s1", conversationId: "c1", permissionMode: "default" } });
+  });
+
+  test("to a peer's agent through the peer, and its conversation is the peer's", async () => {
+    answer = () => runAnswer("r1", "u1");
+    const r = await startOn(reachOf({ ...row, id: "", machine: "david", sid: null }), { ...settings, permission: "full" }, say("hi"));
+    expect(r.conversation).toBe("david/u1");
+    expect(calls[0]!.path).toBe("/api/peers/david/agents/space/assistant/chat");
+    expect(calls[0]!.body.permissionMode).toBe("bypassPermissions");
+    expect(calls[0]!.body.conversationId).toBeUndefined();
+    expect(conversationId("david", "david/u1")).toBe("david/u1");
+  });
+
+  test("as a copy's first turn", async () => {
+    answer = () => runAnswer("r1");
+    await startOn(reachOf({ ...row, id: "", sid: null }, "s0"), settings, say("hi"));
+    expect(calls[0]!.body).toMatchObject({ sessionId: "s0", fork: true });
+  });
+
+  test("to a topic nobody answered yet as an order", async () => {
+    answer = () => Response.json({ ok: true });
+    const r = await startOn(reachOf({ ...row, source: "topic", agent: "space/director", sid: null, ref: 7 }), { ...settings, permission: "plan" }, say("tidy up"));
+    expect(r.run).toBeNull();
+    expect(calls[0]).toMatchObject({ path: "/api/orders", body: { text: "tidy up", topic: 7, mode: "plan" } });
+  });
+});
+
+describe("messages that wait for a turn to end", () => {
+  test("go as one; refused, they come back and wait for the person", async () => {
+    const c = reachOf({ ...row, id: "q1" });
+    setQueue("q1", [say("a"), say("b")]);
+    answer = () => runAnswer("r9");
+    await drain(c, settings, "r8");
+    expect(calls[0]!.body.message).toBe("a\n\nb");
+    expect(knownOf("q1")).toMatchObject({ queue: [], started: { runId: "r9", over: "r8" } });
+    setQueue("q1", [say("c")]);
+    answer = () => Response.json({ ok: false, error: "busy" }, { status: 409 });
+    await drain(c, settings, "r9");
+    expect(knownOf("q1")).toMatchObject({ queue: [say("c")], refused: "busy" });
+    await drain(c, settings, "r9");
+    expect(calls).toHaveLength(2);
+  });
+
+  test("go also when the conversation was left", async () => {
+    const c = reachOf({ ...row, id: "q2" });
+    setQueue("q2", [say("later")]);
+    answer = () => runAnswer("r2");
+    let end = () => {};
+    watchQueue(c, settings, "r1", () => new Promise<null>((r) => (end = () => r(null))));
+    expect(calls).toHaveLength(0);
+    end();
+    await Bun.sleep(5);
+    expect(calls[0]!.body.message).toBe("later");
+  });
+});
+
+test("a conversation that got its id keeps what is known of it, and an end is taken once", () => {
+  started("new:1", "r1", null);
+  adopt("new:1", "c9");
+  expect(knownOf("new:1").started).toBeUndefined();
+  expect(knownOf("c9").started?.runId).toBe("r1");
+  const turn = { id: "t", person: "hi", steps: [], end: "done" as const };
+  sawEnd("c9", "r1", turn);
+  sawEnd("c9", "r1", turn);
+  sawEnd("c9", "r2", null);
+  expect(knownOf("c9").ended).toHaveLength(1);
+  expect([...knownOf("c9").over]).toEqual(["r1", "r2"]);
+});
+
+test("the session id is read off the events that name it", () => {
+  expect(sidIn({ type: "system", subtype: "init", session_id: "s" })).toBe("s");
+  expect(sidIn({ type: "assistant", session_id: "s" })).toBeNull();
+});
+
+test("a choice stays with its conversation; without one the Space's level holds, and a Develop session has its own", () => {
+  const map = new Map<string, string>();
+  const kv = (): KV => ({ getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v), removeItem: (k) => void map.delete(k) });
+  writeChoice("c1", { permission: "edit" }, kv);
+  expect(readChoice("c1", kv)).toEqual({ permission: "edit" });
+  expect(readChoice("c2", kv)).toEqual({});
+  map.set("shell.talk.c3", '{"permission":"root","model":3}');
+  expect(readChoice("c3", kv)).toEqual({});
+  expect(settingsOf(null, {}, "edit").permission).toBe("edit");
+  expect(settingsOf(null, { permission: "plan" }, "edit").permission).toBe("plan");
+  expect(settingsOf({ model: "claude/opus", permission: "full", effort: "high" }, { permission: "plan" }, "ask")).toEqual({ model: "claude/opus", permission: "full", effort: "high" });
+});

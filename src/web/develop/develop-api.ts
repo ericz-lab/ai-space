@@ -64,7 +64,7 @@ export const loadBranches = (project: number) => getJson<{ branches: string[] }>
 export const loadSession = (id: number) => getJson<{ session: SessionView }>(`/api/develop/sessions/${id}`);
 export const patchSession = (id: number, patch: { title?: string; pinned?: boolean; archived?: boolean; read?: boolean; model?: string | null; permission?: Permission; effort?: string | null }) => sendJson<{ session: SessionView }>("PATCH", `/api/develop/sessions/${id}`, patch);
 /** An agent's transcript route: the Developer's unless `base` names another agent's (the shell's conversations). */
-export const loadTranscript = (sid: string, base = developerBase) => getJson<{ messages: HistoryMessage[] }>(`${base}/sessions/${encodeURIComponent(sid)}`);
+export const loadTranscript = (sid: string, base = developerBase) => getJson<{ messages: HistoryMessage[]; /** The runtime has no record any more: the words the search index kept, to be read only. */ archivedText?: true }>(`${base}/sessions/${encodeURIComponent(sid)}`);
 // ---------------------------------------------------------------- the transcript (docs/develop.md#transcript)
 /** The session's Claude Code transcript lines; `events: null` when it keeps none (read the agent's route then). */
 // Transcript figures: `marks` (a Codex turn's snapshot and figures by its id) and `cutAfter` when `events` is null
