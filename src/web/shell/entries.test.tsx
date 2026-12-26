@@ -8,13 +8,14 @@ import { agent, app } from "./test-lists.ts";
 const t = (k: Key) => translate("en", k);
 const notes = app("notes"), todo = app("todo", { agents: [agent("todo/keeper")] });
 const agents = [agent("space/assistant"), agent("todo/keeper"), agent("notes/assistant"), agent("space/engineer"), agent("david/space/engineer", { peer: "david" })];
-const all = entries({ apps: [notes, todo], agents, dashboards: [], builtins: BUILTIN_ICONS }, "en", t);
+const all = entries({ apps: [notes, todo], agents, dashboards: [] }, "en", t);
 
-test("the panel's own things are drawn in the text's colour, here and on a peer; an app and an icon pack bring a picture", () => {
+test("the panel's own things are drawn in the text's colour, here and on a peer; an app and an icon pack bring a picture, a pack never for a tool", () => {
   const html = (kind: "agent" | "tool" | "app" | "dashboard", id: string, icon: string) => renderToStaticMarkup(<EntryIcon entry={{ kind, id, icon, fallback: "" }} />);
   for (const drawn of [
     html("dashboard", "home", ""),
     html("tool", "store", BUILTIN_ICONS.store),
+    html("tool", "terminal", "/api/panel/icons/paper/app?id=space/terminal"),
     html("agent", "space/director", "/api/agents/space/director/avatar"),
     html("agent", "david/space/engineer", "/api/peers/david/agents/space/engineer/avatar"),
   ]) {
@@ -25,7 +26,6 @@ test("the panel's own things are drawn in the text's colour, here and on a peer;
     html("app", "notes", "/api/apps/notes/icon"),
     html("agent", "todo/keeper", "/api/agents/todo/keeper/avatar"),
     html("agent", "space/director", "/api/panel/icons/paper/agent?id=space/director"),
-    html("tool", "store", "/api/panel/icons/paper/app?id=space/store"),
   ]) expect(picture).toContain("<img");
 });
 
