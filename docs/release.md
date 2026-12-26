@@ -30,11 +30,10 @@ One tag builds every file from one commit and one version. Nothing is published 
 person: the pipeline ends in a draft GitHub Release. Publishing it starts the R2 mirror
 ([below](#the-r2-mirror)).
 
-Since the release after 0.4.1 (decided 2026-11-30) a release is 16 files of about 1.7 GB instead of
-34 of 3.6 GB: no Windows arm64 client (the x64 installer runs on Windows on Arm, emulated), no Mac
-`.zip` (it is the input of an auto-update the client does not have yet, and comes back with it,
-[electron-desktop.md](electron-desktop.md#releases-and-updates)), and no second copy of a file
-under a name without the version on GitHub.
+Since the release after 0.4.1 (decided 2026-11-30) a release carries no Windows arm64 client (the x64
+installer runs on Windows on Arm, emulated) and no second copy of a file under a name without the
+version on GitHub. The release after 0.6.0 brings the Mac `.zip` back, for the client's own updates
+([electron-desktop.md](electron-desktop.md#updates)): 18 files of about 2 GB.
 
 ## What a release contains
 
@@ -44,6 +43,7 @@ Every file is named product, version, system, CPU: `ai-space-desktop-…` for th
 | File | What it is |
 | --- | --- |
 | `ai-space-desktop-<version>-macos-<arch>[-unsigned].dmg` | AI Space Desktop for Mac (arm64 and x64), signed with a Developer ID and notarized; `-unsigned` when no signing identity is configured: signed ad hoc, so macOS blocks its first launch until the person allows it (System Settings › Privacy & Security › Open Anyway) ([below](#ai-space-desktop)) |
+| `ai-space-desktop-<version>-macos-<arch>[-unsigned].zip` | The same app as an archive: what an installed client updates itself from. A person takes the `.dmg` |
 | `ai-space-desktop-<version>-windows-x64[-unsigned].exe` | Its installer for Windows (x64; Windows on Arm runs it emulated), per user; not signed yet |
 | `ai-space-desktop-<version>-linux-<arch>.AppImage`, `.tar.gz` | It for Linux (x64 and arm64): one file to run, or the unpacked app |
 | `ai-space-<version>-<os>-<arch>.tar.gz` | The Server on its own: Linux x64 and arm64 (a systemd user unit), macOS arm64 and x64 (a LaunchAgent), Windows x64 (a Task Scheduler task; Windows on Arm runs it emulated). Each is the payload its client job built and packaged, the same bytes as inside AI Space Desktop for that target ([below](#the-server-inside-the-client)) |
@@ -51,9 +51,9 @@ Every file is named product, version, system, CPU: `ai-space-desktop-…` for th
 | `SHA256SUMS` | `sha256sum -c SHA256SUMS --ignore-missing` checks a download |
 | `manifest.json` | Version, commit, the run that built it, every file's size and SHA-256, and for each Desktop file and Server archive its `stable` name on the mirror |
 
-That is 7 Desktop files (macOS arm64 and x64 `.dmg`, Windows x64 `.exe`, Linux x64 and arm64
+That is 9 Desktop files (macOS arm64 and x64 `.dmg` and `.zip`, Windows x64 `.exe`, Linux x64 and arm64
 `.AppImage` and `.tar.gz`), 5 Server archives, the two installers, `SHA256SUMS` and `manifest.json`.
-`release/manifest.ts` refuses any other file (a Mac `.zip`, a Windows arm64 client or Server archive,
+`release/manifest.ts` refuses any other file (a Windows arm64 client or Server archive,
 a copy under a name without the version) and a release that lacks one of them.
 
 **Names without the version.** `ai-space-desktop-<os>-<arch>.<ext>` (without `-unsigned`) and
@@ -464,14 +464,14 @@ By hand, on each system:
 
 ```bash
 bun run electron:install                     # once: desktop/electron/node_modules
-bun release/electron.ts --arch arm64         # dist/ai-space-desktop-<version>-macos-arm64-unsigned.dmg
+bun release/electron.ts --arch arm64         # dist/ai-space-desktop-<version>-macos-arm64-unsigned.dmg and .zip
 bun release/electron.ts --dir                # only the unpacked app, with its Server, in desktop/electron/release/
 bun release/electron.ts --check-payload desktop/electron/release   # only the check of the Server inside
 ```
 
 | Job | Runner | Files | Signing |
 | --- | --- | --- | --- |
-| **electron-macos** (arm64, x64) | `macos-26`; the x64 app is packaged there too | `…-macos-<arch>.dmg` | The `release` environment's Developer ID through `.github/actions/macos-signing`: `SIGN_IDENTITY` becomes electron-builder's `CSC_NAME` (without its `Developer ID Application:` prefix) and `CSC_KEYCHAIN`, and `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` notarize the app (`APPLE_APP_SPECIFIC_PASSWORD`), which is stapled and then checked with `codesign --verify`, `stapler validate` and `spctl`. An identity without the notarization secrets fails the job, and without secrets the app is signed ad hoc and the files are `-unsigned`. Either way `codesign --verify --deep --strict` must pass before the files are written to `dist/`, and for `--dir` too |
+| **electron-macos** (arm64, x64) | `macos-26`; the x64 app is packaged there too | `…-macos-<arch>.dmg`, `.zip` | The `release` environment's Developer ID through `.github/actions/macos-signing`: `SIGN_IDENTITY` becomes electron-builder's `CSC_NAME` (without its `Developer ID Application:` prefix) and `CSC_KEYCHAIN`, and `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` notarize the app (`APPLE_APP_SPECIFIC_PASSWORD`), which is stapled and then checked with `codesign --verify`, `stapler validate` and `spctl`. An identity without the notarization secrets fails the job, and without secrets the app is signed ad hoc and the files are `-unsigned`. Either way `codesign --verify --deep --strict` must pass before the files are written to `dist/`, and for `--dir` too |
 | **electron-windows** (x64) | `windows-2025` | `…-windows-x64.exe`, NSIS, installs for the user; Windows on Arm runs it emulated | `WINDOWS_CERT_PFX_BASE64` when set, else unsigned (`-unsigned`) |
 | **electron-linux** (x64, arm64) | `ubuntu-24.04`, `ubuntu-24.04-arm` | `…-linux-<arch>.AppImage`, `.tar.gz` | none; `SHA256SUMS` |
 
@@ -523,8 +523,9 @@ What has to follow this change, and is not done by it:
   development. Its download links are the mirror's `https://bucket.ai-space.me/releases/latest/<name
   without the version>`, which stay; a link to `github.com/…/releases/latest/download/<name without
   the version>` no longer works (no such file on GitHub) and goes to the release page or the mirror
-  instead. From the release after 0.4.1 it lists no Windows Arm client and no Mac `.zip`
-  (`ai-space-desktop-windows-arm64.exe`, `ai-space-desktop-macos-<arch>.zip` leave `latest/`).
+  instead. From the release after 0.4.1 it lists no Windows Arm client
+  (`ai-space-desktop-windows-arm64.exe` leaves `latest/`), and never the Mac `.zip`: it is there for the client's
+  own updates.
 - **The owner's release job** (`jobs/github-release/run.ts`, the `github-release` Task Shelf
   job): it publishes the draft and then ran its own `mirror.ts`, which downloaded the whole release
   and uploaded it again over a home connection. Publishing now starts `mirror.yml`, so the job stops calling
@@ -536,7 +537,8 @@ What has to follow this change, and is not done by it:
 - **The download counter** (the Cloudflare Worker `ai-space-downloads`, counting downloads into D1):
   a `.tar.gz` is either a Server archive (`ai-space-<v>-…`, `ai-space-server-…`) or the Linux client
   (`ai-space-desktop-…`), so its pattern should tell them apart by name. It counted `.tar.gz`, `.dmg`
-  and `.exe` only, so `.AppImage` is not counted until its pattern takes it.
+  and `.exe` only, so `.AppImage` is not counted until its pattern takes it. The Mac `.zip` is best left out: it is an
+  installed client updating itself, not a download.
 - **Windows, a copy of the native client still installed**: it lives in
   `%LOCALAPPDATA%\Programs\AI Space\`, the folder electron-builder's per-user NSIS installer
   picks from the product name. Whether the installer replaces it cleanly is not checked yet. Both

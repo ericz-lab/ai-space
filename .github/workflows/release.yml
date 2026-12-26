@@ -130,8 +130,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: electron-macos-${{ matrix.arch }}
-          # The .dmg only: the .zip comes back with auto-update (docs/electron-desktop.md#releases-and-updates).
-          path: dist/*.dmg
+          # The .zip is what an installed client updates itself from (docs/electron-desktop.md#updates).
+          path: |
+            dist/*.dmg
+            dist/*.zip
           if-no-files-found: error
       - name: remove keychain
         if: always() && env.MACOS_CERT_P12_BASE64 != ''

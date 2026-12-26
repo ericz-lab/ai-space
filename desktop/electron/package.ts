@@ -2,7 +2,7 @@
  * `bun desktop/electron/package.ts [--dir] [--mac|--win|--linux] [--arch x64|arm64]`: package the built client
  * (dist/, from build.ts) with electron-builder into desktop/electron/release/.
  *
- *   macOS    dmg, arm64 and x64 (the zip comes back with auto-update, docs/electron-desktop.md#releases-and-updates)
+ *   macOS    dmg and zip, arm64 and x64 (an installed app updates itself from the zip, docs/electron-desktop.md#updates)
  *   Windows  NSIS installer, x64 (Windows on Arm runs it emulated)
  *   Linux    AppImage + tar.gz (with install.sh and the icon beside the executable), x64 and arm64
  *
@@ -111,7 +111,7 @@ export function config(version: string, iconDir: string): Configuration {
     extraResources: [{ from: "build/space/${os}-${arch}", to: "space", filter: ["payload.json", "*.tar.gz"] }],
     artifactName: `${BRAND.executable}-desktop-\${version}-\${os}-\${arch}.\${ext}`,
     mac: {
-      target: dirOnly ? [both("dir", [process.arch === "arm64" ? "arm64" : "x64"])] : [both("dmg", ["arm64", "x64"])],
+      target: dirOnly ? [both("dir", [process.arch === "arm64" ? "arm64" : "x64"])] : [both("dmg", ["arm64", "x64"]), both("zip", ["arm64", "x64"])],
       icon: join(iconDir, "icon-mac.png"),
       category: "public.app-category.productivity",
       ...macSigning(process.env),
