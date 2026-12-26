@@ -475,6 +475,43 @@ cases:
       - js: "[...document.querySelectorAll('main li')].some((x) => x.textContent.includes('E2E board card'))"
       - api: { path: /api/dashboards, has: "component:" }
 
+  - id: shell-dashboard-layout
+    title: A canvas arrangement stands in the page's columns unsaved, a key moves a card there, and Layout opens the canvas and goes back
+    tags: [shell, dashboard]
+    steps:
+      - goto: "/#/all"
+      - js: |-
+          (async () => {
+            const post = (path, body) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+            const { component } = await post("/api/components", { title: "E2E layout card", html: "<p>card</p>" });
+            const ref = "component:" + component.id;
+            const { dashboard } = await post("/api/dashboards", { title: "E2E layout", items: [{ ref, w: 1.5, h: 2, x: -6.25, y: -3 }, { ref, w: 8, h: 1, x: 0, y: 0 }, { ref, w: 1, h: 2, x: 9, y: 30 }] });
+            location.hash = "#/dashboard/" + dashboard.id;
+            return true;
+          })()
+      - js: document.querySelectorAll('.bd-page [data-item]').length === 3
+      - gone: role=group[name="Zoom"]
+      - js: "[...document.querySelectorAll('.bd-page [data-item]')].every((x) => { const c = x.getBoundingClientRect(), p = x.parentElement.getBoundingClientRect(); return c.left >= p.left - 1 && c.right <= p.right + 1 && c.top >= p.top - 1; })"
+      - js: document.querySelector('.bd-page').scrollWidth <= document.querySelector('.bd-page').clientWidth
+      - api: { path: /api/dashboards, has: '"x":-6.25' }
+      - click: role=button[name="Edit"]
+      - click: role=button[name="Layout"]
+      - click: role=menuitemradio[name="Canvas"]
+      - see: role=group[name="Zoom"]
+      - api: { path: /api/dashboards, has: '"layout":"canvas"' }
+      - reload: true
+      - see: role=group[name="Zoom"]
+      - click: role=button[name="Edit"]
+      - click: role=button[name="Layout"]
+      - click: role=menuitemradio[name="Page"]
+      - gone: role=group[name="Zoom"]
+      - api: { path: /api/dashboards, has: '"x":-6.25' }
+      - js: (document.querySelector('.bd-page [data-item]').focus(), document.activeElement.dataset.item !== undefined)
+      - press: ArrowRight
+      - js: fetch("/api/dashboards").then((r) => r.json()).then((d) => d.dashboards.find((x) => x.title === "E2E layout").items[0].x === 1)
+      - reload: true
+      - js: document.querySelector('.bd-page [data-item]')?.offsetLeft > 200
+
   - id: shell-permission-level
     title: The permission level is changed, is kept over a reload, and is put back
     tags: [shell, permissions]

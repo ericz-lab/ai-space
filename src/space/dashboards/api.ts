@@ -8,7 +8,7 @@ import type { DashboardService } from "./service.ts";
  *
  *   GET    /api/dashboards         owner/turn → { ok, dashboards, rail }; the first read makes the first dashboards
  *   POST   /api/dashboards         owner/turn { title, items? } → 201 { ok, dashboard }
- *   PATCH  /api/dashboards/:id     owner/turn { title?, items?, base? } → { ok, dashboard }; 409 with the present one when `base` is old
+ *   PATCH  /api/dashboards/:id     owner/turn { title?, items?, layout?, base? } → { ok, dashboard }; 409 with the present one when `base` is old
  *   DELETE /api/dashboards/:id     owner, or a turn of the agent that made it → { ok }
  *   GET    /api/dashboards/cards   owner/turn → { ok, apps, widgets }: the ids of what the apps offer
  *   PUT    /api/dashboards/rail    owner { refs } → { ok, rail }
@@ -39,7 +39,7 @@ export function createDashboardRoutes(opts: BoardAccess & { service: DashboardSe
     "/api/dashboards/:id": {
       PATCH: boardRoute(opts, async (req) => {
         const b = await bodyFields(req);
-        if (!b) return error(400, "send { title?, items?, base? } as JSON");
+        if (!b) return error(400, "send { title?, items?, layout?, base? } as JSON");
         return json({ ok: true, dashboard: publicView(service.change(req.params.id!, b)) });
       }),
       DELETE: boardRoute(opts, (req, by) => {

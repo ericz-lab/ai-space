@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConversationMachine, ConversationPatch, ConversationView } from "../../space/conversations/types.ts";
-import { type DashboardView, dashboardItem } from "../../space/dashboards/types.ts";
+import { type DashboardView, dashboardItem, dashboardLayout } from "../../space/dashboards/types.ts";
 import { type Decoder, array, boolean, decodeValue, fields, lenient, nullable, number, object, oneOf, optional, string } from "../../space/decode.ts";
 import { type AgentInfo, type AppInfo, getJson, sendJson } from "../api.ts";
 import { pollWhileVisible } from "../poll.ts";
@@ -42,6 +42,7 @@ const dashboard: Decoder<DashboardView> = object({
   id: string,
   title: string,
   items: array(dashboardItem),
+  layout: optional(dashboardLayout),
   createdAt: number,
   updatedAt: number,
 });

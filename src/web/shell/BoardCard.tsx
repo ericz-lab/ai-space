@@ -77,8 +77,10 @@ export function CardHead({ thing, onOpen }: { thing: Thing; onOpen?: () => void 
   );
 }
 
-export default function BoardCard({ item, thing, ready, flow, live, onLive }: {
+export default function BoardCard({ item, cell, thing, ready, flow, live, onLive }: {
   item: Pick<DashboardItem, "ref" | "w" | "h">;
+  /** The size of a cell, when it is not the usual. */
+  cell?: { w: number; h: number } | undefined;
   thing: Thing | undefined;
   /** The lists were read, so a thing that is not there is away. */
   ready: boolean;
@@ -107,7 +109,7 @@ export default function BoardCard({ item, thing, ready, flow, live, onLive }: {
   const open = route ? () => shell.go(route) : undefined;
   switch (ref.kind) {
     case "widget":
-      return <WidgetCard id={ref.id} {...(flow ? {} : drawnFor(item.w, item.h))} />;
+      return <WidgetCard id={ref.id} {...(flow ? {} : drawnFor(item.w, item.h, cell))} />;
     case "component":
       return (
         <div className="bd-sheet bd-made">
@@ -134,7 +136,7 @@ export default function BoardCard({ item, thing, ready, flow, live, onLive }: {
       if (ref.kind === "app" && (item.w > 1 || item.h > 1)) return <AppCard thing={thing} live={!!live} onLive={onLive} onOpen={open} />;
       // An app's icon and a link to a dashboard look alike.
       return (
-        <button type="button" className="bd-tile" onClick={open}>
+        <button type="button" className="bd-tile" title={thing.title} onClick={open}>
           <span className="bd-tile-ico" data-kind={ref.kind}>{thing.icon}</span>
           <span className="bd-tile-name">{thing.title}</span>
         </button>

@@ -95,6 +95,19 @@ describe("the routes", () => {
     for (const bad of [{ x: 1 }, { x: 0.1, y: 0 }, { x: 1001, y: 0 }, { w: 0.25 }, { h: 12.25 }, { w: "2" }]) expect((await patch([{ ref: "app:todo", ...bad }])).status).toBe(400);
   });
 
+  test("a dashboard is a page until its layout is changed, which touches no card; one saved before there were layouts is a page too", async () => {
+    const { call, list } = boards();
+    const home = (await list()).dashboards[0]!;
+    expect(home.layout).toBe("page");
+    expect((await call("PATCH", "/api/dashboards/home", { layout: "canvas" })).body.dashboard).toMatchObject({ layout: "canvas", items: home.items });
+    expect((await call("PATCH", "/api/dashboards/home", { title: "Today" })).body.dashboard.layout).toBe("canvas");
+    expect((await call("PATCH", "/api/dashboards/home", { layout: "wall" })).body.error).toBe("layout must be page or canvas");
+    const db = new Database(":memory:");
+    db.exec("CREATE TABLE dashboards (id TEXT PRIMARY KEY, title TEXT NOT NULL, items TEXT NOT NULL, agent TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)");
+    db.exec(`INSERT INTO dashboards VALUES ('old', 'Old', '[{"id":"a","ref":"app:todo","w":1,"h":1,"x":-3,"y":2}]', NULL, 1, 1)`);
+    expect(new DashboardStore(db).get("old")).toMatchObject({ layout: "page", items: [{ x: -3, y: 2 }] });
+  });
+
   test("a dashboard made from a screen with more cards than one may hold can be tidied, not filled further", async () => {
     const { call, list } = boards([{ id: "big", name: "Big", items: Array.from({ length: 70 }, (_, i) => `app:a${i}`) }]);
     const big = (await list()).dashboards.find((d) => d.title === "Big")!;

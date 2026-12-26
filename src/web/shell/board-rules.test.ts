@@ -6,7 +6,7 @@ const item = (id: string) => ({ id, ref: `app:${id}`, w: 1, h: 1 });
 const board = (ids: string[], updatedAt: number): DashboardView => ({ id: "home", title: "Home", items: ids.map(item), createdAt: 1, updatedAt });
 const ids = (d: DashboardView) => d.items.map((i) => i.id).join("");
 
-test("a phone shows a list, anything wider the canvas", () => {
+test("a phone shows a list, anything wider the page or the canvas", () => {
   expect([1080, 700, 520, 519, 343].map(isList)).toEqual([false, false, false, true, true]);
 });
 

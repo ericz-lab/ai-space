@@ -1,13 +1,13 @@
-import { type Decoder, number, object, optional, string } from "../decode.ts";
+import { type Decoder, number, object, oneOf, optional, string } from "../decode.ts";
 
 /**
  * Dashboards and the rail (docs/unified-shell.md#dashboards), shared with the shell. A dashboard is a
- * canvas of cards without an edge; it has no process and no source.
+ * page of cards; it has no process and no source.
  */
 
-/** The columns that cards without a place of their own fill, row by row. */
+/** The columns of the page; on the canvas, those that cards without a place of their own fill, row by row. */
 export const DASHBOARD_COLUMNS = 4;
-/** Places and sizes go by a quarter of a column or a row. */
+/** Places and sizes are saved by a quarter of a column or a row; the page goes by whole ones. */
 export const CELL_STEP = 0.25;
 /** The smallest and the largest card, in columns and rows. */
 export const CARD_SIZE = { min: 0.5, w: 8, h: 12 };
@@ -22,7 +22,12 @@ export const CANVAS_REACH = 1000;
  */
 export type DashboardItem = { id: string; ref: string; w: number; h: number; x?: number | undefined; y?: number | undefined };
 export const dashboardItem: Decoder<DashboardItem> = object({ id: string, ref: string, w: number, h: number, x: optional(number), y: optional(number) });
-export type DashboardView = { id: string; title: string; items: DashboardItem[]; createdAt: number; updatedAt: number };
+/** How the cards are laid out: `page`, in columns of fixed width that scroll down; `canvas`, without an edge. */
+export const DASHBOARD_LAYOUTS = ["page", "canvas"] as const;
+export type DashboardLayout = (typeof DASHBOARD_LAYOUTS)[number];
+export const dashboardLayout: Decoder<DashboardLayout> = oneOf(DASHBOARD_LAYOUTS);
+/** `layout`: none is `page`. */
+export type DashboardView = { id: string; title: string; items: DashboardItem[]; layout?: DashboardLayout | undefined; createdAt: number; updatedAt: number };
 
 /** `GET /api/dashboards`: every dashboard, and the rail's pinned entries (`app:`, `agent:`, `dashboard:`, `builtin:` refs) in order. */
 export type DashboardList = { ok: true; dashboards: DashboardView[]; rail: string[] };

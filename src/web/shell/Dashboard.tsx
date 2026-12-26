@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type DashboardItem, type DashboardView, HOME_DASHBOARD, boardTitle, defaultSize, parseRef } from "../../space/dashboards/types.ts";
+import { DASHBOARD_LAYOUTS, type DashboardItem, type DashboardView, HOME_DASHBOARD, boardTitle, defaultSize, parseRef } from "../../space/dashboards/types.ts";
 import { sendJson } from "../api.ts";
 import { LOCALE, useLang } from "../i18n.ts";
 import { EmptyState, Notice } from "../States.tsx";
@@ -8,13 +8,15 @@ import BoardAdd from "./BoardAdd.tsx";
 import BoardCanvas, { type CanvasHandle } from "./BoardCanvas.tsx";
 import BoardCard, { type Thing, useThings } from "./BoardCard.tsx";
 import BoardList from "./BoardList.tsx";
+import BoardPage, { type PageHandle } from "./BoardPage.tsx";
 import { newItemId, saveBoard, useBoardNews } from "./board-data.ts";
 import { BoardDraft, MAX_LIVE, addItem, isList, openLive } from "./board-rules.ts";
 import { placed } from "./canvas-rules.ts";
 import { useShell } from "./context.ts";
 import { canFrame } from "./shell-rules.ts";
+import { TalkMenu } from "./TalkMenu.tsx";
 
-/** A dashboard: a canvas of cards, a list on a phone, and its Edit mode (docs/dashboards.md#the-page). */
+/** A dashboard: a page of cards, a canvas where the person chose it, a list on a phone, and its Edit mode (docs/dashboards.md#the-page). */
 export default function Dashboard({ id }: { id: string }) {
   const { t } = useLang();
   const { dashboards, reload } = useShell();
@@ -46,6 +48,7 @@ function Board({ saved }: { saved: DashboardView }) {
   const page = useRef<HTMLDivElement>(null);
   const [list, setList] = useState(false);
   const canvas = useRef<CanvasHandle>(null);
+  const cards = useRef<PageHandle>(null);
   const [percent, setPercent] = useState(100);
   useLayoutEffect(() => {
     const el = page.current;
@@ -60,6 +63,7 @@ function Board({ saved }: { saved: DashboardView }) {
   const view = draft.view;
   const title = boardTitle(view, lang === "zh");
   const items = view.items;
+  const layout = view.layout ?? "page";
   const nameOf = (i: DashboardItem) => things.get(i.ref)?.title ?? parseRef(i.ref)?.id ?? i.ref;
   const change = (fn: (items: DashboardItem[]) => DashboardItem[]) => draft.edit((b) => ({ ...b, items: fn(b.items) }));
 
@@ -74,12 +78,12 @@ function Board({ saved }: { saved: DashboardView }) {
 
   const add = (x: Thing) => {
     const it = { id: newItemId(), ref: x.ref, ...defaultSize(x.kind, x.widgetSize) };
-    change((all) => addItem(list ? all : placed(all), it));
+    change((all) => addItem(layout === "canvas" && !list ? placed(all) : all, it));
     setAdded(it.id);
   };
   // A new card may stand below the window.
   const [added, setAdded] = useState<string | null>(null);
-  useEffect(() => void (added && canvas.current?.show(added)), [added]);
+  useEffect(() => void (added && (canvas.current ?? cards.current)?.show(added)), [added]);
 
   const del = async () => {
     if (!(await ask({ title: t("board.deleteAsk", { name: title }), body: t("board.deleteBody"), confirmLabel: t("board.delete"), danger: true }))) return;
@@ -93,7 +97,7 @@ function Board({ saved }: { saved: DashboardView }) {
     shell.reload();
   };
 
-  const card = (i: DashboardItem) => <BoardCard item={i} thing={things.get(i.ref)} ready={ready} flow={list} live={!editing && live.includes(i.id)} onLive={() => setOpened(openLive(live, i.id))} />;
+  const card = (i: DashboardItem, cell?: { w: number; h: number }) => <BoardCard item={i} cell={cell} thing={things.get(i.ref)} ready={ready} flow={list} live={!editing && live.includes(i.id)} onLive={() => setOpened(openLive(live, i.id))} />;
 
   const today = new Intl.DateTimeFormat(LOCALE[lang], { month: "long", day: "numeric", weekday: "short" }).format(new Date());
   return (
@@ -102,7 +106,7 @@ function Board({ saved }: { saved: DashboardView }) {
         {editing ? <TitleField title={title} onChange={(next) => draft.edit((b) => ({ ...b, title: next }))} /> : <h1>{title}</h1>}
         {view.id === HOME_DASHBOARD && <span className="bd-date">{today}</span>}
         <div className="bd-bar-end">
-          {!list && items.length > 0 && (
+          {!list && layout === "canvas" && items.length > 0 && (
             <div className="bd-zoom" role="group" aria-label={t("board.zoom")}>
               <IconButton icon="minus" label={t("board.zoomOut")} onClick={() => canvas.current?.zoomBy(-1)} />
               <button type="button" title={t("board.fit")} aria-label={`${percent}%, ${t("board.fit")}`} onClick={() => canvas.current?.fit()}>
@@ -117,6 +121,17 @@ function Board({ saved }: { saved: DashboardView }) {
                 <button key="delete" type="button" className="btn2 ghost bd-delete" onClick={() => void del()}>
                   {t("board.delete")}
                 </button>
+              )}
+              {!list && (
+                <span className="tk tk-paneacts">
+                  <TalkMenu
+                    label={t("board.layout")}
+                    button={t("board.layout")}
+                    buttonClass="bd-edit"
+                    align="end"
+                    items={DASHBOARD_LAYOUTS.map((l) => ({ key: l, label: t(`board.layout.${l}`), selected: l === layout, onPick: () => draft.edit((b) => ({ ...b, layout: l })) }))}
+                  />
+                </span>
               )}
               <button key="add" type="button" className="btn2" onClick={() => setAdding(true)}>
                 {t("board.add")}
@@ -145,7 +160,12 @@ function Board({ saved }: { saved: DashboardView }) {
       {list ? (
         <BoardList page={page} items={items} editing={editing} nameOf={nameOf} card={card} onChange={change} say={say} />
       ) : (
-        items.length > 0 && <BoardCanvas ref={canvas} id={view.id} items={items} editing={editing} nameOf={nameOf} card={card} onChange={(fn) => change((all) => fn(placed(all)))} onZoom={setPercent} say={say} />
+        items.length > 0 &&
+        (layout === "canvas" ? (
+          <BoardCanvas ref={canvas} id={view.id} items={items} editing={editing} nameOf={nameOf} card={card} onChange={change} onZoom={setPercent} say={say} />
+        ) : (
+          <BoardPage ref={cards} items={items} editing={editing} nameOf={nameOf} card={card} onChange={change} say={say} />
+        ))
       )}
       {editing && (
         <p id="bd-keys" className="sr-only">

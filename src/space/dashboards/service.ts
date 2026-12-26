@@ -1,7 +1,7 @@
 import type { DashboardStore, Dashboard } from "./store.ts";
 import { type Catalogue, type Seed, seedDashboards } from "./seed.ts";
 import type { Layout } from "../panel/layout.ts";
-import { type BoardNews, CANVAS_REACH, CARD_SIZE, CELL_STEP, type DashboardItem, HOME_DASHBOARD, defaultSize, parseRef } from "./types.ts";
+import { type BoardNews, CANVAS_REACH, CARD_SIZE, CELL_STEP, DASHBOARD_LAYOUTS, type DashboardItem, type DashboardLayout, HOME_DASHBOARD, defaultSize, parseRef } from "./types.ts";
 
 /** What the dashboards may hold and how they change (docs/dashboards.md). */
 
@@ -72,7 +72,7 @@ export class DashboardService {
     this.seed(false);
     if (this.opts.store.list().length >= MAX_DASHBOARDS) throw new BoardError(409, `at most ${MAX_DASHBOARDS} dashboards`);
     const at = this.now();
-    const d: Dashboard = { id: this.newId(), title: titleOf(title), items: this.itemsOf(items ?? [], []), agent: by?.agent ?? null, createdAt: at, updatedAt: at };
+    const d: Dashboard = { id: this.newId(), title: titleOf(title), items: this.itemsOf(items ?? [], []), agent: by?.agent ?? null, layout: "page", createdAt: at, updatedAt: at };
     this.opts.store.put(d);
     this.tell({ type: "dashboards" });
     return d;
@@ -82,13 +82,14 @@ export class DashboardService {
    * `base`: the `updatedAt` the change was made on. When the dashboard moved on since, the change is
    * refused with the present one, so a person and an agent never undo each other's cards.
    */
-  change(id: string, patch: { title?: unknown; items?: unknown; base?: unknown }): Dashboard {
+  change(id: string, patch: { title?: unknown; items?: unknown; layout?: unknown; base?: unknown }): Dashboard {
     const cur = this.get(id);
     if (patch.base !== undefined && patch.base !== cur.updatedAt) throw new BoardError(409, "the dashboard changed meanwhile", cur);
     const next: Dashboard = {
       ...cur,
       ...(patch.title !== undefined ? { title: titleOf(patch.title) } : {}),
       ...(patch.items !== undefined ? { items: this.itemsOf(patch.items, cur.items, id) } : {}),
+      ...(patch.layout !== undefined ? { layout: layoutOf(patch.layout) } : {}),
       updatedAt: Math.max(this.now(), cur.updatedAt + 1),
     };
     this.opts.store.put(next);
@@ -201,6 +202,12 @@ function titleOf(raw: unknown): string {
   const t = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
   if (!t || t.length > 60) throw new BoardError(400, "title must be 1 to 60 characters");
   return t;
+}
+
+function layoutOf(raw: unknown): DashboardLayout {
+  const layout = DASHBOARD_LAYOUTS.find((l) => l === raw);
+  if (!layout) throw new BoardError(400, `layout must be ${DASHBOARD_LAYOUTS.join(" or ")}`);
+  return layout;
 }
 
 function cells(raw: unknown, fallback: number, min: number, max: number, where: string): number {

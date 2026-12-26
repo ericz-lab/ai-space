@@ -9,7 +9,9 @@ export const CARD_GAP = 16;
 export type Placed = DashboardItem & { x: number; y: number };
 type Box = { x: number; y: number; w: number; h: number };
 
-const meet = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+export const meet = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+/** From the top, and from the left in a row. */
+export const byPlace = (a: { x: number; y: number }, b: { x: number; y: number }) => a.y - b.y || a.x - b.x;
 const step = (v: number, min: number, max: number) => Math.max(min, Math.min(max, Math.round(v / CELL_STEP) * CELL_STEP));
 const reach = (v: number) => step(v, -CANVAS_REACH, CANVAS_REACH);
 
@@ -21,14 +23,15 @@ export function placed(items: DashboardItem[]): Placed[] {
   const there: Placed[] = items.flatMap((i) => (i.x === undefined || i.y === undefined ? [] : [{ ...i, x: i.x, y: i.y }]));
   const all = items.map((i) => {
     if (i.x !== undefined && i.y !== undefined) return { ...i, x: i.x, y: i.y };
-    const it = { ...i, ...free(there, i) };
+    const it = { ...i, ...freePlace(there, i) };
     there.push(it);
     return it;
   });
   return giveWay(all);
 }
 
-function free(there: Box[], size: { w: number; h: number }): { x: number; y: number } {
+/** The first free place in the four columns, from the top. */
+function freePlace(there: Box[], size: { w: number; h: number }): { x: number; y: number } {
   const xs = [...new Set([0, ...there.map((b) => b.x + b.w)])].filter((x) => x === 0 || (x > 0 && x + size.w <= DASHBOARD_COLUMNS)).sort((a, b) => a - b);
   const ys = [...new Set([0, ...there.map((b) => b.y + b.h)])].filter((y) => y >= 0).sort((a, b) => a - b);
   for (const y of ys) for (const x of xs) if (!there.some((b) => meet(b, { x, y, ...size }))) return { x, y };
@@ -39,7 +42,7 @@ function free(there: Box[], size: { w: number; h: number }): { x: number; y: num
 function giveWay(items: Placed[], id?: string): Placed[] {
   const first = items.find((i) => i.id === id);
   const stand = new Map(first ? [[first.id, first]] : []);
-  for (const i of items.filter((x) => x.id !== id).sort((a, b) => a.y - b.y || a.x - b.x)) {
+  for (const i of items.filter((x) => x.id !== id).sort(byPlace)) {
     let at = i;
     for (let hit; (hit = [...stand.values()].find((b) => meet(b, at))); ) at = { ...at, y: hit.y + hit.h };
     stand.set(i.id, at);
@@ -53,22 +56,31 @@ export function putAt(items: Placed[], id: string, x: number, y: number): Placed
   if (!it) return items;
   const to = { ...it, x: reach(x), y: reach(y) };
   if (to.x === it.x && to.y === it.y) return items;
-  const others = items.filter((i) => i.id !== id);
-  const next = others.findIndex((i) => i.y > to.y || (i.y === to.y && i.x > to.x));
-  return giveWay(others.toSpliced(next < 0 ? others.length : next, 0, to), id);
+  return giveWay(atItsTurn(items.filter((i) => i.id !== id), to), id);
+}
+
+/** `others` with `it` before the first card that comes after its place. */
+export function atItsTurn(others: Placed[], it: Placed): Placed[] {
+  const next = others.findIndex((o) => byPlace(o, it) > 0);
+  return others.toSpliced(next < 0 ? others.length : next, 0, it);
 }
 
 export function sizeTo(items: Placed[], id: string, w: number, h: number): Placed[] {
   return giveWay(items.map((i) => (i.id === id ? { ...i, w: step(w, CARD_SIZE.min, CARD_SIZE.w), h: step(h, CARD_SIZE.min, CARD_SIZE.h) } : i)), id);
 }
 
-/** A widget is drawn for one of four boxes (its size class) and as large as that box fits the card. */
+/**
+ * A widget is drawn for one of four boxes (its size class) and as large as that box fits the card. In
+ * cells narrower than usual it stays large enough to read, and its lines get shorter instead.
+ */
+const LEAST_NARROW = 0.85;
 const DRAWN = [["1x1", 1, 2], ["2x1", 2, 2], ["1x2", 1, 4], ["2x2", 2, 4]] as const;
-export function drawnFor(w: number, h: number): { size: string; scale: number } {
-  const px = (cells: number, cell: number) => cells * cell - CARD_GAP;
+export function drawnFor(w: number, h: number, cell = CELL): { size: string; scale: number } {
+  const px = (cells: number, one: number) => cells * one - CARD_GAP;
   const all = DRAWN.map(([size, bw, bh]) => {
-    const wide = px(w, CELL.w) / px(bw, CELL.w), high = px(h, CELL.h) / px(bh, CELL.h);
-    return { size, scale: Math.min(wide, high), off: Math.abs(Math.log(wide)) + Math.abs(Math.log(high)) };
+    const wide = px(w, cell.w) / px(bw, CELL.w), high = px(h, cell.h) / px(bh, CELL.h);
+    const usual = Math.min(px(w, CELL.w) / px(bw, CELL.w), high);
+    return { size, scale: Math.max(Math.min(wide, high), Math.min(usual, LEAST_NARROW)), off: Math.abs(Math.log(wide)) + Math.abs(Math.log(high)) };
   });
   // One that need not shrink, and of those the one nearest in shape and size.
   const fits = all.filter((x) => x.scale >= 1);
@@ -76,8 +88,9 @@ export function drawnFor(w: number, h: number): { size: string; scale: number } 
   return { size: best.size, scale: Math.max(0.5, Math.min(3, best.scale)) };
 }
 
-/** A card's box in canvas px. */
-export const boxOf = (i: Box) => ({ left: i.x * CELL.w, top: i.y * CELL.h, width: i.w * CELL.w - CARD_GAP, height: i.h * CELL.h - CARD_GAP });
+/** A card's box in px at 100%, for cells of that size. */
+export type PxBox = { left: number; top: number; width: number; height: number };
+export const boxOf = (i: Box, cell = CELL): PxBox => ({ left: i.x * cell.w, top: i.y * cell.h, width: i.w * cell.w - CARD_GAP, height: i.h * cell.h - CARD_GAP });
 
 // ---------------------------------------------------------------- the view
 
@@ -94,7 +107,7 @@ export function zoomAt(v: View, z: number, px: number, py: number): View {
 
 type Size = { width: number; height: number };
 function bounds(items: Placed[]) {
-  const all = items.map(boxOf);
+  const all = items.map((i) => boxOf(i));
   const left = Math.min(...all.map((b) => b.left)), top = Math.min(...all.map((b) => b.top));
   return { left, top, width: Math.max(...all.map((b) => b.left + b.width)) - left, height: Math.max(...all.map((b) => b.top + b.height)) - top };
 }
