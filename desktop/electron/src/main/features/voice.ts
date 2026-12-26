@@ -47,6 +47,7 @@ import type { Ctx, Feature } from "../ctx.ts";
 import { type FlowDeps, type MicEvents, type VoiceKey, VoiceFlow } from "../voice-flow.ts";
 import { type HoldBinding, isWayland, KeyHook } from "../voice-keys.ts";
 import { VoiceOverlay } from "../voice-overlay.ts";
+import { withWay } from "../microphone.ts";
 import { sessionCookies } from "../protocol.ts";
 import { spaceSocketHeaders, spaceSocketUrl } from "../space-socket.ts";
 import { deferredSocket, headerSocket, postForm } from "../voice-space.ts";
@@ -176,7 +177,7 @@ export const voiceFeature: Feature = {
       };
     };
     const wav = argValue("voice-wav");
-    const mic: FlowDeps["mic"] = quietOut && wav ? wavMic(wav) : { start: (e) => void overlay.startMic(e), stop: () => overlay.stopMic() };
+    const mic: FlowDeps["mic"] = quietOut && wav ? wavMic(wav) : { start: (e) => void overlay.startMic(withWay(ctx, e)), stop: () => overlay.stopMic() };
 
     // ------------------------------------------------------------ the flow
 
