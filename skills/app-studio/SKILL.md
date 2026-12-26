@@ -27,6 +27,14 @@ The contract is docs/app-studio.md of ai-space. In short:
     around the app), **Chinese and English** (every visible string in `app.ts`'s `zh`/`en`
     dictionary, the 中 / EN switch, an `i18n: zh:` title and description in `space.yaml`), and a **theme button** (system → light
     → dark, saved, applied in `<head>` before the first paint).
+  - The page opens in a frame under the panel's one header, often beside an open conversation: lay it
+    out by its own width, and mark each control of its header with `data-space-item`
+    (docs/app-spec.md#the-system-bar), or nobody can reach it there.
+  - **No chat, question box or assistant button.** New conversation in that header is the one way in to
+    the AI (docs/app-spec.md#one-way-in-to-the-ai). The page says what is on screen
+    (`spaceTalk.context`) and reads its data again after an answer (`onAnswer`), as the template does.
+    What the person may ask for in words is a command of the app, named in its `AGENTS.md`; a write
+    that cannot be undone is never in an agent's `tools`.
   - The default template uses Bun built-ins only (`bun:sqlite`, `fetch`, `Bun.file`) with no
     `node_modules` in the package; when npm dependencies are needed, add a `build:` section that
     installs and bundles them (docs/app-catalog.md#building-from-source). Keep data in
@@ -51,10 +59,9 @@ The contract is docs/app-studio.md of ai-space. In short:
   Enter while an input method composes. After `space app build`, check the installed app too:
   `bun <this skill's dir>/../app-fix/verify-app.ts --app <name> --out /tmp/<name>-installed`. A new or
   changed app is not done until a full (not `partial`) run is clean or you explain each remaining
-  finding; look at the screenshots too. A page with a message box also passes the
-  rest of docs/app-spec.md#pages-with-a-message-box, which the checker lists under `notChecked`:
-  Enter sends and Shift+Enter adds a line, the model can be picked from the space's options, files
-  can be attached, the answer keeps the content's language. Say which passed and what you saw.
+  finding; look at the screenshots too. The checker sees the page in a tab of its own; the header, the
+  narrow width beside a conversation and "In view" are looked at in the panel, at `/#/app/<name>`
+  (docs/app-spec.md#checking-a-page). Without a browser for that, ask the person to look and say so.
   `space app open <name>` prints a one-use URL for the user; or ask them to open the tile.
   `space logs <name>` is not for packages: read `logs/<name>/package.log` in the workspace.
 

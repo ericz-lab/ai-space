@@ -287,7 +287,7 @@ describe("text the page shows", () => {
   });
 
   test("the template's placeholder copy, with any title filled in", async () => {
-    expect(templateCopy([seen("Notes is empty so far. Tell its assistant what"), seen("笔记 还是空的。告诉它的助手它该做什么"), seen("Hello from Notes"), seen("Say hello from here")]).map((t) => t.sample)).toEqual(["Notes is empty so far. Tell its assistant what", "笔记 还是空的。告诉它的助手它该做什么", "Hello from Notes"]);
+    expect(templateCopy([seen("Notes is empty so far. In ai-space, press New"), seen("笔记 还是空的。在 ai-space 里点「新建对话」"), seen("旧笔记 还是空的。告诉它的助手它该做什么"), seen("Hello from Notes"), seen("Say hello from here")]).map((t) => t.sample)).toEqual(["Notes is empty so far. In ai-space, press New", "笔记 还是空的。在 ai-space 里点「新建对话」", "旧笔记 还是空的。告诉它的助手它该做什么", "Hello from Notes"]);
     const tpl = join(import.meta.dir, "..", "space-app", "package-template");
     const text = (await Bun.file(join(tpl, "public/app.ts")).text()) + (await Bun.file(join(tpl, "server.ts")).text());
     for (const s of TEMPLATE_COPY) expect(text, `TEMPLATE_COPY "${s}" is no longer in the package template: update the list`).toContain(s);
@@ -372,7 +372,7 @@ var t=q.get("theme");if(t)d.dataset.theme=t;})();</script>`;
 input.short{width:60px;font-size:16px}button.cut{width:50px;overflow:hidden;white-space:nowrap}</style></head><body>${bar}
 <div class="wall"><section class="card"><p>提醒 08:42 AM,日期 12/15/2026,时区 Asia/Shanghai</p><div class="md"># 标题
 - [ ] 待办</div><p class="low">浅色文字</p><input class="short" value="一个很长很长很长很长的值"><button class="cut">非常长的按钮文字标签</button>
-<input type="date" style="font-size:16px"><p>Fixture 还是空的。告诉它的助手</p></section><section class="card">二</section></div>
+<input type="date" style="font-size:16px"><p>Fixture 还是空的。在 ai-space 里点「新建对话」</p></section><section class="card">二</section></div>
 ${switcher(false)}<script src="/bad.js"></script></body></html>`;
   const badJs = 'if (location.hash === "#ask" && confirm("Delete?")) console.log("x");\nalert("hello");\nconst o = { confirm(a) { return a } }; o.confirm(1); // prompt("no")\n';
   const clean = (order: "hint-first" | "right", withBar = true) => `${head(order, "/own.svg")}

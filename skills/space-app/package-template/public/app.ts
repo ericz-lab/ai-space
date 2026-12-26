@@ -6,7 +6,7 @@ const MESSAGES = {
   en: {
     title: "My App",
     loading: "Loading…",
-    ready: "My App is empty so far. Tell its assistant what it should do, and it gets built.",
+    ready: "My App is empty so far. In ai-space, press New conversation and say what it should do; it gets built.",
     failed: "Could not load: {error}",
     language: "Language",
     theme_system: "Theme: system",
@@ -17,7 +17,7 @@ const MESSAGES = {
   zh: {
     title: "My App",
     loading: "加载中…",
-    ready: "My App 还是空的。告诉它的助手它该做什么,助手会做出来。",
+    ready: "My App 还是空的。在 ai-space 里点「新建对话」,说说它该做什么,就会做出来。",
     failed: "没能加载:{error}",
     language: "语言",
     theme_system: "主题:跟随系统",
@@ -51,6 +51,14 @@ const ICONS: Record<Theme, string> = {
 
 let message: { key: Key; error?: string } = { key: "loading" };
 
+// New conversation, in the header ai-space draws over the page, is the one way in to the AI
+// (docs/app-spec.md#one-way-in-to-the-ai in ai-space). The script is missing outside ai-space.
+type Shows = { summary: string; items?: { kind: string; id: string | number; title: string; open?: boolean }[] };
+type SpaceTalk = { context(shows: Shows | null): void; compose?(input: { text?: string; selection?: string }): void; onAnswer(fn: () => void): () => void };
+const spaceTalk = () => (window as Window & { spaceTalk?: SpaceTalk }).spaceTalk;
+/** What is on screen: names and ids, never a text. Add `items` as the page gets some, `open: true` on the open one. */
+const tellTalk = () => spaceTalk()?.context({ summary: t("title") });
+
 /** Draws every string in the current language and both controls in their current state. */
 function paint() {
   root.lang = lang === "zh" ? "zh-CN" : "en";
@@ -65,6 +73,7 @@ function paint() {
   button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[theme]}</svg>`;
   // Format dates and numbers in the page language too: toLocaleString(root.lang).
   document.querySelector("#message")!.textContent = t(message.key, { error: message.error ?? "" });
+  tellTalk();
 }
 
 document.querySelector("#langs")!.addEventListener("click", (e) => {
@@ -94,13 +103,26 @@ addEventListener("space-bar", (e) => {
   theme = panel.theme;
   paint();
 });
-paint();
 
-try {
-  const res = await fetch("api/hello");
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  message = { key: "ready" };
-} catch (e) {
-  message = { key: "failed", error: String((e as Error).message ?? e) };
+/** Reads what the page shows. Keep what the person is typing: it also runs after each of the agent's answers. */
+async function load() {
+  try {
+    const res = await fetch("api/hello");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    message = { key: "ready" };
+  } catch (e) {
+    message = { key: "failed", error: String((e as Error).message ?? e) };
+  }
+  paint();
 }
+
+const talk = document.createElement("script");
+talk.src = "/_space/talk.js";
+talk.onload = () => {
+  tellTalk();
+  spaceTalk()?.onAnswer(load);
+};
+document.head.append(talk);
+
 paint();
+await load();

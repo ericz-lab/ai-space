@@ -23,14 +23,17 @@ service:
   port: 8123                       # unique in the workspace: check GET /api/services
   health: /healthz
 
-# Chat identities. Costs no code: a prompt file and a tool allow-list.
+# Chat identities. Costs no code: a prompt file and a tool allow-list. The first one is who New conversation,
+# in the header over the app, talks to: the app has no chat of its own (docs/app-spec.md#one-way-in-to-the-ai).
 agents:
   - name: assistant
     title: Demo App Assistant        # app name + role: bare "Assistant" or "Analyst" is ambiguous on a panel of many apps
     description: Answers questions about this app and its data.
     avatar: agents/assistant.svg   # required by the procedure: 64x64 rounded square (or an emoji); the app icon is the fallback
     prompt: agents/assistant.md
-    tools: [Read, Grep, Glob, Bash(bun *)]
+    # What runs without asking. Add the app's own commands, such as Bash(bun src/cli.ts list *); leave out the
+    # ones that cannot be undone, so that the person is asked first.
+    tools: [Read, Grep, Glob]
 
 # Panel cards. `items`: GET source -> { ok, items: [{ text, url?, time? }] }.
 widgets:

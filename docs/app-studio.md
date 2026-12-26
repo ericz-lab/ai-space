@@ -11,9 +11,10 @@ GitHub and without a coding tool outside the product.
    (`skills/space-app/package-template/`) to `<workspace>/app-src/NAME/`, fills in the name, title
    and description, packs it and installs it: a working tile right away. With `git` on the machine
    the source gets a local history (one commit, no remote); without it, nothing is lost. The
-   template starts with what apps used to fix one by one: the usage and Fix this scripts, model calls without a
-   fixed model (`model.ts`), long idle timeouts, phone-width CSS, the icon as favicon, and the three
-   page rules of [app-spec.md](app-spec.md#app-pages): a full-bleed layout with no outer frame,
+   template starts with what apps used to fix one by one: the usage and Fix this scripts, a header marked for
+   [the system bar](app-spec.md#the-system-bar), a page that tells [New conversation](app-spec.md#one-way-in-to-the-ai)
+   what it shows, model calls without a fixed model (`model.ts`), long idle timeouts, phone-width CSS, the icon as favicon, and the three
+   page rules of [app-spec.md](app-spec.md#page-rules): a full-bleed layout with no outer frame,
    Chinese and English with a 中 / EN switch, and a theme button (system, light, dark) applied
    before the first paint. Its `AGENTS.md` lists them so an agent keeps them.
 2. **Build what was asked.** The panel then opens Space Assistant with the request: change the files
@@ -26,7 +27,7 @@ GitHub and without a coding tool outside the product.
    explained. Among what it reports are the template's icon and placeholder copy still in place.
    Asked for an app in a conversation, Space Assistant does both steps itself: it creates the app at
    once, builds a small first version and shows it with a `[[show app:NAME]]` line.
-3. **Change it later.** Ask the app's own assistant
+3. **Change it later.** Press New conversation over the app, which is its own assistant
    ([panel.md](panel.md#an-app-without-an-agent)) or Space Assistant again, or edit the files any other way (the web terminal,
    an editor on the machine), then `space app build NAME`.
 
@@ -53,7 +54,7 @@ A spec-2 package with a Bun process and no dependencies to install:
 | `space.yaml` | `spec: 2`, `requires: { spaceApi: 1, bun: 1.3.0 }`, `launch: { kind: process, runtime: bun, entry: server.ts, mode: on-demand, health: /healthz }` |
 | `server.ts` | `Bun.serve` on `PORT`, loopback only: the page, `/healthz`, `/api/hello` |
 | `model.ts` | helper for calling `/api/model/run` with `SPACE_APP_TOKEN` and no fixed model |
-| `public/` | `index.html`, `app.ts`, `style.css`, bundled by Bun's HTML import at start: a full-bleed page with a top bar holding the 中 / EN switch and the theme button, a zh/en dictionary in `app.ts`, light and dark tokens in `style.css` |
+| `public/` | `index.html`, `app.ts`, `style.css`, bundled by Bun's HTML import at start: a full-bleed page with a top bar holding the 中 / EN switch and the theme button, a zh/en dictionary and the `spaceTalk` calls in `app.ts`, light and dark tokens in `style.css` |
 | `AGENTS.md` | the rules for whoever changes it |
 | `icon.svg` | the tile's icon |
 | `.github/workflows/release.yml` | GitHub Actions workflow template for building, signing and publishing tagged releases |

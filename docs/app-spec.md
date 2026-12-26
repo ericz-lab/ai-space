@@ -12,15 +12,15 @@ Status: implemented except where the [status table](#implementation-status) at t
 
 An app is the unit of ownership in ai-space. It is one directory, one git repository, one `space.yaml`, and it owns everything it contributes to the space:
 
-- a **service** (optional): the app's own long-running process or HTTP server;
-- **agents** (zero or more): chat identities backed by a session of one of the space's runtimes ([runtimes.md](runtimes.md)), configured with a prompt and a set of skills;
-- **widgets** (zero or more): cards the home panel renders, fed by the app;
+- a **service** (optional): the app's own long-running process or HTTP server, with the page people open;
+- **agents** (zero or more): chat identities backed by a session of one of the space's runtimes ([runtimes.md](runtimes.md)), configured with a prompt and a set of skills; the first one is who the person talks to about the app;
+- **widgets** (zero or more): cards for the space's dashboards, fed by the app;
 - **skills** (zero or more): project skills shipped in the repository, used by the app's agents;
 - **tasks**: scheduled work the scheduler runs on the app's behalf;
 - **storage**: databases and blob stores ai-space provisions for the app;
 - **notify**: the chat channels the app may send notifications to.
 
-The model is the Android one: the app declares its widgets and agents, ships them in its own repository, and the space's web UI is the launcher that lists, places and routes them. Nothing in the space exists outside an app except the space's own services and the built-in Space agents (`space/assistant`, the default chat identity in the workspace root, along with `space/director`, `space/engineer` and `space/ui-fixer`); see [panel.md](panel.md).
+The model is the Android one: the app declares its widgets and agents, ships them in its own repository, and the space's web UI lists, places and routes them. The UI is also where the app is used: its page opens inside the **shell** ([unified-shell.md](unified-shell.md)), under a header the shell draws, and the conversation with its agent opens beside it ([App pages](#app-pages)). Nothing in the space exists outside an app except the space's own services and the built-in Space agents (`space/assistant`, the default chat identity in the workspace root, along with `space/director`, `space/engineer` and `space/ui-fixer`); see [panel.md](panel.md).
 
 Six rules apply to every app:
 
@@ -142,7 +142,7 @@ Apps without a service (a pure agent app, a widget fed by a task) omit the secti
 
 ### `agents`
 
-An agent is a chat identity: a runtime session started in the app's directory with a system prompt, a tool allow-list and a set of skills. Declaring one costs no code. The panel lists every agent of every app and opens a chat with any of them. The runtime and tier are the space's choice: the chat menu offers every configured chat runtime, and a new chat without a pick starts on the app's panel override, the agent's `runtime`/`model`, the app's `model.default`, then the space's default, skipping a runtime the space lacks or that cannot chat ([panel.md](panel.md#agent-models)).
+An agent is a chat identity: a runtime session started in the app's directory with a system prompt, a tool allow-list and a set of skills. Declaring one costs no code. The panel lists every agent of every app and opens a conversation with any of them. The runtime and tier are the space's choice: the chat menu offers every configured chat runtime, and a new chat without a pick starts on the app's panel override, the agent's `runtime`/`model`, the app's `model.default`, then the space's default, skipping a runtime the space lacks or that cannot chat ([panel.md](panel.md#agent-models)).
 
 ```yaml
 agents:
@@ -154,9 +154,9 @@ agents:
     model: junior                  # optional: a tier or runtime-specific model; default: the space's choice
     prompt: agents/assistant.md    # system prompt file, relative to the app directory
     cwd: .                         # session working directory, relative to the app directory
-    tools:                         # runtime tool allow-list; default: read-only tools
+    tools:                         # what runs without asking the person; default: read-only tools
       - Read
-      - Bash(bun *)
+      - Bash(bun src/cli.ts list *)   # a command of the app's own that only reads
     skills:
       - ./skills                   # every skill directory under skills/
       - ./skills/import-notes      # or a single one
@@ -169,9 +169,13 @@ agents:
 | `name` | `[a-z0-9][a-z0-9-]*`. The agent's id is `<app>/<name>`. |
 | `runtime` | Preferred runtime for a new chat, as configured in the space's `runtimes.yaml`. Leave it out unless the agent needs that runtime: the space picks one otherwise, and a runtime the space lacks is skipped. ai-space starts the runtime with the prompt, tools and skills mounted; the app never spawns it itself. |
 | `prompt` | The system prompt. The app's `AGENTS.md` and `description` are appended so every agent knows the app it belongs to. |
-| `tools` | Passed to Claude Code as its allow-list. Server-side only: the chat client cannot widen it. On Codex the chat's permission sandbox applies instead. |
+| `tools` | What runs without asking, passed to Claude Code as its allow-list; at the default level the person is asked before anything else. Server-side only: the chat client cannot widen it. On Codex the chat's permission sandbox applies instead. |
 | `skills` | App-local paths (`./...`) or shared skills (`space:<name>`). See [Skills](#skills). |
 | `memory` | Which long-term memory directory each turn mounts: `shared` (the default) the workspace's, `app` the app's own, `none` nothing. See [Memory](#memory). |
+
+**The order matters.** The first agent listed is the app's own: New conversation, in the header over the app, opens a conversation with it. Put the one that reads and changes the app's data first. An app that declares no agent still has one to talk to, `<app>/assistant`, which the space makes from the app's description, `AGENTS.md` and capabilities ([panel.md](panel.md#an-app-without-an-agent)).
+
+**It works through the app's commands.** A conversation cannot press the page's buttons, so whatever the person may ask for there is a command of the app (`bun src/cli.ts list`, `show <id>`, `add …`) that the agent's prompt or skill describes, or for an app without agents its `AGENTS.md`. List in `tools` the commands that only read and those whose effect can be taken back; leave out the ones that cannot be undone, so that the person is asked first, and have the prompt wait for a yes as well, since `tools` does not hold on every runtime. Name exact commands: `Bash(bun *)` runs anything.
 
 #### Memory
 
@@ -257,7 +261,7 @@ Scheduled agent runs are not agents. They are tasks with an `agent` target (see 
 
 ### `widgets`
 
-A widget is a card on the home panel that belongs to one app. Two forms exist. The `items` form hands the panel a list and the panel renders it in the house style, so every widget looks the same and works on every screen. The `embed` form gives the app a rectangle to draw in when a list is not enough.
+A widget is a card that belongs to one app, shown on the space's dashboards ([dashboards.md](dashboards.md)) and the classic panel's home. Two forms exist. The `items` form hands the panel a list and the panel renders it in the house style, so every widget looks the same and works on every screen. The `embed` form gives the app a rectangle to draw in when a list is not enough.
 
 ```yaml
 widgets:
@@ -266,7 +270,7 @@ widgets:
     kind: items                    # items (default) | embed
     source: /api/widget            # path on the app's service, or a full URL
     link: /#latest                 # "view all" target, relative to the app's public URL; default: the app
-    size: 1x1                      # columns x rows on the panel grid: 1x1 (default), 2x1, 1x2, 2x2; the operator may override it on the panel
+    size: 1x1                      # columns x rows: 1x1 (default), 2x1, 1x2, 2x2; the person may resize the card
     refresh: 60s                   # how often the panel re-fetches; default 60s, minimum 15s
 ```
 
@@ -600,7 +604,7 @@ A cloud provider in a fallback list is then skipped for the app's calls, and a c
 
 ### `assistant`
 
-The assistant every page of the app gets: a chat with one of the app's own agents, which the Space serves on the app's own origin ([Assistant](#assistant-on-app-pages), [assistant.md](assistant.md#the-manifest)). The app writes no proxy and no chat UI.
+**Not for a new app:** the way in to the AI is New conversation ([One way in to the AI](#one-way-in-to-the-ai)), which needs no section here. This is for an app that still has the assistant on its page: a chat with one of the app's own agents, served on the app's own origin ([Assistant](#assistant-on-app-pages), [assistant.md](assistant.md#the-manifest)). It shows only where the page has a tab of its own, never in the shell.
 
 ```yaml
 assistant:
@@ -745,7 +749,7 @@ Commit messages follow Conventional Commits, as in ai-space itself.
 | Deploy | `space app deploy <name> --git-dir <workspace>/repos/<name>.git --rev main` on the host, the body of the post-receive hook | Checks out the revision, runs the manifest's [`deploy`](#deploy) commands (install, type check, tests, build), and only when all pass syncs and restarts the service; a failure restores the previous tree and leaves the service running. |
 | Sync | automatic on boot and on `POST /api/apps/sync` | Discovers every `apps/*/space.yaml`, provisions storage, registers tasks, starts services, publishes agents and widgets. Idempotent. |
 | Pause / archive | edit `status:` and sync | Tasks and service stop; storage stays. |
-| Remove | drop the app on the panel's uninstall zone, or `DELETE /api/apps/<name>`, or delete the directory and sync | The service is stopped (the space's unit is removed under `SPACE_SUPERVISOR=space`, even when removing by hand and syncing; otherwise through the operator's `SPACE_SERVICE_STOP` command, not when removing by hand), the directory leaves `apps/` (a checkout goes to `<workspace>/trash/`, a symlink is unlinked), tasks are marked orphaned, agents and widgets disappear. `<workspace>/data/<name>/` is kept until removed by hand, and so are the repository, an operator's unit file and the hostname: retiring an app for good means also `systemctl disable` of such a unit, dropping its tunnel ingress and archiving its repository. See [panel.md](panel.md#arranging-hiding-and-uninstalling-apps). |
+| Remove | Uninstall in the app's menu in the panel, or `DELETE /api/apps/<name>`, or delete the directory and sync | The service is stopped (the space's unit is removed under `SPACE_SUPERVISOR=space`, even when removing by hand and syncing; otherwise through the operator's `SPACE_SERVICE_STOP` command, not when removing by hand), the directory leaves `apps/` (a checkout goes to `<workspace>/trash/`, a symlink is unlinked), tasks are marked orphaned, agents and widgets disappear. `<workspace>/data/<name>/` is kept until removed by hand, and so are the repository, an operator's unit file and the hostname: retiring an app for good means also `systemctl disable` of such a unit, dropping its tunnel ingress and archiving its repository. See [panel.md](panel.md#arranging-hiding-and-uninstalling-apps). |
 
 Sync rejects an app whose manifest fails validation and keeps the previous good state for that app; other apps are unaffected.
 
@@ -788,7 +792,8 @@ API, for apps and their agents:
 | `POST /api/notify`, `GET /api/notifications?app` | Send a notification; read the app's own delivery history. |
 | `POST /api/model/run` | One model call for the app, counted in the ledger ([model.md](model.md)). |
 | `POST /api/speech/transcribe`, `POST /api/speech/speak`, `WS /api/speech/live` | Speech for the app on the space's providers, with fallback and a ledger ([speech.md](speech.md)). |
-| `/api/chat/threads…`, `/api/chat/widget.js` | Conversations with history and images, kept by the space per app, and the widget an app's page embeds to show them ([chat.md](chat.md)). |
+| `/api/chat/threads…`, `/api/chat/widget.js` | Conversations with history and images, kept by the space per app, and the widget that shows them on a page; [not for a new app](#chat) ([chat.md](chat.md)). |
+| `/_space/bar.js`, `/_space/talk.js`, `/_space/usage.js`, `/_space/feedback.js` | On the app's own origin, for its page: [the system bar](#the-system-bar), [the conversation beside it](#one-way-in-to-the-ai), [time in use](#usage), [Fix this](#fix-this). Served through the router and to installed packages; 404 on an app's bare port, so a page works without them. |
 | `GET /api/spec` (planned) | The spec version and JSON Schema this ai-space enforces. |
 
 Mutating routes require the bearer token from `SPACE_API_TOKEN`, or the app's own `SPACE_APP_TOKEN` where the route acts on behalf of one app.
@@ -803,13 +808,13 @@ A button that sets an AI to work on something (do this task, plan it, change tha
 <script src="/_space/talk.js" defer></script>
 ```
 
-gives `spaceTalk.start({ ref, title, text, project?, agent? })` and `spaceTalk.open(id)`, which shows it beside the app. An app does not build its own runner, transcript or approval buttons for such work. See [talks.md](talks.md).
+(the script of [One way in to the AI](#one-way-in-to-the-ai)) gives `spaceTalk.start({ ref, title, text, project?, agent? })` and `spaceTalk.open(id)`, which shows it beside the app. An app does not build its own runner, transcript or approval buttons for such work. See [talks.md](talks.md).
 
 ### Chat
 
-**Not for a new app.** The way in to the AI is "New conversation" in the bar over every app; a page tells it what is on screen and opens it from its own "ask" buttons with `spaceTalk` ([talks.md](talks.md#one-way-in)). What follows is for apps that still have a chat on their page.
+**Not for a new app:** see [One way in to the AI](#one-way-in-to-the-ai). What follows is for an app that still has a chat on its page.
 
-An app that wants an AI conversation on its page does not build one: it proxies `/space/chat/*` on its own origin to `${SPACE_API_URL}/api/chat/*` with its `SPACE_APP_TOKEN` (the page never holds the token and cannot reach ai-space itself), loads `/space/chat/widget.js` (a script element created at runtime: a bundler that builds the page, like Bun's HTML import, would otherwise try to resolve it at build time) and mounts `SpaceChat.mount(el, { scope, context })`. The space keeps the threads, messages and images per app under the app's own `scope` (`note:12`, `calendar`); the app hands over, on every turn, what the model should read first (`context()`), its presets and the actions it wants under an answer, and styles the widget with `--sc-*` tokens. The rest, the model, streaming, images the model can see, the ledger, is the space's; the person can pick the chat's model in the widget, stored per app, over the app's `model`. The proxy forwards every method (the model pick is a `PUT`). See [chat.md](chat.md).
+Such an app does not build the chat: it proxies `/space/chat/*` on its own origin to `${SPACE_API_URL}/api/chat/*` with its `SPACE_APP_TOKEN` (the page never holds the token and cannot reach ai-space itself), loads `/space/chat/widget.js` (a script element created at runtime: a bundler that builds the page, like Bun's HTML import, would otherwise try to resolve it at build time) and mounts `SpaceChat.mount(el, { scope, context })`. The space keeps the threads, messages and images per app under the app's own `scope` (`note:12`, `calendar`); the app hands over, on every turn, what the model should read first (`context()`), its presets and the actions it wants under an answer, and styles the widget with `--sc-*` tokens. The rest, the model, streaming, images the model can see, the ledger, is the space's; the person can pick the chat's model in the widget, stored per app, over the app's `model`. The proxy forwards every method (the model pick is a `PUT`). See [chat.md](chat.md).
 
 ### Usage
 
@@ -827,21 +832,22 @@ This is recommended, not required. The script keeps a random id per browser tab 
 
 ### Fix this
 
-Every app page carries the space's Fix this (随手改) button, with one more line added the same way (at runtime when a bundler builds the page). The app templates have it from the first version; an older app adds it:
+Fix this (随手改) is a button on an app's page: the person says what is wrong and the Fix Engineer changes the app. Every page loads its script, added the same way (at runtime when a bundler builds the page):
 
 ```html
 <script src="/_space/feedback.js" defer></script>
 ```
 
-The button shows only when the owner turned it on for the app (Settings → Fix this). What the person sends becomes an ai-todo task with the page's context, and the Fix Engineer fixes the app in its `app-src/<app>/` checkout and deploys it through the app's channel. An app that wants this keeps its `AGENTS.md` deploy channel and its checks current: they are what the engineer follows. On an older ai-space, or without the router, the script is a 404 and the page is unchanged. See [feedback.md](feedback.md).
+- **In a tab of its own** the page has the button in its bottom-right corner, when the owner turned it on for the app (Settings › Fix this). It steps aside for the page's controls and toasts ([feedback.md](feedback.md#out-of-the-way)), so an app adds no padding or offset for it.
+- **In the shell there is no button**: nothing floats over an app there. The person asks for the change in New conversation, whose agent is told where the app's source is and how a change is finished ([panel.md](panel.md#an-app-without-an-agent)). In a frame the script only lets the Preview of the Develop page pick an element.
 
-The button sits in the bottom-right corner and steps aside for the page: when it would cover one of the page's controls (a Save button, a composer's send or mic button, a field) or a toast there, it rises above them and comes back down when they go ([feedback.md](feedback.md#out-of-the-way)). An app adds no padding or offset for it. A person who drags it elsewhere keeps that spot.
+What the person sends goes with the page's context to the Fix Engineer, who fixes the app in its `app-src/<app>/` checkout and deploys it through the app's channel. Both ways follow the app's `AGENTS.md`: keep its rules, checks and deploy channel current. See [feedback.md](feedback.md).
 
 <a id="assistant-on-app-pages"></a>
 
 ### Assistant
 
-**Not for a new app**, for the same reason as [Chat](#chat).
+**Not for a new app**, for the same reason as [Chat](#chat), and never shown in the shell: in a frame the script adds nothing.
 
 A page of an app that declares [`assistant:`](#assistant) loads one more script, the same way:
 
@@ -853,9 +859,32 @@ It asks `GET /_space/assistant/config` and shows nothing when the app has no ass
 
 ## App pages
 
-Every page an app shows people keeps three rules. Each was missed in app after app and fixed by hand afterwards (pages shipped inside a frame, in one language, or with no way to change the theme), so they are part of the contract. The package template (`skills/space-app/package-template/public/`, [app-studio.md](app-studio.md)) starts with all three rules (full-bleed, i18n, theme) as well as the usage and feedback scripts, while the spec-1 template (`skills/space-app/templates/`) includes the usage and feedback scripts; the app template styles in style-book (`cream-chat`) carry the three rules too.
+### Where a page is shown
 
-1. **Full-bleed.** The app's layout is the viewport and fills the window edge to edge, on a desktop and on a phone. No page padding, outer border, rounded card or shadow around the app as a whole, and no "wall" color showing around it. Regions (sidebar, toolbar, content) reach the edges and are separated by 1px rules. A reading column may cap its width inside a region; the region's background still reaches the edges.
+An app opens inside the shell. The shell has the one header; the page is a frame under it, and conversations and other things open in a pane at its right:
+
+```
+┌─────────┬───────────────────────────────────────────┬──────────────────────┐
+│ rail    │ icon Notes  All|Pinned  ⌕ Search  + Note  │ New conversation  ×  │
+│         │              New conversation  ↻  own tab │                      │
+│ Home    ├───────────────────────────────────────────┤                      │
+│ Notes   │                                           │  In view: Budget     │
+│ Todo    │  the app's page                           │ ┌──────────────────┐ │
+│         │                                           │ │ message          │ │
+│ All  ⚙  │                                           │ └──────────────────┘ │
+└─────────┴───────────────────────────────────────────┴──────────────────────┘
+```
+
+- **The header is the shell's** (one line; two here to fit): the app's icon and name, the controls [its page marks](#the-system-bar), then New conversation, reload and the app's own tab. Nothing floats over the page.
+- **The page's width is not the window's.** Beside an open pane the app gets about two thirds of what the rail leaves, and the person can drag it down to a third; on a dashboard it can be a card, and the app itself can stand in the pane. In the frame `innerWidth` and media queries are the page's own width, so lay out by those (or container queries), never by `screen.width` or the kind of device, and let a change of width while the page is open lose nothing.
+- **Under 900 px** the shell shows one thing at a time: the page has the whole width, and a conversation covers it.
+- **The same page also opens in a tab of its own**, with its own header. An app on a site the shell cannot frame opens only there.
+
+### Page rules
+
+Every page keeps three rules, in the shell and in its own tab. The package template (`skills/space-app/package-template/public/`, [app-studio.md](app-studio.md)) has all three, the marked header and the space's scripts; the page of the spec-1 template (`skills/space-app/templates/`) is a bare start with the marked header and the scripts, and gets the three rules with its first real content. The app template styles in style-book (`cream-chat`) carry them too.
+
+1. **Full-bleed.** The app's layout is its viewport (the frame, or the tab) and fills it edge to edge, on a desktop and on a phone. No page padding, outer border, rounded card or shadow around the app as a whole, and no "wall" color showing around it. Regions (sidebar, toolbar, content) reach the edges and are separated by 1px rules. A reading column may cap its width inside a region; the region's background still reaches the edges.
 2. **Chinese and English.** Every visible string (headings, buttons, placeholders, empty states, errors, `title`, `aria-label`, `<title>`, date and time formats) comes from a dictionary with `zh` and `en`, and a visible switch (中 / EN) changes it at once. The page resolves its language from the `?lang=` hint the panel adds ([i18n.md](i18n.md#apps)), then the choice saved in `localStorage`, then `navigator.languages`, then English. A spec-1 manifest declares `url: /?lang={lang}` (or the full URL with that query) so the panel can pass its language; a package (spec 2) declares nothing: its tile opens the Space's entry `/_space/apps/<app>?lang={lang}&accent={accent}`, which hands the page `?lang=` (and `?accent=`) through its ticket ([app-packages.md](app-packages.md#application-entry-gateway)). A page saves the `?lang` it received, so a later visit without it keeps that language, and its 中 / EN switch saves the new choice and keeps a `?lang` already in the address in step, so a reload keeps it too. Either way the manifest gives an `i18n: zh:` title and description. Text written by people, agents or models is shown as written; error messages the server returns are mapped to the page's language or returned as codes.
 3. **Theme toggle.** One visible button cycles follow system → light → dark. The default follows the system, the choice is saved in `localStorage`, and an inline script in `<head>` applies it before the first paint, so a dark page never flashes white. Colors are tokens; the dark set is written under `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { … } }` and again under `:root[data-theme="dark"] { … }`. A page on the [UI kit](ui-kit.md#accent) also takes the panel's accent: its spec-1 manifest declares `url: /?lang={lang}&accent={accent}`, and the same inline script reads `?accent=<light>.<dark>`, saves a valid value under `space.accent`, and sets `--accent` from it (or from the saved value) in an unlayered `<style>`. Only the accent follows the panel; the page's mode and the rest of its palette are its own.
 
@@ -877,7 +906,7 @@ The `<head>` part, before any stylesheet that paints (the rest, the dictionary a
 
 ### The system bar
 
-Inside the shell an app has one header, the shell's: its icon and name, the app's own controls, then what every app has (talk about it, reload, its own tab). The app keeps its header for its own tab and marks it, so that the shell can fold it away and draw its controls:
+Inside the shell an app has one header, the shell's: its icon and name, the app's own controls, then what every app has (New conversation, reload, its own tab). The app keeps its header for its own tab and marks it, so that the shell can fold it away and draw its controls:
 
 ```html
 <!-- In <head>, before the stylesheet: runs only in a frame that has the bar over it. -->
@@ -903,7 +932,7 @@ Inside the shell an app has one header, the shell's: its icon and name, the app'
 - **Language and theme follow the shell** while its bar is there, and change while the page is open. The script sets `data-theme` on `<html>` and fires `space-bar` on `window` with `detail: { lang: "zh" | "en", theme: "light" | "dark" }`; the page repaints with them and does not save them.
 - `<html data-bar="space">` is set while the header is folded. What sticks under the header (`top: 56px`, `calc(100vh - 56px)`) reads the height from a variable that is `0px` then.
 
-In a tab of its own, in an older ai-space or when the shell does not answer within 3 seconds the page has its own header. The page tells its controls only to the panel its framed session was made for (a package) or to a page of its own site (a source app), and the shell draws what it says as text and masks, never as markup (`src/space/app-bar.ts`, `src/web/app-bar/bar.ts`, `src/web/shell/AppBar.tsx`).
+In a tab of its own, as a card on a dashboard, in an older ai-space or when the shell does not answer within 3 seconds the page has its own header. The page tells its controls only to the panel its framed session was made for (a package) or to a page of its own site (a source app), and the shell draws what it says as text and masks, never as markup (`src/space/app-bar.ts`, `src/web/app-bar/bar.ts`, `src/web/shell/AppBar.tsx`).
 
 <a id="the-microphone"></a>**The microphone.** A page that records calls `navigator.mediaDevices.getUserMedia({ audio: true })` when the person presses its button, in the shell as in a tab. A source app's frame has the microphone. A package's has not: there the script passes the wish on, the shell asks the person ("Notes wants to use the microphone": Allow, Not now), and the promise settles with a `MediaStream` or with a `NotAllowedError`. The page is not loaded again and nothing typed is lost.
 
@@ -912,17 +941,45 @@ In a tab of its own, in an older ai-space or when the shell does not answer with
 - The answer is kept for the app and changed in Settings › Permissions ([permissions.md](permissions.md#the-microphone)). When it is taken back, the tracks end (`ended`).
 - `navigator.permissions.query({ name: "microphone" })` still says `denied` in a package's frame: do not hide the button by it. Only sound is lent: a request with `video` is refused, and so is any request of a page without the script. After a press in the shell's bar an `AudioContext` may stay `suspended` until the page itself is pressed; `MediaRecorder` records at once.
 
+### One way in to the AI
+
+An app has no chat, question box or assistant button of its own. The person presses **New conversation** in the header over the app: a conversation with the app's [first agent](#agents) opens beside it, and the app stays as it is. The page loads one script and does three small things ([talks.md](talks.md#one-way-in) has the shapes and limits):
+
+```html
+<script src="/_space/talk.js" defer></script>
+```
+
+```js
+// What is on screen: names and ids, never a document's text. Again whenever it changes; null for nothing in particular.
+spaceTalk.context({ summary: "Note “Budget”", items: [{ kind: "note", id: 12, title: "Budget", open: true }] });
+// The page's own "ask about this" button: a new conversation with these words in its box, not sent.
+spaceTalk.compose({ selection: "the words picked on the page", text: "" });
+// The app's agent answered and may have changed something: read the data again, keep what is being typed.
+spaceTalk.onAnswer(() => reload());
+```
+
+- **Every use is optional.** `window.spaceTalk` is there once the script has loaded, and not at all on the app's bare port or in an older ai-space; `compose` is also missing for an app opened from another Space. Hide a button that needs it.
+- **The agent does the work**, with [the app's commands](#agents). What `context` names by id, a command must be able to read.
+- **Other calls to a model.** A button that sets an AI to work on something starts a conversation ([Conversations an app starts](#conversations-an-app-starts)). One answer that the app shows itself (a summary, a translation, a picture) is a [model call](model.md).
+
+### Look
+
 The built-in apps share one stylesheet, served at `/_space/ui.css`; a page that wants the same look links it as [ui-kit.md](ui-kit.md) describes.
 
-The desktop client's bar takes the colour of the app in front, as Safari's tab bar and Android Chrome do ([electron-desktop.md](electron-desktop.md#the-bar-follows-the-app)). Without anything declared it takes the page's background; to choose the colour, declare `<meta name="theme-color">`, one per scheme with `media`: `<meta name="theme-color" content="#f6ead8" media="(prefers-color-scheme: light)">` and `<meta name="theme-color" content="#2b2118" media="(prefers-color-scheme: dark)">`. A page whose theme button overrides the system scheme sets the meta's `content` to match when it switches; the bar follows the change. Use an opaque colour (one with transparency is ignored).
+In a tab of its own in the desktop client, the client's bar takes the colour of the app in front, as Safari's tab bar and Android Chrome do ([electron-desktop.md](electron-desktop.md#the-bar-follows-the-app)). Without anything declared it takes the page's background; to choose the colour, declare `<meta name="theme-color">`, one per scheme with `media`: `<meta name="theme-color" content="#f6ead8" media="(prefers-color-scheme: light)">` and `<meta name="theme-color" content="#2b2118" media="(prefers-color-scheme: dark)">`. A page whose theme button overrides the system scheme sets the meta's `content` to match when it switches; the bar follows the change. Use an opaque colour (one with transparency is ignored).
 
-Before shipping a page, look at it at 1440 px and 375 px wide, in both languages and both themes: nothing frames the app, every string switches, and the theme button cycles and survives a reload.
+### Checking a page
 
-`bun skills/app-fix/verify-app.ts <page url>` does the mechanical part: it screenshots the page at both widths in both languages and both themes and reports console errors, failed requests, horizontal overflow, an outer frame or a layout of cards on a wall, `<html lang>` and a background that do not follow the hints, text under 3:1 contrast, field values and button labels cut off, raw Markdown shown as text, 12-hour times and US dates in a Chinese page, raw time zone names, the template's placeholder copy, two input problems (a field under 16 px at phone width, Enter sending while an input method composes), the language order (a `?lang` hint beats the saved choice, a reload keeps the 中 / EN switch's choice, a page without a switch), native date and time inputs, `alert`/`confirm`/`prompt` in the page's own scripts, and an icon that is still the template's (or none). For an installed package, `--app <name>` opens it through `space app open` and carries the session into every combination. In a workspace the script is at `.claude/skills/app-fix/verify-app.ts`. A run with fewer than the eight combinations is marked `partial` and is not an acceptance run. Its report lists under `notChecked` what a person still has to look at: every string switching, the theme button cycling and surviving a reload, no flash before the first paint, dialogs and pickers that appear only after an interaction.
+Before shipping a page, look at it in both places:
+
+- **In its own tab**, at 1440 px and 375 px wide, in both languages and both themes: nothing frames the app, every string switches, and the theme button cycles and survives a reload.
+- **In the shell** (`/#/app/<name>` of the panel), at the same two widths. Every control the person needs is in the header and works, and no header, logo, language switch or theme button is left in the page. Then press New conversation: "In view" names what is on screen, and the page beside the pane is still whole, with nothing cut off or scrolling sideways. Change the panel's language and theme with the page open; it follows.
+
+`bun skills/app-fix/verify-app.ts <page url>` does the mechanical part of the first: it screenshots the page at both widths in both languages and both themes and reports console errors, failed requests, horizontal overflow, an outer frame or a layout of cards on a wall, `<html lang>` and a background that do not follow the hints, text under 3:1 contrast, field values and button labels cut off, raw Markdown shown as text, 12-hour times and US dates in a Chinese page, raw time zone names, the template's placeholder copy, two input problems (a field under 16 px at phone width, Enter sending while an input method composes), the language order (a `?lang` hint beats the saved choice, a reload keeps the 中 / EN switch's choice, a page without a switch), native date and time inputs, `alert`/`confirm`/`prompt` in the page's own scripts, and an icon that is still the template's (or none). For an installed package, `--app <name>` opens it through `space app open` and carries the session into every combination. In a workspace the script is at `.claude/skills/app-fix/verify-app.ts`. A run with fewer than the eight combinations is marked `partial` and is not an acceptance run. Its report lists under `notChecked` what a person still has to look at: every string switching, the theme button cycling and surviving a reload, no flash before the first paint, dialogs and pickers that appear only after an interaction.
 
 ### Pages with a message box
 
-A page where the person types a message to an agent or a model (a chat, a "tell it what to change" box) is checked against four more rules before it ships, whether it mounts the space's chat widget ([Chat](#chat)) or builds its own box. They were all missing from the first version of an app that built its own (web-slides, 2026-11), and each had to be asked for by hand.
+**Do not build one in an app**: its messages to an AI are written in New conversation, which keeps these rules already. They are for what is left: an app that still embeds the space's chat widget or assistant ([Chat](#chat), [Assistant](#assistant-on-app-pages)), and ai-space's own pages. Of the four, the first also holds for a field whose words make one result the app shows itself (a picture, a translation).
 
 | # | Rule | How to check | Passes when |
 | --- | --- | --- | --- |
@@ -949,11 +1006,11 @@ service:
   health: /healthz
 
 agents:
-  - name: librarian
+  - name: librarian                # the first agent: New conversation over the app talks to it
     title: Notes Librarian
     description: Files new notes, answers questions from the archive.
     prompt: agents/librarian.md
-    tools: [Read, Grep, Bash(bun *)]
+    tools: [Read, Grep, Bash(bun src/cli.ts find *), Bash(bun src/cli.ts add *)]   # not `delete`: the person is asked
     skills: [./skills, space:keep]
 
 widgets:
@@ -999,7 +1056,9 @@ notify:
 | Model service, `/api/model/run` | Implemented (`src/space/model/`) |
 | Built-in model gateway, `/api/model-gateway/*` | Implemented (`src/space/gateway/`): passthrough of Anthropic Messages, OpenAI audio and OpenAI Images for ai-space's own runtimes and speech, never for apps ([model-gateway.md](model-gateway.md)) |
 | Speech service, `/api/speech/*`, `speech` | Implemented (`src/space/speech/`): `voice-studio`, `speech-server`, `openai-compatible` and `minimax` providers; `dashscope`, live through an API and `clone` later ([speech.md](speech.md#later)) |
-| Chat service, `/api/chat/*`, the widget | Implemented (`src/space/chat/`, `src/web/chat-widget/`) |
+| The system bar, `/_space/bar.js` | Implemented (`src/space/app-bar.ts`, `src/web/app-bar/`, `src/web/shell/AppBar.tsx`) |
+| New conversation beside an app, `/api/talks`, `/_space/talk.js` | Implemented (`src/space/talks/`, `src/web/talk/`, `src/web/shell/AppView.tsx`, [talks.md](talks.md)) |
+| Chat service, `/api/chat/*`, the widget; the assistant, `/_space/assistant.js` | Implemented (`src/space/chat/`, `src/web/chat-widget/`, `src/space/assistant/`, `src/web/assistant-widget/`); kept for the apps that have them, not for a new one |
 | `widgets`, `/api/widgets` | Implemented (`src/space/panel/`); views, copy, actions and refresh on the web panel (`src/web/widgets/WidgetBlocks.tsx`, `src/web/Tiles.tsx`), which the desktop client shows; the iPhone client ports them (`mobile/ios/AISpace/Core/WidgetInteract.swift`) |
 | `pets`, `/api/pets` | Implemented (`src/space/panel/pet-spec.ts`, `src/space/panel/pets.ts`, `src/web/Pet.tsx`); this space only, not across peers; not in package manifests |
 | Space mood, `/api/pets/mood` | Implemented (`src/space/panel/mood.ts`); read by the panel's Claude pet, the desktop client's pet on the desktop and the iPhone client's pet, and its `agents` by the panel's agent tiles (`src/space/panel/agent-states.ts`); this machine's turns only |
