@@ -1,11 +1,12 @@
 /**
  * The Mac client's update (docs/electron-desktop.md#updates): the release's `.zip` unpacked beside the
- * app, checked as macOS would (its id, its version, its signature, and for a signed client
- * that client's own requirement, so the person's privacy grants stay), started once unseen, and put in
+ * app, checked as macOS would (its id, its version, its signature, and for a signed client that client's
+ * own requirement, so the person's privacy grants stay, or an announced signer's), started once unseen, and put in
  * the app's place by native/posix/swap.sh once the client has quit.
  */
 import { mkdir, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { signedByOne } from "../../../../../src/space/release-names.ts";
 import { type Copy, type Pending, readRequirement } from "../../core/update.ts";
 import { NotOurs, UpdateError } from "./errors.ts";
 import { discard, type HandOver, type Installer, leave, mayWrite, PATIENCE, probe, run, type Staged, stageOf, swapArgs } from "./installer.ts";
@@ -55,7 +56,10 @@ export class MacInstaller implements Installer {
     if (has !== version) throw new UpdateError("other-app", `it is version ${has || "?"}, not ${version}`);
     const whole = await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
     if (whole.code !== 0) throw new UpdateError("signature", whole.out.trim().split("\n")[0] ?? "");
-    if (self.requirement && (await run("/usr/bin/codesign", ["--verify", `-R=${self.requirement}`, app])).code !== 0) throw new NotOurs("signer", "not signed with the certificate of the running client");
+    // An ad-hoc client asks for nobody: its requirement is its own hash, and it has no lasting grants to lose.
+    if (!self.requirement) return;
+    const may = `(${self.requirement}) or (${signedByOne(id)})`;
+    if ((await run("/usr/bin/codesign", ["--verify", `-R=${may}`, app])).code !== 0) throw new NotOurs("signer", "signed neither with the running client's certificate nor by an announced signer");
   }
 
   private async bundleIn(dir: string): Promise<string | null> {

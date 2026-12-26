@@ -9,13 +9,14 @@
  * Cases: press (the rail's pill, back on the same page), quit (left alone), rolled-back (a new version that
  * ends at its start, after a press), undone (the same after a quit), dead (one that does not start at all),
  * sum, truncated, offline, folder (no right to write), and for a client signed with a certificate same-signer,
- * other-signer, ad-hoc and unsigned. Those are signed with two certificates made here, in a keychain of the
+ * other-signer, next-signer (one the client was told of), ad-hoc and unsigned. Those are signed with two certificates made here, in a keychain of the
  * drive's own; AI_SPACE_UPDATE_SIGN="<sha-1>,<sha-1>" takes two of this Mac's instead (of different teams).
  */
 import { chmod, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { array, decodeValue, fieldsOrNull, object, string } from "../../../src/space/decode.ts";
+import { RELEASE_SIGNERS } from "../../../src/space/release-names.ts";
 import { startFakeSpace } from "./fake-space.ts";
 
 const HERE = resolve(import.meta.dir, "..");
@@ -64,7 +65,8 @@ const OLD = await versionOf(PACKAGED);
 const NEW = OLD.replace(/\d$/, (n) => String((Number(n) + 1) % 10));
 if (Bun.semver.order(NEW, OLD) <= 0) throw new Error(`no higher version as long as ${OLD}`);
 
-type Make = { version?: string; how?: "good" | "ends" | "dead"; sign?: string };
+/** `next`: the certificate it knows as the releases' signer, in the place of RELEASE_SIGNERS'. */
+type Make = { version?: string; how?: "good" | "ends" | "dead"; sign?: string; next?: string };
 /** The packaged client as another version of the throwaway app, at `<dir>/AI Space Update.app`. */
 async function make(dir: string, o: Make = {}): Promise<string> {
   const app = join(dir, "AI Space Update.app");
@@ -86,6 +88,7 @@ async function make(dir: string, o: Make = {}): Promise<string> {
   put(`var VERSION = "${OLD}"`, `var VERSION = "${version}"`);
   if (o.how === "ends") put(".whenReady().then(start)", ".quit()");
   if (o.how === "dead") put("[update] came up", "[update] came no");
+  if (o.next) put(/[0-9a-f]{40}/.exec(RELEASE_SIGNERS[0]!)![0], o.next.toLowerCase());
   await Bun.write(asar, bytes);
   await $(["codesign", "--force", "--deep", "--sign", o.sign ?? "-", ...(o.sign && !process.env.AI_SPACE_UPDATE_SIGN ? ["--keychain", KEYCHAIN] : []), app]);
   return app;
@@ -297,6 +300,17 @@ const cases: Record<string, { release: string; new?: Make; old?: Make; spoil?: s
     },
   },
   "other-signer": { release: "other", new: { sign: OTHER }, old: { sign: ONE }, run: (c) => turnedDown(c, "manual", "signer") },
+  "next-signer": {
+    release: "other",
+    new: { sign: OTHER },
+    old: { sign: ONE, next: OTHER },
+    run: async (c) => {
+      await c.start();
+      await c.is("ready");
+      await c.quit();
+      await until("the new version in place", async () => (await versionOf(c.app)) === NEW);
+    },
+  },
   "ad-hoc": { release: "good", old: { sign: ONE }, run: (c) => turnedDown(c, "manual", "signer") },
   unsigned: { release: "good", spoil: "unsigned", old: { sign: ONE }, run: (c) => turnedDown(c, "manual", "unsigned") },
 };
