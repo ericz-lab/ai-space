@@ -21,6 +21,8 @@ export type Route =
 /** A tab of the right pane. */
 export type PaneTab =
   | { kind: "app"; id: string }
+  /** A new conversation about the app of this id, which is the page beside it. */
+  | { kind: "start"; id: string }
   | { kind: "component"; id: string }
   | { kind: "talk"; id: string }
   | { kind: "changes" | "files" | "terminal" | "preview"; session: number };

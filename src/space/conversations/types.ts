@@ -49,3 +49,6 @@ export type ConversationList = { ok: true; conversations: ConversationView[]; ma
 
 /** `PATCH /api/conversations/:id` (a peer's id is one path segment, encoded). `read: true` marks it read. */
 export type ConversationPatch = { title?: string; pinned?: boolean; archived?: boolean; read?: true };
+
+/** A first message's own words, for a title: without the lines it quotes first ("> …"), unless it has no others. */
+export const ownWords = (message: string): string => message.replace(/^(?:\s*>[^\n]*\n)+\s*(?=\S)/, "");

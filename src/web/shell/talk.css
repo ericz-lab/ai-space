@@ -201,6 +201,9 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-start h1 { margin: 0 0 24px; padding: 0 28px; text-align: center; font-size: 22px; font-weight: 600; line-height: 1.35; text-wrap: balance; }
 .tk-start-col > .tk-error { justify-content: center; margin: 0 28px 8px; }
 .tk-from { display: flex; align-items: center; justify-content: center; gap: 4px; margin: -12px 28px 16px; text-align: center; font-size: 13px; line-height: 1.5; color: var(--muted); }
+/* What the app beside it shows, on the box's own line. */
+.tk-looking { display: flex; align-items: center; gap: 4px; box-sizing: border-box; width: 100%; max-width: 716px; margin: 0 auto 6px; padding: 0 32px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.tk-looking > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Until the project it begins in is known, what depends on it keeps its place unseen. */
 .tk-start.waiting :is(.tk-place, .tk-who, .tk-model, .orders-pill-perm) { visibility: hidden; }
 /* The project and the machine, right under the box. */
@@ -228,6 +231,7 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
   .tk-foot > :is(.tk-error, .develop-rw-strip) { width: calc(100% - 32px); }
   .tk .develop-todobar { width: calc(100% - 24px); }
   .tk .develop-compose { padding: 0 12px max(12px, env(safe-area-inset-bottom)); }
+  .tk-looking { padding: 0 16px; }
   /* Its menus take the row's width, wherever their buttons stand. */
   .tk-place { position: relative; margin: -4px 12px 20px; }
   .tk-place .tk-menuwrap { position: static; }

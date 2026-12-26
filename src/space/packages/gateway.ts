@@ -76,8 +76,8 @@ export class PackageGateway {
   feedback?: (app: string, req: Request) => Response | Promise<Response>;
   /** Answers a local app's `/_space/assistant*` (docs/assistant.md#routes) as the router does for source apps; unset, they are 404. */
   assistant?: (app: string, req: Request, server: Server<WsData>) => Response | undefined | Promise<Response | undefined>;
-  /** Answers `/_space/talk.js` and `/_space/talks` (docs/talks.md#on-the-page) for `app`, null for one from a connection; unset, they are 404. */
-  talks?: (app: string | null, req: Request) => Response | Promise<Response>;
+  /** Answers `/_space/talk.js` and `/_space/talks` (docs/talks.md#on-the-page) for `app`, null for one from a connection, framed by `embedder`; unset, they are 404. */
+  talks?: (app: string | null, req: Request, embedder?: string) => Response | Promise<Response>;
   /** Answers `/_space/ui.css`, the built-in apps' stylesheet (docs/ui-kit.md): static, so a remote app gets this Space's too; unset, it is 404. */
   uiKit?: (req: Request) => Response | Promise<Response>;
   /** Answers `/_space/bar.js`, the system bar's script (docs/app-spec.md#the-system-bar), for the panel a framed session was made for. */
@@ -391,7 +391,7 @@ export class PackageGateway {
     if (!origin && !["GET", "HEAD"].includes(req.method) && site !== "same-origin") return new Response("Application write requires same origin", { status: 403 });
     if (url.pathname === "/_space/ui.css") return this.uiKit ? this.uiKit(req) : new Response("Not found", { status: 404 });
     if (url.pathname === BAR_PATH) return this.barScript && session.frame ? this.barScript(req, session.frame) : new Response("Not found", { status: 404 });
-    if (url.pathname === TALK_SCRIPT || url.pathname === "/_space/talks") return this.talks ? this.talks(remote ? null : entry.app, req) : new Response("Not found", { status: 404 });
+    if (url.pathname === TALK_SCRIPT || url.pathname === "/_space/talks") return this.talks ? this.talks(remote ? null : entry.app, req, session.frame) : new Response("Not found", { status: 404 });
     const usage = this.usageResponse(req, entry, url.pathname, remote);
     if (usage) return usage;
     if (url.pathname === "/_space/feedback.js" || url.pathname === "/_space/feedback" || url.pathname.startsWith("/_space/feedback/")) {

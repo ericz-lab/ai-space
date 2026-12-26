@@ -81,6 +81,9 @@ export function withTab(p: PaneState, tab: PaneTab): PaneState {
 }
 
 /** Without tab `i`; its neighbour comes to the front when it was. */
+/** The new conversation `tab` became the one of this id. */
+export const withBegun = (p: PaneState, tab: PaneTab, id: string): PaneState => ({ ...p, tabs: p.tabs.map((t) => (tabKey(t) === tabKey(tab) ? { kind: "talk", id } : t)) });
+
 export function withoutTab(p: PaneState, i: number): PaneState {
   const tabs = p.tabs.filter((_, n) => n !== i);
   return { tabs, at: Math.max(0, Math.min(tabs.length - 1, p.at > i ? p.at - 1 : p.at)) };
@@ -90,6 +93,7 @@ const id = (raw: unknown, path: string) => text(raw, path, 400);
 const session: Decoder<number> = (raw, path) => integer(raw, path, 1);
 const paneTab: Decoder<PaneTab> = tagged("kind", {
   app: object({ kind: () => "app" as const, id }),
+  start: object({ kind: () => "start" as const, id }),
   component: object({ kind: () => "component" as const, id }),
   talk: object({ kind: () => "talk" as const, id }),
   changes: object({ kind: () => "changes" as const, session }),
@@ -117,7 +121,8 @@ export const paneKey = (r: Route) => (r.at === "talk" ? r.id : r.at === "start" 
 
 /** A new conversation with the agent a link names; the agent's own name when the list does not hold it. */
 export function startWith(agents: AgentInfo[], ref: string | null): Route {
-  const a = ref ? linkedAgent(agents, ref) : null;
+  // An app's name alone: its own agent, the first it has (`spaceTalk.compose` outside the shell).
+  const a = !ref ? null : ref.includes("/") ? linkedAgent(agents, ref) : (agents.find((x) => x.app === ref && !x.peer) ?? null);
   if (a) return { at: "start", agent: groupKeyOf(a), ...(a.peer ? { machine: a.peer } : {}) };
   return { at: "start", ...(ref ? { agent: ref } : {}) };
 }

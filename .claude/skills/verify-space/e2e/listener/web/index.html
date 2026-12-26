@@ -7,9 +7,22 @@
 <header data-space-bar>
   <span id="said" data-space-item>silent</span>
   <button id="mic" data-space-item>Record</button>
+  <button id="other" data-space-item>Next note</button>
+  <button id="quote" data-space-item>Ask about this</button>
+  <span id="answers" data-space-item>answers 0</span>
 </header>
 <p>What is typed here stays while the microphone is asked for.</p>
 <textarea aria-label="Draft"></textarea>
+<script src="/_space/talk.js"></script>
+<script>
+  // Says what it shows, as an app with one thing open does.
+  let note = 1, answers = 0;
+  const shows = () => spaceTalk.context({ summary: `Note ${note}`, items: [{ kind: "note", id: note, title: `Note ${note}`, open: true }] });
+  document.querySelector("#other").onclick = () => (note++, shows());
+  document.querySelector("#quote").onclick = () => spaceTalk.compose({ text: "What does it mean?", selection: "a line of it" });
+  spaceTalk.onAnswer(() => (document.querySelector("#answers").textContent = `answers ${++answers}`));
+  shows();
+</script>
 <script>
   // Records about half a second of whatever the microphone gives and says how it went.
   const said = document.querySelector("#said"), say = (text) => (said.textContent = text);

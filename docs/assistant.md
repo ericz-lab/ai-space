@@ -1,5 +1,7 @@
 # The assistant
 
+> A new app does not place one on its page: "New conversation" in the bar over every app is the one way in ([talks.md](talks.md#one-way-in), decided 2026-12-25).
+
 One entry for every app's assistant: a chat with the app's own agent (`/api/agents/<app>/<agent>/*`), the same in the panel's agent chat and in the assistant widget on the app's page. Agent mode only: there is no plain model chat. The app declares which agent and at which permission tier ([The manifest](#the-manifest)); the Space serves the widget's script and API on the app's own origin under `/_space/assistant*` ([Routes](#routes)), the same channel Fix this uses, and binds every call to that agent and tier ([What the page may set](#what-the-page-may-set)); who may reach it is in [Trust](#trust). Which machine and model a chat runs on is picked per app agent ([Choices and options](#choices-and-options)). Implemented in `src/space/assistant/` (`spec.ts`, `app-routes.ts`); the widget is `src/web/assistant-widget/`.
 
 ## The manifest

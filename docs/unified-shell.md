@@ -17,7 +17,7 @@ What follows from it:
 3. **An open app has an AI beside it that works with that app's data.** The person looks at the data in the app and asks for the change in words, without explaining which app or where its data is.
 4. **The measure is use.** The change worked if the owner does in ai-space what they used to open another harness for.
 
-As built, the first and third are there: `/` opens on a new conversation, and "New conversation" on an open app starts one with that app's own agent, the app beside it. The second is there in part: the rail lists its pinned entries, apps among them, above the recent conversations. The fourth cannot be said yet.
+As built, the first and third are there: `/` opens on a new conversation, and "New conversation" on an open app starts one with that app's own agent in the right pane; the app stays as it is, and the conversation knows what it shows ([talks.md](talks.md#one-way-in)). The second is there in part: the rail lists its pinned entries, apps among them, above the recent conversations. The fourth cannot be said yet.
 
 ## The problem
 

@@ -169,3 +169,14 @@ export function AppOffer({ app }: { app: AppInfo }) {
     </button>
   );
 }
+
+/** What the app beside this conversation shows, above the box: it goes with the next message unless taken off. */
+export function Looking({ what, onDrop }: { what: string; onDrop: () => void }) {
+  const { t } = useLang();
+  return (
+    <p className="tk-looking" title={what}>
+      <span>{t("talk.looking", { what })}</span>
+      <button type="button" className="tk-icon" aria-label={t("talk.drop")} title={t("talk.drop")} onClick={onDrop}><Glyph name="close" size={10} weight={1.6} /></button>
+    </p>
+  );
+}

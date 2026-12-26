@@ -47,6 +47,20 @@ spaceTalk.open(talk.id);
 
 `open` shows the conversation in the shell's right pane, beside the app. On a page outside the shell it opens in a tab. `start` rejects with the reason.
 
+<a id="one-way-in"></a>**The app has no chat of its own.** The way in to the AI is "New conversation" in the bar the shell draws over every app: it opens a conversation with the app's first agent (or its assistant, [panel.md](panel.md#an-app-without-an-agent)) in the right pane, the app staying as it is. The page tells it what the person looks at, and brings its own words where it has a button for that:
+
+```js
+spaceTalk.context({ summary: "Note “Budget”", items: [{ kind: "note", id: 12, title: "Budget", open: true }] }); // or null
+spaceTalk.compose({ selection: "the words picked on the page", text: "" });
+const stop = spaceTalk.onAnswer(() => reload());
+```
+
+- `context` is what is on screen now, in the shape and with the limits of [Page context](panel.md#page-context): metadata, never a document's text, which the agent reads by id with the app's commands. Call it whenever that changes, and once as the page opens; `null` is nothing in particular. The person reads `summary` above the message box ("In view: …") and can take it off. The first message carries it as the conversation's anchor. Later, the item with `open: true` goes with the next message whenever it is another one than the agent was last told of, as an attachment.
+- `compose` opens a new conversation beside the app with these words in its box, the selection (at most 2,000 characters) as a quotation before them. Nothing is sent. Outside the shell it opens the panel in a tab. It is absent for an app opened from another Space: hide the button then.
+- `onAnswer` calls back when an agent of this app has answered in the shell (any conversation with it, also one that only read), so the page reads its data again; keep what the person is typing. It returns the way to stop.
+
+What the page shows goes only to the shell it can trust, by the system bar's rule ([app-spec.md](app-spec.md#the-system-bar)). Everything the agent is to do must be a command it can run or a file it can edit: a page cannot act on what an answer says.
+
 `start` needs the app's page on an origin that ai-space stands in front of, with a signed-in person: an installed package, or a source app behind the router, by the assistant's rules ([assistant.md](assistant.md#trust)); a source app opened on its own port has no `/_space/`. So the way that works everywhere is the app's server calling `POST /api/talks` and the page calling `spaceTalk.open(id)`, or a link to `url` where `window.spaceTalk` is missing. `permission` and `model` are the server's to give, not the page's. An app opened from another Space starts conversations on its own Space, from its server; `open` shows them there in the shell when that Space is a peer.
 
 ## The question

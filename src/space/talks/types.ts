@@ -39,3 +39,30 @@ export function readTalk(raw: unknown, type: "open" | "opened"): string | null {
   if (!raw || typeof raw !== "object" || !("tag" in raw && "type" in raw && "id" in raw)) return null;
   return raw.tag === TAG && raw.type === type && typeof raw.id === "string" && raw.id.length <= 100 ? raw.id : null;
 }
+
+/** As much as a message box takes from an app's page or a link. */
+export const MAX_WORDS = 20_000;
+/**
+ * The page asks who is around it, with nothing else, and says more only to an origin it may trust (app-bar.ts
+ * `trustsParent`), as with the system bar: what it shows is the person's.
+ */
+export const TALK_HELLO = { tag: TAG, type: "hello" as const };
+export const TALK_WELCOME = { tag: TAG, type: "welcome" as const };
+/** What the page shows, for the conversation beside it; the shell cleans it (agents/anchor.ts). Null: nothing in particular. */
+export const showing = (context: unknown) => ({ tag: TAG, type: "context" as const, context });
+/** The page asks for a new conversation beside it with these words in the box. */
+export const composeTalk = (text: string) => ({ tag: TAG, type: "compose" as const, text: text.slice(0, MAX_WORDS) });
+/** The shell's answer to `composeTalk`. */
+export const TALK_COMPOSED = { tag: TAG, type: "composed" as const };
+/** The shell to the page: an agent of its app has answered. It says nothing about the answer. */
+export const TALK_ANSWERED = { tag: TAG, type: "answered" as const };
+
+const said = (raw: unknown, type: string): raw is Record<string, unknown> => !!raw && typeof raw === "object" && "tag" in raw && "type" in raw && raw.tag === TAG && raw.type === type;
+export const saysHello = (raw: unknown): boolean => said(raw, "hello");
+export const saysWelcome = (raw: unknown): boolean => said(raw, "welcome");
+export const saysComposed = (raw: unknown): boolean => said(raw, "composed");
+export const saysAnswered = (raw: unknown): boolean => said(raw, "answered");
+/** What the page says it shows, as it came; undefined for any other message. */
+export const readShowing = (raw: unknown): { context: unknown } | undefined => (said(raw, "context") ? { context: raw.context } : undefined);
+/** The words of a page's `composeTalk`; null for any other message. */
+export const readCompose = (raw: unknown): string | null => (said(raw, "compose") && typeof raw.text === "string" ? raw.text.slice(0, MAX_WORDS) : null);
