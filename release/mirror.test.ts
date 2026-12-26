@@ -7,7 +7,9 @@ const RELEASE = [
   "install.ps1",
   "SHA256SUMS",
   "ai-space-desktop-0.5.0-macos-arm64.dmg",
+  "ai-space-desktop-0.5.0-macos-arm64.zip",
   "ai-space-desktop-0.5.0-macos-x64.dmg",
+  "ai-space-desktop-0.5.0-macos-x64.zip",
   "ai-space-desktop-0.5.0-windows-x64-unsigned.exe",
   "ai-space-desktop-0.5.0-linux-x64.AppImage",
   "ai-space-desktop-0.5.0-linux-x64.tar.gz",
@@ -24,7 +26,7 @@ describe("the R2 mirror", () => {
     expect(o.length).toBe(RELEASE.length);
     expect(o.slice(-4)).toEqual(LAST);
     expect(LAST).toEqual(["SHA256SUMS", "manifest.json", "install.sh", "install.ps1"]);
-    expect(o.slice(0, -4).every((n) => /\.(dmg|exe|AppImage|tar\.gz)$/.test(n))).toBe(true);
+    expect(o.slice(0, -4).every((n) => /\.(dmg|zip|exe|AppImage|tar\.gz)$/.test(n))).toBe(true);
   });
 
   test("latest/ holds only the small metadata files and installers, not a second copy of the binaries", () => {
@@ -62,6 +64,7 @@ describe("the R2 mirror", () => {
   test("serves each file with its type, and latest/ with a short cache", () => {
     expect(typeOf("ai-space-0.5.0-linux-x64.tar.gz")).toBe("application/gzip");
     expect(typeOf("ai-space-desktop-macos-arm64.dmg")).toBe("application/x-apple-diskimage");
+    expect(typeOf("ai-space-desktop-macos-arm64.zip")).toBe("application/zip");
     expect(typeOf("ai-space-desktop-windows-x64.exe")).toBe("application/vnd.microsoft.portable-executable");
     expect(typeOf("ai-space-desktop-linux-x64.AppImage")).toBe("application/vnd.appimage");
     expect(typeOf("manifest.json")).toBe("application/json");

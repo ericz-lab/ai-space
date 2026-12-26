@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { ApprovalDecision, ApprovalScope, BackgroundJob, ChatCallbacks, ChatHandle, ChatTurn, QuestionAnswers, RuntimeAdapter, SteerInput } from "../runtimes/types.ts";
 import { addMissingColumns } from "../sqlite.ts";
+import { NO_RUNTIME } from "./turn.ts";
 
 /**
  * Chat turns as background runs (docs/panel.md#chat). A turn belongs to the server, not to the
@@ -242,6 +243,30 @@ export class RunRegistry {
     return { ...run.info };
   }
 
+  /**
+   * Ask the person before a turn may start (docs/talks.md#the-question): a run that shows `message`, what would be said, and
+   * the question, with no runtime behind it, so nothing runs meanwhile. It waits as long as it takes and is no turn to
+   * the usage counts. `onEnd` hears how it ended: `done` is a yes, `stopped` a no, `interrupted` ai-space went down first.
+   */
+  ask(spec: { agent: string; message: string; ask: PersonAsk; onEnd: (run: RunInfo) => void }): RunInfo {
+    if (this.closing) throw new RunClosedError("ai-space is shutting down; try again in a moment");
+    const run = this.open({ agent: spec.agent, sessionId: null, message: spec.message, runtime: NO_RUNTIME, model: null, trigger: "user" });
+    run.handle = { kill: () => queueMicrotask(() => this.finish(run, null)) };
+    void run.ended.then(() => spec.onEnd({ ...run.info }));
+    void this.askPerson(run.info.id, spec.ask).then((decision) => {
+      if (decision === "allow") this.finish(run, null);
+      else this.stop(run.info.id, { status: "stopped", error: "the person said no" });
+    });
+    return { ...run.info };
+  }
+
+  /** A turn that could not start, kept as a run that failed, so that its conversation shows why. */
+  refuse(spec: { agent: string; message: string; error: string }): RunInfo {
+    const run = this.open({ agent: spec.agent, sessionId: null, message: spec.message, runtime: NO_RUNTIME, model: null, trigger: "user" });
+    this.finish(run, spec.error);
+    return { ...run.info };
+  }
+
   /** Set the function every event line passes through (one per registry; the last one set wins). */
   transform(fn: LineTransform | null): void {
     this.transformLine = fn;
@@ -425,7 +450,10 @@ export class RunRegistry {
    */
   async shutdown(graceMs = 0): Promise<{ finished: number; interrupted: number }> {
     this.closing = true;
-    const running = [...this.live.values()].filter((r) => r.info.status === "running");
+    const open = [...this.live.values()].filter((r) => r.info.status === "running");
+    // A question before a turn (`ask`) is not work to wait for.
+    for (const r of open) if (r.info.runtime === NO_RUNTIME) this.end(r, "interrupted", "ai-space shut down before the answer");
+    const running = open.filter((r) => r.info.runtime !== NO_RUNTIME);
     if (!running.length) return { finished: 0, interrupted: 0 };
     const all = Promise.all(running.map((r) => r.ended));
     if (graceMs > 0) await Promise.race([all, Bun.sleep(graceMs)]);
@@ -452,7 +480,7 @@ export class RunRegistry {
       .query("INSERT INTO agent_runs (id, agent, session_id, message, runtime, model, status, started_at, trigger) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)")
       .run(info.id, info.agent, info.sessionId, info.message, info.runtime, info.model, info.startedAt, info.trigger);
     this.notify("onRunStart", info);
-    if (this.opts.timeoutMs > 0) {
+    if (this.opts.timeoutMs > 0 && info.runtime !== NO_RUNTIME) {
       run.timer = setTimeout(() => this.end(run, "timeout", `timed out after ${Math.round(this.opts.timeoutMs / 60_000)} min`), this.opts.timeoutMs);
     }
     this.announce({ type: "run", run: { ...info } });
@@ -510,6 +538,7 @@ export class RunRegistry {
   }
 
   private notify(hook: "onRunStart" | "onRunEnd", info: RunInfo): void {
+    if (info.runtime === NO_RUNTIME) return;
     try {
       this.hooks[hook]?.({ ...info });
     } catch (e) {

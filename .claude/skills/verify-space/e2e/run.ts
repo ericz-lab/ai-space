@@ -17,11 +17,12 @@
  *
  * docs/testing.md#panel-regression-suite says how to add a case.
  */
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Cdp, findChrome } from "../../../../skills/app-fix/cdp.ts";
 import { isFields, string } from "../../../../src/space/decode.ts";
+import { packApplication, readPackageFile } from "../../../../src/space/packages/pack.ts";
 import { assertIsolated, chromeArgs, parseKey, parseTarget, parseViewport, serverEnv, type Target } from "../control-space.ts";
 import { type Case, describeStep, parseSuite, selectCases, type Step } from "./cases.ts";
 
@@ -122,6 +123,17 @@ async function startServer(runDir: string): Promise<Instance> {
     throw e;
   }
   return { url, runDir, serverLog, stop };
+}
+
+/** Installs a package of that name whose page is `listener/`, as `space app install` does. */
+async function installListener(server: Instance, name: string): Promise<void> {
+  const dir = join(server.runDir, "packages", name), output = join(server.runDir, `${name}.spaceapp`);
+  cpSync(join(import.meta.dir, "listener"), dir, { recursive: true });
+  const title = name[0]!.toUpperCase() + name.slice(1);
+  writeFileSync(join(dir, "space.yaml"), `spec: 2\nname: ${name}\nversion: 1.0.0\ntitle: ${title}\nrequires: { spaceApi: 1 }\noffline: { features: [Record], online: [] }\nlaunch: { kind: static, root: web }\n`);
+  await packApplication({ dir, include: ["web"], output, target: { os: "any", arch: "any" }, sourceIncluded: false });
+  const r = await fetch(`${server.url}/api/packages`, { method: "POST", headers: { "content-type": "application/octet-stream", "x-space-allow-unsigned": "true" }, body: new Uint8Array(await readPackageFile(output)).buffer });
+  if (!r.ok) throw new Error(`${name} was not installed: ${r.status} ${await r.text()}`);
 }
 
 type Browser = { cdp: Cdp; endpoint: string; isolated: boolean; stop(): Promise<void>; panelTarget?: string; hostTarget?: string; base?: string };
@@ -581,7 +593,7 @@ async function main(): Promise<number> {
   const opts = parseOpts(process.argv.slice(2));
   const suite = parseSuite(Bun.YAML.parse(await Bun.file(opts.file).text()));
   // The client's page is the old panel, so the shell's cases have nothing to drive there.
-  const cases = selectCases(suite.cases, opts.only).filter((c) => !opts.electron || !c.tags.includes("shell"));
+  const cases = selectCases(suite.cases, opts.only).filter((c) => !opts.electron || !(c.tags.includes("shell") || c.apps));
   if (opts.list) {
     for (const c of suite.cases) console.log(`${c.id.padEnd(28)} ${c.tags.join(",").padEnd(22)} ${c.title}`);
     return 0;
@@ -594,11 +606,12 @@ async function main(): Promise<number> {
   const out = opts.out ?? join(tmpdir(), "ai-space-e2e", stamp);
   mkdirSync(out, { recursive: true });
   const runDir = mkdtempSync(join(tmpdir(), "ai-space-e2e-run-"));
-  let server: Instance | undefined, browser: Browser | undefined;
+  let server: Instance | undefined, browser: Browser | undefined, withApps: Instance | undefined;
   const cleanup = async () => {
     await browser?.stop().catch(() => {});
-    await server?.stop().catch(() => {});
+    await Promise.all([server?.stop().catch(() => {}), withApps?.stop().catch(() => {})]);
     if (server && existsSync(server.serverLog)) writeFileSync(join(out, "server.log"), readFileSync(server.serverLog));
+    if (withApps && existsSync(withApps.serverLog)) writeFileSync(join(out, "server-apps.log"), readFileSync(withApps.serverLog));
     rmSync(runDir, { recursive: true, force: true });
   };
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => void cleanup().then(() => process.exit(130)));
@@ -616,12 +629,17 @@ async function main(): Promise<number> {
       if (b.status === "rejected") throw b.reason;
     }
     if (!server || !browser) throw new Error("unreachable: no Server or browser");
+    const apps = [...new Set(cases.flatMap((c) => c.apps ?? []))];
+    if (apps.length) {
+      withApps = await startServer(join(runDir, "apps"));
+      for (const name of apps) await installListener(withApps, name);
+    }
     const bootMs = Date.now() - t0;
     console.error(`[e2e] Server ${server.url} and ${opts.electron ? "Electron" : "Chrome"} up in ${bootMs} ms`);
     const jobs = opts.electron ? 1 : (opts.jobs ?? Math.min(cases.length, 8));
     const allow = suite.allow.map((a) => new RegExp(a));
     const results = await pool(cases, jobs, async (c) => {
-      const r = await runCase(browser!, browser!.base ?? server!.url, c, allow, out);
+      const r = await runCase(browser!, browser!.base ?? (c.apps ? withApps! : server!).url, c, allow, out);
       console.error(`${r.ok ? "  ok  " : "  FAIL"} ${c.id.padEnd(28)} ${String(r.ms).padStart(6)} ms${r.ok ? "" : `  ${r.failedStep ? `at ${r.failedStep}: ` : ""}${(r.error ?? "").split("\n")[0]}`}`);
       return r;
     });

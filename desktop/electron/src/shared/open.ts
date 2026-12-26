@@ -105,6 +105,13 @@ export function isSpaceUrl(url: string, ctx: Pick<OpenContext, "space" | "domain
   return isDirectUrl(url, ctx.sites);
 }
 
+/** A package on the origin a Space on this computer gives it (`http://<app>-<label>.localhost:<port>`, src/space/packages/gateway.ts), which nothing the Space lists names. */
+export function isLocalPackage(url: string, space: string): boolean {
+  if (!URL.canParse(url) || !URL.canParse(space)) return false;
+  const u = new URL(url);
+  return u.protocol === "http:" && /^[a-z0-9-]+-[0-9a-f]{16}\.localhost$/.test(u.hostname) && LOOPBACK.test(new URL(space).hostname);
+}
+
 /** The panel's link to an agent's chat (src/web/panel-link.ts), with a draft that is never sent. */
 export const chatPath = (agent?: string, text?: string) => {
   const q = new URLSearchParams();

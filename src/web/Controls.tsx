@@ -188,12 +188,15 @@ export function Segmented<T extends string>({ label, items, value, onChange, cla
 // ------------------------------------------------------------------ toast
 
 /** A short message at the bottom centre: an ink pill; an alert when it carries an action. */
-export function Toast({ children, action, busy, className }: {
+export function Toast({ children, action, busy, className, onClose }: {
   children: ReactNode;
   action?: { label: string; onClick: () => void };
   busy?: boolean;
   className?: string;
+  /** For one that stays until the person is done with it. */
+  onClose?: () => void;
 }) {
+  const { t } = useLang();
   return (
     <div className={`toast lib-toast${className ? ` ${className}` : ""}`} role={action ? "alert" : "status"}>
       {busy && <Spinner size="sm" />}
@@ -201,6 +204,11 @@ export function Toast({ children, action, busy, className }: {
       {action && (
         <button type="button" onClick={action.onClick}>
           {action.label}
+        </button>
+      )}
+      {onClose && (
+        <button type="button" className="toast-x" aria-label={t("common.close")} title={t("common.close")} onClick={onClose}>
+          <Glyph name="close" size={12} weight={1.5} />
         </button>
       )}
     </div>

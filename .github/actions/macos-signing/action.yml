@@ -1,31 +1,47 @@
-# The Developer ID certificate in a keychain of its own, for codesign and notarytool
-# (docs/release.md#signing-secrets). Sets SIGN_IDENTITY for later steps; does nothing without the
-# certificate, so the build is signed ad hoc. Remove the keychain with `security delete-keychain
-# "$RUNNER_TEMP/release.keychain-db"` at the end of the job.
+# The Mac release's certificate in a keychain of its own, for codesign and notarytool
+# (docs/release.md#signing-secrets). With a Developer ID it sets SIGN_IDENTITY for later steps and the
+# output `notarized`; else with the self-signed certificate SELF_SIGN_SHA1, which is never trusted here nor
+# needs to be. Does nothing without either, so the build is signed ad hoc. Remove the keychain with
+# `security delete-keychain "$RUNNER_TEMP/release.keychain-db"` at the end of the job.
 name: macOS signing keychain
-description: Import the Developer ID certificate when the release environment has one
+description: Import the certificate the release environment has, a Developer ID or a self-signed one
 inputs:
   p12-base64: { description: "MACOS_CERT_P12_BASE64", required: false, default: "" }
   p12-password: { description: "MACOS_CERT_PASSWORD", required: false, default: "" }
   identity: { description: "MACOS_SIGN_IDENTITY", required: false, default: "" }
+  self-signed-p12-base64: { description: "MACOS_SELF_SIGNED_P12_BASE64", required: false, default: "" }
+  self-signed-password: { description: "MACOS_SELF_SIGNED_PASSWORD", required: false, default: "" }
+  self-signed-identity: { description: "MACOS_SELF_SIGNED_IDENTITY, its common name", required: false, default: "" }
+outputs:
+  notarized: { description: "true with a Developer ID", value: "${{ steps.import.outputs.notarized }}" }
 runs:
   using: composite
   steps:
-    - if: inputs.p12-base64 != ''
+    - if: inputs.p12-base64 != '' || inputs.self-signed-p12-base64 != ''
+      id: import
       shell: bash
       env:
-        P12: ${{ inputs.p12-base64 }}
-        P12_PASSWORD: ${{ inputs.p12-password }}
-        IDENTITY: ${{ inputs.identity }}
+        P12: ${{ inputs.p12-base64 || inputs.self-signed-p12-base64 }}
+        P12_PASSWORD: ${{ inputs.p12-base64 != '' && inputs.p12-password || inputs.self-signed-password }}
+        IDENTITY: ${{ inputs.p12-base64 != '' && inputs.identity || inputs.self-signed-identity }}
+        DEVELOPER_ID: ${{ inputs.p12-base64 != '' }}
       run: |
         KEYCHAIN="$RUNNER_TEMP/release.keychain-db"
         PASS=$(openssl rand -hex 16)
+        trap 'rm -f "$RUNNER_TEMP/cert.p12"' EXIT
         echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
         security create-keychain -p "$PASS" "$KEYCHAIN"
         security set-keychain-settings -lut 3600 "$KEYCHAIN"
         security unlock-keychain -p "$PASS" "$KEYCHAIN"
         security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
         security set-key-partition-list -S apple-tool:,apple: -k "$PASS" "$KEYCHAIN" >/dev/null
-        security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
-        rm "$RUNNER_TEMP/cert.p12"
-        echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+        if [ "$DEVELOPER_ID" = true ]; then
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "notarized=true" >> "$GITHUB_OUTPUT"
+        else
+          # Without -v, which lists only what the system trusts.
+          SHA1=$(security find-identity -p codesigning "$KEYCHAIN" | awk -v name="\"$IDENTITY\"" 'index($0, name) { print $2; exit }')
+          [ -n "$SHA1" ] || { echo "::error::the self-signed certificate is not a code-signing identity named as MACOS_SELF_SIGNED_IDENTITY says"; exit 1; }
+          echo "SELF_SIGN_SHA1=$SHA1" >> "$GITHUB_ENV"
+        fi

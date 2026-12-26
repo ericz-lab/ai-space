@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Entry } from "../core/catalogue.ts";
 import { WINDOWS } from "../../../../src/web/panel-link.ts";
 import { t } from "./i18n.ts";
-import { appHome, builtinOf, builtinPage, BUILTIN_PAGES, chatPath, isDirectUrl, isSpaceUrl, type OpenAction, openEntry, openLink, PAGE_WORDS, pageFragment, pageTabId, reportedPage, tabFragment, panelAddress, panelUrl, routeUrl } from "./open.ts";
+import { appHome, builtinOf, builtinPage, BUILTIN_PAGES, chatPath, isDirectUrl, isLocalPackage, isSpaceUrl, type OpenAction, openEntry, openLink, PAGE_WORDS, pageFragment, pageTabId, reportedPage, tabFragment, panelAddress, panelUrl, routeUrl } from "./open.ts";
 
 
 describe("apps and agents", () => {
@@ -17,6 +17,12 @@ describe("apps and agents", () => {
     expect(openEntry(apps[0]!, ctx)).toMatchObject({ kind: "tab", url: "https://space.example.com/apps/notes/" });
     expect(openEntry(apps[1]!, ctx)).toEqual({ kind: "external", url: "https://mail.example.com/" });
     expect(isSpaceUrl("https://x.apps.example.com/", ctx)).toBe(true);
+  });
+  test("a package of a Space on this computer is known by the origin that Space gives it", () => {
+    const at = "http://notes-0a1b2c3d4e5f6071.localhost:8701/x";
+    expect(isLocalPackage(at, "http://127.0.0.1:8700")).toBe(true);
+    expect(isLocalPackage(at, "https://space.example.com")).toBe(false);
+    for (const other of ["http://notes.localhost:8701/", "https://notes-0a1b2c3d4e5f6071.example.com/", "about:blank"]) expect(isLocalPackage(other, "http://127.0.0.1:8700")).toBe(false);
   });
   test("an agent opens its floating chat in the panel, as its tile does in a browser, with a draft that is never sent", () => {
     expect(openEntry({ kind: "agent", ref: "notes/writer", title: "Writer" } as Entry, ctx)).toEqual({ kind: "panel", path: "/#chat=notes%2Fwriter" });

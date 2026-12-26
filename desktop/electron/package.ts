@@ -2,7 +2,7 @@
  * `bun desktop/electron/package.ts [--dir] [--mac|--win|--linux] [--arch x64|arm64]`: package the built client
  * (dist/, from build.ts) with electron-builder into desktop/electron/release/.
  *
- *   macOS    dmg, arm64 and x64 (the zip comes back with auto-update, docs/electron-desktop.md#releases-and-updates)
+ *   macOS    dmg and zip, arm64 and x64 (an installed app updates itself from the zip, docs/electron-desktop.md#updates)
  *   Windows  NSIS installer, x64 (Windows on Arm runs it emulated)
  *   Linux    AppImage + tar.gz (with install.sh and the icon beside the executable), x64 and arm64
  *
@@ -12,7 +12,8 @@
  * id and executable come from src/brand.ts; the version is the repository's (root package.json).
  * Signing: electron-builder's own variables name an identity (CSC_NAME / CSC_LINK on macOS, CSC_LINK
  * on Windows), and the Mac app is then notarized when APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and
- * APPLE_TEAM_ID are set; release/electron.ts sets them from the release's secrets. Without one,
+ * APPLE_TEAM_ID are set; release/electron.ts sets them from the release's secrets. SELF_SIGN_SHA1 (with
+ * SELF_SIGN_KEYCHAIN) names a self-signed certificate for the Mac app instead. Without either,
  * Windows is unsigned and the Mac app is signed ad hoc (`macSigning`).
  *
  * The `aispace://` scheme is registered with the system by the package (macOS Info.plist, the NSIS
@@ -85,9 +86,13 @@ const hasMacIdentity = (env: Record<string, string | undefined>) => Boolean(env.
  * signing leaves an invalid one, and macOS calls the downloaded app damaged. An ad-hoc signature has
  * no team, so the hardened runtime's library validation would refuse Electron's own framework: it is
  * off there, and there is nothing to notarize. Gatekeeper still does not trust such a build.
+ *
+ * A self-signed certificate has no team either, and electron-builder finds only identities the system
+ * trusts: it goes the ad-hoc way up to the signing itself, which scripts/sign-mac.cjs does.
  */
-function macSigning(env: Record<string, string | undefined>): Pick<NonNullable<Configuration["mac"]>, "identity" | "hardenedRuntime" | "notarize"> {
-  return hasMacIdentity(env) ? { hardenedRuntime: true } : { identity: "-", hardenedRuntime: false, notarize: false };
+export function macSigning(env: Record<string, string | undefined>): Pick<NonNullable<Configuration["mac"]>, "identity" | "hardenedRuntime" | "notarize" | "sign"> {
+  if (hasMacIdentity(env)) return { hardenedRuntime: true };
+  return { identity: "-", hardenedRuntime: false, notarize: false, ...(env.SELF_SIGN_SHA1 ? { sign: join(HERE, "scripts", "sign-mac.cjs") } : {}) };
 }
 
 export function config(version: string, iconDir: string): Configuration {
@@ -111,7 +116,7 @@ export function config(version: string, iconDir: string): Configuration {
     extraResources: [{ from: "build/space/${os}-${arch}", to: "space", filter: ["payload.json", "*.tar.gz"] }],
     artifactName: `${BRAND.executable}-desktop-\${version}-\${os}-\${arch}.\${ext}`,
     mac: {
-      target: dirOnly ? [both("dir", [process.arch === "arm64" ? "arm64" : "x64"])] : [both("dmg", ["arm64", "x64"])],
+      target: dirOnly ? [both("dir", [process.arch === "arm64" ? "arm64" : "x64"])] : [both("dmg", ["arm64", "x64"]), both("zip", ["arm64", "x64"])],
       icon: join(iconDir, "icon-mac.png"),
       category: "public.app-category.productivity",
       ...macSigning(process.env),

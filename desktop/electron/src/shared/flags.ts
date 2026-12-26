@@ -26,13 +26,20 @@
  *   --selftest             a run checks the window's life, the tray, the menus, links and a
  *                          second launch, prints `[selftest] ok|fail …` and quits (dev/lifecycle.ts)
  *   --fake-media           a made-up microphone (Chromium's fake device), granted without asking the
- *                          system: the voice flow records without a person or a permission prompt
+ *                          system: the voice flow records without a person or a permission prompt;
+ *                          `--fake-media=denied`: the made-up system refuses it
  *   --local-ports=<p,…>    the ports the first launch asks on this computer instead of the workspace's
  *   --payload=<dir>        the Server payload (an archive and its payload.json) to install from, instead
  *                          of the one in the package's resources/space/ (a development run has none:
  *                          desktop/electron/build/space/<os>-<arch>/ after a package, or a stub's folder)
  *   --downloads=<dir>      save downloads there instead of the folder Settings names (a test run
  *                          never writes into the real Downloads folder)
+ *   --update-from=<url>    look for a newer client there instead of at the releases (laid out as the
+ *                          mirror is: latest/manifest.json, v<version>/<file>; https, or http on this computer)
+ *   --update-every=<ms>    how often it looks, the first time included (default: soon after the start,
+ *                          then every four hours)
+ *   --update-probe         only prove that this client can start here, print a line and quit: the
+ *                          version before runs it so before it offers it (src/main/update/probe.ts)
  *   --devtools             allow the developer tools (View menu)
  *   --hidden               start in the tray, no window (launch at login passes it)
  *   --quick-chat           open Quick Chat (also given to the running client: a second start passes it on)
@@ -73,9 +80,14 @@ export type Flags = {
   localPorts?: number[];
   payload?: string;
   downloads?: string;
+  updateFrom?: string;
+  updateEvery?: number;
+  updateProbe: boolean;
   devtools: boolean;
   hidden: boolean;
   fakeMedia: boolean;
+  /** `--fake-media=denied`: the made-up system keeps it. */
+  fakeMicDenied: boolean;
   selftest: boolean;
   dictate: boolean;
   note: boolean;
@@ -121,9 +133,13 @@ export function parseFlags(argv: readonly string[]): Flags {
     ...(value("local-ports") !== undefined ? { localPorts: ports } : {}),
     ...(value("payload") ? { payload: value("payload") } : {}),
     ...(value("downloads") ? { downloads: value("downloads") } : {}),
+    ...(value("update-from") ? { updateFrom: value("update-from") } : {}),
+    ...(Number(value("update-every")) >= 100 ? { updateEvery: Number(value("update-every")) } : {}),
+    updateProbe: has("update-probe"),
     devtools: has("devtools"),
     hidden: has("hidden"),
-    fakeMedia: has("fake-media"),
+    fakeMedia: has("fake-media") || value("fake-media") === "denied",
+    fakeMicDenied: value("fake-media") === "denied",
     selftest: has("selftest"),
     dictate: has("dictate"),
     note: has("note"),

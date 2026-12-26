@@ -1,8 +1,7 @@
+import { TALK_ONLY } from "../agents/api.ts";
 import { chatBody } from "../agents/images.ts";
 import { ANSWERED_IN_SPACE, isOwnRequest } from "../agents/runs.ts";
-import { sameOrigin } from "../auth/caller.ts";
 import { cookieValue } from "../auth/gate.ts";
-import { hostName } from "../auth/hosts.ts";
 import { error, json } from "../http.ts";
 import type { Manifest, ManifestAgent } from "../manifest/manifest.ts";
 import { avatarUrl } from "../panel/view.ts";
@@ -12,6 +11,7 @@ import { APP_PATTERN } from "../usage/types.ts";
 import { type AssistantApiOptions, createAssistantRoutes } from "./api.ts";
 import { ASSISTANT_COOKIE, type AssistantSessions, handoffPage, safeNext, sessionCookie } from "./direct-session.ts";
 import { effectiveChoice, machinesFor, pickError, type MachineOptions } from "./options.ts";
+import { createPageGate, fromPage } from "./page-gate.ts";
 import { ASSISTANT_PERMISSIONS, type AppAssistantSpec, type AssistantPermission } from "./spec.ts";
 
 /**
@@ -69,6 +69,8 @@ export type AssistantAppOptions = {
   cardApp?: (token: string) => string | undefined;
   /** The mode the manifest's tier leaves once it is held to the level the person set for the agent (docs/permissions.md#the-level). Absent: the manifest's. */
   clipMode?: (agent: string, mode: string | undefined) => string | undefined;
+  /** Whether a run or a session of this machine is a conversation an app started (agents/api.ts `isTalk`): the page reads it here and no more. */
+  isTalk?: (agent: string, at: { run?: string; sid?: string }) => boolean;
   speech: SpeechApiOptions;
   /** The widget's two scripts (src/web/assistant-widget/build.ts). */
   script: (bundle: "loader" | "main") => Promise<AssistantBundle>;
@@ -81,9 +83,6 @@ export type AssistantAppOptions = {
   /** The sessions the panel hands over to a direct site (direct-session.ts); absent, a direct site has none. */
   sessions?: AssistantSessions;
 };
-
-/** The access layer's signed-in login, as Cloudflare Access adds it and the router passes it on. */
-export const ACCESS_USER_HEADER = "cf-access-authenticated-user-email";
 
 /** The agent routes a page reaches, by the suffix after `/_space/assistant/` (and after `/api/agents/:app/:agent/`). */
 const AGENT_ROUTES: { suffix: string; method: Method; body?: readonly string[] }[] = [
@@ -114,41 +113,11 @@ export function createAssistantAppRoutes(opts: AssistantAppOptions): {
   /** A request the package gateway took for one of its own apps (its session checked, packages/gateway.ts): answered as the router's. */
   gateway: (app: string, req: Request, server: Server) => Promise<Response | undefined>;
 } {
-  const fromGateway = new WeakMap<Request, string>();
+  const { fromGateway, appOf, directOrigin, noPerson } = createPageGate({ routerKey: opts.routerKey, trust: opts.trust, sessions: opts.sessions, what: "the assistant" });
   /** The app a request passed the gates for, for the speech handlers. */
   const passed = new WeakMap<Request, string>();
   const choiceRoutes = createAssistantRoutes(opts.choices);
   const speech = assistantSpeechHandlers(opts.speech, async (req) => passed.get(req));
-
-  /** The router's (or the gateway's) word for the app, never the page's. */
-  const appOf = (req: Request): string | Response => {
-    const app = fromGateway.get(req) ?? routerApp(req, opts.routerKey);
-    if (!app) return error(400, "no X-Space-App from the router: the assistant's requests arrive through the router");
-    if (!APP_PATTERN.test(app)) return error(404, "unknown app");
-    return app;
-  };
-
-  /** The origin of a request on a direct site (a name under `SPACE_DIRECT_DOMAIN`), else undefined. */
-  const directOrigin = (req: Request): string | undefined => {
-    const direct = opts.trust.directDomain?.toLowerCase();
-    const raw = (req.headers.get("host") ?? "").toLowerCase();
-    const host = hostName(raw);
-    return direct && (host === direct || host.endsWith(`.${direct}`)) ? `https://${raw}` : undefined;
-  };
-
-  /** Why no signed-in person stands behind this request for `app`, or undefined when one does. */
-  const noPerson = (req: Request, app: string): string | undefined => {
-    if (fromGateway.has(req)) return undefined;
-    const direct = directOrigin(req);
-    if (direct) {
-      if (opts.trust.directTrusted) return undefined;
-      // The panel's handover: a session of this app on this very origin, its panel session still signed in.
-      if (opts.sessions?.valid(cookieValue(req, ASSISTANT_COOKIE), app, direct)) return undefined;
-      return "the direct origin has no access layer: open the app from Space's panel, which signs this browser in here";
-    }
-    if (req.headers.get(ACCESS_USER_HEADER)?.trim()) return undefined;
-    return "sign-in required: the assistant answers only behind the access layer of app hostnames (Cloudflare Access)";
-  };
 
   const heldTo = (agent: string, tier: AssistantPermission): AssistantPermission => {
     if (!opts.clipMode) return tier;
@@ -243,6 +212,7 @@ export function createAssistantAppRoutes(opts: AssistantAppOptions): {
     if (machine instanceof Response) return machine;
     const body = await pageBody(req, AGENT_ROUTES[0]!.body!);
     if (body instanceof Response) return body;
+    if (!machine && typeof body.sessionId === "string" && opts.isTalk?.(`${b.app}/${b.agent.name}`, { sid: body.sessionId })) return error(403, TALK_ONLY);
     if (body.model !== undefined) {
       if (typeof body.model !== "string") return error(400, "model must be a string");
       if (body.model) {
@@ -269,6 +239,8 @@ export function createAssistantAppRoutes(opts: AssistantAppOptions): {
       const machines = machinesOf(b);
       const machine = machineOf(req, b, machines);
       if (machine instanceof Response) return machine;
+      const { id: run, sid } = req.params;
+      if (r.method !== "GET" && !machine && (run || sid) && opts.isTalk?.(`${b.app}/${b.agent.name}`, { ...(run ? { run } : {}), ...(sid ? { sid } : {}) })) return error(403, TALK_ONLY);
       let body: string | undefined;
       if (r.body) {
         const parsed = await pageBody(req, r.body);
@@ -380,21 +352,6 @@ export function createAssistantAppRoutes(opts: AssistantAppOptions): {
       return new Response("Not found", { status: 404 });
     },
   };
-}
-
-/**
- * A request from the app's own page. Never one with a bearer: the page holds none, and a request with an
- * `Authorization` header is let past the browser-write check. `write` (a write or a socket): its `Origin` is
- * this origin, or without one `Sec-Fetch-Site` says same-origin; a request that says neither is refused. A read:
- * no other origin and no other site.
- */
-function fromPage(req: Request, write: boolean): boolean {
-  if (req.headers.has("authorization")) return false;
-  const origin = req.headers.get("origin");
-  const site = req.headers.get("sec-fetch-site");
-  if (write) return origin === null ? site === "same-origin" : sameOrigin(req);
-  if (origin !== null && !sameOrigin(req)) return false;
-  return site === null || site === "same-origin" || site === "none";
 }
 
 function speechState(opts: SpeechApiOptions, app: string) {

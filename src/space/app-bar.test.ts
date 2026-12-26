@@ -45,3 +45,10 @@ test("the script names the one panel a package's page may answer, as an origin",
   expect(await get(null)).not.toContain("SPACE_BAR_EMBEDDER");
   expect((await barResponse(new Request("http://a/_space/bar.js", { method: "POST" }), script, null)).status).toBe(405);
 });
+
+test("the microphone: a page's wish and its refusal, the shell's answer, and whether it has to ask", () => {
+  for (const m of [{ type: "mic" as const, id: "m1" }, { type: "refused" as const, reason: "Permission denied by system" }]) expect(readPage(pageMessage(m))).toEqual(m);
+  expect(readPage({ tag: "space-bar", type: "mic" })).toBeNull();
+  for (const m of [{ type: "mic" as const, id: "m1" }, { type: "mic" as const, id: "m1", frame: "space-mic-1" }]) expect(readShell(shellMessage(m))).toEqual(m);
+  expect(readShell(shellMessage({ type: "welcome", lang: "en", theme: "light", mic: "ask" }))).toEqual({ type: "welcome", lang: "en", theme: "light", mic: "ask" });
+});

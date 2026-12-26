@@ -1,4 +1,5 @@
 import type { RunInfo, RunListener } from "../agents/runs.ts";
+import { NO_RUNTIME } from "../agents/turn.ts";
 import { fieldsOrNull } from "../decode.ts";
 import { classifyFailure } from "../model/failure.ts";
 import { SPACE_APP } from "../space-app.ts";
@@ -280,6 +281,8 @@ export class DevelopStatus implements DevelopHooks {
   private ended(run: RunInfo, session: number | null): void {
     this.following.get(run.id)?.();
     this.following.delete(run.id);
+    // A question before a turn (`RunRegistry.ask`): nothing ran, so there is nothing to count or to tell of.
+    if (run.runtime === NO_RUNTIME) return void (session !== null && this.refresh(session));
     const lines: string[] = [];
     this.opts.runs.subscribe(run.id, 0, { onEvent: (ev) => lines.push(ev.line), onEnd: () => {} })?.();
     const report = turnReport(lines);

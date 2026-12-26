@@ -29,6 +29,13 @@ Keep what the template already does. Each of these was once fixed by hand in man
   by this file's rules, so keep the rules, the checks and the deploy channel here current.
 - **Models.** Call models through `model.ts` and give each call a `tag` (`translate`, `summary`).
   Never name a model: the Space chooses it, and the operator can change it per app and tag.
+- **Work for an AI.** A button that sets an AI to work on something (do this, plan it, change that
+  project) starts a conversation in the Space, not a model call: from `server.ts`, `POST
+  ${SPACE_API_URL}/api/talks` with the app's token and `{ ref, title, text }` (`ref` is the app's own
+  name for the thing; add `project`, a Develop project's folder, for work on files). The page loads
+  `/_space/talk.js` as it loads `usage.js` and calls `spaceTalk.open(talk.id)`. `GET /api/talks?ref=`
+  gives its state and last words; `needs-you` means it waits for the person, who is asked before the
+  first one runs. Build no runner, transcript or approval of your own (docs/talks.md in ai-space).
 - **Timeouts.** `server.ts` sets `idleTimeout: 255` and `model.ts` turns off fetch's timeout. A
   stream or a long model call would otherwise be cut after 10 s or 5 minutes.
 - **Phone width.** `style.css` keeps the page from growing wider than the screen. Check every page

@@ -24,7 +24,7 @@ The `verify-space` skill for proving a panel change: `control-space.ts` (`bun ru
 - `release.yml` (a `v*` tag: `core.yml`, then AI Space Desktop for macOS and Linux on x64 and arm64 and Windows on x64, each job building its Server payload, smoke-testing it where the runner's CPU runs it, on Linux installing it twice and uninstalling it, packaging it inside the client and checking it there, signed and notarized on the Mac when the `release` environment's secrets exist; each job uploading the payload it built as `server-<os>-<arch>`; a draft GitHub Release, only when every build job succeeded, with the clients, those Server archives, the one-command `install.sh` and `install.ps1`, `SHA256SUMS` and `manifest.json`, each file once under its versioned name; on Linux (x64 and arm64) electron-builder runs on Electron's Node because Bun's streams stall there)
 - `mirror.yml` (a published release, or by hand with a tag: `release/mirror.ts` copies it to the R2 bucket behind bucket.ai-space.me in the `release` environment).
 
-`.github/actions/macos-signing/` imports the Developer ID certificate for the Mac jobs.
+`.github/actions/macos-signing/` imports the certificate the Mac jobs sign with, a Developer ID or the self-signed one.
 
 ### bin/
 
@@ -92,6 +92,7 @@ Platform services, one doc each:
 - `worktrees.md` (the git worktree of a piece of work, made and recorded by the platform: its changes and comments, its pull request, races)
 - `sessions.md` (chat sessions: fork and full-text search)
 - `chat.md` (conversations for apps' pages and the embeddable widget)
+- `talks.md` (the conversations apps start from a button: the routes, the page's script, how the person is asked first, and the limits)
 - `assistant.md` (one assistant entry for every app: the `assistant:` manifest section, the routes on the app's own origin and who may reach them, the machine and model an app agent's chat runs on, kept per app agent)
 - `chat-cards.md` (the cards under an agent's reply that show what its tools did, with Undo: the contract and how ai-space implements it)
 - `pages.md` (W-Pages built in: published pages on their own loopback listener, versions and rollback, comments that go back to the conversation that published a page, `space pages`, the import from the wpages app)
@@ -149,7 +150,7 @@ Building the release (docs/release.md), which publishes AI Space Desktop (the Se
 - `smoke.ts` (start an archive with no Bun on PATH, upgrade it on the same workspace)
 - `manifest.ts` (`SHA256SUMS`, `manifest.json` with each file's `stable` name for the mirror, release notes; refuses any file but the clients, the Server archives and the two installers, each once under its versioned name, and a release that lacks one)
 - `mirror.ts` (the R2 mirror of a published release, run by `.github/workflows/mirror.yml`: `releases/v<version>/` from the GitHub release, `latest/` holds only `SHA256SUMS`, `manifest.json`, `install.sh` and `install.ps1` while the Cloudflare Worker 302-redirects versionless download names via `manifest.json`, one version kept; `--dry-run`)
-- `electron.ts` (AI Space Desktop, the Electron client: its dmg, NSIS installer (x64 only), or AppImage and tarball for the system it runs on, through `desktop/electron/package.ts`, then the check of the Server inside each package; `--dir` for an unpacked app only, `--check-payload <dir>` for the check only).
+- `electron.ts` (AI Space Desktop, the Electron client: its dmg and the zip it updates itself from, NSIS installer (x64 only), or AppImage and tarball for the system it runs on, through `desktop/electron/package.ts`, then the check of the Server inside each package; `--dir` for an unpacked app only, `--check-payload <dir>` for the check only).
 
 **Checks.** A change to the Server archive (`release/server.ts`, `release/install.sh`, `release/install.ps1`, `deploy/install.sh`, or what goes into the archive) also builds one, `bun release/server.ts --out <dir> --os <linux|macos|windows> --arch <x64|arm64>` (any target from any host), and smoke-tests an archive of this machine's system and CPU with `bun release/smoke.ts <dir>/ai-space-*.tar.gz`. Never run an archive's installer under a temporary `HOME` on a machine with its own Server without `AI_SPACE_SKIP_SERVICE=1`: the service's name is fixed per user and would be replaced. The root `bun test` finds its tests too (Bun 1.3 cannot leave a folder out of discovery), so they import only Bun, the repository's files and the root's dependencies, never Electron or another package only that folder has.
 
@@ -296,6 +297,7 @@ The assistant every app page gets (docs/assistant.md) and its choices (docs/assi
 - `options.ts` (the machines with an agent, their model options, what is in effect and the fallback)
 - `api.ts` (`GET /api/assistant/options`, `PUT /api/assistant/choice`, and who may call them)
 - `app-routes.ts` (`/_space/assistant*` on the app's own origin: the router's or the package gateway's app, the page's origin, the access layer's login; every call bound to the manifest's agent and tier, forwarded to the agent routes here or the hub's peer routes, and the speech handlers of `src/space/speech/api.ts`) with `app-routes.test.ts` (the trust rules, the binding, the model and machine, speech).
+- `page-gate.ts` (who stands behind a request on an app's own origin: the app, its page, a signed-in person; for the assistant and `src/space/talks/page.ts`)
 - `direct-session.ts` (signing in on the direct origin: the panel's `/_space/open/:app` ticket, the sessions it becomes, `next` validation, the open entry a viewer at this machine gets; docs/assistant.md#signing-in-on-the-direct-origin) with `direct-session.test.ts` (who may ask, single use, expiry, sign-out, the link rule).
 
 ### src/space/auth/
@@ -695,7 +697,8 @@ What an agent may do (docs/permissions.md):
 - `subjects.ts` (the agents, apps and projects a policy can be set for)
 - `run-gate.ts` (an owner's routes open to a turn's run token under a switch)
 - `app-rules.ts` (which routes the switch `apps` opens, and what the person is asked)
-- `api.ts` (`GET/PUT /api/permissions`, `/api/permissions/resolve`).
+- `api.ts` (`GET/PUT /api/permissions`, `/api/permissions/resolve`)
+- `microphone.ts` (which apps may use the microphone: `app_microphone` in space.db, `GET/PUT /api/permissions/microphone`).
 
 ### src/space/prices/
 
@@ -868,6 +871,16 @@ Backups:
 
 Design notes in `docs/backup.md`.
 
+### src/space/talks/
+
+The conversations apps start (docs/talks.md), with `talks.test.ts` (the question, the level, who reaches what, the limits, over the real chat route, stores and permissions):
+
+- `types.ts` (the wire shapes, and what the page and the shell say to each other; shared with both)
+- `store.ts` (`app_talks` and `app_talk_grants` in `space.db`)
+- `service.ts` (the person is asked, the turn starts at their level, the app follows it and goes on with it)
+- `api.ts` (`/api/talks*` for apps, `/api/permissions/talks` for the owner)
+- `page.ts` (`/_space/talk.js` and `/_space/talks` on the app's own origin).
+
 ### src/space/team/
 
 The team (docs/orders.md#team): `store.ts` (`team_members` seeded with the Director, the Engineer and the Fix Engineer, permission modes), `api.ts` (`GET/PUT /api/team` and its rules, peers' agents as members).
@@ -993,6 +1006,8 @@ The web UI, bundled by Bun's HTML import:
 - `App.tsx` (launcher: the row of screens, the library on the left, home by default; one floating panel open at a time)
 - `Window.tsx` (the one window shell every floating window uses: `Window` with its head, sizes, scrim, motion, the single Escape and Tab listener and focus return; `Dialog`, `ConfirmDialog` and `useConfirm` for confirmations and small forms; `IconButton`; `useLinger` for the exit) with `window-rules.ts` (its rules without React or the DOM: which layer takes the keys, what Escape does, the scrim click, the Tab cycle, the sizes)
 - `Controls.tsx` (the shared controls with behaviour of their own: `ConfirmButton`, the second-click confirm for small or reversible actions; `SearchField`; `Segmented` and `onTabKeys`; `Toast`)
+- `leaving.ts` (what a page saves, or asks about, before it goes away)
+- `mic.ts` and `MicNotice.tsx` (a refused microphone, said once for the panel and its apps, with the way to the switch)
 - `Glyph.tsx` (`Glyph`, the panel's line icons on a 16px grid: window controls, composers, a chat's tool rows, Orders and Develop)
 - `States.tsx` (a pane's states: `EmptyState`, `Loading` with the one `Spinner`, `Notice`), the CSS primitives beside them in `styles.css` (`.btn2`, `.linkbtn`, `.chip`, `.seg`, `.field`, `.search`, `.composer`, `.switch`; design-guidelines.md 10.2 "Controls")
 - `styles.test.ts` (one spinner keyframe, no outline taken away without a ring)
@@ -1113,6 +1128,8 @@ The unified shell (docs/unified-shell.md), what a browser gets at `/`, in one bu
 - `ShellPage.tsx` (the page's entry: the shell once the interface document is known, drawn again with the defaults when it breaks) with `Guard.tsx` (the error boundary, also around each part)
 - `interface-data.ts` (the interface document in this page, docs/interface.md: kept, read, changed, undone, its news and notice) with `interface-rules.ts` (reading it, what opens first, moving a part, what is told: pure)
 - `Parts.tsx` (what stands in the four places), `InterfaceNotice.tsx` (an agent's change with Undo, the line of `?interface=default`), `InterfaceSettings.tsx` (its rows in Settings, Appearance)
+- `UpdatePill.tsx` (an update waits: restart the desktop client, or load a newer page) with `client-update.ts` (what the client says of its own) and `build-watch.ts` (whether the Server serves a newer page)
+- `AppMic.tsx` with `mic-grants.ts` (the microphone lent to a framed package the person allowed)
 - `Permissions.tsx` with `perms-rules.ts` (Settings › Permissions; also in the older Settings)
 - `shell.css`, `talk.css`, `board.css`, `perms.css`, `interface.css` (text size, spacing, the rail's side and edge, parts), `tools.css` (the built-in pages in the shell's look); `strings/` (each part's words, en and zh, merged into the panel's dictionary); `test-lists.ts` (small lists for the tests)
 
@@ -1170,6 +1187,10 @@ The Remote Desktop window: another machine's screen in the panel (docs/desktop.m
 
 The system bar over an app in the shell (docs/app-spec.md#the-system-bar). The shared `src/space/app-bar.ts` is what the app's page and the shell say to each other, whom a page answers, and the response of `/_space/bar.js`; `src/web/app-bar/bar.ts` is that script (folds the marked header, tells its controls, passes a press on), bundled by its `src/web/app-bar/build.ts`; the shell's side is `src/web/shell/AppBar.tsx`.
 
+### src/web/talk/
+
+`window.spaceTalk` on an app's page (docs/talks.md#on-the-page): `talk.ts` is the script behind `/_space/talk.js`, bundled by `build.ts`; the shell's side is in `src/web/shell/AppView.tsx`.
+
 ### src/web/ui-kit/kit.css
 
 Space Tiles, the built-in apps' stylesheet (docs/ui-kit.md); `src/space/ui-kit.ts` serves it at `/_space/ui.css`, and the package gateway answers the same path.
@@ -1193,9 +1214,9 @@ The desktop client for macOS, Windows and Linux (docs/electron-desktop.md): Elec
 The window is the Space's own page, the new shell, in a view of its session (docs/electron-desktop.md#a-space-with-the-new-shell), or for an older Space the web panel itself (`src/web`, bundled unchanged and served per Space on `aispace-ui://space-<id>/`, its requests answered by the Space through that Space's own cookie session) under a bar with the Space switcher, the Panel tab, and app tabs (WebContentsViews); around it the tray or menu bar icon, inbox notifications, Quick Chat, Quick Order (a screenshot order: `src/main/features/quick-order.ts`, `src/shared/quick-order.ts`, its box `src/renderer/quick-order/`, its screenshot editor `src/main/shot-editor.ts`, `src/shared/shot-editor.ts`, `src/renderer/shot-editor/`), the permission helper (macOS: `src/main/features/permission-helper.ts`, `src/main/permission-helper.ts`, `src/shared/permission-helper.ts`, `src/renderer/permission-helper/`), voice in any app, the floating ball and the desk pet.
 
 - `src/core/` rules that need neither Electron nor a DOM (connections, URLs, checks, catalogue, deep links and the inbox, navigation, the first launch, the floating ball's and the desk pet's geometry, voice, core words)
-- `src/shared/` the client's pure rules, `src/main/` the main process (`proxy.ts` the panel's requests, `spaces.ts` and `session-fetch.ts` the sessions, `monitor.ts` state and live counts, `views.ts` tabs and the new shell's view, `shell-page.ts` with `src/shared/shell-page.ts` what the client and that view tell each other, `out-of-sight.ts` where a test run's window stands, `local-space.ts` this computer's Space: the Server payload the client carries, checked, installed, upgraded, started, stopped and removed through its own installer and `space`, ownership by `space service info`, no Electron; `first-launch.ts` the first launch, `features/` one file per feature with `ctx.ts` their contract, `drive/` what only test runs use: the driven flows of `--screenshot --drive=<flow>` (`flows.ts`, `shell.ts`, `builtins.ts`, `look.ts` (theme and language), `popups.ts`, `downloads.ts`, `settings.ts`, `screenshot.ts`, `helpers.ts`), the recorders `flicker.ts`, `flicker-settings.ts`, `bar-tint.ts`, `ball-flicker.ts` and `preview.ts`, the `--selftest` run `selftest.ts`, Live Desk's overlay pictures `livedesk-shots.ts`, and `selftest-hooks.ts`, the desktop self-test's reach into the features and `devDrive()`)
+- `src/shared/` the client's pure rules, `src/main/` the main process (`proxy.ts` the panel's requests, `spaces.ts` and `session-fetch.ts` the sessions, `monitor.ts` state and live counts, `views.ts` tabs and the new shell's view, `shell-page.ts` with `src/shared/shell-page.ts` what the client and that view tell each other, `out-of-sight.ts` where a test run's window stands, `local-space.ts` this computer's Space: the Server payload the client carries, checked, installed, upgraded, started, stopped and removed through its own installer and `space`, ownership by `space service info`, no Electron; `first-launch.ts` the first launch, `update/` the client's own update (download, each system's installer, the record of a hand-over, `begin.ts` the first thing a start does; the swap itself is `native/posix/swap.sh`), `features/` one file per feature with `ctx.ts` their contract, `drive/` what only test runs use: the driven flows of `--screenshot --drive=<flow>` (`flows.ts`, `shell.ts`, `builtins.ts`, `look.ts` (theme and language), `popups.ts`, `downloads.ts`, `settings.ts`, `screenshot.ts`, `helpers.ts`), the recorders `flicker.ts`, `flicker-settings.ts`, `bar-tint.ts`, `ball-flicker.ts` and `preview.ts`, the `--selftest` run `selftest.ts`, Live Desk's overlay pictures `livedesk-shots.ts`, and `selftest-hooks.ts`, the desktop self-test's reach into the features and `devDrive()`)
 - `src/preload/`, `src/renderer/` (the window's page, `routes.tsx`)
-- `dev/`, the developer harnesses against a stand-in Space: `fake-space.ts` (the stand-in, answered from fixtures) with `fake-shell.ts` (the new shell's conversations, dashboards and rail) and `fake-reads.ts` (what its other pages read once each), `fake-files.ts` (its download shapes) and `fake-voice.ts` (its speech and capture routes); `stub-payload.ts` (a stand-in Server payload that installs nothing); `screenshots.ts` (every page and state, with driven flows) `ornament-shots.ts` (the desktop ornaments' states) and `livedesk-shots.ts` (Live Desk's overlay through a scripted session); `flicker.ts` (every change of page recorded frame by frame), `ball-flicker.ts` (the floating ball's dial opened and closed, recorded) and `bar-tint.ts` (the bar recorded with the page while an app turns its theme); `lifecycle.ts` (a visible `--selftest` run: the window, tray, menus, links and second launches); `voice-drive.ts` (voice in any app driven with a WAV as the microphone); `desktop-selftest.ts` (the floating ball and the spoken note's key checked with real input) with `input/` (`macos.ts`, `x11.ts`, `windows.ps1`: that input and the window checks per system); `portal-check.ts` (the GlobalShortcuts code against the real xdg-desktop-portal on Linux) with `fake-portal.ts` (a stand-in desktop backend for it).
+- `dev/`, the developer harnesses against a stand-in Space: `fake-space.ts` (the stand-in, answered from fixtures) with `fake-shell.ts` (the new shell's conversations, dashboards and rail) and `fake-reads.ts` (what its other pages read once each), `fake-files.ts` (its download shapes) and `fake-voice.ts` (its speech and capture routes); `stub-payload.ts` (a stand-in Server payload that installs nothing); `screenshots.ts` (every page and state, with driven flows) `ornament-shots.ts` (the desktop ornaments' states) and `livedesk-shots.ts` (Live Desk's overlay through a scripted session); `flicker.ts` (every change of page recorded frame by frame), `ball-flicker.ts` (the floating ball's dial opened and closed, recorded) and `bar-tint.ts` (the bar recorded with the page while an app turns its theme); `update-drive.ts` (a throwaway packaged Mac client updated for real, and what must not be installed), `lifecycle.ts` (a `--selftest` run: the window, tray, menus, links and second launches); `voice-drive.ts` (voice in any app driven with a WAV as the microphone); `desktop-selftest.ts` (the floating ball and the spoken note's key checked with real input) with `input/` (`macos.ts`, `x11.ts`, `windows.ps1`: that input and the window checks per system); `portal-check.ts` (the GlobalShortcuts code against the real xdg-desktop-portal on Linux) with `fake-portal.ts` (a stand-in desktop backend for it).
 
 Each package carries the Server for its system and CPU in `resources/space/` (`package.ts`, docs/electron-desktop.md#this-computers-space).
 

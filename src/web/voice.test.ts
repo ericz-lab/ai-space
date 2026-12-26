@@ -140,3 +140,24 @@ test("voice language follows the panel's language unless the setting names one",
   // A saved value this panel does not know is the default.
   expect(voiceLanguage("xx", "zh")).toBe("zh");
 });
+
+test("a refused microphone is told apart from any other failure", async () => {
+  const { LiveVoice } = await import("./voice.ts");
+  const kept = (["AudioContext", "navigator"] as const).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  Object.defineProperty(globalThis, "AudioContext", { configurable: true, value: class {
+    state = "running";
+    resume() { return Promise.resolve(); }
+    close() { return Promise.resolve(); }
+  } });
+  try {
+    for (const [name, refused] of [["NotAllowedError", true], ["NotFoundError", false]] as const) {
+      Object.defineProperty(globalThis, "navigator", { configurable: true, value: { mediaDevices: { getUserMedia: () => Promise.reject(new DOMException("no", name)) } } });
+      const said: unknown[] = [];
+      await new LiveVoice("", () => {}, () => {}, (_, was) => said.push(!!was)).start();
+      expect(said).toEqual([refused]);
+    }
+  } finally {
+    for (const [key, descriptor] of kept) if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+  }
+});

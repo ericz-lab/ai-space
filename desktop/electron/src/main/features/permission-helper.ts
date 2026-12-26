@@ -24,7 +24,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BRAND } from "../../brand.ts";
 import type { Rect } from "../../shared/overlay.ts";
-import { bundleName, bundleOf, HELPER, helps, PERMISSION_HELP, type PermissionHelp, type PermissionHelperView, PH, restartArgs, type SettingsLook } from "../../shared/permission-helper.ts";
+import { bundleName, bundleOf, HELPER, helps, PERMISSION_HELP, type PermissionHelp, type PermissionHelperView, PH, type SettingsLook } from "../../shared/permission-helper.ts";
 import type { Ctx, Feature } from "../ctx.ts";
 import { screenGrantOfNewProcess, watchSettings } from "../mac/settings-watch.ts";
 import { type HelperShown, PermissionHelper } from "../permission-helper.ts";
@@ -270,8 +270,7 @@ class HelperPanel {
   private restart(): void {
     if (this.quiet) return this.out("would restart");
     this.ctx.log("permission helper: restart");
-    app.relaunch({ args: restartArgs(process.argv.slice(1)) });
-    this.ctx.commands.run("quit");
+    this.ctx.commands.run("restart");
   }
 
   // ------------------------------------------------------------ developer runs

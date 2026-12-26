@@ -1,12 +1,14 @@
 /**
  * The new shell as the panel (docs/electron-desktop.md#a-space-with-the-new-shell), driven against the fake Space:
  * `shell`, every way in and out of it; `shell-signin-*`, `shell-offline`, `shell-away` and
- * `shell-unreachable`, the states where the Space does not simply answer; `shell-<place>`, one place for its picture.
+ * `shell-unreachable`, the states where the Space does not simply answer; `shell-mic` (with `--fake-media=denied`),
+ * the way from a refused microphone to the system's page; `shell-<place>`, one place for its picture.
  */
 import { Menu, type WebContents, webContents } from "electron";
 import { CLIENT_SECTIONS } from "../../shared/client-settings.ts";
 import { parseQuickChatSettings } from "../../shared/quick-chat.ts";
-import { SHELL_TAB } from "../../shared/shell-page.ts";
+import { isShellPage, SHELL_TAB } from "../../shared/shell-page.ts";
+import { micAsked } from "../microphone.ts";
 import { SIGNIN_TAB } from "../views.ts";
 import type { Space } from "../spaces.ts";
 import { cdpClick, type DriveDeps, type Found, personClick, shellOf, sleep, within } from "./helpers.ts";
@@ -96,6 +98,23 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
     await sp.monitor.fresh();
     const back = await until(async () => (await text()).includes("Tidy up last week"), 10_000);
     return { ok: away && card && back && hash() === "/app/notes", detail: `the page stays under "${said}" ${away}; a reload says why ${card}; back by itself ${back} at ${hash()}` };
+  }
+  if (name === "shell-mic") {
+    const state = () => js("document.documentElement.getAttribute('data-client-mic')");
+    const listen = () => js("navigator.mediaDevices.getUserMedia({ audio: true }).then(() => 'heard', (e) => e.name)");
+    const follow = (link: string) => js(`void (location.href = ${JSON.stringify(link)})`);
+    const out = [["before", await state(), "ok"], ["refused", await listen(), "NotAllowedError"]];
+    await until(async () => (await state()) === "denied");
+    out.push(["told", await state(), "denied"]);
+    await follow("aispace://microphone");
+    await until(() => micAsked.length === 1);
+    await listen();
+    await until(async () => (await state()) === "restart");
+    out.push(["after the system's page", await state(), "restart"]);
+    await follow("aispace://restart");
+    await until(() => micAsked.length === 2);
+    out.push(["asked", micAsked.join(", "), "the system's page, restart"], ["the page stays", String(isShellPage(page()?.getURL() ?? "", sp.conn.url)), "true"]);
+    return { ok: out.every(([, is, want]) => is === want), detail: out.map(([what, is]) => `${what}: ${is}`).join("; ") };
   }
   if (name !== "shell") {
     const place = name.slice("shell-".length);

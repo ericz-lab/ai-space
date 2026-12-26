@@ -18,6 +18,7 @@ import { type MenuItem, type OpenMenu, rowKeys, useHold } from "./RailMenu.tsx";
 import { type Route, routeHash } from "./route.ts";
 import { type Mark, PIN_ROWS, RAIL_ROWS, markOf, moveRef, railConversations, somethingWaits } from "./shell-rules.ts";
 import { talkTitle } from "./talk-title.ts";
+import UpdatePill from "./UpdatePill.tsx";
 import { stored } from "../storage.ts";
 import { pageZoom } from "../zoom.ts";
 
@@ -118,7 +119,7 @@ export function Rail(p: RailProps) {
     </a>
   );
   return (
-    <nav ref={root} className={`sh-rail${p.narrow ? " narrow" : ""}${width === null ? "" : " sizing"}`} style={{ "--sh-rail": `${width ?? layout.railWidth}px` } as React.CSSProperties} aria-label={t("shell.nav")} onKeyDown={(e) => rowKeys(e, root, ".sh-row-main, .sh-foot-item")}>
+    <nav ref={root} className={`sh-rail${p.narrow ? " narrow" : ""}${width === null ? "" : " sizing"}`} style={{ "--sh-rail": `${width ?? layout.railWidth}px` } as React.CSSProperties} aria-label={t("shell.nav")} onKeyDown={(e) => rowKeys(e, root, ".sh-row-main, .sh-update-pill, .sh-foot-item")}>
       {p.top}
       <div className="sh-rail-head">
         <a className="sh-new" href={routeHash({ at: "start" })} title={p.narrow ? t("shell.new") : undefined} aria-current={route.at === "start" && !route.agent ? "page" : undefined} onClick={(e) => plainClick(e, p.onNew)}>
@@ -208,6 +209,7 @@ export function Rail(p: RailProps) {
         )}
       </div>
       {!p.narrow && <Parts place="rail-bottom" />}
+      <UpdatePill narrow={p.narrow} />
       <div className="sh-rail-foot">
         {!hidden.has("all") && foot({ at: "all" }, "grid", t("shell.all"))}
         {!hidden.has("inbox") && foot({ at: "inbox" }, "inbox", t("inbox.title"), p.unread)}

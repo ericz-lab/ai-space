@@ -609,3 +609,53 @@ cases:
       - see: role=heading[name="Home"]
       - js: location.pathname === '/classic'
       - js: document.querySelector('a[aria-label="Orders"], a[href*="page=orders"]')?.getAttribute('href') === '/classic?page=orders'
+
+  - id: shell-app-microphone
+    title: An installed app gets the microphone once the person allows it, its page not loaded again, and no other app does
+    tags: [shell, apps, microphone]
+    apps: [listener, bystander]
+    timeout: 20000
+    steps:
+      - goto: "/#/app/listener"
+      - click: role=button[name="Record"]
+      - see: text="Listener wants to use the microphone"
+      - text: asking 1
+      - shot: ask
+      - click: role=button[name="Allow"]
+      - text: heard 1
+      - gone: text="Listener wants to use the microphone"
+      - click: role=button[name="Record"]
+      - text: heard 2
+      - noText: wants to use the microphone
+      - goto: "#/app/bystander"
+      - click: role=button[name="Record"]
+      - see: text="Bystander wants to use the microphone"
+      - click: role=button[name="Not now"]
+      - text: NotAllowedError 1
+      # Each by itself: the case beside this one adds an app to the same list.
+      - api: { path: /api/permissions/microphone, has: '{"app":"listener","value":"allow"}' }
+      - api: { path: /api/permissions/microphone, has: '{"app":"bystander","value":"ask"}' }
+
+  - id: shell-app-microphone-off
+    title: Not now asks again, Off in Settings does not and says where to change it
+    tags: [shell, apps, microphone, settings]
+    apps: [murmur]
+    timeout: 20000
+    steps:
+      - goto: "/#/app/murmur"
+      - click: role=button[name="Record"]
+      - click: role=button[name="Not now"]
+      - text: NotAllowedError 1
+      - click: role=button[name="Record"]
+      - see: text="Murmur wants to use the microphone"
+      - click: role=button[name="Allow"]
+      - text: heard 2
+      - goto: "#/settings/permissions"
+      - select: { in: 'select[aria-label="Murmur: Microphone"]', option: "Off" }
+      - api: { path: /api/permissions/microphone, has: '"app":"murmur","value":"off"' }
+      - goto: "#/app/murmur"
+      - click: role=button[name="Record"]
+      - text: Murmur may not use the microphone
+      - shot: off
+      - click: role=button[name="Change"]
+      - js: location.hash === '#/settings/permissions'

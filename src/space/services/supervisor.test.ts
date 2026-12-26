@@ -278,4 +278,5 @@ test("every reachable state of the supervisor keeps the contract, and has a way 
   // 380 worlds, all reached within 8 events, 17 events from each: 6,460 steps checked. A change in
   // what the supervisor does shows here first; read the new paths before updating the numbers.
   expect({ states: seen.size, depth }).toEqual({ states: 380, depth: 8 });
-});
+  // A second alone; far more beside the other files on a busy machine.
+}, 60_000);

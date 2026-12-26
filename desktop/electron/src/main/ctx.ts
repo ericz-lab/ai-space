@@ -5,6 +5,7 @@
  * of the client is here, so a feature touches no other main-process file.
  */
 import type { BrowserWindow } from "electron";
+import type { Back } from "../core/update.ts";
 import type { LiveView } from "../shared/live.ts";
 import type { Flags } from "../shared/flags.ts";
 import type { Key, Lang, Vars } from "../shared/i18n.ts";
@@ -99,6 +100,8 @@ export type Ctx = {
      * given to `go` or `windows.show` does the same.
      */
     settings(section?: ClientSection | null): void;
+    /** At the start, before the window opens: the page the version before was left on for its update. */
+    back(to: Back): void;
     /** The client's section on show (in the Settings tab in front, or the window's page), or null. */
     clientSection(): ClientSection | null;
   };
@@ -113,6 +116,9 @@ export type Ctx = {
 
   /** `aispace://` links (those that came before the app was ready are handed over first). One taker. */
   links: { onLink(fn: (link: string) => void): void };
+
+  /** What a restart of the client would cut off (a dictation, a Live Desk session): each feature says when it is under way. */
+  busy: { add(under: () => boolean): void; now(): boolean };
 
   /** Commands by id, for the menu, the tray and the shortcuts. */
   commands: { register(id: string, fn: Command): void; run(id: string, arg?: unknown): void };

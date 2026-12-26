@@ -2006,7 +2006,9 @@ select.field { cursor: pointer; }
 }
 :is(.toast, .lib-toast) button { border: none; background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer; height: var(--ctl-s); padding: 0 10px; border-radius: 999px; white-space: nowrap; transition: background-color var(--dur-1) ease; }
 :is(.toast, .lib-toast) button:hover { background: color-mix(in srgb, var(--inverse) 16%, transparent); }
+:is(.toast, .lib-toast) .toast-x { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--ctl-s); margin-left: -10px; padding: 0; opacity: 0.7; }
 :is(.toast, .lib-toast) button:focus-visible { outline-color: var(--inverse); }
+.toast.mic-notice { width: max-content; border-radius: var(--ctl-m); }
 :root:has(.screens-hint) :is(.toast, .lib-toast) { bottom: calc(76px + var(--hint-h, 64px) + 12px); }
 @media (prefers-reduced-motion: reduce) { :is(.toast, .lib-toast, .screens-hint) { animation: none; } }
 

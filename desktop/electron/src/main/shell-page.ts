@@ -5,8 +5,10 @@
  * own, and what the page says of itself (its look, a mode or language picked there) comes back.
  */
 import { type WebContents, WebContentsView } from "electron";
+import type { ClientMic } from "../../../../src/web/mic.ts";
 import { spaceOrigin } from "../shared/scheme.ts";
-import { CARRIED_SCRIPT, carryScript, isPanelAddress, keptChoices, NO_PET_CSS, readSay, type ShellSay, type ShellWindow, takeScript, watchScript, windowScript } from "../shared/shell-page.ts";
+import { CARRIED_SCRIPT, carryScript, isPanelAddress, keptChoices, micScript, NO_PET_CSS, readSay, type ShellSay, type ShellWindow, takeScript, watchScript, windowScript } from "../shared/shell-page.ts";
+import { type ShellUpdate, updateScript } from "../shared/update.ts";
 
 export type ShellWants = { mode: "system" | "light" | "dark"; lang: "zh" | "en" | null; noPet: boolean };
 
@@ -16,6 +18,10 @@ export type FollowOptions = {
   wants: () => ShellWants;
   /** The window's top, when this page is to draw it. */
   window: () => ShellWindow | null;
+  /** Whether the system lets this client have the microphone. */
+  mic: () => ClientMic;
+  /** The client's next version, when one waits for a restart. */
+  update: () => ShellUpdate | null;
   /** What the page says, first as it loads and then at each change; `picked`: what the person changed there since. */
   said: (say: ShellSay, picked: { mode?: ShellSay["mode"]; lang?: "zh" | "en"; voiceLang?: string }) => void;
 };
@@ -23,7 +29,7 @@ export type FollowOptions = {
 /** The least time between two looks at a page that changes without pause. */
 const EVERY_MS = 100;
 
-export type Followed = { take(): void; top(): void };
+export type Followed = { take(): void; top(): void; mic(): void; told(): void };
 
 /**
  * What the person chose in this Space's bundled panel (its theme, its pet, how Develop is laid out):
@@ -70,6 +76,12 @@ export function followShell(wc: WebContents, o: FollowOptions): Followed {
   const top = () => {
     if (here()) void wc.executeJavaScript(windowScript(o.window())).catch(() => {});
   };
+  const mic = () => {
+    if (here()) void wc.executeJavaScript(micScript(o.mic())).catch(() => {});
+  };
+  const told = () => {
+    if (here()) void wc.executeJavaScript(updateScript(o.update())).catch(() => {});
+  };
   /** The first time the shell stands in for the bundled panel: what was chosen there comes along. */
   const carry = async () => {
     if ((await wc.executeJavaScript(CARRIED_SCRIPT).catch(() => true)) !== false) return;
@@ -105,7 +117,9 @@ export function followShell(wc: WebContents, o: FollowOptions): Followed {
   wc.on("dom-ready", () => {
     if (!here()) return;
     top();
+    mic();
+    told();
     void listen(doc);
   });
-  return { take, top };
+  return { take, top, mic, told };
 }
