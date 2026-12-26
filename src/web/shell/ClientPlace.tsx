@@ -23,7 +23,10 @@ function leave(): void {
   };
   // A page behind others draws no frame.
   leaving = setTimeout(gone, 100);
-  requestAnimationFrame(() => requestAnimationFrame(gone));
+  // A frame is on the screen some frames after it was asked for; after two, a page opened for the first time was not.
+  let frames = 4;
+  const next = () => void (frames-- > 0 ? requestAnimationFrame(next) : gone());
+  next();
 }
 function stay(): void {
   clearTimeout(leaving);
