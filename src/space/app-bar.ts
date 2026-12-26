@@ -18,7 +18,7 @@ export const barFrameName = (theme: "light" | "dark") => `space-bar ${theme}`;
 export const barTheme = (frameName: string): "light" | "dark" | null => (frameName === barFrameName("light") ? "light" : frameName === barFrameName("dark") ? "dark" : null);
 const TAG = "space-bar" as const;
 
-export const BAR_LIMITS = { items: 16, options: 24, text: 60, value: 500, icon: 12_000, href: 2000, copy: 1_000_000 } as const;
+export const BAR_LIMITS = { items: 16, options: 24, text: 60, value: 500, icon: 12_000, href: 2000, copy: 1_000_000, reason: 200 } as const;
 /**
  * How long after a press the page may ask the shell for what a browser allows only where the person clicked:
  * choosing files, copying, opening a tab. The click was in the shell's bar, so the page has no such allowance of
@@ -53,7 +53,7 @@ const item = object({
 export type BarOption = Decoded<typeof option>;
 export type BarItem = Decoded<typeof item>;
 
-const fromPage = object({ tag: oneOf([TAG]), type: oneOf(["hello", "items", "bye", "focus", "pick", "copy", "open"]), items: optional(array(lenient(item))), id: optional(id), accept: optional(upTo(500)), multiple: optional(boolean), text: optional(upTo(BAR_LIMITS.copy)), href: optional(upTo(BAR_LIMITS.href)) });
+const fromPage = object({ tag: oneOf([TAG]), type: oneOf(["hello", "items", "bye", "focus", "pick", "copy", "open", "mic", "refused"]), reason: optional(string), items: optional(array(lenient(item))), id: optional(id), accept: optional(upTo(500)), multiple: optional(boolean), text: optional(upTo(BAR_LIMITS.copy)), href: optional(upTo(BAR_LIMITS.href)) });
 export type PageMessage =
   | { type: "hello" | "bye" }
   /** A press put the caret in the page: the keys belong there now. */
@@ -63,7 +63,11 @@ export type PageMessage =
   | { type: "pick"; id: string; accept: string; multiple: boolean }
   /** Put words on the clipboard; answered by `copied`. */
   | { type: "copy"; id: string; text: string }
-  | { type: "open"; href: string };
+  | { type: "open"; href: string }
+  /** The page wants the microphone, which its frame was not given; answered by `mic` once the person did. */
+  | { type: "mic"; id: string }
+  /** The browser or the system refused the microphone, in the browser's own words: the shell says where the switch is. */
+  | { type: "refused"; reason: string };
 export const pageMessage = (m: PageMessage) => ({ tag: TAG, ...m });
 /** What a frame's page said, or null for anything else; an item that does not read is left out. */
 export function readPage(raw: unknown): PageMessage | null {
@@ -71,6 +75,8 @@ export function readPage(raw: unknown): PageMessage | null {
   if (!m) return null;
   if (m.type === "pick") return m.id === undefined ? null : { type: m.type, id: m.id, accept: m.accept ?? "", multiple: m.multiple ?? false };
   if (m.type === "copy") return m.id === undefined || m.text === undefined ? null : { type: m.type, id: m.id, text: m.text };
+  if (m.type === "mic") return m.id === undefined ? null : { type: m.type, id: m.id };
+  if (m.type === "refused") return { type: m.type, reason: (m.reason ?? "").slice(0, BAR_LIMITS.reason) };
   // An address of the web and nothing else: it is opened by the shell's own page.
   if (m.type === "open") return m.href && /^https?:\/\//.test(m.href) ? { type: m.type, href: m.href } : null;
   if (m.type !== "items") return { type: m.type };
@@ -79,17 +85,26 @@ export function readPage(raw: unknown): PageMessage | null {
 }
 
 const file: Decoder<File> = (raw, path) => (raw instanceof File ? raw : fail(path, "must be a file"));
-const fromShell = object({ tag: oneOf([TAG]), type: oneOf(["welcome", "press", "value", "enter", "files", "copied"]), files: optional(array(file)), ok: optional(boolean), id: optional(id), value: optional(upTo(BAR_LIMITS.value)), lang: optional(oneOf(["en", "zh"])), theme: optional(oneOf(["light", "dark"])) });
-/** `welcome`: this is the shell, in this language and theme; sent again when either changes. */
-export type ShellMessage = { type: "welcome"; lang: "en" | "zh"; theme: "light" | "dark" } | { type: "press" | "enter"; id: string } | { type: "value"; id: string; value: string } | { type: "files"; id: string; files: File[] } | { type: "copied"; id: string; ok: boolean };
+const fromShell = object({ tag: oneOf([TAG]), type: oneOf(["welcome", "press", "value", "enter", "files", "copied", "mic"]), mic: optional(oneOf(["ask", "own"])), frame: optional(upTo(BAR_LIMITS.text)), files: optional(array(file)), ok: optional(boolean), id: optional(id), value: optional(upTo(BAR_LIMITS.value)), lang: optional(oneOf(["en", "zh"])), theme: optional(oneOf(["light", "dark"])) });
+/**
+ * `ask`: the shell asks the person before this page gets the microphone. `own`: the page's frame has it, and the
+ * shell only says where the switch is when it is refused. An older shell says neither.
+ */
+export type MicLending = "ask" | "own";
+/**
+ * `welcome`: this is the shell, in this language and theme; sent again when either changes. `mic`: the answer to the
+ * page's; `frame` is the name of the frame beside it that lends the microphone, none when the person did not allow it.
+ */
+export type ShellMessage = { type: "welcome"; lang: "en" | "zh"; theme: "light" | "dark"; mic?: MicLending } | { type: "mic"; id: string; frame?: string } | { type: "press" | "enter"; id: string } | { type: "value"; id: string; value: string } | { type: "files"; id: string; files: File[] } | { type: "copied"; id: string; ok: boolean };
 export const shellMessage = (m: ShellMessage) => ({ tag: TAG, ...m });
 export function readShell(raw: unknown): ShellMessage | null {
   const m = lenient(fromShell)(raw, "message");
   if (!m) return null;
-  if (m.type === "welcome") return m.lang && m.theme ? { type: m.type, lang: m.lang, theme: m.theme } : null;
+  if (m.type === "welcome") return m.lang && m.theme ? { type: m.type, lang: m.lang, theme: m.theme, ...(m.mic ? { mic: m.mic } : {}) } : null;
   if (m.id === undefined) return null;
   if (m.type === "value") return m.value === undefined ? null : { type: m.type, id: m.id, value: m.value };
   if (m.type === "files") return { type: m.type, id: m.id, files: m.files ?? [] };
+  if (m.type === "mic") return { type: m.type, id: m.id, ...(m.frame ? { frame: m.frame } : {}) };
   if (m.type === "copied") return { type: m.type, id: m.id, ok: m.ok === true };
   return { type: m.type, id: m.id };
 }

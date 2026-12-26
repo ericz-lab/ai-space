@@ -4,7 +4,7 @@
  * text and masks, and a press is sent back to the page.
  */
 import { type RefObject, useEffect, useRef, useState } from "react";
-import { type BarItem, PRESS_MS, type BarOption, type PageMessage, type ShellMessage, readPage, shellMessage } from "../../space/app-bar.ts";
+import { type BarItem, PRESS_MS, type MicLending, type BarOption, type PageMessage, type ShellMessage, readPage, shellMessage } from "../../space/app-bar.ts";
 import { Glyph } from "../Glyph.tsx";
 import { useLang } from "../i18n.ts";
 import { useAppearance } from "../theme.ts";
@@ -12,8 +12,11 @@ import { IconButton } from "../Window.tsx";
 
 export type AppBar = { items: BarItem[]; send: (m: ShellMessage) => void };
 
-/** The bar of the page in `frame`; empty until the page says it has one. `on`: this place draws it. */
-export function useAppBar(frame: RefObject<HTMLIFrameElement | null>, on: boolean): AppBar {
+/** What the page asks of the microphone (AppMic.tsx), over the same messages. */
+type Mic = { lending: MicLending; hear: (m: Extract<PageMessage, { type: "mic" | "refused" }>, origin: string) => void; gone: () => void };
+
+/** The bar of the page in `frame`; empty until the page says it has one. `on`: this place draws it. `mic` is filled in by the place, after this. */
+export function useAppBar(frame: RefObject<HTMLIFrameElement | null>, on: boolean, mic?: RefObject<Mic | null>): AppBar {
   const { lang } = useLang();
   const { scheme } = useAppearance();
   const [items, setItems] = useState<BarItem[]>([]);
@@ -25,13 +28,14 @@ export function useAppBar(frame: RefObject<HTMLIFrameElement | null>, on: boolea
     // Only the page that is in the frame now, at the origin it spoke from.
     if (to && to.window === frame.current?.contentWindow) to.window.postMessage(shellMessage(m), { targetOrigin: to.origin });
   };
-  const welcome = () => send({ type: "welcome", lang: lang.startsWith("zh") ? "zh" : "en", theme: scheme });
+  const welcome = () => send({ type: "welcome", lang: lang.startsWith("zh") ? "zh" : "en", theme: scheme, ...(mic?.current ? { mic: mic.current.lending } : {}) });
   const hear = useRef((_e: MessageEvent<unknown>) => {});
   hear.current = (e) => {
     if (!e.source || e.source !== frame.current?.contentWindow) return;
     const m = readPage(e.data);
     if (!m) return;
     if (m.type === "items") return setItems(m.items);
+    if (m.type === "mic" || m.type === "refused") return void (page.current?.origin === e.origin && mic?.current?.hear(m, e.origin));
     // Only for a control the person pressed in this bar just now.
     const pressed = page.current?.origin === e.origin && performance.now() - pressedAt.current < PRESS_MS;
     if (m.type === "focus") {
@@ -45,6 +49,7 @@ export function useAppBar(frame: RefObject<HTMLIFrameElement | null>, on: boolea
       return void allow(m, pressed, send);
     }
     setItems([]);
+    mic?.current?.gone();
     page.current = m.type === "hello" ? { window: e.source, origin: e.origin } : null;
     welcome();
   };

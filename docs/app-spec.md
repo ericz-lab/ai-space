@@ -890,6 +890,13 @@ Inside the shell an app has one header, the shell's: its icon and name, the app'
 
 In a tab of its own, in an older ai-space or when the shell does not answer within 3 seconds the page has its own header. The page tells its controls only to the panel its framed session was made for (a package) or to a page of its own site (a source app), and the shell draws what it says as text and masks, never as markup (`src/space/app-bar.ts`, `src/web/app-bar/bar.ts`, `src/web/shell/AppBar.tsx`).
 
+<a id="the-microphone"></a>**The microphone.** A page that records calls `navigator.mediaDevices.getUserMedia({ audio: true })` when the person presses its button, in the shell as in a tab. A source app's frame has the microphone. A package's has not: there the script passes the wish on, the shell asks the person ("Notes wants to use the microphone": Allow, Not now), and the promise settles with a `MediaStream` or with a `NotAllowedError`. The page is not loaded again and nothing typed is lost.
+
+- The wait can be as long as the person thinks: show that the page is asking, and take a second press as one.
+- When it is refused the shell says why and leads to the switch. The page says only what did not happen ("nothing was recorded"), in a short line. In a tab of its own it is the page that says where the switch is: the icon at the left of the address.
+- The answer is kept for the app and changed in Settings › Permissions ([permissions.md](permissions.md#the-microphone)). When it is taken back, the tracks end (`ended`).
+- `navigator.permissions.query({ name: "microphone" })` still says `denied` in a package's frame: do not hide the button by it. Only sound is lent: a request with `video` is refused, and so is any request of a page without the script. After a press in the shell's bar an `AudioContext` may stay `suspended` until the page itself is pressed; `MediaRecorder` records at once.
+
 The built-in apps share one stylesheet, served at `/_space/ui.css`; a page that wants the same look links it as [ui-kit.md](ui-kit.md) describes.
 
 The desktop client's bar takes the colour of the app in front, as Safari's tab bar and Android Chrome do ([electron-desktop.md](electron-desktop.md#the-bar-follows-the-app)). Without anything declared it takes the page's background; to choose the colour, declare `<meta name="theme-color">`, one per scheme with `media`: `<meta name="theme-color" content="#f6ead8" media="(prefers-color-scheme: light)">` and `<meta name="theme-color" content="#2b2118" media="(prefers-color-scheme: dark)">`. A page whose theme button overrides the system scheme sets the meta's `content` to match when it switches; the bar follows the change. Use an opaque colour (one with transparency is ignored).

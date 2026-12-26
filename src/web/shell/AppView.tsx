@@ -13,6 +13,7 @@ import { EmptyState, Loading } from "../States.tsx";
 import { useAppearance } from "../theme.ts";
 import { IconButton } from "../Window.tsx";
 import { BarItems, useAppBar } from "./AppBar.tsx";
+import { type AppMic, useAppMic } from "./AppMic.tsx";
 import AppFrame, { type NoFrame } from "./AppFrame.tsx";
 import { useShell } from "./context.ts";
 import { EntryIcon, appAgent, appEntry } from "./entries.tsx";
@@ -30,7 +31,8 @@ export default function AppView({ id, bare, slot, onTalk }: { id: string; bare?:
   const { apps, loaded, appUrl, reload } = useShell();
   const { scheme } = useAppearance();
   const frame = useRef<HTMLIFrameElement>(null);
-  const bar = useAppBar(frame, true);
+  const lends = useRef<AppMic | null>(null);
+  const bar = useAppBar(frame, true, lends);
   const app = apps.find((a) => a.id === id);
   const url = appUrl(id);
   // The address stays as it first was: a better road found later, or another accent, must not reload what the person is doing.
@@ -40,6 +42,8 @@ export default function AppView({ id, bare, slot, onTalk }: { id: string; bare?:
   useEffect(() => {
     if (ready && !shown) setShown({ url: ready, n: 0 });
   }, [ready]);
+  const mic = useAppMic(app, shown && isPackage(shown.url) ? shown.url : undefined, bar.send, () => frame.current?.focus());
+  lends.current = mic;
   // One this page has not heard of may have been installed since the list was read: read it again before saying it is gone.
   const missing = !app && loaded !== false;
   const [asked, setAsked] = useState("");
@@ -86,7 +90,7 @@ export default function AppView({ id, bare, slot, onTalk }: { id: string; bare?:
   ) : (
     ownTab()
   );
-  if (bare) return <>{slot && createPortal(<BarItems {...bar} />, slot)}{body}</>;
+  if (bare) return <>{slot && createPortal(<BarItems {...bar} />, slot)}{mic.view}{body}</>;
   return (
     <div className="sh-app">
       <header className="sh-head">
@@ -105,6 +109,7 @@ export default function AppView({ id, bare, slot, onTalk }: { id: string; bare?:
           {framed && <IconButton icon="popout" label={t("shell.openTab")} href={url} />}
         </span>
       </header>
+      {mic.view}
       {body}
     </div>
   );
