@@ -69,7 +69,7 @@ export async function driveBarTint(d: BarTintDeps): Promise<{ ok: boolean; detai
   await sleep(800);
   const wh = win.getContentSize()[1]!;
   // The bar is 44 points high; the picture keeps all but its top row.
-  const rec = await record(win, 0);
+  const rec = await record(win);
   const H = rec.size.height;
   const barRow = (44 / wh) * (H + 1);
   const turns: Turn[] = [];

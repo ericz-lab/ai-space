@@ -5,13 +5,12 @@
  * The longer ones have files of their own: builtins.ts, settings.ts, downloads.ts, and the recorders
  * flicker.ts, flicker-settings.ts, bar-tint.ts, preview.ts.
  */
-import { nativeTheme, screen, webContents } from "electron";
+import { nativeTheme, screen } from "electron";
 import { writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { origin, sameOrigin } from "../../core/url.ts";
 import { badgeCount } from "../../shared/live.ts";
 import { totalUnread } from "../../shared/notifications.ts";
-import { isSettingsUrl } from "../../shared/scheme.ts";
 import { openEntry } from "../../shared/open.ts";
 import { previewViews } from "../features/preview.ts";
 import { AppTray } from "../tray.ts";
@@ -462,25 +461,7 @@ export async function drive(d: DriveDeps, name: string): Promise<Found> {
     // Every change of page recorded frame by frame as the system draws the window (src/main/drive/flicker.ts).
     const how = { slow: process.env.AI_SPACE_FLICKER_SLOW === "1", theme: flags.theme ?? "light" };
     const kept = process.env.AI_SPACE_FLICKER_OUT ? { out: process.env.AI_SPACE_FLICKER_OUT } : {};
-    const r = name === "flicker-settings" ? await driveSettingsFlicker({ win: win!, page: () => views.shellPage(sp.conn.id), view: () => webContents.getAllWebContents().find((x) => isSettingsUrl(x.getURL())), run: (c) => runCommand(c), ...kept }, how) : await driveFlicker(
-      {
-        win: win!,
-        panelFrame,
-        route: () => hub.get().route,
-        go,
-        tabs: () => views.list(d.selected()),
-        tabWc: (id) => views.tab(sp.conn.id, id)?.view.webContents,
-        openApp: (ref) => {
-          const entry = sp.monitor.apps.find((a) => a.ref === ref);
-          if (entry) perform(openEntry(entry, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
-        },
-        library: () => runCommand("home"),
-        bar: 44,
-        log: say,
-        ...kept,
-      },
-      how,
-    );
+    const r = await (name === "flicker" ? driveFlicker : driveSettingsFlicker)(d, sp, { ...how, ...kept });
     if (process.env.AI_SPACE_FLICKER_JSON) await writeFile(process.env.AI_SPACE_FLICKER_JSON, JSON.stringify(r.transitions.map((t) => ({ label: t.label, flashes: t.flashes, settledMs: t.settledMs, frames: t.frames.map((f) => `${Math.round(f.t)}:${f.verdict}:${f.dPrev.toFixed(1)}/${f.dFinal.toFixed(1)}/${f.flatness.toFixed(1)}`) }))));
     return { ok: r.ok, detail: r.detail };
   }

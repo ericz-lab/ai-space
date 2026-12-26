@@ -33,7 +33,7 @@ const electron = packaged ?? String(require(join(HERE, "node_modules", "electron
 
 async function run(name: string, theme: "light" | "dark", slow: boolean, flow: "flicker" | "flicker-settings"): Promise<boolean> {
   if (only && !only.test(name)) return true;
-  const fake = startFakeSpace({ shell: flow === "flicker-settings", ...(slow ? { latency } : {}) });
+  const fake = startFakeSpace(slow ? { latency } : {});
   const userData = await mkdtemp(join(tmpdir(), "ai-space-flicker-"));
   try {
     await Bun.write(join(userData, "config", "connections.json"), JSON.stringify([{ id: "5F0E8C2A-1B7D-4E2A-9C61-0D6A3B9E7F10", name: "Studio", url: fake.url, isDefault: true }]));
