@@ -25,7 +25,7 @@ Non-goals, for now:
 - Tools that touch the machine. A page reaches the turn route through its app's proxy, so a turn may ask for `Read`, `WebSearch` and `WebFetch` and nothing else. Agents with tools and skills in an app directory are the agent chat, which an app's page can also reach with its token (`docs/panel.md#apps-and-their-agents`).
 - Files other than images.
 - Peers: an app talks to the ai-space on its own machine.
-- A panel view over every app's threads; the data is there for it.
+- A panel view over every app's threads at once; one app's are read [beside it](#reading-them-back).
 - Carrying a turn across a restart of ai-space: the runtime's process dies with it, so the turn is closed as interrupted with the text it had, and the person retries.
 
 ## Model
@@ -178,6 +178,10 @@ Older embedders keep working: a `context()` that takes no argument, an action th
 
 Tokens, all with defaults in `widget.css` and dark values under `:host([data-theme="dark"])`: `--sc-font`, `--sc-font-size`, `--sc-radius`, `--sc-bg`, `--sc-fg`, `--sc-muted`, `--sc-surface`, `--sc-surface-strong`, `--sc-border`, `--sc-accent`, `--sc-on-accent`, `--sc-user-bg`, `--sc-user-fg`, `--sc-assistant-bg`, `--sc-code-bg`, `--sc-danger`, `--sc-chip-bg`, `--sc-shadow`, `--sc-focus`, `--sc-menu-bg` (the model picker's background, opaque). An app sets them on the mount element, mapping its own palette (`--sc-accent: var(--ink)`).
 
+## Reading them back
+
+An app that gave its chat up for ai-space's conversations ([talks.md](talks.md#on-the-page)) has no page for the chats a person had in it. They stay in the store, and the panel reads them: under the box of a new conversation beside an app, "Earlier chats (n)" opens a list of its threads, of every scope, and one of them to read (`src/web/shell/EarlierChats.tsx`). Nothing is there for an app without any, and nothing for an app of another machine: its chats are on that machine's panel. The routes are the owner's, read only (`src/space/chat/kept.ts`): `GET /api/panel/chats?app=`, `GET /api/panel/chats/:id?app=`, `GET /api/panel/chats/images/:id?app=`.
+
 ## Adopting it in an app
 
 A page cannot call ai-space: the API is loopback and the app token is the server's. The app's server proxies one prefix:
@@ -208,4 +212,3 @@ An app that kept its own chat table brings it along once: `bun src/index.ts chat
 - Retry that reuses the failed message and its images instead of asking again as a new message.
 - Widget tests in a DOM: its turn, draft and key logic is tested apart from the page (`turn.ts`, `compose.ts`), the wiring to the page is not.
 - Retention for old threads; today everything is kept.
-- A panel window over every app's threads.

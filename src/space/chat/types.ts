@@ -112,3 +112,7 @@ export type TurnInput = {
   /** With one, the turn outlives the connection that posted it and a repeat of the same id is the same turn. */
   requestId?: string;
 };
+
+/** A thread as the panel lists it for reading back (kept.ts); `at` is its last activity. */
+export type KeptChat = { id: number; title: string; at: number };
+export type KeptMessage = { id: number; role: Role; text: string; at: number; error: string | null; images: { name: string; url: string }[] };

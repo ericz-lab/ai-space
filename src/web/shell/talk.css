@@ -216,6 +216,14 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk.tk-start .orders-composer textarea { min-height: 72px; }
 .tk.tk-start .orders-composer .orders-pill-perm .orders-menu { left: auto; right: 0; }
 .tk .tk-begin button { height: var(--ctl-m); padding: 0 12px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
+/* An app's earlier chats: the list, and one to read. */
+.tk-kept { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
+.tk-kept .tk-menu-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 4px 12px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text); font-size: 14px; text-align: left; cursor: pointer; }
+.tk-kept .tk-menu-row small { flex: none; }
+.tk-kept .tk-menu-row:is(:hover, :focus-visible) { background: var(--fill-hover); }
+.tk-kept.read { display: flex; flex-direction: column; gap: 24px; padding: 16px 20px 24px; font-size: 15px; line-height: 1.55; overflow-wrap: anywhere; }
+.tk-kept-user { align-self: flex-end; max-width: 85%; padding: 10px 16px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--text) 6%, transparent); white-space: pre-wrap; }
+.tk-kept.read img { display: block; max-width: 100%; margin-bottom: 8px; border-radius: var(--radius-xs); }
 .tk .tk-begin button:hover { background: var(--fill-hover); color: var(--text); }
 .tk .tk-who > .tk-quiet { padding: 0 8px 0 4px; }
 .tk-who span:not(.tk-mark, .tk-menu-label) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

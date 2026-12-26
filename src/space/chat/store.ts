@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { Attachment, Message, MessageState, Role, Thread, TurnRecord, TurnStatus } from "./types.ts";
+import type { Attachment, KeptChat, Message, MessageState, Role, Thread, TurnRecord, TurnStatus } from "./types.ts";
 import { addMissingColumns, openSpaceDb } from "../sqlite.ts";
 
 /**
@@ -135,6 +135,15 @@ export class ChatStore {
 
   listThreads(app: string, scope: string, limit = 50): Thread[] {
     return this.db.query<ThreadRow, [string, string, number]>("SELECT * FROM chat_threads WHERE app = ? AND scope = ? ORDER BY updated_at DESC, id DESC LIMIT ?").all(app, scope, limit).map(thread);
+  }
+
+  /** An app's threads whatever their scope, for reading back; one without a message is no chat. An untitled one goes by its first message. */
+  keptChats(app: string, limit: number): KeptChat[] {
+    return this.db.query<KeptChat, [string, number]>(
+      `SELECT t.id, CASE WHEN t.title <> '' THEN t.title ELSE substr(m.content, 1, 80) END AS title, t.updated_at AS at
+       FROM chat_threads t JOIN chat_messages m ON m.id = (SELECT min(id) FROM chat_messages WHERE thread_id = t.id)
+       WHERE t.app = ? ORDER BY t.updated_at DESC, t.id DESC LIMIT ?`,
+    ).all(app, limit);
   }
 
   /** A thread already imported: same app, scope and creation time. */
