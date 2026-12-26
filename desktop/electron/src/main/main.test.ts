@@ -159,6 +159,7 @@ describe("space client and monitor", () => {
     for (const [status, type] of [[200, "application/json"], [302, ""], [502, "text/html"], [401, "application/json"]] as const) expect(frontOf(status, type)).toBeUndefined();
     const cache = new FileCache(join(dir, "front"));
     const m = new SpaceMonitor(new SpaceClient(fake.url, jar()), { cache });
+    fake.shell = false;
     await m.look();
     expect(m.front).toBe("classic");
     fake.shell = true;
@@ -177,6 +178,7 @@ describe("space client and monitor", () => {
     m.doubtFront();
     await m.look();
     expect(m.front).toBe("classic");
+    fake.shell = true;
   });
   test("a fresh look after a change reads after it, even while a look is under way", async () => {
     fake.setMode("ready");

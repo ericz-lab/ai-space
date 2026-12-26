@@ -2,7 +2,7 @@
  * A stand-in Space for tests and screenshots: what the client and the web panel read, answered from
  * fixtures; it never talks to a real Space.
  *
- *   bun desktop/electron/dev/fake-space.ts [--port=8790] [--mode=ready|access|builtin|both|not-a-space] [--shell]
+ *   bun desktop/electron/dev/fake-space.ts [--port=8790] [--mode=ready|access|builtin|both|not-a-space] [--older]
  *
  * Modes (also `space.setMode()` while it runs):
  *   ready        signed in as far as the Space cares (no sign-in anywhere)
@@ -26,8 +26,9 @@
  * own (`http://decks-<label>.localhost:<port>`, a second server), which sets the app's cookie and
  * goes on to its page; there Present is a relative `target=_blank rel="noopener noreferrer"` link and
  * Elsewhere a link to another site in the tab.
- * `--shell` (`{ shell: true }`, `space.shell = …` while it runs): the Space has the new shell, served at `/next`,
- * `/` and `/classic`, with what it reads (dev/fake-shell.ts); without, it is an older Server that has none of them.
+ * It has the new shell, served at `/` and `/next`, and the panel before it at `/classic`, with what they
+ * read (dev/fake-shell.ts). `--older` (`{ shell: false }`, `space.shell = …` while it runs): a Server from
+ * before the shell, with the old panel at `/` and none of the others.
  * `--files` (`{ files: true }`): the app Files on an origin of its own, with each way a page can
  * start a download, a file on the Space's origin (`/files/<name>`), and a server as another site's
  * storage (dev/fake-files.ts).
@@ -117,7 +118,7 @@ export type FakeSpace = {
   writes: { method: string; path: string; body: unknown }[];
   mode: FakeMode;
   setMode(m: FakeMode): void;
-  /** The Space has the new shell. */
+  /** The Space has the new shell; false: a Server from before it. */
   shell: boolean;
   /** Unread threads in the inbox. */
   unread: number;
@@ -424,7 +425,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
     { ...seeded[0]!, items: [...seeded[0]!.items.filter((k) => k !== "builtin:orders"), "widget:digest/today"] },
     { id: "desk", name: "", items: ["app:ai-design", "app:ledger", "builtin:orders", "app:digest", "widget:ledger/month"] },
   ];
-  const state = { mode: o.mode ?? "ready", unread: o.unread ?? 3, mood: o.mood ?? ("idle" as FakeMood), shell: !!o.shell };
+  const state = { mode: o.mode ?? "ready", unread: o.unread ?? 3, mood: o.mood ?? ("idle" as FakeMood), shell: o.shell ?? true };
   // The real inbox's Orders thread: its link is the panel's `/#order=<id>` (src/space/orders/service.ts).
   const extra: Thread[] = [{ thread: "orders:3", app: "space", level: "warn", title: "Waiting for you: Tidy the build", text: "The Director asks which folder to keep.", url: "/#order=7", count: 1, lastAt: iso(5 * 60_000), unread: false, done: false }];
   const marks = new Map<string, { read?: boolean; done?: boolean }>();
@@ -801,6 +802,6 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
 
 if (import.meta.main) {
   const arg = (n: string) => process.argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.length + 3);
-  const s = startFakeSpace({ port: Number(arg("port") ?? 8790), mode: (arg("mode") as FakeMode | undefined) ?? "ready", local: process.argv.includes("--local"), appOrigin: process.argv.includes("--app-origin"), files: process.argv.includes("--files"), shell: process.argv.includes("--shell"), mood: (arg("mood") as FakeMood | undefined) ?? "idle" });
+  const s = startFakeSpace({ port: Number(arg("port") ?? 8790), mode: (arg("mode") as FakeMode | undefined) ?? "ready", local: process.argv.includes("--local"), appOrigin: process.argv.includes("--app-origin"), files: process.argv.includes("--files"), shell: !process.argv.includes("--older"), mood: (arg("mood") as FakeMood | undefined) ?? "idle" });
   console.log(`fake Space at ${s.url} (mode ${s.mode}; access layer at ${s.accessUrl})`);
 }

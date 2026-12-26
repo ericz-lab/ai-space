@@ -64,5 +64,6 @@ export const READS: ReadonlyMap<string, object> = new Map(
     "/api/shortcuts/actions": { actions: [] },
     "/api/assistant/options": { choice: null },
     "/api/develop/projects": { projects: [] },
+    "/api/sessions/search": { hits: [] },
   }),
 );
