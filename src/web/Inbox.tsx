@@ -84,9 +84,12 @@ export default function Inbox({ open, onClose, onSummary }: { open: boolean; onC
       .catch((e) => mine === request.current && setErr(String((e as Error).message || e)));
   };
 
+  // Opened again, the list is there at once and then brought up to date; another filter or app starts empty.
+  const listed = useRef("");
   useEffect(() => {
     if (!open) return;
-    setItems(null);
+    if (listed.current !== `${filter} ${app}`) setItems(null);
+    listed.current = `${filter} ${app}`;
     void load();
     // News comes over the watch stream (docs/notify.md#inbox) while the window is open; the slow
     // poll stays for a stream a proxy cut without a word.
