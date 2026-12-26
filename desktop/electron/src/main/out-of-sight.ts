@@ -4,7 +4,8 @@
  * `bar-tint`), which need it opaque: an invisible one is recorded as black. The system draws and
  * records a window there as on a display, as long as a point of it can be seen: with none, or one
  * under the menu bar, a view put into it gets its first frame a second late. So its upper left
- * corner, one point, stays in the lower right corner of the rightmost display. macOS moves a window back
+ * corner, one point, stays in the lower right corner of the rightmost display, over whatever window
+ * covers that corner while it is recorded. macOS moves a window back
  * until a strip of it shows, unless it was made with `enableLargerThanScreen` (src/main/window.ts
  * `apart`).
  */
@@ -25,4 +26,5 @@ export async function forRecording(win: BrowserWindow, size: Size): Promise<void
   const over = (d: Rectangle) => Math.max(0, Math.min(b.x + b.width, d.x + d.width) - Math.max(b.x, d.x)) * Math.max(0, Math.min(b.y + b.height, d.y + d.height) - Math.max(b.y, d.y));
   if (screen.getAllDisplays().some((d) => over(d.bounds) > 1)) throw new Error(`the window to record would stand on the screen, at ${b.x},${b.y}`);
   win.setOpacity(1);
+  win.setAlwaysOnTop(true, "screen-saver");
 }
