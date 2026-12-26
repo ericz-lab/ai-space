@@ -489,13 +489,15 @@ export function rawMarkdown(texts: TextSeen[]): { selector: string; hits: number
  * paragraph in both languages and its sample API answer. verify-app.test.ts checks each one is still
  * in the template, so a template change that drops one shows up there.
  */
-export const TEMPLATE_COPY = [" is empty so far. Tell its assistant", " 还是空的。告诉它的助手", "Hello from "];
+export const TEMPLATE_COPY = [" is empty so far. In ai-space, press", " 还是空的。在 ai-space 里点", "Hello from "];
+/** The placeholder of apps made from the template as it was before; not in it any more. */
+const OLDER_TEMPLATE_COPY = [" is empty so far. Tell its assistant", " 还是空的。告诉它的助手"];
 
 export function templateCopy(texts: TextSeen[]): { selector: string; sample: string }[] {
   const out: { selector: string; sample: string }[] = [];
   for (const t of texts) {
     if (t.field || t.editable) continue;
-    const hit = TEMPLATE_COPY.find((s) => (s === "Hello from " ? /^Hello from \S/.test(t.text.trim()) : t.text.includes(s)));
+    const hit = [...TEMPLATE_COPY, ...OLDER_TEMPLATE_COPY].find((s) => (s === "Hello from " ? /^Hello from \S/.test(t.text.trim()) : t.text.includes(s)));
     if (hit) out.push({ selector: t.selector, sample: t.text.trim().slice(0, 80) });
   }
   return out;
