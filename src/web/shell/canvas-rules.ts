@@ -31,7 +31,7 @@ export function placed(items: DashboardItem[]): Placed[] {
 }
 
 /** The first free place in the four columns, from the top. */
-export function freePlace(there: Box[], size: { w: number; h: number }): { x: number; y: number } {
+function freePlace(there: Box[], size: { w: number; h: number }): { x: number; y: number } {
   const xs = [...new Set([0, ...there.map((b) => b.x + b.w)])].filter((x) => x === 0 || (x > 0 && x + size.w <= DASHBOARD_COLUMNS)).sort((a, b) => a - b);
   const ys = [...new Set([0, ...there.map((b) => b.y + b.h)])].filter((y) => y >= 0).sort((a, b) => a - b);
   for (const y of ys) for (const x of xs) if (!there.some((b) => meet(b, { x, y, ...size }))) return { x, y };

@@ -136,7 +136,7 @@ export default function BoardCard({ item, cell, thing, ready, flow, live, onLive
       if (ref.kind === "app" && (item.w > 1 || item.h > 1)) return <AppCard thing={thing} live={!!live} onLive={onLive} onOpen={open} />;
       // An app's icon and a link to a dashboard look alike.
       return (
-        <button type="button" className="bd-tile" onClick={open}>
+        <button type="button" className="bd-tile" title={thing.title} onClick={open}>
           <span className="bd-tile-ico" data-kind={ref.kind}>{thing.icon}</span>
           <span className="bd-tile-name">{thing.title}</span>
         </button>

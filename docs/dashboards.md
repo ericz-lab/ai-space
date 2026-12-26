@@ -18,7 +18,7 @@ A dashboard is counted in columns of 264 px and rows of 132 px, 16 px apart. A c
 
 `layout` says how the cards are laid out, for everyone who opens the dashboard:
 
-- **`page`**, which every dashboard has until it is changed: four columns, 0 to 3, in a column of fixed width that only scrolls down. A card is 1 to 4 columns by 1 to 12 rows.
+- **`page`**, which every dashboard has until it is changed: four columns, 0 to 3, in a column of fixed width that only scrolls down. An icon (an app up to 1 by 1, or a link to a dashboard) takes half a column and one row, whatever size is saved, so eight stand in a row. A conversation is at least 1 by 1; a widget, a component and an app that runs are at least 1 by 2, the least a widget is drawn for at 100%. The most is 4 by 12.
 - **`canvas`**: no edge. A place may be negative, a card is half a cell up to 8 by 12, and all go by quarters.
 
 | Ref | Shows | Size when none is given |
@@ -35,15 +35,15 @@ A change carries `base`, the `updatedAt` it was made on. If the dashboard change
 
 ## The page
 
-**The page.** It stands in the middle, 1104 px wide, and scrolls up and down. In a narrower window its four columns get narrower and the rows keep their height. Each card is as high up as the cards above it leave. Dragged, a card goes with the pointer, and the place it will take shows under it: over a card when it is before that one's middle, else under it. Near the top or bottom edge the page scrolls on.
+**The page.** It stands in the middle, 1104 px wide, and scrolls up and down. In a narrower window its four columns get narrower and the rows keep their height. Each card is as high up as the cards above it leave. Dragged, a card goes with the pointer, and the place it will take shows under it: over a card when it is before that one's middle, else under it. An icon goes in between the icons of a row, before or after a card one column wide, and what follows moves half a column over; in a full row the last icon goes on to where there is room. Pulled larger, an icon is the running app, and pulled small again it is an icon. Near the top or bottom edge the page scrolls on.
 
-Cards saved on the canvas are brought into the columns when the page is drawn (`src/web/shell/page-rules.ts`): cards that fit beside each other but stand off the columns move over together; else each one outside goes, in reading order, where it comes highest, and all of them do when most are outside. Sizes and places are rounded to whole cells. Nothing of this is saved until the person moves, resizes or removes a card on the page, so until then the canvas is as it was.
+Cards saved on the canvas are brought into the columns when the page is drawn (`src/web/shell/page-rules.ts`): cards that fit beside each other but stand off the columns move over together; else each one outside goes, in reading order, where it comes highest, and all of them do when most are outside. Sizes and places are rounded to whole cells, an icon's place to half a column, and cards that stood right beside each other still do: so a widget after three icons starts at the half column where they end. Any other card starts at a whole one. Nothing of this is saved until the person moves, resizes or removes a card on the page, so until then the canvas is as it was.
 
 **The canvas.** Chosen in Edit under Layout. Two fingers or the wheel move it, and so does dragging its empty ground; a pinch, or the wheel with ⌘ or Ctrl, zooms to the pointer, from 20% to 300%. The dashboard's head has − and +, and between them the zoom, which shows every card when pressed. A list inside a card scrolls first. Each browser keeps its own view of each dashboard; the first is as wide as the page.
 
 **The cards.** A card is dragged to where it should be and pulled larger or smaller at its corner, at any time, and the cards it would cover move down. On the canvas it lands on a quarter of a cell and leaves room as it is. A widget larger than its own size is drawn larger, not only given more room.
 
-**Edit** adds, removes, renames and deletes, changes the layout, and there a finger can move a card too, after holding it for a moment, and the keyboard: the arrow keys move a card (on the page up and down past the next one), with Shift they resize it. Every change saves by itself.
+**Edit** adds, removes, renames and deletes, changes the layout, and there a finger can move a card too, after holding it for a moment, and the keyboard: the arrow keys move a card (on the page up and down past the next one, and an icon by half a column), with Shift they resize it. Every change saves by itself.
 
 **A phone** (below 520 px) shows the cards in one column, in their order, whatever the layout; moving one there changes the order only, and moving one on the page or the canvas gives it the turn its new place has.
 

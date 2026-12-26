@@ -68,6 +68,10 @@ button.bd-title:hover { text-decoration: underline; text-underline-offset: 3px; 
 /* An app's icon, and a link to a dashboard. */
 .bd-tile { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 8px; border: 0; border-radius: var(--radius); background: none; color: var(--text); font: inherit; cursor: pointer; }
 .bd-tile:hover { background: var(--fill-hover); }
+/* An icon has half a column here, and a link to a dashboard has nothing to pull it larger for. */
+.bd-page .bd-tile { padding: 8px 0; }
+.bd-page > ul > .carried .bd-tile { background: var(--bg); }
+.bd-page > ul > [data-kind="dashboard"] > .bd-resize { display: none; }
 .bd-tile-ico { width: 52px; height: 52px; flex: none; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 13px; font-size: 32px; line-height: 1; }
 .bd-tile-ico[data-kind="dashboard"], .bd-tile-ico:empty { background: var(--fill-on); }
 .bd-tile-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }

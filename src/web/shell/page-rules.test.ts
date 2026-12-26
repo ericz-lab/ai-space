@@ -3,14 +3,20 @@ import type { DashboardItem } from "../../space/dashboards/types.ts";
 import type { Placed } from "./canvas-rules.ts";
 import { onPage, putOnPage, sizeOnPage, stepOnPage } from "./page-rules.ts";
 
-const card = (id: string, w: number, h: number, at?: [number, number]): DashboardItem => ({ id, ref: `app:${id}`, w, h, ...(at ? { x: at[0], y: at[1] } : {}) });
+const card = (id: string, w: number, h: number, at?: [number, number]): DashboardItem => ({ id, ref: `conversation:${id}`, w, h, ...(at ? { x: at[0], y: at[1] } : {}) });
+const icon = (id: string, w = 1, h = 1, at?: [number, number]): DashboardItem => ({ ...card(id, w, h, at), ref: `app:${id}` });
+const widget = (id: string, w: number, h: number, at?: [number, number]): DashboardItem => ({ ...card(id, w, h, at), ref: `widget:w/${id}` });
 const at = (items: Placed[]) => Object.fromEntries(items.map((i) => [i.id, [i.x, i.y]]));
 const boxes = (items: Placed[]) => Object.fromEntries(items.map((i) => [i.id, [i.x, i.y, i.w, i.h]]));
 const ids = (items: Placed[]) => items.map((i) => i.id).join("");
 function tidy(items: Placed[]): void {
   for (const a of items) {
-    expect([a.x, a.y, a.w, a.h].every(Number.isInteger)).toBe(true);
-    expect(a.x >= 0 && a.y >= 0 && a.w >= 1 && a.h >= 1 && a.x + a.w <= 4).toBe(true);
+    expect([a.x * 2, a.y, a.h].every(Number.isInteger)).toBe(true);
+    expect(a.x >= 0 && a.y >= 0 && a.x + a.w <= 4).toBe(true);
+    const one = /^(app|dashboard)/.test(a.ref) && a.w === 0.5 && a.h === 1;
+    expect(one || (Number.isInteger(a.w) && a.h >= (a.ref.startsWith("conversation") ? 1 : 2))).toBe(true);
+    // Only an icon starts at a half without a card that ends there.
+    expect(one || Number.isInteger(a.x) || items.some((b) => b.x + b.w === a.x && b.y < a.y + a.h && a.y < b.y + b.h)).toBe(true);
     // Nothing over it, and something right above it unless it is at the top.
     const beside = items.filter((b) => b !== a && b.x < a.x + a.w && a.x < b.x + b.w);
     expect(beside.some((b) => b.y < a.y + a.h && a.y < b.y + b.h)).toBe(false);
@@ -54,12 +60,12 @@ describe("a dashboard drawn on the page", () => {
     let seed = 7;
     const next = (n: number) => (seed = (seed * 16807) % 2147483647) % n;
     for (let n = 0; n < 200; n++) {
-      const items = Array.from({ length: 1 + next(20) }, (_, i) => card(`c${i}`, 0.5 + next(31) / 4, 0.5 + next(47) / 4, next(4) ? [next(60) / 4 - 6, next(80) / 4 - 9] : undefined));
+      const items = Array.from({ length: 1 + next(20) }, (_, i) => [card, icon, widget][next(3)]!(`c${i}`, next(2) ? 0.5 : 0.5 + next(31) / 4, next(2) ? 0.75 : 0.5 + next(47) / 4, next(4) ? [next(60) / 4 - 6, next(80) / 4 - 9] : undefined));
       const all = onPage(items);
       tidy(all);
       expect(onPage(all)).toEqual(all);
       const id = `c${next(items.length)}`;
-      for (const moved of [putOnPage(all, id, next(6) - 1, next(80) / 4 - 2), sizeOnPage(all, id, next(6), next(14)), stepOnPage(all, id, 0, 1), stepOnPage(all, id, 0, -1), stepOnPage(all, id, 1, 0)]) {
+      for (const moved of [putOnPage(all, id, next(20) / 4 - 0.5, next(80) / 4 - 2), sizeOnPage(all, id, next(6), next(14)), stepOnPage(all, id, 0, 1), stepOnPage(all, id, 0, -1), stepOnPage(all, id, 1, 0)]) {
         tidy(moved);
         expect(onPage(moved)).toEqual(moved);
       }
@@ -103,4 +109,61 @@ test("a card pulled larger stays in its place, ends at the last column, and what
   expect(boxes(sizeOnPage(all, "b", 2, 2))).toEqual({ a: [0, 0, 1, 1], b: [0, 1, 2, 2], c: [1, 3, 1, 4], d: [3, 0, 1, 1] });
   expect(boxes(sizeOnPage(all, "c", 9, 99))).toMatchObject({ c: [1, 0, 3, 12], d: [3, 12, 1, 1] });
   expect(sizeOnPage(all, "a", 0, 1.4)).toBe(all);
+});
+
+describe("icons and widgets", () => {
+  test("small icons stand close together, a small widget gets what it is drawn for beside them, and one under another stays there", () => {
+    const all = onPage([icon("a", 0.5, 0.75, [0.25, 1]), icon("b", 0.5, 0.75, [0.75, 1]), icon("c", 0.5, 0.75, [1.25, 1]), widget("usage", 0.75, 1.5, [2, 1]), icon("d", 0.5, 0.75, [0.25, 1.75])]);
+    expect(boxes(all)).toEqual({ a: [0, 0, 0.5, 1], b: [0.5, 0, 0.5, 1], c: [1, 0, 0.5, 1], usage: [1.5, 0, 1, 2], d: [0, 1, 0.5, 1] });
+  });
+
+  test("icons saved a column wide are as close, eight to a row, with a place or without", () => {
+    expect(at(onPage([icon("a"), icon("b"), icon("c")]))).toEqual({ a: [0, 0], b: [0.5, 0], c: [1, 0] });
+    expect(at(onPage([0, 1, 2, 3].map((x) => icon(`i${x}`, 1, 1, [x, 0]))))).toEqual({ i0: [0, 0], i1: [0.5, 0], i2: [1, 0], i3: [1.5, 0] });
+    expect(onPage(Array.from({ length: 20 }, (_, n) => icon(`i${n}`))).map((i) => [i.x, i.y])).toEqual(Array.from({ length: 20 }, (_, n) => [(n % 8) / 2, Math.floor(n / 8)]));
+    expect(boxes(onPage([{ ...card("l", 2, 2), ref: "dashboard:l" }]))).toEqual({ l: [0, 0, 0.5, 1] });
+  });
+
+  const row = onPage([..."abcd"].map((id) => icon(id)));
+  test("an icon goes in between the ones in a row, and the row closes where it was", () => {
+    expect(at(putOnPage(row, "d", 0.6, 0.2))).toEqual({ a: [0, 0], d: [0.5, 0], b: [1, 0], c: [1.5, 0] });
+    expect(at(putOnPage(row, "a", 1, 0))).toEqual({ b: [0, 0], c: [0.5, 0], a: [1, 0], d: [1.5, 0] });
+    expect(ids(stepOnPage(row, "b", 1, 0))).toBe("acbd");
+    expect(putOnPage(row, "b", 0.6, 0.3)).toBe(row);
+  });
+
+  test("a widget after a row of icons moves over for one more; in a full row the last icon goes to the next", () => {
+    const mix = onPage([...row, icon("e", 1, 1, [3, 5]), widget("w", 1, 2)].map((i) => (i.id === "e" ? { ...i, y: 9 } : i)));
+    expect(at(mix)).toMatchObject({ e: [3, 0], w: [2, 0] });
+    expect(at(putOnPage(mix, "e", 2, 0))).toMatchObject({ d: [1.5, 0], e: [2, 0], w: [2.5, 0] });
+    const full = onPage([..."abcdefghi"].map((id) => icon(id)));
+    expect(at(putOnPage(full, "i", 0, 0))).toMatchObject({ i: [0, 0], a: [0.5, 0], g: [3.5, 0], h: [0, 1] });
+  });
+
+  test("an icon passes a widget in its row from either side, and leaves no hole", () => {
+    const all = onPage([icon("a"), icon("b"), icon("c"), widget("w", 1, 2), icon("d")]);
+    expect(at(all)).toEqual({ a: [0, 0], b: [0.5, 0], c: [1, 0], w: [1.5, 0], d: [2.5, 0] });
+    const before = { a: [0, 0], b: [0.5, 0], c: [1, 0], d: [1.5, 0], w: [2, 0] };
+    expect(putOnPage(all, "d", 2, 0)).toBe(all);
+    expect(at(putOnPage(all, "d", 1.6, 0))).toEqual(before);
+    expect(at(stepOnPage(all, "d", -1, 0))).toEqual(before);
+    expect(at(putOnPage(all, "c", 1.3, 0))).toEqual({ a: [0, 0], b: [0.5, 0], w: [1, 0], c: [2, 0], d: [2.5, 0] });
+    expect(at(putOnPage(all, "a", 2, 0))).toEqual({ b: [0, 0], c: [0.5, 0], w: [1, 0], a: [2, 0], d: [2.5, 0] });
+    expect(stepOnPage(all, "a", -1, 0)).toBe(all);
+  });
+
+  test("an icon passes a wide widget at its middle", () => {
+    const all = onPage([widget("w", 4, 2, [0, 0]), icon("a", 1, 1, [0, 2]), icon("b", 1, 1, [1, 2])]);
+    expect(putOnPage(all, "a", 1, 1.2)).not.toBe(all);
+    expect(at(putOnPage(all, "b", 1, 0.8))).toEqual({ b: [1, 0], w: [0, 1], a: [0, 3] });
+  });
+
+  test("an icon pulled larger is the app, and small again an icon; a widget is never pulled below two rows", () => {
+    const app = sizeOnPage(row, "b", 1.2, 1.8);
+    expect(boxes(app)).toMatchObject({ a: [0, 0, 0.5, 1], b: [0.5, 0, 1, 2] });
+    tidy(app);
+    expect(boxes(sizeOnPage(app, "b", 0.7, 1.1))).toMatchObject({ b: [0.5, 0, 0.5, 1] });
+    const w = onPage([widget("w", 2, 4)]);
+    expect(boxes(sizeOnPage(w, "w", 0.2, 0.2))).toEqual({ w: [0, 0, 1, 2] });
+  });
 });
