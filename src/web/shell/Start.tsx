@@ -10,6 +10,7 @@ import { Glyph } from "../Glyph.tsx";
 import { type Key, localized, useLang } from "../i18n.ts";
 import { itemKey, openItem, tookWords, useBrought, useFront } from "./app-front.ts";
 import { useShell } from "./context.ts";
+import EarlierChats from "./EarlierChats.tsx";
 import { useInterface } from "./interface-data.ts";
 import Parts from "./Parts.tsx";
 import StartPlace, { useProjects } from "./StartPlace.tsx";
@@ -225,6 +226,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
         />
         {!app && <StartPlace read={read} reload={reload} machines={shell.machines} agents={people} machine={who.machine} project={project} fixed={!!forkOf} open={picking} onOpen={setPicking} onMachine={moveTo} onProject={takeProject} />}
         {(error || saveError) && <p className="tk-error" role="alert">{error || saveError}</p>}
+        {app && !machine && <EarlierChats app={app} />}
         {!app && shortcuts.length > 0 && (
           <nav className="tk-begin">
             {shortcuts.map((s, i) =>
