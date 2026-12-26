@@ -16,12 +16,14 @@
  *   --screenshot=<file>    draw hidden, save a PNG of the window there, quit
  *   --shot-wait=<ms>       how long a screenshot waits after the page says it has drawn (default 800)
  *   --drive=<name>         with --screenshot: drive the window through a flow first and print what
- *                          happened (`[drive] ok|fail …`): signin-builtin, signin-access, signin-both, signin-late,
- *                          panel-commands, terminal, voice (with --fake-media), direct-local, theme,
- *                          language (without --lang), screens, builtins, inbox, popups, downloads
- *                          (and downloads-<running|failed|toast|saved>
- *                          for their pictures), flicker (shows the window: dev/flicker.ts)
- *   --selftest             a visible run checks the window's life, the tray, the menus, links and a
+ *                          happened (`[drive] ok|fail …`): shell and shell-* (its
+ *                          sign-ins, the Space away, a place or an app's tab for a picture), older (a
+ *                          Server from before the shell), terminal, voice (with --fake-media),
+ *                          direct-local, theme, language (without --lang), builtins, inbox, timing,
+ *                          popups, downloads (and downloads-<running|failed|toast|saved> for their
+ *                          pictures), settings-alone, maximize, preview, bar-tint and flicker (both
+ *                          record the window: dev/bar-tint.ts, dev/flicker.ts)
+ *   --selftest             a run checks the window's life, the tray, the menus, links and a
  *                          second launch, prints `[selftest] ok|fail …` and quits (dev/lifecycle.ts)
  *   --fake-media           a made-up microphone (Chromium's fake device), granted without asking the
  *                          system: the voice flow records without a person or a permission prompt;

@@ -1,25 +1,25 @@
+import { BrowserWindow } from "electron";
 import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { origin } from "../../core/url.ts";
 import { type DownloadsView, EMPTY_DOWNLOADS } from "../../shared/downloads.ts";
-import { openEntry } from "../../shared/open.ts";
-import { spaceOrigin } from "../../shared/scheme.ts";
 import type { Space } from "../spaces.ts";
-import { cdpClick, type DriveDeps, type Found, sleep } from "./helpers.ts";
+import { cdpClick, type DriveDeps, type Found, shellOf, sleep } from "./helpers.ts";
 
 /**
  * Downloads, driven with real mouse input against the fake Space's app Files (dev/fake-files.ts),
- * saved into the run's own `--downloads` folder. `downloads` checks every shape: an attachment, a
+ * saved into the run's own `--downloads` folder. `downloads` checks every shape from the app's own tab
+ * (and three from its page inside the shell): an attachment, a
  * `download` attribute, `target=_blank` and `window.open` to an attachment (the window that carried
  * it closes), a blob a script saves, an attachment on another site (the browser), a slow one
  * (progress on the bar and the Dock, a second click on it, Cancel in the list), one that breaks
- * (said, then Retry), the package app Decks' `target=_blank` to the Space's file, and the panel's
+ * (said, then Retry), the package app Decks' `target=_blank` to the Space's file, and the shell's
  * own: a blob it saves and a `target=_blank` link to a file of the Space (the tab that carried it
  * closes). The others stop at a state for its picture: running, failed, the notice at the start,
  * the notice at the end.
  */
 export async function driveDownloads(d: DriveDeps, name: string, sp: Space): Promise<Found> {
-  const { flags, hub, views, sentToBrowser, go, perform, lang, panelFrame } = d;
+  const { flags, hub, views, sentToBrowser, go } = d;
   const win = d.win();
   const dir = flags.downloads ? resolve(flags.downloads) : "";
   if (!dir) return { ok: false, detail: "no --downloads folder" };
@@ -31,13 +31,12 @@ export async function driveDownloads(d: DriveDeps, name: string, sp: Space): Pro
     }
     return null;
   };
-  const files = sp.monitor.apps.find((a) => a.ref === "files");
-  if (!files) return { ok: false, detail: "no files app" };
-  perform(openEntry(files, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
-  await sleep(1800);
-  const tab = views.tab(sp.conn.id, "app:files");
-  if (!tab) return { ok: false, detail: "no tab" };
-  const wc = tab.view.webContents;
+  const shell = shellOf(d, sp);
+  await until(() => sp.monitor.apps.some((a) => a.ref === "files"), 4000);
+  // On an origin of its own: a link to it in the shell's page opens its tab.
+  await shell.link(sp.monitor.apps.find((a) => a.ref === "files")?.link ?? "");
+  const wc = await shell.tabOf("files");
+  if (!wc) return { ok: false, detail: "no tab" };
   const items = (asked: string) => dl().items.filter((d) => d.asked === asked);
   const one = (asked: string, state: string) => items(asked).find((d) => d.state === state);
   const openList = async () => {
@@ -153,47 +152,55 @@ export async function driveDownloads(d: DriveDeps, name: string, sp: Space): Pro
     await sleep(300);
   }
   // A package app on its own origin: target=_blank to a file on the Space (one of its own origins): the window that carried it closes.
-  const decks = sp.monitor.apps.find((a) => a.ref === "decks");
-  if (decks) {
-    perform(openEntry(decks, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
-    await sleep(2500);
-    const dwc = views.tab(sp.conn.id, "app:decks")?.view.webContents;
+  {
+    go("/");
+    const deck = await shell.ownTab("decks", "#handout");
+    // Its address on the Space leads to its own origin.
+    await until(() => !!deck && !deck.isLoading() && origin(deck.getURL()) !== origin(sp.conn.url), 4000);
     const sent = sentToBrowser.length;
-    const clicked = !!dwc && (await cdpClick(dwc, "#handout"));
+    const clicked = !!deck && (await cdpClick(deck, "#handout"));
     const d = await until(() => one("handout.pdf", "done"), 5000);
     await sleep(600);
     const windows = views.popupsOf(sp.conn.id, "app:decks").length;
     check("an app on its own origin, target=_blank to the Space's file", clicked && !!d && windows === 0 && sentToBrowser.length === sent && hub.get().route === "/app/app%3Adecks", `${d ? `${d.name} from ${d.from}` : "no download"}; windows ${windows}; browser ${sentToBrowser.length - sent}; route ${hub.get().route}`);
     views.close(sp.conn.id, "app:decks");
   }
-  // The panel's own: a blob it saves (as Settings' theme export) and a target=_blank link to a file of the Space.
+  // The shell's own page: a blob it saves (as Settings' theme export) and a target=_blank link to a file of the Space.
   {
     go("/");
-    await sleep(800);
-    const frame = panelFrame();
-    const box = (await win!.webContents.executeJavaScript(`(() => { const f = [...document.querySelectorAll('iframe')].find((x) => x.src.startsWith(${JSON.stringify(spaceOrigin(sp.conn.id))})); const r = f?.getBoundingClientRect(); return r ? [r.left, r.top] : null; })()`)) as [number, number] | null;
-    await frame?.executeJavaScript(`(() => {
-      const s = 'position:fixed;z-index:99999;left:40px;padding:8px;background:#fff;color:#000';
-      const a = document.createElement('a'); a.id = 'dl-blob'; a.textContent = 'theme'; a.style.cssText = s + ';top:120px';
+    await sleep(500);
+    await shell.js(`(() => {
+      const a = document.createElement('a'); a.id = 'dl-blob'; a.textContent = 'theme'; a.style.cssText = 'position:fixed;z-index:99999;left:40%;top:40%;padding:8px;background:#fff;color:#000';
       a.href = URL.createObjectURL(new Blob(['{"theme":"warm"}'], { type: 'application/json' })); a.download = 'panel-theme.json';
-      const b = document.createElement('a'); b.id = 'dl-blank'; b.textContent = 'note'; b.style.cssText = s + ';top:170px'; b.href = '/files/panel-note.pdf'; b.target = '_blank';
-      document.body.append(a, b);
+      document.body.append(a);
     })()`);
-    const at = async (id: string) => {
-      const r = (await frame?.executeJavaScript(`(() => { const r = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`)) as [number, number] | undefined;
-      return r && box ? ([box[0] + r[0], box[1] + r[1]] as [number, number]) : null;
-    };
-    const p1 = await at("dl-blob");
-    if (p1) await cdpClick(win!.webContents, p1);
+    await cdpClick(shell.page()!, "#dl-blob");
     const blob = await until(() => one("panel-theme.json", "done"), 4000);
-    check("the panel saves a blob", !!blob && existsSync(join(dir, blob.name)), blob ? `${blob.name} from ${blob.from}` : "no download");
+    await shell.js("document.getElementById('dl-blob').remove()");
+    check("the shell saves a blob", !!blob && existsSync(join(dir, blob.name)), blob ? `${blob.name} from ${blob.from}` : "no download");
     const sent = sentToBrowser.length;
-    const p2 = await at("dl-blank");
-    if (p2) await cdpClick(win!.webContents, p2);
+    await shell.link("/files/panel-note.pdf");
     const note = await until(() => one("panel-note.pdf", "done"), 5000);
     await sleep(800);
     const pageTabs = views.list(sp.conn.id).filter((x) => x.id.startsWith("page:")).length;
-    check("the panel's target=_blank to a file of the Space", !!note && pageTabs === 0 && hub.get().route === "/" && sentToBrowser.length === sent, `${note ? `${note.name} from ${note.from}` : "no download"}; page tabs ${pageTabs}; route ${hub.get().route}; browser ${sentToBrowser.length - sent}`);
+    check("the shell's target=_blank to a file of the Space", !!note && pageTabs === 0 && hub.get().route === "/" && sentToBrowser.length === sent, `${note ? `${note.name} from ${note.from}` : "no download"}; page tabs ${pageTabs}; route ${hub.get().route}; browser ${sentToBrowser.length - sent}`);
+  }
+  // The app's page inside the shell: the same, from a frame.
+  {
+    const frame = await shell.app("files", "#same");
+    const sent = sentToBrowser.length;
+    const had = new Set(dl().items.map((x) => x.id));
+    const saved: string[] = [];
+    for (const sel of ["#same", "#blank", "#blob"]) {
+      if (frame) await shell.clickIn(frame, sel);
+      const one = await until(() => dl().items.find((x) => x.state === "done" && !had.has(x.id)), 5000);
+      if (!one) continue;
+      had.add(one.id);
+      if (existsSync(join(dir, one.name))) saved.push(one.name);
+      await sleep(500);
+    }
+    const windows = BrowserWindow.getAllWindows().filter((w) => w !== win && /^https?:|^$/.test(w.webContents.getURL())).length;
+    check("three from its page inside the shell", saved.length === 3 && windows === 0 && sentToBrowser.length === sent && shell.hash() === "/app/files", `saved ${saved.join(", ")}; windows ${windows}; browser ${sentToBrowser.length - sent}; at ${shell.hash()}`);
   }
   // Back on the tab, the list open for the picture: what this run downloaded.
   go("/app/app%3Afiles");

@@ -272,8 +272,8 @@ mode, socket shim and proxy, since it is the same document. It is never the Spac
   `longStream`, `session-fetch.ts` `streamFetch`), as the sockets do; they do not use the session's
   proxy.
 
-On the fake Space with every answer 300 ms late (`--drive=timing`), a built-in's tile clicked on
-home shows its page in 13–26 ms, first open and again; the only requests are the page's own data.
+On the fake Space with every answer 300 ms late (`--drive=timing`), a click on the Inbox, Settings or the
+Terminal shows its page in 11–17 ms, first open and again.
 Each built-in's tab used to be a view of its own loading the whole panel again: about 1.1 s on the
 same fake Space, and about 20 requests of the panel's start each time.
 
@@ -1617,7 +1617,7 @@ A native view draws above the web page, so the client never lets it hide somethi
 `src/shared/preview.test.ts` covers the rules: addresses, loopback, requests refused, show, freeze
 or hide, layout and emulation, eviction, the pick gate, the capture box and the console's lines. The
 driven flow `--drive=preview` (Testing, below) runs the views in a hidden window against a real
-Space.
+Space from before the shell.
 
 ## How it differs from a browser tab
 
@@ -1657,21 +1657,30 @@ Windows jump list, and on Linux Settings › Peer (a hub token and an SSH revers
 
 ## Testing
 
-`dev/fake-space.ts` stands in for a Space. It answers the panel's routes and has an access layer
-with its own sign-in origin, the Space's own cookie sign-in, and a mode that is not an ai-space. It
+`dev/fake-space.ts` stands in for a Space. It has the new shell at `/` and `/next` and the panel before
+it at `/classic`, and answers what they read (`dev/fake-shell.ts`, `dev/fake-reads.ts`). It has an access
+layer with its own sign-in origin, the Space's own cookie sign-in, and a mode that is not an ai-space. It
 has the Space's sockets (a terminal that echoes, live dictation), refused for another `Origin`, and
 a local mode with an app on its own loopback port. `FAKE_LOG_FALLBACK=1` names the routes it has
-no fixture for.
+no fixture for: add one when the shell asks for something new.
 
-`--shell` (or `{ shell: true }`) makes it a Space with the new shell (`dev/fake-shell.ts`).
+`--older` (or `{ shell: false }`) makes it a Server from before the shell, whose panel is the one this
+client carries. Every script opens the shell; only `drive-older` and one step of `drive-shell` open the
+old panel.
+
+No window of a test run stands on the screen (`src/main/out-of-sight.ts`): it is made beside the
+displays, with one point of it in the lower right corner of the rightmost one, because the system
+draws a window late when nothing of it can be seen. That holds for the runs that record the window,
+which must be opaque for it. What does show: Quick Chat, for about a second at the end of the
+self-test, which checks that it gets the keyboard, and the floating ball in its own two checks.
 
 - **Tests** (`bun run electron:check`) check the pure rules and the main services against the fake
   Space. They run without Electron.
 - **Screenshots** (`bun run electron:shots`) draw every page in light and dark, with the Windows
-  and Linux bars: among them the Panel on home and on its second screen, the library, the bar
-  as in full screen (`--full-screen-layout`: a hidden run cannot go full screen, so the bar is drawn
-  without the traffic lights as macOS shows it there), at 125 % (`--zoom=1.25`) and each built-in's
-  tab (`builtin-<name>-<light|dark>`). `bun run ornament-shots` (in `desktop/electron`) draws the floating ball (closed,
+  and Linux bars: among them the start, an app inside the shell (`app-*`) and in a tab of its own
+  (`app-tab-*`), the top as in full screen (`--full-screen-layout`: a hidden run cannot go full screen,
+  so it is drawn without the traffic lights as macOS shows it there), at 125 % (`--zoom=1.25`) and each
+  built-in (`builtin-<name>-<light|dark>`). `bun run ornament-shots` (in `desktop/electron`) draws the floating ball (closed,
   open, a section pointed at, an empty section, a picture over Keep) and the desk pet in each mood,
   on a neutral backdrop, into `dist/shots/ornaments`. Two driven runs there check the ball with Quick
   Chat (`[drive] ok|fail`): a click on Keep and a picture dropped on Todo each open Quick Chat beside
@@ -1681,53 +1690,39 @@ no fixture for.
   `src/main/drive/`: `flows.ts` names them, the longer ones have files of their own, and
   `helpers.ts` holds `DriveDeps`, what of the main process a flow reaches). Each prints
   `[drive] ok|fail` with what it found:
-  - the Space's own sign-in and the access layer's sign-in;
-  - `panel-commands`: the menu's Inbox opens the Inbox's tab, Library the Library, Screens home;
-  - `screens`: the row and the Panel tab (two screens on the fake Space): Next and Previous Page
-    stop at the ends, the library and the last screen, Previous Page, ← and a swipe from home reach
-    the library and Next Page, → and a swipe come back, both edges at home and only the right one in
-    the library, the menu's Library, the bar's Panel from the library and from an app's tab (the tab
-    in front leaves the Panel unmarked), Escape in the library back to the screen shown last, New
-    Screen, no dock or hint, the Panel tab marked in the library too and plain (no popup, a click
-    with a screen in front stays put), and no Settings button in the bar;
-  - `shell` (a fake Space with the new shell, `src/main/drive/shell.ts`): a source and a package app
+  - `shell` (`src/main/drive/shell.ts`): a source and a package app
     asked for from outside each in a frame of the shell under one head and in no tab, no bridge in
     the page, every menu command, `aispace://inbox`, an order's and an app's notification, Back and
     Forward, search; an app's and a conversation's own tab, another site in the browser, an old
-    `/?page=` link; the client's settings from the menu and from the shell's Settings; mode and
-    language both ways, one pet, and a reload that keeps the place. `shell-signin-builtin`,
-    `shell-signin-access` and `shell-offline` are its sign-ins and the Space going away and coming
-    back; `shell-mic` (`--fake-media=denied`, a made-up system that refuses) goes from a refused microphone to the
-    system's page and a restart, neither of them opened; `shell-<place>-*` are the pictures;
+    `/?page=` link; the client's settings from the menu and from the shell's Settings; the
+    places that name a section (the menu, the tray, `aispace://settings`), each section no wider than the
+    page, Quick Chat's shortcut set to Off; mode and language both ways, one pet, a reload that keeps the
+    place, and the old panel at `/classic` in the same view, and back. `shell-signin-builtin`,
+    `-access`, `-both` and `-late` are its sign-ins, `shell-offline` the Space going away and coming
+    back; `shell-mic` (`--fake-media=denied`, a made-up system that refuses) goes from a refused
+    microphone to the system's page and a restart, neither of them opened; `shell-<place>-*` are the pictures;
+  - `older` (the fake Space with `--older`): the panel this client carries opens for a Server from
+    before the shell, and an app opens from it;
   - `language` (`drive-language-zh`, `-system`, no forced language: `--lang` leaves the panel's
     report out): a client saved in Chinese, and one on "system", start in that language; English and
     Chinese picked in turn in Settings, two picks at once, and the client's own setting each change
     the panel and the client and stay, in the same document; a reloaded panel keeps it;
-  - `theme` (no forced appearance): Dark and the Warm theme picked in the Settings tab change that
-    page's, the panel's and the window's tokens at once (the client's Appearance becomes Dark), the
-    client's Light reaches the panel and the tab at once, and a panel loaded again keeps both;
-  - `builtins` (the fake Space serves the real panel build at `/`, behind its own sign-in, with the
-    real Space's shapes: Orders on screen 2, a widget whose rows link to `/?page=…`, an Orders
-    thread linking `/#order=7`, a package app on the Space's origin; clicks and keys are CDP
-    input): each built-in opened from its screen tile, its Library tile, the command box, a widget
-    link, `aispace://open?app=` and `--open=builtin:`, and Settings, Inbox and Terminal from the menu
-    over an app's tab, is that built-in's tab with its name, its icon drawn in the bar and its
-    content (Settings on its Account section, the Inbox's threads, …) shown by the panel's own
-    document, no new WebContents, the same tab and the same mount when opened again, no window and
-    no tab of the Space's own panel; the Terminal tab's ＋ opens a session over the socket shim,
-    which stays, hidden, while Settings is in front and is there again when its tab comes back, and
-    ✕ in the bar unmounts it and lets its socket go; the Inbox tab's `/#order=7` and a notification's
-    `/#order=7` open the Orders tab (the same tab and mount), `/#inbox` stays in the panel; a chat page link and the floating chat's "Open in a
-    new tab" open the agent's chat tab; the package app's links to Settings and the Inbox open their
-    tabs and its link to `/` shows the panel; a built-in tab's link to an app opens the app's tab;
-    ✕ on the Settings page closes its tab and unmounts the page; an app's tile still opens the app's tab; an app whose
-    page is empty gets the "shows nothing" card;
+  - `theme` (no forced appearance): Dark and the Warm theme picked in Settings change the page's and the
+    window's colours at once (the client's Appearance becomes Dark), the client's Light reaches the page
+    at once, and a page loaded again keeps both;
+  - `builtins` (`drive-builtins-en`, `-zh`; the shell behind its own sign-in; clicks and keys are CDP
+    input): the App Store, Orders, Terminal, Shortcuts, the Inbox and Settings each opened from its tile
+    or the rail's foot, from the search box, by a `/?page=` link, by `aispace://open?app=`, by
+    `--open=builtin:` and by a notification's address is that page inside the shell, with its content
+    shown and no new WebContents, window or tab; an app's link to Settings lands there too; an app's tab
+    opens once; an app whose page is empty gets the "shows nothing" card. The expected words come from
+    the panel's own messages in the run's language;
   - `maximize` (with `--platform=win32|linux`): the middle window button says Restore;
-  - `terminal`: a session in the Terminal's tab, typing, the echo on screen, a socket let go when
-    its stream is aborted and when the tab is reloaded (its page mounted afresh);
-  - `voice` (with `--fake-media`, Chromium's made-up microphone): the command box's mic button
+  - `terminal`: a session in the shell's Terminal, typing, the echo on screen, still there after another
+    page was in front, and a page loaded again;
+  - `voice` (with `--fake-media`, Chromium's made-up microphone): the message field's mic button
     records and the transcript comes back;
-  - `direct-local`: a Space on this computer, its app's tile on loopback, the tab, its microphone.
+  - `direct-local`: a Space on this computer, its app on loopback, in a tab, its microphone;
   - `popups` (the fake Space's Slides app): a script's `window.open` without a click opens nothing,
     a link to another site goes to the browser (recorded, not opened, in a test run), Present opens
     a window of the client whose page has its opener, the presenter's Audience opens a second
@@ -1747,33 +1742,21 @@ no fixture for.
     the list; a slow one shows on the bar's ring and the Dock's progress, a second click on it is
     said ("again", two running, count 2), and Cancel in the list cancels both and leaves no file; one
     that breaks is said ("The connection was lost") and Retry in the list saves it; Decks'
-    `target=_blank` to the Space's file (its window closes); the panel saving a blob and its
-    `target=_blank` link to a Space file (the tab closes, the panel in front). `downloads-running`,
+    `target=_blank` to the Space's file (its window closes); three of these again from Files' frame
+    inside the shell; the shell saving a blob and its `target=_blank` link to a Space file (the tab
+    closes, the shell in front). `downloads-running`,
     `-failed`, `-toast`, `-saved` and `settings-downloads-open-list` are the pictures, light and dark;
-  - `settings` (`drive-settings-en`, `-zh`; [Settings](#settings)): Settings… (the
-    `preferences` command), the app menu's Settings… (its item, found by its ⌘, accelerator), the Settings tile and every
-    place that names a section (Edit Connections, the old `/preferences/voice`, the floating ball's
-    and desk pet's menus, the tray's This Computer's Space line, `/settings/downloads`) all land in
-    the one Settings tab, at that section, with no new page made; each client section,
-    picked in the tab's nav with the mouse, shows its own rows under its own title, never wider
-    than the page; Downloads' "Open the list when a download starts", clicked, is read back from
-    the main process and drawn again; Quick Chat's shortcut set to Off unregisters it; the panel's
-    frame has the frame bridge and an app's tab no `window.space`, and the window's page refuses the
-    frame any channel outside its list. ⌘, itself is tried as keys and
-    reported: a hidden run has no key window for the menu's accelerator, so it is a person's check;
-  - `timing` (`drive-timing`, every answer of the fake Space 300 ms late): a built-in's tile on home
-    to the first frame holding its page, first open and again, for Settings, the Inbox and the
-    Terminal, with the requests the open made; it fails above 100 ms or on any new page;
+  - `timing` (`drive-timing`, every answer of the fake Space 300 ms late): a click on the Inbox, Settings
+    and the Terminal to the first frame holding its page, first open and again; it fails above 100 ms or
+    on a new page (the client's own settings make one, once);
   - `settings-alone` (`drive-settings-alone-none`, `-down`, `-access`): with no Space saved, one out
     of reach and one asking for a sign-in, Settings… opens the window's own Settings
     page, and Connections, This Computer's Space and General each show their rows;
-  - the built-ins flow runs in both languages (`drive-builtins-en`, `-zh`): tiles are found by their
-    entry (`data-entry="builtin:settings"`), the command box is given the built-in's id, and the
-    expected words come from the panel's own messages in the run's language;
-  - `inbox`: three unread threads read with Mark all read in the Inbox's tab; back on the Panel, the
-    bar's badge, the Inbox tile, the tray's title and the Dock's count are 0 within 3 s;
-  - `preview` ([The Develop preview](#the-develop-preview), `src/main/drive/preview.ts`). It runs
-    against a real Space with a Develop session: `AI_SPACE_PREVIEW_SESSION=<id>` and
+  - `inbox`: three unread threads read with Mark all read in the Inbox; the rail's and the bar's count,
+    the tray's title and the Dock's count are 0 within 3 s;
+  - `preview` ([The Develop preview](#the-develop-preview), `src/main/drive/preview.ts`). The client
+    draws the preview only in the panel it carries, so it runs against a real Space from before the shell
+    with a Develop session: `AI_SPACE_PREVIEW_SESSION=<id>` and
     `AI_SPACE_PREVIEW_PAGE=<a local page>`, for example `bun run control-space up` plus a small
     `Bun.serve` page started and stopped by its PID; a Linux run may need `--no-sandbox` when
     Electron's `chrome-sandbox` is not set up. The page:
@@ -1795,24 +1778,26 @@ no fixture for.
 - **Flicker** (`bun run flicker` in `desktop/electron`, `dev/flicker.ts`, the flow
   `src/main/drive/flicker.ts`, the judge `src/shared/flicker.ts`): the window recorded as the system
   composites it (its own window only, through Chromium's desktop capture, 40 to 100 frames a second)
-  while it is driven, with the pointer through CDP, through every change of page: each built-in
-  opened from its tile (first and again), an app's tab, a tab to the Library (the menu) and to the
-  Panel (the bar), the Library and the Panel (home's left edge, the bar), one tab to another, a tab closed with ✕; in dark and light with a wallpaper theme, and
-  again with every answer of the fake Space 300 ms late. The runs named `settings-*`
+  while it is driven, with the pointer through CDP, through every change of page: from one place of the
+  shell to another by the rail and the menu, each first and again, an app inside, Back and Forward, an
+  app's own tab opened, left, switched and closed; in dark and light, and again with every answer of the
+  fake Space 300 ms late. The runs named `settings-*`
   (`src/main/drive/flicker-settings.ts`) do the same with the client's settings in the shell: from a
   Space's section to one of the client's, between two of them, to another page and Back; they first
   check that the recorder sees that area empty for 50 ms. `--only='^settings-dark$'` runs one. Each frame after an action is the picture
   before, the picture after, between the two (a cross-fade), or a flash: `flat` (one colour) or
-  `foreign` (anything else); the panel's own slide between its pages is allowed 450 ms. It first
+  `foreign` (anything else); an app's page that loads for the first time
+  may be empty first, and 120 ms are allowed when the last tab closes and the page takes the window's top
+  from the bar. It first
   checks that the recorder sees flashes of 25 ms drawn on purpose in the window's page and in a tab
   (four of five at least; the window's page is tried a second time below that, as its capture drops more frames now and then). It prints each change's frames and puts the pictures of any flash in
   `dist/flicker/`. It needs a desktop and, on macOS, the screen-recording permission for Electron,
-  and shows the window small in a corner for about a minute a run: a local check, not run in CI.
+  about a minute a run: a local check, not run in CI.
 - **Bar tint** (`bun run bar-tint` in `desktop/electron`, `dev/bar-tint.ts`, the flow
   `src/main/drive/bar-tint.ts`): the same recorder with the bar kept in the picture, while the fake
   Space's Todo turns its own theme (at once, and with its 0.4 s fade), the client's theme turns
   under Notes (which follows `prefers-color-scheme`), and the window goes from one app tab to the
-  other and to the Panel. For each turn it prints when the page and the bar reached their new
+  other and to the shell. For each turn it prints when the page and the bar reached their new
   colour; it fails when they are more than 50 ms apart, or the bar shows a colour that is neither
   the one before, nor the one after, nor on the way between. Same needs as Flicker.
 - **Quick Order pictures** (`--only='^quick-order-'`, `--quick-order-shot=<state>`) show the box
@@ -1861,8 +1846,8 @@ no fixture for.
   window, a dark one, and a grid every tenth of the screen to check places given as fractions.
   Hidden runs with `AI_SPACE_DEV_DRIVE=1` and a throwaway `--user-data`: no Space is called, no
   microphone opened, no sound played, no shortcut registered.
-- **The self-test** (`bun dev/lifecycle.ts`) is a visible run of about twenty seconds with
-  `--selftest`. It checks the window's life (close hides, the Dock's `activate` and the tray's Open
+- **The self-test** (`bun dev/lifecycle.ts`) is a run of about twenty seconds with `--selftest`,
+  its window shown out of sight. It checks the window's life (close hides, the Dock's `activate` and the tray's Open
   bring it back), the tray's menu and icon, the application menu's shortcuts and a click on its
   commands, open at login (dry), links at launch and to the running app (`open-url`), two second
   launches, and Quit. The tray check asserts the per-Space menu (the Space, "N working", a turn, an

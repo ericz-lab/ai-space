@@ -14,8 +14,8 @@ bun run electron:package     # installers into release/ (--dir for an unpacked a
 bun release/electron.ts      # (from the root) a release's files for this system into dist/ (docs/release.md#ai-space-desktop)
 bun release/electron.ts --dir                       # (from the root) the unpacked app; builds and checks its Server payload
 bun release/electron.ts --check-payload desktop/electron/release   # only the check of the Server inside a package
-bun dev/fake-space.ts --mode=access   # (here) a stand-in Space on :8790 (modes: ready, access, builtin, not-a-space; --local, --app-origin, --files)
-bun dev/lifecycle.ts         # (here) a visible self-test: window, tray, menus, links, second launch, quit
+bun dev/fake-space.ts --mode=access   # (here) a stand-in Space on :8790 (modes: ready, access, builtin, not-a-space; --local, --app-origin, --files; --older: a Server from before the shell)
+bun dev/lifecycle.ts         # (here) a self-test: window, tray, menus, links, second launch, quit
 bun dev/update-drive.ts      # (here, a Mac, after packaging) the client updating itself, for real, on throwaway copies
 bun run desktop-selftest     # (here) the floating ball and the note's key with real input (--wayland on Linux)
 bun run flicker              # (here, a desktop) every change of page recorded frame by frame; fails on a flash

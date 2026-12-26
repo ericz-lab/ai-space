@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { BRAND } from "../brand.ts";
 import { isShellUrl, SCHEME, SHELL_URL } from "../shared/scheme.ts";
 import { linuxWindowIcon } from "./linux/window-icon.ts";
+import { outOfSight } from "./out-of-sight.ts";
 
 /** The panel's grounds (src/web/styles.css `--bg`). */
 export const BG = { light: "#F6F7FB", dark: "#1C2030" };
@@ -22,6 +23,8 @@ export type WindowOptions = {
   height?: number;
   devTools: boolean;
   quiet: boolean;
+  /** A test run's window: made beside the displays (src/main/out-of-sight.ts). */
+  apart: boolean;
   /** The platform the page draws (for screenshots of another system's bar). */
   drawn: "darwin" | "win32" | "linux";
   /** A link or a popup of the page or a panel frame: where it goes is the caller's. */
@@ -31,10 +34,11 @@ export type WindowOptions = {
 export function createMainWindow(o: WindowOptions): BrowserWindow {
   const mac = process.platform === "darwin";
   const icon = linuxWindowIcon(process.platform, process.execPath);
+  const size = { width: o.width ?? 1280, height: o.height ?? 820 };
   const win = new BrowserWindow({
     ...(icon ? { icon } : {}),
-    width: o.width ?? 1280,
-    height: o.height ?? 820,
+    ...size,
+    ...(o.apart ? { ...outOfSight(size), enableLargerThanScreen: true } : {}),
     minWidth: 820,
     minHeight: 540,
     title: BRAND.name,

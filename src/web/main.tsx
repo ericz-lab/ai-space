@@ -41,6 +41,8 @@ function Root() {
       if (e.key === LANG_KEY || e.key === null) setLang(loadLang());
     };
     window.addEventListener("storage", onStorage);
+    // Or between the first drawing and now, as the client does while the page loads.
+    setLang(loadLang());
     return () => window.removeEventListener("storage", onStorage);
   }, []);
   useEffect(() => {

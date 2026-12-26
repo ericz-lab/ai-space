@@ -9,9 +9,9 @@
  * dist/flicker/.
  *
  * It records the window as the system draws it, so it needs a desktop and, on macOS, the screen-
- * recording permission for Electron: a local check, not one for CI. The window is shown small in a
- * corner, inactive and letting clicks through, for about a minute a run; its files are in a
- * throwaway `--user-data` folder, as the screenshots' are.
+ * recording permission for Electron: a local check, not one for CI. The window stands beside the
+ * displays (src/main/out-of-sight.ts), for about a minute a run; its files are in a throwaway
+ * `--user-data` folder, as the screenshots' are.
  */
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,7 +33,7 @@ const electron = packaged ?? String(require(join(HERE, "node_modules", "electron
 
 async function run(name: string, theme: "light" | "dark", slow: boolean, flow: "flicker" | "flicker-settings"): Promise<boolean> {
   if (only && !only.test(name)) return true;
-  const fake = startFakeSpace({ shell: flow === "flicker-settings", ...(slow ? { latency } : {}) });
+  const fake = startFakeSpace(slow ? { latency } : {});
   const userData = await mkdtemp(join(tmpdir(), "ai-space-flicker-"));
   try {
     await Bun.write(join(userData, "config", "connections.json"), JSON.stringify([{ id: "5F0E8C2A-1B7D-4E2A-9C61-0D6A3B9E7F10", name: "Studio", url: fake.url, isDefault: true }]));

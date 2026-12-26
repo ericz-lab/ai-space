@@ -142,7 +142,7 @@ const host = Bun.serve({
     return new Response(kind === "truncated" ? Bun.file(r.zip).slice(0, Math.floor(r.size / 2)) : Bun.file(r.zip));
   },
 });
-const fake = startFakeSpace({ shell: true });
+const fake = startFakeSpace();
 const SPACE = "5F0E8C2A-1B7D-4E2A-9C61-0D6A3B9E7F10";
 
 const debugPages = array(object({ url: string, webSocketDebuggerUrl: string }));
