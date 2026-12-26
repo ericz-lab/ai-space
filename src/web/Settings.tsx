@@ -281,7 +281,7 @@ export default function Settings(props: {
               <AppModels selected={null} onSelect={s.openAppModel} />
             </>
           )}
-          {section === "gateway" && <GatewaySettings />}
+          {section === "gateway" && <GatewaySettings onModels={() => s.pick("models")} />}
           {section === "automation" && (
             <div className="setcard">
               <button className="setrow setlink" onClick={() => s.setPage("tasks")}>

@@ -190,6 +190,8 @@ One table, `conversations`, in `space.db`, owned by a new service in `src/space/
 
 `state` is `working`, `needs-you`, `failed`, `done` or `idle`, with Develop's meanings ([develop.md](develop.md#data)). `agent_runs` gains `conversation_id`.
 
+A conversation an app started ([talks.md](talks.md)) also has `from`: the app and the thing it is about. Its head says so and leads back to the app.
+
 **Retention.** Conversations are archived by the person, not dropped after ten. The transcript itself belongs to the runtime, and a runtime may delete old ones on its own schedule. When it is gone, the conversation opens read-only from the text the search index already holds (`session_messages`), and says so.
 
 ### As built: the record beside the stores

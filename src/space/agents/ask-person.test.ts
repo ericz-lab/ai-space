@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { ChatCallbacks, RuntimeAdapter } from "../runtimes/types.ts";
 import { RunRegistry } from "./runs.ts";
+import { NO_RUNTIME } from "./turn.ts";
 
 /** `RunRegistry.askPerson`: a question of ai-space's own in a running turn (docs/permissions.md#asking). */
 
@@ -68,4 +69,43 @@ test("a turn that ends or is stopped denies what it still asks, and one that is 
   stopped.runs.stop(stopped.id);
   expect(await second).toBe("deny");
   expect(await stopped.runs.askPerson("no-such-run", { title: "x" })).toBe("deny");
+});
+
+test("a question before a turn has no runtime behind it, waits past the turn's timeout, and is counted by nobody", async () => {
+  const counted: string[] = [];
+  const runs = new RunRegistry(new Database(":memory:"), { timeoutMs: 5, onRunStart: () => counted.push("start"), onRunEnd: () => counted.push("end") });
+  const ended: string[] = [];
+  let always = 0;
+  const ask = () => runs.ask({ agent: "space/assistant", message: "Plan it", ask: { title: "Let Notes start?", always: () => always++ }, onEnd: (r) => ended.push(`${r.status}: ${r.error ?? ""}`) });
+  const run = ask();
+  await Bun.sleep(20);
+  expect(runs.waiting()).toEqual([expect.objectContaining({ id: run.id, message: "Plan it", runtime: NO_RUNTIME, status: "running" })]);
+  runs.respond(run.id, runs.askingOf(run.id)[0]!, "allow", undefined, "always");
+  await Bun.sleep(1);
+  expect([ended, always]).toEqual([["done: "], 1]);
+
+  const no = ask();
+  runs.respond(no.id, runs.askingOf(no.id)[0]!, "deny");
+  await Bun.sleep(1);
+  expect(ended[1]).toBe("stopped: the person said no");
+  const stopped = ask();
+  runs.stop(stopped.id);
+  await Bun.sleep(1);
+  expect(ended[2]).toBe("stopped: stopped");
+
+  // Going down does not wait for an answer, and is not one.
+  ask();
+  const at = Date.now();
+  expect(await runs.shutdown(5_000)).toEqual({ finished: 0, interrupted: 0 });
+  await Bun.sleep(1);
+  expect(Date.now() - at).toBeLessThan(1_000);
+  expect(ended[3]).toStartWith("interrupted: ");
+  expect(counted).toEqual([]);
+});
+
+test("a turn that could not start is kept as a run that says why", () => {
+  const runs = new RunRegistry(new Database(":memory:"));
+  const run = runs.refuse({ agent: "space/assistant", message: "Plan it", error: "the budget is used up" });
+  expect(runs.get(run.id)).toMatchObject({ status: "error", error: "the budget is used up", runtime: NO_RUNTIME });
+  expect(runs.running()).toEqual([]);
 });

@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { getJson, sendJson, type GatewayInfo, type GatewayMediaProvider, type GatewaySpeechInfo, type SpeechChainItem, type SpeechChains, type SpeechCustomProvider, type SpeechOrder } from "./api.ts";
+import Fold from "./Fold.tsx";
 import { Loading } from "./States.tsx";
 import type { T } from "./MachineClis.tsx";
 
 /**
- * Settings → Gateway's Speech and Image groups (docs/model-gateway.md#speech-group, #image-group).
+ * Settings → Model gateway's speech and picture lines (docs/model-gateway.md#speech-group, #image-group).
  *
- * Speech: every speech provider in one list, the gateway's that can and the space's own from
- * providers.yaml (custom), and for ASR and for TTS an order: the first answers, the rest are tried
- * after it. Nothing here names a provider the space does not have: the names come from the server's
- * view, which lists the built-in default's provider only when it is really there. Live is shown,
- * read-only, when a provider can do it; it never goes through the gateway.
- * Image: which providers can draw and why others cannot, and a test picture. There is no picture tier.
+ * Speech: a line for speech to text and one for text to speech, each saying what answers it now;
+ * opened, the order: the first answers, the rest are tried after it. The space's own providers from
+ * providers.yaml (custom) and the gateway's stand in it alike. Nothing here names a provider the space
+ * does not have: the names come from the server's view, which lists the built-in default's provider
+ * only when it is really there. Live is shown, read-only, when a provider can do it; it never goes
+ * through the gateway.
+ * Pictures: which providers can draw and why others cannot, and a test picture. There is no picture tier.
  * Every test runs on click only and costs a little at the vendor.
  */
 
@@ -36,17 +38,7 @@ function whereOf(c: SpeechCustomProvider, t: T): string | undefined {
   return c.machine ? t("speechg.onMachine", { machine: c.machine }) : t("speechg.here");
 }
 
-function ServesChips({ serves, t }: { serves: { asr: boolean; tts: boolean; live?: boolean }; t: T }) {
-  return (
-    <>
-      {(["asr", "tts", "live"] as const).filter((k) => serves[k] !== undefined).map((k) => (
-        <span key={k} className={`gw-chip ${serves[k] ? "on" : "no"}`}>{serves[k] ? "✓" : "✕"} {t(`speechg.${k}`)}</span>
-      ))}
-    </>
-  );
-}
-
-export function SpeechCard({ g, editable, onAddProvider, initial, t }: { g: GatewayInfo; editable: boolean; onAddProvider?: () => void; initial?: GatewaySpeechInfo; t: T }) {
+export function SpeechLines({ g, editable, onAddProvider, initial, start, t }: { g: GatewayInfo; editable: boolean; onAddProvider?: () => void; initial?: GatewaySpeechInfo; /** The lines open at first. */ start?: boolean; t: T }) {
   const [info, setInfo] = useState<GatewaySpeechInfo | null>(initial ?? null);
   const [draft, setDraft] = useState<SpeechOrder | null>(initial?.order ?? null);
   const [after, setAfter] = useState<SpeechChains | null>(null);
@@ -90,9 +82,8 @@ export function SpeechCard({ g, editable, onAddProvider, initial, t }: { g: Gate
       clearTimeout(id);
     };
   }, [changed, complete, JSON.stringify(draft)]);
-  if (!info || !draft) return <div className="setcard gw"><p className="sethead">{t("speechg.title")}</p>{error ? <p className="setnote err" role="alert">{t("common.loadFailed", { error })}</p> : <Loading small />}</div>;
+  if (!info || !draft) return error ? <p className="setnote err" role="alert">{t("common.loadFailed", { error })}</p> : <Loading small />;
   const lock = !editable || Boolean(info.readOnly) || busy;
-  const speechGw = info.providers.filter((p) => canGw(p, "asr") || canGw(p, "tts"));
   const gwOf = (name: string) => info.providers.find((p) => p.name === name);
   const customOf = (name: string) => info.custom.find((c) => c.name === name);
   const nameOf = (i: SpeechChainItem) => ("gateway" in i ? i.gateway : i.provider);
@@ -112,8 +103,8 @@ export function SpeechCard({ g, editable, onAddProvider, initial, t }: { g: Gate
   const addable = (role: Role) => {
     const taken = new Set(draft[role].map(keyOf));
     return [
-      ...info.custom.filter((c) => c.serves[role] && !taken.has(`p:${c.name}`)).map((c) => ({ key: `p:${c.name}`, label: `${c.name} · ${t("speechg.custom")}`, item: { provider: c.name } as SpeechChainItem })),
-      ...info.providers.filter((p) => canGw(p, role) && !taken.has(`g:${p.name}`)).map((p) => ({ key: `g:${p.name}`, label: `${p.name} · ${p.label} · ${t("speechg.viaGateway")}`, item: gatewayItem(p, role) })),
+      ...info.custom.filter((c) => c.serves[role] && !taken.has(`p:${c.name}`)).map((c) => ({ key: `p:${c.name}`, label: c.name, item: { provider: c.name } as SpeechChainItem })),
+      ...info.providers.filter((p) => canGw(p, role) && !taken.has(`g:${p.name}`)).map((p) => ({ key: `g:${p.name}`, label: p.label === p.name ? p.name : `${p.name} · ${p.label}`, item: gatewayItem(p, role) })),
     ];
   };
   const save = async () => {
@@ -130,29 +121,32 @@ export function SpeechCard({ g, editable, onAddProvider, initial, t }: { g: Gate
       setBusy(false);
     }
   };
-  /** A test of one provider: its TTS speaks, its ASR transcribes the last clip. */
-  const test = async (role: Role, target: { speech: string } | { gateway: string }) => {
-    const id = `${role}:${"speech" in target ? target.speech : target.gateway}`;
-    setTesting(id);
+  const bodyOf = (role: Role, item: SpeechChainItem) => {
+    if ("provider" in item) return { role, speech: item.provider };
+    const p = gwOf(item.gateway);
+    const model = item.model || (p && modelsOf(p, role)[0]);
+    const voice = role === "tts" ? item.voice || p?.voices[model ?? ""]?.[0] : undefined;
+    return { role, provider: item.gateway, model, ...(voice ? { voice } : {}) };
+  };
+  const speak = async (item: SpeechChainItem) => {
+    const r = await sendJson<{ failed?: boolean; error?: string; audio?: string; contentType?: string; ms: number }>("POST", "/api/model/gateway/speech/test", bodyOf("tts", item));
+    if (r.failed || !r.audio) throw new Error(r.error ?? "failed");
+    const made = { audio: r.audio, type: r.contentType ?? "audio/wav", ms: r.ms, by: nameOf(item) };
+    setClip(made);
+    return made;
+  };
+  /** One provider's test: text to speech says a sentence; speech to text hears the last one said, or has the first that speaks say it. */
+  const test = async (role: Role, item: SpeechChainItem) => {
+    setTesting(`${role}:${keyOf(item)}`);
     setTestError("");
+    setHeard("");
     try {
-      let body: Record<string, unknown> = { role, ...target };
-      if ("gateway" in target) {
-        const p = gwOf(target.gateway)!;
-        const inOrder = draft[role].find((x) => "gateway" in x && x.gateway === target.gateway) as { model: string; voice?: string } | undefined;
-        const model = inOrder?.model ?? modelsOf(p, role)[0];
-        const voice = role === "tts" ? inOrder?.voice ?? p.voices[model ?? ""]?.[0] : undefined;
-        body = { role, provider: p.name, model, ...(voice ? { voice } : {}) };
-      }
-      if (role === "tts") {
-        setHeard("");
-        const r = await sendJson<{ failed?: boolean; error?: string; audio?: string; contentType?: string; ms: number }>("POST", "/api/model/gateway/speech/test", body);
-        if (r.failed || !r.audio) setTestError(r.error ?? "failed");
-        else setClip({ audio: r.audio, type: r.contentType ?? "audio/wav", ms: r.ms, by: "speech" in target ? target.speech : target.gateway });
-      } else {
-        const r = await sendJson<{ failed?: boolean; error?: string; text?: string; ms: number }>("POST", "/api/model/gateway/speech/test", { ...body, audio: clip?.audio });
-        if (r.failed) setTestError(r.error ?? "failed");
-        else setHeard(t("speechg.heard", { text: r.text ?? "", ms: r.ms }));
+      if (role === "tts") await speak(item);
+      else {
+        const said = clip ?? (await speak(draft.tts[0]!));
+        const r = await sendJson<{ failed?: boolean; error?: string; text?: string; ms: number }>("POST", "/api/model/gateway/speech/test", { ...bodyOf("asr", item), audio: said.audio });
+        if (r.failed) throw new Error(r.error ?? "failed");
+        setHeard(t("speechg.heard", { text: r.text ?? "", ms: r.ms }));
       }
     } catch (e) {
       setTestError((e as Error).message);
@@ -160,165 +154,142 @@ export function SpeechCard({ g, editable, onAddProvider, initial, t }: { g: Gate
       setTesting("");
     }
   };
-  const testButtons = (serves: { asr: boolean; tts: boolean }, target: { speech: string } | { gateway: string }) => {
-    const name = "speech" in target ? target.speech : target.gateway;
-    return (
-      <span className="gw-row-tests">
-        {serves.tts && <button className="btn2" disabled={Boolean(testing)} onClick={() => void test("tts", target)}>{testing === `tts:${name}` ? t("gateway.testing") : t("speechg.testTts")}</button>}
-        {serves.asr && <button className="btn2" disabled={Boolean(testing) || !clip} title={clip ? undefined : t("speechg.needClip")} onClick={() => void test("asr", target)}>{testing === `asr:${name}` ? t("gateway.testing") : t("speechg.testAsr")}</button>}
-      </span>
-    );
+  const canTest = (role: Role, item: SpeechChainItem) => {
+    if ("gateway" in item) {
+      const p = gwOf(item.gateway);
+      return Boolean(p && canGw(p, role));
+    }
+    const c = customOf(item.provider);
+    return Boolean(c?.testable && c.serves[role]);
   };
-  const nothing = info.custom.length === 0 && speechGw.length === 0;
+  const line = (list: SpeechChainItem[]) => list.map(nameOf).join(" → ") || t("gateway.none");
+  /** What keeps the first in an order from answering, seen without opening the line. */
+  const firstOff = (list: SpeechChainItem[]) => {
+    const first = list[0];
+    if (!first) return false;
+    if ("gateway" in first) return !gwOf(first.gateway) || Boolean(gwOf(first.gateway)?.off);
+    const c = customOf(first.provider);
+    return Boolean(c && (c.off || c.located === false));
+  };
   return (
-    <div className="setcard gw">
-      <p className="sethead">{t("speechg.title")}</p>
-      <p className="setnote">{t("speechg.intro")}</p>
-      <div className="gw-pad">
-        {info.readOnly && <p className="setnote err">{t("speechg.readOnly", { why: info.readOnly })}</p>}
-        {info.problem && <p className="setnote err">{info.problem}</p>}
-        {nothing ? (
-          <p className="setnote">
-            {t("speechg.nothing")} {onAddProvider && <button className="linkbtn" onClick={onAddProvider}>{t("gateway.addCan")}</button>}
-          </p>
-        ) : (
-          <ul className="gw-speech-list">
-            {info.custom.map((c) => (
-              <li key={`p:${c.name}`}>
-                <span className="gw-row-head">
-                  <b>{c.name}</b>
-                  <span className="gw-chip">{t("speechg.custom")}</span>
-                  <ServesChips serves={c.serves} t={t} />
-                </span>
-                {(whereOf(c, t) || c.off) && <small className={c.located === false || c.off ? "gw-warn" : "cli-dim"}>{[whereOf(c, t), c.off].filter(Boolean).join(" · ")}</small>}
-                {c.testable && testButtons(c.serves, { speech: c.name })}
-              </li>
-            ))}
-            {speechGw.map((p) => (
-              <li key={`g:${p.name}`}>
-                <span className="gw-row-head">
-                  <b>{p.name}</b>
-                  {p.label !== p.name && <small className="cli-dim">{p.label}</small>}
-                  <span className="gw-chip kind-asr">{t("speechg.viaGateway")}</span>
-                  <ServesChips serves={{ asr: canGw(p, "asr"), tts: canGw(p, "tts") }} t={t} />
-                </span>
-                {testButtons({ asr: canGw(p, "asr"), tts: canGw(p, "tts") }, { gateway: p.name })}
-              </li>
-            ))}
-          </ul>
-        )}
-        {!nothing && onAddProvider && <small className="cli-dim gw-block"><button className="linkbtn" onClick={onAddProvider}>{t("gateway.addCan")}</button></small>}
-        {ROLES.map((role) => {
-          const list = draft[role];
-          const more = addable(role);
-          return (
-            <fieldset key={role} className="gw-role">
-              <legend>{t(role === "asr" ? "speechg.asrTitle" : "speechg.ttsTitle")}</legend>
-              {list.length === 0 ? (
-                <small className="cli-dim">{t("speechg.empty")}</small>
-              ) : (
-                <ol className="gw-order-list">
-                  {list.map((item, i) => {
-                    const p = "gateway" in item ? gwOf(item.gateway) : undefined;
-                    const c = "gateway" in item ? undefined : customOf(item.provider);
-                    const models = p ? modelsOf(p, role) : [];
-                    const voices = p && "gateway" in item && role === "tts" ? p.voices[item.model] ?? [] : [];
-                    return (
-                      <li key={keyOf(item)} className={"gateway" in item && p ? "gw-order-item has-fields" : "gw-order-item"}>
-                        <div className="gw-order-head">
-                          <span>
-                            <b>{nameOf(item)}</b> <small className="cli-dim">{i === 0 ? t("speechg.first") : t("speechg.then")}{"gateway" in item ? ` · ${t("speechg.viaGateway")}` : c ? ` · ${t("speechg.custom")}` : ""}</small>
-                          </span>
-                          {!lock && (
-                            <span className="gw-order">
+    <>
+      {info.readOnly && <p className="setnote err">{t("speechg.readOnly", { why: info.readOnly })}</p>}
+      {info.problem && !info.readOnly?.includes(info.problem) && <p className="setnote err">{info.problem}</p>}
+      {ROLES.map((role) => {
+        const list = draft[role];
+        const more = addable(role);
+        return (
+          <Fold key={role} title={t(role === "asr" ? "speechg.asrTitle" : "speechg.ttsTitle")} value={line(list)} warn={firstOff(list)} start={start}>
+            {list.length === 0 && more.length === 0 ? (
+              <p className="setnote">
+                {t("speechg.nothing")} {onAddProvider && <button className="linkbtn" onClick={onAddProvider}>{t("gateway.addCan")}</button>}
+              </p>
+            ) : (
+              (list.length > 1 || more.length > 0) && <p className="setnote">{t("speechg.orderHelp")}</p>
+            )}
+            {list.length > 0 && (
+              <ol className="gw-order-list">
+                {list.map((item, i) => {
+                  const p = "gateway" in item ? gwOf(item.gateway) : undefined;
+                  const c = "gateway" in item ? undefined : customOf(item.provider);
+                  const models = p ? modelsOf(p, role) : [];
+                  const voices = p && "gateway" in item && role === "tts" ? p.voices[item.model] ?? [] : [];
+                  const said = c ? [whereOf(c, t), c.off].filter(Boolean).join(" · ") : p ? [p.label === p.name ? "" : p.label, p.off].filter(Boolean).join(" · ") : "";
+                  return (
+                    <li key={keyOf(item)}>
+                      <div className="gw-order-head">
+                        <span>
+                          <b>{nameOf(item)}</b> {said && <small className={c?.located === false || c?.off || p?.off ? "gw-warn" : "cli-dim"}>{said}</small>}
+                        </span>
+                        <span className="gw-order">
+                          {canTest(role, item) && <button className="btn2" disabled={Boolean(testing) || (role === "asr" && !clip && !draft.tts.length)} title={t("speechg.testCost")} onClick={() => void test(role, item)}>{testing === `${role}:${keyOf(item)}` ? t("gateway.testing") : t("gateway.test")}</button>}
+                          {!lock && list.length > 1 && (
+                            <>
                               <button className="btn2" aria-label={t("gateway.up1")} disabled={i === 0} onClick={() => move(role, i, -1)}>↑</button>
                               <button className="btn2" aria-label={t("gateway.down1")} disabled={i === list.length - 1} onClick={() => move(role, i, 1)}>↓</button>
-                              <button className="btn2" aria-label={t("speechg.takeOut", { name: nameOf(item) })} onClick={() => setRole(role, list.filter((_, j) => j !== i))}>✕</button>
-                            </span>
+                            </>
                           )}
-                        </div>
-                        {"gateway" in item && !p && <small className="gw-warn">{t("speechg.gone")}</small>}
-                        {"gateway" in item && p && (
-                          // Inside this provider's own box: its model and voice, not the role's.
-                          <div className="gw-order-fields">
+                          {!lock && <button className="btn2" aria-label={t("speechg.takeOut", { name: nameOf(item) })} onClick={() => setRole(role, list.filter((_, j) => j !== i))}>✕</button>}
+                        </span>
+                      </div>
+                      {"gateway" in item && !p && <small className="gw-warn">{t("speechg.gone")}</small>}
+                      {"gateway" in item && p && (
+                        // Inside this provider's own place: its model and voice, not the role's.
+                        <div className="gw-order-fields">
+                          <label className="gw-field">
+                            <span>{t("speechg.model")}</span>
+                            {models.length ? (
+                              <select className="setselect" value={item.model} disabled={lock} onChange={(e) => patch(role, i, { model: e.target.value, ...(role === "tts" ? { voice: p.voices[e.target.value]?.[0] ?? "" } : {}) })}>
+                                {!models.includes(item.model) && <option value={item.model}>{item.model}</option>}
+                                {models.map((m) => <option key={m} value={m}>{m}</option>)}
+                              </select>
+                            ) : (
+                              <input className="field sm" value={item.model} spellCheck={false} autoCapitalize="off" placeholder={t("speechg.modelTyped")} disabled={lock} onChange={(e) => patch(role, i, { model: e.target.value.trim() })} />
+                            )}
+                          </label>
+                          {role === "tts" && (
                             <label className="gw-field">
-                              <span>{t("speechg.model")}</span>
-                              {models.length ? (
-                                <select className="setselect" value={item.model} disabled={lock} onChange={(e) => patch(role, i, { model: e.target.value, ...(role === "tts" ? { voice: p.voices[e.target.value]?.[0] ?? "" } : {}) })}>
-                                  {!models.includes(item.model) && <option value={item.model}>{item.model}</option>}
-                                  {models.map((m) => <option key={m} value={m}>{m}</option>)}
+                              <span>{t("speechg.voice")}</span>
+                              {voices.length && p.voicesOpen ? (
+                                // The vendor's documented voices to pick from, and any other voice id it has (a cloned one) typed.
+                                <>
+                                  <input className="field sm" list={`gw-voices-${p.name}`} value={item.voice ?? ""} spellCheck={false} autoCapitalize="off" placeholder={t("speechg.voiceTyped")} disabled={lock} onChange={(e) => patch(role, i, { voice: e.target.value })} />
+                                  <datalist id={`gw-voices-${p.name}`}>{voices.map((v) => <option key={v} value={v} />)}</datalist>
+                                </>
+                              ) : voices.length ? (
+                                <select className="setselect" value={item.voice ?? ""} disabled={lock} onChange={(e) => patch(role, i, { voice: e.target.value })}>
+                                  {voices.map((v) => <option key={v} value={v}>{v}</option>)}
                                 </select>
                               ) : (
-                                <input className="field sm" value={item.model} spellCheck={false} autoCapitalize="off" placeholder={t("speechg.modelTyped")} disabled={lock} onChange={(e) => patch(role, i, { model: e.target.value.trim() })} />
+                                <input className="field sm" value={item.voice ?? ""} spellCheck={false} autoCapitalize="off" placeholder={t("speechg.voiceTyped")} disabled={lock} onChange={(e) => patch(role, i, { voice: e.target.value.trim() })} />
                               )}
                             </label>
-                            {role === "tts" && (
-                              <label className="gw-field">
-                                <span>{t("speechg.voice")}</span>
-                                {voices.length && p.voicesOpen ? (
-                                  // The vendor's documented voices to pick from, and any other voice id it has (a cloned one) typed.
-                                  <>
-                                    <input className="field sm" list={`gw-voices-${p.name}`} value={item.voice ?? ""} spellCheck={false} autoCapitalize="off" placeholder={t("speechg.voiceTyped")} disabled={lock} onChange={(e) => patch(role, i, { voice: e.target.value })} />
-                                    <datalist id={`gw-voices-${p.name}`}>{voices.map((v) => <option key={v} value={v} />)}</datalist>
-                                  </>
-                                ) : voices.length ? (
-                                  <select className="setselect" value={item.voice ?? ""} disabled={lock} onChange={(e) => patch(role, i, { voice: e.target.value })}>
-                                    {voices.map((v) => <option key={v} value={v}>{v}</option>)}
-                                  </select>
-                                ) : (
-                                  <input className="field sm" value={item.voice ?? ""} spellCheck={false} autoCapitalize="off" placeholder={t("speechg.voiceTyped")} disabled={lock} onChange={(e) => patch(role, i, { voice: e.target.value.trim() })} />
-                                )}
-                              </label>
-                            )}
-                          </div>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
-              {!lock && more.length > 0 && (
-                <select className="setselect" value="" aria-label={t("speechg.add")} onChange={(e) => { const m = more.find((x) => x.key === e.target.value); if (m) setRole(role, [...list, m.item]); }}>
-                  <option value="">{t("speechg.add")}</option>
-                  {more.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
-                </select>
-              )}
-            </fieldset>
-          );
-        })}
-        {info.live && (
-          <small className="cli-dim gw-block">
-            {t("speechg.live")}: {info.live.length ? info.live.join(" → ") : t("speechg.none")} · {t("speechg.liveNote")}
-          </small>
-        )}
-        {after && (
-          <div className="gw-chains">
-            <small className="cli-dim">{t("speechg.after")}</small>
-            <small>{t("speechg.asr")}: {after.asr.join(" → ") || t("speechg.none")}</small>
-            <small>{t("speechg.tts")}: {after.tts.join(" → ") || t("speechg.none")}</small>
-          </div>
-        )}
-        {editable && !info.readOnly && (
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+            {!lock && more.length > 0 && (
+              <select className="setselect" value="" aria-label={t("speechg.add")} onChange={(e) => { const m = more.find((x) => x.key === e.target.value); if (m) setRole(role, [...list, m.item]); }}>
+                <option value="">{t("speechg.add")}</option>
+                {more.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+              </select>
+            )}
+            {info.exists && <small className="cli-dim gw-block">{t("speechg.file", { file: info.file })}</small>}
+          </Fold>
+        );
+      })}
+      {info.live && (
+        <Fold title={t("speechg.live")} value={info.live.join(" → ") || t("gateway.none")} start={start}>
+          <p className="setnote">{t("speechg.liveNote")}</p>
+        </Fold>
+      )}
+      {changed && !info.readOnly && editable && (
+        <div className="gw-changed">
+          {after && (
+            <small className="cli-dim">{t("speechg.after")}: {t("speechg.asrTitle")} {after.asr.join(" → ") || t("gateway.none")} · {t("speechg.ttsTitle")} {after.tts.join(" → ") || t("gateway.none")}</small>
+          )}
           <div className="setbtns">
             <span className="setbtns-gap" />
-            <button className="btn2" disabled={busy || !changed} onClick={() => { setDraft(info.order); setStatus(""); setError(""); }}>{t("common.cancel")}</button>
-            <button className="btn2 primary" disabled={busy || !changed || !complete} onClick={() => void save()}>{t("gateway.save")}</button>
+            <button className="btn2" disabled={busy} onClick={() => { setDraft(info.order); setStatus(""); setError(""); }}>{t("common.cancel")}</button>
+            <button className="btn2 primary" disabled={busy || !complete} onClick={() => void save()}>{t("gateway.save")}</button>
           </div>
-        )}
-        {status && <p className="setnote" role="status">{status}</p>}
-        {error && <p className="setnote err" role="alert">{error}</p>}
-        {!nothing && <small className="cli-dim gw-block">{t("speechg.testCost")}</small>}
-        {clip && (
-          <div className="gw-clip">
-            <audio controls src={`data:${clip.type};base64,${clip.audio}`} />
-            <small className="cli-dim">{t("speechg.spoke", { ms: clip.ms, name: clip.by })}</small>
-          </div>
-        )}
-        {heard && <p className="setnote" role="status">{heard}</p>}
-        {testError && <p className="setnote err" role="alert">{testError}</p>}
-        {info.exists && <small className="cli-dim gw-block">{t("speechg.file", { file: info.file })}</small>}
-      </div>
-    </div>
+        </div>
+      )}
+      {status && <p className="setnote" role="status">{status}</p>}
+      {error && <p className="setnote err" role="alert">{error}</p>}
+      {clip && (
+        <div className="gw-clip">
+          <audio controls src={`data:${clip.type};base64,${clip.audio}`} />
+          <small className="cli-dim">{t("speechg.spoke", { ms: clip.ms, name: clip.by })}</small>
+        </div>
+      )}
+      {heard && <p className="setnote" role="status">{heard}</p>}
+      {testError && <p className="setnote err" role="alert">{testError}</p>}
+    </>
   );
 }
 
@@ -341,11 +312,11 @@ function AddImageModel({ offered, taken, busy, onAdd, t }: { offered: string[]; 
 }
 
 /**
- * The Pictures group: which providers can draw, their picture models (and adding one), and a test
+ * The pictures line: which providers can draw, their picture models (and adding one), and a test
  * picture from the model picked here. There is no picture tier: an app's picture call names its
  * model (docs/model.md#models), so the select only says which model the test draws with.
  */
-export function ImageCard({ g, editable, busy, onAddProvider, onAddModel, t, children }: { g: GatewayInfo; editable: boolean; busy: boolean; onAddProvider?: () => void; onAddModel?: (provider: GatewayInfo["providers"][number], model: string) => void; t: T; children?: ReactNode }) {
+export function ImageLine({ g, editable, busy, onAddProvider, onAddModel, start, t, children }: { g: GatewayInfo; start?: boolean; editable: boolean; busy: boolean; onAddProvider?: () => void; onAddModel?: (provider: GatewayInfo["providers"][number], model: string) => void; t: T; children?: ReactNode }) {
   const [model, setModel] = useState(g.imageModels[0] ?? "");
   const [testing, setTesting] = useState(false);
   const [picture, setPicture] = useState<{ src: string; ms: number; served?: string } | null>(null);
@@ -367,10 +338,7 @@ export function ImageCard({ g, editable, busy, onAddProvider, onAddModel, t, chi
     }
   };
   return (
-    <div className="setcard gw">
-      <p className="sethead">{t("imageg.title")}</p>
-      <p className="setnote">{t("imageg.intro")}</p>
-      <div className="gw-pad">
+    <Fold title={t("imageg.title")} value={g.imageModels.length ? t("gateway.modelCount", { n: g.imageModels.length }) : t("gateway.none")} start={start}>
         {g.providers.length > 0 && (
           <ul className="gw-who">
             {g.providers.map((p) => (
@@ -397,10 +365,9 @@ export function ImageCard({ g, editable, busy, onAddProvider, onAddModel, t, chi
                 {g.imageModels.map((m) => <option key={m} value={m}>{g.groups[m] ? t("gateway.groupOption", { model: m }) : m}</option>)}
               </select>
             </label>
-            <button className="btn2" disabled={testing || !model} onClick={() => void test()}>{testing ? t("gateway.testing") : t("imageg.test")}</button>
+            <button className="btn2" disabled={testing || !model} title={t("imageg.testCost")} onClick={() => void test()}>{testing ? t("gateway.testing") : t("imageg.test")}</button>
           </div>
         )}
-        <small className="cli-dim gw-block">{t("imageg.testCost")}</small>
         {picture && (
           <div className="gw-clip">
             <img className="gw-picture" src={picture.src} alt={t("imageg.alt")} />
@@ -408,8 +375,6 @@ export function ImageCard({ g, editable, busy, onAddProvider, onAddModel, t, chi
           </div>
         )}
         {testError && <p className="setnote err" role="alert">{testError}</p>}
-        <small className="cli-dim gw-block">{t("imageg.urlRule")}</small>
-      </div>
-    </div>
+    </Fold>
   );
 }

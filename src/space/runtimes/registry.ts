@@ -128,7 +128,7 @@ export class RuntimeRegistry {
   }
 
   /**
-   * One more runtime while ai-space runs, as Settings → Gateway wrote it to runtimes.yaml: only one
+   * One more runtime while ai-space runs, as Settings → Model gateway wrote it to runtimes.yaml: only one
    * that answers through the built-in model gateway, which needs nothing started at boot. False
    * when the name is taken. It is not the default; the next probe gives it a status.
    */

@@ -16,7 +16,7 @@ import { VENDORS, redact } from "./vendors.ts";
 import { bodyFields } from "../decode.ts";
 
 /**
- * Settings → Gateway's Speech and Image groups (docs/model-gateway.md#speech-group): every speech
+ * Settings → Model gateway's Speech and Image groups (docs/model-gateway.md#speech-group): every speech
  * provider in one list (the gateway's that can, and the space's own from `providers.yaml`, shown as
  * custom), the order ASR and TTS try them in (`providers.yaml`, edited by speech-edit.ts), which of
  * the gateway's providers draw, and a test of each that spends a little.

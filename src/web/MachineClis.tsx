@@ -9,7 +9,7 @@ import type { Key } from "./messages.ts";
  * Settings → Models: which agent CLIs each machine has (docs/model-machines.md#inventory), with its
  * version, whether it is signed in and which runtime uses it. A CLI found on this machine that no
  * runtime uses can be added to runtimes.yaml; a peer's row is only shown, it is changed there.
- * Model gateways have their own section (Settings → Gateway, GatewaySettings.tsx); below the table
+ * Model gateways have their own section (Settings → Model gateway, GatewaySettings.tsx); below the table
  * a line names the runtimes that take their tiers from one and opens it. The tier pickers
  * live here and are used there.
  */
@@ -105,7 +105,7 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
   );
 }
 
-/** Where the runtimes through a model gateway get their tiers: Settings → Gateway, not here. */
+/** Where the runtimes through a model gateway get their tiers: Settings → Model gateway, not here. */
 export function GatewayLink({ names, onOpen, t }: { names: string[]; onOpen: () => void; t: T }) {
   return (
     <div className="gateway-link">

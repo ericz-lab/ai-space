@@ -75,8 +75,6 @@
 .sh-tool.settings .setbody { padding: 24px 32px calc(48px + env(safe-area-inset-bottom)); }
 .sh-tool.settings .setbody > * { width: 100%; max-width: 720px; margin-inline: auto; }
 .sh-tool .package-settings label > .setselect { display: flex; width: 100%; height: var(--ctl-m); border-color: var(--hairline); }
-.sh-tool .gw-role { padding: 0; border: 0; }
-.sh-tool .gw-role legend { padding: 0; }
 .sh-tool .setcard .setlink > span:first-child { color: var(--text); font-size: 14px; }
 .sh-tool .setpage-title { margin-block: 0 12px; font-size: 18px; font-weight: 600; color: var(--text); }
 .sh-tool :is(.setcard, .settings-detail .task-group, .settings-detail .usage-card) { border: 0; border-radius: 0; background: none; }
@@ -88,7 +86,7 @@
 .sh-tool .setcard .setnote { margin: 0 0 12px; max-width: 600px; font-size: 13px; line-height: 1.5; }
 .sh-tool .setcard :is(.setfield, .svcrow, .setbtns, .package-settings, .auth-change) { padding-inline: 0; }
 .sh-tool .setcard .setgroup { margin-inline: 0; }
-.sh-tool :is(.cli-table-wrap, .gw-pad, .gw-prov) { padding-inline: 0; }
+.sh-tool :is(.cli-table-wrap, .gw-pad, .fold-body, .gw-vendors, .gw-changed) { padding-inline: 0; }
 .sh-tool :is(.gateway-link, .gw-add) { margin-inline: 0; }
 .sh-tool .settings-detail :is(.task-app, .task-main, .task-model) { padding-inline: 0; }
 .sh-tool .settings-detail .task-group > .task-note { padding-inline: 0; }

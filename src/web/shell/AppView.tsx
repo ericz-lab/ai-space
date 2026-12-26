@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import { type AppInfo, recordOpen } from "../api.ts";
 import { Glyph } from "../Glyph.tsx";
 import { barFrameName } from "../../space/app-bar.ts";
+import { readTalk, talkOpened } from "../../space/talks/types.ts";
 import { localized, useLang } from "../i18n.ts";
 import { EmptyState, Loading } from "../States.tsx";
 import { useAppearance } from "../theme.ts";
@@ -28,12 +29,25 @@ const LATE_MS = 2500;
 
 export default function AppView({ id, bare, slot, onTalk }: { id: string; bare?: boolean; /** Where the app's controls go while the pane shows it. */ slot?: HTMLElement | null; /** Opens a conversation with the app's own agent beside it. */ onTalk?: (app: AppInfo) => void }) {
   const { lang, t } = useLang();
-  const { apps, loaded, appUrl, reload } = useShell();
+  const { apps, loaded, appUrl, reload, openTab } = useShell();
   const { scheme } = useAppearance();
   const frame = useRef<HTMLIFrameElement>(null);
   const lends = useRef<AppMic | null>(null);
   const bar = useAppBar(frame, true, lends);
   const app = apps.find((a) => a.id === id);
+  // The page shows a conversation its app started (docs/talks.md#on-the-page). Another machine's app names it as that machine does.
+  const machine = app?.peer ?? app?.connection;
+  useEffect(() => {
+    const listen = (e: MessageEvent<unknown>) => {
+      if (!e.source || e.source !== frame.current?.contentWindow) return;
+      const talk = readTalk(e.data, "open");
+      if (!talk) return;
+      openTab({ kind: "talk", id: machine ? `${machine}/${talk}` : talk });
+      frame.current?.contentWindow?.postMessage(talkOpened(talk), { targetOrigin: e.origin });
+    };
+    addEventListener("message", listen);
+    return () => removeEventListener("message", listen);
+  }, [openTab, machine]);
   const url = appUrl(id);
   // The address stays as it first was: a better road found later, or another accent, must not reload what the person is doing.
   // An app whose machine does not answer is not loaded; one already open stays, it may still work.

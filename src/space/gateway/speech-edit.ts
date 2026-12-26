@@ -4,7 +4,7 @@ import { GatewayEditError, commentsOf, content, entriesOf, indentOf, padOf, scal
 import { GATEWAY_MODEL_PATTERN, GATEWAY_NAME_PATTERN } from "./types.ts";
 
 /**
- * Settings → Gateway → Speech: the `speech:` section of `providers.yaml` (docs/speech.md), edited
+ * Settings → Model gateway → Speech: the `speech:` section of `providers.yaml` (docs/speech.md), edited
  * as text the way gateway.yaml is (edit.ts). The page shows every speech provider in one list and,
  * for ASR and for TTS, an order: the first answers, the rest are its fallback. A model gateway
  * provider in an order is written as one provider named `gateway-<provider>` in the shorthand the
@@ -49,7 +49,7 @@ export const isManaged = (p: ProviderSpec): p is Managed => p.name.startsWith(MA
 type Managed = Extract<ProviderSpec, { kind: GatewaySpeechKind }>;
 export const managedName = (gatewayProvider: string) => `${MANAGED_PREFIX}${gatewayProvider}`;
 
-const HEADER = "# Speech providers (docs/speech.md). Settings → Gateway → Speech edits this file; hand edits are kept.";
+const HEADER = "# Speech providers (docs/speech.md). Settings → Model gateway → Speech edits this file; hand edits are kept.";
 const ROLES = ["asr", "tts"] as const;
 
 type ManagedEntry = { kind: GatewaySpeechKind; provider: string; asrModel?: string; ttsModel?: string; voice?: string; voices?: string[] };

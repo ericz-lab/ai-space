@@ -1,35 +1,38 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, sendJson, type GatewayInfo, type GatewayKind, type GatewayModelList, type GatewayPreset, type GatewayPrice, type GatewayProviderInfo, type GatewaySite, type GatewayTest, type GatewayTiers, type GatewayWatchStatus } from "./api.ts";
+import Fold from "./Fold.tsx";
 import { untilTime } from "./format.ts";
-import { ImageCard, SpeechCard } from "./GatewayMedia.tsx";
+import { ImageLine, SpeechLines } from "./GatewayMedia.tsx";
 import { useLang } from "./i18n.ts";
 import { TierPickers, type T } from "./MachineClis.tsx";
 import { Loading } from "./States.tsx";
 import type { Lang } from "./messages.ts";
 
 /**
- * Settings → Gateway (docs/model-gateway.md#settings): the built-in model gateway, apart
- * from Models. It is configured here end to end: providers (a preset vendor and its
- * key, or a custom base), the models each exposes, a test, groups, the tiers every runtime through
- * it uses, what answers speech and draws pictures (GatewayMedia.tsx), and a runtime that answers
- * through it. Every change is saved to gateway.yaml (and a
+ * Settings → Model gateway (docs/model-gateway.md#settings): the vendors whose models apps call by
+ * name, apart from the AI runtimes in Models. Three parts, each a few lines that open in place
+ * (Fold.tsx): the providers, with a vendor and its key as all it takes to add one; what answers
+ * speech and pictures (GatewayMedia.tsx); and, once there is a provider, Advanced: fallback groups,
+ * Claude Code on these models, prices. Every change is saved to gateway.yaml (and a
  * typed key to the workspace .env) and applies to the next call.
  */
 
 type Card = "providers" | "groups" | "tiers" | "image" | "runtimes";
 type Run = (what: () => Promise<unknown>, done?: string) => Promise<boolean>;
 
-export default function GatewaySettings() {
+export default function GatewaySettings({ onModels }: { onModels?: () => void }) {
   const { lang, t } = useLang();
   const [g, setG] = useState<GatewayInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [adding, setAdding] = useState(false);
+  // The provider added last: its line opens by itself, where its models and its test are.
+  const [fresh, setFresh] = useState("");
   // The card whose action wrote the last message: it is shown there only.
   const [where, setWhere] = useState<Card>("providers");
   const providersRef = useRef<HTMLDivElement>(null);
-  // "Add a provider that can do this" from the Speech and Image groups.
+  // "Add a provider that can do this" from the speech and picture lines.
   const addProvider = () => {
     setAdding(true);
     providersRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -68,59 +71,65 @@ export default function GatewaySettings() {
   );
   return (
     <>
-      <div className="setcard gw">
-        <p className="sethead">{t("gateway.title")}</p>
-        <p className="setnote">{t("gateway.intro")}</p>
-        {g.unavailable ? (
-          <p className="setnote err">{t("gateway.unavailable", { why: g.unavailable })}</p>
-        ) : !g.exists ? (
-          <p className="setnote">{t("gateway.empty")}</p>
-        ) : g.answers ? (
-          <p className="setnote"><span className="status ok"><i />{t("gateway.up", { n: g.models.length })}</span></p>
-        ) : (
-          <p className="setnote"><span className="status paused"><i />{t("gateway.down", { why: g.problem ?? "" })}</span></p>
-        )}
+      <div className="setcard gw" ref={providersRef}>
+        <p className="setnote">
+          {t("gateway.lead")}<br />
+          {t("gateway.notRuntimes")} {onModels && <button type="button" className="linkbtn" onClick={onModels}>{t("gateway.toModels")}</button>}
+        </p>
+        {g.unavailable && <p className="setnote err">{t("gateway.unavailable", { why: g.unavailable })}</p>}
+        {!g.unavailable && g.problem && g.exists && !g.answers && <p className="setnote err">{t("gateway.down", { why: g.problem })}</p>}
         {g.readOnly && (
           <>
             <p className="setnote err">{t("gateway.readOnly", { why: g.readOnly })}</p>
             <pre className="gateway-example">{g.text}</pre>
           </>
         )}
-        <p className="setnote"><small>{t("gateway.file", { file: g.file })}</small></p>
+        {!g.unavailable && (
+          <>
+            <p className="sethead">{t("gateway.providers")}</p>
+            {g.providers.map((p) => <ProviderRow key={p.name} p={p} preset={g.presets.find((x) => x.name === p.preset)} fresh={fresh === p.name} editable={editable} busy={busy} run={runIn("providers")} lang={lang} t={t} />)}
+            {messages("providers")}
+            {editable && (adding || g.providers.length === 0 ? (
+              <AddProvider presets={g.presets} taken={g.providers.map((p) => p.name)} busy={busy} run={runIn("providers")} onDone={(name) => { setFresh(name); setAdding(false); }} onCancel={g.providers.length ? () => setAdding(false) : undefined} t={t} />
+            ) : (
+              <button type="button" className="setrow setlink" disabled={busy} onClick={() => setAdding(true)}>
+                <span>{t("gateway.add")}</span>
+                <span aria-hidden="true">+</span>
+              </button>
+            ))}
+            {!editable && g.providers.length === 0 && <p className="setnote">{t("gateway.noProviders")}</p>}
+          </>
+        )}
       </div>
 
       {!g.unavailable && (
-        <div className="setcard gw" ref={providersRef}>
-          <p className="sethead">{t("gateway.providers")}</p>
-          {g.providers.length === 0 && <p className="setnote">{t("gateway.noProviders")}</p>}
-          {g.providers.map((p) => <ProviderRow key={p.name} p={p} preset={g.presets.find((x) => x.name === p.preset)} editable={editable} busy={busy} run={runIn("providers")} lang={lang} t={t} />)}
-          {g.pricing?.modelWatch && <WatchNote w={g.pricing.modelWatch} t={t} />}
-          {editable && (adding ? (
-            <AddProvider presets={g.presets} taken={g.providers.map((p) => p.name)} busy={busy} run={runIn("providers")} onDone={() => setAdding(false)} t={t} />
-          ) : (
-            <div className="setbtns">
-              <span className="setbtns-gap" />
-              <button className="btn2" disabled={busy} onClick={() => setAdding(true)}>{t("gateway.add")}</button>
-            </div>
-          ))}
-          {messages("providers")}
+        <div className="setcard gw">
+          <p className="sethead">{t("gateway.media")}</p>
+          <SpeechLines g={g} editable={editable} onAddProvider={editable ? addProvider : undefined} t={t} />
+          <ImageLine g={g} editable={editable} busy={busy} onAddProvider={editable ? addProvider : undefined} onAddModel={(p, model) => void runIn("image")(() => sendJson("PUT", `/api/model/gateway/providers/${p.name}`, { models: [...p.models, model], kinds: { [model]: "image" } }), t("imageg.added", { model: `${p.name}/${model}` }))} t={t}>
+            {messages("image")}
+          </ImageLine>
         </div>
       )}
 
       {g.providers.length > 0 && (
         <div className="setcard gw">
-          <p className="sethead">{t("gateway.groups")}</p>
-          <p className="setnote">{t("gateway.groupsHelp")}</p>
-          <GroupsEditor key={JSON.stringify(g.groups)} groups={g.groups} models={g.models.filter((m) => !g.groups[m])} tiers={g.tiers} editable={editable} busy={busy} onSave={(groups) => void runIn("groups")(() => sendJson("PUT", "/api/model/gateway/groups", { groups }), t("gateway.groupsSaved"))} t={t} />
-          {messages("groups")}
-        </div>
-      )}
-
-      {g.providers.length > 0 && (
-        <div className="setcard gw">
-          <p className="sethead">{t("gateway.tiersTitle")}</p>
-          <p className="setnote">{t("gateway.tiersHelp")}</p>
-          <div className="gw-pad">
+          <p className="sethead">{t("gateway.advanced")}</p>
+          <Fold title={t("gateway.groups")} value={Object.keys(g.groups).join(", ") || t("gateway.none")}>
+            <p className="setnote">{t("gateway.groupsHelp")}</p>
+            <GroupsEditor key={JSON.stringify(g.groups)} groups={g.groups} models={g.models.filter((m) => !g.groups[m])} tiers={g.tiers} editable={editable} busy={busy} onSave={(groups) => void runIn("groups")(() => sendJson("PUT", "/api/model/gateway/groups", { groups }), t("gateway.groupsSaved"))} t={t} />
+            {messages("groups")}
+          </Fold>
+          <Fold title={t("gateway.runtimes")} value={g.runtimes.map((r) => (r.loaded ? r.runtime : `${r.runtime} (${t("gateway.pending")})`)).join(", ") || t("gateway.unused")}>
+            <p className="setnote">{t(g.offer.claude ? "gateway.runtimeHelp" : "gateway.runtimeHelpNoClaude")}</p>
+            {/* Claude Code through the gateway, once: an app needs no runtime to call the gateway's models. */}
+            {g.offer.claude && !g.runtimes.some((r) => r.kind === "claude-code") && (
+              <div className="setbtns">
+                <button className="btn2" disabled={busy || !!g.unavailable} onClick={() => void addRuntime()}>{t("gateway.addClaude")}</button>
+              </div>
+            )}
+            {messages("runtimes")}
+            <p className="setnote">{t("gateway.tiersHelp")}</p>
             <TierPickers
               key={JSON.stringify(g.tiers)}
               list={{ models: g.textModels, groups: Object.keys(g.groups).filter((n) => g.textModels.includes(n)), running: g.answers }}
@@ -131,35 +140,16 @@ export default function GatewaySettings() {
               onSave={(tiers: GatewayTiers) => void runIn("tiers")(() => sendJson("PUT", "/api/model/gateway/tiers", { tiers: { basic: tiers.basic, junior: tiers.junior, intermediate: tiers.intermediate, advanced: tiers.advanced } }), t("gateway.saved"))}
               t={t}
             />
-          </div>
-          {messages("tiers")}
-        </div>
-      )}
-
-      {!g.unavailable && <SpeechCard g={g} editable={editable} onAddProvider={editable ? addProvider : undefined} t={t} />}
-
-      {!g.unavailable && (
-        <ImageCard g={g} editable={editable} busy={busy} onAddProvider={editable ? addProvider : undefined} onAddModel={(p, model) => void runIn("image")(() => sendJson("PUT", `/api/model/gateway/providers/${p.name}`, { models: [...p.models, model], kinds: { [model]: "image" } }), t("imageg.added", { model: `${p.name}/${model}` }))} t={t}>
-          {messages("image")}
-        </ImageCard>
-      )}
-
-      {g.providers.length > 0 && (
-        <div className="setcard gw">
-          <p className="sethead">{t("gateway.runtimes")}</p>
-          <p className="setnote">{g.runtimes.length ? t("gateway.used", { names: g.runtimes.map((r) => (r.loaded ? r.runtime : `${r.runtime} (${t("gateway.pending")})`)).join(", ") }) : t("gateway.unused")}</p>
-          {/* Claude Code through the gateway, once: an app needs no runtime to call the gateway's models. */}
-          {g.offer.claude && !g.runtimes.some((r) => r.kind === "claude-code") && (
-            <div className="setbtns">
-              <span className="setbtns-gap" />
-              <button className="btn2" disabled={busy || !!g.unavailable} onClick={() => void addRuntime()}>{t("gateway.addClaude")}</button>
-            </div>
+            {messages("tiers")}
+          </Fold>
+          {g.pricing?.modelWatch && (
+            <Fold title={t("gateway.prices")} value={ratesMissing(g) ? t("gateway.rateNeeded") : g.pricing.modelWatch.syncedAt?.slice(0, 10) ?? ""} warn={ratesMissing(g)}>
+              <WatchNote w={g.pricing.modelWatch} t={t} />
+            </Fold>
           )}
-          <p className="setnote">{t(g.offer.claude ? "gateway.runtimeHelp" : "gateway.runtimeHelpNoClaude")}</p>
-          {messages("runtimes")}
+          <p className="setnote gw-file"><small>{t("gateway.file", { file: g.file })}</small></p>
         </div>
       )}
-
     </>
   );
 
@@ -173,9 +163,17 @@ export default function GatewaySettings() {
   }
 }
 
-/** One provider: its state, key and models, and what can be done to it. */
-export function ProviderRow({ p, preset, editable, busy, run, lang, t }: { p: GatewayProviderInfo; preset?: GatewayPreset; editable: boolean; busy: boolean; run: Run; lang: Lang; t: T }) {
-  const [open, setOpen] = useState<"" | "edit" | "key" | "remove">("");
+/** Presets whose vendor has a name in both dictionaries (`gateway.vendorName.<preset>`); any other shows the server's label. */
+const VENDOR_NAMES = new Set(["zhipu", "zai", "kimi", "dashscope", "ark", "ark-coding", "ark-plan", "gemini"]);
+export const vendorName = (preset: string | undefined, label: string, t: T) => (preset && VENDOR_NAMES.has(preset) ? t(`gateway.vendorName.${preset}` as "gateway.vendorName.ark") : label);
+
+/** A provider here is priced in CNY and no rate is set: its calls go uncosted. Rows nobody uses are no trouble. */
+const ratesMissing = (g: GatewayInfo) => g.providers.some((p) => Object.values(p.prices ?? {}).some((v) => v?.needsRate));
+
+/** One provider: a line with its models or its trouble; opened, its key, models and what can be done to it. */
+export function ProviderRow({ p, preset, fresh, start, editable, busy, run, lang, t }: { p: GatewayProviderInfo; preset?: GatewayPreset; /** Added just now. */ fresh?: boolean; start?: boolean; editable: boolean; busy: boolean; run: Run; lang: Lang; t: T }) {
+  // One added without models goes straight to choosing them.
+  const [open, setOpen] = useState<"" | "edit" | "key" | "remove">(fresh && editable && !p.models.length ? "edit" : "");
   const [tests, setTests] = useState<GatewayTest[] | null>(null);
   const [testing, setTesting] = useState(false);
   const test = async () => {
@@ -188,44 +186,45 @@ export function ProviderRow({ p, preset, editable, busy, run, lang, t }: { p: Ga
       setTesting(false);
     }
   };
-  const state = p.disabled ? t("gateway.turnedOff") : p.off ? t("gateway.off", { why: p.off }) : p.resting ? t("gateway.resting", { time: untilTime(p.resting.until, lang), kind: restKind(p.resting.kind, t) }) : t("gateway.on");
+  const trouble = p.disabled ? t("gateway.turnedOff") : p.off ? t("gateway.off", { why: p.off }) : p.resting ? t("gateway.resting", { time: untilTime(p.resting.until, lang), kind: restKind(p.resting.kind, t) }) : "";
+  const title = vendorName(p.preset, p.label || p.name, t);
   return (
-    <div className="gw-prov">
-      <div className="gw-prov-head">
-        <b>{p.name}</b>
-        {p.label && <small>{p.label}</small>}
-        <span className={`status ${p.off ? "paused" : p.resting ? "" : "ok"}`}><i />{state}</span>
+    // The name apps write, where the title does not already say it.
+    <Fold title={title} note={title.toLowerCase() === p.name.toLowerCase() ? undefined : p.name} value={trouble || t("gateway.modelCount", { n: p.models.length })} warn={Boolean(trouble) && !p.disabled} start={start || fresh}>
+      <div className="gw-prov">
+        <small>{keyText(p, t)}</small>
+        <small>{p.models.length ? t("gateway.models", { list: p.models.slice(0, 6).map((m) => (p.kinds?.[m] && p.kinds[m] !== "text" ? `${m} (${kindLabel(p.kinds[m]!, t)})` : m)).join(", ") + (p.models.length > 6 ? ", …" : "") }) : t("gateway.noModels")}</small>
+        {/* The vendor's base for speech or pictures that the preset leaves out: one click here, not only inside Edit. */}
+        {editable && open !== "edit" && preset?.openaiOffer && !preset.openai && !p.openai && (
+          <OpenaiOffer name={preset.name} offer={preset.openaiOffer} site={siteOf(preset.sites, p.messages)} current="" onUse={(base) => void run(() => sendJson("PUT", `/api/model/gateway/providers/${p.name}`, { openai: base }), t("gateway.offerUsed", { name: p.name, base }))} busy={busy} t={t} />
+        )}
+        <div className="gw-actions">
+          <button className="btn2" disabled={busy || testing} title={p.messages ? t("gateway.testCost") : undefined} onClick={() => void test()}>{testing ? t("gateway.testing") : t("gateway.test")}</button>
+          {editable && <button className="btn2" disabled={busy} onClick={() => setOpen(open === "edit" ? "" : "edit")}>{t("gateway.edit")}</button>}
+          {editable && <button className="btn2" disabled={busy || p.key.state === "environment"} onClick={() => setOpen(open === "key" ? "" : "key")}>{t("gateway.replaceKey")}</button>}
+          {editable && <button className="btn2" disabled={busy} onClick={() => void run(() => sendJson("PUT", `/api/model/gateway/providers/${p.name}`, { disabled: !p.disabled }), t(p.disabled ? "gateway.turnedOnDone" : "gateway.turnedOffDone", { name: p.name }))}>{p.disabled ? t("gateway.turnOn") : t("gateway.turnOff")}</button>}
+          {editable && <button className="btn2" disabled={busy} onClick={() => setOpen(open === "remove" ? "" : "remove")}>{t("gateway.remove")}</button>}
+        </div>
+        {tests && (
+          <ul className="gw-tests">
+            {tests.map((r) => (
+              <li key={r.base} className={r.ok ? "ok" : "err"}>
+                <b>{r.base}</b> {r.ok ? t("gateway.testOk", { ms: r.ms, detail: r.detail ?? "" }) : t("gateway.testFail", { ms: r.ms, error: r.error ?? "" })}
+              </li>
+            ))}
+          </ul>
+        )}
+        {open === "edit" && <ProviderEditor p={p} preset={preset} busy={busy} run={run} onDone={() => setOpen("")} t={t} />}
+        {open === "key" && <KeyForm busy={busy} onSave={(key) => void run(() => sendJson("PUT", `/api/model/gateway/providers/${p.name}/key`, { key }), t("gateway.keyReplaced", { name: p.name })).then((ok) => ok && setOpen(""))} t={t} />}
+        {open === "remove" && <RemoveForm p={p} busy={busy} onRemove={(key) => void run(() => sendJson("DELETE", `/api/model/gateway/providers/${p.name}?key=${key}`), t("gateway.removed", { name: p.name }))} onCancel={() => setOpen("")} t={t} />}
+        <details className="gw-facts">
+          <summary>{t("gateway.facts")}</summary>
+          <small>{[p.messages && `messages ${p.messages}`, p.openai && `openai ${p.openai}`].filter(Boolean).join(" · ")}</small>
+          {p.serves && <Serves serves={p.serves} t={t} />}
+          {p.prices && p.models.length > 0 && <PriceList p={p} t={t} />}
+        </details>
       </div>
-      <small>{[p.messages && `messages ${p.messages}`, p.openai && `openai ${p.openai}`].filter(Boolean).join(" · ")}</small>
-      <small>{keyText(p, t)}</small>
-      <small>{p.models.length ? t("gateway.models", { n: p.models.length, list: p.models.slice(0, 6).map((m) => (p.kinds?.[m] && p.kinds[m] !== "text" ? `${m} (${kindLabel(p.kinds[m]!, t)})` : m)).join(", ") + (p.models.length > 6 ? ", …" : "") }) : t("gateway.noModels")}</small>
-      {p.serves && <Serves serves={p.serves} t={t} />}
-      {/* The vendor's base for speech or pictures that the preset leaves out: one click here, not only inside Edit. */}
-      {editable && open !== "edit" && preset?.openaiOffer && !preset.openai && !p.openai && (
-        <OpenaiOffer name={preset.name} offer={preset.openaiOffer} site={siteOf(preset.sites, p.messages)} current="" onUse={(base) => void run(() => sendJson("PUT", `/api/model/gateway/providers/${p.name}`, { openai: base }), t("gateway.offerUsed", { name: p.name, base }))} busy={busy} t={t} />
-      )}
-      {p.prices && p.models.length > 0 && <PriceList p={p} t={t} />}
-      <div className="gw-actions">
-        <button className="btn2" disabled={busy || testing} onClick={() => void test()}>{testing ? t("gateway.testing") : t("gateway.test")}</button>
-        {editable && <button className="btn2" disabled={busy} onClick={() => setOpen(open === "edit" ? "" : "edit")}>{t("gateway.edit")}</button>}
-        {editable && <button className="btn2" disabled={busy || p.key.state === "environment"} onClick={() => setOpen(open === "key" ? "" : "key")}>{t("gateway.replaceKey")}</button>}
-        {editable && <button className="btn2" disabled={busy} onClick={() => void run(() => sendJson("PUT", `/api/model/gateway/providers/${p.name}`, { disabled: !p.disabled }), t(p.disabled ? "gateway.turnedOnDone" : "gateway.turnedOffDone", { name: p.name }))}>{p.disabled ? t("gateway.turnOn") : t("gateway.turnOff")}</button>}
-        {editable && <button className="btn2" disabled={busy} onClick={() => setOpen(open === "remove" ? "" : "remove")}>{t("gateway.remove")}</button>}
-      </div>
-      {tests && (
-        <ul className="gw-tests">
-          {tests.map((r) => (
-            <li key={r.base} className={r.ok ? "ok" : "err"}>
-              <b>{r.base}</b> {r.ok ? t("gateway.testOk", { ms: r.ms, detail: r.detail ?? "" }) : t("gateway.testFail", { ms: r.ms, error: r.error ?? "" })}
-            </li>
-          ))}
-        </ul>
-      )}
-      {tests === null && p.messages && <small className="cli-dim">{t("gateway.testCost")}</small>}
-      {open === "edit" && <ProviderEditor p={p} preset={preset} busy={busy} run={run} onDone={() => setOpen("")} t={t} />}
-      {open === "key" && <KeyForm busy={busy} onSave={(key) => void run(() => sendJson("PUT", `/api/model/gateway/providers/${p.name}/key`, { key }), t("gateway.keyReplaced", { name: p.name })).then((ok) => ok && setOpen(""))} t={t} />}
-      {open === "remove" && <RemoveForm p={p} busy={busy} onRemove={(key) => void run(() => sendJson("DELETE", `/api/model/gateway/providers/${p.name}?key=${key}`), t("gateway.removed", { name: p.name }))} onCancel={() => setOpen("")} t={t} />}
-    </div>
+    </Fold>
   );
 }
 
@@ -352,7 +351,7 @@ export function RemoveForm({ p, busy, onRemove, onCancel, t }: { p: GatewayProvi
  * Which models a provider exposes: the vendor's list (or its documented ids where it has none),
  * each ticked or not, plus ids typed by hand. Refresh asks the vendor again.
  */
-export function ModelChooser({ selected, onChange, fetchList, kinds, onKinds, busy, t }: { selected: string[]; onChange: (m: string[]) => void; fetchList: () => Promise<GatewayModelList>; kinds?: Record<string, GatewayKind>; onKinds?: (k: Record<string, GatewayKind>) => void; busy: boolean; t: T }) {
+export function ModelChooser({ selected, onChange, fetchList, asks, kinds, onKinds, busy, t }: { selected: string[]; onChange: (m: string[]) => void; fetchList: () => Promise<GatewayModelList>; /** Reads the list by itself when it opens: nothing is chosen yet. */ asks?: boolean; kinds?: Record<string, GatewayKind>; onKinds?: (k: Record<string, GatewayKind>) => void; busy: boolean; t: T }) {
   const [list, setList] = useState<GatewayModelList | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -371,6 +370,9 @@ export function ModelChooser({ selected, onChange, fetchList, kinds, onKinds, bu
       setLoading(false);
     }
   };
+  useEffect(() => {
+    if (asks) void refresh();
+  }, []);
   const all = [...new Set([...(list?.models ?? []), ...selected])];
   const toggle = (m: string) => onChange(selected.includes(m) ? selected.filter((x) => x !== m) : [...selected, m]);
   const addTyped = () => {
@@ -445,52 +447,77 @@ function SiteSwitch({ sites, current, onPick, busy, t }: { sites: NonNullable<Ga
   );
 }
 
-/** Add a provider: a preset (just the key) or a custom base; then its models. */
-export function AddProvider({ presets, taken, busy, run, onDone, t }: { presets: GatewayPreset[]; taken: string[]; busy: boolean; run: Run; onDone: () => void; t: T }) {
-  const [preset, setPreset] = useState(presets[0]?.name ?? "");
-  const p = presets.find((x) => x.name === preset);
+/** Add a provider: pick the vendor, then its key. */
+export function AddProvider({ presets, taken, busy, run, onDone, onCancel, start, t }: { presets: GatewayPreset[]; taken: string[]; busy: boolean; run: Run; onDone: (name: string) => void; /** Absent when there is nothing to go back to. */ onCancel?: () => void; /** A vendor picked at first; "" is an address of one's own. */ start?: string; t: T }) {
+  const [vendor, setVendor] = useState<string | null>(start ?? null);
+  if (vendor !== null) return <ProviderForm key={vendor} preset={presets.find((x) => x.name === vendor)} taken={taken} busy={busy} run={run} onDone={onDone} onCancel={() => setVendor(null)} t={t} />;
+  return (
+    <div className="gw-vendors">
+      <p className="setnote">{t("gateway.pickVendor")}</p>
+      <div className="gw-vendor-list">
+        {presets.map((x) => <button key={x.name} type="button" className="btn2" disabled={busy} onClick={() => setVendor(x.name)}>{vendorName(x.name, x.label, t)}</button>)}
+        <button type="button" className="btn2" disabled={busy} onClick={() => setVendor("")}>{t("gateway.custom")}</button>
+        {onCancel && <button type="button" className="linkbtn" onClick={onCancel}>{t("common.cancel")}</button>}
+      </div>
+    </div>
+  );
+}
+
+/** The picked vendor's form: a key, and its site where it has two. The rest has an answer already and is under More options; an address of one's own has none, so it shows all. */
+function ProviderForm({ preset: p, taken, busy, run, onDone, onCancel, t }: { preset?: GatewayPreset; taken: string[]; busy: boolean; run: Run; onDone: (name: string) => void; onCancel: () => void; t: T }) {
   const freeName = (base: string) => {
     let n = base;
     for (let i = 2; taken.includes(n); i++) n = `${base}-${i}`;
     return n;
   };
-  const [name, setName] = useState(freeName(presets[0]?.name ?? ""));
+  const [name, setName] = useState(p ? freeName(p.name) : "");
   const [key, setKey] = useState("");
   const [messages, setMessages] = useState("");
   const [openai, setOpenai] = useState("");
   const [auth, setAuth] = useState<"bearer" | "x-api-key">("bearer");
   const [models, setModels] = useState<string[]>(p?.defaults ?? []);
   const [kinds, setKinds] = useState<Record<string, GatewayKind>>({});
-  const [advanced, setAdvanced] = useState(false);
-  const pick = (next: string) => {
-    setPreset(next);
-    const q = presets.find((x) => x.name === next);
-    setName(freeName(q ? q.name : ""));
-    setModels(q?.defaults ?? []);
-    setKinds({});
-    setMessages("");
-    setOpenai("");
-  };
   const custom = !p;
   const body = () => ({ ...(p ? { preset: p.name } : { auth }), ...(messages.trim() ? { messages: messages.trim() } : {}), ...(openai.trim() ? { openai: openai.trim() } : {}), ...(key.trim() ? { key: key.trim() } : {}) });
   const ready = /^[a-z][a-z0-9-]{0,31}$/.test(name) && !taken.includes(name) && (custom ? Boolean(messages.trim() || openai.trim()) : Boolean(key.trim()));
+  const add = () => void run(() => sendJson("POST", "/api/model/gateway/providers", { name, models, kinds: kindsOf(models, kinds), ...body() }), t("gateway.added", { name })).then((ok) => ok && onDone(name));
+  const nameField = (
+    <label className="gw-field">
+      <span>{t("gateway.name")}</span>
+      <input className="field sm" value={name} spellCheck={false} autoCapitalize="off" onChange={(e) => setName(e.target.value.toLowerCase())} disabled={busy} />
+    </label>
+  );
+  const bases = (
+    <>
+      <label className="gw-field">
+        <span>{t("gateway.messagesBase")}</span>
+        <input className="field sm" value={messages} spellCheck={false} placeholder={p?.messages ?? "https://…/anthropic"} onChange={(e) => setMessages(e.target.value)} disabled={busy} />
+      </label>
+      <label className="gw-field">
+        <span>{t("gateway.openaiBase")}</span>
+        <input className="field sm" value={openai} spellCheck={false} placeholder={p?.openai ?? "https://…/v1"} onChange={(e) => setOpenai(e.target.value)} disabled={busy} />
+      </label>
+    </>
+  );
+  const chooser = <ModelChooser selected={models} onChange={setModels} fetchList={() => fetchModels(body())} kinds={kinds} onKinds={setKinds} busy={busy} t={t} />;
   return (
     <div className="gw-form gw-add">
-      <label className="gw-field">
-        <span>{t("gateway.vendor")}</span>
-        <select className="setselect" value={preset} onChange={(e) => pick(e.target.value)} disabled={busy}>
-          {presets.map((x) => <option key={x.name} value={x.name}>{x.label}</option>)}
-          <option value="">{t("gateway.custom")}</option>
-        </select>
-      </label>
-      <label className="gw-field">
-        <span>{t("gateway.name")}</span>
-        <input className="field sm" value={name} spellCheck={false} autoCapitalize="off" onChange={(e) => setName(e.target.value.toLowerCase())} disabled={busy} />
-      </label>
+      <b>{p ? vendorName(p.name, p.label, t) : t("gateway.custom")}</b>
+      {custom && nameField}
+      {custom && bases}
       <label className="gw-field">
         <span>{t("gateway.key")}</span>
-        <input className="field sm" type="password" autoComplete="off" spellCheck={false} placeholder={custom ? t("gateway.keyOptional") : ""} value={key} onChange={(e) => setKey(e.target.value)} disabled={busy} />
+        <input className="field sm" type="password" autoFocus={!custom} autoComplete="off" spellCheck={false} placeholder={custom ? t("gateway.keyOptional") : ""} value={key} onChange={(e) => setKey(e.target.value)} disabled={busy} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && ready) { e.preventDefault(); add(); } }} />
       </label>
+      {custom && (
+        <label className="gw-field">
+          <span>{t("gateway.auth")}</span>
+          <select className="setselect" value={auth} onChange={(e) => setAuth(e.target.value as "bearer" | "x-api-key")} disabled={busy}>
+            <option value="bearer">Authorization: Bearer</option>
+            <option value="x-api-key">x-api-key</option>
+          </select>
+        </label>
+      )}
       {p?.sites && (
         <SiteSwitch
           sites={p.sites}
@@ -501,38 +528,20 @@ export function AddProvider({ presets, taken, busy, run, onDone, t }: { presets:
           t={t}
         />
       )}
-      {custom || advanced ? (
-        <>
-          <label className="gw-field">
-            <span>{t("gateway.messagesBase")}</span>
-            <input className="field sm" value={messages} spellCheck={false} placeholder={p?.messages ?? "https://…/anthropic"} onChange={(e) => setMessages(e.target.value)} disabled={busy} />
-          </label>
-          <label className="gw-field">
-            <span>{t("gateway.openaiBase")}</span>
-            <input className="field sm" value={openai} spellCheck={false} placeholder={p?.openai ?? "https://…/v1"} onChange={(e) => setOpenai(e.target.value)} disabled={busy} />
-          </label>
-          {custom && (
-            <label className="gw-field">
-              <span>{t("gateway.auth")}</span>
-              <select className="setselect" value={auth} onChange={(e) => setAuth(e.target.value as "bearer" | "x-api-key")} disabled={busy}>
-                <option value="bearer">Authorization: Bearer</option>
-                <option value="x-api-key">x-api-key</option>
-              </select>
-            </label>
-          )}
-        </>
-      ) : (
-        <small className="cli-dim gw-bases">
-          {[(messages.trim() || p?.messages) && `messages ${messages.trim() || p?.messages}`, p?.openai && `openai ${p.openai}`].filter(Boolean).join(" · ")} <button className="linkbtn" onClick={() => setAdvanced(true)}>{t("gateway.otherBase")}</button>
-        </small>
+      {custom ? chooser : (
+        <details className="gw-facts">
+          <summary>{t("gateway.more")}</summary>
+          {nameField}
+          {bases}
+          {chooser}
+          {p.openaiOffer && !p.openai && <OpenaiOffer name={p.name} offer={p.openaiOffer} site={siteOf(p.sites, messages.trim() || p.messages)} current={openai} onUse={setOpenai} busy={busy} t={t} />}
+        </details>
       )}
-      <ModelChooser selected={models} onChange={setModels} fetchList={() => fetchModels(body())} kinds={kinds} onKinds={setKinds} busy={busy} t={t} />
-      {p?.openaiOffer && !p.openai && <OpenaiOffer name={p.name} offer={p.openaiOffer} site={siteOf(p.sites, messages.trim() || p.messages)} current={openai} onUse={(b) => { setOpenai(b); setAdvanced(true); }} busy={busy} t={t} />}
       <p className="setnote">{t("gateway.keyWhere")}</p>
       <div className="setbtns">
         <span className="setbtns-gap" />
-        <button className="btn2" disabled={busy} onClick={onDone}>{t("common.cancel")}</button>
-        <button className="btn2 primary" disabled={busy || !ready} onClick={() => void run(() => sendJson("POST", "/api/model/gateway/providers", { name, models, kinds: kindsOf(models, kinds), ...body() }), t("gateway.added", { name })).then((ok) => ok && onDone())}>{t("gateway.addConfirm")}</button>
+        <button className="btn2" disabled={busy} onClick={onCancel}>{t("common.cancel")}</button>
+        <button className="btn2 primary" disabled={busy || !ready} onClick={add}>{t("gateway.addConfirm")}</button>
       </div>
     </div>
   );
@@ -553,7 +562,7 @@ function ProviderEditor({ p, preset, busy, run, onDone, t }: { p: GatewayProvide
   };
   return (
     <div className="gw-form">
-      <ModelChooser selected={models} onChange={setModels} fetchList={() => fetchModels({ provider: p.name })} kinds={kinds} onKinds={setKinds} busy={busy} t={t} />
+      <ModelChooser selected={models} onChange={setModels} fetchList={() => fetchModels({ provider: p.name })} asks={!p.models.length} kinds={kinds} onKinds={setKinds} busy={busy} t={t} />
       <small className="cli-dim">{t("gateway.kindHelp")}</small>
       {sites && <SiteSwitch sites={sites} current={siteOf(sites, messages.trim())} onPick={(k) => setMessages(sites[k].messages ?? "")} busy={busy} t={t} />}
       <label className="gw-field">

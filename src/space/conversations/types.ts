@@ -33,6 +33,8 @@ export type ConversationView = {
   unread: boolean;
   pinned: boolean;
   archived: boolean;
+  /** The app of this machine that started it (docs/talks.md), and the thing in it: the app's own name for it, and what it was called then. */
+  from?: { app: string; ref: string; title: string };
   /** The conversation that started it (a child), on the same machine. */
   parentId: string | null;
   createdAt: number;

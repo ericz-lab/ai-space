@@ -40,7 +40,7 @@ test("tier pickers: groups apart and marked, an unset tier, a saved model no lon
   const start = { basic: "fast", advanced: "gone/model" };
   const up = renderToStaticMarkup(<TierPickers list={list} start={start} busy={false} onSave={noop} t={t} />);
   for (const tier of ["Basic", "Junior", "Intermediate", "Advanced"]) expect(up).toContain(`<span>${tier}</span>`);
-  expect(up).toContain('<optgroup label="Routing groups"><option value="fast" selected="">fast (routing group)</option></optgroup>');
+  expect(up).toContain('<optgroup label="Fallback groups"><option value="fast" selected="">fast (group)</option></optgroup>');
   expect(up).toContain('<optgroup label="Models"><option value="zhipu/glm-4.6">zhipu/glm-4.6</option></optgroup>');
   expect(up.match(/<option value="" selected="">Not set<\/option>/g)).toHaveLength(2);
   expect(up).toContain('<option value="gone/model" selected="">gone/model (no longer listed)</option>');

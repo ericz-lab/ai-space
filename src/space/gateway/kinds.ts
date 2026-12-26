@@ -2,7 +2,7 @@ import type { GatewayKind, GatewayProvider } from "./types.ts";
 
 /**
  * What a provider's model is for (docs/model-gateway.md#kinds). In order: the provider's `kinds:`
- * in gateway.yaml (what the owner set in Settings → Gateway, or accepted from the vendor's list),
+ * in gateway.yaml (what the owner set in Settings → Model gateway, or accepted from the vendor's list),
  * then a rule the vendor documents for its own ids (the table below, each with its page), else
  * text. A kind is never guessed from how a name looks: a model no rule covers is text until the
  * owner says otherwise.
