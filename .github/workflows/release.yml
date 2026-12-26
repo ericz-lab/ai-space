@@ -140,6 +140,7 @@ jobs:
           path: |
             dist/*.dmg
             dist/*.zip
+            dist/*.zip.blockmap
           if-no-files-found: error
       - name: remove keychain
         if: always()

@@ -41,10 +41,11 @@ export async function artifacts(dir: string): Promise<Artifact[]> {
 /**
  * An AI Space Desktop file a release publishes (release/electron.ts ELECTRON_KINDS, ELECTRON_ARCHS):
  * the Mac .dmg and .zip (arm64, x64), the Windows .exe (x64 only), the Linux .AppImage and .tar.gz (x64, arm64).
- * The .zip is what an installed Mac client updates itself from (docs/electron-desktop.md#updates).
+ * The .zip is what an installed Mac client updates itself from, by its .blockmap only what is new
+ * (docs/electron-desktop.md#updates).
  * The group is what the name is after the version.
  */
-const DESKTOP = /^ai-space-desktop-\d.*?-(macos-(?:x64|arm64)(?:-unsigned)?\.(?:dmg|zip)|windows-x64(?:-unsigned)?\.exe|linux-(?:x64|arm64)\.(?:AppImage|tar\.gz))$/;
+const DESKTOP = /^ai-space-desktop-\d.*?-(macos-(?:x64|arm64)(?:-unsigned)?\.(?:dmg|zip(?:\.blockmap)?)|windows-x64(?:-unsigned)?\.exe|linux-(?:x64|arm64)\.(?:AppImage|tar\.gz))$/;
 /**
  * The name an AI Space Desktop file or a Server archive has on the mirror's `releases/latest/`, the
  * same in every release (without the version and `-unsigned`); undefined for any other file.
@@ -67,6 +68,7 @@ function desktopWhat(name: string, notarized = false): string | undefined {
   const unsigned = /-unsigned\./.test(name);
   if (/-macos-[a-z0-9]+(-unsigned)?\.dmg$/.test(name)) return notarized && !unsigned ? `${app} for Mac: signed and notarized; open it and drag the app to Applications` : `${app} for Mac, **not signed** with a Developer ID: macOS blocks its first launch (System Settings › Privacy & Security › Open Anyway)`;
   if (/-macos-[a-z0-9]+(-unsigned)?\.zip$/.test(name)) return `${app} for Mac as an archive, which an installed app updates itself from; to install it, take the .dmg`;
+  if (/-macos-[a-z0-9]+(-unsigned)?\.zip\.blockmap$/.test(name)) return `The blocks of that archive, by which an installed app fetches only what is new; of no use by itself`;
   if (/-windows-.*\.exe$/.test(name)) return `${app} for Windows 10 and 11: the installer, for the user without administrator rights${unsigned ? ", **not signed** (SmartScreen asks once)" : ", signed"}`;
   if (/-linux-.*\.AppImage$/.test(name)) return `${app} for Linux: one file; make it executable and run it`;
   if (/-linux-.*\.tar\.gz$/.test(name)) return `${app} for Linux, unpacked: unpack, then run \`ai-space\` in it`;
@@ -96,11 +98,11 @@ export function unexpected(list: Artifact[]): string[] {
 }
 
 /**
- * What every release carries, by stable name (plus the installers): 9 AI Space Desktop files, 5
+ * What every release carries, by stable name (plus the installers): 11 AI Space Desktop files, 5
  * Server archives, install.sh and install.ps1. There is no Windows arm64 client or Server archive.
  */
 export const RELEASE_FILES = [
-  ...["macos-arm64.dmg", "macos-arm64.zip", "macos-x64.dmg", "macos-x64.zip", "windows-x64.exe", "linux-x64.AppImage", "linux-x64.tar.gz", "linux-arm64.AppImage", "linux-arm64.tar.gz"].map((t) => `ai-space-desktop-${t}`),
+  ...["macos-arm64.dmg", "macos-arm64.zip", "macos-arm64.zip.blockmap", "macos-x64.dmg", "macos-x64.zip", "macos-x64.zip.blockmap", "windows-x64.exe", "linux-x64.AppImage", "linux-x64.tar.gz", "linux-arm64.AppImage", "linux-arm64.tar.gz"].map((t) => `ai-space-desktop-${t}`),
   ...["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64"].map((t) => `ai-space-server-${t}.tar.gz`),
   ...INSTALLERS,
 ];
@@ -145,7 +147,7 @@ if (import.meta.main) {
   const list = await artifacts(dir);
   if (!list.length) throw new Error(`${dir}: no artifacts`);
   const stray = unexpected(list);
-  if (stray.length) throw new Error(`${dir}: a release publishes AI Space Desktop (Mac .dmg and .zip, Windows x64 .exe, Linux .AppImage and .tar.gz), the Server archives and the two installers only, each once under its versioned name, not ${stray.join(", ")}`);
+  if (stray.length) throw new Error(`${dir}: a release publishes AI Space Desktop (Mac .dmg and .zip with its .blockmap, Windows x64 .exe, Linux .AppImage and .tar.gz), the Server archives and the two installers only, each once under its versioned name, not ${stray.join(", ")}`);
   const stables = list.flatMap((a) => (a.stable ? [a.stable] : []));
   const twice = stables.filter((n, i) => stables.indexOf(n) !== i);
   if (twice.length) throw new Error(`${dir}: two files would be ${twice.join(", ")} on the mirror`);

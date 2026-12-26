@@ -156,6 +156,8 @@ describe("stable download names", () => {
     expect(stableName("ai-space-desktop-0.3.0-linux-arm64.AppImage")).toBe("ai-space-desktop-linux-arm64.AppImage");
     expect(stableName("ai-space-desktop-0.3.0-macos-x64-unsigned.zip")).toBe("ai-space-desktop-macos-x64.zip");
     // No Windows arm64 client.
+    expect(stableName("ai-space-desktop-0.3.0-macos-x64-unsigned.zip.blockmap")).toBe("ai-space-desktop-macos-x64.zip.blockmap");
+    expect(stableName("ai-space-desktop-0.3.0-macos-x64.dmg.blockmap")).toBeUndefined();
     expect(stableName("ai-space-desktop-0.3.0-windows-arm64-unsigned.exe")).toBeUndefined();
     expect(stableName("ai-space-desktop-electron-0.3.0-macos-arm64.dmg")).toBeUndefined();
     expect(stableName("ai-space-desktop-macos-arm64.dmg")).toBeUndefined();
@@ -209,7 +211,7 @@ describe("the Electron client's files", () => {
   });
 
   test("are a .dmg and a .zip per Mac, one Windows x64 installer, an AppImage and a tarball per Linux CPU", () => {
-    expect(ELECTRON_KINDS).toEqual({ macos: [".dmg", ".zip"], windows: [".exe"], linux: [".AppImage", ".tar.gz"] });
+    expect(ELECTRON_KINDS).toEqual({ macos: [".dmg", ".zip", ".zip.blockmap"], windows: [".exe"], linux: [".AppImage", ".tar.gz"] });
     expect(ELECTRON_ARCHS).toEqual({ macos: ["arm64", "x64"], windows: ["x64"], linux: ["x64", "arm64"] });
   });
 
@@ -236,8 +238,10 @@ describe("the Electron client's files", () => {
       const files = [
         "ai-space-desktop-1.0.0-macos-arm64.dmg",
         "ai-space-desktop-1.0.0-macos-arm64.zip",
+        "ai-space-desktop-1.0.0-macos-arm64.zip.blockmap",
         "ai-space-desktop-1.0.0-macos-x64.dmg",
         "ai-space-desktop-1.0.0-macos-x64.zip",
+        "ai-space-desktop-1.0.0-macos-x64.zip.blockmap",
         "ai-space-desktop-1.0.0-windows-x64-unsigned.exe",
         "ai-space-desktop-1.0.0-linux-x64.AppImage",
         "ai-space-desktop-1.0.0-linux-x64.tar.gz",
@@ -249,7 +253,7 @@ describe("the Electron client's files", () => {
       ];
       for (const n of files) await Bun.write(join(dir, n), n);
       const list = await artifacts(dir);
-      expect(list.length).toBe(16);
+      expect(list.length).toBe(18);
       expect(missing(list)).toEqual([]);
       expect(unexpected(list)).toEqual([]);
       expect(list.map((a) => a.stable ?? a.name).sort()).toEqual([...RELEASE_FILES].sort());

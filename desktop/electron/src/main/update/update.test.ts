@@ -7,12 +7,14 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { onStart, sourceAt } from "../../core/update.ts";
 import type { UpdateState } from "../../shared/update.ts";
 import { AppImageInstaller, outerEnv } from "./appimage.ts";
+import { Base } from "./base.ts";
 import { downloadFile, type Fetch, latestRelease } from "./download.ts";
 import { PROBED } from "./installer.ts";
 import { Records } from "./record.ts";
@@ -118,9 +120,14 @@ posix("an update, whole", () => {
   const env = () => ({ ...process.env, RAN: ran, UP: records.up });
   const lines = async () => (await readFile(ran, "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
   const installerOf = (version: string) => new AppImageInstaller({ packaged: true, version, file: app, program: "/mnt/ai-space", script: SCRIPT, env: env() });
-  const make = (version: string, o: { auto?: boolean } = {}) => {
+  const make = (version: string, o: { auto?: boolean; leaves?: boolean } = {}) => {
     const installer = installerOf(version);
-    const u: Updater = new Updater({ version, platform: "linux", arch: "x64", installer, records, sources: [sourceAt(base)!], fetch: get, auto: () => o.auto !== false, onChange: () => states.push(u.state.kind), log: () => {} });
+    // The Mac's unpacks the archive it is given and leaves it, where this one moves the file.
+    if (o.leaves) {
+      const move = installer.prepare.bind(installer);
+      installer.prepare = async (file, v) => (await copyFile(file, `${file}.own`), move(`${file}.own`, v));
+    }
+    const u: Updater = new Updater({ version, platform: "linux", arch: "x64", installer, records, base: new Base(join(dir, "cache", "update")), sources: [sourceAt(base)!], fetch: get, auto: () => o.auto !== false, onChange: () => states.push(u.state.kind), log: () => {} });
     return u;
   };
   /** What a client does first (begin.ts). */
@@ -260,6 +267,69 @@ posix("an update, whole", () => {
     expect(u.state).toEqual({ kind: "available", version: "1.2.0" });
     await u.check({ again: true, download: true });
     expect(u.ready).toBe("1.2.0");
+  });
+
+  describe("with the archive before kept", () => {
+    const K = 1024;
+    /** A client heavy with what does not change from one version to the next. */
+    const heavy = (version: string) => `${client(version)}\n${["a", "b", "c", "d"].map((c) => `# ${c.repeat(100 * K)}`).join("\n")}\n# built ${version}\n`;
+    /** Cut at the line ends, which electron-builder's cutter finds by the content too. */
+    const mapOf = (body: string) => {
+      const parts = body.split(/(?<=\n)/);
+      return gzipSync(JSON.stringify({ version: "2", files: [{ name: "file", offset: 0, checksums: parts.map(sum), sizes: parts.map((p) => p.length) }] }));
+    };
+    const release = (version: string, how: "parts" | "no parts" | "another map" = "parts") => {
+      publish(version, heavy(version));
+      const m = JSON.parse(served["/releases/latest/manifest.json"] as string);
+      const [f] = m.artifacts;
+      const map = mapOf(how === "another map" ? "something else" : heavy(version));
+      served[`/releases/v${version}/${f.name}.blockmap`] = () => new Response(map);
+      m.artifacts.push({ name: `${f.name}.blockmap`, size: map.length, sha256: createHash("sha256").update(map).digest("hex"), stable: `${f.stable}.blockmap` });
+      served["/releases/latest/manifest.json"] = JSON.stringify(m);
+      served[`/releases/v${version}/${f.name}`] = () => {
+        const [, a, b] = /^bytes=(\d+)-(\d+)$/.exec(asked.at(-1)!.headers.range ?? "") ?? [];
+        if (a === undefined || how === "no parts") return new Response(heavy(version));
+        return new Response(heavy(version).slice(Number(a), Number(b) + 1), { status: 206, headers: { "content-range": `bytes ${a}-${b}/${heavy(version).length}` } });
+      };
+    };
+    const ranges = () => asked.filter((r) => r.path.endsWith(".AppImage")).map((r) => r.headers.range ?? "whole");
+    const kept = () => join(dir, "cache", "update", "base");
+    const updated = async (u: Updater, version: string) => {
+      asked = [];
+      await u.check({ again: true });
+      expect(u.ready).toBe(version);
+      expect(await readFile(join(dir, "apps", ".AI Space.AppImage.update", version, "AI Space.AppImage"), "utf8")).toBe(heavy(version));
+      expect(await readFile(kept(), "utf8")).toBe(heavy(version));
+    };
+
+    test("only what is new is fetched, and the first one whole", async () => {
+      const u = make("1.1.0", { leaves: true });
+      release("1.2.0");
+      await updated(u, "1.2.0");
+      expect(ranges()).toEqual(["whole"]);
+      release("1.3.0");
+      await updated(u, "1.3.0");
+      // The script at its start and the last line; the 400 KB between them are the old file's.
+      expect(ranges().length).toBe(2);
+      expect(ranges().every((r) => r.startsWith("bytes="))).toBe(true);
+    });
+    test("a host without parts, a spoiled archive or another file's map: fetched whole", async () => {
+      const u = make("1.1.0", { leaves: true });
+      release("1.2.0");
+      await updated(u, "1.2.0");
+      release("1.3.0", "no parts");
+      await updated(u, "1.3.0");
+      expect(ranges().at(-1)).toBe("whole");
+      await writeFile(kept(), heavy("1.3.0").replaceAll("a", "z"));
+      release("1.4.0");
+      await updated(u, "1.4.0");
+      expect(ranges().at(-1)).toBe("whole");
+      release("1.5.0", "another map");
+      asked = [];
+      await u.check();
+      expect(u.ready).toBe("1.5.0");
+      expect(ranges()).toEqual(["whole"]);
+    });
   });
 
   test("a newer release takes the place of the one that waits", async () => {

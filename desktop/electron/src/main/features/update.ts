@@ -7,6 +7,7 @@
  * The Server inside the next version is not this file's: that client installs it as any newer client
  * does (features/local-space.ts), and while that is under way this client neither restarts nor is replaced.
  */
+import { join } from "node:path";
 import { app, session, shell } from "electron";
 import { type Back, SOURCES, sourceAt } from "../../core/update.ts";
 import type { LocalSpaceView } from "../../shared/local-space.ts";
@@ -14,6 +15,7 @@ import { restartArgs } from "../../shared/permission-helper.ts";
 import { SHELL_TAB } from "../../shared/shell-page.ts";
 import { parseAuto, type UpdateView } from "../../shared/update.ts";
 import type { Feature } from "../ctx.ts";
+import { Base } from "../update/base.ts";
 import { updateBegun } from "../update/begin.ts";
 import type { Fetch } from "../update/download.ts";
 import { Updater } from "../update/updater.ts";
@@ -55,6 +57,7 @@ export const updateFeature: Feature = {
       arch: process.arch,
       installer: begun.installer,
       records: begun.records,
+      base: new Base(join(ctx.dirs.cache, "update")),
       sources: from ? [from] : SOURCES,
       fetch: plainFetch(),
       auto: () => auto,

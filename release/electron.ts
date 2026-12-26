@@ -6,6 +6,8 @@
  *   ai-space-desktop-<version>-macos-<arch>[-unsigned].dmg   the app in a disk image (arm64, x64)
  *   ai-space-desktop-<version>-macos-<arch>[-unsigned].zip   the same app, which an installed client
  *                                                            updates itself from
+ *   …macos-<arch>[-unsigned].zip.blockmap                    the .zip's blocks, so that client fetches
+ *                                                            only what is new since its last one
  *   ai-space-desktop-<version>-windows-x64[-unsigned].exe    the installer (NSIS, per user); x64 only,
  *                                                            Windows on Arm runs it emulated
  *   ai-space-desktop-<version>-linux-<arch>.AppImage         one file to run (x64, arm64)
@@ -62,7 +64,7 @@ export function electronArch(arch: string = process.arch): ElectronArch {
 }
 
 /** The files one system's build publishes, by their extension. */
-export const ELECTRON_KINDS: Record<ElectronOs, string[]> = { macos: [".dmg", ".zip"], windows: [".exe"], linux: [".AppImage", ".tar.gz"] };
+export const ELECTRON_KINDS: Record<ElectronOs, string[]> = { macos: [".dmg", ".zip", ".zip.blockmap"], windows: [".exe"], linux: [".AppImage", ".tar.gz"] };
 
 /** The CPUs each system's client is published for: no Windows arm64 (the x64 installer runs there emulated). */
 export const ELECTRON_ARCHS: Record<ElectronOs, ElectronArch[]> = { macos: ["arm64", "x64"], windows: ["x64"], linux: ["x64", "arm64"] };

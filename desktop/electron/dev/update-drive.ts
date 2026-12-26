@@ -7,7 +7,7 @@
  * stay hidden, and only the programs under that folder are ever stopped, by their pids.
  *
  * Cases: press (the rail's pill, back on the same page), quit (left alone), rolled-back (a new version that
- * ends at its start, after a press), undone (the same after a quit), dead (one that does not start at all),
+ * ends at its start, after a press), parts (only what is new is fetched), undone (the same after a quit), dead (one that does not start at all),
  * sum, truncated, offline, folder (no right to write), and for a client signed with a certificate same-signer,
  * other-signer, next-signer (one the client was told of), ad-hoc and unsigned. Those are signed with two certificates made here, in a keychain of the
  * drive's own; AI_SPACE_UPDATE_SIGN="<sha-1>,<sha-1>" takes two of this Mac's instead (of different teams).
@@ -66,7 +66,7 @@ const NEW = OLD.replace(/\d$/, (n) => String((Number(n) + 1) % 10));
 if (Bun.semver.order(NEW, OLD) <= 0) throw new Error(`no higher version as long as ${OLD}`);
 
 /** `next`: the certificate it knows as the releases' signer, in the place of RELEASE_SIGNERS'. */
-type Make = { version?: string; how?: "good" | "ends" | "dead"; sign?: string; next?: string };
+type Make = { version?: string; how?: "good" | "ends" | "dead"; sign?: string; next?: string; map?: boolean };
 /** The packaged client as another version of the throwaway app, at `<dir>/AI Space Update.app`. */
 async function make(dir: string, o: Make = {}): Promise<string> {
   const app = join(dir, "AI Space Update.app");
@@ -94,6 +94,13 @@ async function make(dir: string, o: Make = {}): Promise<string> {
   return app;
 }
 
+/** What electron-builder writes beside an archive, by its own code, on Electron's Node as package.ts runs it. */
+async function blockmap(zip: string): Promise<void> {
+  const electron = String(require(join(HERE, "node_modules", "electron", "index.js")));
+  const code = `require(${JSON.stringify(join(HERE, "node_modules", "app-builder-lib", "out", "targets", "blockmap", "blockmap.js"))}).buildBlockMap(process.argv[1], "gzip", process.argv[1] + ".blockmap")`;
+  await $(["env", "ELECTRON_RUN_AS_NODE=1", electron, "-e", code, zip]);
+}
+
 const releases = new Map<string, { zip: string; sha256: string; size: number }>();
 /** One archive per kind of new version, made once. */
 async function release(key: string, o: Make): Promise<void> {
@@ -103,25 +110,35 @@ async function release(key: string, o: Make): Promise<void> {
   await $(["ditto", "-c", "-k", "--keepParent", "--zlibCompressionLevel", "1", app, zip]);
   await rm(dir, { recursive: true, force: true });
   const file = Bun.file(zip);
+  if (o.map) await blockmap(zip);
   releases.set(key, { zip, sha256: new Bun.CryptoHasher("sha256").update(await file.arrayBuffer()).digest("hex"), size: file.size });
 }
 
 /** `/<kind>/<release>/…` is laid out as the mirror is; `kind` spoils it. */
-const hits: { path: string; headers: string[] }[] = [];
+const hits: { path: string; headers: string[]; range?: string }[] = [];
 const host = Bun.serve({
   port: 0,
   hostname: "127.0.0.1",
   idleTimeout: 60,
-  fetch(req) {
+  async fetch(req) {
     const path = new URL(req.url).pathname;
-    hits.push({ path, headers: [...req.headers.keys()].concat(req.headers.get("user-agent") ?? "") });
+    hits.push({ path, headers: [...req.headers.keys()].concat(req.headers.get("user-agent") ?? ""), ...(req.headers.has("range") ? { range: req.headers.get("range")! } : {}) });
     const [, kind = "", key = "", folder = ""] = path.split("/");
     const r = releases.get(key);
     if (!r) return new Response("no", { status: 404 });
     if (folder === "latest") {
       const name = `ai-space-desktop-${NEW}-macos-${ARCH}${kind === "unsigned" ? "-unsigned" : ""}.zip`;
-      return Response.json({ product: "ai-space", version: NEW, commit: "drive", artifacts: [{ name, size: r.size, sha256: kind === "sum" ? "0".repeat(64) : r.sha256, stable: `ai-space-desktop-macos-${ARCH}.zip` }, { name: name.replace(".zip", ".dmg"), size: 1, sha256: "0".repeat(64), stable: `ai-space-desktop-macos-${ARCH}.dmg` }] });
+      const map = Bun.file(`${r.zip}.blockmap`);
+      const artifacts = [
+        { name, size: r.size, sha256: kind === "sum" ? "0".repeat(64) : r.sha256, stable: `ai-space-desktop-macos-${ARCH}.zip` },
+        { name: name.replace(".zip", ".dmg"), size: 1, sha256: "0".repeat(64), stable: `ai-space-desktop-macos-${ARCH}.dmg` },
+        ...((await map.exists()) ? [{ name: `${name}.blockmap`, size: map.size, sha256: new Bun.CryptoHasher("sha256").update(await map.bytes()).digest("hex"), stable: `ai-space-desktop-macos-${ARCH}.zip.blockmap` }] : []),
+      ];
+      return Response.json({ product: "ai-space", version: NEW, commit: "drive", artifacts });
     }
+    if (path.endsWith(".blockmap")) return new Response(Bun.file(`${r.zip}.blockmap`));
+    const [, a, b] = /^bytes=(\d+)-(\d+)$/.exec(req.headers.get("range") ?? "") ?? [];
+    if (a && b) return new Response(Bun.file(r.zip).slice(Number(a), Number(b) + 1), { status: 206, headers: { "content-range": `bytes ${a}-${b}/${r.size}` } });
     return new Response(kind === "truncated" ? Bun.file(r.zip).slice(0, Math.floor(r.size / 2)) : Bun.file(r.zip));
   },
 });
@@ -251,6 +268,28 @@ const cases: Record<string, { release: string; new?: Make; old?: Make; spoil?: s
       await until("the old one went", async () => (await c.pids()).length === 0);
       const v = await c.is("failed");
       same("what runs, and why", [v.version, v.update.state.version, v.update.state.why, await versionOf(c.app)], [OLD, NEW, "start", OLD]);
+    },
+  },
+  parts: {
+    release: "mapped",
+    new: { map: true },
+    run: async (c) => {
+      // As the update to the version that runs would have left it.
+      await release("before", { version: OLD, map: true });
+      const was = releases.get("before")!.zip;
+      await mkdir(join(c.dir, "data", "cache", "update"), { recursive: true });
+      await $(["cp", "-c", was, join(c.dir, "data", "cache", "update", "base")]);
+      await $(["cp", `${was}.blockmap`, join(c.dir, "data", "cache", "update", "base.blockmap")]);
+      await c.start();
+      await c.is("ready");
+      const mine = hits.filter((h) => h.path.includes("/mapped/") && h.path.endsWith(".zip"));
+      const bytes = mine.reduce((n, h) => n + (h.range ? h.range.slice(6).split("-").reduce((a, b) => Number(b) - a + 1, 0) : Infinity), 0);
+      const { size } = releases.get("mapped")!;
+      console.log(`[update]      parts: ${(bytes / 1e6).toFixed(1)} of ${(size / 1e6).toFixed(1)} MB in ${mine.length} requests`);
+      if (!(bytes < size / 4)) throw new Error("most of it was fetched");
+      await c.quit();
+      await until("the new version in place", async () => (await versionOf(c.app)) === NEW);
+      await $(["codesign", "--verify", "--deep", "--strict", c.app]);
     },
   },
   undone: {

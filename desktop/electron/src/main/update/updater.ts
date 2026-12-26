@@ -4,12 +4,14 @@
  * quits. It never restarts the client by itself and asks nothing of the person: what goes wrong is a
  * line of the log and a word in About. The systems' parts are the `Installer`'s; no Electron here.
  */
-import { rm } from "node:fs/promises";
-import { mkdirSync } from "node:fs";
+import { readFile, rm } from "node:fs/promises";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { type Back, filesFor, isPlainVersion, placeOf, type Source, type UpdateFile, verdict } from "../../core/update.ts";
+import { bytesOf, fetched, type Piece, plan, readBlocks } from "../../core/blockmap.ts";
+import { type Back, filesFor, isPlainVersion, placeOf, type Source, type UpdateFile, type UpdateRelease, verdict } from "../../core/update.ts";
 import { newerVersion } from "../../../../../src/space/version-compare.ts";
 import type { UpdateProblem, UpdateState } from "../../shared/update.ts";
+import type { Base } from "./base.ts";
 import { downloadFile, type Fetch, latestRelease } from "./download.ts";
 import { NotOurs, UpdateError } from "./errors.ts";
 import { discard, type HandOver, type Installer, needRoom, type Staged, waiting } from "./installer.ts";
@@ -21,6 +23,8 @@ export type UpdaterOptions = {
   arch: string;
   installer: Installer;
   records: Records;
+  /** The archive before, to fetch only what is new since. */
+  base: Base;
   sources: Source[];
   fetch: Fetch;
   /** Downloads by itself. */
@@ -29,6 +33,8 @@ export type UpdaterOptions = {
   log: (line: string) => void;
 };
 
+/** Parts are only fetched when they come to less than this much of the file. */
+const WORTH = 0.8;
 /** What another try may well get past. */
 const PASSING: ReadonlySet<UpdateProblem> = new Set(["offline", "answer", "size", "room", "disk"]);
 const problem = (e: UpdateError): UpdateState => ({ kind: "problem", why: e.why, ...(e.message ? { detail: e.message.slice(0, 300) } : {}) });
@@ -81,7 +87,7 @@ export class Updater {
       if (!this.staged && newerVersion(v, version) && v !== failed) this.staged = await installer.found(v);
       if (this.staged?.version !== v) await discard(join(installer.stage, v));
     }
-    for (const n of ["download", "failed", "previous"]) await discard(join(installer.stage, n));
+    for (const n of ["download", "blockmap", "failed", "previous"]) await discard(join(installer.stage, n));
     if (!this.staged) await discard(installer.stage);
     else this.o.onChange();
   }
@@ -110,7 +116,7 @@ export class Updater {
       if (!this.o.auto() && !asked.download) return this.set({ kind: "available", version: release.version });
       if (this.refused?.version === release.version && !asked.again) return this.set(this.refused.state);
       try {
-        await this.take(release.version, v.file, `${source.files(release.version)}/${v.file.name}`);
+        await this.take(release, v.file, source.files(release.version));
       } catch (e) {
         // A connection that broke may hold next time; what came whole and was turned down would be again.
         if (e instanceof UpdateError && !PASSING.has(e.why)) this.refused = { version: release.version, state: problem(e) };
@@ -126,27 +132,64 @@ export class Updater {
     }
   }
 
-  private async take(version: string, file: UpdateFile, url: string): Promise<void> {
+  /** How `file` is put together from the archive before; undefined when that is not there or not worth it. */
+  private async parts(release: UpdateRelease, file: UpdateFile, at: string, map: string): Promise<{ file: string; pieces: Piece[] } | undefined> {
+    const f = release.files.find((x) => x.stable === `${file.stable}.blockmap`);
+    if (!f) return undefined;
+    try {
+      await downloadFile(this.o.fetch, `${at}/${f.name}`, f, map, () => {});
+      const next = readBlocks(await readFile(map));
+      if (!next || bytesOf(next) !== file.size) throw new UpdateError("answer", "not this file's block map");
+      const old = await this.o.base.blocks();
+      const pieces = old ? plan(old, next) : [];
+      return old && fetched(pieces) < file.size * WORTH ? { file: this.o.base.file, pieces } : undefined;
+    } catch (e) {
+      this.o.log(`update: the whole of ${release.version} is fetched: ${(e as Error).message}`);
+      await rm(map, { force: true }).catch(() => {});
+      return undefined;
+    }
+  }
+
+  /** The file, by its new parts when that works out, else whole. */
+  private async fetchTo(to: string, version: string, file: UpdateFile, url: string, have: { file: string; pieces: Piece[] } | undefined): Promise<void> {
+    const onPercent = (percent: number) => this.set({ kind: "downloading", version, percent });
+    if (have) {
+      try {
+        await downloadFile(this.o.fetch, url, file, to, onPercent, undefined, have);
+        return this.o.log(`update: ${fetched(have.pieces)} of ${file.size} bytes fetched`);
+      } catch (e) {
+        if (!(e instanceof UpdateError) || e.why === "offline" || e.why === "disk") throw e;
+        this.o.log(`update: the whole of ${version} is fetched: ${e.message}`);
+      }
+    }
+    await downloadFile(this.o.fetch, url, file, to, onPercent);
+  }
+
+  private async take(release: UpdateRelease, file: UpdateFile, at: string): Promise<void> {
     const { installer } = this.o;
+    const { version } = release;
     try {
       mkdirSync(installer.stage, { recursive: true });
     } catch (e) {
       throw new UpdateError("disk", (e as Error).message);
     }
     const to = join(installer.stage, "download");
+    const map = join(installer.stage, "blockmap");
     await needRoom(installer.stage, file.size * installer.room);
     this.set({ kind: "downloading", version, percent: 0 });
     let staged: Staged;
     try {
-      await downloadFile(this.o.fetch, url, file, to, (percent) => this.set({ kind: "downloading", version, percent }));
+      await this.fetchTo(to, version, file, `${at}/${file.name}`, await this.parts(release, file, at, map));
       this.set({ kind: "preparing", version });
       staged = await installer.prepare(to, version);
+      // Only the Mac has a map, and its installer unpacks the archive and leaves it.
+      if (existsSync(map) && existsSync(to)) await this.o.base.keep(to, map);
     } catch (e) {
       // Nothing is left beside the app when nothing waits there.
       if (!this.staged) await discard(installer.stage);
       throw e;
     } finally {
-      await rm(to, { force: true }).catch(() => {});
+      for (const f of [to, map]) await rm(f, { force: true }).catch(() => {});
     }
     const old = this.staged;
     this.staged = staged;
