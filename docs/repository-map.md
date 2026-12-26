@@ -24,7 +24,7 @@ The `verify-space` skill for proving a panel change: `control-space.ts` (`bun ru
 - `release.yml` (a `v*` tag: `core.yml`, then AI Space Desktop for macOS and Linux on x64 and arm64 and Windows on x64, each job building its Server payload, smoke-testing it where the runner's CPU runs it, on Linux installing it twice and uninstalling it, packaging it inside the client and checking it there, signed and notarized on the Mac when the `release` environment's secrets exist; each job uploading the payload it built as `server-<os>-<arch>`; a draft GitHub Release, only when every build job succeeded, with the clients, those Server archives, the one-command `install.sh` and `install.ps1`, `SHA256SUMS` and `manifest.json`, each file once under its versioned name; on Linux (x64 and arm64) electron-builder runs on Electron's Node because Bun's streams stall there)
 - `mirror.yml` (a published release, or by hand with a tag: `release/mirror.ts` copies it to the R2 bucket behind bucket.ai-space.me in the `release` environment).
 
-`.github/actions/macos-signing/` imports the Developer ID certificate for the Mac jobs.
+`.github/actions/macos-signing/` imports the certificate the Mac jobs sign with, a Developer ID or the self-signed one.
 
 ### bin/
 

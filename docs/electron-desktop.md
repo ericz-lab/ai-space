@@ -1910,15 +1910,31 @@ their own, in memory: no cookie, token, cache or sign-in, and a user agent of on
 | The Linux tarball; a folder it may not write to; the Mac app run from its disk image, or from the temporary place macOS moves a downloaded app to; a Windows copy without its uninstaller | "A newer version is available", why it is not installed, and Download |
 | A `-dev.<sha>` build, a run from source | Never looks |
 
+**Fetching only what is new.** A Mac release has the block map of its `.zip` beside it
+(`….zip.blockmap`, written by electron-builder). The client keeps the last archive it updated from, with
+its map, in its cache folder (`update/`, the size of one download), compares the two maps
+(`src/core/blockmap.ts`) and asks the host for the missing ranges only: about a third of the archive
+from one version to the next, the Server inside and the client's own code. The first update, a host
+without ranges, an archive that was lost or changed, or parts that would be most of the file: it is
+fetched whole. The other systems always fetch the whole file.
+
 **What is checked before anything moves**, all of it before the update is offered: the size and
-SHA-256 of the manifest; the version, a plain and higher x.y.z; and on macOS the bundle's id and
-version, its signature (`codesign --verify --deep --strict`), and who signed it. A client signed with a
-certificate takes only a version that meets its own designated requirement, the rule by which macOS keeps
-the microphone and Accessibility grants; anything else, an unsigned release first of all, is only
-offered as a download. A client signed ad hoc has no such rule and takes what the manifest names. On
-Windows a signed client takes only an installer of its own publisher. Then the new version is run
-once with `--update-probe` on files of its own: a page must load in a window nobody sees. A version
-that fails is not offered, and is not downloaded again by itself.
+SHA-256 of the manifest, of the whole file however it was fetched; the version, a plain and higher
+x.y.z; and on macOS the bundle's id and version, its signature (`codesign --verify --deep --strict`),
+and who signed it:
+
+- A client signed with a certificate, a Developer ID or a self-signed one, takes a version that meets
+  its own designated requirement (`codesign -d -r-`), the rule by which macOS keeps the microphone and
+  Accessibility grants; or one that an announced signer signed (`RELEASE_SIGNERS` in
+  `src/space/release-names.ts`, as this client was shipped with it). Anything else, an unsigned release
+  first of all, is only offered as a download.
+- A client signed ad hoc takes what the manifest names. Its requirement is its own hash, which no other
+  version can meet, and macOS forgets its grants with every version anyway, so there is nothing to
+  hold to: the SHA-256, read over https, is all that vouches for the file.
+- On Windows a signed client takes only an installer of its own publisher.
+
+Then the new version is run once with `--update-probe` on files of its own: a page must load in a
+window nobody sees. A version that fails is not offered, and is not downloaded again by itself.
 
 **The swap** (macOS and the AppImage). The new version waits in `.<name>.update/` beside the client, on
 the same volume, so moving it is a rename. The quitting client starts a copy of
@@ -1940,20 +1956,19 @@ client does ([Upgrades](#upgrades)). While that is under way the client offers n
 swaps nothing, so the two never run at once. A client that was put back carries an older Server, which
 is never installed over a newer one.
 
-**The certificate decides what macOS remembers.** Signed ad hoc, as releases are today, every Mac
-version is another app to macOS: the update works, but the microphone, Accessibility and screen
-recording have to be allowed again after it. Signed with the same certificate each time, the grants
-stay, and nothing here changes. A self-signed one is enough for that; a Developer ID
-([release.md](release.md#signing-secrets)) also spares the warning at the first launch of a download.
-A client on an ad-hoc version takes the first signed one by itself; one signed with another
-certificate is offered the download. A signed release's file must not be named `-unsigned`: a signed
-client reads that as an ad-hoc build and does not fetch it.
+**The certificate decides what macOS remembers.** Signed with the same certificate each time, every
+version is the same app to macOS and the microphone, Accessibility and screen recording stay allowed.
+Signed ad hoc, each version is another app and they have to be allowed again. Releases are signed with
+a self-signed certificate ([release.md](release.md#signing-secrets)), which is enough for this. The
+first signed version after an ad-hoc one, and the first by another signer, ask once more. A signed
+release's file must not be named `-unsigned`: a signed client reads that as an ad-hoc build and does
+not fetch it.
 
 **Trying it.** `--update-from=<url>` looks at another place laid out as the mirror is (https, or http on
 this computer), `--update-every=<ms>` looks more often. `bun dev/update-drive.ts` updates a real Mac
-client, a throwaway copy of the packaged one with an id of its own: a press, a quit, a version that
-ends at its start after each, one that cannot start, a wrong checksum, a truncated download, no
-connection, a folder without the right to write, and, with two throwaway certificates, who may follow a
-signed client.
+client, a throwaway copy of the packaged one with an id of its own: a press, a quit, only the new parts
+fetched, a version that ends at its start after each, one that cannot start, a wrong checksum, a
+truncated download, no connection, a folder without the right to write, and, with two throwaway
+certificates in a keychain of its own, who may follow a signed client.
 Windows' installer and the AppImage are covered by unit tests of their rules only
 (`src/main/update/update.test.ts`, where a shell script stands in for the AppImage).
