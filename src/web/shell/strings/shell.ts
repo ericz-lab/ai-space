@@ -72,6 +72,11 @@ export const en = {
   "shell.app.open": "Open",
   "shell.app.gone": "This app is not here any more.",
   "shell.app.offline": "{name} is not answering right now.",
+  "shell.update.restart": "Restart to update",
+  "shell.update.restartBusy": "Work is running. Restart?",
+  "shell.update.restartLose": "Drop waiting messages?",
+  "shell.update.refresh": "Refresh to update",
+  "shell.update.refreshLose": "Drop waiting messages?",
 } as const;
 
 export const zh: Record<keyof typeof en, string> = {
@@ -147,4 +152,9 @@ export const zh: Record<keyof typeof en, string> = {
   "shell.app.open": "打开",
   "shell.app.gone": "这个应用已经不在了。",
   "shell.app.offline": "{name} 暂时没有响应。",
+  "shell.update.restart": "重启更新",
+  "shell.update.restartBusy": "有任务在进行，仍要重启？",
+  "shell.update.restartLose": "排队的消息会丢失，仍要重启？",
+  "shell.update.refresh": "刷新更新",
+  "shell.update.refreshLose": "排队的消息会丢失，仍要刷新？",
 };

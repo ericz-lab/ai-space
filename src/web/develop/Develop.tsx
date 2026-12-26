@@ -18,6 +18,7 @@ import { type Centre, SPLIT, clampSplit, closeTab, initialCentre, keepCentre, pa
 import DevelopSidebar, { NewSession, NewSessionStart } from "./DevelopSidebar.tsx";
 import { DirectoryPicker } from "./DirectoryPicker.tsx";
 import { keyIsElsewhere, usePage } from "../page-context.ts";
+import { atRisk } from "../leaving.ts";
 import { stored } from "../storage.ts";
 import { LAST_PROJECT_KEY, LAST_SESSION_KEY, reopenSession, startProject, storedId } from "./develop-new-session.ts";
 import { useLang } from "../i18n.ts";
@@ -108,6 +109,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   const openRef = useRef<number | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const [queues, setQueues] = useState<Record<number, Turn[]>>({});
+  useEffect(() => atRisk(() => Object.values(queues).some((q) => q.length > 0)), [queues]);
   const [stopping, setStopping] = useState(false);
   const [developer, setDeveloper] = useState<AgentInfo | null>(null);
   // usage and status: the limit windows, and a search hit to scroll to once its transcript is in
