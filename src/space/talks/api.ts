@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { DecodeError, type Fields, bodyFields, fail, fields, integer, oneOf, text } from "../decode.ts";
 import { DevelopError } from "../develop/service.ts";
 import { type Handler, error, json } from "../http.ts";
@@ -30,7 +31,7 @@ export function talkInput(raw: Fields | null, keys: readonly (typeof KEYS)[numbe
     ref: text(f.ref, "ref", 200),
     title: text(f.title, "title", 200),
     text: messageText(f.text),
-    ...one("project", (v) => (typeof v === "string" && v.startsWith("/") ? text(v, "project", 1000) : fail("project", "must be the absolute path of a Develop project"))),
+    ...one("project", (v) => (typeof v === "string" && isAbsolute(v) ? text(v, "project", 1000) : fail("project", "must be the absolute path of a Develop project"))),
     ...one("agent", (v) => text(v, "agent", 200)),
     ...one("model", (v) => text(v, "model", 200)),
     ...one("permission", (v) => oneOf(LEVELS)(v, "permission")),
