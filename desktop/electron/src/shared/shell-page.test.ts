@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { MIC_ATTR } from "../../../../src/web/mic.ts";
 import { appShown } from "./device-usage.ts";
-import { appRoute, CARRIED_SCRIPT, carryScript, isPanelAddress, isShellPage, keptChoices, readSay, shellUrl, takeScript, themeScript, watchScript } from "./shell-page.ts";
+import { appRoute, CARRIED_SCRIPT, carryScript, isPanelAddress, isShellPage, keptChoices, micScript, readSay, shellUrl, takeScript, themeScript, watchScript } from "./shell-page.ts";
 
 const space = "https://space.example.com";
 
@@ -74,4 +75,10 @@ test("an app inside the shell counts as the app on show", () => {
   expect(appShown("/", `${space}/#/app/mac%2Fnotes`)).toBe("mac/notes");
   expect(appShown("/", `${space}/#/inbox`)).toBeNull();
   expect(appShown("/settings", `${space}/#/app/notes`)).toBeNull();
+});
+
+test("the page reads the microphone's state where the client puts it", () => {
+  const said: string[][] = [];
+  new Function("document", micScript("denied"))({ documentElement: { setAttribute: (...a: string[]) => said.push(a) } });
+  expect(said).toEqual([[MIC_ATTR, "denied"]]);
 });

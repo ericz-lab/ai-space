@@ -34,6 +34,8 @@ export type Case = {
   allow?: string[];
   /** Per-step wait, ms (default 10 000). */
   timeout?: number;
+  /** Installed packages it needs, by name, each the page of `listener/`: such cases share a Server of their own. */
+  apps?: string[];
 };
 
 export const STEP_KINDS = ["goto", "click", "type", "press", "select", "see", "gone", "text", "noText", "js", "api", "viewport", "reload", "shot"] as const;
@@ -135,10 +137,11 @@ function parseCases(list: unknown): Case[] {
     if (o.allow !== undefined && (!Array.isArray(o.allow) || o.allow.some((a) => typeof a !== "string"))) throw new Error(`${where}: allow is a list of patterns`);
     for (const a of o.allow ?? []) new RegExp(a);
     if (o.timeout !== undefined && (typeof o.timeout !== "number" || o.timeout <= 0)) throw new Error(`${where}: timeout is ms`);
+    if (o.apps !== undefined && (!Array.isArray(o.apps) || o.apps.some((a) => typeof a !== "string" || !ID.test(a)))) throw new Error(`${where}: apps is a list of names`);
     // A case must check something, not only act.
     const steps = o.steps.map((s, j) => checkStep(s, `${where} step ${j + 1}`));
     if (!steps.some((s) => "see" in s || "gone" in s || "text" in s || "noText" in s || "js" in s || "api" in s)) throw new Error(`${where}: no step checks anything (see, gone, text, noText, js, api)`);
-    return { id: o.id, title: o.title, tags: o.tags, steps, ...(o.allow ? { allow: o.allow } : {}), ...(o.timeout ? { timeout: o.timeout } : {}) };
+    return { id: o.id, title: o.title, tags: o.tags, steps, ...(o.allow ? { allow: o.allow } : {}), ...(o.timeout ? { timeout: o.timeout } : {}), ...(o.apps ? { apps: o.apps } : {}) };
   });
 }
 

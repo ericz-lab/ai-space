@@ -332,6 +332,9 @@ export function chromeArgs(profile: string, vp: Viewport): string[] {
     "--remote-debugging-port=0",
     `--window-size=${vp.width},${vp.height}`,
     "--lang=en-US",
+    // Chromium's made-up microphone, granted to the page without its prompt: no run hears the person.
+    "--use-fake-device-for-media-stream",
+    "--use-fake-ui-for-media-stream",
     // A page left for another stays alive in the back/forward cache with its open event stream; six
     // of them take all six HTTP/1.1 connections Chrome allows one host, and the next load stalls.
     "--disable-features=BackForwardCache",

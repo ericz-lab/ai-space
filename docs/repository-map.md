@@ -697,7 +697,8 @@ What an agent may do (docs/permissions.md):
 - `subjects.ts` (the agents, apps and projects a policy can be set for)
 - `run-gate.ts` (an owner's routes open to a turn's run token under a switch)
 - `app-rules.ts` (which routes the switch `apps` opens, and what the person is asked)
-- `api.ts` (`GET/PUT /api/permissions`, `/api/permissions/resolve`).
+- `api.ts` (`GET/PUT /api/permissions`, `/api/permissions/resolve`)
+- `microphone.ts` (which apps may use the microphone: `app_microphone` in space.db, `GET/PUT /api/permissions/microphone`).
 
 ### src/space/prices/
 
@@ -1005,6 +1006,7 @@ The web UI, bundled by Bun's HTML import:
 - `App.tsx` (launcher: the row of screens, the library on the left, home by default; one floating panel open at a time)
 - `Window.tsx` (the one window shell every floating window uses: `Window` with its head, sizes, scrim, motion, the single Escape and Tab listener and focus return; `Dialog`, `ConfirmDialog` and `useConfirm` for confirmations and small forms; `IconButton`; `useLinger` for the exit) with `window-rules.ts` (its rules without React or the DOM: which layer takes the keys, what Escape does, the scrim click, the Tab cycle, the sizes)
 - `Controls.tsx` (the shared controls with behaviour of their own: `ConfirmButton`, the second-click confirm for small or reversible actions; `SearchField`; `Segmented` and `onTabKeys`; `Toast`)
+- `mic.ts` and `MicNotice.tsx` (a refused microphone, said once for the panel and its apps, with the way to the switch)
 - `Glyph.tsx` (`Glyph`, the panel's line icons on a 16px grid: window controls, composers, a chat's tool rows, Orders and Develop)
 - `States.tsx` (a pane's states: `EmptyState`, `Loading` with the one `Spinner`, `Notice`), the CSS primitives beside them in `styles.css` (`.btn2`, `.linkbtn`, `.chip`, `.seg`, `.field`, `.search`, `.composer`, `.switch`; design-guidelines.md 10.2 "Controls")
 - `styles.test.ts` (one spinner keyframe, no outline taken away without a ring)
@@ -1125,6 +1127,7 @@ The unified shell (docs/unified-shell.md), what a browser gets at `/`, in one bu
 - `ShellPage.tsx` (the page's entry: the shell once the interface document is known, drawn again with the defaults when it breaks) with `Guard.tsx` (the error boundary, also around each part)
 - `interface-data.ts` (the interface document in this page, docs/interface.md: kept, read, changed, undone, its news and notice) with `interface-rules.ts` (reading it, what opens first, moving a part, what is told: pure)
 - `Parts.tsx` (what stands in the four places), `InterfaceNotice.tsx` (an agent's change with Undo, the line of `?interface=default`), `InterfaceSettings.tsx` (its rows in Settings, Appearance)
+- `AppMic.tsx` with `mic-grants.ts` (the microphone lent to a framed package the person allowed)
 - `Permissions.tsx` with `perms-rules.ts` (Settings › Permissions; also in the older Settings)
 - `shell.css`, `talk.css`, `board.css`, `perms.css`, `interface.css` (text size, spacing, the rail's side and edge, parts), `tools.css` (the built-in pages in the shell's look); `strings/` (each part's words, en and zh, merged into the panel's dictionary); `test-lists.ts` (small lists for the tests)
 

@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { markOfIcon } from "../../space/agents/builtin-marks.ts";
 import { LEVELS, type Level, type PermissionsView, type Policy, type PolicyRow, type PolicySubject, type ResolvedPolicy, SWITCHES, SWITCH_VALUES, type Scope, type SwitchValue } from "../../space/permissions/types.ts";
 import type { TalkGrantsView } from "../../space/talks/types.ts";
@@ -9,7 +9,9 @@ import { type Key, type Lang, localized, searchText, useLang } from "../i18n.ts"
 import { Loading, Notice } from "../States.tsx";
 import { Icon } from "../Tiles.tsx";
 import { ConfirmDialog } from "../Window.tsx";
+import { ShellContext } from "./context.ts";
 import { AgentGlyph } from "./entries.tsx";
+import { micGrants, setMicGrant } from "./mic-grants.ts";
 import { FIELDS, type Field, above, changed, inPlace, plainRow, scopeKey, setsNothing, shown } from "./perms-rules.ts";
 
 /**
@@ -109,6 +111,7 @@ export function PermissionsPage({ start, save = (scope, policy) => sendJson<Perm
       </div>
 
       <AppTalks subjects={[...view.exceptions, ...view.choices]} />
+      <AppMics subjects={[...view.exceptions, ...view.choices]} />
 
       <h4 className="pm-head">{t("perms.exceptions")}</h4>
       {rows.length > 0 && (
@@ -158,6 +161,45 @@ export function PermissionsPage({ start, save = (scope, policy) => sendJson<Perm
         </button>
       )}
     </div>
+  );
+}
+
+/** The apps that ever asked for the microphone (docs/permissions.md#the-microphone), each with the person's word on it. */
+function AppMics({ subjects }: { subjects: PolicySubject[] }) {
+  const { t, lang } = useLang();
+  const listed = useContext(ShellContext)?.apps;
+  const [apps, setApps] = useState<{ app: string; value: SwitchValue }[]>([]);
+  const [failed, setFailed] = useState("");
+  const load = () => micGrants().then((v) => setApps(v.apps));
+  useEffect(() => void load().catch((e: Error) => setFailed(e.message)), []);
+  if (!apps.length) return failed ? <Notice tone="danger">{failed}</Notice> : null;
+  const pick = (app: string, value: SwitchValue) => {
+    setFailed("");
+    setApps((all) => all.map((a) => (a.app === app ? { app, value } : a)));
+    setMicGrant(app, value).then((v) => setApps(v.apps), (e: Error) => (setFailed(t("perms.notSaved", { error: e.message })), void load().catch(() => {})));
+  };
+  const subjectOf = (app: string): PolicySubject => {
+    const scope: Scope = { kind: "app", ref: app };
+    const a = listed?.find((x) => x.id === app);
+    if (a) return { scope, title: a.title, icon: a.icon ?? null, ...(a.i18n ? { i18n: a.i18n } : {}), ...(a.peer ? { machine: a.peer } : {}) };
+    return subjects.find((s) => scopeKey(s.scope) === scopeKey(scope)) ?? { scope, title: app, icon: null };
+  };
+  return (
+    <>
+      <h4 className="pm-head">{t("mic.settings")}</h4>
+      <div className="pm-list">
+        {apps.map(({ app, value }) => {
+          const subject = subjectOf(app);
+          return (
+            <div key={app} className="pm-row">
+              <Who subject={subject} sub={t("mic.settings.app")} />
+              <Pick label={`${localized(lang, subject).title}: ${t("mic.settings")}`} value={value} options={SWITCH_VALUES.map((v) => [v, t(VALUE_KEY[v])])} onPick={(v) => pick(app, v)} />
+            </div>
+          );
+        })}
+      </div>
+      {failed && <Notice tone="danger">{failed}</Notice>}
+    </>
   );
 }
 

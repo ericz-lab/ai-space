@@ -9,7 +9,7 @@
  * clipboard, nothing else. Downloads are src/main/features/downloads.ts's (it takes each session's
  * `will-download`). Sign Out clears the partition.
  */
-import { session as electronSession, type Session, systemPreferences, type WebContents } from "electron";
+import { session as electronSession, type Session, type WebContents } from "electron";
 import { join } from "node:path";
 import type { Connection } from "../core/connections.ts";
 import { grantsMicrophone } from "../core/navigation.ts";
@@ -17,6 +17,7 @@ import { origin } from "../core/url.ts";
 import type { Platform } from "../shared/platform.ts";
 import { userAgent } from "../shared/user-agent.ts";
 import { FileCache } from "./files.ts";
+import { microphoneAllowed } from "./microphone.ts";
 import { SpaceMonitor } from "./monitor.ts";
 import type { ProxyFetch } from "./proxy.ts";
 import { sessionFetch, streamFetch } from "./session-fetch.ts";
@@ -46,21 +47,6 @@ export type SpacesOptions = {
   /** A tab's own origins (src/shared/app-view.ts `tabOrigins`), for its page and the windows it opened. */
   tabOrigins?: (wc: WebContents) => readonly string[] | undefined;
 };
-
-let fakeMicrophone = false;
-/** A developer run with Chromium's made-up microphone (`--fake-media`): the system is not asked. */
-export const useFakeMicrophone = () => void (fakeMicrophone = true);
-
-/** The system's microphone permission, asked for on macOS the first time. */
-export async function microphoneAllowed(platform: Platform): Promise<boolean> {
-  if (platform === "linux" || fakeMicrophone) return true;
-  try {
-    const s = systemPreferences.getMediaAccessStatus("microphone");
-    if (s === "granted") return true;
-    if (s === "not-determined" && platform === "darwin") return systemPreferences.askForMediaAccess("microphone");
-  } catch {}
-  return false;
-}
 
 /** Permissions of a session: the microphone for `allowed` origins only, clipboard writes, HTML fullscreen, nothing else. */
 export function guardPermissions(ses: Session, platform: Platform, allowed: (requestingUrl: string, wc: WebContents | null) => boolean): void {

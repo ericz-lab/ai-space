@@ -1,3 +1,4 @@
+import { isRefusal, micRefused } from "./mic.ts";
 import { stored } from "./storage.ts";
 
 /** Provisional text replaces its segment; final events commit even an empty correction. */
@@ -97,16 +98,16 @@ export class LiveVoice {
    * `language`: what `voiceLanguage` chose; empty lets the provider detect it. `path`: the live
    * route, the panel's own unless another page dictates through its app (`/_space/assistant/speech/live`).
    */
-  constructor(prefix: string, private onText: (text: string) => void, private onState: (state: VoiceState) => void, private onError: (error: string) => void, private language = "", private path = "/api/speech/live") {
+  constructor(prefix: string, private onText: (text: string) => void, private onState: (state: VoiceState) => void, private onError: (error: string, refused?: boolean) => void, private language = "", private path = "/api/speech/live") {
     this.transcript = new VoiceTranscript(prefix);
   }
   private deadline(ms: number) {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.fail("Voice connection timed out"), ms);
   }
-  private fail(message: string) {
+  private fail(message: string, refused?: boolean) {
     if (this.disposed) return;
-    this.onError(message);
+    this.onError(message, refused);
     this.finish();
   }
   private releaseAudio() {
@@ -208,6 +209,11 @@ export class LiveVoice {
       };
       socket.onerror = () => this.fail("Voice connection failed");
       socket.onclose = () => { if (!this.disposed) this.fail("Voice connection closed before completion"); };
-    } catch (error) { this.fail(error instanceof Error ? error.message : String(error)); }
+    } catch (error) {
+      // Refused: the page's one notice says it, and where the switch is.
+      const refused = isRefusal(error);
+      if (refused && !this.disposed && micRefused(error.message)) return this.finish();
+      this.fail(error instanceof Error ? error.message : String(error), refused);
+    }
   }
 }

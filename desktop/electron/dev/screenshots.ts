@@ -229,6 +229,7 @@ await shot("drive-shell", { shell: true, drive: "shell", appOrigin: true, theme:
 await shot("drive-shell-signin-builtin", { shell: true, mode: "builtin", drive: "shell-signin-builtin" });
 await shot("drive-shell-signin-access", { shell: true, mode: "access", drive: "shell-signin-access" });
 await shot("drive-shell-offline", { shell: true, drive: "shell-offline" });
+await shot("drive-shell-mic", { shell: true, drive: "shell-mic", extra: ["--fake-media=denied"] });
 for (const state of ["away", "unreachable"]) await shot(`shell-${state}`, { shell: true, drive: `shell-${state}` });
 for (const theme of ["light", "dark"] as const) for (const place of ["home", "decks", "tabs", "client-settings"]) await shot(`shell-${place}-${theme}`, { shell: true, appOrigin: true, theme, drive: `shell-${place}` });
 for (const place of ["home", "settings", "client-settings", "inbox"]) await shot(`shell-${place}-zh`, { shell: true, lang: "zh", drive: `shell-${place}` });

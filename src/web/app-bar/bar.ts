@@ -6,7 +6,7 @@
  *
  * The page writes this script into its <head> only in a frame named for it, so it runs before the first paint.
  */
-import { BAR_LIMITS, PRESS_MS, type BarItem, type BarOption, EMBEDDER_SLOT, barTheme, pageMessage, readShell, trustsParent } from "../../space/app-bar.ts";
+import { BAR_LIMITS, PRESS_MS, type BarItem, type BarOption, EMBEDDER_SLOT, type MicLending, barTheme, pageMessage, readShell, trustsParent } from "../../space/app-bar.ts";
 
 const OFF = ':disabled, [aria-disabled="true"]';
 const PARTS = "button, a[href], summary, [role=tab], [role=button]";
@@ -189,6 +189,9 @@ const ask = (m: Parameters<typeof pageMessage>[0]) => shell && parent.postMessag
 let asks = 0;
 const picking = new Map<string, HTMLInputElement>();
 const copying = new Map<string, (ok: boolean) => void>();
+const lending = new Map<string, (frame: string | undefined) => void>();
+/** How the shell lends the microphone; none: an older one, which does not. */
+let mic: MicLending | undefined;
 
 const pick = (el: HTMLInputElement): boolean => {
   // A whole folder keeps its paths only when the page's own field picks it.
@@ -229,7 +232,55 @@ const selected = (): string => {
   return field?.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? undefined) ?? "";
 };
 
+/** The frame beside this one that the shell opened, on this very origin, with the microphone. */
+const beside = (name: string): Window | undefined => {
+  for (let i = 0; i < parent.length; i++) {
+    try {
+      if (parent[i]!.name === name) return parent[i];
+    } catch {
+      // another origin's
+    }
+  }
+};
+
+/**
+ * The microphone inside the shell: a package's frame does not have it, and giving it to the frame would load the page
+ * again. So the shell asks the person, opens a second frame of this origin with it, and the page listens through that
+ * one. The page sees an ordinary `getUserMedia` that took as long as the answer. The camera is not lent.
+ */
+function lendMic(media: MediaDevices) {
+  const own = media.getUserMedia.bind(media);
+  const refused = (e: unknown): e is DOMException => (e as DOMException | null)?.name === "NotAllowedError";
+  media.getUserMedia = async (want) => {
+    try {
+      return await own(want);
+    } catch (e) {
+      if (!mic || !refused(e) || !want?.audio || want.video) throw e;
+      if (mic === "own") {
+        ask({ type: "refused", reason: e.message.slice(0, BAR_LIMITS.reason) });
+        throw e;
+      }
+      const frame = await new Promise<string | undefined>((done) => {
+        const id = `a${++asks}`;
+        lending.set(id, done);
+        ask({ type: "mic", id });
+      });
+      const lent = frame && beside(frame)?.navigator.mediaDevices;
+      if (!lent) throw e;
+      try {
+        // Its tracks in a stream of this page's own, so `instanceof` holds.
+        return new MediaStream((await lent.getUserMedia(want)).getTracks());
+      } catch (no) {
+        if (refused(no)) ask({ type: "refused", reason: no.message.slice(0, BAR_LIMITS.reason) });
+        const { message, name } = no as DOMException;
+        throw new DOMException(message, name);
+      }
+    }
+  };
+}
+
 function help() {
+  if (navigator.mediaDevices) lendMic(navigator.mediaDevices);
   HTMLElement.prototype.focus = function (options) {
     focusOf.call(this, options);
     wantCaret(this);
@@ -283,6 +334,7 @@ addEventListener("message", (e) => {
     if (!shell) new MutationObserver(soon).observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "hidden", "disabled", "title", "placeholder", "href", "aria-label", "aria-pressed", "aria-selected", "aria-current", "aria-disabled", "role", "data-space-item"] });
     clearTimeout(wait);
     shell = e.origin;
+    mic = m.mic;
     told = "";
     root.dataset.bar = "space";
     look = { lang: m.lang, theme: m.theme };
@@ -292,6 +344,10 @@ addEventListener("message", (e) => {
   if (m.type === "copied") {
     copying.get(m.id)?.(m.ok);
     return void copying.delete(m.id);
+  }
+  if (m.type === "mic") {
+    lending.get(m.id)?.(m.frame);
+    return void lending.delete(m.id);
   }
   if (m.type === "files") {
     const field = picking.get(m.id);

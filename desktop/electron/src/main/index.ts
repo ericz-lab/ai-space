@@ -41,7 +41,8 @@ import { handleScheme, registerScheme } from "./protocol.ts";
 import { selftest } from "./drive/selftest.ts";
 import { screenshot } from "./drive/screenshot.ts";
 import { within } from "./drive/helpers.ts";
-import { guardPermissions, type Space, Spaces, useFakeMicrophone } from "./spaces.ts";
+import { followMicrophone, MIC_BLOCKED, sayBlocked, useFakeMicrophone } from "./microphone.ts";
+import { guardPermissions, type Space, Spaces } from "./spaces.ts";
 import { StateHub } from "./state.ts";
 import { pastAccess } from "./monitor.ts";
 import { SIGNIN_TAB, Views } from "./views.ts";
@@ -83,7 +84,7 @@ if (flags.lang) app.commandLine.appendSwitch("lang", flags.lang === "zh" ? "zh-C
 app.commandLine.appendSwitch("disable-features", "ThirdPartyStoragePartitioning");
 if (flags.fakeMedia) {
   app.commandLine.appendSwitch("use-fake-device-for-media-stream");
-  useFakeMicrophone();
+  useFakeMicrophone(!flags.fakeMicDenied);
 }
 registerScheme();
 
@@ -206,6 +207,9 @@ const views = new Views({
   // The one link the shell's page has for the client itself (src/web/SettingsNav.tsx).
   clientLink: (url) => {
     if (/^aispace:\/\/settings\/?$/i.test(url)) openSettings();
+    // The one message for a refused microphone (src/web/mic.ts).
+    if (/^aispace:\/\/microphone\/?$/i.test(url)) mic.open();
+    if (/^aispace:\/\/restart\/?$/i.test(url)) mic.restart();
     // The Space's name in the top the shell draws: its menu, under it.
     const at = /^aispace:\/\/spaces\/?\?x=(\d{1,5})&y=(\d{1,5})$/i.exec(url);
     const zoom = selected ? views.shellZoom(selected) : 1;
@@ -222,6 +226,7 @@ const views = new Views({
     noPet: !!(hub.get().features.deskPet as { panelPetHidden?: boolean } | undefined)?.panelPetHidden,
   }),
   shellWindow: (connId) => shellTop(connId),
+  shellMic: () => mic.state,
   shellSaid: (connId, say, picked) => {
     const was = shellSays.get(connId.toLowerCase());
     shellSays.set(connId.toLowerCase(), say);
@@ -247,6 +252,7 @@ const views = new Views({
     go(back && (!was || views.list(selected).some((x) => x.id === was)) ? back : "/");
   },
 });
+const mic = followMicrophone({ platform, quiet, log: say, quit: () => runCommand("quit"), changed: () => views.shellMic() });
 /** The route shown before a tab was opened: where the window goes back to when the tab only carried a download. */
 const tabBack = new Map<string, string>();
 
@@ -727,7 +733,10 @@ function openMainWindow(): void {
   };
   for (const ev of ["enter-full-screen", "leave-full-screen", "maximize", "unmaximize", "restore"] as const) w.on(ev as "maximize", looks);
   // Back to the window (from another app, Quick Chat, the browser): what changed elsewhere is read again.
-  w.on("focus", () => freshen(selected));
+  w.on("focus", () => {
+    freshen(selected);
+    mic.returned();
+  });
   w.webContents.on("zoom-changed", () => setTimeout(looks, 0));
   w.webContents.on("did-finish-load", () => {
     if (flags.zoom) w.webContents.setZoomFactor(flags.zoom);
@@ -796,6 +805,7 @@ function shownTab(): string | undefined {
   return r.startsWith("/app/") ? decodeURIComponent(r.slice(5)) : undefined;
 }
 
+register(MIC_BLOCKED, () => sayBlocked(mic, ctx, quiet));
 register("about", () => app.showAboutPanel());
 // Settings… (the app menu, ⌘, , the tray): Settings at the client's own sections.
 register("preferences", () => openSettings());

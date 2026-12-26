@@ -73,6 +73,13 @@ the bundled page instead, on the `aispace-ui` scheme, none of them would work.
   (`target=_blank`, `window.open`, "Open in a new tab") is a tab of the client, another site the browser.
 - **The Space menu** has All Apps in place of Library, Back and Forward in place of the two page items,
   New Conversation in place of Chat, and no Screens, New Screen or Web Panel.
+- <a id="the-microphone"></a>**The microphone.** The client lends it to the Space's page and to the apps that page frames, a
+  package of a Space on this computer (`http://<app>-<label>.localhost:<port>`) among them; whether an app may
+  ask is the Space's rule ([permissions.md](permissions.md#the-microphone)). When the system keeps it, the client says
+  so on the page's `<html>`, `data-client-mic` (`denied`; `restart` when it is still refused after the person was at the
+  switch, since macOS may give it to a new process only; `ok`), and the page's message has the button: `aispace://microphone` opens the
+  system's Microphone page, `aispace://restart` starts the client again. The client never changes the system's switch.
+  Voice in any app and Live Desk, whose overlays take no click, ask the same in a dialog (`src/main/microphone.ts`, `mic-switch.ts`).
 - **The client's own settings** never go to a page of a Space. They are the window's own page
   (`/settings`): ⌘, or Ctrl+comma, the switcher's menu, `aispace://settings`, and the Desktop Client
   row the shell's Settings show in this client (`src/web/SettingsNav.tsx`). The Space's settings are ⇧⌘,.
@@ -1646,7 +1653,8 @@ no fixture for.
     `/?page=` link; the client's settings from the menu and from the shell's Settings; mode and
     language both ways, one pet, and a reload that keeps the place. `shell-signin-builtin`,
     `shell-signin-access` and `shell-offline` are its sign-ins and the Space going away and coming
-    back; `shell-<place>-*` are the pictures;
+    back; `shell-mic` (`--fake-media=denied`, a made-up system that refuses) goes from a refused microphone to the
+    system's page and a restart, neither of them opened; `shell-<place>-*` are the pictures;
   - `language` (`drive-language-zh`, `-system`, no forced language: `--lang` leaves the panel's
     report out): a client saved in Chinese, and one on "system", start in that language; English and
     Chinese picked in turn in Settings, two picks at once, and the client's own setting each change

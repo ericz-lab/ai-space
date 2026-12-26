@@ -24,7 +24,8 @@
  *   --selftest             a visible run checks the window's life, the tray, the menus, links and a
  *                          second launch, prints `[selftest] ok|fail …` and quits (dev/lifecycle.ts)
  *   --fake-media           a made-up microphone (Chromium's fake device), granted without asking the
- *                          system: the voice flow records without a person or a permission prompt
+ *                          system: the voice flow records without a person or a permission prompt;
+ *                          `--fake-media=denied`: the made-up system refuses it
  *   --local-ports=<p,…>    the ports the first launch asks on this computer instead of the workspace's
  *   --payload=<dir>        the Server payload (an archive and its payload.json) to install from, instead
  *                          of the one in the package's resources/space/ (a development run has none:
@@ -74,6 +75,8 @@ export type Flags = {
   devtools: boolean;
   hidden: boolean;
   fakeMedia: boolean;
+  /** `--fake-media=denied`: the made-up system keeps it. */
+  fakeMicDenied: boolean;
   selftest: boolean;
   dictate: boolean;
   note: boolean;
@@ -121,7 +124,8 @@ export function parseFlags(argv: readonly string[]): Flags {
     ...(value("downloads") ? { downloads: value("downloads") } : {}),
     devtools: has("devtools"),
     hidden: has("hidden"),
-    fakeMedia: has("fake-media"),
+    fakeMedia: has("fake-media") || value("fake-media") === "denied",
+    fakeMicDenied: value("fake-media") === "denied",
     selftest: has("selftest"),
     dictate: has("dictate"),
     note: has("note"),

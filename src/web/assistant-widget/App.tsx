@@ -198,7 +198,7 @@ export function Assistant(props: {
         const at = caret.current;
         requestAnimationFrame(() => { const box = inputRef.current; if (box) { box.focus(); if (at !== null) box.setSelectionRange(at, at); } });
       }
-    }, (msg) => setVoiceError(t("micFailed", { msg }))));
+    }, (msg, refused) => setVoiceError(refused ? t(parent === window ? "micBlocked" : "micRefused") : t("micFailed", { msg }))));
     void d.start();
   };
   useEffect(() => () => dictation.current?.dispose(), []);

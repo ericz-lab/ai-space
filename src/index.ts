@@ -30,6 +30,7 @@ import { TeamStore } from "./space/team/store.ts";
 import { createTeamRoutes } from "./space/team/api.ts";
 import { PermissionStore } from "./space/permissions/store.ts";
 import { PermissionService } from "./space/permissions/service.ts";
+import { MicStore, createMicrophoneRoutes } from "./space/permissions/microphone.ts";
 import { createPermissionRoutes } from "./space/permissions/api.ts";
 import { policySubjects } from "./space/permissions/subjects.ts";
 import { appRules, elsewhereRoutes } from "./space/permissions/app-rules.ts";
@@ -175,6 +176,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     await packageRuntime.register(installed);
     await registerPackage?.(installed.dir);
   };
+  const microphones = new MicStore(store.db);
   // The conversations apps start (docs/talks.md); the service is made with the conversations below.
   const talkStore = new TalkStore(store.db);
   let talks: TalkService | undefined;
@@ -186,7 +188,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     forget: (app) => packageRuntime.forget(app),
     remove: async (app) => {
       await packageRuntime.remove(app);
-      scheduler.forget(app); registry.remove(app); bus.forget(app); forgetTalks(app);
+      scheduler.forget(app); registry.remove(app); bus.forget(app); forgetTalks(app); microphones.forget(app);
       await discover();
     },
   });
@@ -1359,6 +1361,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofTree(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_AGENT)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
       ["owner", createIssueRoutes({ issues: orderIssues, orders, store: ordersStore, callerApp })],
       ["owner", createPermissionRoutes({ service: permissions, callerApp })],
+      ["owner", createMicrophoneRoutes({ store: microphones, callerApp })],
       ["owner", createTalkGrantRoutes({ service: talks, callerApp })],
       ["app", createTalkRoutes({ service: talks, callerApp })],
       ["self", talkPages.routes],

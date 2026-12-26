@@ -16,6 +16,7 @@ import * as downloads from "./strings/downloads.ts";
 import * as floatingBall from "./strings/floating-ball.ts";
 import * as liveDesk from "./strings/livedesk.ts";
 import * as localSpace from "./strings/local-space.ts";
+import * as mic from "../../../../src/web/shell/strings/mic.ts";
 import * as notifications from "./strings/notifications.ts";
 import * as permissionHelper from "./strings/permission-helper.ts";
 import * as quickChat from "./strings/quick-chat.ts";
@@ -27,7 +28,7 @@ import * as voice from "./strings/voice.ts";
 export type { Lang };
 
 /** Each feature's words: `import * as <name> from "./strings/<name>.ts"` above and one entry here. */
-const FEATURE_STRINGS = [client, quickChat, quickOrder, shotEditor, notifications, downloads, tray, voice, liveDesk, floatingBall, deskPet, localSpace, permissionHelper] as const;
+const FEATURE_STRINGS = [client, quickChat, quickOrder, shotEditor, notifications, downloads, tray, voice, liveDesk, floatingBall, deskPet, localSpace, permissionHelper, mic] as const;
 
 type TableKey = (typeof FEATURE_STRINGS)[number] extends infer T ? (T extends { en: infer E } ? keyof E : never) : never;
 export type Key = CoreKey | TableKey;

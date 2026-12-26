@@ -34,6 +34,7 @@ import { liveDeskShots } from "../drive/livedesk-shots.ts";
 import { devDrive } from "../drive/selftest-hooks.ts";
 import { LiveDesk, type LiveDeskKey } from "../livedesk.ts";
 import { LiveDeskOverlay } from "../livedesk-overlay.ts";
+import { withWay } from "../microphone.ts";
 import { sessionCookies } from "../protocol.ts";
 import { spaceSocketHeaders, spaceSocketUrl } from "../space-socket.ts";
 import { deferredSocket, headerSocket } from "../voice-space.ts";
@@ -175,7 +176,7 @@ export const liveDeskFeature: Feature = {
         place: (s, d) => overlay.place(s, d),
         hide: (ms) => overlay.hide(ms),
       },
-      mic: { start: (e) => void overlay.startMic(e), stop: () => overlay.stopMic() },
+      mic: { start: (e) => void overlay.startMic(withWay(ctx, e)), stop: () => overlay.stopMic() },
       keys: {
         esc: (on) => hold("Escape", on, () => desk.escape()),
         confirm: (on) => {

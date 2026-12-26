@@ -5,6 +5,7 @@
  * live, the clip is recorded and sent to `/_space/assistant/speech/transcribe` when it stops.
  */
 import { isFields } from "../../space/decode.ts";
+import { isRefusal } from "../mic.ts";
 import { LiveVoice, type VoiceState } from "../voice.ts";
 import type { Speech } from "./rules.ts";
 
@@ -33,7 +34,7 @@ export class Dictation {
   private stream?: MediaStream;
   private disposed = false;
 
-  constructor(private mode: DictationMode, private language: string, private onText: (dictated: string) => void, private onState: (state: VoiceState) => void, private onError: (message: string) => void) {}
+  constructor(private mode: DictationMode, private language: string, private onText: (dictated: string) => void, private onState: (state: VoiceState) => void, private onError: (message: string, refused?: boolean) => void) {}
 
   async start(): Promise<void> {
     if (this.mode === "live") {
@@ -56,7 +57,7 @@ export class Dictation {
       rec.start();
       this.onState("recording");
     } catch (e) {
-      this.onError(e instanceof Error ? e.message : String(e));
+      this.onError(e instanceof Error ? e.message : String(e), isRefusal(e));
       this.onState("idle");
     }
   }
