@@ -294,7 +294,7 @@ Three kinds, from the least freedom to the most:
 
 ## Dashboards
 
-A dashboard is an app of kind `dashboard` with no process, port or source. It is a row in a `dashboards` table (`id`, `title`, `icon`, `items`), listed, pinned and searched like an app. It is also a place, so "put this week's spending next to my todos" said on a dashboard changes that dashboard, through `space dashboard`.
+A dashboard is an app of kind `dashboard` with no process, port or source. It is a row in a `dashboards` table (`id`, `title`, `items`, `layout`), listed, pinned and searched like an app. It is also a place, so "put this week's spending next to my todos" said on a dashboard changes that dashboard, through `space dashboard`.
 
 An item is `{ ref, x, y, w, h }`, and `ref` is one of: an app's widget, a whole app, a made component, a conversation, or a link to another dashboard. A dashboard does not draw inside another one.
 

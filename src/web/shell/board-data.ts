@@ -1,11 +1,11 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { ComponentView } from "../../space/components/types.ts";
-import { type BoardNews, type DashboardItem, type DashboardView, dashboardItem } from "../../space/dashboards/types.ts";
+import { type BoardNews, type DashboardView, dashboardItem, dashboardLayout } from "../../space/dashboards/types.ts";
 import { type Decoder, array, boolean, decodeValue, number, nullable, object, optional, string, tagged, unknown } from "../../space/decode.ts";
 import { type WidgetInfo, getJson } from "../api.ts";
 import { pollWhileVisible } from "../poll.ts";
 import { watchWhileVisible } from "../watch-stream.ts";
-import type { SaveAnswer } from "./board-rules.ts";
+import type { Editable, SaveAnswer } from "./board-rules.ts";
 
 /**
  * What the cards of every open place share: one news stream, the widgets' data, the components and
@@ -132,14 +132,14 @@ export const useComponents = () => useSyncExternalStore(components.subscribe, co
 const boardAnswer = object({
   ok: boolean,
   error: optional(string),
-  dashboard: optional(object({ id: string, title: string, items: array(dashboardItem), createdAt: number, updatedAt: number })),
+  dashboard: optional(object({ id: string, title: string, items: array(dashboardItem), layout: optional(dashboardLayout), createdAt: number, updatedAt: number })),
 });
 const stateAnswer = object({ ok: boolean, error: optional(string), rev: optional(number) });
 
-/** Saves a dashboard's cards and title, made on `base`. */
-export async function saveBoard(base: DashboardView, next: { title: string; items: DashboardItem[] }): Promise<SaveAnswer> {
+/** Saves a dashboard's cards, title and layout, made on `base`. */
+export async function saveBoard(base: DashboardView, next: Editable): Promise<SaveAnswer> {
   try {
-    const r = await fetch(`/api/dashboards/${encodeURIComponent(base.id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...(next.title !== base.title ? { title: next.title } : {}), items: next.items, base: base.updatedAt }) });
+    const r = await fetch(`/api/dashboards/${encodeURIComponent(base.id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...(next.title !== base.title ? { title: next.title } : {}), ...(next.layout && next.layout !== base.layout ? { layout: next.layout } : {}), items: next.items, base: base.updatedAt }) });
     const j = decodeValue(await r.json(), boardAnswer, "dashboard");
     if (j.ok && j.dashboard) return { saved: j.dashboard };
     if (r.status === 409 && j.dashboard) return { newer: j.dashboard };

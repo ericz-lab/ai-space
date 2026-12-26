@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { array, decode } from "../decode.ts";
+import { addMissingColumns } from "../sqlite.ts";
 import { type DashboardItem, type DashboardView, dashboardItem } from "./types.ts";
 
 /** The dashboards and the rail in `space.db` (docs/dashboards.md#data). */
@@ -10,6 +11,7 @@ CREATE TABLE IF NOT EXISTS dashboards (
   title       TEXT NOT NULL,
   items       TEXT NOT NULL,
   agent       TEXT,
+  layout      TEXT,
   created_at  INTEGER NOT NULL,
   updated_at  INTEGER NOT NULL
 );
@@ -19,7 +21,7 @@ CREATE TABLE IF NOT EXISTS dashboard_rail (
 );
 `;
 
-type Row = { id: string; title: string; items: string; agent: string | null; created_at: number; updated_at: number };
+type Row = { id: string; title: string; items: string; agent: string | null; layout: string | null; created_at: number; updated_at: number };
 /** `agent`: whose turn made it; null when the person did. */
 export type Dashboard = DashboardView & { agent: string | null };
 
@@ -28,6 +30,7 @@ const items = array(dashboardItem);
 export class DashboardStore {
   constructor(private readonly db: Database) {
     db.exec(SCHEMA);
+    addMissingColumns(db, "dashboards", { layout: "TEXT" });
   }
 
   /** Oldest first: Home, then in the order they were made. */
@@ -42,8 +45,8 @@ export class DashboardStore {
 
   put(d: Dashboard): void {
     this.db
-      .query("INSERT INTO dashboards (id, title, items, agent, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, items = excluded.items, updated_at = excluded.updated_at")
-      .run(d.id, d.title, JSON.stringify(d.items), d.agent, d.createdAt, d.updatedAt);
+      .query("INSERT INTO dashboards (id, title, items, agent, layout, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, items = excluded.items, layout = excluded.layout, updated_at = excluded.updated_at")
+      .run(d.id, d.title, JSON.stringify(d.items), d.agent, d.layout ?? null, d.createdAt, d.updatedAt);
   }
 
   remove(id: string): void {
@@ -65,4 +68,4 @@ export class DashboardStore {
   }
 }
 
-const view = (r: Row): Dashboard => ({ id: r.id, title: r.title, items: decode(r.items, items, "dashboards.items") satisfies DashboardItem[], agent: r.agent, createdAt: r.created_at, updatedAt: r.updated_at });
+const view = (r: Row): Dashboard => ({ id: r.id, title: r.title, items: decode(r.items, items, "dashboards.items") satisfies DashboardItem[], agent: r.agent, layout: r.layout === "canvas" ? "canvas" : "page", createdAt: r.created_at, updatedAt: r.updated_at });

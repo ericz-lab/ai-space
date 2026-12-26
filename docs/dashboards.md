@@ -92,7 +92,7 @@ space dashboard add home component:3f9a --size 2x3
 | Route | |
 | --- | --- |
 | `GET`, `POST /api/dashboards` | the dashboards and the rail; make one `{title, items?}` |
-| `PATCH`, `DELETE /api/dashboards/:id` | `{title?, items?, base?}` |
+| `PATCH`, `DELETE /api/dashboards/:id` | `{title?, items?, layout?, base?}`, `layout` being `page` or `canvas` |
 | `PUT /api/dashboards/rail` | `{refs}` |
 | `GET /api/dashboards/cards` | the ids of the apps and widgets a card can show |
 | `GET /api/dashboards/watch` | server-sent events: dashboards changed, a component has a new version, a state changed, the interface changed |

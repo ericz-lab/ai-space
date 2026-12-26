@@ -1,8 +1,8 @@
 import type { DashboardItem, DashboardView } from "../../space/dashboards/types.ts";
 
-/** A dashboard's rules without the page: the order on a phone, which apps are live, and what is still to save. Its canvas: canvas-rules.ts. */
+/** A dashboard's rules without the page: the order on a phone, which apps are live, and what is still to save. Its page: page-rules.ts, its canvas: canvas-rules.ts. */
 
-/** A page this narrow (px) shows the cards in one column, in their order, and no canvas. */
+/** A page this narrow (px) shows the cards in one column, in their order, whatever the layout. */
 export const isList = (width: number): boolean => width < 520;
 
 /** `items` with the card `id` at position `to`. */
@@ -24,7 +24,9 @@ export const MAX_LIVE = 4;
 /** The live cards after `id` was opened: the one opened longest ago gives way. */
 export const openLive = (live: string[], id: string): string[] => [...live.filter((x) => x !== id), id].slice(-MAX_LIVE);
 
-export type Edit = (d: { title: string; items: DashboardItem[] }) => { title: string; items: DashboardItem[] };
+/** What the page changes of a dashboard. */
+export type Editable = Pick<DashboardView, "title" | "items" | "layout">;
+export type Edit = (d: Editable) => Editable;
 /** The Server's answer to a save: the new dashboard, the newer one that was there already, a refusal, or no answer. */
 export type SaveAnswer = { saved: DashboardView } | { newer: DashboardView } | { refused: string } | { failed: string };
 
@@ -39,7 +41,7 @@ export class BoardDraft {
 
   constructor(
     private base: DashboardView,
-    private readonly send: (base: DashboardView, next: { title: string; items: DashboardItem[] }) => Promise<SaveAnswer>,
+    private readonly send: (base: DashboardView, next: Editable) => Promise<SaveAnswer>,
     private readonly changed: () => void,
   ) {}
 
@@ -89,7 +91,7 @@ export class BoardDraft {
     return this.error !== null && this.pending.length > 0;
   }
 
-  private apply() {
-    return this.pending.reduce<{ title: string; items: DashboardItem[] }>((d, fn) => fn(d), { title: this.base.title, items: this.base.items });
+  private apply(): Editable {
+    return this.pending.reduce<Editable>((d, fn) => fn(d), { title: this.base.title, items: this.base.items, layout: this.base.layout });
   }
 }
