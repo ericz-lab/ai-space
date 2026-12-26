@@ -71,9 +71,12 @@
 .sh-tool .orders-rail-card { padding: 8px 0; border: 0; border-radius: 0; background: none; }
 .sh-tool .orders-rail-card + .orders-rail-card { border-top: 1px solid var(--hairline); }
 
-/* Settings: rows between hairlines on the sheet, no boxes, the same in every section. */
-.sh-tool.settings .setbody { padding: 24px 32px calc(48px + env(safe-area-inset-bottom)); }
+/* Settings: rows between hairlines on the sheet, no boxes, the same in every section (twice named, over the classic panel's own padding). */
+.sh-tool.settings .setbody.setbody { padding: 24px 32px calc(48px + env(safe-area-inset-bottom)); }
 .sh-tool.settings .setbody > * { width: 100%; max-width: 720px; margin-inline: auto; }
+/* The desktop client's section stands here, in a view of the client's own (ClientPlace.tsx), over whatever the column still holds. */
+.sh-tool.settings :is(.set-client, .setbody:has(+ .set-client)) { grid-area: 1 / 2; min-width: 0; min-height: 0; }
+.set-client > span { outline: none; }
 .sh-tool .package-settings label > .setselect { display: flex; width: 100%; height: var(--ctl-m); border-color: var(--hairline); }
 .sh-tool .setcard .setlink > span:first-child { color: var(--text); font-size: 14px; }
 .sh-tool .setpage-title { margin-block: 0 12px; font-size: 18px; font-weight: 600; color: var(--text); }
@@ -116,7 +119,7 @@
 .sh-tool .orders-hero-ex:hover { border-color: transparent; background: var(--fill-on); }
 .sh-tool .orders-composer { border-radius: 22px; box-shadow: none; }
 
-.phone .sh-tool :is(.orders-side, .develop-side, .setnav) { border-right: 0; }
+.phone .sh-tool :is(.orders-side, .develop-side) { border-right: 0; }
 .sh-tool .develop-head-name { display: none; align-items: center; gap: 10px; font-size: 15px; font-weight: 650; }
 .phone .sh-tool .develop-head-name { display: flex; }
 .phone .sh-tool .develop-head.no-session { border-bottom-color: var(--hairline); }
@@ -126,6 +129,11 @@
 .phone .sh-tool .orders-body .orders-rail { z-index: auto; }
 .phone .sh-tool :is(.orders-main-head, .orders-rail-head) { padding-left: calc(16px + var(--sh-lead)); }
 .phone .sh-tool .develop-main .develop-head { min-height: 52px; padding: 8px 16px 8px calc(20px + var(--sh-lead)); }
-.phone .sh-tool.settings .setlayout { grid-template-columns: minmax(0, 1fr); }
-.phone .sh-tool.settings .setbody { padding: 16px 16px calc(32px + env(safe-area-inset-bottom)); }
+/* The menu keeps its column where there is room for two; on a phone it is a strip over the section (styles.css). */
+@media (max-width: 640px) {
+  .phone .sh-tool .setnav { border-right: 0; }
+  .phone .sh-tool.settings .setlayout { grid-template-columns: minmax(0, 1fr); }
+  .phone .sh-tool.settings :is(.set-client, .setbody:has(+ .set-client)) { grid-area: 2 / 1; }
+  .phone .sh-tool.settings .setbody.setbody { padding: 16px 16px calc(32px + env(safe-area-inset-bottom)); }
+}
 .phone .sh-tool:is(.store, .shortcuts, .desktop) :is(.store-bar, .store-body, .sc-body, .desk-scroll) { padding-inline: 16px; }

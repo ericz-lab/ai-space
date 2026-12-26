@@ -5,7 +5,7 @@ import ModelPreference from "./ModelPreference.tsx";
 import { AccountSettings, loadAuth } from "./Auth.tsx";
 import { CLASSIC, FRONT, PANEL_PATH, SHELL_PATH } from "./front.ts";
 import { pageSection } from "./panel-link.ts";
-import { HOST_EVENT, type HostSlot, hostGroups, hostItem, hostSlots, shownSection, slotKey } from "./settings-host.ts";
+import { HOST_EVENT, type HostGroup, type HostSlot, hostGroups, hostItem, hostSlots, shownSection, slotKey } from "./settings-host.ts";
 import PetField from "./PetField.tsx";
 import Tasks from "./Tasks.tsx";
 import Usage from "./Usage.tsx";
@@ -35,6 +35,9 @@ import ThemeSettings from "./ThemeSettings.tsx";
 
 /** `petBuiltin` is the chosen pet, a name in Pet.tsx `BUILTIN`. */
 export type Prefs = { noPop?: boolean; noPet?: boolean; noWidget?: boolean; petBuiltin?: string };
+
+/** How long the section before stays when the client has not drawn its own: longer than its first load. */
+const CLIENT_LATE_MS = 1_500;
 
 type SettingsPage = "appModels" | "tasks" | "events" | "usage" | "activity";
 
@@ -68,8 +71,9 @@ const HostRows = ({ slot, slots }: { slot: HostSlot; slots: HostSlot[] }) => (sl
  * is drawn (over the launcher, a browser's tab of its own, a host's page), so they all agree.
  * `open` is whether any of them is: an appearance draft is previewed only then, and the account
  * section is looked for each time they open. `pick` shows a section, as the navigation does.
+ * `client` is the desktop client's own group, which the shell reads (shell/client-settings.ts).
  */
-export function useSettings(open: boolean) {
+export function useSettings(open: boolean, client?: HostGroup) {
   // An appearance draft is previewed while the settings are open, whichever section is shown, and dropped when they close.
   useEffect(() => {
     if (!open) previewAppearance(null);
@@ -81,7 +85,8 @@ export function useSettings(open: boolean) {
   }, [open]);
   const sections: SettingsSection[] = ["general", "appearance", "permissions", "models", "gateway", "automation", "feedback", "notifications", "memory", "usage", "status", "packages", ...(hasAccount ? ["account" as const] : [])];
   // What a host adds to the navigation (settings-host.ts; the desktop client's own sections), none in a browser.
-  const [hostSets, setHostSets] = useState(hostGroups);
+  const [hosts, setHostSets] = useState(hostGroups);
+  const hostSets = client ? [...hosts, client] : hosts;
   const [hostRows, setHostRows] = useState(hostSlots);
   useEffect(() => {
     const read = () => {
@@ -157,13 +162,18 @@ export default function Settings(props: {
   /** The shell's rows under Appearance (docs/interface.md), and how a theme set for the whole Space is changed there. */
   interface?: ReactNode;
   onSpaceTheme?: (theme: string | null) => void;
+  /**
+   * A section of the desktop client, which the client draws over this page (shell/ClientPlace.tsx): `draw` keeps its place, `shown`
+   * is the section that is there by now. `awaited`: one was asked for that the client has yet to name.
+   */
+  client?: { draw: (item: string, title: string) => ReactNode; shown: string | null; awaited: boolean };
   /** An entry's title for the App usage page. */
   nameOf: (kind: UsageKind, key: string) => string;
 }) {
   const { state: s, open, onClose, prefs, onTogglePref, ...p } = props;
   const { lang, t } = useLang();
   const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguageSetting>(loadVoiceLanguage);
-  const section = shownSection(s.picked, s.sections, s.hostSets);
+  const section = p.client?.awaited ? "" : shownSection(s.picked, s.sections, s.hostSets);
   const hostShown = hostItem(s.hostSets, section);
   const ownSection = (hostShown ? "general" : section) as SettingsSection;
   const pickLang = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -173,10 +183,8 @@ export default function Settings(props: {
   };
   // A Settings page steps back to its section (an app's tasks to the task list first).
   const back = () => (s.page === "tasks" && s.tasksApp ? s.setTasksApp(null) : s.setPage(null));
-  return (
-    <Window open={open} onClose={onClose} keepMounted size="l" className="panel settings" title={t("settings.title")} onEscape={() => (s.page ? (back(), true) : false)}>
-      <div className="setlayout">
-        <SettingsNav sections={s.sections} current={section} onPick={s.pick} t={t} groups={s.hostSets} />
+  const placed = hostShown && p.client && open ? hostShown.item : null;
+  const body = section === "" || placed ? null : (
         <div className="setbody" key={s.page ?? section}>
           {s.page ? <>
             <BackRow label={s.page === "tasks" && s.tasksApp ? t("tasks.title") : t(SECTION_LABEL[ownSection])} onBack={back} />
@@ -326,6 +334,24 @@ export default function Settings(props: {
           )}
           </>}
         </div>
+  );
+  // What was here stays until the client's section stands over it, so there is no empty moment between the two.
+  const kept = useRef<ReactNode>(null);
+  if (!placed) kept.current = body;
+  else if (p.client?.shown) kept.current = null;
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    setLate(false);
+    if (!placed) return;
+    const timer = setTimeout(() => setLate(true), CLIENT_LATE_MS);
+    return () => clearTimeout(timer);
+  }, [!!placed]);
+  return (
+    <Window open={open} onClose={onClose} keepMounted size="l" className="panel settings" title={t("settings.title")} onEscape={() => (s.page ? (back(), true) : false)}>
+      <div className="setlayout">
+        <SettingsNav sections={s.sections} current={section} onPick={s.pick} t={t} groups={s.hostSets} />
+        {placed ? (late ? null : kept.current) : body}
+        {placed && p.client?.draw(placed.id, placed.title)}
       </div>
     </Window>
   );

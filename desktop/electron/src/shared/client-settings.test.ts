@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { CLIENT_SECTIONS, clientKey, clientSectionOfKey, SETTINGS_TAB_CHANNELS, settingsPlace, settingsRoute, tabSection } from "./client-settings.ts";
+import { SETTINGS_URL, SHELL_URL } from "./scheme.ts";
+import { CLIENT_SECTIONS, clientKey, clientSectionOfKey, mayCall, SETTINGS_TAB_CHANNELS, settingsPlace, settingsRoute, tabSection } from "./client-settings.ts";
 
 test("the client's sections keep the order Preferences had", () => {
   expect([...CLIENT_SECTIONS]).toEqual(["connections", "local-space", "quick-chat", "quick-order", "voice", "live-desk", "floating-ball", "downloads", "notifications", "general", "desk-pet"]);
@@ -29,8 +30,30 @@ test("they open in the Space's Settings tab when it answers, else as the window'
   expect(settingsPlace("ready")).toBe("tab");
   expect(settingsPlace("connecting")).toBe("wait");
   for (const s of ["signin", "unreachable", "incompatible", undefined] as const) expect(settingsPlace(s)).toBe("window");
-  // The new shell is a page of the Space, which never hosts the client's settings.
-  for (const s of ["ready", "connecting"] as const) expect(settingsPlace(s, true)).toBe("window");
+});
+
+test("on the new shell they open in its Settings once it says it has a place for them, else as the window's own page", () => {
+  for (const s of ["ready", "connecting"] as const) {
+    expect(settingsPlace(s, "hosts")).toBe("shell");
+    expect(settingsPlace(s, "loading")).toBe("wait");
+    // An older Server's shell.
+    expect(settingsPlace(s, "none")).toBe("window");
+  }
+  // Where the connection is put right, no page of the Space is needed.
+  for (const s of ["signin", "unreachable", "incompatible", undefined] as const) expect(settingsPlace(s, "hosts")).toBe("window");
+});
+
+test("the settings view may call its sections' channels, the window's page all, any other page none", () => {
+  const view = (channel: string, url = SETTINGS_URL) => mayCall(channel, url, true);
+  for (const c of ["state.get", "settings.set", "connections.remove", "space.signOut", "voice.permission", "clientSettings.open", "clientSettings.drawn", "clientSettings.leave"]) expect(view(c)).toBe(true);
+  for (const c of ["nav.go", "tabs.select", "space.menu", "view.bounds", "window.control", "shell.openExternal", "clientSettings.items", "clientSettings.shown", "direct.confirm"]) expect(view(c)).toBe(false);
+  // The view with another page in it, and the view's page anywhere but in the view.
+  for (const url of [SHELL_URL, "https://space.example.com/", "aispace-ui://space-1/index.html", "about:blank"]) expect(view("state.get", url)).toBe(false);
+  expect(mayCall("state.get", SETTINGS_URL, false)).toBe(false);
+  for (const c of ["nav.go", "state.get", "clientSettings.items"]) {
+    expect(mayCall(c, SHELL_URL, false)).toBe(true);
+    expect(mayCall(c, "https://space.example.com/", false)).toBe(false);
+  }
 });
 
 test("a panel's frame may call only the client's sections' channels, never the window's own", () => {

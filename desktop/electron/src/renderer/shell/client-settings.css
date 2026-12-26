@@ -50,9 +50,26 @@
 .dk-local-msg .actions { margin: 4px 0 0; }
 .dk-local-msg .actions .btn2 { height: var(--ctl-s); padding: 0 12px; font-size: 12px; }
 
-/* The window's own Settings page (no Space to host the group): the panel's Settings in page mode
-   (src/web/styles.css `.page-mode`), filling the body under the bar. */
-.dk-settings-page { position: absolute; inset: 0; display: flex; background: var(--bg); }
-.dk-settings-page > .panel.settings { width: 100%; height: 100%; max-height: none; border: none; border-radius: 0; box-shadow: none; background: var(--panel); }
-.dk-settings-page > .panel.settings > * { width: min(100%, 1080px); align-self: center; box-sizing: border-box; }
 .sethost-rows .dk-host-box { display: contents; }
+
+/* The client's settings in the new shell's look (src/web/shell/tools.css): the view over its Settings page
+   (src/renderer/settings/) and the window's own Settings page under the bar. Neither has a head of its own. */
+.sh.dk-settings { position: absolute; flex-direction: column; }
+.sh.dk-settings::after { display: none; }
+.dk-settings > .sh-tool { flex: 1; min-width: 0; }
+.dk-settings .setlayout { flex: 1; }
+.dk-settings > span { outline: none; }
+.dk-settings .sethost .setnote { margin: 0 0 12px; max-width: 600px; font-size: 13px; line-height: 1.5; }
+.dk-settings .setcard + .setnote { margin-top: 12px; }
+/* What stands in cards of its own on an older Space's page is one list of rows here. */
+.sh.dk-settings .setcard + .setcard { margin-top: 0; border-top: 1px solid var(--hairline); }
+.dk-settings .sethost :is(.voice-subhead, .ornament-subhead) { margin: 32px 0 4px; font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--muted); }
+.dk-settings .voice-label small { font-size: 13px; line-height: 1.5; }
+.dk-settings .voice-state.ok { color: var(--muted); }
+.dk-settings .voice-command { margin-inline: 0; }
+.dk-settings .dk-badge-soft { background: var(--fill-on); color: var(--muted); }
+/* A question is over this part of the window only: a veil of the page's own ground. */
+.sh.dk-settings .overlay::before { background: color-mix(in srgb, var(--bg) 78%, transparent); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.dk-settings .dk-version { text-align: left; }
+.dk-settings .sethost :is(.dk-local-msg, .dk-welcome-msg) { padding: 12px 0; }
+.dk-settings .sethost .dk-form { border: 0; border-radius: 0; background: none; box-shadow: none; }

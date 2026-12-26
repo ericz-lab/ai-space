@@ -21,14 +21,15 @@ import { type Key, pickLang, t as translate, type Vars } from "../shared/i18n.ts
 import { totalUnread } from "../shared/notifications.ts";
 import { buildMenu, type MenuSpec } from "../shared/menu.ts";
 import { appHome, builtinOf, builtinPage, type OpenAction, type OpenContext, openEntry, PAGE_WORDS, type PanelPage, pageFragment, pageTabId, panelUrl, reportedPage, routeUrl, tabFragment } from "../shared/open.ts";
-import { type ClientSection, isClientSection, SETTINGS_TAB, settingsPlace, settingsRoute, tabSection } from "../shared/client-settings.ts";
+import { clientKey, type ClientSection, isClientSection, SETTINGS_TAB, settingsPlace, settingsRoute, tabSection } from "../shared/client-settings.ts";
 import { FILES, nativeDirs, userDataDirs } from "../shared/paths.ts";
 import { asPlatform, safeExternalUrl } from "../shared/platform.ts";
 import { connOfUrl, pathOfSchemeUrl, spaceOrigin } from "../shared/scheme.ts";
 import { DirectCheck } from "./direct.ts";
+import { readItems } from "../shared/settings-view.ts";
 import { applyPatch, parseSettings, serializeSettings, type Settings } from "../shared/settings.ts";
 import { EMPTY_LIVE, writeChangesLive } from "../shared/live.ts";
-import { appRoute, SHELL_TAB, type ShellSay, type ShellWindow } from "../shared/shell-page.ts";
+import { appRoute, sectionRoute, SHELL_TAB, type ShellSay, type ShellWindow } from "../shared/shell-page.ts";
 import type { ClientState, Front } from "../shared/state.ts";
 import { Connections } from "./connections.ts";
 import type { Command, Ctx, PanelCommand } from "./ctx.ts";
@@ -39,6 +40,7 @@ import { FileLog } from "./log.ts";
 import { AutostartLoginItem, DryLoginItem, ElectronLoginItem, type LoginItem } from "./login.ts";
 import { panelScript, shellHash } from "./panel-commands.ts";
 import { handleScheme, registerScheme } from "./protocol.ts";
+import { SettingsView } from "./settings-view.ts";
 import { selftest } from "./drive/selftest.ts";
 import { screenshot } from "./drive/screenshot.ts";
 import { within } from "./drive/helpers.ts";
@@ -108,8 +110,8 @@ let savedLanguage: Settings["language"] = "system";
 const settingsListeners = new Set<(s: Settings, prev: Settings) => void>();
 const settingsFile = new JsonFile<Settings>(join(dirs.config, FILES.settings));
 const connections = new Connections(dirs.config, FILES.connections);
-// The window's own page only (the panel's Settings page reaches the client's settings channels through it: src/renderer/shell/frame-bridge.ts).
-const ipc = new Ipc();
+// The window's own page (an older Space's Settings page reaches the client's settings channels through it: src/renderer/shell/frame-bridge.ts), and the settings view for those channels.
+const ipc = new Ipc(() => settingsView.page());
 const commands = new Map<string, Command>();
 const extraMenu: Record<string, { id: string; label: () => string; shortcut?: string }[]> = {};
 const spaceListeners = new Set<(id: string) => void>();
@@ -184,7 +186,26 @@ const hub = new StateHub({
 });
 let selected: string | undefined;
 
+/** The client's settings over the new shell's Settings page. */
+const settingsView = new SettingsView({
+  preload: join(DIST, "preload.cjs"),
+  platform,
+  devTools: flags.devtools,
+  quiet,
+  log: say,
+  title: () => t("clientSettingsGroup"),
+  onKey: (key) => {
+    if (key === "k" || key === "b") return runPanel({ key, mod: true });
+    if (selected) views.command(selected, SHELL_TAB, key);
+  },
+  openExternal: (url) => external(url),
+  onChange: () => {
+    const section = settingsView.section;
+    if (section && settings.preferencesSection !== section) void ctx.settings.set({ preferencesSection: section });
+  },
+});
 const views = new Views({
+  settings: settingsView,
   platform,
   devTools: flags.devtools,
   quiet,
@@ -209,7 +230,7 @@ const views = new Views({
     const sp = spaces.get(connId);
     if (sp) openTab(sp, { id: `page:${url}`, title: sp.conn.name, url, shell: true });
   },
-  // The links the shell's page has for the client itself (src/web/SettingsNav.tsx, src/web/shell/UpdatePill.tsx).
+  // The links the shell's page has for the client itself (src/web/shell/UpdatePill.tsx; src/web/SettingsNav.tsx where the page has no place for its settings).
   clientLink: (url) => {
     const update = updateLink(url);
     if (update) return runCommand("update.restart", update);
@@ -518,30 +539,38 @@ const clientShown = new Map<string, ClientSection>();
 
 /**
  * The client's own settings at a section, else the one shown last (docs/electron-desktop.md#settings):
- * the Settings tab of the Space on show, at the client's group, when the Space answers; the window's
- * own Settings page (`/settings/<id>`, the client's group alone) when there is no Space, or it wants
- * a sign-in, is out of reach or is not an ai-space. While the Space is still being looked at it waits
- * for the answer (at most five seconds).
+ * in the Settings of the Space on show (the new shell's page, or an older Space's Settings tab) when
+ * the Space answers and has a place for them; the window's own Settings page (`/settings/<id>`, the
+ * client's group alone) when there is no Space, or it wants a sign-in, is out of reach or is not an
+ * ai-space. While the Space or its page is still on the way it waits (at most five seconds).
  */
 function openSettings(section: ClientSection | null = null, tries = 0): void {
   const sp = spaces.get(selected);
-  const place = sp && connections.all().length ? settingsPlace(sp.monitor.status.kind, !!inShell(selected)) : "window";
+  const shell = inShell(selected);
+  const place = sp && connections.all().length ? settingsPlace(sp.monitor.status.kind, shell && settingsView.hosts(views.shellPage(shell.conn.id))) : "window";
   if (place === "wait" && tries < 50) {
+    if (shell) views.openShell(shell);
     setTimeout(() => openSettings(section, tries + 1), 100);
     return;
   }
   if (section && settings.preferencesSection !== section) void ctx.settings.set({ preferencesSection: section });
   // No section named (Settings…): the Desktop Client page's top.
+  if (place === "shell" && shell) {
+    const last = settings.preferencesSection;
+    const to = sectionRoute(clientKey(section ?? (isClientSection(last) ? last : "connections")));
+    void settingsView.prepare().then(() => inShell(selected) === shell && goShell(shell, to));
+    return;
+  }
   if (place === "tab" && sp) return perform({ kind: "page", page: "settings", search: `?page=settings&section=${encodeURIComponent(tabSection(section))}` }, sp.conn.id);
   show(section ? `/settings/${section}` : "/settings");
   showWindow();
 }
 
-/** The client's section on show: in the Settings tab in front, or the window's own Settings page. */
+/** The client's section on show: in the Space's Settings, or the window's own Settings page. */
 function clientSection(): ClientSection | null {
   const r = hub.get().route;
-  // The window's own page shows every card at once: the part asked for, else its first.
   if (r === "/settings" || r.startsWith("/settings/")) return settingsRoute(r)?.section ?? "connections";
+  if (r === "/") return settingsView.section;
   return selected && r === `/app/${encodeURIComponent(SETTINGS_TAB)}` ? (clientShown.get(selected.toLowerCase()) ?? null) : null;
 }
 
@@ -975,7 +1004,7 @@ ipc.handle("nav.go", (_e, route) => {
 function spacesMenu(window: BrowserWindow | null, x: number, y: number): void {
   const items: MenuItemConstructorOptions[] = connections.all().map((c) => ({ label: c.name, type: "checkbox", checked: c.id === selected, click: () => select(c.id) }));
   items.push({ type: "separator" }, { label: t("editConnections"), click: () => openSettings("connections") });
-  // The shell's Settings are the Space's; the client's own are the window's page, led to from here too.
+  // The shell's Settings open where they were left; the client's own are led to from here too.
   if (inShell(selected)) items.push({ label: t("clientSettingsMenu"), click: () => openSettings() });
   Menu.buildFromTemplate(items).popup({ ...(window ? { window } : {}), x: Math.round(Number(x) || 0), y: Math.round(Number(y) || 0) });
 }
@@ -1022,6 +1051,13 @@ ipc.handle("panel.mode", (_e, mode) => takeMode(mode));
 ipc.handle("panel.lang", (_e, l) => takeLang(l));
 ipc.handle("shell.openExternal", (_e, url) => external(String(url)));
 ipc.handle("shot.ready", () => shotReady?.());
+ipc.handle("clientSettings.items", (_e, items) => {
+  const read = readItems(items);
+  if (read) settingsView.setItems(read);
+});
+ipc.handle("clientSettings.open", () => settingsView.open());
+ipc.handle("clientSettings.drawn", (_e, turn) => settingsView.onDrawn(turn));
+ipc.handle("clientSettings.leave", (_e, edge) => settingsView.leave(edge));
 // A panel's Settings page says which of the client's sections it shows (null: none), with its Space (the window's page adds it): remembered as the last one shown.
 ipc.handle("clientSettings.shown", (_e, section, conn) => {
   if (typeof conn !== "string" || !spaces.get(conn)) return;
@@ -1198,7 +1234,10 @@ async function start(): Promise<void> {
   // Started at login (`--hidden`): the window is made but stays hidden until asked for.
   openMainWindow();
   hub.onChange(followTop);
-  hub.onChange((s) => push(win, "state", s));
+  hub.onChange((s) => {
+    push(win, "state", s);
+    push(settingsView.page(), "state", s);
+  });
   go(start === "/signin" ? "/" : start);
   if (start === "/signin") whenLooked(signInTo);
   if (flags.open) openKey(flags.open);

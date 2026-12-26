@@ -47,6 +47,7 @@
         "src/main/index.ts",
         "src/preload/*.ts",
         "src/renderer/shell/index.tsx",
+        "src/renderer/settings/index.tsx",
         "src/renderer/panel/entry.ts",
         "src/renderer/quick-chat/index.tsx",
         "src/renderer/quick-order/index.tsx",

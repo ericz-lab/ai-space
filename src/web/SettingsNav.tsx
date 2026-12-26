@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import type { Key } from "./i18n.ts";
 import { type HostGroup, hostKey, isSectionName } from "./settings-host.ts";
 import { stored } from "./storage.ts";
@@ -65,15 +65,15 @@ export function saveSection(s: string): void {
 /** The desktop client's own settings, a page of its window (docs/electron-desktop.md#a-space-with-the-new-shell): its link is taken by the client. */
 const CLIENT_SETTINGS = "aispace://settings";
 /** The page runs in the desktop client, which marks itself in the user agent (docs/electron-desktop.md). */
-const inDesktopClient = () => typeof navigator !== "undefined" && /\bAISpaceDesktop\//.test(navigator.userAgent ?? "");
+export const inDesktopClient = () => typeof navigator !== "undefined" && /\bAISpaceDesktop\//.test(navigator.userAgent ?? "");
 const clientIcon = <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="2.8" width="12" height="8.4" rx="1.6" /><path d="M8 11.2V13.6M5.4 13.6H10.6" /></svg>;
 
-const hostIcon = (icon?: string) => (icon ? <span className="setnav-icon" aria-hidden="true" style={{ WebkitMaskImage: `url("${icon}")`, maskImage: `url("${icon}")` }} /> : <span className="setnav-icon blank" aria-hidden="true" />);
+export const hostIcon = (icon?: string) => (icon ? <span className="setnav-icon" aria-hidden="true" style={{ WebkitMaskImage: `url("${icon}")`, maskImage: `url("${icon}")` }} /> : <span className="setnav-icon blank" aria-hidden="true" />);
 
 /**
  * The navigation: the Space's own sections, an inline group's items right after them, then each group a host adds (settings-host.ts) under
  * its title, its items with the host's icons (drawn in the text's colour), and the host's note.
- * In the desktop client's view of the shell, which hands its groups to no page of a Space, a row leads to them instead.
+ * In a desktop client that names no sections of its own to the shell (an older one), a row leads to its settings instead.
  * With host groups the Space's sections get a title of their own too, so the two are told apart.
  */
 export function SettingsNav({ sections, current, onPick, t, groups = [] }: { sections: SettingsSection[]; current: string; onPick: (s: string) => void; t: (k: Key) => string; groups?: HostGroup[] }) {
@@ -84,8 +84,13 @@ export function SettingsNav({ sections, current, onPick, t, groups = [] }: { sec
     </button>
   );
   const headed = groups.filter((g) => !g.inline);
+  // A section opened from elsewhere may be further down the list than it shows.
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    nav.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [current, groups.length]);
   return (
-    <nav className={`setnav${headed.length ? " grouped" : ""}`} aria-label={t("settings.title")}>
+    <nav ref={nav} className={`setnav${headed.length ? " grouped" : ""}`} aria-label={t("settings.title")}>
       {headed.length > 0 && sections.length > 0 && <h4 className="setnav-group">{t("settings.group.space")}</h4>}
       {sections.map((s) => item(s, <SectionIcon name={s} />, t(SECTION_LABEL[s])))}
       {groups.filter((g) => g.inline).flatMap((g) => g.items.map((i) => item(hostKey(g.id, i.id), hostIcon(i.icon), i.title)))}

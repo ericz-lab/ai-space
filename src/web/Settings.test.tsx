@@ -20,10 +20,10 @@ const state = (over: Partial<SettingsState> = {}): SettingsState => ({
   pick: noop,
   ...over,
 });
-const render = (s: SettingsState, lang: "en" | "zh" = "en", directByHost?: boolean) =>
+const render = (s: SettingsState, lang: "en" | "zh" = "en", directByHost?: boolean, client?: Parameters<typeof Settings>[0]["client"]) =>
   renderToStaticMarkup(
     <LangContext.Provider value={lang}>
-    <Settings state={s} open onClose={noop} onLang={noop} prefs={{}} onTogglePref={noop} pet="claude" onPet={noop} hiddenWidgets={["w"]} onShowHiddenWidgets={noop} directOpen={false} onDirectOpen={noop} {...(directByHost === undefined ? {} : { directByHost })} meshOpen={false} onMeshOpen={noop} onModelSaved={noop} onPackagesChange={noop} nameOf={(_k, key) => key} />
+    <Settings state={s} open onClose={noop} onLang={noop} prefs={{}} onTogglePref={noop} pet="claude" onPet={noop} hiddenWidgets={["w"]} onShowHiddenWidgets={noop} directOpen={false} onDirectOpen={noop} {...(directByHost === undefined ? {} : { directByHost })} {...(client ? { client } : {})} meshOpen={false} onMeshOpen={noop} onModelSaved={noop} onPackagesChange={noop} nameOf={(_k, key) => key} />
     </LangContext.Provider>,
   );
 const title = (s: SettingsSection) => `<h3 class="setpage-title">${translate("en", SECTION_LABEL[s])}</h3>`;
@@ -68,6 +68,20 @@ test("in the desktop client's view of the shell a row leads to the client's own 
   } finally {
     Object.defineProperty(globalThis, "navigator", { value: nav, configurable: true });
   }
+});
+
+test("a section of the desktop client is a row in the menu and a place on the page, never its content", () => {
+  const hostSets = [{ id: "client", title: "Desktop Client", items: [{ id: "voice", title: "Voice" }] }];
+  const client = { draw: (id: string, name: string) => <i data-place={id}>{name}</i>, shown: null, awaited: false };
+  const html = render(state({ picked: "client:voice", hostSets }), "en", undefined, client);
+  expect(html).toContain('aria-current="page" data-section="client:voice"');
+  expect(html).toContain('<h4 class="setnav-group">Desktop Client</h4>');
+  expect(html).toContain('<i data-place="voice">Voice</i>');
+  expect(html).not.toContain("setpage-title");
+  // Until the client has named its sections, nothing else is shown in the asked one's stead.
+  const awaited = render(state({ picked: "client:voice" }), "en", undefined, { ...client, awaited: true });
+  expect(awaited).not.toContain("setpage-title");
+  expect(awaited).not.toContain("aria-current");
 });
 
 test("a sub-page replaces the section with a back row named after it", () => {

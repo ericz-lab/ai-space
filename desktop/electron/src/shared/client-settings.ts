@@ -6,11 +6,15 @@
  *
  * - In the Settings tab (`aispace-ui://space-<id>/?page=settings`, a page of the panel) a section's
  *   key is `client:<id>`, `?section=client:voice` or the link `#settings=client:voice`.
+ * - On a Space with the new shell they are a group of its Settings page's own menu, each a page of
+ *   its own (`#/settings/client:voice`), drawn by a view of the client's over that page
+ *   (settings-view.ts).
  * - With no Space to host them (none saved, signed out, out of reach, not an ai-space) the same
  *   sections are the window's own page, `/settings/<id>`, the Settings page with only that group.
  * - `/preferences/<id>`, the route of the Preferences these replaced, still leads there.
  */
 import type { SpaceState } from "../core/check.ts";
+import { isSettingsUrl, isShellUrl } from "./scheme.ts";
 
 /**
  * The client's sections, in their order: the headed cards of its one page, "Desktop Client" (each
@@ -60,15 +64,19 @@ export function settingsRoute(route: string): { section: ClientSection | null } 
   return { section: isClientSection(m[1]) ? m[1] : null };
 }
 
+/** The new shell's page as a place for the client's settings: it said it has one, it has none, or it has not loaded yet. */
+export type ShellHosts = "hosts" | "none" | "loading";
+
 /**
  * Where the client's settings open for the Space on show: its Settings tab when the Space answers
  * and is signed in; the window's own page when there is no Space, it wants a sign-in, it cannot be
  * reached or is not an ai-space (there is no Settings page to host them); `wait` while it is still
  * being looked at, so a start with a route does not settle on the window's page for nothing.
- * A Space with the new shell draws its own Settings, a page of the Space that never gets the client's
- * settings bridge: the client's are always the window's page then.
+ * On a Space with the new shell they open in its Settings page once that page has said it has a place
+ * for them (`shell`); an older Server's has none, and `wait` is while it is still loading.
  */
-export function settingsPlace(state: SpaceState["kind"] | undefined, shell = false): "tab" | "window" | "wait" {
+export function settingsPlace(state: SpaceState["kind"] | undefined, shell?: ShellHosts): "tab" | "shell" | "window" | "wait" {
+  if (shell && (state === "ready" || state === "connecting")) return shell === "hosts" ? "shell" : shell === "loading" ? "wait" : "window";
   if (shell) return "window";
   if (state === "ready") return "tab";
   if (state === "connecting") return "wait";
@@ -127,3 +135,9 @@ export const SETTINGS_TAB_CHANNELS: ReadonlySet<string> = new Set([
   "update.openDownload",
   "direct.confirm",
 ]);
+
+/** What the settings view over the new shell may call: the sections' own channels, and what shows it. */
+const SETTINGS_VIEW_CHANNELS: ReadonlySet<string> = new Set([...[...SETTINGS_TAB_CHANNELS].filter((c) => c !== "direct.confirm" && c !== "clientSettings.shown"), "clientSettings.open", "clientSettings.drawn", "clientSettings.leave"]);
+
+/** Whether a page may call a channel: the window's own page all of them, the one settings view (`isView`) its own, no other page any. */
+export const mayCall = (channel: string, url: string, isView: boolean) => (isShellUrl(url) && !isView) || (isView && isSettingsUrl(url) && SETTINGS_VIEW_CHANNELS.has(channel));

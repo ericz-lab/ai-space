@@ -4,7 +4,9 @@
  * `shell-unreachable`, the states where the Space does not simply answer; `shell-mic` (with `--fake-media=denied`), the
  * way from a refused microphone to the system's page; `shell-<place>`, one place for its picture.
  */
-import { webContents } from "electron";
+import { type WebContents, webContents } from "electron";
+import { CLIENT_SECTIONS } from "../../shared/client-settings.ts";
+import { isSettingsUrl } from "../../shared/scheme.ts";
 import { isShellPage, SHELL_TAB } from "../../shared/shell-page.ts";
 import { micAsked } from "../microphone.ts";
 import type { Space } from "../spaces.ts";
@@ -18,6 +20,9 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   const conn = sp.conn.id;
   const page = () => views.tab(conn, SHELL_TAB)?.view.webContents;
   const js = <T>(code: string) => within((page()?.executeJavaScript(code) ?? Promise.resolve(undefined)) as Promise<T>, 4000);
+  /** The view of the client's own settings over the shell's Settings page, and whether it is on the window. */
+  const view = () => webContents.getAllWebContents().find((x) => isSettingsUrl(x.getURL()));
+  const inView = <T>(code: string) => within((view()?.executeJavaScript(code) ?? Promise.resolve(undefined)) as Promise<T>, 4000);
   const text = async () => String(await js("document.body.innerText"));
   const url = () => page()?.getURL() ?? "";
   const hash = () => url().split("#")[1] ?? "";
@@ -102,6 +107,11 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
     const place = name.slice("shell-".length);
     if (place === "settings") runCommand("space-settings");
     else if (place === "client-settings") runCommand("preferences");
+    else if (place === "client-add" || place === "client-remove") {
+      go("/settings/connections");
+      await until(async () => (await inView("!!document.querySelector('[data-client-section=connections]')")) === true);
+      await inView(place === "client-add" ? "document.querySelector('.setlink').click()" : "[...document.querySelectorAll('.dk-conn-actions .btn2')].at(-1).click()");
+    } else if (place.startsWith("client-")) go(`/settings/${place.slice("client-".length)}`);
     else if (place === "inbox") runCommand("inbox");
     else if (place === "search") runCommand("search");
     else if (place === "all") runCommand("home");
@@ -187,17 +197,122 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   await open("/?page=inbox");
   check("an old link", await at("/inbox"), hash());
 
-  // The client's settings, by the menu and by the shell's own link to them.
+  // The client's own settings: sections of the shell's Settings, drawn by the client's view over it.
+  const bounds = () => {
+    const children = d.win()!.contentView.children;
+    const top = children.at(-1) as { webContents?: WebContents } | undefined;
+    const at = children.at(-1)?.getBounds();
+    return at && at.x >= 0 && top?.webContents === view() ? at : null;
+  };
+  // Drawn, not only asked for: the page is told so.
+  const shows = (id: string) => until(async () => hash() === `/settings/client%3A${id}` && !!bounds() && (await inView(`!!document.querySelector('[data-client-section="${id}"]')`)) === true && (await js("JSON.parse(document.documentElement.getAttribute('data-client-settings') || '{}').shown")) === id);
+  const gone = () => until(() => !bounds(), 3000);
+  const pick = (key: string) => personClick(page(), `document.querySelector('.setnav [data-section="${key}"]')`);
   runCommand("preferences");
-  check("client settings", (await until(() => hub.get().route === "/settings")) && (await until(async () => (await d.win()!.webContents.executeJavaScript("!!document.querySelector('[data-client-page]')")) === true)));
-  await d.win()!.webContents.executeJavaScript("document.querySelector('[data-tab=settings] .dk-tab-close').click()");
-  check("and back", await until(() => hub.get().route === "/"));
-  runCommand("space-settings");
-  await until(async () => (await js("!!document.querySelector('.setnav [data-section=desktop-client]')")) === true);
-  await personClick(page(), "document.querySelector('.setnav [data-section=desktop-client]')");
-  check("and from the Space's", await until(() => hub.get().route === "/settings"));
+  check("client settings in the shell", (await shows("general")) && (await barTabs()).length === 3, `${hash()} ${JSON.stringify(bounds())}`);
+  const listed = (await js("[...document.querySelectorAll('.setnav [data-section^=\"client:\"]')].map((e) => e.dataset.section.slice(7))")) as string[];
+  check("all its sections in the menu", listed.join() === CLIENT_SECTIONS.join(), listed.join());
+  check("no other row to them", (await js("!!document.querySelector('.setnav [data-section=desktop-client]')")) === false);
+  const area = (await js("document.querySelector('.set-client').getBoundingClientRect().toJSON()")) as { x: number; y: number; width: number; height: number };
+  const b = bounds();
+  // The page's own view begins under the bar, while tabs beside the shell keep one.
+  area.y += views.tab(conn, SHELL_TAB)!.view.getBounds().y;
+  check("over the content area", !!b && Math.abs(b.x - area.x) <= 1 && Math.abs(b.y - area.y) <= 1 && Math.abs(b.width - area.width) <= 1 && Math.abs(b.height - area.height) <= 1, `${JSON.stringify(b)} ${JSON.stringify(area)}`);
+  const drew: string[] = [];
+  for (const id of CLIENT_SECTIONS) {
+    await pick(`client:${id}`);
+    if ((await shows(id)) && String(await inView("document.querySelector('.setbody').innerText")).length > 20) drew.push(id);
+  }
+  check("each opens", drew.length === CLIENT_SECTIONS.length, drew.join());
+  // Picking in the menu is one place, as for the Space's sections: Back leaves the settings.
+  runCommand("previous-page");
+  check("back out of them", (await at("/inbox")) && (await gone()), hash());
+  runCommand("next-page");
+  check("and forward", await shows(CLIENT_SECTIONS.at(-1)!), hash());
+  await pick("general");
+  check("a Space's section takes its place", (await gone()) && (await until(async () => (await js("!!document.querySelector('.setbody .setcard')")) === true)), hash());
+  onLink("aispace://settings");
+  check("aispace://settings", await shows(CLIENT_SECTIONS.at(-1)!), hash());
+  runCommand("previous-page");
+  check("back to the Space's section", (await at("/settings/general")) && (await gone()), hash());
+  go("/settings/voice");
+  check("a section by its name", await shows("voice"), hash());
+  runCommand("search");
+  check("nothing under a dialog", await gone());
+  await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  check("there again after it", await shows("voice"));
+  await personClick(page(), "document.querySelector('.sh-space')");
+  await sleep(700);
+  check("the client's own menu is not its to see", !!bounds());
+  d.win()!.webContents.focus();
+
+  // What the page says is not more than where and which.
+  const say = (v: string) => js(`document.documentElement.setAttribute('data-client-settings-place', ${JSON.stringify(v)})`);
+  const at0 = { section: "voice", left: 512, top: 44, right: 0, bottom: 0, focus: 0, end: false };
+  for (const [what, bad] of [["a sliver", { ...at0, left: 1270 }], ["outside", { ...at0, left: -400 }], ["no such section", { ...at0, section: "passwords" }]] as const) {
+    await say(JSON.stringify(bad));
+    check(`a page that says ${what}`, await gone());
+    await say(JSON.stringify(at0));
+    await shows("voice");
+  }
+  const refused = async (call: string) => String(await inView(`window.space.invoke(${call}).then((r) => r?.error === 'not allowed' ? 'refused' : 'allowed')`));
+  const calls = [await refused("'nav.go', '/'"), await refused("'direct.confirm', []"), await refused("'state.get'")].join();
+  check("the view calls for settings only", calls === "refused,refused,allowed", calls);
+  check("the page still has no bridge", (await js("typeof window.space")) === "undefined");
+
+  // A press right after it moved is dropped; a moment later it counts.
+  const tray = () => d.settings().menuBar;
+  await pick("client:general");
+  await shows("general");
+  const had0 = tray();
+  const press = () => inView("(() => { const r = document.querySelector('[role=switch]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()").then((at) => cdpClick(view()!, at as [number, number]));
+  await sleep(600);
+  await press();
+  check("a switch in it", await until(() => tray() !== had0));
+  await press();
+  await until(() => tray() === had0);
+
+  // The page's text size (interface.css) and zoom are the view's too, and it still stands exactly over the area.
+  const fits = async () => {
+    const r = (await js("document.querySelector('.set-client').getBoundingClientRect().toJSON()")) as { x: number; width: number };
+    const z = page()!.getZoomFactor();
+    const v = bounds();
+    return !!v && Math.abs(v.x - r.x * z) <= 2 && Math.abs(v.width - r.width * z) <= 2;
+  };
+  const textAt = (size: string) => js(`document.documentElement.style.${size ? `setProperty('--sh-text', '${size}')` : "removeProperty('--sh-text')"}`);
+  const scale = () => inView("getComputedStyle(document.documentElement).zoom");
+  await textAt("1.25");
+  check("the page's text size", (await until(async () => String(await scale()) === "1.25")) && (await until(fits, 2000)), `${await scale()} ${JSON.stringify(bounds())}`);
+  await textAt("");
+  await until(async () => String(await scale()) === "1");
+  page()!.setZoomFactor(1.2);
+  page()!.emit("zoom-changed", {}, "in");
+  check("and its zoom", (await until(() => Math.abs(view()!.getZoomFactor() - 1.2) < 0.01)) && (await until(fits, 2000)), `${view()!.getZoomFactor()} ${JSON.stringify(bounds())}`);
+  page()!.setZoomFactor(1);
+  page()!.emit("zoom-changed", {}, "out");
+  await until(() => Math.abs(view()!.getZoomFactor() - 1) < 0.01);
+
+  // The keyboard goes in at one end of the view and out at the other.
+  const tab = async (wc: WebContents, back = false) => {
+    for (const type of ["keyDown", "keyUp"] as const) wc.sendInputEvent({ type, keyCode: "Tab", modifiers: back ? ["shift"] : [] });
+    await sleep(250);
+  };
+  const focused = () => js("document.activeElement?.dataset.section ?? document.activeElement?.dataset.clientSettingsEdge ?? document.activeElement?.className");
+  page()!.focus();
+  await js("document.querySelector('.setnav [data-section=\"client:desk-pet\"]').focus()");
+  await tab(page()!);
+  check("Tab goes into it", (await until(async () => (await inView("document.activeElement?.getAttribute('role')")) === "switch", 2000)), `${await focused()} / ${await inView("document.activeElement?.tagName")}`);
+  await tab(view()!, true);
+  check("and Shift+Tab out of it", await until(async () => (await focused()) === "client:desk-pet", 2000), String(await focused()));
+
+  // A reload draws the page anew: the view goes with the old one and comes with the new.
+  let went = false;
+  page()!.once("did-navigate", () => (went = !bounds()));
+  runCommand("reload");
+  check("it goes with the page", await until(() => went));
+  check("and comes with it", await shows("general"), hash());
   onLink("aispace://inbox");
-  await at("/inbox");
+  check("and leaves with it", (await at("/inbox")) && (await gone()));
 
   // The mode and the language both ways, and the pet.
   await ctx.settings.set({ language: "zh" });

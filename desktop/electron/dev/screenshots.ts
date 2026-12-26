@@ -24,6 +24,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { buildElectron } from "../build.ts";
+import { CLIENT_SECTIONS } from "../src/shared/client-settings.ts";
 import { type FakeMode, startFakeSpace } from "./fake-space.ts";
 import { captureTargets } from "./fake-voice.ts";
 import { stubPayload } from "./stub-payload.ts";
@@ -233,6 +234,12 @@ await shot("drive-shell-mic", { shell: true, drive: "shell-mic", extra: ["--fake
 for (const state of ["away", "unreachable"]) await shot(`shell-${state}`, { shell: true, drive: `shell-${state}` });
 for (const theme of ["light", "dark"] as const) for (const place of ["home", "decks", "tabs", "client-settings"]) await shot(`shell-${place}-${theme}`, { shell: true, appOrigin: true, theme, drive: `shell-${place}` });
 for (const place of ["home", "settings", "client-settings", "inbox"]) await shot(`shell-${place}-zh`, { shell: true, lang: "zh", drive: `shell-${place}` });
+// Each section of the client's settings in the shell's Settings page, and the narrowest window.
+for (const theme of ["light", "dark"] as const)
+  for (const l of ["en", "zh"] as const)
+    for (const id of CLIENT_SECTIONS) await shot(`shell-client-${id}-${theme}-${l}`, { shell: true, theme, lang: l, drive: `shell-client-${id}`, two: id === "connections" });
+for (const state of ["add", "remove"]) await shot(`shell-client-${state}-zh`, { shell: true, lang: "zh", drive: `shell-client-${state}`, two: true });
+for (const id of ["connections", "voice"]) await shot(`shell-client-${id}-narrow`, { shell: true, lang: "zh", drive: `shell-client-${id}`, size: "820x620" });
 await shot("shell-narrow", { shell: true, drive: "shell-home", size: "820x620" });
 for (const platform of ["win32", "linux"] as const) await shot(`shell-tabs-${platform}`, { shell: true, platform, drive: "shell-tabs" });
 await shot("drive-signin-builtin", { mode: "builtin", drive: "signin-builtin" });

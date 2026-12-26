@@ -23,7 +23,7 @@
  * whose process ends is loaded again after a wait (core's `crashReload`). Certificate errors are
  * never bypassed.
  */
-import { type BrowserWindow, type HandlerDetails, type NativeImage, type WebContents, WebContentsView, type WindowOpenHandlerResponse } from "electron";
+import { type BrowserWindow, type HandlerDetails, type NativeImage, screen, type WebContents, WebContentsView, type WindowOpenHandlerResponse } from "electron";
 import { crashReload } from "../core/navigation.ts";
 import { origin, sameOrigin } from "../core/url.ts";
 import { carrierAction } from "../shared/downloads.ts";
@@ -47,6 +47,7 @@ import type { Platform } from "../shared/platform.ts";
 import type { TabView } from "../shared/state.ts";
 import { panelScript } from "./panel-commands.ts";
 import { type Followed, followShell, type FollowOptions } from "./shell-page.ts";
+import type { SettingsView } from "./settings-view.ts";
 import type { Space } from "./spaces.ts";
 
 export const SIGNIN_TAB = "signin";
@@ -118,6 +119,8 @@ export type ViewsOptions = {
    */
   panelLink?: (connId: string, url: string) => boolean;
   openExternal: (url: string) => void;
+  /** The client's settings, laid over a shell in front that has a place for them. */
+  settings: SettingsView;
   /** A page tab's ✕ or Reload in the bar: the panel's document closes that page, or mounts it afresh (src/main/index.ts). */
   /** A page of the shell asked for in a tab of its own (a link opened that way), and the client's settings by their link. */
   shellTab: (connId: string, url: string) => void;
@@ -457,7 +460,7 @@ export class Views {
   /** The shell in front has the keyboard, as the panel's frame had: its own keys work without a click first. */
   focusShell(): void {
     const t = this.active;
-    if (t?.id === SHELL_TAB && this.attached === t.view && this.alive(t) && !this.o.quiet && this.win?.isFocused()) t.view.webContents.focus();
+    if (t?.id === SHELL_TAB && this.attached === t.view && this.alive(t) && !this.o.quiet && this.win?.isFocused() && !this.o.settings.focus()) t.view.webContents.focus();
   }
 
   setBounds(rect: Rect | null): void {
@@ -530,7 +533,13 @@ export class Views {
   async capture(): Promise<{ image: NativeImage; rect: Rect } | null> {
     const tab = this.active;
     if (!tab || this.attached !== tab.view || !this.alive(tab)) return null;
-    return { image: await tab.view.webContents.capturePage(), rect: tab.view.getBounds() };
+    return { image: await this.picture(tab), rect: tab.view.getBounds() };
+  }
+
+  /** The page of the tab in front as it is seen, with the client's settings where they stand over it. */
+  private async picture(tab: Tab): Promise<NativeImage> {
+    const own = await tab.view.webContents.capturePage();
+    return tab.id === SHELL_TAB && this.win ? this.o.settings.picture(own, screen.getDisplayMatching(this.win.getBounds()).scaleFactor) : own;
   }
 
   retheme(): void {
@@ -788,6 +797,7 @@ export class Views {
     const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
     if (t.shell) {
       tab.shell = followShell(wc, { space: space.conn.url, connId: space.conn.id, wants: this.o.shellWants, window: () => (t.id === SHELL_TAB ? this.o.shellWindow(space.conn.id) : null), mic: this.o.shellMic, update: this.o.shellUpdate, said: (...said) => this.o.shellSaid(space.conn.id, ...said) });
+      if (t.id === SHELL_TAB) this.o.settings.follow(wc, space.conn.url);
       this.shellRules(space, tab, wc, leave);
     } else this.appRules(space, tab, wc, t, leave);
     this.tintOf(tab, wc);
@@ -960,7 +970,7 @@ export class Views {
   async freeze(): Promise<string | null> {
     const tab = this.active;
     if (!tab || tab.problem || !this.alive(tab) || !this.attached || this.attached !== tab.view || this.leaving) return null;
-    const shot = await tab.view.webContents.capturePage().catch(() => null);
+    const shot = await this.picture(tab).catch(() => null);
     if (!shot || shot.isEmpty()) return null;
     return shot.toDataURL();
   }
@@ -1022,6 +1032,8 @@ export class Views {
       }
       this.closePage(t);
     }
+    const shell = [...this.shells.values()].find((t) => t.view === this.attached);
+    this.o.settings.under(win && shell && !shell.fullscreen && this.alive(shell) ? { win, wc: shell.view.webContents, bounds: shell.view.getBounds() } : null);
     for (const w of this.waiters.splice(0)) w();
   }
 

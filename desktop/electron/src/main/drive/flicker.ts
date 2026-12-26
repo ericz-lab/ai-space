@@ -105,7 +105,7 @@ export async function record(win: BrowserWindow, barPts: number): Promise<Record
 }
 
 /** A recorded picture as a PNG (the recorder's RGBA as the BGRA a native image takes). */
-function png(f: Frame): Buffer {
+export function png(f: Frame): Buffer {
   const bgra = Buffer.alloc(f.px.length);
   for (let i = 0; i < f.px.length; i += 4) {
     bgra[i] = f.px[i + 2]!;

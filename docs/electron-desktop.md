@@ -80,9 +80,9 @@ the bundled page instead, on the `aispace-ui` scheme, none of them would work.
   switch, since macOS may give it to a new process only; `ok`), and the page's message has the button: `aispace://microphone` opens the
   system's Microphone page, `aispace://restart` starts the client again. The client never changes the system's switch.
   Voice in any app and Live Desk, whose overlays take no click, ask the same in a dialog (`src/main/microphone.ts`, `mic-switch.ts`).
-- **The client's own settings** never go to a page of a Space. They are the window's own page
-  (`/settings`): ⌘, or Ctrl+comma, the switcher's menu, `aispace://settings`, and the Desktop Client
-  row the shell's Settings show in this client (`src/web/SettingsNav.tsx`). The Space's settings are ⇧⌘,.
+- **The client's own settings** stand in the shell's Settings, under their own title, and what is in
+  them never goes to the page: [Settings in the shell](#settings-in-the-shell). ⌘, or Ctrl+comma, the
+  switcher's menu, the tray and `aispace://settings` lead there. The Space's settings are ⇧⌘,.
 - **In step without a bridge** (`src/shared/shell-page.ts`, `src/main/shell-page.ts`). The client runs
   a small script in the page, as DevTools would. The client's mode and language are written where the
   page keeps its own; the page's look, mode, language and voice language are read at each change and
@@ -734,8 +734,8 @@ The client has one settings place: the panel's own Settings page in the Settings
 Space's sections, as in a browser, plus one item at the end, **Desktop Client** (桌面客户端), in the
 client only. That item is one scrolling page: a note that these settings belong to this computer,
 a row of chips that jump to each part, then one headed card group per part, in this order. They are
-kept in `desktop-settings.json`. Over [the new shell](#a-space-with-the-new-shell) it is the window's
-own page.
+kept in `desktop-settings.json`. In a Space with the new shell each part is a page of its own beside
+the Space's sections: [Settings in the shell](#settings-in-the-shell).
 - **Connections**: the list, Make Default, Sign Out, Edit, Add, and Remove with "also remove its
   saved sign-in".
 - **This Computer's Space**: the Server on this computer
@@ -798,8 +798,9 @@ The Settings tile and the app menu's Space Settings (⌘⇧,) open the same tab 
 panel showed last, as in a browser.
 
 **With no Space to host it.** This covers no Space saved, the Space wanting a sign-in, out of
-reach, or not an ai-space. The same ways in open the window's own Settings page
-(`/settings/<id>`): the same layout, the Desktop Client item alone. Its page then also holds what
+reach, or not an ai-space, and a new shell of an older Server, which has no place for them. The same
+ways in open the window's own Settings page (`/settings/<id>`): the same look, the client's sections
+alone in the menu, one page each. It then also holds what
 lives in the Space's sections otherwise (language with "follow system", appearance, voice
 language, the desk pet), so nothing is out of reach. This keeps
 Connections (add a Space, sign in again) and This Computer's Space (start the Server) reachable
@@ -808,6 +809,51 @@ bar has no Settings button: on Windows and Linux the window has no frame and no 
 pointer's ways there are the tray's Settings…, the Space menu's Edit Connections and the Settings
 tile, and Ctrl+, the keyboard's. While the Space is still being
 looked at, the client waits for the answer, for up to five seconds (`settingsPlace`).
+
+### Settings in the shell
+
+The Settings page of [the new shell](#a-space-with-the-new-shell) lists the client's sections under
+the Space's, below the title Desktop Client (桌面客户端), in the same rows. Each is a page of its own,
+with an address (`#/settings/client:voice`). The rail, the head and the menu are the page's and stay.
+A browser shows none of it.
+
+**Who draws what.** These settings hold the connections, the sign-outs, the Server on this computer
+and the system permissions, and the page may be a remote machine's. So the page gets the sections'
+names and icons only. What is in a section is drawn by the client in a view of its own
+(`aispace-ui://settings/`, `src/renderer/settings/`, the same sections as the window's own page),
+which the main process lays over the page's content area (`src/main/settings-view.ts`). The view
+wears the page's theme, scheme, text size, zoom and language.
+
+**What the two say**, in attributes of the page's `<html>`, with no bridge and no channel
+(`src/web/shell/client-settings.ts`, `src/shared/settings-view.ts`):
+- `data-client-settings`, written by the client: the title, the sections, and the one on show.
+- `data-client-settings-place`, written by the page: empty for "I have a place, none is open", else
+  the section and the area, as distances from the page's edges. A page that has not written it
+  1.5 s after it was ready is an older Server's, and the settings open as the window's own page. An
+  older client writes nothing, and the page keeps its one Desktop Client row, a link to
+  `aispace://settings`.
+
+**What the page cannot do.**
+- Its word is taken only in its shape, for a section that exists. The area is clamped to the page's
+  own; under 320 × 200 the view is not shown.
+- A press, Enter or Space in the view does nothing for 350 ms after it came, moved or changed its
+  section, so a page cannot lead a click meant for itself onto a setting.
+- The channels answer the window's page and this view's main frame only, the view for a list of its
+  own (`mayCall` in `src/shared/client-settings.ts`); anything else gets "not allowed". The view goes
+  nowhere but its own address.
+
+**When it makes way.** A view always draws over the page. So it goes when a dialog, a menu, the
+search or the drawer stands over the area (`ClientPlace.tsx` looks for them; the area is empty until
+they close), and when the page leaves the section, loads again, crashes or is no longer in front. A notice
+at the foot only shortens it. What was typed in the view is there when it comes back.
+
+**No flash.** The view stands there clear until its page has drawn the section; until then the page
+keeps what it had there, and takes it away once the client says the section is on show. It leaves
+after the page has drawn what comes next. Put aside, it stays on the window past its edge, as a view
+off the window is slowed and would be late.
+
+**The keyboard.** Tab goes from the menu into the view and out at its other end, both ways: the page has a
+stop at each end of the place. ⌘K and ⌘B in the view are the page's, the window's own keys the window's.
 
 ### Quick Chat
 
@@ -1752,7 +1798,10 @@ no fixture for.
   while it is driven, with the pointer through CDP, through every change of page: each built-in
   opened from its tile (first and again), an app's tab, a tab to the Library (the menu) and to the
   Panel (the bar), the Library and the Panel (home's left edge, the bar), one tab to another, a tab closed with ✕; in dark and light with a wallpaper theme, and
-  again with every answer of the fake Space 300 ms late. Each frame after an action is the picture
+  again with every answer of the fake Space 300 ms late. The runs named `settings-*`
+  (`src/main/drive/flicker-settings.ts`) do the same with the client's settings in the shell: from a
+  Space's section to one of the client's, between two of them, to another page and Back; they first
+  check that the recorder sees that area empty for 50 ms. `--only='^settings-dark$'` runs one. Each frame after an action is the picture
   before, the picture after, between the two (a cross-fade), or a flash: `flat` (one colour) or
   `foreign` (anything else); the panel's own slide between its pages is allowed 450 ms. It first
   checks that the recorder sees flashes of 25 ms drawn on purpose in the window's page and in a tab

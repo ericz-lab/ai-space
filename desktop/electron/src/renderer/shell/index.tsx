@@ -8,6 +8,8 @@ import { createRoot } from "react-dom/client";
 import type { ClientState } from "../../shared/state.ts";
 import { routeOf } from "../routes.tsx";
 import { space, StateContext, words } from "./bridge.ts";
+import { clientItems } from "./ClientSettings.tsx";
+import { useLook } from "./look.ts";
 import { keepLook, lookOf, usePanelReport } from "./panel-reports.ts";
 import { Panels } from "./Panels.tsx";
 import "./frame-bridge.ts";
@@ -29,19 +31,7 @@ function Shell() {
   useEffect(() => {
     if (own && s?.selected) keepLook(s.selected, own);
   }, [s?.selected, own]);
-  const painted = useRef<string[]>([]);
-  useEffect(() => {
-    if (!s) return;
-    const root = document.documentElement;
-    const scheme = look?.scheme ?? (s.dark ? "dark" : "light");
-    for (const k of painted.current) if (!look || !(k in look.vars)) root.style.removeProperty(k);
-    for (const [k, v] of Object.entries(look?.vars ?? {})) root.style.setProperty(k, v);
-    painted.current = Object.keys(look?.vars ?? {});
-    root.dataset.theme = scheme;
-    root.style.colorScheme = scheme;
-    root.dataset.platform = s.platform;
-    root.lang = s.lang === "zh" ? "zh-CN" : "en";
-  }, [s?.dark, s?.platform, s?.lang, JSON.stringify(look)]);
+  useLook(s, look);
   // The bar keeps its size in screen points at any zoom of the page (level with the traffic lights).
   useEffect(() => {
     if (s) document.documentElement.style.setProperty("--dk-zoom", String(s.window?.zoom || 1));
@@ -73,6 +63,10 @@ function Shell() {
   }, [!!s, route, shellDrawn]);
 
   const w = useMemo(() => (s ? words(s.lang, s.brand) : null), [s?.lang, s?.brand]);
+  // The new shell lists the client's sections in its Settings: their names and icons are drawn here, where they are at hand.
+  useEffect(() => {
+    if (w) void space.invoke("clientSettings.items", clientItems(w));
+  }, [w]);
   if (!s || !w) return null;
   // Under a tab the panel shows until the tab's view covers it (a new tab is drawn off the window
   // first; a leaving one waits for the panel to be drawn: src/main/views.ts).

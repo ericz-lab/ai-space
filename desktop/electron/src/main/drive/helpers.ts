@@ -2,10 +2,9 @@
  * What every driven flow (`--drive=<flow>` in a hidden `--screenshot` run, src/main/drive/flows.ts)
  * shares: the main process's parts it reaches (`DriveDeps`, handed over by src/main/index.ts, so
  * what a flow reads of the running client is named here rather than taken from that file's scope),
- * a person's input in a page (CDP clicks and keys), and the window's picture with a view drawn in.
+ * and a person's input in a page (CDP clicks and keys).
  */
-import { type BrowserWindow, nativeImage, type NativeImage, webContents, type WebContents, type WebFrameMain } from "electron";
-import type { Rect } from "../../shared/app-view.ts";
+import { type BrowserWindow, webContents, type WebContents, type WebFrameMain } from "electron";
 import type { Flags } from "../../shared/flags.ts";
 import type { Key, Lang, Vars } from "../../shared/i18n.ts";
 import type { OpenAction, PanelPage } from "../../shared/open.ts";
@@ -119,19 +118,4 @@ export function pages(d: DriveDeps) {
   /** A person's click in a built-in's page (the panel's frame in the window). */
   const pageClick = (find: string) => personClick(d.win()?.webContents, find, true);
   return { panelText, pageEval, personClick, pageClick };
-}
-
-/** The window's picture with the view's drawn over it where it sits (both BGRA bitmaps at the window's scale). */
-export function composeShot(base: NativeImage, overlay: NativeImage, rect: Rect, scale: number): NativeImage {
-  const bs = base.getSize(scale);
-  const os = overlay.getSize(scale);
-  const out = Buffer.from(base.toBitmap({ scaleFactor: scale }));
-  const src = overlay.toBitmap({ scaleFactor: scale });
-  if (out.length !== bs.width * bs.height * 4 || src.length !== os.width * os.height * 4) return base;
-  const x0 = Math.round(rect.x * scale);
-  const y0 = Math.round(rect.y * scale);
-  const rows = Math.min(os.height, bs.height - y0);
-  const cols = Math.min(os.width, bs.width - x0);
-  for (let y = 0; y < rows; y++) src.copy(out, ((y0 + y) * bs.width + x0) * 4, y * os.width * 4, (y * os.width + cols) * 4);
-  return nativeImage.createFromBitmap(out, { width: bs.width, height: bs.height, scaleFactor: scale });
 }

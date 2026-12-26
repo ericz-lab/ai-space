@@ -31,13 +31,17 @@ export function readWindow(raw: string | null): ClientWindow | null {
   }
 }
 
-const now = () => (typeof document === "undefined" ? null : document.documentElement.getAttribute(WINDOW_ATTR));
-function watch(changed: () => void): () => void {
-  const seen = new MutationObserver(changed);
-  seen.observe(document.documentElement, { attributes: true, attributeFilter: [WINDOW_ATTR] });
-  return () => seen.disconnect();
-}
-export const useClientWindow = (): ClientWindow | null => readWindow(useSyncExternalStore(watch, now, () => null));
+/** An attribute the client writes on the document, for `useSyncExternalStore`. */
+export const attributeStore = (name: string) => ({
+  now: () => (typeof document === "undefined" ? null : document.documentElement.getAttribute(name)),
+  watch: (changed: () => void) => {
+    const seen = new MutationObserver(changed);
+    seen.observe(document.documentElement, { attributes: true, attributeFilter: [name] });
+    return () => seen.disconnect();
+  },
+});
+const given = attributeStore(WINDOW_ATTR);
+export const useClientWindow = (): ClientWindow | null => readWindow(useSyncExternalStore(given.watch, given.now, () => null));
 
 /** The Spaces to choose from, as a menu of the client's under this point (px of the page's view). */
 export const spacesLink = (x: number, y: number): string => `aispace://spaces?x=${Math.round(x)}&y=${Math.round(y)}`;

@@ -1,0 +1,2 @@
+/* The view is clear until a section is drawn in it: the ground is the section's own (`.sh`). */
+html, body, #root { background: transparent !important; }
