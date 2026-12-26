@@ -29,8 +29,8 @@ export async function driveTheme(d: DriveDeps, sp: Space): Promise<Found> {
   const { js, at, until, ownTab } = shellOf(d, sp);
   const { check, found } = notes();
   type Look = { theme: string; bg: string; accent: string };
-  const read = "JSON.stringify({ theme: document.documentElement.dataset.theme, bg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(), accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() })";
-  const look = async () => ({ page: JSON.parse(String(await js(read))) as Look, window: JSON.parse(String(await d.win()!.webContents.executeJavaScript(read))) as Look });
+  const read = "({ theme: document.documentElement.dataset.theme, bg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(), accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() })";
+  const look = async () => ({ page: (await js(read)) as Look, window: (await d.win()!.webContents.executeJavaScript(read)) as Look });
   const same = (l: Awaited<ReturnType<typeof look>>) => JSON.stringify(l.page) === JSON.stringify(l.window);
   const settled = async (ok: (l: Awaited<ReturnType<typeof look>>) => boolean) => {
     await until(async () => same(await look()) && ok(await look()), 4000);
@@ -77,7 +77,7 @@ export async function driveLanguage(d: DriveDeps, sp: Space): Promise<Found> {
   const html = { zh: "zh-CN", en: "en" } as const;
   const field = select(["en", "zh"]);
   const pick = (value: string) => js(choose(field, value));
-  const read = async () => JSON.parse(String(await js(`JSON.stringify({ doc: performance.timeOrigin, html: document.documentElement.lang, select: ${field}?.value ?? null })`))) as { doc: number; html: string; select: string | null };
+  const read = async () => (await js(`({ doc: performance.timeOrigin, html: document.documentElement.lang, select: ${field}?.value ?? null })`)) as { doc: number; html: string; select: string | null };
   const start = d.savedLanguage();
   await until(async () => (await read()).html === html[lang()], 3000);
   const first = await read();
