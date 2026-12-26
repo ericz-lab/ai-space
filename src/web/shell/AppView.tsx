@@ -114,7 +114,7 @@ export default function AppView({ id, bare, slot, onTalk }: { id: string; bare?:
         <BarItems {...bar} />
         <span className="sh-head-actions">
           {app.url && !app.connection && onTalk && (
-            <button type="button" className="btn2 sm ghost sh-talk" aria-label={t("shell.app.talk")} title={t("shell.app.talk")} onClick={() => onTalk(app)}>
+            <button type="button" className="btn2 sm ghost sh-talk" aria-label={t("shell.app.talkWith", { name: title })} title={t("shell.app.talkWith", { name: title })} onClick={() => onTalk(app)}>
               <Glyph name="topics" size={16} weight={1.3} />
               <span>{t("shell.app.talk")}</span>
             </button>
