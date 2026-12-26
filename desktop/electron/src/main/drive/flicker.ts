@@ -133,9 +133,15 @@ export async function flickerRecorder(win: BrowserWindow, size: { width: number;
   const rec = await record(win);
   const transitions: Transition[] = [];
   const lines: string[] = [];
+  /** When the system took the window for one nobody can see, and drew it late. */
+  let unseen = false;
+  let now = false;
+  win.on("hide", () => (unseen = now = true));
+  win.on("show", () => (now = false));
   /** `loads`: the page is not there yet when it is asked for, so its bare ground or its loading mark comes first, by design. */
   const measure = async (label: string, act: () => unknown, how: { wait?: number; there?: () => boolean; loads?: boolean; designedMs?: number } = {}): Promise<Transition> => {
     await sleep(300);
+    unseen = now;
     const at = Date.now();
     const did = await act();
     await sleep(how.wait ?? (o.slow ? 1800 : 1100));
@@ -145,7 +151,7 @@ export async function flickerRecorder(win: BrowserWindow, size: { width: number;
     if (how.loads) t.flashes = t.frames.filter((r) => r.verdict === "foreign").length;
     if (wrong) t.flashes = Math.max(t.flashes, 1);
     transitions.push(t);
-    lines.push(`${summary(t)} (${frames.length} frames)${how.loads ? " (it loads: an empty page first is by design)" : ""}${wrong ? ` ✗ ${wrong}` : ""}`);
+    lines.push(`${summary(t)} (${frames.length} frames)${how.loads ? " (it loads: an empty page first is by design)" : ""}${wrong ? ` ✗ ${wrong}` : ""}${unseen ? " (the window was out of sight)" : ""}`);
     const after = frames.filter((f) => f.t >= at);
     const slug = `${o.theme}${o.slow ? "-slow" : ""}-${label.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase()}`;
     if (o.out && t.flashes)

@@ -27,4 +27,6 @@ export async function forRecording(win: BrowserWindow, size: Size): Promise<void
   if (screen.getAllDisplays().some((d) => over(d.bounds) > 1)) throw new Error(`the window to record would stand on the screen, at ${b.x},${b.y}`);
   win.setOpacity(1);
   win.setAlwaysOnTop(true, "screen-saver");
+  // On whichever desktop is in front, a full-screen app's too; without the Dock taking notice.
+  if (process.platform === "darwin") win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
 }
