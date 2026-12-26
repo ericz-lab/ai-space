@@ -120,5 +120,10 @@ export const SETTINGS_TAB_CHANNELS: ReadonlySet<string> = new Set([
   "liveDesk.toggle",
   "floatingBall.set",
   "deskPet.set",
+  "update.check",
+  "update.download",
+  "update.install",
+  "update.setAuto",
+  "update.openDownload",
   "direct.confirm",
 ]);

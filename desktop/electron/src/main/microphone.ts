@@ -4,8 +4,7 @@
  * page and never changes it. The shell's page says it (src/web/MicNotice.tsx); for voice in any app and Live Desk,
  * whose overlays take no click, a dialog of the system's does, in the same words.
  */
-import { app, dialog, systemPreferences } from "electron";
-import { restartArgs } from "../shared/permission-helper.ts";
+import { dialog, systemPreferences } from "electron";
 import type { Platform } from "../shared/platform.ts";
 import type { Ctx } from "./ctx.ts";
 import type { MicEvents } from "./voice-flow.ts";
@@ -39,7 +38,7 @@ export async function microphoneAllowed(platform: Platform): Promise<boolean> {
 /** What a run nobody sees would have opened. */
 export const micAsked: string[] = [];
 
-export function followMicrophone(o: { platform: Platform; quiet: boolean; log: (line: string) => void; quit: () => void; changed: () => void }): MicSwitch {
+export function followMicrophone(o: { platform: Platform; quiet: boolean; log: (line: string) => void; restart: () => void; changed: () => void }): MicSwitch {
   const act = (what: string, fn: () => void) => {
     o.log(`microphone: ${what}`);
     if (o.quiet) micAsked.push(what);
@@ -48,11 +47,7 @@ export function followMicrophone(o: { platform: Platform; quiet: boolean; log: (
   const mic = new MicSwitch({
     granted: () => status() === "granted",
     openPane: () => act("the system's page", () => void openPane(o.platform, "microphone")),
-    restart: () =>
-      act("restart", () => {
-        app.relaunch({ args: restartArgs(process.argv.slice(1)) });
-        o.quit();
-      }),
+    restart: () => act("restart", o.restart),
     changed: o.changed,
   });
   heard.add(() => mic.refused());

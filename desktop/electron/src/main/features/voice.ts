@@ -238,6 +238,7 @@ export const voiceFeature: Feature = {
       ...(quietOut ? { report: (l: string) => out(l) } : {}),
       log: ctx.log,
     });
+    ctx.busy.add(() => flow.busy !== "idle");
 
     function need(conn: string) {
       const sp = ctx.spaces.get(conn);

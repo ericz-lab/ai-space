@@ -30,6 +30,7 @@ import type { PetPrefsView } from "../../shared/desk-pet.ts";
 import { DeskPetPrefs, FloatingBallPrefs, IconBall, IconPet } from "./OrnamentPrefs.tsx";
 import { QuickChatIcon, QuickChatPrefs } from "./QuickChatPrefs.tsx";
 import { QuickOrderIcon, QuickOrderPrefs } from "./QuickOrderPrefs.tsx";
+import { UpdatePrefs } from "./UpdatePrefs.tsx";
 import { IconVoice, VoicePrefs } from "./Voice.tsx";
 import { LiveDeskIcon, LiveDeskPrefs } from "./LiveDeskPrefs.tsx";
 import { RemoteForm } from "./Welcome.tsx";
@@ -218,6 +219,7 @@ function General() {
           </label>
         </div>
       )}
+      <UpdatePrefs />
     </>
   );
 }

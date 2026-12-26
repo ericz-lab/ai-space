@@ -12,6 +12,7 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import type { Back } from "../core/update.ts";
 import { resolveUrl } from "../core/url.ts";
 import { BRAND } from "../brand.ts";
 import { parseFlags, windowless } from "../shared/flags.ts";
@@ -45,6 +46,9 @@ import { followMicrophone, MIC_BLOCKED, sayBlocked, useFakeMicrophone } from "./
 import { guardPermissions, type Space, Spaces } from "./spaces.ts";
 import { StateHub } from "./state.ts";
 import { pastAccess } from "./monitor.ts";
+import { shellUpdate, updateLink } from "../shared/update.ts";
+import { beginUpdate } from "./update/begin.ts";
+import { answerProbe } from "./update/probe.ts";
 import { SIGNIN_TAB, Views } from "./views.ts";
 import { background, createMainWindow } from "./window.ts";
 import { SocketBridge, trustSystemCertificates } from "./ws-bridge.ts";
@@ -93,7 +97,7 @@ const dirs = flags.userData ? userDataDirs(platform, resolve(flags.userData)) : 
 const log = new FileLog(app.getPath("logs"));
 const say = (line: string) => log.line(line);
 
-const single = quiet || app.requestSingleInstanceLock();
+const single = quiet || flags.updateProbe || app.requestSingleInstanceLock();
 if (!single) app.quit();
 
 let quitting = false;
@@ -109,6 +113,7 @@ const ipc = new Ipc();
 const commands = new Map<string, Command>();
 const extraMenu: Record<string, { id: string; label: () => string; shortcut?: string }[]> = {};
 const spaceListeners = new Set<(id: string) => void>();
+const busy: (() => boolean)[] = [];
 let pendingLinks: string[] = [];
 let shotReady: (() => void) | null = null;
 
@@ -204,8 +209,10 @@ const views = new Views({
     const sp = spaces.get(connId);
     if (sp) openTab(sp, { id: `page:${url}`, title: sp.conn.name, url, shell: true });
   },
-  // The one link the shell's page has for the client itself (src/web/SettingsNav.tsx).
+  // The links the shell's page has for the client itself (src/web/SettingsNav.tsx, src/web/shell/UpdatePill.tsx).
   clientLink: (url) => {
+    const update = updateLink(url);
+    if (update) return runCommand("update.restart", update);
     if (/^aispace:\/\/settings\/?$/i.test(url)) openSettings();
     // The one message for a refused microphone (src/web/mic.ts).
     if (/^aispace:\/\/microphone\/?$/i.test(url)) mic.open();
@@ -227,6 +234,7 @@ const views = new Views({
   }),
   shellWindow: (connId) => shellTop(connId),
   shellMic: () => mic.state,
+  shellUpdate: () => shellUpdate(hub.get().features),
   shellSaid: (connId, say, picked) => {
     const was = shellSays.get(connId.toLowerCase());
     shellSays.set(connId.toLowerCase(), say);
@@ -252,7 +260,7 @@ const views = new Views({
     go(back && (!was || views.list(selected).some((x) => x.id === was)) ? back : "/");
   },
 });
-const mic = followMicrophone({ platform, quiet, log: say, quit: () => runCommand("quit"), changed: () => views.shellMic() });
+const mic = followMicrophone({ platform, quiet, log: say, restart: () => runCommand("restart"), changed: () => views.shellMic() });
 /** The route shown before a tab was opened: where the window goes back to when the tab only carried a download. */
 const tabBack = new Map<string, string>();
 
@@ -278,12 +286,18 @@ function shellTop(connId: string): ShellWindow | null {
 
 /** Told on every change of the state: the page has the top as it is now, the bar and the window's buttons follow what it draws. */
 let toldTop = "";
+let toldUpdate = "";
 function followTop(): void {
   const top = selected ? shellTop(selected) : null;
   const now = JSON.stringify([selected, top]);
   if (now !== toldTop) {
     toldTop = now;
     views.shellTop();
+  }
+  const update = JSON.stringify(shellUpdate(hub.get().features));
+  if (update !== toldUpdate) {
+    toldUpdate = update;
+    views.shellTold();
   }
   const high = top && selected ? (shellSays.get(selected.toLowerCase())?.head ?? 0) * views.shellZoom(selected) : 0;
   const shellHead = high > 0 && hub.get().route === "/";
@@ -380,8 +394,21 @@ function inShell(connId: string | null | undefined): Space | undefined {
 
 /** The Space's shell in front, at a fragment when one is given (`page=inbox`, `/app/notes`). */
 function showShell(sp: Space, hash?: string | null): void {
-  views.openShell(sp, hash);
+  const back = cameBack?.space === sp.conn.id ? cameBack.hash : undefined;
+  if (back !== undefined) cameBack = null;
+  views.openShell(sp, hash ?? back);
   views.select(sp.conn.id, SHELL_TAB);
+}
+
+/** Where the client was before it started again as its next version: its Space's shell opens there, once. */
+let cameBack: Back | null = null;
+function comeBack(to: Back): void {
+  const c = connections.get(to.space);
+  if (!c) return;
+  selected = c.id;
+  if (to.hash) cameBack = { space: c.id, hash: to.hash };
+  const url = to.url;
+  if (url) whenLooked(() => openUrl(url, c.id, true));
 }
 
 /** The same, asked for from anywhere: that Space chosen, the window shown. */
@@ -918,11 +945,12 @@ const ctx: Ctx = {
     },
   },
   windows: { main: () => win, show: showWindow },
-  nav: { route: () => hub.get().route, go, perform, openUrl, panel: runPanel, settings: (section) => openSettings(section ?? null), clientSection },
+  nav: { route: () => hub.get().route, go, perform, openUrl, panel: runPanel, settings: (section) => openSettings(section ?? null), clientSection, back: comeBack },
   tabs: views,
   ipc: { handle: (channel, fn) => ipc.handle(channel, fn) },
   state: { get: () => hub.get(), set: (patch) => hub.set(patch), feature: (name, value) => hub.feature(name, value), onChange: (fn) => hub.onChange(fn) },
   links: { onLink: (fn) => takeLink(fn) },
+  busy: { add: (under) => void busy.push(under), now: () => busy.some((under) => under()) },
   commands: { register, run: runCommand },
   menu: {
     add(menu, item, run) {
@@ -1264,4 +1292,6 @@ async function screenshotRun(file: string): Promise<void> {
   );
 }
 
-if (single) void app.whenReady().then(start);
+if (flags.updateProbe) void answerProbe(VERSION);
+else if (single && !quiet && !flags.selftest && !beginUpdate({ version: VERSION, platform, dirs, log: say })) app.exit(0);
+else if (single) void app.whenReady().then(start);
