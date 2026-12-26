@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INSTALLERS, RELEASE_FILES, artifacts, missing, notes, stableName, sums, unexpected } from "./manifest.ts";
 import { ELECTRON_ARCHS, ELECTRON_KINDS, checkPackagedPayload, electronFileName, electronOs, packagedResources, readAsarFile, signing } from "./electron.ts";
-import { SERVER_ARCHIVE, releaseOs } from "../src/space/release-names.ts";
+import { SERVER_ARCHIVE, releaseOs, signedByOne } from "../src/space/release-names.ts";
 import { archiveName, bunAsset, fetchBun, included, nativeFiles, parseTarget, runtimeBun, sumOf } from "./server.ts";
 
 describe("the server archive", () => {
@@ -218,7 +218,13 @@ describe("the Electron client's files", () => {
     expect(signing("macos", { SIGN_IDENTITY: "-" }).signed).toBe(false);
     expect(() => signing("macos", { SIGN_IDENTITY: "Developer ID Application: A (T)" })).toThrow(/must be notarized/);
     const mac = signing("macos", { SIGN_IDENTITY: "Developer ID Application: A B (TEAM123)", APPLE_ID: "a@b", APPLE_TEAM_ID: "TEAM123", APPLE_APP_PASSWORD: "pw", RUNNER_TEMP: "/t" });
-    expect(mac).toEqual({ signed: true, env: { CSC_NAME: "A B (TEAM123)", APPLE_ID: "a@b", APPLE_TEAM_ID: "TEAM123", APPLE_APP_SPECIFIC_PASSWORD: "pw", CSC_KEYCHAIN: join("/t", "release.keychain-db") } });
+    expect(mac).toEqual({ signed: true, notarized: true, env: { CSC_NAME: "A B (TEAM123)", APPLE_ID: "a@b", APPLE_TEAM_ID: "TEAM123", APPLE_APP_SPECIFIC_PASSWORD: "pw", CSC_KEYCHAIN: join("/t", "release.keychain-db") } });
+    // Without a Developer ID, a self-signed certificate: signed, and nothing to notarize.
+    const sha1 = "AB".repeat(20);
+    expect(signing("macos", { SELF_SIGN_SHA1: sha1, RUNNER_TEMP: "/t" })).toEqual({ signed: true, env: { SELF_SIGN_SHA1: sha1, SELF_SIGN_KEYCHAIN: join("/t", "release.keychain-db") } });
+    expect(signing("macos", { SELF_SIGN_SHA1: sha1, SIGN_IDENTITY: "Developer ID Application: A B (TEAM123)", APPLE_ID: "a@b", APPLE_TEAM_ID: "TEAM123", APPLE_APP_PASSWORD: "pw" }).notarized).toBe(true);
+    expect(() => signing("macos", { SELF_SIGN_SHA1: "AI Space" })).toThrow(/SHA-1/);
+    expect(signedByOne("a.b", ["x", "y"])).toBe('identifier "a.b" and ((x) or (y))');
     expect(signing("windows", {}).signed).toBe(false);
     expect(signing("windows", { WIN_CSC_LINK: "base64" }).signed).toBe(true);
     expect(signing("linux", { SIGN_IDENTITY: "x" }).signed).toBe(false);
@@ -248,8 +254,10 @@ describe("the Electron client's files", () => {
       expect(unexpected(list)).toEqual([]);
       expect(list.map((a) => a.stable ?? a.name).sort()).toEqual([...RELEASE_FILES].sort());
       expect(missing(list.filter((a) => !a.name.includes("windows-x64-unsigned.exe")))).toEqual(["ai-space-desktop-windows-x64.exe"]);
-      const text = notes({ product: "ai-space", version: "1.0.0", commit: "0123456789abcdef", created: "", artifacts: list });
+      const text = notes({ product: "ai-space", version: "1.0.0", commit: "0123456789abcdef", created: "", artifacts: list }, true);
       expect(text).toContain("| `ai-space-desktop-1.0.0-macos-arm64.dmg` | AI Space Desktop for Mac: signed and notarized");
+      // A self-signed certificate leaves the first launch of a download as it was.
+      expect(notes({ product: "ai-space", version: "1.0.0", commit: "0123456789abcdef", created: "", artifacts: list })).toContain("| `ai-space-desktop-1.0.0-macos-arm64.dmg` | AI Space Desktop for Mac, **not signed** with a Developer ID");
       expect(text).toContain("| `ai-space-desktop-1.0.0-macos-arm64.zip` | AI Space Desktop for Mac as an archive");
       expect(text).toContain("| `ai-space-desktop-1.0.0-windows-x64-unsigned.exe` | AI Space Desktop for Windows 10 and 11: the installer, for the user without administrator rights, **not signed**");
       expect(text).toContain("| `ai-space-desktop-1.0.0-linux-x64.tar.gz` | AI Space Desktop for Linux, unpacked: unpack, then run `ai-space` in it");

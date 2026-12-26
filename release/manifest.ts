@@ -1,5 +1,5 @@
 /**
- * `bun release/manifest.ts <dir> --version V --commit SHA [--run URL]`: what the release job
+ * `bun release/manifest.ts <dir> --version V --commit SHA [--run URL] [--notarized]`: what the release job
  * publishes next to the artifacts in <dir> (docs/release.md). A release carries AI Space Desktop
  * for each system and CPU, with the Server inside it; the Server archives on their own
  * (`ai-space-<version>-<os>-<arch>.tar.gz`, the same bytes as the client's payload of that target);
@@ -61,11 +61,11 @@ export function sums(list: Artifact[]): string {
 }
 
 /** What an AI Space Desktop file is, by its system and kind; undefined for any other file. */
-function desktopWhat(name: string): string | undefined {
+function desktopWhat(name: string, notarized = false): string | undefined {
   if (!DESKTOP.test(name)) return undefined;
   const app = "AI Space Desktop";
   const unsigned = /-unsigned\./.test(name);
-  if (/-macos-[a-z0-9]+(-unsigned)?\.dmg$/.test(name)) return unsigned ? `${app} for Mac, **not signed** with a Developer ID: macOS blocks its first launch (System Settings › Privacy & Security › Open Anyway)` : `${app} for Mac: signed and notarized; open it and drag the app to Applications`;
+  if (/-macos-[a-z0-9]+(-unsigned)?\.dmg$/.test(name)) return notarized && !unsigned ? `${app} for Mac: signed and notarized; open it and drag the app to Applications` : `${app} for Mac, **not signed** with a Developer ID: macOS blocks its first launch (System Settings › Privacy & Security › Open Anyway)`;
   if (/-macos-[a-z0-9]+(-unsigned)?\.zip$/.test(name)) return `${app} for Mac as an archive, which an installed app updates itself from; to install it, take the .dmg`;
   if (/-windows-.*\.exe$/.test(name)) return `${app} for Windows 10 and 11: the installer, for the user without administrator rights${unsigned ? ", **not signed** (SmartScreen asks once)" : ", signed"}`;
   if (/-linux-.*\.AppImage$/.test(name)) return `${app} for Linux: one file; make it executable and run it`;
@@ -111,11 +111,12 @@ export function missing(list: Artifact[]): string[] {
   return RELEASE_FILES.filter((n) => !have.has(n));
 }
 
-export function notes(m: Manifest): string {
+/** `notarized`: the Mac files are, with a Developer ID; their names do not tell that from a self-signed certificate. */
+export function notes(m: Manifest, notarized = false): string {
   const lines = [`AI Space ${m.version}, built from ${m.commit.slice(0, 12)}${m.run ? ` ([run](${m.run}))` : ""}.`, "", "| File | What it is |", "| --- | --- |"];
   for (const a of m.artifacts) {
     let what = "";
-    const desktop = desktopWhat(a.name);
+    const desktop = desktopWhat(a.name, notarized);
     const server = serverWhat(a.name);
     if (desktop) what = desktop;
     else if (server) what = server;
@@ -138,7 +139,7 @@ if (import.meta.main) {
   const version = flag("version");
   const commit = flag("commit");
   if (!dir || !version || !commit) {
-    console.error("usage: bun release/manifest.ts <dir> --version V --commit SHA [--run URL]");
+    console.error("usage: bun release/manifest.ts <dir> --version V --commit SHA [--run URL] [--notarized]");
     process.exit(2);
   }
   const list = await artifacts(dir);
@@ -154,6 +155,6 @@ if (import.meta.main) {
   const m: Manifest = { product: "ai-space", version, commit, ...(run ? { run } : {}), created: new Date().toISOString(), artifacts: list };
   await Bun.write(join(dir, "SHA256SUMS"), sums(list));
   await Bun.write(join(dir, "manifest.json"), `${JSON.stringify(m, null, 2)}\n`);
-  await Bun.write(join(dir, "NOTES.md"), notes(m));
+  await Bun.write(join(dir, "NOTES.md"), notes(m, process.argv.includes("--notarized")));
   console.log(`${list.length} artifacts, SHA256SUMS, manifest.json and NOTES.md in ${dir}`);
 }
