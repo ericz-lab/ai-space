@@ -457,6 +457,10 @@ h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 
 .gw-vendors { padding: 4px 16px 14px; }
 .setcard .gw-vendors .setnote { margin: 0 0 8px; }
 .gw-vendor-list { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* A vendor's mark before its name (VendorMark.tsx): in a button, a line of settings, running text. */
+.vendor-mark { flex: none; vertical-align: -3px; }
+.fold-line > .vendor-mark { margin-right: -4px; }
+.vendor-mark + b { margin-left: 6px; }
 .gw-changed { display: grid; gap: 4px; padding: 0 16px 8px; }
 .setcard .gw-changed .setbtns { padding: 0; }
 .gw-serves { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }

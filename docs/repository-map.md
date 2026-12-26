@@ -1065,7 +1065,7 @@ The web UI, bundled by Bun's HTML import:
 - `Auth.tsx` (built-in sign-in card, the signed-out watch, the settings' account rows)
 - `AppModels.tsx` (per-app and per-tag model overrides) with `AppGroupList.tsx` (one machine's apps as lines that open an app's page, the list it shares with `Tasks.tsx`, each giving its own summary)
 - `MachineClis.tsx` (Settings → Models: the agent CLIs on each machine and a link to Settings → Model gateway; the tier pickers that page uses)
-- `GatewaySettings.tsx` (Settings → Model gateway: the built-in model gateway's providers, keys, models and test, then its groups, Claude Code on it and prices) with `GatewayMedia.tsx` (its speech and picture lines: the providers in order for ASR and TTS, a test picture) and `Fold.tsx` (one settings line that opens in place)
+- `GatewaySettings.tsx` (Settings → Model gateway: the built-in model gateway's providers, keys, models and test, then its groups, Claude Code on it and prices) with `GatewayMedia.tsx` (its speech and picture lines: the providers in order for ASR and TTS, a test picture), `Fold.tsx` (one settings line that opens in place) and `VendorMark.tsx` (a vendor's own mark by gateway preset, a globe for any other address; path data from Lobe Icons, MIT)
 - `model-choices.tsx` (how every model picker shows a greyed or no longer offered choice)
 - `call-trace.ts` (a model call's fallback and trace as text, without React)
 - `UsageBudgets.tsx` (Model usage's daily budgets, with their form, and each runtime's limits) with `usage-format.ts` (its cost as text and the form's token count, without React)
