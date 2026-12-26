@@ -45,7 +45,8 @@ async function bundledChoices(connId: string): Promise<[string, string][]> {
 
 export function followShell(wc: WebContents, o: FollowOptions): Followed {
   let doc = 0;
-  let gave = 0;
+  /** What the client gave the page since the page last spoke. */
+  let gave: ShellWants[] = [];
   let css: Promise<string> | null = null;
   const here = () => !wc.isDestroyed() && isPanelAddress(wc.getURL(), o.space);
   const pet = async (off: boolean) => {
@@ -61,8 +62,8 @@ export function followShell(wc: WebContents, o: FollowOptions): Followed {
   };
   const take = () => {
     if (!here()) return;
-    gave++;
     const w = o.wants();
+    gave.push(w);
     void wc.executeJavaScript(takeScript({ mode: w.mode, lang: w.lang })).catch(() => {});
     void pet(w.noPet);
   };
@@ -81,14 +82,16 @@ export function followShell(wc: WebContents, o: FollowOptions): Followed {
     let last: unknown = null;
     let was: ShellSay | null = null;
     for (;;) {
-      const asked = gave;
       last = await wc.executeJavaScript(watchScript(last)).catch(() => null);
       if (at !== doc || last === null || wc.isDestroyed()) return;
       const say = readSay(last);
       if (!say) return;
-      // A change the client itself made while the page was watched is not the person's in the page.
-      const own = was !== null && asked === gave ? was : null;
-      o.said(say, own ? { ...(say.mode !== own.mode ? { mode: say.mode } : {}), ...(say.lang && say.lang !== own.lang ? { lang: say.lang } : {}), ...(say.voiceLang !== own.voiceLang ? { voiceLang: say.voiceLang } : {}) } : {});
+      // A change to what the client itself gave meanwhile is not the person's in the page.
+      const ours = gave;
+      gave = [];
+      const mode = was && say.mode !== was.mode && !ours.some((w) => w.mode === say.mode);
+      const lang = was && say.lang && say.lang !== was.lang && !ours.some((w) => w.lang === say.lang);
+      o.said(say, { ...(mode ? { mode: say.mode } : {}), ...(lang && say.lang ? { lang: say.lang } : {}), ...(was && say.voiceLang !== was.voiceLang ? { voiceLang: say.voiceLang } : {}) });
       was = say;
       await new Promise((r) => setTimeout(r, EVERY_MS));
     }
