@@ -155,6 +155,8 @@ export async function driveDownloads(d: DriveDeps, name: string, sp: Space): Pro
   {
     go("/");
     const deck = await shell.ownTab("decks", "#handout");
+    // Its address on the Space leads to its own origin.
+    await until(() => !!deck && !deck.isLoading() && origin(deck.getURL()) !== origin(sp.conn.url), 4000);
     const sent = sentToBrowser.length;
     const clicked = !!deck && (await cdpClick(deck, "#handout"));
     const d = await until(() => one("handout.pdf", "done"), 5000);
