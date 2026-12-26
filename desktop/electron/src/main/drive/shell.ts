@@ -335,6 +335,8 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   check("language to the page", await until(async () => (await js("document.documentElement.lang")) === "zh-CN"));
   await js("(() => { localStorage.setItem('panel-lang', 'en'); dispatchEvent(new StorageEvent('storage', { key: 'panel-lang' })); })()");
   check("language from the page", d.flags.lang !== undefined || (await until(() => d.settings().language !== "zh")), d.settings().language);
+  // The client answers a change with its mode and language together; nobody picks the next within that moment.
+  await sleep(500);
   await js("(() => { localStorage.setItem('panel-appearance', JSON.stringify({ version: 1, presetId: 'aurora', mode: 'dark', overrides: { light: {}, dark: {} }, widgetStyle: 'color' })); dispatchEvent(new StorageEvent('storage', { key: 'panel-appearance' })); })()");
   check("mode from the page", await until(() => d.settings().appearance === "dark"), d.settings().appearance);
   check("the window wears it", await until(async () => (await d.win()!.webContents.executeJavaScript("document.documentElement.dataset.theme")) === "dark"));
