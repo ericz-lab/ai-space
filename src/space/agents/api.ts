@@ -26,6 +26,7 @@ import type { Manifest, ManifestAgent } from "../manifest/manifest.ts";
 import { loadAppEnv } from "../scheduler/targets.ts";
 import type { Workspace } from "../workspace.ts";
 import { MODEL_RE, SESSION_ID_RE, runResponse, watchResponse } from "./runtime.ts";
+import { GATEWAY_RUNTIME, gatewayModelOf, type GatewayChoices } from "../runtimes/gateway-models.ts";
 import { kindTraits } from "../runtimes/kinds.ts";
 import { splitMachine } from "../runtimes/registry.ts";
 import { readClaudeTranscript } from "../runtimes/transcripts.ts";
@@ -44,7 +45,7 @@ import { bodyFields } from "../decode.ts";
 import type { ConversationService } from "../conversations/service.ts";
 import { SPACE_APP } from "../space-app.ts";
 import { namesPath, replyImage, replyImageType } from "./reply-images.ts";
-import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DELEGATE_COMMAND, DELEGATE_TOOLS, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions, childrenPrompt } from "./builtin.ts";
+import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DELEGATE_COMMAND, DELEGATE_TOOLS, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatChoices, chatOptions, childrenPrompt } from "./builtin.ts";
 import { boardsPrompt, spaceAgentPrompt } from "./assistant-prompt.ts";
 import { type AppSource, agentOf, appSource, codePrompt, implicitPrompt, implicitView, isImplicit } from "./implicit.ts";
 import { ownWords } from "../conversations/types.ts";
@@ -195,6 +196,8 @@ export type LocalAgentChoices = {
   /** The runtime a new chat starts on when nothing names a model. */
   runtime: string;
   models: ChoiceOption[];
+  /** The model gateway's own models, a pick like any (docs/model-gateway.md#in-a-conversation). */
+  gateway?: GatewayChoices;
   /** What runs when the request names no model: `model` is the qualified value when this machine can name it; `manifest` when the agent's or app's declaration decided it. */
   default: { runtime: string; model?: string; source: "manifest" | "default" };
 };
@@ -575,10 +578,10 @@ export function createAgents(opts: AgentsApiOptions): Agents {
       if (hidden.has(manifest.app) || manifest.status === "archived") continue;
       for (const a of manifest.agents) {
         const model = agentDefault(manifest.app, a);
-        agents.push(agentView(manifest, a, { runtime: model.slice(0, model.indexOf("/")), defaultModel: model, modelOptions: chatOptions(opts.runtimes) }));
+        agents.push(agentView(manifest, a, { runtime: model.slice(0, model.indexOf("/")), defaultModel: model, ...chatChoices(opts.runtimes) }));
       }
       const own = q.implicit ? agentDefault(manifest.app, {}) : "";
-      const view = own ? implicitView(manifest, { runtime: own.slice(0, own.indexOf("/")), defaultModel: own, modelOptions: chatOptions(opts.runtimes) }) : undefined;
+      const view = own ? implicitView(manifest, { runtime: own.slice(0, own.indexOf("/")), defaultModel: own, ...chatChoices(opts.runtimes) }) : undefined;
       if (view) agents.push(view);
     }
     agents.push(...(opts.peers?.agents(hidden) ?? []), ...(q.implicit ? opts.peers?.implicitAgents(hidden) ?? [] : []));
@@ -793,8 +796,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         // A chat runs where its app lives (docs/model-machines.md): another machine's runtime is that machine's agent.
         const onMachine = typeof body.model === "string" ? splitMachine(body.model) : undefined;
         if (onMachine) return error(400, `a chat runs where its app lives; open ${onMachine.machine}/${agent.id} for ${onMachine.machine}'s runtimes`);
-        if (body.model !== undefined && (typeof body.model !== "string" || !MODEL_RE.test(body.model))) return error(400, "invalid model");
-        const reqModel = typeof body.model === "string" && MODEL_RE.test(body.model) ? body.model : undefined;
+        if (body.model !== undefined && (typeof body.model !== "string" || !(MODEL_RE.test(body.model) || gatewayModelOf(body.model)))) return error(400, "invalid model");
+        const reqModel = body.model as string | undefined;
         const isBase = agent.id === ASSISTANT_AGENT;
         const previous = sessionId ? sessions.get(agent.id, sessionId) : null;
         // A session recorded before runtimes were stored ran on Space Assistant's Claude or the agent's manifest runtime.
@@ -805,7 +808,9 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         // A legacy bare SPACE_CHAT_MODEL (normally sonnet) belongs to Claude, not a Codex-only installation.
         const configuredDefault = isBase ? baseDefault() : appDefault;
         const defaultModel = !isBase || configuredDefault?.includes("/") || opts.runtimes.get(runtimeName)?.kind === "claude-code" ? configuredDefault : undefined;
-        const requested = reqModel ?? previous?.model ?? (runtimeName === defaultRuntime ? defaultModel : undefined);
+        // A session keeps the bare model beside its runtime, and a gateway's (`anthropic/claude-…`) has a slash of its own.
+        const kept = previous?.runtime && previous.model ? `${previous.runtime}/${previous.model}` : previous?.model;
+        const requested = reqModel ?? kept ?? (runtimeName === defaultRuntime ? defaultModel : undefined);
         const selected = requested?.includes("/") ? requested : `${runtimeName}/${requested ?? "intermediate"}`;
         const selectedName = selected.slice(0, selected.indexOf("/"));
         if (sessionId && selectedName !== runtimeName) return error(400, "start a new conversation to switch runtimes");
@@ -827,7 +832,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
           return error(400, traits?.chatImagesRefusal ?? "This runtime does not support chat images");
         }
         // A tier the runtime has no model for (DeepSeek Harness) leaves the runtime's own default.
-        const tier = (MODEL_TIERS as readonly string[]).includes(selected.slice(selectedName.length + 1));
+        const tier = selectedName !== GATEWAY_RUNTIME && (MODEL_TIERS as readonly string[]).includes(selected.slice(selectedName.length + 1));
         const model = tier && !opts.runtimes.tierOptions({ all: true }).some((o) => o.value === selected) ? undefined : opts.runtimes.resolve(selected).model;
         if (body.effort !== undefined && !(CHAT_EFFORTS as readonly unknown[]).includes(body.effort)) return error(400, `effort must be one of ${CHAT_EFFORTS.join(", ")}`);
         const effort = body.effort as ChatEffort | undefined;
@@ -1085,14 +1090,15 @@ export function createAgents(opts: AgentsApiOptions): Agents {
       const withKinds = (options: NonNullable<AgentView["modelOptions"]>) => options.map((o) => ({ ...o, images: supportsChatImages(opts.runtimes.get(o.runtime)?.kind, true) }));
       if (app === SPACE_APP) {
         const view = builtinAgentViews(opts.runtimes, baseDefault()).find((v) => v.name === name);
-        return view ? { runtime: view.runtime ?? "", models: withKinds(view.modelOptions ?? []), default: { runtime: view.runtime ?? "", source: "default" } } : undefined;
+        return view ? { runtime: view.runtime ?? "", models: withKinds(view.modelOptions ?? []), ...(view.gateway ? { gateway: view.gateway } : {}), default: { runtime: view.runtime ?? "", source: "default" } } : undefined;
       }
       const entry = registry.get(app);
       const a = agentOf(entry?.manifest, name);
       if (!entry || !a || entry.manifest.status === "archived") return undefined;
       const { value, layer } = agentDefaultLayer(app, a);
       const runtime = value.slice(0, value.indexOf("/"));
-      return { runtime, models: withKinds(chatOptions(opts.runtimes)), default: { runtime, model: value, source: layer === "agent" || layer === "app" ? "manifest" : "default" } };
+      const gateway = opts.runtimes.gatewayChoices();
+      return { runtime, models: withKinds(chatOptions(opts.runtimes)), ...(gateway ? { gateway } : {}), default: { runtime, model: value, source: layer === "agent" || layer === "app" ? "manifest" : "default" } };
     },
     cardTokenApp: (token) => cards.grant(token)?.app,
     // The icon packs change no runtime: left out, as `icons=manifest` does.

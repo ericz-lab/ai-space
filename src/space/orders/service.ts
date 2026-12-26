@@ -10,6 +10,7 @@ import { type Evaluate, GoalLoop, parseGoalInput } from "./goals.ts";
 import { transcriptPrompt } from "./import.ts";
 import { plainTurnMessage, turnMessage } from "./prompt.ts";
 import { ScheduledOrders } from "./scheduled-orders.ts";
+import { gatewayModelGone, gatewayModelOf } from "../runtimes/gateway-models.ts";
 import { type Candidate, SORT_SYSTEM, fallbackTitle, parseDecision, sortPrompt } from "./sort.ts";
 import { endsWithQuestion, lastWords, parseStatus, stripStatus } from "./status.ts";
 import type { NewOrder, OrdersStore } from "./store.ts";
@@ -579,6 +580,8 @@ export class OrdersService {
   private checkModel(model: string, topic: Topic | undefined): void {
     const options = this.opts.modelOptions?.() ?? [];
     const option = options.find((o) => o.value === model);
+    const gateway = gatewayModelOf(model);
+    if (!option && gateway) throw new OrdersError(400, gatewayModelGone(gateway));
     if (!option) throw new OrdersError(400, `model must be one of this Space's chat models (${options.map((o) => o.value).join(", ") || "none"})`);
     const runtime = this.sessionRuntime(topic);
     if (runtime && runtimeOf(model) !== runtime) throw new OrdersError(400, `this topic's conversation runs on ${runtime}; pick one of ${runtime}'s models, or give a new order to use ${runtimeOf(model)}`);

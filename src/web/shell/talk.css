@@ -177,6 +177,7 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-model { flex: 0 1 auto; }
 .tk .tk-model > .tk-quiet { min-width: 0; max-width: 180px; padding: 0 8px; }
 .tk-model > .tk-quiet > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk-model > .tk-quiet > small { flex: none; font-size: 12px; }
 .tk-model .tk-menu { min-width: 240px; }
 @container orders-box (max-width: 400px) {
   /* A phone's start has four things in a row: their names before their marks. */

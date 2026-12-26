@@ -224,26 +224,33 @@ export const agentOf = (agents: AgentInfo[], v: Pick<ConversationView, "agent" |
 
 // ------------------------------------------------------------------ models
 
-/** The Developer is no agent the panel lists; its models are asked for once. */
-let developer: Promise<AgentInfo | undefined> | null = null;
-function useDeveloper(wanted: boolean): AgentInfo | undefined {
-  const [agent, setAgent] = useState<AgentInfo>();
+/** The Developer is no agent the panel lists: it is asked for once for each reading of the list, as its models change with the others'. */
+let developer: { with: AgentInfo[]; read: Promise<AgentInfo | undefined>; last?: AgentInfo } | null = null;
+function useDeveloper(wanted: boolean, agents: AgentInfo[]): AgentInfo | undefined {
+  const [agent, setAgent] = useState(() => developer?.last);
   useEffect(() => {
     if (!wanted) return;
     let gone = false;
-    developer ??= getJson<{ agents: AgentInfo[] }>("/api/agents?develop=1").then((d) => d.agents.find((a) => a.id === DEVELOPER), () => ((developer = null), undefined));
-    void developer.then((a) => !gone && setAgent(a));
+    if (developer?.with !== agents) {
+      const last = developer?.last;
+      const mine: NonNullable<typeof developer> = { with: agents, last, read: getJson<{ agents: AgentInfo[] }>("/api/agents?develop=1").then((d) => (mine.last = d.agents.find((a) => a.id === DEVELOPER)), () => (developer === mine && (developer = null), last)) };
+      developer = mine;
+    }
+    void developer.read.then((a) => !gone && setAgent(a));
     return () => {
       gone = true;
     };
-  }, [wanted]);
+  }, [wanted, agents]);
   return agent;
 }
 /** Who answers a conversation, the Developer included. */
 export function useAgent(agents: AgentInfo[], view: Pick<ConversationView, "agent" | "machine">): AgentInfo | undefined {
-  const dev = useDeveloper(view.agent === DEVELOPER);
-  // A peer's goes by the same name and picture; its models are that machine's, which it does not tell.
-  return agentOf(agents, view) ?? (dev && view.machine ? { ...dev, peer: view.machine, runtime: "", modelOptions: undefined } : dev);
+  const dev = useDeveloper(view.agent === DEVELOPER, agents);
+  const listed = agentOf(agents, view);
+  if (listed || !dev || !view.machine) return listed ?? dev;
+  // A peer's goes by the same name and picture, and has the models every agent of that machine has; its default it does not tell.
+  const there = agentOf(agents, { agent: "space/assistant", machine: view.machine });
+  return { ...dev, peer: view.machine, runtime: "", defaultModel: undefined, modelOptions: there?.modelOptions, gateway: there?.gateway };
 }
 
 /** The runtime and model an agent's session runs on: it keeps the model it last ran on. A Develop session says its own. */

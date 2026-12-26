@@ -855,7 +855,7 @@ What each runtime gives:
 
 | Runtime | Tokens | Cost | Context | Limits |
 | --- | --- | --- | --- | --- |
-| Claude Code | the result line's `usage` (the turn's own) | `total_cost_usd`, a running total of the CLI process: the turn's share is the growth since the last result line of that conversation, or the whole when the process started with the turn; unknown otherwise, then the list price | the last assistant line's input, cache read and cache write; the window from `modelUsage.<model>.contextWindow` | `rate_limit_event` lines: `five_hour`, `seven_day…`, how full (0 to 1), the reset; a turn the CLI stops at a limit fails with its message |
+| Claude Code | the result line's `usage` (the turn's own) | `total_cost_usd`, a running total of the CLI process: the turn's share is the growth since the last result line of that conversation, or the whole when the process started with the turn; unknown otherwise, then the list price. Through the built-in model gateway the line says the turn's own cost instead (`turn_cost_usd`, [model-gateway.md](model-gateway.md#in-a-conversation)) | the last assistant line's input, cache read and cache write; the window from `modelUsage.<model>.contextWindow` | `rate_limit_event` lines: `five_hour`, `seven_day…`, how full (0 to 1), the reset; a turn the CLI stops at a limit fails with its message |
 | Codex | `thread/tokenUsage/updated`, passed through on the result line as the turn's share (codex-live) | none; the list price | `last.totalTokens` and `modelContextWindow` | none on the app-server; a limit is a failed turn whose error the failure classes read |
 | DeepSeek Harness, agy | none | none | none | a failed turn's error |
 

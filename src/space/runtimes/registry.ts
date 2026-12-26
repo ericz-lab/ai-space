@@ -7,6 +7,7 @@ import { createCodexCli } from "./codex-cli.ts";
 import { createDeepseekHarness } from "./deepseek-harness.ts";
 import { KIND_TRAITS } from "./kinds.ts";
 import { overGatewayTiers } from "./gateway-env.ts";
+import { GATEWAY_RUNTIME, gatewayModelGone, gatewayPick, type GatewayChoices } from "./gateway-models.ts";
 import { MACHINE_NAME_PATTERN, MODEL_TIERS, RUNTIME_NAME_PATTERN, type MachineSpec, type ModelTier, type TierModels, type RuntimeAdapter, type RuntimeSpec, type RuntimesConfig } from "./types.ts";
 
 /**
@@ -98,6 +99,9 @@ export class RuntimeRegistry {
   private readonly fallback = new Map<string, string[]>();
   private remote: RemoteRuntimes | undefined;
   private availability: AvailabilityOf | undefined;
+  private foundClaude: (() => string | undefined) | undefined;
+  /** The gateway's own models' runtime, by the command it starts; each may still hold live conversations. */
+  private readonly ofGateway = new Map<string, RuntimeAdapter>();
   private readonly deps: RegistryDeps;
   /** Where a bare model name goes; undefined when every model must name its runtime. */
   readonly default: RuntimeAdapter | undefined;
@@ -147,8 +151,54 @@ export class RuntimeRegistry {
     if (spec) this.models.set(name, { ...TIER_DEFAULTS[spec.kind], ...tiers, ...spec.models });
   }
 
+  /** A runtime by name, the one of the gateway's own models (gateway-models.ts) too, which no list here names. */
   get(name: string): RuntimeAdapter | undefined {
-    return this.byName.get(name);
+    return name === GATEWAY_RUNTIME ? this.gatewayRuntime() : this.byName.get(name);
+  }
+
+  /** Hand over where Claude Code is on this machine when no runtime of runtimes.yaml names one: the gateway's own models run in it. */
+  setClaude(found: () => string | undefined): void {
+    this.foundClaude = found;
+  }
+
+  /** The configured Claude Code of this machine, unless a probe found it missing. */
+  private ownClaude(): Extract<RuntimeSpec, { kind: "claude-code" }> | undefined {
+    for (const spec of this.specs.values()) if (spec.kind === "claude-code" && !spec.sshHost && this.availability?.("", spec.name).state !== "missing") return spec;
+    return undefined;
+  }
+
+  /** The Claude Code the gateway's own models run in: a configured one, else the one found here. */
+  private claudeCommand(): string[] | undefined {
+    const own = this.ownClaude();
+    if (own) return own.bin;
+    const found = this.foundClaude?.();
+    return found ? [found] : undefined;
+  }
+
+  /**
+   * The runtime of the gateway's own models: Claude Code through the gateway. There whenever this space
+   * has a gateway, also without a model or a Claude Code, so that what was said on it stays readable.
+   */
+  private gatewayRuntime(): RuntimeAdapter | undefined {
+    const gateway = this.deps.gateway;
+    if (!gateway) return undefined;
+    const bin = this.claudeCommand() ?? [];
+    const own = this.ownClaude();
+    const key = JSON.stringify([bin, own?.chatArgs, own?.transcriptHome]);
+    let adapter = this.ofGateway.get(key);
+    if (!adapter) {
+      adapter = createClaudeCode({ name: GATEWAY_RUNTIME, kind: "claude-code", bin, chatArgs: own?.chatArgs ?? [], ...(own?.transcriptHome ? { transcriptHome: own.transcriptHome } : {}), gateway: "space" }, { gateway, own: true });
+      this.ofGateway.set(key, adapter);
+    }
+    return adapter;
+  }
+
+  /** What a conversation may pick from the gateway now (docs/model-gateway.md#in-a-conversation); undefined when it has no model for one. */
+  gatewayChoices(): GatewayChoices | undefined {
+    const models = this.deps.gateway?.chatModels() ?? [];
+    if (!models.length) return undefined;
+    if (!this.claudeCommand()) return { models: [], problem: "no-claude" };
+    return { models: models.map(({ id, vendor }) => ({ value: gatewayPick(id), model: id, vendor })) };
   }
 
   /** Hand over the peers' runtimes. A peer named like a `machines:` entry is refused: a machine is a space or an ssh login, never both. */
@@ -200,10 +250,20 @@ export class RuntimeRegistry {
     }
     const name = model.slice(0, slash);
     const bare = model.slice(slash + 1);
+    if (name === GATEWAY_RUNTIME) return this.gatewayModel(bare);
     if (!RUNTIME_NAME_PATTERN.test(name) || !bare) throw new Error(`invalid model: ${model}`);
     const runtime = this.byName.get(name);
     if (!runtime) throw new Error(`unknown runtime: ${name}`);
     return { runtime, model: this.tierModel(name, bare) };
+  }
+
+  /** A model of the gateway as a conversation picks it: only one that is offered now, and nothing in its place. */
+  private gatewayModel(id: string): { runtime: RuntimeAdapter; model: string } {
+    const runtime = this.gatewayRuntime();
+    const choices = this.gatewayChoices();
+    if (choices?.problem) throw new Error("the model gateway's models run in Claude Code, which is not on this machine");
+    if (!runtime || !choices?.models.some((m) => m.model === id)) throw new Error(gatewayModelGone(id));
+    return { runtime, model: id };
   }
 
   private resolveOn(machine: string, name: string, bare: string, model: string): { runtime: RuntimeAdapter; model: string } {
@@ -261,7 +321,7 @@ export class RuntimeRegistry {
 
   /** Close every runtime's live chat processes (service shutdown; docs/runtimes.md#live-chat). */
   closeLive(): Promise<void> {
-    const closing = [...this.byName.values(), ...this.machineAdapters.values()].map((r) => r.closeLive?.());
+    const closing = [...this.byName.values(), ...this.machineAdapters.values(), ...this.ofGateway.values()].map((r) => r.closeLive?.());
     return Promise.all(closing).then(() => {});
   }
 

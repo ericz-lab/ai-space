@@ -155,4 +155,6 @@ export type GatewayLink = {
   kindsOf(id: string): GatewayKind[] | undefined;
   /** The ids an app may name: text models and groups for answers, picture models and groups for pictures. */
   choices(): { text: string[]; image: string[] };
+  /** The text models of the providers that are on and answer Messages, for a conversation (docs/model-gateway.md#in-a-conversation); no groups. Empty while the gateway cannot answer. */
+  chatModels(): { id: string; vendor: string }[];
 };

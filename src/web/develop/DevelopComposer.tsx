@@ -15,7 +15,7 @@ import { onLeaving } from "../leaving.ts";
 import { stored } from "../storage.ts";
 import { type MenuItem, PillMenu } from "../OrdersBits.tsx";
 import { sendWhen } from "../orders-rules.ts";
-import { reasonKey } from "../model-choices.tsx";
+import { reasonKey, savedModel } from "../model-choices.tsx";
 // Preview: elements picked in the Preview tab ride with the next message (docs/develop.md#preview)
 import { setConsoleNote, setPicks, takeOffered, useConsoleNote, useOffered, usePicks } from "./panels/picks.ts";
 import { pickLabel, withPicks } from "../../space/develop/preview-rules.ts";
@@ -390,7 +390,7 @@ export default function DevelopComposer({
       const why = otherRuntime(o.runtime) || (o.unavailable ? t(reasonKey(o.unavailable)) : "");
       return { key: o.value, label: o.model, hint: why ? `${t(`modelTier.${o.tier}`)} · ${why}` : t(`modelTier.${o.tier}`), disabled: !!why, selected: o.value === session.model, group: runtimes.length > 1 ? o.runtime : undefined };
     }),
-    ...(session.model && !chosen ? [{ key: `missing:${session.model}`, label: session.model, hint: t("models.savedMissing"), disabled: true, selected: true }] : []),
+    ...(session.model && !chosen ? [{ key: `missing:${session.model}`, ...savedModel(session.model, t), disabled: true, selected: true }] : []),
   ];
   const modelFoot = session.sid ? [t("develop.model.nextTurn"), ...(runtimes.length > 1 && locked ? [t("develop.model.locked", { runtime: locked })] : [])] : [];
   const effortItems = [{ key: "", label: t("orders.model.default"), selected: !session.effort }, ...EFFORTS.map((e) => ({ key: e, label: t(EFFORT_KEY[e]!), selected: session.effort === e }))];
@@ -508,7 +508,7 @@ export default function DevelopComposer({
             {plain?.before && permission}
             {plain?.model}
             {/* The model on the right, beside send (as Orca has it); the permission stays with attach on the left */}
-            {!plain && <PillMenu {...pillProps("model")} name={t("orders.team.model")} icon={<Glyph name="task" size={13} />} value={session.model ? (chosen?.model ?? session.model) : t("orders.model.pill")} title={chosen ? `${chosen.runtime} · ${chosen.model}` : (session.model ?? defaultModel)} items={modelItems} onPick={(k) => k !== (session.model ?? "") && onSettings({ model: k || null })} foot={modelFoot} className="orders-pill-model" />}
+            {!plain && <PillMenu {...pillProps("model")} name={t("orders.team.model")} icon={<Glyph name="task" size={13} />} value={session.model ? (chosen?.model ?? savedModel(session.model, t).label) : t("orders.model.pill")} title={chosen ? `${chosen.runtime} · ${chosen.model}` : (session.model ?? defaultModel)} items={modelItems} onPick={(k) => k !== (session.model ?? "") && onSettings({ model: k || null })} foot={modelFoot} className="orders-pill-model" />}
             {!plain && features?.effort !== false && <PillMenu {...pillProps("effort")} name={t("develop.effort")} icon={<Glyph name="gear" size={13} />} value={session.effort ? t(EFFORT_KEY[session.effort] ?? "orders.model.default") : t("develop.effort")} items={effortItems} onPick={(k) => onSettings({ effort: k || null })} className="orders-pill-effort" />}
             <VoiceButton text={text} onText={(v) => put(v, v.length)} onError={setErr} disabled={session.missing} />
             <ContextRing tokens={report.contextTokens ?? usage?.contextTokens} window={report.contextWindow ?? usage?.contextWindow} costUsd={usage?.costUsd} onCompact={hasCompact ? () => void compact() : undefined} compactWhy={running ? t("develop.ring.busy") : undefined} {...(plain ? { from: 0.7 } : {})} />

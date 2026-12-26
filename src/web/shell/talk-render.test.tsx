@@ -3,6 +3,7 @@ import { createElement as h, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DelegationView } from "../../space/agents/delegation-view.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
+import { type GatewayChoices, gatewayModelGone } from "../../space/runtimes/gateway-models.ts";
 import type { AgentInfo, ModelChoice } from "../api.ts";
 import type { DevStep } from "../develop/develop-turns.ts";
 import { TranscriptContext, noop } from "../develop/transcript/context.ts";
@@ -10,7 +11,7 @@ import { LangContext } from "../i18n.ts";
 import { ShellContext, type ShellApi } from "./context.ts";
 import { Ask, Child, Result } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
-import { modelItems, modelNow } from "./ModelPill.tsx";
+import { modelItems, modelNow, refusal } from "./ModelPill.tsx";
 
 const agents: AgentInfo[] = [{ id: "space/engineer", app: "space", name: "engineer", title: "Engineer", i18n: { zh: { title: "工程师" } }, avatar: "", appIcon: "", runtime: "claude" }];
 const shell: ShellApi = { route: { at: "start" }, go: noop, apps: [], agents, conversations: [], machines: [], dashboards: [], rail: [], setRail: async () => {}, reload: noop, openTab: noop, appUrl: () => undefined };
@@ -74,4 +75,32 @@ test("the models: the default is marked, one in force but not offered is there, 
   const rows = (now: string, locked: string | null) => modelItems(models, now, "codex/sol", locked, (k) => k, noop).map((i) => [i.label, i.hint, !!i.disabled, !!i.selected]);
   expect(rows("codex/sol", null)).toEqual([["opus", "claude · modelTier.advanced", false, false], ["sol", "codex · modelTier.intermediate · talk.default", false, true]]);
   expect(rows("claude/old", "claude")).toEqual([["old", undefined, false, true], ["opus", "claude · modelTier.advanced", false, false], ["sol", "codex · modelTier.intermediate · talk.default", true, false]]);
+});
+
+const gateway: GatewayChoices = { models: [{ value: "model_gateway/anthropic/claude-opus-5-6", model: "anthropic/claude-opus-5-6", vendor: "Anthropic" }, { value: "model_gateway/router/deepseek/deepseek-chat", model: "router/deepseek/deepseek-chat", vendor: "router" }] };
+
+test("the gateway's models are a group of their own, named with their vendor, and stay apart from the runtimes in a begun conversation", () => {
+  const rows = (now: string, locked: string | null, of: GatewayChoices | undefined = gateway) => modelItems(models, now, "codex/sol", locked, (k) => k, noop, of).slice(-3).map((i) => [i.label, i.hint, !!i.disabled, !!i.selected, !!i.apart]);
+  expect(rows("codex/sol", null)).toEqual([
+    ["sol", "codex · modelTier.intermediate · talk.default", false, true, true],
+    ["claude-opus-5-6", "talk.gateway · Anthropic", false, false, true],
+    ["deepseek/deepseek-chat", "talk.gateway · router", false, false, false],
+  ]);
+  expect(rows("codex/sol", "codex").map((r) => r[2])).toEqual([false, true, true]);
+  // Begun on the gateway: another of its models may take over, a runtime may not.
+  expect(rows(gateway.models[0]!.value, "model_gateway").map((r) => [r[2], r[3]])).toEqual([[true, false], [false, true], [false, false]]);
+});
+
+test("a gateway's model that is gone is named, marked, and does not become another", () => {
+  const session = { runtime: "model_gateway", model: "minimax/MiniMax-M3" };
+  const now = modelNow(models, null, session, "codex/sol");
+  expect(now).toBe("model_gateway/minimax/MiniMax-M3");
+  expect(modelItems(models, now, "codex/sol", "model_gateway", (k) => k, noop, gateway)[0]).toMatchObject({ label: "MiniMax-M3", hint: "models.savedMissing", selected: true });
+  const pill = (model: string, of?: GatewayChoices) => words(render(h(TalkComposer, { session: { id: "c1", sid: "s", missing: false, runtime: "model_gateway" }, develop: null, settings: { model, permission: "ask", effort: null }, agent: { ...agents[0]!, modelOptions: models, ...(of ? { gateway: of } : {}) }, running: false, placeholder: "Reply", onSend: async () => null, onSettings: noop }), "zh"));
+  expect(pill(now, gateway)).toBe("先问我 MiniMax-M3 不可用");
+  expect(pill(gateway.models[0]!.value, gateway)).toBe("先问我 claude-opus-5-6");
+  expect(pill(gateway.models[0]!.value, { models: [], problem: "no-claude" })).toContain("不可用");
+  const t = ((k: string, v?: Record<string, string>) => `${k} ${v?.model ?? ""}`) as never;
+  expect(refusal(gatewayModelGone("minimax/MiniMax-M3"), t)).toBe("talk.modelGone MiniMax-M3");
+  expect(refusal("exited with 1", t)).toBe("exited with 1");
 });

@@ -402,6 +402,8 @@ An agent an app declares is told how its app's code is changed too, and gets tha
 
 The model is the space's choice, not the app's, so every agent's chat menu offers the same configured chat runtimes and tiers as Space Assistant (`modelOptions` in `GET /api/agents`), and the menu's "default model" names the runtime a new chat starts on (`runtime`; `defaultModel` is the whole `runtime/tier`, which the shell shows by its model's name beside send). The pick (machine and model) is kept by the Space, one per app agent, so it follows the person across devices and the app's assistant widget shares it: `GET /api/assistant/options` and `PUT /api/assistant/choice` ([assistant.md](assistant.md#choices-and-options)). Switching runtimes starts a new conversation, as for Space Assistant.
 
+Beside the tiers an agent carries `gateway`: the model gateway's own models (`models`: `value`, `model`, `vendor`), or `problem: "no-claude"` when this machine has no Claude Code to run them; absent when the gateway has no model for a conversation. A pick may name one like any other, and none is ever a default ([model-gateway.md](model-gateway.md#in-a-conversation)).
+
 A new chat whose request names no model runs on the first of these that this space can chat on:
 
 | layer | set by |

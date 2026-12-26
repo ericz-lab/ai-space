@@ -1,3 +1,4 @@
+import { gatewayModelName, gatewayModelOf } from "../../space/runtimes/gateway-models.ts";
 import type { Glyphish } from "../orders-rules.ts";
 import type { Permission, ProjectView, SessionState, SessionView } from "./develop-api.ts";
 
@@ -151,6 +152,9 @@ type ModelOption = { value: string; runtime: string; model: string };
 export function rowModel(s: Pick<SessionView, "runtime" | "model">, models: ModelOption[], defaultRuntime: string): { runtime: string; model: string } {
   const chosen = s.model ? models.find((m) => m.value === s.model) : undefined;
   if (chosen) return { runtime: chosen.runtime, model: chosen.model };
+  // A model of the model gateway: its own name, and the gateway's rather than the runtime's behind it.
+  const gateway = gatewayModelOf(s.model);
+  if (gateway) return { runtime: "gateway", model: gatewayModelName(gateway) };
   const runtime = s.runtime || (s.model?.includes("/") ? s.model.split("/")[0]! : "") || defaultRuntime;
   const model = s.model ? s.model.slice(s.model.lastIndexOf("/") + 1) : runtime;
   return { runtime, model };

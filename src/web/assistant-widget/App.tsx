@@ -153,7 +153,7 @@ export function Assistant(props: {
   const [sending, setSending] = useState(false);
   const [stopError, setStopError] = useState("");
   const imagesOff = chip?.images === false;
-  const imagesModel = chip ? `${chip.runtime}${chip.tier ? ` · ${t(`tier.${chip.tier}` as Key)}` : ""}` : "";
+  const imagesModel = chip?.model ?? (chip ? `${chip.runtime}${chip.tier ? ` · ${t(`tier.${chip.tier}` as Key)}` : ""}` : "");
 
   const problemText = (p: { problem: ImageProblem; name?: string }) => t(`image.${p.problem}`, { name: p.name ?? "" });
   const addImages = async (files: File[]) => {
@@ -323,7 +323,7 @@ export function Assistant(props: {
   const placeholder = voice === "connecting" ? t("micConnecting") : voice === "recording" ? t("micListening") : voice === "transcribing" ? t("micTranscribing") : cs.busy ? t("placeholderBusy") : t("placeholder", { name: shown.title });
   const carriedText = (parts: string[]) => parts.map((p) => t(p === "items" ? "carried.items" : p === "selection" ? "carried.selection" : "carried.context", { n: 1 })).join(" · ");
 
-  const chipLabel = chip ? [chip.machine, chip.runtime, chip.tier ? t(`tier.${chip.tier}` as Key) : t("default")].filter(Boolean).join(" · ") : "…";
+  const chipLabel = chip ? chip.model ? [chip.machine, chip.model].join(" · ") : [chip.machine, chip.runtime, chip.tier ? t(`tier.${chip.tier}` as Key) : t("default")].filter(Boolean).join(" · ") : "…";
 
   return (
     <LangContext.Provider value={lang}>
@@ -474,7 +474,7 @@ export function Assistant(props: {
                         {g.items.map((it) => (
                           <button key={`${it.machine}:${it.model}`} type="button" role="menuitemradio" aria-checked={it.selected} disabled={it.disabled || !g.online} className={`item${it.selected ? " on" : ""}`} onClick={() => void pick(it)}>
                             <span className="tick">{it.selected ? ICON.check : null}</span>
-                            <span className="what">{it.isDefault ? t("defaultOf", { what: [it.label.runtime, it.label.tier ? t(`tier.${it.label.tier}` as Key) : ""].filter(Boolean).join(" · ") }) : [it.label.runtime, it.label.tier ? t(`tier.${it.label.tier}` as Key) : ""].filter(Boolean).join(" · ")}{it.label.model ? <small> {it.label.model}</small> : null}</span>
+                            <span className="what">{it.isDefault ? t("defaultOf", { what: [it.label.runtime, it.label.tier ? t(`tier.${it.label.tier}` as Key) : ""].filter(Boolean).join(" · ") }) : it.label.vendor !== undefined ? [t("gateway"), it.label.vendor].filter(Boolean).join(" · ") : [it.label.runtime, it.label.tier ? t(`tier.${it.label.tier}` as Key) : ""].filter(Boolean).join(" · ")}{it.label.model ? <small> {it.label.model}</small> : null}</span>
                             {it.images === false && <small className="mark">{t("noImages")}</small>}
                             {it.note && <small className="mark">{t("unavailable")}</small>}
                           </button>

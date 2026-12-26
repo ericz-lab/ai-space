@@ -1,5 +1,6 @@
 import { type ChoiceOption, type LocalAgentChoices, supportsChatImages } from "../agents/api.ts";
 import type { PeerSnapshot } from "../peers/client.ts";
+import { GATEWAY_RUNTIME, gatewayModelGone, gatewayModelOf, type GatewayChoices } from "../runtimes/gateway-models.ts";
 import type { AssistantChoice } from "./store.ts";
 
 /**
@@ -26,6 +27,8 @@ export type MachineOptions = {
   default: LocalAgentChoices["default"];
   /** The runtime/tier values, each with whether a turn on it takes images; null from an older peer that lists none. */
   models: ChoiceOption[] | null;
+  /** The machine's model gateway's own models, which a pick may name too (docs/model-gateway.md#in-a-conversation); absent when it offers none. */
+  gateway?: GatewayChoices;
 };
 
 export type FallbackReason = "machine-gone" | "machine-offline" | "model-gone" | "model-unavailable";
@@ -58,7 +61,7 @@ export type OptionSources = {
 export function machinesFor(src: OptionSources, app: string, agent: string): MachineOptions[] {
   const out: MachineOptions[] = [];
   const own = src.local(app, agent);
-  if (own) out.push({ machine: "", name: src.name, local: true, online: true, runtime: own.runtime, default: own.default, models: own.models });
+  if (own) out.push({ machine: "", name: src.name, local: true, online: true, runtime: own.runtime, default: own.default, models: own.models, ...(own.gateway ? { gateway: own.gateway } : {}) });
   for (const peer of src.peers?.names() ?? []) {
     const client = src.peers?.get(peer);
     const snap = client?.snapshot;
@@ -77,9 +80,15 @@ export function machinesFor(src: OptionSources, app: string, agent: string): Mac
       runtime,
       default: { runtime, source: "default" },
       models: view.modelOptions ? view.modelOptions.map((o) => ({ ...o, images: supportsChatImages(kindOf(o.runtime), true) })) : null,
+      ...(view.gateway ? { gateway: view.gateway } : {}),
     });
   }
   return out;
+}
+
+/** What a machine offers under a pick's value: a runtime's tier, or a model of its gateway. */
+function offered(m: MachineOptions, value: string): { runtime: string; unavailable?: string } | undefined {
+  return m.models?.find((x) => x.value === value) ?? (m.gateway?.models.some((x) => x.value === value) ? { runtime: GATEWAY_RUNTIME } : undefined);
 }
 
 /** What a new chat runs on, given the machines (non-empty) and the stored pick. */
@@ -92,10 +101,10 @@ export function effectiveChoice(machines: MachineOptions[], choice: Pick<Assista
   if (!m) return fallback(first, "machine-gone");
   if (!m.online) return fallback(first, "machine-offline");
   if (!choice.model) return byDefault(m);
-  const o = m.models?.find((x) => x.value === choice.model);
+  const o = offered(m, choice.model);
   if (!o) return fallback(m, "model-gone");
   if (o.unavailable) return fallback(m, "model-unavailable");
-  return { machine: m.machine, runtime: o.runtime, model: o.value, source: "choice" };
+  return { machine: m.machine, runtime: o.runtime, model: choice.model, source: "choice" };
 }
 
 /** Why a pick cannot be stored, or null when it can: a listed machine, and the default or one of its offered models. */
@@ -103,8 +112,9 @@ export function pickError(machines: MachineOptions[], pick: { machine: string; m
   const m = machines.find((x) => x.machine === pick.machine);
   if (!m) return pick.machine ? `${pick.machine} has no such agent` : "this machine has no such agent";
   if (!pick.model) return null;
-  const o = m.models?.find((x) => x.value === pick.model);
-  if (!o) return `${pick.model} is not offered on ${m.name}`;
+  const o = offered(m, pick.model);
+  const gateway = gatewayModelOf(pick.model);
+  if (!o) return gateway ? gatewayModelGone(gateway) : `${pick.model} is not offered on ${m.name}`;
   if (o.unavailable) return `${pick.model} is not available on ${m.name} now (${o.unavailable})`;
   return null;
 }

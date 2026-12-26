@@ -22,6 +22,7 @@ import { buildWidget } from "./web/chat-widget/build.ts";
 import { RuntimeRegistry, loadRuntimes } from "./space/runtimes/index.ts";
 import { refreshCodexTiers } from "./space/runtimes/codex-upgrade.ts";
 import { chatFeatures } from "./space/runtimes/types.ts";
+import { GATEWAY_RUNTIME } from "./space/runtimes/gateway-models.ts";
 import { kindTraits } from "./space/runtimes/kinds.ts";
 import { Bus, BusStore, Consumers, SPACE_BUS_SPEC, capabilityCaller, createBusRoutes, isConsumerKey } from "./space/bus/index.ts";
 import { Pages } from "./space/pages/index.ts";
@@ -314,6 +315,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const modelBudgets = new ModelBudgets(modelStore);
   // The choices leave out a runtime whose CLI is missing and grey one that is not signed in (docs/model-machines.md#inventory).
   runtimes.setAvailability((machine, runtime) => availabilityOf(runtimeHealth.get(machine, runtime)));
+  const foundClaude = () => {
+    const c = machineRow(runtimeHealth, runtimes, "", "local").clis.find((x) => x.kind === "claude-code");
+    return c?.installed && c.path ? c.path : undefined;
+  };
+  runtimes.setClaude(foundClaude);
   // An app's call that names a gateway model (`ds/deepseek-chat`) goes to the gateway directly, with no runtime.
   const model = new ModelService({ store: modelStore, runtimes, maxConcurrency: config.model.maxConcurrency, health: runtimeHealth, gateway: { link: modelGateway.link }, budgets: modelBudgets });
   const spaceModels = { tags: { ...SPACE_MODEL_SPEC.tags, [DEVELOP_TITLE_TAG]: "basic", [TITLE_TAG]: "basic", "shortcut-interpret": "basic", "app-link": "basic" } };
@@ -934,11 +940,14 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     const run = runTokens.callerOf(token);
     return run === undefined || run === "stale" ? run : delegations.bindingOf(run);
   };
+  // What a conversation may run on, by name: the configured runtimes and the one of the gateway's own models, which no list names.
+  const chatRuntimes = () => [...runtimes.list(), ...[runtimes.get(GATEWAY_RUNTIME)].filter((r) => r !== undefined)];
   // The models a team member, and an order topic, may take: this Space's chat runtimes and tiers.
   const chatModelOptions = () => runtimes.tierOptions().filter((o) => o.capabilities.chat).map(({ value, runtime, tier, model, unavailable }) => ({ value, runtime, tier, model, ...(unavailable ? { unavailable } : {}) }));
   const orders = new OrdersService({
     delegations,
-    modelOptions: chatModelOptions,
+    // A topic's own pick may be a model of the gateway too.
+    modelOptions: () => [...chatModelOptions(), ...(runtimes.gatewayChoices()?.models ?? []).map(({ value }) => ({ value, runtime: GATEWAY_RUNTIME }))],
     // A topic's conversation keeps its runtime: the chat route refuses another one on a session.
     sessionRuntime: (sid, agent) => sessions.get(agent, sid)?.runtime ?? undefined,
     // A topic led by a member (docs/orders.md#the-command-desk-as-built): its agent must be here; the runtime its
@@ -1007,6 +1016,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       return refused ? { message: refused.message, resetsAt: refused.budget.resetsAt } : undefined;
     },
     price: (runtime, name) => {
+      if (runtime === GATEWAY_RUNTIME) return modelGateway.priceOf(name) ?? undefined;
       const vendor = kindTraits(runtimes.get(runtime)?.kind)?.priceVendor;
       return vendor ? activePrices().forVendor(vendor, name)?.price : undefined;
     },
@@ -1230,7 +1240,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // its socket only for a person's client or panel on this machine (the desktop's `here` test).
   const livedesk = createLivedesk({ env, dataDir: ws.data, gateway: modelGateway, model, speech, delegateModel: () => appModels.resolve(SPACE_APP, LIVEDESK_DELEGATE_TAG).model, localViewer: (req, server) => localViewer(req, server, { client: (r) => personsClient(r, { isDevice: (t) => Boolean(auth.verifyDevice(t)) }) }) });
 
-  const developRoutes = createDevelopRoutes({ service: develop, callerApp, runtimes: () => Object.fromEntries(runtimes.list().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
+  const developRoutes = createDevelopRoutes({ service: develop, callerApp, runtimes: () => Object.fromEntries(chatRuntimes().map((r) => [r.name, { kind: r.kind, ...chatFeatures(r) }])), status: developStatus,
     // Search in the Developer's sessions only (docs/sessions.md#search), through the agents' route in process.
     search: async (q, limit) => (sessionIndex.available ? sessionIndex.search(q, { agent: DEVELOPER_AGENT, limit }) : []), rewind: developRewind });
 
@@ -1310,10 +1320,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         env,
         token: config.apiToken,
         isAppCredential: async (t) => Boolean(await storage.appForToken(t)) || Boolean(consumers.authenticate(t)),
-        claude: () => {
-          const c = machineRow(runtimeHealth, runtimes, "", "local").clis.find((x) => x.kind === "claude-code");
-          return c?.installed && c.path ? c.path : undefined;
-        },
+        claude: foundClaude,
         ...("reason" in gatewayBase(config.host, config.port) ? { unavailable: (gatewayBase(config.host, config.port) as { reason: string }).reason } : {}),
         onRuntimeAdded: () => probeRuntimes(),
       })],
@@ -1359,7 +1366,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       // The assistant on app pages: each route checks the router's word, the page's origin and the access layer's login itself (docs/assistant.md#trust).
       ["self", assistantApp.routes],
       ["owner", pages.routes],
-      ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofTree(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_AGENT)?.runtime ?? "", capabilities: () => Object.fromEntries(runtimes.list().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
+      ["owner", createOrdersRoutes({ service: orders, store: ordersStore, team, callerApp, channels: () => notify.channelViews().map((c) => c.name), delegations: (sid) => delegations.ofTree(sid), imports: { dataDir: ws.data, spaceName: config.name }, directorRuntime: () => builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DIRECTOR_AGENT)?.runtime ?? "", capabilities: () => Object.fromEntries(chatRuntimes().map((r) => [r.name, chatFeatures(r)])), groups: orderGroups })],
       ["owner", createIssueRoutes({ issues: orderIssues, orders, store: ordersStore, callerApp })],
       ["owner", createPermissionRoutes({ service: permissions, callerApp })],
       ["owner", createMicrophoneRoutes({ store: microphones, callerApp })],

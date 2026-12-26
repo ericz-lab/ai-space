@@ -5,7 +5,8 @@ import DevelopComposer, { type ComposerSession, type ComposerTools, type Compose
 import { type Permission, type Turn, type TurnSettings, loadCommands, searchFiles } from "../develop/develop-api.ts";
 import type { SessionReport } from "../develop/develop-composer-rules.ts";
 import { useLang } from "../i18n.ts";
-import ModelPill from "./ModelPill.tsx";
+import { useShell } from "./context.ts";
+import ModelPill, { refusal } from "./ModelPill.tsx";
 
 /**
  * The shell's message box: Develop's (docs/develop.md#composer) with one permission, voice and one
@@ -43,6 +44,14 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
   onFork?: () => void;
 }) {
   const { t } = useLang();
+  const { reload } = useShell();
+  // A message refused because its model left the gateway: the box then says so too.
+  const send = async (turn: Turn) => {
+    const failed = await onSend(turn);
+    const said = failed && refusal(failed, t);
+    if (said !== failed) reload();
+    return said;
+  };
   const [modelAt, setModelAt] = useState<"model" | "effort" | null>(null);
   const tools: ComposerTools = develop !== null ? { files: (q) => searchFiles(develop, q), commands: () => loadCommands(develop) } : { files: null, commands: null };
   const plain: PlainBar = {
@@ -63,7 +72,7 @@ export default function TalkComposer({ session, develop, settings, agent, runnin
         usage={usage}
         models={agent?.modelOptions ?? []}
         defaultModel={agent?.runtime ?? ""}
-        onSend={onSend}
+        onSend={send}
         onQueue={onQueue ?? (() => {})}
         onStop={onStop ?? (() => {})}
         stopping={stopping}

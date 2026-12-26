@@ -3,7 +3,7 @@ import { type ChatImage, imageURL, readChatImages } from "../chat-images.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type ModelChoice, sendJson } from "../api.ts";
 import { type Key, useLang } from "../i18n.ts";
-import { reasonKey } from "../model-choices.tsx";
+import { reasonKey, savedModel } from "../model-choices.tsx";
 import { Avatar, type MenuItem, PillMenu } from "../OrdersBits.tsx";
 import { GoalForm, emptyDraft } from "./OrdersGoal.tsx";
 import { type GoalDraft, draftBody } from "./orders-goal.ts";
@@ -53,12 +53,12 @@ type PillName = "to" | "mode" | "model" | "effort" | "perm";
 export function ModelMenu({ value, onChange, options, defaultName, notes, initialOpen, open, onOpen }: ModelPick & { open?: boolean; onOpen?: (o: boolean) => void }) {
   const { t } = useLang();
   const current = value ? options.find((o) => o.value === value) : undefined;
-  const label = value ? (current?.model ?? value) : t("orders.model.pill");
+  const label = value ? (current?.model ?? savedModel(value, t).label) : t("orders.model.pill");
   const runtimes = [...new Set(options.map((o) => o.runtime))];
   const items: MenuItem[] = [
     { key: "", label: t("orders.model.default"), hint: defaultName, selected: !value },
     ...options.map((o) => ({ key: o.value, label: o.model, hint: `${t(`modelTier.${o.tier}`)}${o.unavailable ? ` · ${t(reasonKey(o.unavailable))}` : ""}`, disabled: !!o.unavailable, selected: o.value === value, group: runtimes.length > 1 ? o.runtime : undefined })),
-    ...(value && !current ? [{ key: `missing:${value}`, label: value, hint: t("models.savedMissing"), disabled: true, selected: true }] : []),
+    ...(value && !current ? [{ key: `missing:${value}`, ...savedModel(value, t), disabled: true, selected: true }] : []),
   ];
   return <PillMenu name={t("orders.team.model")} icon={<Glyph name="task" size={13} />} value={label} title={current ? optionLabel(current, t) : value ?? defaultName} items={items} onPick={(k) => k !== (value ?? "") && onChange(k || null)} foot={notes} initialOpen={initialOpen} open={open} onOpen={onOpen} className="orders-pill-model" />;
 }

@@ -65,6 +65,13 @@ describe("what the runtimes report", () => {
     expect(turnCost({ usage, costUsd: 0.5 }, "m", { input: 3, output: 15 })).toBe(0.5);
   });
 
+  test("a turn through the model gateway says its own cost: summed, with no totals to compare", () => {
+    const line = (cost?: number) => JSON.stringify({ type: "result", usage: { input_tokens: 4, output_tokens: 2 }, modelUsage: { "a/b": { inputTokens: 400, outputTokens: 200 } }, ...(cost !== undefined ? { turn_cost_usd: cost } : {}) });
+    const before = { costUsd: 7, inputTokens: 396, outputTokens: 198 };
+    expect(reportedCost(turnReport([line(0.25), line(0.5)]).results, before)).toEqual({ costUsd: 0.75 });
+    expect(reportedCost(turnReport([line(0.25), line()]).results, before)).toEqual({});
+  });
+
   test("a rate limit line: the window, how it stands, its reset in milliseconds", () => {
     expect(limitOf({ type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", resetsAt: 1_765_000_000, rateLimitType: "five_hour", utilization: 0.91 } })).toEqual({ window: "five_hour", status: "warning", utilization: 0.91, resetsAt: 1_765_000_000_000 });
     expect(limitOf({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "seven_day" } })).toEqual({ window: "seven_day", status: "rejected", utilization: null, resetsAt: null });

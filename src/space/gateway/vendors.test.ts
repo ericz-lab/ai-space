@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { GATEWAY_PRESETS, GATEWAY_SITES, parseGatewayYaml } from "./config.ts";
 import type { GatewayKind } from "./types.ts";
-import { customList, fetchModelList, presetList, redact, testProvider, VENDORS } from "./vendors.ts";
+import { customList, fetchModelList, presetList, redact, testProvider, VENDORS, vendorNames } from "./vendors.ts";
 
 test("vendors with a China and an international site: the preset's base is one of the two, and the page gets both", () => {
   for (const [name, sites] of Object.entries(GATEWAY_SITES)) {
@@ -208,4 +208,11 @@ test("testProvider: one request per base, each outcome reported with its time", 
   const down = fakeFetch({ "https://m.test/v1/messages": new Error("reset by sk-secret") });
   expect(await testProvider({ messages: "https://m.test", auth: "bearer" }, "sk-secret", "m1", down, now)).toEqual([{ base: "messages", ok: false, ms: 10, error: "reset by [key]" }]);
   expect(await testProvider({ auth: "bearer" }, "k", "m1", down, now)).toEqual([]);
+});
+
+test("a provider is called by its vendor; two of one vendor by their plan, two of one plan by their own names", () => {
+  const names = (...providers: { name: string; preset?: string }[]) => [...vendorNames(providers).values()];
+  expect(names({ name: "claude", preset: "anthropic" }, { name: "k", preset: "kimi" }, { name: "my-proxy" })).toEqual(["Anthropic", "Kimi", "my-proxy"]);
+  expect(names({ name: "a", preset: "ark" }, { name: "b", preset: "ark-coding" })).toEqual(["Volcengine Ark (pay-as-you-go)", "Volcengine Ark (Coding Plan)"]);
+  expect(names({ name: "work", preset: "anthropic" }, { name: "home", preset: "anthropic" })).toEqual(["work", "home"]);
 });

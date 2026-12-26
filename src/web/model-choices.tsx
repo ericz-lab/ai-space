@@ -1,5 +1,6 @@
 import type { ModelChoice } from "./api.ts";
 import type { Key } from "./messages.ts";
+import { gatewayModelName, gatewayModelOf } from "../space/runtimes/gateway-models.ts";
 
 /**
  * How every model picker shows a choice (docs/model-machines.md#inventory): the server already
@@ -21,11 +22,21 @@ export function ChoiceOption({ o, label, t }: { o: Pick<ModelChoice, "value" | "
   );
 }
 
+/**
+ * A saved value outside the choices a picker lists: how it is named, and why it is not among them. A
+ * model of the model gateway is offered beside the runtimes' (shell/ModelPill.tsx), so it is only said to be one.
+ */
+export function savedModel(value: string, t: T): { label: string; hint: string } {
+  const gateway = gatewayModelOf(value);
+  return gateway ? { label: gatewayModelName(gateway), hint: t("models.gateway") } : { label: value, hint: t("models.savedMissing") };
+}
+
 /** A saved value outside the offered choices: kept selected, marked as not available here. */
 export function SavedChoice({ value, t }: { value: string; t: T }) {
+  const { label, hint } = savedModel(value, t);
   return (
     <option value={value} disabled>
-      {value} ({t("models.savedMissing")})
+      {label} ({hint})
     </option>
   );
 }

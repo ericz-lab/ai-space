@@ -370,7 +370,7 @@ export class TurnBuilder {
       const turn = this.current(at);
       const ms = num(ev.duration_ms);
       if (ms !== undefined) turn.durationMs = ms;
-      const cost = num(ev.total_cost_usd);
+      const cost = num(ev.turn_cost_usd) ?? num(ev.total_cost_usd);
       if (cost !== undefined) turn.costUsd = cost;
       const u = rec(ev.usage);
       if (u && (num(u.input_tokens) !== undefined || num(u.output_tokens) !== undefined)) {
