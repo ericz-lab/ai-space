@@ -19,7 +19,7 @@ import { VENDORS, customList, fetchModelList, presetList, redact, testProvider }
 import { bodyFields } from "../decode.ts";
 
 /**
- * Settings → Gateway (docs/model-gateway.md#settings): the built-in model gateway configured from
+ * Settings → Model gateway (docs/model-gateway.md#settings): the built-in model gateway configured from
  * the browser. Every route is the operator's (the owner's session, a device credential or the
  * operator token) and refuses an app's or a consumer's credential whatever `SPACE_AUTH` is.
  * `gateway.yaml` stays the source of truth: each change edits its text (edit.ts), then the running

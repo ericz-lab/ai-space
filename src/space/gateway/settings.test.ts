@@ -15,7 +15,7 @@ import { setProviderText } from "./edit.ts";
 import { ModelGateway } from "./service.ts";
 import { createGatewaySettingsRoutes } from "./settings.ts";
 
-/** Settings → Gateway (docs/model-gateway.md#settings): every route against temp files, fake vendors on loopback, no real key. */
+/** Settings → Model gateway (docs/model-gateway.md#settings): every route against temp files, fake vendors on loopback, no real key. */
 
 const KEY = "sk-fake-test-key-0000-abcd";
 const KEY2 = "sk-fake-second-key-9999-wxyz";

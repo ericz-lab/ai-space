@@ -3,7 +3,7 @@ import type { GatewayAuth, GatewayKind } from "./types.ts";
 import { OPENAI_OFFERS } from "./kinds.ts";
 
 /**
- * What Settings → Gateway knows of each preset vendor beyond its bases (docs/model-gateway.md#settings):
+ * What Settings → Model gateway knows of each preset vendor beyond its bases (docs/model-gateway.md#settings):
  * a label, where its model list is, and the models to offer when it has none. Each list endpoint
  * was checked against the vendor's own documentation on 2026-11-24 (the page in `source`); a vendor
  * that documents none gets its documented model ids, and the owner adds others by hand.

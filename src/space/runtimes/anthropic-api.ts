@@ -55,7 +55,7 @@ export function createAnthropicApi(spec: AnthropicApiSpec, deps: { fetch?: typeo
     return { apiUrl: `${base}/v1/messages`, apiKey: grant.token, run: grant.run };
   };
   // Pictures through the built-in gateway when one of its providers has an OpenAI-style base
-  // (docs/model-gateway.md#images). Read when asked: Settings → Gateway may add or remove that provider while ai-space runs.
+  // (docs/model-gateway.md#images). Read when asked: Settings → Model gateway may add or remove that provider while ai-space runs.
   const capabilities: RuntimeAdapter["capabilities"] = { complete: true, agent: false, chat: false };
   if (spec.gateway === "space" && deps.gateway) Object.defineProperty(capabilities, "image", { enumerable: true, get: () => (deps.gateway!.has("openai") ? true : undefined) });
   return {

@@ -464,7 +464,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
 
   // Speech (docs/speech.md): providers by kind from providers.yaml, else voice-studio here or on its one peer.
   // A file that does not load leaves speech off with the reason, and the space running.
-  // Read again when Settings → Gateway saves the speech choice or the gateway changes (SpeechService.reload).
+  // Read again when Settings → Model gateway saves the speech choice or the gateway changes (SpeechService.reload).
   const loadSpeechState = async () => {
     const loaded = await loadSpeech(ws.home, env).then((l) => ({ ...l, error: undefined as string | undefined }), (e: Error) => ({ config: undefined, source: "file" as const, warnings: [] as string[], error: e.message }));
     if (loaded.error) console.error(`[speech] ${loaded.error}; speech calls answer 503 until it is fixed`);
@@ -1258,7 +1258,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         token: config.apiToken,
         env,
       })],
-      // Settings → Gateway (docs/model-gateway.md#settings): the built-in model gateway from the browser, operator only.
+      // Settings → Model gateway (docs/model-gateway.md#settings): the built-in model gateway from the browser, operator only.
       ["owner", createGatewaySettingsRoutes({
         gateway: modelGateway,
         speech: {

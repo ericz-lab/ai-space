@@ -16,7 +16,7 @@ import { removeTemp, WINDOWS } from "./testing.ts";
 const L = (...lines: string[]) => lines.join("\n");
 /** `space setup` and a peer adopting a hub. */
 const setup = (text: string, updates: Record<string, string>) => setEnvText(text, updates, { header: SETUP_HEADER, uncomment: true });
-/** Settings → Gateway's keys. */
+/** Settings → Model gateway's keys. */
 const page = (text: string, key: string, value: string) => setEnvText(text, { [key]: value }, PAGE_KEY_BLOCK);
 
 describe("the key grammar", () => {
@@ -111,7 +111,7 @@ describe("setting keys the way space setup does (uncomment, a new block under it
   });
 });
 
-describe("setting keys the way Settings → Gateway does (its own block, no uncommenting)", () => {
+describe("setting keys the way Settings → Model gateway does (its own block, no uncommenting)", () => {
   const H = PAGE_KEY_BLOCK.header;
 
   test("a new key goes under the page's header, after the page's other keys", () => {

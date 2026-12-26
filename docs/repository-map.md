@@ -466,7 +466,7 @@ The built-in model gateway (docs/model-gateway.md), between the model providers 
 - `forward.ts` (headers each way, usage read beside an SSE stream)
 - `service.ts` (`ModelGateway`: candidate order, failover before the first byte, rests)
 - `api.ts` (`/api/model-gateway/v1/*`, loopback and issued tokens only)
-- `settings.ts` (Settings → Gateway's operator routes: providers, keys, the model lists, the test, groups, tiers, runtimes; hot reload)
+- `settings.ts` (Settings → Model gateway's operator routes: providers, keys, the model lists, the test, groups, tiers, runtimes; hot reload)
 - `edit.ts` (comment-keeping edits of `gateway.yaml`; where the page's keys go in `.env`, written through `src/space/env-file.ts`)
 - `vendors.ts` (each vendor's documented model list, its fallback ids, the test request, key redaction)
 - `kinds.ts` (model kinds text/asr/tts/image/realtime, the vendors' documented ids and voices, what a preset lacks, the OpenAI-style bases offered)
@@ -927,7 +927,7 @@ The apps a space comes with (`SPACE_DEFAULT_APPS`: cloned by `init`, their insta
 
 ### src/space/env-file.ts
 
-The workspace `.env`, read and changed in one place: `parseEnvText` (what `workspace.ts` loads and `space service info` reads the port from), `quoteEnvValue`, `mask`/`isSecretKey` for showing values, the line edits (`setEnvText`, with `space setup`'s uncommenting or a block of its own under a header as options, `removeEnvText`, `commentEnvText`, `renameEnvKeysText`) under one key grammar, and `editEnvFile`, the atomic rewrite every writer goes through (`space setup`, Settings → Gateway's keys, a peer's rename, migration and adoption), which keeps the file's mode (600 for a new one). Its tests pin what each edit does to a file.
+The workspace `.env`, read and changed in one place: `parseEnvText` (what `workspace.ts` loads and `space service info` reads the port from), `quoteEnvValue`, `mask`/`isSecretKey` for showing values, the line edits (`setEnvText`, with `space setup`'s uncommenting or a block of its own under a header as options, `removeEnvText`, `commentEnvText`, `renameEnvKeysText`) under one key grammar, and `editEnvFile`, the atomic rewrite every writer goes through (`space setup`, Settings → Model gateway's keys, a peer's rename, migration and adoption), which keeps the file's mode (600 for a new one). Its tests pin what each edit does to a file.
 
 ### src/space/free-port.ts
 
@@ -1048,8 +1048,8 @@ The web UI, bundled by Bun's HTML import:
 - `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients'), `terminal-pass.ts` (the passphrases typed, each kept for its own machine)
 - `Auth.tsx` (built-in sign-in card, the signed-out watch, the settings' account rows)
 - `AppModels.tsx` (per-app and per-tag model overrides) with `AppGroupList.tsx` (one machine's apps as lines that open an app's page, the list it shares with `Tasks.tsx`, each giving its own summary)
-- `MachineClis.tsx` (Settings → Models: the agent CLIs on each machine and a link to Settings → Gateway; the tier pickers that page uses)
-- `GatewaySettings.tsx` (Settings → Gateway: the built-in model gateway's providers, keys, models, test, groups, tiers and runtimes) with `GatewayMedia.tsx` (its Speech and Image groups: the providers in order for ASR and TTS, the picture tier, a test picture)
+- `MachineClis.tsx` (Settings → Models: the agent CLIs on each machine and a link to Settings → Model gateway; the tier pickers that page uses)
+- `GatewaySettings.tsx` (Settings → Model gateway: the built-in model gateway's providers, keys, models and test, then its groups, Claude Code on it and prices) with `GatewayMedia.tsx` (its speech and picture lines: the providers in order for ASR and TTS, a test picture) and `Fold.tsx` (one settings line that opens in place)
 - `model-choices.tsx` (how every model picker shows a greyed or no longer offered choice)
 - `call-trace.ts` (a model call's fallback and trace as text, without React)
 - `UsageBudgets.tsx` (Model usage's daily budgets, with their form, and each runtime's limits) with `usage-format.ts` (its cost as text and the form's token count, without React)

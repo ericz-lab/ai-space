@@ -173,7 +173,7 @@ export class ModelGateway {
   }
 
   /**
-   * gateway.yaml as it is now, read again after Settings → Gateway changed it (or the file is
+   * gateway.yaml as it is now, read again after Settings → Model gateway changed it (or the file is
    * gone: off). The next request uses it; a request already forwarded finishes as it started.
    * Rests of providers that are still there stay; traces stay.
    */

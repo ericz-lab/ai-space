@@ -261,8 +261,8 @@ cases:
       - see: role=heading[name="Appearance"]
       - click: role=button[name="Models"]
       - see: role=heading[name="Models"]
-      - click: role=button[name="Gateway"]
-      - see: role=heading[name="Gateway"]
+      - click: role=button[name="Model gateway"]
+      - see: role=heading[name="Model gateway"]
       - click: role=button[name="Automation"]
       - see: role=heading[name="Automation"]
       - click: role=button[name="Usage"]
@@ -354,12 +354,17 @@ cases:
       - api: { path: /api/model/status, has: '"claude"' }
 
   - id: settings-gateway
-    title: Settings › Gateway opens with its providers
+    title: Settings › Model gateway adds a vendor with its key alone, and opens its line
     tags: [settings, gateway]
     steps:
-      - goto: "/classic#settings=gateway"
-      - see: role=heading[name="Gateway"]
-      - see: role=button[name^="Add provider"]
+      - goto: "/#/settings/gateway"
+      - see: role=heading[name="Model gateway"]
+      - click: role=button[name="DeepSeek"]
+      - type: { into: ".gw-add input[type=password]", text: not-a-real-key }
+      - click: role=button[name="Add"]
+      - see: role=button[name="Replace key"]
+      - click: role=button[name="Remove"]
+      - gone: ".gw-add"
 
   # --- The shell ----------------------------------------------------------------------------
   - id: shell-start-talk

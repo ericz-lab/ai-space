@@ -124,7 +124,7 @@ export class SpeechService {
   }
 
   /**
-   * Read `providers.yaml` again while ai-space runs (Settings → Gateway → Speech saved it, or the
+   * Read `providers.yaml` again while ai-space runs (Settings → Model gateway → Speech saved it, or the
    * model gateway it speaks through changed): the next call uses the new providers. A call already
    * running keeps the adapter it started with; status cells and rests are kept by provider name.
    */
@@ -149,7 +149,7 @@ export class SpeechService {
     if (!config) throw new SpeechError(503, this.opts.configError ?? "speech is not configured", undefined, "unavailable");
     const capability = ROLE_CAPABILITY[role];
     const first = pinned ?? config.default[role];
-    if (!first) throw new SpeechError(503, config.providers.length ? `no ${role} provider: set speech.default.${role} in providers.yaml` : `no speech provider is set up on this space: add one in Settings → Gateway → Speech, or in providers.yaml`, undefined, "no_provider");
+    if (!first) throw new SpeechError(503, config.providers.length ? `no ${role} provider: set speech.default.${role} in providers.yaml` : `no speech provider is set up on this space: add one in Settings → Model gateway → Speech, or in providers.yaml`, undefined, "no_provider");
     if (!this.adapters.has(first)) throw new SpeechError(404, `no speech provider named ${first}`, undefined, "no_provider");
     const names = pinned ? [first] : [first, ...(config.fallback[role] ?? []).filter((n) => n !== first)];
     const localOnly = caller.app !== SPACE_APP && Boolean(this.opts.localOnly?.(caller.app));
