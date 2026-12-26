@@ -41,6 +41,8 @@ const services: ServiceInfo[] = [];
 export const READS: ReadonlyMap<string, object> = new Map(
   Object.entries({
     "/api/permissions": permissions,
+    "/api/permissions/microphone": { apps: [] },
+    "/api/permissions/talks": { apps: [] },
     "/api/model/preferences": { defaultModel: null, appDefault: "claude:advanced", baseDefault: "claude:advanced", options },
     "/api/model/inventory": inventory,
     "/api/model/apps": { apps: [], options },
