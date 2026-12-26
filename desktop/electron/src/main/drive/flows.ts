@@ -28,7 +28,7 @@ import { driveSettings, driveSettingsAlone } from "./settings.ts";
 
 /** A developer flow, run in the window as a person would (`--drive`), with what it found. */
 export async function drive(d: DriveDeps, name: string): Promise<Found> {
-  const { ctx, flags, platform, hub, views, spaces, sockets, sentToBrowser, requested, go, perform, runPanel, runCommand, lang, t, panelHash, panelFrame, log: say } = d;
+  const { ctx, flags, platform, hub, views, spaces, sockets, sentToBrowser, requested, go, perform, runPanel, runCommand, lang, t, panelHash, panelFrame } = d;
   const { panelText, pageEval, personClick } = pages(d);
   const win = d.win();
   if (name === "first-launch-install") {
@@ -465,26 +465,7 @@ export async function drive(d: DriveDeps, name: string): Promise<Found> {
     if (process.env.AI_SPACE_FLICKER_JSON) await writeFile(process.env.AI_SPACE_FLICKER_JSON, JSON.stringify(r.transitions.map((t) => ({ label: t.label, flashes: t.flashes, settledMs: t.settledMs, frames: t.frames.map((f) => `${Math.round(f.t)}:${f.verdict}:${f.dPrev.toFixed(1)}/${f.dFinal.toFixed(1)}/${f.flatness.toFixed(1)}`) }))));
     return { ok: r.ok, detail: r.detail };
   }
-  if (name === "bar-tint") {
-    // How far the bar is behind an app that changes its own colours, frame by frame (src/main/drive/bar-tint.ts).
-    const open = (ref: string) => {
-      const entry = sp.monitor.apps.find((a) => a.ref === ref);
-      if (entry) perform(openEntry(entry, { space: sp.conn.url, lang: lang(), apps: sp.monitor.apps }), sp.conn.id);
-    };
-    return driveBarTint({
-      win: win!,
-      tabs: () => views.list(d.selected()),
-      tabWc: (id) => views.tab(sp.conn.id, id)?.view.webContents,
-      openApp: open,
-      go,
-      appearance: async (mode) => {
-        // As the system's own theme turning would (a --theme flag holds the client's theme otherwise).
-        nativeTheme.themeSource = mode;
-        await ctx.settings.set({ appearance: mode });
-      },
-      log: say,
-    });
-  }
+  if (name === "bar-tint") return driveBarTint(d, sp);
   if (name === "screens") {
     // The Panel tab and the panel's row: the library left of home, then the screens. The menu's
     // Previous/Next Page, the arrows and a swipe move along it, the library included; the menu's

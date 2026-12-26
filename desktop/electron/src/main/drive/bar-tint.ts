@@ -1,34 +1,22 @@
 /**
  * The `bar-tint` flow (`--drive=bar-tint`, dev/bar-tint.ts; docs/electron-desktop.md#the-bar-follows-the-app):
  * whether the bar changes colour together with the page under it, measured on the window as the
- * system draws it (the recorder of src/main/drive/flicker.ts, the bar kept in the picture). In the fake
- * Space's Todo tab, the page's own light/dark switch is turned (`data-theme` on `<html>`, as the
+ * system draws it (the recorder of src/main/drive/flicker.ts, the bar kept in the picture). In the
+ * tab of its own the fake Space's Todo has beside the shell, the page's own light/dark switch is turned (`data-theme` on `<html>`, as the
  * real Todo's button does), at once and with the page's 0.4 s fade; in its Notes tab, the client's
- * theme turns (the page follows `prefers-color-scheme`); then one tab to the other, and the Panel.
+ * theme turns (the page follows `prefers-color-scheme`); then one tab to the other, and the shell.
  * For each turn it finds, frame by frame, when the page and the bar each reached their new colour
  * and how far the bar was behind (negative: ahead). The flow fails when the two are more than
  * `LAG_MS` apart on any turn, or the bar shows a frame of a colour that is neither the one before,
  * nor the one after, nor on the way between them. */
-import type { BrowserWindow, WebContents } from "electron";
-import type { TabView } from "../../shared/state.ts";
+import { nativeTheme } from "electron";
 import { forRecording } from "../out-of-sight.ts";
-import { record } from "./flicker.ts";
-
-export type BarTintDeps = {
-  win: BrowserWindow;
-  tabs: () => TabView[];
-  tabWc: (id: string) => WebContents | undefined;
-  openApp: (ref: string) => void;
-  /** Puts a route in front: the Panel (`/`) or a tab (`/app/<id>`). */
-  go: (route: string) => void;
-  /** The client's own theme (Preferences › Appearance). */
-  appearance: (mode: "light" | "dark") => Promise<void>;
-  log: (line: string) => void;
-};
+import type { Space } from "../spaces.ts";
+import { record, SIZE } from "./flicker.ts";
+import { type DriveDeps, type Found, shellOf, sleep } from "./helpers.ts";
 
 /** The most the bar may be behind the page, or ahead of it: three frames of a 60 Hz display, the capture's own jitter included. */
 const LAG_MS = 50;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type RGB = [number, number, number];
 /** `wrong`: frames of the bar after the action that are neither its colour before, nor after, nor on the way between (a flash of a wrong colour). */
@@ -63,9 +51,15 @@ function settled(rows: { t: number; c: RGB }[], at: number): number {
   return Math.max(0, Math.round(since - at));
 }
 
-export async function driveBarTint(d: BarTintDeps): Promise<{ ok: boolean; detail: string }> {
-  const { win } = d;
-  await forRecording(win, { width: 880, height: 580 });
+export async function driveBarTint(d: DriveDeps, sp: Space): Promise<Found> {
+  const win = d.win()!;
+  const shell = shellOf(d, sp);
+  /** The client's own theme (Settings › General), as the system's turning would: a `--theme` flag holds it otherwise. */
+  const appearance = async (mode: "light" | "dark") => {
+    nativeTheme.themeSource = mode;
+    await d.ctx.settings.set({ appearance: mode });
+  };
+  await forRecording(win, SIZE);
   await sleep(800);
   const wh = win.getContentSize()[1]!;
   // The bar is 44 points high; the picture keeps all but its top row.
@@ -97,11 +91,9 @@ export async function driveBarTint(d: BarTintDeps): Promise<{ ok: boolean; detai
   };
   try {
     // ---- Todo: its own switch, at once (no fade) and with its fade
-    d.openApp("ai-todo");
-    await sleep(4000);
-    const todo = d.tabs().find((t) => t.id.includes("ai-todo"))?.id;
-    const wc = todo ? d.tabWc(todo) : undefined;
+    const wc = await shell.ownTab("ai-todo");
     if (!wc) return { ok: false, detail: "no Todo tab" };
+    await sleep(2000);
     const set = (mode: string) => () => wc.executeJavaScript(`document.documentElement.setAttribute("data-theme", ${JSON.stringify(mode)})`);
     await wc.executeJavaScript(`(() => { const s = document.createElement("style"); s.id = "no-fade"; s.textContent = "body { transition: none !important }"; document.head.appendChild(s); })()`);
     await sleep(600);
@@ -116,32 +108,32 @@ export async function driveBarTint(d: BarTintDeps): Promise<{ ok: boolean; detai
       await turn(`Todo's switch → dark, 0.4 s fade (${i + 1})`, set("dark"));
     }
     // ---- Notes: the client's theme, the page following prefers-color-scheme
-    d.openApp("notes");
-    await sleep(3000);
+    if (!(await shell.ownTab("notes"))) return { ok: false, detail: "no Notes tab" };
+    await sleep(2000);
     for (let i = 0; i < 2; i++) {
-      await turn(`client theme → dark, Notes follows (${i + 1})`, () => d.appearance("dark"), 2000);
-      await turn(`client theme → light, Notes follows (${i + 1})`, () => d.appearance("light"), 2000);
+      await turn(`client theme → dark, Notes follows (${i + 1})`, () => appearance("dark"), 2000);
+      await turn(`client theme → light, Notes follows (${i + 1})`, () => appearance("light"), 2000);
     }
-    // ---- one tab to another, and the Panel: the bar takes the tab's colour as its page shows
-    const notes = d.tabs().find((t) => t.id.includes("notes"))?.id;
-    const tab = (id: string | undefined) => async () => d.go(`/app/${encodeURIComponent(id ?? "")}`);
+    // ---- one tab to another, and the shell: the bar takes the tab's colour as its page shows
+    const tab = (ref: string) => async () => d.go(`/app/${encodeURIComponent(`app:${ref}`)}`);
     // Todo dark, Notes light: two tabs of clearly different colours.
-    await d.appearance("light");
+    await appearance("light");
     await wc.executeJavaScript(`document.documentElement.setAttribute("data-theme", "dark")`);
     await sleep(1500);
     for (let i = 0; i < 2; i++) {
-      await turn(`Notes tab → Todo tab (${i + 1})`, tab(todo));
-      await turn(`Todo tab → Notes tab (${i + 1})`, tab(notes));
+      await turn(`Notes tab → Todo tab (${i + 1})`, tab("ai-todo"));
+      await turn(`Todo tab → Notes tab (${i + 1})`, tab("notes"));
     }
-    await turn("Notes tab → Panel", async () => d.go("/"));
-    await turn("Panel → Todo tab", tab(todo));
+    await tab("ai-todo")();
+    await sleep(800);
+    await turn("Todo tab → the shell", async () => d.go("/"));
+    await turn("the shell → Todo tab", tab("ai-todo"));
   } finally {
     rec.stop();
   }
   const worst = turns.reduce((m, t) => Math.max(m, Math.abs(t.lagMs)), 0);
   const fails = turns.filter((t) => Math.abs(t.lagMs) > LAG_MS || t.wrong > 0 || dist(hexRgb(t.barTo), hexRgb(t.barFrom)) < 10);
   const ok = turns.length > 0 && fails.length === 0;
-  d.log(`bar-tint: ${turns.length} turns, worst lag ${worst} ms`);
   return { ok, detail: [`${turns.length} turns, the bar and the page at most ${worst} ms apart (limit ${LAG_MS} ms)${fails.length ? `; ✗ ${fails.map((t) => t.label).join(", ")}` : ""}`, ...out].join("\n  ") };
 }
 

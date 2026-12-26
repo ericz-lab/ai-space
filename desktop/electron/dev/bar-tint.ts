@@ -19,7 +19,7 @@ const arg = (n: string) => argv.find((a) => a.startsWith(`--${n}=`))?.slice(n.le
 const packaged = arg("packaged");
 if (!packaged) await buildElectron({ minify: process.env.AI_SPACE_MINIFY !== "0" });
 const electron = packaged ?? String(require(join(HERE, "node_modules", "electron", "index.js")));
-const fake = startFakeSpace({});
+const fake = startFakeSpace();
 const userData = await mkdtemp(join(tmpdir(), "ai-space-bar-tint-"));
 let code = 1;
 try {
