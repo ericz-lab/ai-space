@@ -659,3 +659,29 @@ cases:
       - shot: off
       - click: role=button[name="Change"]
       - js: location.hash === '#/settings/permissions'
+
+  - id: shell-app-talk
+    title: A new conversation opens beside the app, knows what it shows, and the app hears that its agent answered
+    tags: [shell, apps, chat]
+    apps: [reader]
+    timeout: 12000
+    steps:
+      - goto: "/#/app/reader"
+      - text: answers 0
+      - click: role=button[name="Next note"]
+      - click: role=button[name="New conversation with Reader"]
+      - text: "In view: Note 2"
+      # The app's page was not loaded again.
+      - js: location.hash === '#/app/reader'
+      - shot: start
+      - click: role=button[name="Ask about this"]
+      - js: "[...document.querySelectorAll('.sh-pane textarea')].some((x) => x.value === '> a line of it\\n\\nWhat does it mean?')"
+      - click: '.sh-pane .chat-send'
+      - text: "What does it mean?"
+      - text: "Note 2"
+      - see: text="answers 1"
+      - noText: "In view:"
+      - shot: answered
+      - click: role=button[name="Next note"]
+      - text: "In view: Note 3"
+      - shot: moved

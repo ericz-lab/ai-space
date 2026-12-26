@@ -12,22 +12,23 @@ import { PersonMessage } from "../develop/transcript/Turn.tsx";
 import { DevelopTodoBar } from "../develop/transcript/TodoTool.tsx";
 import { useLang } from "../i18n.ts";
 import { EmptyState, Loading } from "../States.tsx";
+import { appOfTalk, itemKey, openItem, useFront } from "./app-front.ts";
 import { useShell } from "./context.ts";
 import Parts from "./Parts.tsx";
 import Start from "./Start.tsx";
-import { StateMark } from "./TalkBlocks.tsx";
+import { Looking, StateMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import TalkHead from "./TalkHead.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
 import { useAgent, useDevelopSession, useJobs, useSessionModel, useTalk, useTalkLevel } from "./talk-live.ts";
-import { type Choice, adopt, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, reachOf, readChoice, setQueue, settingsOf, startOn, started, unwatchQueue, useHit, useKnown, useWords, watchQueue, writeChoice } from "./talk-state.ts";
+import { type Choice, adopt, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, reachOf, readChoice, setQueue, settingsOf, setTold, startOn, started, unwatchQueue, useHit, useKnown, useWords, watchQueue, writeChoice } from "./talk-state.ts";
 import { personText, turnOfMessage } from "./talk-turns.ts";
 
 /**
  * Any conversation (docs/unified-shell.md#the-shell): a chat with an agent here or on a peer, an
  * Orders topic, a Develop session; without an id, the start. One transcript, one box.
  */
-export default function Talk({ id, agent, machine, compact = false, slot = null }: { id: string | null; agent?: string; machine?: string; compact?: boolean; /** `compact`: where its menu goes, the tab above having its name. */ slot?: HTMLElement | null }) {
+export default function Talk({ id, agent, machine, about, onBegun, compact = false, slot = null }: { id: string | null; agent?: string; machine?: string; /** A new one: the app beside it. */ about?: string; /** Where a new one goes once it has an id; without it, to its own page. */ onBegun?: (id: string) => void; compact?: boolean; /** `compact`: where its menu goes, the tab above having its name. */ slot?: HTMLElement | null }) {
   const { t } = useLang();
   const shell = useShell();
   // A Space that names no conversation for a chat's answer: shown here until its row is in the list.
@@ -35,6 +36,7 @@ export default function Talk({ id, agent, machine, compact = false, slot = null 
   useEffect(() => setStandIn(null), [id, agent, machine]);
   const shown = id ?? standIn;
   const fresh = useKnown(shown ?? "").fresh;
+  const begun = onBegun ?? ((to: string) => shell.go({ at: "talk", id: to }));
   const listed = shell.conversations.find((c) => c.id === shown);
   const known = useKnown(standIn ?? "");
   const grown = standIn ? shell.conversations.find((c) => (!!known.started && c.runId === known.started.runId) || (!!known.sid && c.sid === known.sid && c.agent === known.fresh?.agent)) : undefined;
@@ -43,7 +45,7 @@ export default function Talk({ id, agent, machine, compact = false, slot = null 
     adopt(standIn, grown.id);
     writeChoice(grown.id, readChoice(standIn));
     writeChoice(standIn, {});
-    shell.go({ at: "talk", id: grown.id });
+    begun(grown.id);
   }, [standIn, grown?.id]);
   useEffect(() => {
     if (listed && fresh) dropFresh(listed.id);
@@ -51,7 +53,7 @@ export default function Talk({ id, agent, machine, compact = false, slot = null 
   const last = useRef(listed);
   if (listed) last.current = listed;
   const found = useUnlisted(shown && !listed && !fresh ? shown : null);
-  if (!shown) return <Start agent={agent} machine={machine} onStandIn={setStandIn} />;
+  if (!shown) return <Start agent={agent} machine={machine} about={about} onStandIn={setStandIn} onBegun={begun} />;
   // Just archived, it stays as it is while its row is read.
   const view = listed ?? fresh ?? (found === undefined && last.current?.id === shown ? last.current : found);
   if (view?.group) return <Group view={view} />;
@@ -144,11 +146,26 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
       return (e as Error).message;
     }
   };
-  const send = async (turn: Turn): Promise<string | null> => {
+  // What is open in its app beside it goes with the next message, once for each thing.
+  const front = useFront(appOfTalk(shell.apps, view)?.id);
+  const item = openItem(front), open = item && itemKey(item) !== k.told ? item : null;
+  const withOpen = (turn: Turn): Turn => {
+    if (!open) return turn;
+    setTold(view.id, itemKey(open));
+    return { ...turn, attach: { items: [open] } };
+  };
+  const send = async (said: Turn): Promise<string | null> => {
+    const told = k.told;
+    const turn = withOpen(said);
     setNote("");
     setSent((n) => n + 1);
-    if (!running || !runId) return begin(turn);
-    const refused = await steerRun(reach.base, runId, turn.message, turn.images.length ? turn.images : undefined);
+    if (!running || !runId) {
+      const failed = await begin(turn);
+      // It did not go: neither did what went with it.
+      if (failed && turn.attach) setTold(view.id, told);
+      return failed;
+    }
+    const refused = await steerRun(reach.base, runId, turn.message, turn.images.length ? turn.images : undefined, turn.attach);
     if (refused) setQueue(view.id, (q) => [...q, turn]);
     else setAdded((a) => [...a, { text: turn.message, run: runId }]);
     return null;
@@ -263,6 +280,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
         {sessionError && <p className="tk-error" role="alert">{t("talk.noSession", { error: sessionError })}</p>}
         {k.refused !== undefined && k.queue.length > 0 && <p className="tk-error" role="alert">{t("talk.queueWaits", { error: k.refused })}<button type="button" className="tk-quiet" onClick={() => setQueue(view.id, (q) => q)}>{t("talk.again")}</button></p>}
         {note && <p className="tk-error" role="alert">{note}</p>}
+        {!closed && open && front && <Looking what={front.summary} onDrop={() => setTold(view.id, itemKey(open))} />}
         {closed ? <p className="tk-note">{closed}</p> : <TalkComposer
           session={{ id: key, sid: reach.sid, missing: session?.missing ?? false, runtime: session?.runtime ?? sessionModel?.runtime ?? null }}
           develop={typeof key === "number" ? key : null}
@@ -275,7 +293,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
           autoFocus={!compact && !matchMedia("(pointer: coarse)").matches}
           prefill={words}
           onSend={send}
-          onQueue={(turn) => setQueue(view.id, (q) => [...q, turn])}
+          onQueue={(turn) => setQueue(view.id, (q) => [...q, withOpen(turn)])}
           onStop={stop}
           stopping={stopping}
           onSettings={change}

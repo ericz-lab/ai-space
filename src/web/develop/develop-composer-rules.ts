@@ -1,6 +1,6 @@
 import { array, decodeValue, nullable, number, object, optional, string } from "../../space/decode.ts";
 import type { ChatImage } from "../chat-images.ts";
-import type { SessionKey, SessionView } from "./develop-api.ts";
+import type { SessionKey, SessionView, Turn } from "./develop-api.ts";
 import { isRunning } from "./develop-rules.ts";
 
 /**
@@ -116,8 +116,9 @@ export function editItem<T extends { message: string; images: unknown[] }>(list:
 }
 
 /** The queued messages as the one turn they go as: the words joined, four pictures at most. */
-export function joinTurns(queue: { message: string; images: ChatImage[] }[]): { message: string; images: ChatImage[] } {
-  return { message: queue.map((x) => x.message).filter(Boolean).join("\n\n"), images: queue.flatMap((x) => x.images).slice(0, 4) };
+export function joinTurns(queue: Turn[]): Turn {
+  const attach = queue.findLast((x) => x.attach)?.attach;
+  return { message: queue.map((x) => x.message).filter(Boolean).join("\n\n"), images: queue.flatMap((x) => x.images).slice(0, 4), ...(attach ? { attach } : {}) };
 }
 
 /**

@@ -1,5 +1,7 @@
 # Chat service design
 
+> A new app does not mount it: "New conversation" in the bar over every app is the one way in ([talks.md](talks.md#one-way-in), decided 2026-12-25).
+
 The chat service is the Space-layer answer to "put an AI conversation on this page". An app's page mounts one widget; the space keeps the conversation (threads, messages, the images the person put in), replays it on every turn, runs the turn through the model service, streams the answer back and hands the images to wherever the model runs. The app contributes what only it knows: what the model should read first, the presets it wants above the box, the actions it wants under an answer, and the colours.
 
 Status: implemented in `src/space/chat/` (store, prompt, service, routes, import) and `src/web/chat-widget/` (the widget); used by ai-notes and ai-calendar.

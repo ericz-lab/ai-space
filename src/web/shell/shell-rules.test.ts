@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DecodeError, decodeValue } from "../../space/decode.ts";
-import { type Led, MAX_PANES, NO_PANE, type Panes, canFrame, frameHref, isPackage, markOf, mergeRail, moveRef, namesChat, oldAddress, orderFocus, paneKey, panes, railConversations, saysStay, somethingWaits, withPane, withTab, withoutTab } from "./shell-rules.ts";
+import { type Led, MAX_PANES, NO_PANE, type Panes, canFrame, frameHref, isPackage, markOf, mergeRail, moveRef, namesChat, oldAddress, orderFocus, paneKey, panes, railConversations, saysStay, somethingWaits, startWith, withBegun, withPane, withTab, withoutTab } from "./shell-rules.ts";
 import { BUILTINS } from "../screens.ts";
 import { parseRoute, routeHash } from "./route.ts";
 import { agent, talk } from "./test-lists.ts";
@@ -173,4 +173,14 @@ test("a package's frame has an entry of its own, which keeps the page asked for"
   expect(frameHref("/_space/connections/c/apps/todo?path=%2Fold&lang=en", "/day/3?x=1&y=2")).toBe("/_space/connections/c/apps/todo?path=%2Fday%2F3%3Fx%3D1%26y%3D2&lang=en&frame=1");
   expect(frameHref("/_space/apps/todo?lang=en&accent=8b5cf6.a394ff&mesh=1", "/_space/package-frame")).toBe("/_space/apps/todo?mesh=1&frame=1&path=%2F_space%2Fpackage-frame");
   expect(["/_space/apps/a", "/_space/connections/c/apps/a", "/_space/open/a", "https://a.example/_space/apps/a", "/_space/connections/c"].map(isPackage)).toEqual([true, true, false, false, false]);
+});
+
+test("a new conversation beside an app becomes its tab once it has an id", () => {
+  const p = withTab(withTab(NO_PANE, { kind: "files", session: 3 }), { kind: "start", id: "todo" });
+  expect(withBegun(p, { kind: "start", id: "todo" }, "c1")).toEqual({ tabs: [{ kind: "files", session: 3 }, { kind: "talk", id: "c1" }], at: 1 });
+});
+
+test("a link that names an app alone starts with its first agent here", () => {
+  const agents = [{ id: "hub/todo/x", app: "todo", name: "x", peer: "hub" }, { id: "todo/planner", app: "todo", name: "planner" }, { id: "todo/other", app: "todo", name: "other" }] as unknown as Parameters<typeof startWith>[0];
+  expect(startWith(agents, "todo")).toEqual({ at: "start", agent: "todo/planner" });
 });

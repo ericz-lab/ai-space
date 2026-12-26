@@ -57,6 +57,8 @@ type Known = {
   refused?: string;
   /** Its row until the list has it. */
   fresh?: ConversationView;
+  /** The thing open in the app beside it that its agent was last told of, or that the person took off the box. */
+  told?: string;
 };
 const EMPTY: Known = { ended: [], over: new Set(), queue: [] };
 const known = new Map<string, Known>();
@@ -99,6 +101,7 @@ export function sawEnd(key: string, runId: string, turn: DevTurn | null): void {
 }
 /** The session changed under the conversation (a rewind): what was seen of its turns is no longer it. */
 export const forgetEnded = (key: string) => put(key, { ended: [] });
+export const setTold = (key: string, told: string | undefined) => put(key, { told });
 export const setFresh = (v: ConversationView) => put(v.id, { fresh: v });
 /** The list has it: from now on its word holds, also when it leaves it out (archived, removed). */
 export const dropFresh = (key: string) => put(key, { fresh: undefined });

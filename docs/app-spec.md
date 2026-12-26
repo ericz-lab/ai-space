@@ -807,6 +807,8 @@ gives `spaceTalk.start({ ref, title, text, project?, agent? })` and `spaceTalk.o
 
 ### Chat
 
+**Not for a new app.** The way in to the AI is "New conversation" in the bar over every app; a page tells it what is on screen and opens it from its own "ask" buttons with `spaceTalk` ([talks.md](talks.md#one-way-in)). What follows is for apps that still have a chat on their page.
+
 An app that wants an AI conversation on its page does not build one: it proxies `/space/chat/*` on its own origin to `${SPACE_API_URL}/api/chat/*` with its `SPACE_APP_TOKEN` (the page never holds the token and cannot reach ai-space itself), loads `/space/chat/widget.js` (a script element created at runtime: a bundler that builds the page, like Bun's HTML import, would otherwise try to resolve it at build time) and mounts `SpaceChat.mount(el, { scope, context })`. The space keeps the threads, messages and images per app under the app's own `scope` (`note:12`, `calendar`); the app hands over, on every turn, what the model should read first (`context()`), its presets and the actions it wants under an answer, and styles the widget with `--sc-*` tokens. The rest, the model, streaming, images the model can see, the ledger, is the space's; the person can pick the chat's model in the widget, stored per app, over the app's `model`. The proxy forwards every method (the model pick is a `PUT`). See [chat.md](chat.md).
 
 ### Usage
@@ -838,6 +840,8 @@ The button sits in the bottom-right corner and steps aside for the page: when it
 <a id="assistant-on-app-pages"></a>
 
 ### Assistant
+
+**Not for a new app**, for the same reason as [Chat](#chat).
 
 A page of an app that declares [`assistant:`](#assistant) loads one more script, the same way:
 

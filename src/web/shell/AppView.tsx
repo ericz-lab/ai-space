@@ -3,12 +3,13 @@
  * that cannot be framed says so and offers a tab; one with no page shows its conversation. `bare`
  * is the frame alone, for the right pane, which has a head of its own and gives the app a `slot` in it.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import type { Anchor } from "../../space/agents/anchor.ts";
 import { type AppInfo, recordOpen } from "../api.ts";
 import { Glyph } from "../Glyph.tsx";
 import { barFrameName } from "../../space/app-bar.ts";
-import { readTalk, talkOpened } from "../../space/talks/types.ts";
+import { TALK_ANSWERED, TALK_COMPOSED, TALK_WELCOME, readCompose, readShowing, readTalk, saysHello, talkOpened } from "../../space/talks/types.ts";
 import { localized, useLang } from "../i18n.ts";
 import { EmptyState, Loading } from "../States.tsx";
 import { useAppearance } from "../theme.ts";
@@ -16,6 +17,7 @@ import { IconButton } from "../Window.tsx";
 import { BarItems, useAppBar } from "./AppBar.tsx";
 import { type AppMic, useAppMic } from "./AppMic.tsx";
 import AppFrame, { type NoFrame } from "./AppFrame.tsx";
+import { answeredSince, appOfTalk, bringWords, cleanShown, setFront, standsOf } from "./app-front.ts";
 import { useShell } from "./context.ts";
 import { EntryIcon, appAgent, appEntry } from "./entries.tsx";
 import { canFrame, isPackage } from "./shell-rules.ts";
@@ -27,9 +29,9 @@ const ALLOW = "clipboard-read; clipboard-write; microphone; camera; fullscreen; 
 /** How long a list read again may take before an app missing from it is called gone. */
 const LATE_MS = 2500;
 
-export default function AppView({ id, bare, slot, onTalk }: { id: string; bare?: boolean; /** Where the app's controls go while the pane shows it. */ slot?: HTMLElement | null; /** Opens a conversation with the app's own agent beside it. */ onTalk?: (app: AppInfo) => void }) {
+export default function AppView({ id, bare, slot, shown: front = true, onTalk }: { id: string; bare?: boolean; /** On screen; one kept behind another page says nothing. */ shown?: boolean; /** Where the app's controls go while the pane shows it. */ slot?: HTMLElement | null; /** Opens a conversation with the app's own agent beside it. */ onTalk?: (app: AppInfo) => void }) {
   const { lang, t } = useLang();
-  const { apps, loaded, appUrl, reload, openTab } = useShell();
+  const { apps, loaded, appUrl, reload, openTab, putDraft, conversations } = useShell();
   const { scheme } = useAppearance();
   const frame = useRef<HTMLIFrameElement>(null);
   const lends = useRef<AppMic | null>(null);
@@ -37,17 +39,50 @@ export default function AppView({ id, bare, slot, onTalk }: { id: string; bare?:
   const app = apps.find((a) => a.id === id);
   // The page shows a conversation its app started (docs/talks.md#on-the-page). Another machine's app names it as that machine does.
   const machine = app?.peer ?? app?.connection;
+  const [shows, setShows] = useState<Anchor | null>(null);
+  const latest = useRef({ front, beside: !!onTalk });
+  latest.current = { front, beside: !!onTalk };
   useEffect(() => {
     const listen = (e: MessageEvent<unknown>) => {
       if (!e.source || e.source !== frame.current?.contentWindow) return;
+      const answer = (m: unknown) => frame.current?.contentWindow?.postMessage(m, { targetOrigin: e.origin });
+      if (saysHello(e.data)) {
+        // Another page of the app, or it was loaded again: what the last one showed is gone.
+        setShows(null);
+        return void answer(TALK_WELCOME);
+      }
+      const says = readShowing(e.data);
+      if (says) return setShows(cleanShown(says.context));
+      const words = readCompose(e.data);
+      if (words !== null) {
+        if (!latest.current.front) return;
+        if (latest.current.beside) {
+          bringWords(id, words);
+          openTab({ kind: "start", id });
+        } else putDraft?.(words, null);
+        return void answer(TALK_COMPOSED);
+      }
       const talk = readTalk(e.data, "open");
       if (!talk) return;
       openTab({ kind: "talk", id: machine ? `${machine}/${talk}` : talk });
-      frame.current?.contentWindow?.postMessage(talkOpened(talk), { targetOrigin: e.origin });
+      answer(talkOpened(talk));
     };
     addEventListener("message", listen);
     return () => removeEventListener("message", listen);
-  }, [openTab, machine]);
+  }, [openTab, machine, id]);
+  // What the page shows is for the conversation beside it (docs/talks.md#on-the-page), while it is on screen.
+  useEffect(() => {
+    if (!front) return;
+    setFront(id, shows);
+    return () => setFront(id, null);
+  }, [id, front, shows]);
+  // An agent of the app has answered: its page may show something old.
+  const stands = useMemo(() => standsOf(app ? conversations.filter((c) => appOfTalk(apps, c)?.id === app.id) : []), [conversations, apps, app?.id]);
+  const stood = useRef(stands);
+  useEffect(() => {
+    if (answeredSince(stood.current, stands)) frame.current?.contentWindow?.postMessage(TALK_ANSWERED, "*");
+    stood.current = stands;
+  }, [stands]);
   const url = appUrl(id);
   // The address stays as it first was: a better road found later, or another accent, must not reload what the person is doing.
   // An app whose machine does not answer is not loaded; one already open stays, it may still work.

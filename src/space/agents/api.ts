@@ -47,6 +47,7 @@ import { namesPath, replyImage, replyImageType } from "./reply-images.ts";
 import { ASSISTANT_AGENT, ASSISTANT_NAME, BUILTIN_MEMORY, DELEGATE_COMMAND, DELEGATE_TOOLS, DEVELOPER_AGENT, DEVELOPER_NAME, DIRECTOR_AGENT, DIRECTOR_NAME, ENGINEER_AGENT, ENGINEER_NAME, ENGINEER_TOOLS, FIXER_AGENT, FIXER_NAME, PAGE_EDITOR_AGENT, PAGE_EDITOR_NAME, baseRuntime, builtinAgentViews, chatOptions, childrenPrompt } from "./builtin.ts";
 import { boardsPrompt, spaceAgentPrompt } from "./assistant-prompt.ts";
 import { type AppSource, agentOf, appSource, codePrompt, implicitPrompt, implicitView, isImplicit } from "./implicit.ts";
+import { ownWords } from "../conversations/types.ts";
 import { type MemoryScope, mountMemory, scopeOf } from "./memory.ts";
 import { error, json, type Handler } from "../http.ts";
 import { pathOf, withPath } from "../host-tools.ts";
@@ -890,8 +891,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
               const cwd = developer || agent.implicit ? agent.cwd : undefined;
               const now = current;
               current = sid;
-              if (fork && now === undefined) sessions.record(agent.id, sid, undefined, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, sessionId, cwd);
-              else sessions.record(agent.id, sid, now, message.slice(0, 40), runtime.name, model, skillIntent ?? undefined, undefined, cwd, anchor ? JSON.stringify(anchor) : undefined);
+              if (fork && now === undefined) sessions.record(agent.id, sid, undefined, ownWords(message).slice(0, 40), runtime.name, model, skillIntent ?? undefined, sessionId, cwd);
+              else sessions.record(agent.id, sid, now, ownWords(message).slice(0, 40), runtime.name, model, skillIntent ?? undefined, undefined, cwd, anchor ? JSON.stringify(anchor) : undefined);
               // A fork is a conversation of its own: the Develop session goes on with the one it copied.
               if (developId !== undefined && (!fork || developFork)) opts.develop?.sessionStarted(developId, sid);
             },

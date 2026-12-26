@@ -31,7 +31,7 @@ import { PLACE_ATTR, clientSection, useGivenSettings } from "./client-settings.t
 import { HEAD_ATTR, useClientWindow } from "./client-window.ts";
 import { type ShellApi, ShellContext } from "./context.ts";
 import Dashboard from "./Dashboard.tsx";
-import { type Entry, appAgent, clientEntries, entries as allEntries, pageOfAll, pinnedEntries, settingsEntries } from "./entries.tsx";
+import { type Entry, clientEntries, entries as allEntries, pageOfAll, pinnedEntries, settingsEntries } from "./entries.tsx";
 import { changeInterface, interfaceNow, useInterface } from "./interface-data.ts";
 import InterfaceSettings, { setSpaceTheme } from "./InterfaceSettings.tsx";
 import { ChangeNotice, PLAIN_SEARCH, PlainLine } from "./InterfaceNotice.tsx";
@@ -44,7 +44,7 @@ import { type PaneTab, type Route, parseRoute, routeHash } from "./route.ts";
 import Search from "./Search.tsx";
 import ShellPet from "./ShellPet.tsx";
 import { useShellData } from "./shell-data.ts";
-import { type Led, NO_PANE, type PaneState, type Panes, namesChat, oldAddress, paneKey, panes as panesOf, saysStay, somethingWaits, withPane, withTab } from "./shell-rules.ts";
+import { type Led, NO_PANE, type PaneState, type Panes, namesChat, oldAddress, paneKey, panes as panesOf, saysStay, somethingWaits, withBegun, withPane, withTab } from "./shell-rules.ts";
 import Talk from "./Talk.tsx";
 import { primeStart, putWords, revealIn } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
@@ -54,7 +54,8 @@ import WindowTop from "./WindowTop.tsx";
 /** On a page narrower than this, more with larger text, the rail is a drawer and the right pane covers the page. */
 const WIDE = 900;
 const PANES_KEY = "shell-panes";
-const SHARE_KEY = "shell-pane-share";
+/** How wide the pane is, beside an app and beside anything else. */
+const SHARE_KEYS = { app: "shell-pane-share-app", other: "shell-pane-share" };
 const NARROW_KEY = "shell-rail-narrow";
 /** Apps that stay loaded behind the page, so going to a conversation and back loses nothing in them. */
 const KEPT_APPS = 4;
@@ -205,10 +206,12 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   // ---------------------------------------------------------------- the right pane
 
   const [panes, setPanes] = useState(savedPanes);
-  const [share, setShareState] = useState(() => clampShare(Number(stored.get(SHARE_KEY) ?? PANE.share)));
+  const page = route.at === "app" ? "app" : "other", usualShare = page === "app" ? PANE.app : PANE.share;
+  const [shares, setShares] = useState<{ app?: number; other?: number }>({});
+  const share = shares[page] ?? clampShare(Number(stored.get(SHARE_KEYS[page]) ?? usualShare));
   const setShare = (n: number) => {
-    setShareState(n);
-    stored.set(SHARE_KEY, n.toFixed(3));
+    setShares((all) => ({ ...all, [page]: n }));
+    stored.set(SHARE_KEYS[page], n.toFixed(3));
   };
   // A phone shows the pane over the page only once something was opened there, not each time the conversation is.
   const [over, setOver] = useState(false);
@@ -362,14 +365,17 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     reload();
     void badges.pullStoreUpdates();
   };
+  /** A new conversation beside an app got its id: its tab is that conversation, which opened as a page has the app beside it. */
+  const begun = (at: string, tab: PaneTab & { kind: "start" }, id: string) => {
+    savePane(at, (p) => withBegun(p, tab, id));
+    savePane(id, () => ({ tabs: [{ kind: "app", id: tab.id }], at: 0 }));
+  };
   const newDashboard = async () => {
     const made = await data.addDashboard(t("shell.dashboardName"));
     if (made) go({ at: "dashboard", id: made.id });
   };
-  const talkAbout = (app: AppInfo) => {
-    go(appAgent(app));
-    if (!phone) openTab({ kind: "app", id: app.id });
-  };
+  // The app stays where it is, its page as the person left it, and the conversation opens beside it.
+  const talkAbout = (app: AppInfo) => openTab({ kind: "start", id: app.id });
 
   // An opened conversation is read once the page is seen; once per turn, so a Server that refuses it is not asked again and again.
   const talk = route.at === "talk" ? conversations.find((c) => c.id === route.id) : undefined;
@@ -515,7 +521,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
               {route.at === "all" && <All entries={list} badges={counts} onOpen={open} onPin={togglePin} entryMenu={entryMenu} openMenu={openMenu} onNewApp={() => setAdding(true)} onNewDashboard={() => void newDashboard()} />}
               {keptApps.map((x) => (
                 <div key={x.id} className="sh-kept" hidden={x.id !== appId}>
-                  <AppView id={x.id} onTalk={talkAbout} />
+                  <AppView id={x.id} shown={x.id === appId} onTalk={talkAbout} />
                 </div>
               ))}
               <ToolView
@@ -548,7 +554,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
                 }}
               />
             </main>
-            {paneShown && <Pane key={key} pane={pane} share={share} onShare={setShare} onPane={(p) => savePane(key, () => p)} onAdd={() => setSearching("beside")} onClose={() => (phone ? setOver(false) : savePane(key, () => NO_PANE))} />}
+            {paneShown && <Pane key={key} pane={pane} share={share} usual={usualShare} onShare={setShare} onPane={(p) => savePane(key, () => p)} onBegun={(tab, id) => begun(key, tab, id)} onAdd={() => setSearching("beside")} onClose={() => (phone ? setOver(false) : savePane(key, () => NO_PANE))} />}
           </div>
           {phone && drawer && (
             <div className="sh-drawer" onClick={(e) => e.target === e.currentTarget && setDrawer(false)} onKeyDown={(e) => {

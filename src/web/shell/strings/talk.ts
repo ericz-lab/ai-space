@@ -2,6 +2,7 @@
 export const en = {
   "talk.start": "What would you like to do?",
   "talk.startSay": "Ask something, find an app, or say “make a dashboard”",
+  "talk.aboutApp": "Ask about it, or say what to change",
   "talk.reply": "Reply",
   "talk.who": "Who answers",
   "talk.thisMachine": "This machine",
@@ -25,6 +26,7 @@ export const en = {
   "talk.inProject": "Work in {name}",
   "talk.copyOf": "A copy of “{title}”",
   "talk.drop": "Remove",
+  "talk.looking": "In view: {what}",
   "talk.untitled": "New conversation",
   "talk.menu": "{title}: menu",
   "talk.back": "Back",
@@ -117,6 +119,7 @@ export const en = {
 export const zh: Record<keyof typeof en, string> = {
   "talk.start": "想做什么？",
   "talk.startSay": "问一件事，找一个应用，或者说“做一个仪表盘”",
+  "talk.aboutApp": "问点什么，或者说要改什么",
   "talk.reply": "回复",
   "talk.who": "谁来回答",
   "talk.thisMachine": "这台机器",
@@ -140,6 +143,7 @@ export const zh: Record<keyof typeof en, string> = {
   "talk.inProject": "在 {name} 里工作",
   "talk.copyOf": "“{title}”的副本",
   "talk.drop": "去掉",
+  "talk.looking": "正在看：{what}",
   "talk.untitled": "新对话",
   "talk.menu": "{title}：菜单",
   "talk.back": "返回",

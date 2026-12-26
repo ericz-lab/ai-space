@@ -165,10 +165,10 @@
 .sh-tab > [role="tab"] > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sh-tab > [role="tab"]:hover { color: var(--text); }
 .sh-tab > [role="tab"]:focus-visible { outline-offset: -2px; }
-/* Beside what the app puts in a slim pane's head a tab is its icon; its name stays for a screen reader. */
+/* Several tabs in a slim pane, or one beside what the app puts in its head, are icons; the names stay for a screen reader. */
 @container pane (max-width: 640px) {
-  .sh-tab > [role="tab"] { padding: 0 10px; }
-  .sh-tab > [role="tab"] > :not(:first-child) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  :is(.sh-pane-head:has(.sh-bar-items) .sh-tab, .sh-tab:not(:only-child)) > [role="tab"] { padding: 0 10px; }
+  :is(.sh-pane-head:has(.sh-bar-items) .sh-tab, .sh-tab:not(:only-child)) > [role="tab"] > :not(:first-child) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 /* One tab is closed by the pane's own button. */
 .sh-tab .sh-tab-x { display: none; width: 22px; height: 22px; margin: 0 6px 0 -6px; }

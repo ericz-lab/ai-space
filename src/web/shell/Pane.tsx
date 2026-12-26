@@ -14,7 +14,7 @@ import AppView from "./AppView.tsx";
 import CodeTab from "./CodeTab.tsx";
 import ComponentFrame from "./ComponentFrame.tsx";
 import { useShell } from "./context.ts";
-import { EntryIcon, appEntry } from "./entries.tsx";
+import { EntryIcon, appAgent, appEntry } from "./entries.tsx";
 import type { PaneTab } from "./route.ts";
 import { type PaneState, canFrame, tabKey, withoutTab } from "./shell-rules.ts";
 import Talk from "./Talk.tsx";
@@ -22,8 +22,8 @@ import { AgentMark } from "./TalkBlocks.tsx";
 import { agentOf } from "./talk-live.ts";
 import { talkTitle } from "./talk-title.ts";
 
-/** The pane's share of the sheet, and how far its edge goes. */
-export const PANE = { share: 0.5, min: 0.25, max: 0.7, step: 0.04 };
+/** The pane's share of the sheet, beside an app too, and how far its edge goes. */
+export const PANE = { share: 0.5, app: 0.36, min: 0.25, max: 0.7, step: 0.04 };
 export const clampShare = (n: number) => Math.min(PANE.max, Math.max(PANE.min, Number.isFinite(n) ? n : PANE.share));
 
 const component = object({ component: object({ title: string }) });
@@ -48,14 +48,18 @@ function useTabName(tab: PaneTab): string {
     const c = conversations.find((x) => x.id === tab.id), who = c?.parentId ? agentOf(agents, c) : undefined;
     return who ? localized(lang, who).title : (c && talkTitle(c)) || t("shell.untitled");
   }
-  return title || t(`shell.tab.${tab.kind}`);
+  return title || t(tab.kind === "start" ? "shell.app.talk" : `shell.tab.${tab.kind}`);
 }
 
-export default function Pane({ pane, share, onShare, onPane, onAdd, onClose }: {
+export default function Pane({ pane, share, usual, onShare, onPane, onBegun, onAdd, onClose }: {
   pane: PaneState;
   share: number;
+  /** The share a double click on the edge goes back to. */
+  usual: number;
   onShare: (share: number) => void;
   onPane: (p: PaneState) => void;
+  /** The new conversation of a `start` tab got its id. */
+  onBegun: (tab: PaneTab & { kind: "start" }, id: string) => void;
   onAdd: () => void;
   onClose: () => void;
 }) {
@@ -104,7 +108,7 @@ export default function Pane({ pane, share, onShare, onPane, onAdd, onClose }: {
         aria-valuenow={Math.round(share * 100)}
         tabIndex={0}
         onPointerDown={drag}
-        onDoubleClick={() => onShare(PANE.share)}
+        onDoubleClick={() => onShare(usual)}
         onKeyDown={(e) => {
           if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
           e.preventDefault();
@@ -127,18 +131,27 @@ export default function Pane({ pane, share, onShare, onPane, onAdd, onClose }: {
       </header>
       {pane.tabs.filter((tab) => tab === front || seen.has(tabKey(tab))).map((tab) => (
         <div key={`${tabKey(tab)} ${fresh[tabKey(tab)] ?? 0}`} className="sh-pane-body" role="tabpanel" hidden={tab !== front}>
-          {tab.kind === "app" ? <AppView id={tab.id} bare slot={tab === front ? slot : null} /> : tab.kind === "component" ? <ComponentFrame id={tab.id} /> : tab.kind === "talk" ? <Talk id={tab.id} compact slot={tab === front ? slot : null} /> : <CodeTab tab={tab} />}
+          {tab.kind === "app" ? <AppView id={tab.id} bare shown={tab === front} slot={tab === front ? slot : null} /> : tab.kind === "start" ? <NewTalk id={tab.id} onBegun={(id) => onBegun(tab, id)} /> : tab.kind === "component" ? <ComponentFrame id={tab.id} /> : tab.kind === "talk" ? <Talk id={tab.id} compact slot={tab === front ? slot : null} /> : <CodeTab tab={tab} />}
         </div>
       ))}
     </aside>
   );
 }
 
+/** A new conversation with the agent of the app beside it. */
+function NewTalk({ id, onBegun }: { id: string; onBegun: (id: string) => void }) {
+  const { apps } = useShell();
+  const app = apps.find((a) => a.id === id);
+  if (!app) return null;
+  const { agent, machine } = appAgent(app);
+  return <Talk id={null} agent={agent} {...(machine ? { machine } : {})} about={id} onBegun={onBegun} compact />;
+}
+
 function Tab({ tab, on, onPick, onClose }: { tab: PaneTab; on: boolean; onPick: () => void; onClose: () => void }) {
   const { lang, t } = useLang();
   const { apps, agents, conversations } = useShell();
   const name = useTabName(tab);
-  const app = tab.kind === "app" ? apps.find((a) => a.id === tab.id) : undefined;
+  const app = tab.kind === "app" || tab.kind === "start" ? apps.find((a) => a.id === tab.id) : undefined;
   const talk: ConversationView | undefined = tab.kind === "talk" ? conversations.find((c) => c.id === tab.id) : undefined;
   return (
     <span className={`sh-tab${on ? " on" : ""}`}>

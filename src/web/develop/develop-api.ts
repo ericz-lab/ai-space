@@ -1,3 +1,4 @@
+import type { Attach } from "../../space/agents/anchor.ts";
 import type { RuntimeFeatures } from "../../space/develop/api.ts";
 import type { CliUnavailable, CliView } from "../../space/develop/cli.ts";
 import type { FileHit, FileSearch } from "../../space/develop/files-search.ts";
@@ -83,8 +84,8 @@ export const loadRun = (runId: string, base = developerBase) => getJson<{ run: R
 /** The chat route's permission mode for the page's permission (docs/develop.md#the-agent). */
 export const permissionMode = (p: Permission): string | undefined => (p === "edit" ? "acceptEdits" : p === "plan" ? "plan" : p === "full" ? "bypassPermissions" : undefined);
 
-/** What a turn carries besides the session: the words, pictures, and the session's model, permission and effort. */
-export type Turn = { message: string; images: ChatImage[] };
+/** What a turn carries besides the session: the words, pictures, and the session's model, permission and effort. `attach`: what is open in the app beside it (docs/panel.md#page-context). */
+export type Turn = { message: string; images: ChatImage[]; attach?: Attach };
 
 /**
  * Start a turn on a Develop session: the run's id. The run belongs to the Space (docs/panel.md#background-runs),
@@ -105,7 +106,7 @@ export async function startChat(base: string, where: Record<string, unknown>, s:
   const r = await fetch(`${base}/chat`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ...where, message: turn.message, interactive: true, ...(turn.images.length ? { images: turn.images } : {}), ...(s.model ? { model: s.model } : {}), ...(mode ? { permissionMode: mode } : {}), ...(s.effort ? { effort: s.effort } : {}) }),
+    body: JSON.stringify({ ...where, message: turn.message, interactive: true, ...(turn.images.length ? { images: turn.images } : {}), ...(turn.attach ? { attach: turn.attach } : {}), ...(s.model ? { model: s.model } : {}), ...(mode ? { permissionMode: mode } : {}), ...(s.effort ? { effort: s.effort } : {}) }),
   });
   const runId = r.headers.get("x-run-id");
   if (!r.ok || !runId) {
