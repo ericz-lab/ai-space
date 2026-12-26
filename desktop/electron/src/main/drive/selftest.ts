@@ -12,9 +12,10 @@
  * icon, a shortcut typed on the keyboard (an application menu's key equivalents are handled by the
  * system's menu, which a synthetic key event does not reach), and a link opened from another app.
  */
-import { app, BrowserWindow, Menu, type MenuItem } from "electron";
+import { app, BrowserWindow, Menu, type MenuItem, type WebContents } from "electron";
 import type { LoginItem } from "../login.ts";
 import { AppTray } from "../tray.ts";
+import { cdpClick, OWN_TAB } from "./helpers.ts";
 import type { Settings } from "../../shared/settings.ts";
 
 export type SelftestHooks = {
@@ -25,9 +26,10 @@ export type SelftestHooks = {
   loginItem: LoginItem;
   setLaunchAtLogin: (on: boolean) => Promise<unknown>;
   settings: () => Settings;
-  panelEval: (code: string) => Promise<unknown>;
-  /** Runs in the page of a tab of the selected Space (a built-in's tab, `builtin:inbox`). */
-  tabEval: (id: string, code: string) => Promise<unknown>;
+  /** Where the shell of the selected Space is (`/app/notes`), while it is in front; else "". */
+  place: () => string;
+  /** The shell's page. */
+  shell: () => WebContents | undefined;
   onSecondInstance: (fn: (argv: string[]) => void) => void;
   quit: () => void;
 };
@@ -50,8 +52,8 @@ export async function selftest(h: SelftestHooks): Promise<void> {
 
   // The window comes up, on the link given at launch (dev/lifecycle.ts passes aispace://open?app=notes).
   say(await until(visible, 10_000), "window shown", `visible ${visible()}, focused ${!!h.win()?.isFocused()}`);
-  const launched = await until(() => h.route() === "/app/app%3Anotes", 8000);
-  say(launched, "link at launch", `route ${h.route()}`);
+  const launched = await until(() => h.place() === "/app/notes", 8000);
+  say(launched, "link at launch", `at ${h.place()}`);
 
   // Closing hides it; the Dock brings it back (the `activate` a Dock click sends).
   h.win()?.close();
@@ -67,8 +69,8 @@ export async function selftest(h: SelftestHooks): Promise<void> {
   const tray = AppTray.current;
   const labels = tray ? tray.menu.items.map((i) => (i.type === "separator" ? "—" : i.label.trim())) : [];
   const has = (re: RegExp) => labels.some((l) => re.test(l));
-  // The client's settings: the Settings tab of the Space on show, or the window's own page without one.
-  const settingsShown = () => h.route().startsWith("/settings/") || h.route() === `/app/${encodeURIComponent("builtin:settings")}`;
+  // The client's settings: sections of the shell's Settings page.
+  const settingsShown = (id = "") => h.place().startsWith(`/settings/client%3A${id}`);
   const parts = { space: has(/^Studio$/), working: has(/^\d+ working$/), turn: has(/^↻ /), thread: has(/^● /), inbox: has(/^Inbox \(\d+ unread\)$/), quickChat: has(/^Quick Chat$/), open: has(/^Open /), settings: has(/^Settings/), quit: has(/^Quit /) };
   const absent = Object.entries(parts).filter(([, ok]) => !ok).map(([k]) => k);
   say(!!tray && h.settings().menuBar && tray.size.width > 0 && !absent.length, "tray shown", `menuBar ${h.settings().menuBar}; icon ${tray?.size.width}x${tray?.size.height}; menu: ${labels.join(" | ")}${absent.length ? `; missing ${absent.join(", ")}` : ""}`);
@@ -81,8 +83,7 @@ export async function selftest(h: SelftestHooks): Promise<void> {
     say(!!open && (await until(visible, 2000)), "tray open", `${open?.label ?? "no Open item"} → visible ${visible()}`);
     item(/^Settings/)?.click();
     const prefs = await until(settingsShown, 4000);
-    say(prefs, "tray settings", `route ${h.route()}`);
-    h.go("/");
+    say(prefs, "tray settings", `at ${h.place()}`);
   }
 
   // The application menu: every command with a shortcut, then a click on a few of them.
@@ -91,22 +92,25 @@ export async function selftest(h: SelftestHooks): Promise<void> {
   const shortcuts = all.filter((i) => i.accelerator).map((i) => `${i.label} ${i.accelerator}`);
   const accs = all.filter((i) => i.accelerator).map((i) => String(i.accelerator));
   const unique = new Set(accs).size === accs.length;
-  const want = ["Settings", "Inbox", "Chat", "Terminal", "Reload", "Open in Browser", "Main Window", "Library", "Screens"];
+  const want = ["Settings", "Inbox", "New Conversation", "All Apps", "Back", "Forward", "Terminal", "Reload", "Open in Browser", "Main Window"];
   const missing = want.filter((w) => !all.some((i) => i.label.startsWith(w) && i.accelerator));
   say(!!appMenu && unique && !missing.length, "app menu", `${appMenu?.items.map((m) => m.label).join(", ")}; ${accs.length} shortcuts, unique ${unique}${missing.length ? `; missing ${missing.join(", ")}` : ""}`);
   console.log(`[selftest] shortcuts: ${shortcuts.join("; ")}`);
   const click = (label: string) => all.find((i) => i.label.startsWith(label))?.click();
   click("Inbox");
-  await sleep(1500);
-  // The Inbox's tab, as its tile opens it (src/shared/open.ts).
-  const inboxTab = await until(() => h.route() === `/app/${encodeURIComponent("builtin:inbox")}`, 3000);
-  await sleep(1500);
-  const inbox = await h.tabEval("builtin:inbox", "!!document.querySelector('[aria-label=Inbox]') && document.body.innerText.length > 20").catch(() => false);
-  say(inboxTab && !!inbox, "menu inbox", `route ${h.route()}; the Inbox's page shown ${inbox}`);
+  const there = await until(() => h.place() === "/inbox", 3000);
+  await sleep(1000);
+  const inbox = await h.shell()?.executeJavaScript("[...document.querySelectorAll('.sh-tool.inbox')].some((e) => e.getClientRects().length && e.innerText.length > 20)").catch(() => false);
+  say(there && inbox === true, "menu inbox", `at ${h.place()}; the Inbox's page shown ${inbox}`);
   click("Settings");
-  say(await until(settingsShown, 4000), "menu settings", `route ${h.route()}`);
+  say(await until(settingsShown, 4000), "menu settings", `at ${h.place()}`);
+  // From an app's own tab beside it.
+  await h.shell()?.executeJavaScript("location.hash = '#/app/notes'");
+  await sleep(1000);
+  if (h.shell()) await cdpClick(h.shell()!, OWN_TAB);
+  const beside = await until(() => h.route() === "/app/app%3Anotes", 3000);
   click("Back to Space");
-  say(await until(() => h.route() === "/", 2000), "menu back to space", `route ${h.route()}`);
+  say(beside && (await until(() => h.route() === "/", 2000)), "menu back to space", `from the app's own tab ${beside}, route ${h.route()}`);
   click("Close");
   await sleep(400);
   const closed = !visible();
@@ -122,20 +126,20 @@ export async function selftest(h: SelftestHooks): Promise<void> {
 
   // A link to the running app (macOS sends it as open-url).
   app.emit("open-url", { preventDefault() {} }, "aispace://open?app=photos");
-  say(await until(() => h.route() === "/app/app%3Aphotos", 4000), "link to the running app", `route ${h.route()}`);
+  say(await until(() => h.place() === "/app/photos", 4000), "link to the running app", `at ${h.place()}`);
 
   // Second launches: dev/lifecycle.ts starts them on cue; this instance gets their arguments.
   h.go("/");
   h.win()?.hide();
   console.log("[selftest] second 1");
   const a = await until(() => second.length >= 1, 20_000);
-  const linked = await until(() => h.route() === "/app/app%3Aledger" && visible(), 4000);
-  say(a && linked, "second launch with a link", `argv had ${second[0]?.find((x) => x.startsWith("aispace:")) ?? "no link"}; route ${h.route()}; visible ${visible()}`);
+  const linked = await until(() => h.place() === "/app/ledger" && visible(), 4000);
+  say(a && linked, "second launch with a link", `argv had ${second[0]?.find((x) => x.startsWith("aispace:")) ?? "no link"}; at ${h.place()}; visible ${visible()}`);
   console.log("[selftest] second 2");
   const b = await until(() => second.length >= 2, 20_000);
-  // The older Preferences route still leads to the client's settings (the Settings tab, at Connections).
-  const paged = await until(() => settingsShown() && h.settings().preferencesSection === "connections", 4000);
-  say(b && paged, "second launch with a page", `route ${h.route()}`);
+  // The older Preferences route still leads to the client's settings, at Connections.
+  const paged = await until(() => settingsShown("connections"), 4000);
+  say(b && paged, "second launch with a page", `at ${h.place()}`);
 
   // Quick Chat from the tray: shown, the key window, the keyboard in its message field. Last, and brief: it is
   // the one check that takes the keyboard from whoever works on this computer (quitting gives it back).

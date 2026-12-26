@@ -1246,8 +1246,8 @@ async function runSelftest(): Promise<void> {
       return loginItem.set(on);
     },
     settings: () => settings,
-    panelEval: async (code) => panelFrame()?.executeJavaScript(code),
-    tabEval: async (id, code) => (selected && views.page(selected, id) ? panelFrame()?.executeJavaScript(code) : selected ? views.tab(selected, id)?.view.webContents.executeJavaScript(code) : undefined),
+    place: () => (selected && hub.get().route === "/" ? (views.shellPage(selected)?.getURL().split("#")[1] ?? "") : ""),
+    shell: () => (selected ? views.shellPage(selected) : undefined),
     onSecondInstance: (fn) => secondListeners.add(fn),
     quit: () => runCommand("quit"),
   });
