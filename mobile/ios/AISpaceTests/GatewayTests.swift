@@ -231,17 +231,12 @@ struct GatewayTests {
         #expect(asr?["speech"] as? String == "voice-studio" && asr?["audio"] as? String == "QUJD")
     }
 
-    // MARK: magpie
+    // MARK: Inventory
 
-    @Test func magpieStates() throws {
-        func m(_ json: String) throws -> MagpieInfo { try JSONDecoder().decode(MagpieInfo.self, from: Data(json.utf8)) }
-        #expect(try m(#"{"url":"http://127.0.0.1:7000","running":false}"#).state == .absent)
-        #expect(try m(#"{"bin":"/b","url":"u","running":false}"#).state == .down)
-        #expect(try m(#"{"url":"u","running":true,"models":[]}"#).state == .noModels)
-        #expect(try m(#"{"url":"u","running":true,"models":["a"],"suggested":{"basic":"a","advanced":null}}"#).suggested == ["basic": "a"])
-        #expect(try m(#"{"url":"u","running":true,"models":["a"],"runtimes":["mp"],"pins":[{"runtime":"mp","models":{"basic":"a"}}]}"#).state == .used)
-        let inv = InventoryGateways.decode(Data(#"{"machines":[],"gatewayRuntimes":["gw"],"magpie":{"url":"u","running":true,"runtimes":["mp"]}}"#.utf8))
-        #expect(inv.through == ["gw", "mp"])
+    @Test func inventoryNamesTheRuntimesThroughTheGateway() {
+        #expect(InventoryGateways.decode(Data(#"{"machines":[],"gatewayRuntimes":["gw"]}"#.utf8)).through == ["gw"])
+        // An older Space also sends `magpie`: read past.
+        #expect(InventoryGateways.decode(Data(#"{"machines":[],"gatewayRuntimes":["gw"],"magpie":{"url":"u","running":true,"runtimes":["mp"]}}"#.utf8)).through == ["gw"])
         #expect(InventoryGateways.decode(Data("{}".utf8)).through.isEmpty)
     }
 
@@ -336,21 +331,5 @@ struct GatewayTests {
         await store.test(.asr, custom: "voice-studio")
         #expect(s.sent.last?.body["audio"] as? String == "UklGRg==")
         #expect(store.heard == "Heard: “hello” (210 ms)")
-    }
-
-    @Test func magpieStoreAddsAndSavesPins() async {
-        let s = ScriptedSpace()
-        s.gets["/api/model/inventory"] = #"{"machines":[],"magpie":{"url":"u","running":true,"models":["a","g1"],"groups":["g1"],"suggested":{"basic":"g1"},"adds":"claude-code"}}"#
-        s.answers["/api/model/runtimes"] = [(200, #"{"runtime":"magpie"}"#)]
-        s.answers["/api/model/runtimes/models"] = [(400, #"{"error":"unknown runtime"}"#)]
-        let store = MagpieStore(api: s.api, fetch: s.fetch, send: s.send)
-        await store.refresh()
-        #expect(store.magpie?.state == .up)
-        await store.add(GatewayTierDraft(store.magpie!.suggested))
-        #expect(s.sent.last?.body["kind"] as? String == "magpie")
-        #expect(s.sent.last?.body["models"] as? [String: String] == ["basic": "g1"])
-        #expect(store.status == "Added as runtime magpie. Restart ai-space to offer it.")
-        await store.save("magpie", GatewayTierDraft(["basic": "a"]))
-        #expect(store.saveError == "unknown runtime (HTTP 400)")
     }
 }

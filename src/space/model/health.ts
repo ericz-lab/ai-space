@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { pathOf, whichUsable, withUserToolDirs } from "../host-tools.ts";
 import { dshAppCandidates, isHarnessAppCli } from "../runtimes/discover.ts";
-import { findMagpie } from "../runtimes/magpie.ts";
+import { gatewayModels } from "../runtimes/gateway-env.ts";
 import { spawnCollect } from "../runtimes/process.ts";
 import { CLI_KINDS, KIND_TRAITS } from "../runtimes/kinds.ts";
 import type { OptionAvailability } from "../runtimes/registry.ts";
@@ -302,8 +302,9 @@ export function probeRuntime(spawn: Spawn = spawnCollect, env: Record<string, st
     const version = await localVersion(spawn, bin, env);
     const extra = { ...(version ? { version } : {}), ...(path ? { path } : {}) };
     if (spec.kind === "deepseek-harness") return { ...dshSignedIn(spec.home, spec.provider ?? (path && isHarnessAppCli(path) ? "deepseek-account" : undefined), env), ...extra };
-    // Through magpie the CLI's own sign-in is not used: what counts is that the gateway answers with models.
-    if (spec.kind === "claude-code" && spec.magpie) return { installed: true, ...extra, ...(await magpieSignedIn(spec.magpie, env, fetchFn)) };
+    // Through another gateway the CLI's own sign-in is not used: what counts is that the gateway answers with models.
+    if (spec.kind === "claude-code" && spec.gatewayProblem) return { installed: true, ...extra, signedIn: false, detail: spec.gatewayProblem };
+    if (spec.kind === "claude-code" && spec.gatewayUrl) return { installed: true, ...extra, ...(await gatewayAnswers(spec.gatewayUrl, fetchFn)) };
     if (spec.kind === "claude-code" && spec.gateway === "space") return { installed: true, ...extra, ...viaGateway() };
     const r = await spawn([...bin, ...statusArgs(spec.kind)], { timeoutMs: PROBE_TIMEOUT_MS, env });
     if (r.timedOut) return { installed: true, ...extra, ...timedOut(`${bin[0]} ${statusArgs(spec.kind).join(" ")}`) };
@@ -311,11 +312,11 @@ export function probeRuntime(spawn: Spawn = spawnCollect, env: Record<string, st
   };
 }
 
-/** A runtime through magpie is "signed in" while its gateway answers its model list with at least one model. */
-async function magpieSignedIn(url: string, env: Record<string, string | undefined>, fetchFn: typeof fetch): Promise<ProbeResult> {
-  const m = await findMagpie({ env, url, fetch: fetchFn, which: () => undefined });
-  if (!m.running) return { signedIn: false, detail: `magpie: ${m.error ?? "no answer"}` };
-  if (!m.models.length) return { signedIn: false, detail: `magpie at ${m.url} offers no model yet: add a provider in magpie` };
+/** A runtime through a gateway named by its address is "signed in" while that gateway lists at least one model. */
+async function gatewayAnswers(url: string, fetchFn: typeof fetch): Promise<ProbeResult> {
+  const found = await gatewayModels(url, { fetch: fetchFn });
+  if ("error" in found) return { signedIn: false, detail: `model gateway: ${found.error}` };
+  if (!found.models.length) return { signedIn: false, detail: `the model gateway at ${url} offers no model yet` };
   return { signedIn: true };
 }
 

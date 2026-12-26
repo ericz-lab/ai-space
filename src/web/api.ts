@@ -45,13 +45,10 @@ export type GatewayModelChoice = { value: string; gateway: "text" | "image"; mod
 /** One agent CLI on one machine (`GET /api/model/inventory`). */
 export type CliInfo = { cli: string; kind: string; installed?: boolean; signedIn?: boolean; version?: string; path?: string; detail?: string; checkedAt?: string; configured: boolean; runtimes: string[]; pending?: string[] };
 export type MachineInventory = { machine: string; via: "local" | "ssh" | "peer"; reachable?: boolean; stale?: boolean; old?: boolean; clis: CliInfo[] };
-/** magpie on this machine (docs/model-gateway.md#magpie): where it listens, its models, which runtimes use it, what adding it makes. */
-export type MagpieTiers = Partial<Record<"basic" | "junior" | "intermediate" | "advanced", string>>;
-/** A runtime through magpie and its tier pins as runtimes.yaml has them; `loaded` false until a restart. */
-export type MagpiePins = { runtime: string; kind: "claude-code" | "anthropic-api"; models: MagpieTiers; loaded: boolean };
-export type MagpieInfo = { bin?: string; url: string; running: boolean; version?: string; models: string[]; groups: string[]; error?: string; configured: boolean; runtimes: string[]; pins: MagpiePins[]; suggested: MagpieTiers; adds: "claude-code" | "anthropic-api" };
 /** The built-in model gateway's tiers: the four text tiers and `image` for pictures (docs/model-gateway.md#tiers). */
-export type GatewayTiers = MagpieTiers & { image?: string };
+export type GatewayTiers = Partial<Record<"basic" | "junior" | "intermediate" | "advanced" | "image", string>>;
+/** A runtime through the built-in model gateway and its own tier pins as runtimes.yaml has them; `loaded` false until a restart. */
+export type GatewayRuntime = { runtime: string; kind: "claude-code" | "anthropic-api"; models: GatewayTiers; loaded: boolean };
 /** A provider's key as the page sees it: where it is set and its last four characters, never the key. */
 export type GatewayKey = { state: "workspace" | "environment" | "none"; last4?: string; page: boolean; variable?: string };
 /** One provider of gateway.yaml as Settings → Gateway shows it (`GET /api/model/gateway`). */
@@ -113,7 +110,7 @@ export type GatewayInfo = {
   presets: GatewayPreset[];
   /** Where prices come from: the owner's file, and when models.dev's catalogue was last fetched. */
   pricing?: { file: string; catalogFetchedAt?: string; fileError?: string; modelWatch?: GatewayWatchStatus };
-  runtimes: MagpiePins[];
+  runtimes: GatewayRuntime[];
   offer: { claude: boolean };
 };
 export type GatewayTest = { base: "messages" | "openai"; ok: boolean; ms: number; status?: number; error?: string; detail?: string };

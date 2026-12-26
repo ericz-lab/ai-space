@@ -71,7 +71,7 @@ Platform services, one doc each:
 - `events.md` (the bus: http and stream deliveries, calls between apps, the catalogue, external consumers)
 - `notify.md` (chat notifications, the inbox and replying from it)
 - `model.md` (model calls and the usage ledger)
-- `model-gateway.md` (the terms AI runtime, model gateway and model provider; the built-in model gateway: `gateway.yaml`, passthrough and its limits, routes, who may call it, failover, the trace; magpie, an external model gateway)
+- `model-gateway.md` (the terms AI runtime, model gateway and model provider; the built-in model gateway: `gateway.yaml`, passthrough and its limits, routes, who may call it, failover, the trace; another gateway by its address)
 - `model-tiers-and-modes.md` (the model selection and completion request contract across Claude Code and Codex)
 - `model-machines.md` (naming a machine in a model, `machines:`, answers through a peer in either direction instead of a runtime's `ssh:`, the ledger and status table by machine)
 - `runtimes.md` (the runtime adapters and `runtimes.yaml`)
@@ -215,7 +215,7 @@ Every verb calls a route of the running ai-space; only the ones that must work w
 
 The interactive `space setup` command:
 
-- `setup.ts` (the walk-through: the basic install (bun, one logged-in runtime, the user service manager; git optional; magpie offered as a runtime when its gateway answers; core values; who runs the services), then the optional extensions `github`, `ingress`, `backup`, `notifications`, `peers`, each also `setup <extension>`; verification (test message, S3 list, peer snapshot), in-place `.env` update, and a closing report of the basic install and each extension's state)
+- `setup.ts` (the walk-through: the basic install (bun, one logged-in runtime, the user service manager; git optional; core values; who runs the services), then the optional extensions `github`, `ingress`, `backup`, `notifications`, `peers`, each also `setup <extension>`; verification (test message, S3 list, peer snapshot), in-place `.env` update, and a closing report of the basic install and each extension's state)
 - `tools.ts` (the basic install's host tools checked)
 - `extensions.ts` (the extensions, when each is on, and its tools: `gh`, the tunnel's `cloudflared` unit, the optional `cf` login, `caddy`, `tar`/`zstd`, checked only when it is on)
 - `cloudflare.ts` (the Cloudflare objects a space needs (tunnel, ingress, DNS, Access, R2 bucket, peer service token) and the `cf` CLI commands that create them, in order; `setup` prints them; inventory in `docs/cloudflare.md`).
@@ -551,7 +551,7 @@ Model calls for apps and agent tasks:
 - `preferences.ts` (the space's default model)
 - `health.ts` (the status table's cells: token-free sign-in and version probes, rests by cause from call errors, each cell's last credit, quota or rate limit, the agent CLIs found on each machine, which choices that leaves)
 - `machines.ts` (the table across machines and peers, which cells are used)
-- `inventory.ts` (the agent CLIs by machine: `/api/model/inventory`, re-probing, the routes that add a CLI found here or magpie to `runtimes.yaml` and set a runtime's tier pins; the text edits are `src/space/runtimes/edit.ts`)
+- `inventory.ts` (the agent CLIs by machine: `/api/model/inventory`, re-probing, the route that adds a CLI found here to `runtimes.yaml`; the text edits are `src/space/runtimes/edit.ts`)
 - `app-models.ts` (the manifest's `model:` section, per-app and per-tag panel overrides, the layer order a call without a model resolves through)
 - `space-call.ts` (the Space's own one-shot call: as the app `space`, the Space's budget checked first only when the caller asks)
 - `vendor-image.ts` (the only URL fetch: a picture a vendor answered as a link through the built-in gateway, https and public addresses only, pinned, capped).
@@ -748,14 +748,14 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `deepseek-harness.ts` (`dsh --profile headless`; a `deepseek-account` provider uses the signed-in account)
 - `agy-cli.ts` (Antigravity CLI: local `agent` and `chat` via headless stream-json and `agy acp`, never `complete`)
 - `anthropic-api.ts` (answers with images as base64 blocks; with `gateway: space`, answers and pictures through the built-in model gateway)
-- `magpie.ts` (find magpie, an external model gateway, on this machine and its models, which runtimes answer through it (`usesGateway`); the environment a Claude Code process gets to answer through a model gateway, magpie or the built-in one: `gateway:` or `magpie:` in `runtimes.yaml`)
+- `gateway-env.ts` (the environment a Claude Code process gets to answer through a model gateway, the built-in one or another by its address: `gateway:` in `runtimes.yaml`; whether a gateway at an address answers)
 - `plain-command.ts` (whether a shell command a runtime asks about is one plain call of a named command)
 - `transcripts.ts` (past chat sessions from each runtime's records) with `tool-text.ts` (how a tool call reads in a chat, shared with the live stream's `src/web/chat-steps.ts`; pure)
 - `cli-handoff.ts` (the runtimes' own interactive CLIs on a Develop session's conversation, docs/develop.md#chat-or-cli: each one's command line, and the conversation it wrote found afterwards)
 - `tar.ts` (a ustar archive built in memory: the prompt and images the claude-code adapter sends over ssh in one stdin stream)
 - `discover.ts` (the agent CLIs installed on this machine, found by their `--version`, and the `runtimes.yaml` `init` writes for them)
 - `config.ts` (`runtimes.yaml` and the `.env` fallback)
-- `edit.ts` (the comment-keeping text edits of `runtimes.yaml` ai-space makes itself: a runtime added for a CLI found here, for magpie or for the built-in model gateway, and a runtime's tier pins; each result parsed before it is written)
+- `edit.ts` (the comment-keeping text edits of `runtimes.yaml` ai-space makes itself: a runtime added for a CLI found here or for the built-in model gateway; each result parsed before it is written)
 - `registry.ts` (by name, `runtime/model` resolution and four capability tiers: basic/基础 = Haiku/Luna/DeepSeek Flash/Gemini 4 Hydrogen, junior/初级 = Sonnet/Terra/DeepSeek Flash/Gemini 4 Carbon, intermediate/中级 = Opus/Sol/DeepSeek Flash/Gemini 4 Neon High, advanced/高级 = Fable/Astra/DeepSeek V4 Pro/Gemini 4 Neon XHigh)
 - `codex-upgrade.ts` (codex tiers from the installed CLI's `codex debug models` at boot; `space codex-upgrade` updates the CLI and restarts)
 - `testing.ts` / `testing-dsh.ts` / `testing-dsh-acp.ts` / `testing-agy.ts` / `testing-live.ts` / `testing-codex.ts` / `testing-codex-stream.ts` (the CLI stand-ins tests use); `fixtures/` (recorded runtime lines).
@@ -826,7 +826,7 @@ Speech for apps and the panel, one contract over several providers (docs/speech.
 - `spec.ts` (the manifest's `speech:` section, `local-only`)
 - `voice-studio.ts` (the self-hosted adapter: the app here or on a peer, through the bus and the peer's app proxy)
 - `speech-server.ts` (the `speech-server` kind: a server that speaks the speech-server interface at its own addresses, the identity probe, the address chosen and re-chosen)
-- `openai.ts` (the `openai-compatible` adapter, to a vendor or through a model gateway: `gateway: space | magpie`)
+- `openai.ts` (the `openai-compatible` adapter, to a vendor or through the built-in model gateway: `gateway: space`)
 - `minimax.ts` (the `minimax` kind, docs/speech.md#kinds: MiniMax's own speech API, hex audio inside JSON; through a gateway provider its key and root, the call straight to MiniMax)
 - `gemini.ts` (the `gemini` kind, docs/speech.md#gemini: live transcription through Google's Live API, its frames translated into the Space's live protocol by a socket of this process)
 - `prices.ts` (a provider's `price:`, else the vendor's list price from `src/space/prices/`)
@@ -939,7 +939,7 @@ The apps a space comes with (`SPACE_DEFAULT_APPS`: cloned by `init`, their insta
 
 ### src/space/env-file.ts
 
-The workspace `.env`, read and changed in one place: `parseEnvText` (what `workspace.ts` loads and `space service info` reads the port from), `quoteEnvValue`, `mask`/`isSecretKey` for showing values, the line edits (`setEnvText`, with `space setup`'s uncommenting or a block of its own under a header as options, `removeEnvText`, `commentEnvText`, `renameEnvKeysText`) under one key grammar, and `editEnvFile`, the atomic rewrite every writer goes through (`space setup`, Settings → Gateway's keys, adding magpie, a peer's rename, migration and adoption), which keeps the file's mode (600 for a new one). Its tests pin what each edit does to a file.
+The workspace `.env`, read and changed in one place: `parseEnvText` (what `workspace.ts` loads and `space service info` reads the port from), `quoteEnvValue`, `mask`/`isSecretKey` for showing values, the line edits (`setEnvText`, with `space setup`'s uncommenting or a block of its own under a header as options, `removeEnvText`, `commentEnvText`, `renameEnvKeysText`) under one key grammar, and `editEnvFile`, the atomic rewrite every writer goes through (`space setup`, Settings → Gateway's keys, a peer's rename, migration and adoption), which keeps the file's mode (600 for a new one). Its tests pin what each edit does to a file.
 
 ### src/space/free-port.ts
 
@@ -1060,8 +1060,8 @@ The web UI, bundled by Bun's HTML import:
 - `Terminal.tsx` (terminal panel: xterm.js over the terminal routes) with `TerminalKeyRow.tsx` and `terminal-keys.ts` (the key row on a phone and its table, kept the same as the iPhone and Android clients'), `terminal-pass.ts` (the passphrases typed, each kept for its own machine)
 - `Auth.tsx` (built-in sign-in card, the signed-out watch, the settings' account rows)
 - `AppModels.tsx` (per-app and per-tag model overrides) with `AppGroupList.tsx` (one machine's apps as lines that open an app's page, the list it shares with `Tasks.tsx`, each giving its own summary)
-- `MachineClis.tsx` (Settings → Models: the agent CLIs on each machine and a link to Settings → Gateway; the shared tier pickers and magpie's row)
-- `GatewaySettings.tsx` (Settings → Gateway: the built-in model gateway's providers, keys, models, test, groups, tiers and runtimes, and magpie) with `GatewayMedia.tsx` (its Speech and Image groups: the providers in order for ASR and TTS, the picture tier, a test picture)
+- `MachineClis.tsx` (Settings → Models: the agent CLIs on each machine and a link to Settings → Gateway; the tier pickers that page uses)
+- `GatewaySettings.tsx` (Settings → Gateway: the built-in model gateway's providers, keys, models, test, groups, tiers and runtimes) with `GatewayMedia.tsx` (its Speech and Image groups: the providers in order for ASR and TTS, the picture tier, a test picture)
 - `model-choices.tsx` (how every model picker shows a greyed or no longer offered choice)
 - `call-trace.ts` (a model call's fallback and trace as text, without React)
 - `UsageBudgets.tsx` (Model usage's daily budgets, with their form, and each runtime's limits) with `usage-format.ts` (its cost as text and the form's token count, without React)
@@ -1241,7 +1241,7 @@ The native Android client (mobile/android/README.md), the web shell with native 
 
 ### mobile/ios/
 
-The native iPhone client (mobile/ios/README.md): the Space's web shell (`/next`) as the main screen in a WKWebView, with a native sheet for Spaces, Terminal and Remote Desktop over it (`Views/ShellView.swift`, `Views/SpacesSheet.swift`, `Core/ShellAddress.swift`, `Live/SpaceFronts.swift`). A Space from before the shell gets the SwiftUI launcher: pages swiped side by side (Home with the library of its catalogue and one search, then screens of its own, copied from the panel once and kept on the phone, then Settings in the panel's sections: the phone's display choices, the panel's themes with per-mode adjustments and theme files, the Space's default model, the built-in model gateway and magpie, status with the mesh, runtimes, speech and service controls, and the account's password and sessions), widget state cards, the Space's own pages drawn natively from its routes (inbox, chat, tasks, model and app usage, app models, events, packages with install, rollback, removal and connection management; a hub's peers' tasks), a native terminal (SwiftTerm over the terminal routes, on the Space's machine or a peer), a native Remote Desktop (VideoToolbox decoding, touch and trackpad input, a key row), the App Store (install, update, rebuild and uninstall from the app catalog, with the updates badge and Add App), Shortcuts (actions, recent runs, and the model's reading in universal search) and Orders (the command desk: topics, board, scheduled orders, a topic's conversation and composer, the rail as a sheet, settings and team), chat with per-turn model and permission, delegations, background work and restored runs, and app pages and the web panel in WKWebView.
+The native iPhone client (mobile/ios/README.md): the Space's web shell (`/next`) as the main screen in a WKWebView, with a native sheet for Spaces, Terminal and Remote Desktop over it (`Views/ShellView.swift`, `Views/SpacesSheet.swift`, `Core/ShellAddress.swift`, `Live/SpaceFronts.swift`). A Space from before the shell gets the SwiftUI launcher: pages swiped side by side (Home with the library of its catalogue and one search, then screens of its own, copied from the panel once and kept on the phone, then Settings in the panel's sections: the phone's display choices, the panel's themes with per-mode adjustments and theme files, the Space's default model, the built-in model gateway, status with the mesh, runtimes, speech and service controls, and the account's password and sessions), widget state cards, the Space's own pages drawn natively from its routes (inbox, chat, tasks, model and app usage, app models, events, packages with install, rollback, removal and connection management; a hub's peers' tasks), a native terminal (SwiftTerm over the terminal routes, on the Space's machine or a peer), a native Remote Desktop (VideoToolbox decoding, touch and trackpad input, a key row), the App Store (install, update, rebuild and uninstall from the app catalog, with the updates badge and Add App), Shortcuts (actions, recent runs, and the model's reading in universal search) and Orders (the command desk: topics, board, scheduled orders, a topic's conversation and composer, the rail as a sheet, settings and team), chat with per-turn model and permission, delegations, background work and restored runs, and app pages and the web panel in WKWebView.
 
 - `AISpace/` (`AISpaceApp.swift` app, quick actions and `aispace://` links, `AppModel.swift` saved Spaces, sessions and link routing, `Shared/` Foundation and WebKit code the app, the share extension and the tests compile (connections and their store, the Space API and its models, the chat's stream, pictures and Markdown, the omnibox, inbox and desk-pet rules, the navigation policy, the cookie session), `Core/` Foundation-only catalogue decoding, search and omnibox contracts, host list and navigation rule, screens and their store, widget blocks, the stepless widget layout's rules and the card interactions' payloads (`WidgetLayout.swift` and `WidgetInteract.swift`, ports of src/web/widgets/widget-layout.ts and widget-interact.ts), the Space's settings and the shapes of its pages, cache, the terminal's key table (`TerminalKeys.swift`), the remote desktop's protocol, H.264 parsing, rules and input mapping (`Desktop*.swift`), the command desk's shapes and rules (`Orders*.swift`, ports of src/web/orders-rules.ts and orders-schedule.ts), `Live/` the catalogue and settings loaders, native omnibox resolution/execution and voice capture, the stores of the Space's pages and icons, `Web/` web view sessions, `Views/` SwiftUI screens and the panel's theme tokens, `Resources/` mark, icon and strings)
 - `AISpaceTests/` (swift-testing)

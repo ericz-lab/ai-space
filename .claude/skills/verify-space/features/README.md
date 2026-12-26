@@ -9,7 +9,7 @@ The cards walk the old panel, which a browser has at `/classic`: run `control-sp
 - [chat](chat.md): the floating agent chat and the chat page: agents, model and permission menus, pictures, background runs, steer, stop, approvals, `#chat=` links.
 - [orders](orders.md): the Orders window (口谕): typed orders, topics and their states, the Director's turn, delegations, settings, the Team, `#order=` links.
 - [widgets](widgets.md): widget cards on a screen and in the library: blocks, views, actions, refresh, embeds, and the edit-mode layout (resize, align, split, reset, undo).
-- [settings-gateway](settings-gateway.md): Settings → Models (default model, CLIs by machine, app models) and Settings → Gateway (providers, keys, test, groups, tiers, speech, pictures, runtimes, magpie).
+- [settings-gateway](settings-gateway.md): Settings → Models (default model, CLIs by machine, app models) and Settings → Gateway (providers, keys, test, groups, tiers, speech, pictures, runtimes).
 - [app-store](app-store.md): the App Store: tabs, search, details, install / update / rebuild / uninstall, batch install, trust prompts, the tile badge and the first-use card.
 
 ## Conventions

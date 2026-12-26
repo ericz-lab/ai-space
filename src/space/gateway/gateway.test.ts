@@ -2,7 +2,6 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readCatalog } from "../runtimes/magpie.ts";
 import { GATEWAY_PREFIX, createGatewayRoutes, gatewayBase } from "./api.ts";
 import { IMAGE_TIER_IGNORED, parseGatewayYaml, setGatewayTiersText } from "./config.ts";
 import { PriceBook, PRICES_FILE } from "../prices/index.ts";
@@ -341,13 +340,13 @@ describe("failover", () => {
 });
 
 describe("the model list", () => {
-  test("groups and provider/model ids in the OpenAI-style list magpie answers; readCatalog tells the groups apart", async () => {
+  test("groups and provider/model ids in an OpenAI-style list, the groups marked", async () => {
     const { base, grant } = serve("providers:\n  ds: { messages: 'http://127.0.0.1:9', models: [deepseek-chat, deepseek-reasoner] }\n  off: { messages: 'http://127.0.0.1:9', apiKeyEnv: EMPTY, models: [m] }\ngroups:\n  fast: [ds/deepseek-chat]\n");
     const r = await fetch(`${base}/v1/models`, { headers: { authorization: `Bearer ${grant.token}` } });
     const body = await r.json();
     expect(body.object).toBe("list");
     expect(body.data.map((m: { id: string }) => m.id)).toEqual(["fast", "ds/deepseek-chat", "ds/deepseek-reasoner"]);
-    expect(readCatalog(body)).toEqual({ models: ["fast", "ds/deepseek-chat", "ds/deepseek-reasoner"], groups: ["fast"] });
+    expect(body.data.filter((m: { kind: string }) => m.kind === "group").map((m: { id: string }) => m.id)).toEqual(["fast"]);
     expect((await fetch(`${base}/v1/models`)).status).toBe(401);
   });
 });

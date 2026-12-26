@@ -217,10 +217,10 @@ describe("fallback lists (docs/model-machines.md#fallback)", () => {
   });
 
   test("an API runtime's tier pins may be a gateway's provider/model id; a CLI's may not", () => {
-    const { config } = parseRuntimesYaml("runtimes:\n  magpie: { kind: anthropic-api, apiKeyEnv: M, url: 'http://127.0.0.1:3425/v1/messages', models: { basic: anthropic/claude-haiku-4-5, junior: cheap-group } }\n", { M: "magpie-ai-space" });
+    const { config } = parseRuntimesYaml("runtimes:\n  other: { kind: anthropic-api, apiKeyEnv: M, url: 'http://127.0.0.1:4000/v1/messages', models: { basic: anthropic/claude-haiku-4-5, junior: cheap-group } }\n", { M: "k" });
     const reg = new RuntimeRegistry(config);
-    expect(reg.resolve("magpie/basic").model).toBe("anthropic/claude-haiku-4-5");
-    expect(reg.resolve("magpie/junior").model).toBe("cheap-group");
+    expect(reg.resolve("other/basic").model).toBe("anthropic/claude-haiku-4-5");
+    expect(reg.resolve("other/junior").model).toBe("cheap-group");
     expect(() => parseRuntimesYaml("runtimes:\n  codex: { kind: codex-cli, models: { basic: openai/gpt-6-luna } }\n")).toThrow(/concrete model/);
   });
 });

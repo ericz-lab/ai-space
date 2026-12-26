@@ -129,7 +129,7 @@ Each kind is one adapter (`src/space/speech/voice-studio.ts`, `speech-server.ts`
 | `gemini` | live | Google's Live API (`BidiGenerateContent` over a WebSocket) with its transcription model, the key in `x-goog-api-key`; its frames translated into the [live protocol](#live-protocol) ([below](#gemini)). A cloud API, unpriced. | 10 minutes per session, 1,000 vocabulary entries |
 | `dashscope` | — | not built yet: the provider loads as off with a warning ([Later](#later)) | |
 
-`openai-compatible` may instead point at a model gateway, `gateway: space` (the built-in one) or `gateway: magpie`, with `provider:` naming the gateway's provider; it then has no `url` or key of its own, and its models are sent as `<provider>/<model>` ([model-gateway.md](model-gateway.md#speech)). `openai-compatible` further takes `voices` (the voices it accepts: an unknown one is refused before the call), `selfHosted`, `responseFormat` (`verbose_json`, which carries segments and the duration, is the default for `whisper*` models; `json` for the others, which do not support it) and `price` ([Ledger](#ledger)). Whisper names the language in full (`chinese`); the adapter answers its code (`zh`).
+`openai-compatible` may instead point at the built-in model gateway, `gateway: space`, with `provider:` naming the gateway's provider; it then has no `url` or key of its own, and its models are sent as `<provider>/<model>` ([model-gateway.md](model-gateway.md#speech)). Another gateway is a `url` like any vendor's. `openai-compatible` further takes `voices` (the voices it accepts: an unknown one is refused before the call), `selfHosted`, `responseFormat` (`verbose_json`, which carries segments and the duration, is the default for `whisper*` models; `json` for the others, which do not support it) and `price` ([Ledger](#ledger)). Whisper names the language in full (`chinese`); the adapter answers its code (`zh`).
 
 `minimax` takes its key and host one of two ways:
 
@@ -326,7 +326,7 @@ speech:
   local-only: true
 ```
 
-Its calls then use only self-hosted providers (`voice-studio`, `speech-server`, an `openai-compatible` with `selfHosted: true`): a cloud provider in a fallback list is skipped, and a cloud first choice is a 403 that says so. A provider through a model gateway (`gateway: space` or `magpie`) cannot be marked `selfHosted` and is always a cloud provider here, whatever the gateway's provider is. A `speech-server` counts as self-hosted because it is the operator's own server; that holds also when its address in use is a tunnel hostname, where the audio crosses the tunnel's provider (TLS to its edge, then the tunnel). The panel and the operator are not an app and follow the configuration.
+Its calls then use only self-hosted providers (`voice-studio`, `speech-server`, an `openai-compatible` with `selfHosted: true`): a cloud provider in a fallback list is skipped, and a cloud first choice is a 403 that says so. A provider through the built-in model gateway (`gateway: space`) cannot be marked `selfHosted` and is always a cloud provider here, whatever the gateway's provider is. A `speech-server` counts as self-hosted because it is the operator's own server; that holds also when its address in use is a tunnel hostname, where the audio crosses the tunnel's provider (TLS to its edge, then the tunnel). The panel and the operator are not an app and follow the configuration.
 
 ## What does not change
 

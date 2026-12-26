@@ -71,7 +71,6 @@
   "src/space/runtimes/codex-upgrade.ts": 1,
   "src/space/runtimes/deepseek-harness.ts": 1,
   "src/space/runtimes/deepseek-live.ts": 1,
-  "src/space/runtimes/magpie.ts": 1,
   "src/space/runtimes/transcripts.ts": 1,
   "src/space/scheduler/store.ts": 2,
   "src/space/scheduler/targets.ts": 1,

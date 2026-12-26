@@ -52,9 +52,6 @@ class GatewayStoreTests {
         server.start()
         answers["GET /api/model/gateway"] = MockResponse().setBody(GatewayTests.INFO)
         answers["GET /api/model/gateway/speech"] = MockResponse().setBody(GatewayTests.SPEECH)
-        answers["GET /api/model/inventory"] = MockResponse().setBody(
-            """{"ok":true,"machines":[],"magpie":{"bin":"b","url":"http://127.0.0.1:8080","running":true,"models":["glm","fast"],"groups":["fast"],"runtimes":[],"pins":[],"suggested":{"basic":"fast"},"adds":"claude-code"}}""",
-        )
     }
 
     @After fun stop() = server.shutdown()
@@ -65,28 +62,25 @@ class GatewayStoreTests {
 
     private fun writes() = requests.filter { !it.first.startsWith("GET ") }.map { it.first }
 
-    @Test fun readsTheSectionItsSpeechGroupAndMagpieTogether() = runBlocking {
+    @Test fun readsTheSectionAndItsSpeechGroupTogether() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val s = store(scope)
         s.refresh()
         assertTrue(s.loaded)
         assertEquals(listOf("ds"), s.info?.providers?.map { it.name })
         assertEquals(listOf("voice-studio", "oa"), s.draft?.asr?.map { it.name })
-        assertEquals("http://127.0.0.1:8080", s.magpie?.url)
         assertFalse(s.speechChanged)
         scope.cancel()
     }
 
     @Test fun aSpeechGroupThatCannotBeReadLeavesTheRestShown() = runBlocking {
         answers["GET /api/model/gateway/speech"] = MockResponse().setResponseCode(500).setBody("""{"ok":false,"error":"providers.yaml does not parse"}""")
-        answers.remove("GET /api/model/inventory")
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val s = store(scope)
         s.refresh()
         assertNull(s.error)
         assertNotNull(s.info)
         assertEquals("providers.yaml does not parse (HTTP 500)", s.speechError)
-        assertNull(s.magpie)
         scope.cancel()
     }
 
@@ -289,21 +283,6 @@ class GatewayStoreTests {
         s.testSpeech(SpeechRole.Tts, gateway = "mm")
         assertEquals("402 out of credit", s.speechTestError)
         assertNull(s.speechTesting)
-        scope.cancel()
-    }
-
-    @Test fun magpieIsAddedAsARuntimeAndItsPinsSaved() = runBlocking {
-        answers["POST /api/model/runtimes"] = MockResponse().setBody("""{"ok":true,"runtime":"magpie","kind":"claude-code","restart":true}""")
-        answers["PUT /api/model/runtimes/models"] = MockResponse().setResponseCode(400).setBody("""{"ok":false,"error":"magpie does not offer x; check again and pick one of its models"}""")
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val s = store(scope)
-        s.refresh()
-        assertTrue(s.addMagpie(s.magpie!!.suggested))
-        assertEquals(JSONObject("""{"kind":"magpie","models":{"basic":"fast"}}""").toMap(), sent("POST /api/model/runtimes").toMap())
-        assertFalse(s.saveMagpie("magpie", mapOf("basic" to "x")))
-        assertEquals(GatewayStore.Card.Magpie, s.where)
-        assertEquals("magpie does not offer x; check again and pick one of its models (HTTP 400)", s.saveError)
-        assertEquals("magpie", sent("PUT /api/model/runtimes/models").getString("runtime"))
         scope.cancel()
     }
 

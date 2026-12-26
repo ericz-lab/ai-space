@@ -226,16 +226,16 @@ describe("complete, locally", () => {
     expect(r.text).toContain("--output-format stream-json --verbose --include-partial-messages");
   });
 
-  test("through magpie the CLI's own cost is not kept: the named model's list price here, else none", async () => {
-    const magpie = createClaudeCode(spec({ magpie: "http://127.0.0.1:3425" }));
-    const other = await magpie.complete(input({ model: "zhipu/glm-4.6" }));
-    expect(other).toMatchObject({ ok: true, usage: { inputTokens: 10 } });
-    expect(other.costUsd).toBeUndefined();
-    const claude = await magpie.complete(input({ model: "claude-sonnet-5" }));
+  test("through another gateway the CLI's own cost is not kept: the named model's list price here, else none", async () => {
+    const other = createClaudeCode(spec({ gatewayUrl: "http://127.0.0.1:4000" }));
+    const glm = await other.complete(input({ model: "zhipu/glm-4.6" }));
+    expect(glm).toMatchObject({ ok: true, usage: { inputTokens: 10 } });
+    expect(glm.costUsd).toBeUndefined();
+    const claude = await other.complete(input({ model: "claude-sonnet-5" }));
     const usage = { inputTokens: 10, cacheWriteTokens: 30, cacheReadTokens: 40, outputTokens: 20 };
     expect(apiCost("claude-sonnet-5", usage)).toBeNumber();
     expect(claude.costUsd).toBe(apiCost("claude-sonnet-5", usage)!);
-    const run = await magpie.runAgent({ prompt: "x", cwd: process.cwd(), env: process.env, model: "zhipu/glm-4.6", signal: new AbortController().signal });
+    const run = await other.runAgent({ prompt: "x", cwd: process.cwd(), env: process.env, model: "zhipu/glm-4.6", signal: new AbortController().signal });
     expect(run).toMatchObject({ ok: true, usage: { inputTokens: 10 } });
     expect(run.costUsd).toBeUndefined();
   });

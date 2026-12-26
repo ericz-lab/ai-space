@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { magpieAddress, validGatewayUrl } from "./magpie.ts";
+import { validGatewayUrl } from "./gateway-env.ts";
 import { FALLBACK_MODEL_PATTERN, MACHINE_NAME_PATTERN, MODEL_TIERS, RUNTIME_KINDS, RUNTIME_NAME_PATTERN, SSH_HOST_PATTERN, type MachineSpec, type ModelTier, type RuntimeKind, type RuntimeSpec, type RuntimesConfig, type TierModels } from "./types.ts";
 import { isFields, optionalTrimmed as optionalString } from "../decode.ts";
 
@@ -19,8 +19,8 @@ import { isFields, optionalTrimmed as optionalString } from "../decode.ts";
  *       chatArgs: [--foo]         # optional: appended to every chat turn
  *     glm:
  *       kind: claude-code
- *       gateway: magpie           # optional: answers through a model gateway: space (the built-in one),
- *                                 # magpie, or an address (docs/model-gateway.md); `magpie: <url>` still works
+ *       gateway: http://127.0.0.1:4000   # optional: answers through a model gateway: space (the built-in
+ *                                 # one), or another one's address (docs/model-gateway.md)
  *       models: { basic: zhipu/glm-4.5-air, intermediate: zhipu/glm-4.6 }   # the gateway's ids
  *     api:
  *       kind: anthropic-api
@@ -50,6 +50,9 @@ import { isFields, optionalTrimmed as optionalString } from "../decode.ts";
  */
 
 export const RUNTIMES_FILE = "runtimes.yaml";
+
+/** What a runtime with `gateway: magpie` answers: ai-space no longer looks for that gateway. */
+const RETIRED_GATEWAY_NAME = "gateway: magpie is no longer looked up; write the gateway's address, such as gateway: http://127.0.0.1:3425";
 
 export type LoadedRuntimes = { config: RuntimesConfig; source: "file" | "env"; warnings: string[] };
 
@@ -88,15 +91,16 @@ export function parseRuntimesYaml(text: string, env: Record<string, string | und
         const models: TierModels = {};
         for (const [tier, model] of Object.entries(raw.models)) {
           if (!(MODEL_TIERS as readonly string[]).includes(tier)) throw new Error(`${RUNTIMES_FILE}: unknown model tier ${tier}`);
-          // An API runtime's model never meets a shell, nor does a magpie runtime's (it never runs over ssh):
+          // An API runtime's model never meets a shell, nor does one through a gateway (it never runs over ssh):
           // a gateway's `provider/model` id is taken as is.
-          const gateway = kind === "anthropic-api" || (spec.kind === "claude-code" && Boolean(spec.magpie || spec.gateway));
+          const gateway = kind === "anthropic-api" || (spec.kind === "claude-code" && Boolean(spec.gatewayUrl || spec.gatewayProblem || spec.gateway));
           const id = gateway ? /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/ : /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
           if (typeof model !== "string" || !id.test(model) || (MODEL_TIERS as readonly string[]).includes(model)) throw new Error(`${RUNTIMES_FILE}: ${tier} must name a concrete model`);
           models[tier as ModelTier] = model;
         }
         spec.models = models;
       }
+      if (spec.kind === "claude-code" && spec.gatewayProblem) warnings.push(`runtime ${name} cannot answer: ${spec.gatewayProblem}`);
       if ("sshHost" in spec && spec.sshHost) warnings.push(`runtime ${name}: ssh is deprecated; name the machine under machines: and call it as <machine>:${name}/<model> (docs/model-machines.md)`);
       runtimes.push(spec);
     }
@@ -134,7 +138,7 @@ function parseFallback(raw: unknown, runtimes: RuntimeSpec[], machines: MachineS
       if (!spec) throw new Error(`${where}: runtime ${runtime} is not configured`);
       if (spec.kind === "agy-cli") throw new Error(`${where}: runtime ${runtime} (agy-cli) does not support completions`);
       if (machine && spec.kind === "anthropic-api") throw new Error(`${where}: runtime ${runtime} (anthropic-api) cannot run on another machine`);
-      if (machine && spec.kind === "claude-code" && (spec.magpie || spec.gateway)) throw new Error(`${where}: runtime ${runtime} answers through a model gateway on this machine and cannot run on another`);
+      if (machine && spec.kind === "claude-code" && (spec.gatewayUrl || spec.gatewayProblem || spec.gateway)) throw new Error(`${where}: runtime ${runtime} answers through a model gateway on this machine and cannot run on another`);
     }
     return tier;
   };
@@ -200,26 +204,23 @@ function parseSpec(name: string, kind: RuntimeKind, raw: Record<string, unknown>
     case "claude-code": {
       const sshHost = optionalString(raw.ssh, `${ctx}: ssh`);
       if (sshHost && !SSH_HOST_PATTERN.test(sshHost)) throw new Error(`${ctx}: ssh is not a host name`);
-      let magpie = optionalString(raw.magpie, `${ctx}: magpie`)?.replace(/\/+$/, "");
-      if (magpie !== undefined && !validGatewayUrl(magpie)) throw new Error(`${ctx}: magpie must be the gateway's address, such as http://127.0.0.1:3425`);
-      // `gateway:` (docs/model-gateway.md): space (the built-in one), magpie (found as setup finds it), or an address.
-      const gateway = optionalString(raw.gateway, `${ctx}: gateway`)?.replace(/\/+$/, "");
-      if (gateway !== undefined && magpie !== undefined) throw new Error(`${ctx}: name the model gateway once, with gateway: (magpie: is its older spelling)`);
-      let space = false;
-      if (gateway === "space") space = true;
-      else if (gateway === "magpie") magpie = magpieAddress({ env }).url;
-      else if (gateway !== undefined) {
-        if (!validGatewayUrl(gateway)) throw new Error(`${ctx}: gateway must be space, magpie or a gateway's address, such as http://127.0.0.1:3425`);
-        magpie = gateway;
-      }
-      if ((magpie || space) && sshHost) throw new Error(`${ctx}: a runtime that answers through a model gateway runs on this machine; drop ssh`);
-      return { name, kind, bin: command(raw.bin, `${ctx}: bin`), ...(sshHost ? { sshHost } : {}), chatArgs: command(raw.chatArgs, `${ctx}: chatArgs`), ...(magpie ? { magpie } : {}), ...(space ? { gateway: "space" as const } : {}) };
+      // `gateway:` (docs/model-gateway.md): space (the built-in one) or another gateway's address. `magpie: <url>` is its older spelling.
+      const older = optionalString(raw.magpie, `${ctx}: magpie`);
+      const named = optionalString(raw.gateway, `${ctx}: gateway`);
+      if (named !== undefined && older !== undefined) throw new Error(`${ctx}: name the model gateway once, with gateway: (magpie: is its older spelling)`);
+      const gateway = (named ?? older)?.replace(/\/+$/, "");
+      if (gateway !== undefined && sshHost) throw new Error(`${ctx}: a runtime that answers through a model gateway runs on this machine; drop ssh`);
+      const space = gateway === "space";
+      // A file from before still starts: the runtime stays, so what names it (default, fallback) holds, and its calls say what to write.
+      const retired = gateway === "magpie";
+      if (gateway !== undefined && !space && !retired && !validGatewayUrl(gateway)) throw new Error(`${ctx}: gateway must be space or a gateway's address, such as http://127.0.0.1:4000`);
+      return { name, kind, bin: command(raw.bin, `${ctx}: bin`), ...(sshHost ? { sshHost } : {}), chatArgs: command(raw.chatArgs, `${ctx}: chatArgs`), ...(space ? { gateway: "space" as const } : retired ? { gatewayProblem: RETIRED_GATEWAY_NAME } : gateway ? { gatewayUrl: gateway } : {}) };
     }
     case "anthropic-api": {
       const gateway = optionalString(raw.gateway, `${ctx}: gateway`);
       if (gateway !== undefined) {
         // The built-in gateway issues its own token per call: no key, no address to write here.
-        if (gateway !== "space") throw new Error(`${ctx}: gateway must be space (for magpie, give its url and apiKeyEnv)`);
+        if (gateway !== "space") throw new Error(`${ctx}: gateway must be space (for another gateway, give its url and apiKeyEnv)`);
         if (raw.apiKeyEnv !== undefined || raw.url !== undefined) throw new Error(`${ctx}: gateway: space takes no apiKeyEnv or url; the keys are in gateway.yaml`);
         return { name, kind, apiKey: "", apiUrl: "", gateway: "space" };
       }

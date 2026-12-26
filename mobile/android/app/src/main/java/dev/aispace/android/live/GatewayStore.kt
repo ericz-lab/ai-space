@@ -11,7 +11,6 @@ import dev.aispace.android.core.GatewayProvider
 import dev.aispace.android.core.GatewayTest
 import dev.aispace.android.core.Hub
 import dev.aispace.android.core.Json
-import dev.aispace.android.core.MagpieInfo
 import dev.aispace.android.core.MediaTest
 import dev.aispace.android.core.SpaceApi
 import dev.aispace.android.core.SpeechChains
@@ -31,14 +30,14 @@ import org.json.JSONObject
 
 /**
  * Settings → Gateway (src/web/GatewaySettings.tsx, GatewayMedia.tsx): the built-in model gateway's
- * section, its Speech group, and magpie, read together; each change is one route, after which the
+ * section and its Speech group, read together; each change is one route, after which the
  * page reads again. A message is shown in the group whose action wrote it ([where]).
  *
  * A key typed on the page is a parameter of the call that sends it and nothing else: it is never a
  * field of this store, never written to the phone, never logged.
  */
 class GatewayStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) {
-    enum class Card { Providers, Groups, Tiers, Speech, Image, Runtimes, Magpie }
+    enum class Card { Providers, Groups, Tiers, Speech, Image, Runtimes }
 
     var info by mutableStateOf<GatewayInfo?>(null)
         private set
@@ -47,8 +46,6 @@ class GatewayStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) 
 
     /** Why the Speech group could not be read. */
     var speechError by mutableStateOf<String?>(null)
-        private set
-    var magpie by mutableStateOf<MagpieInfo?>(null)
         private set
 
     /** The group the last change's message belongs to, and what it said when it went through. */
@@ -96,12 +93,8 @@ class GatewayStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) 
     override suspend fun load() {
         coroutineScope {
             val s = async { readSpeech() }
-            val m = async {
-                try { MagpieInfo.inInventory(api.text(Gateway.INVENTORY)) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
-            }
             val fresh = Hub.decode(api.text(Gateway.PATH), GatewayInfo)
             info = fresh
-            magpie = m.await()
             s.await()
         }
     }
@@ -304,14 +297,4 @@ class GatewayStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, scope) 
             speechTesting = null
         }
     }
-
-    // magpie
-
-    suspend fun addMagpie(picked: Map<String, String>): Boolean = change(Card.Magpie, { answer ->
-        HubText.get(R.string.clis_added, says(answer)?.str("runtime") ?: "magpie")
-    }) { api.send("POST", Gateway.MAGPIE_ADD, Gateway.magpieAddBody(picked)) }
-
-    suspend fun saveMagpie(runtime: String, picked: Map<String, String>): Boolean = change(Card.Magpie, { answer ->
-        HubText.get(if (says(answer)?.bool("applied") == true) R.string.gwm_saved else R.string.gwm_saved_restart, runtime)
-    }) { api.send("PUT", Gateway.MAGPIE_SAVE, Gateway.magpieSaveBody(runtime, picked)) }
 }

@@ -4,16 +4,14 @@ import UIKit
 
 /// Settings → Gateway (src/web/GatewaySettings.tsx, GatewayMedia.tsx, docs/model-gateway.md#settings):
 /// the built-in model gateway end to end (providers, groups, tiers, speech, pictures, a runtime
-/// through it) and magpie's row. Every change is the Space's; the cards are read again after it.
+/// through it). Every change is the Space's; the cards are read again after it.
 struct GatewayCards: View {
     @StateObject private var gateway: GatewayStore
     @StateObject private var speech: GatewaySpeechStore
-    @StateObject private var magpie: MagpieStore
 
     init(api: SpaceAPI) {
         _gateway = StateObject(wrappedValue: GatewayStore(api: api))
         _speech = StateObject(wrappedValue: GatewaySpeechStore(api: api))
-        _magpie = StateObject(wrappedValue: MagpieStore(api: api))
     }
 
     var body: some View {
@@ -39,13 +37,8 @@ struct GatewayCards: View {
                     }
                 }
             }
-            if let m = magpie.magpie { MagpieCard(store: magpie, magpie: m) }
         }
-        .task {
-            async let a: Void = gateway.refresh()
-            async let b: Void = magpie.refresh()
-            _ = await (a, b)
-        }
+        .task { await gateway.refresh() }
         // The speech list follows the gateway's providers (one added, a base set).
         .task(id: gateway.info.map(GatewayViewsKey.speechStamp) ?? "") { await speech.refresh() }
     }
@@ -763,7 +756,7 @@ private final class TierState: ObservableObject {
     init(_ start: [String: String]) { draft = GatewayTierDraft(start) }
 }
 
-/// One picker per tier over a gateway's list (MachineClis.tsx `TierPickers`): its routing groups first,
+/// One picker per tier over the gateway's list (MachineClis.tsx `TierPickers`): its routing groups first,
 /// then its models, a saved value it no longer lists kept and warned; `typed` adds "Type an id…".
 private struct TierPickerRows: View {
     @Binding var draft: GatewayTierDraft
@@ -771,8 +764,6 @@ private struct TierPickerRows: View {
     let groups: [String]
     let running: Bool
     let typed: Bool
-    let empty: String
-    let stale: String
     let busy: Bool
 
     private static let typeID = "_type"
@@ -794,7 +785,7 @@ private struct TierPickerRows: View {
                             Picker(GatewayRules.tierLabel(tier), selection: Binding(get: { value }, set: { v in
                                 if v == Self.typeID { draft.typing.insert(tier) } else { draft.set(tier, v) }
                             })) {
-                                Text(verbatim: empty).tag("")
+                                Text("Not set").tag("")
                                 if !value.isEmpty, !models.contains(value) {
                                     Text(verbatim: running ? String(localized: "\(value) (no longer listed)") : value).tag(value)
                                 }
@@ -815,7 +806,7 @@ private struct TierPickerRows: View {
                         }
                     } label: { Text(verbatim: GatewayRules.tierLabel(tier)) }
                     if GatewayTierDraft.stale(value, offered: models, running: running), !draft.typing.contains(tier) {
-                        Text(verbatim: stale).font(.caption2).foregroundStyle(Theme.danger)
+                        Text("The gateway does not list this model now; calls on this tier may fail. Pick another one.").font(.caption2).foregroundStyle(Theme.danger)
                     }
                 }
             }
@@ -841,9 +832,7 @@ private struct TiersCard: View {
                 Text("What answers each tier for Claude Code through this gateway (a runtime's own models: pin in runtimes.yaml wins). Any vendor per tier, or a group. An app that names a gateway model needs no tier.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 TierPickerRows(draft: $state.draft, models: info.textModels, groups: info.groupNames.filter { info.textModels.contains($0) }, running: info.answers,
-                               typed: info.editable, empty: String(localized: "Not set"),
-                               stale: String(localized: "The gateway does not list this model now; calls on this tier may fail. Pick another one."),
-                               busy: store.busy || !info.editable)
+                               typed: info.editable, busy: store.busy || !info.editable)
                 HStack {
                     Spacer()
                     SmallButton("Save") { Task { await store.saveTiers(state.draft) } }
@@ -1176,75 +1165,6 @@ private struct ImageCard: View {
                     .font(.caption2).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
             }
             .settingsRow(vertical: 10)
-        }
-    }
-}
-
-// MARK: magpie
-
-private struct MagpieCard: View {
-    @ObservedObject var store: MagpieStore
-    let magpie: MagpieInfo
-
-    var body: some View {
-        SettingsCard {
-            CardHead(verbatim: "magpie")
-            VStack(alignment: .leading, spacing: 8) {
-                Text(verbatim: magpie.line).font(.footnote).foregroundStyle(magpie.state == .up || (magpie.state == .used && magpie.running) ? Theme.text : Color.secondary)
-                if magpie.state == .used {
-                    ForEach(magpie.pins) { pins in
-                        MagpiePickers(store: store, magpie: magpie, pins: pins).id("\(pins.runtime):\(GatewayViewsKey.tiers(pins.models))")
-                    }
-                } else if magpie.state == .up {
-                    MagpiePickers(store: store, magpie: magpie, pins: nil)
-                    Text(magpie.adds == "claude-code"
-                         ? "Claude Code runs through magpie: chat, agent tasks and answers, with tools. A tier left on Claude Code's default uses the CLI's own model for it."
-                         : "Without Claude Code here, magpie answers apps' calls only (no chat or agent tasks). Install Claude Code for those.")
-                        .font(.caption2).foregroundStyle(.secondary)
-                }
-                if let s = store.status { Text(verbatim: s).font(.footnote).foregroundStyle(.secondary) }
-                if let e = store.saveError { Text(verbatim: e).font(.footnote).foregroundStyle(Theme.danger) }
-            }
-            .settingsRow(vertical: 10)
-        }
-    }
-}
-
-/// magpie's pickers: a runtime's saved pins, or what adding magpie writes, starting from the suggested groups.
-private struct MagpiePickers: View {
-    @ObservedObject var store: MagpieStore
-    let magpie: MagpieInfo
-    let pins: GatewayPins?
-    @StateObject private var state: TierState
-
-    init(store: MagpieStore, magpie: MagpieInfo, pins: GatewayPins?) {
-        self.store = store
-        self.magpie = magpie
-        self.pins = pins
-        _state = StateObject(wrappedValue: TierState(pins?.models ?? magpie.suggested))
-    }
-
-    var body: some View {
-        let claude = (pins?.kind ?? magpie.adds) == "claude-code"
-        let start = pins?.models ?? magpie.suggested
-        VStack(alignment: .leading, spacing: 6) {
-            if let pins {
-                Text(verbatim: String(localized: "Runtime \(pins.runtime)") + (pins.loaded == false ? " · " + String(localized: "Added. Restart ai-space to offer it.") : ""))
-                    .font(.caption.weight(.semibold))
-            }
-            TierPickerRows(draft: $state.draft, models: magpie.models, groups: magpie.groups, running: magpie.running, typed: false,
-                           empty: claude ? String(localized: "Claude Code's default") : String(localized: "Not set"),
-                           stale: String(localized: "magpie no longer lists this model; calls on this tier may fail. Pick another one."), busy: store.busy)
-            HStack {
-                Spacer()
-                if let pins {
-                    SmallButton("Save") { Task { await store.save(pins.runtime, state.draft) } }
-                        .disabled(store.busy || !magpie.running || !state.draft.changed(from: start) || (!claude && state.draft.none))
-                } else {
-                    SmallButton("Add as a runtime") { Task { await store.add(state.draft) } }
-                        .disabled(store.busy || !magpie.running || (!claude && state.draft.none))
-                }
-            }
         }
     }
 }

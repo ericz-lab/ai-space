@@ -6,7 +6,7 @@ import { createClaudeCode } from "./claude-code.ts";
 import { createCodexCli } from "./codex-cli.ts";
 import { createDeepseekHarness } from "./deepseek-harness.ts";
 import { KIND_TRAITS } from "./kinds.ts";
-import { overGatewayTiers } from "./magpie.ts";
+import { overGatewayTiers } from "./gateway-env.ts";
 import { MACHINE_NAME_PATTERN, MODEL_TIERS, RUNTIME_NAME_PATTERN, type MachineSpec, type ModelTier, type TierModels, type RuntimeAdapter, type RuntimeSpec, type RuntimesConfig } from "./types.ts";
 
 /**
@@ -49,7 +49,7 @@ export type MachineTierOption = TierOption & { machine: string };
 
 /** Whether a runtime's answers can run on another machine's login: its kind can, and it does not go through a model gateway here. */
 function runsOverSsh(spec: RuntimeSpec): boolean {
-  return KIND_TRAITS[spec.kind].overSsh && !(spec.kind === "claude-code" && (spec.magpie || spec.gateway));
+  return KIND_TRAITS[spec.kind].overSsh && !(spec.kind === "claude-code" && (spec.gatewayUrl || spec.gatewayProblem || spec.gateway));
 }
 
 /** `machine:runtime/model` → its parts; `undefined` when the string names no machine. */
@@ -115,7 +115,7 @@ export class RuntimeRegistry {
       const sshHost = "sshHost" in spec ? spec.sshHost : undefined;
       this.byName.set(spec.name, sshHost ? { ...adapter, machine: sshHost } : adapter);
       this.specs.set(spec.name, spec);
-      // Claude Code through magpie: a pinned tier is magpie's id, an unpinned one Claude Code's own alias.
+      // Claude Code through another gateway: a pinned tier is that gateway's id, an unpinned one Claude Code's own alias.
       this.models.set(spec.name, { ...TIER_DEFAULTS[spec.kind], ...spec.models });
     }
     for (const [key, list] of Object.entries(config.fallback ?? {})) this.fallback.set(key, [...list]);
@@ -145,20 +145,6 @@ export class RuntimeRegistry {
   applyCatalogTiers(name: string, tiers: TierModels): void {
     const spec = this.specs.get(name);
     if (spec) this.models.set(name, { ...TIER_DEFAULTS[spec.kind], ...tiers, ...spec.models });
-  }
-
-  /**
-   * New tier pins for a runtime, as Settings saved them to runtimes.yaml: its tiers and the spec its
-   * adapter reads per call (a magpie runtime's environment and `--settings`) change at once.
-   */
-  setTierPins(name: string, models: TierModels): boolean {
-    const spec = this.specs.get(name);
-    if (!spec) return false;
-    const pins = { ...models };
-    if (Object.keys(pins).length) spec.models = pins;
-    else delete spec.models;
-    this.models.set(name, { ...TIER_DEFAULTS[spec.kind], ...pins });
-    return true;
   }
 
   get(name: string): RuntimeAdapter | undefined {

@@ -14,8 +14,8 @@ import { httpError } from "./voice-studio.ts";
  * The key travels as a bearer and is never logged. `verbose_json` (segments, the duration) is asked of
  * Whisper models; the `gpt-4o-*` transcription models only answer `json`.
  *
- * Through a model gateway (`gateway: space | magpie`, docs/model-gateway.md#speech) the same calls go
- * to the gateway's `/v1/audio/*` with the models as `<provider>/<model>`; for the built-in one each
+ * Through the built-in model gateway (`gateway: space`, docs/model-gateway.md#speech) the same calls go
+ * to the gateway's `/v1/audio/*` with the models as `<provider>/<model>`; each
  * call carries a token ai-space issued for it, and its address is read when the call is made.
  */
 
@@ -33,13 +33,13 @@ export class OpenAiAdapter implements SpeechAdapter {
   private get price(): Price | undefined {
     const via = this.spec.gateway;
     const bare = (m: string) => (via ? m.slice(via.provider.length + 1) : m).replace(/-\d{4}-\d{2}-\d{2}$/, "");
-    const url = via?.via === "space" ? this.deps.gateway?.provider(via.provider)?.openai ?? "" : via ? "" : this.spec.url;
+    const url = via ? this.deps.gateway?.provider(via.provider)?.openai ?? "" : this.spec.url;
     return priceFor({ ...this.spec, url, asrModel: bare(this.spec.asrModel), ttsModel: bare(this.spec.ttsModel) });
   }
 
   /** Where a call goes and with which key: the spec's, or the built-in gateway's with a token for this call. */
   private endpoint(): { url: string; apiKey?: string; run?: string } {
-    if (this.spec.gateway?.via !== "space") return { url: this.spec.url, ...(this.spec.apiKey ? { apiKey: this.spec.apiKey } : {}) };
+    if (!this.spec.gateway) return { url: this.spec.url, ...(this.spec.apiKey ? { apiKey: this.spec.apiKey } : {}) };
     const base = this.deps.gateway?.base();
     if (!this.deps.gateway || !base) throw new ProviderError(`${this.name}: the built-in model gateway is off: ${this.deps.gateway?.problem() ?? "this space has none"}`, 503, "other");
     const grant = this.deps.gateway.issue();
@@ -77,7 +77,7 @@ export class OpenAiAdapter implements SpeechAdapter {
 
   state(): ProviderState {
     const via = this.spec.gateway;
-    if (via?.via === "space") {
+    if (via) {
       const problem = this.deps.gateway ? this.deps.gateway.problem() : "this space has none";
       return { where: `model gateway → ${via.provider}`, machine: "", located: true, signedIn: !problem, ...(problem ? { detail: problem } : {}) };
     }
@@ -85,9 +85,8 @@ export class OpenAiAdapter implements SpeechAdapter {
     try {
       host = new URL(this.spec.url).host;
     } catch {
-      /* checked at load */
+      /* checked at load; none for a provider that is off */
     }
-    if (via) host = `magpie → ${via.provider} (${host})`;
     // Nothing is probed: a call costs money. Signed in means a key is set when one is named.
     return { where: host, machine: "", located: true, ...(this.spec.apiKeyEnv ? { signedIn: Boolean(this.spec.apiKey) } : {}) };
   }

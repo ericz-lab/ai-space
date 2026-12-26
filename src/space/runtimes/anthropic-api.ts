@@ -16,9 +16,9 @@ import { FILE_NAME_PATTERN, Unsupported } from "./types.ts";
  * anything else is passed to the API as is. Cost is computed from Anthropic's
  * list prices in the price book (docs/prices.md), and left unknown without one.
  *
- * `url` may point at a gateway that speaks the same API, such as magpie on this machine
- * (docs/model-gateway.md#magpie): its `provider/model` ids come from the runtime's `models:` pins, and
- * what it says answered (`X-Magpie-Model`) goes into the call's trace as `served`. A refusal's
+ * `url` may point at a gateway that speaks the same API (docs/model-gateway.md#other-gateways): its
+ * `provider/model` ids come from the runtime's `models:` pins, and the model its answer names, when
+ * that is not the one asked for, goes into the call's trace as `served`. A refusal's
  * Retry-After is kept in the error (`retry after 30s`), where failure.ts reads when to try again.
  *
  * `gateway: space` (docs/model-gateway.md) answers through the built-in model gateway: its loopback
@@ -188,11 +188,13 @@ async function runApi(input: CompleteInput, o: { apiKey: string; apiUrl: string;
     content?: { type: string; text?: string }[];
     usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number };
     error?: { message?: string };
+    model?: string;
     stop_reason?: string;
     stop_details?: { category?: string | null };
   };
-  const served = res.headers.get("x-magpie-model")?.trim().slice(0, 200) || undefined;
-  const upstream = served ? { served } : {};
+  // Another gateway may answer a group with one of its members; the API itself answers an alias with its dated id, which says nothing new.
+  const named = o.apiUrl !== DEFAULT_API_URL && typeof body.model === "string" ? body.model.trim().slice(0, 200) : "";
+  const upstream = named && named !== model ? { served: named } : {};
   if (!res.ok) {
     const wait = retryAfterSeconds(res.headers.get("retry-after"));
     return { ok: false, error: `API ${res.status}: ${body.error?.message ?? "request failed"}${wait !== undefined ? ` (retry after ${wait}s)` : ""}`, backend, ...upstream };

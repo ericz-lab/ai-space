@@ -641,9 +641,9 @@ private struct MachineClisCard: View {
                     NavigationLink(value: SettingsSection.gateway) {
                         HStack(alignment: .firstTextBaseline) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Model gateways").font(.subheadline.weight(.semibold))
+                                Text("Model gateway").font(.subheadline.weight(.semibold))
                                 Text(verbatim: store.gateways.through.isEmpty
-                                     ? String(localized: "The built-in model gateway and magpie are set up in Settings → Gateway.")
+                                     ? String(localized: "The built-in model gateway is set up in Settings → Gateway.")
                                      : String(localized: "\(store.gateways.through.joined(separator: ", ")) take their tiers from a model gateway, set in Settings → Gateway."))
                                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                             }

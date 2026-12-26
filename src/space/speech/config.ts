@@ -1,6 +1,5 @@
 import { join } from "node:path";
 import { parseHeaders } from "../peers/config.ts";
-import { MAGPIE_CALLER_KEY, magpieAddress } from "../runtimes/magpie.ts";
 import {
   KIND_CAPABILITIES,
   MAX_CONTEXT_CHARS,
@@ -215,15 +214,15 @@ function parseProvider(name: string, kind: SpeechKind, raw: Record<string, unkno
       return { spec: { name, kind, app, ...(machine ? { machine } : {}) } };
     }
     case "openai-compatible": {
-      const via = parseGatewayShorthand(raw, ctx);
+      const retired = raw.gateway === "magpie";
+      const via = retired ? undefined : parseGatewayShorthand(raw, ctx);
       let url = (optionalString(raw.url, `${ctx}: url`) ?? OPENAI_URL).replace(/\/+$/, "");
-      // magpie is found where setup finds it; the built-in gateway's address is known once ai-space listens (buildAdapters).
-      if (via?.via === "magpie") url = `${magpieAddress({ env }).url}/v1`;
-      if (via?.via === "space") url = "";
-      if (!via && !/^https?:\/\/[^\s/]+/.test(url)) throw new Error(`${ctx}: url must be an http(s) URL`);
+      // The built-in gateway's address is known once ai-space listens (buildAdapters).
+      if (via || retired) url = "";
+      if (url && !/^https?:\/\/[^\s/]+/.test(url)) throw new Error(`${ctx}: url must be an http(s) URL`);
       const apiKeyEnv = optionalString(raw.apiKeyEnv, `${ctx}: apiKeyEnv`);
       if (apiKeyEnv !== undefined && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyEnv)) throw new Error(`${ctx}: apiKeyEnv must name an environment variable`);
-      const apiKey = via?.via === "magpie" ? MAGPIE_CALLER_KEY : apiKeyEnv ? env[apiKeyEnv]?.trim() || undefined : undefined;
+      const apiKey = apiKeyEnv ? env[apiKeyEnv]?.trim() || undefined : undefined;
       const model = (key: string, fallback: string) => {
         const v = optionalString(raw[key], `${ctx}: ${key}`) ?? fallback;
         if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(v)) throw new Error(`${ctx}: ${key} must name a model`);
@@ -242,6 +241,8 @@ function parseProvider(name: string, kind: SpeechKind, raw: Record<string, unkno
         ...(responseFormat ? { responseFormat: responseFormat as OpenAiSpec["responseFormat"] } : {}), ...(price ? { price } : {}),
         ...(via ? { gateway: via } : {}),
       };
+      // A file from before still loads: this provider is off and says what to write, the others answer.
+      if (retired) return { spec, off: "gateway: magpie is no longer looked up; write the gateway's address instead, such as url: http://127.0.0.1:3425/v1, with its models as <provider>/<model>" };
       return { spec, ...(apiKeyEnv && !apiKey ? { off: `${apiKeyEnv} is not set` } : {}) };
     }
     case "minimax":
@@ -439,17 +440,17 @@ function parseGemini(name: string, raw: Record<string, unknown>, ctx: string, en
 }
 
 /**
- * `gateway: space | magpie` with `provider: <name>` on an openai-compatible provider: it then
- * speaks to that model gateway's `/v1/audio/*` as that provider, with no url or key of its own.
+ * `gateway: space` with `provider: <name>` on an openai-compatible provider: it then
+ * speaks to the built-in model gateway's `/v1/audio/*` as that provider, with no url or key of its own.
  */
 function parseGatewayShorthand(raw: Record<string, unknown>, ctx: string): OpenAiSpec["gateway"] {
   const via = optionalString(raw.gateway, `${ctx}: gateway`);
   const provider = optionalString(raw.provider, `${ctx}: provider`);
   if (via === undefined) {
-    if (provider !== undefined) throw new Error(`${ctx}: provider names a model gateway's provider; add gateway: space or gateway: magpie`);
+    if (provider !== undefined) throw new Error(`${ctx}: provider names a model gateway's provider; add gateway: space`);
     return undefined;
   }
-  if (via !== "space" && via !== "magpie") throw new Error(`${ctx}: gateway must be space or magpie`);
+  if (via !== "space") throw new Error(`${ctx}: gateway must be space (for another gateway, give its url)`);
   if (!provider || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(provider)) throw new Error(`${ctx}: gateway: ${via} needs provider: the gateway's provider name`);
   if (raw.url !== undefined || raw.apiKeyEnv !== undefined) throw new Error(`${ctx}: through a model gateway the url and the key are the gateway's; drop url and apiKeyEnv`);
   if (raw.selfHosted !== undefined) throw new Error(`${ctx}: selfHosted does not apply through a model gateway`);
