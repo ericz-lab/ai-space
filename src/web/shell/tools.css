@@ -78,7 +78,7 @@
 .sh-tool.settings :is(.set-client, .setbody:has(+ .set-client)) { grid-area: 1 / 2; min-width: 0; min-height: 0; }
 .set-client > span { outline: none; }
 .sh-tool .package-settings label > .setselect { display: flex; width: 100%; height: var(--ctl-m); border-color: var(--hairline); }
-.sh-tool .setcard .setlink > span:first-child { color: var(--text); font-size: 14px; }
+.sh-tool .setcard .setlink > span:is(:first-child, .fold-title) { color: var(--text); font-size: 14px; }
 .sh-tool .setpage-title { margin-block: 0 12px; font-size: 18px; font-weight: 600; color: var(--text); }
 .sh-tool :is(.setcard, .settings-detail .task-group, .settings-detail .usage-card) { border: 0; border-radius: 0; background: none; }
 .sh-tool .setcard + .setcard { margin-top: 32px; }

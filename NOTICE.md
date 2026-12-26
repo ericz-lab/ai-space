@@ -25,6 +25,7 @@ In this repository:
 | What | Where | License |
 | --- | --- | --- |
 | Termux terminal emulator and view | `mobile/android/app/src/main/java/dev/aispace/android/terminal/` | Apache-2.0 (`LICENSE-APACHE-2.0.txt` there) |
+| The vendors' marks, path data from Lobe Icons (https://github.com/lobehub/lobe-icons). The marks are trademarks of their owners, shown only to name each vendor | `src/web/VendorMark.tsx` | MIT (its text is in that file) |
 | Gradle wrapper | `mobile/android/gradlew`, `gradlew.bat`, `gradle/wrapper/` | Apache-2.0 |
 
 Fetched at build time and shipped inside the downloads:

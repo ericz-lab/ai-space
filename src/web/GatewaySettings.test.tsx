@@ -5,6 +5,8 @@ import { ImageLine, SpeechLines } from "./GatewayMedia.tsx";
 import { AddProvider, PriceList, GroupsEditor, ModelChooser, ProviderRow, RemoveForm } from "./GatewaySettings.tsx";
 import { GatewayLink } from "./MachineClis.tsx";
 import { translate } from "./messages.ts";
+import { GATEWAY_PRESETS } from "../space/gateway/config.ts";
+import { VendorMark } from "./VendorMark.tsx";
 
 const t = (key: Parameters<typeof translate>[1], vars?: Record<string, string | number>) => translate("en", key, vars);
 const zh = (key: Parameters<typeof translate>[1], vars?: Record<string, string | number>) => translate("zh", key, vars);
@@ -72,6 +74,40 @@ test("adding: the vendors to pick from first, then the picked one's key; the res
   expect(own).not.toContain("<details");
   expect(own).toContain("Messages base");
   expect(own).toContain("Optional for a local server");
+});
+
+test("vendor marks: every preset has its own, in the text's color and hidden from screen readers; any other address a globe", () => {
+  const mark = (preset?: string) => renderToStaticMarkup(<VendorMark preset={preset} />);
+  // A preset added without a mark fails here: find its mark, or name it as one that takes the globe.
+  const WITHOUT: string[] = [];
+  const drawn = new Map(Object.keys(GATEWAY_PRESETS).map((name) => [name, mark(name).replace(/ data-vendor="[^"]*"/, "")]));
+  expect([...drawn].filter(([, html]) => html === mark()).map(([name]) => name)).toEqual(WITHOUT);
+  for (const html of [mark(), mark("no-such-vendor"), ...drawn.values()]) {
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).toContain("currentColor");
+    expect(html).not.toMatch(/#[0-9a-f]{3}|url\(|href|<title|<style|<script/i);
+  }
+  expect(mark("no-such-vendor")).toBe(mark());
+  expect(mark("toString")).toBe(mark());
+  // Volcengine Ark's three presets are one vendor; no other two share a mark.
+  expect(drawn.get("ark-coding")).toBe(drawn.get("ark")!);
+  expect(drawn.get("ark-plan")).toBe(drawn.get("ark")!);
+  expect(new Set(drawn.values()).size).toBe(drawn.size - 2);
+});
+
+test("the marks stand before the name: the vendors to pick, a provider's line, the speech order and the pictures", () => {
+  const presets: GatewayPreset[] = [{ name: "openai", label: "OpenAI", openai: "https://api.openai.com/v1", auth: "bearer", hasList: true, defaults: [] }];
+  const pick = renderToStaticMarkup(<AddProvider presets={presets} taken={[]} busy={false} run={run} onDone={noop} t={t} />);
+  expect(pick).toMatch(/data-vendor="openai"[^>]*>(?:<path[^>]*><\/path>)+<\/svg>OpenAI<\/button>/);
+  expect(pick).toMatch(/<svg class="vendor-mark"[^>]*viewBox="0 0 16 16".*<\/svg>Custom address<\/button>/);
+  const row = renderToStaticMarkup(<ProviderRow p={base} editable busy={false} run={run} lang="en" t={t} />);
+  expect(row).toMatch(/data-vendor="deepseek".*<\/svg><span class="fold-title">DeepSeek/);
+  // Speech and pictures go by the preset of the provider named, whatever its name is.
+  const vendors = gw({ providers: [{ ...base, name: "oa", preset: "openai", serves: { text: "no messages base", asr: true, tts: true, image: true } }] });
+  const speech = renderToStaticMarkup(<SpeechLines start g={vendors} editable initial={speechInfo({ custom: [studio], order: { asr: [{ gateway: "oa", model: "whisper-1" }], tts: [{ provider: "voice-studio" }] } })} t={t} />);
+  expect(speech).toMatch(/data-vendor="openai"[^>]*><path[^>]*><\/path><\/svg><b>oa<\/b>/);
+  expect(speech).toMatch(/<svg class="vendor-mark"[^>]*viewBox="0 0 16 16"(?:(?!<b>).)*<\/svg><b>voice-studio<\/b>/);
+  expect(renderToStaticMarkup(<ImageLine start g={vendors} editable busy={false} t={t} />)).toMatch(/data-vendor="openai"[^>]*><path[^>]*><\/path><\/svg><b>oa<\/b>/);
 });
 
 test("adding a vendor with two sites: the Site switch, its own site selected; vendors without one have no switch", () => {

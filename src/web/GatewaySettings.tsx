@@ -7,6 +7,7 @@ import { useLang } from "./i18n.ts";
 import { TierPickers, type T } from "./MachineClis.tsx";
 import { Loading } from "./States.tsx";
 import type { Lang } from "./messages.ts";
+import { VendorMark } from "./VendorMark.tsx";
 
 /**
  * Settings → Model gateway (docs/model-gateway.md#settings): the vendors whose models apps call by
@@ -190,7 +191,7 @@ export function ProviderRow({ p, preset, fresh, start, editable, busy, run, lang
   const title = vendorName(p.preset, p.label || p.name, t);
   return (
     // The name apps write, where the title does not already say it.
-    <Fold title={title} note={title.toLowerCase() === p.name.toLowerCase() ? undefined : p.name} value={trouble || t("gateway.modelCount", { n: p.models.length })} warn={Boolean(trouble) && !p.disabled} start={start || fresh}>
+    <Fold icon={<VendorMark preset={p.preset} />} title={title} note={title.toLowerCase() === p.name.toLowerCase() ? undefined : p.name} value={trouble || t("gateway.modelCount", { n: p.models.length })} warn={Boolean(trouble) && !p.disabled} start={start || fresh}>
       <div className="gw-prov">
         <small>{keyText(p, t)}</small>
         <small>{p.models.length ? t("gateway.models", { list: p.models.slice(0, 6).map((m) => (p.kinds?.[m] && p.kinds[m] !== "text" ? `${m} (${kindLabel(p.kinds[m]!, t)})` : m)).join(", ") + (p.models.length > 6 ? ", …" : "") }) : t("gateway.noModels")}</small>
@@ -455,8 +456,8 @@ export function AddProvider({ presets, taken, busy, run, onDone, onCancel, start
     <div className="gw-vendors">
       <p className="setnote">{t("gateway.pickVendor")}</p>
       <div className="gw-vendor-list">
-        {presets.map((x) => <button key={x.name} type="button" className="btn2" disabled={busy} onClick={() => setVendor(x.name)}>{vendorName(x.name, x.label, t)}</button>)}
-        <button type="button" className="btn2" disabled={busy} onClick={() => setVendor("")}>{t("gateway.custom")}</button>
+        {presets.map((x) => <button key={x.name} type="button" className="btn2" disabled={busy} onClick={() => setVendor(x.name)}><VendorMark preset={x.name} />{vendorName(x.name, x.label, t)}</button>)}
+        <button type="button" className="btn2" disabled={busy} onClick={() => setVendor("")}><VendorMark />{t("gateway.custom")}</button>
         {onCancel && <button type="button" className="linkbtn" onClick={onCancel}>{t("common.cancel")}</button>}
       </div>
     </div>
@@ -502,7 +503,7 @@ function ProviderForm({ preset: p, taken, busy, run, onDone, onCancel, t }: { pr
   const chooser = <ModelChooser selected={models} onChange={setModels} fetchList={() => fetchModels(body())} kinds={kinds} onKinds={setKinds} busy={busy} t={t} />;
   return (
     <div className="gw-form gw-add">
-      <b>{p ? vendorName(p.name, p.label, t) : t("gateway.custom")}</b>
+      <div><VendorMark preset={p?.name} /><b>{p ? vendorName(p.name, p.label, t) : t("gateway.custom")}</b></div>
       {custom && nameField}
       {custom && bases}
       <label className="gw-field">

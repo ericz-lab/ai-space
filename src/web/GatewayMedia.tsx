@@ -3,6 +3,7 @@ import { getJson, sendJson, type GatewayInfo, type GatewayMediaProvider, type Ga
 import Fold from "./Fold.tsx";
 import { Loading } from "./States.tsx";
 import type { T } from "./MachineClis.tsx";
+import { VendorMark } from "./VendorMark.tsx";
 
 /**
  * Settings → Model gateway's speech and picture lines (docs/model-gateway.md#speech-group, #image-group).
@@ -85,6 +86,7 @@ export function SpeechLines({ g, editable, onAddProvider, initial, start, t }: {
   if (!info || !draft) return error ? <p className="setnote err" role="alert">{t("common.loadFailed", { error })}</p> : <Loading small />;
   const lock = !editable || Boolean(info.readOnly) || busy;
   const gwOf = (name: string) => info.providers.find((p) => p.name === name);
+  const presetOf = (i: SpeechChainItem) => ("gateway" in i ? g.providers.find((p) => p.name === i.gateway)?.preset : undefined);
   const customOf = (name: string) => info.custom.find((c) => c.name === name);
   const nameOf = (i: SpeechChainItem) => ("gateway" in i ? i.gateway : i.provider);
   const setRole = (role: Role, list: SpeechChainItem[]) => {
@@ -199,7 +201,7 @@ export function SpeechLines({ g, editable, onAddProvider, initial, start, t }: {
                     <li key={keyOf(item)}>
                       <div className="gw-order-head">
                         <span>
-                          <b>{nameOf(item)}</b> {said && <small className={c?.located === false || c?.off || p?.off ? "gw-warn" : "cli-dim"}>{said}</small>}
+                          <VendorMark preset={presetOf(item)} /><b>{nameOf(item)}</b> {said && <small className={c?.located === false || c?.off || p?.off ? "gw-warn" : "cli-dim"}>{said}</small>}
                         </span>
                         <span className="gw-order">
                           {canTest(role, item) && <button className="btn2" disabled={Boolean(testing) || (role === "asr" && !clip && !draft.tts.length)} title={t("speechg.testCost")} onClick={() => void test(role, item)}>{testing === `${role}:${keyOf(item)}` ? t("gateway.testing") : t("gateway.test")}</button>}
@@ -343,7 +345,7 @@ export function ImageLine({ g, editable, busy, onAddProvider, onAddModel, start,
           <ul className="gw-who">
             {g.providers.map((p) => (
               <li key={p.name} className={p.serves?.image === true ? "ok" : ""}>
-                <b>{p.name}</b> {p.serves?.image === true ? t("imageg.can", { n: p.models.filter((m) => p.kinds?.[m] === "image").length }) : <span className="cli-dim">{String(p.serves?.image ?? "")}</span>}
+                <VendorMark preset={p.preset} /><b>{p.name}</b> {p.serves?.image === true ? t("imageg.can", { n: p.models.filter((m) => p.kinds?.[m] === "image").length }) : <span className="cli-dim">{String(p.serves?.image ?? "")}</span>}
                 {editable && onAddModel && p.serves?.image === true && <AddImageModel offered={p.imageOffer ?? []} taken={p.models} busy={busy} onAdd={(m) => onAddModel(p, m)} t={t} />}
               </li>
             ))}
