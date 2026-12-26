@@ -360,7 +360,7 @@ final class MachineClisStore: HubStore {
     /// Kinds added here and not running until ai-space restarts.
     @Published private(set) var pending: Set<String> = []
 
-    /// magpie and the runtimes that answer through the built-in gateway, for the link to Settings → Gateway.
+    /// The runtimes that answer through the built-in gateway, for the link to Settings → Gateway.
     @Published private(set) var gateways = InventoryGateways()
 
     override func load() async throws {

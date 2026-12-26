@@ -1,20 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getJson, sendJson, type GatewayInfo, type GatewayKind, type GatewayModelList, type GatewayPreset, type GatewayPrice, type GatewayProviderInfo, type GatewaySite, type GatewayTest, type GatewayTiers, type GatewayWatchStatus, type MagpieInfo, type MagpieTiers } from "./api.ts";
+import { getJson, sendJson, type GatewayInfo, type GatewayKind, type GatewayModelList, type GatewayPreset, type GatewayPrice, type GatewayProviderInfo, type GatewaySite, type GatewayTest, type GatewayTiers, type GatewayWatchStatus } from "./api.ts";
 import { untilTime } from "./format.ts";
 import { ImageCard, SpeechCard } from "./GatewayMedia.tsx";
 import { useLang } from "./i18n.ts";
-import { MagpieRow, TierPickers, type T } from "./MachineClis.tsx";
+import { TierPickers, type T } from "./MachineClis.tsx";
 import { Loading } from "./States.tsx";
 import type { Lang } from "./messages.ts";
 
 /**
- * Settings → Gateway (docs/model-gateway.md#settings): the model gateways this space has, apart
- * from Models. The built-in one is configured here end to end: providers (a preset vendor and its
+ * Settings → Gateway (docs/model-gateway.md#settings): the built-in model gateway, apart
+ * from Models. It is configured here end to end: providers (a preset vendor and its
  * key, or a custom base), the models each exposes, a test, groups, the tiers every runtime through
  * it uses, what answers speech and draws pictures (GatewayMedia.tsx), and a runtime that answers
  * through it. Every change is saved to gateway.yaml (and a
- * typed key to the workspace .env) and applies to the next call. magpie, an external gateway, keeps
- * its own row with the same tier pickers.
+ * typed key to the workspace .env) and applies to the next call.
  */
 
 type Card = "providers" | "groups" | "tiers" | "image" | "runtimes";
@@ -126,9 +125,6 @@ export default function GatewaySettings() {
               key={JSON.stringify(g.tiers)}
               list={{ models: g.textModels, groups: Object.keys(g.groups).filter((n) => g.textModels.includes(n)), running: g.answers }}
               start={g.tiers}
-              empty={t("magpie.noTier")}
-              stale={t("gateway.staleWarn")}
-              save={{ label: t("magpie.save"), mustChange: true, needOne: false }}
               typed={editable}
               busy={busy || !editable}
               // The four text tiers only: there is no picture tier (an old one stays in the file, ignored).
@@ -151,7 +147,7 @@ export default function GatewaySettings() {
       {g.providers.length > 0 && (
         <div className="setcard gw">
           <p className="sethead">{t("gateway.runtimes")}</p>
-          <p className="setnote">{g.runtimes.length ? t("gateway.used", { names: g.runtimes.map((r) => (r.loaded ? r.runtime : `${r.runtime} (${t("magpie.pending")})`)).join(", ") }) : t("gateway.unused")}</p>
+          <p className="setnote">{g.runtimes.length ? t("gateway.used", { names: g.runtimes.map((r) => (r.loaded ? r.runtime : `${r.runtime} (${t("gateway.pending")})`)).join(", ") }) : t("gateway.unused")}</p>
           {/* Claude Code through the gateway, once: an app needs no runtime to call the gateway's models. */}
           {g.offer.claude && !g.runtimes.some((r) => r.kind === "claude-code") && (
             <div className="setbtns">
@@ -164,7 +160,6 @@ export default function GatewaySettings() {
         </div>
       )}
 
-      <MagpieCard t={t} />
     </>
   );
 
@@ -326,7 +321,7 @@ function KeyForm({ busy, onSave, t }: { busy: boolean; onSave: (key: string) => 
         <span>{t("gateway.newKey")}</span>
         <input className="field sm" type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} disabled={busy} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && !busy && key.trim()) { e.preventDefault(); onSave(key.trim()); } }} />
       </label>
-      <div className="setbtns"><span className="setbtns-gap" /><button className="btn2" disabled={busy || !key.trim()} onClick={() => onSave(key.trim())}>{t("magpie.save")}</button></div>
+      <div className="setbtns"><span className="setbtns-gap" /><button className="btn2" disabled={busy || !key.trim()} onClick={() => onSave(key.trim())}>{t("gateway.save")}</button></div>
     </div>
   );
 }
@@ -574,7 +569,7 @@ function ProviderEditor({ p, preset, busy, run, onDone, t }: { p: GatewayProvide
       <div className="setbtns">
         <span className="setbtns-gap" />
         <button className="btn2" disabled={busy} onClick={onDone}>{t("common.cancel")}</button>
-        <button className="btn2 primary" disabled={busy} onClick={save}>{t("magpie.save")}</button>
+        <button className="btn2 primary" disabled={busy} onClick={save}>{t("gateway.save")}</button>
       </div>
     </div>
   );
@@ -652,50 +647,10 @@ export function GroupsEditor({ groups, models, tiers, editable, busy, onSave, t 
           <input className="field sm" placeholder={t("gateway.newGroup")} aria-label={t("gateway.newGroup")} value={newName} spellCheck={false} autoCapitalize="off" onChange={(e) => setNewName(e.target.value.toLowerCase())} disabled={busy} />
           <button className="btn2" disabled={busy || !/^[a-z][a-z0-9-]{0,31}$/.test(newName) || newName in draft} onClick={() => { set(newName, []); setNewName(""); }}>{t("gateway.addGroup")}</button>
           <span className="setbtns-gap" />
-          <button className="btn2 primary" disabled={busy || !changed || empty} onClick={() => onSave(draft)}>{t("magpie.save")}</button>
+          <button className="btn2 primary" disabled={busy || !changed || empty} onClick={() => onSave(draft)}>{t("gateway.save")}</button>
         </div>
       )}
       {empty && <small className="cli-dim">{t("gateway.groupEmpty")}</small>}
-    </div>
-  );
-}
-
-/** magpie on this machine: its row, moved here from Models (the same tier pickers and saves). */
-function MagpieCard({ t }: { t: T }) {
-  const [m, setM] = useState<MagpieInfo | undefined>(undefined);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
-  const load = useCallback(() => {
-    getJson<{ magpie?: MagpieInfo }>("/api/model/inventory").then((d) => setM(d.magpie)).catch((e) => setError((e as Error).message));
-  }, []);
-  useEffect(load, [load]);
-  const act = async (what: () => Promise<string>) => {
-    setBusy(true);
-    setError("");
-    setStatus("");
-    try {
-      setStatus(await what());
-      load();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  if (!m) return null;
-  return (
-    <div className="setcard gw">
-      <p className="sethead">magpie</p>
-      <MagpieRow
-        m={m}
-        busy={busy}
-        onAdd={(models: MagpieTiers) => void act(async () => t("clis.added", { name: (await sendJson<{ runtime: string }>("POST", "/api/model/runtimes", { kind: "magpie", models })).runtime }))}
-        onSave={(runtime, models) => void act(async () => t((await sendJson<{ applied: boolean }>("PUT", "/api/model/runtimes/models", { runtime, models })).applied ? "magpie.saved" : "magpie.savedRestart", { name: runtime }))}
-        t={t}
-      />
-      {status && <p className="setnote" role="status">{status}</p>}
-      {error && <p className="setnote err" role="alert">{error}</p>}
     </div>
   );
 }

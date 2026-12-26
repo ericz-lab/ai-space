@@ -48,7 +48,7 @@ g.case("status: runtimes and the queue", ["model", "status"], reply({
   waiting: 2,
   runtimes: [
     { name: "claude", kind: "agent-cli", backend: "local", capabilities: { tools: true, images: true, stream: false }, default: true },
-    { name: "deepseek", kind: "api", backend: "magpie", capabilities: { tools: false }, default: false },
+    { name: "deepseek", kind: "api", backend: "127.0.0.1:4000", capabilities: { tools: false }, default: false },
   ],
 }));
 g.case("status: each runtime's rest and last limit", ["model", "status"], reply({

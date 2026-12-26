@@ -5,7 +5,7 @@ import { ModelGateway } from "../gateway/service.ts";
 import { createAnthropicApi } from "./anthropic-api.ts";
 import { createClaudeCode, SPACE_GATEWAY_ENV } from "./claude-code.ts";
 import { parseRuntimesYaml } from "./config.ts";
-import { filledTiers } from "./magpie.ts";
+import { filledTiers } from "./gateway-env.ts";
 import { RuntimeRegistry } from "./registry.ts";
 import { fakeModelBin } from "./testing.ts";
 import type { CompleteInput } from "./types.ts";
@@ -48,21 +48,34 @@ function gatewayOver(vendorUrl: string) {
 const input = (over: Partial<CompleteInput> = {}): CompleteInput => ({ prompt: "hello", system: "", model: "haiku", tag: "t", tools: [], timeoutMs: 20_000, maxTokens: 100, ...over });
 
 describe("runtimes.yaml: gateway:", () => {
-  test("space, magpie or an address on claude-code; magpie: keeps working; never with ssh", () => {
+  test("space or an address on claude-code, magpie: <url> read as the address; never with ssh", () => {
     const { config } = parseRuntimesYaml(
-      "runtimes:\n  a:\n    kind: claude-code\n    gateway: space\n    models: { basic: fast, intermediate: ds/deepseek-v4-pro }\n  b:\n    kind: claude-code\n    gateway: magpie\n  c:\n    kind: claude-code\n    gateway: http://127.0.0.1:4000/\n  d:\n    kind: claude-code\n    magpie: http://127.0.0.1:3425\n",
-      { MAGPIE_ADDR: "127.0.0.1:3999" },
+      "runtimes:\n  a:\n    kind: claude-code\n    gateway: space\n    models: { basic: fast, intermediate: ds/deepseek-v4-pro }\n  c:\n    kind: claude-code\n    gateway: http://127.0.0.1:4000/\n  d:\n    kind: claude-code\n    magpie: http://127.0.0.1:3425\n",
+      {},
     );
     expect(config.runtimes).toEqual([
       { name: "a", kind: "claude-code", bin: [], chatArgs: [], gateway: "space", models: { basic: "fast", intermediate: "ds/deepseek-v4-pro" } },
-      { name: "b", kind: "claude-code", bin: [], chatArgs: [], magpie: "http://127.0.0.1:3999" },
-      { name: "c", kind: "claude-code", bin: [], chatArgs: [], magpie: "http://127.0.0.1:4000" },
-      { name: "d", kind: "claude-code", bin: [], chatArgs: [], magpie: "http://127.0.0.1:3425" },
+      { name: "c", kind: "claude-code", bin: [], chatArgs: [], gatewayUrl: "http://127.0.0.1:4000" },
+      { name: "d", kind: "claude-code", bin: [], chatArgs: [], gatewayUrl: "http://127.0.0.1:3425" },
     ]);
     expect(() => parseRuntimesYaml("runtimes:\n  a: { kind: claude-code, gateway: space, ssh: box }\n")).toThrow(/runs on this machine; drop ssh/);
     expect(() => parseRuntimesYaml("runtimes:\n  a: { kind: claude-code, gateway: space, magpie: 'http://127.0.0.1:3425' }\n")).toThrow(/name the model gateway once/);
-    expect(() => parseRuntimesYaml("runtimes:\n  a: { kind: claude-code, gateway: 'http://x/v1/messages' }\n")).toThrow(/gateway must be space, magpie or a gateway's address/);
+    expect(() => parseRuntimesYaml("runtimes:\n  a: { kind: claude-code, gateway: 'http://x/v1/messages' }\n")).toThrow(/gateway must be space or a gateway's address/);
     expect(() => parseRuntimesYaml("runtimes:\n  a: { kind: claude-code, gateway: space }\nmachines:\n  box: { ssh: box }\nfallback:\n  a/basic: [box:a/basic]\n")).toThrow(/answers through a model gateway on this machine/);
+  });
+
+  test("gateway: magpie from an older file: the Server's other runtimes work, that one says what to write", async () => {
+    // As the default, with a tier pinned to a gateway's id and named in a fallback: none of it stops the load.
+    const { config, warnings } = parseRuntimesYaml("default: mp\nruntimes:\n  mp:\n    kind: claude-code\n    gateway: magpie\n    models: { basic: zhipu/glm-4.6 }\n  claude: { kind: claude-code }\nfallback:\n  mp/basic: [claude/basic]\n", {});
+    expect(warnings).toEqual(["runtime mp cannot answer: gateway: magpie is no longer looked up; write the gateway's address, such as gateway: http://127.0.0.1:3425"]);
+    const reg = new RuntimeRegistry(config);
+    expect(reg.list().map((r) => r.name)).toEqual(["mp", "claude"]);
+    expect(reg.resolve("claude/basic").model).toBe("haiku");
+    // It never falls through to Claude Code's own sign-in.
+    const r = await reg.get("mp")!.complete!(input());
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining("write the gateway's address") });
+    // The only runtime of the file: it still loads.
+    expect(parseRuntimesYaml("runtimes:\n  mp: { kind: claude-code, gateway: magpie }\n", {}).config.runtimes).toHaveLength(1);
   });
 
   test("anthropic-api with gateway: space needs no key variable and takes no url", () => {

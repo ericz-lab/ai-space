@@ -47,10 +47,10 @@ describe("the command line", () => {
     expect(c.env).toEqual(env);
   });
 
-  test("through magpie and through the built-in gateway: the gateway's address and token reach the CLI as for chat", () => {
-    const magpie = createClaudeCode({ name: "claude", kind: "claude-code", bin: ["claude"], chatArgs: [], magpie: "http://127.0.0.1:3425" });
-    const m = launch(magpie.interactiveCli!({ cwd: "/w", sessionId: SID, env: { PATH: "/bin", ANTHROPIC_API_KEY: "sk-ant-should-go" } }));
-    expect(m.env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:3425");
+  test("through another gateway and through the built-in one: the gateway's address and token reach the CLI as for chat", () => {
+    const other = createClaudeCode({ name: "claude", kind: "claude-code", bin: ["claude"], chatArgs: [], gatewayUrl: "http://127.0.0.1:4000" });
+    const m = launch(other.interactiveCli!({ cwd: "/w", sessionId: SID, env: { PATH: "/bin", ANTHROPIC_API_KEY: "sk-ant-should-go" } }));
+    expect(m.env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:4000");
     expect(m.env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(m.argv).toContain("--settings");
 

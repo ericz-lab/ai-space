@@ -89,7 +89,7 @@
 .sh-tool .setcard :is(.setfield, .svcrow, .setbtns, .package-settings, .auth-change) { padding-inline: 0; }
 .sh-tool .setcard .setgroup { margin-inline: 0; }
 .sh-tool :is(.cli-table-wrap, .gw-pad, .gw-prov) { padding-inline: 0; }
-.sh-tool :is(.magpie-row, .gw-add) { margin-inline: 0; }
+.sh-tool :is(.gateway-link, .gw-add) { margin-inline: 0; }
 .sh-tool .settings-detail :is(.task-app, .task-main, .task-model) { padding-inline: 0; }
 .sh-tool .settings-detail .task-group > .task-note { padding-inline: 0; }
 

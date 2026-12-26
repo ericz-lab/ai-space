@@ -143,9 +143,9 @@ $ space model status
 stdout:
   1 running, 2 waiting, cap 4
 
-  RUNTIME   KIND       BACKEND  CAN
-  claude *  agent-cli  local    tools, images
-  deepseek  api        magpie
+  RUNTIME   KIND       BACKEND         CAN
+  claude *  agent-cli  local           tools, images
+  deepseek  api        127.0.0.1:4000
 exit 0
 
 ## status: each runtime's rest and last limit

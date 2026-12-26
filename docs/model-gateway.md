@@ -1,13 +1,13 @@
 # Model gateway
 
-Status: implemented in `src/space/gateway/` (the built-in model gateway: Anthropic Messages, OpenAI audio and OpenAI Images, passthrough only). [magpie](#magpie), an external model gateway, is supported as before.
+Status: implemented in `src/space/gateway/` (the built-in model gateway: Anthropic Messages, OpenAI audio and OpenAI Images, passthrough only). Another gateway can be used [by its address](#other-gateways).
 
 ## Terms
 
 | term | what it is | here |
 | --- | --- | --- |
 | **AI runtime** | an agent CLI with its own loop and tools | Claude Code, Codex CLI, Antigravity CLI, DeepSeek Harness ([runtimes.md](runtimes.md)) |
-| **model gateway** | sits between the model vendors and what calls them: holds the keys, picks the vendor, fails over, records what answered. Not a runtime: an app's call that names one of its models needs no runtime, and a runtime may use its Messages API | the built-in one (this page), or [magpie](#magpie) |
+| **model gateway** | sits between the model vendors and what calls them: holds the keys, picks the vendor, fails over, records what answered. Not a runtime: an app's call that names one of its models needs no runtime, and a runtime may use its Messages API | the built-in one (this page), or [another one](#other-gateways) by its address |
 | **model provider** | the vendor behind a gateway | DeepSeek, Zhipu, Kimi, MiniMax, OpenAI, … |
 
 Two ways reach the built-in model gateway:
@@ -21,7 +21,7 @@ Three different things have "gateway" in their name, so this page always writes 
 
 ## Why one is built in
 
-A space whose operator holds API keys for several vendors had to install magpie to point Claude Code at them, or else write one `anthropic-api` runtime per vendor with no failover. A Claude Code process also could not report which vendor answered its calls. The built-in model gateway covers the part of magpie that a space needs most: the keys live in one file, a group of models is tried in order, and what answered is kept per run. It does this with no global configuration. Every Claude Code process that uses it gets the gateway's address and a token of its own in its environment and its `--settings`. `~/.claude`, `~/.codex`, the shell profile and the environment of the service are never written.
+A space whose operator holds API keys for several vendors had to install a gateway of its own to point Claude Code at them, or else write one `anthropic-api` runtime per vendor with no failover. A Claude Code process also could not report which vendor answered its calls. The built-in model gateway covers what a space needs most: the keys live in one file, a group of models is tried in order, and what answered is kept per run. It does this with no global configuration. Every Claude Code process that uses it gets the gateway's address and a token of its own in its environment and its `--settings`. `~/.claude`, `~/.codex`, the shell profile and the environment of the service are never written.
 
 ## Passthrough, and what that means
 
@@ -29,7 +29,7 @@ The built-in model gateway forwards a request in the protocol it arrived in. It 
 
 What follows from that:
 
-- **Text works only with vendors that have an Anthropic Messages endpoint.** Claude Code speaks only Messages. A vendor that offers only OpenAI Chat cannot answer Claude Code through the built-in gateway. [magpie](#magpie) translates protocols, the built-in gateway does not.
+- **Text works only with vendors that have an Anthropic Messages endpoint.** Claude Code speaks only Messages. A vendor that offers only OpenAI Chat cannot answer Claude Code through the built-in gateway. A gateway that translates protocols can, [by its address](#other-gateways).
 - **No Codex.** Codex speaks only OpenAI Responses. The built-in gateway serves Claude Code and direct API calls only.
 - **Claude Code's server-side tools are the vendor's.** WebSearch and WebFetch in Claude Code are server tools that Anthropic's API runs. On another vendor's Messages endpoint they work only if that vendor implements them, and most do not.
 - **Experimental betas are off.** A Claude Code process on the built-in gateway gets `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`, Claude Code's own switch for gateways whose upstream refuses pre-release fields (its [LLM gateway documentation](https://code.claude.com/docs/en/llm-gateway-protocol.md) names it as the fix for "Extra inputs are not permitted"). `anthropic-beta` and `anthropic-version` are still forwarded verbatim, as that documentation requires.
@@ -67,7 +67,7 @@ tiers:                            # optional: what answers each tier for Claude 
 - `apiKeyEnv` names a variable from the environment or the workspace `.env`. A provider whose variable is empty stays listed but is off, with a warning at boot, as a speech provider is. A provider without `apiKeyEnv` gets no auth header, for a local server.
 - `disabled: true` turns a provider off and keeps it in the file (Settings → Gateway's **Turn off**). It is listed, off, with the reason "turned off".
 - `providers:` may be empty or absent: the file loads, and the gateway answers that it has no provider yet.
-- Model ids are `provider/model` or a group's name, the same convention as magpie. A group's members are `provider/model` each. A group may not be named like a provider, and a provider may not be named like a runtime of `runtimes.yaml`: an app's `name/model` goes to that runtime ([model.md](model.md#models)), so the provider could never be named. Such a file does not load (the reason names both), and Settings → Gateway refuses to add such a provider.
+- Model ids are `provider/model` or a group's name. A group's members are `provider/model` each. A group may not be named like a provider, and a provider may not be named like a runtime of `runtimes.yaml`: an app's `name/model` goes to that runtime ([model.md](model.md#models)), so the provider could never be named. Such a file does not load (the reason names both), and Settings → Gateway refuses to add such a provider.
 - Validation is strict. An unknown key, a URL with a query or credentials, a group member naming a provider the file lacks, or a key written in place of a variable name stops the file from loading. The gateway then answers 503 with the reason, and the space keeps running. A tier is the exception ([below](#tiers)).
 
 ### Kinds
@@ -93,7 +93,7 @@ A kind is never guessed from how a name looks: `whisper-1` on a provider without
 
 **From the vendor's list.** OpenRouter's documented `GET /models` leaves out speech, transcription and picture models; they come from `?output_modalities=speech`, `transcription` and `image` (its [OpenAPI document](https://openrouter.ai/openapi.json)). **Load the vendor's list** reads those three lists too and gives their models that kind; an entry of the main list whose `architecture.output_modalities` is `["image"]` alone is a picture model, one that also outputs text stays text. Other vendors' lists say nothing of kind, so their models get rule 2 or text, to be corrected in the page.
 
-**What a provider serves.** Text needs a `messages` base. Speech and pictures need an `openai` base and a vendor with the endpoint in the shape the gateway forwards; where a preset's vendor lacks one, the page says why (`PRESET_LACKS` in `kinds.ts`). The exception is a preset whose speech the speech layer reaches with a kind of its own (`NATIVE_SPEECH`: `minimax`), which serves ASR and TTS with either base ([Speech](#speech)). `GET /v1/models` adds `kind` to each entry (`text`, `asr`, `tts`, `image`; a group stays `kind: "group"`), so magpie's catalogue reader and any other client that ignores it are unaffected.
+**What a provider serves.** Text needs a `messages` base. Speech and pictures need an `openai` base and a vendor with the endpoint in the shape the gateway forwards; where a preset's vendor lacks one, the page says why (`PRESET_LACKS` in `kinds.ts`). The exception is a preset whose speech the speech layer reaches with a kind of its own (`NATIVE_SPEECH`: `minimax`), which serves ASR and TTS with either base ([Speech](#speech)). `GET /v1/models` adds `kind` to each entry (`text`, `asr`, `tts`, `image`; a group stays `kind: "group"`), so a client that ignores it is unaffected.
 
 ### Tiers
 
@@ -103,8 +103,6 @@ A kind is never guessed from how a name looks: `whisper-1` on a provider without
 - **Resolution order**, for a runtime with `gateway: space`: the runtime's own `models:` pin in `runtimes.yaml`, else the gateway's tier, else (Claude Code only) the nearest of those, a lower one first ([Claude Code](#claude-code-gateway)). An `anthropic-api` runtime with neither answers "no model for tier" as before; for pictures its tier is its own pin, never a picture tier.
 - **Checks**: a text tier needs a provider with a `messages` base (a group: at least one member that has it), and a `provider/model` must name a provider of the file. A tier that fails this, for example after its provider was removed, does not stop the file from loading. It stays, with a warning at boot, and its calls fail with the gateway's reason. A tier that is not a string, or an unknown tier name, does stop the file from loading.
 - **Read per call**: runtimes read the gateway's tiers on each call (Claude Code: each process), so a tier saved in Settings applies from the next call without a restart. The same holds for every change Settings → Gateway makes: the running gateway reads the file again after each save. An open live chat keeps its process, and its tiers, until it ends.
-
-magpie keeps its tiers where they were: each magpie runtime's `models:` in `runtimes.yaml`. magpie has no file of ai-space's to hold them; its block in Settings → Gateway uses the same pickers ([Settings](#settings)).
 
 ### Presets
 
@@ -217,7 +215,7 @@ Settings → Gateway says where each price came from (the source, and for Model 
 
 ### Earlier calls follow the prices
 
-The ledger keeps each gateway call's answers (`price_basis` on `model_calls` and `speech_calls`: per answer the `provider/model` that answered, its tokens, pictures, seconds and characters; no content). When a price changes (the file is edited, the catalogue comes back different, Settings changes `gateway.yaml`) and at every boot, ai-space costs those rows again at the prices then in force, so the usage page's totals, its history and a row's cost all follow; a row that was unpriced becomes priced once its model has a price. This is magpie's rule, re-pricing what was recorded, done when a price changes instead of on every read. A row whose answers name a provider no longer in `gateway.yaml` keeps its cost: today's prices cannot speak for it. A call with more than 5000 answers keeps its cost and no answers. A gateway row is never filled in by the GPT list-price estimate ([model.md](model.md#gpt-cost-estimates)): its cost is the gateway's or none.
+The ledger keeps each gateway call's answers (`price_basis` on `model_calls` and `speech_calls`: per answer the `provider/model` that answered, its tokens, pictures, seconds and characters; no content). When a price changes (the file is edited, the catalogue comes back different, Settings changes `gateway.yaml`) and at every boot, ai-space costs those rows again at the prices then in force, so the usage page's totals, its history and a row's cost all follow; a row that was unpriced becomes priced once its model has a price. The costs are worked out again when a price changes, not on every read. A row whose answers name a provider no longer in `gateway.yaml` keeps its cost: today's prices cannot speak for it. A call with more than 5000 answers keeps its cost and no answers. A gateway row is never filled in by the GPT list-price estimate ([model.md](model.md#gpt-cost-estimates)): its cost is the gateway's or none.
 
 Not done: a peer's calls are re-priced by the peer, at its own prices; live dictation does not go through the gateway and is not priced here.
 
@@ -229,7 +227,7 @@ Under `/api/model-gateway`, which is the base a child process gets. Claude Code 
 | --- | --- | --- |
 | `POST /api/model-gateway/v1/messages` | `{messages}/v1/messages` | JSON or SSE back as the provider sent it; usage read from `message_start` and `message_delta` on the side |
 | `POST /api/model-gateway/v1/messages/count_tokens` | `{messages}/v1/messages/count_tokens` | a provider without it answers its own error, unchanged |
-| `GET /api/model-gateway/v1/models` | (answered here) | `{ object: "list", data: [...] }`: groups first (`kind: "group"`, `members`), then each provider's listed models and group members as `provider/model`. The same shape magpie's `/v1/models` answers; `readCatalog` in `runtimes/magpie.ts` reads it and tells the groups apart |
+| `GET /api/model-gateway/v1/models` | (answered here) | `{ object: "list", data: [...] }`: groups first (`kind: "group"`, `members`), then each provider's listed models and group members as `provider/model`. |
 | `POST /api/model-gateway/v1/audio/speech` | `{openai}/audio/speech` | JSON body as sent; the audio comes back unchanged |
 | `POST /api/model-gateway/v1/audio/transcriptions` | `{openai}/audio/transcriptions` | multipart as sent, only `model` rewritten |
 | `POST /api/model-gateway/v1/images/generations` | `{openai}/images/generations` | OpenAI Images |
@@ -273,15 +271,15 @@ The gateway stores no prompt or reply content. Per run token it keeps how many r
 runtimes:
   glm:
     kind: claude-code
-    gateway: space                 # space (built in), magpie, or a gateway's address; `magpie: <url>` still works
+    gateway: space                 # space (built in), or another gateway's address
     models:                        # the gateway's ids: provider/model, or a group
       basic: fast
       intermediate: zhipu/glm-4.6
 ```
 
-- `gateway: space`: each process gets `ANTHROPIC_BASE_URL` set to the built-in gateway's loopback address and `ANTHROPIC_AUTH_TOKEN` set to a token issued for that process. It also gets each tier's pin behind Claude Code's alias for it, the basic pin as `ANTHROPIC_SMALL_FAST_MODEL`, and `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`. The same variables go as `--settings '{"env":{…}}'`, the mechanism magpie runtimes use ([below](#magpie)). `ANTHROPIC_API_KEY` is left out of the process. Each tier is the runtime's own pin, else the gateway's [tier](#tiers). The gateway knows no Claude alias, so a tier with neither takes the nearest of those, a lower one first, and the CLI's background calls on `haiku` still name a model the gateway can route. A live chat's process is matched without its token, so a conversation keeps its process, and with it its run token and its vendor.
-- `gateway: magpie`: magpie's address found as `space setup` finds it (`MAGPIE_ADDR`, its `gateway.json`, the default port), then exactly the `magpie:` behaviour below. `gateway: <url>`: another gateway at that address, set up the same way.
-- `magpie:` and `gateway:` together are refused. So is `ssh:`, and a `machines:` fallback entry on such a runtime: the gateway is on this machine's loopback.
+- `gateway: space`: each process gets `ANTHROPIC_BASE_URL` set to the built-in gateway's loopback address and `ANTHROPIC_AUTH_TOKEN` set to a token issued for that process. It also gets each tier's pin behind Claude Code's alias for it, the basic pin as `ANTHROPIC_SMALL_FAST_MODEL`, and `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`. The same variables go as `--settings '{"env":{…}}'`, which Claude Code ranks above the user's settings file. `ANTHROPIC_API_KEY` is left out of the process. Each tier is the runtime's own pin, else the gateway's [tier](#tiers). The gateway knows no Claude alias, so a tier with neither takes the nearest of those, a lower one first, and the CLI's background calls on `haiku` still name a model the gateway can route. A live chat's process is matched without its token, so a conversation keeps its process, and with it its run token and its vendor.
+- `gateway: <url>`: another gateway at that address ([Other gateways](#other-gateways)).
+- `ssh:` is refused, and so is a `machines:` fallback entry on such a runtime: the gateway is on this machine's loopback.
 - Status: a `gateway: space` runtime counts as signed in while the built-in gateway can answer: a `gateway.yaml` that loaded, at least one provider on, ai-space listening on loopback.
 
 ### The Messages API: `anthropic-api` with `gateway: space` (deprecated)
@@ -320,7 +318,7 @@ Which vendors accept the OpenAI Images shape as is was checked on 2026-11-23. Op
 
 ## Speech
 
-The speech contract does not change ([speech.md](speech.md)). An `openai-compatible` speech provider can point at a model gateway instead of a vendor, so the key is configured once:
+The speech contract does not change ([speech.md](speech.md)). An `openai-compatible` speech provider can point at the built-in gateway instead of a vendor, so the key is configured once:
 
 ```yaml
 # providers.yaml
@@ -328,15 +326,15 @@ speech:
   providers:
     cloud:
       kind: openai-compatible
-      gateway: space              # or magpie
-      provider: openai            # a provider of gateway.yaml (or of magpie) with an openai base
+      gateway: space
+      provider: openai            # a provider of gateway.yaml with an openai base
       asrModel: gpt-4o-transcribe # the provider's own names; sent as openai/gpt-4o-transcribe
       voice: alloy
 ```
 
 A vendor whose speech is not OpenAI's shape gets a speech kind of its own instead, because the gateway forwards without translating: today `minimax` (`kind: minimax`, `gateway: space`, `provider: <a minimax provider>`), which reads that provider's key and host (either base will do: no `openai` base is needed) when a call is made and calls MiniMax directly with MiniMax's own model ids ([speech.md](speech.md#kinds)). What a provider serves for speech counts these (`servesOf`, `NATIVE_SPEECH` in `kinds.ts`); the gateway's own speech model lists do not, since it forwards none of them (`forwardsOf`).
 
-With `gateway:` the provider takes no `url`, `apiKeyEnv` or `selfHosted`. Through the built-in gateway each call carries a token issued for it, and the address is read when the call is made. A provider that names a `gateway.yaml` provider that is missing, has no `openai` base or is off is turned off at boot with the reason, as one with a missing key is. Through magpie the address is magpie's and the key is magpie's caller key, so magpie's `/v1/audio/*` works the same way. OpenAI's list prices apply when the gateway provider's `openai` base is OpenAI's own host. Live dictation (`WS /api/speech/live`) does not go through a model gateway. A provider with `gateway:` is a cloud provider (it takes no `selfHosted`), so an app with `speech.local-only: true` never reaches it ([speech.md](speech.md#privacy)). Settings → Gateway's [Speech group](#speech-group) writes such providers for you.
+With `gateway:` the provider takes no `url`, `apiKeyEnv` or `selfHosted`. Each call carries a token issued for it, and the address is read when the call is made. A provider that names a `gateway.yaml` provider that is missing, has no `openai` base or is off is turned off at boot with the reason, as one with a missing key is. OpenAI's list prices apply when the gateway provider's `openai` base is OpenAI's own host. Live dictation (`WS /api/speech/live`) does not go through a model gateway. A provider with `gateway:` is a cloud provider (it takes no `selfHosted`), so an app with `speech.local-only: true` never reaches it ([speech.md](speech.md#privacy)). Settings → Gateway's [Speech group](#speech-group) writes such providers for you.
 
 ## Realtime
 
@@ -375,7 +373,6 @@ Settings → Gateway is a section of its own, apart from Models. Settings → Mo
 - **Tiers**: the four text tier pickers, for Claude Code through the gateway, filled from the gateway's text models and the groups of them. A value can be typed by hand (**Type an id…**), and a saved value the gateway does not list now stays selected with a warning.
 - **Speech** ([below](#speech-group)) and **Pictures** ([below](#image-group)).
 - **Runtimes through it**: the Claude Code runtimes with `gateway: space`, and **Add a Claude Code runtime** when `claude` is installed here and none is there yet. It is written to `runtimes.yaml` the same comment-keeping way, named `gateway` (then `-2`, …), and answers at once: no restart. The help says what a runtime is (an agent CLI) and that apps need none to call the gateway's models. No API runtime is offered or listed (a deprecated one still loads; [above](#the-messages-api-anthropic-api-with-gateway-space-deprecated)).
-- **magpie**: magpie's row, as it was under Models ([below](#magpie)).
 
 **Test** sends one minimal request per base and shows each one's result, the vendor's error text when it failed, and the time it took. On `messages` it is `POST /v1/messages` with `max_tokens: 1` and a one-word prompt, to the first model the provider lists (a few tokens are billed). On `openai` it reads the model list, which is free; it never makes a picture or speech. It runs only when clicked.
 
@@ -397,8 +394,6 @@ While the orders differ from the file, **After saving** shows the chains the ser
 **How it is written.** Each gateway provider in an order is one speech provider named `gateway-<provider>`: `kind: openai-compatible`, `gateway: space`, `provider:` and its models and voice, the shorthand of [Speech](#speech) (for a provider of the `minimax` preset, `kind: minimax` with MiniMax's own model ids and no `voices:` list); out of one order, it keeps the other order's model and voice, and out of both it is removed, unless `voices:` names it. Only what changed is rewritten: saving the orders unchanged writes nothing, and an untouched `default:`, `fallback:` or provider keeps its lines. A changed `default:` or `fallback:` is written in block style, keeping the comment on its key line, with live written out as it was (`providers.yaml` would otherwise derive it from the ASR default). With no `providers.yaml`, the file is created with the built-in voice-studio provider and defaults written out first when it is there, and without them when it is not. The result must parse back with the other providers, voices and live unchanged and the orders as asked, or nothing is written. A file the page cannot edit this way (a flow-style `speech:` or `providers:`) is shown read-only with the reason. The file keeps its mode.
 
 **Tests**, on click only and each saying it costs: a provider's **Test TTS** speaks "Hello from ai-space." and plays it in the page (a gateway provider with the model and voice of its place in the TTS order, else its first, through its speech kind: MiniMax's own API for a `minimax` provider; a custom one through the running speech service as it is configured); **Transcribe the clip** sends that clip to the provider's ASR and shows the text. A vendor's error is shown with the key redacted.
-
-magpie's speech is not part of this group: a `gateway: magpie` provider is still written by hand.
 
 ### Image group
 
@@ -453,62 +448,63 @@ Every route is the operator's: the owner's session, a device credential or the o
 | `POST /api/model/gateway/image/test` | `{model}`, a picture model of the gateway (required): one small picture, base64 |
 | `POST /api/model/gateway/runtimes` | `{kind: "claude-code"}`: Claude Code through it, in `runtimes.yaml`, loaded at once; `anthropic-api` is refused (no longer offered) |
 
-## magpie
+## Other gateways
 
-[magpie](https://github.com/yetone/magpie) is an external model gateway on the same machine: one Anthropic Messages endpoint in front of many providers (GLM, Kimi, MiniMax, DeepSeek and the rest), with its own keys, accounts, protocol translation and failover. ai-space does not install magpie or change its settings. It is supported exactly as before the built-in gateway existed, and a space where magpie runs uses it in one of two forms.
+A model gateway other than the built-in one is an address, like any vendor's. ai-space does not look for one, install one or change its settings, and Settings has nothing about it: write the address in the file. One that translates protocols reaches vendors the built-in gateway cannot ([Passthrough](#passthrough-and-what-that-means)).
 
-**Claude Code through magpie** (the usual one: chat, agent tasks and answers, with Claude Code's tools):
+**Claude Code through it** (chat, agent tasks and answers, with Claude Code's tools):
 
 ```yaml
 runtimes:
   claude:
     kind: claude-code
-  magpie:
+  other:
     kind: claude-code
-    magpie: http://127.0.0.1:3425  # the gateway's address, no path; also `gateway: magpie`
-    models:                        # magpie's ids: provider/model, or one of its groups
+    gateway: http://127.0.0.1:4000 # the gateway's address, no path
+    models:                        # that gateway's ids
       basic: zhipu/glm-4.5-air
       intermediate: zhipu/glm-4.6
 ```
 
-Each process of that runtime gets `ANTHROPIC_BASE_URL` set to the gateway and `ANTHROPIC_AUTH_TOKEN=magpie-ai-space`. magpie needs no key from loopback; this one names the caller, so magpie's usage page counts these calls as ai-space's. Each pinned tier becomes the model behind Claude Code's alias for it (`ANTHROPIC_DEFAULT_HAIKU_MODEL` for basic, `_SONNET_` junior, `_OPUS_` intermediate, `_FABLE_` advanced), and the basic pin becomes `ANTHROPIC_SMALL_FAST_MODEL`, so the CLI's background calls go there too. `ANTHROPIC_API_KEY` is left out of that process. Only that process sees this: `~/.claude` is not touched, and the plain `claude` runtime keeps the CLI's own sign-in.
+- **The process's environment**: `ANTHROPIC_BASE_URL` set to the gateway and `ANTHROPIC_AUTH_TOKEN=ai-space`, which names the caller to a gateway that asks no key from loopback. Each pinned tier becomes the model behind Claude Code's alias for it (`ANTHROPIC_DEFAULT_HAIKU_MODEL` for basic, `_SONNET_` junior, `_OPUS_` intermediate, `_FABLE_` advanced), and the basic pin becomes `ANTHROPIC_SMALL_FAST_MODEL`, so the CLI's background calls go there too. `ANTHROPIC_API_KEY` is left out. Only that process sees this: `~/.claude` is not touched, and the plain `claude` runtime keeps the CLI's own sign-in.
+- **`--settings`**: the same variables also go as `--settings '{"env":{…}}'`, which Claude Code ranks above the user's settings file. A gateway that wrote its own `env` block into `~/.claude/settings.json` therefore does not override a tier pinned here.
+- **Its tiers**: a pinned tier is the gateway's id, and may contain `/`. An unpinned one is Claude Code's alias for it, or whatever the user's settings file maps that alias to. `<runtime>/<id>` sends an id as it is.
+- **Local only**: `ssh:` and a `machines:` fallback entry on it are refused.
+- **Status**: the CLI's own login is not asked. The cell counts as signed in while the gateway's `GET /v1/models` answers with at least one model ([model-machines.md](model-machines.md#status)).
+- **Cost**: the list price of the model the call names, when it has one here, else none. The built-in gateway's [prices](#prices) do not apply.
 
-**ai-space's pins override magpie's Agents page.** When magpie wires Claude Code from its Agents page, it writes an `env` block with these same variables into `~/.claude/settings.json`, and Claude Code lets that block win over the process environment. So the same variables also go to each process of the runtime as `--settings '{"env":{…}}'`, which Claude Code ranks above the user's settings file. A tier pinned in ai-space answers with that model whatever the file says. A tier left unpinned is not in `--settings`, so it is Claude Code's own: its alias (`haiku`, `sonnet`, …), or whatever the user's settings file (magpie's Agents page included) maps that alias to.
-
-- **Its tiers**: a pinned tier is magpie's id (`provider/model`, or a routing group such as `group/fast`); an unpinned one is Claude Code's alias for it, as for a plain `claude` runtime. `magpie/<provider>/<model>` sends magpie's own id. Pins may contain `/` for that reason.
-- **Picking them in Settings**: Settings → Gateway shows, in magpie's block ([Settings](#settings)), for each runtime through magpie, a picker per tier filled from the gateway's `/v1/models`, with its routing groups (an id under `group/` or `auto/`, or an entry magpie labels as one) listed apart from its plain models. **Save** writes the runtime's `models:` in `runtimes.yaml`, the same pins the file and `space setup` use, editing the text so comments stay (`PUT /api/model/runtimes/models {"runtime","models":{"basic":"group/fast","junior":""}}`, operator only; `""` clears a tier). A running runtime uses the new pins from its next call (an open live chat keeps its process until it ends); one added since the last start needs a restart. A new pin must be one magpie lists now. A saved one it no longer lists stays, shown with a warning. While the gateway does not answer, the saved pins are shown and kept, and only clearing or keeping them is accepted.
-- **Local only**: `ssh:` and a `machine:` fallback entry on it are refused, since the gateway listens on this machine's loopback.
-- **Status**: the CLI's own login is not asked. The cell counts as signed in while the gateway answers its model list with at least one model ([model-machines.md](model-machines.md#status)).
-
-**The API form**, for a machine without Claude Code (answers only: no tools, no full mode; a fallback entry on it is skipped for such a call):
+**The Messages API** (answers only: no tools, no full mode; a fallback entry on it is skipped for such a call):
 
 ```yaml
 runtimes:
-  magpie:
+  other:
     kind: anthropic-api
-    url: http://127.0.0.1:3425/v1/messages
-    apiKeyEnv: MAGPIE_API_KEY     # in .env: MAGPIE_API_KEY=magpie-ai-space
+    url: http://127.0.0.1:4000/v1/messages
+    apiKeyEnv: OTHER_GATEWAY_KEY   # in .env; any value when the gateway asks none
     models:
       basic: deepseek/deepseek-chat
 fallback:
-  codex/basic: [magpie/basic]     # magpie answers when the Codex login is out of quota
+  codex/basic: [other/basic]       # answers when the Codex login is out of quota
 ```
 
-- **Finding it**: `MAGPIE_ADDR` when set, else the address the running gateway wrote to `gateway.json` in magpie's settings folder (`$XDG_CONFIG_HOME/magpie` or `~/.config/magpie`), else `127.0.0.1:3425`; then one `GET /v1/models` (no tokens spent). `src/space/runtimes/magpie.ts`.
-- **Adding it**: `space setup` offers it when the gateway answers and no runtime uses it yet. It asks for a model per tier and offers a routing group named for the tier (`basic`, `group/basic` or `ai-space-basic`, any case) as the default. Otherwise the tier is left empty, which means Claude Code's own model; the API form needs a model for at least one tier and fills the rest from the tier before. It then writes the runtime to `runtimes.yaml`: the Claude Code form when `claude` is installed, else the API form and `MAGPIE_API_KEY` in `.env`. Settings → Gateway shows the same four pickers, with the same suggested groups, and **Add as a runtime** (`POST /api/model/runtimes {"kind":"magpie","models":{...}}`). After adding, the runtime's own pickers are shown at once. Either way, a restart loads it.
-- **What answered**: magpie names the model that served a call in `X-Magpie-Model`, and an API call's [trace](model.md#trace) keeps it as `served`, so a group or magpie's own failover is visible in the ledger. A refused call's `Retry-After` is appended to the error (`(retry after 30s)`) and sets how long the cell rests.
-- **Cost**: priced like any API call when the model it names has a list price here, else left without one; magpie's own Usage page has its figures. The built-in gateway's [prices](#prices) do not apply to magpie.
-- **Not done here**: the Codex CLI through magpie (its provider settings), and `served` for calls made through Claude Code via magpie (the CLI does not pass magpie's headers on; the built-in gateway's trace does this for `gateway: space`).
+The model the answer's body names, when it is not the one asked for, is the call's `served` in its [trace](model.md#trace), so a group or the gateway's own failover shows in the ledger. A refused call's `Retry-After` is appended to the error (`(retry after 30s)`) and sets how long the cell rests.
+
+**Speech**: an `openai-compatible` provider with the gateway's `url:` (`http://127.0.0.1:4000/v1`) and its own model ids ([speech.md](speech.md#kinds)).
+
+**Older files.** ai-space once knew one external gateway, magpie, by name. It is an address like any other now:
+
+- `magpie: <url>` on a Claude Code runtime is still read as `gateway: <url>`. Giving both is refused.
+- `gateway: magpie` is no longer looked up. The file still loads and everything else in it works; that runtime or speech provider does not answer, and the boot log, Status and its calls say to write the gateway's address instead.
 
 ## Code
 
-`src/space/gateway/`: `types.ts` (providers, groups, the trace, `GatewayLink`, what runtimes and speech hold of it), `config.ts` (`gateway.yaml`, the presets, `tiers:` and its text edit), `tokens.ts` (issued tokens), `trace.ts` (the per-run trace and the group member a run keeps), `forward.ts` (headers each way, usage read on the side of an SSE stream), `service.ts` (`ModelGateway`: the order of candidates, failover, rests, the answer), `api.ts` (the routes, the token and loopback check, the base a child process gets). Settings → Gateway is `src/web/GatewaySettings.tsx` (the tier pickers and magpie's row come from `src/web/MachineClis.tsx`) with its routes in `gateway/settings.ts`, the text edits of `gateway.yaml` in `gateway/edit.ts` (the keys' lines in `.env` through `env-file.ts`), and the vendors' model lists and the test in `gateway/vendors.ts`. Kinds, the documented ids and voices, what a preset lacks and the offered bases are `gateway/kinds.ts`; a realtime socket is handed out by `ModelGateway.realtime` (`service.ts`) and spoken by `src/space/livedesk/gemini.ts`; the Speech and Image groups are `src/web/GatewayMedia.tsx` with their routes in `gateway/settings-media.ts` and the `providers.yaml` edit in `gateway/speech-edit.ts`; a picture answered as a URL is fetched by `model/vendor-image.ts`. A call that names a gateway model is placed in `model/service.ts` (`gatewayModel`) and made by `createGatewayModels` in `runtimes/anthropic-api.ts`. The runtimes' side is in `runtimes/claude-code.ts`, `runtimes/anthropic-api.ts` and `runtimes/magpie.ts` (`gatewayClaudeEnv`); the speech side in `speech/config.ts` and `speech/openai.ts`. Boot wiring is in `src/index.ts`.
+`src/space/gateway/`: `types.ts` (providers, groups, the trace, `GatewayLink`, what runtimes and speech hold of it), `config.ts` (`gateway.yaml`, the presets, `tiers:` and its text edit), `tokens.ts` (issued tokens), `trace.ts` (the per-run trace and the group member a run keeps), `forward.ts` (headers each way, usage read on the side of an SSE stream), `service.ts` (`ModelGateway`: the order of candidates, failover, rests, the answer), `api.ts` (the routes, the token and loopback check, the base a child process gets). Settings → Gateway is `src/web/GatewaySettings.tsx` (the tier pickers come from `src/web/MachineClis.tsx`) with its routes in `gateway/settings.ts`, the text edits of `gateway.yaml` in `gateway/edit.ts` (the keys' lines in `.env` through `env-file.ts`), and the vendors' model lists and the test in `gateway/vendors.ts`. Kinds, the documented ids and voices, what a preset lacks and the offered bases are `gateway/kinds.ts`; a realtime socket is handed out by `ModelGateway.realtime` (`service.ts`) and spoken by `src/space/livedesk/gemini.ts`; the Speech and Image groups are `src/web/GatewayMedia.tsx` with their routes in `gateway/settings-media.ts` and the `providers.yaml` edit in `gateway/speech-edit.ts`; a picture answered as a URL is fetched by `model/vendor-image.ts`. A call that names a gateway model is placed in `model/service.ts` (`gatewayModel`) and made by `createGatewayModels` in `runtimes/anthropic-api.ts`. The runtimes' side is in `runtimes/claude-code.ts`, `runtimes/anthropic-api.ts` and `runtimes/gateway-env.ts` (`gatewayClaudeEnv`); the speech side in `speech/config.ts` and `speech/openai.ts`. Boot wiring is in `src/index.ts`.
 
 ## Not done
 
 - Protocol translation, a native agent loop, subscription-account bridging, and Codex through the built-in gateway: out of scope by design.
 - Per-runtime pickers for a `gateway: space` runtime in Settings: the section sets the gateway's tiers, which every such runtime uses; a runtime's own `models:` pins are edited in `runtimes.yaml`.
-- Removing a runtime from Settings; a `gateway: magpie` speech provider is still written by hand in `providers.yaml`.
+- Removing a runtime from Settings. A runtime or speech provider through another gateway is written by hand.
 - `served` for agent tasks and chat turns through the built-in gateway: their records have no field for it yet; the trace has it.
 - Rests and traces are in memory and start over at a restart.
 - Live dictation through a model gateway.

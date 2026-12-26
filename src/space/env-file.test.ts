@@ -14,7 +14,7 @@ import { removeTemp, WINDOWS } from "./testing.ts";
  */
 
 const L = (...lines: string[]) => lines.join("\n");
-/** `space setup`, a peer adopting a hub and adding magpie. */
+/** `space setup` and a peer adopting a hub. */
 const setup = (text: string, updates: Record<string, string>) => setEnvText(text, updates, { header: SETUP_HEADER, uncomment: true });
 /** Settings → Gateway's keys. */
 const page = (text: string, key: string, value: string) => setEnvText(text, { [key]: value }, PAGE_KEY_BLOCK);
@@ -197,7 +197,7 @@ describe("editEnvFile", () => {
     if (!WINDOWS) expect((await stat(path)).mode & 0o777).toBe(0o600);
   });
 
-  test("mode sets the file's mode, also when the edit changes nothing (space setup, adding magpie)", async () => {
+  test("mode sets the file's mode, also when the edit changes nothing (space setup)", async () => {
     if (WINDOWS) return; // no permission bits to read back
     const path = join(dir, ".env");
     await writeFile(path, "A=1\n");

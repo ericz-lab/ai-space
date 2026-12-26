@@ -1,5 +1,4 @@
 import { hostname } from "node:os";
-import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { cfCommands, renderCfScript } from "./cloudflare.ts";
 import { EXTENSIONS, EXTENSION_TITLES, type Extension, type ExtensionState, checkExtensionTools, extensionEnabled, extensionReport, parseExtensionList } from "./extensions.ts";
@@ -12,17 +11,13 @@ import type { Channel, ChannelKind } from "../../space/notify/types.ts";
 import { PEER_NAME_RE } from "../../space/peers/config.ts";
 import { DEFAULT_PORT, portOf } from "../../space/port.ts";
 import { array, decodeValue, lenient, number, object, string, unknown } from "../../space/decode.ts";
-import { RUNTIMES_FILE, parseRuntimesYaml } from "../../space/runtimes/config.ts";
-import { addMagpieRuntimeText } from "../../space/runtimes/edit.ts";
-import { type MagpieInfo, findMagpie, suggestMagpieTiers, usesGateway } from "../../space/runtimes/magpie.ts";
-import { MODEL_TIERS, type ModelTier, type TierModels } from "../../space/runtimes/types.ts";
 import type { Workspace } from "../../space/workspace.ts";
 
 /**
  * `bun src/index.ts setup`: the interactive first-install walk-through.
  *
  * The basic install first: the tools it needs (bun, one AI runtime, a user service manager; git
- * only for developer work), magpie when it runs here, the core values and who runs the apps' services. Then the optional extensions
+ * only for developer work), the core values and who runs the apps' services. Then the optional extensions
  * (github, ingress, backup, notifications, peers), each only when picked, or on its own as
  * `setup <extension>`; an extension's tools are checked only when it is on, so a machine
  * with no GitHub, Cloudflare, domain or bucket completes the basic install. Verifies what
@@ -68,8 +63,6 @@ export type SetupDeps = {
   fetch: typeof fetch;
   randomToken(): string;
   hostname(): string;
-  /** magpie on this machine (docs/model-gateway.md#magpie): where it listens and what it offers. */
-  findMagpie(): Promise<MagpieInfo>;
   /** ai-space's own background service on this machine (src/space/services/server.ts): whether it is installed, how to restart it, where its log is. */
   service(): Promise<{ installed: boolean; restart(): Promise<void>; logs: string }>;
 };
@@ -124,8 +117,6 @@ export async function runSetup(d: SetupDeps, opts: SetupOptions = {}): Promise<S
 
   const missing: string[] = [];
   let selected: Extension[];
-  /** runtimes.yaml with a runtime added (magpie), written with `.env` after the summary. */
-  let runtimesAdd: RuntimesAdd | undefined;
   if (opts.only) {
     selected = [opts.only];
   } else {
@@ -134,7 +125,6 @@ export async function runSetup(d: SetupDeps, opts: SetupOptions = {}): Promise<S
     const checks = await checkBasicTools(d);
     sayChecks(io, checks);
     for (const c of checks) if (!c.ok && !c.optional) missing.push(c.name);
-    runtimesAdd = await sectionMagpie(sec);
     io.say();
 
     /* 2. core */
@@ -185,20 +175,17 @@ export async function runSetup(d: SetupDeps, opts: SetupOptions = {}): Promise<S
 
   /* summary and write */
   const keys = Object.keys(updates);
-  if (!keys.length && !runtimesAdd) {
+  if (!keys.length) {
     io.say("Nothing changed.");
   } else {
-    if (keys.length) io.say(`Changes to ${d.ws.envFile}:`);
+    io.say(`Changes to ${d.ws.envFile}:`);
     for (const k of keys) io.say(`  ${k}=${isSecretKey(k) ? mask(updates[k]!) : updates[k]}`);
-    if (runtimesAdd) io.say(`${runtimesAdd.file}: add runtime ${runtimesAdd.name} (${runtimesAdd.what})`);
     if (await io.confirm("Write them?", true)) {
-      if (keys.length) editEnvFile(d.ws.envFile, (text) => setEnvText(text, updates, { header: SETUP_HEADER, uncomment: true }), { create: true, mode: 0o600 });
-      if (runtimesAdd) await Bun.write(runtimesAdd.file, runtimesAdd.text);
+      editEnvFile(d.ws.envFile, (text) => setEnvText(text, updates, { header: SETUP_HEADER, uncomment: true }), { create: true, mode: 0o600 });
       io.say("  written.");
     } else {
       io.say("  not written.");
       keys.length = 0;
-      runtimesAdd = undefined;
       for (const k of Object.keys(updates)) delete updates[k];
     }
   }
@@ -207,7 +194,7 @@ export async function runSetup(d: SetupDeps, opts: SetupOptions = {}): Promise<S
   /* restart */
   let restarted = false;
   const service = await d.service();
-  if ((keys.length || runtimesAdd) && service.installed) {
+  if (keys.length && service.installed) {
     if (await io.confirm("Restart the ai-space unit now?", true)) {
       const failed = await service.restart().then(() => undefined, (e: Error) => e.message);
       restarted = failed === undefined;
@@ -238,69 +225,6 @@ export async function runSetup(d: SetupDeps, opts: SetupOptions = {}): Promise<S
     else await sayEdgePlan(d, env);
   }
   return { written: keys, missing, extensions, restarted };
-}
-
-type RuntimesAdd = { file: string; text: string; name: string; what: string };
-
-/**
- * magpie (docs/model-gateway.md#magpie): shown with the tools, and when its gateway answers here and no
- * runtime uses it yet, offered as one: Claude Code through it when `claude` is installed (chat,
- * agent tasks, answers, with tools), else its Messages API (answers only). Nothing is written here.
- */
-async function sectionMagpie({ d, set, merged }: Section): Promise<RuntimesAdd | undefined> {
-  const { io } = d;
-  const line = (ok: boolean, detail: string, hint?: string) => io.say(`  ${ok ? "ok  " : "--  "} ${"magpie".padEnd(13)} ${detail}${hint ? `  →  ${hint}` : ""}`);
-  const info = await d.findMagpie();
-  if (!info.bin && !info.running) return line(false, "not found", "optional: one gateway for GLM, Kimi, MiniMax and other providers (docs/model-gateway.md#magpie)"), undefined;
-  if (!info.running) return line(false, `installed, its gateway does not answer at ${info.url}`, "start it (magpie serve, or open the magpie app), then run setup again"), undefined;
-  line(true, `answering at ${info.url}, ${info.models.length} model${info.models.length === 1 ? "" : "s"}`);
-  const file = join(d.ws.home, RUNTIMES_FILE);
-  const current = (await Bun.file(file).exists()) ? await Bun.file(file).text() : undefined;
-  if (current !== undefined) {
-    try {
-      const { config } = parseRuntimesYaml(current, merged());
-      const uses = config.runtimes.filter((r) => usesGateway(r, info.url));
-      if (uses.length) return io.say(`         used by runtime ${uses.map((r) => r.name).join(", ")}`), undefined;
-    } catch (e) {
-      return io.say(`         ${RUNTIMES_FILE} does not parse (${(e as Error).message}); add magpie by hand (docs/model-gateway.md#magpie)`), undefined;
-    }
-  }
-  if (!info.models.length) return io.say("         it offers no model yet: add a provider in magpie, then run setup again"), undefined;
-  const claudeBin = (d.env.SPACE_CHAT_BIN?.trim().split(/\s+/)[0] ?? "") || "claude";
-  const claude = await d.which(claudeBin);
-  const what = claude ? "Claude Code through magpie: chat, agent tasks and answers" : "magpie's Messages API: answers only (install Claude Code for chat and agent tasks)";
-  if (!(await io.confirm(`  Add magpie as a runtime (${what})?`, true))) return undefined;
-  const shown = info.models.slice(0, 30);
-  const isGroup = (m: string) => info.groups.includes(m);
-  shown.forEach((m, i) => io.say(`    ${String(i + 1).padStart(2)}. ${m}${isGroup(m) ? "  (routing group)" : ""}`));
-  if (info.models.length > shown.length) io.say(`    … and ${info.models.length - shown.length} more; any id magpie lists works`);
-  // One model per tier; a routing group named for the tier is offered first. Claude Code's tier may
-  // stay empty (its own model); the API form needs at least one. Settings → Models changes them later.
-  const suggested = suggestMagpieTiers(info);
-  const pick = async (q: string, def: string, allowEmpty: boolean): Promise<string> => {
-    for (;;) {
-      const a = (await io.ask(q, { default: def })).trim();
-      if (!a && allowEmpty) return "";
-      const n = Number(a);
-      const model = Number.isInteger(n) && n >= 1 && n <= shown.length ? shown[n - 1]! : a;
-      if (info.models.includes(model)) return model;
-      io.say(allowEmpty ? "  a number from the list, one of magpie's model ids, or nothing for Claude Code's own" : "  a number from the list, or one of magpie's model ids");
-    }
-  };
-  const blurb: Record<ModelTier, string> = { basic: "quick, cheap calls", junior: "everyday work", intermediate: "harder work", advanced: "the hardest work" };
-  io.say(claude ? "  A model for each tier (number or id); leave one empty to keep Claude Code's own model for it." : "  A model for each tier (number or id).");
-  const models: TierModels = {};
-  let last = "";
-  for (const tier of MODEL_TIERS) {
-    // The API form has no model of its own: an unanswered tier takes the one before it.
-    const def = suggested[tier] ?? (claude ? "" : last || shown[0]!);
-    const m = await pick(`  ${tier} tier (${blurb[tier]})`, def, Boolean(claude));
-    if (m) models[tier] = last = m;
-  }
-  io.say("  These can be changed later in Settings → Models.");
-  const next = addMagpieRuntimeText(current, { url: info.url, models, ...(claude ? { claude } : {}) }, merged());
-  for (const [k, v] of Object.entries(next.envUpdates)) set(k, v);
-  return { file, text: next.text, name: next.name, what: claude ? "Claude Code through magpie" : "magpie's Messages API" };
 }
 
 /** Without outside access: how to open the panel and the apps from another machine. */
@@ -732,7 +656,6 @@ export function realDeps(io: SetupIO, ws: Workspace, env: Record<string, string 
     fetch,
     randomToken: () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex"),
     hostname: () => hostname().split(".")[0]!.toLowerCase(),
-    findMagpie: () => findMagpie({ env }),
     async service() {
       const { realServiceDeps, serviceRestart, serviceStatus } = await import("../../space/services/server.ts");
       const d = { ...realServiceDeps(), env: { ...env, SPACE_HOME: ws.home } };

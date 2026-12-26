@@ -8,8 +8,7 @@ import { RuntimeRegistry, type OptionAvailability } from "../runtimes/registry.t
 import { WINDOWS } from "../testing.ts";
 import { AGENT_CLIS, RuntimeHealth, availabilityOf, probeRuntime, readStatus, readVersion, splitVersion, type ProbeResult, type ProbeTarget } from "./health.ts";
 import { fakeAgyBin } from "../runtimes/testing-agy.ts";
-import type { MagpieInfo } from "../runtimes/magpie.ts";
-import { createInventoryRoutes, inventory, machineRow, magpieTiers, peerRow, withPending } from "./inventory.ts";
+import { createInventoryRoutes, inventory, machineRow, peerRow, withPending } from "./inventory.ts";
 
 /** Which CLIs each machine has, and the choices that follow from it: docs/model-machines.md#inventory. */
 
@@ -172,18 +171,6 @@ describe("inventory", () => {
   });
 });
 
-describe("magpie's tiers from a request", () => {
-  test("the tiers a request names, each one magpie offers", () => {
-    const offered = ["zhipu/glm-4.6", "moonshot/kimi-k2.5"];
-    expect(magpieTiers({ model: "zhipu/glm-4.6" }, offered)).toEqual({ basic: "zhipu/glm-4.6", junior: "zhipu/glm-4.6", intermediate: "zhipu/glm-4.6", advanced: "zhipu/glm-4.6" });
-    expect(magpieTiers({ models: { basic: "moonshot/kimi-k2.5" } }, offered)).toEqual({ basic: "moonshot/kimi-k2.5" });
-    expect(magpieTiers({ model: "x/y" }, offered)).toEqual({ error: "magpie does not offer x/y; check again and pick one of its models" });
-    expect(magpieTiers({ models: { huge: "zhipu/glm-4.6" } }, offered)).toEqual({ error: "unknown tier huge" });
-    expect("error" in magpieTiers({}, offered)).toBe(true);
-    expect(magpieTiers({}, offered, true)).toEqual({});
-  });
-});
-
 describe("routes", () => {
   let home: string;
   beforeEach(async () => {
@@ -193,8 +180,7 @@ describe("routes", () => {
     await rm(home, { recursive: true, force: true });
   });
 
-  const magpieDown: MagpieInfo = { url: "http://127.0.0.1:3425", from: "default", running: false, models: [], groups: [], error: "nothing answers at http://127.0.0.1:3425" };
-  const setup = async (answers: Record<string, ProbeResult>, yaml = "runtimes:\n  claude:\n    kind: claude-code\n", magpie: MagpieInfo = magpieDown) => {
+  const setup = async (answers: Record<string, ProbeResult>, yaml = "runtimes:\n  claude:\n    kind: claude-code\n") => {
     await writeFile(join(home, "runtimes.yaml"), yaml);
     const runtimes = new RuntimeRegistry(parseRuntimesYaml(yaml, {}).config);
     const health = new RuntimeHealth({ prober: table(answers) });
@@ -210,7 +196,6 @@ describe("routes", () => {
       home,
       token: "op",
       env: {},
-      magpie: async () => magpie,
     });
     return { routes, runtimes, probes: () => probes };
   };
@@ -260,96 +245,14 @@ describe("routes", () => {
     expect(withPending(row, before, undefined)).toBe(row);
   });
 
-  test("magpie: shown with what adding it makes; added only when it answers, with models it offers", async () => {
-    const up: MagpieInfo = { bin: "/usr/local/bin/magpie", url: "http://127.0.0.1:3425", from: "gateway.json", running: true, models: ["zhipu/glm-4.6", "moonshot/kimi-k2.5"], groups: [] };
-    const down = await setup({});
-    const shown = (await (await call(down.routes["/api/model/inventory"], "GET")).json()) as { magpie: { running: boolean; configured: boolean; adds: string } };
-    expect(shown.magpie).toMatchObject({ running: false, configured: false, adds: "anthropic-api" });
-    expect((await call(down.routes["/api/model/runtimes"], "POST", { kind: "magpie", model: "zhipu/glm-4.6" })).status).toBe(409);
-
-    // Claude Code is found here: magpie is added as Claude Code through it.
-    const { routes } = await setup({ "|claude": { installed: true, path: "/opt/claude", signedIn: false } }, "runtimes:\n  claude:\n    kind: claude-code\n", up);
-    await call(routes["/api/model/status/probe"], "POST");
-    expect(((await (await call(routes["/api/model/inventory"], "GET")).json()) as { magpie: { adds: string } }).magpie.adds).toBe("claude-code");
-    const add = routes["/api/model/runtimes"];
-    expect((await call(add, "POST", { kind: "magpie", model: "zhipu/glm-4.6" }, "wrong")).status).toBe(401);
-    expect((await call(add, "POST", { kind: "magpie", model: "evil/model" })).status).toBe(400);
-    const ok = await call(add, "POST", { kind: "magpie", model: "zhipu/glm-4.6", models: { basic: "moonshot/kimi-k2.5" } });
-    expect(await ok.json()).toEqual({ ok: true, runtime: "magpie", kind: "claude-code", restart: true });
-    const config = parseRuntimesYaml(await Bun.file(join(home, "runtimes.yaml")).text(), {}).config;
-    expect(config.runtimes.find((r) => r.name === "magpie")).toEqual({ name: "magpie", kind: "claude-code", bin: ["/opt/claude"], chatArgs: [], magpie: "http://127.0.0.1:3425", models: { basic: "moonshot/kimi-k2.5", junior: "zhipu/glm-4.6", intermediate: "zhipu/glm-4.6", advanced: "zhipu/glm-4.6" } });
-    expect(await Bun.file(join(home, ".env")).exists()).toBe(false);
-    // Added and not running yet: a second add says to restart.
-    const again = await call(add, "POST", { kind: "magpie", model: "zhipu/glm-4.6" });
-    expect(again.status).toBe(409);
-    expect(((await again.json()) as { error: string }).error).toContain("restart ai-space");
-  });
-
-  test("magpie without Claude Code here: its Messages API, with the caller key in .env", async () => {
-    const up: MagpieInfo = { url: "http://127.0.0.1:3425", from: "default", running: true, models: ["zhipu/glm-4.6"], groups: [] };
-    const { routes } = await setup({}, "runtimes:\n  codex:\n    kind: codex-cli\n", up);
-    const ok = await call(routes["/api/model/runtimes"], "POST", { kind: "magpie", model: "zhipu/glm-4.6" });
-    expect(await ok.json()).toEqual({ ok: true, runtime: "magpie", kind: "anthropic-api", restart: true });
-    const env = await Bun.file(join(home, ".env")).text();
-    expect(env).toContain("MAGPIE_API_KEY=magpie-ai-space");
-    const config = parseRuntimesYaml(await Bun.file(join(home, "runtimes.yaml")).text(), { MAGPIE_API_KEY: "magpie-ai-space" }).config;
-    expect(config.runtimes.find((r) => r.name === "magpie")).toMatchObject({ kind: "anthropic-api", apiUrl: "http://127.0.0.1:3425/v1/messages", models: { basic: "zhipu/glm-4.6" } });
-  });
-
-  test("magpie tier pins from Settings: operator only, magpie's ids, kept when it stops listing one or does not answer", async () => {
-    const yaml = "runtimes:\n  claude:\n    kind: claude-code\n  # through the gateway\n  magpie:\n    kind: claude-code\n    magpie: http://127.0.0.1:3425\n    models:\n      basic: \"zhipu/glm-4.6\"\n";
-    const m: MagpieInfo = { url: "http://127.0.0.1:3425", from: "default", running: true, models: ["zhipu/glm-4.6", "moonshot/kimi-k2.5", "group/fast"], groups: ["group/fast"] };
-    const { routes, runtimes } = await setup({}, yaml, m);
-    const shown = (await (await call(routes["/api/model/inventory"], "GET")).json()) as { magpie: { pins: unknown; groups: string[]; configured: boolean } };
-    expect(shown.magpie.pins).toEqual([{ runtime: "magpie", kind: "claude-code", models: { basic: "zhipu/glm-4.6" }, loaded: true }]);
-    expect(shown.magpie.groups).toEqual(["group/fast"]);
-    const put = routes["/api/model/runtimes/models"];
-    const pins = (models: Record<string, string>, runtime = "magpie", token = "op") => call(put, "PUT", { runtime, models }, token);
-    expect((await pins({ basic: "group/fast" }, "magpie", "wrong")).status).toBe(401);
-    expect((await pins({ huge: "group/fast" })).status).toBe(400);
-    expect((await pins({ basic: "x/not-offered" })).status).toBe(400);
-    expect((await pins({ basic: "group/fast" }, "claude")).status).toBe(409);
-    expect((await pins({ basic: "group/fast" }, "ghost")).status).toBe(404);
-
-    const ok = await pins({ basic: "", junior: "group/fast", advanced: "moonshot/kimi-k2.5" });
-    expect(await ok.json()).toEqual({ ok: true, runtime: "magpie", models: { junior: "group/fast", advanced: "moonshot/kimi-k2.5" }, applied: true });
-    const text = await Bun.file(join(home, "runtimes.yaml")).text();
-    expect(text).toContain("# through the gateway");
-    expect(parseRuntimesYaml(text, {}).config.runtimes.find((r) => r.name === "magpie")?.models).toEqual({ junior: "group/fast", advanced: "moonshot/kimi-k2.5" });
-    // Applied without a restart: an unpinned tier is Claude Code's own.
-    expect(runtimes.resolve("magpie/junior").model).toBe("group/fast");
-    expect(runtimes.resolve("magpie/basic").model).toBe("haiku");
-
-    // magpie stops listing one: the saved pin stays and can be kept, a new unlisted one cannot be picked.
-    m.models = ["group/fast"];
-    expect((await pins({ junior: "group/fast", advanced: "moonshot/kimi-k2.5" })).status).toBe(200);
-    expect((await pins({ junior: "group/fast", intermediate: "zhipu/glm-4.6" })).status).toBe(400);
-
-    // Down: the saved pins are still shown; keeping or clearing them works, a new one waits for magpie.
-    Object.assign(m, { running: false, models: [], groups: [], error: "nothing answers" });
-    const downView = (await (await call(routes["/api/model/inventory"], "GET")).json()) as { magpie: { running: boolean; pins: { models: unknown }[] } };
-    expect(downView.magpie.running).toBe(false);
-    expect(downView.magpie.pins[0]!.models).toEqual({ junior: "group/fast", advanced: "moonshot/kimi-k2.5" });
-    expect((await pins({ junior: "group/fast" })).status).toBe(200);
-    const wait = await pins({ junior: "group/fast", basic: "group/other" });
-    expect(wait.status).toBe(409);
-    expect(((await wait.json()) as { error: string }).error).toContain("does not answer");
-  });
-
-  test("magpie added from Settings: its pickers show before a restart, and saving says to restart", async () => {
-    const m: MagpieInfo = { url: "http://127.0.0.1:3425", from: "default", running: true, models: ["zhipu/glm-4.6", "group/basic"], groups: ["group/basic"] };
-    const { routes } = await setup({ "|claude": { installed: true, path: "/opt/claude", signedIn: true } }, "runtimes:\n  claude:\n    kind: claude-code\n", m);
-    await call(routes["/api/model/status/probe"], "POST");
-    const before = (await (await call(routes["/api/model/inventory"], "GET")).json()) as { magpie: { suggested: unknown; pins: unknown[] } };
-    expect(before.magpie.suggested).toEqual({ basic: "group/basic" });
-    expect(before.magpie.pins).toEqual([]);
-    // Claude Code through magpie may leave every tier to the CLI.
-    expect(((await (await call(routes["/api/model/runtimes"], "POST", { kind: "magpie", models: {} })).json()) as { ok: boolean }).ok).toBe(true);
-    const after = (await (await call(routes["/api/model/inventory"], "GET")).json()) as { magpie: { configured: boolean; pins: unknown[] } };
-    expect(after.magpie.configured).toBe(true);
-    expect(after.magpie.pins).toEqual([{ runtime: "magpie", kind: "claude-code", models: {}, loaded: false }]);
-    const saved = await call(routes["/api/model/runtimes/models"], "PUT", { runtime: "magpie", models: { basic: "group/basic" } });
-    expect(await saved.json()).toEqual({ ok: true, runtime: "magpie", models: { basic: "group/basic" }, applied: false, restart: true });
+  test("an old client asking for magpie is refused as any unknown kind; the answer names only the built-in gateway's runtimes", async () => {
+    const { routes } = await setup({}, "runtimes:\n  claude:\n    kind: claude-code\n  gw:\n    kind: claude-code\n    gateway: space\n  other:\n    kind: claude-code\n    gateway: http://127.0.0.1:4000\n");
+    const refused = await call(routes["/api/model/runtimes"], "POST", { kind: "magpie", models: {} });
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { error: string }).error).toContain("kind must be one of");
+    const shown = (await (await call(routes["/api/model/inventory"], "GET")).json()) as Record<string, unknown>;
+    expect(Object.keys(shown).sort()).toEqual(["gatewayRuntimes", "machines", "ok"]);
+    expect(shown.gatewayRuntimes).toEqual(["gw"]);
   });
 
   test("the owner's session counts as the operator", async () => {

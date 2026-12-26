@@ -41,7 +41,7 @@ test("the trace reads in the order it happened, and says why it stopped", () => 
 });
 
 test("an answered call adds no stop line; the model behind a gateway is shown", () => {
-  const lines = traceLines({ tries: [{ runtime: "magpie", model: "basic", ok: true, ms: 500, served: "deepseek/deepseek-chat" }], stop: "answered" }, "en");
+  const lines = traceLines({ tries: [{ runtime: "other", model: "basic", ok: true, ms: 500, served: "deepseek/deepseek-chat" }], stop: "answered" }, "en");
   expect(lines).toHaveLength(1);
   expect(lines[0]).toEndWith(" · served by deepseek/deepseek-chat");
 });

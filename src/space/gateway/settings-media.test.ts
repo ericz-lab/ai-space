@@ -195,15 +195,11 @@ describe("model kinds (docs/model-gateway.md#kinds)", () => {
     expect(forwardsOf({ preset: "minimax", messages: "x", openai: "y" })).toMatchObject({ asr: expect.stringMatching(/speech layer/), tts: expect.stringMatching(/speech layer/), image: true });
   });
 
-  test("/v1/models carries each model's kind; magpie's reader still tells groups apart", async () => {
+  test("/v1/models carries each model's kind", async () => {
     const v = vendor();
     const { gateway } = await setup(`providers:\n  oa:\n    preset: openai\n    messages: '${v.url}'\n    openai: '${v.url}/v1'\n    apiKeyEnv: OA\n    models: [gpt-5, tts-1, mine-tts]\n    kinds: { mine-tts: tts }\ngroups:\n  fast: [oa/gpt-5]\n`);
     const data = gateway.models().data;
     expect(data.map((m) => [m.id, m.kind])).toEqual([["fast", "group"], ["oa/gpt-5", "text"], ["oa/tts-1", "tts"], ["oa/mine-tts", "tts"]]);
-    const { readCatalog } = await import("../runtimes/magpie.ts");
-    const catalog = readCatalog({ data })!;
-    expect(catalog.groups).toEqual(["fast"]);
-    expect(catalog.models).toEqual(expect.arrayContaining(["oa/gpt-5", "oa/tts-1", "oa/mine-tts"]));
     const view = gateway.view();
     expect(view.ttsModels).toEqual(["oa/tts-1", "oa/mine-tts"]);
     expect(view.textModels).toEqual(["fast", "oa/gpt-5"]);

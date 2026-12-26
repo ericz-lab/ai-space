@@ -1,7 +1,7 @@
 import Foundation
 
 /// Settings → Gateway (src/web/GatewaySettings.tsx, GatewayMedia.tsx, docs/model-gateway.md#settings):
-/// the shapes of `GET /api/model/gateway`, `/api/model/gateway/speech` and magpie's part of
+/// the shapes of `GET /api/model/gateway`, `/api/model/gateway/speech` and the gateway's part of
 /// `/api/model/inventory`, and the rules the panel's section applies to them, Foundation only.
 /// Keys never travel back: the Space sends whether one is set, where from, and its last four characters.
 
@@ -126,7 +126,7 @@ struct GatewayPreset: Decodable, Hashable, Identifiable {
     var id: String { name }
 }
 
-/// A runtime through a gateway (magpie or the built-in one) and its tier pins as runtimes.yaml has them.
+/// A runtime through the built-in model gateway and its tier pins as runtimes.yaml has them.
 struct GatewayPins: Decodable, Hashable, Identifiable {
     var runtime: String
     var kind: String?
@@ -584,7 +584,6 @@ struct GatewayTierDraft: Equatable {
     }
 
     func changed(from start: [String: String]) -> Bool { GatewayRules.tiers.contains { value($0) != (start[$0] ?? "") } }
-    var none: Bool { GatewayRules.tiers.allSatisfy { value($0).isEmpty } }
     /// A saved value the gateway no longer lists, while it answers.
     static func stale(_ value: String, offered: [String], running: Bool) -> Bool { !value.isEmpty && running && !offered.contains(value) }
 
@@ -806,67 +805,12 @@ struct SpeechChains: Decodable, Hashable {
     var tts: [String] = []
 }
 
-// MARK: magpie (docs/model-gateway.md#magpie)
-
-/// magpie on this machine, from `GET /api/model/inventory`.
-struct MagpieInfo: Decodable, Hashable {
-    var bin: String?
-    var url: String = ""
-    var running: Bool = false
-    var version: String?
-    var models: [String] = []
-    var groups: [String] = []
-    var error: String?
-    var runtimes: [String] = []
-    var pins: [GatewayPins] = []
-    var suggested: [String: String] = [:]
-    var adds: String?
-
-    private enum CodingKeys: String, CodingKey { case bin, url, running, version, models, groups, error, runtimes, pins, suggested, adds }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        bin = try? c.decode(String.self, forKey: .bin)
-        url = (try? c.decode(String.self, forKey: .url)) ?? ""
-        running = (try? c.decode(Bool.self, forKey: .running)) ?? false
-        version = try? c.decode(String.self, forKey: .version)
-        models = (try? c.decode([String].self, forKey: .models)) ?? []
-        groups = (try? c.decode([String].self, forKey: .groups)) ?? []
-        error = try? c.decode(String.self, forKey: .error)
-        runtimes = (try? c.decode([String].self, forKey: .runtimes)) ?? []
-        pins = (try? c.decode(Lossy<GatewayPins>.self, forKey: .pins).elements) ?? []
-        suggested = ((try? c.decode([String: String?].self, forKey: .suggested)) ?? [:]).compactMapValues { $0 }
-        adds = try? c.decode(String.self, forKey: .adds)
-    }
-
-    enum State: Equatable { case used, absent, down, noModels, up }
-
-    var state: State {
-        if !pins.isEmpty { return .used }
-        if !running && bin == nil { return .absent }
-        if !running { return .down }
-        return models.isEmpty ? .noModels : .up
-    }
-
-    /// The line the row starts with.
-    var line: String {
-        switch state {
-        case .used: return running ? String(localized: "Answers at \(url); used by runtime \(runtimes.joined(separator: ", ")).") : String(localized: "Its gateway does not answer at \(url). The saved models are shown; start magpie to change them.")
-        case .absent: return String(localized: "Not on this machine. magpie is one gateway for GLM, Kimi, MiniMax and other providers; install it, add a provider there, then check again.")
-        case .down: return String(localized: "Installed, but its gateway does not answer at \(url). Start magpie, then check again.")
-        case .noModels: return String(localized: "Answers at \(url), with no model yet: add a provider in magpie.")
-        case .up: return String(localized: "Answers at \(url) with \(models.count) models. Pick a model or routing group for each tier:")
-        }
-    }
-}
-
-/// `GET /api/model/inventory` beyond the machines: magpie and the runtimes through the built-in gateway.
+/// `GET /api/model/inventory` beyond the machines: the runtimes through the built-in model gateway.
 struct InventoryGateways: Decodable, Hashable {
-    var magpie: MagpieInfo?
     var gatewayRuntimes: [String]?
 
-    /// The runtimes that take their tiers from a model gateway (MachineClis.tsx `GatewayLink`).
-    var through: [String] { (gatewayRuntimes ?? []) + (magpie?.runtimes ?? []) }
+    /// The runtimes that take their tiers from the model gateway (MachineClis.tsx `GatewayLink`).
+    var through: [String] { gatewayRuntimes ?? [] }
 
     static func decode(_ data: Data) -> InventoryGateways {
         (try? JSONDecoder().decode(InventoryGateways.self, from: data)) ?? InventoryGateways()

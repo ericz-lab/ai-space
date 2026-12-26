@@ -10,8 +10,8 @@ import java.time.Instant
 /*
  * Settings → Gateway (docs/model-gateway.md#settings, src/web/GatewaySettings.tsx and
  * GatewayMedia.tsx): the built-in model gateway's providers, groups, tiers, speech orders and
- * pictures, a runtime through it, and magpie. Every route is the operator's
- * (src/space/gateway/settings.ts, settings-media.ts, src/space/model/inventory.ts):
+ * pictures, and a runtime through it. Every route is the operator's
+ * (src/space/gateway/settings.ts, settings-media.ts):
  *
  *   GET    /api/model/gateway                          the section
  *   POST   /api/model/gateway/providers                {name, preset?, messages?, openai?, auth?, key?, models, kinds?}
@@ -26,8 +26,6 @@ import java.time.Instant
  *   GET    /api/model/gateway/speech, PUT {asr, tts, dryRun?}
  *   POST   /api/model/gateway/speech/test              {role, provider, model, voice?, audio?} or {role, speech, audio?}
  *   POST   /api/model/gateway/image/test               {model}
- *   POST   /api/model/runtimes                         {kind: "magpie", models}
- *   PUT    /api/model/runtimes/models                  {runtime, models}
  *
  * A key is only ever sent: the answers carry where it is set and its last four characters.
  */
@@ -302,46 +300,6 @@ data class GatewayModelList(
     }
 }
 
-/** magpie on this machine (`GET /api/model/inventory` → `magpie`). */
-data class MagpieInfo(
-    val bin: String? = null,
-    val url: String = "",
-    val running: Boolean = false,
-    val models: List<String> = emptyList(),
-    val groups: List<String> = emptyList(),
-    val error: String? = null,
-    val runtimes: List<String> = emptyList(),
-    val pins: List<GatewayPins> = emptyList(),
-    val suggested: Map<String, String> = emptyMap(),
-    /** What adding it makes: claude-code, or anthropic-api. */
-    val adds: String = "claude-code",
-) {
-    enum class State { Absent, Down, NoModels, Up, Used }
-
-    val state: State
-        get() = when {
-            pins.isNotEmpty() -> State.Used
-            !running && bin == null -> State.Absent
-            !running -> State.Down
-            models.isEmpty() -> State.NoModels
-            else -> State.Up
-        }
-
-    val pickList: Gateway.PickList get() = Gateway.PickList(models, groups, running)
-
-    companion object : JsonReader<MagpieInfo> {
-        override fun from(o: JSONObject): MagpieInfo = MagpieInfo(
-            bin = o.str("bin"), url = o.str("url") ?: "", running = o.bool("running") == true,
-            models = o.strings("models") ?: emptyList(), groups = o.strings("groups") ?: emptyList(), error = o.str("error"),
-            runtimes = o.strings("runtimes") ?: emptyList(), pins = Json.lossy(o.arr("pins"), GatewayPins),
-            suggested = Gateway.tiersOf(o.obj("suggested")), adds = o.str("adds") ?: "claude-code",
-        )
-
-        /** The inventory's magpie, or null when it names none. */
-        fun inInventory(text: String): MagpieInfo? = Json.obj(text)?.obj("magpie")?.let { from(it) }
-    }
-}
-
 // Speech
 
 enum class SpeechRole(val wire: String) { Asr("asr"), Tts("tts") }
@@ -494,9 +452,6 @@ object Gateway {
     const val SPEECH = "/api/model/gateway/speech"
     const val SPEECH_TEST = "/api/model/gateway/speech/test"
     const val IMAGE_TEST = "/api/model/gateway/image/test"
-    const val INVENTORY = "/api/model/inventory"
-    const val MAGPIE_ADD = "/api/model/runtimes"
-    const val MAGPIE_SAVE = "/api/model/runtimes/models"
 
     /** The four text tiers, in order; there is no picture tier. */
     val TIER_NAMES = listOf("basic", "junior", "intermediate", "advanced")
@@ -509,11 +464,8 @@ object Gateway {
     fun testPath(name: String) = "${provider(name)}/test"
     fun removePath(name: String, deleteKey: Boolean) = "${provider(name)}?key=${if (deleteKey) "delete" else "keep"}"
 
-    /** The runtimes the inventory says take their tiers from a model gateway: the built-in one's, then magpie's. */
-    fun through(inventory: String): List<String> {
-        val o = Json.obj(inventory) ?: return emptyList()
-        return ((o.strings("gatewayRuntimes") ?: emptyList()) + (o.obj("magpie")?.strings("runtimes") ?: emptyList())).distinct()
-    }
+    /** The runtimes the inventory says take their tiers from the built-in model gateway. */
+    fun through(inventory: String): List<String> = Json.obj(inventory)?.strings("gatewayRuntimes") ?: emptyList()
 
     /** A tier map as the Space sends one: tier → model, the empty ones left out. */
     fun tiersOf(o: JSONObject?, withImage: Boolean = false): Map<String, String> {
@@ -763,12 +715,9 @@ object Gateway {
 
     fun tiersChanged(picked: Map<String, String>, start: Map<String, String>): Boolean = TIER_NAMES.any { (picked[it] ?: "") != (start[it] ?: "") }
 
-    /**
-     * Save can be pressed: something changed ([mustChange]), a tier is set ([needOne]), and the
-     * gateway answers unless an id may be typed.
-     */
-    fun tiersSavable(picked: Map<String, String>, start: Map<String, String>, list: PickList, mustChange: Boolean, needOne: Boolean, typed: Boolean): Boolean =
-        (typed || list.running) && (!mustChange || tiersChanged(picked, start)) && (!needOne || TIER_NAMES.any { !picked[it].isNullOrEmpty() })
+    /** Save can be pressed: something changed, and the gateway answers unless an id may be typed. */
+    fun tiersSavable(picked: Map<String, String>, start: Map<String, String>, list: PickList, typed: Boolean): Boolean =
+        (typed || list.running) && tiersChanged(picked, start)
 
     /** The four text tiers as a body: set ones, an empty one cleared by leaving it out. */
     fun tiersJson(picked: Map<String, String>): JSONObject =
@@ -780,12 +729,6 @@ object Gateway {
 
     /** Claude Code through the gateway is offered once, when it is on this machine. */
     fun offersClaude(info: GatewayInfo): Boolean = info.offerClaude && info.runtimes.none { it.kind == "claude-code" }
-
-    fun magpieAddBody(picked: Map<String, String>): JSONObject = JSONObject().put("kind", "magpie").put("models", tiersJson(picked))
-
-    /** A magpie runtime's pins; "" clears a tier. */
-    fun magpieSaveBody(runtime: String, picked: Map<String, String>): JSONObject =
-        JSONObject().put("runtime", runtime).put("models", JSONObject().apply { for (t in TIER_NAMES) put(t, picked[t]?.trim() ?: "") })
 
     fun imageTestBody(model: String): JSONObject = JSONObject().put("model", model)
 

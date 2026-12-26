@@ -78,7 +78,7 @@ export function mask(value: string): string {
   return `${value.slice(0, 4)}…${value.slice(-4)}`;
 }
 
-/** The header `space setup`, a peer adopting a hub and adding magpie put above the keys they add. */
+/** The header `space setup` and a peer adopting a hub put above the keys they add. */
 export const SETUP_HEADER = "# Added by `bun src/index.ts setup`";
 
 export type SetEnvOptions = {
@@ -197,7 +197,7 @@ export function renameEnvKeysText(text: string, renames: Map<string, string>, re
  * The one way ai-space changes the workspace `.env`: read it, let `edit` return the new text, write
  * that to a temporary file and rename it over the old one (`writeFileAtomicSync`). The file keeps its
  * mode (600 for a new one); `mode` sets it instead, also when the edit changes nothing (`space setup`
- * and adding magpie make the file 600 whatever it was). `create` starts from an empty file when there
+ * makes the file 600 whatever it was). `create` starts from an empty file when there
  * is none. An edit that changes nothing writes nothing. A file that cannot be read is an
  * `EnvFileError`, and nothing is written.
  */

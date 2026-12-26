@@ -1,5 +1,5 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
-import { getJson, sendJson, type CliInfo, type GatewayTiers, type MachineInventory, type MagpieInfo, type MagpiePins, type MagpieTiers } from "./api.ts";
+import { useCallback, useEffect, useState } from "react";
+import { getJson, sendJson, type CliInfo, type GatewayTiers, type MachineInventory } from "./api.ts";
 import { relTime } from "./format.ts";
 import { useLang } from "./i18n.ts";
 import { Loading } from "./States.tsx";
@@ -10,8 +10,8 @@ import type { Key } from "./messages.ts";
  * version, whether it is signed in and which runtime uses it. A CLI found on this machine that no
  * runtime uses can be added to runtimes.yaml; a peer's row is only shown, it is changed there.
  * Model gateways have their own section (Settings → Gateway, GatewaySettings.tsx); below the table
- * a line names the runtimes that take their tiers from one and opens it. The tier pickers and
- * magpie's row live here and are used there.
+ * a line names the runtimes that take their tiers from one and opens it. The tier pickers
+ * live here and are used there.
  */
 
 export const TIERS = ["basic", "junior", "intermediate", "advanced"] as const;
@@ -25,10 +25,10 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [added, setAdded] = useState("");
-  type Inventory = { machines: MachineInventory[]; magpie?: MagpieInfo; gatewayRuntimes?: string[] };
+  type Inventory = { machines: MachineInventory[]; gatewayRuntimes?: string[] };
   const show = (d: Inventory) => {
     setRows(d.machines);
-    setThrough([...(d.gatewayRuntimes ?? []), ...(d.magpie?.runtimes ?? [])]);
+    setThrough(d.gatewayRuntimes ?? []);
   };
   const load = useCallback(() => {
     getJson<Inventory>("/api/model/inventory").then(show).catch((e) => setError((e as Error).message));
@@ -108,44 +108,12 @@ export default function MachineClis({ onGateway }: { onGateway?: () => void }) {
 /** Where the runtimes through a model gateway get their tiers: Settings → Gateway, not here. */
 export function GatewayLink({ names, onOpen, t }: { names: string[]; onOpen: () => void; t: T }) {
   return (
-    <div className="magpie-row">
+    <div className="gateway-link">
       <b>{t("gateway.linkTitle")}</b>
       <div className="cli-cell">
         <span>{names.length ? t("gateway.linkUsed", { names: names.join(", ") }) : t("gateway.linkNone")}</span>
         <button className="btn2" onClick={onOpen}>{t("gateway.open")}</button>
       </div>
-    </div>
-  );
-}
-
-/**
- * magpie on this machine: absent (a pointer), installed but not answering, answering (the tier
- * pickers and add), or used by runtimes (their tier pickers, saved to runtimes.yaml).
- */
-export function MagpieRow({ m, busy, onAdd, onSave, t }: { m: MagpieInfo; busy: boolean; onAdd: (models: MagpieTiers) => void; onSave: (runtime: string, models: MagpieTiers) => void; t: T }) {
-  let body: ReactNode;
-  if (m.pins.length)
-    body = (
-      <>
-        <span className={m.running ? undefined : "cli-dim"} title={m.error}>{m.running ? t("magpie.used", { url: m.url, names: m.runtimes.join(", ") }) : t("magpie.downSaved", { url: m.url })}</span>
-        {m.pins.map((p) => <MagpieTierPickers key={p.runtime} m={m} pins={p} busy={busy} onSave={(models) => onSave(p.runtime, models)} t={t} />)}
-      </>
-    );
-  else if (!m.running && !m.bin) body = <span className="cli-dim">{t("magpie.absent")}</span>;
-  else if (!m.running) body = <span className="cli-dim" title={m.error}>{t("magpie.down", { url: m.url })}</span>;
-  else if (!m.models.length) body = <span className="cli-dim">{t("magpie.noModels", { url: m.url })}</span>;
-  else
-    body = (
-      <>
-        <span>{t("magpie.up", { url: m.url, n: m.models.length })}</span>
-        <MagpieTierPickers m={m} busy={busy} onSave={onAdd} t={t} />
-        <small>{t(m.adds === "claude-code" ? "magpie.addsClaude" : "magpie.addsApi")}</small>
-      </>
-    );
-  return (
-    <div className="magpie-row">
-      <b>magpie</b>
-      <div className="cli-cell">{body}</div>
     </div>
   );
 }
@@ -160,18 +128,11 @@ const TYPE_ID = "_type";
  * One picker per tier, from a model gateway's list: its routing groups first, then its models. A
  * saved value the gateway no longer lists stays, marked and warned; while it does not answer the
  * saved values are only shown. `typed` adds a choice to type a `provider/model` id by hand. Used by
- * magpie (per runtime) and by the built-in model gateway (its own tiers).
+ * the built-in model gateway for its own tiers (GatewaySettings.tsx).
  */
-export function TierPickers({ list, start, heading, empty, stale, save, typed, busy, onSave, t }: {
+export function TierPickers({ list, start, typed, busy, onSave, t }: {
   list: PickList;
   start: GatewayTiers;
-  heading?: ReactNode;
-  /** The label of an empty tier. */
-  empty: string;
-  /** The warning under a saved value the gateway no longer lists. */
-  stale: string;
-  /** The button: its label, whether it waits for a change, whether it needs one tier set. */
-  save: { label: string; mustChange: boolean; needOne: boolean };
   typed?: boolean;
   busy: boolean;
   onSave: (tiers: GatewayTiers) => void;
@@ -182,66 +143,43 @@ export function TierPickers({ list, start, heading, empty, stale, save, typed, b
   const groups = list.models.filter((id) => list.groups.includes(id));
   const plain = list.models.filter((id) => !list.groups.includes(id));
   const changed = TIERS.some((tier) => (picked[tier] ?? "") !== (start[tier] ?? ""));
-  const none = TIERS.every((tier) => !picked[tier]);
   const down = !list.running;
   return (
-    <div className="magpie-tiers">
-      {heading && <span className="magpie-runtime">{heading}</span>}
+    <div className="gw-tiers">
       {TIERS.map((tier) => {
         const value = picked[tier] ?? "";
         const stalePin = Boolean(value) && list.running && !list.models.includes(value);
         const set = (v: string) => setPicked((p) => ({ ...p, [tier]: v.trim() }));
         return (
-          <label key={tier} className="magpie-tier">
+          <label key={tier} className="gw-tier">
             <span>{t(`modelTier.${tier}`)}</span>
             {typing[tier] ? (
               <input className="field sm" value={value} placeholder="provider/model" aria-label={t("gateway.typeId")} disabled={busy} spellCheck={false} autoCapitalize="off" onChange={(e) => set(e.target.value)} />
             ) : (
               <select className="setselect" value={value} disabled={busy || down} onChange={(e) => (e.target.value === TYPE_ID ? setTyping((x) => ({ ...x, [tier]: true })) : set(e.target.value))}>
-                <option value="">{empty}</option>
-                {value && !list.models.includes(value) && <option value={value}>{down ? value : t("magpie.notListed", { model: value })}</option>}
+                <option value="">{t("gateway.noTier")}</option>
+                {value && !list.models.includes(value) && <option value={value}>{down ? value : t("gateway.notListed", { model: value })}</option>}
                 {groups.length > 0 && (
-                  <optgroup label={t("magpie.groups")}>
-                    {groups.map((id) => <option key={id} value={id}>{t("magpie.groupOption", { model: id })}</option>)}
+                  <optgroup label={t("gateway.optGroups")}>
+                    {groups.map((id) => <option key={id} value={id}>{t("gateway.groupOption", { model: id })}</option>)}
                   </optgroup>
                 )}
                 {plain.length > 0 && (
-                  <optgroup label={t("magpie.models")}>
+                  <optgroup label={t("gateway.optModels")}>
                     {plain.map((id) => <option key={id} value={id}>{id}</option>)}
                   </optgroup>
                 )}
                 {typed && <option value={TYPE_ID}>{t("gateway.typeId")}</option>}
               </select>
             )}
-            {stalePin && !typing[tier] && <small className="err" role="alert">{stale}</small>}
+            {stalePin && !typing[tier] && <small className="err" role="alert">{t("gateway.staleWarn")}</small>}
           </label>
         );
       })}
-      <span className="magpie-add">
-        <button className="btn2" disabled={busy || (!typed && down) || (save.mustChange && !changed) || (save.needOne && none)} onClick={() => onSave(picked)}>{save.label}</button>
+      <span className="gw-tiers-save">
+        <button className="btn2" disabled={busy || (!typed && down) || !changed} onClick={() => onSave(picked)}>{t("gateway.save")}</button>
       </span>
     </div>
-  );
-}
-
-/**
- * magpie's pickers: with `pins` a runtime's saved pins, else what adding magpie writes, starting
- * from the suggested groups. An empty tier is Claude Code's own model.
- */
-export function MagpieTierPickers({ m, pins, busy, onSave, t }: { m: MagpieInfo; pins?: MagpiePins; busy: boolean; onSave: (models: MagpieTiers) => void; t: T }) {
-  const claude = (pins ? pins.kind : m.adds) === "claude-code";
-  return (
-    <TierPickers
-      list={m}
-      start={pins ? pins.models : m.suggested}
-      heading={pins ? `${t("magpie.runtime", { name: pins.runtime })}${pins.loaded ? "" : ` · ${t("magpie.pending")}`}` : undefined}
-      empty={claude ? t("magpie.claudeDefault") : t("magpie.noTier")}
-      stale={t("magpie.staleWarn")}
-      save={pins ? { label: t("magpie.save"), mustChange: true, needOne: !claude } : { label: t("magpie.add"), mustChange: false, needOne: !claude }}
-      busy={busy}
-      onSave={onSave}
-      t={t}
-    />
   );
 }
 

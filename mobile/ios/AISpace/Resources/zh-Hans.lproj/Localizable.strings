@@ -1162,7 +1162,7 @@
 "open (run)" = "查看";
 "Agents (delegates)" = "执行者";
 
-/* Settings → Gateway (the panel's gateway.*, speechg.*, imageg.* and magpie.*) */
+/* Settings → Gateway (the panel's gateway.*, speechg.* and imageg.*) */
 "Built-in model gateway" = "内置模型网关";
 "One place for your model providers' keys. Apps call its models directly by name (ds/deepseek-chat, a picture model, a group), with no runtime; Claude Code can also run through it. A provider that runs out of credit or quota hands over to the next one in its group." = "把各家模型供应商的密钥放在一个地方。应用按名字直接调用它的模型（ds/deepseek-chat、图片模型、路由组），不需要运行时；Claude Code 也可以经它运行。某个供应商余额或额度用完时，由同一路由组里的下一个接上。";
 "The built-in model gateway cannot run on this space: %@" = "这个 Space 上不能运行内置模型网关：%@";
@@ -1177,7 +1177,6 @@
 "Add a Claude Code runtime" = "添加 Claude Code 运行时";
 "A runtime is an agent CLI. Claude Code can use this gateway's Messages API for chat, agent tasks and answers with tools: it is written to runtimes.yaml and answers at once. The gateway itself is not a runtime: an app's text, picture and speech calls name a gateway model and need no runtime." = "运行时是 agent CLI。Claude Code 可以用这个网关的 Messages API 来聊天、跑 agent 任务、带工具回答：它会写入 runtimes.yaml，并立即可用。网关本身不是运行时：应用的文本、图片和语音调用直接写网关模型，不需要运行时。";
 "A runtime is an agent CLI; install Claude Code to run chat and agent tasks through this gateway's Messages API. The gateway itself is not a runtime: an app's text, picture and speech calls name a gateway model and need no runtime." = "运行时是 agent CLI；装上 Claude Code 后，可以经这个网关的 Messages API 聊天、跑 agent 任务。网关本身不是运行时：应用的文本、图片和语音调用直接写网关模型，不需要运行时。";
-"Added. Restart ai-space to offer it." = "已添加，重启 ai-space 后生效。";
 "No provider yet." = "还没有供应商。";
 "Providers" = "供应商";
 "Add provider" = "添加供应商";
@@ -1281,12 +1280,6 @@
 "No picture model yet: add one to a provider that can draw above, or add a provider that can draw." = "还没有图片模型：在上面能画图的服务商里添加一个，或添加能画图的服务商。";
 "Test with" = "测试用";
 "Make a test picture" = "生成一张测试图";
-"Claude Code runs through magpie: chat, agent tasks and answers, with tools. A tier left on Claude Code's default uses the CLI's own model for it." = "Claude Code 经 magpie 运行：聊天、agent 任务、应用调用都能用，带工具。选“Claude Code 默认”的档位用 CLI 自己的模型。";
-"Without Claude Code here, magpie answers apps' calls only (no chat or agent tasks). Install Claude Code for those." = "这台机器没有 Claude Code，magpie 只能回答应用的调用，不能聊天、不能跑 agent 任务。要这些就先装 Claude Code。";
-"Runtime %@" = "运行时 %@";
-"Claude Code's default" = "Claude Code 默认";
-"magpie no longer lists this model; calls on this tier may fail. Pick another one." = "magpie 的列表里已经没有这个模型，这个档位的调用可能失败。请换一个。";
-"Add as a runtime" = "添加为运行时";
 "text" = "文字";
 "speech to text" = "语音转文字";
 "text to speech" = "文字转语音";
@@ -1324,12 +1317,6 @@
 "This vendor has no model list to read: its documented models are shown. Type others below." = "这家供应商没有可读取的模型列表：下面是它文档里的模型。其他的可以在下面手动输入。";
 "Not found on this machine or its peers" = "本机和对等机上都没找到";
 "On this machine" = "在本机";
-"Answers at %@; used by runtime %@." = "%@ 有响应；运行时 %@ 在用。";
-"Its gateway does not answer at %@. The saved models are shown; start magpie to change them." = "%@ 上的网关没有响应。下面是已保存的模型；启动 magpie 后才能修改。";
-"Not on this machine. magpie is one gateway for GLM, Kimi, MiniMax and other providers; install it, add a provider there, then check again." = "这台机器上没有。magpie 是一个网关，背后可以接 GLM、Kimi、MiniMax 等各家模型；装好它、在里面加一个供应商，再点重新检测。";
-"Installed, but its gateway does not answer at %@. Start magpie, then check again." = "已安装，但 %@ 上的网关没有响应。启动 magpie 后再检测。";
-"Answers at %@, with no model yet: add a provider in magpie." = "%@ 有响应，但还没有模型：先在 magpie 里加一个供应商。";
-"Answers at %@ with %lld models. Pick a model or routing group for each tier:" = "%@ 有响应，共 %lld 个模型。给每个档位选一个模型或路由组：";
 "Added %@; the gateway uses it now." = "已添加 %@；网关现在就用它。";
 "Saved %@." = "已保存 %@。";
 "Replaced the key of %@; the next calls use it." = "已更换 %@ 的密钥；接下来的调用就用它。";
@@ -1344,12 +1331,10 @@
 "Saved providers.yaml; speech uses it now." = "已保存 providers.yaml，语音立即生效。";
 "Saved providers.yaml; restart ai-space to use it." = "已保存 providers.yaml，重启 ai-space 后生效。";
 "Heard: “%@” (%lld ms)" = "听到：“%@”（%lld 毫秒）";
-"Saved the models of %@; its next calls use them." = "已保存 %@ 的模型，之后的调用就用它们。";
-"Saved the models of %@ to runtimes.yaml; restart ai-space to use them." = "已把 %@ 的模型写入 runtimes.yaml，重启 ai-space 后生效。";
 "Gateway" = "网关";
 "Open Gateway" = "打开网关设置";
-"Model gateways" = "模型网关";
-"The built-in model gateway and magpie are set up in Settings → Gateway." = "内置模型网关和 magpie 在 设置 → 网关 里设置。";
+"Model gateway" = "模型网关";
+"The built-in model gateway is set up in Settings → Gateway." = "内置模型网关在 设置 → 网关 里设置。";
 "%@ take their tiers from a model gateway, set in Settings → Gateway." = "%@ 的档位来自模型网关，在 设置 → 网关 里设置。";
 "Model Watch prices synced %@." = "Model Watch 价格，同步于 %@。";
 "provider/model" = "服务商/模型";

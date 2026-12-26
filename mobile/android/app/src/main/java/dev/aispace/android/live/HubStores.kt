@@ -569,7 +569,7 @@ class MachineClisStore(api: SpaceApi, scope: CoroutineScope) : HubStore(api, sco
     var pending by mutableStateOf<Set<String>>(emptySet())
         private set
 
-    /** The runtimes through a model gateway (the built-in one's and magpie's), for the link to Settings → Gateway. */
+    /** The runtimes through the built-in model gateway, for the link to Settings → Gateway. */
     var through by mutableStateOf<List<String>>(emptyList())
         private set
 

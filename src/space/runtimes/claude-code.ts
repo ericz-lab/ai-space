@@ -5,7 +5,7 @@ import { claudeCliArgs, claudeConversation } from "./cli-handoff.ts";
 import { LivePool } from "./live.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import { gatewayFigures } from "../gateway/trace.ts";
-import { gatewayClaudeEnv, gatewayClaudeSettings, magpieClaudeEnv, magpieClaudeSettings, overGatewayTiers } from "./magpie.ts";
+import { GATEWAY_CALLER_KEY, gatewayClaudeEnv, gatewayClaudeSettings, overGatewayTiers } from "./gateway-env.ts";
 import { pumpLines, quiet, spawnCollect } from "./process.ts";
 import { ustar } from "./tar.ts";
 import { readClaudeTranscript } from "./transcripts.ts";
@@ -56,7 +56,7 @@ export { PERMISSION_MODES };
 export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels }, deps: { gateway?: GatewayLink } = {}): RuntimeAdapter {
   const sshHost = spec.sshHost?.trim() ?? "";
   if (sshHost && !SSH_HOST_PATTERN.test(sshHost)) throw new Error(`runtime ${spec.name}: ssh host is not a host name: ${sshHost}`);
-  if (sshHost && (spec.magpie || spec.gateway)) throw new Error(`runtime ${spec.name}: a runtime that answers through a model gateway runs on this machine, not over ssh`);
+  if (sshHost && (spec.gatewayUrl || spec.gateway)) throw new Error(`runtime ${spec.name}: a runtime that answers through a model gateway runs on this machine, not over ssh`);
   const cli = spec.bin.length ? spec.bin : ["claude"];
   const backend: Backend = sshHost ? `ssh:${sshHost}` : "local";
   const space = spec.gateway === "space";
@@ -67,14 +67,16 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
   const live = new LivePool({ fingerprint });
 
   /**
-   * How one process reaches its model gateway (docs/model-gateway.md): magpie's address and caller
-   * key, or the built-in gateway's loopback address and a token issued for this process alone.
+   * How one process reaches its model gateway (docs/model-gateway.md): the address
+   * runtimes.yaml names and the caller key, or the built-in gateway's loopback address and a token issued for this process alone.
    * The same variables go in its environment and, read per call so a pin saved in Settings
    * applies, as `--settings`, which outranks the user's ~/.claude/settings.json. Nothing else.
    */
   type Route = { env: (base: Record<string, string | undefined> | undefined) => Record<string, string | undefined> | undefined; bin: string[]; run?: string } | { error: string };
   const route = (): Route => {
-    if (spec.magpie) return { env: (b) => magpieClaudeEnv(spec.magpie!, spec.models, b ?? process.env), bin: [...cli, "--settings", magpieClaudeSettings(spec.magpie, spec.models)] };
+    if (spec.gatewayProblem) return { error: `runtime ${spec.name}: ${spec.gatewayProblem}` };
+    const other = spec.gatewayUrl;
+    if (other) return { env: (b) => gatewayClaudeEnv(other, GATEWAY_CALLER_KEY, spec.models, b ?? process.env), bin: [...cli, "--settings", gatewayClaudeSettings(other, GATEWAY_CALLER_KEY, spec.models)] };
     if (!space) return { env: (b) => b, bin: cli };
     const link = deps.gateway;
     const url = link?.base();
@@ -113,7 +115,7 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
       if ("error" in r) return { ok: false, error: r.error, backend };
       const outcome = await runCompletion(cliArgs(r.bin, input, stream), input, input.prompt + filesNote(input.files ?? [], (f) => f.path), "local", signal, onDelta, r.env(process.env));
       if (r.run) return servedFromTrace(outcome, deps.gateway!, r.run);
-      return spec.magpie ? { ...outcome, costUsd: magpieCost(input.model, outcome.usage) } : outcome;
+      return spec.gatewayUrl ? { ...outcome, costUsd: namedModelCost(input.model, outcome.usage) } : outcome;
     },
 
     async runAgent(run) {
@@ -129,7 +131,7 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
       // Through the built-in gateway the CLI prices another vendor's model at Claude's list prices:
       // the gateway's own figure, at each answering model's price, is kept instead.
       const trace = r.run ? deps.gateway!.trace(r.run) : undefined;
-      const costUsd = r.run ? trace?.costUsd : spec.magpie ? magpieCost(run.model, parsed.usage) : parsed.costUsd;
+      const costUsd = r.run ? trace?.costUsd : spec.gatewayUrl ? namedModelCost(run.model, parsed.usage) : parsed.costUsd;
       const basis = trace?.priceBasis ? { priceBasis: trace.priceBasis } : {};
       if (parsed.error !== undefined) return { ok: false, error: parsed.error, output, usage: parsed.usage, costUsd, ...basis, timedOut: false, backend: "local" };
       return { ok: true, output, text: parsed.text, usage: parsed.usage, costUsd, ...basis, timedOut: false, backend: "local" };
@@ -141,7 +143,7 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
         queueMicrotask(() => cb.onFinish(r.error));
         return { kill: () => {} };
       }
-      const turn: ChatTurn = spec.magpie || space ? { ...original, env: r.env(original.env) } : original;
+      const turn: ChatTurn = spec.gatewayUrl || space ? { ...original, env: r.env(original.env) } : original;
       if (turn.interactive) return live.run(turn, cb, () => new ClaudeLive(r.bin, turn, spec.chatArgs, undefined, fingerprint));
       return chatStream([...r.bin, ...chatArgs(turn, spec.chatArgs)], turn, cb);
     },
@@ -158,7 +160,7 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
       const sid = s.sessionId ?? s.newSessionId;
       return {
         argv: [...r.bin, ...claudeCliArgs(s)],
-        env: (spec.magpie || space ? r.env(s.env) : s.env) ?? s.env,
+        env: (spec.gatewayUrl || space ? r.env(s.env) : s.env) ?? s.env,
         conversation: (since, exclude) => claudeConversation(s.cwd, sid, since, exclude, spec.transcriptHome),
       };
     },
@@ -186,11 +188,11 @@ export function servedFromTrace(outcome: CompleteOutcome, link: GatewayLink, run
 }
 
 /**
- * What a run through magpie cost: the CLI's own figure prices another vendor's model at Claude's
+ * What a run through a gateway at an address cost: the CLI's own figure prices another vendor's model at Claude's
  * list prices, so the call is priced like an API call instead, at the list price of the model it
- * names, else left without one (docs/model-gateway.md#magpie).
+ * names, else left without one (docs/model-gateway.md#other-gateways).
  */
-function magpieCost(model: string | undefined, usage: Usage | undefined): number | undefined {
+function namedModelCost(model: string | undefined, usage: Usage | undefined): number | undefined {
   return model && usage ? apiCost(model, usage) : undefined;
 }
 

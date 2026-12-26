@@ -60,16 +60,21 @@ describe("providers.yaml: gateway: on an openai-compatible provider", () => {
     expect(config.off).toEqual({});
   });
 
-  test("magpie: its address and caller key, as the runtimes reach it", () => {
-    const { config } = parseProvidersYaml("speech:\n  providers:\n    mp: { kind: openai-compatible, gateway: magpie, provider: openai }\n", { MAGPIE_ADDR: "127.0.0.1:3999" });
-    expect(config.providers[0]).toMatchObject({ url: "http://127.0.0.1:3999/v1", apiKey: "magpie-ai-space", asrModel: "openai/whisper-1", gateway: { via: "magpie", provider: "openai" } });
+  test("gateway: magpie from an older file: that provider is off and says what to write; the others answer", () => {
+    const { config, warnings } = parseProvidersYaml("speech:\n  default: { asr: mp, tts: own }\n  fallback: { asr: [own] }\n  providers:\n    mp: { kind: openai-compatible, gateway: magpie, provider: openai }\n    own: { kind: openai-compatible, url: 'http://127.0.0.1:4000/v1', voice: alloy }\n", {});
+    expect(config.providers.map((p) => p.name)).toEqual(["mp", "own"]);
+    expect(Object.keys(config.off)).toEqual(["mp"]);
+    expect(config.off.mp).toContain("write the gateway's address instead, such as url: http://127.0.0.1:3425/v1");
+    expect(warnings).toEqual([`speech provider mp is off: ${config.off.mp}`]);
+    // As the file's only provider it still loads.
+    expect(Object.keys(parseProvidersYaml("speech:\n  providers:\n    mp: { kind: openai-compatible, gateway: magpie, provider: openai }\n", {}).config.off)).toEqual(["mp"]);
   });
 
   test("strict", () => {
     const bad = (p: string, msg: RegExp) => expect(() => parseProvidersYaml(`speech:\n  providers:\n    gw: { kind: openai-compatible, ${p} }\n`, {})).toThrow(msg);
     bad("gateway: space", /needs provider/);
-    bad("provider: openai", /add gateway: space or gateway: magpie/);
-    bad("gateway: other, provider: openai", /gateway must be space or magpie/);
+    bad("provider: openai", /add gateway: space/);
+    bad("gateway: other, provider: openai", /gateway must be space \(for another gateway, give its url\)/);
     bad("gateway: space, provider: openai, url: 'https://x'", /drop url and apiKeyEnv/);
     bad("gateway: space, provider: openai, apiKeyEnv: K", /drop url and apiKeyEnv/);
   });
