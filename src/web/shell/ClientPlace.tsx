@@ -37,8 +37,14 @@ export default function ClientPlace({ id, title }: { id: string; title: string }
   look.current = () => {
     const at = el.current;
     if (!at) return;
+    // Another page is in front: Settings stays mounted, hidden (ToolView.tsx).
+    if (!at.checkVisibility()) {
+      if (leaving === undefined && document.documentElement.getAttribute(PLACE_ATTR)) leave();
+      return;
+    }
+    stay();
     const box = at.getBoundingClientRect();
-    const place = at.checkVisibility() ? areaFor(box, { width: innerWidth, height: innerHeight }, boxes(OVER, at), boxes(NOTICE, at)) : null;
+    const place = areaFor(box, { width: innerWidth, height: innerHeight }, boxes(OVER, at), boxes(NOTICE, at));
     const free =
       place &&
       probePoints({ x: place.left, y: place.top, width: innerWidth - place.left - place.right, height: innerHeight - place.top - place.bottom }).every(({ x, y }) => {
