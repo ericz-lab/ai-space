@@ -38,7 +38,7 @@ export async function record(win: BrowserWindow): Promise<Recorder> {
   writeFileSync(page, "<!doctype html><title>recorder</title>");
   await rec.loadFile(page);
   const [ww, wh] = win.getContentSize() as [number, number];
-    const height = Math.round((WIDTH * wh) / ww);
+  const height = Math.round((WIDTH * wh) / ww);
   const cut = 1;
   const id = win.getMediaSourceId();
   const started = await rec.webContents.executeJavaScript(`(async () => {
