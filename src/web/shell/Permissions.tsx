@@ -1,6 +1,7 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { markOfIcon } from "../../space/agents/builtin-marks.ts";
-import { LEVELS, type Level, type PermissionsView, type Policy, type PolicyRow, type PolicySubject, type ResolvedPolicy, SWITCHES, SWITCH_VALUES, type Scope } from "../../space/permissions/types.ts";
+import { LEVELS, type Level, type PermissionsView, type Policy, type PolicyRow, type PolicySubject, type ResolvedPolicy, SWITCHES, SWITCH_VALUES, type Scope, type SwitchValue } from "../../space/permissions/types.ts";
+import type { TalkGrantsView } from "../../space/talks/types.ts";
 import { getJson, sendJson } from "../api.ts";
 import { SearchField, segStep } from "../Controls.tsx";
 import { Glyph } from "../Glyph.tsx";
@@ -8,7 +9,9 @@ import { type Key, type Lang, localized, searchText, useLang } from "../i18n.ts"
 import { Loading, Notice } from "../States.tsx";
 import { Icon } from "../Tiles.tsx";
 import { ConfirmDialog } from "../Window.tsx";
+import { ShellContext } from "./context.ts";
 import { AgentGlyph } from "./entries.tsx";
+import { micGrants, setMicGrant } from "./mic-grants.ts";
 import { FIELDS, type Field, above, changed, inPlace, plainRow, scopeKey, setsNothing, shown } from "./perms-rules.ts";
 
 /**
@@ -107,6 +110,9 @@ export function PermissionsPage({ start, save = (scope, policy) => sendJson<Perm
         ))}
       </div>
 
+      <AppTalks subjects={[...view.exceptions, ...view.choices]} />
+      <AppMics subjects={[...view.exceptions, ...view.choices]} />
+
       <h4 className="pm-head">{t("perms.exceptions")}</h4>
       {rows.length > 0 && (
         <ul className="pm-list">
@@ -155,6 +161,82 @@ export function PermissionsPage({ start, save = (scope, policy) => sendJson<Perm
         </button>
       )}
     </div>
+  );
+}
+
+/** The apps that ever asked for the microphone (docs/permissions.md#the-microphone), each with the person's word on it. */
+function AppMics({ subjects }: { subjects: PolicySubject[] }) {
+  const { t, lang } = useLang();
+  const listed = useContext(ShellContext)?.apps;
+  const [apps, setApps] = useState<{ app: string; value: SwitchValue }[]>([]);
+  const [failed, setFailed] = useState("");
+  const load = () => micGrants().then((v) => setApps(v.apps));
+  useEffect(() => void load().catch((e: Error) => setFailed(e.message)), []);
+  if (!apps.length) return failed ? <Notice tone="danger">{failed}</Notice> : null;
+  const pick = (app: string, value: SwitchValue) => {
+    setFailed("");
+    setApps((all) => all.map((a) => (a.app === app ? { app, value } : a)));
+    setMicGrant(app, value).then((v) => setApps(v.apps), (e: Error) => (setFailed(t("perms.notSaved", { error: e.message })), void load().catch(() => {})));
+  };
+  const subjectOf = (app: string): PolicySubject => {
+    const scope: Scope = { kind: "app", ref: app };
+    const a = listed?.find((x) => x.id === app);
+    if (a) return { scope, title: a.title, icon: a.icon ?? null, ...(a.i18n ? { i18n: a.i18n } : {}), ...(a.peer ? { machine: a.peer } : {}) };
+    return subjects.find((s) => scopeKey(s.scope) === scopeKey(scope)) ?? { scope, title: app, icon: null };
+  };
+  return (
+    <>
+      <h4 className="pm-head">{t("mic.settings")}</h4>
+      <div className="pm-list">
+        {apps.map(({ app, value }) => {
+          const subject = subjectOf(app);
+          return (
+            <div key={app} className="pm-row">
+              <Who subject={subject} sub={t("mic.settings.app")} />
+              <Pick label={`${localized(lang, subject).title}: ${t("mic.settings")}`} value={value} options={SWITCH_VALUES.map((v) => [v, t(VALUE_KEY[v])])} onPick={(v) => pick(app, v)} />
+            </div>
+          );
+        })}
+      </div>
+      {failed && <Notice tone="danger">{failed}</Notice>}
+    </>
+  );
+}
+
+/** The apps that ever asked to start a conversation (docs/talks.md): each one's word, and one for each project's folder. */
+function AppTalks({ subjects }: { subjects: PolicySubject[] }) {
+  const { t, lang } = useLang();
+  const [apps, setApps] = useState<TalkGrantsView["apps"]>([]);
+  const [failed, setFailed] = useState("");
+  const load = () => getJson<TalkGrantsView>("/api/permissions/talks").then((v) => setApps(v.apps));
+  useEffect(() => void load().catch((e: Error) => setFailed(e.message)), []);
+  if (!apps.length) return failed ? <Notice tone="danger">{failed}</Notice> : null;
+  const pick = (app: string, project: number | null, value: SwitchValue) => {
+    setFailed("");
+    setApps((all) => all.map((a) => (a.app === app ? { ...a, grants: a.grants.map((g) => ((g.project?.id ?? null) === project ? { ...g, value } : g)) } : a)));
+    sendJson<TalkGrantsView>("PUT", "/api/permissions/talks", { app, project, value }).then((v) => setApps(v.apps), (e: Error) => (setFailed(t("perms.notSaved", { error: e.message })), void load().catch(() => {})));
+  };
+  return (
+    <>
+      <h4 className="pm-head">{t("perms.talks")}</h4>
+      <div className="pm-list">
+        {apps.map(({ app, grants }) => {
+          const subject: PolicySubject = subjects.find((s) => s.scope.kind === "app" && s.scope.ref === app) ?? { scope: { kind: "app", ref: app }, title: app, icon: null };
+          const name = localized(lang, subject).title;
+          // Off is off in every folder too.
+          return (grants[0]?.value === "off" ? grants.slice(0, 1) : grants).map(({ project, value }) => {
+            const label = project ? t("perms.talks.folder", { app: name }) : t("perms.talks.start");
+            return (
+              <div key={`${app} ${project?.id ?? ""}`} className={`pm-row${project ? " pm-under" : ""}`}>
+                <Who subject={project ? { scope: { kind: "project", ref: String(project.id) }, title: project.name, icon: null } : subject} sub={label} />
+                <Pick label={`${project?.name ?? name}: ${label}`} value={value} options={SWITCH_VALUES.map((v) => [v, t(VALUE_KEY[v])])} onPick={(v) => pick(app, project?.id ?? null, v)} />
+              </div>
+            );
+          });
+        })}
+      </div>
+      {failed && <Notice tone="danger">{failed}</Notice>}
+    </>
   );
 }
 

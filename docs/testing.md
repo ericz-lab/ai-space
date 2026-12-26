@@ -114,6 +114,8 @@ Steps (one key each):
 | `reload: true` | reloads and waits for the panel |
 | `shot: <name>` | saves `<case>-<name>.png` in the report folder |
 
+A case with `apps: [listener, murmur]` runs on a second Server where a package of each name is installed, all with the page of `.claude/skills/verify-space/e2e/listener/`, which records from the microphone. Chrome's microphone is made up and granted to every page, so such a case tests ai-space's own question, not the browser's.
+
 A target is what `control-space` takes: `role=button[name="Send"]` (the accessibility tree's role and exact name; `name^=` for the start of one), `text=Inbox` (contains) or `text="Inbox"` (exact), or a CSS selector. Prefer roles and names: they are what a person sees, and `bun run control-space snapshot` prints them. A case starts with `goto` (or `viewport`), and must check something (`see`, `gone`, `text`, `noText`, `js` or `api`); `cases.ts` refuses a list that breaks these rules before anything starts. Write it against what a person does (tiles, links, keys, menus) and check the result where it lands (the DOM, then the Server through `api`). Run it alone with `--only <id>` and then the whole list, a few times, before committing it.
 
 ### The Electron client

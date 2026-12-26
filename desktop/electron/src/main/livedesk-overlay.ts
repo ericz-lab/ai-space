@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { applyRecordable, LD, pickDisplay } from "../shared/livedesk.ts";
 import type { DeskInput, DeskPush, DeskWords } from "../shared/livedesk-view.ts";
 import type { Platform } from "../shared/platform.ts";
-import { microphoneAllowed } from "./spaces.ts";
+import { microphoneAllowed } from "./microphone.ts";
 import type { MicEvents } from "./voice-flow.ts";
 
 export const LIVEDESK_PARTITION = "livedesk-overlay";

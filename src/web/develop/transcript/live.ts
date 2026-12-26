@@ -1,3 +1,4 @@
+import { NO_RUNTIME } from "../../../space/agents/turn.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadDevelopTranscript, loadRun, loadTranscript, type SessionView } from "../develop-api.ts";
 import { LiveTurn, buildTurns, messagesToEvents, turnsBeforeRun, type DevTurn, type TurnEnd } from "../develop-turns.ts";
@@ -85,7 +86,8 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       // Another run is followed since: how this one ended is not its state.
       if (shown.current !== runId) return;
       turn.end(endOf(status));
-      const ended = turn.turn();
+      // A question before the turn (docs/talks.md#the-question), answered yes: the turn itself says the message.
+      const ended = run.runtime === NO_RUNTIME && status === "done" ? null : turn.turn();
       setState((s) => ({ ...s, live: false, ended, over: runId }));
       endRef.current?.();
     })().catch((e) => {

@@ -11,6 +11,7 @@ import { type SessionReport, type Token, type Walk, decodeDraft, decodeSent, dra
 import { PERMISSION_KEYS, isRunning } from "./develop-rules.ts";
 import { type Key, useLang } from "../i18n.ts";
 import { EFFORT_KEY, EFFORTS } from "../run-options.ts";
+import { onLeaving } from "../leaving.ts";
 import { stored } from "../storage.ts";
 import { type MenuItem, PillMenu } from "../OrdersBits.tsx";
 import { sendWhen } from "../orders-rules.ts";
@@ -171,12 +172,17 @@ export default function DevelopComposer({
   }, [session.id]);
   useEffect(() => {
     if (loadedFor !== session.id) return;
-    const timer = setTimeout(() => {
+    const save = () => {
       const draft = encodeDraft({ text, images, lostImages });
       if (draft === null) stored.remove(draftKey(session.id));
       else stored.set(draftKey(session.id), draft);
-    }, 250);
-    return () => clearTimeout(timer);
+    };
+    const timer = setTimeout(save, 250);
+    const stay = onLeaving(save);
+    return () => {
+      clearTimeout(timer);
+      stay();
+    };
   }, [text, images, lostImages, loadedFor, session.id]);
   // The project's skills and what each runtime can do.
   useEffect(() => {

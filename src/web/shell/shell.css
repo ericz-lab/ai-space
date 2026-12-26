@@ -38,6 +38,7 @@
 .sh-row-main.unread .sh-label { font-weight: 600; }
 .sh :is(.sh-row-main, .sh-new, .sh-foot-item) { transition: background-color var(--dur-1) ease; -webkit-user-select: none; user-select: none; }
 .sh :is(.sh-row-main, .sh-new, .sh-foot-item):hover { background: var(--fill-hover); }
+.sh-update-pill:hover { background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--solid); }
 .sh :is(.sh-row-main, .sh-new, .sh-foot-item)[aria-current="page"] { background: var(--solid); box-shadow: 0 1px 2px var(--shadow-color), 0 0 0 1px var(--hairline); }
 .sh-row-main[aria-current="page"] .sh-label { font-weight: 600; }
 .sh :is(.sh-row-main, .sh-new, .sh-foot-item):focus-visible { outline-offset: -2px; }
@@ -68,6 +69,11 @@
 .sh-dot { position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; }
 @media (prefers-reduced-motion: reduce) { .sh-mark.working { animation: none; border-right-color: var(--muted); } }
 
+/* An update waits (UpdatePill.tsx): a row of its own, so nothing of the foot moves aside. */
+.sh-update { flex: none; display: flex; }
+.sh-update-pill { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; height: var(--ctl-m); margin-top: 8px; padding: 0 14px 0 10px; border: 1px solid var(--glass-border); border-radius: 999px; background: var(--solid); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.sh-update-pill svg { flex: none; }
+.sh-update-pill .sh-label { flex: 0 1 auto; }
 .sh-rail-foot { flex: none; display: flex; gap: 4px; margin-top: 8px; }
 .sh-foot-item { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 6px; height: var(--ctl-m); padding: 0 8px; border-radius: var(--radius-xs); font-size: 13px; color: var(--muted); }
 .sh-foot-item .sh-label { flex: 0 1 auto; }
@@ -80,7 +86,7 @@
 .sh-rail.narrow .sh-rail-head { height: auto; }
 .sh-rail.narrow .sh-narrow { order: -1; }
 .sh-rail.narrow .sh-narrow:last-child { order: -2; align-items: center; height: var(--sh-top); margin-bottom: 8px; }
-.sh-rail.narrow :is(.sh-new, .sh-row-main, .sh-foot-item) { position: relative; flex: none; width: 100%; justify-content: center; padding: 0; }
+.sh-rail.narrow :is(.sh-new, .sh-row-main, .sh-update-pill, .sh-foot-item) { position: relative; flex: none; width: 100%; justify-content: center; padding: 0; }
 .sh-rail.narrow .sh-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .sh-rail.narrow :is(.sh-machine, .sh-row-more) { display: none; }
 .sh-rail.narrow :is(.sh-count, .sh-foot-item b) { position: absolute; top: 1px; right: 2px; padding: 0 4px; border-radius: 999px; background: var(--bg); font-size: 11px; line-height: 14px; }
@@ -128,6 +134,16 @@
 .sh-app > :not(.sh-head) { flex: 1; min-height: 0; }
 .phone .sh-app .sh-frame { border-top: 1px solid var(--hairline); }
 .sh-frame { display: block; width: 100%; height: 100%; border: 0; background: var(--bg); }
+/* An app wants the microphone: asked over the top of its page, which stays as it is. */
+.sh-app > .sh-mic, .sh-pane-body > .sh-mic { position: relative; z-index: 2; flex: none; height: 0; }
+.sh-mic-card { position: absolute; top: 12px; left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 12px; box-sizing: border-box; width: max-content; max-width: calc(100% - 24px); padding: 10px 10px 10px 14px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--solid); box-shadow: var(--shadow); font-size: 13px; animation: rise var(--dur-2) var(--ease-out); }
+.sh-mic-card p { min-width: 0; margin: 0; }
+.sh-mic-card > span:last-child { flex: none; display: flex; gap: 4px; margin-left: auto; }
+.phone .sh-mic-card { flex-wrap: wrap; width: calc(100% - 24px); }
+.phone .sh-mic-card p { flex: 1; }
+.phone .sh-mic-card > span:last-child { flex: 1 0 100%; }
+.phone .sh-mic-card .btn2 { flex: 1; justify-content: center; height: var(--ctl-m); }
+@media (prefers-reduced-motion: reduce) { .sh-mic-card { animation: none; } }
 .sh-own-tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; height: 100%; padding: 24px; text-align: center; }
 .sh-own-tab .sh-icon { --sh-size: 56px; }
 .sh-own-tab p { margin: 0 0 4px; }
@@ -255,7 +271,7 @@
 .sh-drawer > div { display: flex; box-sizing: content-box; width: min(304px, 84vw / var(--sh-zoom)); padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left); background: var(--bg); }
 .rail-right .sh-drawer > div { padding-right: env(safe-area-inset-right); padding-left: 0; }
 .sh-drawer .sh-rail { flex: 1; width: auto; }
-.phone :is(.sh-row-main, .sh-new, .sh-foot-item) { height: 44px; }
+.phone :is(.sh-row-main, .sh-new, .sh-update-pill, .sh-foot-item) { height: 44px; }
 /* The phone clients' foot has a fourth item: each name goes under its icon, since beside it none would fit. */
 .sh-rail:not(.narrow) .sh-rail-foot:has(> :nth-child(4)) .sh-foot-item { position: relative; flex: 1 1 0; flex-direction: column; gap: 4px; height: 48px; padding: 0 2px; font-size: 11px; }
 .sh-rail:not(.narrow) .sh-rail-foot:has(> :nth-child(4)) .sh-foot-item svg { display: block; }

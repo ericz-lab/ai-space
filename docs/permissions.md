@@ -43,6 +43,20 @@ Claude Code would ask about the command and ai-space about the action, so a turn
 - **Always allow** (scope `always`) also sets the switch to Allow for that agent; the page says it came from an answer.
 - **A slow answer.** Agents end a command after a minute or two. After 60 seconds the route answers 409 `permission: "waiting"` and tells the agent to run the same command again. The question stays open meanwhile, and the next run of the command waits on it or takes the answer it already has. A command that was cut off meanwhile (its request is gone) does nothing.
 
+## The microphone
+
+Which apps may listen, apart from the agents' switches above. An installed package that wants the microphone in the shell is asked about the first time, over its page: **Allow** is kept for that app, **Not now** refuses this once and asks again the next time. Settings › Permissions › Microphone lists the apps that ever asked, each Allow, Ask first or Off; Off refuses without a question and says where to change it. `app_microphone` in `space.db` holds the word per app (`src/space/permissions/microphone.ts`); it goes when the app is uninstalled. A source app has the microphone already and is not listed. How it is lent: [app-packages.md](app-packages.md#in-a-frame).
+
+A microphone can still be kept by the browser or the system. Every refusal in the panel, its own dictation's or an app's, is said by one message (`src/web/mic.ts`, `src/web/MicNotice.tsx`):
+
+| Where | What it says | Button |
+| --- | --- | --- |
+| The app is Off here | it may not use the microphone | Change: Settings › Permissions |
+| The desktop client, the system refuses | the system keeps it from AI Space | Open System Settings, on the Microphone page |
+| The same, back from there and still refused | it takes effect after a restart | Restart |
+| A desktop client from before this | what to turn on, or that the client needs an update | none |
+| A browser | the icon at the left of the address | none: a page cannot open it |
+
 ## Where a value comes from
 
 `PermissionService.resolve({ agent, project? })` takes each value from the first scope that sets it: the agent, its app, the Develop project, the Space, then the default. `from` names the scope. ai-space's own agents (`space/…`) and an agent on another machine have no app scope here.
@@ -64,6 +78,12 @@ The owner's only; an app's token and a run token get 403.
 | `GET /api/permissions` | `PermissionsView`: the Space's values, the exceptions with their names, icons and values, what else a policy can be set for, the other machines' names |
 | `PUT /api/permissions` | `{ scope: { kind, ref }, policy }`: changes the fields `policy` names, null for "as the scope above"; all null removes the exception. Answers the view |
 | `GET /api/permissions/resolve?agent=&project=` | `{ ok, resolved }` |
+| `GET /api/permissions/microphone` | `{ ok, apps: [{ app, value }] }`: the apps that asked for the microphone, `allow`, `ask` or `off` |
+| `PUT /api/permissions/microphone` | `{ app, value }`: the person's word on one. Answers the list |
+
+## Conversations apps start
+
+Whether an app may start a conversation, and in which project's folder, is asked and kept per app, beside these values: [talks.md](talks.md#the-question). Its turns run at the level this page sets for the place, held to the app's own level too. `GET`/`PUT /api/permissions/talks`.
 
 ## Limits
 

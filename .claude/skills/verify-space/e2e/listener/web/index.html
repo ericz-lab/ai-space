@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Listener</title>
+<script>if (self !== top && /^space-bar /.test(name)) document.write('<script src="/_space/bar.js"><\/script>');</script>
+<style>body { margin: 24px; font: 15px system-ui; } [data-theme="dark"] body { background: #1b1b1d; color: #eee; }</style>
+<header data-space-bar>
+  <span id="said" data-space-item>silent</span>
+  <button id="mic" data-space-item>Record</button>
+</header>
+<p>What is typed here stays while the microphone is asked for.</p>
+<textarea aria-label="Draft"></textarea>
+<script>
+  // Records about half a second of whatever the microphone gives and says how it went.
+  const said = document.querySelector("#said"), say = (text) => (said.textContent = text);
+  // A page that was loaded again would have lost these.
+  const loaded = Date.now().toString(36);
+  let presses = 0;
+  document.querySelector("#mic").onclick = async () => {
+    const n = ++presses;
+    say(`asking ${n}`);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream), chunks = [];
+      recorder.ondataavailable = (e) => chunks.push(e.data);
+      recorder.onstop = () => {
+        const bytes = chunks.reduce((sum, c) => sum + c.size, 0);
+        say(`${stream instanceof MediaStream && bytes > 1000 ? "heard" : "nothing"} ${n}`);
+        document.body.dataset.heard = `${bytes} bytes, ${stream.getAudioTracks()[0].readyState}, page ${loaded}`;
+        window.held = stream;
+      };
+      recorder.start();
+      setTimeout(() => recorder.stop(), 600);
+    } catch (e) {
+      say(`${e.name} ${n}`);
+    }
+  };
+</script>
+</html>

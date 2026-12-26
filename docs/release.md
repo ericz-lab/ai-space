@@ -30,11 +30,10 @@ One tag builds every file from one commit and one version. Nothing is published 
 person: the pipeline ends in a draft GitHub Release. Publishing it starts the R2 mirror
 ([below](#the-r2-mirror)).
 
-Since the release after 0.4.1 (decided 2026-11-30) a release is 16 files of about 1.7 GB instead of
-34 of 3.6 GB: no Windows arm64 client (the x64 installer runs on Windows on Arm, emulated), no Mac
-`.zip` (it is the input of an auto-update the client does not have yet, and comes back with it,
-[electron-desktop.md](electron-desktop.md#releases-and-updates)), and no second copy of a file
-under a name without the version on GitHub.
+Since the release after 0.4.1 (decided 2026-11-30) a release carries no Windows arm64 client (the x64
+installer runs on Windows on Arm, emulated) and no second copy of a file under a name without the
+version on GitHub. The release after 0.6.0 brings the Mac `.zip` back, for the client's own updates
+([electron-desktop.md](electron-desktop.md#updates)): 18 files of about 2 GB.
 
 ## What a release contains
 
@@ -43,7 +42,9 @@ Every file is named product, version, system, CPU: `ai-space-desktop-…` for th
 
 | File | What it is |
 | --- | --- |
-| `ai-space-desktop-<version>-macos-<arch>[-unsigned].dmg` | AI Space Desktop for Mac (arm64 and x64), signed with a Developer ID and notarized; `-unsigned` when no signing identity is configured: signed ad hoc, so macOS blocks its first launch until the person allows it (System Settings › Privacy & Security › Open Anyway) ([below](#ai-space-desktop)) |
+| `ai-space-desktop-<version>-macos-<arch>[-unsigned].dmg` | AI Space Desktop for Mac (arm64 and x64), signed with the self-signed certificate, or with a Developer ID and notarized once there is one ([Signing secrets](#signing-secrets)); `-unsigned` when neither is configured: signed ad hoc. Without a Developer ID macOS blocks its first launch until the person allows it (System Settings › Privacy & Security › Open Anyway) ([below](#ai-space-desktop)) |
+| `ai-space-desktop-<version>-macos-<arch>[-unsigned].zip` | The same app as an archive: what an installed client updates itself from. A person takes the `.dmg` |
+| `ai-space-desktop-<version>-macos-<arch>[-unsigned].zip.blockmap` | The blocks of that `.zip`, by which an installed client fetches only what is new ([electron-desktop.md](electron-desktop.md#updates)) |
 | `ai-space-desktop-<version>-windows-x64[-unsigned].exe` | Its installer for Windows (x64; Windows on Arm runs it emulated), per user; not signed yet |
 | `ai-space-desktop-<version>-linux-<arch>.AppImage`, `.tar.gz` | It for Linux (x64 and arm64): one file to run, or the unpacked app |
 | `ai-space-<version>-<os>-<arch>.tar.gz` | The Server on its own: Linux x64 and arm64 (a systemd user unit), macOS arm64 and x64 (a LaunchAgent), Windows x64 (a Task Scheduler task; Windows on Arm runs it emulated). Each is the payload its client job built and packaged, the same bytes as inside AI Space Desktop for that target ([below](#the-server-inside-the-client)) |
@@ -51,9 +52,9 @@ Every file is named product, version, system, CPU: `ai-space-desktop-…` for th
 | `SHA256SUMS` | `sha256sum -c SHA256SUMS --ignore-missing` checks a download |
 | `manifest.json` | Version, commit, the run that built it, every file's size and SHA-256, and for each Desktop file and Server archive its `stable` name on the mirror |
 
-That is 7 Desktop files (macOS arm64 and x64 `.dmg`, Windows x64 `.exe`, Linux x64 and arm64
+That is 11 Desktop files (macOS arm64 and x64 `.dmg`, `.zip` and its `.zip.blockmap`, Windows x64 `.exe`, Linux x64 and arm64
 `.AppImage` and `.tar.gz`), 5 Server archives, the two installers, `SHA256SUMS` and `manifest.json`.
-`release/manifest.ts` refuses any other file (a Mac `.zip`, a Windows arm64 client or Server archive,
+`release/manifest.ts` refuses any other file (a Windows arm64 client or Server archive,
 a copy under a name without the version) and a release that lacks one of them.
 
 **Names without the version.** `ai-space-desktop-<os>-<arch>.<ext>` (without `-unsigned`) and
@@ -101,8 +102,9 @@ The tag must equal `package.json`'s version, or the run stops at its first job. 
    and starts it again on the same workspace to prove the Space id survives. On Linux, where
    `systemctl --user` answers, the job also runs the archive's `install.sh` twice (an install, then an
    upgrade in place) with a temporary program directory and workspace, and `space uninstall --yes`.
-   Then it packages the client, signed, notarized and checked on the Mac when the signing secrets
-   exist (a signed build without notarization credentials fails instead of shipping);
+   Then it packages the client, signed and checked on the Mac when the signing secrets exist, and
+   notarized with a Developer ID (one without notarization credentials, or an app signed by none of
+   `RELEASE_SIGNERS`, fails instead of shipping);
    `release/electron.ts` then checks the Server inside the finished package. Right after the smoke test it
    uploads the payload archive as the artifact `server-<os>-<arch>`: one
    build serves both, so the standalone Server and the one inside the client are the same file.
@@ -174,22 +176,69 @@ Every step is a script in the repository, so the same commands run locally:
 
 ## Signing secrets
 
-The Mac app is signed only with secrets in the repository's `release` environment (Settings →
-Environments; restrict it to tags and add a required reviewer so only a trusted run reads them):
+The Mac app is signed with what the repository's `release` environment holds (Settings → Environments;
+restrict it to tags and add a required reviewer so only a trusted run reads it):
 
 | Secret | What it is |
 | --- | --- |
-| `MACOS_CERT_P12_BASE64` | The "Developer ID Application" certificate and its key, exported as .p12, base64 |
-| `MACOS_CERT_PASSWORD` | The .p12's password |
+| `MACOS_SELF_SIGNED_P12_BASE64` | The self-signed code-signing certificate and its key as .p12, base64 |
+| `MACOS_SELF_SIGNED_PASSWORD` | The .p12's password |
+| `MACOS_SELF_SIGNED_IDENTITY` | The certificate's common name, `AI Space Release Signing` |
+| `MACOS_CERT_P12_BASE64` | Instead, once there is one: the "Developer ID Application" certificate and its key, as .p12, base64 |
+| `MACOS_CERT_PASSWORD` | Its password |
 | `MACOS_SIGN_IDENTITY` | `Developer ID Application: <name> (<team id>)` |
 | `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | The Apple ID, team and an app-specific password for `notarytool` |
 
-The certificate comes from an Apple Developer Program membership (Certificates → Developer ID
-Application). An "Apple Development" certificate does not notarize. Without these secrets the run
-still produces the `-unsigned` DMG, with the app signed ad hoc: a valid signature from no known
-developer. Skipping signing instead leaves Electron's linker signature, which does not cover the
-packaged bundle, and macOS then calls the downloaded app damaged (v0.4.4). The ad-hoc build turns
-the hardened runtime off: its library validation refuses Electron's framework without a team.
+A Developer ID goes before the self-signed certificate. With neither the app is signed ad hoc, a valid
+signature from nobody, and its files are named `-unsigned`. Skipping signing instead leaves Electron's
+linker signature, which does not cover the packaged bundle, and macOS then calls the downloaded app
+damaged (v0.4.4).
+
+**What the self-signed one gives.** An installed client that updates itself
+([electron-desktop.md](electron-desktop.md#updates)) stays the same app to macOS, so the microphone and
+Accessibility stay allowed, and it takes no release of another signer. **What it does not give:** a
+first download from a browser is still blocked by Gatekeeper, as an ad-hoc one is (System Settings ›
+Privacy & Security › Open Anyway); only a Developer ID with notarization changes that. It has no team
+either, so the hardened runtime is off as in the ad-hoc build: its library validation refuses
+Electron's framework without one.
+
+**How it is signed.** `.github/actions/macos-signing` puts the certificate in a keychain of its own,
+which is removed at the end, and trusts it nowhere; `desktop/electron/scripts/sign-mac.cjs` signs with
+it by its SHA-1. Then the job asks whether the app meets one of `RELEASE_SIGNERS`
+(`src/space/release-names.ts`), the requirement that names the certificate, and fails when it does not:
+a release by another certificate would leave every installed client behind.
+
+**Making the certificate** (once; whoever has the key can sign as AI Space, so it goes nowhere but the
+secrets and one safe place):
+
+```bash
+openssl req -x509 -newkey rsa:3072 -nodes -days 7300 -keyout key.pem -out cert.pem \
+  -subj "/CN=AI Space Release Signing" \
+  -addext "basicConstraints=critical,CA:FALSE" \
+  -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning"
+/usr/bin/openssl pkcs12 -export -inkey key.pem -in cert.pem -out signing.p12   # macOS' own openssl: `security` does not read what OpenSSL 3 writes by default
+openssl x509 -in cert.pem -noout -fingerprint -sha1                            # without colons, lower case: RELEASE_SIGNERS
+base64 < signing.p12 | gh secret set MACOS_SELF_SIGNED_P12_BASE64 --env release
+gh secret set MACOS_SELF_SIGNED_PASSWORD --env release
+gh secret set MACOS_SELF_SIGNED_IDENTITY --env release --body "AI Space Release Signing"
+```
+
+Keep the .p12 and its password: a lost key cannot be made again, and the clients signed with it follow
+only what they were told of.
+
+**Moving to another certificate**, a Developer ID above all:
+
+1. Add its requirement to `RELEASE_SIGNERS` and leave the old one there. For a Developer ID:
+   `anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "<team id>"`.
+2. Release with the old certificate for a while, so that installed clients learn the new signer.
+3. Set the new secrets. From then on releases are signed with it. A client that skipped every release
+   of step 2 is offered the download instead.
+
+macOS asks for the microphone and Accessibility once more at that change: its own rule is still the
+old certificate.
+
+To try the signing with a certificate of your own, in a keychain of your own:
+`SELF_SIGN_SHA1=<sha-1> RUNNER_TEMP=<folder with release.keychain-db> bun release/electron.ts --signer 'certificate leaf = H"<sha-1>"'`.
 
 The Windows jobs read two more, in the same environment; neither exists yet, so the Windows
 installer is unsigned:
@@ -464,14 +513,14 @@ By hand, on each system:
 
 ```bash
 bun run electron:install                     # once: desktop/electron/node_modules
-bun release/electron.ts --arch arm64         # dist/ai-space-desktop-<version>-macos-arm64-unsigned.dmg
+bun release/electron.ts --arch arm64         # dist/ai-space-desktop-<version>-macos-arm64-unsigned.dmg and .zip
 bun release/electron.ts --dir                # only the unpacked app, with its Server, in desktop/electron/release/
 bun release/electron.ts --check-payload desktop/electron/release   # only the check of the Server inside
 ```
 
 | Job | Runner | Files | Signing |
 | --- | --- | --- | --- |
-| **electron-macos** (arm64, x64) | `macos-26`; the x64 app is packaged there too | `…-macos-<arch>.dmg` | The `release` environment's Developer ID through `.github/actions/macos-signing`: `SIGN_IDENTITY` becomes electron-builder's `CSC_NAME` (without its `Developer ID Application:` prefix) and `CSC_KEYCHAIN`, and `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` notarize the app (`APPLE_APP_SPECIFIC_PASSWORD`), which is stapled and then checked with `codesign --verify`, `stapler validate` and `spctl`. An identity without the notarization secrets fails the job, and without secrets the app is signed ad hoc and the files are `-unsigned`. Either way `codesign --verify --deep --strict` must pass before the files are written to `dist/`, and for `--dir` too |
+| **electron-macos** (arm64, x64) | `macos-26`; the x64 app is packaged there too | `…-macos-<arch>.dmg`, `.zip`, `.zip.blockmap` | The `release` environment's certificate through `.github/actions/macos-signing`. The self-signed one is `SELF_SIGN_SHA1`, and `scripts/sign-mac.cjs` signs with it. With a Developer ID `SIGN_IDENTITY` becomes electron-builder's `CSC_NAME` (without its `Developer ID Application:` prefix) and `CSC_KEYCHAIN`, and `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` notarize the app (`APPLE_APP_SPECIFIC_PASSWORD`), which is stapled and then checked with `codesign --verify`, `stapler validate` and `spctl`. A Developer ID without the notarization secrets fails the job, as does a certificate that is none of `RELEASE_SIGNERS`; without secrets the app is signed ad hoc and the files are `-unsigned`. Either way `codesign --verify --deep --strict` must pass before the files are written to `dist/`, and for `--dir` too |
 | **electron-windows** (x64) | `windows-2025` | `…-windows-x64.exe`, NSIS, installs for the user; Windows on Arm runs it emulated | `WINDOWS_CERT_PFX_BASE64` when set, else unsigned (`-unsigned`) |
 | **electron-linux** (x64, arm64) | `ubuntu-24.04`, `ubuntu-24.04-arm` | `…-linux-<arch>.AppImage`, `.tar.gz` | none; `SHA256SUMS` |
 
@@ -523,8 +572,9 @@ What has to follow this change, and is not done by it:
   development. Its download links are the mirror's `https://bucket.ai-space.me/releases/latest/<name
   without the version>`, which stay; a link to `github.com/…/releases/latest/download/<name without
   the version>` no longer works (no such file on GitHub) and goes to the release page or the mirror
-  instead. From the release after 0.4.1 it lists no Windows Arm client and no Mac `.zip`
-  (`ai-space-desktop-windows-arm64.exe`, `ai-space-desktop-macos-<arch>.zip` leave `latest/`).
+  instead. From the release after 0.4.1 it lists no Windows Arm client
+  (`ai-space-desktop-windows-arm64.exe` leaves `latest/`), and never the Mac `.zip` or its `.zip.blockmap`: they are there for the client's
+  own updates.
 - **The owner's release job** (`jobs/github-release/run.ts`, the `github-release` Task Shelf
   job): it publishes the draft and then ran its own `mirror.ts`, which downloaded the whole release
   and uploaded it again over a home connection. Publishing now starts `mirror.yml`, so the job stops calling
@@ -536,7 +586,8 @@ What has to follow this change, and is not done by it:
 - **The download counter** (the Cloudflare Worker `ai-space-downloads`, counting downloads into D1):
   a `.tar.gz` is either a Server archive (`ai-space-<v>-…`, `ai-space-server-…`) or the Linux client
   (`ai-space-desktop-…`), so its pattern should tell them apart by name. It counted `.tar.gz`, `.dmg`
-  and `.exe` only, so `.AppImage` is not counted until its pattern takes it.
+  and `.exe` only, so `.AppImage` is not counted until its pattern takes it. The Mac `.zip` is best left out: it is an
+  installed client updating itself, not a download.
 - **Windows, a copy of the native client still installed**: it lives in
   `%LOCALAPPDATA%\Programs\AI Space\`, the folder electron-builder's per-user NSIS installer
   picks from the product name. Whether the installer replaces it cleanly is not checked yet. Both

@@ -15,6 +15,12 @@ import type { RunTrigger } from "./runs.ts";
  * `turnOptions`: a request from outside cannot carry it. Pure: no Bun or Node imports.
  */
 
+/**
+ * The runtime a run records that has none behind it: ai-space opened it to ask the person something before a turn
+ * may start, or to show why one did not (runs.ts `ask`, `refuse`).
+ */
+export const NO_RUNTIME = "space";
+
 /** An agent id's parts: `app/name` split at its first slash (`name` empty when there is none). */
 export function agentParts(id: string): { app: string; name: string } {
   const i = id.indexOf("/");
@@ -26,6 +32,8 @@ export type TurnBody = {
   message: string;
   images?: ChatImage[];
   sessionId?: string;
+  /** A conversation of the list instead (conversations/service.ts `turn`): the route looks up what it goes on with. */
+  conversationId?: string;
   fork?: boolean;
   model?: string;
   permissionMode?: string;

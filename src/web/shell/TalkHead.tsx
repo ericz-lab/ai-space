@@ -36,6 +36,11 @@ export default function TalkHead({ view, agent, compact, slot, jobs, onPatch, on
   const who = agent ? localized(lang, agent).title : view.agent;
   const link = `${location.origin}${location.pathname}${routeHash({ at: "talk", id: view.id })}`;
   const app = view.app ? shell.apps.find((a) => a.name === view.app && (a.peer ?? null) === view.machine) : undefined;
+  // The app that started it, and what it is about when that is not its title.
+  const origin = view.from && shell.apps.find((a) => a.name === view.from?.app && (a.peer ?? null) === view.machine);
+  const originName = origin ? localized(lang, origin).title : view.from?.app;
+  const about = view.from && [originName, view.from.title === talkTitle(view) ? "" : view.from.title].filter(Boolean).join(" · ");
+  const back = () => origin && shell.go({ at: "app", id: origin.id });
   const code = view.source === "develop" && !view.machine ? view.ref : null;
   const save = () => {
     const next = name?.trim();
@@ -43,6 +48,7 @@ export default function TalkHead({ view, agent, compact, slot, jobs, onPatch, on
     if (next && next !== talkTitle(view)) onPatch({ title: next });
   };
   const items: TalkMenuItem[] = [
+    ...(compact && origin && !(shell.route.at === "app" && shell.route.id === origin.id) ? [{ key: "from", label: t("talk.openApp", { name: originName ?? "" }), onPick: back }] : []),
     { key: "rename", label: t("talk.rename"), onPick: () => setName(talkTitle(view)) },
     { key: "pin", label: t(view.pinned ? "talk.unpin" : "talk.pin"), onPick: () => onPatch({ pinned: !view.pinned }) },
     ...(onFork ? [{ key: "fork", label: t("talk.fork"), onPick: onFork }] : []),
@@ -80,7 +86,7 @@ export default function TalkHead({ view, agent, compact, slot, jobs, onPatch, on
             <AppMark app={app} size={24} />
           </button>
         )}
-        {compact && <TalkMenu {...menu} buttonClass="tk-icon" align="end" button={<Glyph name="more" size={16} weight={1.6} />} foot={<>{view.title}<br />{from}</>} />}
+        {compact && <TalkMenu {...menu} buttonClass="tk-icon" align="end" button={<Glyph name="more" size={16} weight={1.6} />} foot={<>{view.title}<br />{about && <>{t("talk.from", { from: about })}<br /></>}{from}</>} />}
       </span>
     </>
   );
@@ -96,6 +102,7 @@ export default function TalkHead({ view, agent, compact, slot, jobs, onPatch, on
     <header className="tk-head">
       <AgentMark icon={agent?.avatar} name={who} size={24} />
       {field || <TalkMenu {...menu} className="tk-titlewrap" buttonClass="tk-title" button={<><h1 title={view.title}>{title}</h1><Glyph name="chevron" size={12} weight={1.4} /></>} foot={from} />}
+      {about && (origin ? <button type="button" className="tk-origin" title={t("talk.openApp", { name: originName ?? "" })} onClick={back}>{t("talk.from", { from: about })}</button> : <span className="tk-origin">{t("talk.from", { from: about })}</span>)}
       {rest}
     </header>
   );

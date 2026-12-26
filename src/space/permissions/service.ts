@@ -58,6 +58,11 @@ export class PermissionService {
     return this.over([{ kind: "agent", ref: at.agent }, ...(at.project !== undefined ? [{ kind: "project" as const, ref: String(at.project) }] : [])]);
   }
 
+  /** The level the person set for an app itself, which also bounds what it starts elsewhere (docs/talks.md); null: none. */
+  appLevel(app: string): Level | null {
+    return this.own({ kind: "app", ref: app }).level;
+  }
+
   /**
    * The mode a turn that an app or ai-space itself asked for runs in: the one asked, but no wider than a level the person set for the
    * agent, its app or the Space. Where nobody set one, the mode stays as asked, as it always was.

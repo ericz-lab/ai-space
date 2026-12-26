@@ -372,6 +372,13 @@ export class DevelopService {
     this.opts.hooks?.started(id, run);
   }
 
+  /** A run that is no turn (`RunRegistry.ask`, `refuse`) is the session's newest: the page shows what it asks or says. */
+  noted(id: number, run: Pick<RunInfo, "id" | "status">): void {
+    if (!this.store.session(id)) return;
+    this.store.updateSession(id, { runId: run.id, lastActiveAt: this.now(), unread: false, ...(run.status === "running" ? {} : { state: endedOf(run.status) }) });
+    this.opts.hooks?.started(id, run);
+  }
+
   /** The runtime reported the turn's session: the next turn continues it. */
   sessionStarted(id: number, sid: string): void {
     if (this.store.session(id)) this.store.updateSession(id, { sid, forkSid: null });

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { startDeviceUsage } from "./device-usage.ts";
 import App from "./App.tsx";
+import MicNotice from "./MicNotice.tsx";
 import { startInterface } from "./shell/interface-data.ts";
 import ShellPage from "./shell/ShellPage.tsx";
 import { type AuthState, SIGNED_OUT, SignIn, loadAuth, safeNext, watchSignOut } from "./Auth.tsx";
@@ -55,6 +56,7 @@ function Root() {
   return (
     <LangContext.Provider value={lang}>
       {ready && (FRONT === "shell" ? <ShellPage onLang={setLang} /> : <App onLang={setLang} />)}
+      <MicNotice />
       {auth && auth.mode === "builtin" && (!auth.signedIn || expired) && <SignIn state={auth} onSignedIn={signedIn} />}
     </LangContext.Provider>
   );

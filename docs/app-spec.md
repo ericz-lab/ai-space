@@ -762,7 +762,7 @@ Environment, always:
 | `SPACE_APP_DATA_DIR` | Absolute path of `<workspace>/data/<name>/`. |
 | `SPACE_API_URL` | Base URL of the Space API, loopback. Written to `space.env`. |
 | `SPACE_NAME` | What this space calls itself ([machines.md](machines.md)); the name a hub and other machines know it by. Written to `space.env`. |
-| `SPACE_APP_TOKEN` | Per-app bearer token for the Space API; identifies the app on `POST /api/notify`, `POST /api/events`, `GET /api/events/stream`, `POST /api/call/*`, `POST /api/model/run`, `/api/speech/*`, `/api/agents/*`, the `/api/chat/*` routes, and app-readable read endpoints (`GET /api/apps`, `/api/services`, `/api/peers`, `/api/checks`, `/api/space/uptime`). Written to `space.env`. |
+| `SPACE_APP_TOKEN` | Per-app bearer token for the Space API; identifies the app on `POST /api/notify`, `POST /api/events`, `GET /api/events/stream`, `POST /api/call/*`, `POST /api/model/run`, `/api/speech/*`, `/api/agents/*`, `/api/talks`, the `/api/chat/*` routes, and app-readable read endpoints (`GET /api/apps`, `/api/services`, `/api/peers`, `/api/checks`, `/api/space/uptime`). Written to `space.env`. |
 | `PORT` | For services, and for the app's http and command tasks: the declared `service.port`. |
 | `SPACE_AGENT_ID` | For an agent's chat turn: the agent's id, `<app>/<agent>`. A command the agent runs can record it next to the runtime's own session id, so that an app allowed to reach that agent can continue the conversation later. The turn's `SPACE_API_URL` is this Space's own, whatever a `.env` says, and its `PATH` starts with this Server's `bin/`, so `space` in a turn is always this Space's. |
 | `SPACE_TRIGGER` | For task runs: `schedule`, `manual` or `event`. With events, `SPACE_EVENT` (the latest) and `SPACE_EVENTS` (all, or past 100 KB the newest that fit, with `SPACE_EVENTS_TRUNCATED` counting the rest; [scheduler.md](scheduler.md#what-a-run-sees)) as JSON. |
@@ -784,6 +784,7 @@ API, for apps and their agents:
 | `GET /api/widgets` | Every widget's latest payload (used by the panel). |
 | `POST /api/widgets/:app/:name/action`, `POST /api/widgets/:app/:name/refresh` | Send a declared widget action (`{ action, value? }`) to the widget's source, or read the source again; both answer `{ ok, widget }` with the fresh card. Operator only, as the panel calls them; an app token is refused ([Views, copy and actions](#views-copy-and-actions)). |
 | `POST /api/agents/:app/:agent/chat` | One chat turn, streamed as server-sent events; `sessionId` continues a session. |
+| `POST /api/talks`, `GET /api/talks?ref=`, `POST /api/talks/:id/messages` | Start a conversation in the Space about something of the app's, follow it, go on with it ([Conversations an app starts](#conversations-an-app-starts)). |
 | `POST /api/notify`, `GET /api/notifications?app` | Send a notification; read the app's own delivery history. |
 | `POST /api/model/run` | One model call for the app, counted in the ledger ([model.md](model.md)). |
 | `POST /api/speech/transcribe`, `POST /api/speech/speak`, `WS /api/speech/live` | Speech for the app on the space's providers, with fallback and a ledger ([speech.md](speech.md)). |
@@ -793,6 +794,16 @@ API, for apps and their agents:
 Mutating routes require the bearer token from `SPACE_API_TOKEN`, or the app's own `SPACE_APP_TOKEN` where the route acts on behalf of one app.
 
 An app never calls the model gateway (`/api/model-gateway/*`) or a vendor's API for text, pictures or speech: it declares what it needs and calls `/api/model/*` and `/api/speech/*`, which choose the model, keep the ledgers and may themselves answer through a model gateway ([model-gateway.md](model-gateway.md#who-may-call-it)). The model gateway takes only tokens ai-space issues to its own processes.
+
+### Conversations an app starts
+
+A button that sets an AI to work on something (do this task, plan it, change that project) starts a conversation in the Space instead of a model call: `POST /api/talks` with `{ ref, title, text }`, and `project` for work in a Develop project's folder. The conversation is the person's: they see it, answer it, approve what it asks and go on with it, and the app reads its state and last words by `ref`. ai-space asks the person before an app's first one, and for each folder; until then its state is `needs-you`, and an app shows that instead of an error. On the page,
+
+```html
+<script src="/_space/talk.js" defer></script>
+```
+
+gives `spaceTalk.start({ ref, title, text, project?, agent? })` and `spaceTalk.open(id)`, which shows it beside the app. An app does not build its own runner, transcript or approval buttons for such work. See [talks.md](talks.md).
 
 ### Chat
 
@@ -889,6 +900,13 @@ Inside the shell an app has one header, the shell's: its icon and name, the app'
 - `<html data-bar="space">` is set while the header is folded. What sticks under the header (`top: 56px`, `calc(100vh - 56px)`) reads the height from a variable that is `0px` then.
 
 In a tab of its own, in an older ai-space or when the shell does not answer within 3 seconds the page has its own header. The page tells its controls only to the panel its framed session was made for (a package) or to a page of its own site (a source app), and the shell draws what it says as text and masks, never as markup (`src/space/app-bar.ts`, `src/web/app-bar/bar.ts`, `src/web/shell/AppBar.tsx`).
+
+<a id="the-microphone"></a>**The microphone.** A page that records calls `navigator.mediaDevices.getUserMedia({ audio: true })` when the person presses its button, in the shell as in a tab. A source app's frame has the microphone. A package's has not: there the script passes the wish on, the shell asks the person ("Notes wants to use the microphone": Allow, Not now), and the promise settles with a `MediaStream` or with a `NotAllowedError`. The page is not loaded again and nothing typed is lost.
+
+- The wait can be as long as the person thinks: show that the page is asking, and take a second press as one.
+- When it is refused the shell says why and leads to the switch. The page says only what did not happen ("nothing was recorded"), in a short line. In a tab of its own it is the page that says where the switch is: the icon at the left of the address.
+- The answer is kept for the app and changed in Settings › Permissions ([permissions.md](permissions.md#the-microphone)). When it is taken back, the tracks end (`ended`).
+- `navigator.permissions.query({ name: "microphone" })` still says `denied` in a package's frame: do not hide the button by it. Only sound is lent: a request with `video` is refused, and so is any request of a page without the script. After a press in the shell's bar an `AudioContext` may stay `suspended` until the page itself is pressed; `MediaRecorder` records at once.
 
 The built-in apps share one stylesheet, served at `/_space/ui.css`; a page that wants the same look links it as [ui-kit.md](ui-kit.md) describes.
 

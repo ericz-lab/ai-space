@@ -17,6 +17,9 @@
 .pm-machine { margin-left: 6px; color: var(--muted); }
 .pm-sub { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 
+/* A project's folder, under the app that works in it. */
+.pm-under { padding-left: 40px; }
+
 /* An exception: the row opens its four values under it. */
 .pm-toggle { border-width: 0 0 1px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .pm-toggle:focus-visible { outline-offset: -2px; border-radius: var(--radius-xs); }

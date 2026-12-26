@@ -28,6 +28,7 @@ import { crashReload } from "../core/navigation.ts";
 import { origin, sameOrigin } from "../core/url.ts";
 import { carrierAction } from "../shared/downloads.ts";
 import { parseTint, readTintProbe, TINT_PROBE_SCRIPT, TINT_WATCH_SCRIPT, type TintFade } from "../shared/tint.ts";
+import { isLocalPackage } from "../shared/open.ts";
 import { isPanelAddress, isShellPage, SHELL_TAB, shellUrl } from "../shared/shell-page.ts";
 import { blankProblem, browserUrl, decidePopup, failProblem, GESTURE_MS, type LoadProblem, type PageProbe, popupLogLine, popupSize, PROBE_SCRIPT, type Rect, redirectOrigin, responseProblem, tabNavigation, tabOrigins, viewKey, viewRect } from "../shared/app-view.ts";
 
@@ -129,6 +130,9 @@ export type ViewsOptions = {
   shellWants: FollowOptions["wants"];
   /** The window's top as the Space's shell is to draw it; null while the bar stays. */
   shellWindow: (connId: string) => ReturnType<FollowOptions["window"]>;
+  shellMic: FollowOptions["mic"];
+  /** The client's next version, for every page of a shell. */
+  shellUpdate: FollowOptions["update"];
   shellSaid: (connId: string, ...said: Parameters<FollowOptions["said"]>) => void;
   /** An address of the Space or one of its apps: a frame there gets what the app's own tab would. */
   ofSpace: (connId: string, url: string) => boolean;
@@ -248,6 +252,16 @@ export class Views {
     for (const t of this.shells.values()) t.shell?.top();
   }
 
+  /** The system's word on the microphone changed: each shell's page has it again. */
+  shellMic(): void {
+    for (const t of this.shells.values()) t.shell?.mic();
+  }
+
+  /** The client's next version waits, or a restart was asked about: every shell shows it. */
+  shellTold(): void {
+    for (const t of this.all()) t.shell?.told();
+  }
+
   /** How large the Space's shell is drawn. */
   shellZoom(connId: string): number {
     return this.shellPage(connId)?.getZoomFactor() ?? 1;
@@ -309,10 +323,15 @@ export class Views {
   /** A tab's own origins, by its page or a window it opened (the microphone's rule, src/main/spaces.ts). */
   originsOf(wc: { id: number }): string[] | undefined {
     for (const t of [...this.all(), ...this.signins.values()]) {
-      if (this.alive(t) && t.view.webContents.id === wc.id) return this.ownOrigins(t);
+      if (this.alive(t) && t.view.webContents.id === wc.id) return [...this.ownOrigins(t), ...this.localPackages(t)];
       if (t.popups.some((p) => !p.win.isDestroyed() && p.win.webContents.id === wc.id)) return this.ownOrigins(t);
     }
     return undefined;
+  }
+
+  /** The packages of a Space on this computer that the shell shows: frames of the shell's own page, which no app can add to. */
+  private localPackages(t: Tab): string[] {
+    return t.shell && isPanelAddress(t.view.webContents.getURL(), t.space) ? t.view.webContents.mainFrame.frames.filter((f) => isLocalPackage(f.url, t.space)).map((f) => new URL(f.url).origin) : [];
   }
 
   /** `originsOf` by the tab: the shell's are the Space's and those of the Space's apps it shows in frames. */
@@ -777,7 +796,7 @@ export class Views {
     const wc = view.webContents;
     const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
     if (t.shell) {
-      tab.shell = followShell(wc, { space: space.conn.url, connId: space.conn.id, wants: this.o.shellWants, window: () => (t.id === SHELL_TAB ? this.o.shellWindow(space.conn.id) : null), said: (...said) => this.o.shellSaid(space.conn.id, ...said) });
+      tab.shell = followShell(wc, { space: space.conn.url, connId: space.conn.id, wants: this.o.shellWants, window: () => (t.id === SHELL_TAB ? this.o.shellWindow(space.conn.id) : null), mic: this.o.shellMic, update: this.o.shellUpdate, said: (...said) => this.o.shellSaid(space.conn.id, ...said) });
       if (t.id === SHELL_TAB) this.o.settings.follow(wc, space.conn.url);
       this.shellRules(space, tab, wc, leave);
     } else this.appRules(space, tab, wc, t, leave);

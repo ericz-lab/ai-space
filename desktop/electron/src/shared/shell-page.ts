@@ -6,6 +6,7 @@
  * (`takeScript`), and the page's look, mode and languages are read, once and at each change
  * (`watchScript`); what it says is checked here (`readSay`), as any page's word. Pure.
  */
+import type { ClientMic } from "../../../../src/web/mic.ts";
 import { origin, parseUrl, sameOrigin } from "../core/url.ts";
 import { cleanLook, type PanelLook } from "./panel-look.ts";
 
@@ -44,6 +45,10 @@ const WINDOW_ATTR = "data-client-window";
 const HEAD_ATTR = "data-window-head";
 export const windowScript = (w: ShellWindow | null) => `(() => { const r = document.documentElement, v = ${JSON.stringify(w && JSON.stringify(w))};
   if (v === null) r.removeAttribute("${WINDOW_ATTR}"); else if (r.getAttribute("${WINDOW_ATTR}") !== v) r.setAttribute("${WINDOW_ATTR}", v); })()`;
+
+const MIC_ATTR = "data-client-mic";
+/** Whether the system lets the client have the microphone, for the page's one message (src/web/mic.ts, whose attribute this is). */
+export const micScript = (mic: ClientMic) => `document.documentElement.setAttribute("${MIC_ATTR}", ${JSON.stringify(mic)})`;
 
 /** What a page of the shell says of itself. `appearance` and `boot` are its saved theme, as Quick Chat paints from it; `head` is the height in px of the window's top it draws, 0 for none. */
 export type ShellSay = { look: PanelLook | null; mode: "system" | "light" | "dark"; lang: "zh" | "en" | null; voiceLang: string; appearance: string; boot: string; head: number };

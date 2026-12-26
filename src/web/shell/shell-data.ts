@@ -33,6 +33,7 @@ const conversation: Decoder<ConversationView> = object({
   unread: boolean,
   pinned: boolean,
   archived: boolean,
+  from: optional(object({ app: string, ref: string, title: string })),
   parentId: nullable(string),
   createdAt: number,
   lastActiveAt: number,
