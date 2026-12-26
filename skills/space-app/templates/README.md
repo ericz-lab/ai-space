@@ -5,7 +5,8 @@ One sentence saying what the app does, for the person who will use it.
 ## Use
 
 - Open the app at its public URL (set as `url:` in `space.yaml`), or on the host at `http://127.0.0.1:8710`.
-- The panel shows the `latest` widget and lets you chat with the `assistant` agent.
+- In ai-space the app opens inside the panel. New conversation in the header over it talks to the `assistant` agent, beside the page.
+- A dashboard can show the `latest` widget.
 
 ## Run locally
 
