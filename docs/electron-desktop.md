@@ -1660,6 +1660,12 @@ no fixture for.
 
 `--shell` (or `{ shell: true }`) makes it a Space with the new shell (`dev/fake-shell.ts`).
 
+No window of a test run stands on the screen (`src/main/out-of-sight.ts`): it is made beside the
+displays, with one point of it in the lower right corner of the rightmost one, because the system
+draws a window late when nothing of it can be seen. That holds for the runs that record the window,
+which must be opaque for it. What does show: Quick Chat, for about a second at the end of the
+self-test, which checks that it gets the keyboard, and the floating ball in its own two checks.
+
 - **Tests** (`bun run electron:check`) check the pure rules and the main services against the fake
   Space. They run without Electron.
 - **Screenshots** (`bun run electron:shots`) draw every page in light and dark, with the Windows
@@ -1801,7 +1807,7 @@ no fixture for.
   checks that the recorder sees flashes of 25 ms drawn on purpose in the window's page and in a tab
   (four of five at least; the window's page is tried a second time below that, as its capture drops more frames now and then). It prints each change's frames and puts the pictures of any flash in
   `dist/flicker/`. It needs a desktop and, on macOS, the screen-recording permission for Electron,
-  and shows the window small in a corner for about a minute a run: a local check, not run in CI.
+  about a minute a run: a local check, not run in CI.
 - **Bar tint** (`bun run bar-tint` in `desktop/electron`, `dev/bar-tint.ts`, the flow
   `src/main/drive/bar-tint.ts`): the same recorder with the bar kept in the picture, while the fake
   Space's Todo turns its own theme (at once, and with its 0.4 s fade), the client's theme turns
@@ -1855,8 +1861,8 @@ no fixture for.
   window, a dark one, and a grid every tenth of the screen to check places given as fractions.
   Hidden runs with `AI_SPACE_DEV_DRIVE=1` and a throwaway `--user-data`: no Space is called, no
   microphone opened, no sound played, no shortcut registered.
-- **The self-test** (`bun dev/lifecycle.ts`) is a visible run of about twenty seconds with
-  `--selftest`. It checks the window's life (close hides, the Dock's `activate` and the tray's Open
+- **The self-test** (`bun dev/lifecycle.ts`) is a run of about twenty seconds with `--selftest`,
+  its window shown out of sight. It checks the window's life (close hides, the Dock's `activate` and the tray's Open
   bring it back), the tray's menu and icon, the application menu's shortcuts and a click on its
   commands, open at login (dry), links at launch and to the running app (`open-url`), two second
   launches, and Quit. The tray check asserts the per-Space menu (the Space, "N working", a turn, an

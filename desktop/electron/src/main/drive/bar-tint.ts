@@ -9,8 +9,9 @@
  * and how far the bar was behind (negative: ahead). The flow fails when the two are more than
  * `LAG_MS` apart on any turn, or the bar shows a frame of a colour that is neither the one before,
  * nor the one after, nor on the way between them. */
-import { type BrowserWindow, screen, type WebContents } from "electron";
+import type { BrowserWindow, WebContents } from "electron";
 import type { TabView } from "../../shared/state.ts";
+import { forRecording } from "../out-of-sight.ts";
 import { record } from "./flicker.ts";
 
 export type BarTintDeps = {
@@ -64,10 +65,7 @@ function settled(rows: { t: number; c: RGB }[], at: number): number {
 
 export async function driveBarTint(d: BarTintDeps): Promise<{ ok: boolean; detail: string }> {
   const { win } = d;
-  // A visible window, small, in a corner, inactive and letting clicks through: the capture needs it on screen.
-  const wa = screen.getPrimaryDisplay().workArea;
-  win.setBounds({ x: wa.x + wa.width - 900, y: wa.y + wa.height - 600, width: 880, height: 580 });
-  win.setOpacity(1);
+  await forRecording(win, { width: 880, height: 580 });
   await sleep(800);
   const wh = win.getContentSize()[1]!;
   // The bar is 44 points high; the picture keeps all but its top row.

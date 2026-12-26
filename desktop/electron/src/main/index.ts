@@ -58,6 +58,8 @@ if (windowless(process.argv)) flags.hidden = true;
 const platform = asPlatform(process.platform);
 const drawn = flags.platform ?? platform;
 const quiet = !!flags.screenshot;
+/** A test run, whose windows nobody is to see (src/main/out-of-sight.ts); `--selftest` shows its window, there. */
+const apart = quiet || flags.selftest;
 const VERSION = typeof __VERSION__ === "string" ? __VERSION__ : app.getVersion();
 
 if (quiet) {
@@ -68,11 +70,11 @@ if (quiet) {
   };
   process.on("uncaughtException", fail);
   process.on("unhandledRejection", fail);
-  if (process.platform === "darwin") app.dock?.hide();
   // The invisible window still counts as shown to its pages (the panel loads its widgets only while visible).
   app.commandLine.appendSwitch("disable-renderer-backgrounding");
   app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
 }
+if (apart && process.platform === "darwin") app.dock?.hide();
 if (flags.userData) {
   app.setPath("userData", resolve(flags.userData));
   app.setAppLogsPath(join(resolve(flags.userData), "logs"));
@@ -726,13 +728,15 @@ function showWindow(route?: string): void {
   if (route) go(route);
   if (!quiet && win) {
     if (win.isMinimized()) win.restore();
+    // The self-test leaves the keyboard with whoever works on this computer.
+    if (apart) return win.showInactive();
     win.show();
     win.focus();
   }
 }
 
 function openMainWindow(): void {
-  win = createMainWindow({ distDir: DIST, ...(flags.size ?? {}), devTools: flags.devtools, quiet, drawn, openWindow });
+  win = createMainWindow({ distDir: DIST, ...(flags.size ?? {}), devTools: flags.devtools, quiet, apart, drawn, openWindow });
   views.attach(win);
   win.on("close", (e) => {
     if (quitting || quiet) return;
@@ -767,7 +771,7 @@ function openMainWindow(): void {
   // A developer run can see what the pages say (the shell and each panel frame).
   if (process.env.AI_SPACE_CONSOLE === "1")
     win.webContents.on("console-message", (e) => console.error(`[page ${e.frame?.url?.slice(0, 40) ?? ""}] ${e.level}: ${e.message}${e.level === "error" ? ` (${e.sourceId.replace(/^.*\//, "")}:${e.lineNumber})` : ""}`));
-  if (!quiet && !flags.hidden) win.once("ready-to-show", () => win?.show());
+  if (!quiet && !flags.hidden) win.once("ready-to-show", () => (apart ? win?.showInactive() : win?.show()));
   if (quiet) {
     // A screenshot run draws a window nobody sees: shown fully transparent, inactive and letting every
     // click through, so its pages count as visible (the panel loads its widgets only then) and its

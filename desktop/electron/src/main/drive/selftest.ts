@@ -1,5 +1,5 @@
 /**
- * `--selftest` (src/shared/flags.ts): a visible run of the client checks what only a running app
+ * `--selftest` (src/shared/flags.ts): a run of the client, its window beside the displays, checks what only a running app
  * shows, as far as a program can drive it, and prints one line per check (`[selftest] ok|fail <name>:
  * <what it found>`): the window shown, closing it hides it, the Dock (`activate`) and the tray's Open
  * bring it back, the tray's menu (each Space with its state, turns, unread threads and Inbox, then
@@ -83,27 +83,6 @@ export async function selftest(h: SelftestHooks): Promise<void> {
     const prefs = await until(settingsShown, 4000);
     say(prefs, "tray settings", `route ${h.route()}`);
     h.go("/");
-
-    // Quick Chat from the tray: shown, the key window, the keyboard in its message field.
-    item(/^Quick Chat$/)?.click();
-    const qc = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes("/_desktop/quick-chat.html"));
-    const field = async () => String((await qc()?.webContents.executeJavaScript("document.hasFocus() + ' ' + (document.activeElement?.closest('.chat-input') ? 'field' : document.activeElement?.tagName ?? 'none')").catch(() => "")) ?? "");
-    let where = "";
-    const timeline: string[] = [];
-    for (let t = 0; t < 3000; t += 100) {
-      const x = qc();
-      timeline.push(`${t}:${x ? `${x.isVisible() ? "V" : "h"}${x.isFocused() ? "F" : "-"}${BrowserWindow.getFocusedWindow() === x ? "k" : ""}` : "none"}`);
-      await sleep(100);
-    }
-    console.log(`[selftest] quick chat timeline ${timeline.join(" ")} app focused window: ${BrowserWindow.getFocusedWindow()?.webContents.getURL().slice(0, 60) ?? "none"}`);
-    const shown = await until(() => !!qc()?.isVisible(), 5000);
-    for (let t = 0; t < 8000 && !/^true field$/.test(where); t += 200) {
-      where = await field();
-      await sleep(200);
-    }
-    const w = qc();
-    say(shown && !!w?.isFocused() && where === "true field", "quick chat from the tray", `visible ${!!w?.isVisible()}, focused ${!!w?.isFocused()}, on top ${!!w?.isAlwaysOnTop()}, page focus and active element: ${where || "none"}`);
-    w?.hide();
   }
 
   // The application menu: every command with a shortcut, then a click on a few of them.
@@ -157,6 +136,22 @@ export async function selftest(h: SelftestHooks): Promise<void> {
   // The older Preferences route still leads to the client's settings (the Settings tab, at Connections).
   const paged = await until(() => settingsShown() && h.settings().preferencesSection === "connections", 4000);
   say(b && paged, "second launch with a page", `route ${h.route()}`);
+
+  // Quick Chat from the tray: shown, the key window, the keyboard in its message field. Last, and brief: it is
+  // the one check that takes the keyboard from whoever works on this computer (quitting gives it back).
+  const quickChat = item(/^Quick Chat$/);
+  quickChat?.click();
+  const qc = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().includes("/_desktop/quick-chat.html"));
+  const field = async () => String((await qc()?.webContents.executeJavaScript("document.hasFocus() + ' ' + (document.activeElement?.closest('.chat-input') ? 'field' : document.activeElement?.tagName ?? 'none')").catch(() => "")) ?? "");
+  let where = "";
+  const shown = await until(() => !!qc()?.isVisible(), 5000);
+  for (let t = 0; t < 8000 && !/^true field$/.test(where); t += 100) {
+    where = await field();
+    await sleep(100);
+  }
+  const w = qc();
+  say(!!quickChat && shown && !!w?.isFocused() && where === "true field", "quick chat from the tray", `visible ${!!w?.isVisible()}, focused ${!!w?.isFocused()}, on top ${!!w?.isAlwaysOnTop()}, page focus and active element: ${where || "none"}`);
+  w?.hide();
 
   console.log("[selftest] quitting");
   h.quit();

@@ -9,9 +9,9 @@
  * dist/flicker/.
  *
  * It records the window as the system draws it, so it needs a desktop and, on macOS, the screen-
- * recording permission for Electron: a local check, not one for CI. The window is shown small in a
- * corner, inactive and letting clicks through, for about a minute a run; its files are in a
- * throwaway `--user-data` folder, as the screenshots' are.
+ * recording permission for Electron: a local check, not one for CI. The window stands beside the
+ * displays (src/main/out-of-sight.ts), for about a minute a run; its files are in a throwaway
+ * `--user-data` folder, as the screenshots' are.
  */
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

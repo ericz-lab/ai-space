@@ -631,8 +631,11 @@ export class Views {
       if (decision === "external") leave(d.url);
       if (decision === "reuse" && same) {
         if (d.url && !/^about:blank/i.test(d.url)) void same.win.loadURL(d.url).catch(() => {});
-        same.win.show();
-        same.win.focus();
+        // A test run's windows stay hidden.
+        if (!this.o.quiet) {
+          same.win.show();
+          same.win.focus();
+        }
       }
       if (decision !== "window") return { action: "deny" };
       return {

@@ -20,8 +20,8 @@
  *                          panel-commands, terminal, voice (with --fake-media), direct-local, theme,
  *                          language (without --lang), screens, builtins, inbox, popups, downloads
  *                          (and downloads-<running|failed|toast|saved>
- *                          for their pictures), flicker (shows the window: dev/flicker.ts)
- *   --selftest             a visible run checks the window's life, the tray, the menus, links and a
+ *                          for their pictures), flicker (records the window: dev/flicker.ts)
+ *   --selftest             a run checks the window's life, the tray, the menus, links and a
  *                          second launch, prints `[selftest] ok|fail …` and quits (dev/lifecycle.ts)
  *   --fake-media           a made-up microphone (Chromium's fake device), granted without asking the
  *                          system: the voice flow records without a person or a permission prompt

@@ -5,10 +5,11 @@
  * judged, and more strictly: on pages of a few lines of text an empty moment is a small difference.
  * What is seen between two sections must be one of the two. An empty area drawn on purpose is found first.
  */
-import { type BrowserWindow, screen, type WebContents } from "electron";
+import type { BrowserWindow, WebContents } from "electron";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Frame, judge, summary, type Thresholds, type Transition } from "../../shared/flicker.ts";
+import { forRecording } from "../out-of-sight.ts";
 import { png, record } from "./flicker.ts";
 import { cdpClick, sleep } from "./helpers.ts";
 
@@ -30,9 +31,7 @@ function crop(f: Frame, area: { x: number; y: number }): Frame {
 }
 
 export async function driveSettingsFlicker(d: SettingsFlickerDeps, o: { slow: boolean; theme: string }): Promise<{ ok: boolean; detail: string; transitions: Transition[] }> {
-  const wa = screen.getPrimaryDisplay().workArea;
-  d.win.setBounds({ x: wa.x + wa.width - SIZE.width - 20, y: wa.y + wa.height - SIZE.height - 20, ...SIZE });
-  d.win.setOpacity(1);
+  await forRecording(d.win, SIZE);
   d.run("space-settings");
   await sleep(o.slow ? 4000 : 2500);
   const page = d.page();

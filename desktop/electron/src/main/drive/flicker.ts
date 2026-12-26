@@ -9,16 +9,17 @@
  *
  * The recorder is the system's own window capture (Chromium's desktop capture of this window only,
  * at up to 120 frames a second), read in a hidden page of an in-memory session of its own and scaled
- * down there. It needs the system's screen-recording permission for the client (macOS) and a
- * visible window: the flow shows the window small in a corner of the screen, inactive and letting
- * clicks through, and checks first that it sees a flash of one frame drawn on purpose, in the
- * window's page and in a tab's view; when it cannot, the flow says so and fails.
+ * down there. It needs the system's screen-recording permission for the client (macOS) and an
+ * opaque window, which stands beside the displays (src/main/out-of-sight.ts); the flow checks first
+ * that it sees a flash of one frame drawn on purpose, in the window's page and in a tab's view;
+ * when it cannot, the flow says so and fails.
  */
-import { app, type BrowserWindow, BrowserWindow as Win, nativeImage, screen, session, type WebContents, type WebFrameMain } from "electron";
+import { app, type BrowserWindow, BrowserWindow as Win, nativeImage, session, type WebContents, type WebFrameMain } from "electron";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Frame, judge, summary, type Transition } from "../../shared/flicker.ts";
 import type { TabView } from "../../shared/state.ts";
+import { forRecording } from "../out-of-sight.ts";
 
 export type FlickerDeps = {
   win: BrowserWindow;
@@ -119,10 +120,7 @@ export function png(f: Frame): Buffer {
 /** Runs the flow; ok when the recorder sees the flashes drawn on purpose and no change of page has one. */
 export async function driveFlicker(d: FlickerDeps, o: { slow: boolean; theme: string }): Promise<{ ok: boolean; detail: string; transitions: Transition[] }> {
   const { win } = d;
-  // A visible window, small, in a corner, inactive and letting clicks through: the capture needs it on screen.
-  const wa = screen.getPrimaryDisplay().workArea;
-  win.setBounds({ x: wa.x + wa.width - 900, y: wa.y + wa.height - 600, width: 880, height: 580 });
-  win.setOpacity(1);
+  await forRecording(win, { width: 880, height: 580 });
   await sleep(800);
   const shell = win.webContents;
   if (!shell.debugger.isAttached()) shell.debugger.attach("1.3");

@@ -1,9 +1,10 @@
 /**
- * `bun desktop/electron/dev/lifecycle.ts [--packaged=<path to the app's executable>]`: a visible run of
+ * `bun desktop/electron/dev/lifecycle.ts [--packaged=<path to the app's executable>]`: a run of
  * the client against the fake Space with `--selftest` (src/main/drive/selftest.ts): the window's life, the
  * tray, the menus, open at login (dry), links at launch and to the running app, and two second
- * launches made here on its cue, each of which must hand over and exit. A window shows for about
- * twenty seconds. Its files are in a throwaway `--user-data` folder; only the processes started here
+ * launches made here on its cue, each of which must hand over and exit. The window stands beside
+ * the displays (src/main/out-of-sight.ts) for about twenty seconds; only Quick Chat, last, shows on
+ * the screen and takes the keyboard, for about a second. Its files are in a throwaway `--user-data` folder; only the processes started here
  * are ever stopped.
  */
 import { mkdtemp, rm } from "node:fs/promises";

@@ -4,7 +4,7 @@
  * with a fade) and the client's theme, each recorded frame by frame as the system draws the window,
  * with how long the page and the bar took and how far the bar was behind. Exits 1 when the bar lags.
  *
- * Like `bun run flicker` it records the window on screen, so it needs a desktop and, on macOS, the
+ * Like `bun run flicker` it records the window, out of sight, so it needs a desktop and, on macOS, the
  * screen-recording permission for Electron: a local check, not one for CI.
  */
 import { mkdtemp, rm } from "node:fs/promises";
