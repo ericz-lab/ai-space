@@ -12,15 +12,7 @@ import { LEVELS, type Policy, SWITCHES, SWITCH_VALUES, type Scope } from "./type
  */
 export function createPermissionRoutes(opts: { service: PermissionService; callerApp: (req: Request) => Promise<string | null> }): Record<string, Partial<Record<"GET" | "PUT", Handler>>> {
   const { service } = opts;
-  const owner = (h: Handler): Handler => async (req) => {
-    if ((await opts.callerApp(req)) !== null) return error(403, "permissions are the owner's to see and to set");
-    try {
-      return await h(req);
-    } catch (e) {
-      if (e instanceof DecodeError) return error(400, e.message);
-      throw e;
-    }
-  };
+  const owner = ownerOnly(opts.callerApp);
   return {
     "/api/permissions": {
       GET: owner(async () => json(await service.view())),
@@ -46,6 +38,17 @@ export function createPermissionRoutes(opts: { service: PermissionService; calle
     },
   };
 }
+
+/** Around each route of a permission: an app's token is refused, a body that does not read is a 400. */
+export const ownerOnly = (callerApp: (req: Request) => Promise<string | null>) => (h: Handler): Handler => async (req) => {
+  if ((await callerApp(req)) !== null) return error(403, "permissions are the owner's to see and to set");
+  try {
+    return await h(req);
+  } catch (e) {
+    if (e instanceof DecodeError) return error(400, e.message);
+    throw e;
+  }
+};
 
 const scopeOf: Decoder<Scope> = (raw, path) => {
   const f = fields(raw, path);
