@@ -20,15 +20,18 @@ import { useLauncherBadges } from "../launcher-badges.ts";
 import { BUILTIN, DEFAULT_PET } from "../Pet.tsx";
 import { BUILTIN_PAGES, isBuiltin } from "../screens.ts";
 import { type Prefs, useSettings } from "../Settings.tsx";
-import { SECTION_LABEL, type SettingsSection } from "../SettingsNav.tsx";
+import { SECTION_LABEL, type SettingsSection, inDesktopClient } from "../SettingsNav.tsx";
+import { hostItem } from "../settings-host.ts";
 import { stored } from "../storage.ts";
 import { textScale, toHex, useAccentParam, useAppearance } from "../theme.ts";
 import All from "./All.tsx";
 import AppView from "./AppView.tsx";
+import ClientPlace from "./ClientPlace.tsx";
+import { PLACE_ATTR, clientSection, useGivenSettings } from "./client-settings.ts";
 import { HEAD_ATTR, useClientWindow } from "./client-window.ts";
 import { type ShellApi, ShellContext } from "./context.ts";
 import Dashboard from "./Dashboard.tsx";
-import { type Entry, appAgent, entries as allEntries, pageOfAll, pinnedEntries, settingsEntries } from "./entries.tsx";
+import { type Entry, appAgent, clientEntries, entries as allEntries, pageOfAll, pinnedEntries, settingsEntries } from "./entries.tsx";
 import { changeInterface, interfaceNow, useInterface } from "./interface-data.ts";
 import InterfaceSettings, { setSpaceTheme } from "./InterfaceSettings.tsx";
 import { ChangeNotice, PLAIN_SEARCH, PlainLine } from "./InterfaceNotice.tsx";
@@ -250,7 +253,8 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
   };
   const pet = prefs.petBuiltin && BUILTIN[prefs.petBuiltin] ? prefs.petBuiltin : DEFAULT_PET;
   const badges = useLauncherBadges({ developOpen: route.at === "tool" && route.name === "develop" });
-  const settings = useSettings(route.at === "settings");
+  const clientSettings = useGivenSettings();
+  const settings = useSettings(route.at === "settings", clientSettings?.group);
   const section = route.at === "settings" ? route.section : undefined;
   useEffect(() => {
     if (section && section !== settings.picked) settings.pick(section);
@@ -260,6 +264,20 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
     history.replaceState(null, "", routeHash({ at: "settings", section: s }));
     show({ at: "settings", section: s });
   };
+  // Said once the client offers its settings: this page has a place for them (ClientPlace.tsx says which).
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (!clientSettings) return;
+    if (!root.hasAttribute(PLACE_ATTR)) root.setAttribute(PLACE_ATTR, "");
+    return () => root.removeAttribute(PLACE_ATTR);
+  }, [!clientSettings]);
+  // The page may draw before the client has named them: a moment's empty page, never another section.
+  const [clientLate, setClientLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setClientLate(true), 2_000);
+    return () => clearTimeout(timer);
+  }, []);
+  const clientAwaited = !clientSettings && !clientLate && inDesktopClient() && clientSection(settings.picked) !== null;
   const showHiddenWidgets = () => {
     const ids = badges.hiddenWidgets;
     badges.setHiddenWidgets([]);
@@ -275,7 +293,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
 
   const list = useMemo(() => allEntries({ apps, agents, dashboards, builtins: data.builtins }, lang, t), [apps, agents, dashboards, data.builtins, lang]);
   const pins = useMemo(() => pinnedEntries(rail, list, agents), [rail, list, agents]);
-  const found = useMemo(() => [...list, pageOfAll(t), ...settingsEntries(settings.sections, t)], [list, settings.sections.length, lang]);
+  const found = useMemo(() => [...list, pageOfAll(t), ...settingsEntries(settings.sections, t), ...(clientSettings ? clientEntries(clientSettings.group) : [])], [list, settings.sections.length, clientSettings, lang]);
   const counts: Record<string, number> = { "builtin:store": badges.storeUpdates, "builtin:develop": badges.developWaiting, "builtin:inbox": badges.inbox?.unread ?? 0 };
   /** What the rail leaves out is one step away in Search. */
   const unlisted = found.filter((e) => layout.hide.some((h) => e.ref === `builtin:${h}`));
@@ -395,7 +413,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
 
   // ---------------------------------------------------------------- the page
 
-  const title = route.at === "talk" ? talk && talkTitle(talk) : route.at === "all" ? t("shell.all") : route.at === "settings" ? (settings.sections.includes(settings.picked as SettingsSection) ? t(SECTION_LABEL[settings.picked as SettingsSection]) : t("settings.title")) : route.at === "start" ? "" : list.find((e) => routeHash(e.route) === routeHash(route.at === "tool" ? { at: "tool", name: route.name } : route))?.title;
+  const title = route.at === "talk" ? talk && talkTitle(talk) : route.at === "all" ? t("shell.all") : route.at === "settings" ? (settings.sections.includes(settings.picked as SettingsSection) ? t(SECTION_LABEL[settings.picked as SettingsSection]) : (hostItem(settings.hostSets, settings.picked)?.item.title ?? t("settings.title"))) : route.at === "start" ? "" : list.find((e) => routeHash(e.route) === routeHash(route.at === "tool" ? { at: "tool", name: route.name } : route))?.title;
   useEffect(() => {
     document.title = title ? `${title} · ai-space` : "ai-space";
   }, [title]);
@@ -525,6 +543,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
                   onModelSaved: reload,
                   onPackagesChange: reload,
                   nameOf,
+                  client: { draw: (id, name) => <ClientPlace id={id} title={name} />, shown: clientSettings?.shown ?? null, awaited: clientAwaited },
                   ...(iface.view ? { interface: <InterfaceSettings unread={badges.inbox?.unread ?? 0} />, onSpaceTheme: setSpaceTheme } : {}),
                 }}
               />

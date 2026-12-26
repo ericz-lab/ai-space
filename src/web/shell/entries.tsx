@@ -12,7 +12,8 @@ import { type AgentGroup, groupAgents, groupKeyOf, preferredMachine } from "../a
 import { Glyph, type GlyphName } from "../Glyph.tsx";
 import { type I18n, type Key, type Lang, keyTexts, localized, searchKeyText, searchText } from "../i18n.ts";
 import { BUILTIN_PAGES, isBuiltin } from "../screens.ts";
-import { SECTION_LABEL, SectionIcon, type SettingsSection } from "../SettingsNav.tsx";
+import { type HostGroup, hostKey } from "../settings-host.ts";
+import { SECTION_LABEL, SectionIcon, type SettingsSection, hostIcon } from "../SettingsNav.tsx";
 import { Icon } from "../Tiles.tsx";
 import { type Route, TOOLS, type Tool } from "./route.ts";
 import { talkTitle } from "./talk-title.ts";
@@ -93,6 +94,9 @@ export function entries(lists: EntryLists, lang: Lang, t: (k: Key) => string): E
 
 export const settingsEntries = (sections: SettingsSection[], t: (k: Key) => string) => sections.map((s) => settingsEntry(s, t));
 
+/** The desktop client's own sections, found as the Space's are. */
+export const clientEntries = (g: HostGroup): Entry[] => g.items.map((i) => ({ ref: `settings:${hostKey(g.id, i.id)}`, kind: "settings", id: hostKey(g.id, i.id), title: i.title, names: [i.title, i.id], text: `${i.title} ${g.title} ${i.id} ${searchKeyText("settings.desktopClient", "settings.title")}`, route: { at: "settings", section: hostKey(g.id, i.id) }, icon: i.icon ?? "", fallback: "" }));
+
 /** The rail's refs as entries, in order; one whose app, agent or dashboard is gone is left out (and kept in the list, for a machine that comes back). */
 export function pinnedEntries(rail: string[], all: Entry[], agents: AgentInfo[]): Entry[] {
   const byRef = new Map(all.map((e) => [e.ref, e]));
@@ -129,6 +133,7 @@ const toolGlyph = (id: string, icon: string): GlyphName | undefined => (!icon ||
 function Drawing({ entry: e }: { entry: Pick<Entry, "kind" | "id" | "icon" | "fallback"> }) {
   if (e.kind === "dashboard") return <Glyph name="dashboard" size={16} weight={1.3} />;
   if (e.kind === "talk") return <Glyph name="topics" size={16} />;
+  if (e.kind === "settings" && e.id.includes(":")) return hostIcon(e.icon);
   if (e.kind === "settings") return <SectionIcon name={e.id as SettingsSection} />;
   const tool = e.kind === "tool" ? toolGlyph(e.id, e.icon) : undefined;
   if (tool) return <Glyph name={tool} size={16} weight={1.3} />;
