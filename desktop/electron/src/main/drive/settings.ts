@@ -200,6 +200,8 @@ export async function driveSettingsAlone(d: DriveDeps): Promise<Found> {
     note(`part ${id}`, hub.get().route === `/settings/${id}` && r.text.length > 20 && r.rows > 0, `${hub.get().route}: ${r.rows} rows, "${r.text.slice(0, 48)}…"`);
   }
   // Nothing merged into a Space's section is out of reach here: the language row is the client's own.
+  go("/settings/general");
+  await sleep(500);
   const langRow = Boolean(await shell(`!!document.querySelector('.sethost [data-client-section="general"] select option[value="system"]')`));
   note("language and appearance here", langRow);
   // The picture: Connections, where a Space is added or signed in again.

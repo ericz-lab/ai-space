@@ -280,7 +280,8 @@ export const downloadsFeature: Feature = {
       return ok;
     });
     ctx.ipc.handle("downloads.pickFolder", async (e) => {
-      const win = BrowserWindow.fromWebContents(e.sender);
+      // Asked for by the window's page, or by the settings view on it, which is no window's own page.
+      const win = BrowserWindow.fromWebContents(e.sender) ?? ctx.windows.main();
       const opts = { defaultPath: folder(), properties: ["openDirectory" as const, "createDirectory" as const] };
       const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
       const picked = r.canceled ? undefined : r.filePaths[0];

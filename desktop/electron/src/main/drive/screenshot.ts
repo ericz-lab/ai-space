@@ -5,8 +5,9 @@
  */
 import { app, screen } from "electron";
 import { writeFile } from "node:fs/promises";
+import { composeShot } from "../compose.ts";
 import { drive } from "./flows.ts";
-import { composeShot, type DriveDeps, sleep } from "./helpers.ts";
+import { type DriveDeps, sleep } from "./helpers.ts";
 
 export async function screenshot(d: DriveDeps, file: string): Promise<void> {
   const { flags, views } = d;

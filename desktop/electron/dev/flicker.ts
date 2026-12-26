@@ -2,7 +2,8 @@
  * `bun dev/flicker.ts [--only=<regex>] [--latency=<ms>] [--packaged=<exe>]` (`bun run flicker`): the
  * `flicker` flow (src/main/drive/flicker.ts) against the fake Space, in light and in dark (a theme with a
  * wallpaper, as the owner's), and again with every answer of the fake Space delayed (`--latency`,
- * 300 ms by default), as a Space farther away than loopback. It prints each change of page with
+ * 300 ms by default), as a Space farther away than loopback; each time also the client's settings over
+ * the new shell's Settings page (`settings-*`, src/main/drive/flicker-settings.ts). It prints each change of page with
  * its frames (`prev×9 final×40`, a flash as `flat×3` or `foreign×2`) and exits 1 when any run has a
  * flash or its recorder cannot see the one drawn on purpose. The pictures of the flash frames go to
  * dist/flicker/.
@@ -30,9 +31,9 @@ await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 const electron = packaged ?? String(require(join(HERE, "node_modules", "electron", "index.js")));
 
-async function run(name: string, theme: "light" | "dark", slow: boolean): Promise<boolean> {
+async function run(name: string, theme: "light" | "dark", slow: boolean, flow: "flicker" | "flicker-settings"): Promise<boolean> {
   if (only && !only.test(name)) return true;
-  const fake = startFakeSpace({ ...(slow ? { latency } : {}) });
+  const fake = startFakeSpace({ shell: flow === "flicker-settings", ...(slow ? { latency } : {}) });
   const userData = await mkdtemp(join(tmpdir(), "ai-space-flicker-"));
   try {
     await Bun.write(join(userData, "config", "connections.json"), JSON.stringify([{ id: "5F0E8C2A-1B7D-4E2A-9C61-0D6A3B9E7F10", name: "Studio", url: fake.url, isDefault: true }]));
@@ -48,7 +49,7 @@ async function run(name: string, theme: "light" | "dark", slow: boolean): Promis
         "--size=880x580",
         "--local-ports=1",
         "--shot-wait=1500",
-        "--drive=flicker",
+        `--drive=${flow}`,
       ],
       {
         stdout: "pipe",
@@ -72,7 +73,8 @@ const results: [string, boolean][] = [];
 for (const theme of ["dark", "light"] as const)
   for (const slow of [false, true]) {
     const name = `${theme}${slow ? "-slow" : ""}`;
-    results.push([name, await run(name, theme, slow)]);
+    results.push([name, await run(name, theme, slow, "flicker")]);
+    results.push([`settings-${name}`, await run(`settings-${name}`, theme, slow, "flicker-settings")]);
   }
 const failed = results.filter(([, ok]) => !ok);
 console.log(`[flicker] ${failed.length ? `fail: ${failed.map(([n]) => n).join(", ")}` : "ok"} (pictures and frames in ${out})`);

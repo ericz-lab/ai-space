@@ -8,6 +8,8 @@
  *   quick-chat-preload.cjs    Quick Chat's window's bridge (src/preload/quick-chat.ts)
  *   renderer/shell/           the window's own page: index.html (with its CSP), shell.js, shell.css
  *                             (src/renderer/shell/), served at aispace-ui://shell/
+ *   renderer/settings/        the client's settings as a view over the new shell (src/renderer/settings/),
+ *                             served at aispace-ui://settings/
  *   renderer/shell/ball.*, pet.*  the desktop ornaments (src/renderer/overlay/), with overlay-preload.cjs
  *   renderer/panel/           the web panel (src/web/main.tsx and src/web/styles.css, unchanged):
  *                             panel.html, panel.js, panel.css, served at aispace-ui://space-<id>/
@@ -114,6 +116,8 @@ export async function buildElectron(opts: { minify?: boolean } = {}): Promise<st
   // The Develop page's Preview picker, run in an isolated world of a preview view (src/main/preview-views.ts); its stylesheet goes in as text.
   await bundle(join(src, "renderer", "preview-pick", "world.ts"), DIST, "preview-pick", { ...o, target: "browser", format: "iife", loader: { ".css": "text" } });
   await bundle(join(src, "renderer", "shell", "index.tsx"), shell, "shell", { ...o, target: "browser", format: "esm" });
+  await bundle(join(src, "renderer", "settings", "index.tsx"), join(DIST, "renderer", "settings"), "settings", { ...o, target: "browser", format: "esm" });
+  await cp(join(src, "renderer", "settings", "index.html"), join(DIST, "renderer", "settings", "index.html"));
   await bundle(join(src, "renderer", "panel", "entry.ts"), panel, "panel", { ...o, target: "browser", format: "esm" });
   await bundle(join(src, "renderer", "quick-chat", "index.tsx"), panel, "quick-chat", { ...o, target: "browser", format: "esm" });
   await cp(join(src, "renderer", "shell", "index.html"), join(shell, "index.html"));

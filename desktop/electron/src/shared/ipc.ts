@@ -16,6 +16,7 @@
 import type { Rect } from "./app-view.ts";
 import type { Connection } from "../core/connections.ts";
 import type { Settings, SettingsPatch } from "./settings.ts";
+import type { SectionItem, SettingsShow } from "./settings-view.ts";
 import type { ClientState } from "./state.ts";
 
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -44,6 +45,13 @@ export interface Invokes {
   "settings.set": (patch: SettingsPatch) => Result<Settings>;
   /** The client's section a panel's Settings page shows now (null: none), src/renderer/panel/settings-host.tsx; the window's page adds that panel's Space. */
   "clientSettings.shown": (section: string | null, conn?: string) => void;
+  /** The client's sections with their names and icons, as the window's page draws them: the new shell lists them (src/main/settings-view.ts). */
+  "clientSettings.items": (items: SectionItem[]) => void;
+  /** The settings view asks what to show, then says once it has drawn it. */
+  "clientSettings.open": () => SettingsShow | null;
+  "clientSettings.drawn": (turn: number) => void;
+  /** Tab went past an end of the settings view: the keyboard goes back to the page around it. */
+  "clientSettings.leave": (edge: "start" | "end") => void;
   /** A panel's `__panelHost.direct.confirm(targets)` (src/main/direct.ts): the ids of the Spaces whose direct site is this computer; the window's page adds that panel's Space first. */
   "direct.confirm": (conn: string, targets: unknown) => string[];
   "firstLaunch.connectLocal": () => void;
@@ -74,6 +82,9 @@ export interface Invokes {
 
 export interface Events {
   state: ClientState;
+  /** The settings view: another section to show, and the keyboard coming in at an end of it. */
+  "clientSettings.show": SettingsShow;
+  "clientSettings.enter": "start" | "end";
 }
 
 /**
@@ -81,7 +92,7 @@ export interface Events {
  * (src/preload/index.ts) passes these and no other. A push added to `Events` and not listed here, or
  * listed and not in `Events`, does not compile.
  */
-const EVENTS_LISTED: Record<keyof Events, true> = { state: true, preview: true };
+const EVENTS_LISTED: Record<keyof Events, true> = { state: true, preview: true, "clientSettings.show": true, "clientSettings.enter": true };
 export const EVENTS: ReadonlySet<string> = new Set(Object.keys(EVENTS_LISTED));
 
 export type Channel = keyof Invokes;

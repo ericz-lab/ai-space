@@ -32,6 +32,9 @@ export const shellUrl = (space: string, hash?: string | null) => `${origin(space
 /** The fragment of an app's page inside the shell (src/web/shell/route.ts). */
 export const appRoute = (id: string) => `/app/${encodeURIComponent(id)}`;
 
+/** The fragment of a section of the shell's Settings, a Space's or the client's (`client:voice`). */
+export const sectionRoute = (key: string) => `/settings/${encodeURIComponent(key)}`;
+
 /**
  * The window around the page, given to it to draw its top (src/web/shell/client-window.ts, whose attributes these are):
  * the client's bar goes once the page says how high its own head is. Null takes it back.
