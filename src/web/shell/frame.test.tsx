@@ -88,7 +88,7 @@ test("All shows a section per kind, new app and dashboard first, and filters eve
   const api = shell({ apps: [app("gems", { title: "Gems" }), app("todo", { title: "To-do" })], agents: [agent("space/director")], rail: ["app:todo"] });
   const page = (initialQuery: string) => draw(<All entries={list(api)} badges={{}} onOpen={noop} onPin={noop} entryMenu={() => []} openMenu={noop} onNewApp={noop} onNewDashboard={noop} initialQuery={initialQuery} />, api);
   const whole = page("");
-  for (const k of ["shell.apps", "shell.agents", "shell.dashboards", "shell.tools"] as const) expect(whole).toContain(`<h2>${translate("en", k)}</h2>`);
+  for (const k of ["shell.apps", "shell.agents", "shell.dashboards", "shell.tools"] as const) expect(whole).toContain(`<h2>${translate("en", k)}<`);
   expect(whole.indexOf(translate("en", "shell.newApp"))).toBeLessThan(whole.indexOf("#/app/gems"));
   const some = page("gem");
   expect(some).toContain("#/app/gems");

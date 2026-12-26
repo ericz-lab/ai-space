@@ -53,7 +53,10 @@ export default function All({ entries, badges, onOpen, onPin, entryMenu, openMen
           if (!list.length && !add) return null;
           return (
             <section key={s.kind} className="sh-group" aria-label={t(s.label)}>
-              <h2>{t(s.label)}</h2>
+              <h2>
+                {t(s.label)}
+                {list.length > 0 && <small>{list.length}</small>}
+              </h2>
               <ul className={`sh-grid ${s.kind}`}>
                 {add && (
                   <li className="sh-tile">
