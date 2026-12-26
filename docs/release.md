@@ -191,6 +191,12 @@ developer. Skipping signing instead leaves Electron's linker signature, which do
 packaged bundle, and macOS then calls the downloaded app damaged (v0.4.4). The ad-hoc build turns
 the hardened runtime off: its library validation refuses Electron's framework without a team.
 
+The six secrets are also all that the client's own update is missing on a Mac
+([electron-desktop.md](electron-desktop.md#updates)). It works without them, but macOS asks for the
+microphone and Accessibility again after each update; signed by one team, every later version keeps
+them. No code changes with it. Keep the same team afterwards: a client signed by one never takes
+a release of another, or an unsigned one, by itself.
+
 The Windows jobs read two more, in the same environment; neither exists yet, so the Windows
 installer is unsigned:
 

@@ -1606,10 +1606,8 @@ The native Mac client had these, and this client does not (yet):
 - **Screens kept per computer** and **the main window's size and place remembered**: here the
   screens are the Space's, and the window opens at 1280 × 820 each time.
 
-The native Linux and Windows clients also had Mark as Read and Done buttons on notifications, an
-update offer (Windows: a newer `.exe` replaced the installed one) where this client has none yet
-([Releases and updates](#releases-and-updates)), the Windows jump list, and on Linux
-Settings › Peer (a hub token and an SSH reverse tunnel).
+The native Linux and Windows clients also had Mark as Read and Done buttons on notifications, the
+Windows jump list, and on Linux Settings › Peer (a hub token and an SSH reverse tunnel).
 
 ## Testing
 
@@ -1876,33 +1874,83 @@ Windows on Arm runs it emulated, there is no arm64 build since the release after
 `ai-space-desktop-<version>-<os>-<arch>…` ([release.md](release.md#ai-space-desktop)), each with the
 Server of the same commit inside. The GitHub Release carries each file under that name only; the
 names without the version, `ai-space-desktop-<os>-<arch>.<ext>`, exist on the R2 mirror's
-`releases/latest/` ([release.md](release.md#the-r2-mirror)). The Mac `.zip` is not published: it is
-what an auto-update downloads, and comes back with step 2 below. Its `package.json` carries the repository's version,
+`releases/latest/` ([release.md](release.md#the-r2-mirror)). macOS also has a `.zip`, which an
+installed client updates itself from. The package's `package.json` carries the repository's version,
 rewritten by `bun run set-version` with the other copies.
 
-**Updates.** A newer client brings a newer Server, which it installs over the one it manages
-([Upgrades](#upgrades)). The client itself does not update itself yet. The plan, in two steps:
+### Updates
 
-1. **"A newer version is available"** in Settings › Desktop Client › About (to build in `src/main/features/`,
-   with its words and its section):
-   - It reads the latest release's `manifest.json`: `https://bucket.ai-space.me/releases/latest/manifest.json`
-     first, `https://github.com/ericz-lab/ai-space/releases/latest/download/manifest.json` when the
-     mirror does not answer. No token, no cookies, no Space involved.
-   - When: once at start, then every 24 hours, and on "Check Now" in About. A failure is logged and
-     shown in About as "Could not check", never as a dialog.
-   - Newer: the manifest's `version` is a higher x.y.z than the client's own (`ctx.version`); a
-     client whose version has a `-` suffix (a `-dev.<sha>` build) never offers one.
-   - The file: the manifest's artifact whose `stable` is `ai-space-desktop-<os>-<arch>.<ext>`, and
-     its `name` (the versioned one) is what is downloaded. `<ext>` is `.dmg` on macOS, `.exe` on
-     Windows (x64; Windows on Arm runs the x64 one), and on Linux `.AppImage` when the client runs
-     from one (`APPIMAGE` is set), else `.tar.gz`. GitHub has no file under the `stable` name.
-   - What it does: About shows "AI Space Desktop <version> is available" with Download, which opens
-     the file's URL in the browser: the mirror's `releases/v<version>/<name>` when the manifest came
-     from the mirror, else `https://github.com/ericz-lab/ai-space/releases/download/v<version>/<name>` (`shell.openExternal`); nothing is downloaded or
-     replaced by the client. With Settings' tray on, the tray menu gets the same item.
-   - Words in en and zh; a test against a manifest fixture for each system.
-2. **electron-updater** later, once the Mac build is signed and notarized (Squirrel.Mac refuses an
-   unsigned app). electron-builder already writes what it needs (`latest-mac.yml`, `latest.yml`,
-   `latest-linux.yml` and `.blockmap`s next to the files, and the Mac `.zip`, which releases after
-   0.4.1 no longer publish); `release/electron.ts` copies only the installers today, so that step
-   brings the Mac `.zip` back, also publishes those files, and points the updater at the mirror. Linux updates only the AppImage; the tarball stays manual.
+The client updates itself (`src/main/features/update.ts`, `src/main/update/`; the rules are
+`src/core/update.ts`). It is its own updater, not Electron's: Squirrel.Mac refuses an app without a
+Developer ID, and this needs no new dependency.
+
+**What the person sees.** Nothing until a newer version is there, checked and ready. Then the foot of
+the shell's rail has one line, **Restart to update**
+([unified-shell.md](unified-shell.md#updates)); a press puts the new version in place and starts it on
+the page the old one was on. Left alone, it is put in place when the client is next quit. When a turn,
+a dictation or a Live Desk session is under way, a press asks once, in the same place. The client never
+restarts by itself. Settings › Desktop Client › General has its version, what is going on or why it
+came to nothing, the one thing to do about it, and **Download updates automatically** (on by
+default; off, it still looks, and Download fetches). There are no dialogs.
+
+**Looking.** Fifteen seconds after the client came up, then every four hours, half an hour after a
+look that failed, and on Check Now. It reads `releases/latest/manifest.json` on the mirror, then
+GitHub's when the mirror does not answer, and takes the artifact whose `stable` name is this system's
+(`name`, the versioned one, is what is downloaded). The requests go through an Electron session of
+their own, in memory: no cookie, token, cache or sign-in, and a user agent of only
+`ai-space-desktop`; the system's proxy applies. Every address, redirects included, must be https.
+
+**Which copy updates itself.**
+
+| The client | What it does |
+| --- | --- |
+| The Mac app, in a folder it may write to | Replaced by the release's `.zip` |
+| Windows, installed by the installer | The release's `.exe`, run silently over it |
+| Linux, an AppImage in a folder it may write to | Replaced by the new AppImage |
+| The Linux tarball; a folder it may not write to; the Mac app run from its disk image, or from the temporary place macOS moves a downloaded app to; a Windows copy without its uninstaller | "A newer version is available", why it is not installed, and Download |
+| A `-dev.<sha>` build, a run from source | Never looks |
+
+**What is checked before anything moves**, all of it before the update is offered: the size and
+SHA-256 of the manifest; the version, a plain and higher x.y.z; and on macOS the bundle's id and
+version, its signature (`codesign --verify --deep --strict`), and who signed it. A client signed by a
+team takes only a version that meets its own designated requirement, the rule by which macOS keeps the
+microphone and Accessibility grants; anything else, an unsigned release first of all, is only
+offered as a download. A client signed ad hoc has no such rule and takes what the manifest names. On
+Windows a signed client takes only an installer of its own publisher. Then the new version is run
+once with `--update-probe` on files of its own: a page must load in a window nobody sees. A version
+that fails is not offered, and is not downloaded again by itself.
+
+**The swap** (macOS and the AppImage). The new version waits in `.<name>.update/` beside the client, on
+the same volume, so moving it is a rename. The quitting client starts a copy of
+`native/posix/swap.sh` and ends. The script waits for that process to end, moves the client to
+`previous`, the new one to its place, and after a press starts it. The new client says that it is up
+once its window's page has loaded (`<config>/update/up`), and then removes `previous`.
+
+- It does not come up in two minutes, or ends at once: the script puts the version before back and
+  starts it.
+- After a normal quit nobody waits, so the new client counts its own starts before anything else
+  (`src/main/update/begin.ts`): at the third without having come up it puts the version before back.
+- A move that fails leaves the client as it was. A version that failed is remembered, said in
+  Settings, and not tried again by itself.
+
+Windows' installer replaces the files in place, so nothing is put back there.
+
+**The Server inside** the new version is not the updater's: the new client installs it as any newer
+client does ([Upgrades](#upgrades)). While that is under way the client offers no restart and a quit
+swaps nothing, so the two never run at once. A client that was put back carries an older Server, which
+is never installed over a newer one.
+
+**Without a Developer ID certificate** (as releases are today) each Mac version is signed ad hoc, so
+to macOS every one is another app: the update works, but the microphone, Accessibility and screen
+recording have to be allowed again after it. With the certificate set
+([release.md](release.md#signing-secrets)) the same code carries the grants over, and nothing here
+changes. A client on an ad-hoc version takes the first signed one by itself; one signed by hand with
+another certificate is offered the download.
+
+**Trying it.** `--update-from=<url>` looks at another place laid out as the mirror is (https, or http on
+this computer), `--update-every=<ms>` looks more often. `bun dev/update-drive.ts` updates a real Mac
+client, a throwaway copy of the packaged one with an id of its own: a press, a quit, a version that
+ends at its start after each, one that cannot start, a wrong checksum, a truncated download, no
+connection, a folder without the right to write, and with two signing identities the rules on teams.
+Windows' installer and the AppImage are covered by unit tests of their rules only
+(`src/main/update/update.test.ts`, where a shell script stands in for the AppImage).

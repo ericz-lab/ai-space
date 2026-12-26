@@ -114,6 +114,17 @@ How the shell looks, what its rail and start page show, and what stands in four 
 - **Start** is a question and a box to write in, for the Space's assistant or another agent, with the project and the machine under it ([the start](#as-built-the-start)) and a few shortcuts. The list of agents begins with the five the person uses most (how many conversations, and how lately, on every machine; the assistant and the chosen one are always there); "More" shows the rest. Icons keep their colours there, since they are what tells fifty agents apart.
 - **Clients** show this same page, so a Server update changes them all; what is native in each is in its own document ([electron-desktop.md](electron-desktop.md), [iOS](../mobile/ios/README.md), [Android](../mobile/android/README.md)).
 
+### Updates
+
+One quiet line stands over the rail's foot when an update waits, in a row of its own so nothing of the foot moves; in a narrow rail it is its icon (`src/web/shell/UpdatePill.tsx`). There is nothing else to say an update is there, and nothing at all without one.
+
+- **Restart to update**, in the desktop client only: its next version is downloaded and checked ([electron-desktop.md](electron-desktop.md#updates)). The client says so in an attribute of the document, `data-client-update`, and a press is the link `aispace://update`.
+- **Refresh to update**, in a browser and in every client: the Server serves a newer build of this page than the one that is open. The page knows by the names of its files, which Bun makes from their content: it reads its own address again when the news stream comes back (a Server that was updated drops it), when the page is shown again and every ten minutes (`build-watch.ts`). A development Server names no files, so nothing is said there.
+
+When both wait only the first shows: the client's restart loads the page anyway.
+
+What is typed in a message box is kept in the browser, and saved at once before the page goes (`src/web/leaving.ts`). Messages that wait for a turn to end are known to the page alone, so with any of those a press asks first, in the line's own place; so it does when the client says a restart would cut off a turn, a dictation or a Live Desk session. The question goes away by itself after a few seconds.
+
 ### Where each one opens
 
 One page, `index.html`, answers `/`, `/next` and `/classic`, and `src/web/front.ts` decides which front end it draws before the first render:
