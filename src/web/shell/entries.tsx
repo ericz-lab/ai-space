@@ -6,7 +6,6 @@
 import type { ConversationView } from "../../space/conversations/types.ts";
 import { type DashboardView, boardTitle } from "../../space/dashboards/types.ts";
 import { BUILTIN_MARKS, markOfIcon } from "../../space/agents/builtin-marks.ts";
-import { BUILTIN_ICONS, type BuiltinIcons } from "../../space/panel/builtin-icons.ts";
 import type { AgentInfo, AppInfo } from "../api.ts";
 import { type AgentGroup, groupAgents, groupKeyOf, preferredMachine } from "../agent-groups.ts";
 import { Glyph, type GlyphName } from "../Glyph.tsx";
@@ -66,9 +65,9 @@ const dashboardEntry = (d: DashboardView, lang: Lang): Entry => ({ ref: `dashboa
 /** The tasks list has no tile in the old panel, so it is named here. */
 const toolTitle = (name: Tool | "inbox" | "settings"): Key => (isBuiltin(name) ? BUILTIN_PAGES[name].title : "tasks.title");
 
-export function toolEntry(name: Tool | "inbox" | "settings", builtins: BuiltinIcons, t: (k: Key) => string): Entry {
+export function toolEntry(name: Tool | "inbox" | "settings", t: (k: Key) => string): Entry {
   const title = toolTitle(name);
-  return { ref: `builtin:${name}`, kind: "tool", id: name, title: t(title), names: [...keyTexts(title), name], text: `${isBuiltin(name) ? searchKeyText(title, BUILTIN_PAGES[name].blurb) : searchKeyText(title)} ${name}`, route: name === "inbox" || name === "settings" ? { at: name } : { at: "tool", name }, icon: isBuiltin(name) ? builtins[name] : "", fallback: "" };
+  return { ref: `builtin:${name}`, kind: "tool", id: name, title: t(title), names: [...keyTexts(title), name], text: `${isBuiltin(name) ? searchKeyText(title, BUILTIN_PAGES[name].blurb) : searchKeyText(title)} ${name}`, route: name === "inbox" || name === "settings" ? { at: name } : { at: "tool", name }, icon: "", fallback: "" };
 }
 
 const settingsEntry = (s: SettingsSection, t: (k: Key) => string): Entry => ({ ref: `settings:${s}`, kind: "settings", id: s, title: t(SECTION_LABEL[s]), names: keyTexts(SECTION_LABEL[s]), text: searchKeyText(SECTION_LABEL[s], "settings.title"), route: { at: "settings", section: s }, icon: "", fallback: "" });
@@ -78,7 +77,7 @@ export const pageOfAll = (t: (k: Key) => string): Entry => ({ ref: "builtin:all"
 
 export const talkEntry = (c: ConversationView, untitled: string): Entry => ({ ref: `talk:${c.id}`, kind: "talk", id: c.id, title: talkTitle(c) || untitled, names: [c.title], text: `${c.title} ${c.agent} ${c.app ?? ""}`, route: { at: "talk", id: c.id }, ...(c.machine ? { peer: c.machine } : {}), icon: "", fallback: "" });
 
-export type EntryLists = { apps: AppInfo[]; agents: AgentInfo[]; dashboards: DashboardView[]; builtins: BuiltinIcons };
+export type EntryLists = { apps: AppInfo[]; agents: AgentInfo[]; dashboards: DashboardView[] };
 
 /** What the rail can hold and All shows: apps, agents, dashboards and tools, the Inbox and Settings last (the rail's foot has them). */
 export function entries(lists: EntryLists, lang: Lang, t: (k: Key) => string): Entry[] {
@@ -86,9 +85,9 @@ export function entries(lists: EntryLists, lang: Lang, t: (k: Key) => string): E
     ...lists.apps.map((a) => appEntry(a, lang)),
     ...listedAgents(lists.agents, lists.apps).map((g) => agentEntry(g, lang)),
     ...lists.dashboards.map((d) => dashboardEntry(d, lang)),
-    ...TOOLS.map((x) => toolEntry(x, lists.builtins, t)),
-    toolEntry("inbox", lists.builtins, t),
-    toolEntry("settings", lists.builtins, t),
+    ...TOOLS.map((x) => toolEntry(x, t)),
+    toolEntry("inbox", t),
+    toolEntry("settings", t),
   ];
 }
 
@@ -126,8 +125,8 @@ export const AgentGlyph = ({ name }: { name: string }) => (
 );
 
 const TOOL_GLYPHS: Record<Tool | "inbox" | "settings" | "all", GlyphName> = { all: "grid", store: "store", orders: "goal", develop: "branch", pages: "web", shortcuts: "keyboard", terminal: "bash", desktop: "screen", tasks: "calendar", inbox: "inbox", settings: "sliders" };
-/** A tool that an icon pack covers shows the pack's picture. */
-const toolGlyph = (id: string, icon: string): GlyphName | undefined => (!icon || Object.values<string>(BUILTIN_ICONS).includes(icon) ? Object.entries(TOOL_GLYPHS).find(([k]) => k === id)?.[1] : undefined);
+/** Always the drawing, whatever the icon pack holds: a pack that covers two tools of eight would set those two apart. */
+const toolGlyph = (id: string): GlyphName | undefined => Object.entries(TOOL_GLYPHS).find(([k]) => k === id)?.[1];
 
 /** The panel's own things (dashboards, tools, built-in agents) are line drawings in the text's colour; only an app brings a picture. */
 function Drawing({ entry: e }: { entry: Pick<Entry, "kind" | "id" | "icon" | "fallback"> }) {
@@ -135,7 +134,7 @@ function Drawing({ entry: e }: { entry: Pick<Entry, "kind" | "id" | "icon" | "fa
   if (e.kind === "talk") return <Glyph name="topics" size={16} />;
   if (e.kind === "settings" && e.id.includes(":")) return hostIcon(e.icon);
   if (e.kind === "settings") return <SectionIcon name={e.id as SettingsSection} />;
-  const tool = e.kind === "tool" ? toolGlyph(e.id, e.icon) : undefined;
+  const tool = e.kind === "tool" ? toolGlyph(e.id) : undefined;
   if (tool) return <Glyph name={tool} size={16} weight={1.3} />;
   const mark = e.kind === "agent" ? markOfIcon(e.icon) : undefined;
   return mark ? <AgentGlyph name={mark} /> : null;

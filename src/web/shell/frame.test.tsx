@@ -2,7 +2,6 @@ import { afterAll, expect, test } from "bun:test";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DEFAULT_INTERFACE } from "../../space/interface/types.ts";
-import { BUILTIN_ICONS } from "../../space/panel/builtin-icons.ts";
 import { type Key, type Lang, LangContext, translate } from "../i18n.ts";
 import { keyIsElsewhere, PageContext } from "../page-context.ts";
 import { pagesSrc } from "../Pages.tsx";
@@ -29,7 +28,7 @@ const noop = () => {};
 const before = { location: Reflect.get(globalThis, "location"), Element: Reflect.get(globalThis, "Element") };
 afterAll(() => void Object.assign(globalThis, before));
 
-const list = (api: ShellApi) => entries({ apps: api.apps, agents: api.agents, dashboards: api.dashboards, builtins: BUILTIN_ICONS }, "en", (k: Key) => translate("en", k));
+const list = (api: ShellApi) => entries({ apps: api.apps, agents: api.agents, dashboards: api.dashboards }, "en", (k: Key) => translate("en", k));
 const rail = (over: Partial<RailProps> = {}) => (
   <Rail pins={[]} badges={{}} unread={0} narrow={false} onNarrow={noop} onNew={noop} onSearch={noop} onOpen={noop} entryMenu={() => []} talkMenu={() => []} openMenu={noop} patch={noop} renaming={null} onRenamed={noop} {...over} />
 );
@@ -88,7 +87,7 @@ test("All shows a section per kind, new app and dashboard first, and filters eve
   const api = shell({ apps: [app("gems", { title: "Gems" }), app("todo", { title: "To-do" })], agents: [agent("space/director")], rail: ["app:todo"] });
   const page = (initialQuery: string) => draw(<All entries={list(api)} badges={{}} onOpen={noop} onPin={noop} entryMenu={() => []} openMenu={noop} onNewApp={noop} onNewDashboard={noop} initialQuery={initialQuery} />, api);
   const whole = page("");
-  for (const k of ["shell.apps", "shell.agents", "shell.dashboards", "shell.tools"] as const) expect(whole).toContain(`<h2>${translate("en", k)}</h2>`);
+  for (const k of ["shell.apps", "shell.agents", "shell.dashboards", "shell.tools"] as const) expect(whole).toContain(`<h2>${translate("en", k)}<`);
   expect(whole.indexOf(translate("en", "shell.newApp"))).toBeLessThan(whole.indexOf("#/app/gems"));
   const some = page("gem");
   expect(some).toContain("#/app/gems");

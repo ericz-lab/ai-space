@@ -294,7 +294,7 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
 
   // ---------------------------------------------------------------- the entries and what is done to them
 
-  const list = useMemo(() => allEntries({ apps, agents, dashboards, builtins: data.builtins }, lang, t), [apps, agents, dashboards, data.builtins, lang]);
+  const list = useMemo(() => allEntries({ apps, agents, dashboards }, lang, t), [apps, agents, dashboards, lang]);
   const pins = useMemo(() => pinnedEntries(rail, list, agents), [rail, list, agents]);
   const found = useMemo(() => [...list, pageOfAll(t), ...settingsEntries(settings.sections, t), ...(clientSettings ? clientEntries(clientSettings.group) : [])], [list, settings.sections.length, clientSettings, lang]);
   const counts: Record<string, number> = { "builtin:store": badges.storeUpdates, "builtin:develop": badges.developWaiting, "builtin:inbox": badges.inbox?.unread ?? 0 };
@@ -529,7 +529,6 @@ export default function Shell({ onLang }: { onLang: (lang: Lang) => void }) {
                 go={go}
                 onClose={openNew}
                 run={run}
-                icons={data.builtins}
                 onInbox={badges.setInbox}
                 onStoreChange={storeChanged}
                 openUrl={(name) => linkOf(apps.find((a) => a.name === name && !a.peer && !a.connection))}

@@ -9,7 +9,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConversationMachine, ConversationPatch, ConversationView } from "../../space/conversations/types.ts";
 import { type DashboardView, dashboardItem } from "../../space/dashboards/types.ts";
 import { type Decoder, array, boolean, decodeValue, fields, lenient, nullable, number, object, oneOf, optional, string } from "../../space/decode.ts";
-import { BUILTIN_ICONS, type BuiltinIcons } from "../../space/panel/builtin-icons.ts";
 import { type AgentInfo, type AppInfo, getJson, sendJson } from "../api.ts";
 import { pollWhileVisible } from "../poll.ts";
 import { watchWhileVisible } from "../watch-stream.ts";
@@ -73,7 +72,6 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function useShellData() {
   const [apps, setApps] = useState<AppInfo[]>([]);
-  const [builtins, setBuiltins] = useState<BuiltinIcons>(BUILTIN_ICONS);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [conversations, setConversations] = useState<ConversationView[]>([]);
   const [machines, setMachines] = useState<ConversationMachine[]>([]);
@@ -89,9 +87,8 @@ export function useShellData() {
   const [failed, setFailed] = useState<string | null>(null);
 
   const readApps = () =>
-    getJson<{ apps: AppInfo[]; builtins?: Partial<BuiltinIcons> }>("/api/apps").then((d) => {
+    getJson<{ apps: AppInfo[] }>("/api/apps").then((d) => {
       setApps(d.apps);
-      if (d.builtins) setBuiltins({ ...BUILTIN_ICONS, ...d.builtins });
       return d.apps;
     });
   // Each read has a number: an answer older than the list shown (or than a change made here) is dropped.
@@ -235,6 +232,6 @@ export function useShellData() {
     }
   }, []);
 
-  return { apps, builtins, agents, conversations, machines, dashboards, rail, loaded, listed, returns, failed, setFailed, setRail, reload, patch, addDashboard };
+  return { apps, agents, conversations, machines, dashboards, rail, loaded, listed, returns, failed, setFailed, setRail, reload, patch, addDashboard };
 }
 

@@ -5,7 +5,6 @@
  * panel keeps it; a remote screen ends with its page.
  */
 import { type ReactNode, useEffect, useState } from "react";
-import type { BuiltinIcons } from "../../space/panel/builtin-icons.ts";
 import type { InboxSummary } from "../api.ts";
 import type { CatalogChange } from "../AppCatalog.tsx";
 import Develop from "../develop/Develop.tsx";
@@ -38,7 +37,6 @@ export type ToolProps = {
   onStoreChange: (c: CatalogChange) => void;
   openUrl: (app: string) => string | undefined;
   /** The pictures of an icon pack, by tool. */
-  icons: BuiltinIcons;
   settings: Omit<Parameters<typeof Settings>[0], "open" | "onClose">;
 };
 
@@ -92,7 +90,7 @@ export default function ToolView({ route, go, ...p }: ToolProps & { route: Route
     <>
       {mounted.map((name) => (
         // Another sentence to run is another Shortcuts page: it reads its address once.
-        <PageContext.Provider key={name === "shortcuts" ? `${name} ${p.run}` : name} value={{ page: pageOf(name), search: name === "shortcuts" && p.run ? `?${new URLSearchParams({ run: p.run })}` : "", embedded: true, icon: <EntryIcon entry={toolEntry(name, p.icons, t)} /> }}>
+        <PageContext.Provider key={name === "shortcuts" ? `${name} ${p.run}` : name} value={{ page: pageOf(name), search: name === "shortcuts" && p.run ? `?${new URLSearchParams({ run: p.run })}` : "", embedded: true, icon: <EntryIcon entry={toolEntry(name, t)} /> }}>
           <div className={`sh-tool ${name}`} hidden={name !== shown} data-tool={name}>
             {window(name, name === shown)}
           </div>
