@@ -77,8 +77,10 @@ export function CardHead({ thing, onOpen }: { thing: Thing; onOpen?: () => void 
   );
 }
 
-export default function BoardCard({ item, thing, ready, flow, live, onLive }: {
+export default function BoardCard({ item, cell, thing, ready, flow, live, onLive }: {
   item: Pick<DashboardItem, "ref" | "w" | "h">;
+  /** The size of a cell, when it is not the usual. */
+  cell?: { w: number; h: number } | undefined;
   thing: Thing | undefined;
   /** The lists were read, so a thing that is not there is away. */
   ready: boolean;
@@ -107,7 +109,7 @@ export default function BoardCard({ item, thing, ready, flow, live, onLive }: {
   const open = route ? () => shell.go(route) : undefined;
   switch (ref.kind) {
     case "widget":
-      return <WidgetCard id={ref.id} {...(flow ? {} : drawnFor(item.w, item.h))} />;
+      return <WidgetCard id={ref.id} {...(flow ? {} : drawnFor(item.w, item.h, cell))} />;
     case "component":
       return (
         <div className="bd-sheet bd-made">
