@@ -40,8 +40,8 @@ type Ground = {
   near: (e: { clientX: number; clientY: number }) => void;
   /** A key moved this card. */
   show: (i: Placed) => void;
-  /** The carried card goes with the pointer, kept within this, and its place shows under it; without it the card itself goes step by step. */
-  loose?: (b: PxBox) => PxBox;
+  /** The carried or `pulled` card goes with the pointer, kept within this, and its place shows under it; without it the card itself goes step by step. */
+  loose?: (b: PxBox, pulled: boolean) => PxBox;
 };
 
 /** Where a drag is the control's own. */
@@ -62,7 +62,7 @@ export function useCards({ items: given, editing, onChange, say, nameOf }: Cards
   const busy = (on: boolean) => ground.win.current?.classList.toggle("busy", on);
 
   /** Follows a drag that changes a card: `to` gives the cards as they would be, and the box it is pulled to. */
-  const carry = (e: PointerEvent, id: string, held: boolean, to: (items: Placed[], p: Point) => { items: Placed[]; box: PxBox }) => {
+  const carry = (e: PointerEvent, id: string, held: boolean, pulled: boolean, to: (items: Placed[], p: Point) => { items: Placed[]; box: PxBox }) => {
     const from = { x: e.clientX, y: e.clientY }, was = now.current.items, z = pageZoom();
     let last: Point | null = null;
     const start = () => {
@@ -76,7 +76,7 @@ export function useCards({ items: given, editing, onChange, say, nameOf }: Cards
       near(m);
       last = point(m);
       const next = to(was, last);
-      setTrial({ id, items: next.items, box: loose?.(next.box) });
+      setTrial({ id, items: next.items, box: loose?.(next.box, pulled) });
     };
     follow(
       e.pointerId,
@@ -117,7 +117,7 @@ export function useCards({ items: given, editing, onChange, say, nameOf }: Cards
     const p = ground.point(e), b = boxOf(item, cell);
     const pulled = !!target.closest(".bd-resize");
     if (pulled) e.preventDefault();
-    carry(e, item.id, touch && !pulled, pulled
+    carry(e, item.id, touch && !pulled, pulled, pulled
       ? (all, q) => {
           const width = q.x - b.left, height = q.y - b.top;
           return { items: size(all, item.id, (width + CARD_GAP) / cell.w, (height + CARD_GAP) / cell.h), box: { ...b, width, height } };

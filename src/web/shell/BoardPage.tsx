@@ -53,13 +53,10 @@ export default function BoardPage({ ref, ...props }: CardsProps & { ref: Ref<Pag
       if (by) win.current!.scrollBy(0, by);
     },
     show: (i) => (moved.current = i.id),
-    loose: (b) => ({
-      ...b,
-      left: Math.max(0, Math.min(width - b.width, b.left)),
-      top: Math.max(0, Math.min(height, b.top)),
-      width: Math.max(cell.w / 2, Math.min(width - b.left, b.width)),
-      height: Math.max(cell.h / 2, b.height),
-    }),
+    loose: (b, pulled) =>
+      pulled
+        ? { ...b, width: Math.max(cell.w / 2 - CARD_GAP, Math.min(width - b.left, b.width)), height: Math.max(cell.h - CARD_GAP, b.height) }
+        : { ...b, left: Math.max(0, Math.min(width - b.width, b.left)), top: Math.max(0, Math.min(height, b.top)) },
   });
   const { items, trial, carrying, again, take } = cards;
   const height = Math.max(0, ...items.map((i) => (i.y + i.h) * cell.h - CARD_GAP));
