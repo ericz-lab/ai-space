@@ -1,5 +1,7 @@
 /** The assistant widget's own words, in the page's language (docs/assistant.md#the-widget). The reply's steps use the panel's (messages.ts). */
 
+import { en as micEn, zh as micZh } from "../shell/strings/mic.ts";
+
 const en = {
   close: "Close",
   newConversation: "New conversation",
@@ -27,6 +29,8 @@ const en = {
   micListening: "Listening…",
   micTranscribing: "Transcribing…",
   micFailed: "Dictation failed: {msg}",
+  micBlocked: micEn["mic.browser"],
+  micRefused: micEn["mic.refused"],
   thisConversation: "This conversation",
   currentPage: "Current page",
   pageWillShare: "This page goes with your first message",
@@ -95,6 +99,8 @@ const zh: Record<Key, string> = {
   micListening: "正在听…",
   micTranscribing: "正在转写…",
   micFailed: "语音输入失败：{msg}",
+  micBlocked: micZh["mic.browser"],
+  micRefused: micZh["mic.refused"],
   thisConversation: "本会话",
   currentPage: "当前页面",
   pageWillShare: "第一句会带上这个页面",

@@ -6,6 +6,7 @@
 
 import { en as boardEn, zh as boardZh } from "./shell/strings/board.ts";
 import { en as interfaceEn, zh as interfaceZh } from "./shell/strings/interface.ts";
+import { en as micEn, zh as micZh } from "./shell/strings/mic.ts";
 import { en as permsEn, zh as permsZh } from "./shell/strings/perms.ts";
 import { en as shellEn, zh as shellZh } from "./shell/strings/shell.ts";
 import { en as talkEn, zh as talkZh } from "./shell/strings/talk.ts";
@@ -25,6 +26,7 @@ const en = {
   ...talkEn,
   ...boardEn,
   ...permsEn,
+  ...micEn,
   ...interfaceEn,
   "packages.runtime.static": "Static page · no process",
   "packages.runtime.idle": "On demand · idle",
@@ -2539,6 +2541,7 @@ const zh: Record<Key, string> = {
   ...talkZh,
   ...boardZh,
   ...permsZh,
+  ...micZh,
   ...interfaceZh,
   "packages.runtime.static": "静态页面 · 无进程",
   "packages.runtime.idle": "按需运行 · 空闲",
