@@ -188,6 +188,8 @@ export const liveDeskFeature: Feature = {
       log: ctx.log,
     });
 
+    ctx.busy.add(() => desk.running);
+
     function need(conn: string) {
       const sp = ctx.spaces.get(conn);
       if (!sp) throw new Error("the Space is no longer saved");

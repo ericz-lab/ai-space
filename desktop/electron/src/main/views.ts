@@ -128,6 +128,8 @@ export type ViewsOptions = {
   /** The window's top as the Space's shell is to draw it; null while the bar stays. */
   shellWindow: (connId: string) => ReturnType<FollowOptions["window"]>;
   shellMic: FollowOptions["mic"];
+  /** The client's next version, for every page of a shell. */
+  shellUpdate: FollowOptions["update"];
   shellSaid: (connId: string, ...said: Parameters<FollowOptions["said"]>) => void;
   /** An address of the Space or one of its apps: a frame there gets what the app's own tab would. */
   ofSpace: (connId: string, url: string) => boolean;
@@ -250,6 +252,11 @@ export class Views {
   /** The system's word on the microphone changed: each shell's page has it again. */
   shellMic(): void {
     for (const t of this.shells.values()) t.shell?.mic();
+  }
+
+  /** The client's next version waits, or a restart was asked about: every shell shows it. */
+  shellTold(): void {
+    for (const t of this.all()) t.shell?.told();
   }
 
   /** How large the Space's shell is drawn. */
@@ -780,7 +787,7 @@ export class Views {
     const wc = view.webContents;
     const leave = (url: string) => (/^https?:/i.test(url) ? this.o.openLink(space.conn.id, url) : this.o.openExternal(url));
     if (t.shell) {
-      tab.shell = followShell(wc, { space: space.conn.url, connId: space.conn.id, wants: this.o.shellWants, window: () => (t.id === SHELL_TAB ? this.o.shellWindow(space.conn.id) : null), mic: this.o.shellMic, said: (...said) => this.o.shellSaid(space.conn.id, ...said) });
+      tab.shell = followShell(wc, { space: space.conn.url, connId: space.conn.id, wants: this.o.shellWants, window: () => (t.id === SHELL_TAB ? this.o.shellWindow(space.conn.id) : null), mic: this.o.shellMic, update: this.o.shellUpdate, said: (...said) => this.o.shellSaid(space.conn.id, ...said) });
       this.shellRules(space, tab, wc, leave);
     } else this.appRules(space, tab, wc, t, leave);
     this.tintOf(tab, wc);

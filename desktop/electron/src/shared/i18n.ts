@@ -23,12 +23,13 @@ import * as quickChat from "./strings/quick-chat.ts";
 import * as quickOrder from "./strings/quick-order.ts";
 import * as shotEditor from "./strings/shot-editor.ts";
 import * as tray from "./strings/tray.ts";
+import * as update from "./strings/update.ts";
 import * as voice from "./strings/voice.ts";
 
 export type { Lang };
 
 /** Each feature's words: `import * as <name> from "./strings/<name>.ts"` above and one entry here. */
-const FEATURE_STRINGS = [client, quickChat, quickOrder, shotEditor, notifications, downloads, tray, voice, liveDesk, floatingBall, deskPet, localSpace, permissionHelper, mic] as const;
+const FEATURE_STRINGS = [client, quickChat, quickOrder, shotEditor, notifications, downloads, tray, voice, liveDesk, floatingBall, deskPet, localSpace, permissionHelper, mic, update] as const;
 
 type TableKey = (typeof FEATURE_STRINGS)[number] extends infer T ? (T extends { en: infer E } ? keyof E : never) : never;
 export type Key = CoreKey | TableKey;

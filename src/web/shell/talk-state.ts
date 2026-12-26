@@ -6,6 +6,7 @@ import { type SessionView, type Turn, type TurnSettings, startChat, startTurn } 
 import { joinTurns } from "../develop/develop-composer-rules.ts";
 import type { DevTurn } from "../develop/develop-turns.ts";
 import { sendJson } from "../api.ts";
+import { atRisk } from "../leaving.ts";
 import { agentPath, followRun } from "../run-follow.ts";
 import { browserStorage, type KV, storedIn } from "../storage.ts";
 
@@ -60,6 +61,7 @@ type Known = {
 const EMPTY: Known = { ended: [], over: new Set(), queue: [] };
 const known = new Map<string, Known>();
 const listeners = new Set<() => void>();
+atRisk(() => [...known.values()].some((k) => k.queue.length > 0));
 
 export const knownOf = (key: string): Known => known.get(key) ?? EMPTY;
 function put(key: string, patch: Partial<Known>): void {

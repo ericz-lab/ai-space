@@ -75,8 +75,9 @@ jobs:
     timeout-minutes: 60
     # The signing secrets (docs/release.md#signing-secrets).
     environment: release
+    outputs:
+      notarized: ${{ steps.signing.outputs.notarized }}
     env:
-      MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
       APPLE_ID: ${{ secrets.APPLE_ID }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
@@ -118,24 +119,32 @@ jobs:
             ~/AppData/Local/electron-builder/Cache
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/electron/bun.lock') }}
       - name: signing keychain
+        id: signing
         uses: ./.github/actions/macos-signing
         with:
           p12-base64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           p12-password: ${{ secrets.MACOS_CERT_PASSWORD }}
           identity: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          self-signed-p12-base64: ${{ secrets.MACOS_SELF_SIGNED_P12_BASE64 }}
+          self-signed-password: ${{ secrets.MACOS_SELF_SIGNED_PASSWORD }}
+          self-signed-identity: ${{ secrets.MACOS_SELF_SIGNED_IDENTITY }}
       - name: package
-        # Signed ad hoc (named -unsigned) unless the keychain step set SIGN_IDENTITY; then Developer ID, notarized. Both are verified.
+        # Signed as the keychain step says: with a Developer ID and notarized, with the self-signed certificate,
+        # or ad hoc and named -unsigned. Verified, and a certificate that is none of RELEASE_SIGNERS fails here.
         timeout-minutes: 40
         run: bun release/electron.ts --out dist --arch ${{ matrix.arch }} </dev/null
       - uses: actions/upload-artifact@v4
         with:
           name: electron-macos-${{ matrix.arch }}
-          # The .dmg only: the .zip comes back with auto-update (docs/electron-desktop.md#releases-and-updates).
-          path: dist/*.dmg
+          # The .zip is what an installed client updates itself from (docs/electron-desktop.md#updates).
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.zip.blockmap
           if-no-files-found: error
       - name: remove keychain
-        if: always() && env.MACOS_CERT_P12_BASE64 != ''
-        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
+        if: always()
+        run: if [ -e "$RUNNER_TEMP/release.keychain-db" ]; then security delete-keychain "$RUNNER_TEMP/release.keychain-db"; fi
 
   electron-windows:
     name: desktop electron windows ${{ matrix.arch }}
@@ -313,7 +322,7 @@ jobs:
         run: cp release/get.sh dist/install.sh && cp release/get.ps1 dist/install.ps1
       - name: checksums and manifest
         # Refuses a file it does not know, a missing one, or a copy under a name without the version.
-        run: bun release/manifest.ts dist --version "${{ needs.version.outputs.version }}" --commit "$GITHUB_SHA" --run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+        run: bun release/manifest.ts dist --version "${{ needs.version.outputs.version }}" --commit "$GITHUB_SHA" --run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" ${{ needs.electron-macos.outputs.notarized == 'true' && '--notarized' || '' }}
       - name: draft release
         env:
           GH_TOKEN: ${{ github.token }}

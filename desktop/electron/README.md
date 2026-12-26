@@ -16,6 +16,7 @@ bun release/electron.ts --dir                       # (from the root) the unpack
 bun release/electron.ts --check-payload desktop/electron/release   # only the check of the Server inside a package
 bun dev/fake-space.ts --mode=access   # (here) a stand-in Space on :8790 (modes: ready, access, builtin, not-a-space; --local, --app-origin, --files)
 bun dev/lifecycle.ts         # (here) a visible self-test: window, tray, menus, links, second launch, quit
+bun dev/update-drive.ts      # (here, a Mac, after packaging) the client updating itself, for real, on throwaway copies
 bun run desktop-selftest     # (here) the floating ball and the note's key with real input (--wayland on Linux)
 bun run flicker              # (here, a desktop) every change of page recorded frame by frame; fails on a flash
 bun run bar-tint             # (here, a desktop) the bar and the page recorded while an app turns its theme; fails when the bar lags

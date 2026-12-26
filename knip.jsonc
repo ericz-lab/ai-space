@@ -64,7 +64,8 @@
       // react and react-dom: tsconfig.json maps them to this folder's @types, so once its node_modules
       // are installed knip no longer sees them imported.
       // `electron` is the binary of the package of that name.
-      "ignoreDependencies": ["@xterm/addon-fit", "@xterm/xterm", "croner", "react", "react-dom"],
+      // scripts/sign-mac.cjs runs inside electron-builder and signs with the library electron-builder has.
+      "ignoreDependencies": ["@xterm/addon-fit", "@xterm/xterm", "croner", "react", "react-dom", "@electron/osx-sign", "app-builder-lib"],
       "ignoreBinaries": ["electron"]
     }
   },

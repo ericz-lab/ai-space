@@ -4,13 +4,16 @@
  * repository's version, named for the release (docs/release.md#ai-space-desktop):
  *
  *   ai-space-desktop-<version>-macos-<arch>[-unsigned].dmg   the app in a disk image (arm64, x64)
+ *   ai-space-desktop-<version>-macos-<arch>[-unsigned].zip   the same app, which an installed client
+ *                                                            updates itself from
+ *   …macos-<arch>[-unsigned].zip.blockmap                    the .zip's blocks, so that client fetches
+ *                                                            only what is new since its last one
  *   ai-space-desktop-<version>-windows-x64[-unsigned].exe    the installer (NSIS, per user); x64 only,
  *                                                            Windows on Arm runs it emulated
  *   ai-space-desktop-<version>-linux-<arch>.AppImage         one file to run (x64, arm64)
  *   ai-space-desktop-<version>-linux-<arch>.tar.gz           the unpacked app
  *
- * The Mac .zip (electron-builder's input to an auto-update) comes back with auto-update. The
- * names without the version exist on the R2 mirror's latest/ only (release/mirror.ts). `--dir` packages
+ * The names without the version exist on the R2 mirror's latest/ only (release/mirror.ts). `--dir` packages
  * the unpacked app only, without the release's certificates and unnamed (desktop/electron/release/<system>…): the check
  * that it builds. It builds with desktop/electron's own build.ts and package.ts, in a process
  * of their own: they need that folder's node_modules (installed here when missing).
@@ -18,7 +21,8 @@
  * Every system's package carries the Server for its CPU (desktop/electron/package.ts builds it with
  * release/server.ts into resources/space/, docs/release.md#the-server-inside-the-client). After
  * packaging, `checkPackagedPayload` reads it back from each unpacked app: payload.json, the archive's
- * SHA-256, and the same version as the client (`--check-payload <dir>` runs only that check).
+ * SHA-256, and the same version as the client (`--check-payload <dir>` runs only that check). `--signer
+ * <requirement>` stands in for RELEASE_SIGNERS, to try the signing with a certificate of one's own.
  *
  * Signing comes from the environment and is optional:
  *   macOS    SIGN_IDENTITY, the "Developer ID Application: …" identity that
@@ -28,6 +32,10 @@
  *            APPLE_APP_SPECIFIC_PASSWORD; the app is notarized and stapled, then checked. Without
  *            an identity the app is signed ad hoc (package.ts) and the file still named `-unsigned`.
  *            Either way, `codesign --verify` must pass before anything is written to --out.
+ *            SELF_SIGN_SHA1, when there is no Developer ID: the SHA-1 of a self-signed certificate in the
+ *            same keychain (package.ts, scripts/sign-mac.cjs). Not notarized, so macOS still asks at the
+ *            first launch of a download, but every version is the same app to it. A signed app must meet
+ *            one of RELEASE_SIGNERS (src/space/release-names.ts), or nothing is written.
  *   Windows  WIN_CSC_LINK (a .pfx, base64 or a path) and WIN_CSC_KEY_PASSWORD, electron-builder's own.
  *   Linux    nothing: SHA256SUMS is what a download is checked against.
  */
@@ -36,6 +44,7 @@ import { copyFile, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { PAYLOAD_JSON, type PayloadInfo, sha256 } from "./server.ts";
 import { SPACE_ROOT } from "../src/space/paths.ts";
+import { signedByOne } from "../src/space/release-names.ts";
 import { readVersion } from "../src/space/version.ts";
 import { DESKTOP_PREFIX } from "./manifest.ts";
 
@@ -55,7 +64,7 @@ export function electronArch(arch: string = process.arch): ElectronArch {
 }
 
 /** The files one system's build publishes, by their extension. */
-export const ELECTRON_KINDS: Record<ElectronOs, string[]> = { macos: [".dmg"], windows: [".exe"], linux: [".AppImage", ".tar.gz"] };
+export const ELECTRON_KINDS: Record<ElectronOs, string[]> = { macos: [".dmg", ".zip", ".zip.blockmap"], windows: [".exe"], linux: [".AppImage", ".tar.gz"] };
 
 /** The CPUs each system's client is published for: no Windows arm64 (the x64 installer runs there emulated). */
 export const ELECTRON_ARCHS: Record<ElectronOs, ElectronArch[]> = { macos: ["arm64", "x64"], windows: ["x64"], linux: ["x64", "arm64"] };
@@ -68,12 +77,19 @@ export function electronFileName(o: { version: string; os: ElectronOs; arch: Ele
 
 /**
  * Whether this build is signed, and the variables electron-builder reads for it, from the release's
- * own (see the file's comment). Throws for a Mac identity without notarization credentials.
+ * own (see the file's comment). A Developer ID goes before a self-signed certificate. Throws for a
+ * Developer ID without notarization credentials.
  */
-export function signing(os: ElectronOs, env: Record<string, string | undefined>): { signed: boolean; env: Record<string, string> } {
+export function signing(os: ElectronOs, env: Record<string, string | undefined>): { signed: boolean; notarized?: boolean; env: Record<string, string> } {
   if (os === "macos") {
     const identity = env.SIGN_IDENTITY?.trim();
-    if (!identity || identity === "-") return { signed: false, env: {} };
+    const keychain = env.RUNNER_TEMP ? join(env.RUNNER_TEMP, "release.keychain-db") : undefined;
+    if (!identity || identity === "-") {
+      const sha1 = env.SELF_SIGN_SHA1?.trim();
+      if (!sha1) return { signed: false, env: {} };
+      if (!/^[0-9a-f]{40}$/i.test(sha1)) throw new Error("SELF_SIGN_SHA1 is not a certificate's SHA-1");
+      return { signed: true, env: { SELF_SIGN_SHA1: sha1, ...(keychain ? { SELF_SIGN_KEYCHAIN: keychain } : {}) } };
+    }
     if (!env.APPLE_ID || !env.APPLE_TEAM_ID || !env.APPLE_APP_PASSWORD) throw new Error("SIGN_IDENTITY is set but APPLE_ID, APPLE_TEAM_ID or APPLE_APP_PASSWORD is not: a signed build must be notarized");
     const out: Record<string, string> = {
       // electron-builder wants the name without the certificate type and picks the type itself.
@@ -82,8 +98,8 @@ export function signing(os: ElectronOs, env: Record<string, string | undefined>)
       APPLE_TEAM_ID: env.APPLE_TEAM_ID,
       APPLE_APP_SPECIFIC_PASSWORD: env.APPLE_APP_PASSWORD,
     };
-    if (env.RUNNER_TEMP) out.CSC_KEYCHAIN = join(env.RUNNER_TEMP, "release.keychain-db");
-    return { signed: true, env: out };
+    if (keychain) out.CSC_KEYCHAIN = keychain;
+    return { signed: true, notarized: true, env: out };
   }
   if (os === "windows") return { signed: Boolean(env.WIN_CSC_LINK || env.CSC_LINK), env: {} };
   return { signed: false, env: {} };
@@ -158,7 +174,8 @@ export async function checkPackagedPayload(resources: string, expect: { version?
   return { ...p, clientVersion };
 }
 
-export async function releaseElectron(opts: { out: string; arch?: ElectronArch; dir?: boolean; root?: string }): Promise<string[]> {
+/** `signers`: who may have signed it; another list only to try this with a certificate of one's own. */
+export async function releaseElectron(opts: { out: string; arch?: ElectronArch; dir?: boolean; root?: string; signers?: string[] }): Promise<string[]> {
   const root = opts.root ?? SPACE_ROOT;
   const app = join(root, "desktop", "electron");
   const os = electronOs();
@@ -184,6 +201,16 @@ export async function releaseElectron(opts: { out: string; arch?: ElectronArch; 
   const bundles = os === "macos" ? resources.map((r) => resolve(r, "..", "..")) : [];
   for (const path of bundles) await step(["codesign", "--verify", "--deep", "--strict", "--verbose=2", path], root);
 
+  // Before anything is written: a release by another certificate would leave every installed client behind.
+  if (sign.signed) {
+    for (const path of bundles) {
+      const id = (await step(["plutil", "-extract", "CFBundleIdentifier", "raw", "-o", "-", join(path, "Contents", "Info.plist")], root)).trim();
+      await step(["codesign", "--verify", `-R=${signedByOne(id, opts.signers)}`, path], root).catch(() => {
+        throw new Error(`${path} is signed by none of RELEASE_SIGNERS (src/space/release-names.ts, docs/release.md#signing-secrets)`);
+      });
+    }
+  }
+
   if (opts.dir) {
     const dirs = (await readdir(join(app, "release"))).filter((n) => /^(mac|win|linux)/.test(n));
     if (!dirs.length) throw new Error(`${app}/release: no unpacked app`);
@@ -202,7 +229,7 @@ export async function releaseElectron(opts: { out: string; arch?: ElectronArch; 
     await copyFile(found[0]!, name);
     written.push(name);
   }
-  if (sign.signed) {
+  if (sign.notarized) {
     // A stapled ticket, Gatekeeper's yes (`bundles` is empty but on a Mac).
     for (const path of bundles) {
       await step(["xcrun", "stapler", "validate", path], root);
@@ -227,6 +254,7 @@ if (import.meta.main) {
   }
   const arch = value("--arch");
   if (arch !== undefined && arch !== "x64" && arch !== "arm64") throw new Error("--arch is x64 or arm64");
-  const files = await releaseElectron({ out: value("--out") ?? join(SPACE_ROOT, "dist"), dir: argv.includes("--dir"), ...(arch ? { arch } : {}) });
+  const signer = value("--signer");
+  const files = await releaseElectron({ ...(signer ? { signers: [signer] } : {}), out: value("--out") ?? join(SPACE_ROOT, "dist"), dir: argv.includes("--dir"), ...(arch ? { arch } : {}) });
   console.log(files.join("\n"));
 }
