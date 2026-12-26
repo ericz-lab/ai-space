@@ -16,7 +16,7 @@ import { createGatewaySettingsRoutes } from "./settings.ts";
 import { chainOf, setSpeechText, speechEditProblem } from "./speech-edit.ts";
 
 /**
- * Settings → Gateway's model kinds, Speech and Image groups (docs/model-gateway.md#kinds,
+ * Settings → Model gateway's model kinds, Speech and Image groups (docs/model-gateway.md#kinds,
  * #speech-group, #image-group): temp files, fake vendors on loopback, fake keys.
  */
 

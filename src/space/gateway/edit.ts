@@ -2,7 +2,7 @@ import { GATEWAY_FILE, parseGatewayYaml } from "./config.ts";
 import type { GatewayAuth, GatewayConfig, GatewayKind, GatewayProvider } from "./types.ts";
 
 /**
- * Settings → Gateway's edits of `gateway.yaml` (docs/model-gateway.md#settings). The file stays the
+ * Settings → Model gateway's edits of `gateway.yaml` (docs/model-gateway.md#settings). The file stays the
  * source of truth and is edited as text, never re-serialized: what the edit does not touch keeps
  * its comments, order and quoting, and a line the edit writes again with the same key and value
  * keeps its trailing comment. Every edit is checked by parsing the result: it must change exactly
@@ -26,7 +26,7 @@ export type ProviderEntry = {
   kinds?: Record<string, GatewayKind>;
 };
 
-const HEADER = "# The built-in model gateway (docs/model-gateway.md). Settings → Gateway edits this file; hand edits are kept.";
+const HEADER = "# The built-in model gateway (docs/model-gateway.md). Settings → Model gateway edits this file; hand edits are kept.";
 
 export const content = (l: string) => l.trim() !== "" && !l.trim().startsWith("#");
 export const indentOf = (l: string) => /^(\s*)/.exec(l)![1]!.length;
@@ -219,7 +219,7 @@ export function setGroupsText(current: string, groups: Record<string, string[]>,
   return out;
 }
 
-/** The workspace `.env` variable a key typed in Settings → Gateway goes to; this prefix marks a key the page created. */
+/** The workspace `.env` variable a key typed in Settings → Model gateway goes to; this prefix marks a key the page created. */
 export const PAGE_KEY_PREFIX = "SPACE_GATEWAY_";
 export function pageKeyVar(provider: string): string {
   return `${PAGE_KEY_PREFIX}${provider.toUpperCase().replace(/-/g, "_")}_KEY`;

@@ -1,6 +1,6 @@
 # Prices
 
-Every price ai-space uses comes from one module, `src/space/prices/`, and one set of sources. The ledger's estimate for Codex CLI calls, the built-in model gateway, speech, the `anthropic-api` and `deepseek-harness` runtimes, `space codex-upgrade`, Settings → Gateway and `GET /api/model/pricing` all ask it the same question: what does `<vendor or provider>/<model>` cost. The answer is a price and where it came from, or no price. A call with no price is unpriced, never free.
+Every price ai-space uses comes from one module, `src/space/prices/`, and one set of sources. The ledger's estimate for Codex CLI calls, the built-in model gateway, speech, the `anthropic-api` and `deepseek-harness` runtimes, `space codex-upgrade`, Settings → Model gateway and `GET /api/model/pricing` all ask it the same question: what does `<vendor or provider>/<model>` cost. The answer is a price and where it came from, or no price. A call with no price is unpriced, never free.
 
 ## Where to change a price
 
@@ -46,7 +46,7 @@ ark/doubao-seedream-5: { perImage: 0.03 }        # a mapping for what is not pri
 openai/whisper-1: { perMinute: 0.006 }
 ```
 
-A mapping takes `input`, `output` (together), `cacheRead`, `cacheWrite`, `perImage`, `perMinute` and `perMillionChars`. A file that does not parse keeps the prices read before, and Settings → Gateway shows why. The file is its own, not a key of `gateway.yaml`, whose parser refuses unknown keys, so an older ai-space keeps its gateway after a rollback. A speech provider's `price:` in providers.yaml ([speech.md](speech.md#prices)) still wins for that provider. It predates this file, and the file is the place for new prices.
+A mapping takes `input`, `output` (together), `cacheRead`, `cacheWrite`, `perImage`, `perMinute` and `perMillionChars`. A file that does not parse keeps the prices read before, and Settings → Model gateway shows why. The file is its own, not a key of `gateway.yaml`, whose parser refuses unknown keys, so an older ai-space keeps its gateway after a rollback. A speech provider's `price:` in providers.yaml ([speech.md](speech.md#prices)) still wins for that provider. It predates this file, and the file is the place for new prices.
 
 ## The catalogue
 

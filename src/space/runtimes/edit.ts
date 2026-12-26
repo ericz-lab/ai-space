@@ -61,7 +61,7 @@ export function addGatewayRuntimeText(current: string | undefined, entry: { kind
   const block = [`${i1}${name}:`];
   if (entry.kind === "claude-code") {
     if (!entry.claude) throw new Error("Claude Code was not found on this machine");
-    block.push(`${i2}# Claude Code through the built-in model gateway: its tiers are the gateway's (Settings → Gateway, docs/model-gateway.md)`, `${i2}kind: claude-code`, `${i2}bin: [${JSON.stringify(entry.claude)}]`, `${i2}gateway: space`);
+    block.push(`${i2}# Claude Code through the built-in model gateway: its tiers are the gateway's (Settings → Model gateway, docs/model-gateway.md)`, `${i2}kind: claude-code`, `${i2}bin: [${JSON.stringify(entry.claude)}]`, `${i2}gateway: space`);
   } else block.push(`${i2}# The built-in model gateway's Messages API: answers and pictures, no tools or chat (docs/model-gateway.md)`, `${i2}kind: anthropic-api`, `${i2}gateway: space`);
   lines.splice(at + 1, 0, ...block);
   const next = lines.join("\n");

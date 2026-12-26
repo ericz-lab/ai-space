@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { GatewayInfo, GatewayPreset, GatewayProviderInfo, GatewaySpeechInfo } from "./api.ts";
-import { ImageCard, SpeechCard } from "./GatewayMedia.tsx";
+import { ImageLine, SpeechLines } from "./GatewayMedia.tsx";
 import { AddProvider, PriceList, GroupsEditor, ModelChooser, ProviderRow, RemoveForm } from "./GatewaySettings.tsx";
 import { GatewayLink } from "./MachineClis.tsx";
 import { translate } from "./messages.ts";
@@ -14,27 +14,30 @@ const run = async () => true;
 const base: GatewayProviderInfo = { name: "ds", preset: "deepseek", label: "DeepSeek", messages: "https://api.deepseek.com/anthropic", auth: "bearer", key: { state: "workspace", last4: "abcd", page: true, variable: "SPACE_GATEWAY_DS_KEY" }, disabled: false, models: ["deepseek-v4-pro"], kinds: { "deepseek-v4-pro": "text" }, kindSet: [], serves: { text: true, asr: "its transcription is /v1/tools/asr", tts: "its speech is /v1/tools/tts", image: "the vendor documents none" }, usedBy: { groups: [], tiers: [], emptied: [] } };
 
 test("a provider row: its state, bases, models, and its key only as set and its last four characters", () => {
-  const html = renderToStaticMarkup(<ProviderRow p={base} editable busy={false} run={run} lang="en" t={t} />);
-  expect(html).toContain("<b>ds</b>");
-  expect(html).toContain("DeepSeek");
-  expect(html).toContain("On");
+  const html = renderToStaticMarkup(<ProviderRow start p={base} editable busy={false} run={run} lang="en" t={t} />);
+  expect(html).toContain('<span class="fold-title">DeepSeek<small>ds</small></span><span class="fold-value">1 models</span>');
   expect(html).toContain("messages https://api.deepseek.com/anthropic");
   expect(html).toContain("Key set …abcd");
-  expect(html).toContain("1 models: deepseek-v4-pro");
-  for (const b of ["Test", "Edit", "Replace key", "Turn off", "Remove"]) expect(html).toContain(`>${b}</button>`);
+  expect(html).toContain("Models: deepseek-v4-pro");
+  for (const b of ["Test", "Models and addresses", "Replace key", "Turn off", "Remove"]) expect(html).toContain(`>${b}</button>`);
   expect(html).toContain("a few tokens billed");
   // From the environment: said so, and its key is not replaced here.
-  const env = renderToStaticMarkup(<ProviderRow p={{ ...base, key: { state: "environment", page: false, variable: "DEEPSEEK_API_KEY", last4: "wxyz" } }} editable busy={false} run={run} lang="en" t={t} />);
+  const env = renderToStaticMarkup(<ProviderRow start p={{ ...base, key: { state: "environment", page: false, variable: "DEEPSEEK_API_KEY", last4: "wxyz" } }} editable busy={false} run={run} lang="en" t={t} />);
   expect(env).toContain("Key set by the environment (DEEPSEEK_API_KEY) …wxyz");
   expect(env).toMatch(/<button class="btn2" disabled="">Replace key<\/button>/);
-  const off = renderToStaticMarkup(<ProviderRow p={{ ...base, disabled: true, off: "turned off" }} editable busy={false} run={run} lang="en" t={t} />);
+  const off = renderToStaticMarkup(<ProviderRow start p={{ ...base, disabled: true, off: "turned off" }} editable busy={false} run={run} lang="en" t={t} />);
   expect(off).toContain("Turned off");
   expect(off).toContain(">Turn on</button>");
-  const resting = renderToStaticMarkup(<ProviderRow p={{ ...base, resting: { until: new Date(Date.now() + 600_000).toISOString(), kind: "quota" } }} editable busy={false} run={run} lang="en" t={t} />);
+  const resting = renderToStaticMarkup(<ProviderRow start p={{ ...base, resting: { until: new Date(Date.now() + 600_000).toISOString(), kind: "quota" } }} editable busy={false} run={run} lang="en" t={t} />);
   expect(resting).toContain("Resting (quota used up), back in 10 min");
+  // Closed, a provider is one line: its trouble shows there, what can be done does not.
+  const closed = renderToStaticMarkup(<ProviderRow p={{ ...base, off: "no key" }} editable busy={false} run={run} lang="en" t={t} />);
+  expect(closed).toContain('<span class="fold-value warn">Off: no key</span>');
+  expect(closed).toContain('aria-expanded="false"');
+  expect(closed).not.toContain("gw-actions");
   // A file the page cannot edit: Test only.
-  const ro = renderToStaticMarkup(<ProviderRow p={base} editable={false} busy={false} run={run} lang="en" t={t} />);
-  expect(ro).not.toContain(">Edit</button>");
+  const ro = renderToStaticMarkup(<ProviderRow start p={base} editable={false} busy={false} run={run} lang="en" t={t} />);
+  expect(ro).not.toContain(">Models and addresses</button>");
   expect(ro).toContain(">Test</button>");
 });
 
@@ -51,27 +54,35 @@ test("removing: what names it is listed; the page's own key is deleted by defaul
   expect(env).toContain("comes from the environment");
 });
 
-test("adding: the presets, Custom, a password field for the key, and the preset's documented models ticked", () => {
+test("adding: the vendors to pick from first, then the picked one's key; the rest is under More options", () => {
   const presets: GatewayPreset[] = [{ name: "zai", label: "Z.ai (GLM)", messages: "https://api.z.ai/api/anthropic", auth: "bearer", hasList: false, defaults: ["glm-5.4"] }, { name: "openai", label: "OpenAI", openai: "https://api.openai.com/v1", auth: "bearer", hasList: true, defaults: [] }];
-  const html = renderToStaticMarkup(<AddProvider presets={presets} taken={["zai"]} busy={false} run={run} onDone={noop} t={t} />);
-  expect(html).toContain('<option value="zai" selected="">Z.ai (GLM)</option>');
-  expect(html).toContain('<option value="">Custom (any base URL)</option>');
-  expect(html).toContain('value="zai-2"');
-  expect(html).toContain('type="password"');
-  expect(html).toContain("messages https://api.z.ai/api/anthropic");
+  const add = (start?: string) => renderToStaticMarkup(<AddProvider presets={presets} taken={["zai"]} busy={false} run={run} onDone={noop} t={t} start={start} />);
+  const pick = add();
+  for (const label of ["Z.ai (GLM)", "OpenAI", "Custom address"]) expect(pick).toContain(`>${label}</button>`);
+  expect(pick).not.toContain("password");
+  const html = add("zai");
+  const more = html.indexOf("<details");
+  expect(html.indexOf('type="password"')).toBeLessThan(more);
+  expect(html.indexOf('value="zai-2"')).toBeGreaterThan(more);
+  expect(html).toContain('placeholder="https://api.z.ai/api/anthropic"');
   expect(html).toMatch(/type="checkbox" checked=""\/> glm-5.4/);
   expect(html).toContain("never shown again");
+  // An address of one's own has no answers to hide.
+  const own = add("");
+  expect(own).not.toContain("<details");
+  expect(own).toContain("Messages base");
+  expect(own).toContain("Optional for a local server");
 });
 
 test("adding a vendor with two sites: the Site switch, its own site selected; vendors without one have no switch", () => {
   const sites = { intl: { messages: "https://api.minimax.io/anthropic" }, cn: { messages: "https://api.minimaxi.com/anthropic" } };
   const presets: GatewayPreset[] = [{ name: "minimax", label: "MiniMax", messages: "https://api.minimax.io/anthropic", auth: "bearer", hasList: true, defaults: ["MiniMax-M3"], sites }];
-  const html = renderToStaticMarkup(<AddProvider presets={presets} taken={[]} busy={false} run={run} onDone={noop} t={t} />);
+  const html = renderToStaticMarkup(<AddProvider start={presets[0]!.name} presets={presets} taken={[]} busy={false} run={run} onDone={noop} t={t} />);
   expect(html).toContain(">Site<");
   expect(html).toMatch(/class="btn2 primary" aria-pressed="true" title="https:\/\/api.minimax.io\/anthropic">International</);
   expect(html).toMatch(/class="btn2" aria-pressed="false" title="https:\/\/api.minimaxi.com\/anthropic">China</);
   expect(html).toContain("A key works only on the site it was made on.");
-  const plain = renderToStaticMarkup(<AddProvider presets={[{ ...presets[0]!, sites: undefined }]} taken={[]} busy={false} run={run} onDone={noop} t={t} />);
+  const plain = renderToStaticMarkup(<AddProvider start="minimax" presets={[{ ...presets[0]!, sites: undefined }]} taken={[]} busy={false} run={run} onDone={noop} t={t} />);
   expect(plain).not.toContain(">Site<");
 });
 
@@ -102,12 +113,12 @@ test("the model chooser: ticked models and a field for ids typed by hand; groups
 
 test("Models links to Gateway; the section is in both languages", () => {
   expect(renderToStaticMarkup(<GatewayLink names={["gw", "gw-2"]} onOpen={noop} t={t} />)).toContain("gw, gw-2 take their tiers from a model gateway");
-  expect(renderToStaticMarkup(<GatewayLink names={[]} onOpen={noop} t={zh} />)).toContain("设置 → 网关");
-  expect(zh("settings.section.gateway")).toBe("网关");
+  expect(renderToStaticMarkup(<GatewayLink names={[]} onOpen={noop} t={zh} />)).toContain("设置 → 模型网关");
+  expect(zh("settings.section.gateway")).toBe("模型网关");
 });
 
 test("kinds: a provider says what it serves and why not; the chooser marks each ticked model's kind, one click to change", () => {
-  const row = renderToStaticMarkup(<ProviderRow p={{ ...base, models: ["deepseek-v4-pro", "x-tts"], kinds: { "deepseek-v4-pro": "text", "x-tts": "tts" } }} editable busy={false} run={run} lang="en" t={t} />);
+  const row = renderToStaticMarkup(<ProviderRow start p={{ ...base, models: ["deepseek-v4-pro", "x-tts"], kinds: { "deepseek-v4-pro": "text", "x-tts": "tts" } }} editable busy={false} run={run} lang="en" t={t} />);
   expect(row).toContain("x-tts (text to speech)");
   expect(row).toContain('class="gw-chip on"');
   expect(row).toMatch(/class="gw-chip no" title="its speech is \/v1\/tools\/tts">✕ text to speech/);
@@ -119,7 +130,7 @@ test("kinds: a provider says what it serves and why not; the chooser marks each 
 
 test("a vendor's OpenAI-style base is offered, with the key caveat and its page, never added by itself", () => {
   const presets: GatewayPreset[] = [{ name: "zhipu", label: "Zhipu", messages: "https://open.bigmodel.cn/api/anthropic", auth: "bearer", hasList: false, defaults: [], openaiOffer: { cn: "https://open.bigmodel.cn/api/paas/v4", note: "speech and pictures", source: "https://docs.z.ai/devpack/faq" } }];
-  const html = renderToStaticMarkup(<AddProvider presets={presets} taken={[]} busy={false} run={run} onDone={noop} t={t} />);
+  const html = renderToStaticMarkup(<AddProvider start={presets[0]!.name} presets={presets} taken={[]} busy={false} run={run} onDone={noop} t={t} />);
   // A preset with a note in the dictionaries shows it in the page's language; any other shows the note as sent.
   expect(html).toContain("OpenAI-style base for speech, transcription and pictures");
   expect(html).toContain("does not say this key works there too");
@@ -135,12 +146,12 @@ test("a provider whose preset leaves that base out offers it on its own row, for
     openaiOffer: { intl: "https://api.minimax.io/v1", cn: "https://api.minimaxi.com/v1", note: "pictures only", source: "https://platform.minimax.io/docs" },
   };
   const mm: GatewayProviderInfo = { ...base, name: "minimax", preset: "minimax", label: "MiniMax", messages: "https://api.minimaxi.com/anthropic" };
-  const row = renderToStaticMarkup(<ProviderRow p={mm} preset={preset} editable busy={false} run={run} lang="zh" t={zh} />);
+  const row = renderToStaticMarkup(<ProviderRow start p={mm} preset={preset} editable busy={false} run={run} lang="zh" t={zh} />);
   expect(row).toContain("可用于图片");
   expect(row).toContain(">使用 https://api.minimaxi.com/v1</button>");
   // Already added, or not the owner's to change: nothing is offered.
-  expect(renderToStaticMarkup(<ProviderRow p={{ ...mm, openai: "https://api.minimaxi.com/v1" }} preset={preset} editable busy={false} run={run} lang="zh" t={zh} />)).not.toContain("使用 https://");
-  expect(renderToStaticMarkup(<ProviderRow p={mm} preset={preset} editable={false} busy={false} run={run} lang="zh" t={zh} />)).not.toContain("使用 https://");
+  expect(renderToStaticMarkup(<ProviderRow start p={{ ...mm, openai: "https://api.minimaxi.com/v1" }} preset={preset} editable busy={false} run={run} lang="zh" t={zh} />)).not.toContain("使用 https://");
+  expect(renderToStaticMarkup(<ProviderRow start p={mm} preset={preset} editable={false} busy={false} run={run} lang="zh" t={zh} />)).not.toContain("使用 https://");
 });
 
 const gw = (over: Partial<GatewayInfo> = {}): GatewayInfo => ({ file: "/w/gateway.yaml", exists: true, answers: true, providers: [base], groups: {}, tiers: {}, models: [], imageModels: [], textModels: [], asrModels: [], ttsModels: [], presets: [], runtimes: [], offer: { claude: false }, ...over });
@@ -150,59 +161,66 @@ const studio = { name: "voice-studio", kind: "voice-studio", serves: { asr: true
 
 test("the Pictures group adds a picture model to a provider that can draw: the documented ids, or one typed", () => {
   const mm: GatewayProviderInfo = { ...base, name: "minimax", preset: "minimax", openai: "https://api.minimaxi.com/v1", models: ["MiniMax-M3"], kinds: { "MiniMax-M3": "text" }, serves: { text: true, asr: "no", tts: "no", image: true }, imageOffer: ["MiniMax-H3-Image"] };
-  const html = renderToStaticMarkup(<ImageCard g={gw({ providers: [mm, base] })} editable busy={false} onAddModel={noop} t={zh} />);
+  const html = renderToStaticMarkup(<ImageLine start g={gw({ providers: [mm, base] })} editable busy={false} onAddModel={noop} t={zh} />);
   expect(html).toContain("能画图（0 个图片模型）");
   expect(html).toContain(">+ MiniMax-H3-Image</button>");
   expect(html).toContain('placeholder="厂商控制台里的图片模型 ID"');
   // Only where it can draw, and only for the owner.
   expect(html.match(/gw-addmodel/g)?.length).toBe(1);
-  expect(renderToStaticMarkup(<ImageCard g={gw({ providers: [mm] })} editable={false} busy={false} onAddModel={noop} t={zh} />)).not.toContain("gw-addmodel");
+  expect(renderToStaticMarkup(<ImageLine start g={gw({ providers: [mm] })} editable={false} busy={false} onAddModel={noop} t={zh} />)).not.toContain("gw-addmodel");
 });
 
-test("the Speech group, nothing of the space's own: the gateway's providers only, empty orders, no live, nothing named that is not there", () => {
+test("speech, nothing of the space's own: the gateway's providers to add, no live, nothing named that is not there", () => {
   for (const tr of [t, zh]) {
-    const html = renderToStaticMarkup(<SpeechCard g={gw()} editable initial={speechInfo()} onAddProvider={noop} t={tr} />);
+    const html = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={speechInfo()} onAddProvider={noop} t={tr} />);
     expect(html).not.toMatch(/voice-studio/i);
     expect(html).not.toContain(tr("speechg.live"));
-    expect(html).toContain("<b>oa</b>");
-    expect(html).toContain(tr("speechg.viaGateway"));
-    expect(html).toContain(tr("speechg.empty"));
-    expect(html).toContain(`<option value="g:oa">oa · OpenAI · ${tr("speechg.viaGateway")}</option>`);
+    expect(html).toContain(`<span class="fold-value">${tr("gateway.none")}</span>`);
+    expect(html).toContain('<option value="g:oa">oa · OpenAI</option>');
   }
   // No provider at all can: the plain empty state with a way to add one.
-  const none = renderToStaticMarkup(<SpeechCard g={gw()} editable initial={speechInfo({ providers: [{ ...oa, serves: { asr: "no openai base", tts: "no openai base", image: "no openai base" } }] })} onAddProvider={noop} t={zh} />);
-  expect(none).toContain("还没有服务商负责语音。");
-  expect(none).toContain("添加能做这件事的服务商");
+  const none = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={speechInfo({ providers: [{ ...oa, serves: { asr: "no openai base", tts: "no openai base", image: "no openai base" } }] })} onAddProvider={noop} t={zh} />);
+  expect(none).toContain(zh("speechg.nothing"));
+  expect(none).toContain(zh("gateway.addCan"));
   // No dictionary string names a provider.
-  for (const tr of [t, zh]) for (const k of ["speechg.intro", "speechg.nothing", "speechg.liveNote", "speechg.empty", "imageg.intro", "imageg.none", "imageg.urlRule"] as const) expect(tr(k)).not.toMatch(/voice.?studio/i);
+  for (const tr of [t, zh]) for (const k of ["speechg.orderHelp", "speechg.nothing", "speechg.liveNote", "imageg.none"] as const) expect(tr(k)).not.toMatch(/voice.?studio/i);
 });
 
-test("the Speech group with a custom provider: one list, each order first-to-last with its controls, live read-only, tests that cost", () => {
+test("speech with a custom provider: a line says who answers; opened, the order with its controls, live read-only, tests that cost", () => {
   const info = speechInfo({ source: "file", exists: true, custom: [studio], order: { asr: [{ provider: "voice-studio" }, { gateway: "oa", model: "whisper-1" }], tts: [{ gateway: "oa", model: "tts-1", voice: "nova" }, { provider: "voice-studio" }] }, live: ["voice-studio"] });
-  const html = renderToStaticMarkup(<SpeechCard g={gw()} editable initial={info} t={zh} />);
-  expect(html).toContain("<b>voice-studio</b><span class=\"gw-chip\">自定义</span>");
-  expect(html).toContain("在本机");
-  expect(html).toContain("实时对话: voice-studio · 实时对话不走网关");
-  expect(html).toMatch(/<b>voice-studio<\/b> <small class="cli-dim">首先负责 · 自定义<\/small>/);
-  expect(html).toMatch(/<b>oa<\/b> <small class="cli-dim">首先负责 · 经网关<\/small>/);
+  const html = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={info} t={zh} />);
+  expect(html).toContain('<span class="fold-value">voice-studio → oa</span>');
+  expect(html).toContain('<span class="fold-value">oa → voice-studio</span>');
+  expect(html).toMatch(/<b>voice-studio<\/b> <small class="cli-dim">在本机<\/small>/);
+  expect(html).toContain("实时对话");
+  expect(html).toContain("它不走网关");
   expect(html).toContain('<option value="nova" selected="">nova</option>');
   expect(html).toContain('aria-label="把 voice-studio 移出这个顺序"');
-  expect(html).toContain(">测试 TTS</button>");
+  expect(html.match(/>测试<\/button>/g)?.length).toBe(4);
   expect(html).toContain("云端厂商会收少量费用");
-  // Somewhere else, or nowhere: said so.
-  const away = renderToStaticMarkup(<SpeechCard g={gw()} editable initial={{ ...info, custom: [{ ...studio, machine: "gpu-box" }] }} t={t} />);
+  // Closed: the lines alone.
+  const closed = renderToStaticMarkup(<SpeechLines g={gw()} editable initial={info} t={zh} />);
+  expect(closed).toContain("voice-studio → oa");
+  expect(closed).not.toContain("gw-order-list");
+  // One provider has nothing to reorder.
+  const one = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={{ ...info, order: { asr: [{ provider: "voice-studio" }], tts: [{ provider: "voice-studio" }] } }} t={t} />);
+  expect(one).not.toContain('aria-label="Move up"');
+  expect(one).toContain('aria-label="Take voice-studio out of this order"');
+  // Somewhere else, or nowhere: said so, and nowhere is marked on the line.
+  const away = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={{ ...info, custom: [{ ...studio, machine: "gpu-box" }] }} t={t} />);
   expect(away).toContain("On gpu-box");
-  const lost = renderToStaticMarkup(<SpeechCard g={gw()} editable initial={{ ...info, custom: [{ ...studio, located: false }] }} t={t} />);
+  const lost = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={{ ...info, custom: [{ ...studio, located: false }] }} t={t} />);
   expect(lost).toContain("Not found on this machine or its peers");
+  expect(lost).toContain('<span class="fold-value warn">voice-studio → oa</span>');
   // A file the page cannot edit: no controls.
-  const ro = renderToStaticMarkup(<SpeechCard g={gw()} editable initial={{ ...info, readOnly: "one line" }} t={t} />);
+  const ro = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={{ ...info, readOnly: "one line" }} t={t} />);
   expect(ro).not.toContain("aria-label=\"Move up\"");
 });
 
 test("the Speech group with a vendor whose voices are many: pick a documented one or type another", () => {
   const mm = { name: "minimax", label: "MiniMax", serves: { asr: true as const, tts: true as const, image: "no openai base" }, asrModels: ["asr-1.0"], ttsModels: ["speech-2.8-hd"], imageModels: [], voices: { "speech-2.8-hd": ["English_Graceful_Lady", "Chinese (Mandarin)_News_Anchor"] }, voicesOpen: true };
   const info = speechInfo({ providers: [oa, mm], order: { asr: [{ gateway: "minimax", model: "asr-1.0" }], tts: [{ gateway: "minimax", model: "speech-2.8-hd", voice: "my-cloned-voice" }, { gateway: "oa", model: "tts-1", voice: "nova" }] } });
-  const html = renderToStaticMarkup(<SpeechCard g={gw()} editable initial={info} t={t} />);
+  const html = renderToStaticMarkup(<SpeechLines start g={gw()} editable initial={info} t={t} />);
   expect(html).toMatch(/<input class="field sm" list="gw-voices-minimax"[^>]*value="my-cloned-voice"\/>/);
   expect(html).toContain('<datalist id="gw-voices-minimax"><option value="English_Graceful_Lady"></option><option value="Chinese (Mandarin)_News_Anchor"></option></datalist>');
   // A fixed list stays a choice.
@@ -211,7 +229,7 @@ test("the Speech group with a vendor whose voices are many: pick a documented on
 
 test("the Image group: who can draw and why not, the picture model to test with, no picture tier, the URL rule", () => {
   const p = { ...base, name: "oa", models: ["gpt-image-1", "dall-e-3"], kinds: { "gpt-image-1": "image" as const, "dall-e-3": "image" as const }, serves: { text: "no messages base", asr: true as const, tts: true as const, image: true as const } };
-  const html = renderToStaticMarkup(<ImageCard g={gw({ providers: [base, p], imageModels: ["oa/gpt-image-1", "oa/dall-e-3"] })} editable busy={false} t={t} />);
+  const html = renderToStaticMarkup(<ImageLine start g={gw({ providers: [base, p], imageModels: ["oa/gpt-image-1", "oa/dall-e-3"] })} editable busy={false} t={t} />);
   expect(html).toContain("<b>oa</b> can draw (2 picture models)");
   expect(html).toContain("the vendor documents none");
   // The select only picks the test's model: the first is picked, there is no empty choice and no Save.
@@ -220,10 +238,9 @@ test("the Image group: who can draw and why not, the picture model to test with,
   expect(html).not.toContain(">Save</button>");
   expect(html).not.toContain("gw-warn");
   expect(html).toContain(">Make a test picture</button>");
-  expect(html).toContain("only over https from a public address");
-  const empty = renderToStaticMarkup(<ImageCard g={gw()} editable busy={false} onAddProvider={noop} t={zh} />);
-  expect(empty).toContain("添加能做这件事的服务商");
+  const empty = renderToStaticMarkup(<ImageLine start g={gw()} editable busy={false} onAddProvider={noop} t={zh} />);
+  expect(empty).toContain(zh("gateway.addCan"));
   expect(empty).not.toContain("生成一张测试图");
   // An old tiers.image in gateway.yaml: said to be ignored, in both languages.
-  for (const tr of [t, zh]) expect(renderToStaticMarkup(<ImageCard g={gw({ providers: [p], imageModels: ["oa/gpt-image-1"], tiers: { image: "oa/gpt-image-1" } })} editable busy={false} t={tr} />)).toContain(tr("imageg.tierIgnored", { model: "oa/gpt-image-1" }).replace(/'/g, "&#x27;"));
+  for (const tr of [t, zh]) expect(renderToStaticMarkup(<ImageLine start g={gw({ providers: [p], imageModels: ["oa/gpt-image-1"], tiers: { image: "oa/gpt-image-1" } })} editable busy={false} t={tr} />)).toContain(tr("imageg.tierIgnored", { model: "oa/gpt-image-1" }).replace(/'/g, "&#x27;"));
 });

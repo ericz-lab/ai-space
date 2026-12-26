@@ -55,9 +55,9 @@ export type GatewayProvider = {
   models: string[];
   /** The preset its bases came from, when one did. */
   preset?: string;
-  /** Kept in the file, turned off (`disabled: true`, the switch in Settings → Gateway). */
+  /** Kept in the file, turned off (`disabled: true`, the switch in Settings → Model gateway). */
   disabled?: boolean;
-  /** What a model is for when it is not text (`kinds:` in gateway.yaml, set in Settings → Gateway). */
+  /** What a model is for when it is not text (`kinds:` in gateway.yaml, set in Settings → Model gateway). */
   kinds?: Record<string, GatewayKind>;
 };
 
