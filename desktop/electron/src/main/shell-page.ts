@@ -38,7 +38,8 @@ async function bundledChoices(connId: string): Promise<[string, string][]> {
   } catch {
     return [];
   } finally {
-    view.webContents.close();
+    // Gone already when the client quits meanwhile.
+    (view.webContents as WebContents | undefined)?.close();
   }
 }
 
