@@ -23,6 +23,7 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import release from "../../../package.json";
 import { buildElectron } from "../build.ts";
 import { CLIENT_SECTIONS } from "../src/shared/client-settings.ts";
 import { type FakeMode, startFakeSpace } from "./fake-space.ts";
@@ -164,9 +165,9 @@ for (const theme of ["light", "dark"] as const) {
     const PREFIX = "/Users/you/.local/share/ai-space";
     const managed = (version: string, running = true) => ({ installed: true, running, root: `${PREFIX}/current`, source: "release", prefix: PREFIX, release: { version, commit: "shot" }, logs: "/Users/you/.ai-space/logs/space.log" });
     await shot(`first-launch-installing-${theme}`, { mode: "none", theme, drive: "first-launch-install", localSpace: { info: { installed: false, running: false } } });
-    await shot(`settings-local-space-running-${theme}`, { theme, route: "/settings/local-space", wait: 2000, localSpace: { info: managed("0.3.9"), answering: true } });
-    await shot(`settings-local-space-stopped-${theme}`, { theme, route: "/settings/local-space", wait: 2000, localSpace: { info: managed("0.3.9", false) } });
-    await shot(`settings-local-space-update-${theme}`, { theme, route: "/settings/local-space", wait: 2000, localSpace: { info: managed("0.3.8"), version: "0.3.9", answering: true } });
+    await shot(`settings-local-space-running-${theme}`, { theme, route: "/settings/local-space", wait: 2000, localSpace: { info: managed(release.version), answering: true } });
+    await shot(`settings-local-space-stopped-${theme}`, { theme, route: "/settings/local-space", wait: 2000, localSpace: { info: managed(release.version, false) } });
+    await shot(`settings-local-space-update-${theme}`, { theme, route: "/settings/local-space", wait: 2000, localSpace: { info: managed("0.5.12"), version: release.version, answering: true } });
     await shot(`settings-local-space-source-${theme}`, { theme, route: "/settings/local-space", wait: 2000, localSpace: { info: { installed: true, running: true, root: "/Users/you/.ai-space/core", source: "checkout", logs: "/Users/you/.ai-space/logs/space.log" }, answering: true } });
     await shot(`settings-local-space-none-${theme}`, { theme, route: "/settings/local-space", wait: 2000, localSpace: { info: { installed: false, running: false } } });
   }

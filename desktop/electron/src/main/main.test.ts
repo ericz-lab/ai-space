@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
+import { FIXTURE, type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
 import { Connections, newConnectionId } from "./connections.ts";
 import { checkSpace } from "./features/connections.ts";
 import { FileCache, JsonFile } from "./files.ts";
@@ -146,7 +146,7 @@ describe("space client and monitor", () => {
     fake.unread = 4;
     const m = new SpaceMonitor(new SpaceClient(fake.url, jar()));
     await m.look();
-    expect(m.status).toMatchObject({ kind: "ready", version: "0.3.9" });
+    expect(m.status).toMatchObject({ kind: "ready", version: FIXTURE.identity.version });
     expect(m.apps.map((a) => a.ref)).toContain("notes");
     expect(m.live).toMatchObject({ unread: 4, running: [{ agent: "notes/writer" }] });
     expect(fake.hits.at(-1)!.ua).toContain("AISpaceDesktop/");

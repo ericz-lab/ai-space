@@ -42,6 +42,9 @@ export function shellRoute(req: Request, path: string, on: boolean): Response | 
   if (!on) return own ? Response.json({ ok: false, error: "not found" }, { status: 404 }) : null;
   if (path.endsWith("/watch")) return null;
   if (path === "/api/conversations") return Response.json({ ok: true, conversations: TALKS, machines: [] });
+  // What a person changes of one (seen, pinned, its title): answered, not kept.
+  const one = /^\/api\/conversations\/([^/]+)$/.exec(path);
+  if (one && req.method === "PATCH") return Response.json({ ok: true, conversation: TALKS.find((t) => t.id === decodeURIComponent(one[1]!)) ?? TALKS[0] });
   if (path === "/api/dashboards" && req.method === "GET") return Response.json({ ok: true, dashboards: [], rail: ["app:notes", "app:ledger"] });
   if (path === "/api/interface" && req.method === "GET") return Response.json({ ok: true, interface: DEFAULT_INTERFACE, rail: ["app:notes", "app:ledger"], rev: 0, changes: [] });
   if (path === "/api/permissions/resolve") return Response.json({ ok: true, resolved: { level: "ask" } });

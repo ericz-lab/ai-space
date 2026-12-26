@@ -7,9 +7,10 @@
  */
 import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
+import release from "../../../package.json";
 
 export async function stubPayload(dir: string, o: { version?: string; install?: string } = {}): Promise<string> {
-  const version = o.version ?? "0.3.9";
+  const version = o.version ?? release.version;
   const name = `ai-space-${version}-macos-arm64`;
   const stage = await mkdtemp(join(dir, "stage-"));
   const tree = join(stage, name);

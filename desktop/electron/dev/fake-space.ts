@@ -69,10 +69,12 @@ import { rmSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import release from "../../../package.json";
 import { type Screen, seedScreens } from "../../../src/web/screens.ts";
 import { BUILTIN_PAGES } from "../src/shared/open.ts";
 import { framed, isFrameRenewal, SHELL_PAGES, shellRoute } from "./fake-shell.ts";
 import { type FakeFiles, spaceFileRoute, startFiles } from "./fake-files.ts";
+import { READS } from "./fake-reads.ts";
 import { newVoiceState, type VoiceState, voiceRoute, voiceSocket, type WsData } from "./fake-voice.ts";
 
 export type FakeMode = "ready" | "access" | "builtin" | "both" | "not-a-space";
@@ -162,7 +164,7 @@ const iso = (ms: number) => new Date(now - ms).toISOString();
 const agent = (app: string, name: string, title: string, avatar: string) => ({ id: `${app}/${name}`, app, name, title, avatar, appIcon: "", runtime: "claude", modelOptions: [] });
 
 export const FIXTURE = {
-  identity: { product: "ai-space", api: 1, version: "0.3.9", edition: "server", name: "Studio", id: "fake-space" },
+  identity: { product: "ai-space", api: 1, version: release.version, edition: "server", name: "Studio", id: "fake-space" },
   apps: [
     { id: "notes", name: "notes", title: "Notes", description: "Quick notes and lists", icon: "📝", url: "/apps/notes/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
     { id: "ledger", name: "ledger", title: "Ledger", description: "Money in and out", icon: "📒", url: "/apps/ledger/", status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] },
@@ -577,6 +579,8 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
         const f = Bun.file(join(PUBLIC, pub[1]!));
         if (await f.exists()) return new Response(f);
       }
+      const read = req.method === "GET" && READS.get(path);
+      if (read) return json({ ok: true, ...read });
       const own = shellRoute(req, path, state.shell);
       if (own) return own;
       switch (path) {
