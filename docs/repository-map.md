@@ -92,6 +92,7 @@ Platform services, one doc each:
 - `worktrees.md` (the git worktree of a piece of work, made and recorded by the platform: its changes and comments, its pull request, races)
 - `sessions.md` (chat sessions: fork and full-text search)
 - `chat.md` (conversations for apps' pages and the embeddable widget)
+- `talks.md` (the conversations apps start from a button: the routes, the page's script, how the person is asked first, and the limits)
 - `assistant.md` (one assistant entry for every app: the `assistant:` manifest section, the routes on the app's own origin and who may reach them, the machine and model an app agent's chat runs on, kept per app agent)
 - `chat-cards.md` (the cards under an agent's reply that show what its tools did, with Undo: the contract and how ai-space implements it)
 - `pages.md` (W-Pages built in: published pages on their own loopback listener, versions and rollback, comments that go back to the conversation that published a page, `space pages`, the import from the wpages app)
@@ -296,6 +297,7 @@ The assistant every app page gets (docs/assistant.md) and its choices (docs/assi
 - `options.ts` (the machines with an agent, their model options, what is in effect and the fallback)
 - `api.ts` (`GET /api/assistant/options`, `PUT /api/assistant/choice`, and who may call them)
 - `app-routes.ts` (`/_space/assistant*` on the app's own origin: the router's or the package gateway's app, the page's origin, the access layer's login; every call bound to the manifest's agent and tier, forwarded to the agent routes here or the hub's peer routes, and the speech handlers of `src/space/speech/api.ts`) with `app-routes.test.ts` (the trust rules, the binding, the model and machine, speech).
+- `page-gate.ts` (who stands behind a request on an app's own origin: the app, its page, a signed-in person; for the assistant and `src/space/talks/page.ts`)
 - `direct-session.ts` (signing in on the direct origin: the panel's `/_space/open/:app` ticket, the sessions it becomes, `next` validation, the open entry a viewer at this machine gets; docs/assistant.md#signing-in-on-the-direct-origin) with `direct-session.test.ts` (who may ask, single use, expiry, sign-out, the link rule).
 
 ### src/space/auth/
@@ -868,6 +870,16 @@ Backups:
 
 Design notes in `docs/backup.md`.
 
+### src/space/talks/
+
+The conversations apps start (docs/talks.md), with `talks.test.ts` (the question, the level, who reaches what, the limits, over the real chat route, stores and permissions):
+
+- `types.ts` (the wire shapes, and what the page and the shell say to each other; shared with both)
+- `store.ts` (`app_talks` and `app_talk_grants` in `space.db`)
+- `service.ts` (the person is asked, the turn starts at their level, the app follows it and goes on with it)
+- `api.ts` (`/api/talks*` for apps, `/api/permissions/talks` for the owner)
+- `page.ts` (`/_space/talk.js` and `/_space/talks` on the app's own origin).
+
 ### src/space/team/
 
 The team (docs/orders.md#team): `store.ts` (`team_members` seeded with the Director, the Engineer and the Fix Engineer, permission modes), `api.ts` (`GET/PUT /api/team` and its rules, peers' agents as members).
@@ -1169,6 +1181,10 @@ The Remote Desktop window: another machine's screen in the panel (docs/desktop.m
 ### src/web/app-bar/
 
 The system bar over an app in the shell (docs/app-spec.md#the-system-bar). The shared `src/space/app-bar.ts` is what the app's page and the shell say to each other, whom a page answers, and the response of `/_space/bar.js`; `src/web/app-bar/bar.ts` is that script (folds the marked header, tells its controls, passes a press on), bundled by its `src/web/app-bar/build.ts`; the shell's side is `src/web/shell/AppBar.tsx`.
+
+### src/web/talk/
+
+`window.spaceTalk` on an app's page (docs/talks.md#on-the-page): `talk.ts` is the script behind `/_space/talk.js`, bundled by `build.ts`; the shell's side is in `src/web/shell/AppView.tsx`.
 
 ### src/web/ui-kit/kit.css
 

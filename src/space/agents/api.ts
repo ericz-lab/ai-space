@@ -179,6 +179,11 @@ export type AgentsApiOptions = {
    * answered with the one it is in. Absent: turns name sessions only.
    */
   conversations?: () => Pick<ConversationService, "turn" | "expect" | "ofRun"> | undefined;
+  /**
+   * Whether a run or a session is a conversation an app started (docs/talks.md): an app writes to one through
+   * `/api/talks` alone, also where the agent is its own, and never answers in it for the person.
+   */
+  isTalk?: (agent: string, at: { run?: string; sid?: string; conversation?: string }) => boolean;
 };
 
 /** One runtime/tier value an agent's chat may pick, with whether a turn on it may carry images (the panel's and the widget's turns are interactive). */
@@ -254,6 +259,8 @@ type ResolvedAgent = AgentIdentity & {
 type Routes = Record<string, Handler | Partial<Record<"GET" | "POST", Handler>>>;
 
 const MAX_MESSAGE = 20_000;
+/** The refusal of an app that writes past `/api/talks` to a conversation it started. */
+export const TALK_ONLY = "this conversation was started through /api/talks: go on with it there; what it asks, the person answers";
 const MAX_CONTEXT = 24_000;
 
 /**
@@ -416,6 +423,9 @@ export function createAgents(opts: AgentsApiOptions): Agents {
           const granted = !!caller && !!target && target !== SPACE_APP && !!opts.agentCallers?.includes(caller);
           if (caller !== null && (!caller || (caller !== target && !granted))) return error(403, "an app may reach only its own agents");
           if (caller !== null && isImplicit(registry.get(target ?? "")?.manifest, req.params?.agent ?? "")) return error(403, "this app's assistant answers its owner only");
+          if (caller !== null && req.method !== "GET" && opts.isTalk && (req.params.id || req.params.sid)) {
+            if (opts.isTalk(`${target}/${req.params.agent}`, { ...(req.params.id ? { run: req.params.id } : {}), ...(req.params.sid ? { sid: req.params.sid } : {}) })) return error(403, TALK_ONLY);
+          }
         }
         return await h(req, server);
       } catch (e) {
@@ -709,6 +719,10 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         if (!message) message = images.length ? "Please inspect the attached images." : "Please look at what I attached.";
         if (message.length > MAX_MESSAGE) return error(400, `message is longer than ${MAX_MESSAGE} characters`);
         let sessionId = typeof body.sessionId === "string" && SESSION_ID_RE.test(body.sessionId) ? body.sessionId : undefined;
+        if (opts.isTalk && ((await opts.callerApp?.(req)) ?? null) !== null) {
+          const at = { ...(typeof body.conversationId === "string" ? { conversation: body.conversationId } : {}), ...(sessionId ? { sid: sessionId } : {}) };
+          if (opts.isTalk(agent.id, at)) return error(403, TALK_ONLY);
+        }
         // A conversation of the list: its session as the runtime names it now, whatever one the client last saw.
         const conversations = opts.conversations?.();
         let conversation: string | undefined;

@@ -5,8 +5,9 @@ import type { AgentView } from "../panel/view.ts";
 import { createPeerRoutes } from "../peers/api.ts";
 import type { SpeechApiOptions } from "../speech/api.ts";
 import { terminalWebSocket } from "../terminal/api.ts";
-import { ACCESS_USER_HEADER, createAssistantAppRoutes, matchPath } from "./app-routes.ts";
+import { createAssistantAppRoutes, matchPath } from "./app-routes.ts";
 import { ASSISTANT_COOKIE, AssistantSessions } from "./direct-session.ts";
+import { ACCESS_USER_HEADER } from "./page-gate.ts";
 import { AssistantChoices } from "./store.ts";
 
 /**

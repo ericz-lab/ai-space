@@ -762,7 +762,7 @@ Environment, always:
 | `SPACE_APP_DATA_DIR` | Absolute path of `<workspace>/data/<name>/`. |
 | `SPACE_API_URL` | Base URL of the Space API, loopback. Written to `space.env`. |
 | `SPACE_NAME` | What this space calls itself ([machines.md](machines.md)); the name a hub and other machines know it by. Written to `space.env`. |
-| `SPACE_APP_TOKEN` | Per-app bearer token for the Space API; identifies the app on `POST /api/notify`, `POST /api/events`, `GET /api/events/stream`, `POST /api/call/*`, `POST /api/model/run`, `/api/speech/*`, `/api/agents/*`, the `/api/chat/*` routes, and app-readable read endpoints (`GET /api/apps`, `/api/services`, `/api/peers`, `/api/checks`, `/api/space/uptime`). Written to `space.env`. |
+| `SPACE_APP_TOKEN` | Per-app bearer token for the Space API; identifies the app on `POST /api/notify`, `POST /api/events`, `GET /api/events/stream`, `POST /api/call/*`, `POST /api/model/run`, `/api/speech/*`, `/api/agents/*`, `/api/talks`, the `/api/chat/*` routes, and app-readable read endpoints (`GET /api/apps`, `/api/services`, `/api/peers`, `/api/checks`, `/api/space/uptime`). Written to `space.env`. |
 | `PORT` | For services, and for the app's http and command tasks: the declared `service.port`. |
 | `SPACE_AGENT_ID` | For an agent's chat turn: the agent's id, `<app>/<agent>`. A command the agent runs can record it next to the runtime's own session id, so that an app allowed to reach that agent can continue the conversation later. The turn's `SPACE_API_URL` is this Space's own, whatever a `.env` says, and its `PATH` starts with this Server's `bin/`, so `space` in a turn is always this Space's. |
 | `SPACE_TRIGGER` | For task runs: `schedule`, `manual` or `event`. With events, `SPACE_EVENT` (the latest) and `SPACE_EVENTS` (all, or past 100 KB the newest that fit, with `SPACE_EVENTS_TRUNCATED` counting the rest; [scheduler.md](scheduler.md#what-a-run-sees)) as JSON. |
@@ -784,6 +784,7 @@ API, for apps and their agents:
 | `GET /api/widgets` | Every widget's latest payload (used by the panel). |
 | `POST /api/widgets/:app/:name/action`, `POST /api/widgets/:app/:name/refresh` | Send a declared widget action (`{ action, value? }`) to the widget's source, or read the source again; both answer `{ ok, widget }` with the fresh card. Operator only, as the panel calls them; an app token is refused ([Views, copy and actions](#views-copy-and-actions)). |
 | `POST /api/agents/:app/:agent/chat` | One chat turn, streamed as server-sent events; `sessionId` continues a session. |
+| `POST /api/talks`, `GET /api/talks?ref=`, `POST /api/talks/:id/messages` | Start a conversation in the Space about something of the app's, follow it, go on with it ([Conversations an app starts](#conversations-an-app-starts)). |
 | `POST /api/notify`, `GET /api/notifications?app` | Send a notification; read the app's own delivery history. |
 | `POST /api/model/run` | One model call for the app, counted in the ledger ([model.md](model.md)). |
 | `POST /api/speech/transcribe`, `POST /api/speech/speak`, `WS /api/speech/live` | Speech for the app on the space's providers, with fallback and a ledger ([speech.md](speech.md)). |
@@ -793,6 +794,16 @@ API, for apps and their agents:
 Mutating routes require the bearer token from `SPACE_API_TOKEN`, or the app's own `SPACE_APP_TOKEN` where the route acts on behalf of one app.
 
 An app never calls the model gateway (`/api/model-gateway/*`) or a vendor's API for text, pictures or speech: it declares what it needs and calls `/api/model/*` and `/api/speech/*`, which choose the model, keep the ledgers and may themselves answer through a model gateway ([model-gateway.md](model-gateway.md#who-may-call-it)). The model gateway takes only tokens ai-space issues to its own processes.
+
+### Conversations an app starts
+
+A button that sets an AI to work on something (do this task, plan it, change that project) starts a conversation in the Space instead of a model call: `POST /api/talks` with `{ ref, title, text }`, and `project` for work in a Develop project's folder. The conversation is the person's: they see it, answer it, approve what it asks and go on with it, and the app reads its state and last words by `ref`. ai-space asks the person before an app's first one, and for each folder; until then its state is `needs-you`, and an app shows that instead of an error. On the page,
+
+```html
+<script src="/_space/talk.js" defer></script>
+```
+
+gives `spaceTalk.start({ ref, title, text, project?, agent? })` and `spaceTalk.open(id)`, which shows it beside the app. An app does not build its own runner, transcript or approval buttons for such work. See [talks.md](talks.md).
 
 ### Chat
 

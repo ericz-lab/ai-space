@@ -65,6 +65,10 @@ The owner's only; an app's token and a run token get 403.
 | `PUT /api/permissions` | `{ scope: { kind, ref }, policy }`: changes the fields `policy` names, null for "as the scope above"; all null removes the exception. Answers the view |
 | `GET /api/permissions/resolve?agent=&project=` | `{ ok, resolved }` |
 
+## Conversations apps start
+
+Whether an app may start a conversation, and in which project's folder, is asked and kept per app, beside these values: [talks.md](talks.md#the-question). Its turns run at the level this page sets for the place, held to the app's own level too. `GET`/`PUT /api/permissions/talks`.
+
 ## Limits
 
 This guides an agent, it does not lock it in. A turn's commands run as the Space's user on the Space's machine; one that is allowed to run commands can reach the Space's own API on loopback, or its files, without its run token. What bounds a turn is its level and the runtime's sandbox. An agent on another machine is held by that machine's Space.
