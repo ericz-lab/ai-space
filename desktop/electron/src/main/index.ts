@@ -285,7 +285,7 @@ function shellTop(connId: string): ShellWindow | null {
   const s = hub.get();
   const status = s.status[connId];
   const page = views.shellView(connId);
-  if (platform !== "darwin" || connId !== selected || !inShell(connId) || !page || page.problem || !views.shellPage(connId) || views.list(connId).length) return null;
+  if (drawn !== "darwin" || connId !== selected || !inShell(connId) || !page || page.problem || !views.shellPage(connId) || views.list(connId).length) return null;
   if (!status || status.kind === "unreachable" || status.kind === "incompatible" || (status.kind === "signin" && status.via === "access")) return null;
   if ((s.features.downloads as DownloadsView | undefined)?.items.length) return null;
   const say = status.kind === "ready" ? (["ok", "statusConnected"] as const) : status.kind === "signin" ? (["warn", "statusSignedOut"] as const) : (["wait", "statusConnecting"] as const);
