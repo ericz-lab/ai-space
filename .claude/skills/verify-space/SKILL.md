@@ -120,5 +120,5 @@ bun run control-space down                 # add --session <name> for others
 - Screenshots of every page and state against the fake Space, light and dark: `HOME=$(mktemp -d) bun run electron:shots`, or with options `HOME=$(mktemp -d) bun desktop/electron/dev/screenshots.ts --lang=zh --only=<regex>`.
 - Flash check, every change of page recorded frame by frame (needs a desktop and screen-recording permission; local only): `cd desktop/electron && HOME=$(mktemp -d) bun run flicker`.
 - Floating ball and spoken-note key in the running client (on macOS the key is fed to the hook's rules): `cd desktop/electron && HOME=$(mktemp -d) bun run desktop-selftest`.
-- A stand-in Space from fixtures, with sign-in modes the real instance lacks (`ready`, `access`, `builtin`, `both`, `not-a-space`): `HOME=$(mktemp -d) bun desktop/electron/dev/fake-space.ts --port=8790 --mode=builtin`.
+- A stand-in Space from fixtures with the new shell (`--older`: a Server from before it), with sign-in modes the real instance lacks (`ready`, `access`, `builtin`, `both`, `not-a-space`): `HOME=$(mktemp -d) bun desktop/electron/dev/fake-space.ts --port=8790 --mode=builtin`.
 - Linux only, GlobalShortcuts through the real xdg-desktop-portal on a private bus: `cd desktop/electron && HOME=$(mktemp -d) bun run portal-check`.
