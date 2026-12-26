@@ -632,7 +632,9 @@ cases:
       - see: text="Bystander wants to use the microphone"
       - click: role=button[name="Not now"]
       - text: NotAllowedError 1
-      - api: { path: /api/permissions/microphone, has: '{"app":"listener","value":"allow"},{"app":"bystander","value":"ask"}' }
+      # Each by itself: the case beside this one adds an app to the same list.
+      - api: { path: /api/permissions/microphone, has: '{"app":"listener","value":"allow"}' }
+      - api: { path: /api/permissions/microphone, has: '{"app":"bystander","value":"ask"}' }
 
   - id: shell-app-microphone-off
     title: Not now asks again, Off in Settings does not and says where to change it
