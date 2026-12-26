@@ -17,15 +17,18 @@
 .bd-zoom > button:not(.icon-btn) { min-width: 48px; height: var(--ctl-m); padding: 0 4px; border: 0; border-radius: 999px; background: none; color: inherit; font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer; }
 .bd-zoom > button:not(.icon-btn):hover { color: var(--text); }
 
-/* The canvas: it takes the page to its edges, and its script moves the plane (BoardCanvas.tsx). */
+/* The page scrolls and the canvas is moved by its script, both from edge to edge (BoardPage.tsx, BoardCanvas.tsx). */
 .bd.wide { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
 .bd.wide > * { flex: none; }
 .bd.wide > .notice { margin: 12px 28px 0; }
 .bd.wide > .bd-canvas { flex: 1; min-height: 0; position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.bd.wide > .bd-page { flex: 1; min-height: 0; overflow: hidden auto; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.bd-page > ul { list-style: none; position: relative; width: min(1104px, 100% - 56px); margin: 28px auto; padding: 0; }
 .bd-canvas > ul { list-style: none; margin: 0; padding: 0; position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; }
-.bd-canvas .bd-item { position: absolute; }
-.bd-canvas.changing .bd-item { transition: left var(--dur-1) ease, top var(--dur-1) ease, width var(--dur-1) ease, height var(--dur-1) ease; }
-.bd-canvas.busy iframe { pointer-events: none; }
+:is(.bd-canvas, .bd-page) .bd-item { position: absolute; }
+.bd-slot { position: absolute; border-radius: var(--radius); background: color-mix(in srgb, var(--text) 6%, transparent); }
+:is(.bd-canvas.changing .bd-item, .bd-page.changing > ul > li:not(.carried)) { transition: left var(--dur-1) ease, top var(--dur-1) ease, width var(--dur-1) ease, height var(--dur-1) ease; }
+.busy iframe { pointer-events: none; }
 .bd-canvas:is(.editing, .changing) { background: radial-gradient(circle, color-mix(in srgb, var(--text) 16%, transparent) 1px, transparent 1.5px) 0 0 / var(--dot-x) var(--dot-y); background-position: var(--at); }
 
 .bd-list { --row: 132px; list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
@@ -94,10 +97,10 @@ button.bd-title:hover { text-decoration: underline; text-underline-offset: 3px; 
 .bd-resize { position: absolute; z-index: 3; right: -8px; bottom: -8px; width: 32px; height: 32px; cursor: nwse-resize; touch-action: none; }
 .bd-resize::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 16px; height: 16px; border: solid var(--text); border-width: 0 3px 3px 0; border-bottom-right-radius: 14px; }
 @media (hover: hover) {
-  .bd-canvas:not(.editing) .bd-resize { opacity: 0; }
-  .bd-canvas:not(.editing) .bd-item:is(:hover, .carried) .bd-resize { opacity: 0.5; }
+  :is(.bd-canvas, .bd-page):not(.editing) .bd-resize { opacity: 0; }
+  :is(.bd-canvas, .bd-page):not(.editing) .bd-item:is(:hover, .carried) .bd-resize { opacity: 0.5; }
 }
-@media (hover: none) { .bd-canvas:not(.editing) .bd-resize { display: none; } }
+@media (hover: none) { :is(.bd-canvas, .bd-page):not(.editing) .bd-resize { display: none; } }
 
 /* Add: one list. */
 .win-dialog .lib-search:has(+ .bd-pick) { margin-top: 12px; }
@@ -135,6 +138,6 @@ button.bd-title:hover { text-decoration: underline; text-underline-offset: 3px; 
   .bd-date { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .bd-canvas.changing .bd-item { transition: none; }
+  :is(.bd-canvas.changing .bd-item, .bd-page.changing > ul > li:not(.carried)) { transition: none; }
   .bd-menu, .bd-mark.working { animation: none; }
 }
