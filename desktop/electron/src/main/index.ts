@@ -1150,7 +1150,6 @@ async function start(): Promise<void> {
     onUnreachable: (id) => spaces.get(id)?.monitor.nudge(),
     onWrite: (id) => void spaces.get(id)?.monitor.fresh(),
     sockets,
-    ...(quiet ? { onRequest: (_id: string, path: string) => void requested.push({ at: Date.now(), path }) } : {}),
   });
 
   await connections.load();
@@ -1253,9 +1252,6 @@ async function runSelftest(): Promise<void> {
   });
 }
 
-/** What the pages asked their Space's origin for, in a test run (the panel's own files under `/_desktop/` included). */
-const requested: { at: number; path: string }[] = [];
-
 /** The selected Space's panel frame, as the window has it. */
 const panelFrame = () => (selected && inShell(selected) ? views.shellPage(selected)?.mainFrame : selected ? win?.webContents.mainFrame.framesInSubtree.find((f) => f.url.startsWith(`${spaceOrigin(selected!)}/`)) : undefined);
 
@@ -1273,21 +1269,15 @@ async function screenshotRun(file: string): Promise<void> {
       hub,
       views,
       spaces,
-      sockets,
       sentToBrowser,
-      requested,
-      log: say,
       lang,
       t,
       go,
-      perform,
       openUrl,
-      runPanel,
       runCommand,
       openKey,
       onLink,
       panelHash,
-      pageTitle,
       panelFrame,
       onShotReady: (fn) => {
         shotReady = fn;

@@ -1,11 +1,12 @@
 /**
  * `bun desktop/electron/dev/screenshots.ts [<out dir>] [--lang=zh|en] [--only=<regex>] [--packaged=<exe>]`: build, then
  * save a PNG of each page and state against the fake Space (dev/fake-space.ts): the first launch,
- * the panel's home screen, its second screen and the library (left of home), the bar in
- * full screen (`--full-screen-layout`: a hidden run cannot go full screen, so the bar is drawn as in
- * it, without the traffic lights) and at a zoom of 125 %, an app's tab (and the bar in an app's colour), each built-in's tab, the access layer's sign-in, the Space's own
- * sign-in, an unreachable Space, the client's settings (each section in the Settings tab, in English
- * and Chinese, and as the window's own page with no Space); in light and dark, and with the Windows and Linux bars.
+ * the Space's shell, in full screen (`--full-screen-layout`: a hidden run cannot go full screen, so
+ * the top is drawn as in it, without the traffic lights) and at a zoom of 125 %, an app inside it and in
+ * a tab of its own (and the bar in an app's colour), each built-in, the access layer's sign-in, the
+ * Space's own sign-in, an unreachable Space, the client's settings (each section in the shell's
+ * Settings, in English and Chinese, and as the window's own page with no Space); in light and dark, and
+ * with the Windows and Linux bars.
  * Quick Chat's window is drawn on its own (`--quick-chat-shot`): empty, with a draft, a streaming
  * reply, an approval card, a reply, and the agent list. Quick Order's box likewise
  * (`--quick-order-shot`, the stand-in screen as its picture, sent on through the editor): with the
@@ -72,8 +73,8 @@ type Shot = {
   local?: boolean;
   /** The fake Space has the package app Decks on an origin of its own (fake-space.ts `appOrigin`). */
   appOrigin?: boolean;
-  /** The Space has the new shell (dev/fake-shell.ts). */
-  shell?: boolean;
+  /** The Space's Server is from before the shell, so the window shows the panel this client carries. */
+  older?: boolean;
   /** The fake Space has the app Files, each way to download a file (dev/fake-files.ts). */
   files?: boolean;
   /** The window's size; 1280x800 when not given. */
@@ -102,7 +103,7 @@ type Shot = {
 async function shot(name: string, s: Shot): Promise<void> {
   if (only && !only.test(name)) return;
   const mode = s.mode ?? "ready";
-  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local, appOrigin: !!s.appOrigin, files: !!s.files, shell: !!s.shell, ...(s.latency ? { latency: s.latency } : {}) });
+  const fake = mode === "none" || mode === "down" ? null : startFakeSpace({ mode, local: !!s.local, appOrigin: !!s.appOrigin, files: !!s.files, shell: !s.older, ...(s.latency ? { latency: s.latency } : {}) });
   if (fake && s.targets) fake.voice.targets = captureTargets(s.targets);
   const userData = await mkdtemp(join(tmpdir(), "ai-space-shot-"));
   try {
@@ -172,24 +173,21 @@ for (const theme of ["light", "dark"] as const) {
     await shot(`settings-local-space-none-${theme}`, { theme, route: "/settings/local-space", wait: 2000, localSpace: { info: { installed: false, running: false } } });
   }
   await shot(`home-${theme}`, { theme, two: true });
-  await shot(`library-${theme}`, { theme, page: "library", wait: 2500 });
-  await shot(`screen-2-${theme}`, { theme, page: "2", wait: 2500 });
   await shot(`home-full-screen-${theme}`, { theme, extra: ["--full-screen-layout"] });
-  await shot(`app-tab-${theme}`, { theme, open: "app:notes", wait: 2500 });
+  // An app inside the shell, and in a tab of its own beside it.
+  await shot(`app-${theme}`, { theme, open: "app:notes", wait: 2500 });
+  await shot(`app-tab-${theme}`, { theme, drive: "shell-tab-notes" });
   // The bar in an app's colour: a warm theme-color (Ledger), a dark one (Habits).
-  await shot(`app-tab-warm-${theme}`, { theme, open: "app:ledger", wait: 2500 });
-  await shot(`app-tab-dark-tint-${theme}`, { theme, open: "app:habits", wait: 2500 });
+  await shot(`app-tab-warm-${theme}`, { theme, drive: "shell-tab-ledger" });
+  await shot(`app-tab-dark-tint-${theme}`, { theme, drive: "shell-tab-habits" });
   // An app that turns itself dark 1.5 s after load, with no navigation (Todo): the bar has followed it.
-  await shot(`app-tab-self-theme-${theme}`, { theme, open: "app:ai-todo", wait: 4500 });
-  // Each built-in as its tab: the panel's page in page mode on the client's origin (`--open=builtin:<name>`).
+  await shot(`app-tab-self-theme-${theme}`, { theme, drive: "shell-tab-ai-todo", wait: 2500 });
+  // Each built-in in its place in the shell (`--open=builtin:<name>`).
   for (const b of ["settings", "inbox", "shortcuts", "terminal", "store", "orders"]) await shot(`builtin-${b}-${theme}`, { theme, open: `builtin:${b}`, wait: 3000 });
   await shot(`signin-access-${theme}`, { theme, mode: "access" });
   await shot(`signin-builtin-${theme}`, { theme, mode: "builtin" });
-  // The client's own settings: each section in the Settings tab (its group under the Space's own), in both languages.
+  // The client's own settings with no Space to show them (none saved; one out of reach): the window's own Settings page.
   for (const l of ["en", "zh"] as const) {
-    for (const id of ["connections", "local-space", "quick-chat", "quick-order", "voice", "floating-ball", "downloads", "notifications", "general", "desk-pet"])
-      await shot(`settings-${id}-${theme}-${l}`, { theme, lang: l, route: `/settings/${id}`, wait: 2500, two: id === "connections" || id === "notifications" });
-    // With no Space to show them (none saved; one out of reach): the window's own Settings page.
     await shot(`settings-alone-none-${theme}-${l}`, { theme, lang: l, mode: "none", route: "/settings/connections", wait: 1500 });
     await shot(`settings-alone-down-${theme}-${l}`, { theme, lang: l, mode: "down", route: "/settings/local-space", wait: 2500 });
   }
@@ -197,21 +195,19 @@ for (const theme of ["light", "dark"] as const) {
 }
 await shot("home-zoom-125", { extra: ["--zoom=1.25"] });
 await shot("home-full-screen-zoom-125", { extra: ["--zoom=1.25", "--full-screen-layout"] });
-await shot("app-tab-warm-full-screen", { open: "app:ledger", wait: 2500, extra: ["--full-screen-layout"] });
+await shot("app-tab-warm-full-screen", { drive: "shell-tab-ledger", extra: ["--full-screen-layout"] });
 await shot("unreachable", { mode: "down" });
 await shot("signin-page", { mode: "access", route: "/signin", wait: 2500 });
 for (const platform of ["win32", "linux"] as const) {
   await shot(`home-${platform}`, { platform });
   await shot(`home-${platform}-dark`, { platform, theme: "dark" });
-  await shot(`library-${platform}`, { platform, page: "library", wait: 2500 });
   await shot(`home-${platform}-maximized`, { platform, drive: "maximize" });
-  await shot(`app-tab-${platform}`, { platform, open: "app:notes", wait: 2500 });
-  await shot(`app-tab-warm-${platform}`, { platform, open: "app:ledger", wait: 2500 });
-  await shot(`app-tab-dark-tint-${platform}`, { platform, open: "app:habits", wait: 2500 });
+  await shot(`app-tab-warm-${platform}`, { platform, drive: "shell-tab-ledger" });
+  await shot(`app-tab-dark-tint-${platform}`, { platform, drive: "shell-tab-habits" });
   await shot(`first-launch-${platform}`, { platform, mode: "none" });
   await shot(`settings-voice-${platform}`, { platform, route: "/settings/voice", wait: 2500, settings: { features: { voice: { dictation: true, notes: true } } } });
 }
-// A Wayland session's Settings › Desktop Client › Voice (`--lang=zh` for Chinese): the portal's shortcuts bound, and no portal (the --note command).
+// A Wayland session's Settings › Voice (`--lang=zh` for Chinese): the portal's shortcuts bound, and no portal (the --note command).
 for (const portal of ["bound", "unavailable"] as const)
   await shot(`settings-voice-wayland-${portal}`, { platform: "linux", route: "/settings/voice", wait: 2500, extra: ["--key-session=wayland", `--portal-shot=${portal}`], settings: { features: { voice: { dictation: true, notes: true } } } });
 for (const theme of ["light", "dark"] as const) {
@@ -226,37 +222,34 @@ for (const theme of ["light", "dark"] as const) {
 // The permission helper beside a made-up System Settings that moves and quits: it prints where it stands, and saves no picture.
 if (process.platform === "darwin") await shot("drive-permission-helper", { permissionHelper: "drive" });
 // Flows, driven as a person would, each ending in a picture of where it got to.
-// The new shell as the panel (src/main/drive/shell.ts): every way in and out, the sign-ins, and its places.
-await shot("drive-shell", { shell: true, drive: "shell", appOrigin: true, theme: "settings", lang: "settings", settings: { language: "en", appearance: "system" } });
-await shot("drive-shell-signin-builtin", { shell: true, mode: "builtin", drive: "shell-signin-builtin" });
-await shot("drive-shell-signin-access", { shell: true, mode: "access", drive: "shell-signin-access" });
-await shot("drive-shell-offline", { shell: true, drive: "shell-offline" });
-for (const state of ["away", "unreachable"]) await shot(`shell-${state}`, { shell: true, drive: `shell-${state}` });
-for (const theme of ["light", "dark"] as const) for (const place of ["home", "decks", "tabs", "client-settings"]) await shot(`shell-${place}-${theme}`, { shell: true, appOrigin: true, theme, drive: `shell-${place}` });
-for (const place of ["home", "settings", "client-settings", "inbox"]) await shot(`shell-${place}-zh`, { shell: true, lang: "zh", drive: `shell-${place}` });
+// The Space's shell (src/main/drive/shell.ts): every way in and out, the sign-ins, and its places.
+await shot("drive-shell", { drive: "shell", appOrigin: true, theme: "settings", lang: "settings", settings: { language: "en", appearance: "system" } });
+await shot("drive-shell-signin-builtin", { mode: "builtin", drive: "shell-signin-builtin" });
+await shot("drive-shell-signin-access", { mode: "access", drive: "shell-signin-access" });
+await shot("drive-shell-signin-both", { mode: "both", drive: "shell-signin-both" });
+await shot("drive-shell-signin-late", { mode: "access", drive: "shell-signin-late" });
+await shot("drive-shell-offline", { drive: "shell-offline" });
+for (const state of ["away", "unreachable"]) await shot(`shell-${state}`, { drive: `shell-${state}` });
+for (const theme of ["light", "dark"] as const) for (const place of ["decks", "tabs", "client-settings"]) await shot(`shell-${place}-${theme}`, { appOrigin: true, theme, drive: `shell-${place}` });
+for (const place of ["home", "settings", "client-settings", "inbox"]) await shot(`shell-${place}-zh`, { lang: "zh", drive: `shell-${place}` });
 // Each section of the client's settings in the shell's Settings page, and the narrowest window.
 for (const theme of ["light", "dark"] as const)
   for (const l of ["en", "zh"] as const)
-    for (const id of CLIENT_SECTIONS) await shot(`shell-client-${id}-${theme}-${l}`, { shell: true, theme, lang: l, drive: `shell-client-${id}`, two: id === "connections" });
-for (const state of ["add", "remove"]) await shot(`shell-client-${state}-zh`, { shell: true, lang: "zh", drive: `shell-client-${state}`, two: true });
-for (const id of ["connections", "voice"]) await shot(`shell-client-${id}-narrow`, { shell: true, lang: "zh", drive: `shell-client-${id}`, size: "820x620" });
-await shot("shell-narrow", { shell: true, drive: "shell-home", size: "820x620" });
-for (const platform of ["win32", "linux"] as const) await shot(`shell-tabs-${platform}`, { shell: true, platform, drive: "shell-tabs" });
-await shot("drive-signin-builtin", { mode: "builtin", drive: "signin-builtin" });
-await shot("drive-signin-access", { mode: "access", drive: "signin-access" });
-await shot("drive-signin-both", { mode: "both", drive: "signin-both" });
-await shot("drive-signin-late", { mode: "access", drive: "signin-late" });
-await shot("drive-panel-commands", { drive: "panel-commands" });
+    for (const id of CLIENT_SECTIONS) await shot(`shell-client-${id}-${theme}-${l}`, { theme, lang: l, drive: `shell-client-${id}`, two: id === "connections" });
+for (const state of ["add", "remove"]) await shot(`shell-client-${state}-zh`, { lang: "zh", drive: `shell-client-${state}`, two: true });
+for (const id of ["connections", "voice"]) await shot(`shell-client-${id}-narrow`, { lang: "zh", drive: `shell-client-${id}`, size: "820x620" });
+await shot("shell-narrow", { drive: "shell-home", size: "820x620" });
+for (const platform of ["win32", "linux"] as const) await shot(`shell-tabs-${platform}`, { platform, drive: "shell-tabs" });
+// A Server from before the shell: the panel this client carries still opens (`/classic` on a Space with the shell is in drive-shell).
+await shot("drive-older", { older: true, drive: "older" });
 await shot("drive-terminal", { drive: "terminal" });
 await shot("drive-voice", { drive: "voice", extra: ["--fake-media"] });
-// Every built-in from every way in, in both languages (tiles and checks go by ids, not by names).
-for (const l of ["en", "zh"] as const) await shot(`drive-builtins-${l}`, { mode: "builtin", drive: "builtins", lang: l });
-// The client's settings: every way in, each section, a switch and a choice end to end, deep links, the bridge's reach.
-for (const l of ["en", "zh"] as const) await shot(`drive-settings-${l}`, { drive: "settings", lang: l, wait: 300 });
-// And with no Space to show them: none saved, out of reach, signed out.
+// Every built-in from every way in, in both languages (by ids, not by names).
+for (const l of ["en", "zh"] as const) await shot(`drive-builtins-${l}`, { drive: "builtins", lang: l });
+// The client's settings with no Space to show them: none saved, out of reach, signed out.
 for (const mode of ["none", "down", "access"] as const) await shot(`drive-settings-alone-${mode}`, { mode, drive: "settings-alone", wait: 300 });
 await shot("drive-inbox", { drive: "inbox" });
-// Click on a built-in's tile → its page's first frame, first open and again, with every answer 300 ms late.
+// Click on a built-in → its page's first frame, first open and again, with every answer 300 ms late.
 await shot("drive-timing", { drive: "timing", latency: 300 });
 await shot("drive-popups", { drive: "popups", appOrigin: true });
 await shot("drive-downloads", { drive: "downloads", files: true, appOrigin: true });
@@ -264,7 +257,6 @@ for (const theme of ["light", "dark"] as const) {
   for (const state of ["running", "failed", "toast", "saved"]) await shot(`downloads-${state}-${theme}`, { theme, files: true, drive: `downloads-${state}`, wait: 300 });
   await shot(`settings-downloads-open-list-${theme}`, { theme, route: "/settings/downloads", wait: 2500, settings: { features: { downloads: { openList: true, ask: true } } } });
 }
-await shot("drive-screens", { drive: "screens" });
 // The language, from a client saved in Chinese and from one on the system's.
 await shot("drive-language-zh", { drive: "language", lang: "settings", settings: { language: "zh" } });
 await shot("drive-language-system", { drive: "language", lang: "settings" });

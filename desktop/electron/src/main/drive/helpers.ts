@@ -7,16 +7,14 @@
 import { type BrowserWindow, webContents, type WebContents, type WebFrameMain } from "electron";
 import type { Flags } from "../../shared/flags.ts";
 import type { Key, Lang, Vars } from "../../shared/i18n.ts";
-import type { OpenAction, PanelPage } from "../../shared/open.ts";
 import type { Platform } from "../../shared/platform.ts";
 import type { Settings } from "../../shared/settings.ts";
-import { isSettingsUrl, spaceOrigin } from "../../shared/scheme.ts";
+import { isSettingsUrl } from "../../shared/scheme.ts";
 import { SHELL_TAB } from "../../shared/shell-page.ts";
-import type { Ctx, PanelCommand } from "../ctx.ts";
+import type { Ctx } from "../ctx.ts";
 import type { Space, Spaces } from "../spaces.ts";
 import type { StateHub } from "../state.ts";
 import type { Views } from "../views.ts";
-import type { SocketBridge } from "../ws-bridge.ts";
 
 /** What a flow found: whether it passed, and the line it prints. */
 export type Found = { ok: boolean; detail: string };
@@ -37,18 +35,12 @@ export type DriveDeps = {
   hub: StateHub;
   views: Views;
   spaces: Spaces;
-  sockets: SocketBridge;
   /** What went to the system browser (a test run opens none). */
   sentToBrowser: readonly string[];
-  /** What the pages asked their Space's origin for (the panel's own files under `/_desktop/` included). */
-  requested: readonly { at: number; path: string }[];
-  log(line: string): void;
   lang(): Lang;
   t(key: Key, vars?: Vars): string;
   go(route: string): void;
-  perform(a: OpenAction, connId?: string): void;
   openUrl(url: string, connId?: string): void;
-  runPanel(cmd?: PanelCommand): void;
   runCommand(id: string, arg?: unknown): void;
   /** `--open=<key>`, as at launch. */
   openKey(key: string): void;
@@ -56,9 +48,7 @@ export type DriveDeps = {
   onLink(link: string): void;
   /** A fragment link to a Space's panel document, in place. */
   panelHash(connId: string, hash: string): void;
-  /** A built-in's name in the bar. */
-  pageTitle(page: PanelPage): string;
-  /** The selected Space's panel frame, as the window has it. */
+  /** The panel's page: the shell's, or for a Server from before it the frame in the window. */
   panelFrame(): WebFrameMain | undefined;
   /** Called once the window's page says it is drawn (`shot.ready`). */
   onShotReady(fn: () => void): void;
@@ -89,36 +79,10 @@ export async function cdpKey(wc: WebContents, key: string, code: string, keyCode
   for (const type of ["rawKeyDown", "keyUp"]) await wc.debugger.sendCommand("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: keyCode, modifiers });
 }
 
-/** The page helpers bound to the running client: the panel's text, a tab's page, a person's click. */
-export function pages(d: DriveDeps) {
-  const { views, panelFrame } = d;
-  const panelText = async () => String((await panelFrame()?.executeJavaScript("document.body.innerText").catch(() => "")) ?? "");
-  /**
-   * Runs in the page of a tab of the selected Space, or "timed out": an app's view, or for a built-in's
-   * tab (`builtin:inbox`) the panel's own document, which shows it (its `innerText` is the page in front).
-   */
-  const pageEval = (id: string, code: string) => {
-    const selected = d.selected();
-    return within(Promise.resolve(selected && views.page(selected, id) ? panelFrame()?.executeJavaScript(code) : selected ? views.tab(selected, id)?.view.webContents.executeJavaScript(code) : undefined), 4000);
-  };
-  /**
-   * A person's click on what `find` (an expression of the page) names, in a page (the window's, a
-   * tab's) or, with `frame`, the selected Space's panel frame in the window: "clicked" or why not.
-   */
-  const personClick = async (wc: WebContents | undefined, find: string, frame = false, stamp?: () => void): Promise<string> => {
-    if (!wc) return "no page";
-    const code = `(() => { const e = ${find}; if (!e) return null; e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.x + Math.min(b.width / 2, 30), y: b.y + Math.min(b.height / 2, 20) }; })()`;
-    const r = (await within(Promise.resolve(frame ? panelFrame()?.executeJavaScript(code) : wc.executeJavaScript(code)), 4000)) as { x: number; y: number } | null;
-    if (!r || typeof r !== "object") return "not found";
-    const selected = d.selected();
-    const at = frame && selected ? ((await d.win()!.webContents.executeJavaScript(`(() => { const f = [...document.querySelectorAll('iframe')].find((f) => f.src.startsWith(${JSON.stringify(spaceOrigin(selected))}) && f.getBoundingClientRect().width > 0); const b = f.getBoundingClientRect(); return { x: b.x, y: b.y }; })()`)) as { x: number; y: number }) : { x: 0, y: 0 };
-    stamp?.();
-    await cdpClick(wc, [at.x + r.x, at.y + r.y]);
-    return "clicked";
-  };
-  /** A person's click in a built-in's page (the panel's frame in the window). */
-  const pageClick = (find: string) => personClick(d.win()?.webContents, find, true);
-  return { panelText, pageEval, personClick, pageClick };
+/** A person's click on what `find` (an expression of the page) names, brought into view first. */
+export async function personClick(wc: WebContents | undefined, find: string): Promise<boolean> {
+  const r = await within((wc?.executeJavaScript(`(() => { const e = ${find}; if (!e) return null; e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return [b.x + Math.min(b.width / 2, 30), b.y + Math.min(b.height / 2, 20)]; })()`) ?? Promise.resolve(null)) as Promise<[number, number] | null>, 4000);
+  return !!wc && Array.isArray(r) && cdpClick(wc, r);
 }
 
 /** "Open in a new tab" in the head of the app in front. */

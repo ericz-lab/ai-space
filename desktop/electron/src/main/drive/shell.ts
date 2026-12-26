@@ -1,34 +1,25 @@
 /**
- * The new shell as the panel (docs/electron-desktop.md#a-space-with-the-new-shell), driven against the fake Space with
- * `shell`: `shell`, every way in and out of it; `shell-signin-*`, `shell-offline`, `shell-away` and
+ * The new shell as the panel (docs/electron-desktop.md#a-space-with-the-new-shell), driven against the fake Space:
+ * `shell`, every way in and out of it; `shell-signin-*`, `shell-offline`, `shell-away` and
  * `shell-unreachable`, the states where the Space does not simply answer; `shell-<place>`, one place for its picture.
  */
-import { type WebContents, webContents } from "electron";
+import { Menu, type WebContents, webContents } from "electron";
 import { CLIENT_SECTIONS } from "../../shared/client-settings.ts";
-import { isSettingsUrl } from "../../shared/scheme.ts";
+import { parseQuickChatSettings } from "../../shared/quick-chat.ts";
 import { SHELL_TAB } from "../../shared/shell-page.ts";
+import { SIGNIN_TAB } from "../views.ts";
 import type { Space } from "../spaces.ts";
-import { cdpClick, type DriveDeps, type Found, pages, sleep, within } from "./helpers.ts";
+import { cdpClick, type DriveDeps, type Found, personClick, shellOf, sleep, within } from "./helpers.ts";
 
 const password = `(() => { const i = document.querySelector('.auth-card input[type=password]'); if (!i) return false; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'fake'); i.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => document.querySelector('.auth-card button[type=submit]').click(), 100); return true; })()`;
 
 export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise<Found> {
   const { ctx, hub, views, go, openUrl, runCommand, onLink, openKey, sentToBrowser } = d;
-  const { personClick } = pages(d);
   const conn = sp.conn.id;
-  const page = () => views.tab(conn, SHELL_TAB)?.view.webContents;
-  const js = <T>(code: string) => within((page()?.executeJavaScript(code) ?? Promise.resolve(undefined)) as Promise<T>, 4000);
-  /** The view of the client's own settings over the shell's Settings page, and whether it is on the window. */
-  const view = () => webContents.getAllWebContents().find((x) => isSettingsUrl(x.getURL()));
+  const { page, js, hash, until, at, link: open, ownTab, settingsView: view } = shellOf(d, sp);
   const inView = <T>(code: string) => within((view()?.executeJavaScript(code) ?? Promise.resolve(undefined)) as Promise<T>, 4000);
   const text = async () => String(await js("document.body.innerText"));
-  const url = () => page()?.getURL() ?? "";
-  const hash = () => url().split("#")[1] ?? "";
   const barTabs = async () => (await d.win()!.webContents.executeJavaScript("[...document.querySelectorAll('.dk-tabs .dk-tab')].map((e) => e.innerText.trim())")) as string[];
-  const until = async (ok: () => boolean | Promise<boolean>, ms = 6000) => {
-    for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await ok()) return true;
-    return false;
-  };
   const line = async () => String(await d.win()!.webContents.executeJavaScript("document.querySelector('.dk-signin-head, .dk-card')?.innerText ?? ''"));
 
   if (name === "shell-signin-builtin") {
@@ -38,14 +29,36 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
     const ready = await until(() => sp.monitor.status.kind === "ready");
     return { ok: card && inside && ready, detail: `the page's own card ${card}; then its conversations ${inside}; status ${sp.monitor.status.kind}` };
   }
-  if (name === "shell-signin-access") {
-    // Never signed in: which front end it has is not known yet, so the client's card and its view first; then the shell.
+  /** Never signed in, so which front end it has is not known yet: the client's card, then its view of the access layer. */
+  const toAccess = async () => {
     runCommand("reload");
     await sleep(500);
     await d.win()!.webContents.executeJavaScript("document.querySelector('.dk-card .primary')?.click()");
     await until(() => hub.get().route === "/signin");
     await sleep(1500);
-    await views.tab(conn, "signin")?.view.webContents.executeJavaScript("document.getElementById('signin').click()");
+    return views.tab(conn, SIGNIN_TAB)?.view.webContents;
+  };
+  if (name === "shell-signin-both") {
+    // The access layer, then the Space's own sign-in: the view ends after the first, and the shell's card asks for the password.
+    await (await toAccess())?.executeJavaScript("document.getElementById('signin').click()");
+    const card = await until(async () => (await js("!!document.querySelector('.auth-card input[type=password]')")) === true, 10_000);
+    const ended = !views.tab(conn, SIGNIN_TAB) && hub.get().route === "/";
+    await js(password);
+    const inside = await until(async () => (await text()).includes("Tidy up last week"), 8000);
+    const ready = await until(() => sp.monitor.status.kind === "ready");
+    return { ok: ended && card && inside && ready, detail: `after the access layer its view ended ${ended}, the page's own card ${card}; then its conversations ${inside}; status ${sp.monitor.status.kind}` };
+  }
+  if (name === "shell-signin-late") {
+    // Signed in with no page load of the view after it (it stays on the access layer's page): the client's own look ends the view.
+    const there = !!(await toAccess());
+    await sp.session.cookies.set({ url: sp.conn.url, name: "fake_access", value: "ok", path: "/" });
+    await sp.monitor.fresh();
+    const inside = await until(async () => (await text()).includes("Tidy up last week"), 10_000);
+    const ended = !views.tab(conn, SIGNIN_TAB) && hub.get().route === "/";
+    return { ok: there && ended && inside, detail: `the view was there ${there}, ended by itself ${ended}; status ${sp.monitor.status.kind}; its conversations ${inside}` };
+  }
+  if (name === "shell-signin-access") {
+    await (await toAccess())?.executeJavaScript("document.getElementById('signin').click()");
     const inside = await until(async () => (await text()).includes("Tidy up last week"), 10_000);
     // Its cookie gone while the shell is open: the page stays, a line offers the sign-in, which happens in the same view.
     await sp.session.cookies.remove(sp.conn.url, "fake_access");
@@ -61,7 +74,7 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
     return { ok: inside && said.includes("Studio") && login && signing.includes("127.0.0.1") && back && ready && hub.get().route === "/", detail: `shell after the sign-in ${inside}; signed out: "${said.replace(/\s+/g, " ")}"; its page in the view ${login}, "${signing}"; back ${back}; status ${sp.monitor.status.kind}` };
   }
   const inside = await until(async () => (await js("!!document.querySelector('.sh-sheet')")) === true, 10_000);
-  if (!inside) return { ok: false, detail: `the shell did not show: ${url()} ${(await text()).slice(0, 200)}` };
+  if (!inside) return { ok: false, detail: `the shell did not show: ${page()?.getURL()} ${(await text()).slice(0, 200)}` };
   if (["shell-offline", "shell-away", "shell-unreachable"].includes(name)) {
     // Everything of the Space's session goes to a port nothing listens on, its loopback Space included: no way to it.
     const cut = async (offline: boolean) => {
@@ -102,6 +115,8 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
       await personClick(page(), "[...document.querySelectorAll('.sh-head-actions a[target=_blank]')].find((e) => e.getClientRects().length)");
       await sleep(800);
       go("/");
+    } else if (place.startsWith("tab-")) {
+      if (!(await ownTab(place.slice("tab-".length)))) return { ok: false, detail: "no tab" };
     } else if (place !== "home") openKey(`app:${place}`);
     await sleep(2500);
     return { ok: true, detail: `${place}: ${hash() || "home"}` };
@@ -115,7 +130,6 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   };
   check("no bar tabs", (await barTabs()).length === 0, String(await barTabs()));
   check("no bridge", (await js("typeof window.space + typeof window.require + String(document.documentElement.dataset.panelHost)")) === "undefinedundefinedundefined");
-  const at = (h: string | RegExp) => until(() => hub.get().route === "/" && (typeof h === "string" ? hash() === h : h.test(hash())));
 
   // An app from outside opens inside the shell, under the shell's one head.
   onLink("aispace://open?app=notes");
@@ -158,14 +172,9 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   await sleep(600);
   await personClick(page(), "[...document.querySelectorAll('.sh-head-actions a[target=_blank]')].find((e) => e.getClientRects().length)");
   check("an app's own tab", await until(() => hub.get().route === "/app/app%3Anotes"), hub.get().route);
+  check("with no bridge", (await within(views.tab(conn, "app:notes")!.view.webContents.executeJavaScript("typeof window.space"), 3000)) === "undefined");
   go("/");
   await sleep(500);
-  const open = async (href: string) => {
-    await js(`(() => { const a = document.createElement('a'); a.id = 'drive-open'; a.href = ${JSON.stringify(href)}; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'open'; a.style.cssText = 'position:fixed;left:40%;top:40%;z-index:99999;padding:20px;background:#fff'; document.body.append(a); })()`);
-    const clicked = await cdpClick(page()!, "#drive-open");
-    await js("document.getElementById('drive-open')?.remove()");
-    return clicked;
-  };
   await open("/#/talk/sess-plan");
   check("a conversation's own tab", await until(() => hub.get().route.startsWith("/app/page%3A")), hub.get().route);
   await until(async () => (await barTabs()).some((x) => x.includes("Plan the week")), 4000);
@@ -189,8 +198,10 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   const shows = (id: string) => until(async () => hash() === `/settings/client%3A${id}` && !!bounds() && (await inView(`!!document.querySelector('[data-client-section="${id}"]')`)) === true && (await js("JSON.parse(document.documentElement.getAttribute('data-client-settings') || '{}').shown")) === id);
   const gone = () => until(() => !bounds(), 3000);
   const pick = (key: string) => personClick(page(), `document.querySelector('.setnav [data-section="${key}"]')`);
-  runCommand("preferences");
-  check("client settings in the shell", (await shows("general")) && (await barTabs()).length === 3, `${hash()} ${JSON.stringify(bounds())}`);
+  const items = (m: Menu): Electron.MenuItem[] => m.items.flatMap((i) => [i, ...(i.submenu ? items(i.submenu) : [])]);
+  const settingsItem = items(Menu.getApplicationMenu() ?? new Menu()).find((i) => /^[^+]+\+(,|Comma)$/i.test(String(i.accelerator ?? "")));
+  settingsItem?.click();
+  check(`${settingsItem?.label ?? "Settings"} ${String(settingsItem?.accelerator ?? "")} in the menu: client settings in the shell`, (await shows("general")) && (await barTabs()).length === 3, `${hash()} ${JSON.stringify(bounds())}`);
   const listed = (await js("[...document.querySelectorAll('.setnav [data-section^=\"client:\"]')].map((e) => e.dataset.section.slice(7))")) as string[];
   check("all its sections in the menu", listed.join() === CLIENT_SECTIONS.join(), listed.join());
   check("no other row to them", (await js("!!document.querySelector('.setnav [data-section=desktop-client]')")) === false);
@@ -200,10 +211,13 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   area.y += views.tab(conn, SHELL_TAB)!.view.getBounds().y;
   check("over the content area", !!b && Math.abs(b.x - area.x) <= 1 && Math.abs(b.y - area.y) <= 1 && Math.abs(b.width - area.width) <= 1 && Math.abs(b.height - area.height) <= 1, `${JSON.stringify(b)} ${JSON.stringify(area)}`);
   const drew: string[] = [];
+  const wide: string[] = [];
   for (const id of CLIENT_SECTIONS) {
     await pick(`client:${id}`);
     if ((await shows(id)) && String(await inView("document.querySelector('.setbody').innerText")).length > 20) drew.push(id);
+    if ((await inView("document.documentElement.scrollWidth > innerWidth")) !== false) wide.push(id);
   }
+  check("no row wider than the page", !wide.length, wide.join());
   check("each opens", drew.length === CLIENT_SECTIONS.length, drew.join());
   // Picking in the menu is one place, as for the Space's sections: Back leaves the settings.
   runCommand("previous-page");
@@ -216,8 +230,19 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   check("aispace://settings", await shows(CLIENT_SECTIONS.at(-1)!), hash());
   runCommand("previous-page");
   check("back to the Space's section", (await at("/settings/general")) && (await gone()), hash());
-  go("/settings/voice");
-  check("a section by its name", await shows("voice"), hash());
+  // Every place that names a section: the menus of the Space, the tray, the ball, and the routes of older versions.
+  const named: [string, () => void, (typeof CLIENT_SECTIONS)[number]][] = [
+    ["Edit Connections", () => runCommand("edit-connections"), "connections"],
+    ["the floating ball's menu", () => ctx.nav.settings("floating-ball"), "floating-ball"],
+    ["the tray's line of this computer's Space", () => ctx.nav.settings("local-space"), "local-space"],
+    ["the desk pet's menu", () => ctx.nav.settings("desk-pet"), "desk-pet"],
+    ["the older /preferences route", () => go("/preferences/downloads"), "downloads"],
+    ["a section by its name", () => go("/settings/voice"), "voice"],
+  ];
+  for (const [how, act, id] of named) {
+    act();
+    check(how, await shows(id), hash());
+  }
   runCommand("search");
   check("nothing under a dialog", await gone());
   await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
@@ -252,6 +277,16 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   check("a switch in it", await until(() => tray() !== had0));
   await press();
   await until(() => tray() === had0);
+
+  // A choice end to end, as the keyboard makes it: Quick Chat's shortcut off is a shortcut given back to the system.
+  const shortcut = () => parseQuickChatSettings(d.settings().features["quick-chat"]).shortcut;
+  await pick("client:quick-chat");
+  await shows("quick-chat");
+  const was = shortcut();
+  await inView("(() => { const s = document.querySelector('[data-client-section=\"quick-chat\"] select.setselect'); s.focus(); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'off'); s.dispatchEvent(new Event('change', { bubbles: true })); })()");
+  check("a choice in it", was !== "off" && (await until(() => shortcut() === "off" && !(hub.get().features["quick-chat"] as { accelerator?: string | null } | undefined)?.accelerator)), `${was} → ${shortcut()}`);
+  await pick("client:general");
+  await shows("general");
 
   // The page's text size (interface.css) and zoom are the view's too, and it still stands exactly over the area.
   const fits = async () => {
@@ -323,5 +358,12 @@ export async function driveShell(d: DriveDeps, name: string, sp: Space): Promise
   runCommand("reload");
   await sleep(1500);
   check("reload keeps the place", await at("/inbox"), hash());
+
+  // The old panel, one step away at its own address, in the same view.
+  await js("void (location.href = '/classic')");
+  check("the classic panel at /classic", await until(async () => new URL(page()?.getURL() ?? "about:blank").pathname === "/classic" && Number(await js("document.querySelectorAll('.tile').length")) > 3, 8000), page()?.getURL());
+  check("in no tab of its own", hub.get().route === "/" && !hub.get().tabs.some((x) => x.url.includes("/classic")), hub.get().route);
+  await js("void (location.href = '/')");
+  check("and the shell again", await until(async () => (await js("!!document.querySelector('.sh-sheet')")) === true, 8000), page()?.getURL());
   return { ok, detail: out.join("; ") };
 }
