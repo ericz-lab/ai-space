@@ -71,7 +71,7 @@ export function filesFor(platform: string, arch: string, appImage: boolean): { o
 /** Why this client never looks for an update by itself. */
 export type OffReason = "source" | "build";
 /** Why a newer release is only pointed at: the person installs it. */
-export type ManualReason = "image" | "moved" | "tarball" | "copy" | "folder" | "unsigned" | "team";
+export type ManualReason = "image" | "moved" | "tarball" | "copy" | "folder" | "unsigned" | "signer";
 
 /** What is known of the copy that runs. */
 export type Copy = {
@@ -105,30 +105,28 @@ export function placeOf(c: Copy): { off: OffReason } | { manual: ManualReason } 
 export type Verdict = { kind: "current" } | { kind: "take"; file: UpdateFile } | { kind: "manual"; why: ManualReason };
 
 /**
- * What to do about a release. `team`: the running client is signed by one, so an unsigned release
- * can never be of the same team and is not even downloaded; the bundle itself is checked after a
+ * What to do about a release. `signed`: the running client is, with a certificate, so an unsigned release
+ * can never follow it and is not even downloaded; the bundle itself is checked after a
  * download all the same.
  */
-export function verdict(r: UpdateRelease, c: { version: string; place: ReturnType<typeof placeOf>; own: string | null; team: boolean }): Verdict {
+export function verdict(r: UpdateRelease, c: { version: string; place: ReturnType<typeof placeOf>; own: string | null; signed: boolean }): Verdict {
   if (!newerVersion(r.version, c.version)) return { kind: "current" };
   if (c.place && "manual" in c.place) return { kind: "manual", why: c.place.manual };
   const file = r.files.find((f) => f.stable === c.own);
   if (!file) return { kind: "current" }; // a release without this system's file has nothing for it
-  if (c.team && /-unsigned\./.test(file.name)) return { kind: "manual", why: "unsigned" };
+  if (c.signed && /-unsigned\./.test(file.name)) return { kind: "manual", why: "unsigned" };
   return { kind: "take", file };
 }
 
-/** What `codesign -dv` prints of a bundle: its team, or null when it is signed ad hoc or not at all. */
-export function readTeam(out: string): string | null {
-  const team = /^TeamIdentifier=(.*)$/m.exec(out)?.[1]?.trim() ?? "";
-  return /^[A-Z0-9]{10}$/.test(team) ? team : null;
-}
-
 /**
- * What `codesign -d -r-` prints: the bundle's own requirement, by which macOS knows the next version
- * for the same app and keeps the person's privacy grants. A successor has to meet it.
+ * What `codesign -d -r-` prints: the bundle's own requirement, by which macOS knows the next version for
+ * the same app and keeps the person's privacy grants. It names the certificate, a Developer ID's or a
+ * self-signed one; null for an app signed ad hoc, whose requirement is only its own hash.
  */
-export const readRequirement = (out: string): string | null => /^(?:# )?designated => (.+)$/m.exec(out)?.[1]?.trim() ?? null;
+export function readRequirement(out: string): string | null {
+  const says = /^(?:# )?designated => (.+)$/m.exec(out)?.[1]?.trim() ?? "";
+  return says && !says.startsWith("cdhash ") ? says : null;
+}
 
 /** What `Get-AuthenticodeSignature` says of the running program and of an installer, each as `Status|Subject`: a signed client takes only its own publisher's. */
 export function samePublisher(out: string): boolean {

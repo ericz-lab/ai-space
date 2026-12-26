@@ -102,7 +102,7 @@ export class Updater {
       const files = filesFor(copy.platform, this.o.arch, copy.appImage);
       const link = release.files.find((f) => f.stable === files.download);
       const url = `${source.files(release.version)}/${link?.name ?? ""}`;
-      const v = verdict(release, { version: this.staged?.version ?? version, place, own: files.own, team: place ? false : await installer.team() });
+      const v = verdict(release, { version: this.staged?.version ?? version, place, own: files.own, signed: place ? false : await installer.signed() });
       if (v.kind === "current") return this.set({ kind: "current" });
       if (v.kind === "manual") return this.set(link ? { kind: "manual", version: release.version, why: v.why, url } : { kind: "current" });
       const failed = records.get().failed;

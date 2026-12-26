@@ -42,7 +42,7 @@ export class WindowsInstaller implements Installer {
     return r.code === 0 && samePublisher(r.out);
   }
 
-  async team(): Promise<boolean> {
+  async signed(): Promise<boolean> {
     return false;
   }
 
@@ -57,7 +57,7 @@ export class WindowsInstaller implements Installer {
     await rename(file, path);
     if (await this.sign(path)) return { version, path };
     await rm(dirname(path), { recursive: true, force: true }).catch(() => {});
-    throw new NotOurs("team", "not signed by the publisher of the running client");
+    throw new NotOurs("signer", "not signed by the publisher of the running client");
   }
 
   async found(version: string): Promise<Staged | null> {

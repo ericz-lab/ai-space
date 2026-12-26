@@ -7,7 +7,7 @@ import type { Key } from "../../shared/i18n.ts";
 import { UPDATE_LOADING, type UpdateProblem, type UpdateState, type UpdateView } from "../../shared/update.ts";
 import { space, useShell, type Words } from "./bridge.ts";
 
-const WHY: Record<ManualReason, Key> = { image: "updateWhyImage", moved: "updateWhyMoved", tarball: "updateWhyTarball", copy: "updateWhyCopy", folder: "updateWhyFolder", unsigned: "updateWhyUnsigned", team: "updateWhyTeam" };
+const WHY: Record<ManualReason, Key> = { image: "updateWhyImage", moved: "updateWhyMoved", tarball: "updateWhyTarball", copy: "updateWhyCopy", folder: "updateWhyFolder", unsigned: "updateWhyUnsigned", signer: "updateWhySigner" };
 const FAILED: Record<FailReason, Key> = { start: "updateFailedStart", swap: "updateFailedSwap", installer: "updateFailedInstaller" };
 const PROBLEM: Record<UpdateProblem, Key> = { offline: "updateProblemOffline", answer: "updateProblemAnswer", size: "updateProblemSize", sum: "updateProblemSum", room: "updateProblemRoom", unpack: "updateProblemUnpack", signature: "updateProblemSignature", "other-app": "updateProblemOtherApp", start: "updateProblemStart", disk: "updateProblemDisk" };
 

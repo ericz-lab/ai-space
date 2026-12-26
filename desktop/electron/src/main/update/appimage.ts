@@ -41,8 +41,8 @@ export class AppImageInstaller implements Installer {
     return { packaged: this.o.packaged, version: this.o.version, platform: "linux", path: this.path, appImage: !!this.o.file, installed: true, writable: await mayWrite(dirname(this.path)) };
   }
 
-  /** Linux has no signature of a team: the release's SHA-256 is what a file is checked against. */
-  async team(): Promise<boolean> {
+  /** Linux has no signatures: the release's SHA-256 is what a file is checked against. */
+  async signed(): Promise<boolean> {
     return false;
   }
 

@@ -24,8 +24,8 @@ export interface Installer {
   /** The room an update takes, in sizes of its download. */
   readonly room: number;
   copy(): Promise<Copy>;
-  /** The running client is signed by a team. */
-  team(): Promise<boolean>;
+  /** The running client is signed with a certificate, so not every release may follow it. */
+  signed(): Promise<boolean>;
   /** Makes a downloaded file ready, or throws. */
   prepare(file: string, version: string): Promise<Staged>;
   /** One made ready before the client was last quit, when it still stands. */

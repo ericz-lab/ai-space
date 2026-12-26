@@ -8,9 +8,9 @@
  *
  * Cases: press (the rail's pill, back on the same page), quit (left alone), rolled-back (a new version that
  * ends at its start, after a press), undone (the same after a quit), dead (one that does not start at all),
- * sum, truncated, offline, folder (no right to write), and with two signing identities of different teams in
- * AI_SPACE_UPDATE_SIGN="<sha-1>,<sha-1>": same-team, other-team, ad-hoc,
- * unsigned.
+ * sum, truncated, offline, folder (no right to write), and for a client signed with a certificate same-signer,
+ * other-signer, ad-hoc and unsigned. Those are signed with two certificates made here, in a keychain of the
+ * drive's own; AI_SPACE_UPDATE_SIGN="<sha-1>,<sha-1>" takes two of this Mac's instead (of different teams).
  */
 import { chmod, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -21,7 +21,6 @@ import { startFakeSpace } from "./fake-space.ts";
 const HERE = resolve(import.meta.dir, "..");
 const arg = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const PACKAGED = resolve(arg("app") ?? join(HERE, "release", "mac-arm64", "AI Space.app"));
-const [ONE, OTHER] = (process.env.AI_SPACE_UPDATE_SIGN ?? "").split(",").filter(Boolean);
 const ID = "dev.ai-space.update-drive";
 const ARCH = process.arch;
 const $ = async (cmd: string[]) => {
@@ -39,6 +38,25 @@ const until = async <T>(what: string, ask: () => Promise<T | null | undefined | 
 };
 
 const root = await realpath(await mkdtemp(join(tmpdir(), "ai-space-update-")));
+/** Two self-signed certificates in a keychain that is only named to `codesign`, never added to the person's list. */
+const KEYCHAIN = join(root, "drive.keychain-db");
+async function certificates(): Promise<string[]> {
+  const given = (process.env.AI_SPACE_UPDATE_SIGN ?? "").split(",").filter(Boolean);
+  if (given.length === 2) return given;
+  await $(["security", "create-keychain", "-p", "drive", KEYCHAIN]);
+  await $(["security", "unlock-keychain", "-p", "drive", KEYCHAIN]);
+  const made: string[] = [];
+  for (const name of ["one", "other"]) {
+    const [key, cert, both] = ["key", "pem", "p12"].map((e) => join(root, `${name}.${e}`)) as [string, string, string];
+    await $(["/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-keyout", key, "-out", cert, "-subj", `/CN=Update drive ${name}`, "-addext", "keyUsage=critical,digitalSignature", "-addext", "extendedKeyUsage=critical,codeSigning"]);
+    await $(["/usr/bin/openssl", "pkcs12", "-export", "-inkey", key, "-in", cert, "-out", both, "-passout", "pass:drive"]);
+    await $(["security", "import", both, "-k", KEYCHAIN, "-P", "drive", "-T", "/usr/bin/codesign"]);
+    made.push((await $(["/usr/bin/openssl", "x509", "-in", cert, "-noout", "-fingerprint", "-sha1"])).split("=")[1]!.trim().replaceAll(":", ""));
+  }
+  await $(["security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", "drive", KEYCHAIN]);
+  return made;
+}
+const [ONE, OTHER] = (await certificates()) as [string, string];
 const plist = (app: string) => join(app, "Contents", "Info.plist");
 const versionOf = async (app: string) => (await $(["plutil", "-extract", "CFBundleShortVersionString", "raw", "-o", "-", plist(app)])).trim();
 const OLD = await versionOf(PACKAGED);
@@ -69,7 +87,7 @@ async function make(dir: string, o: Make = {}): Promise<string> {
   if (o.how === "ends") put(".whenReady().then(start)", ".quit()");
   if (o.how === "dead") put("[update] came up", "[update] came no");
   await Bun.write(asar, bytes);
-  await $(["codesign", "--force", "--deep", "--sign", o.sign ?? "-", app]);
+  await $(["codesign", "--force", "--deep", "--sign", o.sign ?? "-", ...(o.sign && !process.env.AI_SPACE_UPDATE_SIGN ? ["--keychain", KEYCHAIN] : []), app]);
   return app;
 }
 
@@ -266,25 +284,21 @@ const cases: Record<string, { release: string; new?: Make; old?: Make; spoil?: s
       }
     },
   },
-  ...(ONE && OTHER
-    ? {
-        "same-team": {
-          release: "one",
-          new: { sign: ONE },
-          old: { sign: ONE },
-          run: async (c: Client) => {
-            await c.start();
-            await c.is("ready");
-            await until("the pill", () => c.page<boolean>(`!!document.querySelector(".sh-update-pill")`));
-            await c.press();
-            await c.runs(NEW);
-          },
-        },
-        "other-team": { release: "other", new: { sign: OTHER }, old: { sign: ONE }, run: (c: Client) => turnedDown(c, "manual", "team") },
-        "ad-hoc": { release: "good", old: { sign: ONE }, run: (c: Client) => turnedDown(c, "manual", "team") },
-        unsigned: { release: "good", spoil: "unsigned", old: { sign: ONE }, run: (c: Client) => turnedDown(c, "manual", "unsigned") },
-      }
-    : {}),
+  "same-signer": {
+    release: "one",
+    new: { sign: ONE },
+    old: { sign: ONE },
+    run: async (c) => {
+      await c.start();
+      await c.is("ready");
+      await until("the pill", () => c.page<boolean>(`!!document.querySelector(".sh-update-pill")`));
+      await c.press();
+      await c.runs(NEW);
+    },
+  },
+  "other-signer": { release: "other", new: { sign: OTHER }, old: { sign: ONE }, run: (c) => turnedDown(c, "manual", "signer") },
+  "ad-hoc": { release: "good", old: { sign: ONE }, run: (c) => turnedDown(c, "manual", "signer") },
+  unsigned: { release: "good", spoil: "unsigned", old: { sign: ONE }, run: (c) => turnedDown(c, "manual", "unsigned") },
 };
 /** It says why, stays the version it was, and leaves nothing beside the app; a quit changes nothing. */
 async function turnedDown(c: Client, kind: string, why: string): Promise<void> {
@@ -338,6 +352,7 @@ try {
   for (const c of clients) await c.quit().catch(() => {});
   void host.stop(true);
   fake.stop();
+  await $(["security", "delete-keychain", KEYCHAIN]).catch(() => {});
   if (!process.argv.includes("--keep")) await rm(root, { recursive: true, force: true });
 }
 console.log(failed ? `[update] ${failed} of ${chosen.length} failed` : `[update] all ${chosen.length} hold (${Math.round((Date.now() - t0) / 1000)} s)`);

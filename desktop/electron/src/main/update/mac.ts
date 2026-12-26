@@ -1,12 +1,12 @@
 /**
  * The Mac client's update (docs/electron-desktop.md#updates): the release's `.zip` unpacked beside the
- * app, checked as macOS would (its id, its version, its signature, and for a client signed by a team
- * the client's own requirement, so the person's privacy grants stay), started once unseen, and put in
+ * app, checked as macOS would (its id, its version, its signature, and for a signed client
+ * that client's own requirement, so the person's privacy grants stay), started once unseen, and put in
  * the app's place by native/posix/swap.sh once the client has quit.
  */
 import { mkdir, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { type Copy, type Pending, readRequirement, readTeam } from "../../core/update.ts";
+import { type Copy, type Pending, readRequirement } from "../../core/update.ts";
 import { NotOurs, UpdateError } from "./errors.ts";
 import { discard, type HandOver, type Installer, leave, mayWrite, PATIENCE, probe, run, type Staged, stageOf, swapArgs } from "./installer.ts";
 import type { Records } from "./record.ts";
@@ -29,17 +29,17 @@ export class MacInstaller implements Installer {
     return { packaged: this.o.packaged && this.app.endsWith(".app"), version: this.o.version, platform: "darwin", path: this.app, appImage: false, installed: true, writable };
   }
 
-  private own: Promise<{ id: string; team: string | null; requirement: string | null }> | undefined;
+  private own: Promise<{ id: string; requirement: string | null }> | undefined;
   /** What the client that runs is: its id and how it is signed. */
   private self() {
     return (this.own ??= (async () => {
-      const [id, signed, says] = await Promise.all([this.plist(this.app, "CFBundleIdentifier"), run("/usr/bin/codesign", ["-dv", this.app]), run("/usr/bin/codesign", ["-d", "-r-", this.app])]);
-      return { id, team: readTeam(signed.out), requirement: readRequirement(says.out) };
+      const [id, says] = await Promise.all([this.plist(this.app, "CFBundleIdentifier"), run("/usr/bin/codesign", ["-d", "-r-", this.app])]);
+      return { id, requirement: readRequirement(says.out) };
     })());
   }
 
-  async team(): Promise<boolean> {
-    return (await this.self()).team !== null;
+  async signed(): Promise<boolean> {
+    return (await this.self()).requirement !== null;
   }
 
   private async plist(app: string, key: string): Promise<string> {
@@ -55,11 +55,7 @@ export class MacInstaller implements Installer {
     if (has !== version) throw new UpdateError("other-app", `it is version ${has || "?"}, not ${version}`);
     const whole = await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
     if (whole.code !== 0) throw new UpdateError("signature", whole.out.trim().split("\n")[0] ?? "");
-    if (!self.team) return;
-    const team = readTeam((await run("/usr/bin/codesign", ["-dv", app])).out);
-    if (team !== self.team) throw new NotOurs("team", team ? "signed by another team" : "not signed by a team");
-    if (!self.requirement) throw new NotOurs("team", "the running client's requirement cannot be read");
-    if ((await run("/usr/bin/codesign", ["--verify", `-R=${self.requirement}`, app])).code !== 0) throw new NotOurs("team", "signed with another certificate");
+    if (self.requirement && (await run("/usr/bin/codesign", ["--verify", `-R=${self.requirement}`, app])).code !== 0) throw new NotOurs("signer", "not signed with the certificate of the running client");
   }
 
   private async bundleIn(dir: string): Promise<string | null> {

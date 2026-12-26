@@ -16,7 +16,7 @@ test("the client's word is read as the client writes it, and nothing else counts
 });
 
 test("nothing is said before a version is ready, nor while this computer's Server is being installed", () => {
-  for (const state of [{ kind: "downloading", version: "1.2.0", percent: 3 }, { kind: "manual", version: "1.2.0", why: "team", url: "" }]) expect(shellUpdate({ update: { auto: true, state } })).toBeNull();
+  for (const state of [{ kind: "downloading", version: "1.2.0", percent: 3 }, { kind: "manual", version: "1.2.0", why: "signer", url: "" }]) expect(shellUpdate({ update: { auto: true, state } })).toBeNull();
   expect(shellUpdate({ update: { auto: true, state: { kind: "ready", version: "1.2.0" }, held: true } })).toBeNull();
   expect(shellUpdate({})).toBeNull();
 });

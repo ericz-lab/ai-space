@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Copy, filesFor, mayFetch, onStart, type Pending, placeOf, readRecord, readRelease, readRequirement, readTeam, samePublisher, sourceAt, SOURCES, STARTS, verdict } from "./update.ts";
+import { type Copy, filesFor, mayFetch, onStart, type Pending, placeOf, readRecord, readRelease, readRequirement, samePublisher, sourceAt, SOURCES, STARTS, verdict } from "./update.ts";
 
 const sha = "a".repeat(64);
 const file = (stable: string, name = stable.replace("desktop-", "desktop-1.2.0-")) => ({ name, size: 10, sha256: sha, stable });
@@ -51,32 +51,29 @@ describe("what is done about a release", () => {
     expect(filesFor("linux", "x64", false)).toEqual({ own: null, download: "ai-space-desktop-linux-x64.tar.gz" });
   });
   test("only a higher version counts, by its numbers", () => {
-    const of = (version: string) => verdict(RELEASE, { version, place: null, own, team: false }).kind;
+    const of = (version: string) => verdict(RELEASE, { version, place: null, own, signed: false }).kind;
     expect([of("1.1.9"), of("1.2.0"), of("1.10.0"), of("0.9.9")]).toEqual(["take", "current", "current", "take"]);
   });
   test("a release without this system's file has nothing for it", () => {
-    expect(verdict({ ...RELEASE, files: [] }, { version: "1.1.0", place: null, own, team: false })).toEqual({ kind: "current" });
+    expect(verdict({ ...RELEASE, files: [] }, { version: "1.1.0", place: null, own, signed: false })).toEqual({ kind: "current" });
   });
-  test("a client signed by a team does not even fetch an unsigned release; one signed ad hoc does", () => {
+  test("a client signed with a certificate does not even fetch an unsigned release; one signed ad hoc does", () => {
     const r = { version: "1.2.0", files: [file(own, "ai-space-desktop-1.2.0-macos-arm64-unsigned.zip")] };
-    expect(verdict(r, { version: "1.1.0", place: null, own, team: true })).toEqual({ kind: "manual", why: "unsigned" });
-    expect(verdict(r, { version: "1.1.0", place: null, own, team: false }).kind).toBe("take");
-    expect(verdict(RELEASE, { version: "1.1.0", place: null, own, team: true }).kind).toBe("take");
+    expect(verdict(r, { version: "1.1.0", place: null, own, signed: true })).toEqual({ kind: "manual", why: "unsigned" });
+    expect(verdict(r, { version: "1.1.0", place: null, own, signed: false }).kind).toBe("take");
+    expect(verdict(RELEASE, { version: "1.1.0", place: null, own, signed: true }).kind).toBe("take");
   });
   test("a copy that may not replace itself is told, not updated", () => {
-    expect(verdict(RELEASE, { version: "1.1.0", place: { manual: "folder" }, own, team: false })).toEqual({ kind: "manual", why: "folder" });
+    expect(verdict(RELEASE, { version: "1.1.0", place: { manual: "folder" }, own, signed: false })).toEqual({ kind: "manual", why: "folder" });
   });
 });
 
 describe("signatures", () => {
-  test("a team is ten letters and digits; ad hoc has none", () => {
-    expect(readTeam("Identifier=x\nTeamIdentifier=ABCDE12345\nSealed Resources")).toBe("ABCDE12345");
-    expect(readTeam("Signature=adhoc\nTeamIdentifier=not set\n")).toBeNull();
-    expect(readTeam("code object is not signed at all")).toBeNull();
-  });
   test("the requirement is read as codesign prints it", () => {
     expect(readRequirement('Executable=/x\ndesignated => identifier "a.b" and anchor apple generic\n')).toBe('identifier "a.b" and anchor apple generic');
-    expect(readRequirement('# designated => cdhash H"00"\n')).toBe('cdhash H"00"');
+    expect(readRequirement('designated => identifier "a.b" and certificate leaf = H"00"\n')).toBe('identifier "a.b" and certificate leaf = H"00"');
+    // Ad hoc: every version is another app to macOS, so there is nothing to keep.
+    expect(readRequirement('# designated => cdhash H"00" or cdhash H"01"\n')).toBeNull();
     expect(readRequirement("")).toBeNull();
   });
   test("Windows: a signed client takes only its own publisher's installer", () => {

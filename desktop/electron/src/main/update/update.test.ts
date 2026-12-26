@@ -311,7 +311,7 @@ describe("Windows", () => {
     expect(await make("NotSigned|\r\nNotSigned|").found("1.2.0")).toEqual(staged);
     expect(await make("Valid|CN=A\r\nNotSigned|").found("1.2.0")).toBeNull();
     await writeFile(at, "exe");
-    await expect(make("Valid|CN=A\r\nValid|CN=B").prepare(at, "1.2.0")).rejects.toMatchObject({ why: "team" });
+    await expect(make("Valid|CN=A\r\nValid|CN=B").prepare(at, "1.2.0")).rejects.toMatchObject({ why: "signer" });
     expect(existsSync(join(dir, "cache", "update", "1.2.0"))).toBe(false);
   });
   test("it runs silently, and starts the client again only when asked", () => {
