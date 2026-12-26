@@ -38,7 +38,7 @@ const implicitAgent = (m: Manifest): ManifestAgent => ({
 });
 
 /** The implicit assistant as `GET /api/agents?implicit=1` lists it, named and translated as its app; undefined for an app with agents of its own. */
-export function implicitView(m: Manifest, chat: Pick<AgentView, "runtime" | "defaultModel" | "modelOptions">): AgentView | undefined {
+export function implicitView(m: Manifest, chat: Pick<AgentView, "runtime" | "defaultModel" | "modelOptions" | "gateway">): AgentView | undefined {
   return m.agents.length ? undefined : { ...agentView(m, implicitAgent(m), chat), ...appI18n(m), implicit: true };
 }
 

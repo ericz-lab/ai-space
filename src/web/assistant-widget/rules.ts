@@ -4,6 +4,7 @@
  * menu, dictation into the box, and the chat request. Tested in rules.test.ts.
  */
 import { isFields } from "../../space/decode.ts";
+import { GATEWAY_RUNTIME, gatewayModelName, gatewayModelOf } from "../../space/runtimes/gateway-models.ts";
 import { MAX_CHAT_IMAGE_BYTES, MAX_CHAT_IMAGES, MAX_CHAT_IMAGES_BYTES, CHAT_IMAGE_TYPES } from "../../space/agents/images.ts";
 
 type Fields = Record<string, unknown>;
@@ -79,7 +80,7 @@ export function parseConfig(raw: unknown): AssistantConfig | null {
   };
 }
 
-export type ModelOpt = { value: string; runtime: string; tier: string; model: string; images: boolean; unavailable?: string };
+export type ModelOpt = { value: string; runtime: string; tier: string; model: string; images: boolean; unavailable?: string; /** A model of the machine's model gateway: whose it is. */ vendor?: string };
 export type MachineOpt = {
   machine: string;
   name: string;
@@ -109,6 +110,12 @@ export function parseOptions(raw: unknown): AssistantOptions | null {
           return [{ value, runtime: str(g.runtime, value.split("/")[0]), tier: str(g.tier), model: str(g.model), images: g.images === true, ...(typeof g.unavailable === "string" ? { unavailable: g.unavailable } : {}) }];
         })
       : null;
+    // The gateway's own models are picks like any (docs/model-gateway.md#in-a-conversation); Claude Code runs them, and takes images.
+    const gateway = list(obj(f.gateway).models).flatMap((x): ModelOpt[] => {
+      const g = obj(x);
+      const id = gatewayModelOf(str(g.value));
+      return id ? [{ value: str(g.value), runtime: GATEWAY_RUNTIME, tier: "", model: gatewayModelName(id), images: true, vendor: str(g.vendor) }] : [];
+    });
     return [{
       machine: f.machine,
       name: str(f.name, f.machine || "this"),
@@ -117,7 +124,7 @@ export function parseOptions(raw: unknown): AssistantOptions | null {
       ...(typeof f.reason === "string" ? { reason: f.reason } : {}),
       runtime: str(f.runtime),
       default: { runtime: str(d.runtime, str(f.runtime)), ...(typeof d.model === "string" ? { model: d.model } : {}), source: str(d.source, "default") },
-      models,
+      models: models || gateway.length ? [...(models ?? []), ...gateway] : null,
     }];
   });
   const e = obj(o.effective);
@@ -260,9 +267,9 @@ export function checkImages(files: { name: string; type: string; size: number }[
 
 // ---------------------------------------------------------------- machine and model
 
-export type MenuItem = { machine: string; model: string; label: { runtime: string; tier: string; model: string }; isDefault: boolean; images: boolean | null; disabled: boolean; selected: boolean; note?: string };
+export type MenuItem = { machine: string; model: string; label: { runtime: string; tier: string; model: string; vendor?: string }; isDefault: boolean; images: boolean | null; disabled: boolean; selected: boolean; note?: string };
 export type MenuGroup = { machine: string; name: string; local: boolean; online: boolean; reason?: string; items: MenuItem[] };
-export type ChipModel = { machine: string; runtime: string; tier: string; images: boolean | null; remote: boolean; groups: MenuGroup[] };
+export type ChipModel = { machine: string; runtime: string; tier: string; /** The gateway's model in effect, by its name. */ model?: string; images: boolean | null; remote: boolean; groups: MenuGroup[] };
 
 const tierOf = (value: string | undefined): string => (value && value.includes("/") ? value.slice(value.indexOf("/") + 1) : "");
 
@@ -289,7 +296,7 @@ export function chipModel(o: AssistantOptions): ChipModel {
       ...(m.models ?? []).map((x): MenuItem => ({
         machine: m.machine,
         model: x.value,
-        label: { runtime: x.runtime, tier: x.tier, model: x.model },
+        label: { runtime: x.runtime, tier: x.tier, model: x.model, ...(x.vendor !== undefined ? { vendor: x.vendor } : {}) },
         isDefault: false,
         images: x.images,
         disabled: !!x.unavailable,
@@ -302,10 +309,12 @@ export function chipModel(o: AssistantOptions): ChipModel {
   const here = o.machines.find((m) => m.machine === o.effective.machine);
   const sel = groups.find((g) => g.machine === o.effective.machine)?.items.find((i) => i.selected);
   const value = o.effective.model || here?.default.model;
+  const model = gatewayModelOf(o.effective.model);
   return {
     machine: here?.name ?? o.effective.machine,
     runtime: o.effective.runtime || here?.runtime || "",
-    tier: tierOf(value),
+    tier: model ? "" : tierOf(value),
+    ...(model ? { model: gatewayModelName(model) } : {}),
     images: sel ? sel.images : null,
     remote: !!o.effective.machine && !here?.local,
     groups,

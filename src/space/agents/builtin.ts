@@ -81,7 +81,7 @@ export function spaceAgentView(runtimes?: RuntimeRegistry, defaultModel?: string
     avatar: avatarOf(ASSISTANT_NAME),
     appIcon: "✨",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
-    ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
+    ...(runtimes ? chatChoices(runtimes) : {}),
   };
 }
 
@@ -101,7 +101,7 @@ export function fixerAgentView(runtimes?: RuntimeRegistry, defaultModel?: string
     avatar: avatarOf(FIXER_NAME),
     appIcon: "🛠",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
-    ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
+    ...(runtimes ? chatChoices(runtimes) : {}),
   };
 }
 
@@ -120,7 +120,7 @@ export function directorAgentView(runtimes?: RuntimeRegistry, defaultModel?: str
     avatar: avatarOf(DIRECTOR_NAME),
     appIcon: "📜",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
-    ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
+    ...(runtimes ? chatChoices(runtimes) : {}),
   };
 }
 
@@ -139,7 +139,7 @@ export function engineerAgentView(runtimes?: RuntimeRegistry, defaultModel?: str
     avatar: avatarOf(ENGINEER_NAME),
     appIcon: "🧰",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
-    ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
+    ...(runtimes ? chatChoices(runtimes) : {}),
   };
 }
 
@@ -159,7 +159,7 @@ export function pageEditorAgentView(runtimes?: RuntimeRegistry, defaultModel?: s
     avatar: avatarOf(PAGE_EDITOR_NAME),
     appIcon: "🌐",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
-    ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
+    ...(runtimes ? chatChoices(runtimes) : {}),
   };
 }
 
@@ -179,7 +179,7 @@ export function developerAgentView(runtimes?: RuntimeRegistry, defaultModel?: st
     avatar: avatarOf(DEVELOPER_NAME),
     appIcon: "💻",
     runtime: runtimes ? baseRuntime(runtimes, defaultModel) : "claude",
-    ...(runtimes ? { modelOptions: chatOptions(runtimes) } : {}),
+    ...(runtimes ? chatChoices(runtimes) : {}),
   };
 }
 
@@ -191,6 +191,12 @@ export function builtinAgentViews(runtimes?: RuntimeRegistry, defaultModel?: str
 /** The runtime/tier values any agent's chat may pick. */
 export function chatOptions(runtimes: RuntimeRegistry): NonNullable<AgentView["modelOptions"]> {
   return runtimes.tierOptions().filter((o) => o.capabilities.chat).map(({ value, runtime, tier, model, unavailable }) => ({ value, runtime, tier, model, ...(unavailable ? { unavailable } : {}) }));
+}
+
+/** All an agent's chat may pick, as its view carries it: the runtimes' tiers, and the model gateway's own models. */
+export function chatChoices(runtimes: RuntimeRegistry): Pick<AgentView, "modelOptions" | "gateway"> {
+  const gateway = runtimes.gatewayChoices();
+  return { modelOptions: chatOptions(runtimes), ...(gateway ? { gateway } : {}) };
 }
 
 /** The runtime a built-in agent chats on when nothing names one: the default model's, else Claude Code, else the first that chats. */

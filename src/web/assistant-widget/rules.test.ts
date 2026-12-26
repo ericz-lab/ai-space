@@ -134,6 +134,13 @@ describe("the chip and its menu", () => {
     expect(r.remote).toBe(true);
     expect(r.machine).toBe("david");
   });
+  test("a model of the machine's gateway goes by its own name and vendor", () => {
+    const value = "model_gateway/router/deepseek/deepseek-chat";
+    const o = parseOptions({ ok: true, machines: [{ machine: "", name: "mac", runtime: "claude", default: { runtime: "claude" }, models: [], gateway: { models: [{ value, model: "router/deepseek/deepseek-chat", vendor: "Router" }] } }], choice: null, effective: { machine: "", runtime: "model_gateway", model: value, source: "choice" } })!;
+    const c = chipModel(o);
+    expect([c.model, c.tier, c.images]).toEqual(["deepseek/deepseek-chat", "", true]);
+    expect(c.groups[0]!.items[1]).toMatchObject({ model: value, selected: true, label: { vendor: "Router", tier: "", model: "deepseek/deepseek-chat" } });
+  });
   test("another machine or runtime starts a new conversation; another tier does not", () => {
     expect(startsOver({ machine: "", runtime: "claude" }, { machine: "", runtime: "claude" })).toBe(false);
     expect(startsOver({ machine: "", runtime: "claude" }, { machine: "", runtime: "codex" })).toBe(true);

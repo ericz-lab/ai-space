@@ -33,7 +33,7 @@ export type LimitReport = {
 };
 
 /** A result line's figures: the turn's own usage, and the process's running totals (Claude Code). */
-export type ResultFigures = { usage?: Usage; totalCostUsd?: number; inputTokens?: number; outputTokens?: number };
+export type ResultFigures = { usage?: Usage; /** The turn's own cost, from the model gateway's trace (`turn_cost_usd`, runtimes/claude-code.ts). */ turnCostUsd?: number; totalCostUsd?: number; inputTokens?: number; outputTokens?: number };
 
 export type TurnReport = {
   /** The four token kinds, summed over the turn's result lines; absent when none carried usage. */
@@ -118,9 +118,10 @@ export function turnReport(lines: Iterable<string>): TurnReport {
       const models = m ? Object.values(m).map(fieldsOrNull) : [];
       const sum = (k: string) => (models.length ? models.reduce((n, x) => n + (num(x?.[k]) ?? 0), 0) : undefined);
       const total = num(ev.total_cost_usd);
+      const own = num(ev.turn_cost_usd);
       const tin = sum("inputTokens");
       const tout = sum("outputTokens");
-      results.push({ ...(u ? { usage: u } : {}), ...(total !== undefined ? { totalCostUsd: total } : {}), ...(tin !== undefined ? { inputTokens: tin } : {}), ...(tout !== undefined ? { outputTokens: tout } : {}) });
+      results.push({ ...(u ? { usage: u } : {}), ...(own !== undefined ? { turnCostUsd: own } : {}), ...(total !== undefined ? { totalCostUsd: total } : {}), ...(tin !== undefined ? { inputTokens: tin } : {}), ...(tout !== undefined ? { outputTokens: tout } : {}) });
       const ctx = fieldsOrNull(ev.context);
       if (ctx) context = { tokens: num(ctx.tokens), window: num(ctx.window) };
       if (typeof ev.result === "string" && ev.result) outputChars = ev.result.length;
@@ -164,6 +165,11 @@ export function reportedCost(results: ResultFigures[], before: Totals | undefine
   let cost: number | undefined = 0;
   let any = false;
   for (const r of results) {
+    if (r.turnCostUsd !== undefined) {
+      any = true;
+      if (cost !== undefined) cost += r.turnCostUsd;
+      continue;
+    }
     if (r.totalCostUsd === undefined || r.inputTokens === undefined || r.outputTokens === undefined || !r.usage) {
       cost = undefined;
       continue;

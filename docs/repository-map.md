@@ -751,6 +751,7 @@ The AI runtimes a space starts, one layer for the model service, the scheduler a
 - `agy-cli.ts` (Antigravity CLI: local `agent` and `chat` via headless stream-json and `agy acp`, never `complete`)
 - `anthropic-api.ts` (answers with images as base64 blocks; with `gateway: space`, answers and pictures through the built-in model gateway)
 - `gateway-env.ts` (the environment a Claude Code process gets to answer through a model gateway, the built-in one or another by its address: `gateway:` in `runtimes.yaml`; whether a gateway at an address answers)
+- `gateway-models.ts` (the model gateway's own models as a conversation's pick: the derived runtime's name, the pick's value and the refusal of a model that is gone; pure, shared with the panel)
 - `plain-command.ts` (whether a shell command a runtime asks about is one plain call of a named command)
 - `transcripts.ts` (past chat sessions from each runtime's records) with `tool-text.ts` (how a tool call reads in a chat, shared with the live stream's `src/web/chat-steps.ts`; pure)
 - `cli-handoff.ts` (the runtimes' own interactive CLIs on a Develop session's conversation, docs/develop.md#chat-or-cli: each one's command line, and the conversation it wrote found afterwards)

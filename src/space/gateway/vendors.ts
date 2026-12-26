@@ -52,6 +52,19 @@ export const VENDORS: Record<string, VendorInfo> = {
 };
 
 /**
+ * What to call each provider to a person: its vendor's name, with the plan or site when two providers share
+ * the name, and the provider's own name when that does not tell them apart or no preset says the vendor.
+ */
+export function vendorNames(providers: { name: string; preset?: string }[]): Map<string, string> {
+  const labels = (p: { preset?: string }) => {
+    const label = VENDORS[p.preset ?? ""]?.label;
+    return label ? [label.replace(/\s*\(.*\)$/, ""), label] : [];
+  };
+  const alone = (label: string) => providers.filter((p) => labels(p).includes(label)).length === 1;
+  return new Map(providers.map((p) => [p.name, labels(p).find(alone) ?? p.name]));
+}
+
+/**
  * A custom provider's list: its openai base's `/models` (the OpenAI shape), else its messages
  * base's `/v1/models` in the Anthropic shape with its own auth. Tried, and the page falls back to
  * ids typed by hand when the server has neither.

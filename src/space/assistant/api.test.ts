@@ -14,7 +14,7 @@ import type { AgentView } from "../panel/view.ts";
 import { RuntimeRegistry } from "../runtimes/registry.ts";
 import { workspacePaths } from "../workspace.ts";
 import { createAssistantRoutes } from "./api.ts";
-import { effectiveChoice, type MachineOptions, type PeerSource } from "./options.ts";
+import { effectiveChoice, pickError, type MachineOptions, type PeerSource } from "./options.ts";
 import { AssistantChoices } from "./store.ts";
 
 const peerAgent = (app: string, name: string, runtime: string, values: string[]): AgentView => ({
@@ -171,5 +171,14 @@ describe("effectiveChoice", () => {
     expect(gone).toEqual({ machine: "", runtime: "claude", model: "", source: "default", fallback: { machine: "", model: "claude/fable", reason: "model-gone" } });
     expect(effectiveChoice(machines, { machine: "", model: "codex/basic" }).fallback?.reason).toBe("model-unavailable");
     expect(effectiveChoice(machines, { machine: "david", model: "codex/basic" }).fallback?.reason).toBe("model-gone");
+  });
+  test("a model of the machine's gateway is a pick like any; gone, the default is in effect and the pick is refused", () => {
+    const value = "model_gateway/minimax/MiniMax-M3";
+    const m = { ...machine("box", true, []), gateway: { models: [{ value, model: "minimax/MiniMax-M3", vendor: "MiniMax" }] } };
+    expect(effectiveChoice([m], { machine: "box", model: value })).toEqual({ machine: "box", runtime: "model_gateway", model: value, source: "choice" });
+    expect(pickError([m], { machine: "box", model: value })).toBeNull();
+    const without = { ...m, gateway: { models: [] } };
+    expect(effectiveChoice([without], { machine: "box", model: value }).fallback?.reason).toBe("model-gone");
+    expect(pickError([without], { machine: "box", model: value })).toBe("minimax/MiniMax-M3 is no longer in the model gateway; pick another model");
   });
 });

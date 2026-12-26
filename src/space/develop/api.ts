@@ -8,6 +8,7 @@ import { readSessionLines } from "./transcript.ts";
 import { type DevelopStatus, type StatusNews } from "./status.ts";
 import { type DevelopSession, NOTIFY_SETTINGS, type NotifySetting } from "./store.ts";
 import { json as routeJson, type Handler } from "../http.ts";
+import { gatewayModelOf } from "../runtimes/gateway-models.ts";
 
 /**
  * HTTP surface of the Develop page (docs/develop.md#routes), the owner's only: an app's token, a
@@ -123,7 +124,7 @@ export function createDevelopRoutes(opts: DevelopApiOptions): Routes {
   /** A model, `null` (the default) or absent. */
   const optModel = (v: unknown): string | null | undefined => {
     if (v === undefined || v === null) return v;
-    if (typeof v !== "string" || !MODEL_RE.test(v)) throw new DevelopError(400, "model must be runtime/tier or runtime/model");
+    if (typeof v !== "string" || !(MODEL_RE.test(v) || gatewayModelOf(v))) throw new DevelopError(400, "model must be runtime/tier or runtime/model");
     return v;
   };
   const optEffort = (v: unknown): string | null | undefined => {

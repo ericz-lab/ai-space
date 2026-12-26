@@ -166,6 +166,8 @@ export class ClaudeLive implements LiveProcess {
     extra: string[] = [],
     private readonly maxWakes = LIVE_MAX_WAKES,
     fingerprint: (turn: ChatTurn) => string = claudeLiveFingerprint,
+    /** Rewrites the process's `result` lines: what a turn through the model gateway cost (claude-code.ts). */
+    private readonly priced?: (line: string) => string,
   ) {
     this.fingerprint = fingerprint(first);
     // A fork's session is the new one the CLI reports, never the one it copied.
@@ -298,6 +300,7 @@ export class ClaudeLive implements LiveProcess {
       return void this.approvals?.take(String(ev.request_id), "cancelled");
     }
     if (ev.type === "control_response") return this.controlResponse(ev);
+    if (ev.type === "result" && this.priced) line = this.priced(line);
     if (ev.type === "assistant") this.toolCalls(ev);
     if (ev.type === "system") this.track(ev);
     const t = this.current;

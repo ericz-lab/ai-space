@@ -92,6 +92,7 @@ test("the sidebar's width stays within its bounds and leaves the centre room", (
 test("a row names the runtime and the model's short name", () => {
   const models = [{ value: "claude/opus", runtime: "claude", model: "opus-5.5" }];
   expect(rowModel({ runtime: null, model: "claude/opus" }, models, "claude")).toEqual({ runtime: "claude", model: "opus-5.5" });
+  expect(rowModel({ runtime: "model_gateway", model: "model_gateway/minimax/MiniMax-M3" }, models, "claude")).toEqual({ runtime: "gateway", model: "MiniMax-M3" });
   expect(rowModel({ runtime: null, model: null }, models, "claude")).toEqual({ runtime: "claude", model: "claude" });
   expect(rowModel({ runtime: "codex", model: "codex/gpt-6" }, [], "claude")).toEqual({ runtime: "codex", model: "gpt-6" });
   expect(rowModel({ runtime: null, model: "codex/gpt-6" }, [], "claude")).toEqual({ runtime: "codex", model: "gpt-6" });

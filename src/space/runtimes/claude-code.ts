@@ -3,8 +3,10 @@ import { apiCost } from "./anthropic-api.ts";
 import { ClaudeLive, addDirArgs, claudeLiveFingerprint } from "./claude-live.ts";
 import { claudeCliArgs, claudeConversation } from "./cli-handoff.ts";
 import { LivePool } from "./live.ts";
+import { type Fields, fieldsOrNull } from "../decode.ts";
 import type { GatewayLink } from "../gateway/types.ts";
 import { gatewayFigures } from "../gateway/trace.ts";
+import { gatewayModelGone } from "./gateway-models.ts";
 import { GATEWAY_CALLER_KEY, gatewayClaudeEnv, gatewayClaudeSettings, overGatewayTiers } from "./gateway-env.ts";
 import { pumpLines, quiet, spawnCollect } from "./process.ts";
 import { ustar } from "./tar.ts";
@@ -53,7 +55,8 @@ import { assertCompletionMode, CHAT_EFFORTS, FILE_NAME_PATTERN, PERMISSION_MODES
 
 export { PERMISSION_MODES };
 
-export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels }, deps: { gateway?: GatewayLink } = {}): RuntimeAdapter {
+/** `own`: the runtime of the gateway's own models (gateway-models.ts), whose every call goes to the one model the turn names. */
+export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels }, deps: { gateway?: GatewayLink; own?: boolean } = {}): RuntimeAdapter {
   const sshHost = spec.sshHost?.trim() ?? "";
   if (sshHost && !SSH_HOST_PATTERN.test(sshHost)) throw new Error(`runtime ${spec.name}: ssh host is not a host name: ${sshHost}`);
   if (sshHost && (spec.gatewayUrl || spec.gateway)) throw new Error(`runtime ${spec.name}: a runtime that answers through a model gateway runs on this machine, not over ssh`);
@@ -73,7 +76,7 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
    * applies, as `--settings`, which outranks the user's ~/.claude/settings.json. Nothing else.
    */
   type Route = { env: (base: Record<string, string | undefined> | undefined) => Record<string, string | undefined> | undefined; bin: string[]; run?: string } | { error: string };
-  const route = (): Route => {
+  const route = (model?: string): Route => {
     if (spec.gatewayProblem) return { error: `runtime ${spec.name}: ${spec.gatewayProblem}` };
     const other = spec.gatewayUrl;
     if (other) return { env: (b) => gatewayClaudeEnv(other, GATEWAY_CALLER_KEY, spec.models, b ?? process.env), bin: [...cli, "--settings", gatewayClaudeSettings(other, GATEWAY_CALLER_KEY, spec.models)] };
@@ -81,10 +84,12 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
     const link = deps.gateway;
     const url = link?.base();
     if (!link || !url) return { error: `runtime ${spec.name} answers through the built-in model gateway, which is off: ${link?.problem() ?? "this space has none"}` };
+    if (deps.own && !model) return { error: gatewayModelGone("its model") };
     const grant = link.issue();
     const opts = { fill: true, extra: SPACE_GATEWAY_ENV };
     // Its own pin, else the gateway's tier, else (fill) the nearest of those: read per process, so a tier saved in Settings applies.
-    const tiers = overGatewayTiers(spec.models, link.tiers());
+    // A model the person picked by name stands behind every alias too: the CLI's background calls go to it, never to another provider or a dearer model.
+    const tiers = deps.own ? { basic: model } : overGatewayTiers(spec.models, link.tiers());
     return { env: (b) => gatewayClaudeEnv(url, grant.token, tiers, b ?? process.env, opts), bin: [...cli, "--settings", gatewayClaudeSettings(url, grant.token, tiers, opts)], run: grant.run };
   };
 
@@ -92,7 +97,7 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
     name: spec.name,
     kind: "claude-code",
     backend,
-    capabilities: { complete: true, agent: true, chat: true },
+    capabilities: { complete: !deps.own, agent: !deps.own, chat: true },
 
     async complete(input, signal, onDelta) {
       assertCompletionMode(input);
@@ -111,7 +116,7 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
         const stdin = remote.spool ? remote.spool.archive : input.prompt;
         return runCompletion(["ssh", "-o", "BatchMode=yes", sshHost, `bash -lc '${remote.command}'`], input, stdin, backend, signal, onDelta);
       }
-      const r = route();
+      const r = route(input.model);
       if ("error" in r) return { ok: false, error: r.error, backend };
       const outcome = await runCompletion(cliArgs(r.bin, input, stream), input, input.prompt + filesNote(input.files ?? [], (f) => f.path), "local", signal, onDelta, r.env(process.env));
       if (r.run) return servedFromTrace(outcome, deps.gateway!, r.run);
@@ -119,7 +124,7 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
     },
 
     async runAgent(run) {
-      const r = route();
+      const r = route(run.model);
       if ("error" in r) return { ok: false, error: r.error, output: "", timedOut: false, backend: "local" };
       const cmd = [...r.bin, ...agentArgs(run)];
       const res = await spawnCollect(cmd, { cwd: run.cwd, env: r.env(run.env), stdin: run.prompt, signal: run.signal });
@@ -138,14 +143,15 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
     },
 
     chat(original, cb) {
-      const r = route();
+      const r = route(original.model);
       if ("error" in r) {
         queueMicrotask(() => cb.onFinish(r.error));
         return { kill: () => {} };
       }
       const turn: ChatTurn = spec.gatewayUrl || space ? { ...original, env: r.env(original.env) } : original;
-      if (turn.interactive) return live.run(turn, cb, () => new ClaudeLive(r.bin, turn, spec.chatArgs, undefined, fingerprint));
-      return chatStream([...r.bin, ...chatArgs(turn, spec.chatArgs)], turn, cb);
+      const priced = r.run ? turnCosts(deps.gateway!, r.run) : undefined;
+      if (turn.interactive) return live.run(turn, cb, () => new ClaudeLive(r.bin, turn, spec.chatArgs, undefined, fingerprint, priced));
+      return chatStream([...r.bin, ...chatArgs(turn, spec.chatArgs)], turn, priced ? { ...cb, onEvent: (line) => cb.onEvent(priced(line)) } : cb);
     },
 
     closeLive: () => live.closeAll(),
@@ -155,7 +161,7 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
     // Develop: chat or CLI (docs/develop.md#chat-or-cli): the same binary, gateway and environment as a chat turn's
     interactiveCli(s) {
       // Local whatever `ssh` says, as chat is.
-      const r = route();
+      const r = route(s.model);
       if ("error" in r) return { error: r.error };
       const sid = s.sessionId ?? s.newSessionId;
       return {
@@ -185,6 +191,31 @@ export function servedFromTrace(outcome: CompleteOutcome, link: GatewayLink, run
   const trace = link.trace(run);
   const { costUsd: _, ...rest } = outcome;
   return gatewayFigures(rest as CompleteOutcome, trace);
+}
+
+/**
+ * A chat process's `result` lines with what the turn cost by the gateway's trace of the process
+ * (`turn_cost_usd`), in place of the CLI's running total, which prices every model at Claude's list
+ * prices. No gateway price for an answer: no cost.
+ */
+export function turnCosts(link: Pick<GatewayLink, "trace">, run: string): (line: string) => string {
+  let before: number | undefined = 0;
+  return (line) => {
+    if (!line.includes('"result"')) return line;
+    let ev: Fields | null;
+    try {
+      ev = fieldsOrNull(JSON.parse(line));
+    } catch {
+      return line;
+    }
+    if (ev?.type !== "result") return line;
+    const trace = link.trace(run);
+    const { total_cost_usd: _, ...rest } = ev;
+    const own = trace?.costUsd !== undefined && before !== undefined && trace.costUsd >= before ? trace.costUsd - before : undefined;
+    // An answer without a price leaves the rest of the process without a figure; a turn that was not answered cost nothing.
+    before = trace?.unpriced?.length ? undefined : (trace?.costUsd ?? 0);
+    return JSON.stringify({ ...rest, ...(own !== undefined ? { turn_cost_usd: own } : {}) });
+  };
 }
 
 /**

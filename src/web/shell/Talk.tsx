@@ -17,6 +17,7 @@ import { useShell } from "./context.ts";
 import Parts from "./Parts.tsx";
 import Start from "./Start.tsx";
 import { Looking, StateMark } from "./TalkBlocks.tsx";
+import { refusal } from "./ModelPill.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import TalkHead from "./TalkHead.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
@@ -278,7 +279,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
         <DevelopTodoBar turns={turns} running={!!live} />
         {session?.missing && <p className="tk-error" role="alert">{t("develop.missing", { path: session.cwd })}</p>}
         {sessionError && <p className="tk-error" role="alert">{t("talk.noSession", { error: sessionError })}</p>}
-        {k.refused !== undefined && k.queue.length > 0 && <p className="tk-error" role="alert">{t("talk.queueWaits", { error: k.refused })}<button type="button" className="tk-quiet" onClick={() => setQueue(view.id, (q) => q)}>{t("talk.again")}</button></p>}
+        {k.refused !== undefined && k.queue.length > 0 && <p className="tk-error" role="alert">{t("talk.queueWaits", { error: refusal(k.refused, t) })}<button type="button" className="tk-quiet" onClick={() => setQueue(view.id, (q) => q)}>{t("talk.again")}</button></p>}
         {note && <p className="tk-error" role="alert">{note}</p>}
         {!closed && open && front && <Looking what={front.summary} onDrop={() => setTold(view.id, itemKey(open))} />}
         {closed ? <p className="tk-note">{closed}</p> : <TalkComposer

@@ -1,4 +1,5 @@
 import type { I18nText, Manifest, ManifestAgent, ManifestWidget } from "../manifest/manifest.ts";
+import type { GatewayChoices } from "../runtimes/gateway-models.ts";
 import type { Health } from "./health.ts";
 import { type RegisteredApp, manifestFor } from "./registry.ts";
 
@@ -31,6 +32,8 @@ export type AgentView = {
   defaultModel?: string;
   /** Runtime/tier values the chat may pick (docs/panel.md#agent-models). */
   modelOptions?: { value: string; runtime: string; tier: "basic" | "junior" | "intermediate" | "advanced"; model: string; unavailable?: "signed-out" | "offline" }[];
+  /** The model gateway's own models the chat may pick besides (docs/model-gateway.md#in-a-conversation); absent when it has none. */
+  gateway?: GatewayChoices;
   /** Set on a peer's agent while the peer does not answer: the entry is its last snapshot (docs/peers.md#agents-on-several-machines). */
   stale?: boolean;
   /** The assistant of an app that declares no agent (agents/implicit.ts); listed only when asked for. */
@@ -173,7 +176,7 @@ export function resolveLink(m: Manifest, link: string | undefined): string {
   }
 }
 
-export function agentView(m: Manifest, a: ManifestAgent, chat?: Pick<AgentView, "runtime" | "defaultModel" | "modelOptions">): AgentView {
+export function agentView(m: Manifest, a: ManifestAgent, chat?: Pick<AgentView, "runtime" | "defaultModel" | "modelOptions" | "gateway">): AgentView {
   return {
     id: `${m.app}/${a.name}`,
     app: m.app,

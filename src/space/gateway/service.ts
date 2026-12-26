@@ -6,6 +6,7 @@ import { GatewayTokens } from "./tokens.ts";
 import { costOf, pricedAnswer, type Price, type PriceBook } from "../prices/index.ts";
 import { TraceStore } from "./trace.ts";
 import { forwardsOf, kindOf, realtimeServes } from "./kinds.ts";
+import { vendorNames } from "./vendors.ts";
 import type { Usage } from "../runtimes/types.ts";
 import type { GatewayBase, GatewayConfig, GatewayKind, GatewayLink, GatewayProvider, GatewayTiers, RealtimeTarget } from "./types.ts";
 
@@ -147,7 +148,17 @@ export class ModelGateway {
       const v = this.view();
       return { text: v.textModels, image: v.imageModels };
     },
+    chatModels: () => this.chatModels(),
   };
+
+  /** See `GatewayLink.chatModels`. */
+  private chatModels(): { id: string; vendor: string }[] {
+    if (!this.config || this.problem()) return [];
+    const { off, providers } = this.config;
+    const on = providers.filter((p) => !off[p.name] && forwardsOf(p).text === true);
+    const vendors = vendorNames(on);
+    return on.flatMap((p) => [...new Set(p.models)].filter((m) => kindOf(p, m) === "text").map((m) => ({ id: `${p.name}/${m}`, vendor: vendors.get(p.name)! })));
+  }
 
   /** See `GatewayLink.kindsOf`. */
   kindsOf(id: string): GatewayKind[] | undefined {
