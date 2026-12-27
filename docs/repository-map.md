@@ -553,6 +553,7 @@ Model calls for apps and agent tasks:
 - `health.ts` (the status table's cells: token-free sign-in and version probes, rests by cause from call errors, each cell's last credit, quota or rate limit, the agent CLIs found on each machine, which choices that leaves)
 - `machines.ts` (the table across machines and peers, which cells are used)
 - `inventory.ts` (the agent CLIs by machine: `/api/model/inventory`, re-probing, the route that adds a CLI found here to `runtimes.yaml`; the text edits are `src/space/runtimes/edit.ts`)
+- `readiness.ts` (whether a conversation gets an answer on a machine: `/api/model/readiness`, read by the start page and sent in a peer's snapshot)
 - `app-models.ts` (the manifest's `model:` section, per-app and per-tag panel overrides, the layer order a call without a model resolves through)
 - `space-call.ts` (the Space's own one-shot call: as the app `space`, the Space's budget checked first only when the caller asks)
 - `vendor-image.ts` (the only URL fetch: a picture a vendor answered as a link through the built-in gateway, https and public addresses only, pinned, capped).
