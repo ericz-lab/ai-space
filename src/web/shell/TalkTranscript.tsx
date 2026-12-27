@@ -21,6 +21,8 @@ import { scrollBehavior } from "../motion.ts";
 import { Loading } from "../States.tsx";
 import { useShell } from "./context.ts";
 import ShowCard from "./ShowCard.tsx";
+import TurnFailure, { type FailureActs } from "./TurnFailure.tsx";
+import { errorSaid, repeatsError, sourceOf } from "./failure-words.ts";
 import { AppOffer, Ask, Child, Result, StateMark } from "./TalkBlocks.tsx";
 import type { Live } from "./talk-live.ts";
 import { type Reach, askFile } from "./talk-state.ts";
@@ -103,13 +105,20 @@ type TurnProps = {
   onChanges?: () => void;
   /** Allow what the turn was refused, and ask again. */
   onAllow?: (tools: string[]) => void;
+  /** How it failed, where it did. */
+  error: string;
+  pick: string;
+  acts?: FailureActs;
 };
 
 /** Memoised: a turn of the history keeps its identity, so a word that comes draws the running one only. */
-const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, offers, last, link, onAnswer, onRewind, onChanges, onAllow }: TurnProps) {
+const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, offers, last, link, onAnswer, onRewind, onChanges, onAllow, error: told, pick, acts }: TurnProps) {
   const { t, lang } = useLang();
-  const { turn, blocks } = laid;
+  const { turn } = laid;
   const running = turn.end === "running";
+  const error = told || (running ? "" : errorSaid(laid.blocks.flatMap((b) => (b.kind === "text" ? [b.text] : [])).join("\n\n")));
+  // Claude Code writes its error as its answer too: it is told once, below.
+  const blocks = running || !error ? laid.blocks : laid.blocks.filter((b) => b.kind !== "text" || !repeatsError(b.text, error));
   const said = personText(turn);
   const reply = blocks.flatMap((b) => (b.kind === "text" ? [b.text] : [])).join("\n\n");
   const files = running ? [] : turnChanges(turn);
@@ -147,7 +156,7 @@ const Turn = memo(function Turn({ laid, view, agent, apps, kids, delegations, of
             <PlusMinus added={files.reduce((n, f) => n + f.added, 0)} removed={files.reduce((n, f) => n + f.removed, 0)} />
           </button>
         )}
-        {!running && turn.error && <p className="tk-error" role="alert">{turn.error}</p>}
+        {!running && (error || turn.end === "failed") && <TurnFailure error={error} source={sourceOf(pick, agent?.gateway, turn.model)} machine={view.machine} acts={last ? acts : undefined} />}
         {denied.length > 0 && (
           <p className="tk-note">
             {t("talk.notAllowed", { names: denied.join(", ") })}
@@ -220,7 +229,7 @@ function useFollow(key: string) {
 const NONE: ConversationView[] = [];
 const NO_APPS: AppInfo[] = [];
 
-export default function TalkTranscript({ view, reach, session, talk, agent, onAnswer, onAllow, onRewind, rewinds, reveal, onRevealed, sent, children: after }: {
+export default function TalkTranscript({ view, reach, session, talk, agent, pick, onAnswer, onAllow, onModel, onAgain, onRewind, rewinds, reveal, onRevealed, sent, children: after }: {
   view: ConversationView;
   reach: Reach;
   session: SessionView | null;
@@ -228,6 +237,12 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
   agent: AgentInfo | undefined;
   onAnswer: Answer;
   onAllow: (tools: string[]) => void;
+  /** The model the next message takes. */
+  pick: string;
+  /** Open the model menu. */
+  onModel: () => void;
+  /** Send a turn's message again. */
+  onAgain: (turn: DevTurn) => void;
   onRewind?: (turn: DevTurn) => void;
   rewinds?: RewindRecord[];
   /** A turn to bring into view (a search hit). */
@@ -285,12 +300,14 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
     if (mine.length) offers.set(x.id, mine);
   }
   const markers = useMemo(() => placeMarkers(history ?? [], rewinds), [history, rewinds]);
-  const handlers = useRef({ onAnswer, onAllow, onRewind });
-  handlers.current = { onAnswer, onAllow, onRewind };
+  const newest = live ?? history?.at(-1);
+  const handlers = useRef({ onAnswer, onAllow, onRewind, onModel, onAgain, newest });
+  handlers.current = { onAnswer, onAllow, onRewind, onModel, onAgain, newest };
   const stable = useMemo(() => ({
     answer: ((...a) => handlers.current.onAnswer(...a)) satisfies Answer as Answer,
     allow: (tools: string[]) => handlers.current.onAllow(tools),
     rewind: (turn: DevTurn) => handlers.current.onRewind?.(turn),
+    acts: { onModel: () => handlers.current.onModel(), onRetry: () => handlers.current.newest && handlers.current.onAgain(handlers.current.newest) } satisfies FailureActs,
     changes: () => code !== null && openTab.current({ kind: "changes", session: code }),
   }), [code]);
   useEffect(() => {
@@ -306,8 +323,11 @@ export default function TalkTranscript({ view, reach, session, talk, agent, onAn
     }
     onRevealed();
   }, [reveal, history]);
+  // The transcript may not say that its newest turn failed: its run does.
+  const failure = view.state === "failed" && !talk.running ? talk.failure : "";
   const row = (l: LaidTurn, last: boolean) => (
-    <Turn key={l.turn.id} laid={l} view={view} agent={agent} apps={shell.apps} kids={placed.get(l.turn.id) ?? NONE} delegations={delegations.known} offers={offers.get(l.turn.id) ?? NO_APPS} last={last} link={l === now ? talk.link : "ok"}
+    <Turn key={l.turn.id} laid={l} view={view} agent={agent} apps={shell.apps} kids={placed.get(l.turn.id) ?? NONE} delegations={delegations.known} offers={offers.get(l.turn.id) ?? NO_APPS} last={last} link={l === now ? talk.link : "ok"} pick={pick}
+      error={l.turn.error || (last && l.turn.end !== "running" ? failure : "")} acts={stable.acts}
       {...(l === now ? { onAnswer: stable.answer } : { onAllow: stable.allow })}
       {...(onRewind && !live ? { onRewind: stable.rewind } : {})} {...(code !== null ? { onChanges: stable.changes } : {})} />
   );

@@ -106,6 +106,11 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk .tk-changes { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; height: var(--ctl-s); padding: 0 8px; margin-left: -8px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
 .tk .tk-changes:hover { background: var(--fill-hover); color: var(--text); }
 .tk-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 13px; line-height: 1.5; color: var(--tone-negative); overflow-wrap: anywhere; }
+.tk-fail { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; border: 1px solid var(--hairline); border-radius: var(--radius-md); font-size: 14px; line-height: 1.5; }
+.tk-fail > p { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0; }
+.tk-fail > p > span { flex: 1 1 14em; overflow-wrap: anywhere; }
+.tk-fail summary { width: fit-content; font-size: 13px; color: var(--muted); cursor: pointer; }
+.tk-fail code { display: block; margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .tk-note { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 13px; color: var(--muted); }
 .tk-waiting { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 .tk-waiting small { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
@@ -262,6 +267,7 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
   .tk-head { padding: 0 8px 0 calc(12px + var(--sh-lead, 0px)); }
   .tk-col { padding: 12px 16px 20px; gap: calc(24px * var(--sh-gap, 1)); }
   .tk-foot > :is(.tk-error, .develop-rw-strip) { width: calc(100% - 32px); }
+  .tk-fail > p > span { flex-basis: 100%; }
   .tk .develop-todobar { width: calc(100% - 24px); }
   .tk .develop-compose { padding: 0 12px max(12px, env(safe-area-inset-bottom)); }
   .tk-looking { padding: 0 16px; }

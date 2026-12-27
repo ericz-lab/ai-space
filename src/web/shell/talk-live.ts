@@ -70,8 +70,10 @@ export type Live = {
   again: () => void;
   /** Its runtime no longer has it: the words may be read, not gone on with. */
   kept: boolean;
-  /** Why there is no transcript, or how the newest turn failed. */
+  /** Why there is no transcript. */
   error: string;
+  /** How the newest turn failed, as its run tells it: a transcript may not. */
+  failure: string;
   report: ReturnType<typeof useSessionReport>["report"];
 };
 
@@ -116,7 +118,7 @@ export function useTalk(view: ConversationView, c: Reach, jobs: ChatJob[], onCha
   }, [history, k.ended, sid, error, jobs, run.message]);
   const live = run.live ? run.turn : null;
   const before = useMemo(() => (turns && run.live ? turnsBeforeRun(turns, run.message) : turns), [turns, run.live, run.message]);
-  return { history: before, messages: history?.messages ?? [], live, running, runId, link: run.retrying ? "retrying" : run.error ? "lost" : "ok", again: run.again, kept: !!history?.kept, error: history ? failure : error || failure, report };
+  return { history: before, messages: history?.messages ?? [], live, running, runId, link: run.retrying ? "retrying" : run.error ? "lost" : "ok", again: run.again, kept: !!history?.kept, error: history ? "" : error, failure, report };
 }
 
 /** A child's running turn, followed only while it waits for the person: its questions are answered in the parent. */
