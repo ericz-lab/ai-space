@@ -22,7 +22,7 @@ import TalkComposer from "./TalkComposer.tsx";
 import TalkHead from "./TalkHead.tsx";
 import TalkTranscript from "./TalkTranscript.tsx";
 import { useAgent, useDevelopSession, useJobs, useSessionModel, useTalk, useTalkLevel } from "./talk-live.ts";
-import { type Choice, adopt, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, reachOf, readChoice, setQueue, settingsOf, setTold, startOn, started, unwatchQueue, useHit, useKnown, useWords, watchQueue, writeChoice } from "./talk-state.ts";
+import { type Choice, adopt, drain, dropFresh, forgetEnded, hitDone, knownOf, primeStart, reachOf, readChoice, setQueue, settingsOf, setTold, startOn, started, unwatchQueue, useHit, useKnown, useWords, warmUp, watchQueue, writeChoice } from "./talk-state.ts";
 import { personText, turnOfMessage } from "./talk-turns.ts";
 
 /**
@@ -293,6 +293,7 @@ function Conversation({ view, compact, slot }: { view: ConversationView; compact
           placeholder={t("talk.reply")}
           autoFocus={!compact && !matchMedia("(pointer: coarse)").matches}
           prefill={words}
+          onWriting={() => shell.machines.some((m) => m.name === view.machine && !m.online) || warmUp(reach, settings)}
           onSend={send}
           onQueue={(turn) => setQueue(view.id, (q) => [...q, withOpen(turn)])}
           onStop={stop}

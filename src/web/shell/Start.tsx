@@ -22,7 +22,7 @@ import { AgentMark, Looking, StateMark } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
 import { useAgent, useLevel } from "./talk-live.ts";
-import { STAND_IN, type Choice, primeStart, reachOf, readChoice, setFresh, setTold, startOn, started, usePrime, writeChoice } from "./talk-state.ts";
+import { STAND_IN, type Choice, primeStart, reachOf, readChoice, setFresh, setTold, startOn, started, usePrime, warmUp, writeChoice } from "./talk-state.ts";
 import { talkTitle } from "./talk-title.ts";
 
 const ASSISTANT = "space/assistant";
@@ -162,6 +162,11 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   const goTo = (agent: string, machine: string | null, project: ProjectView | null = null) => setPlace({ agent, machine, project, settled: true });
   // The session made for a first message that was refused takes the next try, too.
   const made = useRef<{ at: string; session: number } | null>(null);
+  /** The first message's words are being written: its process starts now, where something there can answer. */
+  const warm = () => {
+    if (!online || waiting || ready.now?.canSend === false) return;
+    warmUp(reachOf({ id: "", source: project ? "develop" : "chat", agent: answering.agent, machine: answering.machine, sid: null, ref: null }, forkOf?.sid ?? null), settings, project?.id ?? null);
+  };
   const [sending, setSending] = useState(false);
   const send = async (turn: Turn, intentId?: string): Promise<string | null> => {
     setSending(true);
@@ -284,6 +289,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           autoFocus={!matchMedia("(pointer: coarse)").matches}
           prefill={prefill}
           heldBy={anyway === lack ? "" : lack}
+          onWriting={warm}
           onSend={(turn) => send(turn)}
           onSettings={change}
           before={<Who agents={people} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}

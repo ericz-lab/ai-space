@@ -40,7 +40,7 @@ import { type RosterMember, directorSystemPrompt, engineerSystemPrompt } from ".
 import { PAGE_EDITOR_TOOLS, pageEditorSystemPrompt } from "../pages/prompt.ts";
 import { developerSystemPrompt } from "../develop/prompt.ts";
 import { type RunTokens, levelOfMode } from "./run-tokens.ts";
-import { turnOptions } from "./turn.ts";
+import { turnOptions, warmChat } from "./turn.ts";
 import { bodyFields } from "../decode.ts";
 import type { ConversationService } from "../conversations/service.ts";
 import { SPACE_APP } from "../space-app.ts";
@@ -65,6 +65,9 @@ import { SPACE_ROOT } from "../paths.ts";
  *                                                 id a turn's answer names as x-conversation-id;
  *                                                 `fork: true` runs the turn on a copy of `sessionId` (docs/sessions.md#fork), 501 where the runtime cannot;
  *                                                 `context` (a new conversation only) and `attach`: what the person is looking at, as data (agents/anchor.ts)
+ *   POST /api/agents/:app/:agent/warm              the same body without `message`: starts the process that turn will run in, no turn and
+ *                                                 no run (docs/runtimes.md#a-process-before-the-turn); `project` in place of `develop` for a
+ *                                                 Develop session not made yet; → { ok, warm }, false where nothing was started
  *   GET  /api/agents/runs?recent=<s>&agent=        runs newest first: running ones and those that ended in the last `recent` seconds
  *   GET  /api/agents/:app/:agent/runs              the agent's runs (same query)
  *   GET  /api/agents/:app/:agent/runs/:id          one run
@@ -206,6 +209,8 @@ export type LocalAgentChoices = {
 export type DevelopTurns = {
   /** The session's directory and the runtime session it continues; or why a turn cannot run there. */
   turn(id: number): Promise<{ ok: true; cwd: string; sid: string | null; forkOf?: string; forkAt?: string } | { ok: false; status: number; error: string }>;
+  /** Where a turn on the session, or on a new one of the project, would run; unlike `turn` it prepares nothing. */
+  place(at: { session: number } | { project: number }): Promise<{ ok: true; cwd: string; sid: string | null; forkOf?: string } | { ok: false; status: number; error: string }>;
   /** A turn started on the session (not a fork): its run is the session's newest, the first one names it. */
   started(id: number, run: { id: string; message: string; runtime: string }): void;
   /** The runtime reported the turn's session. */
@@ -719,7 +724,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const images = parseChatImages(body.images);
         // One more item or a short selection the person attached to this message (agents/anchor.ts).
         const attach = parseAttach(body.attach);
-        if (!message && !images.length && !attach) return error(400, "message is required");
+        const warm = turnOptions(req).warm === true;
+        if (!message && !images.length && !attach && !warm) return error(400, "message is required");
         if (!message) message = images.length ? "Please inspect the attached images." : "Please look at what I attached.";
         if (message.length > MAX_MESSAGE) return error(400, `message is longer than ${MAX_MESSAGE} characters`);
         let sessionId = typeof body.sessionId === "string" && SESSION_ID_RE.test(body.sessionId) ? body.sessionId : undefined;
@@ -750,11 +756,13 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         let resumeAt: string | undefined;
         if (developer) {
           if (!opts.develop) return error(501, "the Developer works on the Develop page, which this Space does not serve");
-          if (typeof body.develop !== "number" || !Number.isSafeInteger(body.develop) || body.develop <= 0) return error(400, "the Developer works in a Develop session: name it as develop (its id)");
-          const dir = await opts.develop.turn(body.develop);
+          const id = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined);
+          const session = id(body.develop), project = warm ? id(body.project) : undefined;
+          if (session === undefined && project === undefined) return error(400, "the Developer works in a Develop session: name it as develop (its id)");
+          const dir: Awaited<ReturnType<DevelopTurns["turn"]>> = session === undefined ? await opts.develop.place({ project: project! }) : warm ? await opts.develop.place({ session }) : await opts.develop.turn(session);
           if (!dir.ok) return error(dir.status, dir.error);
           if (sessionId && sessionId !== dir.sid) return error(400, "sessionId is not this Develop session's conversation");
-          developId = body.develop;
+          developId = session;
           sessionId = dir.sid ?? undefined;
           // Fork from here (docs/develop.md#transcript): a session made as a copy forks on its first turn.
           if (dir.forkOf) {
@@ -859,7 +867,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         // (a delegation's result); a request from outside cannot carry any of them.
         const inProcess = turnOptions(req);
         const delegation = inProcess.delegation;
-        const minted = inProcess.noRunToken || body.delegated === true ? undefined : opts.runTokens?.mint(agent.id, { ...(sessionId && !fork ? { session: sessionId } : {}), ...(delegation !== undefined ? { delegation } : {}), level: levelOfMode(permissionMode) });
+        const minted = inProcess.noRunToken || body.delegated === true ? undefined : warm ? opts.runTokens?.warm(agent.id, sessionId) : opts.runTokens?.mint(agent.id, { ...(sessionId && !fork ? { session: sessionId } : {}), ...(delegation !== undefined ? { delegation } : {}), level: levelOfMode(permissionMode) });
         if (minted) env.SPACE_RUN_TOKEN = minted.token;
         // The Director's own prompt has its rules; the Fix Engineer and the page editor do their one job themselves.
         const children = !!minted && ![DIRECTOR_AGENT, FIXER_AGENT, PAGE_EDITOR_AGENT].some((id) => id === agent.id)
@@ -873,6 +881,13 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         // The app's source beside the installed copy the agent runs in: that directory of app-src/ and no other.
         const sourceDir = agent.source ? await realDir(agent.source.dir) : undefined;
         const source = sourceDir !== agent.cwd ? sourceDir : undefined;
+        // What makes a live process this turn's (its directory, prompt, tools, environment) is all here now.
+        const base = { sessionId, model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt, allowedTools: traits?.manifestTools ? [...tools, ...toolRules(spaceCommands)] : [], ...(minted && !traits?.manifestTools ? { spaceCommands: [...spaceCommands, ...(delegates ? [DELEGATE_COMMAND] : [])] } : {}), ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), ...(source ? { workDirs: [source] } : {}), cwd: agent.cwd, env };
+        if (warm) {
+          const can = interactive && !fork && !!runtime.warm;
+          if (can) runtime.warm!({ message: "", ...base });
+          return json({ ok: true, warm: can });
+        }
         // What the person changed through the last turn's cards goes before the message (docs/chat-cards.md).
         const changes = cards.changesNote(agent.id, sessionId);
         let run;
@@ -888,7 +903,7 @@ export function createAgents(opts: AgentsApiOptions): Agents {
             ...(trigger ? { trigger } : {}),
             ...(changes || stamp || anchor || attach ? { message } : {}),
             // The manifest's tool list is Claude Code's syntax; other runtimes bound the agent by the permission mode's sandbox.
-            turn: { message: [anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, sessionId, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), model, permissionMode, ...(effort ? { effort } : {}), interactive, systemPrompt, allowedTools: traits?.manifestTools ? [...tools, ...toolRules(spaceCommands)] : [], ...(minted && !traits?.manifestTools ? { spaceCommands: [...spaceCommands, ...(delegates ? [DELEGATE_COMMAND] : [])] } : {}), ...(agent.memoryDir ? { addDirs: [agent.memoryDir] } : {}), ...(source ? { workDirs: [source] } : {}), cwd: agent.cwd, env },
+            turn: { message: [anchor ? dataBlock("context", anchor) : "", changes, attach ? dataBlock("attached", attach) : "", stamp, message].filter(Boolean).join("\n\n"), images, ...(fork ? { fork } : {}), ...(resumeAt ? { resumeAt } : {}), ...base },
             // A fork is a session of its own beside the one it copied, which it names as its parent. A runtime that reports
             // another id later (a turn it starts by itself) renames the session it is on now, not the one the turn began with.
             onSession: (sid) => {
@@ -918,6 +933,15 @@ export function createAgents(opts: AgentsApiOptions): Agents {
         const inConversation = conversations?.ofRun(run);
         if (inConversation) res.headers.set("x-conversation-id", inConversation);
         return res;
+      }),
+    },
+
+    "/api/agents/:app/:agent/warm": {
+      POST: wrap(async (req, server) => {
+        if (opts.callerApp && (await opts.callerApp(req)) !== null) return error(403, "only the person's own page starts a process ahead of a message");
+        // The chat route itself, up to where it would start the run: one path decides what the process must be.
+        const chat = routes["/api/agents/:app/:agent/chat"] as { POST: Handler };
+        return warmChat(chat.POST)(req, server);
       }),
     },
 

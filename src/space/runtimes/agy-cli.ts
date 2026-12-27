@@ -2,6 +2,7 @@ import { AgyLive, agyLiveFingerprint, readAgyTranscript } from "./agy-live.ts";
 import { LivePool } from "./live.ts";
 import { pumpLines, quiet, spawnCollect } from "./process.ts";
 import { clipOutput } from "./tool-text.ts";
+import { SESSION_ID_RE } from "./transcripts.ts";
 import { CHAT_EFFORTS, Unsupported, type AgyCliSpec, type AgentOutcome, type ChatCallbacks, type ChatTurn, type RuntimeAdapter, type Usage } from "./types.ts";
 
 /**
@@ -212,7 +213,7 @@ export function translateAgyEvent(line: string, state: AgyStreamState): string[]
 
 export function createAgyCli(spec: AgyCliSpec): RuntimeAdapter {
   const bin = spec.bin.length ? spec.bin : ["agy"];
-  const live = new LivePool({ fingerprint: agyLiveFingerprint });
+  const live = new LivePool({ fingerprint: agyLiveFingerprint, unused: (sid, turn) => forgetAgyConversation(bin, turn, sid) });
 
   return {
     name: spec.name,
@@ -246,10 +247,22 @@ export function createAgyCli(spec: AgyCliSpec): RuntimeAdapter {
       return chatStream(bin, turn, cb);
     },
 
+    warm: (turn) => live.warm(turn, () => new AgyLive({ bin, turn })),
+
     closeLive: () => live.closeAll(),
 
     transcript: (cwd, sid) => readAgyTranscript(bin, cwd, sid),
   };
+}
+
+/** Delete a conversation nobody wrote in: `session/new` stores it at once. Best effort. */
+function forgetAgyConversation(bin: string[], turn: ChatTurn, id: string): void {
+  if (!SESSION_ID_RE.test(id)) return;
+  try {
+    Bun.spawn([...bin, "conversations", "clean", "--yes", id], { cwd: turn.cwd, env: turn.env ?? process.env, stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref();
+  } catch {
+    /* the conversation stays in the CLI's own list */
+  }
 }
 
 function chatStream(bin: string[], turn: ChatTurn, cb: ChatCallbacks): { kill: () => void } {
