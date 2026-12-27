@@ -64,6 +64,19 @@ describe("run registry", () => {
     expect(told).toHaveLength(3);
   });
 
+  test("the newest answered turn and the failures of each runtime are read back for the status table", () => {
+    const { runtime, turns } = scriptedRuntime();
+    let now = 1000;
+    const runs = new RunRegistry(new Database(":memory:"), { now: () => now });
+    for (const [at, error] of [[2000, null], [3000, null], [4000, "Not logged in"]] as const) {
+      runs.start({ agent: "space/assistant", runtime, turn: { message: "hi", cwd: "/" } });
+      now = at;
+      turns.at(-1)!.cb.onFinish(error);
+    }
+    expect([...runs.lastOk()]).toEqual([["|fake", 3000]]);
+    expect(runs.failures()).toEqual([{ machine: "", runtime: "fake", at: 4000, error: "Not logged in" }]);
+  });
+
   test("a subscriber leaving does not end the run; a new one replays and follows it", () => {
     const { runtime, turns } = scriptedRuntime();
     const runs = new RunRegistry(new Database(":memory:"));
