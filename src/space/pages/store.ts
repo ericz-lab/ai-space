@@ -425,9 +425,10 @@ export class Store {
    * Hand edits from the viewer: the current version with one file replaced and others added. `base`
    * is the sha of that file as the editor read it; when another version came meanwhile this refuses
    * (`edit_conflict`), and nothing is lost on either side. Edits within an hour of each other stay one
-   * version, so an afternoon of drawing does not push the published versions out of the kept ones.
+   * version, so an afternoon of drawing does not push the published versions out of the kept ones;
+   * `apart` starts a new one all the same (keeping one's own board over another's edits).
    */
-  async edit(name: string, input: { file: string; base: string; uploads: Upload[] }): Promise<{ site: Site; rev: string }> {
+  async edit(name: string, input: { file: string; base: string; uploads: Upload[]; apart?: boolean }): Promise<{ site: Site; rev: string }> {
     return this.exclusive(async () => {
       const cur = this.files(name);
       if (!cur) throw new PageError("not_found", 404, name);
@@ -438,12 +439,23 @@ export class Store {
         if (bytes) next.set(path, bytes);
       }
       for (const u of input.uploads) next.set(cleanPath(u.path), u.bytes);
+      // Undo and "keep mine" can bring back a picture that a version published meanwhile left out.
+      const lost = (kindOf((p) => next.has(p))?.names?.(next) ?? []).filter((p) => !next.has(p));
+      if (lost.length) {
+        for (const { files } of this.db.query<{ files: string }, [string]>("SELECT files FROM pages_versions WHERE site = ? ORDER BY num DESC").all(name)) {
+          const old = decode(files, FILES, `pages_versions ${name}`);
+          for (const p of lost) {
+            const bytes = !next.has(p) && old[p] ? await this.objects.get(old[p].sha) : null;
+            if (bytes) next.set(p, bytes);
+          }
+        }
+      }
       const { files } = checkUpload([...next].map(([path, bytes]) => ({ path, bytes })));
       if (files.length > this.opts.maxFiles) throw new PageError("too_many_files", 400, `${files.length} > ${this.opts.maxFiles}`);
       const bytes = files.reduce((s, f) => s + f.bytes.byteLength, 0);
       if (bytes > this.opts.maxSiteBytes) throw new PageError("too_large", 413, `${Math.round(this.opts.maxSiteBytes / 1048576)} MB`);
       const v = this.db.query("SELECT num, edited, created_at FROM pages_versions WHERE site = ? ORDER BY num DESC LIMIT 1").get(name) as Row;
-      const amend = Number(v.edited) === 1 && Number(v.num) === cur.num && this.now() - Number(v.created_at) < EDIT_SPAN;
+      const amend = !input.apart && Number(v.edited) === 1 && Number(v.num) === cur.num && this.now() - Number(v.created_at) < EDIT_SPAN;
       const site = await this.write({ edited: true, ...(amend ? { amend: cur.num } : {}) }, files, bytes, name);
       return { site, rev: this.files(name)!.files[input.file]!.sha };
     });
@@ -554,9 +566,9 @@ export class Store {
     return r && origin ? { num: Number(r.num), origin, createdAt: Number(r.created_at) } : null;
   }
 
-  /** The newest version of a page published at or after `since`, if any. */
+  /** The newest version of a page published (not made by hand) at or after `since`, if any. */
   versionSince(name: string, since: number): number | null {
-    const r = this.db.query("SELECT MAX(num) AS m FROM pages_versions WHERE site = ? AND created_at >= ?").get(name, since) as { m: number | null } | null;
+    const r = this.db.query("SELECT MAX(num) AS m FROM pages_versions WHERE site = ? AND created_at >= ? AND edited = 0").get(name, since) as { m: number | null } | null;
     return r?.m ?? null;
   }
 

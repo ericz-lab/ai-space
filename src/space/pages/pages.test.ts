@@ -304,6 +304,35 @@ describe("admin side", () => {
     expect(store.get("site")).not.toBeNull();
   });
 
+  test("a board changed by hand: saved over the version read, refused over another, only for a kind that can be edited", async () => {
+    const { store } = setup();
+    const config = { ...loadConfig("/d", 8700, {}), ...opts };
+    const routes = apiRoutes({ store, config, chat: new Conversations({ store, config, space: null }) }) as Routes;
+    const board = (title: string) => JSON.stringify({ title, canvas: true, items: [] });
+    await store.publish({ name: "board", uploads: [{ path: "board.json", bytes: enc(board("One")) }] });
+    await store.publish({ name: "plain", uploads: [{ path: "index.html", bytes: enc("x") }] });
+    const save = (name: string, base: string, title: string) => {
+      const f = new FormData();
+      f.append("file", new Blob([board(title)]), "board.json");
+      f.append("path", "board.json");
+      f.append("base", base);
+      return routes["/api/pages/sites/:name/edit"]!.POST!(req(`/api/pages/sites/${name}/edit`, { method: "POST", body: f }, { name }));
+    };
+    const base = store.files("board")!.files["board.json"]!.sha;
+    const saved = await save("board", base, "Two");
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ ok: true, rev: store.files("board")!.files["board.json"]!.sha, site: { title: "Two", current: 2 } });
+    const stale = await save("board", base, "Three");
+    expect([stale.status, await stale.json()]).toEqual([409, { ok: false, error: "edit_conflict", detail: "board" }]);
+    expect((await save("plain", base, "x")).status).toBe(400);
+    // Published over it: the publisher hears that hand edits were there.
+    const f = new FormData();
+    f.append("file", new Blob([board("Four")]), "board.json");
+    f.append("path", "board.json");
+    const over = await routes["/api/pages/sites/:name"]!.PUT!(req("/api/pages/sites/board", { method: "PUT", body: f }, { name: "board" }));
+    expect(((await over.json()) as { warnings: { code: string }[] }).warnings.map((w) => w.code)).toContain("edited_by_hand");
+  });
+
   test("without the Space the page says so and a message is refused with a code", async () => {
     const { store } = setup();
     await store.publish({ name: "demo", uploads: [{ path: "index.html", bytes: enc("x") }] });
@@ -442,6 +471,11 @@ describe("prompt and events", () => {
     expect(c).toContain("from /w/weekly.html");
     expect(c).toContain("make it red");
     expect(c).toContain("--name weekly");
+    expect(c).not.toContain("by hand");
+    // Changed by hand since: the conversation is given the files as they are now.
+    const byHand = continueMessage(page, "make it red", chips, { publish: "space pages publish", workDir: "/data/work/weekly" });
+    expect(byHand).toContain("changed this page by hand");
+    expect(byHand).toContain("/data/work/weekly");
     const e = editorMessage(page, "", chips, { workDir: "/data/work/weekly", publish: "space pages publish", first: true });
     expect(e).toContain("space pages publish /data/work/weekly --name weekly");
     expect(e).toContain("(no text: look at what they selected)");

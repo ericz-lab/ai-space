@@ -82,6 +82,7 @@ export const whiteboard: Kind = {
     parseBoard(new TextDecoder().decode(files.get(BOARD_FILE)!), (p) => files.has(p));
   },
   editable: true,
+  names: (files) => imageFiles(parseBoard(new TextDecoder().decode(files.get(BOARD_FILE)!), () => true)),
   title: (files) => parseBoard(new TextDecoder().decode(files.get(BOARD_FILE)!), () => true).title,
   async serveRoot(ctx) {
     const doc = await load(ctx);

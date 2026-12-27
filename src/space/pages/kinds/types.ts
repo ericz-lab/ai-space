@@ -50,6 +50,8 @@ export interface Kind {
   validate?(files: ReadonlyMap<string, Uint8Array>): void | Warning[];
   /** People may change its marker file by hand in the viewer (`POST /api/pages/sites/:name/edit`). */
   editable?: true;
+  /** The other files its marker file names. One an edit names that the current version lacks is taken from an earlier version (`Store.edit`). */
+  names?(files: ReadonlyMap<string, Uint8Array>): string[];
   /** The page's own title from its files, for lists; the files have passed `validate`. */
   title?(files: ReadonlyMap<string, Uint8Array>): string;
   /** Answers `/` of the page, on the pages port and in the preview; null falls through to the files. */

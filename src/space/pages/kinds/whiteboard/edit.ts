@@ -5,8 +5,8 @@
  * writes them back as a `board.json` with `canvas: true`. Pure: the editor (src/web) decides what
  * the pointer means, this what the edit does.
  */
-import type { Fill, Ink } from "./format.ts";
-import { type Box, boundsOf, LINE, outlineOf, type PConnector, type PFrame, type PItem, type Placed, placeConnector, type Pt, rewrap } from "./layout.ts";
+import { type Fill, type Ink, MAX_DEPTH } from "./format.ts";
+import { type Box, boundsOf, LINE, NOTE, outlineOf, type PConnector, type PFrame, type PItem, type Placed, placeConnector, type Pt, rewrap } from "./layout.ts";
 import { inside, turn } from "./outline.ts";
 
 export type Items = readonly PItem[];
@@ -116,9 +116,13 @@ const segment = (p: Pt, a: Pt, b: Pt) => {
 };
 const near = (p: Pt, line: Pt[]) => (line.length === 1 ? Math.hypot(p[0] - line[0]![0], p[1] - line[0]![1]) : Math.min(...line.slice(1).map((q, i) => segment(p, line[i]!, q))));
 
-/** The topmost item at a point, `slack` board units around lines. A frame is picked by its edge or title, not by its inside. */
+/**
+ * The topmost item at a point, `slack` board units around lines. A frame is picked by its edge or
+ * title, not by its inside; an empty outline around other things gives way to what is under it.
+ */
 export function itemAt(items: Items, p: Pt, slack: number, skip: (it: PItem) => boolean = (it) => !!it.locked): PItem | null {
   const all = byId(items);
+  let hollow: PItem | null = null;
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i]!;
     if (skip(it)) continue;
@@ -133,9 +137,13 @@ export function itemAt(items: Items, p: Pt, slack: number, skip: (it: PItem) => 
       const edge = outlineOf(it);
       const title = it.heading === "above" ? { x: it.x, y: it.y - 30, w: Math.min(it.w, 300), h: 30 } : { x: it.x, y: it.y, w: it.w, h: Math.min(it.h, 56) };
       if (near(p, [...edge, edge[0]!]) <= slack || (it.title && inBox(p, title))) return it;
+    } else if (it.type === "shape" && it.fill === "none" && !it.text && inside(p, outlineOf(it))) {
+      const edge = outlineOf(it);
+      if (near(p, [...edge, edge[0]!]) <= slack) return it;
+      hollow ??= it;
     } else if (inside(p, outlineOf(it)) || (it.type !== "shape" && it.type !== "text" && inBox(p, it, 0) && !it.rotation)) return it;
   }
-  return null;
+  return hollow;
 }
 
 export const inBox = (p: Pt, b: Box, pad = 0) => p[0] >= b.x - pad && p[0] <= b.x + b.w + pad && p[1] >= b.y - pad && p[1] <= b.y + b.h + pad;
@@ -390,12 +398,16 @@ export function lock(items: Items, picked: ReadonlySet<string>, on: boolean): It
 export function settle(items: Items, picked: ReadonlySet<string>): Items {
   const inside = withHeld(items, picked);
   const frames = items.filter((p): p is PFrame => p.type === "frame" && !inside.has(p.id));
+  const all = byId(items);
+  /** Frames around an item; frames in it, itself included. */
+  const above = (p: PItem): number => (p.frame ? 1 + above(all.get(p.frame)!) : 0);
+  const below = (p: PItem): number => (p.type === "frame" ? 1 + Math.max(0, ...items.filter((q) => q.frame === p.id).map(below)) : 0);
   let changed = false;
   const out = items.map((p) => {
     if (!picked.has(p.id) || (p.frame && picked.has(p.frame)) || (p.type === "connector" && (p.from || p.to))) return p;
     const b = boundsOf([p])!;
     const mid: Pt = [b.x + b.w / 2, b.y + b.h / 2];
-    const home = frames.findLast((f) => inBox(mid, f) && (p.type !== "frame" || f.w * f.h > p.w * p.h))?.id;
+    const home = frames.findLast((f) => inBox(mid, f) && (p.type !== "frame" || (f.w * f.h > p.w * p.h && above(f) + 1 + below(p) <= MAX_DEPTH)))?.id;
     if (home === p.frame) return p;
     changed = true;
     const { frame: _, ...rest } = p;
@@ -414,7 +426,11 @@ export function setText(items: Items, id: string, text: string): Items {
       const wrapped = p.lines.length > p.text.split("\n").length;
       return rewrap({ ...p, text }, wrapped);
     }
-    if (p.type === "note" || p.type === "shape") return rewrap({ ...p, text });
+    if (p.type === "note" || p.type === "shape") {
+      // Its box grows when the words need more, and never shrinks.
+      const q = rewrap({ ...p, text });
+      return { ...q, h: Math.max(q.h, Math.ceil(q.lines.length * q.px * LINE + (q.type === "note" ? NOTE.pad * 2 : 16))) };
+    }
     if (p.type === "connector") return connect({ ...p, label: text }, p.from, p.points[0]!, p.to, p.points[p.points.length - 1]!, all);
     if (p.type === "frame") return { ...p, title: text.replace(/\s+/g, " ").slice(0, 200) };
     return p;
@@ -501,4 +517,68 @@ export function styleOf(items: Items, picked: ReadonlySet<string>): Partial<Styl
     if (vals.size === 1) Object.assign(out, { [key]: [...vals][0] });
   }
   return out;
+}
+
+// ---------------------------------------------------------------- drawing
+
+/** Points of a drawn line without those that add nothing: nearer than `eps` to the line through the rest. */
+export function thin(points: Pt[], eps: number): Pt[] {
+  if (points.length < 3) return points;
+  const keep = new Uint8Array(points.length);
+  keep[0] = keep[points.length - 1] = 1;
+  const todo: [number, number][] = [[0, points.length - 1]];
+  while (todo.length) {
+    const [a, b] = todo.pop()!;
+    let [far, at] = [eps, -1];
+    for (let i = a + 1; i < b; i++) {
+      const d = segment(points[i]!, points[a]!, points[b]!);
+      if (d > far) [far, at] = [d, i];
+    }
+    if (at < 0) continue;
+    keep[at] = 1;
+    todo.push([a, at], [at, b]);
+  }
+  return points.filter((_, i) => keep[i]);
+}
+
+/** Items a line from `a` to `b` touches: what the eraser rubs out. */
+export function crossed(items: Items, a: Pt, b: Pt, slack: number): string[] {
+  const out: string[] = [];
+  const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / Math.max(1, slack)));
+  for (let i = 0; i <= Math.min(steps, 200); i++) {
+    const f = i / Math.min(steps, 200);
+    const it = itemAt(items, [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], slack);
+    if (it && !out.includes(it.id)) out.push(it.id);
+  }
+  return out;
+}
+
+/** A turned box resized in its own directions: `to` as if it were upright, moved so its fixed side stays where it is. */
+export function unturned(from: Box, to: Box, deg: number): Pt {
+  const c: Pt = [from.x + from.w / 2, from.y + from.h / 2];
+  const mid: Pt = [to.x + to.w / 2, to.y + to.h / 2];
+  const real = turn(mid, c, deg);
+  return [real[0] - mid[0], real[1] - mid[1]];
+}
+
+export type Snap = { dx: number; dy: number; lines: [Pt, Pt][] };
+/** The nudge that lines `box`'s edges or middle up with another box's, within `reach`, and the lines to show for it. */
+export function snap(box: Box, others: readonly Box[], reach: number): Snap {
+  const xs = (b: Box) => [b.x, b.x + b.w / 2, b.x + b.w];
+  const ys = (b: Box) => [b.y, b.y + b.h / 2, b.y + b.h];
+  const best = (mine: number[], pick: (b: Box) => number[]) => {
+    let d: number | null = null;
+    for (const o of others) for (const c of pick(o)) for (const m of mine) if (Math.abs(c - m) <= reach && (d === null || Math.abs(c - m) < Math.abs(d))) d = c - m;
+    return d ?? 0;
+  };
+  const dx = best(xs(box), xs);
+  const dy = best(ys(box), ys);
+  const at = { ...box, x: box.x + dx, y: box.y + dy };
+  const lines: [Pt, Pt][] = [];
+  const same = (a: number, b: number) => Math.abs(a - b) < 0.01;
+  for (const o of others) {
+    for (const v of xs(at)) if (xs(o).some((c) => same(c, v))) lines.push([[v, Math.min(at.y, o.y)], [v, Math.max(at.y + at.h, o.y + o.h)]]);
+    for (const v of ys(at)) if (ys(o).some((c) => same(c, v))) lines.push([[Math.min(at.x, o.x), v], [Math.max(at.x + at.w, o.x + o.w), v]]);
+  }
+  return { dx, dy, lines: lines.slice(0, 12) };
 }

@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { memoryStore, enc } from "../../testing.ts";
 import type { PageError } from "../../errors.ts";
-import { align, byId, copies, distribute, flip, fromPlaced, group, type Items, itemAt, move, order, remove, resize, rotate, setText, settle, style, styleOf, toBoard, touched, withGroups } from "./edit.ts";
-import { parseBoard } from "./format.ts";
+import { align, byId, copies, crossed, distribute, flip, fromPlaced, group, type Items, itemAt, move, order, remove, resize, rotate, setText, settle, snap, style, styleOf, thin, toBoard, touched, unturned, withGroups } from "./edit.ts";
+import { parseBoard, SHAPES } from "./format.ts";
 import { fromApp } from "./from-app.ts";
 import { place, type PConnector } from "./layout.ts";
+import { inside, marks, outline, turn } from "./outline.ts";
 import { renderSvg } from "./svg.ts";
 
 const read = (board: unknown) => place(parseBoard(JSON.stringify(board), () => true));
@@ -139,6 +140,61 @@ describe("a board by hand", () => {
   });
 });
 
+describe("drawing by hand", () => {
+  test("a drawn line keeps its corners and drops what is on the way", () => {
+    expect(thin([[0, 0], [5, 0.1], [10, 0], [10, 5], [10, 10]], 0.5)).toEqual([[0, 0], [10, 0], [10, 10]]);
+    expect(thin([[0, 0], [1, 1]], 5)).toHaveLength(2);
+  });
+  test("the eraser takes what its way crosses, not what it passes", () => {
+    const items = canvas([box("a", 0, 0, { fill: "solid" }), box("b", 300, 0, { fill: "solid" }), box("c", 0, 300, { fill: "solid" })]);
+    expect(crossed(items, [-50, 30], [450, 30], 4).sort()).toEqual(["a", "b"]);
+    expect(crossed(items, [-50, 200], [450, 200], 4)).toEqual([]);
+  });
+  test("an unfilled outline gives way to what is under it", () => {
+    const items = canvas([box("small", 40, 20, { w: 20, h: 20, fill: "solid" }), box("ring", 0, 0, { fill: "none" })]);
+    expect(itemAt(items, [50, 30], 4)?.id).toBe("small");
+    expect(itemAt(items, [0, 30], 4)?.id).toBe("ring");
+  });
+  test("a box snaps to another's edges and middle, only within reach", () => {
+    const other = { x: 0, y: 0, w: 100, h: 100 };
+    const near = snap({ x: 203, y: 4, w: 50, h: 100 }, [other], 6);
+    expect([near.dx, near.dy]).toEqual([0, -4]);
+    expect(near.lines.length).toBeGreaterThan(0);
+    expect(snap({ x: 300, y: 300, w: 50, h: 50 }, [other], 6)).toEqual({ dx: 0, dy: 0, lines: [] });
+  });
+  test("a turned box resized by one side keeps the other where it was", () => {
+    const from = { x: 0, y: 0, w: 100, h: 40 };
+    const to = { x: 0, y: 0, w: 160, h: 40 };
+    const [dx, dy] = unturned(from, to, 90);
+    // The left side's middle, as it stands on the board before and after.
+    const before = turn([0, 20], [50, 20], 90);
+    const after = turn([dx, 20 + dy], [80 + dx, 20 + dy], 90);
+    expect(after[0]).toBeCloseTo(before[0]);
+    expect(after[1]).toBeCloseTo(before[1]);
+  });
+});
+
+describe("shapes", () => {
+  test("every shape has an outline in its box, around its middle", () => {
+    const b = { x: 10, y: 20, w: 120, h: 80 };
+    for (const s of SHAPES) {
+      const pts = outline(s, b);
+      expect(pts.length).toBeGreaterThan(2);
+      for (const [x, y] of pts) {
+        expect(x).toBeWithin(b.x - 1, b.x + b.w + 1.001);
+        expect(y).toBeWithin(b.y - 1, b.y + b.h + 1.001);
+      }
+      expect({ s, in: inside([70, 60], pts) }).toEqual({ s, in: true });
+    }
+    expect([marks("x-box", b).length, marks("check-box", b).length, marks("rect", b).length]).toEqual([2, 1, 0]);
+  });
+  test("the looks of an item are read, and wrong ones are refused", () => {
+    const [it] = parseBoard(JSON.stringify({ canvas: true, items: [box("a", 0, 0, { fill: "hatch", dash: "dotted", line: 5, opacity: 40, rotation: 30, flipX: true, locked: true, group: "g", px: 20 })] }), () => true).items;
+    expect(it).toMatchObject({ fill: "hatch", dash: "dotted", line: 5, opacity: 40, rotation: 30, flipX: true, locked: true, group: "g", px: 20 });
+    for (const wrong of [{ fill: "plaid" }, { dash: "wavy" }, { shape: "blob" }]) expect(() => canvas([box("a", 0, 0, wrong)])).toThrow();
+  });
+});
+
 describe("hand edits in the store", () => {
   const file = (items: unknown[], title = "") => ({ path: "board.json", bytes: enc(JSON.stringify({ title, canvas: true, items })) });
   test("one version for edits close together; a stale base is refused; other files stay", async () => {
@@ -159,6 +215,26 @@ describe("hand edits in the store", () => {
     // Published over it: the next edit starts a version of its own.
     await store.publish({ name: "b", uploads: [file([box("z", 0, 0)])] });
     expect((await store.edit("b", { file: "board.json", base: rev(), uploads: [file([])] })).site.current).toBe(4);
+  });
+  test("`apart` keeps the version before it, even one changed by hand a moment ago", async () => {
+    const { store } = memoryStore();
+    await store.publish({ name: "b", uploads: [file([box("a", 0, 0)])] });
+    const one = await store.edit("b", { file: "board.json", base: store.files("b")!.files["board.json"]!.sha, uploads: [file([box("a", 1, 0)])] });
+    const two = await store.edit("b", { file: "board.json", base: one.rev, uploads: [file([box("a", 2, 0)])], apart: true });
+    expect([one.site.current, two.site.current]).toEqual([2, 3]);
+    // Neither is taken for the version an agent's turn made.
+    expect(store.versionSince("b", 0)).toBe(1);
+  });
+  test("a picture a version published meanwhile left out comes back with the board that shows it", async () => {
+    const { store } = memoryStore();
+    const img = { id: "p", type: "image", file: "images/a.png", x: 0, y: 0, w: 10, h: 10 };
+    await store.publish({ name: "b", uploads: [file([img]), { path: "images/a.png", bytes: enc("png") }] });
+    await store.publish({ name: "b", uploads: [file([box("a", 0, 0)])] });
+    const kept = await store.edit("b", { file: "board.json", base: store.files("b")!.files["board.json"]!.sha, uploads: [file([img])], apart: true });
+    expect(kept.site.current).toBe(3);
+    expect(Object.keys(store.files("b")!.files).sort()).toEqual(["board.json", "images/a.png"]);
+    const never = await store.edit("b", { file: "board.json", base: kept.rev, uploads: [file([{ ...img, file: "images/none.png" }])] }).catch((e: PageError) => e.code);
+    expect(never).toBe("whiteboard_file_missing");
   });
 });
 

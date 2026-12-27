@@ -278,7 +278,7 @@ export function apiRoutes({ store, config, chat, heartbeatMs = 25_000, wpagesDat
         const { uploads, fields } = await readUpload(req, limits);
         const kind = kindById(site.kind);
         if (!kind.editable || !uploads.some((u) => u.path === kind.marker)) throw new PageError("bad_request", 400, `${kind.name}: nothing to edit by hand`);
-        const r = await store.edit(site.name, { file: kind.marker, base: fields.get("base") ?? "", uploads });
+        const r = await store.edit(site.name, { file: kind.marker, base: fields.get("base") ?? "", uploads, apart: fields.get("apart") === "1" });
         gcLater();
         return json({ ok: true, site: view(r.site, config), rev: r.rev });
       }),
