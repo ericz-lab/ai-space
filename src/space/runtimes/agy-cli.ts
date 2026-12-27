@@ -247,6 +247,7 @@ export function createAgyCli(spec: AgyCliSpec): RuntimeAdapter {
     },
 
     closeLive: () => live.closeAll(),
+    retireLive: () => live.retire(),
 
     transcript: (cwd, sid) => readAgyTranscript(bin, cwd, sid),
   };
