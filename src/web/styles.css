@@ -1129,7 +1129,8 @@ select option, select optgroup { background-color: var(--bg); color: var(--text)
 @keyframes tabPulse { 50% { opacity: 0.35; } }
 /* Loops stop under reduced motion: a static dot says the same (docs/design-guidelines.md 9.4). */
 @media (prefers-reduced-motion: reduce) {
-  .side-busy, .tab-busy, .omni-mic.recording, .taskrow.running .status i, .msg-status::after, .md.live > *:last-child::after { animation: none; }
+  .side-busy, .tab-busy, .omni-mic.recording, .taskrow.running .status i, .msg-status::after { animation: none; }
+  .md.live { --caret: none; }
   .omni-mic.recording { box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 30%, transparent); }
 }
 .chat-head { padding: 12px 16px; border-bottom: 1px solid var(--glass-border); }
@@ -1527,8 +1528,13 @@ button.md-file { color: var(--link); text-decoration-style: solid; cursor: point
 .md :is(th, td) :is(code, a) { overflow-wrap: anywhere; }
 .md th { background: color-mix(in srgb, var(--link) 8%, transparent); }
 
-.md.live > *:last-child::after {
-  content: "▍"; margin-left: 1px; color: var(--link); animation: pulse 0.9s ease-in-out infinite;
+/* The caret stands after the last word and takes no room: on a line of its own it would be gone again at the end. The
+   words are the box's own or, in a transcript (transcript/Markdown.tsx), in one more inside it. */
+.md.live > :is(p, h1, h2, h3, h4):last-child::after,
+.md.live > :is(ol, ul):last-child > li:last-child::after,
+.md.live > div:last-child > :is(p, h1, h2, h3, h4):last-child::after,
+.md.live > div:last-child > :is(ol, ul):last-child > li:last-child::after {
+  content: "▍"; position: absolute; margin-left: 1px; color: var(--link); animation: var(--caret, pulse 0.9s ease-in-out infinite);
 }
 .chat-down {
   position: absolute; right: 16px; bottom: 72px; z-index: 3;

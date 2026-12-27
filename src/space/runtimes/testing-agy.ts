@@ -1,6 +1,9 @@
 #!/usr/bin/env bun
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isLong, playLong } from "./testing-long.ts";
 
 /**
  * Stand-in `agy` CLI for tests: supports `--version`, `--help`, `models`,
@@ -8,6 +11,12 @@ import { fileURLToPath } from "node:url";
  * (ACP JSON-RPC over stdio), and `conversations clean --yes <id>`, which adds the id to `$FAKE_AGY_CLEANED`.
  * Over ACP `/compact` answers with no word, or, with words after it, one line about them, as agy 1.6.4 does.
  * `fakeAgyBin()` returns the command array.
+ *
+ * For a Server that runs on it (`bun run e2e`), through the environment:
+ *   FAKE_AGY_SESSION=unique  each conversation gets an id of its own, and what `acp` said in it is
+ *                            kept in the home folder and played back by `session/load`
+ *   FAKE_AGY_LOAD_MS=<ms>    how long `session/load` takes; the real one takes seconds
+ * There a prompt `long:<rounds>:<ms>` plays a long turn (testing-long.ts).
  */
 
 export function fakeAgyBin(): string[] {
@@ -132,7 +141,13 @@ type Rpc = { id?: number | string; method?: string; params?: Record<string, unkn
 async function runAcp(argv: string[]): Promise<void> {
   const bypass = argv.includes("--dangerously-skip-permissions");
   const allowImages = process.env.FAKE_AGY_ACP_IMAGES !== "0";
-  let sid = "agy-acp-0001";
+  const unique = process.env.FAKE_AGY_SESSION === "unique";
+  let sid = unique ? crypto.randomUUID() : "agy-acp-0001";
+  const kept = (id: string) => join(homedir(), `.fake-agy-${id}.json`);
+  const past = (id: string): Record<string, unknown>[] => (unique && existsSync(kept(id)) ? JSON.parse(readFileSync(kept(id), "utf8")) : []);
+  const keep = (u: Record<string, unknown>) => {
+    if (unique) writeFileSync(kept(sid), JSON.stringify([...past(sid), u]));
+  };
   let model = "gemini-4-neon-high";
   let mode = "default";
   let effort = "high";
@@ -144,7 +159,10 @@ async function runAcp(argv: string[]): Promise<void> {
   const send = (m: unknown) => {
     process.stdout.write(JSON.stringify(m) + "\n");
   };
-  const update = (u: Record<string, unknown>) => send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: u } });
+  const update = (u: Record<string, unknown>, store = true) => {
+    if (store) keep(u);
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: u } });
+  };
 
   const reader = Bun.stdin.stream().getReader();
   const dec = new TextDecoder();
@@ -208,6 +226,13 @@ async function runAcp(argv: string[]): Promise<void> {
         return send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "session not found" } });
       }
       sid = wanted;
+      if (unique) {
+        setTimeout(() => {
+          for (const u of past(wanted)) update(u, false);
+          send({ jsonrpc: "2.0", id: m.id, result: {} });
+        }, Number(process.env.FAKE_AGY_LOAD_MS ?? 0));
+        return;
+      }
       if (wanted === "agy-compacted-01") {
         const said = (sessionUpdate: string, text: string) => update({ sessionUpdate, content: { type: "text", text } });
         said("user_message_chunk", "/compact");
@@ -261,6 +286,7 @@ async function runAcp(argv: string[]): Promise<void> {
       const blocks = (Array.isArray(m.params?.prompt) ? m.params!.prompt : []) as { type?: string; text?: string; mimeType?: string }[];
       const text = blocks.filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
       const images = blocks.filter((b) => b.type === "image");
+      keep({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });
       if (text === "hold") {
         activePrompt = { id: m.id! };
         update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working..." } });
@@ -270,6 +296,23 @@ async function runAcp(argv: string[]): Promise<void> {
           activePrompt = null;
           send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
         }, 10_000);
+        return;
+      }
+      if (isLong(text)) {
+        const mine = { id: m.id! };
+        activePrompt = mine;
+        void playLong(text, {
+          delta: (t) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: t } }),
+          said: () => {},
+          call: (id, command) => update({ sessionUpdate: "tool_call", toolCallId: id, name: "run_command", title: "run_command", rawInput: { command } }),
+          result: (id, _command, output) => update({ sessionUpdate: "tool_call_update", toolCallId: id, status: "completed", content: [{ type: "text", text: output }] }),
+          hear: () => {},
+          going: () => activePrompt === mine,
+        }).then((whole) => {
+          if (!whole) return;
+          activePrompt = null;
+          send({ jsonrpc: "2.0", id: mine.id, result: { stopReason: "end_turn" } });
+        });
         return;
       }
       if (text === "chunks") {

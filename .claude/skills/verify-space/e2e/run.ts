@@ -288,6 +288,8 @@ class Page {
 
   async init() {
     await Promise.all([this.send("Page.enable"), this.send("Runtime.enable"), this.send("Log.enable"), this.send("Network.enable"), this.send("DOM.enable")]);
+    // Windows of cases that run side by side cover each other: without this all but one are hidden pages that draw nothing.
+    if (!this.host) await this.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     await this.viewport("1440");
   }
 

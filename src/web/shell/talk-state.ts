@@ -45,6 +45,8 @@ export const reachOf = (v: Pick<ConversationView, "id" | "source" | "agent" | "m
 // ------------------------------------------------------------------ this page's knowledge
 
 type Started = { runId: string; /** The run the list named when this one began: until it names another, this one is the newest. */ over: string | null };
+/** A turn seen here to its end; `at`: the turn of the transcript it can be at the earliest, when that was known while it ran. */
+export type SeenTurn = DevTurn & { at?: number };
 type Known = {
   started?: Started;
   /** What the person just sent, from the press until its turn tells it. */
@@ -52,7 +54,7 @@ type Known = {
   /** Read off the stream, before the list has it. */
   sid?: string;
   /** Turns seen to their end, oldest first. */
-  ended: DevTurn[];
+  ended: SeenTurn[];
   /** Runs that ended here while the list may still call them working. */
   over: ReadonlySet<string>;
   queue: Turn[];
@@ -83,7 +85,7 @@ export const useKnown = (key: string): Known => useSyncExternalStore(subscribe, 
 
 /** The newest run of a conversation, and whether it still goes: the list's word, but for what this page saw first. */
 export function runOf(v: Pick<ConversationView, "runId" | "state">, k: Pick<Known, "started" | "over">): { runId: string | null; running: boolean } {
-  // A run begun here is followed to its end even when the list already calls it over: its events are kept, and a short one may be done before the page shows it.
+  // A run begun or followed here is followed to its end even when the list already calls it over: its events are kept, and a short one may be done before the page shows it.
   const mine = k.started && (v.runId === null || v.runId === k.started.over || v.runId === k.started.runId) ? k.started.runId : null;
   const runId = mine ?? v.runId;
   if (!runId || k.over.has(runId)) return { runId, running: false };
@@ -97,13 +99,17 @@ export function started(key: string, runId: string, over: string | null): void {
 export function setSaying(key: string, turn: Turn | undefined): void {
   if (knownOf(key).saying !== turn) put(key, { saying: turn });
 }
+/** A run begun elsewhere is followed here: to its end, as one begun here is. */
+export function followed(key: string, runId: string): void {
+  if (knownOf(key).started?.runId !== runId) put(key, { started: { runId, over: null } });
+}
 export function sawSid(key: string, sid: string): void {
   if (knownOf(key).sid !== sid) put(key, { sid });
 }
 /** Ended turns kept per conversation; the transcript holds the older ones by then. */
 const ENDED_MAX = 20;
 /** A run is over; `turn` is null when nobody can say any more what it did. */
-export function sawEnd(key: string, runId: string, turn: DevTurn | null): void {
+export function sawEnd(key: string, runId: string, turn: SeenTurn | null): void {
   const k = knownOf(key);
   if (k.over.has(runId)) return;
   put(key, { ended: [...k.ended, ...(turn ? [turn] : [])].slice(-ENDED_MAX), over: new Set([...k.over, runId]), saying: undefined });

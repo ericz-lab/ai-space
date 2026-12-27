@@ -75,7 +75,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-scrollwrap { position: relative; flex: 1; display: flex; min-height: 0; }
 /* A long URL or code in the words also counts as breakable where a row or a table asks how narrow they get, so it widens
    nothing. Only the words: on the whole column it would let a button's own word break. */
-.tk-scroll { width: 100%; }
+/* The page keeps the reader's place itself (talk-follow.ts); two of them would move it twice. */
+.tk-scroll { width: 100%; overflow-anchor: none; }
 .tk-scroll .md { overflow-wrap: anywhere; }
 .tk-col { display: flex; flex-direction: column; gap: calc(32px * var(--sh-gap, 1)); width: 100%; max-width: 760px; margin: 0 auto; padding: 16px 28px 24px; box-sizing: border-box; }
 .tk-row, .tk-turn { display: flex; flex-direction: column; gap: calc(24px * var(--sh-gap, 1)); min-width: 0; }
@@ -89,6 +90,7 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .develop-person-images:last-child { margin-bottom: 2px; }
 .develop-person-images img { display: block; max-width: min(240px, 100%); max-height: 200px; border-radius: var(--radius-xs); }
 .tk-answer > .person { margin-bottom: 8px; }
+.tk-say { min-width: 0; transition: min-height var(--dur-2) ease; }
 .tk-work { min-width: 0; }
 .tk .tk-workline { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; margin: 0; padding: 2px 0; border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 1.5; text-align: left; cursor: pointer; }
 .tk .tk-workline:is(:disabled, p) { cursor: default; }
@@ -104,7 +106,7 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-after { display: flex; align-items: center; gap: 8px; min-width: 0; height: 20px; margin: -12px 0 -24px; opacity: 0; transition: opacity var(--dur-1) ease; }
 .tk-turn:is(:hover, :focus-within) .tk-after { opacity: 1; }
 /* A finger: the newest answer's show, the others' come with a tap on the turn. */
-@media (hover: none) { .tk-turn.last .tk-after { opacity: 1; } .tk .tk-turn:not(:hover) > .person .develop-actions { opacity: 0; } }
+@media (hover: none) { .tk-turn.last .tk-after { opacity: 1; } .tk .tk-turn:not(:hover) .person .develop-actions { opacity: 0; } }
 .tk .tk-after .develop-copy { flex: none; margin-left: -8px; color: var(--muted); }
 .tk-after .develop-footer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tk .tk-after .develop-copy:hover { color: var(--text); }
@@ -112,7 +114,8 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk .tk-changes:hover { background: var(--fill-hover); color: var(--text); }
 .tk-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 13px; line-height: 1.5; color: var(--tone-negative); overflow-wrap: anywhere; }
 .tk-note { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 13px; color: var(--muted); }
-.tk-waiting { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+/* Copy and what becomes of the message are one row under it, always there. */
+.tk .tk-waiting .develop-msg-wrap.person .develop-actions { position: static; align-items: center; gap: 8px; min-height: 24px; opacity: 1; }
 .tk-waiting small { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .tk .tk-latest { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-s); padding: 0 12px; border: 1px solid var(--hairline); border-radius: 999px; background: var(--solid); color: var(--text); font-size: 12px; box-shadow: var(--shadow); cursor: pointer; }
 
@@ -301,5 +304,5 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
   .tk .tk-menu-find input { height: 44px; font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tk-workline > svg, .tk-after, .tk-turn { transition: none; }
+  .tk-workline > svg, .tk-after, .tk-turn, .tk-say { transition: none; }
 }

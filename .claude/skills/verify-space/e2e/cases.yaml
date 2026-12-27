@@ -470,7 +470,7 @@ cases:
       - js: '(() => { const e = document.querySelector(".setbody"); return innerHeight - e.getBoundingClientRect().bottom === 34 && getComputedStyle(e).paddingBottom === "32px"; })()'
 
   - id: shell-phone-follow-up
-    title: A running turn keeps its work below the latest follow-up on a phone
+    title: What was said stays above the message it was said before, on a phone
     tags: [shell, phone, chat]
     steps:
       - viewport: 375
@@ -484,8 +484,8 @@ cases:
       - type: { into: main textarea, text: "keep:check the second item" }
       - press: Enter
       - text: "heard: keep:check the second item"
-      - see: .tk-answer > .person + .md + .person + .tk-work.running + .md
-      - js: document.querySelectorAll(".tk-work.running").length === 1
+      - js: '[...document.querySelectorAll(".tk-answer > .person, .tk-answer > .tk-say")].map((e) => e.innerText.trim().replace(/\s+/g, " ")).join(" | ").includes("check the first item") && !!document.querySelector(".tk-answer > .person ~ .tk-say ~ .person ~ .tk-say")'
+      - js: document.querySelectorAll(".tk-work.running").length <= 1
       - type: { into: main textarea, text: "finish" }
       - press: Enter
       - text: "heard: finish"
@@ -531,6 +531,52 @@ cases:
       - js: "!document.querySelector('.tk-col').textContent.includes('why is that?')"
       - click: role=button[name="Close the side question"]
       - gone: .develop-aside
+
+  - id: shell-turn-parts
+    title: The work done after a message stands below it, the same while the turn runs, at its end and after a reload
+    tags: [shell, phone, chat]
+    timeout: 20000
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "long:5:500" }
+      - press: Enter
+      - text: "I look at part 2"
+      - type: { into: main textarea, text: "look at the edges too" }
+      - press: Enter
+      - text: "I look at part 4"
+      - js: '(window.kinds = () => [...document.querySelectorAll(".tk-answer > *")].map((e) => ["person", "tk-work", "tk-say"].find((c) => e.classList.contains(c))).filter(Boolean).join(" ")) && kinds() === "tk-work tk-say person tk-work tk-say"'
+      - js: '(sessionStorage.kinds = kinds())'
+      - text: "Closing line 24"
+      - gone: .tk-work.running
+      - js: kinds() === sessionStorage.kinds
+      - reload: true
+      - text: "Closing line 24"
+      - js: '[...document.querySelectorAll(".tk-answer > *")].map((e) => ["person", "tk-work", "tk-say"].find((c) => e.classList.contains(c))).filter(Boolean).join(" ") === sessionStorage.kinds'
+
+  - id: shell-reading-stays
+    title: Scrolled up a little while a turn streams, what is read stays put to the end of the turn and after
+    tags: [shell, phone, chat]
+    timeout: 25000
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "long:1:100" }
+      - press: Enter
+      - text: "Closing line 24"
+      - gone: .tk-work.running
+      - type: { into: main textarea, text: "long:4:400" }
+      - press: Enter
+      - text: "I look at part 1"
+      # Followed until the person moves; the smallest move up lets go.
+      - js: '(() => { const b = document.querySelector(".tk-scroll"); return b.scrollHeight - b.clientHeight - b.scrollTop < 3; })()'
+      - js: '(() => { const b = document.querySelector(".tk-scroll"); b.dispatchEvent(new WheelEvent("wheel", { deltaY: -45 })); b.scrollTop -= 45; return true; })()'
+      - js: '(() => { const top = document.querySelector(".tk-scroll").getBoundingClientRect().top; window.eye = [...document.querySelectorAll(".tk-row li")].find((e) => e.getBoundingClientRect().top > top); window.eyeAt = eye.getBoundingClientRect().top; return true; })()'
+      - js: document.querySelectorAll(".tk-turn").length === 2 && document.querySelectorAll(".tk-turn")[1].innerText.includes("Closing line 24")
+      - gone: .tk-work.running
+      - js: '(window.endedAt ??= Date.now()) && Date.now() - endedAt > 3000'
+      - js: eye.isConnected && Math.abs(eye.getBoundingClientRect().top - eyeAt) < 2
+      - js: '(() => { const b = document.querySelector(".tk-scroll"); return b.scrollHeight - b.clientHeight - b.scrollTop > 400; })()'
 
   - id: shell-start-talk
     title: A first message at the start gets an address of its own and its answer, and stays after a reload

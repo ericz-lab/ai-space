@@ -44,13 +44,18 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
   const shown = useRef(runId);
   shown.current = runId;
   const [tries, setTries] = useState(0);
+  /** The run `state` tells of. */
+  const of = useRef<string | null>(null);
   const again = useCallback(() => setTries((n) => n + 1), []);
   useEffect(() => {
     if (!base || !runId || !active) {
       setState((s) => ({ live: false, message: null, error: "", turn: null, ended: s.ended, over: s.over }));
       return;
     }
-    setState({ live: false, message: null, error: "", turn: null, ended: null });
+    // The same run followed again (a lost stream): what is on screen stays until the stream is back.
+    const again = of.current === runId;
+    of.current = runId;
+    setState((s) => (again && s.turn && !s.ended ? { ...s, live: true, error: "", retrying: true } : { live: false, message: null, error: "", turn: null, ended: null }));
     const ctrl = new AbortController();
     const report = tapRef.current;
     let gone = false;
@@ -58,13 +63,13 @@ export function useDevelopRun(base: string | null, runId: string | null, active:
       const run = saidRef.current ? { status: "running", message: saidRef.current, startedAt: Date.now() } : await readRun(base, runId, ctrl.signal);
       if (gone) return;
       if (run?.status !== "running" && !(late && run)) {
-        if (late) setState((s) => ({ ...s, over: runId }));
+        setState((s) => ({ ...s, live: false, retrying: false, turn: null, ...(late ? { over: runId } : {}) }));
         return;
       }
       const message = typeof run.message === "string" ? run.message : null;
       const startedAt = typeof run.startedAt === "number" ? run.startedAt : null;
       const turn = new LiveTurn(message, startedAt ?? undefined);
-      setState({ live: true, message, error: "", startedAt, turn: turn.turn(), ended: null });
+      setState((s) => ({ live: true, message, error: "", startedAt, turn: (again && s.turn) || turn.turn(), ended: null }));
       // The events one read of the stream brought (a whole turn, when it is opened late) are drawn once.
       let due = false;
       const draw = () => {

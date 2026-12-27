@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { isLong, playLong } from "./testing-long.ts";
 import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
 
 /**
@@ -15,6 +16,9 @@ import { claudeProjectDir, claudeTranscriptPath } from "./transcripts.ts";
  *   `wait`               a long step: the turn waits for a steered message (answered with
  *                        `heard: <text>`) or a stop; Claude: a steered `keep:<text>` is heard
  *                        and the turn goes on waiting
+ *   `long:<rounds>:<ms>[:child]`  a long turn at that pace, its words streamed, with calls, a
+ *                        closing answer longer than a phone's screen and, asked for, a child
+ *                        (testing-long.ts); messages added to it are read when a call ends
  *   `/compact …`         the conversation is compacted, as each CLI tells it; Codex's own is `thread/compact/start`,
  *                        which waits for a stop while FAKE_LIVE_COMPACT=hold; Claude's takes FAKE_LIVE_COMPACT_MS
  *   `huge`               starts an event line over live chat's limit and never ends it or the turn
@@ -139,7 +143,7 @@ async function claude(args: string[]): Promise<void> {
     lastUuid = uuid;
   };
   // The running turn: what it waits for next.
-  let turn: { waiting: "approval" | "question" | "steer" | "work" | null; command?: string } | null = null;
+  let turn: { waiting: "approval" | "question" | "steer" | "work" | "long" | null; command?: string } | null = null;
   // A `work` turn's pending approval: the answer it waits for.
   const pending: { answer: ((r: { behavior: string; updatedPermissions?: unknown[] }) => void) | null } = { answer: null };
   // The process's running cost, as the CLI's `total_cost_usd` is.
@@ -227,6 +231,22 @@ async function claude(args: string[]): Promise<void> {
   };
   /** The messages added to a `work` turn, read at its next step. */
   const held: { m: Json; said: string }[] = [];
+  const long = async (mine: { waiting: "long" }, asks: string) => {
+    const whole = await playLong(asks, {
+      delta: (t) => out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: t } }, session_id: sid }),
+      said: text,
+      call: (id, command) => out({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command } }] }, session_id: sid }),
+      result: (id, _command, output) => out({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: output }] }, session_id: sid }),
+      hear: () => {
+        for (const { m, said } of held.splice(0)) {
+          recordQueued(said);
+          out({ ...m, session_id: sid, isReplay: true }, false);
+        }
+      },
+      going: () => turn === mine,
+    });
+    if (whole) result();
+  };
   const hear = () => {
     for (const { m, said } of held.splice(0)) {
       recordQueued(said);
@@ -303,7 +323,7 @@ async function claude(args: string[]): Promise<void> {
       }
       continue;
     }
-    if (turn?.waiting === "work") {
+    if (turn?.waiting === "work" || turn?.waiting === "long") {
       // As the CLI does: read once the running call ends, then replayed and recorded.
       held.push({ m, said });
       continue;
@@ -361,6 +381,10 @@ async function claude(args: string[]): Promise<void> {
       const mine = { waiting: "work" as const };
       turn = mine;
       void work(mine, asks.startsWith("work:") ? asks.slice("work:".length) : "README.md");
+    } else if (isLong(asks)) {
+      const mine = { waiting: "long" as const };
+      turn = mine;
+      void long(mine, asks);
     } else if (asks === "wait") {
       turn = { waiting: "steer" };
       out({ type: "assistant", message: { content: [{ type: "tool_use", id: "tool-1", name: "Bash", input: { command: "sleep" } }] }, session_id: sid });
@@ -411,7 +435,9 @@ async function codex(args: string[]): Promise<void> {
   const canAsk = args.some((a, i) => a === "--enable" && args[i + 1] === "default_mode_request_user_input");
   let thread = "";
   let serial = 0;
-  let turn: { id: string; waiting: "approval" | "steer" | null } | null = null;
+  let turn: { id: string; waiting: "approval" | "steer" | "long" | null } | null = null;
+  /** What was added to a `long` turn, read when its running call ends. */
+  const added: { text?: string }[][] = [];
   const unique = process.env.FAKE_LIVE_SESSION === "unique";
   // FAKE_LIVE_RECORD: a rollout as Codex 0.167 writes one, so the agent's transcript route reads it back.
   const codexHome = process.env.CODEX_HOME || join(homedir(), ".codex");
@@ -449,6 +475,28 @@ async function codex(args: string[]): Promise<void> {
     roll("event_msg", { type: "task_complete", turn_id: turn!.id });
     note("turn/completed", { turn: { id: turn!.id, status, error: null } });
     turn = null;
+  };
+  const long = async (mine: NonNullable<typeof turn>, asks: string) => {
+    const whole = await playLong(asks, {
+      delta: (t) => note("item/agentMessage/delta", { itemId: `msg-${serial + 1}`, delta: t }),
+      said: say,
+      call: (id, command) => {
+        roll("response_item", { type: "function_call", name: "Bash", arguments: JSON.stringify({ command }), call_id: id });
+        note("item/started", { item: { type: "commandExecution", id, command, status: "inProgress" } });
+      },
+      result: (id, command, output) => {
+        roll("response_item", { type: "function_call_output", call_id: id, output });
+        note("item/completed", { item: { type: "commandExecution", id, command, status: "completed", exitCode: 0, aggregatedOutput: output } });
+      },
+      hear: () => {
+        for (const input of added.splice(0)) {
+          roll("response_item", { type: "message", role: "user", content: input.map((i) => ({ type: "input_text", text: i.text ?? "" })) });
+          note("item/started", { item: { type: "userMessage", id: `u-${++serial}`, content: input } });
+        }
+      },
+      going: () => turn === mine,
+    });
+    if (whole) complete("completed");
   };
   for await (const m of lines()) {
     const p = (m.params ?? {}) as Json;
@@ -505,6 +553,9 @@ async function codex(args: string[]): Promise<void> {
       } else if (said.startsWith("ask:") && canAsk) {
         turn.waiting = "approval";
         out({ id: 101, method: "item/tool/requestUserInput", params: { threadId: thread, turnId: turn.id, itemId: "ask-1", isBlocking: true, questions: [{ id: "pick", header: "Pick", question: said.slice("ask:".length), isOther: true, isSecret: false, options: [{ label: "A", description: "the first" }, { label: "B", description: "" }] }] } });
+      } else if (isLong(said)) {
+        turn.waiting = "long";
+        void long(turn, said);
       } else if (said === "wait") {
         turn.waiting = "steer";
         note("item/started", { item: { type: "commandExecution", id: "cmd-1", command: "sleep", status: "inProgress" } });
@@ -524,6 +575,9 @@ async function codex(args: string[]): Promise<void> {
         say(`echo: ${whole} [pid ${process.pid}] [model ${p.model ?? "default"}] [approval ${p.approvalPolicy}] [sandbox ${(p.sandboxPolicy as Json | undefined)?.type}]`);
         complete("completed");
       }
+    } else if (m.method === "turn/steer" && turn?.waiting === "long") {
+      added.push(p.input as { text?: string }[]);
+      out({ id: m.id, result: { turnId: turn.id } });
     } else if (m.method === "turn/steer") {
       if (!turn || turn.waiting !== "steer" || p.expectedTurnId !== turn.id) {
         out({ id: m.id, error: { code: -32600, message: "no active turn" } });
