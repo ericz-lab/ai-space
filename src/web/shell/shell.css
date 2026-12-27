@@ -209,6 +209,20 @@
 @media (hover: hover) { .sh-tile:hover .sh-tile-pin, .sh-tile-pin:focus-visible { opacity: 1; } }
 @media (hover: none) { .sh-tile-pin { display: none; } }
 @media (prefers-reduced-motion: reduce) { .sh-tile .sh-icon { transition: none; } }
+/* The agents that help in the background: a list, with what each does. */
+.sh-helpers-say { margin: 0; padding: 16px 8px 4px; font-size: 13px; color: var(--muted); }
+.sh-grid + .sh-helpers-say { margin-top: 16px; border-top: 1px solid var(--hairline); }
+.sh-helpers { list-style: none; margin: 0; padding: 0 8px; }
+.sh-helper { display: flex; align-items: center; gap: 16px; padding: 8px 0; -webkit-touch-callout: none; }
+.sh-helper + .sh-helper { border-top: 1px solid var(--hairline); }
+.sh-helper.offline { opacity: 0.6; }
+.sh-helper-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; border-radius: var(--radius-xs); color: var(--text); text-decoration: none; }
+.sh-helper .sh-icon { --sh-size: 32px; border-radius: 50%; background: var(--fill-hover); }
+.sh-helper .sh-icon svg { width: 46%; height: 46%; }
+.sh-helper-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 1.4; }
+.sh-helper-text b { font-weight: 600; }
+.sh-helper-text span { color: var(--muted); }
+.sh-helper .btn2 { flex: none; }
 
 /* The menu of a row or a tile. */
 .sh-menu { position: fixed; z-index: 70; min-width: 176px; max-width: 280px; padding: 4px; border: 1px solid var(--hairline); border-radius: var(--radius-xs); background: var(--solid); box-shadow: var(--shadow); font-size: 13px; font-weight: 400; }

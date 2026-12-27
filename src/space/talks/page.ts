@@ -1,4 +1,5 @@
 import { createPageGate, fromPage, type PageGateOptions } from "../assistant/page-gate.ts";
+import { shellNamed } from "../app-bar.ts";
 import { bodyFields } from "../decode.ts";
 import { type Handler, error, json } from "../http.ts";
 import { answered, talkInput } from "./api.ts";
@@ -48,7 +49,7 @@ export function createTalkPageRoutes(opts: TalkPageOptions): {
     return answered(async () => json({ ok: true, talk: await opts.service.start(app, talkInput(await bodyFields(req), ["ref", "title", "text", "project", "agent"])) }));
   };
   return {
-    routes: { [TALK_SCRIPT]: { GET: (req) => script(opts.base, ownApp(req)) }, [TALKS]: { POST: start } },
+    routes: { [TALK_SCRIPT]: { GET: (req) => script(opts.base, ownApp(req), shellNamed(req)) }, [TALKS]: { POST: start } },
     gateway: async (app, req, embedder) => {
       const path = new URL(req.url).pathname;
       // A connection's app started its conversations on its own Space, whose panel this is not.

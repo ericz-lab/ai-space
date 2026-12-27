@@ -5,6 +5,7 @@ import { type AgentInfo, getJson, sendJson } from "../api.ts";
 import type { AssistantOptionsAnswer } from "../assistant-choice.ts";
 import { DEVELOPER, type Permission, type ProjectView, type Turn, createSession, patchSession } from "../develop/develop-api.ts";
 import type { PlainBar } from "../develop/DevelopComposer.tsx";
+import { isLoopbackHost } from "../../space/develop/preview-rules.ts";
 import { browserZone } from "../format.ts";
 import { Glyph } from "../Glyph.tsx";
 import { type Key, localized, useLang } from "../i18n.ts";
@@ -13,8 +14,10 @@ import { useShell } from "./context.ts";
 import EarlierChats from "./EarlierChats.tsx";
 import { useInterface } from "./interface-data.ts";
 import Parts from "./Parts.tsx";
+import { useReadiness } from "./readiness.ts";
 import StartPlace, { useProjects } from "./StartPlace.tsx";
-import { agentOn, firstPlace, readLast, settle, writeLast } from "./start-rules.ts";
+import StartSetup, { StartLimited } from "./StartSetup.tsx";
+import { agentOn, firstPlace, readLast, readLater, settle, writeLast, writeLater } from "./start-rules.ts";
 import { AgentMark, Looking } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
@@ -88,6 +91,35 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   useEffect(() => (app ? undefined : () => primeStart(null)), []);
   const answering = project ? { agent: DEVELOPER, machine: who.machine } : who;
   const info = useAgent(shell.agents, answering);
+  // Whether anything there can answer. Only certainty that nothing does holds a message back.
+  const ready = useReadiness(answering.machine);
+  const lacks = ready.now?.canSend === false ? ready.now : null;
+  const lack = lacks ? `${lacks.machine}:${lacks.state}` : "";
+  // Put away for what is missing now; something else missing, or Send, brings the card back.
+  const [later, setLater] = useState(readLater);
+  const [connected, setConnected] = useState(false);
+  const lacked = useRef<string | null>(null);
+  const at = ready.now?.machine;
+  useEffect(() => {
+    if (lacks) lacked.current = lacks.machine;
+    const came = ready.now?.state === "ready" && lacked.current === ready.now.machine;
+    setConnected(came);
+    if (came) shell.reload();
+    if (came || lacked.current !== at) lacked.current = lacks ? lacks.machine : null;
+  }, [ready.now?.state, at]);
+  const putAway = (away: boolean) => {
+    setLater(away ? lack : "");
+    writeLater(away ? lack : "");
+  };
+  /** Before a message goes: a look at what is there now, since someone may have just signed in. */
+  const heldBack = async (): Promise<string | null> => {
+    const known = ready.now ?? (await ready.read());
+    if (!known || known.canSend) return null;
+    const again = await ready.recheck();
+    if (!again || again.canSend) return null;
+    putAway(false);
+    return t("talk.setup.held");
+  };
   const level = useLevel(answering.agent, project?.id ?? null, answering.machine);
   // An app is made with leave to edit where the Space would ask first. The box shows it, and the person can put it back.
   const [edits, setEdits] = useState(false);
@@ -119,6 +151,8 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   // The session made for a first message that was refused takes the next try, too.
   const made = useRef<{ at: string; session: number } | null>(null);
   const send = async (turn: Turn, intentId?: string): Promise<string | null> => {
+    const held = await heldBack();
+    if (held) return held;
     // What is on the page now is what goes.
     goTo(who.agent, who.machine, project);
     try {
@@ -155,11 +189,16 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
 
   // What a link, a card or a quick action brought: words for the box, or a message to send at once.
   const [error, setError] = useState("");
+  useEffect(() => setError(""), [lack]);
   const took = useRef(0);
   useEffect(() => {
     if (!prime || took.current === prime.at) return;
     took.current = prime.at;
-    if (prime.send && prime.text) void send({ message: prime.text, images: [] }, prime.intentId).then((e) => setError(e ?? ""));
+    if (prime.send && prime.text) void send({ message: prime.text, images: [] }, prime.intentId).then((e) => {
+        setError(e ?? "");
+        // Not sent: the words wait in the box.
+        if (e) setPrefill({ text: prime.text! });
+      });
     else if (prime.text) setPrefill({ text: prime.text });
   }, [prime]);
 
@@ -194,14 +233,21 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
     goTo(agentOn(people, who.machine, ASSISTANT, ASSISTANT) ?? ASSISTANT, who.machine, p);
     setPrefill({ text: "", before: true });
   };
+  const heading = title ?? t("talk.start");
   const name = waiting ? "" : project ? project.name : info ? localized(lang, info).title : who.agent;
   // Another agent than the usual one says what it is for.
   const about = !project && !forkOf && who.agent !== ASSISTANT && info ? localized(lang, info).description : "";
   return (
-    <div className={`tk tk-start${waiting ? " waiting" : ""}`}>
+    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks ? " held" : ""}`}>
       {!app && <div className="tk-start-top" aria-hidden="true" />}
       <div className="tk-start-col">
-        {!app && <h1>{title ?? t("talk.start")}</h1>}
+        {lacks ? (
+          <StartSetup key={lack} now={lacks} ready={ready} there={!!lacks.machine || !isLoopbackHost(location.hostname)} name={lacks.machine || ready.space} open={later !== lack} onOpen={(open) => putAway(!open)} heading={app ? null : heading} />
+        ) : (
+          !app && <h1>{heading}</h1>
+        )}
+        {connected && <p className="tk-setup-line" role="status">{t("talk.setup.done")}</p>}
+        {ready.now?.limited && <StartLimited limited={ready.now.limited} />}
         {about && <p className="tk-from">{about}</p>}
         {forkOf && (
           <p className="tk-from">
@@ -220,6 +266,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           rows={2}
           autoFocus={!matchMedia("(pointer: coarse)").matches}
           prefill={prefill}
+          heldBy={lack}
           onSend={(turn) => send(turn)}
           onSettings={change}
           before={<Who agents={people} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}

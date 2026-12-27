@@ -9,7 +9,8 @@ export const GATEWAY_RUNTIME = "model_gateway";
 
 /** What a conversation may pick from the gateway: each model with the vendor to show, or why there is none to pick. */
 export type GatewayChoices = {
-  models: { value: string; model: string; vendor: string }[];
+  /** `unavailable`: its vendor refused the key, so it is shown and cannot be picked. */
+  models: { value: string; model: string; vendor: string; unavailable?: "key-refused" }[];
   /** The gateway has models, but Claude Code, which runs them, is not on this machine. */
   problem?: "no-claude";
 };

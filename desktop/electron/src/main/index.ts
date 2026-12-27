@@ -48,6 +48,7 @@ import { followMicrophone, MIC_BLOCKED, sayBlocked, useFakeMicrophone } from "./
 import { guardPermissions, type Space, Spaces } from "./spaces.ts";
 import { StateHub } from "./state.ts";
 import { pastAccess } from "./monitor.ts";
+import { helpedOrigins } from "../shared/app-frames.ts";
 import { shellUpdate, updateLink } from "../shared/update.ts";
 import { beginUpdate } from "./update/begin.ts";
 import { answerProbe } from "./update/probe.ts";
@@ -146,12 +147,13 @@ const loginItem: LoginItem =
 const sockets = new SocketBridge({ log: say });
 // Which Spaces' direct sites are this computer, as each panel asks (docs/electron-desktop.md#apps-of-this-computer).
 const direct = new DirectCheck({ lookup: async (host) => (await lookup(host, { all: true, verbatim: true })).map((a) => a.address), fetch: (url, init) => fetch(url, init), log: say });
-const spaces = new Spaces({
+const spaces: Spaces = new Spaces({
   platform,
   version: VERSION,
   cacheDir: dirs.cache,
   log: say,
   onChange: (id) => {
+    takeFrames(id);
     endSignIn(id);
     settlePanel(id);
     publish();
@@ -161,7 +163,22 @@ const spaces = new Spaces({
     if (writeChangesLive(path)) void spaces.get(id)?.monitor.fresh();
   },
   tabOrigins: (wc) => views.originsOf(wc),
+  shellById: (connId, id) => views.shellById(connId, id),
+  onFrames: (connId) => views.shellFrames(connId),
 });
+/** The Space's apps on other sites, which its shell shows in frames this client signs in. */
+function takeFrames(id: string): void {
+  const sp = spaces.get(id);
+  sp?.frames.take(helpedOrigins(sp.monitor.apps, sp.conn.url, lang()));
+}
+/** A tab that opened for something now done is closed: the window shows what it showed before. */
+function leaveTab(connId: string, id: string): void {
+  const back = tabBack.get(id);
+  tabBack.delete(id);
+  if (connId !== selected || hub.get().route !== `/app/${encodeURIComponent(id)}`) return;
+  const was = back?.startsWith("/app/") ? decodeURIComponent(back.slice(5)) : null;
+  go(back && (!was || views.list(selected).some((x) => x.id === was)) ? back : "/");
+}
 
 const hub = new StateHub({
   brand: BRAND.name,
@@ -206,7 +223,7 @@ const settingsView = new SettingsView({
     if (section && settings.preferencesSection !== section) void ctx.settings.set({ preferencesSection: section });
   },
 });
-const views = new Views({
+const views: Views = new Views({
   settings: settingsView,
   platform,
   devTools: flags.devtools,
@@ -275,12 +292,13 @@ const views = new Views({
   onSignInPage: (connId) => void signedIn(connId),
   reveal: () => revealPanel(),
   // A tab opened only to carry a download closed itself: the window shows what it showed before.
-  onCarrierClosed: (connId, id) => {
-    const back = tabBack.get(id);
-    tabBack.delete(id);
-    if (connId !== selected || hub.get().route !== `/app/${encodeURIComponent(id)}`) return;
-    const was = back?.startsWith("/app/") ? decodeURIComponent(back.slice(5)) : null;
-    go(back && (!was || views.list(selected).some((x) => x.id === was)) ? back : "/");
+  onCarrierClosed: leaveTab,
+  shellFrames: (connId) => spaces.get(connId)?.frames.state ?? { open: [], signIn: [] },
+  // An app the shell could not sign in was opened in its tab for that: it goes back into the shell.
+  onPage: (connId, id, url, status) => {
+    if (!spaces.get(connId)?.frames.shown(url, status) || !id.startsWith("app:")) return;
+    views.close(connId, id);
+    leaveTab(connId, id);
   },
 });
 const mic = followMicrophone({ platform, quiet, log: say, restart: () => runCommand("restart"), changed: () => views.shellMic() });
@@ -651,7 +669,7 @@ function openUrl(url: string, connId = selected, fromPage = false): void {
 }
 
 /** What the opening rules know of a Space (src/shared/open.ts). */
-const openContext = (sp: Space): OpenContext => ({ space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, name: sp.conn.name, sites: direct.sites(sp.conn.id), ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) });
+const openContext = (sp: Space): OpenContext => ({ space: sp.conn.url, lang: lang(), apps: sp.monitor.apps, name: sp.conn.name, sites: direct.sites(sp.conn.id), frames: sp.frames.state.open, ...(sp.monitor.domain ? { domain: sp.monitor.domain } : {}) });
 
 /** A link or popup of the shell page or a panel frame: an address of the panel's origin is the same path of its Space. */
 function openWindow(url: string, frameUrl: string | undefined): void {

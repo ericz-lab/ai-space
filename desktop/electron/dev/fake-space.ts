@@ -372,7 +372,7 @@ const parseCookies = (h: string | null) => Object.fromEntries((h ?? "").split(/;
 
 const FORWARDED = ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"];
 
-export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood; appOrigin?: boolean; files?: boolean; latency?: number; pace?: number; shell?: boolean } = {}): FakeSpace {
+export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: number; local?: boolean; mood?: FakeMood; appOrigin?: boolean; files?: boolean; latency?: number; pace?: number; shell?: boolean; /** Apps of other machines (dev/fake-elsewhere.ts). */ more?: Record<string, unknown>[] } = {}): FakeSpace {
   const files: FakeFiles | undefined = o.files ? startFiles(() => spaceUrl) : undefined;
   const filesApp = files && { id: "files", name: "files", title: "Files", description: "Each way to download a file", icon: "🗂️", url: files.url, status: "active", manifestOnly: false, hidden: false, service: { port: 0, health: "ok" }, agents: [], widgets: [] };
   // The package app Decks' own origin (`appOrigin`): a ticket from the Space's entry becomes its cookie.
@@ -591,7 +591,7 @@ export function startFakeSpace(o: { port?: number; mode?: FakeMode; unread?: num
           return json({ ok: true, layout: { order: { apps: [], agents: [], widgets: [] }, hidden: [], sizes: {}, hiddenWidgets: [], screens, frames: {}, widgetAlign: "start" } });
         }
         case "/api/apps": {
-          const apps: unknown[] = [...FIXTURE.apps, ...(decksApp ? [decksApp] : []), ...(filesApp ? [filesApp] : [])];
+          const apps: unknown[] = [...FIXTURE.apps, ...(decksApp ? [decksApp] : []), ...(filesApp ? [filesApp] : []), ...(o.more ?? [])];
           if (!clockApp) return json({ ok: true, apps });
           const here = !FORWARDED.some((h) => req.headers.has(h)) && !req.headers.has("authorization");
           return json({ ok: true, apps: [...apps, { ...clockApp, url: here ? `http://127.0.0.1:${clock!.port}/` : clockPublic }] });
