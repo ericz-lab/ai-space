@@ -129,7 +129,9 @@ export function withEnded(history: DevTurn[], ended: DevTurn[]): DevTurn[] {
   for (const e of ended.toReversed()) {
     const own = e.person?.trim();
     const closing = closingText(e);
-    const found = history.findLastIndex((t, i) => i < before && (own ? !!t.person?.includes(own) && [closing, ""].includes(closingText(t)) : t.person === null && !!closing && closingText(t) === closing));
+    // A compaction the person asked for says nothing: it is known by its mark.
+    const compacted = !own && !closing && marked(e);
+    const found = history.findLastIndex((t, i) => i < before && (compacted ? marked(t) : own ? !!t.person?.includes(own) && [closing, ""].includes(closingText(t)) : t.person === null && !!closing && closingText(t) === closing));
     if (found < 0) continue;
     at.set(e, found);
     before = found;
@@ -191,6 +193,7 @@ const merged = (t: DevTurn, e: DevTurn): DevTurn => ({
   ...(e.end !== "done" ? { end: e.end } : {}),
 });
 
+const marked = (t: DevTurn): boolean => t.steps.some((s) => s.kind === "compact");
 const closingText = (t: DevTurn): string => {
   const last = t.steps.findLast((s) => s.kind === "text");
   return last?.kind === "text" ? last.text.trim() : "";

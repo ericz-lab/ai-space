@@ -9,7 +9,7 @@ import type { Where } from "./develop-new-session.ts";
 import { ShortcutSheet } from "../orders/Orders.tsx";
 import type { Key } from "../i18n.ts";
 import DevelopComposer from "./DevelopComposer.tsx";
-import { dueQueues, joinTurns } from "./develop-composer-rules.ts";
+import { dueQueues, commandOf, nextOfQueue } from "./develop-composer-rules.ts";
 import DevelopPalette from "./DevelopPalette.tsx";
 import DevelopConversation from "./DevelopConversation.tsx";
 import DevelopPanels, { type PanelTab, usePanelsApi } from "./DevelopPanels.tsx";
@@ -26,7 +26,8 @@ import { needsYou, withCount } from "./develop-status.ts";
 import { SessionNotice, revealMessage } from "./DevelopStatus.tsx";
 // An archived session open in the middle, the page's live region, the new-session dialog's runtimes
 import { ArchivedBar, StatusAnnouncer, StatusBar } from "./DevelopStatus.tsx";
-import { type RuntimeFeatures, loadSession } from "./develop-api.ts";
+import { type RuntimeFeatures, loadSession, startChat } from "./develop-api.ts";
+import SideQuestion, { type Aside } from "./composer/SideQuestion.tsx";
 import { watchWhileVisible } from "../watch-stream.ts";
 import { DevelopWaitingStrip } from "./transcript/ApprovalCard.tsx";
 import { useSessionReport } from "./composer/session-report.ts";
@@ -285,23 +286,33 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
   // A queued message goes when the turn it waited for ends, also in a session that is not the open one.
   // One the Space refuses (a budget, a limit) goes back to its queue, words and pictures.
   const refused = useRef(new Map<number, string | null>());
+  // On its way: what stays behind in its queue waits for that turn too, which the list does not show yet.
+  const going = useRef(new Set<number>());
+  const [gone, setGone] = useState(0);
   useEffect(() => {
     for (const s of dueQueues(lone ? [...sessions, lone] : sessions, queues, refused.current)) {
+      if (going.current.has(s.id)) continue;
+      going.current.add(s.id);
       const queue = queues[s.id]!;
-      setQueues((q) => ({ ...q, [s.id]: [] }));
-      void startTurn(s, joinTurns(queue)).then(reload, (e: Error) => {
+      const { turn, rest } = nextOfQueue(queue);
+      setQueues((q) => ({ ...q, [s.id]: rest }));
+      void startTurn(s, turn).then(reload, (e: Error) => {
         refused.current.set(s.id, s.runId);
-        setQueues((q) => ({ ...q, [s.id]: [...queue, ...(q[s.id] ?? [])] }));
+        setQueues((q) => ({ ...q, [s.id]: [...queue.slice(0, queue.length - rest.length), ...(q[s.id] ?? [])] }));
         setErr(s.id === openRef.current ? e.message : `${s.title || t("develop.untitled")}: ${e.message}`);
+      }).finally(() => {
+        going.current.delete(s.id);
+        setGone((n) => n + 1);
       });
     }
-  }, [sessions, lone, queues]);
+  }, [sessions, lone, queues, gone]);
   useEffect(() => setStopping(false), [session?.runId, running]);
 
   const send = async (turn: Turn): Promise<string | null> => {
     if (!session) return null;
     try {
-      if (running && session.runId) {
+      if (running && commandOf(turn.message)) setQueues((q) => ({ ...q, [session.id]: [...(q[session.id] ?? []), turn] }));
+      else if (running && session.runId) {
         try {
           await steerTurn(session.runId, turn);
         } catch {
@@ -314,6 +325,18 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
     } catch (e) {
       return (e as Error).message;
     }
+  };
+  // A question beside the session (docs/develop.md#side-questions), one at a time.
+  const [asides, setAsides] = useState<Record<number, Aside | undefined>>({});
+  const ask = (question: string) => {
+    if (!session) return;
+    const id = session.id;
+    const before = asides[id];
+    if (before?.runId) void stopRunAt(developerBase, before.runId).catch(() => {});
+    const aside: Aside = { question, runId: null };
+    const told = (patch: Partial<Aside>) => setAsides((all) => (all[id] === aside ? { ...all, [id]: { ...aside, ...patch } } : all));
+    setAsides((all) => ({ ...all, [id]: aside }));
+    startChat(developerBase, { develop: id, aside: true }, session, { message: question, images: [] }).then((r) => told({ runId: r.runId }), (e: Error) => told({ error: e.message }));
   };
   const act = (p: Promise<unknown>) => p.then(reload, (e: Error) => setErr(e.message));
   const openSession = (id: number) => {
@@ -499,6 +522,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
               )}
               {rwNote && <p className="develop-rw-done" role="status">{rwNote}</p>}
               <DevelopTodoBar turns={[...(transcript.history ?? []), ...(transcript.live ? [transcript.live] : [])]} running={!!transcript.live} />
+              {asides[session.id] && <SideQuestion key={asides[session.id]!.question} aside={asides[session.id]!} base={developerBase} onClose={() => setAsides((all) => ({ ...all, [session.id]: undefined }))} />}
               <DevelopComposer
                 session={session}
                 report={report}
@@ -514,6 +538,7 @@ export default function Develop({ open, onClose, focus }: { open: boolean; onClo
                 onQueueChange={(next) => setQueues((all) => ({ ...all, [session.id]: typeof next === "function" ? next(all[session.id] ?? []) : next }))}
                 prompts={(transcript.history ?? []).flatMap((turn) => (turn.person ? [turn.person] : []))}
                 usage={session.usage ? { costUsd: session.usage.costUsd ?? undefined, contextTokens: session.usage.contextTokens ?? undefined, contextWindow: session.usage.contextWindow ?? undefined } : undefined}
+                onAside={ask}
                 onNewSession={() => newSession(projects?.find((x) => x.id === session.projectId) ?? null)}
               />
                 </>

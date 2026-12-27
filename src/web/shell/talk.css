@@ -158,6 +158,7 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
 .tk-foot { flex: none; min-width: 0; }
 .tk-foot > :is(.tk-error, .develop-rw-strip) { width: calc(100% - 56px); max-width: 704px; margin: 0 auto 8px; box-sizing: border-box; }
 .tk .develop-todobar { width: calc(100% - 56px); max-width: 704px; margin-bottom: 8px; }
+.tk .develop-aside { width: calc(100% - 56px); max-width: 704px; margin: 0 auto 8px; }
 .tk .develop-compose { padding: 0 28px 16px; }
 .tk-foot .develop-compose { padding-bottom: max(0px, 16px - var(--sh-safe-bottom)); }
 .tk .orders-composer { padding: 12px 8px 8px 16px; border-radius: 22px; background: var(--solid); }
@@ -266,7 +267,7 @@ button.tk-origin:hover { background: var(--fill-hover); color: var(--text); }
   .tk-head { padding: 0 8px 0 calc(12px + var(--sh-lead, 0px)); }
   .tk-col { padding: 12px 16px 20px; gap: calc(24px * var(--sh-gap, 1)); }
   .tk-foot > :is(.tk-error, .develop-rw-strip) { width: calc(100% - 32px); }
-  .tk .develop-todobar { width: calc(100% - 24px); }
+  .tk :is(.develop-todobar, .develop-aside) { width: calc(100% - 24px); }
   .tk .develop-compose { padding: 0 12px 12px; }
   .tk-foot .develop-compose { padding-bottom: max(0px, 12px - var(--sh-safe-bottom)); }
   .tk-looking { padding: 0 16px; }
