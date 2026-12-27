@@ -5,7 +5,7 @@
  * carries. On every page, also while something is under way, a link opens the form for a Space on another computer, by its address (checked before it
  * is saved). What each state shows is `welcomeScreen` (src/shared/welcome.ts).
  */
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import type { Key } from "../../shared/i18n.ts";
 import { welcomeScreen } from "../../shared/welcome.ts";
 import { space, useShell } from "./bridge.ts";
@@ -13,6 +13,11 @@ import { space, useShell } from "./bridge.ts";
 export function Welcome() {
   const { s, w } = useShell();
   const [remote, setRemote] = useState(false);
+  useEffect(() => {
+    if (!remote) return;
+    void space.invoke("firstLaunch.elsewhere", true);
+    return () => void space.invoke("firstLaunch.elsewhere", false);
+  }, [remote]);
   const scr = welcomeScreen(s.firstLaunch);
   const local = () => void space.invoke("firstLaunch.connectLocal");
   const other = (

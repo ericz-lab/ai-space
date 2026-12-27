@@ -105,6 +105,7 @@ function run(f: { home: string; payloadDir: string; port: number }, o: { startSp
     local,
     onState: (v) => states.push(v),
     onFound: (u) => void (found = u),
+    saved: () => false,
     now: () => t,
     tick: 0,
     // Each step the installer begins took three seconds.
@@ -196,7 +197,7 @@ posix("the first launch, installing from the bundle", () => {
   test("a copy without a payload says so and runs nothing", async () => {
     const f = await fixture();
     const states: FirstLaunchView[] = [];
-    const fl = new FirstLaunch({ local: new LocalSpace({ platform: "darwin", home: f.home, env: {}, ports: [f.port], sandbox: true }), onState: (v) => states.push(v), onFound: () => {}, tick: 0 });
+    const fl = new FirstLaunch({ local: new LocalSpace({ platform: "darwin", home: f.home, env: {}, ports: [f.port], sandbox: true }), onState: (v) => states.push(v), onFound: () => {}, saved: () => false, tick: 0 });
     await fl.look();
     expect(fl.state).toEqual({ phase: "choose", found: false, local: "none", bundled: false });
     expect(await fl.connectLocal()).toMatchObject({ ok: false, reason: "payload" });
@@ -225,7 +226,7 @@ describe("when the client acts by itself", () => {
     await c.load();
     for (const url of saved) await c.add("", url);
     const states: string[] = [];
-    const fl = new FirstLaunch({ local: st.local, tick: 0, onState: (v) => states.push(v.phase === "connecting" && v.starting ? "starting" : v.phase), onFound: async (url) => void (await c.add("This Mac", url, { makeDefault: true })) });
+    const fl = new FirstLaunch({ local: st.local, tick: 0, onState: (v) => states.push(v.phase === "connecting" && v.starting ? "starting" : v.phase), onFound: async (url) => void (await c.add("This Mac", url, { makeDefault: true })), saved: () => c.all().length > 0 });
     const urls = () => c.all().map((x) => x.url);
     /** What a removal set going has settled. */
     const settle = async () => {
@@ -325,6 +326,66 @@ describe("when the client acts by itself", () => {
       expect(k.urls()).toEqual(thenRemoved ? [] : ["https://space.example.com/"]);
       expect(k.fl.state).toMatchObject({ phase: "choose", found: true });
     }
+  });
+
+  /** A stand-in whose given step waits until it is let go. */
+  const held = (st: ReturnType<typeof stand>, step: "inspect" | "start" | "install") => {
+    const gate = Promise.withResolvers<void>();
+    const reached = Promise.withResolvers<void>();
+    const local = st.local as unknown as Record<string, () => Promise<unknown>>;
+    const run = local[step]!;
+    local[step] = async () => (reached.resolve(), await gate.promise, run());
+    return { reached: reached.promise, go: gate.resolve };
+  };
+  const up = { ok: true as const, state: { kind: "managed" as const, update: false, url: URL_HERE } };
+  /** Each way this computer's Space becomes ready: found, started, installed; by the button or by itself. */
+  const ways = [
+    { step: "inspect", st: () => stand({ kind: "foreign", url: URL_HERE }), act: "connectLocal" },
+    { step: "start", st: () => stand({ kind: "managed" }, up), act: "connectLocal" },
+    { step: "install", st: () => stand({}), act: "connectLocal" },
+    { step: "inspect", st: () => stand({ kind: "foreign", url: URL_HERE }), act: "open" },
+    { step: "start", st: () => stand({ kind: "managed" }, up), act: "open" },
+  ] as const;
+
+  test("a Space on another computer added while this one is found, started or installed stays the open and default one", async () => {
+    for (const way of ways) {
+      const st = way.st();
+      const k = await client(st, ["https://first.example.com"]);
+      await watchConnections(k.fl, k.c);
+      await k.c.remove(k.c.all()[0]!.id);
+      await k.settle();
+      const hold = held(st, way.step);
+      const doing = k.fl[way.act]();
+      await hold.reached;
+      await k.c.add("Server", "https://space.example.com", { makeDefault: true });
+      hold.go();
+      await doing;
+      expect(k.urls()).toEqual(["https://space.example.com/"]);
+      expect(k.c.default?.url).toBe("https://space.example.com/");
+      expect(k.fl.state).toMatchObject({ phase: "choose", found: true });
+    }
+  });
+
+  test("while the form for another computer is open nothing is opened over it; closed again in time, it goes on", async () => {
+    for (const way of ways)
+      for (const closed of [false, true]) {
+        const st = way.st();
+        const k = await client(st);
+        const hold = held(st, way.step);
+        const doing = k.fl[way.act]();
+        await hold.reached;
+        k.fl.elsewhere(true);
+        if (closed) k.fl.elsewhere(false);
+        hold.go();
+        await doing;
+        expect(k.urls()).toEqual(closed ? [URL_HERE] : []);
+        if (closed) continue;
+        // Back from the form, the button opens it.
+        expect(k.fl.state).toMatchObject({ phase: "choose", found: true });
+        k.fl.elsewhere(false);
+        await k.fl.connectLocal();
+        expect(k.urls()).toEqual([URL_HERE]);
+      }
   });
 
   test("a look that fails says it cannot tell, and installs nothing", async () => {

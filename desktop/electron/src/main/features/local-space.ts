@@ -179,11 +179,13 @@ export const localSpaceFeature: Feature = {
     ctx.ipc.handle("localSpace.update", () => upgrade(false));
     ctx.ipc.handle("localSpace.install", () =>
       run("start", async () => {
+        const before = JSON.stringify(ctx.connections.all().map((c) => c.id));
         const out = await local.install();
         if (!out.ok) return { ok: false, error: out.tail.at(-1) ?? out.reason };
         if (!ctx.connections.all().some((c) => c.url === out.url)) {
           const c = await ctx.connections.add(ctx.i18n.t(ctx.platform === "darwin" ? "localSpaceMac" : "localSpaceName"), out.url, { makeDefault: ctx.connections.all().length === 0 });
-          ctx.spaces.select(c.id);
+          // A Space saved while it installed stays the open one.
+          if (JSON.stringify(ctx.connections.all().map((x) => x.id).filter((id) => id !== c.id)) === before) ctx.spaces.select(c.id);
         }
         return { ok: true };
       }),

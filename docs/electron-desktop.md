@@ -543,14 +543,16 @@ unit, through `space service info --json`, and the port it names (else `SPACE_PO
 
 - **A Space on another computer.** Every page has the link "Already using AI Space on another computer?
   Connect to it", also while the client looks, starts or installs, and after a failure. The address is checked before it is
-  saved. It must be an ai-space, or a Space behind an access layer's sign-in.
+  saved. It must be an ai-space, or a Space behind an access layer's sign-in. Once one is saved, or while
+  its form is open, a look, start or install of this computer's Space that ends does not open over it:
+  the Space here is then ready behind the page's button.
 - **A failure** (the installer, or the Server's start) keeps the page, with Try Again and, under Show
   Details, the installer's code and last lines.
 - **After the last connection is removed** the client looks at this computer, and does nothing by
   itself: the Space just removed would come back at once otherwise. The page's button opens it (or
   starts it, or installs one), and says which of these it will do. It opens by itself again at the
   next start of the client. A Space saved, or saved and removed, while the start's look is still under
-  way ends it the same way (`watchConnections` in `src/main/first-launch.ts`).
+  way ends it the same way (`FirstLaunch.changed` in `src/main/first-launch.ts`).
 
 A development run (`bun run electron:dev`) with nothing saved does the same with the Space on this
 computer; `--local-ports=1` keeps it away from it.

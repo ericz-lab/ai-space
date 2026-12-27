@@ -21,10 +21,12 @@ export const firstLaunchFeature: Feature = {
         ctx.nav.go("/");
         ctx.commands.run("localSpace.look");
       },
+      saved: () => ctx.connections.all().length > 0,
       log: ctx.log,
     });
     ctx.ipc.handle("firstLaunch.again", () => void fl.open());
     ctx.ipc.handle("firstLaunch.connectLocal", () => void fl.connectLocal());
+    ctx.ipc.handle("firstLaunch.elsewhere", (_e, open) => fl.elsewhere(open === true));
     void watchConnections(fl, ctx.connections);
   },
 };

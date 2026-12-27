@@ -286,7 +286,7 @@ describe("first launch", () => {
     const states: string[] = [];
     let found = "";
     const local = new LocalSpace({ platform: "linux", home: dir, env: {}, ports: [1, fake.port], sandbox: true });
-    const fl = new FirstLaunch({ local, onState: (v) => states.push(v.phase), onFound: (u) => void (found = u) });
+    const fl = new FirstLaunch({ local, onState: (v) => states.push(v.phase), onFound: (u) => void (found = u), saved: () => false });
     await fl.look();
     expect(fl.state).toEqual({ phase: "choose", found: true, local: "foreign", bundled: false });
     // A look saves nothing.
@@ -297,7 +297,7 @@ describe("first launch", () => {
     expect(states).toEqual(["looking", "choose", "connecting"]);
   });
   test("nothing on the ports and no Server carried: the welcome says so", async () => {
-    const fl = new FirstLaunch({ local: new LocalSpace({ platform: "linux", home: dir, env: {}, ports: [1], sandbox: true }), onState: () => {}, onFound: () => {} });
+    const fl = new FirstLaunch({ local: new LocalSpace({ platform: "linux", home: dir, env: {}, ports: [1], sandbox: true }), onState: () => {}, onFound: () => {}, saved: () => false });
     await fl.look();
     expect(fl.state).toEqual({ phase: "choose", found: false, local: "none", bundled: false });
   });

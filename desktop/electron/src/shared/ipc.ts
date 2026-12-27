@@ -58,6 +58,8 @@ export interface Invokes {
   "firstLaunch.connectLocal": () => void;
   /** Check Again: the same, but never installs. */
   "firstLaunch.again": () => void;
+  /** The form for a Space on another computer opened or closed: this computer's is not opened over it. */
+  "firstLaunch.elsewhere": (open: boolean) => void;
   "tabs.select": (id: string) => void;
   "tabs.command": (id: string, command: TabCommand) => void;
   /** Where the shown tab's page goes in the window (CSS px); null hides it. */
