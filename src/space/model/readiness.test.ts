@@ -113,12 +113,12 @@ describe("this space", () => {
 
   test("a refused key holds only when nothing else answers, and names the vendor", async () => {
     const s = await space({ claude: OUT }, { gateway: DEEPSEEK });
-    s.gateway.keySaid("ds", "refused");
+    s.gateway.keySaid("ds", "refused", "messages", "sk-x");
     expect(s.here()).toMatchObject({ state: "key-refused", canSend: false, refused: [{ provider: "ds", vendor: "DeepSeek" }] });
-    s.gateway.keySaid("ds", "taken");
+    s.gateway.keySaid("ds", "taken", "messages", "sk-x");
     expect(s.said().state).toBe("ready");
     const both = await space({ claude: IN }, { gateway: DEEPSEEK });
-    both.gateway.keySaid("ds", "refused");
+    both.gateway.keySaid("ds", "refused", "messages", "sk-x");
     expect(both.said().state).toBe("ready");
   });
 });
