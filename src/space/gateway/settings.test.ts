@@ -292,7 +292,7 @@ describe("models and the test", () => {
 
   test("Test: one token on messages, the free list on openai, with latency; a refusal shows the vendor's error without the key", async () => {
     const v = vendor();
-    const { call, env } = await setup();
+    const { call, env, gateway } = await setup();
     await call("POST", "/api/model/gateway/providers", { name: "both", messages: v.url, openai: `${v.url}/v1`, key: KEY, models: ["chat-a"] });
     const seenBefore = v.seen.length;
     const ok = await call("POST", "/api/model/gateway/providers/both/test", {});
@@ -306,6 +306,12 @@ describe("models and the test", () => {
     expect(refused.json.results[0]).toMatchObject({ base: "messages", ok: false, status: 401 });
     expect(refused.json.results[0].error).toContain("Incorrect API key provided: [key]");
     expect(refused.text).not.toContain("sk-revoked-key-000011112222");
+    // The refusal is kept: the page and the model choices say so until the key is taken.
+    expect(gateway.view().providers[0]!.refused).toBeString();
+    expect((await call("GET", "/api/model/gateway")).json.providers[0].refused).toBeString();
+    env.SPACE_GATEWAY_BOTH_KEY = KEY;
+    await call("POST", "/api/model/gateway/providers/both/test", {});
+    expect(gateway.view().providers[0]!.refused).toBeUndefined();
   });
 });
 

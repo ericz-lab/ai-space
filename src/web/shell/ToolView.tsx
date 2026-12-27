@@ -9,6 +9,7 @@ import type { InboxSummary } from "../api.ts";
 import type { CatalogChange } from "../AppCatalog.tsx";
 import Develop from "../develop/Develop.tsx";
 import Inbox from "../Inbox.tsx";
+import { DIRECTOR_AGENT } from "../orders-rules.ts";
 import Orders from "../orders/Orders.tsx";
 import { PageContext } from "../page-context.ts";
 import Pages from "../Pages.tsx";
@@ -20,6 +21,7 @@ import Store from "../Store.tsx";
 import Tasks from "../Tasks.tsx";
 import Terminal from "../Terminal.tsx";
 import { useLang } from "../i18n.ts";
+import { useShell } from "./context.ts";
 import { EntryIcon, toolEntry } from "./entries.tsx";
 import type { Route, Tool } from "./route.ts";
 import { orderFocus } from "./shell-rules.ts";
@@ -45,6 +47,9 @@ const toolOf = (r: Route): ToolName | null => (r.at === "tool" ? r.name : r.at =
 
 export default function ToolView({ route, go, ...p }: ToolProps & { route: Route; go: (r: Route) => void }) {
   const { t } = useLang();
+  const { rail, setRail, loaded } = useShell();
+  const orders = "builtin:orders";
+  const ordersAtHand = !loaded || rail.includes(orders) || rail.includes(`agent:${DIRECTOR_AGENT}`);
   const shown = toolOf(route);
   const [kept, setKept] = useState<ToolName[]>([]);
   useEffect(() => {
@@ -65,7 +70,7 @@ export default function ToolView({ route, go, ...p }: ToolProps & { route: Route
       case "store":
         return <Store {...at} onChange={p.onStoreChange} openUrl={p.openUrl} />;
       case "orders":
-        return <Orders {...at} focus={order && focus ? { ...order, at: focus.at } : null} />;
+        return <Orders {...at} focus={order && focus ? { ...order, at: focus.at } : null} onKeep={ordersAtHand ? undefined : () => void setRail([...rail, orders])} />;
       case "develop":
         return <Develop {...at} focus={focus && Number.isInteger(session) && session > 0 ? { session, at: focus.at } : null} />;
       case "pages":

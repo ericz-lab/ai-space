@@ -222,17 +222,18 @@ export function orderFocus(ref: string | undefined): { order?: number; group?: n
  *   browser allows this page (the microphone);
  * - an app on another site, a peer's on a domain of its own: its sign-in cookie does not reach a frame
  *   here (docs/auth.md), nor does a browser show plain http inside https. This machine's own
- *   addresses ask for no sign-in and count as safe.
+ *   addresses ask for no sign-in and count as safe. The desktop client signs in the frames of the Space's own such
+ *   apps: `helped`, their origins (client-frames.ts).
  * An installed package gets a session made for this frame (AppFrame.tsx), which a browser keeps only
  * for a page it counts as secure: https, or this machine's own names.
  */
-export function canFrame(app: { manifestOnly: boolean }, href: string, page: { origin: string }): boolean {
+export function canFrame(app: { manifestOnly: boolean }, href: string, page: { origin: string }, helped: readonly string[] = []): boolean {
   if (app.manifestOnly || !URL.canParse(href, page.origin)) return false;
   const u = new URL(href, page.origin), here = new URL(page.origin);
   if (!/^https?:$/.test(u.protocol)) return false;
   if (isPackage(href)) return here.protocol === "https:" || (LOOPBACK.test(here.hostname) && here.hostname !== "[::1]");
   if (/^\/_space\/open\//.test(u.pathname)) return false;
-  return LOOPBACK.test(u.hostname) || (u.protocol === here.protocol && siteOf(u.hostname) === siteOf(here.hostname));
+  return helped.includes(u.origin) || LOOPBACK.test(u.hostname) || (u.protocol === here.protocol && siteOf(u.hostname) === siteOf(here.hostname));
 }
 
 /** Whether an app's address is this panel's entry of an installed package, this Space's or a connected one's. */

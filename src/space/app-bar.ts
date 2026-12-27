@@ -11,6 +11,17 @@ import { type Decoded, type Decoder, array, boolean, fail, lenient, object, oneO
 
 export const BAR_PATH = "/_space/bar.js";
 /**
+ * The desktop client's word on who frames a source app's page, on the page's requests for `/_space/*` scripts
+ * (docs/electron-desktop.md#apps-of-other-machines). No page can put a header on a script another page loads, so
+ * a shell on another site is trusted by it as an installed package's is by its session.
+ */
+export const SHELL_HEADER = "X-Space-Shell";
+/** The shell it names, as an origin; "" without one. */
+export function shellNamed(req: Request): string {
+  const said = req.headers.get(SHELL_HEADER) ?? "";
+  return /^https?:\/\//.test(said) && URL.canParse(said) ? new URL(said).origin : "";
+}
+/**
  * The name of a frame whose place draws the bar: the page reads it before its first paint, and it outlives
  * the page's own navigations. Any page may use the name; only a parent that answers and is trusted gets the controls.
  */
@@ -115,7 +126,8 @@ export const siteOf = (host: string) => (/^[\d.]+$/.test(host) || host.startsWit
 
 /**
  * Whether a page at `own` answers a parent at `parent`. An installed package's script names the one panel its
- * session was made for (`embedder`); a source app's, which any page of its site may frame, goes by the site.
+ * session was made for (`embedder`), a source app's the one the desktop client names; without a name, which any page of
+ * its site may frame, it goes by the site.
  */
 export function trustsParent(own: string, parent: string, embedder: string | null): boolean {
   if (embedder) return parent === embedder;
@@ -128,9 +140,9 @@ export function trustsParent(own: string, parent: string, embedder: string | nul
 /** Where the bundle has the panel's origin put in. */
 export const EMBEDDER_SLOT = "%SPACE_BAR_EMBEDDER%";
 
-/** The script for a page framed by `embedder`; null: whoever its site allows. */
+/** The script for a page framed by `embedder`; null: the shell the desktop client names, else whoever its site allows. */
 export async function barResponse(req: Request, script: () => Promise<string>, embedder: string | null): Promise<Response> {
   if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
-  const js = (await script()).replaceAll(EMBEDDER_SLOT, embedder && URL.canParse(embedder) ? new URL(embedder).origin : "");
+  const js = (await script()).replaceAll(EMBEDDER_SLOT, embedder === null ? shellNamed(req) : URL.canParse(embedder) ? new URL(embedder).origin : "");
   return new Response(req.method === "HEAD" ? null : js, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }

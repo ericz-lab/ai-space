@@ -12,7 +12,7 @@ import { gatewayModelName, gatewayModelOf } from "../space/runtimes/gateway-mode
 type T = (key: Key, vars?: Record<string, string | number>) => string;
 
 /** The words for why a choice is greyed. */
-export const reasonKey = (u: NonNullable<ModelChoice["unavailable"]>): Key => (u === "offline" ? "models.offline" : "models.signedOut");
+export const reasonKey = (u: NonNullable<ModelChoice["unavailable"]> | "key-refused"): Key => (u === "offline" ? "models.offline" : u === "key-refused" ? "gateway.refused" : "models.signedOut");
 
 export function ChoiceOption({ o, label, t }: { o: Pick<ModelChoice, "value" | "unavailable">; label: string; t: T }) {
   return (

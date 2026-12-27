@@ -13,7 +13,7 @@ import { newItemId, saveBoard, useBoardNews, useWidgetsFor } from "./board-data.
 import { BoardDraft, MAX_LIVE, addItem, isList, openLive } from "./board-rules.ts";
 import { placed } from "./canvas-rules.ts";
 import { useShell } from "./context.ts";
-import { canFrame } from "./shell-rules.ts";
+import { useFraming } from "./client-frames.ts";
 import { TalkMenu } from "./TalkMenu.tsx";
 
 /** A dashboard: a page of cards, a canvas where the person chose it, a list on a phone, and its Edit mode (docs/dashboards.md#the-page). */
@@ -71,9 +71,10 @@ function Board({ saved }: { saved: DashboardView }) {
   // The first whole apps run at once; opening another lets the oldest one go.
   const whole = items.filter((i) => i.ref.startsWith("app:") && (i.w > 1 || i.h > 1));
   const [opened, setOpened] = useState<string[] | null>(null);
+  const framing = useFraming();
   const framed = whole.filter((i) => {
     const app = shell.apps.find((a) => a.id === i.ref.slice(4)), url = shell.appUrl(i.ref.slice(4));
-    return app && url && canFrame(app, url, location);
+    return framing(app, url) === "frame";
   }).map((i) => i.id);
   const live = opened ?? framed.slice(0, MAX_LIVE);
 
