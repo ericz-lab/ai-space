@@ -10,6 +10,7 @@ import All from "./All.tsx";
 import { BarItems } from "./AppBar.tsx";
 import AppView from "./AppView.tsx";
 import { type ShellApi, ShellContext } from "./context.ts";
+import { HomeEmpty } from "./Dashboard.tsx";
 import { entries } from "./entries.tsx";
 import { clampShare, PANE } from "./Pane.tsx";
 import { Rail, type RailProps } from "./Rail.tsx";
@@ -178,4 +179,12 @@ test("a built-in page has its icon, name and controls in one head", () => {
   expect(shown.match(/id="(mark|controls)"|<h2/g)).toEqual(['id="mark"', "<h2", 'id="controls"']);
   expect(pagesSrc({ lang: "en", scheme: "dark", accent: "x", shell: true })).toContain("shell=1");
   expect(pagesSrc({ lang: "en", scheme: "dark", accent: "x" })).not.toContain("shell=1");
+});
+
+test("an empty Home names where its first card comes from, and offers what is here only when something is", () => {
+  const say = (k: Key) => translate("en", k);
+  const html = draw(<HomeEmpty />);
+  for (const k of ["board.home.title", "board.home.text", "board.home.store", "board.home.ask"] as const) expect(html).toContain(say(k).replace("'", "&#x27;"));
+  expect(html).not.toContain(say("board.home.add"));
+  expect(draw(<HomeEmpty onAdd={noop} />)).toContain(say("board.home.add"));
 });

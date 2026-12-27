@@ -49,6 +49,8 @@ Cards saved on the canvas are brought into the columns when the page is drawn (`
 
 **Whole apps.** Four run at once; the others show their icon with Open, and opening one lets go of the one opened longest ago. An installed app gets a session made for the frame ([app-packages.md](app-packages.md#in-a-frame)), so it runs there wherever the panel is https or one of this machine's own names. Any other app runs in a frame only on the page's own site, where its sign-in cookie reaches it; elsewhere its card opens it in a tab.
 
+**Without a card** Home says what it is for and leads to the App Store and to a conversation that makes a card (its words are a draft, nothing is sent); Add is offered when there is something to choose from. Any other dashboard only offers Add.
+
 ## Components
 
 One HTML document of at most 1 MiB per version; the last twenty versions stay. One JSON state of at most 1 MiB, the same in every place the component is shown.

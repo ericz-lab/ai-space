@@ -85,6 +85,11 @@ function Board({ saved }: { saved: DashboardView }) {
   const [added, setAdded] = useState<string | null>(null);
   useEffect(() => void (added && (canvas.current ?? cards.current)?.show(added)), [added]);
 
+  const startAdding = () => {
+    setEditing(true);
+    setAdding(true);
+  };
+
   const del = async () => {
     if (!(await ask({ title: t("board.deleteAsk", { name: title }), body: t("board.deleteBody"), confirmLabel: t("board.delete"), danger: true }))) return;
     try {
@@ -156,7 +161,12 @@ function Board({ saved }: { saved: DashboardView }) {
         </Notice>
       )}
       {notDeleted !== null && <Notice tone="danger">{t("board.notDeleted", { error: notDeleted })}</Notice>}
-      {!items.length && <EmptyState title={t("board.empty")} {...(editing ? {} : { action: { label: t("board.add"), onClick: () => (setEditing(true), setAdding(true)) } })} />}
+      {!items.length &&
+        (view.id === HOME_DASHBOARD ? (
+          <HomeEmpty {...(!editing && [...things.keys()].some((ref) => ref !== `dashboard:${view.id}`) ? { onAdd: startAdding } : {})} />
+        ) : (
+          <EmptyState title={t("board.empty")} {...(editing ? {} : { action: { label: t("board.add"), onClick: startAdding } })} />
+        ))}
       {list ? (
         <BoardList page={page} items={items} editing={editing} nameOf={nameOf} card={card} onChange={change} say={say} />
       ) : (
@@ -177,6 +187,31 @@ function Board({ saved }: { saved: DashboardView }) {
       </p>
       {adding && <BoardAdd self={view.id} has={new Set(items.map((i) => i.ref))} onAdd={add} onClose={() => setAdding(false)} />}
       {dialog}
+    </div>
+  );
+}
+
+/** Home without a card: what it is for, and where a card comes from. `onAdd`: there is something here to add already. */
+export function HomeEmpty({ onAdd }: { onAdd?: () => void }) {
+  const { t } = useLang();
+  const { go, putDraft } = useShell();
+  return (
+    <div className="bd-start">
+      <h2>{t("board.home.title")}</h2>
+      <p>{t("board.home.text")}</p>
+      <div className="bd-start-acts">
+        <button type="button" className="btn2 primary" onClick={() => go({ at: "tool", name: "store" })}>
+          {t("board.home.store")}
+        </button>
+        <button type="button" className="btn2" onClick={() => putDraft?.(t("board.home.draft"), null)}>
+          {t("board.home.ask")}
+        </button>
+        {onAdd && (
+          <button type="button" className="btn2" onClick={onAdd}>
+            {t("board.home.add")}
+          </button>
+        )}
+      </div>
     </div>
   );
 }
