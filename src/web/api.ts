@@ -272,21 +272,6 @@ export type SpeechStatus = {
   usage24h: { calls: number; errors: number; audioSeconds: number; chars: number; costUsd: number };
 };
 
-export type PeerInfo = {
-  name: string;
-  url: string;
-  /** `http`: a SPACE_PEER_* peer on the legacy channel, which `space peer migrate` moves onto a `connection`. */
-  via?: "http" | "connection";
-  health: "ok" | "down";
-  asOf?: string;
-  error?: string;
-  stale: boolean;
-  apps: number;
-  agents: number;
-  widgets: number;
-  services: number;
-};
-
 /**
  * A recorded chat session (GET /api/agents/:app/:agent/sessions): `parent`, the session it was forked
  * from; `forkable`, whether its runtime can fork it (docs/sessions.md#fork).

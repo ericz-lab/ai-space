@@ -17,6 +17,7 @@ import { Window } from "./Window.tsx";
 import type { UsageKind } from "./api.ts";
 import { LANGS, type Lang, saveLang, useLang } from "./i18n.ts";
 import { loadVoiceLanguage, saveVoiceLanguage, VOICE_LANGUAGES, type VoiceLanguageSetting } from "./voice.ts";
+import OpsStatus from "./OpsStatus.tsx";
 import SettingsStatus from "./SettingsStatus.tsx";
 import { SECTION_LABEL, type SettingsSection, SettingsNav, saveSection, savedSection } from "./SettingsNav.tsx";
 import Packages from "./Packages.tsx";
@@ -159,6 +160,8 @@ export default function Settings(props: {
   onModelSaved: () => void;
   /** A package was installed or removed. */
   onPackagesChange: () => void;
+  /** Opens a new conversation with an agent, the words in its box; the classic panel gives none. */
+  onAsk?: (agent: string, text: string) => void;
   /** The shell's rows under Appearance (docs/interface.md), and how a theme set for the whole Space is changed there. */
   interface?: ReactNode;
   onSpaceTheme?: (theme: string | null) => void;
@@ -319,6 +322,7 @@ export default function Settings(props: {
           {section === "memory" && <MemorySettings />}
           {section === "status" && (
             <div className="setcard">
+              <OpsStatus {...(p.onAsk ? { onAsk: p.onAsk } : {})} />
               <SettingsStatus />
             </div>
           )}
