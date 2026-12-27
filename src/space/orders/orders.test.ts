@@ -9,6 +9,7 @@ import { removeTemp } from "../testing.ts";
 import { TeamStore } from "../team/store.ts";
 import { captureHandler, createOrdersRoutes } from "./api.ts";
 import { topicReplyPort } from "./inbox.ts";
+import { publishRule } from "../pages/prompt.ts";
 import { directorSystemPrompt, engineerSystemPrompt, turnMessage } from "./prompt.ts";
 import { DIRECTOR_AGENT } from "../agents/builtin.ts";
 import { OrdersService } from "./service.ts";
@@ -138,6 +139,8 @@ describe("director prompt", () => {
     expect(p).toContain("- designer (Designer, ai-design/designer; full permission: runs any command without asking): Draws pages.");
     expect(p).not.toContain("blog/writer");
     expect(directorSystemPrompt("/ws")).toContain("no one to delegate to");
+    // The one thing it makes itself: a page in W-Pages, by the skill's file.
+    expect(directorSystemPrompt("/ws", [], "/core/skills")).toContain(`9. ${publishRule("/core/skills")}`);
   });
 
   test("the Engineer works in a new worktree, verifies, opens a pull request and deploys only when briefed to", () => {

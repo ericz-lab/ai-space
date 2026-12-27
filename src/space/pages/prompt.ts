@@ -3,11 +3,22 @@
  * runtime's stream-json, which every ai-space runtime adapter emits (Claude Code's shape), followed
  * by the Space's own `{"type":"error"}` and `{"type":"done"}`.
  */
+import { join } from "node:path";
 import type { Kind } from "./kinds/types.ts";
 import type { Chip } from "./store.ts";
 
 /** The command an agent publishes with (the publish-page skill). */
 export const PUBLISH_COMMAND = "space pages publish";
+
+/**
+ * Told to the agents the person talks to, Space Assistant and the Director (docs/pages.md#when-an-agent-publishes):
+ * finished work goes to W-Pages without being asked for. It names the skill's file, so it holds on every
+ * runtime, also one that does not list the workspace's skills.
+ */
+export function publishRule(sharedSkills?: string): string {
+  const skill = sharedSkills ? join(sharedSkills, "publish-page", "SKILL.md") : "the publish-page skill";
+  return `Finished work the person will look at or keep (a document, a report, a plan or proposal, a page or UI design, slides, a table, a dashboard, a whiteboard) goes to W-Pages, also when they do not ask for a page: read ${skill} and the file of the kind it names, make the work in data/pages/work/<name>/, run \`${PUBLISH_COMMAND}\` and answer with the address it prints. Use it instead of a loose file or a page on another service. Not for an answer that fits in the conversation, nor when the person names a file format (Word, PDF, Excel, Markdown) or another place for it.`;
+}
 
 /** `kind`: the page's kind (kinds/); its note and part noun shape the message. */
 export type PageFacts = { name: string; version: number; url: string; kind?: Pick<Kind, "rootFiles" | "agentNote" | "partNoun"> };

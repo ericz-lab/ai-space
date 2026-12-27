@@ -155,6 +155,21 @@ to the view (`/api/pages/sites/<name>/live`); its new version reloads the frame.
 publish-page skill in its system prompt and tools limited to reading and editing files and
 `space pages …`. It replaces the app's `wpages/editor`.
 
+## When an agent publishes
+
+Nothing matches words: the agent decides, from what it is told. Space Assistant and the Director are
+told in their prompts (`publishRule`, `src/space/pages/prompt.ts`) that finished work the person will
+look at or keep (a document, a report, a plan, a design, slides, a table, a dashboard, a whiteboard)
+goes to W-Pages without being asked for, with the path of the publish-page skill, so the rule holds on
+every runtime. A short answer stays in the conversation, and a file format or another place the person
+names is respected. An app's agent publishes when its manifest lists `space:publish-page` or the
+person asks.
+
+Claude Code has tools of its own for the same work, the Artifact tool and the Claude Docs connector,
+which make pages on claude.ai. Chats run without them; `claudeAiPages: true` on the runtime in
+`runtimes.yaml` keeps them ([runtimes.md](runtimes.md#configuration)). The rule gives no permission:
+where the conversation's level asks before a command, publishing asks too.
+
 ## The page
 
 The W-Pages tile (built in, after Orders; `/?page=pages`, `#pages`) opens a window filling most of
