@@ -354,7 +354,7 @@ describe("failover", () => {
     const cli = await post("/v1/messages", { model: "a/x", messages: [] }, { "user-agent": "claude-cli/2.1.99 (external, cli)" });
     expect(cli.status).toBe(400);
     const said = ((await cli.json()) as { error: { message: string } }).error.message;
-    expect(said).toBe("a/x: the provider refused its key (API 401: invalid x-api-key)");
+    expect(said).toBe("a/x: the provider refused its key (API 401: invalid API key)");
     expect(classifyFailure(`API Error: 400 ${said}`)).toEqual({ kind: "auth" });
   });
 

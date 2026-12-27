@@ -427,7 +427,8 @@ export class ModelGateway {
     // Claude Code asks again for minutes on a 401, which it takes for its own sign-in ("Please run /login"), and on a
     // 429, also one of an allowance that is used up. It is told of both as an error it does not repeat.
     if (last && isClaudeCode(req)) {
-      if (last.status === 401) return this.refuse(op, 400, `${last.served}: ${KEY_REFUSED} (${lastError})`);
+      // Its own words for a refused sign-in also stand in for any error that names the header.
+      if (last.status === 401) return this.refuse(op, 400, `${last.served}: ${KEY_REFUSED} (${lastError.replace(/x-api-key/gi, "API key")})`);
       if (last.status === 429 && spent(lastError, this.now())) return this.refuse(op, 400, `${last.served}: ${lastError}`);
     }
     // Every provider refused: the last refusal goes back as the provider wrote it.
