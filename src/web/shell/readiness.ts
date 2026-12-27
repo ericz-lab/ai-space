@@ -1,0 +1,137 @@
+import { useEffect, useRef, useState } from "react";
+import type { Readiness, ReadinessAnswer, ReadinessCli } from "../../space/model/readiness.ts";
+import { getJson, sendJson } from "../api.ts";
+import type { Key } from "../i18n.ts";
+import { pollWhileVisible } from "../poll.ts";
+
+/**
+ * Whether the machine a conversation begins on can answer (docs/model-machines.md#readiness), read by the
+ * start page: what is missing is said before the first message, and only certainty holds one back.
+ */
+
+/** How often a machine that is still being looked at is asked, and how many times. */
+const SOON_MS = 2000;
+const SOON_TIMES = 15;
+/** While nothing answers, what someone did about it elsewhere shows by itself. */
+const HELD_MS = 15_000;
+/** A person back from signing in is looked at again at once, not at every glance. */
+const BACK_MS = 4000;
+
+export type ReadinessNow = {
+  /** This Space's own name. */
+  space: string;
+  /** Undefined until it was read, and for a Space too old to say. */
+  now: Readiness | undefined;
+  checking: boolean;
+  /** Why the last check did not go through. */
+  failed: string;
+  /** Read what is known; undefined when it could not be read. */
+  read: () => Promise<Readiness | undefined>;
+  /** Have the machine look again, then read. */
+  recheck: () => Promise<Readiness | undefined>;
+};
+
+export function useReadiness(machine: string | null): ReadinessNow {
+  const [answer, setAnswer] = useState<ReadinessAnswer | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [failed, setFailed] = useState("");
+  const of = (a: ReadinessAnswer | null) => a?.machines.find((m) => m.machine === (machine ?? ""));
+  const now = of(answer);
+  const read = () =>
+    getJson<ReadinessAnswer>("/api/model/readiness").then(
+      (a) => (setAnswer(a), of(a)),
+      () => undefined,
+    );
+  const looked = useRef(0);
+  const recheck = async () => {
+    looked.current = Date.now();
+    setChecking(true);
+    setFailed("");
+    try {
+      const a = await sendJson<ReadinessAnswer>("POST", "/api/model/readiness", { machine: machine ?? "" });
+      setAnswer(a);
+      return of(a);
+    } catch (e) {
+      setFailed((e as Error).message);
+      return undefined;
+    } finally {
+      setChecking(false);
+    }
+  };
+  useEffect(() => void read(), [machine]);
+  const unknown = now?.state === "unknown" && !machine;
+  useEffect(() => {
+    if (!unknown) return;
+    let left = SOON_TIMES;
+    const stop = pollWhileVisible(() => (left-- > 0 ? read() : stop()), SOON_MS);
+    return stop;
+  }, [unknown]);
+  const held = now?.canSend === false;
+  useEffect(() => {
+    if (!held) return;
+    const stop = pollWhileVisible(read, HELD_MS);
+    const back = () => void (Date.now() - looked.current > BACK_MS && recheck());
+    addEventListener("focus", back);
+    return () => {
+      stop();
+      removeEventListener("focus", back);
+    };
+  }, [held, machine]);
+  return { space: answer?.name ?? "", now, checking, failed, read, recheck };
+}
+
+/** One way to an answer, as the card lists it. `act`: what its button does; absent, there is nothing to do from here. */
+export type SetupRow = {
+  key: string;
+  /** The vendor whose mark it carries; absent: a key's. */
+  mark?: string;
+  name?: string;
+  title?: Key;
+  says: Key;
+  act?: { kind: "command"; label: Key; name: string; command: string } | { kind: "page"; label: Key; href: string } | { kind: "settings"; label: Key; section: "gateway" | "models" } | { kind: "others"; label: Key };
+};
+
+/** The agent CLIs whose account a person is likely to have, the likelier first, and the others by the name they go by. */
+const CLIS: Record<string, { mark: string; name: string; account?: string; title?: Key; uses?: Key; login?: string; page?: string }> = {
+  claude: { mark: "anthropic", name: "Claude Code", account: "Claude", title: "talk.setup.claudeAccount", uses: "talk.setup.claudeUses", login: "claude auth login", page: "https://code.claude.com/docs/en/setup" },
+  codex: { mark: "openai", name: "Codex", account: "ChatGPT", title: "talk.setup.codexAccount", uses: "talk.setup.codexUses", login: "codex login", page: "https://developers.openai.com/codex/cli" },
+  // Its key or account is set in the harness itself.
+  dsh: { mark: "deepseek", name: "DeepSeek Harness" },
+  agy: { mark: "gemini", name: "Antigravity", login: "agy" },
+};
+
+/** The row of one CLI: signed in and unused, there and signed out, or to be installed. None for a lesser one that is not there. */
+function cliRow(c: ReadinessCli): SetupRow[] {
+  const known = CLIS[c.cli];
+  if (!known) return [];
+  const { mark, name } = known;
+  if (c.installed && c.signedIn) return c.configured ? [] : [{ key: c.cli, mark, name, says: "talk.setup.unused", act: { kind: "settings", label: "talk.setup.use", section: "models" } }];
+  if (c.installed && !known.login) return [{ key: c.cli, mark, name, says: "talk.setup.ownSignIn" }];
+  if (c.installed && known.login) return [{ key: c.cli, mark, name, says: "talk.setup.signedOut", act: { kind: "command", label: "talk.setup.signInTo", name: known.account ?? name, command: known.login } }];
+  return known.title && known.uses && known.page ? [{ key: c.cli, mark, title: known.title, says: known.uses, act: { kind: "page", label: "talk.setup.install", href: known.page } }] : [];
+}
+
+/** What works at once, then what a button here helps with, then what is to be installed. */
+const rank = (c: ReadinessCli) => (c.installed && c.signedIn ? 0 : !c.installed ? 2 : CLIS[c.cli]?.login ? 1 : 3);
+
+/**
+ * What the card offers, the best first. `others`: a refused key's card was asked for the other ways. Accounts
+ * come before the key, and the key is always in sight: not everyone can have one of those accounts.
+ */
+export function setupRows(r: Readiness, others: boolean): SetupRow[] {
+  const refused = r.refused.map((p): SetupRow => ({ key: p.provider, mark: p.provider, name: p.vendor, says: "talk.setup.refused", act: { kind: "settings", label: "talk.setup.changeKey", section: "gateway" } }));
+  if (r.state === "key-refused" && !others) return [...refused, { key: "others", title: "talk.setup.other", says: "talk.setup.otherSays", act: { kind: "others", label: "talk.setup.otherShow" } }];
+  const order = Object.keys(CLIS);
+  const clis = [...r.clis].sort((a, b) => rank(a) - rank(b) || order.indexOf(a.cli) - order.indexOf(b.cli)).flatMap(cliRow);
+  if (r.state === "needs-claude") return clis.filter((c) => c.key === "claude" || c.act?.kind !== "page").sort((a, b) => Number(b.key === "claude") - Number(a.key === "claude"));
+  return [...(r.state === "key-refused" ? refused : []), ...clis, { key: "key", title: "talk.setup.keyRow", says: "talk.setup.keyVendors", act: { kind: "settings", label: "talk.setup.enterKey", section: "gateway" } }];
+}
+
+/** The card's title and the line under it. `there`: the conversation runs on a computer other than the one in front of the person. */
+export function setupWords(r: Readiness, there: boolean): { title: Key; says: Key } {
+  if (r.state === "key-refused") return { title: "talk.setup.key", says: "talk.setup.keySays" };
+  if (there) return { title: "talk.setup.there", says: "talk.setup.thereSays" };
+  if (r.state === "needs-claude") return { title: "talk.setup.claude", says: "talk.setup.claudeSays" };
+  if (r.state === "signed-out") return { title: "talk.setup.signIn", says: "talk.setup.signInSays" };
+  return { title: "talk.setup.connect", says: "talk.setup.connectSays" };
+}

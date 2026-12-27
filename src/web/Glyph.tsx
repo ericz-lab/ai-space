@@ -60,6 +60,7 @@ const GLYPHS = {
   screen: <><rect x="1.8" y="2.6" width="12.4" height="8.4" rx="1.4" /><path d="M8 11V13.6" /><path d="M5.2 13.6H10.8" /></>,
   grid: <><rect x="2.4" y="2.4" width="4.4" height="4.4" rx="1" /><rect x="9.2" y="2.4" width="4.4" height="4.4" rx="1" /><rect x="2.4" y="9.2" width="4.4" height="4.4" rx="1" /><rect x="9.2" y="9.2" width="4.4" height="4.4" rx="1" /></>,
   inbox: <><path d="M2.2 9L4 3.6C4.2 3 4.7 2.6 5.3 2.6H10.7C11.3 2.6 11.8 3 12 3.6L13.8 9V12C13.8 12.8 13.2 13.4 12.4 13.4H3.6C2.8 13.4 2.2 12.8 2.2 12Z" /><path d="M2.2 9H5.4L6.4 10.8H9.6L10.6 9H13.8" /></>,
+  key: <><circle cx="5" cy="8" r="2.8" /><path d="M7.8 8H14" /><path d="M11.4 8V10.4" /><path d="M14 8V10.8" /></>,
   more: <><path d="M3.4 8H3.5" /><path d="M8 8H8.1" /><path d="M12.6 8H12.7" /></>,
   pin: <><path d="M5.4 2.4H10.6" /><path d="M6.4 2.4V6.6L4.2 9.4H11.8L9.6 6.6V2.4" /><path d="M8 9.4V14" /></>,
 } satisfies Record<string, ReactNode>;

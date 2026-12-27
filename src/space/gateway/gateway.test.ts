@@ -320,6 +320,30 @@ describe("failover", () => {
     expect(gateway.traces.get(grant.run)).toMatchObject({ tried: ["a/x"], error: "API 402: insufficient balance" });
   });
 
+  test("a refused key marks its provider until it takes a request or the key changes", async () => {
+    let good = false;
+    const a = vendor(() => (good ? json(message("a")) : json({ error: { type: "authentication_error", message: "invalid x-api-key" } }, 401)));
+    started.push(a);
+    const yaml = `providers:\n  a: { messages: '${a.url}', apiKeyEnv: A_KEY, models: [x] }\n`;
+    const { post, gateway } = serve(yaml, { A_KEY: "sk-one" });
+    const said = () => ({ refused: typeof gateway.view().providers[0]!.refused, chat: gateway.link.chatModels() });
+    expect(said()).toEqual({ refused: "undefined", chat: [{ id: "a/x", vendor: "a" }] });
+    await post("/v1/messages", { model: "a/x", messages: [] });
+    // Not a rest: it does not end by itself, and nothing else of the provider's state changes.
+    expect(said()).toEqual({ refused: "string", chat: [{ id: "a/x", vendor: "a", refused: true }] });
+    expect(gateway.view().providers[0]!.resting).toBeUndefined();
+    // The same key read again changes nothing; another one starts clean.
+    gateway.reload({ config: parseGatewayYaml(yaml, { A_KEY: "sk-one" }).config });
+    expect(said().refused).toBe("string");
+    gateway.reload({ config: parseGatewayYaml(yaml, { A_KEY: "sk-two" }).config });
+    expect(said().refused).toBe("undefined");
+    await post("/v1/messages", { model: "a/x", messages: [] });
+    expect(said().refused).toBe("string");
+    good = true;
+    await post("/v1/messages", { model: "a/x", messages: [] });
+    expect(said().refused).toBe("undefined");
+  });
+
   test("a run keeps the member that first answered; a request with its thinking blocks goes to no other", async () => {
     let aDown = false;
     const a = vendor(() => (aDown ? json({ error: { message: "overloaded" } }, 529) : json(message("a"))));

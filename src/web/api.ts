@@ -68,6 +68,8 @@ export type GatewayProviderInfo = {
   disabled: boolean;
   off?: string;
   resting?: { until: string; kind: string };
+  /** The provider answered 401 to its key: when. */
+  refused?: string;
   models: string[];
   /** Each model's price in USD per million tokens and where it came from; null: unpriced (docs/model-gateway.md#prices). */
   prices?: Record<string, GatewayPrice | null>;
