@@ -374,6 +374,8 @@ export function createAgents(opts: AgentsApiOptions): Agents {
   /** `runtime/model` for a value: a bare tier on `tierRuntime`, another bare model on `runtime` (else the space's default runtime). */
   const qualify = (value: string | undefined, tierRuntime: string, runtime?: string): string | undefined => {
     if (!value || value.includes("/")) return value;
+    // The gateway's own models have no tiers: a tier there is the model the conversations take.
+    if (tierRuntime === GATEWAY_RUNTIME && !runtime) return baseDefault();
     const owner = (MODEL_TIERS as readonly string[]).includes(value) ? tierRuntime : runtime ?? opts.runtimes.default?.name;
     // No runtime for a bare model: left bare, so resolving it says which runtime to name.
     return owner ? `${owner}/${value}` : value;

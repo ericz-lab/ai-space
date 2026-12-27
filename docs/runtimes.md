@@ -119,6 +119,16 @@ Without the file, the space has the one Claude Code runtime the `SPACE_MODEL_*` 
 
 `GET /api/model/status` lists the configured runtimes with their kind, backend and capabilities. The boot log line names them: `runtimes claude (claude-code, ssh:box)*, api (anthropic-api, api) (file)`, the asterisk marking the default and the parenthesis whether the file or the environment described them.
 
+### When nobody chose
+
+A runtime that is there and signed out answers nothing, so what nobody chose follows the probes ([model-machines.md](model-machines.md#inventory)); what someone chose does not (`src/space/model/unchosen.ts`).
+
+- **A conversation that names no model** starts on Settings → Default model. Without one, a bare `SPACE_CHAT_MODEL` (`sonnet` unless set) means Claude Code while that is signed in; once a probe finds it missing or signed out, the first chat runtime of `runtimes.yaml` that is signed in takes its place, at its `intermediate` tier, else a model of the built-in gateway (its `intermediate` tier, or the first model that has not refused its key). Signing in to Claude Code again gives it back. A `SPACE_CHAT_MODEL` with a runtime (`codex/junior`) is kept.
+- **An app's call that names no model** goes to `default:`. `SPACE_MODEL_DEFAULT`'s built-in `sonnet` is a Claude name, so where `default:` is another agent CLI it means that runtime's `junior` tier.
+- **A workspace without `runtimes.yaml`**, and without a runtime in the environment, starts as one Claude Code runtime found on the service's `PATH`. When a probe finds that one missing or signed out and another CLI of this machine signed in, ai-space writes the `runtimes.yaml` that `init` would have written, its `default:` one that is signed in, and runs it at once. So an agent CLI installed after ai-space needs no restart.
+
+A `runtimes.yaml` that exists is never rewritten for this, and its `default:` is not second-guessed: calls that go to a signed-out `default:` fail as before, or go where `fallback:` says.
+
 ## Model gateways
 
 A runtime can answer through a model gateway instead of the vendor its CLI was made for: Claude Code with `gateway: space` (the built-in model gateway), `gateway: <url>` (another one, by its address), and `anthropic-api` with a gateway's `url` (or `gateway: space`, deprecated: an app now names a gateway model and needs no runtime, [model.md](model.md#models)). What a model gateway is, the built-in one's `gateway.yaml` (with its `tiers:`, which every `gateway: space` runtime uses unless it pins its own `models:`), its limits (passthrough only: vendors with an Anthropic Messages endpoint for text, no Codex), and how to use another gateway are in [model-gateway.md](model-gateway.md).

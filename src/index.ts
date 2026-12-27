@@ -16,6 +16,7 @@ import { createInventoryRoutes, machineRow, peerRow } from "./space/model/invent
 import { createPeerReadinessRoutes, createReadinessRoutes, readinessHere } from "./space/model/readiness.ts";
 import { createGatewaySettingsRoutes } from "./space/gateway/settings.ts";
 import { ModelPreferences, createModelPreferenceRoutes } from "./space/model/preferences.ts";
+import { adoptFound, appDefault, chatDefault, withGatewayModel } from "./space/model/unchosen.ts";
 import { AppModels, createAppModelRoutes, createPeerAppModelRoutes, gatewayModelOptions } from "./space/model/app-models.ts";
 import { ChatService, ChatStore, createChatRoutes, createKeptChatRoutes } from "./space/chat/index.ts";
 import { AssistantChoices, AssistantSessions, createAssistantAppRoutes, createAssistantOpenRoutes, createAssistantRoutes, localOpenFor, opensSignedIn } from "./space/assistant/index.ts";
@@ -304,8 +305,9 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // External consumers (docs/events.md#external-consumers): loaded into the bus now, so their deliveries resume.
   const consumers = new Consumers({ store: busStore, bus });
   const modelPreferences = new ModelPreferences(store.db, runtimes);
-  const appDefaultModel = () => modelPreferences.read() ?? config.model.defaultModel;
-  const baseDefaultModel = () => modelPreferences.read() ?? config.chatModel;
+  const plainDefaults = () => ({ model: appDefault(runtimes, config.model.defaultModel), base: chatDefault(runtimes, config.chatModel) });
+  const appDefaultModel = () => modelPreferences.read() ?? plainDefaults().model;
+  const baseDefaultModel = () => modelPreferences.read() ?? plainDefaults().base;
   const modelStore = new ModelStore(config.dbPath, { retentionDays: config.model.retentionDays });
   // The status table (docs/model-machines.md#status): limits and successes from the calls, installed and signed in from probes.
   const runtimeHealth = new RuntimeHealth({ prober: probeRuntime(undefined, undefined, undefined, undefined, () => modelGateway.problem()) });
@@ -458,12 +460,20 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       }),
     });
   const codexTiers = (specs: RuntimeSpec[]) => refreshCodexTiers(runtimes, specs, (l) => console.log(`[runtimes] ${l}`), undefined, runtimes.machineList().map((m) => m.ssh));
-  const probeAll = () =>
+  const probeOnce = () =>
     Promise.all([
       runtimeHealth.probe(probeTargets(runtimes)),
       // Every agent CLI on each machine, used or not: the Models page's inventory.
       runtimeHealth.discover([{ machine: "" }, ...runtimes.machineList().map((m) => ({ machine: m.name, ssh: m.ssh }))]),
     ]).then(() => undefined);
+  const probeAll = async () => {
+    await probeOnce();
+    const adopted = await adoptFound({ home: ws.home, env, health: runtimeHealth, runtimes });
+    if (!adopted) return;
+    console.log(`[runtimes] wrote runtimes.yaml with ${adopted.join(", ")}: signed in here`);
+    void codexTiers(adopted.flatMap((name) => runtimes.spec(name) ?? []));
+    await probeOnce();
+  };
   const probeRuntimes = () => void probeAll().catch((e) => console.error(`[model] runtime probe failed: ${(e as Error).message}`));
   // Whether a conversation gets an answer here (docs/model-machines.md#readiness), for the start page and the hubs.
   const readiness = {
@@ -1055,7 +1065,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     db: store.db,
     store: developStore,
     dataDir: ws.data,
-    target: (s) => chatTarget(runtimes, builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DEVELOPER_AGENT)?.runtime ?? "claude", s),
+    target: (s) => chatTarget(runtimes, builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DEVELOPER_AGENT)?.runtime ?? "claude", withGatewayModel(s, baseDefaultModel())),
     running: (s) => !!s.runId && agentRuns.get(s.runId)?.status === "running",
     chatEnv: () => ({ ...process.env }),
     terminalEnv: () => sessionEnv(env, { SPACE_HOME: ws.home }),
@@ -1306,7 +1316,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         peers: () => peers.names().map((name) => ({ machine: name, stale: peers.get(name)?.health() !== "ok", inventory: peers.get(name)?.snapshot?.inventory })),
         probe: () => Promise.all([probeAll(), peers.refreshAll()]).then(() => undefined),
         onRuntimeAdded: async (spec) => {
-          await Promise.all([probeAll(), codexTiers([spec])]);
+          await Promise.all([probeOnce(), codexTiers([spec])]);
         },
         home: ws.home,
         token: config.apiToken,
@@ -1354,7 +1364,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
         ...("reason" in gatewayBase(config.host, config.port) ? { unavailable: (gatewayBase(config.host, config.port) as { reason: string }).reason } : {}),
         onRuntimeAdded: () => probeRuntimes(),
       })],
-      ["owner", createModelPreferenceRoutes(modelPreferences, { model: config.model.defaultModel, base: config.chatModel })],
+      ["owner", createModelPreferenceRoutes(modelPreferences, plainDefaults)],
       // The peers' ledgers whatever `peers` holds now: a connection peer joins it once its catalogue is read, after boot.
       ["app", createModelRoutes({ service: model, token: config.apiToken, appForToken: (t) => storage.appForToken(t), resolveModel: (app, tag) => appModels.resolve(app, tag), machines: machineCells, servesPeers: config.peerModel, space: config.name, peerLedgers: new PeerLedgers(peers, config.name) })],
       ["owner", createAppModelRoutes(appModelRouteOpts)],
