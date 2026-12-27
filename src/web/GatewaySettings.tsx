@@ -187,7 +187,7 @@ export function ProviderRow({ p, preset, fresh, start, editable, busy, run, lang
       setTesting(false);
     }
   };
-  const trouble = p.disabled ? t("gateway.turnedOff") : p.off ? t("gateway.off", { why: p.off }) : p.refused ? t("gateway.refused") : p.resting ? t("gateway.resting", { time: untilTime(p.resting.until, lang), kind: restKind(p.resting.kind, t) }) : "";
+  const trouble = p.disabled ? t("gateway.turnedOff") : p.off ? t("gateway.off", { why: p.off }) : p.refused ? refusedText(p, t) : p.resting ? t("gateway.resting", { time: untilTime(p.resting.until, lang), kind: restKind(p.resting.kind, t) }) : "";
   const title = vendorName(p.preset, p.label || p.name, t);
   return (
     // The name apps write, where the title does not already say it.
@@ -306,6 +306,12 @@ function keyText(p: GatewayProviderInfo, t: T): string {
   if (p.key.state === "environment") return t("gateway.keyEnv", { variable: p.key.variable ?? "", last4: p.key.last4 ? `…${p.key.last4}` : "" });
   if (p.key.state === "workspace") return t("gateway.keySet", { last4: p.key.last4 ? `…${p.key.last4}` : "" });
   return p.key.variable ? t("gateway.keyMissing", { variable: p.key.variable }) : t("gateway.keyNone");
+}
+
+/** Which of a provider's addresses refuses the key, where it is not all it has. */
+function refusedText(p: GatewayProviderInfo, t: T): string {
+  const at = p.refusedAt?.length === 1 && p.messages && p.openai ? p.refusedAt[0] : undefined;
+  return at ? t("gateway.refusedAt", { base: t(at === "messages" ? "gateway.messagesBase" : "gateway.openaiBase") }) : t("gateway.refused");
 }
 
 export function restKind(kind: string, t: T): string {

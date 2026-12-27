@@ -9,7 +9,7 @@ import { ShellContext, type ShellApi } from "./context.ts";
 import { noneUsable, whyNot } from "./ModelPill.tsx";
 import { type ReadinessNow, setupRows, setupWords } from "./readiness.ts";
 import StartSetup from "./StartSetup.tsx";
-import { readLater, writeLater } from "./start-rules.ts";
+import { lackOf, readLater, writeLater } from "./start-rules.ts";
 
 const cli = (name: string, kind: ReadinessCli["kind"], over: Partial<ReadinessCli> = {}): ReadinessCli => ({ cli: name, kind, installed: false, configured: false, ...over });
 const CLAUDE = cli("claude", "claude-code"), CODEX = cli("codex", "codex-cli"), AGY = cli("agy", "agy-cli");
@@ -23,6 +23,8 @@ test("accounts first, what is installed before what is not, the key always in si
   expect(keys(r("signed-out", [{ ...CLAUDE, ...OUT }, { ...CODEX, installed: true, signedIn: true }]))).toEqual(["codex:use", "claude:command", "key:settings"]);
   // The harness is signed in to in itself: said last, without a button.
   expect(keys(r("signed-out", [CLAUDE, CODEX, cli("dsh", "deepseek-harness", OUT)]))).toEqual(["claude:page", "codex:page", "dsh:none", "key:settings"]);
+  // Whether it is signed in cannot be told: it is offered as it is, not sent to sign in.
+  expect(keys(r("signed-out", [{ ...CLAUDE, installed: true }, { ...CODEX, ...OUT }]))).toEqual(["claude:use", "codex:command", "key:settings"]);
   // A lesser CLI is offered when it is there, not advertised.
   expect(keys(r("signed-out", [CLAUDE, CODEX, { ...AGY, ...OUT }]))).toEqual(["agy:command", "claude:page", "codex:page", "key:settings"]);
 });
@@ -45,8 +47,8 @@ test("another computer is named, whatever it lacks; a refused key is the vendor'
 
 const shell: ShellApi = { route: { at: "start" }, go: noop, apps: [], agents: [], conversations: [], machines: [], dashboards: [], rail: [], setRail: async () => {}, reload: noop, openTab: noop, appUrl: () => undefined };
 const ready: ReadinessNow = { space: "study", now: undefined, checking: false, failed: "", read: async () => undefined, recheck: async () => undefined, use: async () => undefined };
-const card = (now: Readiness, over: { there?: boolean; name?: string; open?: boolean } = {}) =>
-  renderToStaticMarkup(h(LangContext.Provider, { value: "zh" }, h(ShellContext.Provider, { value: shell }, h(StartSetup, { now, ready, there: false, name: "study", open: true, onOpen: noop, heading: "想做什么？", ...over }) as ReactElement)));
+const card = (now: Readiness, over: { there?: boolean; name?: string; open?: boolean; refused?: boolean; anyway?: boolean } = {}) =>
+  renderToStaticMarkup(h(LangContext.Provider, { value: "zh" }, h(ShellContext.Provider, { value: shell }, h(StartSetup, { now, ready, there: false, name: "study", open: true, onOpen: noop, refused: false, anyway: false, onAnyway: noop, heading: "想做什么？", ...over }) as ReactElement)));
 const words = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
 test("the card: its title, one row for each way, then to look again or put it away", () => {
@@ -54,6 +56,16 @@ test("the card: its title, one row for each way, then to look again or put it aw
     "还差一步：登录 这台电脑上已经装了下面这些，登录一个就能开始。 Claude Code 已安装，未登录 登录 Claude ChatGPT 账号 用 ChatGPT 订阅，通过官方的 Codex。 安装方法 API 密钥 DeepSeek、Kimi、智谱等，按用量付费。 填写密钥 重新检查 以后再说",
   );
   expect(words(card(r("none", [CLAUDE]), { open: false }))).toBe("想做什么？ 还没有连上 AI，暂时不能对话。 现在连接");
+});
+
+test("a message held after another look can be sent all the same, for what is missing now", () => {
+  const out = r("signed-out", [{ ...CLAUDE, ...OUT }]);
+  expect(words(card(out))).not.toContain("仍然发送");
+  expect(words(card(out, { refused: true }))).toContain("暂时没有能回答的 AI。 它其实能用，仍然发送");
+  // Then the page's own question is back, and one line says so.
+  expect(words(card(out, { refused: true, anyway: true }))).toBe("想做什么？ 现在可以发送，不再等检查结果。如果没有 AI 回答，对话里会显示错误。");
+  expect(lackOf(out)).toBe(":signed-out");
+  expect(lackOf({ ...out, canSend: true })).toBe("");
 });
 
 test("a peer's key is entered on the peer: said, with no button to this Space's settings", () => {

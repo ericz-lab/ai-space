@@ -112,6 +112,8 @@ function cliRow(c: ReadinessCli): SetupRow[] {
   const known = CLIS[c.cli];
   if (!known) return [];
   const { mark, name } = known;
+  // Not known: a CLI may answer with a key or an address of its own (runtimes/own-access.ts).
+  if (c.installed && c.signedIn === undefined) return c.configured ? [] : [{ key: c.cli, mark, name, says: "talk.setup.unusedOwn", act: { kind: "use", label: "talk.setup.use", runtime: c.kind } }];
   if (c.installed && c.signedIn) return c.configured ? [] : [{ key: c.cli, mark, name, says: "talk.setup.unused", act: { kind: "use", label: "talk.setup.use", runtime: c.kind } }];
   if (c.installed && !known.login) return [{ key: c.cli, mark, name, says: "talk.setup.ownSignIn" }];
   if (c.installed && known.login) return [{ key: c.cli, mark, name, says: "talk.setup.signedOut", act: { kind: "command", label: "talk.setup.signInTo", name: known.account ?? name, command: known.login } }];
@@ -119,7 +121,7 @@ function cliRow(c: ReadinessCli): SetupRow[] {
 }
 
 /** What works at once, then what a button here helps with, then what is to be installed. */
-const rank = (c: ReadinessCli) => (c.installed && c.signedIn ? 0 : !c.installed ? 2 : CLIS[c.cli]?.login ? 1 : 3);
+const rank = (c: ReadinessCli) => (c.installed && c.signedIn !== false ? 0 : !c.installed ? 2 : CLIS[c.cli]?.login ? 1 : 3);
 
 /**
  * What the card offers, the best first. `others`: a refused key's card was asked for the other ways. Accounts

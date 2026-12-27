@@ -14,7 +14,7 @@ import { type ReadinessNow, type SetupRow, setupRows, setupWords } from "./readi
  * question, and the ways to change it, over the box (docs/unified-shell.md#as-built-the-start). The box
  * keeps what is written; only sending waits.
  */
-export default function StartSetup({ now, ready, there, name, open, onOpen, heading }: {
+export default function StartSetup({ now, ready, there, name, open, onOpen, refused, anyway, onAnyway, heading }: {
   now: Readiness;
   ready: ReadinessNow;
   /** The conversation runs on another computer than the one in front of the person. */
@@ -23,6 +23,11 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, head
   name: string;
   open: boolean;
   onOpen: (open: boolean) => void;
+  /** A message was just held after another look. */
+  refused: boolean;
+  /** The person had messages sent all the same: what this machine says of itself may be wrong. */
+  anyway: boolean;
+  onAnyway: () => void;
   /** The page's own heading, kept while the card is put away; none beside an app. */
   heading: string | null;
 }) {
@@ -31,6 +36,13 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, head
   const [others, setOthers] = useState(false);
   const [shown, setShown] = useState<string | null>(null);
   const [asked, setAsked] = useState(false);
+  if (anyway)
+    return (
+      <>
+        {heading !== null && <h1>{heading}</h1>}
+        <p className="tk-setup-line" role="status">{t("talk.setup.anywayOn")}</p>
+      </>
+    );
   if (!open)
     return (
       <>
@@ -78,7 +90,11 @@ export default function StartSetup({ now, ready, there, name, open, onOpen, head
         <button type="button" className="tk-link" disabled={ready.checking} onClick={() => check(ready.recheck())}>{t(ready.checking ? "talk.setup.checking" : "talk.setup.check")}</button>
         <button type="button" className="tk-link" onClick={() => onOpen(false)}>{t("talk.setup.later")}</button>
       </p>
-      {asked && !ready.checking && <p className="tk-setup-line" role="status">{ready.failed ? t("talk.setup.checkFailed", { error: ready.failed }) : t(there ? "talk.setup.stillThere" : "talk.setup.still", vars)}</p>}
+      {(asked || refused) && !ready.checking && (
+        <p className="tk-setup-line" role="status">
+          {ready.failed ? t("talk.setup.checkFailed", { error: ready.failed }) : t(there ? "talk.setup.stillThere" : "talk.setup.still", vars)} <button type="button" className="tk-link" onClick={onAnyway}>{t("talk.setup.anyway")}</button>
+        </p>
+      )}
     </section>
   );
 }
