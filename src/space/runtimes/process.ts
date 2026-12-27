@@ -18,6 +18,8 @@ export type SpawnOptions = {
   env?: Record<string, string | undefined>;
   /** What the process reads: text, bytes, or several byte parts written in order. */
   stdin?: string | Uint8Array | Uint8Array[];
+  /** Keeps stdin open instead, for a process that asks as it goes: called once with what writes to it. */
+  onStdin?: (write: (text: string) => void) => void;
   signal?: AbortSignal;
   timeoutMs?: number;
   /** Each line of stdout as it arrives (stdout is still collected whole). */
@@ -53,9 +55,18 @@ export async function spawnCollect(cmd: string[], opts: SpawnOptions = {}): Prom
   const proc = Bun.spawn(setsid ? [setsid, ...cmd] : cmd, {
     cwd: opts.cwd,
     env: opts.env ?? process.env,
-    stdin: opts.stdin !== undefined ? "pipe" : "ignore",
+    stdin: opts.stdin !== undefined || opts.onStdin ? "pipe" : "ignore",
     stdout: "pipe",
     stderr: "pipe",
+  });
+  opts.onStdin?.((text) => {
+    const stdin = proc.stdin as Bun.FileSink;
+    try {
+      quiet(stdin.write(text));
+      quiet(stdin.flush());
+    } catch {
+      /* the child is gone */
+    }
   });
   if (opts.stdin !== undefined) {
     const stdin = proc.stdin as Bun.FileSink;

@@ -13,7 +13,12 @@ import type { RuntimeKind } from "./types.ts";
  */
 export type KindTraits = {
   /** The agent CLI the kind runs: its command name, and the token-free command that says whether it is signed in (null: read another way). Null for a kind that is no CLI. */
-  cli: { bin: string; statusArgs: readonly string[] | null } | null;
+  cli: {
+    bin: string;
+    statusArgs: readonly string[] | null;
+    /** The command that signs in without a terminal (login.ts): for a person at this machine, and for one elsewhere. Absent for a CLI that has none. */
+    loginArgs?: { here: readonly string[]; elsewhere: readonly string[] };
+  } | null;
   /** The vendor whose list price prices a chat turn by its model name when the runtime reports no cost (the Develop page's ledger); null when none does. */
   priceVendor: string | null;
   /** Whether a chat turn may carry images: on every turn, only on an interactive (live) one, or never. */
@@ -42,7 +47,7 @@ export type KindTraits = {
 
 export const KIND_TRAITS = {
   "claude-code": {
-    cli: { bin: "claude", statusArgs: ["auth", "status"] },
+    cli: { bin: "claude", statusArgs: ["auth", "status"], loginArgs: { here: ["auth", "login"], elsewhere: ["auth", "login"] } },
     priceVendor: ANTHROPIC_VENDOR,
     chatImages: "always",
     chatImagesRefusal: null,
@@ -57,7 +62,7 @@ export const KIND_TRAITS = {
     defaultModelChoice: true,
   },
   "codex-cli": {
-    cli: { bin: "codex", statusArgs: ["login", "status"] },
+    cli: { bin: "codex", statusArgs: ["login", "status"], loginArgs: { here: ["login"], elsewhere: ["login", "--device-auth"] } },
     priceVendor: CODEX_VENDOR,
     chatImages: "always",
     chatImagesRefusal: null,
