@@ -864,7 +864,7 @@ export class DesktopService {
     const lower = Math.max(RATE_FLOOR_KBPS, Math.round(s.rate.targetKbps * 0.5));
     if (lower < s.rate.targetKbps) {
       s.rate = { ...s.rate, targetKbps: lower, lastStepAt: this.now(), calm: 0 };
-      s.budget = budgetOf(lower);
+      s.budget = budgetOf(lower, s.rate.minDelayMs);
       s.helper?.send({ type: "bitrate", kbps: lower });
     }
     s.helper?.send({ type: "keyframe" });
@@ -902,7 +902,6 @@ export class DesktopService {
       const before = s.rate.targetKbps;
       s.rate = rateStep(s.rate, { held, delayMs: s.delayMs, now });
       if (s.rate.targetKbps !== before) {
-        s.budget = budgetOf(s.rate.targetKbps);
         s.helper?.send({ type: "bitrate", kbps: s.rate.targetKbps });
         this.pace(s);
       }
@@ -975,6 +974,7 @@ export class DesktopService {
     if (this.relockTimer) clearTimeout(this.relockTimer);
     this.relockTimer = undefined;
   }
+      s.budget = budgetOf(s.rate.targetKbps, s.rate.minDelayMs);
 
   private drop(s: Session): void {
     s.ended = true;

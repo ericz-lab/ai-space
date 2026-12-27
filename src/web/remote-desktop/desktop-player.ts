@@ -50,6 +50,8 @@ export type PlayerInfo = {
   delayMs?: number | null;
   /** The bitrate the host aims at, when it says. */
   targetKbps?: number;
+  /** The part of the last second the host held its encoder back, 0 to 1. */
+  held?: number;
   /** Pictures drawn per second here, measured between the host's stats: what the viewer actually gets. */
   drawnFps?: number;
   /** The screen's own size before the host scaled it, when it says. */
@@ -321,7 +323,7 @@ export class DesktopPlayer {
       const drawnFps = this.drawnSince ? Math.round((this.drawn * 1000) / Math.max(1, now - this.drawnSince)) : undefined;
       this.drawn = 0;
       this.drawnSince = now;
-      this.update({ fps: m.fps, kbps: m.kbps, delayMs: m.delayMs, ...(typeof m.targetKbps === "number" ? { targetKbps: m.targetKbps } : {}), ...(drawnFps !== undefined ? { drawnFps } : {}) });
+      this.update({ fps: m.fps, kbps: m.kbps, delayMs: m.delayMs, held: m.held, ...(typeof m.targetKbps === "number" ? { targetKbps: m.targetKbps } : {}), ...(drawnFps !== undefined ? { drawnFps } : {}) });
     } else if (m.type === "closed") this.update({ note: m.reason, answered: true });
     else if (m.type === "error") this.update({ note: m.error, answered: true });
   }
