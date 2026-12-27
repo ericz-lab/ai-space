@@ -1,5 +1,5 @@
 import type { DashboardStore, Dashboard } from "./store.ts";
-import { type Catalogue, type Seed, seedDashboards } from "./seed.ts";
+import { type Catalogue, HOME_WIDGETS, type Seed, seedDashboards } from "./seed.ts";
 import type { Layout } from "../panel/layout.ts";
 import { type BoardNews, CANVAS_REACH, CARD_SIZE, CELL_STEP, DASHBOARD_LAYOUTS, type DashboardItem, type DashboardLayout, HOME_DASHBOARD, defaultSize, parseRef } from "./types.ts";
 
@@ -17,6 +17,7 @@ export type BoardCaller = { agent: string; runId: string } | null;
 const MAX_DASHBOARDS = 100;
 const MAX_ITEMS = 60;
 export const MAX_RAIL = 50;
+const HOME_REF = `dashboard:${HOME_DASHBOARD}`;
 const RAIL_REF = /^(app|agent|dashboard|builtin):[^\s]{1,300}$/;
 
 export type DashboardServiceOptions = {
@@ -94,9 +95,17 @@ export class DashboardService {
       ...(patch.layout !== undefined ? { layout: layoutOf(patch.layout) } : {}),
       updatedAt: Math.max(this.now(), cur.updatedAt + 1),
     };
-    this.opts.store.put(next);
+    const { store } = this.opts;
+    store.atomic(() => {
+      store.put(next);
+      // From here on Home's cards are the person's choice. One they put there first shows it in the rail all the same.
+      if (cur.fills && !Bun.deepEquals(next.items, cur.items)) {
+        if (next.items.length) this.showHome();
+        store.setFilling(id, null);
+      }
+    });
     this.tell({ type: "dashboards" });
-    return next;
+    return this.get(id);
   }
 
   /** An agent's turn deletes only what its agent made. */
@@ -133,18 +142,55 @@ export class DashboardService {
 
   setRail(raw: unknown): string[] {
     const refs = this.railOf(raw);
-    this.opts.store.atomic(() => this.opts.store.setRail(refs));
+    const { store } = this.opts;
+    store.atomic(() => {
+      store.setRail(refs);
+      // Pinned by the person, so it is not put there again after they take it off.
+      if (refs.includes(HOME_REF) && store.filling(HOME_DASHBOARD) === "waiting") store.setFilling(HOME_DASHBOARD, "filling");
+    });
     this.tell({ type: "dashboards" });
     return refs;
   }
 
-  /** An app that was just installed, by the person or an agent, is in the rail at once, after what is there. */
+  /** An app that was just installed, by the person or an agent, is in the rail at once, after what is there, and its first card on a Home that fills itself. */
   arrived(app: string): void {
     this.seed(false, app);
     const { store } = this.opts;
     const rail = store.rail(), ref = `app:${app}`;
-    if (!rail.includes(ref) && rail.length < MAX_RAIL) store.setRail([...rail, ref]);
+    store.atomic(() => {
+      if (!rail.includes(ref) && rail.length < MAX_RAIL) store.setRail([...rail, ref]);
+      this.fill(app);
+    });
     this.tell({ type: "dashboards" });
+  }
+
+  /** An app that had no card has one now, as one an agent goes on building does. */
+  carded(app: string): void {
+    this.seed(false, app);
+    if (this.opts.store.atomic(() => this.fill(app))) this.tell({ type: "dashboards" });
+  }
+
+  /** The app's first card goes to a Home that fills itself and has room; whether it did. */
+  private fill(app: string): boolean {
+    const { store } = this.opts;
+    const home = store.get(HOME_DASHBOARD);
+    const of = (widget: string) => widget.slice(0, widget.lastIndexOf("/")) === app;
+    if (!home?.fills || home.items.length >= HOME_WIDGETS || home.items.some((i) => i.ref.startsWith("widget:") && of(i.ref.slice("widget:".length)))) return false;
+    const widget = this.opts.catalogue().widgets.find((w) => of(w.id));
+    if (!widget) return false;
+    const card = { id: this.newId(), ref: `widget:${widget.id}`, ...defaultSize("widget", widget.size) };
+    store.put({ ...home, items: [...home.items, card], updatedAt: Math.max(this.now(), home.updatedAt + 1) });
+    this.showHome();
+    return true;
+  }
+
+  /** Home has a card for the first time: it opens the rail, once. */
+  private showHome(): void {
+    const { store } = this.opts;
+    if (store.filling(HOME_DASHBOARD) !== "waiting") return;
+    store.setFilling(HOME_DASHBOARD, "filling");
+    const rail = store.rail();
+    if (rail.length < MAX_RAIL) store.setRail([HOME_REF, ...rail]);
   }
 
   /** What `ref` names is gone: it leaves every dashboard. */
@@ -194,11 +240,13 @@ export class DashboardService {
     if (store.get(HOME_DASHBOARD)) return;
     const screens = this.opts.screens(), catalogue = this.opts.catalogue();
     const others = catalogue.apps.some((a) => a !== arriving) || catalogue.widgets.some((w) => w.id.slice(0, w.id.lastIndexOf("/")) !== arriving);
-    const seed: Seed = seedDashboards(screens, catalogue, { fresh: !screens?.length && !others && !this.opts.used(arriving), zh, newId: this.newId });
+    const fresh = !screens?.length && !others && !this.opts.used(arriving);
+    const seed: Seed = seedDashboards(screens, catalogue, { fresh, zh, newId: this.newId });
     const at = this.now();
     store.atomic(() => {
       for (const d of seed.dashboards) store.put({ ...d, title: d.title.slice(0, 60), agent: null, createdAt: at, updatedAt: at });
       store.setRail(seed.rail);
+      if (fresh) store.setFilling(HOME_DASHBOARD, "waiting");
     });
   }
 }

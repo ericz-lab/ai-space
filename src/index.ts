@@ -653,10 +653,11 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     return dirs;
   };
   registerPackage = async (dir) => {
-    const app = basename(dir), isNew = !registry.get(app);
+    const app = basename(dir), before = registry.get(app)?.manifest;
     await syncDir(dir, true);
     await discover();
-    if (isNew) dashboards.arrived(app);
+    if (!before) dashboards.arrived(app);
+    else if (!before.widgets.length) dashboards.carded(app);
   };
   const skippedNames = new Set<string>();
   for (const dir of await discover()) {

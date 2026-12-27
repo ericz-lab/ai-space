@@ -163,7 +163,7 @@ function Board({ saved }: { saved: DashboardView }) {
       {notDeleted !== null && <Notice tone="danger">{t("board.notDeleted", { error: notDeleted })}</Notice>}
       {!items.length &&
         (view.id === HOME_DASHBOARD ? (
-          <HomeEmpty {...(!editing && [...things.keys()].some((ref) => ref !== `dashboard:${view.id}`) ? { onAdd: startAdding } : {})} />
+          <HomeEmpty fills={!!saved.fills} {...(!editing && [...things.keys()].some((ref) => ref !== `dashboard:${view.id}`) ? { onAdd: startAdding } : {})} />
         ) : (
           <EmptyState title={t("board.empty")} {...(editing ? {} : { action: { label: t("board.add"), onClick: startAdding } })} />
         ))}
@@ -191,14 +191,17 @@ function Board({ saved }: { saved: DashboardView }) {
   );
 }
 
-/** Home without a card: what it is for, and where a card comes from. `onAdd`: there is something here to add already. */
-export function HomeEmpty({ onAdd }: { onAdd?: () => void }) {
+/** Home without a card: what it is for, and where a card comes from. `fills`: the first one comes by itself; `onAdd`: there is something here to add already. */
+export function HomeEmpty({ fills, onAdd }: { fills: boolean; onAdd?: () => void }) {
   const { t } = useLang();
   const { go, putDraft } = useShell();
   return (
     <div className="bd-start">
       <h2>{t("board.home.title")}</h2>
-      <p>{t("board.home.text")}</p>
+      <p>
+        {t("board.home.text")}
+        {fills && t("board.home.fills")}
+      </p>
       <div className="bd-start-acts">
         <button type="button" className="btn2 primary" onClick={() => go({ at: "tool", name: "store" })}>
           {t("board.home.store")}
