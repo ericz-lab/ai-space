@@ -367,6 +367,63 @@ cases:
       - gone: ".gw-add"
 
   # --- The shell ----------------------------------------------------------------------------
+  - id: shell-phone-history-refresh
+    title: Refreshing the conversation list leaves a long reply and the reader's place intact
+    tags: [shell, phone, chat]
+    steps:
+      - viewport: 375
+      - goto: /
+      - type:
+          into: main textarea
+          text: |-
+            Reading position **marker**
+            1. History line
+            2. History line
+            3. History line
+            4. History line
+            5. History line
+            6. History line
+            7. History line
+            8. History line
+            9. History line
+            10. History line
+            11. History line
+            12. History line
+            13. History line
+            14. History line
+            15. History line
+            16. History line
+            17. History line
+            18. History line
+            19. History line
+            20. History line
+            21. History line
+            22. History line
+            23. History line
+            24. History line
+            25. History line
+            26. History line
+      - press: Enter
+      - text: "echo: Reading position"
+      - see: .tk-after
+      - reload: true
+      - see: .tk-answer strong
+      - js: |-
+          (async () => {
+            const box = document.querySelector(".tk-scroll");
+            if (box.scrollHeight < 2 * box.clientHeight) return false;
+            box.scrollTop = box.scrollHeight - box.clientHeight - 250;
+            window.reading = { node: box.querySelector(".tk-answer strong"), top: box.scrollTop };
+            const id = location.hash.split("/").at(-1);
+            const r = await fetch("/api/conversations/" + id, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Refreshed history" }) });
+            return r.ok;
+          })()
+      - text: Refreshed history
+      - js: window.reading.node.isConnected && document.querySelector(".tk-scroll").scrollTop === window.reading.top
+      - click: .tk-latest
+      - gone: .tk-latest
+      - js: Math.abs(document.querySelector(".tk-scroll").scrollHeight - document.querySelector(".tk-scroll").clientHeight - document.querySelector(".tk-scroll").scrollTop) < 2
+
   - id: shell-phone-long-link
     title: A long link in a reply stays inside the phone transcript
     tags: [shell, phone, chat]
