@@ -384,7 +384,15 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const uptime = new UptimeStore(store.db);
   packageGateway.usageBeat = (app, tab) => { usage.beat(app, tab); };
   // Panel chat turns run in the background: a page closing does not stop them (docs/panel.md#chat).
-  const agentRuns = new RunRegistry(store.db, { timeoutMs: config.chatTimeoutMs, onRunStart: usage.runStarted, onRunEnd: usage.runEnded });
+  const agentRuns = new RunRegistry(store.db, { timeoutMs: config.chatTimeoutMs, onRunStart: usage.runStarted, onRunEnd: (run) => (usage.runEnded(run), noteTurn(run)) });
+  /** The status table hears of a turn on a CLI's own account; the gateway's models answer for their provider (gateway/service.ts). */
+  const noteTurn = (run: { runtime: string; status: string; error: string | null }) => {
+    // A refused sign-in: what the probe said an hour ago may not hold.
+    if (runtimes.spec(run.runtime) && runtimeHealth.noteTurn(run)?.kind === "auth") probeRuntimes();
+  };
+  // What answered before is known at boot too, unless its sign-in was refused since.
+  runtimeHealth.seed(new Map([...agentRuns.lastOk()].filter(([key]) => runtimes.spec(key.slice(1)))));
+  runtimeHealth.seedRefusals([...modelStore.limitFailures(Date.now() - 8 * 86400_000), ...agentRuns.failures()]);
   const health = new HealthProbe();
   const widgets = new WidgetFeed(registry, { appFetch: (app, path, init) => packageGateway.request(app, path, init) });
   const { peers: peerConfigs, errors: peerErrors } = loadPeers(env);

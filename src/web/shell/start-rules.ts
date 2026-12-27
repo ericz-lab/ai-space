@@ -1,6 +1,7 @@
 import { decodeValue, nullable, object, string } from "../../space/decode.ts";
-import { SHORTCUTS, type Shortcut } from "../../space/interface/types.ts";
 import type { ConversationView } from "../../space/conversations/types.ts";
+import { SHORTCUTS, type Shortcut } from "../../space/interface/types.ts";
+import type { Readiness } from "../../space/model/readiness.ts";
 import { type AgentGroup, groupKeyOf } from "../agent-groups.ts";
 import type { AgentInfo } from "../api.ts";
 import { type ProjectView, projectRow } from "../develop/develop-api.ts";
@@ -78,7 +79,10 @@ export function readLast(kv: () => KV | null = browserStorage): LastPlace | unde
 }
 export const writeLast = (last: LastPlace, kv: () => KV | null = browserStorage): void => storedIn(kv).setJson(LAST_KEY, last);
 
-/** What was missing when the card about it was put away (`machine:state`): it stays away for that, not for something else. */
+/** What is missing on a machine, as `machine:state`; "" while a message may go. */
+export const lackOf = (r: Pick<Readiness, "machine" | "state" | "canSend">): string => (r.canSend ? "" : `${r.machine}:${r.state}`);
+
+/** What was missing when the card about it was put away (`lackOf`): it stays away for that, not for something else. */
 const LATER_KEY = "shell.start.later";
 export const readLater = (kv: () => KV | null = browserStorage): string => storedIn(kv).get(LATER_KEY) ?? "";
 export const writeLater = (lack: string, kv: () => KV | null = browserStorage): void => (lack ? storedIn(kv).set(LATER_KEY, lack) : storedIn(kv).remove(LATER_KEY));

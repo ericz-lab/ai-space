@@ -18,7 +18,7 @@ import { useReadiness } from "./readiness.ts";
 import { readArchived } from "./shell-data.ts";
 import StartPlace, { useProjects } from "./StartPlace.tsx";
 import StartSetup, { StartLimited } from "./StartSetup.tsx";
-import { EXAMPLES, type Example, agentOn, firstPlace, offered, readBegun, readLast, readLater, settle, underBox, writeBegun, writeLast, writeLater } from "./start-rules.ts";
+import { EXAMPLES, type Example, agentOn, firstPlace, lackOf, offered, readBegun, readLast, readLater, settle, underBox, writeBegun, writeLast, writeLater } from "./start-rules.ts";
 import { AgentMark, Looking } from "./TalkBlocks.tsx";
 import TalkComposer from "./TalkComposer.tsx";
 import { TalkMenu, type TalkMenuItem } from "./TalkMenu.tsx";
@@ -115,9 +115,13 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   // Whether anything there can answer. Only certainty that nothing does holds a message back.
   const ready = useReadiness(answering.machine);
   const lacks = ready.now?.canSend === false ? ready.now : null;
-  const lack = lacks ? `${lacks.machine}:${lacks.state}` : "";
+  const lack = lacks ? lackOf(lacks) : "";
   // Put away for what is missing now; something else missing, or Send, brings the card back.
   const [later, setLater] = useState(readLater);
+  // The person says it answers all the same (what is missing then): nothing is held for that any more.
+  const [anyway, setAnyway] = useState("");
+  // Send was held after another look.
+  const [refused, setRefused] = useState("");
   const [connected, setConnected] = useState(false);
   const lacked = useRef<string | null>(null);
   const at = ready.now?.machine;
@@ -135,10 +139,12 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   /** Before a message goes: a look at what is there now, since someone may have just signed in. */
   const heldBack = async (): Promise<string | null> => {
     const known = ready.now ?? (await ready.read());
-    if (!known || known.canSend) return null;
+    if (!known || known.canSend || lackOf(known) === anyway) return null;
     const again = await ready.recheck();
-    if (!again || again.canSend) return null;
+    const still = again && lackOf(again);
+    if (!still || still === anyway) return null;
     putAway(false);
+    setRefused(still);
     return t("talk.setup.held");
   };
   const level = useLevel(answering.agent, project?.id ?? null, answering.machine);
@@ -210,7 +216,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
 
   // What a link, a card or a quick action brought: words for the box, or a message to send at once.
   const [error, setError] = useState("");
-  useEffect(() => setError(""), [lack]);
+  useEffect(() => setError(""), [lack, anyway]);
   const took = useRef(0);
   useEffect(() => {
     if (!prime || took.current === prime.at) return;
@@ -273,11 +279,11 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   // Another agent than the usual one says what it is for.
   const about = !project && !forkOf && who.agent !== ASSISTANT && info ? localized(lang, info).description : "";
   return (
-    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks ? " held" : ""}`}>
+    <div className={`tk tk-start${waiting ? " waiting" : ""}${lacks && anyway !== lack ? " held" : ""}`}>
       {!app && <div className="tk-start-top" aria-hidden="true" />}
       <div className="tk-start-col">
         {lacks ? (
-          <StartSetup key={lack} now={lacks} ready={ready} there={!!lacks.machine || !isLoopbackHost(location.hostname)} name={lacks.machine || ready.space} open={later !== lack} onOpen={(open) => putAway(!open)} heading={app ? null : heading} />
+          <StartSetup key={lack} now={lacks} ready={ready} there={!!lacks.machine || !isLoopbackHost(location.hostname)} name={lacks.machine || ready.space} open={later !== lack} onOpen={(open) => putAway(!open)} refused={refused === lack} anyway={anyway === lack} onAnyway={() => setAnyway(lack)} heading={app ? null : heading} />
         ) : (
           !app && <h1>{heading}</h1>
         )}
@@ -301,7 +307,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
           rows={2}
           autoFocus={!matchMedia("(pointer: coarse)").matches}
           prefill={prefill}
-          heldBy={lack}
+          heldBy={anyway === lack ? "" : lack}
           onSend={(turn) => send(turn)}
           onSettings={change}
           before={<Who agents={people} rail={shell.rail} talks={shell.conversations} who={who} developer={!!project} info={info} fixed={!!forkOf || !!app} onWho={(w) => (leave(), goTo(w.agent, w.machine))} />}
