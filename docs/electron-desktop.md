@@ -538,6 +538,7 @@ alone, for any other 8700 too; without an answer `SPACE_PORT` from `$SPACE_HOME/
 | --- | --- |
 | A Space answers, whoever manages it | It is saved as the default, "This Mac" (on a Mac) or "This Computer", and shown |
 | The client's own Server (`managed`), stopped | It is started (`space service start`), then the same |
+| The client's own Server, running but not answering | It is waited for (30 s), as it may be starting up, then the same; else the page says so and has **Restart** |
 | Nothing (`none`) | The welcome page, with one button: **Get Started** installs the Server the client carries behind one progress bar ([First launch](#first-launch)), then the same |
 | Nothing, and this copy carries no usable Server | The page says so; its button opens the form for another computer's Space |
 | A stopped Server from a source checkout (`source`), or one the client cannot tell (`unknown`) | Nothing is installed or started; the page says why, names the unit's directory, and has **Check Again** (looks, connects or starts, never installs) |
@@ -569,6 +570,9 @@ A Space that cannot be reached has a card over its page, or a line over a page t
   (`space service start`, as in Settings); the network's error is behind Show Details. While it starts,
   or while the client installs its newer version, the card says so; a start that failed, or after
   which nothing answered in 30 s, says why. Once the Space answers its page loads by itself.
+- **The same Server, whose unit runs but which does not answer**: "AI Space is not answering", with
+  **Restart** and Try Again (it may still be starting up). A start would change nothing: the service
+  manager leaves a running unit alone.
 - **A Space on this computer the client does not manage**, or cannot tell from a tunnel to another
   one's: the error, the `space start` command, and Try Again.
 - **A Space elsewhere**: the error and Try Again.
@@ -692,7 +696,7 @@ of the same commit ([release.md](release.md#upgrading)).
 
 ### Settings › This Computer's Space
 
-- Status (running, stopped, not installed), version, install location, workspace and port.
+- Status (running, not answering, stopped, not installed), version, install location, workspace and port.
 - Start, Stop, Restart (`space service start|stop|restart` of the managed release; a start after
   which nothing answers in 30 s is an error); Open Logs opens
   the log file (macOS, Windows), or on Linux copies the `journalctl` command.
@@ -704,7 +708,7 @@ of the same commit ([release.md](release.md#upgrading)).
   (for a source checkout: `space service start`, `git pull` and `deploy/install.sh` there).
 - `none` with a payload: Install, which does what the first launch does.
 
-The tray has a status line, "This computer's Space: running", "stopped" or "updating…", and "Start
+The tray has a status line, "This computer's Space: running", "not answering", "stopped" or "updating…", and "Start
 This Computer's Space" while the client's own Server is stopped.
 
 ### Size and signing

@@ -207,12 +207,13 @@ posix("the first launch, installing from the bundle", () => {
 });
 
 /** A stand-in for this computer's Space: what a look says, and what a start leaves; every call is kept. */
-function stand(st: Partial<LocalState>, started: { ok: true; state: LocalState } | { ok: false; error: string } = { ok: false, error: "no" }) {
+function stand(st: Partial<LocalState>, started: { ok: true; state: LocalState } | { ok: false; error: string; silent?: true } = { ok: false, error: "no" }) {
   const calls: string[] = [];
   const now: LocalState = { kind: "none", update: false, payload: { version: "1.0.0", commit: "a" }, ...st };
   const local = {
     inspect: async () => (calls.push("look"), now),
     start: async () => (calls.push("start"), started),
+    restart: async () => (calls.push("restart"), { ok: true as const, state: { ...now, url: URL_HERE } }),
     install: async () => (calls.push("install"), { ok: true as const, url: URL_HERE }),
   } as unknown as LocalSpace;
   return { local, calls, now };
@@ -263,6 +264,19 @@ describe("when the client acts by itself", () => {
     expect(k.urls()).toEqual([]);
     await k.fl.connectLocal();
     expect(st.calls).toEqual(["look", "start", "look", "start"]);
+  });
+
+  test("the client's own Server that runs and does not answer is waited for, never restarted by itself; a click restarts it", async () => {
+    const st = stand({ kind: "managed", info: { installed: true, running: true, workspace: "/w", port: 8700, logs: "" } }, { ok: false, error: "nothing answers", silent: true });
+    const k = await client(st);
+    await k.start();
+    expect(st.calls).toEqual(["look", "start"]);
+    expect(k.fl.state).toEqual({ phase: "failed", reason: "hangs", tail: ["nothing answers"] });
+    await k.fl.look();
+    expect(k.fl.state).toMatchObject({ phase: "choose", local: "managed", silent: true });
+    await k.fl.connectLocal();
+    expect(st.calls.slice(3)).toEqual(["look", "restart"]);
+    expect(k.urls()).toEqual([URL_HERE]);
   });
 
   test("nothing here: nothing is installed until the button is clicked; Check Again does not either", async () => {

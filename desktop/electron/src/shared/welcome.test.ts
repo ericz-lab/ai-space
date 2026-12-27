@@ -33,7 +33,11 @@ describe("the first launch's page", () => {
     expect(welcomeScreen({ phase: "installing", progress: 0.9, starting: true })).toEqual({ kind: "busy", say: "startingLocal", value: 0.9 });
   });
   test("a failure keeps its reason, code and last lines", () => {
-    expect(welcomeScreen({ phase: "failed", reason: "failed", code: 3, tail: ["x"] })).toEqual({ kind: "failed", title: "installFailed", code: 3, tail: ["x"] });
-    expect(welcomeScreen({ phase: "failed", reason: "start", tail: [] })).toEqual({ kind: "failed", title: "installStartFailed", tail: [] });
+    expect(welcomeScreen({ phase: "failed", reason: "failed", code: 3, tail: ["x"] })).toEqual({ kind: "failed", title: "installFailed", code: 3, tail: ["x"], act: "tryAgain" });
+    expect(welcomeScreen({ phase: "failed", reason: "start", tail: [] })).toEqual({ kind: "failed", title: "installStartFailed", tail: [], act: "tryAgain" });
+  });
+  test("the client's own Server that runs and does not answer is said to be that, and restarted, not started", () => {
+    expect(welcomeScreen(choose({ local: "managed", silent: true }))).toEqual({ kind: "start", note: "startRestarts" });
+    expect(welcomeScreen({ phase: "failed", reason: "hangs", tail: [] })).toEqual({ kind: "failed", title: "ownSilentTitle", tail: [], act: "localRestart" });
   });
 });

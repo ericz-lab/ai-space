@@ -12,7 +12,7 @@ import type { TabView } from "../../shared/state.ts";
 import { Card } from "./Panels.tsx";
 import { space, useShell } from "./bridge.ts";
 import { useFrozenView } from "./frozen-tab.ts";
-import { ownLine, startOwn, UnreachableCard, useOwnDown } from "./Unreachable.tsx";
+import { ownLine, UnreachableCard, useOwnDown } from "./Unreachable.tsx";
 
 const PROBLEM: Record<LoadProblem, Key> = { offline: "pageOffline", signin: "pageSignIn", error: "pageError", crashed: "pageCrashedTitle", empty: "pageEmpty", hung: "pageHung" };
 
@@ -76,7 +76,7 @@ export function ShellHost() {
     : tab.problem
       ? null
       : mine
-        ? { say: mine.say, ...(mine.start ? { act: w.t("localStart"), run: startOwn } : {}) }
+        ? mine
         : status?.kind === "unreachable"
           ? { say: w.t("outOfReach", { name }), act: w.t("retry"), run: () => void space.invoke("space.look") }
           : status?.kind === "signin" && status.via === "access"

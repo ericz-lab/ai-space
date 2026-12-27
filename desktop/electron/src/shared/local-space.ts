@@ -21,6 +21,8 @@ export type LocalSpaceView = {
   loading?: boolean;
   kind: LocalKind;
   running: boolean;
+  /** The client's own Server's unit runs, but nothing answers: it is starting up, or hangs. Starting it does nothing. */
+  silent?: boolean;
   version?: string;
   /** Where the program is: the release prefix, else the unit's directory. */
   location?: string;
@@ -46,9 +48,9 @@ export const LOCAL_LOADING: LocalSpaceView = { loading: true, kind: "none", runn
 export function localControls(v: LocalSpaceView): { start: boolean; stop: boolean; restart: boolean; update: boolean; uninstall: boolean; install: boolean } {
   const managed = v.kind === "managed" && !v.action && v.update.state !== "updating";
   return {
-    start: managed && !v.running,
-    stop: managed && v.running,
-    restart: managed && v.running,
+    start: managed && !v.running && !v.silent,
+    stop: managed && (v.running || !!v.silent),
+    restart: managed && (v.running || !!v.silent),
     update: managed && (v.update.state === "available" || v.update.state === "deferred" || v.update.state === "failed"),
     uninstall: managed,
     install: v.kind === "none" && !!v.bundled && !v.action,
@@ -56,10 +58,10 @@ export function localControls(v: LocalSpaceView): { start: boolean; stop: boolea
 }
 
 /** The tray's line for this computer's Space, and whether it offers Start; none when there is no Space here. */
-export function localTrayLine(v: LocalSpaceView | undefined): { status: "running" | "stopped" | "updating"; start: boolean } | undefined {
+export function localTrayLine(v: LocalSpaceView | undefined): { status: "running" | "silent" | "stopped" | "updating"; start: boolean } | undefined {
   if (!v || v.loading || v.kind === "none") return undefined;
   if (v.update.state === "updating") return { status: "updating", start: false };
-  return { status: v.running ? "running" : "stopped", start: localControls(v).start };
+  return { status: v.running ? "running" : v.silent ? "silent" : "stopped", start: localControls(v).start };
 }
 
 /** Whether a saved Space's address is the one this computer's own Server listens on. */
@@ -81,8 +83,8 @@ export function seenOwn(own: readonly string[], saved: readonly { id: string; ur
   return look.unitRuns ? [...new Set([...kept, ...there])] : kept.filter((id) => !there.includes(id));
 }
 
-/** Why this computer's own Space, managed by the client, does not answer: what the window says of it, with Start. */
-export type OwnDown = { state: "stopped"; error?: string } | { state: "starting" } | { state: "updating"; version: string };
+/** Why this computer's own Space, managed by the client, does not answer: what the window says of it, with Start, or Restart for one that runs and does not answer. */
+export type OwnDown = { state: "stopped"; error?: string } | { state: "silent"; error?: string } | { state: "starting" } | { state: "updating"; version: string };
 
 /**
  * A saved Space that cannot be reached, when it is the client's own Server here and is not running;
@@ -94,7 +96,7 @@ export function ownDown(conn: { id: string; url: string }, v: LocalSpaceView | u
   if (v.update.state === "updating") return { state: "updating", version: v.update.version };
   if (v.action === "start" || v.action === "restart") return { state: "starting" };
   if (v.running || v.action) return undefined;
-  return { state: "stopped", ...(v.error && (v.failed === "start" || v.failed === "restart") ? { error: v.error } : {}) };
+  return { state: v.silent ? "silent" : "stopped", ...(v.error && (v.failed === "start" || v.failed === "restart") ? { error: v.error } : {}) };
 }
 
 const isOwn = (conn: { id: string; url: string }, v: LocalSpaceView) => v.kind === "managed" && isOwnSpace(conn.url, v.port) && !!v.own?.includes(conn.id);

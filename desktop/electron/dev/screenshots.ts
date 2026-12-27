@@ -225,6 +225,8 @@ for (const theme of ["light", "dark"] as const) {
     await shot(`own-down-starting-${theme}`, { mode: "down", theme, drive: "own-down-starting", localSpace: own("never") });
     await shot(`own-down-failed-${theme}`, { mode: "down", theme, drive: "own-down-failed", localSpace: own("fails") });
     await shot(`own-down-start-${theme}`, { mode: "down", theme, drive: "own-down-start", localSpace: own("up") });
+    await shot(`own-silent-${theme}`, { mode: "down", theme, wait: 2500, localSpace: { ...own("never"), info: managed(release.version) } });
+    await shot(`settings-local-space-silent-${theme}`, { theme, route: "/settings/local-space", wait: 2000, localSpace: { info: managed(release.version) } });
     await shot(`own-down-line-${theme}`, { theme, drive: "own-down-line", stops: 9000, localSpace: { info: managed(release.version), start: "never" } });
     await shot(`own-down-other-${theme}`, { mode: "down", theme, drive: "own-down-other", localSpace: { info: { installed: true, running: false, root: "/Users/you/.ai-space/core", source: "checkout" }, saved: true } });
     await shot(`first-launch-installing-${theme}`, { mode: "none", theme, drive: "first-launch-install", localSpace: { info: nothing } });

@@ -72,7 +72,7 @@ export function Welcome() {
     body = (
       <>
         <button className="btn2 primary dk-start" onClick={local}>
-          {w.t("tryAgain")}
+          {w.t(scr.act)}
         </button>
         {lines.length > 0 && (
           <details className="dk-welcome-details">

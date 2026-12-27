@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FakeSpace, startFakeSpace } from "../../dev/fake-space.ts";
 import type { Clock } from "../core/first-launch.ts";
-import { isOwnSpace, localControls, LOCAL_LOADING, ownDown, seenOwn, startByHand } from "../shared/local-space.ts";
+import { isOwnSpace, localControls, LOCAL_LOADING, localTrayLine, ownDown, seenOwn, startByHand } from "../shared/local-space.ts";
 import { execProgram, LocalSpace, type LocalSpaceOptions, type LocalState, localView } from "./local-space.ts";
 
 // The stubs are shell scripts: a Windows runner has no /bin/sh to run them.
@@ -496,6 +496,15 @@ describe("a saved Space that cannot be reached", () => {
     expect(startByHand(at(url), v)).toBe(false);
   });
 
+  test("one that runs and does not answer is said to be that, with Restart and no Start", () => {
+    const silent = { ...v, silent: true };
+    expect(ownDown(at(url), silent)).toEqual({ state: "silent" });
+    expect(ownDown(at(url), { ...silent, action: "restart" })).toEqual({ state: "starting" });
+    expect(localControls(silent)).toMatchObject({ start: false, stop: true, restart: true });
+    expect(localTrayLine(silent)).toEqual({ status: "silent", start: false });
+    expect(localTrayLine(v)).toEqual({ status: "stopped", start: true });
+  });
+
   test("any other: a Space elsewhere has no hint, one here the client does not manage names the command", () => {
     expect(ownDown(at("https://space.example.com/"), v)).toBeUndefined();
     expect(startByHand(at("https://space.example.com/"), v)).toBe(false);
@@ -546,7 +555,12 @@ describe("what the window shows", () => {
     const v = localView(managedSt());
     expect(v).toMatchObject({ kind: "managed", running: true, version: "1.0.0", location: "/p", workspace: "/w", port: 8700, logs: "/w/logs/space.log", bundled: "1.1.0", update: { state: "available", version: "1.1.0" } });
     expect(localControls(v)).toEqual({ start: false, stop: true, restart: true, update: true, uninstall: true, install: false });
-    expect(localControls(localView(managedSt({ url: undefined, update: false })))).toMatchObject({ start: true, stop: false, update: false });
+    // Its unit runs, but nothing answers; then neither.
+    const down = managedSt({ url: undefined, update: false });
+    expect(localView(down)).toMatchObject({ running: false, silent: true });
+    down.info!.running = false;
+    expect(localView(down).silent).toBeUndefined();
+    expect(localControls(localView(down))).toMatchObject({ start: true, stop: false, update: false });
     // While something runs, nothing else is offered.
     expect(localControls(localView(managedSt(), { action: "stop" }))).toEqual({ start: false, stop: false, restart: false, update: false, uninstall: false, install: false });
     expect(localView(managedSt(), { update: { state: "deferred", version: "1.1.0", items: ["space/assistant"] } }).update).toEqual({ state: "deferred", version: "1.1.0", items: ["space/assistant"] });

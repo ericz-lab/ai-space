@@ -5,6 +5,7 @@ export const en = {
   localStatus: "Status",
   localIsRunning: "Running",
   localIsStopped: "Stopped",
+  localIsSilent: "Not answering",
   localNotInstalled: "Not installed",
   localChecking: "Checking…",
   localVersion: "Version",
@@ -45,6 +46,7 @@ export const en = {
   localNoneNoPayload: "There is no AI Space on this computer, and this copy of the app carries none to install.",
   localTrayRunning: "This computer's Space: running",
   localTrayStopped: "This computer's Space: stopped",
+  localTraySilent: "This computer's Space: not answering",
   localTrayUpdating: "This computer's Space: updating…",
   localTrayStart: "Start This Computer's Space",
 };
@@ -55,6 +57,7 @@ export const zh: Record<keyof typeof en, string> = {
   localStatus: "状态",
   localIsRunning: "运行中",
   localIsStopped: "已停止",
+  localIsSilent: "没有响应",
   localNotInstalled: "未安装",
   localChecking: "正在检查…",
   localVersion: "版本",
@@ -95,6 +98,7 @@ export const zh: Record<keyof typeof en, string> = {
   localNoneNoPayload: "这台电脑上没有 AI Space，而且这个应用副本没有自带可安装的版本。",
   localTrayRunning: "本机空间：运行中",
   localTrayStopped: "本机空间：已停止",
+  localTraySilent: "本机空间：没有响应",
   localTrayUpdating: "本机空间：正在更新…",
   localTrayStart: "启动本机空间",
 };

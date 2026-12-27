@@ -12,9 +12,9 @@ export type WelcomeScreen =
   | { kind: "start"; note: Key }
   /** Nothing the button could do: why, and what the person can. */
   | { kind: "blocked"; title: Key; body: Key; path?: string; act: "again" | "remote" }
-  | { kind: "failed"; title: Key; code?: number; tail: string[] };
+  | { kind: "failed"; title: Key; code?: number; tail: string[]; act: "tryAgain" | "localRestart" };
 
-const FAILED: Record<Extract<FirstLaunchView, { phase: "failed" }>["reason"], Key> = { payload: "installPayload", failed: "installFailed", silent: "installSilent", start: "installStartFailed" };
+const FAILED: Record<Extract<FirstLaunchView, { phase: "failed" }>["reason"], Key> = { payload: "installPayload", failed: "installFailed", silent: "installSilent", start: "installStartFailed", hangs: "ownSilentTitle" };
 
 export function welcomeScreen(fl: FirstLaunchView): WelcomeScreen {
   switch (fl.phase) {
@@ -25,10 +25,10 @@ export function welcomeScreen(fl: FirstLaunchView): WelcomeScreen {
     case "installing":
       return { kind: "busy", say: fl.starting ? "startingLocal" : "installTitle", value: fl.progress };
     case "failed":
-      return { kind: "failed", title: FAILED[fl.reason], ...(fl.code !== undefined ? { code: fl.code } : {}), tail: fl.tail };
+      return { kind: "failed", title: FAILED[fl.reason], ...(fl.code !== undefined ? { code: fl.code } : {}), tail: fl.tail, act: fl.reason === "hangs" ? "localRestart" : "tryAgain" };
     case "choose": {
       if (fl.found) return { kind: "start", note: "startConnects" };
-      if (fl.local === "managed") return { kind: "start", note: "startStarts" };
+      if (fl.local === "managed") return { kind: "start", note: fl.silent ? "startRestarts" : "startStarts" };
       const path = fl.detail ? { path: fl.detail } : {};
       if (fl.local === "source") return { kind: "blocked", title: "hereAlreadyTitle", body: "hereSourceBody", ...path, act: "again" };
       if (fl.local === "unknown") return { kind: "blocked", title: "hereUnknownTitle", body: "hereUnknownBody", ...path, act: "again" };

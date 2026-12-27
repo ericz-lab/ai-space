@@ -15,7 +15,7 @@
  */
 import { InstallProgress, type InstallOutcome } from "../core/first-launch.ts";
 import type { FirstLaunchView } from "../shared/state.ts";
-import type { LocalSpace, LocalState } from "./local-space.ts";
+import { isSilent, type LocalSpace, type LocalState } from "./local-space.ts";
 
 export type FirstLaunchOptions = {
   local: LocalSpace;
@@ -76,7 +76,7 @@ export class FirstLaunch {
 
   /** The welcome screen after a look: what its button will do, or why there is none. */
   private choose(st: LocalState): void {
-    this.set({ phase: "choose", found: !!st.url, local: st.kind, bundled: !!st.payload, ...(st.info?.root ? { detail: st.info.root } : {}) });
+    this.set({ phase: "choose", found: !!st.url, local: st.kind, bundled: !!st.payload, ...(st.kind === "managed" && isSilent(st) ? { silent: true } : {}), ...(st.info?.root ? { detail: st.info.root } : {}) });
   }
 
   /** Looks, and does nothing with what it finds. */
@@ -127,7 +127,7 @@ export class FirstLaunch {
         this.choose(st);
         return { ok: false, reason: "failed", tail: [] };
       }
-      if (st.kind === "managed") return await this.start(still);
+      if (st.kind === "managed") return await this.start(still, isSilent(st));
       if (!st.payload) {
         this.choose(st);
         return { ok: false, reason: "payload", tail: [] };
@@ -141,15 +141,19 @@ export class FirstLaunch {
     }
   }
 
-  private async start(still: () => boolean): Promise<InstallOutcome> {
+  /**
+   * One that runs and does not answer may still be coming up: by itself the client only waits for it
+   * (a start leaves a running unit alone); a click restarts it.
+   */
+  private async start(still: () => boolean, restart = false): Promise<InstallOutcome> {
     this.set({ phase: "connecting", starting: true });
-    const r = await this.o.local.start();
+    const r = await (restart ? this.o.local.restart() : this.o.local.start());
     if (r.ok && r.state.url) {
       await this.found({ ...r.state, url: r.state.url }, still);
       return { ok: true, url: r.state.url };
     }
     const tail = r.ok ? [] : (r.tail ?? [r.error]);
-    this.set({ phase: "failed", reason: "start", tail });
+    this.set({ phase: "failed", reason: !r.ok && r.silent ? "hangs" : "start", tail });
     return { ok: false, reason: "failed", tail };
   }
 

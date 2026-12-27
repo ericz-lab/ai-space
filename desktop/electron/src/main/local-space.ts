@@ -526,6 +526,9 @@ export class LocalSpace {
   }
 }
 
+/** The unit runs, but nothing answers. */
+export const isSilent = (st: LocalState): boolean => st.info?.running === true && !st.url;
+
 /** What the window and the tray show of one look, with the update and action the feature tracks. */
 export function localView(st: LocalState, o: { update?: LocalUpdate; action?: LocalSpaceView["action"]; error?: string; failed?: LocalSpaceView["action"]; own?: readonly string[] } = {}): LocalSpaceView {
   const info = st.info;
@@ -533,6 +536,7 @@ export function localView(st: LocalState, o: { update?: LocalUpdate; action?: Lo
   return {
     kind: st.kind,
     running: !!st.url,
+    ...(st.kind === "managed" && isSilent(st) ? { silent: true } : {}),
     ...(st.version ? { version: st.version } : {}),
     ...(info?.prefix ? { location: info.prefix } : info?.root ? { location: info.root } : {}),
     ...(info?.installed || st.kind === "foreign" ? { workspace: info?.workspace } : {}),

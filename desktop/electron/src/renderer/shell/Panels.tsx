@@ -16,7 +16,7 @@ import { hostOf } from "../../core/url.ts";
 import { spaceOrigin } from "../../shared/scheme.ts";
 import type { Connection, SpaceStatus } from "../../shared/state.ts";
 import { ago, space, useShell } from "./bridge.ts";
-import { ownLine, startOwn, UnreachableCard, useOwnDown } from "./Unreachable.tsx";
+import { ownLine, UnreachableCard, useOwnDown } from "./Unreachable.tsx";
 
 export function Panels({ shown, onDrawn }: { shown: boolean; onDrawn: () => void }) {
   const { s } = useShell();
@@ -72,9 +72,9 @@ function StatusCard({ conn, status }: { conn: Connection; status: SpaceStatus })
     return (
       <div className="dk-banner" role="status">
         <span>{mine ? mine.say : w.t("lastKnownBanner", { name: conn.name, when: ago(w.lang, status.lastKnownAt) })}</span>
-        {(!mine || mine.start) && (
-          <button className="btn2" onClick={mine ? startOwn : retry}>
-            {w.t(mine ? "localStart" : "retry")}
+        {(!mine || mine.act) && (
+          <button className="btn2" onClick={mine ? mine.run : retry}>
+            {mine ? mine.act : w.t("retry")}
           </button>
         )}
       </div>
