@@ -425,6 +425,17 @@ cases:
       - gone: .tk-latest
       - js: Math.abs(document.querySelector(".tk-scroll").scrollHeight - document.querySelector(".tk-scroll").clientHeight - document.querySelector(".tk-scroll").scrollTop) < 2
 
+  - id: shell-phone-search
+    title: Search on a phone ends where the screen does, so its last hit can be reached
+    tags: [shell, phone]
+    steps:
+      - viewport: 375
+      - goto: /
+      - click: role=button[name="Open navigation"]
+      - click: role=button[name="Search"]
+      - see: .sh-search
+      - js: Math.abs(document.querySelector(".sh-search").getBoundingClientRect().bottom - innerHeight) < 1
+
   - id: shell-phone-long-link
     title: Nothing in a reply moves the phone transcript sideways; code and tables scroll in their own boxes
     tags: [shell, phone, chat]

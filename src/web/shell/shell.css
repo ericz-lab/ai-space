@@ -248,6 +248,11 @@
 .sh-found .sh-label small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--muted); }
 .sh-found mark { background: none; color: var(--text); font-weight: 600; }
 .sh-found-none { margin: 0; padding: 24px 16px; text-align: center; color: var(--muted); }
+@media (max-width: 640px) {
+  /* A window fills a phone's screen; this one starts lower, and ends where the screen does. */
+  .overlay > .win.sh-search { height: calc(100% - 8dvh / var(--sh-zoom)); }
+  .sh-found { padding-bottom: calc(4px + var(--safe-bottom)); }
+}
 
 /* The old windows as pages: no frame of their own, their content at a readable width. */
 .win.win-embedded { flex: 1; width: 100%; height: auto; min-height: 0; max-width: none; max-height: none; border: 0; border-radius: 0; box-shadow: none; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
