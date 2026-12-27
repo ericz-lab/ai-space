@@ -3,8 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apiCost } from "./anthropic-api.ts";
-import { chatArgs, cliArgs, cliEnv, createClaudeCode, filesNote, parseCliOutput, readStreamLine, remoteCommand, reportedError } from "./claude-code.ts";
+import { chatArgs, chatExtraArgs, cliArgs, cliEnv, createClaudeCode, filesNote, parseCliOutput, readStreamLine, remoteCommand, reportedError } from "./claude-code.ts";
 import { fakeModelBin } from "./testing.ts";
+import { parseRuntimesYaml } from "./config.ts";
 import type { ClaudeCodeSpec, CompleteInput } from "./types.ts";
 import { WINDOWS } from "../testing.ts";
 
@@ -361,6 +362,35 @@ describe("chatArgs", () => {
       "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", "opus", "--resume", "abc12345", "--permission-mode", "acceptEdits", "--append-system-prompt", "S", "--allowedTools", "Read,Bash(ls *)", "--z",
     ]);
     expect(chatArgs({ message: "hi", cwd: "/x", permissionMode: "root" })).not.toContain("--permission-mode");
+  });
+
+  test("a chat runs without the tools that make pages on claude.ai, unless the runtime keeps them", () => {
+    expect(chatExtraArgs({ chatArgs: ["--z"] })).toEqual(["--disallowedTools", "Artifact,mcp__claude_ai_Claude_Docs", "--z"]);
+    expect(chatExtraArgs({ chatArgs: ["--z"], claudeAiPages: true })).toEqual(["--z"]);
+  });
+
+  test("both kinds of chat turn start the CLI that way, by what runtimes.yaml says", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "space-claude-args-"));
+    try {
+      const cli = join(dir, "cli.ts");
+      const out = join(dir, "argv.json");
+      await Bun.write(cli, `await Bun.write(${JSON.stringify(out)}, JSON.stringify(process.argv.slice(2)));`);
+      const started = async (yaml: string, interactive: boolean): Promise<string[]> => {
+        const own = parseRuntimesYaml(`runtimes:\n  claude:\n    kind: claude-code\n${yaml}`, {}).config.runtimes[0] as ClaudeCodeSpec;
+        const rt = createClaudeCode({ ...own, bin: [process.execPath, cli] });
+        await new Promise<void>((done) => void rt.chat({ message: "hi", cwd: dir, env: process.env, interactive }, { onEvent: () => {}, onFinish: () => done() }));
+        await rt.closeLive?.();
+        return await Bun.file(out).json();
+      };
+      for (const interactive of [false, true]) {
+        const args = await started("", interactive);
+        expect(args[args.indexOf("--disallowedTools") + 1]).toBe("Artifact,mcp__claude_ai_Claude_Docs");
+        expect(await started("    claudeAiPages: true\n", interactive)).not.toContain("--disallowedTools");
+      }
+      expect(() => parseRuntimesYaml("runtimes:\n  claude:\n    kind: claude-code\n    claudeAiPages: always\n", {})).toThrow("claudeAiPages must be boolean");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   test("a fork resumes the session with --fork-session, so the CLI copies it under a new id", () => {

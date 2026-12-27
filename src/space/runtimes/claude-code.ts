@@ -150,8 +150,8 @@ export function createClaudeCode(spec: ClaudeCodeSpec & { models?: TierModels },
       }
       const turn: ChatTurn = spec.gatewayUrl || space ? { ...original, env: r.env(original.env) } : original;
       const priced = r.run ? turnCosts(deps.gateway!, r.run) : undefined;
-      if (turn.interactive) return live.run(turn, cb, () => new ClaudeLive(r.bin, turn, spec.chatArgs, undefined, fingerprint, priced));
-      return chatStream([...r.bin, ...chatArgs(turn, spec.chatArgs)], turn, priced ? { ...cb, onEvent: (line) => cb.onEvent(priced(line)) } : cb);
+      if (turn.interactive) return live.run(turn, cb, () => new ClaudeLive(r.bin, turn, chatExtraArgs(spec), undefined, fingerprint, priced));
+      return chatStream([...r.bin, ...chatArgs(turn, chatExtraArgs(spec))], turn, priced ? { ...cb, onEvent: (line) => cb.onEvent(priced(line)) } : cb);
     },
 
     closeLive: () => live.closeAll(),
@@ -439,6 +439,17 @@ export function agentArgs(run: Pick<AgentRun, "model" | "permissionMode" | "allo
 }
 
 // ---------------------------------------------------------------- chat
+
+/**
+ * Claude Code's own ways to put a page on claude.ai: the Artifact tool and the Claude Docs connector.
+ * Left on, a chat takes them before W-Pages, and the work leaves this machine (docs/pages.md#when-an-agent-publishes).
+ */
+const CLAUDE_AI_PAGE_TOOLS = ["Artifact", "mcp__claude_ai_Claude_Docs"] as const;
+
+/** What the runtime adds to every chat turn: those tools off unless runtimes.yaml keeps them, then its own `chatArgs`. Exported for tests. */
+export function chatExtraArgs(spec: Pick<ClaudeCodeSpec, "chatArgs" | "claudeAiPages">): string[] {
+  return [...(spec.claudeAiPages ? [] : ["--disallowedTools", CLAUDE_AI_PAGE_TOOLS.join(",")]), ...spec.chatArgs];
+}
 
 /**
  * Arguments after the binary; exported for tests. The message travels on stdin (`chatInput`): as an

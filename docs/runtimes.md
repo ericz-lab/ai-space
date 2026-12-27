@@ -46,6 +46,7 @@ runtimes:
     ssh: box                     # optional: answers borrow that machine's login
     bin: /usr/local/bin/claude   # optional: the CLI command (string or list); default claude
     chatArgs: [--foo]            # optional: appended to every chat turn
+    claudeAiPages: true          # optional: chats keep the tools that make pages on claude.ai; default false
     gateway: space               # optional: answer through a model gateway: space or an address (docs/model-gateway.md)
   api:
     kind: anthropic-api
@@ -109,6 +110,8 @@ The `acp` app advertises `promptCapabilities.image` for an image-capable route; 
 `dsh --profile headless --dump-config` (and `dsh --profile acp --dump-config`) shows the composed rows. Models are named as the harness names them (`deepseek-flash`, `deepseek-v4-pro`); `provider:model` selects another provider the harness has configured.
 
 A runtime whose key variable is empty is skipped with a warning at boot rather than failing it, so a space keeps running when one login is missing. `default` must name a runtime that remains.
+
+A chat on Claude Code runs without its Artifact tool and without the Claude Docs connector (`--disallowedTools`): both make pages on claude.ai, and with them on, Claude takes them before W-Pages ([pages.md](pages.md#when-an-agent-publishes)). `claudeAiPages: true` on the runtime keeps them. Scheduled agent tasks, and a session a person starts in a terminal, are not changed.
 
 Without the file, the space has the one Claude Code runtime the `SPACE_MODEL_*` and `SPACE_CHAT_*` variables describe, as every space had before the file existed: `SPACE_MODEL_SSH_HOST` is its `ssh`, `SPACE_MODEL_BIN` (or `SPACE_CHAT_BIN`) its `bin`, `SPACE_CHAT_ARGS` its `chatArgs`; `SPACE_MODEL_API_KEY` adds an `api` runtime and makes it the default for answers. Chat and agent tasks always use the `claude` runtime in that shape.
 

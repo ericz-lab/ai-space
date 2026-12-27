@@ -17,6 +17,7 @@ import { isFields, optionalTrimmed as optionalString } from "../decode.ts";
  *       ssh: box                  # optional: answers borrow that machine's login
  *       bin: /usr/local/bin/claude   # optional: the CLI command, string or list
  *       chatArgs: [--foo]         # optional: appended to every chat turn
+ *       claudeAiPages: true       # optional: chats keep the tools that make pages on claude.ai; default false
  *     glm:
  *       kind: claude-code
  *       gateway: http://127.0.0.1:4000   # optional: answers through a model gateway: space (the built-in
@@ -186,7 +187,7 @@ function parseMachines(raw: unknown): MachineSpec[] {
 function parseSpec(name: string, kind: RuntimeKind, raw: Record<string, unknown>, env: Record<string, string | undefined>): RuntimeSpec | { warning: string } {
   const ctx = `${RUNTIMES_FILE}: runtime ${name}`;
   const allowed: Record<RuntimeKind, string[]> = {
-    "claude-code": ["kind", "ssh", "bin", "chatArgs", "magpie", "gateway"],
+    "claude-code": ["kind", "ssh", "bin", "chatArgs", "claudeAiPages", "magpie", "gateway"],
     "anthropic-api": ["kind", "apiKeyEnv", "url", "gateway"],
     "deepseek-harness": ["kind", "ssh", "bin", "home", "profile", "liveProfile", "provider"],
     "codex-cli": ["kind", "ssh", "bin", "streamCompletions"],
@@ -214,7 +215,8 @@ function parseSpec(name: string, kind: RuntimeKind, raw: Record<string, unknown>
       // A file from before still starts: the runtime stays, so what names it (default, fallback) holds, and its calls say what to write.
       const retired = gateway === "magpie";
       if (gateway !== undefined && !space && !retired && !validGatewayUrl(gateway)) throw new Error(`${ctx}: gateway must be space or a gateway's address, such as http://127.0.0.1:4000`);
-      return { name, kind, bin: command(raw.bin, `${ctx}: bin`), ...(sshHost ? { sshHost } : {}), chatArgs: command(raw.chatArgs, `${ctx}: chatArgs`), ...(space ? { gateway: "space" as const } : retired ? { gatewayProblem: RETIRED_GATEWAY_NAME } : gateway ? { gatewayUrl: gateway } : {}) };
+      if (raw.claudeAiPages !== undefined && typeof raw.claudeAiPages !== "boolean") throw new Error(`${ctx}: claudeAiPages must be boolean`);
+      return { name, kind, bin: command(raw.bin, `${ctx}: bin`), ...(sshHost ? { sshHost } : {}), chatArgs: command(raw.chatArgs, `${ctx}: chatArgs`), ...(raw.claudeAiPages ? { claudeAiPages: true } : {}), ...(space ? { gateway: "space" as const } : retired ? { gatewayProblem: RETIRED_GATEWAY_NAME } : gateway ? { gatewayUrl: gateway } : {}) };
     }
     case "anthropic-api": {
       const gateway = optionalString(raw.gateway, `${ctx}: gateway`);
