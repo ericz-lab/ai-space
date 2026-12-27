@@ -90,6 +90,12 @@ type Target = { id: string; provider: GatewayProvider; model: string };
 
 type Body = { kind: "json"; value: Record<string, unknown> } | { kind: "form"; value: FormData };
 
+/** An allowance that is used up, and not back within the minutes a caller would keep asking. */
+function spent(error: string, now: number): boolean {
+  const { kind, resetsAt } = classifyFailure(error, now);
+  return kind === "quota" && (resetsAt === undefined || resetsAt - now > 3 * 60_000);
+}
+
 /** Claude Code names itself so in every request it makes. */
 const isClaudeCode = (req: Request): boolean => /^claude-cli\//.test(req.headers.get("user-agent") ?? "");
 
@@ -418,9 +424,12 @@ export class ModelGateway {
       if (i < plan.targets.length - 1) this.log(`${t.id} failed (${failure.kind}); trying ${plan.targets[i + 1]!.id}`);
     }
     this.traces.note(run, { tried, error: lastError || "aborted" });
-    // Claude Code takes a 401 for its own sign-in: it asks again for minutes, then says "Please run /login". It is told
-    // whose key was refused, as an error it does not repeat.
-    if (last?.status === 401 && isClaudeCode(req)) return this.refuse(op, 400, `${last.served}: ${KEY_REFUSED} (${lastError})`);
+    // Claude Code asks again for minutes on a 401, which it takes for its own sign-in ("Please run /login"), and on a
+    // 429, also one of an allowance that is used up. It is told of both as an error it does not repeat.
+    if (last && isClaudeCode(req)) {
+      if (last.status === 401) return this.refuse(op, 400, `${last.served}: ${KEY_REFUSED} (${lastError})`);
+      if (last.status === 429 && spent(lastError, this.now())) return this.refuse(op, 400, `${last.served}: ${lastError}`);
+    }
     // Every provider refused: the last refusal goes back as the provider wrote it.
     if (last) return new Response(last.bytes, { status: last.status, headers: downstreamHeaders(last.headers, last.served) });
     if (req.signal.aborted) return this.refuse(op, 499, "the caller went away");

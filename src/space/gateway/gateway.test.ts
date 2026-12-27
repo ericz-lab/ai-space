@@ -358,6 +358,21 @@ describe("failover", () => {
     expect(classifyFailure(`API Error: 400 ${said}`)).toEqual({ kind: "auth" });
   });
 
+  test("Claude Code does not repeat a used-up allowance; a short rate limit stays a 429 it waits out", async () => {
+    let message = "You have reached your usage limit for this week, it resets in 3 hours";
+    const a = vendor(() => json({ error: { type: "rate_limit_error", message } }, 429));
+    started.push(a);
+    const { post } = serve(`providers:\n  a: { messages: '${a.url}' }\n`);
+    const cli = () => post("/v1/messages", { model: "a/x", messages: [] }, { "user-agent": "claude-cli/2.1.99 (external, cli)" });
+    const no = await cli();
+    expect(no.status).toBe(400);
+    expect(classifyFailure(((await no.json()) as { error: { message: string } }).error.message).kind).toBe("quota");
+    message = "Rate limit reached: 60 requests per minute";
+    expect((await cli()).status).toBe(429);
+    message = "usage limit reached, resets in 60s";
+    expect((await cli()).status).toBe(429);
+  });
+
   test("a run keeps the member that first answered; a request with its thinking blocks goes to no other", async () => {
     let aDown = false;
     const a = vendor(() => (aDown ? json({ error: { message: "overloaded" } }, 529) : json(message("a"))));
