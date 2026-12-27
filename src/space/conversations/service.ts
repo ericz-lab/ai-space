@@ -31,7 +31,8 @@ export type ConversationsOptions = {
   patchTopic: (topic: Topic, patch: { title?: string; archived?: boolean }) => unknown;
   develop: Pick<DevelopStore, "sessions" | "session" | "updateSession">;
   developService: Pick<DevelopService, "updateSession">;
-  peers?: PeerConversations;
+  peers?: Pick<PeerConversations, "read" | "patch" | "onChange" | "attend" | "spaceOf">;
+  spaceId?: string;
   /** The conversations apps started (docs/talks.md), by id. */
   origins?: () => ReadonlyMap<string, NonNullable<ConversationView["from"]>>;
   /** Ask a model for a chat's title (names.ts); absent: the first message stays the title. */
@@ -51,6 +52,13 @@ export class ConversationError extends Error {
   ) {
     super(message);
   }
+}
+
+// The other Space can match the run before a session exists, then the session across later turns.
+// A peer list need not disclose the destination, agent or runtime session identifiers.
+function childKeys(space: string, agent: string, session: string | null, run: string | null): string[] {
+  const key = (kind: string, id: string) => new Bun.CryptoHasher("sha256").update(JSON.stringify([space, agent, kind, id])).digest("hex");
+  return [...(session ? [key("session", session)] : []), ...(run ? [key("run", run)] : [])];
 }
 
 const TITLE_MAX = 80;
@@ -129,6 +137,19 @@ export class ConversationService {
   list(opts: { archived?: boolean } = {}): ConversationList {
     const peers = this.opts.peers?.read() ?? { conversations: [], machines: [] };
     const shown = [...this.local(), ...peers.conversations].filter((c) => opts.archived || !c.archived);
+    // Match only rows already visible here. Never persist a peer's claim as a local parent.
+    const parents = new Map<string, string>();
+    for (const row of shown) {
+      for (const key of row.childKeys ?? []) if (!parents.has(key)) parents.set(key, row.id);
+      delete row.childKeys;
+    }
+    if (parents.size) for (const row of shown) {
+      if (row.source !== "chat" || row.parentId) continue;
+      const space = row.machine ? this.opts.peers?.spaceOf(row.machine) : this.opts.spaceId;
+      if (!space) continue;
+      const parent = childKeys(space, row.agent, row.sid, row.runId).map((key) => parents.get(key)).find(Boolean);
+      if (parent && parent !== row.id) row.railParentId = parent;
+    }
     return { ok: true, conversations: shown.sort((a, b) => b.lastActiveAt - a.lastActiveAt), machines: peers.machines };
   }
 
@@ -161,20 +182,28 @@ export class ConversationService {
   /** The children delegations started, under the conversation that started them; a parent found is kept on the row. */
   private link(views: ConversationView[]): void {
     const orphans = views.filter((v) => v.source === "chat" && v.parentId === null);
-    if (!orphans.length) return;
+    if (!orphans.length && !this.opts.peers) return;
     const links = this.store.links();
     if (!links.length) return;
     const key = (agent: string, session: string | null) => (session ? `${agent}\n${session}` : "");
     const at = (of: ConversationView[]) => new Map(of.flatMap((v): [string, ConversationView][] => [...(v.sid ? [[key(v.agent, v.sid), v] as [string, ConversationView]] : []), ...(v.runId ? [[v.runId, v] as [string, ConversationView]] : [])]));
     const children = at(orphans);
     const all = at(views);
+    const byId = new Map(views.map((v) => [v.id, v]));
     const find = (map: Map<string, ConversationView>, agent: string, session: string | null, run: string | null) => map.get(key(agent, session)) ?? map.get(run ?? "");
     for (const l of links) {
-      const child = find(children, l.toAgent, l.toSession, l.runId);
-      if (!child || child.parentId) continue;
+      const child = l.toMachine ? undefined : find(children, l.toAgent, l.toSession, l.runId);
+      if (!l.toMachine && (!child || child.parentId)) continue;
       const owner = this.store.owner(l.fromAgent, l.fromSession, l.fromRun);
       const parent = owner ? this.store.byRef(owner.source, owner.ref)?.id : find(all, l.fromAgent, l.fromSession, l.fromRun)?.id;
-      if (!parent || parent === child.id) continue;
+      if (!parent) continue;
+      if (l.toMachine) {
+        const space = this.opts.peers?.spaceOf(l.toMachine);
+        const row = byId.get(parent);
+        if (row && space) (row.childKeys ??= []).push(...childKeys(space, l.toAgent, l.toSession, l.runId));
+        continue;
+      }
+      if (!child || parent === child.id) continue;
       child.parentId = parent;
       this.store.patch(child.id, { parentId: parent });
     }

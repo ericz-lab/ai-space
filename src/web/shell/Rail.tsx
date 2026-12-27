@@ -16,7 +16,7 @@ import { RAIL_WIDTH, clampRail } from "./interface-rules.ts";
 import Parts from "./Parts.tsx";
 import { type MenuItem, type OpenMenu, rowKeys, useHold } from "./RailMenu.tsx";
 import { type Route, routeHash } from "./route.ts";
-import { type Mark, PIN_ROWS, RAIL_ROWS, markOf, moveRef, railConversations, somethingWaits } from "./shell-rules.ts";
+import { type Mark, PIN_ROWS, RAIL_ROWS, markOf, moveRef, railRows, somethingWaits } from "./shell-rules.ts";
 import { talkTitle } from "./talk-title.ts";
 import UpdatePill from "./UpdatePill.tsx";
 import { stored } from "../storage.ts";
@@ -75,7 +75,7 @@ export function Rail(p: RailProps) {
   const [width, setWidth] = useState<number | null>(null);
   const [said, setSaid] = useState("");
   const [drag, setDrag] = useState<{ ref: string; to: number } | null>(null);
-  const talks = railConversations(conversations);
+  const talks = railRows(conversations);
   // Many pinned entries: a part of them in a list of its own that scrolls, or all when opened.
   const [allPins, setAllPins] = useState(() => stored.get(PINS_KEY) === "all");
   const long = !p.narrow && p.pins.length > PIN_ROWS + 2;
@@ -183,10 +183,11 @@ export function Rail(p: RailProps) {
           <>
             <h2 className="sh-quiet">{t("shell.recent")}</h2>
             <ul className="sh-rows" aria-label={t("shell.recent")}>
-              {talks.slice(0, limit).map((c) => (
+              {talks.slice(0, limit).map(({ talk: c, depth }) => (
                 <TalkRow
                   key={c.id}
                   talk={c}
+                  depth={depth}
                   mark={markOf(c, conversations)}
                   current={route.at === "talk" && route.id === c.id}
                   offline={!!c.machine && offline.has(c.machine)}
@@ -347,8 +348,9 @@ function PinRow({ entry: e, narrow, badge, current, dragged, onOpen, onMenu, onM
   );
 }
 
-function TalkRow({ talk: c, mark, current, offline, onOpen, onMenu, renaming, onRename }: {
+function TalkRow({ talk: c, depth, mark, current, offline, onOpen, onMenu, renaming, onRename }: {
   talk: ConversationView;
+  depth: number;
   mark: Mark;
   current: boolean;
   offline: boolean;
@@ -367,14 +369,16 @@ function TalkRow({ talk: c, mark, current, offline, onOpen, onMenu, renaming, on
     if (was.current && !renaming && document.activeElement === document.body) row.current?.focus({ preventScroll: true });
     was.current = renaming;
   }, [renaming]);
+  const indent = depth ? { marginInlineStart: Math.min(depth, 4) * 16 } : undefined;
   if (renaming) return (
-      <li className="sh-row">
+      <li className="sh-row" style={indent}>
         <RenameBox title={talkTitle(c)} onDone={onRename} />
       </li>
     );
   return (
-    <li className={`sh-row${offline ? " offline" : ""}`} title={offline && c.machine ? t("shell.offline", { name: c.machine }) : c.title} {...hold}>
+    <li style={indent} aria-level={depth + 1} className={`sh-row${offline ? " offline" : ""}`} title={offline && c.machine ? t("shell.offline", { name: c.machine }) : c.title} {...hold}>
       <a ref={row} className={`sh-row-main talk${mark === "new" || mark === "failed" ? " unread" : ""}`} href={routeHash({ at: "talk", id: c.id })} aria-current={current ? "page" : undefined} draggable={false} onClick={(e) => plainClick(e, onOpen)}>
+        {depth > 0 && <span className="sh-branch" aria-hidden="true" />}
         <span className="sh-label">{title}</span>
         {c.machine && <span className="sh-machine">{c.machine}</span>}
         <StateMark mark={mark} />

@@ -217,7 +217,7 @@ The first step does not fold anything in. `conversations` (`src/space/conversati
 - **Id.** Given at boot to what was there before, and to a new chat the moment its turn starts, before the runtime named a session. It stays through every session id a runtime reports. The chat routes answer with it in `x-conversation-id` and take it as `conversationId`, which decides over a `sessionId` sent with it.
 - **What is left out.** A session that a topic, a group or a Develop session shows is not listed as a chat too. A Developer session without its Develop session is what is left of a removed one, and is not listed. Nothing else is hidden: a turn an app started carries no mark that would tell it from a person's.
 - **State.** `needs-you` while an approval waits, `working`, `failed`, `done` until read, `idle`. At boot a turn the last process left running reads as `failed` and unread.
-- **Children.** `parentId` comes from `delegations` on this machine, and is kept once found.
+- **Children.** `parentId` comes from `delegations` on this machine, and is kept once found. Recent indents children below their parent and orders each family by its highest pinned or most recent member. A missing or archived parent leaves the child at the top level. For cross-machine delegations, peer lists carry opaque keys derived from the destination Space id, agent and run or session. The merged list matches visible rows and sets `railParentId` for display only. This requires updated servers on both ends.
 
 | Route | |
 | --- | --- |
@@ -372,6 +372,5 @@ Phase 5 is part of the work, not a clean-up for later. Two shells kept side by s
 
 These are the person's to decide. The first option is what this document assumes.
 
-1. **How children look in the rail.** Only inside their parent, or also as indented rows under it?
-2. **Orders by voice.** Routed to an existing conversation by the topic model, or always a new conversation?
-3. **App conversations and code.** Always a child, or allow small edits directly in `app-src/` for apps made here?
+1. **Orders by voice.** Routed to an existing conversation by the topic model, or always a new conversation?
+2. **App conversations and code.** Always a child, or allow small edits directly in `app-src/` for apps made here?

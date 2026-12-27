@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { DecodeError, decodeValue } from "../../space/decode.ts";
-import { type Led, MAX_PANES, NO_PANE, type Panes, canFrame, frameHref, isPackage, markOf, mergeRail, moveRef, namesChat, oldAddress, orderFocus, paneKey, panes, railConversations, saysStay, somethingWaits, startWith, withBegun, withPane, withTab, withoutTab } from "./shell-rules.ts";
+import { type Led, MAX_PANES, NO_PANE, type Panes, canFrame, frameHref, isPackage, markOf, mergeRail, moveRef, namesChat, oldAddress, orderFocus, paneKey, panes, railConversations, railRows, saysStay, somethingWaits, startWith, withBegun, withPane, withTab, withoutTab } from "./shell-rules.ts";
 import { BUILTINS } from "../screens.ts";
 import { parseRoute, routeHash } from "./route.ts";
 import { agent, talk } from "./test-lists.ts";
 
-test("the rail lists the pinned first, then the newest, without archived ones and children", () => {
+test("recent suggestions list pinned roots first, the rail nests children", () => {
   const all = [
     talk("old", { lastActiveAt: 1 }),
     talk("new", { lastActiveAt: 9 }),
@@ -14,7 +14,19 @@ test("the rail lists the pinned first, then the newest, without archived ones an
     talk("child", { parentId: "old", lastActiveAt: 30 }),
     talk("orphan", { parentId: "not-listed", lastActiveAt: 5 }),
   ];
+  expect(railRows(all).map(({ talk, depth }) => [talk.id, depth])).toEqual([["kept", 0], ["old", 0], ["child", 1], ["new", 0], ["orphan", 0]]);
   expect(railConversations(all).map((c) => c.id)).toEqual(["kept", "new", "orphan", "old"]);
+});
+
+test("nested delegations across machines stay together and cycles terminate", () => {
+  const rows = railRows([
+    talk("local", { railParentId: "mac/root", lastActiveAt: 10 }),
+    talk("grand", { parentId: "local" }),
+    talk("mac/root", { machine: "mac" }),
+    talk("x", { parentId: "y" }), talk("y", { parentId: "x" }),
+    talk("hidden", { archived: true }), talk("visible", { parentId: "hidden" }),
+  ]);
+  expect(rows.map(({ talk, depth }) => [talk.id, depth])).toEqual([["mac/root", 0], ["local", 1], ["grand", 2], ["x", 0], ["y", 1], ["visible", 0]]);
 });
 
 test("a peer's child is found under its parent, whose id carries the machine", () => {

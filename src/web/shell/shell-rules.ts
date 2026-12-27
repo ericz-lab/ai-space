@@ -24,9 +24,9 @@ export const RAIL_ROWS = 30;
 /** Pinned entries the rail shows of a longer list, before "Show all". */
 export const PIN_ROWS = 6;
 
-const parentKey = (c: ConversationView) => (c.parentId && c.machine && !c.parentId.startsWith(`${c.machine}/`) ? `${c.machine}/${c.parentId}` : c.parentId);
+const parentKey = (c: ConversationView) => c.railParentId ?? (c.parentId && c.machine && !c.parentId.startsWith(`${c.machine}/`) ? `${c.machine}/${c.parentId}` : c.parentId);
 
-/** A conversation's mark; a child that waits for the person marks its parent, since the rail does not list it. */
+/** A conversation's mark; a child that waits for the person marks its parent, even when the child is below the fold. */
 export function markOf(c: ConversationView, all: ConversationView[]): Mark {
   if (c.state === "needs-you" || all.some((x) => x.state === "needs-you" && !x.archived && parentKey(x) === c.id)) return "needs-you";
   if (c.state === "working") return c.state;
@@ -35,12 +35,50 @@ export function markOf(c: ConversationView, all: ConversationView[]): Mark {
   return c.unread || c.state === "done" ? "new" : null;
 }
 
-/** What the rail lists: no archived ones and no children (their parent shows them), pinned first, then the newest. */
+/** Recent search suggestions are the top-level conversations. */
 export function railConversations(all: ConversationView[]): ConversationView[] {
   const ids = new Set(all.map((c) => c.id));
   return all
     .filter((c) => !c.archived && !ids.has(parentKey(c) ?? ""))
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastActiveAt - a.lastActiveAt);
+}
+
+/** Keep a family together at the position of its most recent or pinned member. Missing parents
+ * leave a root. Walk iteratively so malformed peer chains cannot overflow the stack or loop. */
+export function railRows(all: ConversationView[]): { talk: ConversationView; depth: number }[] {
+  const ordered = all.filter((c) => !c.archived).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.lastActiveAt - a.lastActiveAt);
+  const byId = new Map(ordered.map((c) => [c.id, c]));
+  const children = new Map<string, ConversationView[]>();
+  for (const c of ordered) {
+    const parent = parentKey(c);
+    if (!parent || !byId.has(parent)) continue;
+    const group = children.get(parent) ?? [];
+    group.push(c);
+    children.set(parent, group);
+  }
+  const rows: { talk: ConversationView; depth: number }[] = [];
+  const seen = new Set<string>();
+  for (const c of ordered) {
+    if (seen.has(c.id)) continue;
+    let root = c;
+    const path = new Set<string>();
+    while (!path.has(root.id)) {
+      path.add(root.id);
+      const parent = byId.get(parentKey(root) ?? "");
+      if (!parent) break;
+      root = parent;
+    }
+    const stack = [{ talk: root, depth: 0 }];
+    while (stack.length) {
+      const row = stack.pop()!;
+      if (seen.has(row.talk.id)) continue;
+      seen.add(row.talk.id);
+      rows.push(row);
+      const kids = children.get(row.talk.id) ?? [];
+      for (let i = kids.length - 1; i >= 0; i--) stack.push({ talk: kids[i]!, depth: row.depth + 1 });
+    }
+  }
+  return rows;
 }
 
 /** Whether something waits for the person: the amber dot on a phone's menu button. */

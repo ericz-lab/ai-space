@@ -1133,6 +1133,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     develop: developStore,
     developService: develop,
     peers: conversationPeers,
+    spaceId: packageStore.spaceId,
     // Like a Develop session's title: a basic-tier call the Space's budget can refuse.
     askTitle: async (prompt) => answerText(await spaceCall(model, { prompt, system: TITLE_SYSTEM, model: spaceModel(TITLE_TAG), mode: "slim", tag: TITLE_TAG, tools: [], timeoutMs: 20_000, maxTokens: 60, thinking: 0 }, { budget: true })),
   });

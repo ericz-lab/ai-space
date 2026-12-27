@@ -72,7 +72,7 @@ export type ConversationRow = {
 /** The topic or Develop session a chat session belongs to. */
 export type Owner = { source: "topic" | "develop"; ref: number };
 /** A delegation on this machine: who started which session. */
-export type Link = { fromAgent: string; fromSession: string | null; fromRun: string | null; toAgent: string; toSession: string | null; runId: string | null };
+export type Link = { toMachine: string; fromAgent: string; fromSession: string | null; fromRun: string | null; toAgent: string; toSession: string | null; runId: string | null };
 
 const COLUMN = { sid: "sid", title: "title", titled: "titled", state: "state", runId: "run_id", unread: "unread", pinned: "pinned", archived: "archived", parentId: "parent_id", lastActiveAt: "last_active_at" } as const;
 type Patch = Partial<Pick<ConversationRow, keyof typeof COLUMN>>;
@@ -203,9 +203,9 @@ export class ConversationStore {
     return new Set(this.db.query<{ id: number }, []>("SELECT id FROM develop_sessions WHERE title_by IN ('auto', 'kept')").all().map((r) => r.id));
   }
 
-  /** The delegations between agents of this machine (agents/delegation-store.ts), oldest first. */
+  /** The delegations started on this machine (agents/delegation-store.ts), oldest first. */
   links(): Link[] {
-    return this.db.query<Link, []>("SELECT from_agent AS fromAgent, from_session AS fromSession, from_run AS fromRun, to_agent AS toAgent, to_session AS toSession, run_id AS runId FROM delegations WHERE to_machine = '' ORDER BY id").all();
+    return this.db.query<Link, []>("SELECT to_machine AS toMachine, from_agent AS fromAgent, from_session AS fromSession, from_run AS fromRun, to_agent AS toAgent, to_session AS toSession, run_id AS runId FROM delegations ORDER BY id").all();
   }
 
   /** Grows with every row this connection writes, in any table: unchanged means no store changed. */
