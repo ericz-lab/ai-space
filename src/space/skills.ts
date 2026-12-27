@@ -7,9 +7,9 @@ import { linkDirectory } from "./host-fs.ts";
  *
  * ai-space's shared skills (`skills/` in the checkout) and every app's skills
  * (`apps/<app>/skills/` per the app spec, plus an app's own `.claude/skills/`)
- * are linked into `<workspace>/.claude/skills/`, so a Claude Code session
- * started by hand anywhere in the workspace sees all of them, the same way a
- * project's own skills would be. Refreshed on boot, on `init` and on every
+ * are linked into `<workspace>/.claude/skills/` for Claude Code and
+ * `<workspace>/.agents/skills/` for Codex, so a session of either that runs in
+ * the workspace sees all of them, the same way a project's own skills would be. Refreshed on boot, on `init` and on every
  * workspace sync (`POST /api/apps/sync`), so a skill an app adds or drops
  * shows up without a restart.
  *
@@ -34,18 +34,21 @@ export type SkillSource = {
 };
 
 export type SkillLinkResult = {
-  /** Where the links live. */
-  dir: string;
-  /** Every link the directory now holds, in link order. */
+  /** Where the links live, one directory per runtime that looks for them (`SKILL_LINK_DIRS`). */
+  dirs: string[];
+  /** Every link each directory now holds, in link order. */
   linked: SkillSource[];
-  /** Links removed because their source is gone or no longer wanted. */
+  /** Links removed, from any of the directories, because their source is gone or no longer wanted. */
   removed: string[];
   /** Skills linked under a prefixed name because a shared skill or an earlier app took theirs. */
   renamed: { owner: string; skill: string; name: string }[];
 };
 
-export function skillLinkDir(home: string): string {
-  return join(home, ".claude", "skills");
+/** Where a runtime looks for a project's skills: Claude Code in the first, Codex in the second (docs/app-spec.md#runtime-skill-directories). */
+const SKILL_LINK_DIRS = [join(".claude", "skills"), join(".agents", "skills")] as const;
+
+export function skillLinkDirs(home: string): string[] {
+  return SKILL_LINK_DIRS.map((sub) => join(home, sub));
 }
 
 /** Subdirectories of `dir` that carry a SKILL.md, sorted by name. */
@@ -104,17 +107,23 @@ export async function collectSkills(shared: string | undefined, appDirs: string[
 }
 
 /**
- * Make `<home>/.claude/skills/` hold exactly one link per skill in `shared` and
+ * Make each of the workspace's skill directories hold exactly one link per skill in `shared` and
  * the apps. Idempotent; an existing link to the right place is kept as is.
  */
 export async function linkSkills(home: string, shared: string | undefined, appDirs: string[]): Promise<SkillLinkResult> {
-  const dir = skillLinkDir(home);
+  const dirs = skillLinkDirs(home);
   const { sources, renamed } = await collectSkills(shared, appDirs);
-  await mkdir(dir, { recursive: true });
-
-  const wanted = new Map(sources.map((s) => [s.name, s.dir]));
   // Links into these are ours: the shared skills, the workspace's apps/ and any extra app dir.
   const roots = [shared, join(home, "apps"), ...appDirs].filter((p): p is string => !!p).map((p) => resolve(p) + sep);
+  const removed = new Set<string>();
+  for (const dir of dirs) for (const name of await linkInto(dir, sources, roots)) removed.add(name);
+  return { dirs, linked: sources, removed: [...removed], renamed };
+}
+
+/** One directory's links brought in line with `sources`; returns the names removed. `roots`: links into these are ours to manage. */
+async function linkInto(dir: string, sources: SkillSource[], roots: string[]): Promise<string[]> {
+  await mkdir(dir, { recursive: true });
+  const wanted = new Map(sources.map((s) => [s.name, s.dir]));
   const removed: string[] = [];
   for (const name of await readdir(dir)) {
     const path = join(dir, name);
@@ -146,14 +155,14 @@ export async function linkSkills(home: string, shared: string | undefined, appDi
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; // a real directory of that name: the user's, keep it
     }
   }
-  return { dir, linked: sources, removed, renamed };
+  return removed;
 }
 
 /** One line for the boot log. */
 export function describeSkillLinks(r: SkillLinkResult): string {
   const shared = r.linked.filter((s) => s.owner === "space").length;
   const apps = new Set(r.linked.filter((s) => s.owner !== "space").map((s) => s.owner)).size;
-  const parts = [`${r.linked.length} skill${r.linked.length === 1 ? "" : "s"} linked (${shared} shared, ${r.linked.length - shared} from ${apps} app${apps === 1 ? "" : "s"}) in ${r.dir}`];
+  const parts = [`${r.linked.length} skill${r.linked.length === 1 ? "" : "s"} linked (${shared} shared, ${r.linked.length - shared} from ${apps} app${apps === 1 ? "" : "s"}) in ${r.dirs.join(" and ")}`];
   if (r.removed.length) parts.push(`removed ${r.removed.join(", ")}`);
   for (const x of r.renamed) parts.push(`${x.owner}/${x.skill} linked as ${x.name} (name taken)`);
   return parts.join("; ");

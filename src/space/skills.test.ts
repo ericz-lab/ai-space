@@ -3,7 +3,7 @@ import { lstat, mkdir, mkdtemp, readlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { linkDirectory } from "./host-fs.ts";
-import { appSkills, collectSkills, describeSkillLinks, linkSkills, listSkills, skillLinkDir } from "./skills.ts";
+import { appSkills, collectSkills, describeSkillLinks, linkSkills, listSkills, skillLinkDirs } from "./skills.ts";
 
 async function skill(dir: string, name: string): Promise<string> {
   const d = join(dir, name);
@@ -63,9 +63,9 @@ describe("skills", () => {
 
   test("linkSkills creates, keeps, removes and reports links", async () => {
     const f = await fixture();
-    const dir = skillLinkDir(f.home);
+    const [dir, codex] = skillLinkDirs(f.home) as [string, string];
     const first = await linkSkills(f.home, f.shared, [f.video, f.why]);
-    expect(first.dir).toBe(dir);
+    expect(first.dirs).toEqual([join(f.home, ".claude", "skills"), join(f.home, ".agents", "skills")]);
     expect(await links(dir)).toEqual({
       "find-video-clip": join(f.video, "skills", "find-video-clip"),
       "news-search": join(f.why, ".claude", "skills", "news-search"),
@@ -74,7 +74,10 @@ describe("skills", () => {
       "whymove-notify": join(f.why, ".claude", "skills", "notify"),
       "youtube-summarizer": join(f.video, "skills", "youtube-summarizer"),
     });
-    expect(describeSkillLinks(first)).toBe(`6 skills linked (2 shared, 4 from 2 apps) in ${dir}; whymove/notify linked as whymove-notify (name taken)`);
+    expect(describeSkillLinks(first)).toBe(`6 skills linked (2 shared, 4 from 2 apps) in ${dir} and ${codex}; whymove/notify linked as whymove-notify (name taken)`);
+
+    // Codex's directory holds the same.
+    expect(await links(codex)).toEqual(await links(dir));
 
     // A second pass changes nothing.
     const again = await linkSkills(f.home, f.shared, [f.video, f.why]);
@@ -89,6 +92,8 @@ describe("skills", () => {
     const third = await linkSkills(f.home, f.shared, [f.video]);
     expect(third.removed.sort()).toEqual(["find-video-clip", "news-search", "whymove-notify"]);
     expect(Object.keys(await links(dir)).sort()).toEqual(["my-skill", "notify", "real-dir", "space-app", "youtube-summarizer"]);
+    // What the person put in one directory is theirs there; the other only follows the skills.
+    expect(Object.keys(await links(codex)).sort()).toEqual(["notify", "space-app", "youtube-summarizer"]);
     expect(describeSkillLinks(third)).toContain("3 skills linked (2 shared, 1 from 1 app)");
 
     // A user's link or directory with a skill's name is not replaced.
@@ -104,7 +109,7 @@ describe("skills", () => {
     const home = join(await mkdtemp(join(tmpdir(), "space-skills-")), "ws");
     const r = await linkSkills(home, undefined, []);
     expect(r.linked).toEqual([]);
-    expect(await links(r.dir)).toEqual({});
-    expect(describeSkillLinks(r)).toBe(`0 skills linked (0 shared, 0 from 0 apps) in ${r.dir}`);
+    for (const dir of r.dirs) expect(await links(dir)).toEqual({});
+    expect(describeSkillLinks(r)).toBe(`0 skills linked (0 shared, 0 from 0 apps) in ${r.dirs.join(" and ")}`);
   });
 });

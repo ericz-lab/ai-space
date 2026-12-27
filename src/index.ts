@@ -648,7 +648,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
       if (links.removed.length || links.renamed.length) console.error(`[space] skills: ${describeSkillLinks(links)}`);
       for (const p of (await syncGuide(ws.home, localMachine(ws.home, config.name))).updated) console.error(`[space] regenerated ${p}`);
     } catch (e) {
-      console.error(`[space] skills: could not refresh ${ws.home}/.claude/skills: ${(e as Error).message}`);
+      console.error(`[space] skills: could not refresh the links in ${ws.home}: ${(e as Error).message}`);
     }
     return dirs;
   };
