@@ -236,13 +236,22 @@ export default function DevelopComposer({
   const count = menu === "/" ? commands.length : fileHits.length;
   useEffect(() => setActive(0), [token?.kind, token?.query]);
 
+  /**
+   * The caret back in the box. Not on a touch screen that is not writing: a field focused by a script brings no keyboard
+   * there, yet iOS keeps the place of the keyboard's bar free, an empty band under the page.
+   */
+  const refocus = (): HTMLTextAreaElement | null => {
+    const el = input.current;
+    if (!el || (el !== document.activeElement && matchMedia("(pointer: coarse)").matches)) return null;
+    el.focus();
+    return el;
+  };
   const put = (next: string, at: number) => {
     setText(next);
     setCaret(at);
     requestAnimationFrame(() => {
-      const el = input.current;
+      const el = refocus();
       if (!el) return;
-      el.focus();
       el.setSelectionRange(at, at);
     });
   };
@@ -337,15 +346,30 @@ export default function DevelopComposer({
   /** The words went, and were no message: what else is in the box (pictures, picked elements) stays for the next one. */
   const took = (message: string) => {
     remember(message);
-    if (shown.current !== session.id) return;
     put("", 0);
     setWalk({ index: -1, draft: "" });
+  };
+  /** What did not go is in the box again, before what was written since; in its draft when another session is open. */
+  const giveBack = (said: string, pictures: ChatImage[] = []) => {
+    const words = (now: string) => [said, now].filter((x) => x.trim()).join("\n\n");
+    if (shown.current === session.id) {
+      setText(words);
+      setImages((now) => [...pictures, ...now]);
+      return;
+    }
+    const d = decodeDraft(stored.get(draftKey(session.id)));
+    const draft = encodeDraft({ text: words(d.text), images: [...pictures, ...d.images], lostImages: d.lostImages });
+    if (draft !== null) stored.set(draftKey(session.id), draft);
   };
   const submit = async (alt: boolean) => {
     const message = text.trim();
     if (empty || busy || session.missing) return;
     // What the box does itself is never sent as a message.
-    if (commandOf(message)) return void ((await compact(message)) && took(message));
+    if (commandOf(message)) {
+      took(message);
+      if (!(await compact(message))) giveBack(message);
+      return;
+    }
     const question = asideOf(message);
     if (question !== null) {
       const why = onAside ? whyNot(pageState, "btw") : "noAside";
@@ -357,24 +381,24 @@ export default function DevelopComposer({
     }
     const turn = { message: withLogs(withPicks(message, picks), consoleNote?.block ?? null), images }; // Preview: the picked elements' block after the words, then the console's
     setErr("");
-    if (sendWhen(running, canSteer, alt) === "queue") {
-      onQueue(turn);
-    } else {
-      const failed = await sendNow(turn);
-      if (failed) return setErr(failed);
-    }
+    // The box is empty from the press: what is written while the answer is on its way is the next message.
     remember(message);
     setPicks(session.id, []);
     setConsoleNote(session.id, null);
     stored.remove(draftKey(session.id));
-    // Another session was opened while this one's message went: the box holds that one's draft now.
-    if (shown.current !== session.id) return;
     setText("");
     setImages([]);
     setLostImages(0);
     setCaret(0);
     setWalk({ index: -1, draft: "" });
-    input.current?.focus();
+    refocus();
+    if (sendWhen(running, canSteer, alt) === "queue") return onQueue(turn);
+    const failed = await sendNow(turn);
+    if (!failed) return;
+    if (picks.length) setPicks(session.id, picks);
+    if (consoleNote) setConsoleNote(session.id, consoleNote);
+    giveBack(text, images);
+    setErr(failed);
   };
   const sendQueued = async (turn: Turn, i: number) => {
     onQueueChange?.(queue.filter((_, j) => j !== i));

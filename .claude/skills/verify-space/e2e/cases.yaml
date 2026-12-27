@@ -491,6 +491,47 @@ cases:
       - text: "heard: finish"
       - gone: .tk-work.running
 
+  - id: shell-write-while-sending
+    title: What is written while a message is on its way stays in the box, and on a phone Send leaves the box unfocused
+    tags: [shell, phone, chat]
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "hello" }
+      - press: Enter
+      - text: "echo: hello"
+      - js: "(() => { const f = window.fetch; window.fetch = async (u, o) => { if (String(u).endsWith('/chat')) await new Promise((r) => setTimeout(r, 1200)); return f(u, o); }; return true; })()"
+      - type: { into: main textarea, text: "first" }
+      - js: "(document.activeElement.blur(), true)"
+      - click: role=button[name="Send"]
+      - js: document.querySelector("main textarea").value === "" && document.activeElement.tagName !== "TEXTAREA"
+      - type: { into: main textarea, text: "second" }
+      - text: "echo: first"
+      - js: document.querySelector("main textarea").value === "second"
+
+  - id: shell-compact-and-aside
+    title: "/compact draws its mark and no message; /btw answers in a card that never enters the conversation"
+    tags: [shell, phone, chat]
+    timeout: 15000
+    steps:
+      - viewport: 375
+      - goto: /
+      - type: { into: main textarea, text: "hello" }
+      - press: Enter
+      - text: "echo: hello"
+      - type: { into: main textarea, text: "/compact keep the names" }
+      - press: Enter
+      - see: role=separator[name="Context compacted"]
+      - noText: "/compact keep"
+      - type: { into: main textarea, text: "/btw why is that?" }
+      - press: Enter
+      - see: .develop-aside
+      - js: document.querySelector(".develop-aside-answer")?.textContent.includes("why is that?")
+      - js: "!document.querySelector('.tk-col').textContent.includes('why is that?')"
+      - click: role=button[name="Close the side question"]
+      - gone: .develop-aside
+
   - id: shell-start-talk
     title: A first message at the start gets an address of its own and its answer, and stays after a reload
     tags: [shell, smoke]
