@@ -16,7 +16,7 @@ import { createInventoryRoutes, machineRow, peerRow } from "./space/model/invent
 import { createPeerReadinessRoutes, createReadinessRoutes, readinessHere } from "./space/model/readiness.ts";
 import { createGatewaySettingsRoutes } from "./space/gateway/settings.ts";
 import { ModelPreferences, createModelPreferenceRoutes } from "./space/model/preferences.ts";
-import { RuntimeWorked, adoptFound, appDefault, chatDefault, withGatewayModel } from "./space/model/unchosen.ts";
+import { RuntimeWorked, adoptFound, appDefault, standIn } from "./space/model/unchosen.ts";
 import { AppModels, createAppModelRoutes, createPeerAppModelRoutes, gatewayModelOptions } from "./space/model/app-models.ts";
 import { ChatService, ChatStore, createChatRoutes, createKeptChatRoutes } from "./space/chat/index.ts";
 import { AssistantChoices, AssistantSessions, createAssistantAppRoutes, createAssistantOpenRoutes, createAssistantRoutes, localOpenFor, opensSignedIn } from "./space/assistant/index.ts";
@@ -305,7 +305,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   // External consumers (docs/events.md#external-consumers): loaded into the bus now, so their deliveries resume.
   const consumers = new Consumers({ store: busStore, bus });
   const modelPreferences = new ModelPreferences(store.db, runtimes);
-  const plainDefaults = () => ({ model: appDefault(runtimes, config.model.defaultModel), base: chatDefault(runtimes, config.chatModel) });
+  const plainDefaults = () => ({ model: appDefault(runtimes, config.model.defaultModel), base: config.chatModel });
   const appDefaultModel = () => modelPreferences.read() ?? plainDefaults().model;
   const baseDefaultModel = () => modelPreferences.read() ?? plainDefaults().base;
   const modelStore = new ModelStore(config.dbPath, { retentionDays: config.model.retentionDays });
@@ -857,7 +857,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
   const agents = createAgents({ machine: config.name, actionCatalogue: () => shortcuts.catalogue(), develop: developTurns,
     // The command box's model layer: the space's basic tier, slim, no tools or thinking (docs/shortcuts.md#model-interpretation).
     interpret: async (prompt, system, signal) => answerText(await spaceCall(model, { prompt, system, model: spaceModel("shortcut-interpret"), mode: "slim", tag: "shortcut-interpret", tools: [], timeoutMs: 20_000, maxTokens: 400, thinking: 0 }, { signal })),
-    shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
+    shortcuts: shortcutStore, holdApp: async (app) => packageRuntime.get(app) ? (await packageRuntime.acquire(app, false)).release : undefined, ws, registry, layout, sessions, runs: agentRuns, runtimes, defaultModel: config.chatModel, baseDefaultModel, standIn: () => (modelPreferences.read() ? undefined : standIn(runtimes, config.chatModel)), appModel: (app) => ({ override: appModels.overrides(app).app, manifest: registry.get(app)?.manifest.model?.default }), envFor: appEnvFor, peers, icons, capabilities: () => [...bus.capabilities(), ...peers.capabilities()], sharedSkills: SHARED_SKILLS,
     conversations: () => conversations,
     isTalk: (agent, at) => talks?.holds(agent, at) ?? false,
     callerApp, agentCallers: config.agentCallers, localViewer: isLocalViewer, teamModel: (agent) => team.byAgent(agent)?.model, clipMode: (agent, mode) => permissions.clip(agent, mode),
@@ -1074,7 +1074,7 @@ export async function boot(ws: Workspace, config: Config, env: Record<string, st
     db: store.db,
     store: developStore,
     dataDir: ws.data,
-    target: (s) => chatTarget(runtimes, builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DEVELOPER_AGENT)?.runtime ?? "claude", withGatewayModel(s, baseDefaultModel())),
+    target: (s) => chatTarget(runtimes, builtinAgentViews(runtimes, baseDefaultModel()).find((v) => v.id === DEVELOPER_AGENT)?.runtime ?? "claude", s),
     running: (s) => !!s.runId && agentRuns.get(s.runId)?.status === "running",
     chatEnv: () => ({ ...process.env }),
     terminalEnv: () => sessionEnv(env, { SPACE_HOME: ws.home }),

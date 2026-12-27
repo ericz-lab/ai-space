@@ -4,13 +4,12 @@ import { baseRuntime } from "../agents/builtin.ts";
 import { writeFileAtomic } from "../host-fs.ts";
 import { RUNTIMES_FILE, parseRuntimesYaml } from "../runtimes/config.ts";
 import { type AgentName, RUNTIME_ENV, type Runtimes, renderRuntimesYaml } from "../runtimes/discover.ts";
-import { GATEWAY_RUNTIME, gatewayModelOf } from "../runtimes/gateway-models.ts";
 import type { RuntimeRegistry } from "../runtimes/registry.ts";
 import { AGENT_CLIS, type RuntimeHealth } from "./health.ts";
 
 /**
- * What stands in where nobody chose (docs/runtimes.md#when-nobody-chose): the model of a call and of a
- * conversation that name none, and the runtimes of a workspace without a runtimes.yaml. A model saved in
+ * What stands in where nobody chose (docs/runtimes.md#when-nobody-chose): the model of a call that
+ * names none, of a conversation a person starts, and the runtimes of a workspace without a runtimes.yaml. A model saved in
  * Settings, one written with its runtime, and a runtimes.yaml that is there are never changed here.
  */
 
@@ -21,24 +20,19 @@ export function appDefault(runtimes: RuntimeRegistry, model: string): string {
 }
 
 /**
- * The model of a conversation that names none. A bare name leaves the runtime open, usually to Claude Code. When a
- * probe found that one missing or signed out, the first runtime that can answer takes its place, else a model of the
- * gateway's; when nothing can, it stays, and the start page says what is missing.
+ * What a conversation a person starts runs on instead, when nobody chose a model and the default certainly cannot
+ * answer: a probe found its runtime missing or signed out. The first runtime that can takes its place, else a model of
+ * the gateway's. Undefined while the default may answer, when someone chose it, and when nothing can stand in. Only the
+ * start page asks, and it shows the model beside Send: everything else keeps its runtime and says why it failed.
  */
-export function chatDefault(runtimes: RuntimeRegistry, model: string): string {
-  if (model.includes("/")) return model;
-  const usual = baseRuntime(runtimes, model);
-  if (runtimes.usable(usual)) return model;
+export function standIn(runtimes: RuntimeRegistry, model: string): string | undefined {
+  if (model.includes("/") || runtimes.usable(baseRuntime(runtimes, model))) return undefined;
   const other = runtimes.list().find((r) => r.capabilities.chat && runtimes.usable(r.name));
   if (other) return `${other.name}/intermediate`;
   const usable = runtimes.gatewayChoices()?.models.filter((m) => !m.unavailable) ?? [];
   const usually = runtimes.gatewayTier("intermediate");
-  return (usable.find((m) => m.model === usually) ?? usable[0])?.value ?? model;
+  return (usable.find((m) => m.model === usually) ?? usable[0])?.value;
 }
-
-/** A Develop session that names no model gets the gateway's own by name: that runtime has no tiers. */
-export const withGatewayModel = <S extends { model: string | null; runtime: string | null }>(session: S, chat: string): S =>
-  gatewayModelOf(chat) && !session.model && (!session.runtime || session.runtime === GATEWAY_RUNTIME) ? { ...session, model: chat } : session;
 
 /** Whether the workspace's runtimes are only the built-in guess (`claude` on the PATH): no file, and nothing in the environment. */
 export async function runtimesUnchosen(home: string, env: Record<string, string | undefined>): Promise<boolean> {

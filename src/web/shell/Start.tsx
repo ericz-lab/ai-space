@@ -130,7 +130,8 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
   // An app is made with leave to edit where the Space would ask first. The box shows it, and the person can put it back.
   const [edits, setEdits] = useState(false);
   const permission = choice.permission ?? (edits && !project && level === "ask" ? "edit" : undefined);
-  const settings = { model: choice.model ?? null, permission: permission ?? level, effort: choice.effort ?? null };
+  // Nobody picked and the default is signed out: the button shows what stands in, and the message goes to that.
+  const settings = { model: choice.model ?? (forkOf ? null : info?.standIn) ?? null, permission: permission ?? level, effort: choice.effort ?? null };
 
   // The Space keeps the model picked for each agent (docs/assistant.md#choices-and-options).
   const wanted = useRef("");
@@ -179,7 +180,7 @@ export default function Start({ agent, machine, about: app, onBegun, onStandIn }
       if (r.run) started(id, r.run, null);
       const item = openItem(looking ?? front);
       if (item) setTold(id, itemKey(item));
-      // Only what the person picked: the rest follows the Space, and a session here keeps its own.
+      // Only what the person picked, or what stood in: the rest follows the Space, and a session here keeps its own.
       if (!project || who.machine) writeChoice(id, { ...(permission ? { permission } : {}), ...(settings.model ? { model: settings.model } : {}), ...(settings.effort ? { effort: settings.effort } : {}) });
       if (project) writeLast({ machine: who.machine, project });
       else if (left.current) writeLast({ machine: null, project: null });
