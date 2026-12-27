@@ -35,8 +35,9 @@ runs:
         security unlock-keychain -p "$PASS" "$KEYCHAIN"
         security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
         security set-key-partition-list -S apple-tool:,apple: -k "$PASS" "$KEYCHAIN" >/dev/null
+        # Either certificate: codesign looks for an identity in the search list only, whatever --keychain says.
+        security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
         if [ "$DEVELOPER_ID" = true ]; then
-          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
           echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
           echo "notarized=true" >> "$GITHUB_OUTPUT"
         else

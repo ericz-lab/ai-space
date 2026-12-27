@@ -444,12 +444,12 @@ cases:
       - text: "echo: a violet marmot e2e"
 
   - id: shell-all
-    title: All lists the agents, the dashboards and every tool; a tool opens in the shell
+    title: All lists the assistants, the dashboards and every tool; a tool opens in the shell
     tags: [shell]
     steps:
       - goto: /
       - click: role=link[name="All"]
-      - see: role=region[name="Agents"]
+      - see: role=region[name="Assistants"]
       - see: role=region[name="Dashboards"]
       - see: role=region[name="Tools"]
       - click: main a[href="#/tool/shortcuts"]

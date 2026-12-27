@@ -13,7 +13,10 @@ import type { GeminiSpec, SpeechAdapter } from "./types.ts";
 
 /** Calls `fn` on a later turn, as a socket's events come. */
 const later = (fn: () => void) => setTimeout(fn, 0);
-const settle = () => Bun.sleep(5);
+/** Waits until `done`: a machine busy with the other test files may take its time. What never comes fails at the expectation after it. */
+const until = async (done: () => boolean) => {
+  for (const end = Date.now() + 3000; !done() && Date.now() < end; ) await Bun.sleep(1);
+};
 
 /** A provider socket that speaks the Space's protocol: a partial per frame, a final and done on stop. */
 class SpaceSocket {
@@ -113,15 +116,15 @@ describe("openLive", () => {
     const g = gemini("ok");
     const { service, store } = setup([gpu(), g.adapter]);
     const c = client(service);
-    await settle();
+    await until(() => c.types().includes("ready"));
     // 250 ms of audio: three frames, the last one short.
     c.live.send(new Uint8Array(8000));
-    await settle();
+    await until(() => g.ups[0]!.sent.length === 4);
     const up = g.ups[0]!;
     expect(up.sent[0]).toMatchObject({ setup: { inputAudioTranscription: { languageCodes: ["cmn-Hans-CN"], customVocabulary: ["ai-space", "skill"] } } });
     expect(up.sent.slice(1).map((m) => Buffer.from(String((m.realtimeInput as { audio: { data: string } }).audio.data), "base64").byteLength)).toEqual([3200, 3200, 1600]);
     c.live.stop();
-    await settle();
+    await until(() => !!c.closed);
     expect(c.events[0]).toEqual({ type: "ready", sample_rate: 16000, max_seconds: 600, max_frame_bytes: 3200, provider: "gemini" });
     expect(c.events.slice(1)).toEqual([{ type: "partial", segment_id: 0, text: "打开浏览" }, { type: "final", segment_id: 0, text: "打开浏览器。" }, { type: "done" }]);
     expect(c.closed).toEqual([1000, "done"]);
@@ -135,9 +138,9 @@ describe("openLive", () => {
     const { service, store } = setup([local, g.adapter]);
     const c = client(service);
     c.live.send(new Uint8Array(3200));
-    await settle();
+    await until(() => c.types().includes("partial"));
     c.live.stop();
-    await settle();
+    await until(() => !!c.closed);
     expect(c.types()).toEqual(["ready", "partial", "final", "done"]);
     expect(c.events[0]).toMatchObject({ provider: "gpu" });
     expect(local.sockets[0]!.bytes).toBe(3200);
@@ -148,7 +151,7 @@ describe("openLive", () => {
     const g = gemini("refused");
     const { service, store } = setup([gpu(), g.adapter]);
     const c = client(service);
-    await settle();
+    await until(() => !!c.closed);
     expect(c.events).toEqual([{ type: "error", code: "auth", message: expect.stringContaining("API key not valid") }]);
     expect(c.closed?.[0]).toBe(4401);
     expect(store.recent()[0]).toMatchObject({ provider: "gemini", status: "error" });
@@ -159,13 +162,13 @@ describe("openLive", () => {
     const g = gemini("ok");
     const { service, store } = setup([gpu(), g.adapter]);
     const c = client(service);
-    await settle();
+    await until(() => c.types().includes("ready"));
     c.live.send(new Uint8Array(3200));
     c.live.cancel();
     const n = c.events.length;
     c.live.send(new Uint8Array(3200));
     c.live.stop();
-    await settle();
+    await Bun.sleep(10);
     expect(c.events.length).toBe(n);
     expect(c.closed).toBeUndefined();
     expect(store.recent()).toEqual([expect.objectContaining({ provider: "gemini", status: "ok", audioSeconds: 0.1 })]);
