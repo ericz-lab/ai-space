@@ -173,6 +173,13 @@ export async function fetchModelList(list: ModelList, key: string | undefined, d
   }
 }
 
+/** What an answer's status says of the key: refused, or taken, also where the account is out of credit or asked too often. */
+export const keyVerdict = (status: number | undefined): "refused" | "taken" | undefined =>
+  status === 401 ? "refused" : status !== undefined && ((status >= 200 && status < 300) || status === 402 || status === 429) ? "taken" : undefined;
+
+/** The same of one line of a test; the free list tells its status in the error only. */
+export const testVerdict = (r: TestResult) => keyVerdict(r.ok ? 200 : (r.status ?? (Number(/^HTTP (\d{3})\b/.exec(r.error ?? "")?.[1]) || undefined)));
+
 export type TestResult = { base: "messages" | "openai"; ok: boolean; ms: number; status?: number; error?: string; detail?: string };
 
 /**
